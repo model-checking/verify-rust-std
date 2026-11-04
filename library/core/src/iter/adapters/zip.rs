@@ -285,7 +285,7 @@ where
         // len = min(a.size(), b.size()) - index, and get_unchecked adds index
         // back, so the actual index is always < both sizes.
         #[cfg_attr(kani, kani::loop_invariant(kani::index <= len))]
-        #[cfg_attr(kani, kani::loop_modifies(&accum, &self))]
+        #[cfg_attr(kani, kani::loop_modifies(&accum))]
         for i in 0..len {
             // SAFETY: since Self: TrustedRandomAccessNoCoerce we can trust the size-hint to
             // calculate the length and then use that to do unchecked iteration.
