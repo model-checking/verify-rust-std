@@ -303,6 +303,20 @@ mod verify {
         assert_eq!(result, slice[idx]);
     }
 
+    // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess
+    // (and `Map` of it stays so), so the iterator length is fully symbolic
+    // (no backing array to cap it).
+    #[kani::proof]
+    fn check_copied_get_unchecked_unbounded() {
+        let n: usize = kani::any();
+        let mut iter = Copied::new((0..n).map(|_i: usize| &0u8));
+        let idx: usize = kani::any();
+        kani::assume(idx < iter.size_hint().0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let result = unsafe { iter.__iterator_get_unchecked(idx) };
+        assert_eq!(result, 0u8);
+    }
+
     // Large-length UB-coverage companion. Capped at 100_000 (not u32::MAX) so the
     // symbolic array fits the CI runner's memory; the unchecked access's safety is
     // slice-length-independent, so a large-but-feasible length still exercises it.
@@ -347,6 +361,20 @@ mod verify {
         let slice = kani::slice::any_slice_of_array(&array);
         let mut iter = Copied::new(slice.iter());
         let _ = iter.next_chunk::<3>();
+    }
+
+    // Large-length UB-coverage companion for the slice-specialized path.
+    // spec_next_chunk exists only for `Copied<slice::Iter>`, and a Kani
+    // harness slice needs a concrete backing allocation, so the element-typed
+    // length is capped at a large-but-feasible value; the ZST harness below
+    // covers the full length domain.
+    #[kani::proof]
+    fn check_spec_next_chunk_n2_u8_large() {
+        const MAX_LEN: usize = 100_000;
+        let array: [u8; MAX_LEN] = kani::any();
+        let slice = kani::slice::any_slice_of_array(&array);
+        let mut iter = Copied::new(slice.iter());
+        let _ = iter.next_chunk::<2>();
     }
 
     #[kani::proof]

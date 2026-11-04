@@ -197,6 +197,20 @@ mod verify {
         assert_eq!(result, slice[idx]);
     }
 
+    // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess
+    // (and `Map` of it stays so), so the iterator length is fully symbolic
+    // (no backing array to cap it).
+    #[kani::proof]
+    fn check_cloned_get_unchecked_unbounded() {
+        let n: usize = kani::any();
+        let mut iter = Cloned::new((0..n).map(|_i: usize| &0u8));
+        let idx: usize = kani::any();
+        kani::assume(idx < iter.size_hint().0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let result = unsafe { iter.__iterator_get_unchecked(idx) };
+        assert_eq!(result, 0u8);
+    }
+
     // A Clone type with real drop glue: get_unchecked on Cloned runs the element's
     // Clone, and the returned value's Drop runs in the harness -- the drop-glue
     // axis the Copy types (u8/char/tuple) and the ZST cannot exercise.

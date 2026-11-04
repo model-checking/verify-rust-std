@@ -378,6 +378,20 @@ mod verify {
         let _ = unsafe { iter.__iterator_get_unchecked(idx) };
     }
 
+    // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess, so
+    // the iterator length is fully symbolic (no backing array to cap it).
+    #[kani::proof]
+    fn check_enumerate_get_unchecked_unbounded() {
+        let n: usize = kani::any();
+        let mut iter = Enumerate::new(0..n);
+        let idx: usize = kani::any();
+        kani::assume(idx < iter.size_hint().0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let (i, val) = unsafe { iter.__iterator_get_unchecked(idx) };
+        assert_eq!(i, idx);
+        assert_eq!(val, idx);
+    }
+
     #[kani::proof]
     fn check_enumerate_get_unchecked_tup() {
         const MAX_LEN: usize = 50;

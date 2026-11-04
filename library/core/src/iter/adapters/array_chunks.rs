@@ -333,4 +333,14 @@ mod verify {
     // Note: only the N=2 u8 fold harness is kept. The loop safety logic
     // (i + local < inner_len) is identical for all N and T, so this single
     // harness suffices to exercise it.
+
+    // Arbitrary-length instantiation of the same TRANC fold path:
+    // `Range<usize>` is TrustedRandomAccessNoCoerce, so the inner length is
+    // fully symbolic (no backing array to cap it).
+    #[kani::proof]
+    fn check_array_chunks_fold_unbounded() {
+        let n: usize = kani::any();
+        let chunks = ArrayChunks::<_, 2>::new(0..n);
+        Iterator::fold(chunks, 0u32, |acc, _| acc);
+    }
 }

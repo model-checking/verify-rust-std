@@ -434,6 +434,17 @@ mod verify {
         take.fold((), |(), _| ());
     }
 
+    // Arbitrary-length instantiation of the same TRA spec_fold path:
+    // `Range<usize>` is TrustedRandomAccess, so the iterator length and take
+    // count are fully symbolic (no backing array to cap them).
+    #[kani::proof]
+    fn check_take_spec_fold_unbounded() {
+        let n: usize = kani::any();
+        let k: usize = kani::any();
+        let take = Take::new(0..n, k);
+        take.fold((), |(), _| ());
+    }
+
     // spec_for_each (TRA specialized — uses __iterator_get_unchecked in a loop)
     #[kani::proof]
     fn check_take_spec_for_each_u8() {
@@ -442,6 +453,16 @@ mod verify {
         let slice = kani::slice::any_slice_of_array(&array);
         let n: usize = kani::any();
         let take = Take::new(slice.iter(), n);
+        take.for_each(|_| {});
+    }
+
+    // Arbitrary-length instantiation of the TRA spec_for_each path, same
+    // symbolic backing as check_take_spec_fold_unbounded.
+    #[kani::proof]
+    fn check_take_spec_for_each_unbounded() {
+        let n: usize = kani::any();
+        let k: usize = kani::any();
+        let take = Take::new(0..n, k);
         take.for_each(|_| {});
     }
 

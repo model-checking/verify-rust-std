@@ -680,6 +680,19 @@ mod verify {
         let _ = sb.size_hint();
     }
 
+    // Arbitrary-length instantiation: `Range<usize>` backing, so the iterator
+    // length and the step are fully symbolic (no backing array to cap them).
+    #[kani::proof]
+    fn check_step_by_original_step_unbounded() {
+        let n: usize = kani::any();
+        let step: usize = kani::any();
+        kani::assume(step >= 1);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let sb = StepBy::new(0..n, step);
+        // size_hint calls original_step internally
+        let _ = sb.size_hint();
+    }
+
     // Single call on large array: next() delegates to iter.nth(step-1) which is safe,
     // and exercises original_step() for the step calculation. The unsafe is only
     // NonZero::new_unchecked + unchecked_add, independent of slice length.

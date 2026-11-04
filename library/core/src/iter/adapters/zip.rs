@@ -722,6 +722,21 @@ mod verify {
         let _ = unsafe { zip.__iterator_get_unchecked(idx) };
     }
 
+    // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess,
+    // so both lengths are fully symbolic (no backing array to cap them).
+    #[kani::proof]
+    fn check_zip_iterator_get_unchecked_unbounded() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
+        let idx: usize = kani::any();
+        kani::assume(idx < Iterator::size_hint(&zip).0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let (a, b) = unsafe { zip.__iterator_get_unchecked(idx) };
+        assert_eq!(a, idx);
+        assert_eq!(b, idx);
+    }
+
     // --- Safe abstractions ---
 
     // next (TRA specialized — uses __iterator_get_unchecked internally)
@@ -735,6 +750,15 @@ mod verify {
         let slice_a = kani::slice::any_slice_of_array(&arr_a);
         let slice_b = kani::slice::any_slice_of_array(&arr_b);
         let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let _ = Iterator::next(&mut zip);
+    }
+
+    // Arbitrary-length next: single TRA get_unchecked call, lengths fully symbolic.
+    #[kani::proof]
+    fn check_zip_next_unbounded() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
         let _ = Iterator::next(&mut zip);
     }
 
@@ -768,6 +792,24 @@ mod verify {
         assert_eq!(*b, slice_b[index + idx]);
     }
 
+    // The same arbitrary-state proof at arbitrary length: `Range<usize>` inners,
+    // so `index` AND both lengths are fully symbolic.
+    #[kani::proof]
+    fn check_zip_get_unchecked_arbitrary_state_unbounded() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
+        let index: usize = kani::any();
+        kani::assume(index <= zip.len);
+        zip.index = index;
+        let idx: usize = kani::any();
+        kani::assume(index <= n && idx < n - index && index <= m && idx < m - index);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let (a, b) = unsafe { ZipImpl::get_unchecked(&mut zip, idx) };
+        assert_eq!(a, index + idx);
+        assert_eq!(b, index + idx);
+    }
+
     // Side-effecting source: `Map<slice::Iter, _>` has MAY_HAVE_SIDE_EFFECT =
     // true, exercising the specialized Zip paths that the pure slice::Iter
     // sources skip.
@@ -785,8 +827,11 @@ mod verify {
 
     // nth is not harnessed: for slice::Iter MAY_HAVE_SIDE_EFFECT is false, so nth's own
     // get_unchecked is dead, and the only live get_unchecked (via super_nth -> next) is
-    // already covered by check_zip_next_u8. An unbounded nth proof is additionally
-    // blocked by the loop-contract havoc wall (kani#4911, unmerged).
+    // already covered by check_zip_next_u8 and, at arbitrary length, by
+    // check_zip_next_unbounded. A direct unbounded nth proof is blocked by the same
+    // capability gap as spec_fold below: super_nth's loop safety rests on the inner
+    // iterators' remaining counts, which no loop_invariant can name for generic
+    // sources (model-checking/kani#4993).
 
     // next_back (TRA specialized — uses __iterator_get_unchecked internally)
     // Single call on large array: next_back() makes one get_unchecked call per invocation.
@@ -798,6 +843,19 @@ mod verify {
         let slice_a = kani::slice::any_slice_of_array(&arr_a);
         let slice_b = kani::slice::any_slice_of_array(&arr_b);
         let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let _ = DoubleEndedIterator::next_back(&mut zip);
+    }
+
+    // Arbitrary-length next_back, equal lengths: with a_sz == b_sz the
+    // length-adjust loop in next_back never runs, so the call is a single
+    // get_unchecked step at fully symbolic length. The unequal-length adjust
+    // loop advances generic inner state per excess element, which no
+    // loop_invariant can describe (model-checking/kani#4993); the bounded
+    // harness above keeps that path covered.
+    #[kani::proof]
+    fn check_zip_next_back_unbounded_equal_lengths() {
+        let n: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..n);
         let _ = DoubleEndedIterator::next_back(&mut zip);
     }
 
@@ -816,6 +874,19 @@ mod verify {
         // wrapping_add because the loop-head havoc makes accum arbitrary.
         let n = Iterator::fold(z, 0usize, |acc, _| acc.wrapping_add(1));
         kani::cover(n > 0, "fold consumed at least one pair");
+    }
+
+    // Arbitrary-length instantiation of the same TRA fold path: `Range<usize>`
+    // is TrustedRandomAccess, so both lengths are fully symbolic (no backing
+    // array to cap them). The slice-backed harness above is kept for concrete
+    // pointer-dereference coverage.
+    #[kani::proof]
+    fn check_zip_fold_unbounded_ranges() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let z = (0..n).zip(0..m);
+        let c = Iterator::fold(z, 0usize, |acc, _| acc.wrapping_add(1));
+        kani::cover(c > 0, "fold consumed at least one pair");
     }
 
     // Minimal TrustedLen iterator with trivial state for spec_fold verification.

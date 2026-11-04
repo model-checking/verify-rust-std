@@ -324,6 +324,22 @@ mod verify {
         let _ = unsafe { iter.__iterator_get_unchecked(idx) };
     }
 
+    // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess,
+    // so the iterator length and skip count are fully symbolic (no backing
+    // array to cap them).
+    #[kani::proof]
+    fn check_skip_get_unchecked_unbounded() {
+        let n: usize = kani::any();
+        let k: usize = kani::any();
+        kani::assume(k <= n);
+        let mut iter = Skip::new(0..n, k);
+        let idx: usize = kani::any();
+        kani::assume(idx < iter.size_hint().0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let result = unsafe { iter.__iterator_get_unchecked(idx) };
+        assert_eq!(result, k + idx);
+    }
+
     #[kani::proof]
     fn check_skip_get_unchecked_unit() {
         const MAX_LEN: usize = isize::MAX as usize;
