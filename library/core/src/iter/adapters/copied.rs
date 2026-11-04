@@ -344,6 +344,37 @@ mod verify {
         let _ = unsafe { iter.__iterator_get_unchecked(idx) };
     }
 
+    // A symbolic-length slice backed by a symbolic-size allocation (`kani::alloc_raw` lowers to a
+    // CBMC `malloc`, so the object's size is linked to `len`): no fixed-size backing array, the
+    // length is fully symbolic. Valid only for no-niche element types (no validity assumption is
+    // made); `char`/tuple stay on the bounded tier.
+    //
+    // The length is capped below CBMC's pointer-offset encoding limit, not at a chosen size:
+    // `slice::Iter` eagerly forms `start.add(len)`, whose byte offset must fit the offset field
+    // (pointer width minus `--object-bits`), so a larger cap is a tool-model ceiling that bounds
+    // any pointer-backed slice proof, unlike the `Range`-based proofs which carry no pointer.
+    unsafe fn any_slice_unbounded<T>() -> &'static [T] {
+        let len: usize = kani::any();
+        let elem = crate::mem::size_of::<T>();
+        if elem == 0 {
+            return crate::slice::from_raw_parts(crate::ptr::NonNull::<T>::dangling().as_ptr(), len);
+        }
+        kani::assume(len <= (isize::MAX as usize) / elem);
+        kani::assume(len * elem < (1usize << 50));
+        let ptr = kani::alloc_raw(len * elem);
+        kani::assume(!ptr.is_null());
+        crate::slice::from_raw_parts(ptr as *const T, len)
+    }
+
+    // spec_next_chunk at arbitrary length: the slice::Iter is backed by a symbolic-size
+    // allocation, so there is no bound on the source length.
+    #[kani::proof]
+    fn check_spec_next_chunk_n2_u8_unbounded() {
+        let slice: &[u8] = unsafe { any_slice_unbounded::<u8>() };
+        let mut iter = Copied::new(slice.iter());
+        let _ = iter.next_chunk::<2>();
+    }
+
     // spec_next_chunk (specialized for slice::Iter, uses ptr::copy_nonoverlapping)
     #[kani::proof]
     fn check_spec_next_chunk_n2_u8() {
