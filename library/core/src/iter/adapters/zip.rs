@@ -846,16 +846,27 @@ mod verify {
         let _ = DoubleEndedIterator::next_back(&mut zip);
     }
 
-    // Arbitrary-length next_back, equal lengths: with a_sz == b_sz the
-    // length-adjust loop in next_back never runs, so the call is a single
-    // get_unchecked step at fully symbolic length. The unequal-length adjust
-    // loop advances generic inner state per excess element, which no
-    // loop_invariant can describe (model-checking/kani#4993); the bounded
-    // harness above keeps that path covered.
+    // Arbitrary-length next_back. For TrustedRandomAccess inners without side
+    // effects (Range here, slice::Iter above), the length-adjust drain loop is
+    // dead (MAY_HAVE_SIDE_EFFECT guard), so next_back is a single get_unchecked at
+    // symbolic length — covered unbounded for equal and unequal lengths by the two
+    // harnesses below. The drain runs only for a side-effecting TRA inner; proving
+    // get_unchecked safe after it rests on the inner's remaining count, the same
+    // generic loop-invariant gap as spec_fold below (model-checking/kani#4993).
     #[kani::proof]
     fn check_zip_next_back_unbounded_equal_lengths() {
         let n: usize = kani::any();
         let mut zip = Zip::new(0..n, 0..n);
+        let _ = DoubleEndedIterator::next_back(&mut zip);
+    }
+
+    // Unequal inner lengths exercise get_unchecked bounded by the shorter inner
+    // (Zip's min-length tracking), a case the equal-length harness above cannot.
+    #[kani::proof]
+    fn check_zip_next_back_unbounded_unequal_lengths() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
         let _ = DoubleEndedIterator::next_back(&mut zip);
     }
 
