@@ -324,7 +324,7 @@ index 8428f12..9ce9c4a 100644
                  ty::TyKind::Ref(region, ty, mutability) => {
                      let ref_ty_cpn = ty_kind_cpn.init_ref();
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index df55df9..3a61385 100644
+index 333a763..6e65e2f 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -1511,6 +1511,159 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct

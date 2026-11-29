@@ -136,7 +136,7 @@ index fa944cc..8428f12 100644
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index e569dc6..df55df9 100644
+index 4cb320b..333a763 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -6346,6 +6346,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct

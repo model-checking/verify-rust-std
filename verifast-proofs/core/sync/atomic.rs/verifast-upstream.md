@@ -294,6 +294,9 @@ argument.
 * The translator rewrites the identifier `Self` in that function's annotations
   to the alias. Trait methods, where `Self` is already a type parameter, are
   unchanged.
+* A self type that ghost code cannot name or the translator cannot translate
+  gets no alias. The alias is named `Self$<n>`, which no Rust identifier can
+  clash with.
 * The rewrite is textual, so an error inside an annotation that mentions `Self`
   is reported a few columns off. A parser-level alias would avoid that, if the
   maintainers prefer.

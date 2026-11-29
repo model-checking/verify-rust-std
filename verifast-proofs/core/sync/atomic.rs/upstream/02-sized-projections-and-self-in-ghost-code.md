@@ -23,7 +23,8 @@ verified.
   so first.
 
 **Test.** `tests/rust/assoc_type_projection.rs` covers implicit and explicit
-`Sized` bounds, and a projection of `Iterator::Item`.
+`Sized` bounds, and a projection of `Iterator::Item`, also as the last field of
+a struct, which is the field the sizedness check inspects.
 
 ## `Self` in ghost code of inherent impls
 
@@ -38,12 +39,16 @@ that function's annotations to the alias. Trait methods are unchanged.
   so `"Self"` in a contract keeps its meaning. `//@` and `/*@` are annotation
   code, not comments.
 * A self type that ghost code cannot name, such as one with a lifetime
-  argument, gets no alias. The impl's methods verify as before, and ghost code
-  that uses `Self` there reports an unknown type.
+  argument, or that the translator cannot translate, such as one with a `char`
+  const argument, gets no alias. The impl's methods verify as before, and ghost
+  code that uses `Self` there reports an unknown type.
+* The alias is named `Self$<n>`. Rust identifiers cannot contain `$`, so it
+  cannot clash with a type in the source.
 * The rewrite is textual, so an error inside an annotation that mentions `Self`
   is reported a few columns off. A parser-level alias would avoid that if
   preferred.
 
 **Test.** `tests/rust/self_in_ghost.rs` covers concrete, generic and
 macro-generated impls, a wrong size claim that must still fail, `"Self"` in a
-string literal, and an impl of an enum with a lifetime argument.
+string literal, an impl of an enum with a lifetime argument, an impl of
+`Tag<'x'>` with a `char` const argument, and a source struct named `Self__0`.

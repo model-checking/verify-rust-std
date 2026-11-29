@@ -729,7 +729,7 @@ index e0fcd7c..4c5ca4f 100644
      in_fn_body: bool,
      pub kind: GhostRangeKind,
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..3a61385 100644
+index 4e237a6..6e65e2f 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -484,9 +484,64 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -1086,7 +1086,7 @@ index 4e237a6..3a61385 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8106,15 +8371,59 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8106,15 +8371,62 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
@@ -1115,14 +1115,15 @@ index 4e237a6..3a61385 100644
 +            if BodyRd.is_inherent_impl_fn_get body_cpn then begin
 +              let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
 +              (* A self type that ghost code cannot name, for example one with
-+                 lifetime arguments, gets no alias. Ghost code that uses Self
-+                 there is then reported as using an unknown type. *)
++                 lifetime arguments, or that cannot be translated, gets no
++                 alias. Ghost code that uses Self there is then reported as
++                 using an unknown type. *)
 +              let self_ty =
 +                try
 +                  match translate_ty (BodyRd.inherent_impl_self_ty_get body_cpn) loc with
 +                  | Ok self_ty -> Some self_ty
 +                  | Error _ -> None
-+                with Ast.StaticError _ -> None
++                with Ast.StaticError _ | Failure _ -> None
 +              in
 +              match self_ty with
 +              | None -> self_type_alias := None; Ok ()
@@ -1131,7 +1132,9 @@ index 4e237a6..3a61385 100644
 +                BodyRd.impl_block_generics_get_list body_cpn
 +                |> List.map translate_generic_param_def |> List.map fst
 +              in
-+              let alias = Printf.sprintf "Self__%d" i in
++              (* Rust identifiers cannot contain $, so the alias cannot clash with a
++                 source type name. *)
++              let alias = Printf.sprintf "Self$%d" i in
 +              let module_path = BodyRd.module_def_path_get body_cpn in
 +              let full_name = if module_path = "" then alias else module_path ^ "::" ^ alias in
 +              self_alias_decls := Ast.TypedefDecl (loc, self_ty.vf_ty, full_name, impl_params) :: !self_alias_decls;
@@ -1149,7 +1152,7 @@ index 4e237a6..3a61385 100644
        in
        Rocq_writer.rocq_print Args.rocq_writer ".\n";
        let body_sig_opts, body_decls, debug_infos =
-@@ -8138,7 +8447,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8138,7 +8450,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let decls =
          List.map
            (modularize_decl module_imports_map)
@@ -1384,10 +1387,10 @@ index e0bff63..25203aa 100644
            let (wps, tenv) = check_pats (pn,ilist) l tparams tenv xs' ps in
 diff --git a/tests/rust/assoc_type_projection.rs b/tests/rust/assoc_type_projection.rs
 new file mode 100644
-index 0000000..303e5cd
+index 0000000..755052c
 --- /dev/null
 +++ b/tests/rust/assoc_type_projection.rs
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,42 @@
 +// A struct whose field type is a projection of an associated type with an
 +// explicit or implicit Sized bound.
 +use std::cell::UnsafeCell;
@@ -1418,6 +1421,12 @@ index 0000000..303e5cd
 +pub struct Peeked<I: Iterator> {
 +    item: Option<I::Item>,
 +    iter: I,
++}
++
++// The same projection as the last field, which the sizedness check inspects.
++pub struct Yielded<I: Iterator> {
++    iter: I,
++    item: I::Item,
 +}
 +
 +pub fn smoke()
@@ -1905,10 +1914,10 @@ index ec62e86..8e40afe 100644
    refinement-checker loop_orig.rs loop_verified.rs
 diff --git a/tests/rust/self_in_ghost.rs b/tests/rust/self_in_ghost.rs
 new file mode 100644
-index 0000000..86c2157
+index 0000000..c947fc7
 --- /dev/null
 +++ b/tests/rust/self_in_ghost.rs
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,101 @@
 +// Ghost code in an inherent impl can refer to the impl's self type as Self.
 +pub struct Wrap<T> {
 +    x: T,
@@ -1978,6 +1987,34 @@ index 0000000..86c2157
 +    //@ req true;
 +    //@ ens true;
 +    {
++    }
++}
++
++// A self type that the translator cannot translate, here because of a char
++// const argument, also gets no alias.
++pub struct Tag<const C: char> {
++    x: u8,
++}
++
++impl Tag<'x'> {
++    pub fn untranslatable_self()
++    //@ req true;
++    //@ ens true;
++    {
++    }
++}
++
++// The aliases cannot clash with type names in the source.
++pub struct Self__0 {
++    x: u64,
++}
++
++impl Wrap<i8> {
++    pub fn source_name() -> usize
++    //@ req true;
++    //@ ens result == std::mem::size_of::<Self__0>();
++    {
++        std::mem::size_of::<Self__0>()
 +    }
 +}
 +
