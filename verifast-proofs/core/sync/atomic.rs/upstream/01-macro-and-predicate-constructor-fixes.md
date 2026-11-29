@@ -1,6 +1,8 @@
 # Rust: verify every macro expansion, and fix generic predicate constructor arguments
 
 Three small fixes, each with a regression test that fails on 26.10.
+The inference in `open` and `close` covers type and lifetime parameters, and
+does not depend on the order of the arguments.
 
 ## Contracts of macro-generated functions are silently dropped
 
@@ -42,7 +44,20 @@ before checking the arguments (`verifast1.ml`).
 Assertions already infer such arguments.
 
 **Change.** Without explicit type arguments, `open` and `close` create inference
-variables and resolve them from the arguments. A type argument that cannot be
-inferred is reported as such (`verifast.ml`).
+variables and resolve them from the arguments (`verifast.ml`):
+* Every argument is checked before any is evaluated. An argument whose type is
+  not yet known, such as `head(nil)`, therefore cannot fix a shared type
+  parameter before a later argument constrains it.
+* A lifetime parameter is bound to the named or `'static` lifetime at the same
+  position in the argument's type, for example `'a` in `r: &'a u8` from an
+  argument of type `&'b u8`. This is local to predicate constructors. Binding
+  inferred lifetimes generally in `unify_relaxed` instead breaks the existing
+  `safe_abstraction/linked_list` proof (`Unbound variable ''a_typeid'`).
+* A type argument that cannot be inferred is reported as such.
 
-**Test.** `tests/rust/pred_ctor_infer_targs.rs`.
+Explicit type arguments behave as before.
+
+**Test.** `tests/rust/pred_ctor_infer_targs.rs` covers a type parameter
+(`roundtrip`), a lifetime parameter (`lifetime_roundtrip`), argument order
+(`order_independent`) and a parameter that cannot be inferred
+(`not_inferable`).

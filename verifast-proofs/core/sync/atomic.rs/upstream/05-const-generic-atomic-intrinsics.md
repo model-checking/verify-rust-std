@@ -58,7 +58,8 @@ These are trusted specifications and deserve the closest review.
 It checks that a small Relaxed load works with a read fraction. It also checks
 that these fail with one: a store, an Acquire load, a 128-bit Relaxed load, and
 a load whose volatility is a parameter. These must be rejected:
-* `atomic_intrinsics_bad_ordering.rs`, a Release load;
+* `atomic_intrinsics_bad_ordering.rs`, a Release load, with full permission so
+  that the ordering is the only reason it fails;
 * `atomic_intrinsics_wide_ptr.rs`, a `?Sized` pointee;
 * `atomic_intrinsics_mismatched_operands.rs`, a `u32` delta on a `u16` slot;
 * `atomic_intrinsics_extrema_signedness.rs`, signed max on `u8`.

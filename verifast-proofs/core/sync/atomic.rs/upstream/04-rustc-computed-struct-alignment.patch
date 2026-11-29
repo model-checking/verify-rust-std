@@ -1,5 +1,5 @@
 diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
-index e55645c..942466f 100644
+index e55645c..04f596e 100644
 --- a/src/frontend/ast.ml
 +++ b/src/frontend/ast.ml
 @@ -1119,7 +1119,8 @@ and

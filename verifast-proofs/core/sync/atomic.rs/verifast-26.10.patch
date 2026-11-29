@@ -215,7 +215,7 @@ index a5d925d..7c8856d 100644
  
  mod mem {
 diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
-index e55645c..942466f 100644
+index e55645c..04f596e 100644
 --- a/src/frontend/ast.ml
 +++ b/src/frontend/ast.ml
 @@ -1119,7 +1119,8 @@ and
@@ -1159,7 +1159,7 @@ index 4e237a6..3a61385 100644
          @ ghost_decls
          @ List.map
 diff --git a/src/verifast.ml b/src/verifast.ml
-index 2b64679..9e9419f 100644
+index 2b64679..63fe29e 100644
 --- a/src/verifast.ml
 +++ b/src/verifast.ml
 @@ -172,6 +172,36 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
@@ -1195,7 +1195,7 @@ index 2b64679..9e9419f 100644
 +    | StructType (s1, ds), StructType (s2, as_) when s1 = s2 && List.length ds = List.length as_ ->
 +      List.iter2 (infer_predctor_lifetime_targs tpenv) ds as_
 +    | _ -> ()
-+  
++
    let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
      let l = stmt_loc s in
      if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;

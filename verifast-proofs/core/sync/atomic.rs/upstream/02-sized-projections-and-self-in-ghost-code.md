@@ -1,7 +1,5 @@
 # Rust: sized associated-type projections, and `Self` in inherent impls
 
-Stacked on patch 01.
-
 ## Sized associated-type projections
 
 `struct Atomic<T: AtomicPrimitive> { v: UnsafeCell<T::Storage> }` makes 26.10 stop
@@ -35,9 +33,17 @@ macro-generated impls, where the type has no other name in the macro body.
 **Change.** The exporter sends the impl's self type for functions in inherent
 impls (`isInherentImplFn`, `inherentImplSelfTy`). The translator declares a
 type alias for it, generic over the impl's parameters, and rewrites `Self` in
-that function's annotations to the alias. Trait methods are unchanged. The
-rewrite is textual, so an error inside an annotation that mentions `Self` is
-reported a few columns off. A parser-level alias would avoid that if preferred.
+that function's annotations to the alias. Trait methods are unchanged.
+* The rewrite leaves string literals, character literals and comments unchanged,
+  so `"Self"` in a contract keeps its meaning. `//@` and `/*@` are annotation
+  code, not comments.
+* A self type that ghost code cannot name, such as one with a lifetime
+  argument, gets no alias. The impl's methods verify as before, and ghost code
+  that uses `Self` there reports an unknown type.
+* The rewrite is textual, so an error inside an annotation that mentions `Self`
+  is reported a few columns off. A parser-level alias would avoid that if
+  preferred.
 
-**Test.** `tests/rust/self_in_ghost.rs`: concrete, generic and macro-generated
-impls, and a wrong size claim that must still fail.
+**Test.** `tests/rust/self_in_ghost.rs` covers concrete, generic and
+macro-generated impls, a wrong size claim that must still fail, `"Self"` in a
+string literal, and an impl of an enum with a lifetime argument.

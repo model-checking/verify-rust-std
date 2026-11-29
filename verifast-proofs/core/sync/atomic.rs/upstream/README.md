@@ -19,6 +19,16 @@ Each stage builds on its own, and VeriFast's Rust test suite
 (`tests/rust/testsuite.mysh`, which includes the refinement-checker suite)
 passes at every stage on Linux x86-64 with `nightly-2026-09-25`, on top of
 VeriFast master (`0a83dba`): 199, 201, 204, 205 and 210 commands, 0 failures.
+VeriFast's own CI (all test suites on Ubuntu 22.04 and 24.04 and on Windows)
+passes on the fork; macOS has not run there.
+
+The fork has two sets of branches with the same final trees:
+* `upstream/01-*` to `upstream/05-*`: one commit per patch, for pull requests
+  to `verifast/verifast`. A pull request from a fork can only target `master`,
+  so open them in order, each after the previous one merges, or open them
+  together and mark each as depending on the previous one.
+* `rust-atomic/01-*` to `rust-atomic/05-*`: the review history, with the fixes
+  for review findings as separate commits.
 
 The same series is open as stacked pull requests in the fork
 [taylorelley/verifast](https://github.com/taylorelley/verifast), on branches
@@ -28,3 +38,19 @@ The same series is open as stacked pull requests in the fork
 [#4](https://github.com/taylorelley/verifast/pull/4),
 [#5](https://github.com/taylorelley/verifast/pull/5) and
 [#6](https://github.com/taylorelley/verifast/pull/6).
+
+## Opening the pull requests
+
+For each patch, open a pull request from `taylorelley:upstream/NN-*` to
+`verifast/verifast:master`:
+
+* Title: the first line of the commit.
+* Description: `NN-*.md` without its heading. For patches 02 to 05, start with
+  "Depends on #<number of the previous pull request>; review only the last
+  commit." Until the previous one merges, the diff also shows the earlier
+  patches.
+* End with the testing summary above, and a note that AI coding tools assisted
+  with the changes.
+
+Open patch 01 first. It is self-contained and fixes a bug that silently skips
+contracts.
