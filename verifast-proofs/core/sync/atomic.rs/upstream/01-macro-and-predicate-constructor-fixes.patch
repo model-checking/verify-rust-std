@@ -73,7 +73,7 @@ index e0fcd7c..4c5ca4f 100644
      in_fn_body: bool,
      pub kind: GhostRangeKind,
 diff --git a/src/verifast.ml b/src/verifast.ml
-index 2b64679..5c77a50 100644
+index 2b64679..9e9419f 100644
 --- a/src/verifast.ml
 +++ b/src/verifast.ml
 @@ -172,6 +172,36 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
@@ -124,21 +124,34 @@ index 2b64679..5c77a50 100644
                match zip predctor_tparams targs with
                  Some bs -> bs
                | None -> static_error l "Incorrect number of type arguments" None
-@@ -1410,6 +1443,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -1408,14 +1441,29 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+               match zip pats0 ps1 with
+                 None -> static_error l "Incorrect number of predicate constructor arguments." None
                | Some bs ->
-                 bs |> List.map begin function
-                   (LitPat e, (x, t)) ->
-+                  if infer_targs then begin
-+                    let (_, actual) = check_expr (pn,ilist) tparams tenv e in
-+                    infer_predctor_lifetime_targs tpenv t actual
-+                  end;
-                   let t' = instantiate_type tpenv t in
-                   let w = check_expr_t (pn,ilist) tparams tenv e t' in
-                   let v = ev w in
-@@ -1417,6 +1454,14 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
-                 | _ -> static_error l "Predicate constructor arguments must be expressions." None
-                 end
-             in
+-                bs |> List.map begin function
+-                  (LitPat e, (x, t)) ->
+-                  let t' = instantiate_type tpenv t in
+-                  let w = check_expr_t (pn,ilist) tparams tenv e t' in
+-                  let v = ev w in
+-                  (x, prover_convert_term v t' t)
+-                | _ -> static_error l "Predicate constructor arguments must be expressions." None
+-                end
++                (* Check every argument before evaluating any, so that an inferred type
++                   argument is resolved by all arguments, whatever their order. *)
++                let checked =
++                  bs |> List.map begin function
++                    (LitPat e, (x, t)) ->
++                    if infer_targs then begin
++                      let (_, actual) = check_expr (pn,ilist) tparams tenv e in
++                      infer_predctor_lifetime_targs tpenv t actual
++                    end;
++                    let t' = instantiate_type tpenv t in
++                    (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
++                  | _ -> static_error l "Predicate constructor arguments must be expressions." None
++                  end
++                in
++                checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
++            in
 +            let tpenv =
 +              if not infer_targs then tpenv else
 +              tpenv |> List.map begin fun (x, tp) ->
@@ -146,11 +159,10 @@ index 2b64679..5c77a50 100644
 +                  InferredType _ -> static_error l ("Cannot infer type argument " ^ x ^ " of this predicate constructor; please supply the type arguments.") None
 +                | tp -> (x, tp)
 +              end
-+            in
+             in
              let targs_typeids = List.map (fun (x, tp) -> (x ^ "_typeid", typeid_of_core l env tp)) tpenv in
              let g_symb = mk_app funcsym (List.map snd targs_typeids @ List.map (fun (x, t) -> t) bs0) in
-             let ps2 = List.map (fun (x, t) -> (x, t, instantiate_type tpenv t)) ps2 in
-@@ -1751,9 +1796,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -1751,23 +1799,41 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                end
              | Some (PredCtorInfo (lpred, predctor_tparams, ps1, ps2, inputParamCount, body, funcsym)) ->
                reportUseSite DeclKind_Predicate lpred l;
@@ -164,21 +176,33 @@ index 2b64679..5c77a50 100644
                  | None -> static_error l "Incorrect number of type arguments" None
                in
                let bs0 =
-@@ -1762,6 +1810,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+                 match zip pats0 ps1 with
+                   None -> static_error l "Incorrect number of predicate constructor arguments." None
                  | Some bs ->
-                   bs |> List.map begin function
-                     (LitPat e, (x, t)) ->
-+                    if infer_targs then begin
-+                      let (_, actual) = check_expr (pn,ilist) tparams tenv e in
-+                      infer_predctor_lifetime_targs tpenv t actual
-+                    end;
-                     let t' = instantiate_type tpenv t in
-                     let w = check_expr_t (pn,ilist) tparams tenv e t' in
-                     let v = ev w in
-@@ -1769,6 +1821,14 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
-                   | _ -> static_error l "Predicate constructor arguments must be expressions." None
-                   end
-               in
+-                  bs |> List.map begin function
+-                    (LitPat e, (x, t)) ->
+-                    let t' = instantiate_type tpenv t in
+-                    let w = check_expr_t (pn,ilist) tparams tenv e t' in
+-                    let v = ev w in
+-                    (x, prover_convert_term v t' t)
+-                  | _ -> static_error l "Predicate constructor arguments must be expressions." None
+-                  end
++                  (* Check every argument before evaluating any, so that an inferred type
++                     argument is resolved by all arguments, whatever their order. *)
++                  let checked =
++                    bs |> List.map begin function
++                      (LitPat e, (x, t)) ->
++                      if infer_targs then begin
++                        let (_, actual) = check_expr (pn,ilist) tparams tenv e in
++                        infer_predctor_lifetime_targs tpenv t actual
++                      end;
++                      let t' = instantiate_type tpenv t in
++                      (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
++                    | _ -> static_error l "Predicate constructor arguments must be expressions." None
++                    end
++                  in
++                  checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
++              in
 +              let tpenv =
 +                if not infer_targs then tpenv else
 +                tpenv |> List.map begin fun (x, tp) ->
@@ -186,10 +210,9 @@ index 2b64679..5c77a50 100644
 +                    InferredType _ -> static_error l ("Cannot infer type argument " ^ x ^ " of this predicate constructor; please supply the type arguments.") None
 +                  | tp -> (x, tp)
 +                end
-+              in
+               in
                let targs_typeids = List.map (fun (x, tp) -> (x ^ "_typeid", typeid_of_core l env tp)) tpenv in
                let g_symb = mk_app funcsym (List.map snd targs_typeids @ List.map (fun (x, t) -> t) bs0) in
-               (lpred, [], tpenv, ps2, targs_typeids @ bs0, (g_symb, false), body, [], inputParamCount)
 diff --git a/src/verifast1.ml b/src/verifast1.ml
 index e0bff63..18dda06 100644
 --- a/src/verifast1.ml
@@ -269,10 +292,10 @@ index 0000000..9bf4b33
 +fn main() {}
 diff --git a/tests/rust/pred_ctor_infer_targs.rs b/tests/rust/pred_ctor_infer_targs.rs
 new file mode 100644
-index 0000000..6d4b34c
+index 0000000..f1cad54
 --- /dev/null
 +++ b/tests/rust/pred_ctor_infer_targs.rs
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,50 @@
 +// The type arguments of a generic predicate constructor are inferred from its
 +// arguments in open and close statements.
 +/*@
@@ -298,6 +321,18 @@ index 0000000..6d4b34c
 +{
 +    close borrowed(r)();
 +    open borrowed(r)();
++}
++
++// The arguments are all checked before any is evaluated, so the order of the
++// arguments does not affect inference: T is u16, not the type of head(nil).
++pred_ctor selected<T>(x: T, p: *T)() = true;
++
++lem order_independent(p: *u16)
++    req true;
++    ens true;
++{
++    close selected(head(nil), p)();
++    open selected(head(nil), p)();
 +}
 +
 +lem not_inferable()
