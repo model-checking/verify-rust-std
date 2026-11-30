@@ -5,7 +5,7 @@ proof_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 target=${1:-"$proof_dir/full/source/atomic.rs"}
 mkdir -p "$proof_dir/check-logs"
 cmp "$target" "$proof_dir/full/source/atomic.rs"
-test "$(rg -c '^[[:space:]]*#\[rustc_diagnostic_item = ' "$target")" = 4
+test "$(grep -Ec '^[[:space:]]*#\[rustc_diagnostic_item = ' "$target")" = 4
 sed '/^[[:space:]]*#\[rustc_diagnostic_item = /d' "$target" > "$proof_dir/check-logs/normalized-source.rs"
 cmp "$proof_dir/check-logs/normalized-source.rs" "$proof_dir/full/base/atomic.rs"
 rm "$proof_dir/check-logs/normalized-source.rs"

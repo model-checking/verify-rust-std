@@ -15,30 +15,30 @@ for case_name in const_type shared_wrapper; do
         exit 1
     fi
 done
-rg -q 'const-argument type clauses have different types' "$logs/tool-const_type-negative.log"
-rg -q 'return values.*are not equal' "$logs/tool-shared_wrapper-negative.log"
+grep -Eq 'const-argument type clauses have different types' "$logs/tool-const_type-negative.log"
+grep -Eq 'return values.*are not equal' "$logs/tool-shared_wrapper-negative.log"
 for mutation in order volatile; do
     if "$refinement" "$tests/structured_original.rs" "$tests/structured_bad_$mutation.rs" > "$logs/tool-structured-$mutation.log" 2>&1; then
         echo "ERROR: changed intrinsic $mutation was accepted." >&2
         exit 1
     fi
-    rg -q 'not equal|mismatch|different|cannot be unified' "$logs/tool-structured-$mutation.log"
+    grep -Eq 'not equal|mismatch|different|cannot be unified' "$logs/tool-structured-$mutation.log"
 done
 "$verifier" -skip_specless_fns "$tests/projection_sized.rs" > "$logs/tool-sized-positive.log" 2>&1
 if "$verifier" -skip_specless_fns "$tests/projection_sized_bad.rs" > "$logs/tool-sized-negative.log" 2>&1; then
     echo 'ERROR: the false Sized projection result was accepted.' >&2
     exit 1
 fi
-rg -q 'Cannot prove condition' "$logs/tool-sized-negative.log"
+grep -Eq 'Cannot prove condition' "$logs/tool-sized-negative.log"
 if "$verifier" -skip_specless_fns "$tests/projection_unsized.rs" > "$logs/tool-unsized.log" 2>&1; then
     echo 'ERROR: an unsupported unsized projection was silently accepted.' >&2
     exit 1
 fi
-rg -q 'sizedness_of_type: TODO: projection types' "$logs/tool-unsized.log"
+grep -Eq 'sizedness_of_type: TODO: projection types' "$logs/tool-unsized.log"
 "$verifier" -skip_specless_fns "$tests/ghost_type_infer.rs" > "$logs/tool-ghost-positive.log" 2>&1
 if "$verifier" -skip_specless_fns "$tests/ghost_type_wrong.rs" > "$logs/tool-ghost-negative.log" 2>&1; then
     echo 'ERROR: the incorrect explicit ghost type was accepted.' >&2
     exit 1
 fi
-rg -q 'Type mismatch|type mismatch' "$logs/tool-ghost-negative.log"
+grep -Eq 'Type mismatch|type mismatch' "$logs/tool-ghost-negative.log"
 echo 'Verifier repair regressions passed.'
