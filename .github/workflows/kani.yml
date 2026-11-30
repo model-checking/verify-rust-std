@@ -419,12 +419,18 @@ jobs:
           {
             python3 scripts/kani-std-analysis/autoharness_report.py comment coverage results.json \
               ${BASE_COVERAGE:+--base-coverage "$BASE_COVERAGE"} ${BASE_RUN:+--base-results base/results.json} \
-              ${BASE_STAMP:+--base-stamp "$BASE_STAMP"} \
+              ${BASE_STAMP:+--base-stamp "$BASE_STAMP"} ${BASE_RUN:+--status-url "$RUNS_URL/$BASE_RUN"} \
               || echo "Could not summarize the autoharness results."
             echo
             echo "Results of [run ${{ github.run_id }}]($RUNS_URL/${{ github.run_id }}) on ${{ matrix.os }} for commit ${{ github.event.pull_request.head.sha || github.sha }}${BASE_RUN:+, compared with [run $BASE_RUN on main]($RUNS_URL/$BASE_RUN)}."
           } > summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          # Where the code of this run stands, and why functions have no harness: in the job
+          # summary only, not in the comment. Once: the analyzer output is the same on both.
+          if [ "${{ matrix.os }}" = ubuntu-latest ]; then
+            { echo; python3 scripts/kani-std-analysis/autoharness_report.py status coverage results.json \
+                || echo "Could not summarize where this run stands."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload summary
         uses: actions/upload-artifact@v4
