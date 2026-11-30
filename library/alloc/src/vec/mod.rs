@@ -104,12 +104,16 @@ use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 #[cfg(not(no_global_oom_handling))]
 use core::iter;
+#[cfg(kani)]
+use core::kani;
 use core::marker::{Destruct, Freeze, PhantomData};
 use core::mem::{self, Assume, ManuallyDrop, MaybeUninit, SizedTypeProperties, TransmuteFrom};
 use core::ops::{self, Index, IndexMut, Range, RangeBounds};
 use core::ptr::{self, NonNull};
 use core::slice::{self, SliceIndex};
 use core::{cmp, fmt, hint, intrinsics, ub_checks};
+
+use safety::{ensures, requires};
 
 #[stable(feature = "extract_if", since = "1.87.0")]
 pub use self::extract_if::ExtractIf;
@@ -164,6 +168,35 @@ use self::spec_from_elem::SpecFromElem;
 
 #[cfg(not(no_global_oom_handling))]
 mod spec_from_elem;
+
+#[cfg(all(kani, not(no_global_oom_handling)))]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_ch23;
+
+/// Kani-only: documented `Vec` raw-parts layout invariants (see module docs).
+/// Checks `length <= capacity`, non-null and alignment of `ptr`, `Layout::array::<T>(capacity)`
+/// fitting within `isize::MAX` bytes, and remaining in-bounds byte extent equal to
+/// `capacity * size_of::<T>()` (an approximation available via Kani's memory predicates:
+/// it rejects over-allocated blocks allowed by custom allocators, cannot independently verify
+/// base-offset-0 or allocator provenance without CBMC object-base APIs, and leaves element
+/// initialization as a caller obligation).
+#[cfg(kani)]
+fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
+    length <= capacity
+        && !ptr.is_null()
+        && ptr.is_aligned()
+        && (T::IS_ZST || crate::alloc::Layout::array::<T>(capacity).is_ok())
+        && ub_checks::can_write(ptr::slice_from_raw_parts_mut(ptr, capacity))
+        && (T::IS_ZST
+            || capacity == 0
+            || (kani::mem::is_inbounds(ptr::slice_from_raw_parts(
+                ptr as *const u8,
+                capacity * mem::size_of::<T>(),
+            )) && !kani::mem::is_inbounds(ptr::slice_from_raw_parts(
+                ptr as *const u8,
+                capacity * mem::size_of::<T>() + 1,
+            ))))
+}
 
 #[cfg(not(no_global_oom_handling))]
 use self::set_len_on_drop::SetLenOnDrop;
@@ -629,6 +662,8 @@ impl<T> Vec<T> {
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(vec_parts_valid(ptr, length, capacity))]
+    #[ensures(|result| result.len() == length && result.as_ptr() == ptr as *const T && result.capacity() == if T::IS_ZST { usize::MAX } else { capacity })]
     pub const unsafe fn from_raw_parts(ptr: *mut T, length: usize, capacity: usize) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_raw_parts_in(ptr, length, capacity, Global) }
@@ -709,6 +744,8 @@ impl<T> Vec<T> {
     #[inline]
     #[stable(feature = "box_vec_non_null", since = "1.99.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(vec_parts_valid(ptr.as_ptr(), length, capacity))]
+    #[ensures(|result| result.len() == length && result.as_ptr() == ptr.as_ptr() as *const T && result.capacity() == if T::IS_ZST { usize::MAX } else { capacity })]
     pub const unsafe fn from_parts(ptr: NonNull<T>, length: usize, capacity: usize) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_parts_in(ptr, length, capacity, Global) }
@@ -1222,6 +1259,8 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(vec_parts_valid(ptr.as_ptr(), length, capacity))]
+    #[ensures(|result| result.len() == length && result.as_ptr() == ptr.as_ptr() as *const T && result.capacity() == if T::IS_ZST { usize::MAX } else { capacity })]
     pub const unsafe fn from_parts_in(
         ptr: NonNull<T>,
         length: usize,
@@ -2142,6 +2181,16 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(new_len <= self.capacity())]
+    #[requires(
+        new_len <= self.len
+            || ub_checks::can_dereference(ptr::slice_from_raw_parts(
+                self.as_ptr().wrapping_add(self.len),
+                new_len - self.len,
+            ))
+    )]
+    #[cfg_attr(kani, kani::modifies(&self.len))]
+    #[ensures(|_| self.len() == new_len)]
     pub const unsafe fn set_len(&mut self, new_len: usize) {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
@@ -2498,6 +2547,11 @@ impl<T, A: Allocator> Vec<T, A> {
         }
 
         let mut read = 0;
+        #[cfg_attr(kani, kani::loop_invariant(read < original_len))]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(&read, ptr::slice_from_raw_parts(self.as_ptr(), original_len))
+        )]
         loop {
             // SAFETY: read < original_len
             let cur = unsafe { self.get_unchecked_mut(read) };
@@ -2517,6 +2571,15 @@ impl<T, A: Allocator> Vec<T, A> {
         // SAFETY: previous `read` is always less than original_len.
         unsafe { ptr::drop_in_place(&mut *g.v.as_mut_ptr().add(read)) };
 
+        #[cfg_attr(kani, kani::loop_invariant(g.write < g.read && g.read <= g.original_len))]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(
+                &g.read,
+                &g.write,
+                ptr::slice_from_raw_parts(g.v.as_ptr(), g.original_len),
+            )
+        )]
         while g.read < g.original_len {
             // SAFETY: `read` is always less than original_len.
             let cur = unsafe { &mut *g.v.as_mut_ptr().add(g.read) };
@@ -2713,6 +2776,14 @@ impl<T, A: Allocator> Vec<T, A> {
         // And avoids any memory writes if we don't need to remove anything.
         let mut first_duplicate_idx: usize = 1;
         let start = self.as_mut_ptr();
+        #[cfg_attr(
+            kani,
+            kani::loop_invariant(1 <= first_duplicate_idx && first_duplicate_idx <= len)
+        )]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(&first_duplicate_idx, ptr::slice_from_raw_parts(start, len))
+        )]
         while first_duplicate_idx != len {
             let found_duplicate = {
                 // SAFETY: first_duplicate always in range [1..len).
@@ -2817,6 +2888,18 @@ impl<T, A: Allocator> Vec<T, A> {
         // SAFETY: Because of the invariant, read_ptr, prev_ptr and write_ptr
         // are always in-bounds and read_ptr never aliases prev_ptr
         unsafe {
+            #[cfg_attr(
+                kani,
+                kani::loop_invariant(1 <= gap.write && gap.write < gap.read && gap.read <= len)
+            )]
+            #[cfg_attr(
+                kani,
+                kani::loop_modifies(
+                    &gap.read,
+                    &gap.write,
+                    ptr::slice_from_raw_parts(start, len),
+                )
+            )]
             while gap.read < len {
                 let read_ptr = start.add(gap.read);
                 let prev_ptr = start.add(gap.write.wrapping_sub(1));
@@ -3442,6 +3525,8 @@ impl<T, A: Allocator> Vec<T, A> {
     /// Safety: changing returned .2 (&mut usize) is considered the same as calling `.set_len(_)`.
     ///
     /// This method provides unique access to all vec parts at once in `extend_from_within`.
+    #[requires(self.len <= self.buf.capacity())]
+    #[ensures(|result| result.0.len() == *result.2 && result.0.len() + result.1.len() == old(self.capacity()))]
     const unsafe fn split_at_spare_mut_with_len(
         &mut self,
     ) -> (&mut [T], &mut [MaybeUninit<T>], &mut usize) {
@@ -4051,6 +4136,18 @@ impl<T: Clone, A: Allocator> ExtendFromWithinSpec for Vec<T, A> {
 
 #[cfg(not(no_global_oom_handling))]
 impl<T: TrivialClone, A: Allocator> ExtendFromWithinSpec for Vec<T, A> {
+    #[requires(src.start <= src.end && src.end <= self.len())]
+    #[requires(src.end - src.start <= self.capacity() - self.len())]
+    #[ensures(|_| self.len() == old(self.len()) + old(src.end - src.start))]
+    #[ensures(|_| self.capacity() == old(self.capacity()))]
+    #[ensures(|_| self.as_ptr() == old(self.as_ptr()))]
+    #[cfg_attr(
+        kani,
+        kani::modifies(
+            &self.len,
+            ptr::slice_from_raw_parts(self.as_ptr().wrapping_add(self.len()), src.end - src.start),
+        )
+    )]
     unsafe fn spec_extend_from_within(&mut self, src: Range<usize>) {
         let count = src.len();
         {
