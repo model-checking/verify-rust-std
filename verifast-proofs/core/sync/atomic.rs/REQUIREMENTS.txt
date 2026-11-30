@@ -1,0 +1,99 @@
+Challenge 7 requirements and evidence — 2026-11-30
+
+Status: proof candidate for independent review; not accepted or awarded.
+Target source SHA256: 60c50aa6126e1204c8533c92ce2cc17bd1e4b0d99cee1fe22cebb8f72e68f816
+
+PART 1 — REQUIRED FROM_PTR METHODS
+All 12 named methods have checked bodies and safety preconditions. The generic
+pointer proof accepts arbitrary stored pointer values without dereferencing
+them. Pointee sizes 0, 1, 2, 4 and 3 are explicitly instantiated in compiler
+layout checks. Extra isize/usize methods bring checked from_ptr instances to
+14. Borrowed storage must be initialized, aligned, and live for the reference
+lifetime, with atomic permissions excluding conflicting non-atomic access.
+Evidence: full/verified/atomic.rs; full/shared/atomic_views_shared.rs;
+full/layout/lib.rs; coverage.json; check-logs/verified.log; checks/clients.rs.
+Controls: missing storage permission, escaping lifetime, invalid bool value.
+Boundary: upstream separation-logic storage/lifetime primitives and the
+Atomic<T> shared interpretation; this is not a full owned-API proof.
+
+PART 2 — REQUIRED UNSAFE HELPER BODIES
+Every one of the 14 listed bodies is checked, plus atomic_min (which Part 3
+also lists). Store/load are generic in VOLATILE. All legal ordering branches
+and all panic branches are checked. No target helper is assumed correct.
+Evidence: coverage.json; check-logs/verified.log (690 source locations).
+Controls: raw write, invalid value/type/operand/signedness, uninitialized
+read, fractional initialization, use of volatile-only cases with false flag.
+Boundary: contracts for the compiler intrinsics called by the helpers.
+Arithmetic/bitwise contracts use an unrestricted value invariant; composing
+all public safe methods with restricted invariants is not established here.
+
+PART 3 — INTRINSIC SAFETY CONTRACTS
+91 adapters specify the listed operation/order combinations using the current
+const-generic intrinsics. Type guards require appropriate scalar types,
+operand types and signedness. Trusted contracts encode storage permissions,
+alignment, initialized values, invariant preservation, and no unwinding.
+Evidence: full/shared/atomic_intrinsics.rs; intrinsic-manifest.json;
+557 concrete compiler instantiations in full/intrinsic-codegen-probe.rs.
+Boundary: intrinsic bodies are intentionally trusted specifications, not
+verified compiler implementations. The thin-pointer type fact is trusted.
+
+VOLATILE OPERATIONS IN THE CURRENT TARGET
+Ordinary allocation reads/stores follow atomic permissions. Exclusive
+volatile stores can initialize storage. Runtime MMIO has single-use typed,
+address-indexed permissions and device-protocol postconditions. Three callers
+check reads, writes, and a read-then-write protocol preserving ordinary memory.
+Six MMIO negative controls reject missing or reused permission, wrong width,
+misalignment, and nonvolatile use. No device permission is fabricated.
+Device permissions require nontrapping access, following the explicit Safety
+sections despite looser wording in the included volatile-operation overview.
+Boundary: actual hardware semantics and compatibility of concurrent device
+access must be justified by a separate device model; no device is verified.
+The runtime-only MMIO interpretation is false during constant evaluation.
+
+REQUIRED UNDEFINED-BEHAVIOR CATEGORIES
+Data races: fractional atomic permissions preserve the invariant; full
+ordinary ownership is unavailable during shared borrowing. The upstream
+atomic mask discipline excludes conflicting mixed-size accesses. The raw-write
+control fails. This is symbolic reasoning, not thread-schedule enumeration.
+Dangling/misaligned access: lifetime/storage permissions and atomic alignment
+are required. Negative lifetime and MMIO-alignment controls fail.
+Uninitialized reads: initialized atomic storage or a valid device read is
+required. The uninitialized-read control fails; exclusive initialization is
+checked in 13 callers.
+Invalid values: Rust primitive validity plus the bool 0/1 invariant; stored
+raw pointer payloads need not designate live memory. A store of 2 through the
+bool representation is rejected.
+Intrinsic UB: legal type/order/storage requirements at every adapter call.
+All these claims depend on the trusted model described in TRUSTED-MODEL.txt.
+
+OPTIONAL PANIC CONTRACTS
+The helpers retain exact invalid-order conditions on unwinding. Contracts
+for every public safe abstraction preventing panic are not supplied. The
+challenge explicitly labels that additional public-API work optional.
+
+GENERAL SUBMISSION REQUIREMENTS
+Automated checks: run_checks.sh and repository integration prepared and
+checked locally. 30 symbolic callers (2,238 source locations), 16 atomic
+negative controls, macro coverage controls, tool regressions, refinement,
+41 layout assertions and compiler probes pass on macOS ARM64 and the
+AArch64 Linux target using both macOS-built and Linux-built tools.
+No runtime change: exact source guard and full-module refinement pass;
+normalization removes only four duplicate diagnostic-item attributes. Four
+external safety inputs are guarded too, with a changed-input rejection control.
+Approved tool: VeriFast is already integrated, but the local repairs are not
+an approved upstream release and need independent review.
+Linux build: the exact source-build recipe and full repository runner pass in
+an x86-64 Ubuntu 24.04.5 guest under QEMU TCG on the ARM64 Mac. The Linux ELF
+tools check the AArch64 Linux target. The Linux fork CI passes too:
+https://github.com/jgabel27/verify-rust-std/actions/runs/46502372523
+Build logs, input hashes and per-check logs are enclosed. Upstream PR checks
+remain subject to maintainer approval.
+Rights/credit: upstream licenses and attribution enclosed; submission rights
+and participant eligibility remain the submitter's responsibility.
+PR/committee: draft https://github.com/model-checking/verify-rust-std/pull/803
+is published; no committee acceptance or award is claimed. The tool repairs
+are proposed in https://github.com/verifast/verifast/pull/1065.
+
+Primary criteria:
+https://github.com/model-checking/verify-rust-std/blob/main/doc/src/challenges/0007-atomic-types.md
+https://github.com/model-checking/verify-rust-std/blob/main/doc/src/general-rules.md
