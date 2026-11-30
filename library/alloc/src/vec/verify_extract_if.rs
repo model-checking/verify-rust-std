@@ -24,7 +24,8 @@ use crate::vec::verify_iter_spec::{
 /// and arbitrary iteration counts is additionally proved in VeriFast under
 /// `verifast-proofs/alloc/vec/extract_if.rs/` (`verifast` + `refinement-checker`),
 /// complementing this Kani inductive-step + concrete-layout harness (a mechanized
-/// Kani `#[loop_invariant]` on `ExtractIf::next` is blocked by `kani#5071`).
+/// Kani `#[loop_invariant]` on `ExtractIf::next` is blocked by the open
+/// `#[loop_invariant]` support PR `kani#5071`).
 fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool) {
     let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
     let (fill, m1, m2) = markers_for::<T>();
@@ -348,12 +349,16 @@ fn check_extract_if_drop<T: Shape>() {
 }
 
 /// Concrete-size content witness for `ExtractIf::drop` verifying exact
-/// element preservation across the overlapping `ptr::copy` hole-close
-/// (`cap = 5, old_len = 5, idx = 3, del = 2`, zero `write_bytes` so padding
-/// stays genuinely uninitialized).
+/// element preservation across BOTH the adjacent (`[3..5) -> [1..3)`,
+/// `cap = 5, old_len = 5, idx = 3, del = 2`) and genuinely overlapping
+/// (`[2..5) -> [1..4)`, `cap = 5, old_len = 5, idx = 2, del = 1`, `count = 3 > del = 1`)
+/// `ptr::copy` hole-close paths (zero `write_bytes` so padding stays genuinely
+/// uninitialized; unbounded overlapping `ptr::copy` is also proved in VeriFast).
 fn check_extract_if_drop_witness<T: Shape>() {
     let (b0, b1, b2) = markers_for::<T>();
+    let b3 = T::any_distinct_three(b0, b1, b2);
     let layout = crate::alloc::Layout::array::<T>(5).unwrap();
+    // Case 1: adjacent copy (`[3..5) -> [1..3)`, `del = 2 == count`).
     // SAFETY: `5 * size_of::<T>() > 0` (only instantiated on non-ZST types).
     let p = unsafe { crate::alloc::alloc(layout) };
     kani::assume(!p.is_null());
@@ -382,6 +387,38 @@ fn check_extract_if_drop_witness<T: Shape>() {
         assert!(tag_matches(v.as_ptr().add(2), b2));
     }
     finish::<T, _>(v);
+
+    // Case 2: genuinely overlapping copy (`[2..5) -> [1..4)`, `count = 3 > del = 1`).
+    // SAFETY: `5 * size_of::<T>() > 0`.
+    let p2 = unsafe { crate::alloc::alloc(layout) };
+    kani::assume(!p2.is_null());
+    let typed2: *mut T = p2.cast::<T>();
+    // SAFETY: Slot 0 (retained) and 2..5 (tail) initialized via typed write;
+    // hole slot 1 remains genuinely uninitialized.
+    unsafe {
+        mark(typed2, b0);
+        mark(typed2.add(2), b1);
+        mark(typed2.add(3), b2);
+        mark(typed2.add(4), b3);
+    }
+    // SAFETY: `typed2` came from `alloc` with `layout`; `len == 0` matches `ExtractIf::new`.
+    let mut v2 = unsafe { Vec::from_raw_parts(typed2, 0, 5) };
+    reset_drops();
+    {
+        let ei2 =
+            ExtractIf { vec: &mut v2, idx: 2, end: 3, del: 1, old_len: 5, pred: |_: &mut T| false };
+        drop(ei2);
+    }
+    assert!(drops() == 0);
+    assert!(v2.len() == 4 && v2.capacity() == 5);
+    // SAFETY: `0..4` are live after `ExtractIf::drop` shifted `[2..5)` onto `[1..4)`.
+    unsafe {
+        assert!(tag_matches(v2.as_ptr(), b0));
+        assert!(tag_matches(v2.as_ptr().add(1), b1));
+        assert!(tag_matches(v2.as_ptr().add(2), b2));
+        assert!(tag_matches(v2.as_ptr().add(3), b3));
+    }
+    finish::<T, _>(v2);
 }
 
 #[kani::proof]

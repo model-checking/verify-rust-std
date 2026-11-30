@@ -266,12 +266,13 @@ unsafe impl<T: Send, A: Allocator + Send> Send for IntoIter<T, A> {}
 unsafe impl<T: Sync, A: Allocator + Sync> Sync for IntoIter<T, A> {}
 
 // Loop-invariant predicates for `IntoIter::fold` and `IntoIter::try_fold`.
-// Marked `#[inline(always)]` and written with pure intrinsics rather than
-// method calls (e.g. `NonNull::as_ptr` / `pointer::addr`) so CBMC evaluates
-// them inline as side-effect-free loop-contract expressions
-// (https://github.com/model-checking/kani/issues/4796).
-// `self.alloc` is omitted because `ManuallyDrop<A>` is not `Copy`; harnesses
-// instantiate `A = TrackAlloc`, a ZST carrying no runtime state.
+// Marked `#[inline(always)]` and written with pure intrinsics and `const { ... }`
+// blocks rather than method calls (e.g. `NonNull::as_ptr` / `pointer::addr` /
+// non-const `mem::size_of`) so Kani's loop-contract lowering evaluates them
+// inline as side-effect-free CBMC expressions without emitting nondeterministic
+// helper calls (https://github.com/model-checking/kani/issues/4796).
+// `self.alloc` is untouched by either loop and is preserved across loop
+// contracts (verified with both `TrackAlloc` and non-ZST `StatefulAlloc`).
 #[cfg(kani)]
 #[inline(always)]
 fn kani_into_iter_zst_inv<T>(
@@ -349,7 +350,7 @@ fn kani_into_iter_non_zst_inv<T>(
     };
     let diff = core::intrinsics::wrapping_sub(ptr_a, eptr_a);
     let span = core::intrinsics::wrapping_sub(end_a, eptr_a);
-    let sz = core::mem::size_of::<T>();
+    let sz = const { core::mem::size_of::<T>() };
     let aligned = if const { core::mem::size_of::<T>().is_power_of_two() } {
         (diff & core::intrinsics::wrapping_sub(sz, 1)) == 0
     } else {
@@ -375,7 +376,7 @@ fn kani_into_iter_non_zst_inv<T>(
             }
         };
         let low_mask = core::intrinsics::wrapping_sub(1usize << tz, 1);
-        (diff & low_mask) == 0 && (diff >> tz).wrapping_mul(odd_inv) <= max_q
+        (diff & low_mask) == 0 && core::intrinsics::wrapping_mul(diff >> tz, odd_inv) <= max_q
     };
     // SAFETY: `arith_offset` is wrapping (non-UB) pointer arithmetic; short-circuiting after
     // `diff <= span && aligned` additionally guarantees `diff` stays within `[entry_ptr, end]`.

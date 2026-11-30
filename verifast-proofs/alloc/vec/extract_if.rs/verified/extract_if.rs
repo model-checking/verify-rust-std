@@ -6,6 +6,7 @@ use crate::alloc::{Allocator, Global};
 
 //@ use std::alloc::{Allocator, Global};
 //@ use std::option::{Option, Option::None, Option::Some};
+//@ use raw_vec::{RawVec, RawVec_inv, RawVec_send_, RawVec_share_, share_RawVec, end_share_RawVec, init_ref_RawVec_};
 
 /// An iterator which uses a closure to determine if an element should be removed.
 ///
@@ -59,18 +60,16 @@ pred_ctor ExtractIf_fbc<T, A>(
             <Vec<T, A>>.own(t, v),
         some(p) =>
             struct_Vec_padding::<T, A>(vec) &*&
-            (*vec).ptr |-> ?buf &*&
-            (*vec).cap |-> ?cap &*&
+            (*vec).buf |-> ?rv &*&
             (*vec).len |-> 0 &*&
-            (*vec).alloc |-> ?a &*&
-            <A>.own(t, a) &*&
-            Vec_alloc_handle(buf as usize, cap * std::mem::size_of::<T>()) &*&
-            0 <= snd(p) &*& snd(p) <= fst(p) &*& fst(p) <= end &*& end <= old_len &*& old_len <= cap &*& cap * std::mem::size_of::<T>() <= isize::MAX &*&
+            RawVec(t, rv, ?alloc_id, ?buf, ?cap) &*&
+            0 <= snd(p) &*& snd(p) <= fst(p) &*& fst(p) <= end &*& end <= old_len &*& old_len <= cap &*&
+            cap * std::mem::size_of::<T>() <= isize::MAX &*&
             0 <= buf as usize &*& buf as usize % std::mem::align_of::<T>() == 0 &*&
-            buf[..fst(p) - snd(p)] |-> ?retained &*& foreach(retained, own::<T>(t)) &*&
-            buf[fst(p) - snd(p)..fst(p)] |-> _ &*&
-            buf[fst(p)..old_len] |-> ?tail &*& foreach(tail, own::<T>(t)) &*&
-            buf[old_len..cap] |-> _
+            array_at_lft(alloc_id.lft, buf, fst(p) - snd(p), ?retained) &*& foreach(retained, own::<T>(t)) &*&
+            array_at_lft_(alloc_id.lft, buf + (fst(p) - snd(p)), snd(p), _) &*&
+            array_at_lft(alloc_id.lft, buf + fst(p), old_len - fst(p), ?tail) &*& foreach(tail, own::<T>(t)) &*&
+            array_at_lft_(alloc_id.lft, buf + old_len, cap - old_len, _)
     };
 
 pred<'a, T, F, A> <ExtractIf<'a, T, F, A>>.own(t, ex) =
@@ -114,10 +113,11 @@ lem ExtractIf_fbc_send<T, A>(t0: thread_id_t, t1: thread_id_t, vec: *Vec<T, A>, 
     assert [1/2]ghost_cell(id, ?state);
     match state {
         none => {
-            Send::send::<Vec<T, A>>(t0, t1, *vec);
+            assert *vec |-> ?v;
+            Send::send::<Vec<T, A>>(t0, t1, v);
         }
         some(p) => {
-            Send::send::<A>(t0, t1, (*vec).alloc);
+            RawVec_send_::<T, A>(t1);
             foreach_own_send::<T>(t0, t1);
             foreach_own_send::<T>(t0, t1);
         }
@@ -276,12 +276,30 @@ lem u8s_bytes_to_array<T>(p: *T, vs: list<T>)
     }
 }
 
+lem array__map_some_to_array<T>(p: *T, vs: list<T>)
+    req p[..length(vs)] |-?-> map(some, vs);
+    ens p[..length(vs)] |-> vs;
+{
+    match vs {
+        nil => {
+            open array_::<T>(p, 0, nil);
+            close array::<T>(p, 0, nil);
+        }
+        cons(v, vs0) => {
+            open array_::<T>(p, length(vs), _);
+            array__map_some_to_array::<T>(p + 1, vs0);
+            close array::<T>(p, length(vs), vs);
+        }
+    }
+}
+
 // Connecting base lemma (called directly by `ExtractIf::new`): splits `buf[..old_len]`
 // at `start` after `vec.set_len(0)` to establish `ExtractIf_fbc` in state
 // `some(pair(start, 0))` for all `T` (including ZSTs with `cap == usize::MAX`).
 lem ExtractIf_init_from_vec_buffer<T, A>(
     t: thread_id_t,
     vec: *Vec<T, A>,
+    alloc_id: std::alloc::alloc_id_t,
     buf: *T,
     start: usize,
     end: usize,
@@ -292,23 +310,20 @@ lem ExtractIf_init_from_vec_buffer<T, A>(
         type_interp::<A>() &*&
         type_interp::<Vec<T, A>>() &*&
         struct_Vec_padding::<T, A>(vec) &*&
-        (*vec).ptr |-> buf &*&
-        (*vec).cap |-> cap &*&
+        (*vec).buf |-> ?rv &*&
         (*vec).len |-> 0 &*&
-        (*vec).alloc |-> ?a &*&
-        <A>.own(t, a) &*&
-        Vec_alloc_handle(buf as usize, cap * std::mem::size_of::<T>()) &*&
+        RawVec(t, rv, alloc_id, buf, cap) &*&
         0 <= start &*& start <= end &*& end <= old_len &*& old_len <= cap &*&
         cap * std::mem::size_of::<T>() <= isize::MAX &*&
         0 <= buf as usize &*& buf as usize % std::mem::align_of::<T>() == 0 &*&
-        buf[..old_len] |-> ?elems &*& foreach(elems, own::<T>(t)) &*&
-        buf[old_len..cap] |-> _;
+        array_at_lft(alloc_id.lft, buf, old_len, ?elems) &*& foreach(elems, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, buf + old_len, cap - old_len, _);
     ens [1/2]ghost_cell::<option<pair<usize, usize>>>(result, some(pair(start, 0))) &*&
         ExtractIf_fbc::<T, A>(t, vec, result, end, old_len)();
 {
-    array_split::<T>(buf, start);
+    array_at_lft_split::<T>(buf, start);
     foreach_split(elems, own::<T>(t), start);
-    close array_::<T>(buf + start, 0, nil);
+    close array_at_lft_::<T>(alloc_id.lft, buf + start, 0, nil);
     let id = create_ghost_cell::<option<pair<usize, usize>>>(some(pair(start, 0)));
     close ExtractIf_fbc::<T, A>(t, vec, id, end, old_len)();
     return id;
@@ -337,20 +352,22 @@ lem ExtractIf_fbc_restore_vec<T, A>(
             close_full_borrow_content::<Vec<T, A>>(t, vec);
         }
         some(p) => {
-            assert (*vec).ptr |-> ?buf &*& (*vec).cap |-> ?cap &*& (*vec).len |-> 0 &*& (*vec).alloc |-> ?a;
-            assert buf[..fst(p) - snd(p)] |-> ?retained;
-            assert buf[fst(p)..old_len] |-> ?tail;
+            assert (*vec).buf |-> ?rv &*& (*vec).len |-> 0 &*& RawVec(t, rv, ?alloc_id, ?buf, ?cap);
+            assert array_at_lft(alloc_id.lft, buf, fst(p) - snd(p), ?retained);
+            assert array_at_lft(alloc_id.lft, buf + fst(p), old_len - fst(p), ?tail);
             leak foreach(retained, own::<T>(t));
             leak foreach(tail, own::<T>(t));
-            array_to_array_::<T>(buf);
-            array__join::<T>(buf);
-            array_to_array_::<T>(buf + fst(p));
-            array__join::<T>(buf);
-            array__join::<T>(buf);
-            close array::<T>(buf, 0, nil);
+            array_at_lft_to_array_at_lft_::<T>(buf);
+            array_at_lft__join::<T>(buf);
+            array_at_lft_to_array_at_lft_::<T>(buf + fst(p));
+            array_at_lft__join::<T>(buf);
+            array_at_lft__join::<T>(buf);
+            close array_at_lft::<T>(alloc_id.lft, buf, 0, nil);
             close foreach(nil, own::<T>(t));
+            open_points_to(&(*vec).buf);
             close_points_to(vec);
-            close <Vec<T, A>>.own(t, *vec);
+            assert *vec |-> ?v1;
+            close <Vec<T, A>>.own(t, v1);
             close_full_borrow_content::<Vec<T, A>>(t, vec);
         }
     }
@@ -376,6 +393,7 @@ impl<'a, T, F, A: Allocator> ExtractIf<'a, T, F, A> {
         //@ open_full_borrow_content::<Vec<T, A>>(t, vec);
         //@ assert *vec |-> ?v0;
         //@ open <Vec<T, A>>.own(t, v0);
+        //@ assert RawVec(t, v0.buf, ?alloc_id, ?buf, ?cap);
         //@ let vref = precreate_ref(vec);
         //@ init_ref_readonly(vref, 1/2);
         //@ open_points_to(vref);
@@ -383,8 +401,7 @@ impl<'a, T, F, A: Allocator> ExtractIf<'a, T, F, A> {
         //@ close_points_to(vref, 1/2);
         //@ end_ref_readonly(vref);
         //@ open_points_to(vec);
-        //@ let buf = v0.ptr;
-        //@ let cap = v0.cap;
+        //@ close_points_to(&(*vec).buf);
         let Range { start, end } = slice_range__VeriFast_wrapper(range, old_len);
         //@ leak <std::ops::Range<usize>>.own(t, _);
 
@@ -397,7 +414,7 @@ impl<'a, T, F, A: Allocator> ExtractIf<'a, T, F, A> {
         produce_type_interp::<T>();
         produce_type_interp::<A>();
         produce_type_interp::<Vec<T, A>>();
-        let ghost_cell_id = ExtractIf_init_from_vec_buffer::<T, A>(t, vec, buf, start, end, old_len, cap);
+        let ghost_cell_id = ExtractIf_init_from_vec_buffer::<T, A>(t, vec, alloc_id, buf, start, end, old_len, cap);
         {
             pred Ctx() = true;
             produce_lem_ptr_chunk full_borrow_convert_strong(
@@ -465,14 +482,18 @@ where
             //@ open_full_borrow(q, '_0, ExtractIf_fbc::<T, A>(t, self_cur.vec, ghost_cell_id, self_cur.end, self_cur.old_len));
             //@ open ExtractIf_fbc::<T, A>(t, self_cur.vec, ghost_cell_id, self_cur.end, self_cur.old_len)();
             //@ merge_fractions ghost_cell(ghost_cell_id, _);
-            //@ assert (*self_cur.vec).ptr |-> ?buf &*& (*self_cur.vec).cap |-> ?cap;
-            //@ assert buf[..idx0 - del0] |-> ?retained;
-            //@ assert buf[idx0..self_cur.old_len] |-> ?tail;
-            //@ open array::<T>(buf + idx0, self_cur.old_len - idx0, tail);
+            //@ assert (*self_cur.vec).buf |-> ?rv &*& RawVec(t, rv, ?alloc_id, ?buf, ?cap);
+            //@ RawVec_inv::<T, A>();
+            //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+            //@ assert array_at_lft(alloc_id.lft, buf, idx0 - del0, ?retained);
+            //@ assert array_at_lft(alloc_id.lft, buf + idx0, self_cur.old_len - idx0, ?tail);
+            //@ open array_at_lft::<T>(alloc_id.lft, buf + idx0, self_cur.old_len - idx0, tail);
             //@ open foreach(tail, own::<T>(t));
-            //@ assert *(buf + idx0) |-> ?cur_val0;
+            //@ assert points_to_at_lft(alloc_id.lft, buf + idx0, ?cur_val0);
+            //@ open_points_to_at_lft(buf + idx0, q_alloc/2);
             //@ open own::<T>(t)(cur_val0);
-            //@ assert (buf + idx0 + 1)[..self_cur.old_len - idx0 - 1] |-> ?tail_rest;
+            //@ assert array_at_lft(alloc_id.lft, buf + idx0 + 1, self_cur.old_len - idx0 - 1, ?tail_rest);
             // SAFETY:
             //  We know that `i < self.end` from the if guard and that `self.end <= self.old_len` from
             //  the validity of `Self`. Therefore `i` points to an element within `vec`.
@@ -498,10 +519,11 @@ where
                 // SAFETY: We never touch this element again after returning it.
                 let r = Some(unsafe { ptr::read(cur) });
                 /*@ {
-                close array::<T>(buf + idx0 + 1, 0, nil);
-                close array::<T>(buf + idx0, 1, [cur_val1]);
-                array_to_array_::<T>(buf + idx0);
-                array__join::<T>(buf + (idx0 - del0));
+                close_points_to_at_lft_(buf + idx0);
+                lifetime_token_trade_back(q_alloc, alloc_id.lft);
+                close array_at_lft_::<T>(alloc_id.lft, buf + idx0 + 1, 0, nil);
+                close array_at_lft_::<T>(alloc_id.lft, buf + idx0, 1, _);
+                array_at_lft__join::<T>(buf + (idx0 - del0));
                 ghost_cell_mutate::<option<pair<usize, usize>>>(ghost_cell_id, some(pair(idx0 + 1, del0 + 1)));
                 close ExtractIf_fbc::<T, A>(t, self_cur.vec, ghost_cell_id, self_cur.end, self_cur.old_len)();
                 close_full_borrow(ExtractIf_fbc::<T, A>(t, self_cur.vec, ghost_cell_id, self_cur.end, self_cur.old_len));
@@ -517,15 +539,28 @@ where
                     //@ mul_mono_l(idx0 - del0, cap, std::mem::size_of::<T>());
                     let hole_slot = self.vec.as_mut_ptr().add(i - self.del);
                     /*@ {
-                    array__split::<T>(buf + (idx0 - del0), 1);
+                    open array_at_lft_::<T>(alloc_id.lft, buf + (idx0 - del0), del0, _);
+                    open_points_to_at_lft_(buf + (idx0 - del0), q_alloc/2);
+                    close array_::<T>(buf + (idx0 - del0) + 1, 0, nil);
+                    close array_::<T>(buf + (idx0 - del0), 1, _);
                     close array::<T>(buf + idx0 + 1, 0, nil);
                     close array::<T>(buf + idx0, 1, [cur_val1]);
                     } @*/
                     ptr::copy_nonoverlapping(cur, hole_slot, 1);
                     /*@ {
-                    array_to_array_::<T>(buf + idx0);
-                    array__join::<T>(buf + (idx0 - del0 + 1));
-                    array_join::<T>(buf);
+                    open array::<T>(buf + (idx0 - del0), 1, [cur_val1]);
+                    open array::<T>(buf + (idx0 - del0) + 1, 0, nil);
+                    open array::<T>(buf + idx0, 1, [cur_val1]);
+                    open array::<T>(buf + idx0 + 1, 0, nil);
+                    close_points_to_at_lft(buf + (idx0 - del0));
+                    close_points_to_at_lft_(buf + idx0);
+                    lifetime_token_trade_back(q_alloc, alloc_id.lft);
+                    close array_at_lft::<T>(alloc_id.lft, buf + (idx0 - del0) + 1, 0, nil);
+                    close array_at_lft::<T>(alloc_id.lft, buf + (idx0 - del0), 1, [cur_val1]);
+                    array_at_lft_join::<T>(buf);
+                    close array_at_lft_::<T>(alloc_id.lft, buf + idx0 + 1, 0, nil);
+                    close array_at_lft_::<T>(alloc_id.lft, buf + idx0, 1, _);
+                    array_at_lft__join::<T>(buf + (idx0 - del0 + 1));
                     close own::<T>(t)(cur_val1);
                     close foreach([], own::<T>(t));
                     close foreach([cur_val1], own::<T>(t));
@@ -542,15 +577,17 @@ where
             }
             /*@ {
             if del0 == 0 {
-                close array::<T>(buf + idx0 + 1, 0, nil);
-                close array::<T>(buf + idx0, 1, [cur_val1]);
-                array_join::<T>(buf);
+                close_points_to_at_lft(buf + idx0);
+                lifetime_token_trade_back(q_alloc, alloc_id.lft);
+                close array_at_lft::<T>(alloc_id.lft, buf + idx0 + 1, 0, nil);
+                close array_at_lft::<T>(alloc_id.lft, buf + idx0, 1, [cur_val1]);
+                array_at_lft_join::<T>(buf);
                 close own::<T>(t)(cur_val1);
                 close foreach([], own::<T>(t));
                 close foreach([cur_val1], own::<T>(t));
                 foreach_append(retained, [cur_val1]);
-                open array_::<T>(buf + idx0, 0, _);
-                close array_::<T>(buf + idx0 + 1, 0, nil);
+                open array_at_lft_::<T>(alloc_id.lft, buf + idx0, 0, _);
+                close array_at_lft_::<T>(alloc_id.lft, buf + idx0 + 1, 0, nil);
                 ghost_cell_mutate::<option<pair<usize, usize>>>(ghost_cell_id, some(pair(idx0 + 1, 0)));
                 close ExtractIf_fbc::<T, A>(t, self_cur.vec, ghost_cell_id, self_cur.end, self_cur.old_len)();
                 close_full_borrow(ExtractIf_fbc::<T, A>(t, self_cur.vec, ghost_cell_id, self_cur.end, self_cur.old_len));
@@ -576,6 +613,7 @@ unsafe fn drop_body__VeriFast_wrapper<'a, T, F, A: Allocator>(this: &mut Extract
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& <ExtractIf<'a, T, F, A>>.full_borrow_content(t, this)();
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& (*this).vec |-> ?_vec &*& full_borrow('a, <Vec<T, A>>.full_borrow_content(t, _vec)) &*& (*this).idx |-> ?_idx &*& (*this).end |-> ?_end &*& (*this).del |-> ?_del &*& (*this).old_len |-> ?_old_len &*& (*this).`pred` |-> ?p &*& <F>.own(t, p) &*& struct_ExtractIf_padding(this);
 {
+    //@ assert lifetime_token(?flft);
     //@ open <ExtractIf<'a, T, F, A>>.full_borrow_content(t, this)();
     //@ open_points_to(this);
     //@ open <ExtractIf<'a, T, F, A>>.own(t, ?self0);
@@ -583,26 +621,78 @@ unsafe fn drop_body__VeriFast_wrapper<'a, T, F, A: Allocator>(this: &mut Extract
     //@ let klong = open_full_borrow_strong('a, ExtractIf_fbc::<T, A>(t, self0.vec, ghost_cell_id, self0.end, self0.old_len), q);
     //@ open ExtractIf_fbc::<T, A>(t, self0.vec, ghost_cell_id, self0.end, self0.old_len)();
     //@ merge_fractions ghost_cell(ghost_cell_id, _);
-    //@ assert (*self0.vec).ptr |-> ?buf &*& (*self0.vec).cap |-> ?cap;
-    //@ assert buf[..idx0 - del0] |-> ?retained;
-    //@ assert buf[idx0..self0.old_len] |-> ?tail;
+    //@ assert (*self0.vec).buf |-> ?rv &*& RawVec(t, rv, ?alloc_id, ?buf, ?cap);
+    //@ assert array_at_lft(alloc_id.lft, buf, idx0 - del0, ?retained);
+    //@ assert array_at_lft(alloc_id.lft, buf + idx0, self0.old_len - idx0, ?tail);
     if this.del > 0 {
         // SAFETY: Trailing unchecked items must be valid since we never touch them.
         unsafe {
             //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
             //@ mul_mono_l(idx0, cap, std::mem::size_of::<T>());
             //@ mul_mono_l(idx0 - del0, cap, std::mem::size_of::<T>());
-            //@ close_points_to(self0.vec);
+            //@ let k_ptr = begin_lifetime();
+            //@ points_to_limits(&(*self0.vec).buf);
+            //@ share_RawVec(k_ptr, &(*self0.vec).buf);
             //@ let vref = precreate_ref(self0.vec);
-            //@ init_ref_readonly(vref, 1/2);
-            //@ open_points_to(vref);
+            //@ open_ref_init_perm_Vec(vref);
+            //@ init_ref_RawVec_(&(*vref).buf);
+            //@ let klong_buf = open_frac_borrow_strong(k_ptr, ref_initialized_(&(*vref).buf), 1/2);
+            //@ open [?f_buf]ref_initialized_::<RawVec<T, A>>(&(*vref).buf)();
+            //@ init_ref_readonly(&(*vref).len, 1/2);
+            //@ init_ref_padding_Vec(vref, 1/2);
+            /*@ {
+            pred P() = ref_padding_initialized(vref) &*& ref_initialized(&(*vref).len);
+            close [1 - f_buf]P();
+            close_ref_initialized_Vec(vref);
+            open P();
+            } @*/
+            //@ assert pointer_within_limits(ref_origin(&(*self0.vec).buf)) == true;
             let src = this.vec.as_ptr().add(this.idx);
-            //@ close_points_to(vref, 1/2);
-            //@ end_ref_readonly(vref);
-            //@ open_points_to(self0.vec);
+            /*@ {
+            open_ref_initialized_Vec(vref);
+            end_ref_readonly(&(*vref).len);
+            assert (*self0.vec).len |-> 0;
+            end_ref_padding_Vec(vref);
+            assert struct_Vec_padding::<T, A>(self0.vec);
+            close [f_buf]ref_initialized_::<RawVec<T, A>>(&(*vref).buf)();
+            {
+                pred CtxBuf() = true;
+                produce_lem_ptr_chunk frac_borrow_convert_strong(
+                    CtxBuf,
+                    scaledp(f_buf, ref_initialized_(&(*vref).buf)),
+                    klong_buf,
+                    f_buf,
+                    ref_initialized_(&(*vref).buf)
+                )() {
+                    open CtxBuf();
+                    open scaledp(f_buf, ref_initialized_(&(*vref).buf))();
+                } {
+                    close CtxBuf();
+                    close scaledp(f_buf, ref_initialized_(&(*vref).buf))();
+                    close_frac_borrow_strong(
+                        klong_buf,
+                        ref_initialized_(&(*vref).buf),
+                        scaledp(f_buf, ref_initialized_(&(*vref).buf))
+                    );
+                    leak full_borrow(klong_buf, scaledp(f_buf, ref_initialized_(&(*vref).buf)));
+                }
+            }
+            } @*/
+            //@ end_lifetime(k_ptr);
+            //@ end_share_RawVec(&(*self0.vec).buf);
             let dst = this.vec.as_mut_ptr().add(this.idx - this.del);
             let count = this.old_len - this.idx;
+            //@ RawVec_inv::<T, A>();
+            //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
             /*@ {
+            assert array_at_lft_(alloc_id.lft, buf + (idx0 - del0), del0, ?hole_vs);
+            array_at_lft_to_array_at_lft_::<T>(buf + idx0);
+            array_at_lft__join::<T>(buf + (idx0 - del0));
+            open_array_at_lft_::<T>(buf + (idx0 - del0), q_alloc);
+            array__split::<T>(buf + (idx0 - del0), del0);
+            take_drop_append_eq(del0, hole_vs, map(some, tail));
+            array__map_some_to_array::<T>(buf + idx0, tail);
             let sz = std::mem::size_of::<T>();
             array_to_u8s_bytes::<T>(buf + idx0);
             assert ((buf + idx0) as *u8)[..count * sz] |-?-> ?bs;
@@ -629,15 +719,29 @@ unsafe fn drop_body__VeriFast_wrapper<'a, T, F, A: Allocator>(this: &mut Extract
             } else {
                 u8s__to_array_::<T>(buf + (self0.old_len - del0), del0);
             }
-            array__join::<T>(buf + (self0.old_len - del0));
+            assert (buf + (self0.old_len - del0))[..del0] |-?-> ?new_hole;
+            array_to_array_::<T>(buf + (idx0 - del0));
+            array__join::<T>(buf + (idx0 - del0));
+            close_array_at_lft_::<T>(buf + (idx0 - del0));
+            lifetime_token_trade_back(q_alloc, alloc_id.lft);
+            array_at_lft__split::<T>(buf + (idx0 - del0), count);
+            take_drop_append_eq(count, map(some, tail), new_hole);
+            if count == 0 {
+                open array_at_lft_::<T>(alloc_id.lft, buf + (idx0 - del0), 0, _);
+                match tail { nil => {} cons(x, xs) => {} }
+                close array_at_lft::<T>(alloc_id.lft, buf + (idx0 - del0), 0, tail);
+            } else {
+                array_at_lft__to_array_at_lft::<T>(buf + (idx0 - del0), tail);
+            }
+            array_at_lft__join::<T>(buf + (self0.old_len - del0));
             } @*/
         }
     }
     /*@ {
     if del0 == 0 {
-        open array_::<T>(buf + idx0, 0, _);
+        open array_at_lft_::<T>(alloc_id.lft, buf + idx0, 0, _);
     }
-    array_join::<T>(buf);
+    array_at_lft_join::<T>(buf);
     foreach_append(retained, tail);
     } @*/
     // SAFETY: After filling holes, all items are in contiguous memory.
@@ -645,8 +749,10 @@ unsafe fn drop_body__VeriFast_wrapper<'a, T, F, A: Allocator>(this: &mut Extract
         this.vec.set_len(this.old_len - this.del);
     }
     /*@ {
+    open_points_to(&(*self0.vec).buf);
     close_points_to(self0.vec);
-    close <Vec<T, A>>.own(t, *self0.vec);
+    assert *self0.vec |-> ?v1;
+    close <Vec<T, A>>.own(t, v1);
     close_full_borrow_content::<Vec<T, A>>(t, self0.vec);
     ghost_cell_mutate::<option<pair<usize, usize>>>(ghost_cell_id, none);
     {

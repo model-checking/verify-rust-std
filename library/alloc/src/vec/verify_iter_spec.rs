@@ -162,21 +162,21 @@ struct LargeElem(u8);
 unsafe impl core::clone::TrivialClone for LargeElem {}
 
 /// Number of `DropTracker*` / `DropZst` values dropped so far.
-/// Initialized to a non-zero sentinel to avoid Kani's constant/static zero-byte
-/// aliasing bug (https://github.com/model-checking/kani/issues/5088); every
-/// harness calls `reset_drops()` / `reset_drop_trace()` before reading.
+/// Non-zero sentinel initializers are kept defensively against static/constant
+/// zero-byte aliasing (historical `kani#5088`, fixed in `#5089`); every harness
+/// calls `reset_drops()` / `reset_drop_trace()` before reading.
 static mut DROPS: usize = 0x5A5A_5A5A_5A5A_5A5A;
 
-// Non-zero sentinel initializers for custom-allocator deallocation tracking (kani#5088).
+// Defensive non-zero sentinel initializers for custom-allocator deallocation tracking
+// (historical `kani#5088`, fixed in `#5089`).
 static mut DEALLOCS: usize = 0x5A5A_5A5A_5A5A_5A5D;
 static mut LAST_DEALLOC_PTR: usize = 0x5A5A_5A5A_5A5A_5A5E;
 static mut LAST_DEALLOC_SIZE: usize = 0x5A5A_5A5A_5A5A_5A5F;
 static mut LAST_DEALLOC_TAG: u8 = 0x5A;
 
 /// Custom `Allocator` delegating to `Global` while recording every deallocation
-/// `(ptr, size)`. ZST so `fold`/`try_fold`'s loop contracts do not need to carry
-/// allocator state; `StatefulAlloc(u8)` below additionally tests non-ZST
-/// `ManuallyDrop::take(&mut self.alloc)` in `into_vecdeque` and `drop`.
+/// `(ptr, size)`. `StatefulAlloc(u8)` below additionally carries non-ZST runtime
+/// state (`tag`) verified across `into_vecdeque`, `drop`, `fold`, and `try_fold`.
 #[derive(Clone, Copy, Debug)]
 struct TrackAlloc;
 
@@ -423,8 +423,9 @@ impl Shape for OverAlignedTc {
 /// `-Z uninit-checks` in `library/core/src/num/nonzero.rs`).
 #[inline]
 fn nonzero_u8(b: u8) -> NonZero<u8> {
-    // SAFETY: Callers guarantee `b != 0` (`Shape::ALLOW_ZERO == false`), and
-    // `NonZero<u8>` is `#[repr(transparent)]` over a non-zero `u8`.
+    assert!(b != 0);
+    // SAFETY: Checked `b != 0` immediately above, and `NonZero<u8>` is
+    // `#[repr(transparent)]` over a non-zero `u8`.
     unsafe { mem::transmute::<u8, NonZero<u8>>(b) }
 }
 
@@ -1118,7 +1119,8 @@ gen_harnesses! { check_from_iter_into_iter_advanced_witness:
 // `SpecFromIterNested::from_iter` (default, non-`TrustedLen` impl)
 // ---------------------------------------------------------------------------
 
-// Non-zero sentinel initializers for modular `extend_desugared` handoff checks (kani#5088).
+// Defensive non-zero sentinel initializers for modular `extend_desugared` handoff checks
+// (historical `kani#5088`, fixed in `#5089`).
 static mut EXTEND_CALLED: bool = true;
 static mut EXTEND_PRE_LEN: usize = 0x5A5A_5A5A_5A5A_5A60;
 static mut EXTEND_PRE_CAP: usize = 0x5A5A_5A5A_5A5A_5A61;
@@ -1525,9 +1527,6 @@ fn any_into_iter_in_mode<T, A: crate::alloc::Allocator>(
 ) -> (IntoIter<T, A>, usize) {
     let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
     let (buf, cap, len, adv) = if T::IS_ZST {
-        // A ZST `IntoIter` encodes its length as the byte distance from `ptr`
-        // to `end`. Kani models pointer offsets in 52 bits (`--object-bits 12`),
-        // so ZST `IntoIter` lengths are bounded by `MAX_ALLOCATION_BYTES`.
         let n = pick(MAX_ALLOCATION_BYTES);
         (NonNull::<T>::dangling(), usize::MAX, n, 0)
     } else {
@@ -2048,7 +2047,8 @@ gen_harnesses! { check_spec_extend_slice_iter_contents:
 // `IntoIter::advance_by`, `advance_back_by`, `forget_allocation_drop_remaining`, `drop`
 // ---------------------------------------------------------------------------
 
-// Non-zero sentinel initializers avoid Kani static/constant zero aliasing (kani#5088).
+// Defensive non-zero sentinel initializers against static/constant zero aliasing
+// (historical `kani#5088`, fixed in `#5089`).
 static mut LAST_DROP_PTR: usize = 0x5A5A_5A5A_5A5A_5A5B;
 static mut LAST_DROP_LEN: usize = 0x5A5A_5A5A_5A5A_5A5C;
 
@@ -2626,10 +2626,16 @@ fn check_into_iter_into_vecdeque_nonpow2() {
 /// `IntoIter::fold`: visits every remaining element via the unbounded
 /// `#[safety::loop_invariant]` loops, verifies pointer bounds, alignment,
 /// ownership transfer without double-dropping, and exact backing buffer
-/// deallocation via `TrackAlloc`.
+/// deallocation + stateful allocator preservation via `StatefulAlloc`.
 fn check_into_iter_fold<T: Shape>() {
-    let (it, len) =
-        any_into_iter_opt::<T, TrackAlloc>(MAX_ALLOCATION_BYTES, true, TrackAlloc, true, true);
+    let tag_id: u8 = kani::any();
+    let (it, len) = any_into_iter_opt::<T, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        true,
+        StatefulAlloc(tag_id),
+        true,
+        true,
+    );
     let old_buf = it.buf;
     let old_cap = it.cap;
     let old_ptr = it.ptr;
@@ -2638,13 +2644,15 @@ fn check_into_iter_fold<T: Shape>() {
     reset_deallocs();
     let init: u8 = kani::any();
     let res = it.fold(init, |acc, x| {
-        // Forget `x` directly rather than calling `finish` (whose dead `drop(x)`
-        // branch on `Drop` types widens CBMC's inferred loop assigns into a
-        // `CAR size` failure). Note: CBMC's loop-contract havoc does not preserve
-        // pre-loop symbolic `write_bytes` contents through `arith_offset` reads
-        // (and contracted non-ZST loops currently hit Kani's `mem_init` ghost-tracker
-        // limit under `-Z uninit-checks`); live-only `[adv..len]` initialization
-        // preserves valid element values for `-Z valid-value-checks`.
+        // Forget `x` in the generic harness because `DropTracker::drop` writes to
+        // `static mut DROPS`, which widens CBMC's inferred loop assigns into a
+        // `CAR size` failure; `check_into_iter_fold_consuming_drop` below runs a
+        // consuming `drop(x)` callback with a non-static `Drop` type (`ConsumingDrop`).
+        // Note: CBMC's loop-contract havoc does not preserve pre-loop symbolic
+        // `write_bytes` contents through `arith_offset` reads (and contracted
+        // non-ZST loops currently hit Kani's `mem_init` ghost-tracker limit under
+        // `-Z uninit-checks`); live-only `[adv..len]` initialization preserves
+        // valid element values for `-Z valid-value-checks`.
         mem::forget(x);
         acc.wrapping_add(1)
     });
@@ -2653,6 +2661,7 @@ fn check_into_iter_fold<T: Shape>() {
         assert!(deallocs() == 1);
         assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
         assert!(last_dealloc_size() == old_cap * mem::size_of::<T>());
+        assert!(last_dealloc_tag() == tag_id);
     } else {
         assert!(deallocs() == 0);
     }
@@ -2689,15 +2698,21 @@ gen_harnesses! { check_into_iter_fold:
     check_into_iter_fold_nonzero => NonZero<u8>,
 }
 
-/// `IntoIter::try_fold`: visits remaining elements via the unbounded
-/// `#[safety::loop_invariant]` loops, short-circuiting cleanly on `Break`
-/// while preserving `IntoIter` pointer bounds, alignment, and capacity
-/// invariants for the remaining slice.
+/// `IntoIter::try_fold` for non-`Drop` shapes: visits remaining elements via the
+/// unbounded `#[safety::loop_invariant]` loops, short-circuiting cleanly on
+/// `Break`, then drops `it` on BOTH `Continue` and `Break` to verify exact
+/// backing-buffer deallocation and `StatefulAlloc` tag preservation.
 fn check_into_iter_try_fold<T: Shape>() {
     use core::ops::ControlFlow;
 
-    let (mut it, len) =
-        any_into_iter_opt::<T, TrackAlloc>(MAX_ALLOCATION_BYTES, true, TrackAlloc, true, true);
+    let tag_id: u8 = kani::any();
+    let (mut it, len) = any_into_iter_opt::<T, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        true,
+        StatefulAlloc(tag_id),
+        true,
+        true,
+    );
     let old_buf = it.buf;
     let old_cap = it.cap;
     let old_ptr = it.ptr;
@@ -2723,26 +2738,23 @@ fn check_into_iter_try_fold<T: Shape>() {
             if len == 0 {
                 assert!(v == init);
             }
-            // Drop `it` for non-`Drop` types (O(1) exact deallocation check via
-            // `TrackAlloc`); for `Drop` types, `finish` avoids compiler slice drop
-            // glue (`drop_in_place::<[T]>`) whose symbolic pointer subtraction
-            // `end - ptr` cannot be statically bounded by CBMC without `unwind`.
-            finish::<T, _>(it);
-            assert!(drops() == 0);
-            if !mem::needs_drop::<T>() && !T::IS_ZST && old_cap > 0 {
-                assert!(deallocs() == 1);
-                assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
-                assert!(last_dealloc_size() == old_cap * mem::size_of::<T>());
-            } else {
-                assert!(deallocs() == 0);
-            }
+            drop(it);
         }
         ControlFlow::Break(_) => {
             assert!(len > 0);
             assert!(it.len() < len);
             assert!(it.as_slice().len() == it.len());
-            finish::<T, _>(it);
+            drop(it);
         }
+    }
+    assert!(drops() == 0);
+    if !T::IS_ZST && old_cap > 0 {
+        assert!(deallocs() == 1);
+        assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
+        assert!(last_dealloc_size() == old_cap * mem::size_of::<T>());
+        assert!(last_dealloc_tag() == tag_id);
+    } else {
+        assert!(deallocs() == 0);
     }
     kani::cover(len == 0 && matches!(res, ControlFlow::Continue(_)), "empty try_fold");
     kani::cover(
@@ -2759,6 +2771,85 @@ fn check_into_iter_try_fold<T: Shape>() {
     });
 }
 
+/// `IntoIter::try_fold` for `Drop` shapes (`DropTracker`, `DropNiche`) paired
+/// with the exact slice drop summary stub: calls real `drop(it)` on BOTH
+/// `Continue` (0 remaining drops) and `Break` (`rem` remaining drops at exact
+/// `(rem_ptr, rem)`), plus `StatefulAlloc` deallocation + tag verification.
+fn check_into_iter_try_fold_drop_stubbed<T: Shape>() {
+    use core::ops::ControlFlow;
+
+    let tag_id: u8 = kani::any();
+    let (mut it, len) = any_into_iter_opt::<T, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        true,
+        StatefulAlloc(tag_id),
+        true,
+        true,
+    );
+    let old_buf = it.buf;
+    let old_cap = it.cap;
+    let old_ptr = it.ptr;
+    let small = witness_ok::<T>(old_cap);
+    reset_drop_trace();
+    reset_deallocs();
+    let init: u8 = kani::any();
+    let res = it.try_fold(init, |acc, x| {
+        mem::forget(x);
+        if kani::any() {
+            ControlFlow::Break(acc)
+        } else {
+            ControlFlow::Continue(acc.wrapping_add(1))
+        }
+    });
+    assert!(drops() == 0);
+    assert!(deallocs() == 0);
+    assert!(it.buf == old_buf && it.cap == old_cap);
+    match res {
+        ControlFlow::Continue(v) => {
+            assert!(it.len() == 0);
+            assert!(it.as_slice().is_empty());
+            if len == 0 {
+                assert!(v == init);
+            }
+            drop(it);
+            assert!(drops() == 0);
+        }
+        ControlFlow::Break(_) => {
+            assert!(len > 0);
+            let rem = it.len();
+            assert!(rem < len);
+            assert!(it.as_slice().len() == rem);
+            let rem_ptr = it.ptr.as_ptr().addr();
+            drop(it);
+            assert!(drops() == rem);
+            if rem > 0 {
+                // SAFETY: Kani verification harnesses are single-threaded.
+                assert!(unsafe { LAST_DROP_PTR } == rem_ptr);
+                assert!(unsafe { LAST_DROP_LEN } == rem);
+            }
+        }
+    }
+    if old_cap > 0 {
+        assert!(deallocs() == 1);
+        assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
+        assert!(last_dealloc_size() == old_cap * mem::size_of::<T>());
+        assert!(last_dealloc_tag() == tag_id);
+    } else {
+        assert!(deallocs() == 0);
+    }
+    kani::cover(len == 0 && matches!(res, ControlFlow::Continue(_)), "empty try_fold");
+    kani::cover(
+        small && len > 4096 && matches!(res, ControlFlow::Continue(_)),
+        "deep complete try_fold",
+    );
+    kani::cover(small && len > 4096 && matches!(res, ControlFlow::Break(_)), "deep break try_fold");
+    kani::cover(old_cap == 0, "unallocated try_fold");
+    kani::cover(
+        len > 0 && old_ptr != old_buf && matches!(res, ControlFlow::Break(_)),
+        "advanced break try_fold",
+    );
+}
+
 gen_harnesses! { check_into_iter_try_fold:
     #[kani::solver(minisat)]
     check_into_iter_try_fold_u8 => u8,
@@ -2773,11 +2864,171 @@ gen_harnesses! { check_into_iter_try_fold:
     #[kani::solver(minisat)]
     check_into_iter_try_fold_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
-    check_into_iter_try_fold_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_into_iter_try_fold_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
     check_into_iter_try_fold_nonzero => NonZero<u8>,
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(core::ptr::drop_in_place, drop_tracker_slice_stub)]
+fn check_into_iter_try_fold_drop_tracker() {
+    check_into_iter_try_fold_drop_stubbed::<DropTracker>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(core::ptr::drop_in_place, drop_niche_slice_stub)]
+fn check_into_iter_try_fold_drop_niche() {
+    check_into_iter_try_fold_drop_stubbed::<DropNiche>();
+}
+
+/// Non-trivial `Drop` element whose `Drop::drop` mutates local state (`self.0`)
+/// without writing to a `static mut` global, so CBMC's contracted-loop assigns
+/// inference verifies a real consuming `drop(x)` callback inside `fold`/`try_fold`.
+struct ConsumingDrop(u8);
+impl Drop for ConsumingDrop {
+    fn drop(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+}
+impl Shape for ConsumingDrop {
+    fn from_byte(b: u8) -> Self {
+        Self(b)
+    }
+    fn tag_byte(&self) -> u8 {
+        self.0
+    }
+}
+
+unsafe fn drop_consuming_slice_stub<T: ?Sized>(to_drop: *mut T) {
+    // SAFETY: Exact sound summary for `drop_in_place::<[ConsumingDrop]>` (mirrors
+    // `drop_tracker_slice_stub`; thin-pointer targets dispatch to real drop glue).
+    unsafe { drop_slice_summary::<ConsumingDrop, T>(to_drop) };
+}
+
+/// `IntoIter::fold` with a real consuming `drop(x)` callback (zero `mem::forget`)
+/// and non-ZST `StatefulAlloc(tag_id)` deallocation verification.
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_iter_fold_consuming_drop() {
+    let tag_id: u8 = kani::any();
+    let (it, len) = any_into_iter_opt::<ConsumingDrop, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        true,
+        StatefulAlloc(tag_id),
+        true,
+        true,
+    );
+    let old_buf = it.buf;
+    let old_cap = it.cap;
+    let old_ptr = it.ptr;
+    let small = witness_ok::<ConsumingDrop>(old_cap);
+    reset_deallocs();
+    let init: u8 = kani::any();
+    let res = it.fold(init, |acc, x| {
+        drop(x);
+        acc.wrapping_add(1)
+    });
+    if old_cap > 0 {
+        assert!(deallocs() == 1);
+        assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
+        assert!(last_dealloc_size() == old_cap);
+        assert!(last_dealloc_tag() == tag_id);
+    } else {
+        assert!(deallocs() == 0);
+    }
+    if len == 0 {
+        assert!(res == init);
+    }
+    kani::cover(len == 0, "empty consuming fold");
+    kani::cover(len == 1, "single-element consuming fold");
+    kani::cover(small && len > 4096, "deep consuming fold");
+    kani::cover(old_cap == 0, "unallocated consuming fold");
+    kani::cover(len > 0 && old_ptr != old_buf, "advanced consuming fold");
+}
+
+/// `IntoIter::try_fold` with a real consuming `drop(x)` callback (zero
+/// `mem::forget`), real `drop(it)` on BOTH `Continue` and `Break` (verifying
+/// remaining-slice drop pointer/count via `drop_consuming_slice_stub`), and
+/// non-ZST `StatefulAlloc(tag_id)` deallocation verification.
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(core::ptr::drop_in_place, drop_consuming_slice_stub)]
+fn check_into_iter_try_fold_consuming_drop() {
+    use core::ops::ControlFlow;
+
+    let tag_id: u8 = kani::any();
+    let (mut it, len) = any_into_iter_opt::<ConsumingDrop, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        true,
+        StatefulAlloc(tag_id),
+        true,
+        true,
+    );
+    let old_buf = it.buf;
+    let old_cap = it.cap;
+    let old_ptr = it.ptr;
+    let small = witness_ok::<ConsumingDrop>(old_cap);
+    reset_drop_trace();
+    reset_deallocs();
+    let init: u8 = kani::any();
+    let res = it.try_fold(init, |acc, x| {
+        drop(x);
+        if kani::any() {
+            ControlFlow::Break(acc)
+        } else {
+            ControlFlow::Continue(acc.wrapping_add(1))
+        }
+    });
+    assert!(drops() == 0);
+    assert!(deallocs() == 0);
+    assert!(it.buf == old_buf && it.cap == old_cap);
+    match res {
+        ControlFlow::Continue(v) => {
+            assert!(it.len() == 0);
+            assert!(it.as_slice().is_empty());
+            if len == 0 {
+                assert!(v == init);
+            }
+            drop(it);
+            assert!(drops() == 0);
+        }
+        ControlFlow::Break(_) => {
+            assert!(len > 0);
+            let rem = it.len();
+            assert!(rem < len);
+            assert!(it.as_slice().len() == rem);
+            let rem_ptr = it.ptr.as_ptr().addr();
+            drop(it);
+            assert!(drops() == rem);
+            if rem > 0 {
+                // SAFETY: Kani verification harnesses are single-threaded.
+                assert!(unsafe { LAST_DROP_PTR } == rem_ptr);
+                assert!(unsafe { LAST_DROP_LEN } == rem);
+            }
+        }
+    }
+    if old_cap > 0 {
+        assert!(deallocs() == 1);
+        assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
+        assert!(last_dealloc_size() == old_cap);
+        assert!(last_dealloc_tag() == tag_id);
+    } else {
+        assert!(deallocs() == 0);
+    }
+    kani::cover(len == 0 && matches!(res, ControlFlow::Continue(_)), "empty consuming try_fold");
+    kani::cover(
+        small && len > 4096 && matches!(res, ControlFlow::Continue(_)),
+        "deep complete consuming try_fold",
+    );
+    kani::cover(
+        small && len > 4096 && matches!(res, ControlFlow::Break(_)),
+        "deep break consuming try_fold",
+    );
+    kani::cover(old_cap == 0, "unallocated consuming try_fold");
+    kani::cover(
+        len > 0 && old_ptr != old_buf && matches!(res, ControlFlow::Break(_)),
+        "advanced break consuming try_fold",
+    );
 }
 
 // ---------------------------------------------------------------------------
