@@ -121,7 +121,10 @@ REMAINING WORK / LIMITS
 - Tool changes need independent review. The local repository integration
   passes its complete existing runner followed by the atomic checks on macOS
   and in the Linux guest. The Linux proof target is AArch64 because default
-  x86-64 omits 128-bit atomics. No remote CI has run. The original RawVec proof
+  x86-64 omits 128-bit atomics. The Linux fork CI also passes:
+  https://github.com/jgabel27/verify-rust-std/actions/runs/46502372523
+  Draft PR: https://github.com/model-checking/verify-rust-std/pull/803
+  Upstream checks require maintainer approval. The original RawVec proof
   emits an axiom-consistency warning
   with both the original release and the patched tool; atomic proofs do not.
 - Prize eligibility and acceptance belong to the review committee. This is

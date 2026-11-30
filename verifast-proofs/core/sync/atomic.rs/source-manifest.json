@@ -49,6 +49,9 @@
   "linuxRepositoryRunnerPassed": true,
   "linuxBuildHost": "x86_64-unknown-linux-gnu (Ubuntu 24.04.5)",
   "linuxHostExecution": "QEMU TCG on ARM64 macOS",
-  "remoteCIExecuted": false,
+  "remoteCIExecuted": true,
+  "remoteCIPassed": true,
+  "remoteCIRun": "https://github.com/jgabel27/verify-rust-std/actions/runs/46502372523",
+  "remoteCICommit": "5e163f5d4811da324c2cde683b89ce087dcf02cf",
   "latestCheckHost": "x86_64-unknown-linux-gnu"
 }

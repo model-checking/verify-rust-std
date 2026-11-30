@@ -11,6 +11,9 @@ The source guard fails when atomic.rs or its four recorded safety inputs
 change. Review the contracts, update the snapshots, and recheck refinement
 before changing that guard.
 
-This is a local integration candidate. No remote CI or prize review has
-accepted it. The Linux build and full runner pass in an x86-64 Ubuntu 24.04.5
-guest under QEMU TCG on ARM64 macOS; evidence is included in the review package.
+This is a published draft candidate, not an accepted prize solution:
+https://github.com/model-checking/verify-rust-std/pull/803
+The Linux build and full runner pass locally and in fork CI:
+https://github.com/jgabel27/verify-rust-std/actions/runs/46502372523
+Upstream CI needs maintainer approval. Tool/specification review and prize
+eligibility are separate from these automated results.

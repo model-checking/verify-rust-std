@@ -84,11 +84,15 @@ Approved tool: VeriFast is already integrated, but the local repairs are not
 an approved upstream release and need independent review.
 Linux build: the exact source-build recipe and full repository runner pass in
 an x86-64 Ubuntu 24.04.5 guest under QEMU TCG on the ARM64 Mac. The Linux ELF
-tools check the AArch64 Linux target. Remote GitHub CI has not run; it still
-requires publication. Build logs, input hashes and per-check logs are enclosed.
+tools check the AArch64 Linux target. The Linux fork CI passes too:
+https://github.com/jgabel27/verify-rust-std/actions/runs/46502372523
+Build logs, input hashes and per-check logs are enclosed. Upstream PR checks
+remain subject to maintainer approval.
 Rights/credit: upstream licenses and attribution enclosed; submission rights
 and participant eligibility remain the submitter's responsibility.
-PR/committee: no PR submitted, no committee acceptance, no award claimed.
+PR/committee: draft https://github.com/model-checking/verify-rust-std/pull/803
+is published; no committee acceptance or award is claimed. The tool repairs
+are proposed in https://github.com/verifast/verifast/pull/1065.
 
 Primary criteria:
 https://github.com/model-checking/verify-rust-std/blob/main/doc/src/challenges/0007-atomic-types.md
