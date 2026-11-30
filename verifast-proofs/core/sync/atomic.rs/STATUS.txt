@@ -1,0 +1,157 @@
+Atomic verification research — 2026-11-30
+
+DRAFT PROOF CANDIDATE. NO COMMITTEE ACCEPTANCE OR AWARD CLAIMED.
+
+Target: verify-rust-std Challenge 7, advertised reward $10,000.
+https://github.com/model-checking/verify-rust-std/blob/main/doc/src/challenges/0007-atomic-types.md
+https://github.com/model-checking/verify-rust-std/issues/83
+
+CURRENT EVIDENCE
+
+The full/ directory supersedes the earlier extracted-helper experiments at
+this directory's top level. It contains the complete current atomic module,
+a verification copy, shared intrinsic adapters, and compiler layout
+assertions. Small caller and negative-control fixtures live in checks/.
+generate-checks.sh assembles their crates from the verified module under
+check-logs/generated; validation does not maintain duplicate target modules.
+
+1. All 15 atomic helper bodies verify with generic VOLATILE parameters.
+   This includes every helper named in Part 2, plus atomic_min. No helper
+   body is assumed correct. The 91 intrinsic adapters have trusted contracts.
+
+2. from_ptr verifies for bool, generic raw pointers, and i/u8,16,32,64,128,
+   isize, and usize. Verbose coverage confirms every macro expansion is
+   checked. The generic pointer proof includes pointee sizes 0,1,2,3,4.
+   Separate compiler assertions instantiate those sizes explicitly.
+
+3. The shared permission contains initialized atomic storage, its alignment
+   requirement, a lifetime borrow, and the appropriate value invariant.
+   For bool, the stored u8 must remain 0 or 1. Checked preparation lemmas
+   convert ordinary primitive borrows into these permissions and retain
+   restoration obligations. Existing atomic permissions can create more views.
+
+4. Fourteen caller proofs start with ordinary initialized primitive storage
+   (and the alignment condition where needed), create two simultaneous
+   views, exercise stores, loads, arithmetic, bitwise operations and compare-exchange
+   on integer/pointer storage, end the lifetime, and recover ordinary storage.
+   Thirteen additional callers initialize uninitialized storage through a
+   volatile store with exclusive ownership. Three MMIO callers check generic
+   device reads, writes, and a stateful read-to-write protocol that preserves
+   unrelated Rust memory. All 30 caller proofs check 2,238 source statements.
+   The bool caller checks stores, loads, swaps and both compare-exchanges,
+   including every returned value, under its 0/1 invariant.
+   These are symbolic callers, not a scheduler-exhaustion experiment.
+   The complete target proof passes: 690 source statements checked.
+   Statement counts count source locations, not distinct macro instances.
+
+5. Negative controls reject a non-atomic write while the atomic borrow is
+   live and reject storing 2 into the bool representation. A wrong adapter
+   type (bool supplied for i8) is rejected. The original helper controls
+   also reject a missing store-invariant precondition and a raw write. New
+   controls reject invalid scalar/operand/signedness combinations, an
+   uninitialized read, fractional ownership used for initialization, and
+   misuse of the volatile-only initialization contract with VOLATILE=false.
+   They also reject creating a view without storage permission and extending
+   a short storage borrow to a static reference, even with a static token.
+   Six MMIO controls reject nonvolatile reads/writes, reused or missing device
+   permission, misalignment, and a permission for the wrong access width.
+
+6. The full-module refinement check passes: original helper/method bodies
+   and the annotated verification bodies have equivalent behavior under
+   the checker. The base module differs from the downloaded target ONLY by
+   removal of four duplicate rustc_diagnostic_item attributes needed to
+   compile outside core. Both drivers include identical private adapters.
+   source-manifest.json records the exact source hash and this comparison.
+   The runner also guards four safety inputs: the volatile-operation documents,
+   intrinsic declarations, and pointer-to-reference rules. All match the live
+   default branch; an intentionally changed intrinsic source is rejected.
+
+7. Forty-one compiler constant assertions check atomic size/alignment and
+   the five required pointer-pointee sizes on the installed Rust toolchain.
+   The complete package also passes for aarch64-unknown-linux-gnu using the
+   local macOS-built verifier and the official Rust Linux target component.
+   All 43 upstream refinement cases retain expected results on the macOS build.
+   No ignore_unwind_paths or ignore_ref_creation option is used.
+
+8. The Linux source-build recipe and complete repository runner also pass in
+   an x86-64 Ubuntu 24.04.5 guest under QEMU TCG on the ARM64 Mac. VeriFast,
+   the refinement checker, and the exporter are Linux ELF binaries built from
+   the pinned source plus verifast-core.patch, without the macOS build patch.
+   All atomic positive checks and 16 negative controls pass there too.
+   evidence/linux-native contains the build log, environment and input hashes.
+
+LOCAL VERIFIER CHANGES — NOT AN APPROVED UPSTREAM RELEASE
+
+verifast-core.patch applies to upstream tag 26.10 and contains:
+- Complete structured-constant preservation in refinement comparison.
+- Explicit export/comparison of const-argument type clauses.
+- A rustc-proven Sized fact for ADTs under their declaration bounds; unknown
+  unsized projections still fail instead of being assumed Sized.
+- Checking shared __VeriFast_wrapper bodies that occur in both programs.
+- Handling custom type-predicate declarations in the frontend name map.
+- A ghost generic argument underscore that retains the compiler's argument.
+- Reusing macro-body annotations for every expansion. Before this repair,
+  a two-expansion test incorrectly passed because the wrong second function
+  was skipped with -skip_specless_fns. It now fails at the second function;
+  the matching positive test checks both functions and passes.
+
+The separate macos-local-build.patch only supports the local bytecode build
+without Xcode (including a portable profiling clock). It is not needed for
+ordinary supported upstream builds. Official release files remain intact
+in the workspace. The locally built exporter and verifier are separate.
+
+REMAINING WORK / LIMITS
+
+- The trusted model is described in TRUSTED-MODEL.txt. Intrinsic contracts
+  now check scalar type, operand type, and signedness. Rust code generation
+  accepts 557 concrete intrinsic instantiations. One explicit thin-pointer
+  type fact and the separation-logic primitives remain trusted.
+- Volatile stores permit uninitialized storage with exclusive ownership.
+  The nonvolatile store contract retains the initialized-storage requirement.
+  Volatile MMIO outside Rust allocations has conditional contracts using
+  single-use device permissions indexed by address and scalar type. An actual
+  device model must justify these permissions and its protocol postconditions.
+  The proof does not establish that any particular device access is safe.
+- Arithmetic/bitwise helper specs use an unrestricted invariant. They do not
+  yet compose with every restricted invariant or every public safe method.
+  Owned Atomic constructors and the full safe API are not verified here.
+- The default owned Atomic interpretation is false, as in VeriFast's default
+  for opaque private-field types. The from_ptr/client proofs do NOT assume
+  this predicate. It must not be mistaken for a full owned-API proof.
+- Tool changes need independent review. The local repository integration
+  passes its complete existing runner followed by the atomic checks on macOS
+  and in the Linux guest. The Linux proof target is AArch64 because default
+  x86-64 omits 128-bit atomics. No remote CI has run. The original RawVec proof
+  emits an axiom-consistency warning
+  with both the original release and the patched tool; atomic proofs do not.
+- Prize eligibility and acceptance belong to the review committee. This is
+  substantial conditional proof evidence, not a claim to a winning solution.
+
+REPRODUCTION
+
+Build VeriFast 26.10 with verifast-core.patch and its matching Rust toolchain,
+nightly-2026-09-25 (including rustc-dev). Then run:
+  sh run_checks.sh /path/to/verifast /path/to/refinement-checker /path/to/rustc
+An optional fourth argument supplies the live repository atomic.rs file; the
+script checks it and the adjacent safety-input files against their snapshots,
+and checks that normalization removes exactly four diagnostic-item attributes.
+check-source-inputs.sh performs these guards before any proof check.
+The three executable paths may be wrappers that set toolchain environments.
+The script records logs in check-logs and requires all sixteen atomic controls
+and the deliberately wrong second macro expansion to fail.
+
+SOURCE / CREDIT
+
+Rust target SHA256:
+60c50aa6126e1204c8533c92ce2cc17bd1e4b0d99cee1fe22cebb8f72e68f816
+Rust source is Apache-2.0 OR MIT; both licenses are enclosed.
+The atomic permission/lifetime logic and the starting bool conversion proof
+are existing VeriFast work. The generalized current-source proofs adapt that
+work; they are not claimed as invention of the underlying logic.
+VeriFast is by Bart Jacobs, Jan Smans, Frank Piessens, and contributors;
+its MIT license is enclosed in LICENSE.md.
+https://github.com/verifast/verifast/tree/26.10
+
+Competing contribution and relevant review discussion:
+https://github.com/model-checking/verify-rust-std/pull/683
+https://github.com/model-checking/verify-rust-std/issues/733

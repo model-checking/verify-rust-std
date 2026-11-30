@@ -1,0 +1,54 @@
+{
+  "originalSHA256": "60c50aa6126e1204c8533c92ce2cc17bd1e4b0d99cee1fe22cebb8f72e68f816",
+  "diagnosticItemsRemoved": 4,
+  "baseEqualsOnlyFourAttributesRemoved": true,
+  "verificationTarget": "library/core/src/sync/atomic.rs",
+  "toolSourceTag": "VeriFast 26.10",
+  "rustToolchain": "nightly-2026-09-25",
+  "target": "arm64-apple-macosx (LP64)",
+  "toolSourceArchiveSHA256": "d8ac9f2f744216460c440560e2b23de81d57fcdf5384689e4983adca0fadc37a",
+  "decoderArchiveSHA256": "954953a3e89f1960809491e52be93af1750f01f23aac13d6225a596843235851",
+  "repositoryRunnerPassedLocally": true,
+  "linuxBuildExecuted": true,
+  "reviewStatus": "Draft candidate; see the enclosing pull request for review and CI status. No acceptance or award claimed.",
+  "verifiedTargets": [
+    "arm64-apple-macosx (LP64)",
+    "aarch64-unknown-linux-gnu (LP64)"
+  ],
+  "latestCheckTarget": "aarch64-unknown-linux-gnu (LP64)",
+  "ciProofTarget": "aarch64-unknown-linux-gnu",
+  "crossTargetCheckedFromMacOS": true,
+  "safetyInputs": [
+    {
+      "repositoryPath": "library/core/src/sync/atomic_load_volatile.md",
+      "snapshot": "full/source/atomic_load_volatile.md",
+      "gitBlobSHA": "a2cc3275f41a84ecaf5bf305a50f9e9960f02418",
+      "sha256": "7063a5314198c8950d4c0199c80cc20bd6e63f6b5351cdf335d45ea25b042d26"
+    },
+    {
+      "repositoryPath": "library/core/src/sync/atomic_store_volatile.md",
+      "snapshot": "full/source/atomic_store_volatile.md",
+      "gitBlobSHA": "e72622dea86bbd7f89f456edbc9d158f068a6e42",
+      "sha256": "851589a74bcbdf2673fdb964e38d8e2056aff87c19a7879d7cf5c4cdfdd4300e"
+    },
+    {
+      "repositoryPath": "library/core/src/intrinsics/mod.rs",
+      "snapshot": "full/source/safety/intrinsics.rs",
+      "gitBlobSHA": "a9e8aa4b4b8f2b0a236f3f21d3390904c6afb142",
+      "sha256": "cee84bd13226544c2c4b715162c97031920a985a50d3099cb1af89188b87b437"
+    },
+    {
+      "repositoryPath": "library/core/src/ptr/mod.rs",
+      "snapshot": "full/source/safety/pointer.rs",
+      "gitBlobSHA": "9220ac5ab6cb3a09bb91e28c9cc8c83cfe06b1e6",
+      "sha256": "d3217d25e24daca6001a4b746c41c28750399b8bbef7196738a95c3bf4d5a208"
+    }
+  ],
+  "safetyInputsMatchCurrentDefaultBranch": true,
+  "linuxBuildPassed": true,
+  "linuxRepositoryRunnerPassed": true,
+  "linuxBuildHost": "x86_64-unknown-linux-gnu (Ubuntu 24.04.5)",
+  "linuxHostExecution": "QEMU TCG on ARM64 macOS",
+  "remoteCIExecuted": false,
+  "latestCheckHost": "x86_64-unknown-linux-gnu"
+}
