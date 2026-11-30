@@ -154,3 +154,7 @@ where
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(all(kani, not(no_global_oom_handling)))]
+#[path = "verify_extract_if.rs"]
+mod verify;
