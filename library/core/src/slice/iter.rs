@@ -140,6 +140,58 @@ impl<'a, T> Iter<'a, T> {
     pub fn as_slice(&self) -> &'a [T] {
         self.make_slice()
     }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_raw_parts(&self) -> (*const (), *const ()) {
+        (self.ptr.as_ptr() as *const (), self.end_or_len as *const ())
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_end_ptr(&self) -> *const *const () {
+        &raw const self.end_or_len as *const *const ()
+    }
+
+    /// Invariant-only check that `self` has stepped backwards `k` elements from
+    /// `(init_ptr, init_end)` with at least `len` elements originally available.
+    /// Uses raw intrinsics/casts only (zero shared callees) to avoid DFCC arity mismatch (kani#4796).
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_matches_back_step(
+        &self,
+        init_ptr: *const (),
+        init_end: *const (),
+        k: usize,
+        len: usize,
+    ) -> bool {
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            // SAFETY: For ZSTs, `end_or_len` stores a provenance-free length.
+            let init_len = unsafe { *(&raw const init_end as *const usize) };
+            let cur_len = unsafe { *(&raw const self.end_or_len as *const usize) };
+            crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
+                && init_len >= len
+                && cur_len == init_len - k
+        } else {
+            let ip = init_ptr as *const T;
+            let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
+            let neg_k: isize = 0isize - (k as isize);
+            let expected_end = unsafe { crate::intrinsics::arith_offset(ie, neg_k) };
+            crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
+                && crate::iter::kani_ptr_eq(self.end_or_len as *const (), expected_end as *const ())
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
+        }
+    }
 }
 
 iterator! {struct Iter -> *const T, &'a T, const, {/* no mut */}, as_ref, each_ref, {

@@ -69,6 +69,7 @@ where
     }
 
     #[requires(idx < self.it.size_hint().0)]
+    #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -184,4 +185,58 @@ where
 unsafe impl<I: InPlaceIterable> InPlaceIterable for Cloned<I> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+    };
+    use crate::slice;
+
+    macro_rules! verify_cloned_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Cloned<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                let mut backing = SymbolicSlice::<$ty>::any();
+                let idx: usize = kani::any();
+                if idx < backing.len() {
+                    backing.poke(idx, kani::any());
+                }
+                let mut iter = Cloned::new(backing.iter());
+                kani::cover(idx < iter.it.size_hint().0, "valid in-bounds index");
+                kani::cover(
+                    iter.it.size_hint().0 > 16 && idx < iter.it.size_hint().0,
+                    "unbounded slice length > 16",
+                );
+                let val = unsafe { iter.__iterator_get_unchecked(idx) };
+                drop(val);
+            }
+        };
+    }
+
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_unit, ());
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_aligned_zst, AlignedZst);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_u8, u8);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_bool, bool);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_nonzero, NonZero<u8>);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_arr3, [u8; 3]);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_padded, Padded);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_aligned_word, AlignedWord);
+    verify_cloned_get_unchecked!(check_cloned_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(<Cloned<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked)]
+    fn check_cloned_get_unchecked_side_effect_u8() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Cloned::new(SideEffectSliceIter::new(backing.as_slice()));
+        kani::cover(idx < iter.it.size_hint().0, "valid side-effect index");
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
 }

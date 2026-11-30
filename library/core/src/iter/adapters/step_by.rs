@@ -1,3 +1,5 @@
+use safety::{ensures, requires};
+
 use crate::intrinsics;
 use crate::iter::{FusedIterator, TrustedLen, TrustedRandomAccess, from_fn};
 #[cfg(kani)]
@@ -51,6 +53,8 @@ impl<I> StepBy<I> {
     /// The `step` that was originally passed to `Iterator::step_by(step)`,
     /// aka `self.step_minus_one + 1`.
     #[inline]
+    #[requires(self.is_safe())]
+    #[ensures(|result| result.get() == self.step_minus_one + 1)]
     fn original_step(&self) -> NonZero<usize> {
         // SAFETY: By type invariant, `step_minus_one` cannot be `MAX`, which
         // means the addition cannot overflow and the result cannot be zero.
@@ -650,4 +654,83 @@ mod step_by_spec {
     spec_int_ranges!(RangeIter; u8 u16 usize);
     spec_int_ranges_r!(Range; u8 u16 usize);
     spec_int_ranges_r!(RangeIter; u8 u16 usize);
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, Padded, SymbolicSlice, TrackedDrop,
+    };
+    use crate::slice;
+
+    macro_rules! verify_step_by_original_step {
+        ($contract_name:ident, $ctor_name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(StepBy::<slice::Iter<'static, $ty>>::original_step)]
+            fn $contract_name() {
+                let backing = SymbolicSlice::<$ty>::any();
+                let step_minus_one: usize = kani::any();
+                let first_take: bool = kani::any();
+                let iter = StepBy { iter: backing.iter(), step_minus_one, first_take };
+                kani::cover(step_minus_one == 0, "step == 1");
+                kani::cover(step_minus_one == usize::MAX - 1, "step == usize::MAX");
+                let _ = iter.original_step();
+            }
+
+            #[kani::proof]
+            fn $ctor_name() {
+                let backing = SymbolicSlice::<$ty>::any();
+                let step: usize = kani::any();
+                kani::assume(step != 0);
+                kani::cover(step == 1, "min valid step");
+                kani::cover(step == usize::MAX, "max valid step");
+                let iter = StepBy::new(backing.iter(), step);
+                kani::assert(iter.is_safe(), "StepBy::new establishes type invariant");
+                let orig = iter.original_step();
+                kani::assert(orig.get() == step, "original_step recovers step");
+            }
+        };
+    }
+
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_unit,
+        check_step_by_original_step_new_unit,
+        ()
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_aligned_zst,
+        check_step_by_original_step_new_aligned_zst,
+        AlignedZst
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_u8,
+        check_step_by_original_step_new_u8,
+        u8
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_bool,
+        check_step_by_original_step_new_bool,
+        bool
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_nonzero,
+        check_step_by_original_step_new_nonzero,
+        NonZero<u8>
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_padded,
+        check_step_by_original_step_new_padded,
+        Padded
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_aligned_word,
+        check_step_by_original_step_new_aligned_word,
+        AlignedWord
+    );
+    verify_step_by_original_step!(
+        check_step_by_original_step_contract_tracked_drop,
+        check_step_by_original_step_new_tracked_drop,
+        TrackedDrop
+    );
 }

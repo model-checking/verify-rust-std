@@ -11,6 +11,8 @@ use crate::error::Error;
 use crate::hash::{self, Hash};
 use crate::intrinsics::transmute_unchecked;
 use crate::iter::{TrustedLen, repeat_n};
+#[cfg(kani)]
+use crate::kani;
 use crate::marker::Destruct;
 use crate::mem::{self, ManuallyDrop, MaybeUninit};
 use crate::ops::{
@@ -1094,7 +1096,35 @@ const unsafe fn write<T, const N: usize>(
     from: &mut impl [const] Iterator<Item = T>,
     len: usize,
 ) {
+    #[cfg(kani)]
+    let kani_to_arr: *const [MaybeUninit<T>; N] = to as *const [MaybeUninit<T>; N];
     let mut guard = Guard { array_mut: to, initialized: 0 };
+    #[cfg(kani)]
+    let kani_to_slice: *const [MaybeUninit<T>] = &*guard.array_mut;
+    #[cfg(kani)]
+    let kani_from_tok = crate::iter::KaniWriteIter::kani_write_token(from);
+    #[cfg(kani)]
+    let (kani_n_ptr, kani_end_ptr) = crate::iter::KaniWriteIter::kani_write_mod_ptrs(from);
+    #[safety::loop_invariant(
+        guard.initialized <= len
+        && len <= N
+        && crate::iter::kani_slice_ptr_eq(&*guard.array_mut as *const [MaybeUninit<T>], kani_to_slice)
+        && crate::iter::KaniWriteIter::kani_write_inv(
+            from,
+            kani_from_tok,
+            guard.initialized,
+            len,
+        )
+    )]
+    #[cfg_attr(
+        kani,
+        kani::loop_modifies(
+            &guard.initialized,
+            unsafe { &*kani_to_arr },
+            unsafe { &*kani_n_ptr },
+            unsafe { &*kani_end_ptr }
+        )
+    )]
     while guard.initialized < len {
         // SAFETY: caller has guaranteed, from has len items.
         let item = unsafe { from.next().unwrap_unchecked() };
