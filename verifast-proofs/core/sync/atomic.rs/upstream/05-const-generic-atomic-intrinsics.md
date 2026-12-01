@@ -38,7 +38,9 @@ existing `atomic_store_*` specifications:
   which accepts any fraction.
 * **Stores, exchanges, both compare-exchange forms, min and max** need byte
   permission `1` and operands that satisfy the invariant, and return a value
-  that satisfies it.
+  that satisfies it. The expected value of a compare-exchange need not satisfy
+  the invariant: if the comparison succeeds, it equals the current value, which
+  does.
 * **Add, sub, and, nand, or, xor** need a slot that admits every value. The byte
   AND, OR and XOR also accept the 0-or-1 invariant with a 0-or-1 operand, which
   is what `AtomicBool` needs.
@@ -49,7 +51,8 @@ These are trusted specifications and deserve the closest review.
 
 **Tests.** `tests/rust/purely_unsafe/atomic_intrinsics.rs` covers:
 * concrete and generic loads, stores and exchanges;
-* both compare-exchange forms;
+* both compare-exchange forms, including a comparison of a 0-or-1 byte with 2,
+  which fails and leaves the slot unchanged;
 * integer and pointer arithmetic;
 * signed and unsigned min and max;
 * the byte AND, OR and XOR with a 0-or-1 slot, and NAND, which needs an

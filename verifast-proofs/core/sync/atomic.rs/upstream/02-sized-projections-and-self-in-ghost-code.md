@@ -37,7 +37,9 @@ type alias for it, generic over the impl's parameters, and rewrites `Self` in
 that function's annotations to the alias. Trait methods are unchanged.
 * The rewrite leaves string literals, character literals and comments unchanged,
   so `"Self"` in a contract keeps its meaning. `//@` and `/*@` are annotation
-  code, not comments.
+  code, not comments. Identifier boundaries follow the ghost lexer, which also
+  accepts `$`, apostrophes and non-ASCII characters in identifiers, so
+  `Self$tag` or `éSelf` is left alone.
 * A self type that ghost code cannot name, such as one with a lifetime
   argument, or that the translator cannot translate, such as one with a `char`
   const argument, gets no alias. The impl's methods verify as before, and ghost
@@ -51,4 +53,5 @@ that function's annotations to the alias. Trait methods are unchanged.
 **Test.** `tests/rust/self_in_ghost.rs` covers concrete, generic and
 macro-generated impls, a wrong size claim that must still fail, `"Self"` in a
 string literal, an impl of an enum with a lifetime argument, an impl of
-`Tag<'x'>` with a `char` const argument, and a source struct named `Self__0`.
+`Tag<'x'>` with a `char` const argument, a source struct named `Self__0`, and
+the ghost identifiers `Self$tag`, `éSelf` and `Self'`.

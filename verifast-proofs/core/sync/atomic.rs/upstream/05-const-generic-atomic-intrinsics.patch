@@ -1,5 +1,5 @@
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d..7c8856d 100644
+index a5d925d..17f6049 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -148,6 +148,13 @@ mod num {
@@ -67,7 +67,7 @@ index a5d925d..7c8856d 100644
      lem_auto atomic_align_of_usize();
          req true;
          ens atomic_align_of::<usize>() == std::mem::size_of::<usize>();
-@@ -358,6 +409,146 @@ mod intrinsics {
+@@ -358,6 +409,148 @@ mod intrinsics {
      //@ ens [f]atomic_points_to(dst, 1, inv_);
      //@ on_unwind_ens false;
      
@@ -128,13 +128,15 @@ index a5d925d..7c8856d 100644
 +
 +    // Both forms may write, so both require full byte permission. The
 +    // safety model permits either outcome and constrains the observed value.
++    // The expected value need not satisfy the invariant: if the comparison
++    // succeeds, it equals the current value, which does.
 +    unsafe fn atomic_cxchg_safety<T>(dst: *mut T, old: T, new: T) -> (T, bool);
-+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(old) == true &*& valid(new) == true;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
 +    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result.0) == true;
 +    //@ on_unwind_ens false;
 +
 +    unsafe fn atomic_cxchgweak_safety<T>(dst: *mut T, old: T, new: T) -> (T, bool);
-+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(old) == true &*& valid(new) == true;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
 +    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result.0) == true;
 +    //@ on_unwind_ens false;
 +
@@ -289,10 +291,10 @@ index 479346e..6ae08be 100644
  
      struct RefTy {
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 8428f12..9ce9c4a 100644
+index c19f88b..da5eadd 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-@@ -1958,9 +1958,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2076,9 +2076,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
@@ -324,10 +326,10 @@ index 8428f12..9ce9c4a 100644
                  ty::TyKind::Ref(region, ty, mutability) => {
                      let ref_ty_cpn = ty_kind_cpn.init_ref();
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 333a763..6e65e2f 100644
+index 6c8922b..6dd1a49 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-@@ -1511,6 +1511,159 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -1515,6 +1515,159 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          "std::mem::ManuallyDrop::deref_mut"
      | _ -> name
  
@@ -487,7 +489,7 @@ index 333a763..6e65e2f 100644
    and translate_fn_def_ty (fn_def_ty_cpn : D.ty_kind_fn_def_ty) (loc : Ast.loc)
        =
      let id_cpn = fn_def_ty_cpn.id in
-@@ -1984,6 +2137,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -1988,6 +2141,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
    type body_tr_defs_ctx = {
      adt_defs : Mir.adt_def_tr list;
      directives : Mir.annot list;
@@ -495,7 +497,7 @@ index 333a763..6e65e2f 100644
      fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
    }
  
-@@ -2441,17 +2595,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -2445,17 +2599,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
            translate_regular_fn_call [] fn_name
        | `TrTypedConstantFn fn_def_ty_cpn -> (
@@ -523,7 +525,7 @@ index 333a763..6e65e2f 100644
            in
            let* substs =
              ListAux.try_map
-@@ -7747,8 +7901,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7751,8 +7905,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
      | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
          if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
@@ -534,7 +536,7 @@ index 333a763..6e65e2f 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8217,8 +8371,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8221,8 +8375,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
@@ -553,10 +555,10 @@ index 333a763..6e65e2f 100644
           such function gets a type alias for it, generic over the impl's parameters. *)
 diff --git a/tests/rust/purely_unsafe/atomic_intrinsics.rs b/tests/rust/purely_unsafe/atomic_intrinsics.rs
 new file mode 100644
-index 0000000..0399aaf
+index 0000000..0c4256f
 --- /dev/null
 +++ b/tests/rust/purely_unsafe/atomic_intrinsics.rs
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,141 @@
 +// Atomic intrinsics with const-generic orderings, for concrete and generic operands.
 +#![feature(core_intrinsics)]
 +#![allow(internal_features)]
@@ -626,11 +628,22 @@ index 0000000..0399aaf
 +
 +// Both compare-exchange forms preserve the slot invariant and return a valid value.
 +unsafe fn cas_u32(p: *mut u32, old: u32, new: u32) -> u32
-+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(old) == true &*& inv_(new) == true;
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(new) == true;
 +//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_) &*& inv_(result) == true;
 +{
 +    let (strong, _) = unsafe { intrinsics::atomic_cxchg::<u32, { AO::AcqRel }, { AO::Acquire }>(p, old, new) };
 +    let (weak, _) = unsafe { intrinsics::atomic_cxchgweak::<u32, { AO::Release }, { AO::Relaxed }>(p, old, new) };
++    if strong == weak { strong } else { weak }
++}
++
++// The expected value need not satisfy the invariant: comparing a 0-or-1 byte
++// with 2 fails and leaves the slot unchanged.
++unsafe fn cas_bool_byte_fails(p: *mut u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
++{
++    let (strong, _) = unsafe { intrinsics::atomic_cxchg::<u8, { AO::SeqCst }, { AO::SeqCst }>(p, 2, 1) };
++    let (weak, _) = unsafe { intrinsics::atomic_cxchgweak::<u8, { AO::SeqCst }, { AO::Relaxed }>(p, 2, 1) };
 +    if strong == weak { strong } else { weak }
 +}
 +

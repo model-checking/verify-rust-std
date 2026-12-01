@@ -10,27 +10,41 @@ the alignment depends on the type arguments.
   attribute.
 * For generic local structs, the exporter collects each instance that occurs in
   the signature of a local function (such as `Atomic<i16>` or `Atomic<*mut T>`),
-  asks rustc for the layout in that function's typing environment, and sends it
-  (`instanceAlignments`). VeriFast asserts the alignment of a concrete instance,
-  and a fact quantified over the function's type parameters for an instance that
-  mentions them.
-* A function whose bounds include a projection equality, such as
-  `T: Primitive<Storage = u8>`, contributes only instances that mention no type
-  parameters. Such a bound can fix the layout of a field of type `T::Storage`,
-  so a fact quantified over `T` without the bound would be unsound.
+  asks rustc for its layout, and sends it (`instanceAlignments`). VeriFast
+  asserts the alignment of a concrete instance, and a fact quantified over the
+  function's type parameters for an instance that mentions them.
+* Rustc computes the layout in an environment with only the function's `Sized`
+  bounds, because the quantified fact holds for every type argument. A bound
+  such as `T: Trait` or `T: Trait<Assoc = u8>` can select the impl that fixes
+  the layout of a field of type `<T as Trait>::Assoc`.
+* VeriFast gives `*const X` and `*mut X` the same type, so a fact about
+  `Holder<*mut u8>` is also a fact about `Holder<*const u8>`. A trait can give
+  the two different layouts. An instance whose arguments contain raw pointers
+  therefore gets a fact only if every variant with some pointer mutabilities
+  changed has the same alignment, or cannot exist because the struct's bounds
+  cannot hold for it. `Atomic<*mut T>` keeps its fact because
+  `AtomicPrimitive` is implemented for `*mut T` only. Instances whose arguments
+  contain function pointers, function items, closures or trait objects, which
+  VeriFast also cannot always tell apart, get no fact.
 * No fact is produced if rustc cannot compute the layout generically, for
   lifetime or const arguments, for projections in the arguments, or for types
   VeriFast does not know. VeriFast's own `vec` proof exercises these cases and
   still verifies the same statements.
 
 **Soundness note.** The facts are as trusted as the existing size and offset
-facts. The quantified form also covers type arguments that violate the
-function's bounds (for example unsized `T`), for which no such instance exists.
-If preferred, the fact could be assumed only inside the function that mentions
-the instance.
+facts. The quantified form also covers unsized type arguments, for which no
+such instance exists. If preferred, the fact could be assumed only inside the
+function that mentions the instance.
 
 **Test.** `tests/rust/instance_alignment.rs` covers concrete and generic
 instances, and an instance that never appears in a signature, which must stay
-unknown. `narrowed` (`Storage = u8`) and `widened` (`Storage = u64`) must not
-prove their alignment for every `T`. Without the projection-bound rule, VeriFast
-proved `align_of::<Cell<T>>() == 1` for all `T`.
+unknown. These must not prove their alignment:
+* `narrowed` (`Storage = u8`) and `widened` (`Storage = u64`), for every `T`;
+* `unmarked`, where a fact derived under `T: Marker` would also cover a type
+  that is not `Marker`;
+* `holder_const` and `holder_mut`, whose instances differ only in pointer
+  mutability and have alignments 1 and 8. Without the check, VeriFast proved
+  `align_of::<Holder<*mut u8>>() == 1`.
+
+`mut_only` checks that an instance like `Atomic<*mut T>`, whose `*const`
+variant cannot exist, keeps its fact.

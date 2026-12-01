@@ -47,7 +47,9 @@ Assertions already infer such arguments.
 variables and resolve them from the arguments (`verifast.ml`):
 * Every argument is checked before any is evaluated. An argument whose type is
   not yet known, such as `head(nil)`, therefore cannot fix a shared type
-  parameter before a later argument constrains it.
+  parameter before a later argument constrains it. Integer literals, which
+  would fix a type parameter to a default integer type, are checked after the
+  other arguments.
 * A lifetime parameter is bound to the named or `'static` lifetime at the same
   position in the argument's type, for example `'a` in `r: &'a u8` from an
   argument of type `&'b u8`. This is local to predicate constructors. Binding
@@ -59,5 +61,5 @@ Explicit type arguments behave as before.
 
 **Test.** `tests/rust/pred_ctor_infer_targs.rs` covers a type parameter
 (`roundtrip`), a lifetime parameter (`lifetime_roundtrip`), argument order
-(`order_independent`) and a parameter that cannot be inferred
-(`not_inferable`).
+(`order_independent`, and `literal_first` with an integer literal before the
+pointer) and a parameter that cannot be inferred (`not_inferable`).

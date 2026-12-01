@@ -134,10 +134,10 @@ index 515b952..0460fca 100644
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
                  body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..4cb320b 100644
+index 4e237a6..e0e8c11 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-@@ -484,9 +484,64 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -484,9 +484,68 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let annot : Mir.annot = { span; raw } in
      Ok annot
  
@@ -148,8 +148,12 @@ index 4e237a6..4cb320b 100644
 +  (* Replaces each occurrence of the identifier Self in [raw] with [alias].
 +     String literals, character literals and comments are copied unchanged. *)
 +  let replace_self_ident alias raw =
++    (* The characters that the ghost lexer accepts in an identifier (see ident in
++       lexer.ml). *)
 +    let is_ident_char c =
-+      match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false
++      match c with
++      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' | '$' | '\128' .. '\255' -> true
++      | _ -> false
 +    in
 +    let n = String.length raw in
 +    let buf = Buffer.create n in
@@ -203,7 +207,7 @@ index 4e237a6..4cb320b 100644
  
    let translate_contract (contract_cpn : ContractRd.t) =
      let open ContractRd in
-@@ -4801,7 +4856,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4801,7 +4860,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      (TraitRd.RequiredFn.contract_get required_fn_cpn)))
        else required_fns
      in
@@ -236,7 +240,7 @@ index 4e237a6..4cb320b 100644
  
    let decode_clause (clause_cpn : D.clause) =
      match clause_cpn with
-@@ -8109,12 +8188,52 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8109,12 +8192,52 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let body_tr_defs_ctx =
          { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
        in
@@ -291,7 +295,7 @@ index 4e237a6..4cb320b 100644
        in
        Rocq_writer.rocq_print Args.rocq_writer ".\n";
        let body_sig_opts, body_decls, debug_infos =
-@@ -8138,7 +8257,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8138,7 +8261,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let decls =
          List.map
            (modularize_decl module_imports_map)
@@ -389,10 +393,10 @@ index 0000000..755052c
 +{}
 diff --git a/tests/rust/self_in_ghost.rs b/tests/rust/self_in_ghost.rs
 new file mode 100644
-index 0000000..c947fc7
+index 0000000..dbbb66b
 --- /dev/null
 +++ b/tests/rust/self_in_ghost.rs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,117 @@
 +// Ghost code in an inherent impl can refer to the impl's self type as Self.
 +pub struct Wrap<T> {
 +    x: T,
@@ -447,6 +451,22 @@ index 0000000..c947fc7
 +    pub fn literal()
 +    //@ req true;
 +    //@ ens length("Self") == 4;
++    {
++    }
++}
++
++// Identifiers that contain Self are not rewritten. The ghost lexer accepts $,
++// apostrophes and non-ASCII characters in identifiers.
++/*@
++fix Self$tag() -> i32 { 3 }
++fix éSelf() -> i32 { 4 }
++fix Self'() -> i32 { 5 }
++@*/
++
++impl Wrap<u16> {
++    pub fn identifiers()
++    //@ req true;
++    //@ ens Self$tag() == 3 &*& éSelf() == 4 &*& Self'() == 5;
 +    {
 +    }
 +}

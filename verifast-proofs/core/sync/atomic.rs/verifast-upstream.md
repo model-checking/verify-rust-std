@@ -70,7 +70,8 @@ intrinsic, which includes all of `core::sync::atomic`, fails before proof.
     `target_arch` `x86_64` or `aarch64`, with a literal `VOLATILE = false`, is
     dispatched to `atomic_load_relaxed_up_to_eight_bytes`, which accepts any
     fraction.
-  * Writes need permission `1` and operands that satisfy the invariant.
+  * Writes need permission `1` and operands that satisfy the invariant. The
+    expected value of a compare-exchange need not satisfy it.
   * Arithmetic and bitwise operations need a slot that admits every value.
   * The byte AND, OR and XOR also accept the 0-or-1 invariant with a 0-or-1
     operand.
@@ -141,13 +142,19 @@ arguments: here, `Atomic<i16>` stores `Align2<i16>` through a projection.
   attribute.
 * For generic local structs, the exporter collects each instance that occurs in
   the signature of a local function, such as `Atomic<i16>` or `Atomic<*mut T>`.
-  It asks rustc for the layout in that function's typing environment and sends
-  the instance with its alignment (`instanceAlignments`). VeriFast asserts
-  `alignof(Atomic<i16>) == 2` for a concrete instance.
+  It asks rustc for the layout and sends the instance with its alignment
+  (`instanceAlignments`). VeriFast asserts `alignof(Atomic<i16>) == 2` for a
+  concrete instance.
 * For an instance that mentions the function's type parameters, the assertion
-  is quantified over them. Rustc computed the layout without knowing those
-  parameters, so the result holds for every instantiation that satisfies the
-  function's bounds.
+  is quantified over them. Rustc computes the layout in an environment with only
+  the function's `Sized` bounds, so the result holds for every sized
+  instantiation. Other bounds, such as `T: Trait<Assoc = u8>`, could select the
+  layout of a field of type `T::Assoc`.
+* VeriFast gives `*const X` and `*mut X` the same type. An instance whose
+  arguments contain raw pointers gets a fact only if every variant with some
+  pointer mutabilities changed has the same alignment or cannot exist.
+  `Atomic<*mut T>` keeps its fact because `AtomicPrimitive` is implemented for
+  `*mut T` only.
 * An instance gets no fact, and therefore behaves as before, in these cases:
   rustc cannot compute its layout generically; it has lifetime or const
   arguments; its arguments mention projections; or it names types the verifier
@@ -167,9 +174,8 @@ of the generic `Atomic<T>`.
   instances used.
 
 **Soundness note.** The facts come from rustc and are as trusted as the existing
-size and offset facts. The quantified form is sound for the instantiations
-rustc accepts. It also asserts the fact for type arguments that violate the
-function's bounds, such as unsized `T`, for which no such instance exists. If
+size and offset facts. The quantified form also asserts the fact for unsized
+type arguments, for which no such instance exists. If
 reviewers prefer, the fact could instead be assumed only inside the function
 that mentions the instance.
 

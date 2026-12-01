@@ -4580,7 +4580,7 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
     success: Ordering,
     failure: Ordering,
 ) -> Result<T, T>
-//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& valid(old) == true &*& valid(new) == true;
+//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
 //@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid) &*& (match result { Result::Ok(v) => valid(v) == true, Result::Err(v) => valid(v) == true });
 //@ on_unwind_ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid);
 {
@@ -4650,7 +4650,7 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
     success: Ordering,
     failure: Ordering,
 ) -> Result<T, T>
-//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& valid(old) == true &*& valid(new) == true;
+//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
 //@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid) &*& (match result { Result::Ok(v) => valid(v) == true, Result::Err(v) => valid(v) == true });
 //@ on_unwind_ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid);
 {

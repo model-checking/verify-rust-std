@@ -119,7 +119,9 @@ The intrinsics have no bodies, so their contracts are trusted. They are in
   of a type of at most eight bytes on `x86_64` or `aarch64`. Those are exactly
   the loads that the module docs guarantee to work on read-only memory.
 * Stores, exchanges, both compare-exchange forms, min and max need full byte
-  permission and valid operands, and return a valid value.
+  permission and valid operands, and return a valid value. The expected value
+  of a compare-exchange need not be valid, because a successful comparison
+  means it equals the current value.
 * Add, sub, and, nand, or and xor need full byte permission to a slot that
   admits every value.
 
