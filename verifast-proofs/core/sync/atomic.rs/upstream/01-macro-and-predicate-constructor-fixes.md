@@ -1,8 +1,7 @@
 # Rust: verify every macro expansion, and fix generic predicate constructor arguments
 
 Three small fixes, each with a regression test that fails on 26.10.
-The inference in `open` and `close` covers type and lifetime parameters, and
-does not depend on the order of the arguments.
+The inference in `open` and `close` covers type and lifetime parameters.
 
 ## Contracts of macro-generated functions are silently dropped
 
@@ -47,9 +46,13 @@ Assertions already infer such arguments.
 variables and resolve them from the arguments (`verifast.ml`):
 * Every argument is checked before any is evaluated. An argument whose type is
   not yet known, such as `head(nil)`, therefore cannot fix a shared type
-  parameter before a later argument constrains it. Integer literals, which
-  would fix a type parameter to a default integer type, are checked after the
-  other arguments.
+  parameter before a later argument constrains it.
+* The arguments are checked in this order: those whose declared type constrains
+  an inferred parameter, such as `p: *T`; those declared with a bare type
+  parameter, such as `x: T`; and last, integer expressions built only from
+  literals, such as `1 + 0`, which would fix a parameter to a default integer
+  type. Within each group the written order applies, so inference is not
+  independent of order in every case; explicit type arguments always work.
 * A lifetime parameter is bound to the named or `'static` lifetime at the same
   position in the argument's type, for example `'a` in `r: &'a u8` from an
   argument of type `&'b u8`. This is local to predicate constructors. Binding
@@ -61,5 +64,7 @@ Explicit type arguments behave as before.
 
 **Test.** `tests/rust/pred_ctor_infer_targs.rs` covers a type parameter
 (`roundtrip`), a lifetime parameter (`lifetime_roundtrip`), argument order
-(`order_independent`, and `literal_first` with an integer literal before the
-pointer) and a parameter that cannot be inferred (`not_inferable`).
+(`order_independent`; `literal_first` and `arithmetic_first`, with `1` or
+`1 + 0` before the pointer; `literal_and_value`, with `1 + 0` before a `u16`
+of the same declared type `T`) and a parameter that cannot be inferred
+(`not_inferable`).

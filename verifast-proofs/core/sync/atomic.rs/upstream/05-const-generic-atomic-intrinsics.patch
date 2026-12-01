@@ -279,7 +279,7 @@ index b2a5588..1108c4e 100644
        {kind=Ref {region={id="'<erased>"}; mutability=Not; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}}};
      ];
 diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
-index 479346e..6ae08be 100644
+index 479346e..db8f5d7 100644
 --- a/src/rust_frontend/vf_mir/vf_mir.capnp
 +++ b/src/rust_frontend/vf_mir/vf_mir.capnp
 @@ -323,6 +323,7 @@ struct TyKind {
@@ -290,11 +290,28 @@ index 479346e..6ae08be 100644
      }
  
      struct RefTy {
+@@ -952,6 +953,8 @@ struct VfMir {
+     # do this is capnp `orphans` which are not supported for Rust plugin at the time.
+     adtDefs @0: IndList(AdtDef);
+     tyAliases @9: List(TyAlias);
++    # rustc's target_arch, such as x86_64, aarch64 or arm64ec.
++    targetArch @10: Text;
+     traits @5: IndList(Trait);
+     traitImpls @3: List(TraitImpl);
+     bodies @1: List(Body);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 2b58eff..033f755 100644
+index 2b58eff..0d5d39b 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-@@ -2093,9 +2093,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -728,6 +728,7 @@ use rustc_span::RemapPathScopeComponents;
+             let mut msg_cpn = ::capnp::message::TypedBuilder::<vf_mir_cpn::Owned>::new_default();
+             let mut vf_mir_cpn = msg_cpn.init_root();
+             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
++            vf_mir_cpn.set_target_arch(compiler.sess.target.arch.desc());
+             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
+             self.encode_trait_impls(&mut vf_mir_cpn);
+             self.encode_mir(vf_mir_cpn);
+@@ -2093,9 +2094,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
@@ -326,7 +343,7 @@ index 2b58eff..033f755 100644
                  ty::TyKind::Ref(region, ty, mutability) => {
                      let ref_ty_cpn = ty_kind_cpn.init_ref();
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 6c8922b..a24ff79 100644
+index 6c8922b..6455ee6 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -1515,6 +1515,159 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -536,18 +553,17 @@ index 6c8922b..a24ff79 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8221,8 +8375,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8221,8 +8375,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
 +      (* The core::sync::atomic docs guarantee that Relaxed loads of at most
 +         eight bytes work on read-only memory when target_arch is x86_64 or
-+         aarch64. The triple is LLVM's, which spells these architectures
-+         x86_64, x86_64h, aarch64, aarch64_be, arm64 (Apple), arm64e or
-+         arm64_32. *)
++         aarch64. This is rustc's target_arch, not the LLVM triple: Apple's
++         aarch64 triples begin with arm64, and so does Windows ARM64EC, whose
++         target_arch is arm64ec. *)
 +      let small_relaxed_loads =
-+        let triple = VfMirRd.VfMir.target_triple_get vf_mir_cpn in
-+        List.exists (fun arch -> String.starts_with ~prefix:arch triple) ["x86_64"; "aarch64"; "arm64"]
++        List.mem (VfMirRd.VfMir.target_arch_get vf_mir_cpn) ["x86_64"; "aarch64"]
 +      in
        let body_tr_defs_ctx =
 -        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
@@ -775,6 +791,34 @@ index 0000000..8bebb16
 +//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_);
 +{
 +    unsafe { intrinsics::atomic_xchg::<*mut T, { AO::AcqRel }>(p, v) }
++}
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_relaxed_target.rs b/tests/rust/purely_unsafe/atomic_relaxed_target.rs
+new file mode 100644
+index 0000000..856564b
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_relaxed_target.rs
+@@ -0,0 +1,22 @@
++// A non-volatile Relaxed load of at most eight bytes works on read-only memory
++// only when rustc's target_arch is x86_64 or aarch64. The choice uses
++// target_arch, not the LLVM triple: Apple's aarch64 triples begin with arm64,
++// and so does Windows ARM64EC, whose target_arch is arm64ec.
++//
++// This needs the targets' standard libraries, so it is not in testsuite.mysh:
++//   verifast -rustc_args "--target aarch64-apple-darwin" -allow_dead_code atomic_relaxed_target.rs
++//     0 errors found
++//   verifast -rustc_args "--target arm64ec-pc-windows-msvc" -allow_dead_code atomic_relaxed_target.rs
++//     error: No matching heap chunks: [_]std::intrinsics::atomic_points_to<u16>(p, 1, _)
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++unsafe fn load_read_only(p: *mut u16) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<u16, { AO::Relaxed }, false>(p) }
 +}
 +
 +fn main() {}

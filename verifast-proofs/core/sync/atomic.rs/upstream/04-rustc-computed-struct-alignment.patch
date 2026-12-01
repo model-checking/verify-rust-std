@@ -334,10 +334,10 @@ index e0e8c11..6c8922b 100644
              let struct_typedef_aux =
                Ast.TypedefDecl
 diff --git a/src/verifast.ml b/src/verifast.ml
-index a113fb9..73d28f0 100644
+index 85602f8..a7775cb 100644
 --- a/src/verifast.ml
 +++ b/src/verifast.ml
-@@ -3395,6 +3395,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3405,6 +3405,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        else
          []
      in

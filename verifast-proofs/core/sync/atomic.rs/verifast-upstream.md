@@ -67,7 +67,8 @@ intrinsic, which includes all of `core::sync::atomic`, fails before proof.
     `core::sync::atomic` docs), and an atomic load may be implemented with a
     compare-exchange, so a load needs byte permission `1` like a write. The one
     exception follows the docs: a Relaxed load of at most eight bytes on
-    `target_arch` `x86_64` or `aarch64`, with a literal `VOLATILE = false`, is
+    rustc's `target_arch` `x86_64` or `aarch64` (not the LLVM triple, which is
+    `arm64` for Apple and for ARM64EC), with a literal `VOLATILE = false`, is
     dispatched to `atomic_load_relaxed_up_to_eight_bytes`, which accepts any
     fraction.
   * Writes need permission `1` and operands that satisfy the invariant. The
