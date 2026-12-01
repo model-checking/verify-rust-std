@@ -41,8 +41,8 @@ checked=0
 ls $contract_folder | grep "$supported_regex" | grep -v .symtab.out > _contracts.txt
 
 while IFS= read -r line; do
-    # I expect each line to be similar to 'core-58cefd8dce4133f9__RNvNtNtCs9uKEoH8KKW4_4core3num6verify24checked_unchecked_add_i8.out'
-    # The entrypoint of the contract would be _RNvNtNtCs9uKEoH8KKW4_4core3num6verify24checked_unchecked_add_i8
+    # I expect each line to be similar to 'core-58cefd8dce4133f9__RNvNtNtNtCs9uKEoH8KKW4_4core3num7nonzero6verify24nonzero_check_mul_for_i8.out'
+    # The entrypoint of the contract would be _RNvNtNtNtCs9uKEoH8KKW4_4core3num7nonzero6verify24nonzero_check_mul_for_i8
     [[ $line =~ (_RNv.*)\.out$ ]] || continue
     contract=${BASH_REMATCH[1]}
     if echo "$contract" | grep -q "$unsupported_regex"; then
