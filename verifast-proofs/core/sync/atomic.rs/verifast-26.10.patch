@@ -480,7 +480,7 @@ index 9e81d09..6ae08be 100644
  
  struct TyAlias {
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 9621ba9..90ce1be 100644
+index 9621ba9..033f755 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -34,10 +34,12 @@ extern crate rustc_borrowck;
@@ -590,7 +590,7 @@ index 9621ba9..90ce1be 100644
  
              // Encode directives
              vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
-@@ -1098,6 +1144,211 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1098,6 +1144,216 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -680,8 +680,10 @@ index 9621ba9..90ce1be 100644
 +            instances
 +        }
 +
-+        /// The typing environment of a function with only its `Sized` and `MetaSized`
-+        /// bounds.
++        /// The typing environment of a function with only the `Sized` and `MetaSized`
++        /// bounds on its type parameters. VeriFast's fact requires only that the type
++        /// parameters are sized, so a bound such as `T::Tail: Sized`, which a sized `T`
++        /// need not satisfy, must not be used.
 +        fn sized_bounds_env(tcx: TyCtxt<'tcx>, fn_did: rustc_span::def_id::DefId) -> ty::TypingEnv<'tcx> {
 +            let sized_traits = [
 +                tcx.lang_items().sized_trait(),
@@ -692,7 +694,10 @@ index 9621ba9..90ce1be 100644
 +                .param_env(fn_did)
 +                .caller_bounds()
 +                .filter(|clause| match clause.kind().skip_binder() {
-+                    ty::ClauseKind::Trait(pred) => sized_traits.contains(&Some(pred.def_id())),
++                    ty::ClauseKind::Trait(pred) => {
++                        sized_traits.contains(&Some(pred.def_id()))
++                            && matches!(pred.self_ty().kind(), ty::Param(_))
++                    }
 +                    _ => false,
 +                })
 +                .collect();
@@ -802,7 +807,7 @@ index 9621ba9..90ce1be 100644
          }
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
-@@ -1224,6 +1475,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1224,6 +1480,11 @@ use rustc_span::RemapPathScopeComponents;
                              Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, term_cpn.init_const()),
                      }
                  }
@@ -814,7 +819,7 @@ index 9621ba9..90ce1be 100644
                  _ => clause_cpn.set_ignored(()),
              }
          }
-@@ -1325,6 +1581,12 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1325,6 +1586,12 @@ use rustc_span::RemapPathScopeComponents;
                          Self::encode_generic_param_def(generic_param, generic_param_cpn);
                      },
                  );
@@ -827,7 +832,7 @@ index 9621ba9..90ce1be 100644
  
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
                  body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
-@@ -1826,9 +2088,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1826,9 +2093,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),

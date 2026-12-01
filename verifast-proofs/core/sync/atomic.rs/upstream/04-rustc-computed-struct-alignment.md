@@ -13,8 +13,9 @@ the alignment depends on the type arguments.
   asks rustc for its layout, and sends it (`instanceAlignments`). VeriFast
   asserts the alignment of a concrete instance, and a fact quantified over the
   function's type parameters for an instance that mentions them.
-* Rustc computes the layout in an environment with only the function's `Sized`
-  bounds. A bound such as `T: Trait` or `T: Trait<Assoc = u8>` can select the
+* Rustc computes the layout in an environment with only the `Sized` bounds on
+  the function's type parameters. A bound on another type, such as
+  `T::Tail: Sized`, is dropped, because a sized `T` need not satisfy it. A bound such as `T: Trait` or `T: Trait<Assoc = u8>` can select the
   impl that fixes the layout of a field of type `<T as Trait>::Assoc`.
 * The quantified fact keeps the `Sized` bounds: it requires
   `rust_type_is_sized(T)` for each quantified parameter. VeriFast assumes that

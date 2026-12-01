@@ -291,10 +291,10 @@ index 479346e..6ae08be 100644
  
      struct RefTy {
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index d275b57..90ce1be 100644
+index 2b58eff..033f755 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-@@ -2088,9 +2088,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2093,9 +2093,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),

@@ -147,7 +147,7 @@ arguments: here, `Atomic<i16>` stores `Align2<i16>` through a projection.
   concrete instance.
 * For an instance that mentions the function's type parameters, the assertion
   is quantified over them. Rustc computes the layout in an environment with only
-  the function's `Sized` bounds, so the result holds for every sized
+  the `Sized` bounds on the function's type parameters, so the result holds for every sized
   instantiation. Other bounds, such as `T: Trait<Assoc = u8>`, could select the
   layout of a field of type `T::Assoc`. The quantified fact requires
   `rust_type_is_sized(T)`, which VeriFast assumes only for the `Sized` type
