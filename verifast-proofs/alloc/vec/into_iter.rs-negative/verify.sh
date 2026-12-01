@@ -20,16 +20,14 @@ check_diff_matches_patch() {
   local file_a="$3"
   local file_b="$4"
   local patch_file="$5"
-  local actual_patch="$STUB_DIR/$(basename "$patch_file").actual"
-  set +e
-  diff -u --label "$label_a" --label "$label_b" "$file_a" "$file_b" > "$actual_patch"
-  local rc=$?
-  set -e
-  if [[ "$rc" -ne 1 ]]; then
-    echo "ERROR: expected diff exit status 1 for $file_a vs $file_b, got $rc" >&2
+  local patched="$STUB_DIR/$(basename "$patch_file").patched"
+  if cmp -s "$file_a" "$file_b"; then
+    echo "ERROR: expected $file_a and $file_b to differ via $patch_file, but they are identical" >&2
     exit 1
   fi
-  diff -u "$patch_file" "$actual_patch"
+  cp "$file_a" "$patched"
+  patch -f -N -F 0 "$patched" "$patch_file" > /dev/null
+  diff -u --label "$label_a+$patch_file" --label "$label_b" "$patched" "$file_b"
 }
 
 expect_reject() {
