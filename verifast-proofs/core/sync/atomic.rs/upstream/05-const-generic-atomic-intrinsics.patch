@@ -326,7 +326,7 @@ index 2b58eff..033f755 100644
                  ty::TyKind::Ref(region, ty, mutability) => {
                      let ref_ty_cpn = ty_kind_cpn.init_ref();
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 6c8922b..6dd1a49 100644
+index 6c8922b..a24ff79 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -1515,6 +1515,159 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -536,16 +536,18 @@ index 6c8922b..6dd1a49 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8221,8 +8375,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8221,8 +8375,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
 +      (* The core::sync::atomic docs guarantee that Relaxed loads of at most
 +         eight bytes work on read-only memory when target_arch is x86_64 or
-+         aarch64. *)
++         aarch64. The triple is LLVM's, which spells these architectures
++         x86_64, x86_64h, aarch64, aarch64_be, arm64 (Apple), arm64e or
++         arm64_32. *)
 +      let small_relaxed_loads =
 +        let triple = VfMirRd.VfMir.target_triple_get vf_mir_cpn in
-+        List.exists (fun arch -> String.starts_with ~prefix:arch triple) ["x86_64-"; "aarch64-"]
++        List.exists (fun arch -> String.starts_with ~prefix:arch triple) ["x86_64"; "aarch64"; "arm64"]
 +      in
        let body_tr_defs_ctx =
 -        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }

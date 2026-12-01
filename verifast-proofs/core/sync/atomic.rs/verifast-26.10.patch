@@ -877,7 +877,7 @@ index e0fcd7c..4c5ca4f 100644
      in_fn_body: bool,
      pub kind: GhostRangeKind,
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..6dd1a49 100644
+index 4e237a6..a24ff79 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -484,9 +484,68 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -1238,16 +1238,18 @@ index 4e237a6..6dd1a49 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8106,15 +8375,62 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8106,15 +8375,64 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
 +      (* The core::sync::atomic docs guarantee that Relaxed loads of at most
 +         eight bytes work on read-only memory when target_arch is x86_64 or
-+         aarch64. *)
++         aarch64. The triple is LLVM's, which spells these architectures
++         x86_64, x86_64h, aarch64, aarch64_be, arm64 (Apple), arm64e or
++         arm64_32. *)
 +      let small_relaxed_loads =
 +        let triple = VfMirRd.VfMir.target_triple_get vf_mir_cpn in
-+        List.exists (fun arch -> String.starts_with ~prefix:arch triple) ["x86_64-"; "aarch64-"]
++        List.exists (fun arch -> String.starts_with ~prefix:arch triple) ["x86_64"; "aarch64"; "arm64"]
 +      in
        let body_tr_defs_ctx =
 -        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
@@ -1304,7 +1306,7 @@ index 4e237a6..6dd1a49 100644
        in
        Rocq_writer.rocq_print Args.rocq_writer ".\n";
        let body_sig_opts, body_decls, debug_infos =
-@@ -8138,7 +8454,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8138,7 +8456,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let decls =
          List.map
            (modularize_decl module_imports_map)
