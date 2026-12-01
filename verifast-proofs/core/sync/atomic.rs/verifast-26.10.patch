@@ -1,5 +1,24 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 7554f15..c7ed49b 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -28,6 +28,14 @@ jobs:
+           fi
+           ./build.sh
+ 
++      - name: Check read-only atomic load limits on other Rust targets
++        run: |
++          . ./config.sh
++          rustup target add i686-unknown-linux-gnu riscv64gc-unknown-linux-gnu aarch64-apple-darwin arm64ec-pc-windows-msvc
++          export PATH="$PWD/bin:/tmp/$VFDEPS_NAME/bin:$PATH"
++          export LD_LIBRARY_PATH="$PWD/bin:$LD_LIBRARY_PATH"
++          python3 tests/rust/purely_unsafe/check_atomic_relaxed_targets.py
++
+       - name: Rename artifact
+         id: rename_artifact
+         run: |
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d..17f6049 100644
+index a5d925d..fc480a4 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -148,6 +148,13 @@ mod num {
@@ -67,7 +86,7 @@ index a5d925d..17f6049 100644
      lem_auto atomic_align_of_usize();
          req true;
          ens atomic_align_of::<usize>() == std::mem::size_of::<usize>();
-@@ -358,6 +409,148 @@ mod intrinsics {
+@@ -358,6 +409,153 @@ mod intrinsics {
      //@ ens [f]atomic_points_to(dst, 1, inv_);
      //@ on_unwind_ens false;
      
@@ -92,8 +111,13 @@ index a5d925d..17f6049 100644
 +    //@ ens [f]atomic_points_to(src as *T, 1, valid) &*& valid(result) == true;
 +    //@ on_unwind_ens false;
 +
-+    // A non-volatile Relaxed load of at most eight bytes on x86-64 or AArch64
-+    // Linux. It works on read-only memory, so any byte fraction suffices.
++    // A non-volatile Relaxed load that works on read-only memory, so any byte
++    // fraction suffices. The translator uses it only for a concrete operand within
++    // the target's limit in the core::sync::atomic docs: 4 bytes for target_arch
++    // x86, arm, loongarch32, mips, mips32r6, powerpc, riscv32, sparc and hexagon;
++    // 8 bytes for x86_64, aarch64, loongarch64, mips64, mips64r6, powerpc64,
++    // riscv64, sparc64 and s390x; none on other targets, such as arm64ec. The
++    // name predates the 4-byte targets.
 +    unsafe fn atomic_load_relaxed_up_to_eight_bytes<T>(src: *const T) -> T;
 +    //@ req [?f]atomic_points_to(src as *T, ?permission, ?valid);
 +    //@ ens [f]atomic_points_to(src as *T, permission, valid) &*& valid(result) == true;
@@ -894,13 +918,18 @@ index e0fcd7c..4c5ca4f 100644
      in_fn_body: bool,
      pub kind: GhostRangeKind,
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..6455ee6 100644
+index 4e237a6..bb831a2 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-@@ -484,9 +484,68 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -484,9 +484,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let annot : Mir.annot = { span; raw } in
      Ok annot
  
++  (* The largest Relaxed atomic load, in bytes, that the core::sync::atomic
++     docs guarantee to work on read-only memory for the target, if any, and the
++     target's pointer size in bytes. *)
++  type read_only_loads = { size_limit : int option; pointer_size : int }
++
 +  (* In a function of an inherent impl block, the name that stands for Self in
 +     ghost code, applied to the impl's generic parameters. *)
 +  let self_type_alias : string option ref = ref None
@@ -967,13 +996,13 @@ index 4e237a6..6455ee6 100644
  
    let translate_contract (contract_cpn : ContractRd.t) =
      let open ContractRd in
-@@ -1456,6 +1515,159 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -1456,6 +1520,170 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          "std::mem::ManuallyDrop::deref_mut"
      | _ -> name
  
 +  (* Dispatch concrete atomic operations to the matching primitive contract.
 +     The pinned compiler exports AtomicOrdering as the enum variant index. *)
-+  and specialize_atomic_access small_relaxed_loads (fn_ty : D.ty_kind_fn_def_ty) loc =
++  and specialize_atomic_access (read_only_loads : read_only_loads) (fn_ty : D.ty_kind_fn_def_ty) loc =
 +    match fn_ty.id.name with
 +    | ("core::intrinsics::atomic_store" | "std::intrinsics::atomic_store" |
 +       "core::intrinsics::atomic_load" | "std::intrinsics::atomic_load" |
@@ -1041,18 +1070,29 @@ index 4e237a6..6455ee6 100644
 +              | "4" -> "seqcst"
 +              | _ -> reject "unsupported ordering for an ordinary access"
 +            in
-+            (* Only a non-volatile Relaxed load of at most eight bytes on a
-+               target where such loads work on read-only memory may use a
-+               read fraction (see the core::sync::atomic module docs). *)
++            (* Only a non-volatile Relaxed load whose operand fits the target's
++               size limit may use a read fraction (see the core::sync::atomic
++               module docs and read_only_loads). *)
++            let operand_size =
++              match operand_type with
++              | Int I8 | UInt U8 -> Some 1
++              | Int I16 | UInt U16 -> Some 2
++              | Int I32 | UInt U32 -> Some 4
++              | Int I64 | UInt U64 -> Some 8
++              | Int I128 | UInt U128 -> Some 16
++              | Int ISize | UInt USize | RawPtr {is_thin = true; _} ->
++                Some read_only_loads.pointer_size
++              | _ -> None
++            in
++            let fits_read_only_limit =
++              match read_only_loads.size_limit, operand_size with
++              | Some limit, Some size -> size <= limit
++              | _ -> false
++            in
 +            let contract =
 +              if extremum then "safety"
 +              else if operation = "atomic_load" && suffix = "relaxed"
-+                      && small_relaxed_loads && known_ordinary
-+                      && (match operand_type with
-+                          | Int (I8 | I16 | I32 | I64 | ISize)
-+                          | UInt (U8 | U16 | U32 | U64 | USize)
-+                          | RawPtr {is_thin = true; _} -> true
-+                          | _ -> false)
++                      && known_ordinary && fits_read_only_limit
 +              then "relaxed_up_to_eight_bytes"
 +              else suffix
 +            in
@@ -1127,15 +1167,15 @@ index 4e237a6..6455ee6 100644
    and translate_fn_def_ty (fn_def_ty_cpn : D.ty_kind_fn_def_ty) (loc : Ast.loc)
        =
      let id_cpn = fn_def_ty_cpn.id in
-@@ -1929,6 +2141,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -1929,6 +2157,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
    type body_tr_defs_ctx = {
      adt_defs : Mir.adt_def_tr list;
      directives : Mir.annot list;
-+    small_relaxed_loads : bool;
++    read_only_loads : read_only_loads;
      fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
    }
  
-@@ -2386,17 +2599,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -2386,17 +2615,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
            translate_regular_fn_call [] fn_name
        | `TrTypedConstantFn fn_def_ty_cpn -> (
@@ -1150,7 +1190,7 @@ index 4e237a6..6455ee6 100644
 -          in
            let fn_name, substs_cpn =
 -            Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
-+            match specialize_atomic_access Args.body_tr_defs_ctx.small_relaxed_loads fn_def_ty_cpn call_loc with
++            match specialize_atomic_access Args.body_tr_defs_ctx.read_only_loads fn_def_ty_cpn call_loc with
 +            | Some specialization -> specialization
 +            | None ->
 +                let substs = fn_def_ty_cpn.substs in
@@ -1163,7 +1203,7 @@ index 4e237a6..6455ee6 100644
            in
            let* substs =
              ListAux.try_map
-@@ -4801,7 +5014,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4801,7 +5030,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      (TraitRd.RequiredFn.contract_get required_fn_cpn)))
        else required_fns
      in
@@ -1196,7 +1236,7 @@ index 4e237a6..6455ee6 100644
  
    let decode_clause (clause_cpn : D.clause) =
      match clause_cpn with
-@@ -6267,6 +6504,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -6267,6 +6520,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              let [ variant_def_no_zst ] = variants_no_zst in
              let fds_no_zst = variant_def_no_zst.fields in
              let field_defs_no_zst = List.map translate_to_vf_field_def fds_no_zst in
@@ -1225,7 +1265,7 @@ index 4e237a6..6455ee6 100644
              let struct_decl =
                Ast.Struct
                  ( def_loc,
-@@ -6278,7 +6537,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -6278,7 +6553,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        (*instance_pred_decl list*) [],
                        (*is polymorphic*) false ),
                    (*struct_attr list*)
@@ -1244,7 +1284,7 @@ index 4e237a6..6455ee6 100644
              in
              let struct_typedef_aux =
                Ast.TypedefDecl
-@@ -7636,8 +7905,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7636,8 +7921,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
      | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
          if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
@@ -1255,21 +1295,31 @@ index 4e237a6..6455ee6 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8106,15 +8375,63 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8106,15 +8391,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
-+      (* The core::sync::atomic docs guarantee that Relaxed loads of at most
-+         eight bytes work on read-only memory when target_arch is x86_64 or
-+         aarch64. This is rustc's target_arch, not the LLVM triple: Apple's
++      (* The core::sync::atomic docs ("Atomic accesses to read-only memory")
++         guarantee that Relaxed loads up to a size limit work on read-only
++         memory, by rustc's target_arch. The LLVM triple would not do: Apple's
 +         aarch64 triples begin with arm64, and so does Windows ARM64EC, whose
-+         target_arch is arm64ec. *)
-+      let small_relaxed_loads =
-+        List.mem (VfMirRd.VfMir.target_arch_get vf_mir_cpn) ["x86_64"; "aarch64"]
++         target_arch is arm64ec and which has no guarantee. *)
++      let read_only_loads =
++        let target_arch = VfMirRd.VfMir.target_arch_get vf_mir_cpn in
++        let size_limit =
++          if List.mem target_arch
++               ["x86"; "arm"; "loongarch32"; "mips"; "mips32r6"; "powerpc";
++                "riscv32"; "sparc"; "hexagon"] then Some 4
++          else if List.mem target_arch
++               ["x86_64"; "aarch64"; "loongarch64"; "mips64"; "mips64r6";
++                "powerpc64"; "riscv64"; "sparc64"; "s390x"] then Some 8
++          else None
++        in
++        { size_limit; pointer_size = VfMirRd.VfMir.pointer_width_get vf_mir_cpn / 8 }
 +      in
        let body_tr_defs_ctx =
 -        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
-+        { adt_defs; directives = vf_mir_translator_directives; small_relaxed_loads; fn_specializer }
++        { adt_defs; directives = vf_mir_translator_directives; read_only_loads; fn_specializer }
        in
 +      (* Ghost code in an inherent impl refers to the impl's self type as Self. Each
 +         such function gets a type alias for it, generic over the impl's parameters. *)
@@ -1322,7 +1372,7 @@ index 4e237a6..6455ee6 100644
        in
        Rocq_writer.rocq_print Args.rocq_writer ".\n";
        let body_sig_opts, body_decls, debug_infos =
-@@ -8138,7 +8455,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8138,7 +8481,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let decls =
          List.map
            (modularize_decl module_imports_map)
@@ -2267,32 +2317,146 @@ index 0000000..8bebb16
 +fn main() {}
 diff --git a/tests/rust/purely_unsafe/atomic_relaxed_target.rs b/tests/rust/purely_unsafe/atomic_relaxed_target.rs
 new file mode 100644
-index 0000000..856564b
+index 0000000..0b2c3b3
 --- /dev/null
 +++ b/tests/rust/purely_unsafe/atomic_relaxed_target.rs
-@@ -0,0 +1,22 @@
-+// A non-volatile Relaxed load of at most eight bytes works on read-only memory
-+// only when rustc's target_arch is x86_64 or aarch64. The choice uses
-+// target_arch, not the LLVM triple: Apple's aarch64 triples begin with arm64,
-+// and so does Windows ARM64EC, whose target_arch is arm64ec.
+@@ -0,0 +1,52 @@
++// A non-volatile Relaxed atomic load works on read-only memory only up to a
++// size limit that depends on rustc's target_arch (see "Atomic accesses to
++// read-only memory" in the core::sync::atomic docs): 4 bytes on targets such
++// as x86, 8 bytes on targets such as x86_64, aarch64 and riscv64, and no
++// guarantee on other targets, such as arm64ec. The LLVM triple is not used:
++// Apple's aarch64 triples begin with arm64, like Windows ARM64EC's.
 +//
-+// This needs the targets' standard libraries, so it is not in testsuite.mysh:
-+//   verifast -rustc_args "--target aarch64-apple-darwin" -allow_dead_code atomic_relaxed_target.rs
-+//     0 errors found
-+//   verifast -rustc_args "--target arm64ec-pc-windows-msvc" -allow_dead_code atomic_relaxed_target.rs
-+//     error: No matching heap chunks: [_]std::intrinsics::atomic_points_to<u16>(p, 1, _)
++// Each function loads through a read-only share (any byte fraction). It must
++// verify exactly when its operand fits the target's limit; otherwise VeriFast
++// requires byte permission 1. check_atomic_relaxed_targets.py verifies one
++// function at a time (the header plus the block after one "// case:" line) for
++// several targets. It needs those targets' standard libraries, so this file is
++// not in testsuite.mysh.
 +#![feature(core_intrinsics)]
 +#![allow(internal_features)]
 +use std::intrinsics::{self, AtomicOrdering as AO};
 +
-+unsafe fn load_read_only(p: *mut u16) -> u16
++// case: u32
++unsafe fn load_u32(p: *mut u32) -> u32
 +//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
 +//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
 +{
-+    unsafe { intrinsics::atomic_load::<u16, { AO::Relaxed }, false>(p) }
++    unsafe { intrinsics::atomic_load::<u32, { AO::Relaxed }, false>(p) }
 +}
 +
++// case: u64
++unsafe fn load_u64(p: *mut u64) -> u64
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<u64, { AO::Relaxed }, false>(p) }
++}
++
++// case: usize
++unsafe fn load_usize(p: *mut usize) -> usize
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<usize, { AO::Relaxed }, false>(p) }
++}
++
++// case: ptr
++unsafe fn load_ptr(p: *mut *mut u8) -> *mut u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<*mut u8, { AO::Relaxed }, false>(p) }
++}
++
++// end of cases
++
 +fn main() {}
+diff --git a/tests/rust/purely_unsafe/check_atomic_relaxed_targets.py b/tests/rust/purely_unsafe/check_atomic_relaxed_targets.py
+new file mode 100755
+index 0000000..4f486e5
+--- /dev/null
++++ b/tests/rust/purely_unsafe/check_atomic_relaxed_targets.py
+@@ -0,0 +1,78 @@
++#!/usr/bin/env python3
++"""Checks VeriFast's target-specific limit for read-only Relaxed atomic loads.
++
++Each case verifies one function of atomic_relaxed_target.rs (the file header
++plus the block after its "// case:" line) for a Rust target. An accepted case
++must verify; a rejected case must fail because the load needs byte permission 1.
++Anything else, such as a missing target library or a compiler error, fails.
++
++Usage: check_atomic_relaxed_targets.py [path/to/verifast]
++The targets must be installed: rustup target add i686-unknown-linux-gnu
++riscv64gc-unknown-linux-gnu aarch64-apple-darwin arm64ec-pc-windows-msvc
++"""
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SOURCE = os.path.join(HERE, "atomic_relaxed_target.rs")
++
++# (Rust target, VeriFast data model, case, Rust type of the operand, accepted)
++CASES = [
++    ("i686-unknown-linux-gnu", "ILP32", "u32", "u32", True),
++    ("i686-unknown-linux-gnu", "ILP32", "usize", "usize", True),
++    ("i686-unknown-linux-gnu", "ILP32", "u64", "u64", False),
++    ("riscv64gc-unknown-linux-gnu", "LP64", "u64", "u64", True),
++    ("riscv64gc-unknown-linux-gnu", "LP64", "ptr", "*mut u8", True),
++    ("aarch64-apple-darwin", "LP64", "u64", "u64", True),
++    ("arm64ec-pc-windows-msvc", "LLP64", "u32", "u32", False),
++]
++
++
++def split_cases(text):
++    head, _, rest = text.partition("// case: ")
++    body, _, tail = rest.partition("// end of cases")
++    cases = {}
++    for block in ("// case: " + body).split("// case: ")[1:]:
++        name, _, code = block.partition("\n")
++        cases[name.strip()] = code
++    return head, cases, tail
++
++
++def main():
++    verifast = sys.argv[1] if len(sys.argv) > 1 else shutil.which("verifast")
++    if not verifast:
++        sys.exit("verifast not found on PATH")
++    head, cases, tail = split_cases(open(SOURCE).read())
++    failures = 0
++    with tempfile.TemporaryDirectory() as work:
++        for target, model, case, rust_ty, accepted in CASES:
++            path = os.path.join(work, "atomic_relaxed_target_%s.rs" % case)
++            with open(path, "w") as f:
++                f.write(head + cases[case] + tail)
++            cmd = [verifast, "-target", model, "-rustc_args", "--target " + target,
++                   "-allow_dead_code", os.path.basename(path)]
++            run = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
++            out = run.stdout + run.stderr
++            right_model = "(%s))" % model in out
++            if accepted:
++                ok = run.returncode == 0 and "0 errors found" in out and right_model
++                expected = "verifies"
++            else:
++                chunk = "No matching heap chunks: [_]std::intrinsics::atomic_points_to<%s>(p, 1, _)" % rust_ty
++                ok = run.returncode != 0 and chunk in out
++                expected = "needs byte permission 1"
++            print("%s %-28s %-5s %-6s %s" % ("ok  " if ok else "FAIL", target, model, case, expected))
++            if not ok:
++                failures += 1
++                print("  " + " ".join(cmd))
++                print("  " + "\n  ".join(out.strip().splitlines()[-8:]))
++    if failures:
++        sys.exit("%d of %d cases failed" % (failures, len(CASES)))
++    print("All %d cases passed." % len(CASES))
++
++
++if __name__ == "__main__":
++    main()
 diff --git a/tests/rust/refinement_checker/const_args_orig.rs b/tests/rust/refinement_checker/const_args_orig.rs
 new file mode 100644
 index 0000000..7f99003

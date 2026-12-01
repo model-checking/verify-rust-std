@@ -116,7 +116,9 @@ The intrinsics have no bodies, so their contracts are trusted. They are in
 * Loads need `[f]atomic_points_to(src, 1, valid)` and return a valid value.
   `atomic_load_relaxed_up_to_eight_bytes` accepts any byte fraction. The
   translator uses it only for a Relaxed load with a literal `VOLATILE = false`
-  of a type of at most eight bytes on `x86_64` or `aarch64`. Those are exactly
+  whose operand fits the target's size limit in the module docs: 8 bytes on
+  `x86_64` and `aarch64`, the targets of this proof, 4 bytes on 32-bit targets
+  such as `x86`, and none on other targets, such as `arm64ec`. Those are exactly
   the loads that the module docs guarantee to work on read-only memory.
 * Stores, exchanges, both compare-exchange forms, min and max need full byte
   permission and valid operands, and return a valid value. The expected value

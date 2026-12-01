@@ -33,12 +33,17 @@ existing `atomic_store_*` specifications:
   permission `1`. Atomic accesses to read-only memory are UB ("Atomic accesses to
   read-only memory" in the `core::sync::atomic` docs), and a load may be
   implemented with a compare-exchange. The one exception follows those docs: a
-  Relaxed load of at most eight bytes on `target_arch` `x86_64` or `aarch64`, with
-  a literal `VOLATILE = false`, goes to `atomic_load_relaxed_up_to_eight_bytes`,
-  which accepts any fraction. The exporter sends rustc's `target_arch`
-  (`targetArch`): the LLVM triple would not do, because Apple's `aarch64`
-  triples begin with `arm64`, and so does Windows ARM64EC, whose `target_arch`
-  is `arm64ec`.
+  Relaxed load with a literal `VOLATILE = false` whose concrete operand fits the
+  target's size limit goes to `atomic_load_relaxed_up_to_eight_bytes`, which
+  accepts any fraction. The limit is 4 bytes for `target_arch` `x86`, `arm`,
+  `loongarch32`, `mips`, `mips32r6`, `powerpc`, `riscv32`, `sparc` and
+  `hexagon`; 8 bytes for `x86_64`, `aarch64`, `loongarch64`, `mips64`,
+  `mips64r6`, `powerpc64`, `riscv64`, `sparc64` and `s390x`; and there is no
+  exception on other targets, such as `arm64ec`. Fixed-width integers use their
+  width, and `isize`, `usize` and thin raw pointers use rustc's pointer width.
+  The exporter sends rustc's `target_arch` (`targetArch`): the LLVM triple would
+  not do, because Apple's `aarch64` triples begin with `arm64`, and so does
+  Windows ARM64EC.
 * **Stores, exchanges, both compare-exchange forms, min and max** need byte
   permission `1` and operands that satisfy the invariant, and return a value
   that satisfies it. The expected value of a compare-exchange need not satisfy
@@ -70,7 +75,10 @@ a load whose volatility is a parameter. These must be rejected:
 * `atomic_intrinsics_mismatched_operands.rs`, a `u32` delta on a `u16` slot;
 * `atomic_intrinsics_extrema_signedness.rs`, signed max on `u8`.
 
-`atomic_relaxed_target.rs` checks the choice of target: its read-only Relaxed
-load verifies with `--target aarch64-apple-darwin` and is rejected with
-`--target arm64ec-pc-windows-msvc`. It needs those targets' standard libraries,
-so it is not in `testsuite.mysh`; its header gives the commands.
+`check_atomic_relaxed_targets.py` checks the size limits. It verifies the
+read-only Relaxed loads of `atomic_relaxed_target.rs` one at a time for other
+targets: i686 accepts `u32` and `usize` and requires byte permission `1` for
+`u64`; riscv64gc accepts `u64` and a thin raw pointer; Apple aarch64 accepts
+`u64`; and ARM64EC requires byte permission `1` for `u32`. It needs those
+targets' standard libraries, so it is not in `testsuite.mysh`; the
+`build_ubuntu` job installs them and runs it after the build.

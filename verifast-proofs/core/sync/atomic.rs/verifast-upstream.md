@@ -66,11 +66,13 @@ intrinsic, which includes all of `core::sync::atomic`, fails before proof.
     read-only memory are UB ("Atomic accesses to read-only memory" in the
     `core::sync::atomic` docs), and an atomic load may be implemented with a
     compare-exchange, so a load needs byte permission `1` like a write. The one
-    exception follows the docs: a Relaxed load of at most eight bytes on
-    rustc's `target_arch` `x86_64` or `aarch64` (not the LLVM triple, which is
-    `arm64` for Apple and for ARM64EC), with a literal `VOLATILE = false`, is
+    exception follows the docs: a Relaxed load with a literal
+    `VOLATILE = false` whose operand fits the size limit for rustc's
+    `target_arch` (8 bytes on 64-bit targets such as `x86_64` and `aarch64`, 4
+    bytes on 32-bit targets such as `x86`, none on others such as `arm64ec`) is
     dispatched to `atomic_load_relaxed_up_to_eight_bytes`, which accepts any
-    fraction.
+    fraction. The LLVM triple is not used: it is `arm64` for Apple and for
+    ARM64EC.
   * Writes need permission `1` and operands that satisfy the invariant. The
     expected value of a compare-exchange need not satisfy it.
   * Arithmetic and bitwise operations need a slot that admits every value.
