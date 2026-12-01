@@ -21,6 +21,10 @@ memory safety and a subset of undefined behaviors in the Rust standard library.
 Each challenge describes the goal, the success criteria, and whether it has a financial award to be awarded upon its
 successful completion.
 
+Kani can also write harnesses on its own ([autoharness](https://model-checking.github.io/kani/reference/experimental/autoharness.html)).
+The job summary of the latest [merge queue run of Kani](https://github.com/model-checking/verify-rust-std/actions/workflows/kani.yml?query=event%3Amerge_group+is%3Asuccess)
+shows how many functions that covers today, and which functions still need help.
+
 These are the challenges:
 
 | Challenge | Reward | Status | Proof |
