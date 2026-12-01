@@ -1,0 +1,47 @@
+--- original/into_iter.rs
++++ with-directives/into_iter.rs
+@@ -31,7 +31,7 @@
+     ($place:expr, $t:ident) => {{
+         #![allow(unused_unsafe)] // we're sometimes used within an unsafe block
+         // ignore-tidy-undocumented-unsafe
+-        unsafe { *((&raw const $place) as *const NonNull<$t>) }
++        unsafe { *((&$place as *const *const $t) as *const NonNull<$t>) }
+     }},
+ }
+ 
+@@ -427,7 +427,7 @@
+     }
+ 
+     #[inline]
+-    fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
++    fn advance_by(/*@~mut@*/ self: &mut Self, n: usize) -> Result<(), NonZero<usize>> {
+         let step_size = self.len().min(n);
+         let to_drop = self.ptr.as_ptr().cast_slice(step_size);
+         if T::IS_ZST {
+@@ -494,7 +494,7 @@
+     #[inline]
+     fn fold<B, F>(mut self, mut accum: B, mut f: F) -> B
+     where
+-        F: FnMut(B, Self::Item) -> B,
++        F: FnMut(B, T) -> B,
+     {
+         if T::IS_ZST {
+             #[loop_invariant(kani_into_iter_zst_inv(
+@@ -548,7 +548,7 @@
+     fn try_fold<B, F, R>(&mut self, mut accum: B, mut f: F) -> R
+     where
+         Self: Sized,
+-        F: FnMut(B, Self::Item) -> R,
++        F: FnMut(B, T) -> R,
+         R: core::ops::Try<Output = B>,
+     {
+         if T::IS_ZST {
+@@ -680,7 +680,7 @@
+     }
+ 
+     #[inline]
+-    fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
++    fn advance_back_by(/*@~mut@*/ self: &mut Self, n: usize) -> Result<(), NonZero<usize>> {
+         let step_size = self.len().min(n);
+         if T::IS_ZST {
+             // SAFETY: same as for advance_by()

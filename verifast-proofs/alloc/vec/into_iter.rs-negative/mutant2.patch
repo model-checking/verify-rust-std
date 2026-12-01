@@ -1,0 +1,11 @@
+--- verified/into_iter.rs
++++ mutant2_fold_skip_ptr_advance/into_iter.rs
+@@ -1881,7 +1881,7 @@
+                 //@ close LiveSlot::<T>(cur_it.ptr.as_ptr(), alloc_id.lft, q_alloc, 1, none);
+                 // SAFETY: the maximum this can be is `self.end`.
+                 // Increment `self.ptr` first to avoid double dropping in the event of a panic.
+-                self.ptr = unsafe { non_null_add_1__VeriFast_wrapper(self.ptr) };
++                // MUTANT 2: omitting `self.ptr = self.ptr.add(1)` causes double-read / use-after-move UB.
+                 //@ open LiveSlot::<T>(cur_it.ptr.as_ptr(), alloc_id.lft, q_alloc, 1, none);
+                 //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
+                 /*@ {

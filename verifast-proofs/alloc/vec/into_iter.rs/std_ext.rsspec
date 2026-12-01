@@ -1,0 +1,6 @@
+mod ops {
+    trait Try {
+        type Output;
+        type Residual;
+    }
+}
