@@ -300,4 +300,39 @@ mod verify {
         let val = unsafe { iter.__iterator_get_unchecked(idx) };
         kani::assert(val.get() != 0, "mapped NonZero is non-zero");
     }
+
+    struct StatefulMapper {
+        calls: usize,
+    }
+
+    impl<'a> FnOnce<(&'a u8,)> for StatefulMapper {
+        type Output = u8;
+        extern "rust-call" fn call_once(mut self, args: (&'a u8,)) -> u8 {
+            self.call_mut(args)
+        }
+    }
+
+    impl<'a> FnMut<(&'a u8,)> for StatefulMapper {
+        extern "rust-call" fn call_mut(&mut self, args: (&'a u8,)) -> u8 {
+            self.calls = self.calls.wrapping_add(1);
+            *args.0
+        }
+    }
+
+    // Proves `Map::__iterator_get_unchecked` allows stateful `FnMut` callbacks that mutate
+    // closure-owned state (`self.f.calls`). (Note: Kani's generic `#[kani::modifies(self)]`
+    // frame covers all state reachable inside `self`, including `self.iter` and `self.f`,
+    // though Kani cannot express writes to arbitrary external `Cell`s outside `self`.)
+    #[kani::proof_for_contract(<Map<slice::Iter<'static, u8>, StatefulMapper> as Iterator>::__iterator_get_unchecked)]
+    fn check_map_get_unchecked_stateful_closure() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Map::new(backing.iter(), StatefulMapper { calls: 0 });
+        kani::cover(idx < iter.iter.size_hint().0, "valid stateful map index");
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+        kani::assert(iter.f.calls == 1, "stateful Map callback incremented counter");
+    }
 }

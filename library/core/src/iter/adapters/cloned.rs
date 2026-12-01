@@ -27,6 +27,18 @@ impl<I> Cloned<I> {
     pub(in crate::iter) const fn new(it: I) -> Cloned<I> {
         Cloned { it }
     }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) const fn kani_inner(&self) -> &I {
+        &self.it
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) const fn kani_inner_inv(&self) -> &I {
+        &self.it
+    }
 }
 
 #[inline]

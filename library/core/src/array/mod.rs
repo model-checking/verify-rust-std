@@ -1104,7 +1104,8 @@ const unsafe fn write<T, const N: usize>(
     #[cfg(kani)]
     let kani_from_tok = crate::iter::KaniWriteIter::kani_write_token(from);
     #[cfg(kani)]
-    let (kani_n_ptr, kani_end_ptr) = crate::iter::KaniWriteIter::kani_write_mod_ptrs(from);
+    let (kani_n_ptr, kani_end_ptr, kani_generic_from) =
+        crate::iter::KaniWriteIter::kani_write_mod_ptrs(from);
     #[safety::loop_invariant(
         guard.initialized <= len
         && len <= N
@@ -1122,7 +1123,8 @@ const unsafe fn write<T, const N: usize>(
             &guard.initialized,
             unsafe { &*kani_to_arr },
             unsafe { &*kani_n_ptr },
-            unsafe { &*kani_end_ptr }
+            unsafe { &*kani_end_ptr },
+            unsafe { &*kani_generic_from }
         )
     )]
     while guard.initialized < len {

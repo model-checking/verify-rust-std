@@ -44,10 +44,10 @@ where
         let mut initialized = 0;
 
         #[cfg(kani)]
-        crate::iter::adapters::verify_common::register_chunk_ghost::<I::Item, N>(
-            &raw mut initialized,
-            array.as_mut_ptr(),
-        );
+        let _kani_chunk_guard = crate::iter::adapters::verify_common::register_chunk_ghost::<
+            I::Item,
+            N,
+        >(&raw mut initialized, array.as_mut_ptr());
 
         let result = self.iter.try_for_each(|element| {
             let idx = initialized;
@@ -350,4 +350,31 @@ mod verify {
         AlignedWord,
         2
     );
+
+    // Re-entrant nested `next_chunk_dropless` inside predicate:
+    // proves `ChunkGhostGuard` save/restore preserves outer ghost registration across nested calls.
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_reentrant_u8_n2() {
+        let outer_buf = SymbolicSlice::<u8>::any();
+        let inner_buf = SymbolicSlice::<u8>::any();
+        kani::cover(outer_buf.len() > 10, "unbounded outer slice");
+        let outer_iter = UnboundedChunkSliceIter::<u8, u8, 2>::new(outer_buf.as_slice());
+        let mut outer = Filter::new(outer_iter, |_: &u8| {
+            let inner_iter = UnboundedChunkSliceIter::<u8, u8, 2>::new(inner_buf.as_slice());
+            let mut inner = Filter::new(inner_iter, |_: &u8| kani::any());
+            let _ = inner.next_chunk_dropless::<2>();
+            kani::any()
+        });
+        let res = outer.next_chunk_dropless::<2>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "reentrant Ok chunk");
+                let _ = chunk[0];
+            }
+            Err(rem) => {
+                kani::cover(true, "reentrant Err remainder");
+                kani::assert(rem.len() < 2, "reentrant remainder len < 2");
+            }
+        }
+    }
 }

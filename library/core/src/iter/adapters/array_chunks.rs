@@ -1,5 +1,7 @@
 use crate::array;
 use crate::iter::adapters::SourceIter;
+#[cfg(kani)]
+use crate::iter::adapters::verify_common::KaniIterInv;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedRandomAccessNoCoerce};
 #[cfg(kani)]
 use crate::kani;
@@ -225,9 +227,14 @@ where
         let mut accum = init;
         let inner_len = self.iter.size();
         let mut i = 0;
+        #[cfg(kani)]
+        let kani_iter_backing = self.iter.kani_backing_token();
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
-        #[safety::loop_invariant(i <= inner_len)]
-        #[cfg_attr(kani, kani::loop_modifies(&i, &accum))]
+        #[safety::loop_invariant(
+            i <= inner_len
+            && self.iter.kani_iter_valid(kani_iter_backing)
+            && self.iter.kani_rem_u128() >= inner_len as u128
+        )]
         while inner_len - i >= N {
             let chunk = crate::array::from_fn(|local| {
                 // SAFETY: The method consumes the iterator and the loop condition ensures that
@@ -414,5 +421,47 @@ mod verify {
         chunks.next_back_remainder();
         kani::assert(chunks.iter.len() == orig_len, "N=1 leaves full iter");
         kani::assert(chunks.remainder.as_ref().unwrap().len() == 0, "N=1 remainder is empty");
+    }
+
+    // Proves `core::array::write`'s `KaniWriteIter` invariant holds for arbitrary
+    // `Take` quota `quota >= N` (not only `quota == rem < N`) and for ordinary
+    // generic `TrustedLen` iterators (`Range<usize>`).
+    #[kani::proof]
+    fn check_array_write_take_quota_gt_len_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let quota: usize = kani::any();
+        kani::cover(quota > 4 && backing.len() >= 4, "take quota strictly greater than chunk N");
+        let mut iter = backing.iter();
+        let res = iter.by_ref().rev().take(quota).next_chunk::<4>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full chunk with quota >= 4");
+                let _ = chunk[0];
+            }
+            Err(rem) => {
+                kani::cover(true, "Err partial chunk");
+                kani::assert(rem.len() < 4, "partial chunk len < 4");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_range_trusted_len() {
+        let start: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(start <= end);
+        kani::cover(end - start >= 4, "Range full chunk");
+        kani::cover(end - start < 4, "Range partial chunk");
+        let mut r = start..end;
+        let res = r.next_chunk::<4>();
+        match res {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(r.start == start + 4 && r.end == end, "range advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == end - start, "range remainder matches len");
+            }
+        }
     }
 }

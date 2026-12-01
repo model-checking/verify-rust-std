@@ -92,10 +92,10 @@ where
         let mut guard = Guard { array: &mut array, initialized: 0 };
 
         #[cfg(kani)]
-        crate::iter::adapters::verify_common::register_chunk_ghost::<Self::Item, N>(
-            &raw mut guard.initialized,
-            guard.array.as_mut_ptr(),
-        );
+        let _kani_chunk_guard = crate::iter::adapters::verify_common::register_chunk_ghost::<
+            Self::Item,
+            N,
+        >(&raw mut guard.initialized, guard.array.as_mut_ptr());
 
         let result = self.iter.try_for_each(|element| {
             let idx = guard.initialized;
@@ -361,6 +361,9 @@ mod verify {
                 }
                 kani::assert(drained == rem_len, "every initialized remainder item yielded");
                 kani::assert(rem.len() == 0, "remainder fully drained");
+                // All `rem_len` initialized slots were explicitly yielded and dropped above;
+                // forgetting the now-empty `IntoIter` avoids CBMC unbounded symex on
+                // `array::IntoIter::drop`'s unannotated `drop_in_place` slice loop.
                 crate::mem::forget(rem);
                 kani::assert(drop_counter() == rem_len, "Err drops exactly rem_len elements");
             }

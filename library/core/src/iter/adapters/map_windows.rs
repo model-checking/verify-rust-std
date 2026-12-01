@@ -303,8 +303,8 @@ impl<T, const N: usize> Invariant for Buffer<T, N> {
 mod verify {
     use super::*;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, CountedDrop, Padded, TrackedDropNoNiche, drop_counter,
-        reset_drop_counter,
+        AlignedWord, AlignedZst, Padded, TokenDrop, TrackedDropNoNiche, drop_counter,
+        dropped_token_mask, reset_drop_counter,
     };
     use crate::num::NonZero;
 
@@ -512,18 +512,53 @@ mod verify {
         4
     );
 
-    // Exact drop-accounting proofs for `CountedDrop` (non-trivial Drop + NonZero niche):
-    // proves zero double-drops, zero uninitialized-slot drops, and zero leaked elements.
+    // Size-17 align-1 element (`size_of::<[u8; 17]>() = 17 > size_of::<usize>() + padding`),
+    // ensuring any over-read past `buffer` by even 1 element exceeds `Buffer`'s allocation.
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_arr17_n2,
+        check_map_windows_as_uninit_array_mut_arr17_n2,
+        check_map_windows_push_arr17_n2,
+        check_map_windows_drop_arr17_n2,
+        [u8; 17],
+        2
+    );
+
+    // Exact 1-to-1 per-element drop-accounting proofs via linear `TokenDrop` (distinct IDs 1..=5):
+    // proves zero double-drops of any token, zero uninitialized-slot drops, and zero leaked tokens.
     #[kani::proof]
     fn check_map_windows_push_and_drop_counted_n4() {
         reset_drop_counter();
-        let mut buf = any_valid_buffer::<CountedDrop, 4>();
-        kani::cover(buf.start < 4, "counted drop advance branch");
-        kani::cover(buf.start == 4, "counted drop shift branch");
-        buf.push(kani::any());
-        kani::assert(drop_counter() == 1, "push drops exactly the popped front element");
+        let start: usize = kani::any();
+        kani::assume(start <= 4);
+        let mut buffer =
+            [[const { MaybeUninit::uninit() }; 4], [const { MaybeUninit::uninit() }; 4]];
+        let base = buffer.as_mut_ptr().cast::<MaybeUninit<TokenDrop>>();
+        for k in 0..4usize {
+            unsafe {
+                base.add(start + k).write(MaybeUninit::new(TokenDrop::new((k + 1) as u8)));
+            }
+        }
+        let mut buf = Buffer { buffer, start };
+        kani::cover(buf.start < 4, "token drop advance branch");
+        kani::cover(buf.start == 4, "token drop shift branch");
+        buf.push(TokenDrop::new(5));
+        kani::assert(drop_counter() == 1, "push drops exactly one element");
+        kani::assert(dropped_token_mask() == (1u16 << 1), "push drops specifically front token #1");
+        let arr = buf.as_array_ref();
+        kani::assert(
+            arr[0].0.get() == 2
+                && arr[1].0.get() == 3
+                && arr[2].0.get() == 4
+                && arr[3].0.get() == 5,
+            "active window contains exact remaining tokens 2, 3, 4, 5",
+        );
         drop(buf);
-        kani::assert(drop_counter() == 5, "drop drops all 4 active elements exactly once");
+        kani::assert(drop_counter() == 5, "drop destroys all 4 remaining elements");
+        kani::assert(
+            dropped_token_mask()
+                == ((1u16 << 1) | (1u16 << 2) | (1u16 << 3) | (1u16 << 4) | (1u16 << 5)),
+            "every distinct token 1..=5 destroyed exactly once",
+        );
     }
 
     #[kani::proof]
@@ -533,17 +568,27 @@ mod verify {
         kani::assume(start <= 4);
         kani::cover(start == 0, "start == 0");
         kani::cover(start == 4, "start == 4");
-        let mut buf = ManuallyDrop::new(Buffer::<CountedDrop, 4> {
+        let mut buf = ManuallyDrop::new(Buffer::<TokenDrop, 4> {
             buffer: [[const { MaybeUninit::uninit() }; 4], [const { MaybeUninit::uninit() }; 4]],
             start,
         });
-        let vals: [CountedDrop; 4] = crate::array::from_fn(|_| kani::any());
+        let vals = [TokenDrop::new(1), TokenDrop::new(2), TokenDrop::new(3), TokenDrop::new(4)];
         buf.as_uninit_array_mut().write(vals);
         let buf = ManuallyDrop::into_inner(buf);
-        kani::assert(drop_counter() == 0, "no drops before Buffer::drop");
+        kani::assert(
+            drop_counter() == 0 && dropped_token_mask() == 0,
+            "no drops before Buffer::drop",
+        );
         let arr = buf.as_array_ref();
-        kani::assert(arr[0].0.get() != 0 && arr[3].0.get() != 0, "active window elements valid");
+        kani::assert(
+            arr[0].0.get() == 1 && arr[3].0.get() == 4,
+            "active window elements match written tokens",
+        );
         drop(buf);
         kani::assert(drop_counter() == 4, "Buffer::drop drops exactly 4 elements");
+        kani::assert(
+            dropped_token_mask() == ((1u16 << 1) | (1u16 << 2) | (1u16 << 3) | (1u16 << 4)),
+            "Buffer::drop destroys distinct tokens 1..=4 exactly once",
+        );
     }
 }

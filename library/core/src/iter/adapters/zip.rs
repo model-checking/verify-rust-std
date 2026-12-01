@@ -28,7 +28,20 @@ impl<A: Iterator, B: Iterator> Zip<A, B> {
         ZipImpl::new(a, b)
     }
     fn super_nth(&mut self, mut n: usize) -> Option<(A::Item, B::Item)> {
-        #[safety::loop_invariant(self.index <= self.len)]
+        #[cfg(kani)]
+        let kani_a_backing = self.a.kani_backing_token();
+        #[cfg(kani)]
+        let kani_b_backing = self.b.kani_backing_token();
+        #[cfg(kani)]
+        let kani_init_len = self.len;
+        #[safety::loop_invariant(
+            self.index <= self.len
+            && self.len == kani_init_len
+            && self.a.kani_iter_valid(kani_a_backing)
+            && self.b.kani_iter_valid(kani_b_backing)
+            && self.a.kani_rem_u128() >= self.len as u128
+            && self.b.kani_rem_u128() >= self.len as u128
+        )]
         while let Some(x) = Iterator::next(self) {
             if n == 0 {
                 return Some(x);
@@ -268,7 +281,10 @@ where
     }
 
     #[inline]
-    #[requires(self.index.checked_add(idx).is_some_and(|i| i < self.a.size() && i < self.b.size()))]
+    #[requires(
+        idx < ZipImpl::size_hint(self).0
+        && self.index.checked_add(idx).is_some_and(|i| i < self.a.size() && i < self.b.size())
+    )]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn get_unchecked(&mut self, idx: usize) -> <Self as Iterator>::Item {
         let idx = self.index + idx;
@@ -284,8 +300,24 @@ where
     {
         let mut accum = init;
         let len = ZipImpl::size_hint(&self).0;
-        #[safety::loop_invariant(kani::index <= len)]
-        #[cfg_attr(kani, kani::loop_modifies(&accum))]
+        #[cfg(kani)]
+        let kani_a_backing = self.a.kani_backing_token();
+        #[cfg(kani)]
+        let kani_b_backing = self.b.kani_backing_token();
+        #[cfg(kani)]
+        let kani_init_index = self.index;
+        #[cfg(kani)]
+        let kani_init_len = self.len;
+        #[safety::loop_invariant(
+            kani::index <= len
+            && self.index == kani_init_index
+            && self.len == kani_init_len
+            && self.a.kani_iter_valid(kani_a_backing)
+            && self.b.kani_iter_valid(kani_b_backing)
+            && self.a.kani_rem_u128() >= (self.index as u128) + (len as u128)
+            && self.b.kani_rem_u128() >= (self.index as u128) + (len as u128)
+        )]
+        #[cfg_attr(kani, kani::loop_modifies(&accum, &f, &self.a, &self.b))]
         for i in 0..len {
             // SAFETY: since Self: TrustedRandomAccessNoCoerce we can trust the size-hint to
             // calculate the length and then use that to do unchecked iteration.
@@ -334,8 +366,21 @@ where
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         let delta = cmp::min(n, self.len - self.index);
         let end = self.index + delta;
-        #[safety::loop_invariant(self.index <= end && end <= self.len)]
-        #[cfg_attr(kani, kani::loop_modifies(&self.index))]
+        #[cfg(kani)]
+        let kani_a_backing = self.a.kani_backing_token();
+        #[cfg(kani)]
+        let kani_b_backing = self.b.kani_backing_token();
+        #[cfg(kani)]
+        let kani_init_len = self.len;
+        #[safety::loop_invariant(
+            self.index <= end
+            && end <= self.len
+            && self.len == kani_init_len
+            && self.a.kani_iter_valid(kani_a_backing)
+            && self.b.kani_iter_valid(kani_b_backing)
+            && self.a.kani_rem_u128() >= self.len as u128
+            && self.b.kani_rem_u128() >= self.len as u128
+        )]
         while self.index < end {
             let i = self.index;
             // since get_unchecked executes code which can panic we increment the counters beforehand
@@ -389,13 +434,20 @@ where
                 // otherwise we will break the restriction on calls to `self.next_back()`
                 // after calling `get_unchecked()`.
                 if sz_a != sz_b && (old_len == sz_a || old_len == sz_b) {
+                    #[cfg(kani)]
+                    let kani_a_backing = self.a.kani_backing_token();
+                    #[cfg(kani)]
+                    let kani_b_backing = self.b.kani_backing_token();
+                    #[cfg(kani)]
+                    let kani_init_len = self.len;
                     if A::MAY_HAVE_SIDE_EFFECT && sz_a > old_len {
-                        #[cfg(kani)]
-                        let kani_a_backing = self.a.kani_backing_token();
                         #[safety::loop_invariant(
                             kani::index <= sz_a - old_len
+                            && self.len == kani_init_len
                             && self.a.kani_iter_valid(kani_a_backing)
+                            && self.b.kani_iter_valid(kani_b_backing)
                             && self.a.kani_rem_u128() == (sz_a - kani::index) as u128
+                            && self.b.kani_rem_u128() == sz_b as u128
                         )]
                         #[cfg_attr(kani, kani::loop_modifies(&self.a))]
                         for _ in 0..sz_a - old_len {
@@ -403,11 +455,12 @@ where
                         }
                     }
                     if B::MAY_HAVE_SIDE_EFFECT && sz_b > old_len {
-                        #[cfg(kani)]
-                        let kani_b_backing = self.b.kani_backing_token();
                         #[safety::loop_invariant(
                             kani::index <= sz_b - old_len
+                            && self.len == kani_init_len
+                            && self.a.kani_iter_valid(kani_a_backing)
                             && self.b.kani_iter_valid(kani_b_backing)
+                            && self.a.kani_rem_u128() == sz_a as u128
                             && self.b.kani_rem_u128() == (sz_b - kani::index) as u128
                         )]
                         #[cfg_attr(kani, kani::loop_modifies(&self.b))]
@@ -749,8 +802,9 @@ mod verify {
     use super::*;
     use crate::iter::Iterator;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, OnlyTraNoCoerceIter, Padded, SideEffectSliceIter, SymbolicSlice,
-        SymbolicTrustedLenIter, TrackedDrop, TrustedLenSliceIter, WideTrustedLenIter,
+        AlignedWord, AlignedZst, NthSideEffectSliceIter, OnlyTraNoCoerceIter, Padded,
+        SideEffectSliceIter, SymbolicSlice, SymbolicTrustedLenIter, TrackedDrop,
+        TrustedLenSliceIter, WideTrustedLenIter,
     };
     use crate::slice;
 
@@ -779,12 +833,19 @@ mod verify {
                 let b_buf = SymbolicSlice::<$ty>::any();
                 let mut z = Zip::new(a_buf.iter(), b_buf.iter());
                 let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
+                let rem_len: usize = kani::any();
+                kani::assume(cur <= rem_len && rem_len <= z.len);
                 z.index = cur;
+                z.len = rem_len;
                 let idx: usize = kani::any();
                 kani::cover(
-                    cur.checked_add(idx).is_some_and(|i| i < z.a.size() && i < z.b.size()),
+                    idx < ZipImpl::size_hint(&z).0
+                        && cur.checked_add(idx).is_some_and(|i| i < z.a.size() && i < z.b.size()),
                     "valid ZipImpl::get_unchecked index",
+                );
+                kani::cover(
+                    cur > 0 && rem_len < cmp::min(a_buf.len(), b_buf.len()) && idx < ZipImpl::size_hint(&z).0,
+                    "both forward-advanced and backward-trimmed state",
                 );
                 let _ = unsafe { ZipImpl::get_unchecked(&mut z, idx) };
             }
@@ -946,8 +1007,8 @@ mod verify {
                 let a_buf = SymbolicSlice::<$ty>::any();
                 let b_buf = SymbolicSlice::<$ty>::any();
                 let mut z = Zip::new(
-                    SideEffectSliceIter::new(a_buf.as_slice()),
-                    SideEffectSliceIter::new(b_buf.as_slice()),
+                    NthSideEffectSliceIter::new(a_buf.as_slice()),
+                    NthSideEffectSliceIter::new(b_buf.as_slice()),
                 );
                 let cur: usize = kani::any();
                 kani::assume(cur <= z.len);
@@ -1103,7 +1164,11 @@ mod verify {
             SideEffectSliceIter::new(b_buf.as_slice()),
         );
         kani::cover(z.len > 100, "unbounded side-effect zip fold");
-        let _ = Iterator::fold(z, 0u8, |acc, (&x, &y)| acc.wrapping_add(x).wrapping_add(y));
+        let mut calls: usize = 0;
+        let _ = Iterator::fold(z, 0u8, move |acc, (&x, &y)| {
+            calls = calls.wrapping_add(1);
+            acc.wrapping_add(x).wrapping_add(y)
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -1173,5 +1238,49 @@ mod verify {
         let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0u8, |acc, (x, b)| {
             acc.wrapping_add(x).wrapping_add(b as u8)
         });
+    }
+
+    // Proves `Zip::spec_fold` works with ordinary standard-library `TrustedLen`
+    // iterators (`RepeatN<u8>`) via the blanket `KaniIterInv` impl (zero model-specific impls).
+    #[kani::proof]
+    fn check_zip_spec_fold_repeat_n_u8() {
+        let a_n: usize = kani::any();
+        let b_n: usize = kani::any();
+        kani::cover(a_n == 0 || b_n == 0, "empty RepeatN");
+        kani::cover(a_n > 100 && b_n > 100, "unbounded RepeatN > 100");
+        let a = crate::iter::repeat_n(kani::any::<u8>(), a_n);
+        let b = crate::iter::repeat_n(kani::any::<u8>(), b_n);
+        let z = Zip::new(a, b);
+        let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0u8, |acc, (x, y)| {
+            acc.wrapping_add(x).wrapping_add(y)
+        });
+    }
+
+    // Mixed side-effect orientations for `Zip::next_back` (only one side has
+    // `MAY_HAVE_SIDE_EFFECT = true`). Note: when ONLY the strictly shorter side has
+    // `MAY_HAVE_SIDE_EFFECT = true`, `debug_assert_eq!(self.a.size(), self.b.size())`
+    // at line 418 triggers upstream debug-assertion bug `rust-lang/rust#161266`
+    // (a safe panic in debug builds, not UB). Here we verify both mixed orientations
+    // where the side-effecting side is at least as long as the non-effecting side.
+    #[kani::proof]
+    fn check_zip_next_back_mixed_a_effect_u8() {
+        let a_buf = SymbolicSlice::<u8>::any();
+        let b_buf = SymbolicSlice::<u8>::any();
+        kani::assume(a_buf.len() >= b_buf.len());
+        let mut z = Zip::new(SideEffectSliceIter::new(a_buf.as_slice()), b_buf.iter());
+        kani::cover(a_buf.len() > b_buf.len() && z.len > 0, "mixed a-side-effect trim");
+        kani::cover(z.len == 0, "mixed a-side-effect empty");
+        let _ = DoubleEndedIterator::next_back(&mut z);
+    }
+
+    #[kani::proof]
+    fn check_zip_next_back_mixed_b_effect_u8() {
+        let a_buf = SymbolicSlice::<u8>::any();
+        let b_buf = SymbolicSlice::<u8>::any();
+        kani::assume(b_buf.len() >= a_buf.len());
+        let mut z = Zip::new(a_buf.iter(), SideEffectSliceIter::new(b_buf.as_slice()));
+        kani::cover(b_buf.len() > a_buf.len() && z.len > 0, "mixed b-side-effect trim");
+        kani::cover(z.len == 0, "mixed b-side-effect empty");
+        let _ = DoubleEndedIterator::next_back(&mut z);
     }
 }
