@@ -48,7 +48,7 @@ index 1ef7733..479346e 100644
  
  enum AliasTyKind {
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index fa944cc..c19f88b 100644
+index fa944cc..d275b57 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -34,10 +34,12 @@ extern crate rustc_borrowck;
@@ -64,7 +64,7 @@ index fa944cc..c19f88b 100644
  
  mod hir_utils;
  mod preprocessor;
-@@ -1142,6 +1144,199 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1142,6 +1144,211 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -182,15 +182,27 @@ index fa944cc..c19f88b 100644
 +            alignment: u64,
 +        ) -> bool {
 +            use rustc_middle::ty::TypeFoldable;
-+            let mut pointers = 0u32;
 +            for inner in ty.walk() {
 +                let Some(inner_ty) = inner.as_type() else { continue };
-+                match inner_ty.kind() {
-+                    ty::RawPtr(..) => pointers += 1,
-+                    ty::FnPtr(..) | ty::FnDef(..) | ty::Closure(..) | ty::Dynamic(..) => return false,
-+                    _ => {}
++                if matches!(inner_ty.kind(), ty::FnPtr(..) | ty::FnDef(..) | ty::Closure(..) | ty::Dynamic(..)) {
++                    return false;
 +                }
 +            }
++            // walk() visits each distinct type once, but every occurrence of a pointer
++            // can be changed separately, so count occurrences with the same fold that
++            // changes them.
++            let mut pointers = 0u32;
++            let _ = ty.fold_with(&mut ty::BottomUpFolder {
++                tcx,
++                ty_op: |t: ty::Ty<'tcx>| {
++                    if let ty::RawPtr(..) = t.kind() {
++                        pointers += 1;
++                    }
++                    t
++                },
++                lt_op: |r| r,
++                ct_op: |c| c,
++            });
 +            if pointers > 4 {
 +                return false;
 +            }
@@ -316,11 +328,41 @@ index e0e8c11..6c8922b 100644
              in
              let struct_typedef_aux =
                Ast.TypedefDecl
+diff --git a/src/verifast.ml b/src/verifast.ml
+index a113fb9..73d28f0 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -3395,6 +3395,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       else
+         []
+     in
++    (* Rustc checks the Sized bounds of a Rust function at its call sites. *)
++    if dialect = Some Rust && k = Regular then
++      tparams'_with_bounds |> List.iter (fun (x, {sized}) ->
++        if sized then
++          match List.assoc_opt (x ^ "_typeid") tparam_typeid_env with
++            Some t -> ctxt#assert_term (ctxt#mk_app rust_type_is_sized_symb [t])
++          | None -> ());
+     let tparam_typeid_tenv = tparam_typeid_env |> List.map (fun (x, t) -> (x, voidPtrType)) in
+     let pre_tenv = tparam_typeid_tenv @ pre_tenv in
+     let env = env @ tparam_typeid_env in
 diff --git a/src/verifast1.ml b/src/verifast1.ml
-index b142ede..25203aa 100644
+index b142ede..9b9b891 100644
 --- a/src/verifast1.ml
 +++ b/src/verifast1.ml
-@@ -6533,6 +6533,33 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -454,6 +454,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+   (** For higher-order function application *)
+   let apply_symbol = ctxt#mk_symbol "@" [ctxt#type_inductive; ctxt#type_inductive] ctxt#type_inductive Uninterp
+ 
++  (** rust_type_is_sized(t): the Rust type with typeid t is Sized. It is assumed only
++      for the Sized type parameters of the Rust function being verified, whose
++      callers rustc has checked. *)
++  let rust_type_is_sized_symb = ctxt#mk_symbol "rust_type_is_sized" [ctxt#type_inductive] ctxt#type_bool Uninterp
++
+   (** Generate a fresh SMT solver symbol based on string [s]. *)  
+   let mk_func_symbol s domain range kind =
+     let s = mk_ident s in
+@@ -6533,6 +6538,36 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          ctxt#assume_forall name [trigger] (List.map (fun x -> ctxt#type_inductive) tparams) fact
        end
      in
@@ -332,7 +374,8 @@ index b142ede..25203aa 100644
 +        ctxt#assert_term (ctxt#mk_eq (mk_alignof type_info) (ctxt#mk_intlit n))
 +      | RustcInstanceAlignment (qtparams, targ_tes, n) ->
 +        (* The alignment rustc computed for this instance. If the instance mentions
-+           type parameters, rustc computed it without knowing them. *)
++           type parameters, rustc computed it without knowing them, except that they
++           are Sized. *)
 +        if dialect <> Some Rust || n <= 0 || n land (n - 1) <> 0 || List.length targ_tes <> List.length tparams then
 +          static_error l "Invalid compiler-exported instance alignment" None;
 +        (* An instance mentioning a type that VeriFast does not know gets no fact. *)
@@ -345,7 +388,9 @@ index b142ede..25203aa 100644
 +          ctxt#begin_formal;
 +          let env = List.mapi (fun i x -> (tparam_typeid_varname x, ctxt#mk_bound i ctxt#type_inductive)) qtparams in
 +          let a = mk_alignof (ctxt#mk_app type_info_func (List.map (typeid_of_core l env) targs)) in
-+          let fact = ctxt#mk_eq a (ctxt#mk_intlit n) in
++          (* Rustc computed the layout for Sized type arguments only. *)
++          let sized = List.fold_left (fun acc (_, t) -> ctxt#mk_and acc (ctxt#mk_app rust_type_is_sized_symb [t])) ctxt#mk_true env in
++          let fact = ctxt#mk_implies sized (ctxt#mk_eq a (ctxt#mk_intlit n)) in
 +          ctxt#end_formal;
 +          ctxt#assume_forall (sn ^ "_instance_alignment") [a] (List.map (fun _ -> ctxt#type_inductive) qtparams) fact
 +        end
@@ -356,10 +401,10 @@ index b142ede..25203aa 100644
      assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (ctxt#mk_lt (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
 diff --git a/tests/rust/instance_alignment.rs b/tests/rust/instance_alignment.rs
 new file mode 100644
-index 0000000..920124b
+index 0000000..058e68a
 --- /dev/null
 +++ b/tests/rust/instance_alignment.rs
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,230 @@
 +// Rustc's alignment for instances of a generic struct that appear in local
 +// function signatures.
 +#[repr(C, align(2))]
@@ -507,6 +552,86 @@ index 0000000..920124b
 +//@ ens true;
 +{
 +    //@ assert std::mem::align_of::<MutCell<*mut T> >() == std::mem::size_of::<usize>();
++}
++
++// A pointer type that occurs twice in the arguments is checked at each
++// occurrence: changing only the second *const u8 changes the layout.
++pub trait Same {
++    type Unit;
++}
++
++impl Same for *const u8 {
++    type Unit = u8;
++}
++
++impl Same for *mut u8 {
++    type Unit = u8;
++}
++
++#[repr(C)]
++pub struct Second<A: Same, B: Slot> {
++    a: A::Unit,
++    b: B::Storage,
++}
++
++pub fn second_same(_p: *mut Second<*const u8, *const u8>)
++//@ req true;
++//@ ens true;
++{
++}
++
++pub fn second_mixed(_p: *mut Second<*const u8, *mut u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Second<*const u8, *mut u8> >() == 1; //~should_fail
++}
++
++// A fact computed under T: Sized must not apply to an unsized T. *mut Bytes is
++// itself sized, so Stored<*mut Bytes> exists and has its own layout.
++pub struct Bytes {
++    data: [u8],
++}
++
++pub trait Store {
++    type St;
++}
++
++impl<T> Store for *mut T {
++    type St = u8;
++}
++
++impl Store for *mut Bytes {
++    type St = u64;
++}
++
++#[repr(C)]
++pub struct Stored<T: Store> {
++    v: T::St,
++}
++
++pub fn stored<T>(_p: *mut Stored<*mut T>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Stored<*mut T> >() == 1;
++}
++
++// Ghost code is not checked by rustc, so a lemma cannot assume that its type
++// parameters are Sized, and cannot use the fact.
++/*@
++lem stored_lemma<T>()
++    req true;
++    ens std::mem::align_of::<Stored<*mut T> >() == 1; //~should_fail
++{
++}
++@*/
++
++pub fn stored_bytes(_p: *mut Stored<*mut Bytes>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Stored<*mut Bytes> >() == 1; //~should_fail
 +}
 +
 +fn main() {}

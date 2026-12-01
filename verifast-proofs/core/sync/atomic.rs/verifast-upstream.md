@@ -149,10 +149,13 @@ arguments: here, `Atomic<i16>` stores `Align2<i16>` through a projection.
   is quantified over them. Rustc computes the layout in an environment with only
   the function's `Sized` bounds, so the result holds for every sized
   instantiation. Other bounds, such as `T: Trait<Assoc = u8>`, could select the
-  layout of a field of type `T::Assoc`.
+  layout of a field of type `T::Assoc`. The quantified fact requires
+  `rust_type_is_sized(T)`, which VeriFast assumes only for the `Sized` type
+  parameters of the Rust function being verified.
 * VeriFast gives `*const X` and `*mut X` the same type. An instance whose
   arguments contain raw pointers gets a fact only if every variant with some
-  pointer mutabilities changed has the same alignment or cannot exist.
+  pointer occurrences' mutabilities changed has the same alignment or cannot
+  exist.
   `Atomic<*mut T>` keeps its fact because `AtomicPrimitive` is implemented for
   `*mut T` only.
 * An instance gets no fact, and therefore behaves as before, in these cases:
@@ -174,10 +177,7 @@ of the generic `Atomic<T>`.
   instances used.
 
 **Soundness note.** The facts come from rustc and are as trusted as the existing
-size and offset facts. The quantified form also asserts the fact for unsized
-type arguments, for which no such instance exists. If
-reviewers prefer, the fact could instead be assumed only inside the function
-that mentions the instance.
+size and offset facts.
 
 **Test.** `tests/rust/instance_alignment.rs` covers concrete and generic
 instances, and an instance that never appears in a signature, which must stay
