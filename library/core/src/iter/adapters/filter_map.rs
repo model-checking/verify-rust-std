@@ -1,5 +1,7 @@
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused};
+#[cfg(kani)]
+use crate::kani;
 use crate::mem::{ManuallyDrop, MaybeUninit};
 use crate::num::NonZero;
 use crate::ops::{ControlFlow, Try};
@@ -88,6 +90,12 @@ where
         }
 
         let mut guard = Guard { array: &mut array, initialized: 0 };
+
+        #[cfg(kani)]
+        let _kani_chunk_guard = crate::iter::adapters::verify_common::register_chunk_ghost::<
+            Self::Item,
+            N,
+        >(&raw mut guard.initialized, guard.array.as_mut_ptr());
 
         let result = self.iter.try_for_each(|element| {
             let idx = guard.initialized;
@@ -210,4 +218,155 @@ where
 unsafe impl<I: InPlaceIterable, F> InPlaceIterable for FilterMap<I, F> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    //! Unbounded Kani verification harnesses for `FilterMap::next_chunk`.
+    //!
+    //! # Upstream soundness note (`rust-lang/rust#153803`)
+    //!
+    //! Shipping `FilterMap::next_chunk` has the same two open upstream soundness bugs
+    //! as `Filter::next_chunk_dropless` (`rust-lang/rust#153803`):
+    //! 1. `N == 0` overruns `[MaybeUninit<B>; 0]` on the first element.
+    //! 2. An adversarial `Iterator::try_for_each` ignoring `ControlFlow::Break(())`
+    //!    overruns `array`.
+    //!
+    //! The harnesses below prove UB-freedom unconditionally for `N >= 1` and compliant
+    //! `try_for_each` iterators over slices of arbitrary unbounded length, across both
+    //! `!needs_drop` and `needs_drop` output types (with and without `Option<B>` niche).
+
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, CountedDrop, Padded, SymbolicSlice, TrackedDrop,
+        TrackedDropNoNiche, UnboundedChunkSliceIter, ValidFill, drop_counter, reset_drop_counter,
+    };
+
+    macro_rules! verify_filter_map_next_chunk {
+        ($name:ident, $out_ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                let backing = SymbolicSlice::<u8>::any();
+                let len = backing.len();
+                kani::cover(len == 0, "empty input slice");
+                kani::cover(len > 100, "unbounded input slice > 100");
+                let iter = UnboundedChunkSliceIter::<u8, $out_ty, $n>::new(backing.as_slice());
+                let mut fm = FilterMap::new(iter, |_x: u8| -> Option<$out_ty> {
+                    if kani::any() { Some(<$out_ty as ValidFill>::any_valid()) } else { None }
+                });
+                let res = fm.next_chunk::<$n>();
+                match res {
+                    Ok(chunk) => {
+                        kani::cover(true, "Ok full chunk produced");
+                        let _ = &chunk[0];
+                        let _ = &chunk[$n - 1];
+                        drop(chunk);
+                    }
+                    Err(mut rem) => {
+                        let rem_len = rem.len();
+                        kani::cover(rem_len == 0, "Err empty remainder");
+                        kani::cover(rem_len > 0 && rem_len < $n, "Err partial remainder");
+                        kani::assert(rem_len < $n, "remainder length strictly < N");
+                        let mut drained = 0usize;
+                        for _ in 0..$n {
+                            if let Some(v) = rem.next() {
+                                drained += 1;
+                                drop(v);
+                            }
+                        }
+                        kani::assert(
+                            drained == rem_len,
+                            "every initialized remainder item yielded",
+                        );
+                        kani::assert(rem.len() == 0, "remainder fully drained");
+                        // All `rem_len` elements were explicitly drained and dropped above;
+                        // forgetting the now-empty `IntoIter` avoids CBMC symex unrolling
+                        // compiler-generated `drop_glue::<[T]>` over a symbolic empty range.
+                        crate::mem::forget(rem);
+                    }
+                }
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn check_filter_map_next_chunk_u8_n1() {
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len > 100, "unbounded slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, u8, 1>::new(backing.as_slice());
+        let mut fm = FilterMap::new(iter, |x: u8| if kani::any() { Some(x) } else { None });
+        let res = fm.next_chunk::<1>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok 1-element chunk");
+                let _ = chunk[0];
+            }
+            Err(rem) => {
+                kani::cover(true, "Err empty remainder");
+                kani::assert(rem.len() == 0, "N=1 remainder must be empty");
+            }
+        }
+    }
+
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_unit_n4, (), 4);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_zst_n4, AlignedZst, 4);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n2, u8, 2);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n4, u8, 4);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_bool_n4, bool, 4);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_nonzero_n4, NonZero<u8>, 4);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_arr3_n3, [u8; 3], 3);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_padded_n4, Padded, 4);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_word_n2, AlignedWord, 2);
+    verify_filter_map_next_chunk!(check_filter_map_next_chunk_tracked_drop_n4, TrackedDrop, 4);
+    verify_filter_map_next_chunk!(
+        check_filter_map_next_chunk_drop_noniche_n4,
+        TrackedDropNoNiche,
+        4
+    );
+
+    // Exact drop-count verification for `CountedDrop` (non-trivial Drop + NonZero niche):
+    // proves `Ok` drops all N initialized items and `Err(IntoIter)` drops exactly `rem.len()`
+    // initialized items with zero uninitialized drops.
+    #[kani::proof]
+    fn check_filter_map_next_chunk_counted_drop_n4() {
+        reset_drop_counter();
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, CountedDrop, 4>::new(backing.as_slice());
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<CountedDrop> {
+            if kani::any() { Some(kani::any()) } else { None }
+        });
+        let res = fm.next_chunk::<4>();
+        kani::assert(drop_counter() == 0, "no drops during next_chunk (val forgotten)");
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full CountedDrop chunk");
+                drop(chunk);
+                kani::assert(drop_counter() == 4, "Ok drops exactly 4 elements");
+            }
+            Err(mut rem) => {
+                let rem_len = rem.len();
+                kani::cover(rem_len == 0, "Err 0 drops");
+                kani::cover(rem_len > 0 && rem_len < 4, "Err partial drops");
+                let mut drained = 0usize;
+                for _ in 0..4 {
+                    if let Some(v) = rem.next() {
+                        drained += 1;
+                        drop(v);
+                    }
+                }
+                kani::assert(drained == rem_len, "every initialized remainder item yielded");
+                kani::assert(rem.len() == 0, "remainder fully drained");
+                // All `rem_len` initialized slots were explicitly yielded and dropped above;
+                // forgetting the now-empty `IntoIter` avoids CBMC unbounded symex on
+                // `array::IntoIter::drop`'s unannotated `drop_in_place` slice loop.
+                crate::mem::forget(rem);
+                kani::assert(drop_counter() == rem_len, "Err drops exactly rem_len elements");
+            }
+        }
+    }
 }

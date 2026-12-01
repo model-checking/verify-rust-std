@@ -552,3 +552,57 @@ fn and_then_or_clear<T, U>(opt: &mut Option<T>, f: impl FnOnce(&mut T) -> Option
     }
     x
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+    };
+    use crate::slice;
+
+    macro_rules! verify_fuse_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Fuse<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                let mut backing = SymbolicSlice::<$ty>::any();
+                let idx: usize = kani::any();
+                if idx < backing.len() {
+                    backing.poke(idx, kani::any());
+                }
+                let is_some: bool = kani::any();
+                let mut iter = Fuse { iter: if is_some { Some(backing.iter()) } else { None } };
+                kani::cover(
+                    iter.iter.is_some() && idx < iter.iter.as_ref().unwrap().size_hint().0,
+                    "valid Some inner iterator with in-bounds index",
+                );
+                kani::cover(iter.iter.is_none(), "None state rejected by precondition");
+                let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+            }
+        };
+    }
+
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_unit, ());
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_aligned_zst, AlignedZst);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_u8, u8);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_bool, bool);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_nonzero, NonZero<u8>);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_arr3, [u8; 3]);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_padded, Padded);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_aligned_word, AlignedWord);
+    verify_fuse_get_unchecked!(check_fuse_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(<Fuse<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked)]
+    fn check_fuse_get_unchecked_side_effect_u8() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Fuse::new(SideEffectSliceIter::new(backing.as_slice()));
+        kani::cover(idx < iter.iter.as_ref().unwrap().size_hint().0, "valid side-effect fuse");
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+}

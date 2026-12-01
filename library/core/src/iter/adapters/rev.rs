@@ -39,6 +39,18 @@ impl<T> Rev<T> {
     pub fn into_inner(self) -> T {
         self.iter
     }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) const fn kani_inner(&self) -> &T {
+        &self.iter
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) const fn kani_inner_inv(&self) -> &T {
+        &self.iter
+    }
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]

@@ -164,7 +164,7 @@ where
 
     #[rustc_inherit_overflow_checks]
     #[inline]
-    #[requires(idx < self.iter.size_hint().0)]
+    #[requires(idx < self.iter.size_hint().0 && self.count.checked_add(idx).is_some())]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> <Self as Iterator>::Item
     where
@@ -319,5 +319,69 @@ impl<I: Default> Default for Enumerate<I> {
     /// ```
     fn default() -> Self {
         Enumerate::new(Default::default())
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+    };
+    use crate::slice;
+
+    macro_rules! verify_enumerate_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Enumerate<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                let mut backing = SymbolicSlice::<$ty>::any();
+                let idx: usize = kani::any();
+                if idx < backing.len() {
+                    backing.poke(idx, kani::any());
+                }
+                let count: usize = kani::any();
+                let mut iter = Enumerate { iter: backing.iter(), count };
+                kani::cover(
+                    idx < iter.iter.size_hint().0 && count.checked_add(idx).is_some(),
+                    "valid index and non-overflowing count",
+                );
+                kani::cover(
+                    count > 0 && idx < iter.iter.size_hint().0 && count.checked_add(idx).is_some(),
+                    "non-zero count offset",
+                );
+                let (pos, val_ref) = unsafe { iter.__iterator_get_unchecked(idx) };
+                kani::assert(pos == count + idx, "enumerated index equals count + idx");
+                let _ = val_ref;
+            }
+        };
+    }
+
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_unit, ());
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_aligned_zst, AlignedZst);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_u8, u8);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_bool, bool);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_nonzero, NonZero<u8>);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_arr3, [u8; 3]);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_padded, Padded);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_aligned_word, AlignedWord);
+    verify_enumerate_get_unchecked!(check_enumerate_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(<Enumerate<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked)]
+    fn check_enumerate_get_unchecked_side_effect_u8() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let count: usize = kani::any();
+        let mut iter = Enumerate { iter: SideEffectSliceIter::new(backing.as_slice()), count };
+        kani::cover(
+            idx < iter.iter.size_hint().0 && count.checked_add(idx).is_some(),
+            "valid side-effect enumerate index",
+        );
+        let (pos, _) = unsafe { iter.__iterator_get_unchecked(idx) };
+        kani::assert(pos == count + idx, "enumerated index equals count + idx");
     }
 }

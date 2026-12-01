@@ -1,4 +1,6 @@
 use crate::iter::FusedIterator;
+#[cfg(kani)]
+use crate::kani;
 use crate::mem::{ManuallyDrop, MaybeUninit, SizedTypeProperties};
 use crate::ub_checks::Invariant;
 use crate::{fmt, ptr};
@@ -293,5 +295,300 @@ where
 impl<T, const N: usize> Invariant for Buffer<T, N> {
     fn is_safe(&self) -> bool {
         self.start + N <= 2 * N
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, Padded, TokenDrop, TrackedDropNoNiche, drop_counter,
+        dropped_token_mask, reset_drop_counter,
+    };
+    use crate::num::NonZero;
+
+    /// Constructs a `Buffer<T, N>` in an arbitrary valid reachable state (`0 <= start <= N`,
+    /// `buffer[start..start + N]` initialized with arbitrary valid `T`, all other slots uninit).
+    /// Covers arbitrarily many prior `push` operations without bounding stream length.
+    fn any_valid_buffer<T: kani::Arbitrary, const N: usize>() -> Buffer<T, N> {
+        let start: usize = kani::any();
+        kani::assume(start <= N);
+        let mut buffer =
+            [[const { MaybeUninit::uninit() }; N], [const { MaybeUninit::uninit() }; N]];
+        let base = buffer.as_mut_ptr().cast::<MaybeUninit<T>>();
+        for k in 0..N {
+            unsafe {
+                base.add(start + k).write(MaybeUninit::new(kani::any()));
+            }
+        }
+        Buffer { buffer, start }
+    }
+
+    fn any_valid_buffer_with_expected<T: kani::Arbitrary + Clone, const N: usize>()
+    -> (Buffer<T, N>, [T; N]) {
+        let start: usize = kani::any();
+        kani::assume(start <= N);
+        let expected: [T; N] = crate::array::from_fn(|_| kani::any());
+        let mut buffer =
+            [[const { MaybeUninit::uninit() }; N], [const { MaybeUninit::uninit() }; N]];
+        let base = buffer.as_mut_ptr().cast::<MaybeUninit<T>>();
+        for k in 0..N {
+            unsafe {
+                base.add(start + k).write(MaybeUninit::new(expected[k].clone()));
+            }
+        }
+        (Buffer { buffer, start }, expected)
+    }
+
+    macro_rules! verify_buffer_ops {
+        (
+            $ref_name:ident,
+            $uninit_name:ident,
+            $push_name:ident,
+            $drop_name:ident,
+            $ty:ty,
+            $n:expr
+        ) => {
+            #[kani::proof]
+            fn $ref_name() {
+                let (buf, expected) = any_valid_buffer_with_expected::<$ty, $n>();
+                kani::cover(buf.start == 0, "start == 0");
+                kani::cover(buf.start == $n, "start == N");
+                let arr = buf.as_array_ref();
+                for k in 0..$n {
+                    kani::assert(
+                        arr[k] == expected[k],
+                        "as_array_ref returns exact initialized window",
+                    );
+                }
+                drop(buf);
+            }
+
+            #[kani::proof]
+            fn $uninit_name() {
+                let start: usize = kani::any();
+                kani::assume(start <= $n);
+                kani::cover(start == 0, "start == 0");
+                kani::cover(start == $n, "start == N");
+                let mut buf = ManuallyDrop::new(Buffer::<$ty, $n> {
+                    buffer: [
+                        [const { MaybeUninit::uninit() }; $n],
+                        [const { MaybeUninit::uninit() }; $n],
+                    ],
+                    start,
+                });
+                let vals: [$ty; $n] = crate::array::from_fn(|_| kani::any());
+                let expected = vals.clone();
+                buf.as_uninit_array_mut().write(vals);
+                let buf = ManuallyDrop::into_inner(buf);
+                kani::assert(buf.is_safe(), "Buffer invariant holds");
+                let arr = buf.as_array_ref();
+                for k in 0..$n {
+                    kani::assert(arr[k] == expected[k], "as_uninit_array_mut writes exact window");
+                }
+                drop(buf);
+            }
+
+            #[kani::proof]
+            fn $push_name() {
+                let (mut buf, expected) = any_valid_buffer_with_expected::<$ty, $n>();
+                let prev_start = buf.start;
+                kani::cover(prev_start < $n, "in-place advance branch (start < N)");
+                kani::cover(prev_start == $n, "shift-to-front branch (start == N)");
+                let next_val: $ty = kani::any();
+                let next_expected = next_val.clone();
+                buf.push(next_val);
+                kani::assert(buf.is_safe(), "push preserves Buffer invariant");
+                if prev_start == $n {
+                    kani::assert(buf.start == 0, "shift branch resets start to 0");
+                } else {
+                    kani::assert(buf.start == prev_start + 1, "advance branch increments start");
+                }
+                let arr = buf.as_array_ref();
+                for k in 0..($n - 1) {
+                    kani::assert(arr[k] == expected[k + 1], "push shifts active window left by 1");
+                }
+                kani::assert(arr[$n - 1] == next_expected, "push places new element at window end");
+                drop(buf);
+            }
+
+            #[kani::proof]
+            fn $drop_name() {
+                let buf = any_valid_buffer::<$ty, $n>();
+                kani::cover(buf.start == 0, "drop at start == 0");
+                kani::cover(buf.start == $n, "drop at start == N");
+                drop(buf);
+            }
+        };
+    }
+
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_unit_n4,
+        check_map_windows_as_uninit_array_mut_unit_n4,
+        check_map_windows_push_unit_n4,
+        check_map_windows_drop_unit_n4,
+        (),
+        4
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_aligned_zst_n4,
+        check_map_windows_as_uninit_array_mut_aligned_zst_n4,
+        check_map_windows_push_aligned_zst_n4,
+        check_map_windows_drop_aligned_zst_n4,
+        AlignedZst,
+        4
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_u8_n1,
+        check_map_windows_as_uninit_array_mut_u8_n1,
+        check_map_windows_push_u8_n1,
+        check_map_windows_drop_u8_n1,
+        u8,
+        1
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_u8_n2,
+        check_map_windows_as_uninit_array_mut_u8_n2,
+        check_map_windows_push_u8_n2,
+        check_map_windows_drop_u8_n2,
+        u8,
+        2
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_u8_n4,
+        check_map_windows_as_uninit_array_mut_u8_n4,
+        check_map_windows_push_u8_n4,
+        check_map_windows_drop_u8_n4,
+        u8,
+        4
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_bool_n4,
+        check_map_windows_as_uninit_array_mut_bool_n4,
+        check_map_windows_push_bool_n4,
+        check_map_windows_drop_bool_n4,
+        bool,
+        4
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_nonzero_n4,
+        check_map_windows_as_uninit_array_mut_nonzero_n4,
+        check_map_windows_push_nonzero_n4,
+        check_map_windows_drop_nonzero_n4,
+        NonZero<u8>,
+        4
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_arr3_n3,
+        check_map_windows_as_uninit_array_mut_arr3_n3,
+        check_map_windows_push_arr3_n3,
+        check_map_windows_drop_arr3_n3,
+        [u8; 3],
+        3
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_padded_n4,
+        check_map_windows_as_uninit_array_mut_padded_n4,
+        check_map_windows_push_padded_n4,
+        check_map_windows_drop_padded_n4,
+        Padded,
+        4
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_aligned_word_n2,
+        check_map_windows_as_uninit_array_mut_aligned_word_n2,
+        check_map_windows_push_aligned_word_n2,
+        check_map_windows_drop_aligned_word_n2,
+        AlignedWord,
+        2
+    );
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_drop_noniche_n4,
+        check_map_windows_as_uninit_array_mut_drop_noniche_n4,
+        check_map_windows_push_drop_noniche_n4,
+        check_map_windows_drop_drop_noniche_n4,
+        TrackedDropNoNiche,
+        4
+    );
+
+    // Size-17 align-1 element (`size_of::<[u8; 17]>() = 17 > size_of::<usize>() + padding`),
+    // ensuring any over-read past `buffer` by even 1 element exceeds `Buffer`'s allocation.
+    verify_buffer_ops!(
+        check_map_windows_as_array_ref_arr17_n2,
+        check_map_windows_as_uninit_array_mut_arr17_n2,
+        check_map_windows_push_arr17_n2,
+        check_map_windows_drop_arr17_n2,
+        [u8; 17],
+        2
+    );
+
+    // Exact 1-to-1 per-element drop-accounting proofs via linear `TokenDrop` (distinct IDs 1..=5):
+    // proves zero double-drops of any token, zero uninitialized-slot drops, and zero leaked tokens.
+    #[kani::proof]
+    fn check_map_windows_push_and_drop_counted_n4() {
+        reset_drop_counter();
+        let start: usize = kani::any();
+        kani::assume(start <= 4);
+        let mut buffer =
+            [[const { MaybeUninit::uninit() }; 4], [const { MaybeUninit::uninit() }; 4]];
+        let base = buffer.as_mut_ptr().cast::<MaybeUninit<TokenDrop>>();
+        for k in 0..4usize {
+            unsafe {
+                base.add(start + k).write(MaybeUninit::new(TokenDrop::new((k + 1) as u8)));
+            }
+        }
+        let mut buf = Buffer { buffer, start };
+        kani::cover(buf.start < 4, "token drop advance branch");
+        kani::cover(buf.start == 4, "token drop shift branch");
+        buf.push(TokenDrop::new(5));
+        kani::assert(drop_counter() == 1, "push drops exactly one element");
+        kani::assert(dropped_token_mask() == (1u16 << 1), "push drops specifically front token #1");
+        let arr = buf.as_array_ref();
+        kani::assert(
+            arr[0].0.get() == 2
+                && arr[1].0.get() == 3
+                && arr[2].0.get() == 4
+                && arr[3].0.get() == 5,
+            "active window contains exact remaining tokens 2, 3, 4, 5",
+        );
+        drop(buf);
+        kani::assert(drop_counter() == 5, "drop destroys all 4 remaining elements");
+        kani::assert(
+            dropped_token_mask()
+                == ((1u16 << 1) | (1u16 << 2) | (1u16 << 3) | (1u16 << 4) | (1u16 << 5)),
+            "every distinct token 1..=5 destroyed exactly once",
+        );
+    }
+
+    #[kani::proof]
+    fn check_map_windows_as_uninit_and_drop_counted_n4() {
+        reset_drop_counter();
+        let start: usize = kani::any();
+        kani::assume(start <= 4);
+        kani::cover(start == 0, "start == 0");
+        kani::cover(start == 4, "start == 4");
+        let mut buf = ManuallyDrop::new(Buffer::<TokenDrop, 4> {
+            buffer: [[const { MaybeUninit::uninit() }; 4], [const { MaybeUninit::uninit() }; 4]],
+            start,
+        });
+        let vals = [TokenDrop::new(1), TokenDrop::new(2), TokenDrop::new(3), TokenDrop::new(4)];
+        buf.as_uninit_array_mut().write(vals);
+        let buf = ManuallyDrop::into_inner(buf);
+        kani::assert(
+            drop_counter() == 0 && dropped_token_mask() == 0,
+            "no drops before Buffer::drop",
+        );
+        let arr = buf.as_array_ref();
+        kani::assert(
+            arr[0].0.get() == 1 && arr[3].0.get() == 4,
+            "active window elements match written tokens",
+        );
+        drop(buf);
+        kani::assert(drop_counter() == 4, "Buffer::drop drops exactly 4 elements");
+        kani::assert(
+            dropped_token_mask() == ((1u16 << 1) | (1u16 << 2) | (1u16 << 3) | (1u16 << 4)),
+            "Buffer::drop destroys distinct tokens 1..=4 exactly once",
+        );
     }
 }

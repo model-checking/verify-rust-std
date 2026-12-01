@@ -105,6 +105,7 @@ where
     }
 
     #[requires(idx < self.it.size_hint().0)]
+    #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -287,4 +288,114 @@ where
 unsafe impl<I: InPlaceIterable> InPlaceIterable for Copied<I> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice,
+    };
+    use crate::slice;
+
+    macro_rules! verify_copied_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Copied<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                let mut backing = SymbolicSlice::<$ty>::any();
+                let idx: usize = kani::any();
+                if idx < backing.len() {
+                    backing.poke(idx, kani::any());
+                }
+                let mut iter = Copied::new(backing.iter());
+                kani::cover(idx < iter.it.size_hint().0, "valid in-bounds index");
+                kani::cover(
+                    iter.it.size_hint().0 > 16 && idx < iter.it.size_hint().0,
+                    "unbounded slice length > 16",
+                );
+                let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+            }
+        };
+    }
+
+    verify_copied_get_unchecked!(check_copied_get_unchecked_unit, ());
+    verify_copied_get_unchecked!(check_copied_get_unchecked_aligned_zst, AlignedZst);
+    verify_copied_get_unchecked!(check_copied_get_unchecked_u8, u8);
+    verify_copied_get_unchecked!(check_copied_get_unchecked_bool, bool);
+    verify_copied_get_unchecked!(check_copied_get_unchecked_nonzero, NonZero<u8>);
+    verify_copied_get_unchecked!(check_copied_get_unchecked_arr3, [u8; 3]);
+    verify_copied_get_unchecked!(check_copied_get_unchecked_padded, Padded);
+    verify_copied_get_unchecked!(check_copied_get_unchecked_aligned_word, AlignedWord);
+
+    #[kani::proof_for_contract(<Copied<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked)]
+    fn check_copied_get_unchecked_side_effect_u8() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Copied::new(SideEffectSliceIter::new(backing.as_slice()));
+        kani::cover(idx < iter.it.size_hint().0, "valid side-effect index");
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+
+    macro_rules! verify_copied_spec_next_chunk {
+        ($name:ident, $ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                let backing = SymbolicSlice::<$ty>::any();
+                let orig_len = backing.len();
+                let mut iter = backing.iter();
+                kani::cover(orig_len == 0, "empty slice");
+                kani::cover(orig_len < $n, "short slice (< N)");
+                kani::cover(orig_len >= $n, "full chunk (>= N)");
+                kani::cover(orig_len > 100, "large unbounded slice (> 100)");
+                let res = <slice::Iter<'_, $ty> as SpecNextChunk<'_, $n, $ty>>::spec_next_chunk(
+                    &mut iter,
+                );
+                match res {
+                    Ok(chunk) => {
+                        kani::assert(orig_len >= $n, "Ok chunk requires len >= N");
+                        kani::assert(iter.len() == orig_len - $n, "remaining len after Ok");
+                        if $n > 0 {
+                            let _ = chunk[0];
+                            let _ = chunk[$n - 1];
+                        }
+                    }
+                    Err(mut rem) => {
+                        kani::assert(orig_len < $n, "Err remainder requires len < N");
+                        kani::assert(iter.len() == 0, "iterator exhausted after Err");
+                        kani::assert(rem.len() == orig_len, "remainder len matches orig_len");
+                        if orig_len > 0 {
+                            let _ = rem.next();
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn check_copied_spec_next_chunk_u8_n0() {
+        let backing = SymbolicSlice::<u8>::any();
+        let orig_len = backing.len();
+        let mut iter = backing.iter();
+        kani::cover(orig_len == 0, "empty slice");
+        kani::cover(orig_len > 100, "large unbounded slice (> 100)");
+        let res = <slice::Iter<'_, u8> as SpecNextChunk<'_, 0, u8>>::spec_next_chunk(&mut iter);
+        kani::assert(res.is_ok(), "N=0 always succeeds with empty chunk");
+        kani::assert(iter.len() == orig_len, "N=0 preserves remaining len");
+    }
+
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_unit_n4, (), 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_aligned_zst_n4, AlignedZst, 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_u8_n1, u8, 1);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_u8_n4, u8, 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_bool_n4, bool, 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_nonzero_n4, NonZero<u8>, 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_arr3_n4, [u8; 3], 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_padded_n4, Padded, 4);
+    verify_copied_spec_next_chunk!(check_copied_spec_next_chunk_aligned_word_n2, AlignedWord, 2);
 }
