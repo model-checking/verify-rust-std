@@ -1,0 +1,159 @@
+set -e -x
+
+export VFVERSION=26.10
+
+# Ensure VeriFast toolchain is available; also ensure pinned rustc (nightly-2026-09-25)
+# is installed even when $VERIFAST_HOME was restored from a cache.
+. ../../../setup-verifast-home
+if ! rustup toolchain list | grep -q '^nightly-2026-09-25'; then
+  rustup toolchain install nightly-2026-09-25
+fi
+
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+
+if [[ "$(uname)" == "Darwin" ]]; then
+  SO_EXT="dylib"
+else
+  SO_EXT="so"
+fi
+
+rustc +nightly-2026-09-25 --edition 2021 --crate-type proc-macro --crate-name safety \
+  -o "$STAGE/libsafety.$SO_EXT" safety_stub.rs
+
+ALLOC_SRC="../../../../library/alloc/src"
+VF_ORIG="$VERIFAST_HOME/tests/rust/safe_abstraction/vec/original"
+
+stage_tree() {
+  local dst="$1"
+  mkdir -p "$dst/boxed" "$dst/collections/vec_deque" "$dst/raw_vec" "$dst/vec"
+  cp lib.rs "$dst/lib.rs"
+  for f in alloc.rs borrow.rs boxed.rs fmt.rs intrinsics.rs macros.rs panicking.rs slice.rs str.rs string.rs; do
+    sed 's/CURRENT_RUSTC_VERSION/1.100.0/g' "$VF_ORIG/$f" > "$dst/$f"
+  done
+  for f in "$VF_ORIG/boxed/"*.rs; do
+    sed 's/CURRENT_RUSTC_VERSION/1.100.0/g' "$f" > "$dst/boxed/$(basename "$f")"
+  done
+  sed 's/CURRENT_RUSTC_VERSION/1.100.0/g' "$VF_ORIG/collections/mod.rs" > "$dst/collections/mod.rs"
+  for f in "$VF_ORIG/collections/vec_deque/"*.rs; do
+    sed 's/CURRENT_RUSTC_VERSION/1.100.0/g' "$f" > "$dst/collections/vec_deque/$(basename "$f")"
+  done
+  cp "$ALLOC_SRC/raw_vec/mod.rs" "$dst/raw_vec/mod.rs"
+  for f in "$ALLOC_SRC/vec/"*.rs; do
+    base="$(basename "$f")"
+    case "$base" in
+      verify*.rs) ;;
+      *) cp "$f" "$dst/vec/$base" ;;
+    esac
+  done
+}
+
+stage_tree "$STAGE/original"
+cp original/vec_mod.rs "$STAGE/original/vec/mod.rs"
+cp original/spec_extend_with.rs "$STAGE/original/vec/spec_extend_with.rs"
+cp original/set_len_on_drop.rs "$STAGE/original/vec/set_len_on_drop.rs"
+
+cp -a "$STAGE/original" "$STAGE/with-directives"
+cp ../../raw_vec/mod.rs/with-directives/raw_vec.rs "$STAGE/with-directives/raw_vec/mod.rs"
+cp with-directives/spec_extend_with.rs "$STAGE/with-directives/vec/spec_extend_with.rs"
+
+cp -a "$STAGE/with-directives" "$STAGE/verified"
+cp verified/raw_vec_mod.rs "$STAGE/verified/raw_vec/mod.rs"
+cp verified/vec_mod.rs "$STAGE/verified/vec/mod.rs"
+cp verified/spec_extend_with.rs "$STAGE/verified/vec/spec_extend_with.rs"
+cp verified/set_len_on_drop.rs "$STAGE/verified/vec/set_len_on_drop.rs"
+
+RUSTC_ARGS="--crate-name alloc --edition 2024 --extern safety=$STAGE/libsafety.$SO_EXT"
+
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified/lib.rs"
+# Companion zero-`assume` proof of `SetLenOnDrop::{new, increment_len, drop}` (no `-allow_assume`!):
+verifast -rustc_args "--edition 2024" -ignore_unwind_paths set_len_on_drop_proof.rs
+python3 - "$ALLOC_SRC/vec/set_len_on_drop.rs" set_len_on_drop_proof.rs << 'PY'
+import re, sys
+
+def strip_comments(code: str) -> str:
+    # Remove block comments (including VeriFast /*@ ... @*/) and line comments (including //@)
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    code = re.sub(r"//[^\n]*", "", code)
+    return re.sub(r"\s+", " ", code).strip()
+
+def extract_fn_body(src: str, header_re: str) -> str:
+    m = re.search(header_re, src, flags=re.S)
+    assert m, f"Could not locate function header matching {header_re!r}"
+    # Find opening brace of the function body (skipping ghost blocks /*@ ... @*/ and //@ lines)
+    i = m.end()
+    n = len(src)
+    while i < n:
+        if src.startswith("/*", i):
+            end = src.find("*/", i + 2)
+            assert end != -1
+            i = end + 2
+        elif src.startswith("//", i):
+            end = src.find("\n", i + 2)
+            i = n if end == -1 else end + 1
+        elif src[i] == "{":
+            break
+        else:
+            i += 1
+    assert i < n and src[i] == "{", f"Missing body brace for {header_re!r}"
+    depth = 0
+    start = i
+    while i < n:
+        if src.startswith("/*", i):
+            end = src.find("*/", i + 2)
+            assert end != -1
+            i = end + 2
+            continue
+        if src.startswith("//", i):
+            end = src.find("\n", i + 2)
+            i = n if end == -1 else end + 1
+            continue
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return strip_comments(src[start + 1 : i])
+        i += 1
+    raise AssertionError(f"Unclosed body brace for {header_re!r}")
+
+src = open(sys.argv[1]).read()
+prf = open(sys.argv[2]).read()
+
+prod_new = extract_fn_body(src, r"pub\(super\)\s+fn\s+new\s*\([^)]*\)\s*->\s*Self")
+prod_inc = extract_fn_body(src, r"pub\(super\)\s+fn\s+increment_len\s*\([^)]*\)")
+prod_drop = extract_fn_body(src, r"impl\s+Drop\s+for\s+SetLenOnDrop<'_>\s*\{.*?fn\s+drop\s*\(&mut\s+self\)")
+
+checks = [
+    ("new_checked", r"pub\s+unsafe\s+fn\s+new_checked\s*\([^)]*\)\s*->\s*Self", prod_new),
+    ("increment_len_checked", r"pub\s+unsafe\s+fn\s+increment_len_checked\s*\([^)]*\)", prod_inc),
+    ("increment_len_preserves_bound", r"pub\s+unsafe\s+fn\s+increment_len_preserves_bound\s*\([^)]*\)", prod_inc),
+    ("drop_writeback_preserves_fbc", r"pub\s+unsafe\s+fn\s+drop_writeback_preserves_fbc\s*\([^)]*\)", prod_drop),
+    ("drop_writeback_exact", r"pub\s+unsafe\s+fn\s+drop_writeback_exact\s*\([^)]*\)", prod_drop),
+    ("SetLenOnDropTrait::increment_len", r"impl<'a>\s+SetLenOnDropTrait<'a>\s*\{.*?pub\s+unsafe\s+fn\s+increment_len\s*\([^)]*\)", prod_inc),
+    ("SetLenOnDropTrait::drop", r"impl<'a>\s+Drop\s+for\s+SetLenOnDropTrait<'a>\s*\{.*?fn\s+drop\s*\(&mut\s+self\)", f"unsafe {{ {prod_drop} }}"),
+]
+for name, pat, expected in checks:
+    got = extract_fn_body(prf, pat)
+    assert got == expected, f"Body mismatch for {name}: got {got!r}, expected {expected!r}"
+trait_new = extract_fn_body(prf, r"impl<'a>\s+SetLenOnDropTrait<'a>\s*\{.*?pub\s+unsafe\s+fn\s+new\s*\([^)]*\)\s*->\s*Self")
+assert trait_new == "let local_len = *len; let res = SetLenOnDropTrait { local_len, len: len as *mut usize, _marker: PhantomData }; res", f"Unexpected SetLenOnDropTrait::new body: {trait_new!r}"
+assert "assume(" not in prf, "set_len_on_drop_proof.rs must contain zero assume() statements"
+print(f"set_len_on_drop_proof.rs scoped method-body sync check ({len(checks) + 1}/8 methods, 0 assume): OK")
+PY
+refinement-checker --ignore-directives --rustc-args "$RUSTC_ARGS" "$STAGE/original/lib.rs" "$STAGE/with-directives/lib.rs" > /dev/null
+refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified/lib.rs" > /dev/null
+
+if ! diff original/vec_mod.rs "$ALLOC_SRC/vec/mod.rs"; then
+  echo "::error title=VeriFast proof out of date::original/vec_mod.rs differs from library/alloc/src/vec/mod.rs"
+  false
+fi
+if ! diff original/spec_extend_with.rs "$ALLOC_SRC/vec/spec_extend_with.rs"; then
+  echo "::error title=VeriFast proof out of date::original/spec_extend_with.rs differs from library/alloc/src/vec/spec_extend_with.rs"
+  false
+fi
+if ! diff original/set_len_on_drop.rs "$ALLOC_SRC/vec/set_len_on_drop.rs"; then
+  echo "::error title=VeriFast proof out of date::original/set_len_on_drop.rs differs from library/alloc/src/vec/set_len_on_drop.rs"
+  false
+fi
+python3 sync_raw_vec.py --check
