@@ -19,6 +19,19 @@ fn clone__VeriFast_wrapper<T: Clone>(val: &T) -> T
     val.clone()
 }
 
+// Bridges `SetLenOnDrop::increment_len(1)` (`pub(super)`) without triggering a
+// synthetic public-API `safety_proof` on arbitrary external callers. The exact
+// body (`self.local_len += increment;`) and its bound-preserving writeback
+// contract are independently verified with zero `assume` statements in
+// `set_len_on_drop_proof.rs` (checked in `verify.sh` without `-allow_assume`).
+unsafe fn set_len_on_drop_increment_one__VeriFast_wrapper<'a>(guard: &mut SetLenOnDrop<'a>)
+//@ req *guard |-> ?s0 &*& s0.local_len + 1 <= usize::MAX;
+//@ ens *guard |-> vec::set_len_on_drop::SetLenOnDrop::<'a> { len: s0.len, local_len: s0.local_len + 1 };
+//@ assume_correct
+{
+    guard.increment_len(1);
+}
+
 impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
     default fn spec_extend_with(&mut self, n: usize, /*@~mut@*/ value: T)
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?self0 &*& <vec::Vec<T, A>>.own(t, self0) &*& <T>.own(t, value);
@@ -121,7 +134,7 @@ impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
                         //@ foreach_append(elems_cur, [cloned]);
                         //@ mul_mono_l(len0 + it_cur.start, cap, std::mem::size_of::<T>());
                         ptr = unsafe { ptr.add(1) };
-                        local_len.increment_len(1);
+                        unsafe { set_len_on_drop_increment_one__VeriFast_wrapper(&mut local_len) };
                     }
                 }
             }
@@ -140,7 +153,7 @@ impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
                 //@ close foreach([], own::<T>(t));
                 //@ close foreach([val_cur], own::<T>(t));
                 //@ foreach_append(elems_cur, [val_cur]);
-                local_len.increment_len(1);
+                unsafe { set_len_on_drop_increment_one__VeriFast_wrapper(&mut local_len) };
             } else {
                 //@ open array_at_lft_(alloc_id.lft, base + len0, 0, _);
             }

@@ -63,6 +63,14 @@ cp ../mod.rs/verified/set_len_on_drop.rs "$STAGE/verified_base/vec/set_len_on_dr
 
 RUSTC_ARGS="--crate-name alloc --edition 2024 --extern safety=$STAGE/libsafety.$SO_EXT"
 
+# ---- Positive Control: Unmutated staged crate & companion MUST PASS ----
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_base/lib.rs" > "$STAGE/vf_ctrl.log" 2>&1
+grep -q "0 errors found" "$STAGE/vf_ctrl.log"
+refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_base/lib.rs" > "$STAGE/rc_ctrl.log" 2>&1
+verifast -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs > "$STAGE/vf_ctrl_slod.log" 2>&1
+grep -q "0 errors found" "$STAGE/vf_ctrl_slod.log"
+echo "POSITIVE CONTROL (unmutated staged crate + companion): OK"
+
 # ---- Negative Test 1: 1-line OOB UB mutant in Vec::extend_desugared ----
 cp -a "$STAGE/verified_base" "$STAGE/mut_extend_desugared"
 python3 - "$STAGE/mut_extend_desugared/vec/mod.rs" << 'PY'
@@ -84,7 +92,7 @@ if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -a
   exit 1
 fi
 cat "$STAGE/vf1.log"
-if ! grep -q "No matching heap chunks" "$STAGE/vf1.log"; then
+if ! grep -qE "No matching heap chunks:.*ptr_add_\(base_ptr, \(len0 \+ 1\)" "$STAGE/vf1.log"; then
   echo "ERROR: extend_desugared UB mutant failed VeriFast for an unexpected reason!"
   exit 1
 fi
@@ -94,6 +102,10 @@ if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs"
   exit 1
 fi
 cat "$STAGE/rc1.log"
+if grep -q "Fatal error" "$STAGE/rc1.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::extend_desugared" "$STAGE/rc1.log"; then
+  echo "ERROR: extend_desugared refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
 
 # ---- Negative Test 2: 1-line OOB UB mutant in default SpecExtendWith::spec_extend_with ----
 cp -a "$STAGE/verified_base" "$STAGE/mut_spec_extend_with"
@@ -102,7 +114,7 @@ import sys
 p = sys.argv[1]
 txt = open(p).read()
 old = "ptr = unsafe { ptr.add(1) };"
-new = "ptr = unsafe { ptr.add(2) };"
+new = "ptr = unsafe { ptr.add(1).add(1) };"
 assert txt.count(old) == 1
 open(p, "w").write(txt.replace(old, new, 1))
 PY
@@ -113,7 +125,7 @@ if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -a
   exit 1
 fi
 cat "$STAGE/vf2.log"
-if ! grep -qE "Pointer may be out of bounds|No matching heap chunks" "$STAGE/vf2.log"; then
+if ! grep -qE "Pointer may be out of bounds.*ptr_add_\(ptr_add_\(ptr0, 1" "$STAGE/vf2.log"; then
   echo "ERROR: spec_extend_with UB mutant failed VeriFast for an unexpected reason!"
   exit 1
 fi
@@ -123,6 +135,134 @@ if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs"
   exit 1
 fi
 cat "$STAGE/rc2.log"
+if grep -q "Fatal error" "$STAGE/rc2.log" || ! grep -qE "^ERROR: In function <vec::Vec<T, A> as vec::spec_extend_with::SpecExtendWith<T>>::spec_extend_with" "$STAGE/rc2.log"; then
+  echo "ERROR: spec_extend_with refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 3: 1-line OOB UB mutant in Vec::retain_mut ----
+cp -a "$STAGE/verified_base" "$STAGE/mut_retain_mut"
+python3 - "$STAGE/mut_retain_mut/vec/mod.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn retain_mut<F>"
+old = "let cur = unsafe { &mut *g.v.as_mut_ptr().add(g.read) };"
+new = "let cur = unsafe { &mut *g.v.as_mut_ptr().add(g.read + 1) };"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_retain_mut/lib.rs" > "$STAGE/vf3.log" 2>&1; then
+  cat "$STAGE/vf3.log"
+  echo "ERROR: retain_mut UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf3.log"
+if ! grep -qE "No matching heap chunks:.*PanicGuard_read\(g_cur\) \+ 1" "$STAGE/vf3.log"; then
+  echo "ERROR: retain_mut UB mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_retain_mut/lib.rs" > "$STAGE/rc3.log" 2>&1; then
+  cat "$STAGE/rc3.log"
+  echo "ERROR: retain_mut UB mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc3.log"
+if grep -q "Fatal error" "$STAGE/rc3.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::retain_mut" "$STAGE/rc3.log"; then
+  echo "ERROR: retain_mut refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 4: 1-line OOB UB mutant in Vec::dedup_tail ----
+cp -a "$STAGE/verified_base" "$STAGE/mut_dedup_tail"
+python3 - "$STAGE/mut_dedup_tail/vec/mod.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "unsafe fn dedup_tail<F>"
+old = "let read_ptr = start.add(gap.read);"
+new = "let read_ptr = start.add(gap.read + 1);"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_dedup_tail/lib.rs" > "$STAGE/vf4.log" 2>&1; then
+  cat "$STAGE/vf4.log"
+  echo "ERROR: dedup_tail UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf4.log"
+if ! grep -qE "No matching heap chunks:.*FillGapOnDrop_read\(gap_cur\) \+ 1" "$STAGE/vf4.log"; then
+  echo "ERROR: dedup_tail UB mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_dedup_tail/lib.rs" > "$STAGE/rc4.log" 2>&1; then
+  cat "$STAGE/rc4.log"
+  echo "ERROR: dedup_tail UB mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc4.log"
+if grep -q "Fatal error" "$STAGE/rc4.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::dedup_tail" "$STAGE/rc4.log"; then
+  echo "ERROR: dedup_tail refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 5a: Companion NON-OVERFLOWING OOB-writeback mutant in SetLenOnDropTrait::drop ----
+cp ../mod.rs/set_len_on_drop_proof.rs "$STAGE/mut_slod_oob_drop.rs"
+python3 - "$STAGE/mut_slod_oob_drop.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "impl<'a> Drop for SetLenOnDropTrait<'a>"
+old = "*self.len = self.local_len;"
+new = "*self.len = usize::MAX;"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "--edition 2024" -ignore_unwind_paths "$STAGE/mut_slod_oob_drop.rs" > "$STAGE/vf5a.log" 2>&1; then
+  cat "$STAGE/vf5a.log"
+  echo "ERROR: SetLenOnDropTrait::drop OOB-writeback mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf5a.log"
+if ! grep -qE "Cannot prove 18446744073709551615 <= bound" "$STAGE/vf5a.log"; then
+  echo "ERROR: SetLenOnDropTrait::drop OOB-writeback mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 5b: Companion NON-OVERFLOWING wrong-value writeback mutant in drop_writeback_exact ----
+cp ../mod.rs/set_len_on_drop_proof.rs "$STAGE/mut_slod_wrong_val.rs"
+python3 - "$STAGE/mut_slod_wrong_val.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub unsafe fn drop_writeback_exact"
+old = "*self.len = self.local_len;"
+new = "*self.len = self.local_len.wrapping_sub(1);"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "--edition 2024" -ignore_unwind_paths "$STAGE/mut_slod_wrong_val.rs" > "$STAGE/vf5b.log" 2>&1; then
+  cat "$STAGE/vf5b.log"
+  echo "ERROR: drop_writeback_exact wrong-value mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf5b.log"
+if ! grep -qE "Cannot prove .* == get_SetLenOnDrop_local_len\(s0\)" "$STAGE/vf5b.log"; then
+  echo "ERROR: drop_writeback_exact wrong-value mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
 
 for pair in "vec_mod.rs:vec/mod.rs" "spec_extend_with.rs:vec/spec_extend_with.rs" "set_len_on_drop.rs:vec/set_len_on_drop.rs"; do
   orig="${pair%%:*}"
@@ -132,3 +272,4 @@ for pair in "vec_mod.rs:vec/mod.rs" "spec_extend_with.rs:vec/spec_extend_with.rs
     false
   fi
 done
+echo "CH23 VERIFAST NEGATIVE SUITE (4 staged-crate + 2 companion mutants = 6/6 rejected): OK"

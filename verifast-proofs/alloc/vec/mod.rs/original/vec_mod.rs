@@ -173,13 +173,16 @@ mod spec_from_elem;
 #[unstable(feature = "kani", issue = "none")]
 mod verify_ch23;
 
-/// Kani-only: documented `Vec` raw-parts layout invariants (see module docs).
+/// Kani-only: partial check of documented `Vec` raw-parts layout invariants (see module docs).
 /// Checks `length <= capacity`, non-null and alignment of `ptr`, `Layout::array::<T>(capacity)`
-/// fitting within `isize::MAX` bytes, and remaining in-bounds byte extent equal to
-/// `capacity * size_of::<T>()` (an approximation available via Kani's memory predicates:
-/// it rejects over-allocated blocks allowed by custom allocators, cannot independently verify
-/// base-offset-0 or allocator provenance without CBMC object-base APIs, and leaves element
-/// initialization as a caller obligation).
+/// fitting within `isize::MAX` bytes, `can_write`, base-offset-0 (rejecting interior pointers
+/// via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte extent of at least
+/// `capacity * size_of::<T>()` (permitting legal over-allocated custom-allocator blocks).
+/// Remaining caller safety obligations NOT machine-checked by this predicate (due to Kani/CBMC
+/// limitations) remain documented caller preconditions: (1) `ptr` was allocated via the matching
+/// `Allocator` instance, (2) `ptr` was allocated with `T`'s exact alignment and a fitting layout
+/// (`requested_size <= capacity * size_of::<T>() <= actual_size`), and (3) the first `length`
+/// elements are initialized to valid values of `T`.
 #[cfg(kani)]
 fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
     length <= capacity
@@ -192,10 +195,10 @@ fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
             || (kani::mem::is_inbounds(ptr::slice_from_raw_parts(
                 ptr as *const u8,
                 capacity * mem::size_of::<T>(),
-            )) && !kani::mem::is_inbounds(ptr::slice_from_raw_parts(
+            )) && !kani::mem::same_allocation(
                 ptr as *const u8,
-                capacity * mem::size_of::<T>() + 1,
-            ))))
+                (ptr as *const u8).wrapping_byte_sub(1),
+            )))
 }
 
 #[cfg(not(no_global_oom_handling))]
@@ -2547,11 +2550,6 @@ impl<T, A: Allocator> Vec<T, A> {
         }
 
         let mut read = 0;
-        #[cfg_attr(kani, kani::loop_invariant(read < original_len))]
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(&read, ptr::slice_from_raw_parts(self.as_ptr(), original_len))
-        )]
         loop {
             // SAFETY: read < original_len
             let cur = unsafe { self.get_unchecked_mut(read) };
@@ -2571,15 +2569,6 @@ impl<T, A: Allocator> Vec<T, A> {
         // SAFETY: previous `read` is always less than original_len.
         unsafe { ptr::drop_in_place(&mut *g.v.as_mut_ptr().add(read)) };
 
-        #[cfg_attr(kani, kani::loop_invariant(g.write < g.read && g.read <= g.original_len))]
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(
-                &g.read,
-                &g.write,
-                ptr::slice_from_raw_parts(g.v.as_ptr(), g.original_len),
-            )
-        )]
         while g.read < g.original_len {
             // SAFETY: `read` is always less than original_len.
             let cur = unsafe { &mut *g.v.as_mut_ptr().add(g.read) };
@@ -2776,14 +2765,6 @@ impl<T, A: Allocator> Vec<T, A> {
         // And avoids any memory writes if we don't need to remove anything.
         let mut first_duplicate_idx: usize = 1;
         let start = self.as_mut_ptr();
-        #[cfg_attr(
-            kani,
-            kani::loop_invariant(1 <= first_duplicate_idx && first_duplicate_idx <= len)
-        )]
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(&first_duplicate_idx, ptr::slice_from_raw_parts(start, len))
-        )]
         while first_duplicate_idx != len {
             let found_duplicate = {
                 // SAFETY: first_duplicate always in range [1..len).
@@ -2888,18 +2869,6 @@ impl<T, A: Allocator> Vec<T, A> {
         // SAFETY: Because of the invariant, read_ptr, prev_ptr and write_ptr
         // are always in-bounds and read_ptr never aliases prev_ptr
         unsafe {
-            #[cfg_attr(
-                kani,
-                kani::loop_invariant(1 <= gap.write && gap.write < gap.read && gap.read <= len)
-            )]
-            #[cfg_attr(
-                kani,
-                kani::loop_modifies(
-                    &gap.read,
-                    &gap.write,
-                    ptr::slice_from_raw_parts(start, len),
-                )
-            )]
             while gap.read < len {
                 let read_ptr = start.add(gap.read);
                 let prev_ptr = start.add(gap.write.wrapping_sub(1));

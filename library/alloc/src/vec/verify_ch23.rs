@@ -6,11 +6,14 @@
 //! `#[kani::unwind]` annotations on data loops, and instantiate targets across
 //! representative element types (`u8`, `OverAligned`, `()`, `DropTracker`,
 //! `NonZero<u8>`, plus `LargeElem`, `PaddedNiche`, `(char, u8)`, `NonPow2`,
-//! `AlignedZst`, `InPlaceDrop`, and `InPlaceDropNiche` per issue #734). The two
-//! remaining polymorphic user-callback loops (`Vec::extend_desugared` and the
-//! default `T: Clone` impl of `SpecExtendWith::spec_extend_with` with
-//! `SetLenOnDrop`) are verified unbounded in the unified real-`alloc` VeriFast
-//! crate at `verifast-proofs/alloc/vec/mod.rs/`.
+//! and `AlignedZst` per issue #734). The four polymorphic user-callback /
+//! arbitrary-`Drop` loops (`Vec::extend_desugared`, the default `T: Clone` impl
+//! of `SpecExtendWith::spec_extend_with` with `SetLenOnDrop`, `Vec::retain_mut`,
+//! and `Vec::dedup_by` / `dedup_tail`) are verified unboundedly for arbitrary
+//! generic `T`, arbitrary `Iterator` / stateful `FnMut`, and arbitrary `Drop` in
+//! the unified real-`alloc` VeriFast 26.10 crate at
+//! `verifast-proofs/alloc/vec/mod.rs/` (with zero `kani::loop_modifies`
+//! annotations in `library/alloc/src/vec/mod.rs`).
 
 use core::alloc::{AllocError, Allocator, Layout};
 use core::clone::TrivialClone;
@@ -95,39 +98,6 @@ impl Drop for DropTracker {
     }
 }
 
-/// Element with non-trivial in-place `Drop` glue (non-`Copy`, non-`TrivialClone`)
-/// that mutates only `*self` — allowing loop-contract harnesses (`retain_mut`,
-/// `dedup_by`) to execute real `ptr::drop_in_place` without coupling production
-/// `Vec` loop invariants or `loop_modifies` clauses to harness-global statics.
-pub struct InPlaceDrop(pub u8);
-
-impl Clone for InPlaceDrop {
-    fn clone(&self) -> Self {
-        InPlaceDrop(self.0)
-    }
-}
-
-impl Drop for InPlaceDrop {
-    fn drop(&mut self) {
-        self.0 = 0xDE;
-    }
-}
-
-/// 1-byte niche element with non-trivial in-place `Drop` glue (no global static).
-pub struct InPlaceDropNiche(pub NonZero<u8>);
-
-impl Clone for InPlaceDropNiche {
-    fn clone(&self) -> Self {
-        InPlaceDropNiche(self.0)
-    }
-}
-
-impl Drop for InPlaceDropNiche {
-    fn drop(&mut self) {
-        self.0 = nonzero_u8(0xDE);
-    }
-}
-
 fn reset_drops() {
     unsafe { DROPS = 0 };
 }
@@ -166,6 +136,54 @@ unsafe impl Allocator for DropAlloc {
     }
 }
 
+/// Custom allocator that legally returns a block with `extra` trailing bytes
+/// beyond the requested layout (`Allocator::allocate` explicitly permits excess
+/// capacity). Records the exact underlying `(ptr, requested_size, actual_layout)`
+/// so `deallocate` upholds Rust's fitting-layout contract for *every* legal
+/// caller-supplied size (`requested_size <= layout.size() <= actual_layout.size()`),
+/// asserting fitting bounds before forwarding `actual_layout` to `Global`.
+pub struct OverAlloc {
+    pub extra: usize,
+    allocated: core::cell::Cell<Option<(NonNull<u8>, usize, Layout)>>,
+}
+
+impl OverAlloc {
+    fn new(extra: usize) -> Self {
+        Self { extra, allocated: core::cell::Cell::new(None) }
+    }
+}
+
+unsafe impl Allocator for OverAlloc {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.size() == 0 {
+            return Global.allocate(layout);
+        }
+        let total = layout.size().checked_add(self.extra).ok_or(AllocError)?;
+        let actual = Layout::from_size_align(total, layout.align()).map_err(|_| AllocError)?;
+        let slice = Global.allocate(actual)?;
+        assert!(self.allocated.get().is_none(), "OverAlloc models one live allocation");
+        self.allocated.set(Some((slice.cast::<u8>(), layout.size(), actual)));
+        Ok(slice)
+    }
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        if layout.size() == 0 {
+            return;
+        }
+        let Some((orig_ptr, req_size, actual)) = self.allocated.take() else {
+            panic!("OverAlloc::deallocate called without live allocation");
+        };
+        assert!(ptr == orig_ptr, "deallocate ptr must match allocated base");
+        assert!(layout.align() == actual.align(), "deallocate align must match allocation");
+        assert!(
+            req_size <= layout.size() && layout.size() <= actual.size(),
+            "deallocate layout must fit the allocated block"
+        );
+        // SAFETY: `orig_ptr` and `actual` are the exact allocation handed out by `Global`.
+        unsafe { Global.deallocate(orig_ptr, actual) };
+    }
+}
+
 fn reset_alloc_drops() {
     unsafe { ALLOC_DROPS = 0 };
 }
@@ -175,25 +193,34 @@ fn alloc_drops() -> usize {
 }
 
 /// Uniform typed element construction and observation across all representative
-/// types without raw-byte casts or symbolic-length `memset` over padded types.
+/// types. Every non-ZST type defines a valid `bulk_init_byte(fill)` so 100% of
+/// `0..cap` (hence every slot in `0..len` for arbitrary symbolic `len`) holds a
+/// valid Rust `T` value before `Vec` construction; padded types then overwrite
+/// witness slots via typed `ptr::write` so fresh uninitialized padding bytes
+/// remain exercised at witness positions.
 trait Elem: Sized {
-    /// True strictly for unpadded, byte-uniform types (`u8`, `NonZero<u8>`,
-    /// `DropTracker`, `InPlaceDrop`, `InPlaceDropNiche`, `NonPow2`) where
-    /// repeating a non-zero byte `fill` yields a valid `T::from_tag(fill)` at
-    /// every slot without writing any padding byte. Strictly `false` on padded
-    /// types (`OverAligned`, `LargeElem`, `PaddedNiche`, `(char, u8)`) so
-    /// padding bytes remain genuinely uninitialized.
-    const IS_UNPADDED_BYTE_UNIFORM: bool = false;
+    /// True for element types containing padding bytes (`OverAligned`,
+    /// `LargeElem`, `PaddedNiche`, `(char, u8)`).
+    const HAS_PADDING: bool = false;
+    /// Byte value whose repetition across `size_of::<T>()` bytes forms a
+    /// mathematically valid Rust `T` value:
+    /// - `fill` (`1..=255`) for `u8`, `NonZero<u8>`, `DropTracker`, `NonPow2`,
+    ///   `OverAligned`, `LargeElem`, and `PaddedNiche` (yielding
+    ///   `T::from_tag(fill)`).
+    /// - `0u8` for `(char, u8)` (yielding `('\0', 0u8)`, a valid `char` + `u8`).
+    fn bulk_init_byte(fill: u8) -> u8 {
+        fill
+    }
     fn from_tag(b: u8) -> Self;
     fn tag(&self) -> u8;
     fn when_non_zst(f: impl FnOnce()) {
         f();
     }
     fn when_zst(_f: impl FnOnce()) {}
+    fn when_needs_drop(_f: impl FnOnce()) {}
 }
 
 impl Elem for u8 {
-    const IS_UNPADDED_BYTE_UNIFORM: bool = true;
     fn from_tag(b: u8) -> Self {
         b
     }
@@ -203,6 +230,7 @@ impl Elem for u8 {
 }
 
 impl Elem for OverAligned {
+    const HAS_PADDING: bool = true;
     fn from_tag(b: u8) -> Self {
         OverAligned(b)
     }
@@ -212,6 +240,7 @@ impl Elem for OverAligned {
 }
 
 impl Elem for LargeElem {
+    const HAS_PADDING: bool = true;
     fn from_tag(b: u8) -> Self {
         LargeElem(b)
     }
@@ -221,6 +250,7 @@ impl Elem for LargeElem {
 }
 
 impl Elem for PaddedNiche {
+    const HAS_PADDING: bool = true;
     fn from_tag(b: u8) -> Self {
         PaddedNiche(nonzero_u8(b), u32::from_ne_bytes([b; 4]))
     }
@@ -230,6 +260,10 @@ impl Elem for PaddedNiche {
 }
 
 impl Elem for (char, u8) {
+    const HAS_PADDING: bool = true;
+    fn bulk_init_byte(_fill: u8) -> u8 {
+        0
+    }
     fn from_tag(b: u8) -> Self {
         (char::from(b), b)
     }
@@ -239,7 +273,6 @@ impl Elem for (char, u8) {
 }
 
 impl Elem for NonPow2 {
-    const IS_UNPADDED_BYTE_UNIFORM: bool = true;
     fn from_tag(b: u8) -> Self {
         NonPow2([b; 3])
     }
@@ -273,37 +306,18 @@ impl Elem for AlignedZst {
 }
 
 impl Elem for DropTracker {
-    const IS_UNPADDED_BYTE_UNIFORM: bool = true;
     fn from_tag(b: u8) -> Self {
         DropTracker(b)
     }
     fn tag(&self) -> u8 {
         self.0
     }
-}
-
-impl Elem for InPlaceDrop {
-    const IS_UNPADDED_BYTE_UNIFORM: bool = true;
-    fn from_tag(b: u8) -> Self {
-        InPlaceDrop(b)
-    }
-    fn tag(&self) -> u8 {
-        self.0
-    }
-}
-
-impl Elem for InPlaceDropNiche {
-    const IS_UNPADDED_BYTE_UNIFORM: bool = true;
-    fn from_tag(b: u8) -> Self {
-        InPlaceDropNiche(nonzero_u8(b))
-    }
-    fn tag(&self) -> u8 {
-        self.0.get()
+    fn when_needs_drop(f: impl FnOnce()) {
+        f();
     }
 }
 
 impl Elem for NonZero<u8> {
-    const IS_UNPADDED_BYTE_UNIFORM: bool = true;
     fn from_tag(b: u8) -> Self {
         nonzero_u8(b)
     }
@@ -351,24 +365,79 @@ fn deep_min<T>() -> usize {
     if mem::size_of::<T>() > 1024 { 4 } else { 4096 }
 }
 
-fn allocate_vec_buffer<T, A: Allocator>(cap: usize, alloc: &A) -> NonNull<T> {
-    if T::IS_ZST || cap == 0 {
-        NonNull::dangling()
+/// Live 16-byte-aligned static anchor providing a provenance-bearing,
+/// non-canonical aligned pointer for ZST and zero-capacity `Vec` harnesses.
+#[repr(align(16))]
+struct ZstAnchor([u8; 16]);
+
+static ZST_ANCHOR: ZstAnchor = ZstAnchor([0xAA; 16]);
+
+/// Returns an arbitrary aligned non-null pointer permitted for ZSTs and
+/// zero-capacity `Vec`s: exercises provenance-bearing live pointers
+/// (`&raw const ZST_ANCHOR`), canonical `NonNull::dangling()`, and arbitrary
+/// non-canonical aligned addresses (`without_provenance_mut`).
+fn any_aligned_non_null_ptr<T>() -> NonNull<T> {
+    if mem::align_of::<T>() <= 16 && kani::any() {
+        // SAFETY: `&raw const ZST_ANCHOR` is non-null, 16-byte aligned, and `'static`.
+        unsafe { NonNull::new_unchecked((&raw const ZST_ANCHOR) as *mut T) }
     } else {
-        let layout = Layout::array::<T>(cap).unwrap();
-        alloc.allocate(layout).expect("allocation failed").cast::<T>()
+        let addr: usize =
+            kani::any_where(|&a: &usize| a != 0 && a.is_multiple_of(mem::align_of::<T>()));
+        // SAFETY: `addr != 0` and aligned to `align_of::<T>()`; ZST and zero-capacity
+        // pointers are never dereferenced.
+        unsafe { NonNull::new_unchecked(ptr::without_provenance_mut(addr)) }
     }
 }
 
+fn any_zst_ptr<T>() -> NonNull<T> {
+    assert!(T::IS_ZST);
+    any_aligned_non_null_ptr::<T>()
+}
+
+fn allocate_vec_buffer_mode<T: Elem, A: Allocator, const NON_CANONICAL_ZERO: bool>(
+    cap: usize,
+    fill_byte: u8,
+    alloc: &A,
+) -> NonNull<T> {
+    if T::IS_ZST {
+        any_zst_ptr::<T>()
+    } else if cap == 0 {
+        if NON_CANONICAL_ZERO { any_aligned_non_null_ptr::<T>() } else { NonNull::dangling() }
+    } else {
+        unsafe extern "C" {
+            fn __CPROVER_array_set(dst: *mut u8, value: u8);
+        }
+        let layout = Layout::array::<T>(cap).unwrap();
+        let raw = alloc.allocate(layout).expect("allocation failed").cast::<u8>();
+        // SAFETY: `raw` is the base of a live allocation of `cap * size_of::<T>()`
+        // bytes and repeating `fill_byte` (`T::bulk_init_byte(fill)`) forms a valid
+        // Rust `T` value at every slot in `0..cap` (padding bytes are legally
+        // initialized). Initializing on `*mut u8` before casting to `NonNull<T>`
+        // also avoids an extra `*mut T -> *mut u8` mutable cast under
+        // `-Z valid-value-checks`.
+        unsafe { __CPROVER_array_set(raw.as_ptr(), fill_byte) };
+        raw.cast::<T>()
+    }
+}
+
+fn allocate_vec_buffer<T: Elem, A: Allocator>(cap: usize, fill_byte: u8, alloc: &A) -> NonNull<T> {
+    allocate_vec_buffer_mode::<T, A, false>(cap, fill_byte, alloc)
+}
+
 /// Allocates raw parts `(ptr, len, cap, k, j)` via `alloc` without calling
-/// `Vec::from_*`. For unpadded byte-uniform types (`IS_UNPADDED_BYTE_UNIFORM`),
-/// initializes the full backing buffer with `fill` via `__CPROVER_array_set`
-/// so every element in `0..len` holds a valid `T::from_tag(fill)` before `Vec`
-/// construction; for padded types, uses typed `ptr::write` at arbitrary
-/// symbolic witness indices `k < len` (`marker`) and `j < len, j != k` (`fill`)
-/// so padding bytes are never masked by `memset` (non-witness slots remain
-/// uninitialized, which CBMC over-approximates as arbitrary bit patterns).
-fn alloc_raw_parts_in_mode<T: Elem, A: Allocator, const UP: bool>(
+/// `Vec::from_*`. Initializes 100% of `0..cap` (hence every slot in `0..len`
+/// for arbitrary symbolic `len`) with `T::bulk_init_byte(fill)` via
+/// `__CPROVER_array_set` so every element satisfies Rust's type-validity
+/// invariant before `Vec` construction; then writes typed witness values at
+/// arbitrary symbolic indices `k < len` (`marker`) and `j < len, j != k`
+/// (`fill`), refreshing uninitialized padding bytes on padded types at witness
+/// positions.
+fn alloc_raw_parts_in_mode<
+    T: Elem,
+    A: Allocator,
+    const UP: bool,
+    const NON_CANONICAL_ZERO: bool,
+>(
     max_bytes: usize,
     fill: u8,
     marker: u8,
@@ -377,17 +446,10 @@ fn alloc_raw_parts_in_mode<T: Elem, A: Allocator, const UP: bool>(
     let cap: usize =
         if T::IS_ZST { kani::any() } else { pick_bound::<UP>(max_bytes / mem::size_of::<T>()) };
     let len: usize = pick_bound::<UP>(cap);
-    let ptr = allocate_vec_buffer::<T, A>(cap, alloc);
+    let ptr =
+        allocate_vec_buffer_mode::<T, A, NON_CANONICAL_ZERO>(cap, T::bulk_init_byte(fill), alloc);
     let k: usize = kani::any_where(|&k: &usize| k < len || (len == 0 && k == 0));
     let j: usize = kani::any();
-    if !T::IS_ZST && cap > 0 && T::IS_UNPADDED_BYTE_UNIFORM {
-        unsafe extern "C" {
-            fn __CPROVER_array_set(dst: *mut u8, value: u8);
-        }
-        // SAFETY: `T` has zero padding bytes and every repeated non-zero byte
-        // represents `T::from_tag(fill)`.
-        unsafe { __CPROVER_array_set(ptr.as_ptr().cast::<u8>(), fill) };
-    }
     if !T::IS_ZST && len > 0 {
         if j < len && j != k {
             unsafe { ptr::write(ptr.as_ptr().add(j), T::from_tag(fill)) };
@@ -403,7 +465,7 @@ fn alloc_raw_parts_in<T: Elem, A: Allocator>(
     marker: u8,
     alloc: &A,
 ) -> (NonNull<T>, usize, usize, usize, usize) {
-    alloc_raw_parts_in_mode::<T, A, false>(max_bytes, fill, marker, alloc)
+    alloc_raw_parts_in_mode::<T, A, false, true>(max_bytes, fill, marker, alloc)
 }
 
 fn alloc_raw_parts_in_up<T: Elem, A: Allocator>(
@@ -412,7 +474,7 @@ fn alloc_raw_parts_in_up<T: Elem, A: Allocator>(
     marker: u8,
     alloc: &A,
 ) -> (NonNull<T>, usize, usize, usize, usize) {
-    alloc_raw_parts_in_mode::<T, A, true>(max_bytes, fill, marker, alloc)
+    alloc_raw_parts_in_mode::<T, A, true, false>(max_bytes, fill, marker, alloc)
 }
 
 /// Builds a `Vec<T, A>` with symbolic capacity (at most `max_bytes` bytes) and
@@ -427,7 +489,7 @@ fn any_vec_in_mode<T: Elem, A: Allocator, const UP: bool>(
     alloc: A,
 ) -> (Vec<T, A>, usize, usize) {
     let (ptr, len, cap, k, j) =
-        alloc_raw_parts_in_mode::<T, A, UP>(max_bytes, fill, marker, &alloc);
+        alloc_raw_parts_in_mode::<T, A, UP, false>(max_bytes, fill, marker, &alloc);
     let v = unsafe { Vec::from_parts_in(ptr, len, cap, alloc) };
     (v, k, j)
 }
@@ -519,7 +581,7 @@ fn verify_from_raw_parts<T: Elem, const UP: bool>() {
     let fill = any_tag();
     let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
     let (ptr, len, cap, k, j) =
-        alloc_raw_parts_in_mode::<T, Global, UP>(MAX_ALLOCATION_BYTES, fill, marker, &Global);
+        alloc_raw_parts_in_mode::<T, Global, UP, true>(MAX_ALLOCATION_BYTES, fill, marker, &Global);
     let small = witness_ok::<T>(cap);
 
     reset_drops();
@@ -531,6 +593,22 @@ fn verify_from_raw_parts<T: Elem, const UP: bool>() {
     assert!(v.as_ptr() == ptr.as_ptr() as *const T);
     check_elements(v.as_ptr(), len, k, j, fill, marker, small);
     cover_parts_regimes::<T>(len, cap, small);
+    T::when_zst(|| {
+        kani::cover(
+            ptr != NonNull::<T>::dangling(),
+            "raw-parts constructor accepts non-canonical aligned ZST pointer",
+        );
+        kani::cover(
+            ptr.as_ptr() == (&raw const ZST_ANCHOR) as *mut T,
+            "raw-parts constructor accepts provenance-bearing aligned ZST pointer",
+        );
+    });
+    T::when_non_zst(|| {
+        kani::cover(
+            small && cap == 0 && ptr != NonNull::<T>::dangling(),
+            "raw-parts constructor accepts non-canonical zero-capacity pointer",
+        );
+    });
 
     release_vec_buffer(v);
 }
@@ -604,6 +682,22 @@ fn verify_from_parts<T: Elem>() {
     assert!(v.as_ptr() == ptr.as_ptr() as *const T);
     check_elements(v.as_ptr(), len, k, j, fill, marker, small);
     cover_parts_regimes::<T>(len, cap, small);
+    T::when_zst(|| {
+        kani::cover(
+            ptr != NonNull::<T>::dangling(),
+            "raw-parts constructor accepts non-canonical aligned ZST pointer",
+        );
+        kani::cover(
+            ptr.as_ptr() == (&raw const ZST_ANCHOR) as *mut T,
+            "raw-parts constructor accepts provenance-bearing aligned ZST pointer",
+        );
+    });
+    T::when_non_zst(|| {
+        kani::cover(
+            small && cap == 0 && ptr != NonNull::<T>::dangling(),
+            "raw-parts constructor accepts non-canonical zero-capacity pointer",
+        );
+    });
 
     release_vec_buffer(v);
 }
@@ -653,6 +747,22 @@ fn verify_from_parts_in_global<T: Elem>() {
     assert!(v.as_ptr() == ptr.as_ptr() as *const T);
     check_elements(v.as_ptr(), len, k, j, fill, marker, small);
     cover_parts_regimes::<T>(len, cap, small);
+    T::when_zst(|| {
+        kani::cover(
+            ptr != NonNull::<T>::dangling(),
+            "raw-parts constructor accepts non-canonical aligned ZST pointer",
+        );
+        kani::cover(
+            ptr.as_ptr() == (&raw const ZST_ANCHOR) as *mut T,
+            "raw-parts constructor accepts provenance-bearing aligned ZST pointer",
+        );
+    });
+    T::when_non_zst(|| {
+        kani::cover(
+            small && cap == 0 && ptr != NonNull::<T>::dangling(),
+            "raw-parts constructor accepts non-canonical zero-capacity pointer",
+        );
+    });
 
     release_vec_buffer(v);
 }
@@ -705,6 +815,70 @@ fn check_from_parts_in_drop_alloc() {
 
     release_vec_buffer(v);
     assert!(alloc_drops() == 1);
+}
+
+fn verify_from_parts_in_overallocated<T: Elem>() {
+    let elem_size = mem::size_of::<T>();
+    let extra_elems: usize = any_up_to(8);
+    let extra_rem: usize = any_up_to(elem_size - 1);
+    let extra = extra_elems * elem_size + extra_rem;
+    let max_extra = 9 * elem_size;
+    let alloc = OverAlloc::new(extra);
+    let fill = any_tag();
+    let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
+    let req_cap = any_up_to((MAX_ALLOCATION_BYTES - max_extra) / elem_size);
+    let ptr = allocate_vec_buffer::<T, OverAlloc>(req_cap, T::bulk_init_byte(fill), &alloc);
+    let max_fitting_cap = if req_cap == 0 { 0 } else { req_cap + extra_elems };
+    let used_cap: usize = kani::any_where(|&c: &usize| req_cap <= c && c <= max_fitting_cap);
+    let len = any_up_to(used_cap);
+    let k: usize = kani::any_where(|&k: &usize| k < len || (len == 0 && k == 0));
+    let j: usize = kani::any();
+    if len > 0 {
+        if j < len && j != k {
+            unsafe { ptr::write(ptr.as_ptr().add(j), T::from_tag(fill)) };
+        }
+        unsafe { ptr::write(ptr.as_ptr().add(k), T::from_tag(marker)) };
+    }
+    let small = witness_ok::<T>(used_cap);
+
+    if used_cap > 1 {
+        // Interior pointer into the live allocation must be rejected by `vec_parts_valid`
+        // (base-offset-0 check), even while trailing allocator slack is accepted.
+        assert!(!super::vec_parts_valid(unsafe { ptr.as_ptr().add(1) }, 0, used_cap - 1));
+    }
+
+    let v = unsafe { Vec::from_parts_in(ptr, len, used_cap, alloc) };
+
+    assert!(v.len() == len);
+    assert!(v.capacity() == used_cap);
+    assert!(v.as_ptr() == ptr.as_ptr() as *const T);
+    check_elements(v.as_ptr(), len, k, j, fill, marker, small);
+    kani::cover(
+        small && req_cap > 0 && used_cap == req_cap && extra > 0,
+        "from_parts_in accepts legal over-allocated custom-allocator block",
+    );
+    kani::cover(
+        small && req_cap > 0 && used_cap > req_cap,
+        "from_parts_in accepts and deallocates larger fitting capacity",
+    );
+    kani::cover(
+        small && req_cap > 0 && used_cap * elem_size < req_cap * elem_size + extra && len > 4096,
+        "from_parts_in accepts deep over-allocated block with trailing slack",
+    );
+
+    release_vec_buffer(v);
+}
+
+#[kani::proof_for_contract(Vec::<u8, OverAlloc>::from_parts_in)]
+#[kani::solver(minisat)]
+fn check_from_parts_in_overallocated_u8() {
+    verify_from_parts_in_overallocated::<u8>();
+}
+
+#[kani::proof_for_contract(Vec::<OverAligned, OverAlloc>::from_parts_in)]
+#[kani::solver(minisat)]
+fn check_from_parts_in_overallocated_overaligned() {
+    verify_from_parts_in_overallocated::<OverAligned>();
 }
 
 // ============================================================================
@@ -802,26 +976,12 @@ fn verify_set_len<T: Elem>() {
     let cap: usize =
         if T::IS_ZST { kani::any() } else { down_from(MAX_ALLOCATION_BYTES / mem::size_of::<T>()) };
     let old_len: usize = down_from(cap);
-    let ptr: NonNull<T> = if T::IS_ZST || cap == 0 {
-        NonNull::dangling()
-    } else {
-        let layout = Layout::array::<T>(cap).unwrap();
-        Global.allocate(layout).expect("allocation failed").cast::<T>()
-    };
-    // Initialize buffer slots BEFORE constructing `Vec` via `from_parts`.
+    // Allocate and initialize 100% of `0..cap` BEFORE constructing `Vec` via `from_parts`.
+    let ptr: NonNull<T> = allocate_vec_buffer::<T, Global>(cap, T::bulk_init_byte(fill), &Global);
     let actual_cap = if T::IS_ZST { usize::MAX } else { cap };
     let new_len: usize = down_from(actual_cap);
     let k: usize = kani::any_where(|&k: &usize| k < new_len || (new_len == 0 && k == 0));
     let j: usize = kani::any();
-    if !T::IS_ZST && actual_cap > 0 && T::IS_UNPADDED_BYTE_UNIFORM {
-        unsafe extern "C" {
-            fn __CPROVER_array_set(dst: *mut u8, value: u8);
-        }
-        // SAFETY: `T` has zero padding bytes and every repeated non-zero byte
-        // represents `T::from_tag(fill)`, initializing `0..max(old_len, new_len)`
-        // before both `Vec::from_parts` and `set_len(new_len)`.
-        unsafe { __CPROVER_array_set(ptr.as_ptr().cast::<u8>(), fill) };
-    }
     if !T::IS_ZST && new_len > 0 {
         if j < new_len && j != k {
             unsafe { ptr::write(ptr.as_ptr().add(j), T::from_tag(fill)) };
@@ -1415,7 +1575,7 @@ fn check_push_padded_niche() {
 }
 
 #[kani::proof]
-#[kani::solver(kissat)]
+#[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_nonpow2() {
     verify_sized_push::<NonPow2, true>();
@@ -2480,13 +2640,27 @@ fn check_into_boxed_slice_padded_niche() {
 // 23. Vec::into_flattened
 // ============================================================================
 
-/// Arrays of length 3 built and observed element-wise (no loops).
+/// Arrays of length 3 built and observed element-wise (no loops), forwarding
+/// `T`'s padding and bulk-initialization validity rules.
 impl<T: Elem> Elem for [T; 3] {
+    const HAS_PADDING: bool = T::HAS_PADDING;
+    fn bulk_init_byte(fill: u8) -> u8 {
+        T::bulk_init_byte(fill)
+    }
     fn from_tag(b: u8) -> Self {
         [T::from_tag(b), T::from_tag(b), T::from_tag(b)]
     }
     fn tag(&self) -> u8 {
         self[0].tag()
+    }
+    fn when_non_zst(f: impl FnOnce()) {
+        T::when_non_zst(f);
+    }
+    fn when_zst(f: impl FnOnce()) {
+        T::when_zst(f);
+    }
+    fn when_needs_drop(f: impl FnOnce()) {
+        T::when_needs_drop(f);
     }
 }
 
@@ -2599,46 +2773,41 @@ fn check_into_flattened_n0_u8() {
 // ============================================================================
 
 /// Builds a `Vec<T, A>` with symbolic capacity up to `max_bytes` bytes using
-/// `any_up_to` (optimal for MiniSat harnesses). For unpadded byte-uniform
-/// types (`T::IS_UNPADDED_BYTE_UNIFORM`), initializes bulk storage via
-/// `__CPROVER_array_set` so every element in `0..len` holds a valid
-/// `T::from_tag(fill)`; for padded types (`OverAligned`, `PaddedNiche`,
-/// `(char, u8)`, `LargeElem`), writes typed witnesses ONLY so padding bytes
-/// are never masked by `memset` (non-witness slots remain uninitialized, which
-/// CBMC over-approximates as arbitrary bit patterns).
+/// `any_up_to` (optimal for MiniSat harnesses). Initializes 100% of `0..cap`
+/// (hence every slot in `0..len` for arbitrary symbolic `len`) via
+/// `__CPROVER_array_set` with `T::bulk_init_byte(fill)` so every element holds
+/// a valid Rust `T` value before `Vec::from_parts_in`; then writes a typed
+/// witness value at `index` so padded types still carry fresh uninitialized
+/// padding bytes at the observed witness slot.
 fn any_initialized_vec<T: Elem, A: Allocator>(alloc: A) -> (Vec<T, A>, usize, u8) {
     any_initialized_vec_up_to(MAX_ALLOCATION_BYTES, alloc)
+}
+
+fn any_initialized_vec_with_fill_up_to<T: Elem, A: Allocator>(
+    max_bytes: usize,
+    alloc: A,
+) -> (Vec<T, A>, usize, u8, u8) {
+    let cap = if T::IS_ZST { usize::MAX } else { any_up_to(max_bytes / mem::size_of::<T>()) };
+    let len = any_up_to(cap);
+    let fill = any_tag();
+    let marker = kani::any_where(|&b: &u8| b != 0 && b != fill);
+    let ptr = allocate_vec_buffer::<T, A>(cap, T::bulk_init_byte(fill), &alloc);
+    let index = any_up_to(len.saturating_sub(1));
+    if !T::IS_ZST && len != 0 {
+        // SAFETY: `index < len <= cap`. Typed `ptr::write` refreshes
+        // uninitialized padding bytes in `T` at the witness slot.
+        unsafe { ptr.as_ptr().add(index).write(T::from_tag(marker)) };
+    }
+    // SAFETY: The allocation came from `alloc` and its layout matches `cap`.
+    (unsafe { Vec::from_parts_in(ptr, len, cap, alloc) }, index, fill, marker)
 }
 
 fn any_initialized_vec_up_to<T: Elem, A: Allocator>(
     max_bytes: usize,
     alloc: A,
 ) -> (Vec<T, A>, usize, u8) {
-    let cap = if T::IS_ZST { usize::MAX } else { any_up_to(max_bytes / mem::size_of::<T>()) };
-    let len = any_up_to(cap);
-    let ptr = allocate_vec_buffer::<T, A>(cap, &alloc);
-    let fill = any_tag();
-    let marker = kani::any_where(|&b: &u8| b != 0 && b != fill);
-    let index = any_up_to(len.saturating_sub(1));
-    if !T::IS_ZST && cap != 0 {
-        if T::IS_UNPADDED_BYTE_UNIFORM {
-            unsafe extern "C" {
-                fn __CPROVER_array_set(dst: *mut u8, value: u8);
-            }
-            // SAFETY: `ptr` is the base of a live allocation and `T` has zero
-            // padding bytes (`u8`, `NonZero<u8>`, `DropTracker`, `InPlaceDrop`,
-            // `InPlaceDropNiche`, `NonPow2`), so repeated non-zero bytes yield
-            // valid `T::from_tag(fill)` elements with no padding masked.
-            unsafe { __CPROVER_array_set(ptr.as_ptr().cast::<u8>(), fill) };
-        }
-        if len != 0 {
-            // SAFETY: `index < len <= cap`. Typed `ptr::write` leaves any
-            // padding bytes in `T` genuinely uninitialized.
-            unsafe { ptr.as_ptr().add(index).write(T::from_tag(marker)) };
-        }
-    }
-    // SAFETY: The allocation came from `alloc` and its layout matches `cap`.
-    (unsafe { Vec::from_parts_in(ptr, len, cap, alloc) }, index, marker)
+    let (v, index, _fill, marker) = any_initialized_vec_with_fill_up_to::<T, A>(max_bytes, alloc);
+    (v, index, marker)
 }
 
 fn verify_into_iter<T: Elem, A: Allocator>(alloc: A, check_alloc: impl FnOnce(&A)) {
@@ -2676,6 +2845,12 @@ fn verify_into_iter<T: Elem, A: Allocator>(alloc: A, check_alloc: impl FnOnce(&A
     }
     cover_vec_regimes::<T>(len, cap, small);
     kani::cover(small && index > 4096, "deep element available in consuming iterator");
+    T::when_zst(|| {
+        kani::cover(
+            base != NonNull::<T>::dangling().as_ptr(),
+            "into_iter accepts non-canonical aligned ZST pointer",
+        );
+    });
 
     if mem::needs_drop::<T>() {
         // Exercise the constructor independently of IntoIter's slice drop glue.
@@ -2689,11 +2864,12 @@ fn verify_into_iter<T: Elem, A: Allocator>(alloc: A, check_alloc: impl FnOnce(&A
 }
 
 /// CBMC restricts pointer offsets to the bits outside the object ID. A ZST
-/// Vec starts with an allocation-free dangling pointer, so integer wrapping
-/// and reconstructing an allocation-free pointer preserve its Rust semantics.
+/// Vec may carry any aligned non-null pointer (canonical dangling or
+/// non-canonical from `from_raw_parts`); integer wrapping and reconstructing an
+/// allocation-free pointer preserve Rust's ZST `wrapping_byte_add` semantics.
 fn wrapping_byte_add_zst<T>(base: *mut T, offset: usize) -> *mut T {
     assert!(T::IS_ZST);
-    assert!(base == NonNull::<T>::dangling().as_ptr());
+    assert!(!base.is_null() && base.is_aligned());
     ptr::without_provenance_mut(base.addr().wrapping_add(offset))
 }
 
@@ -2801,7 +2977,7 @@ fn verify_extract_if<T: Elem>() {
     let cap = v.capacity();
     let small = witness_ok::<T>(cap);
     let (start, end, bounds) = any_valid_bounds(len);
-    if !T::IS_ZST && !T::IS_UNPADDED_BYTE_UNIFORM && start < end && start != index {
+    if !T::IS_ZST && T::HAS_PADDING && start < end && start != index {
         let start_tag = any_tag();
         // SAFETY: `start < end <= len <= cap`.
         unsafe { v.as_mut_ptr().add(start).write(T::from_tag(start_tag)) };
@@ -2896,6 +3072,13 @@ fn check_into_iter_overaligned() {
 #[kani::stub(<*mut ()>::wrapping_byte_add, wrapping_byte_add_zst)]
 fn check_into_iter_zst() {
     verify_into_iter::<(), _>(Global, |_| {});
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(<*mut AlignedZst>::wrapping_byte_add, wrapping_byte_add_zst)]
+fn check_into_iter_aligned_zst() {
+    verify_into_iter::<AlignedZst, _>(Global, |_| {});
 }
 
 #[kani::proof]
@@ -3137,7 +3320,7 @@ fn verify_try_from<T: Elem, const N: usize>() {
     let len = v.len();
     let cap = v.capacity();
     let small = witness_ok::<T>(cap);
-    if !T::IS_ZST && !T::IS_UNPADDED_BYTE_UNIFORM && len == N {
+    if !T::IS_ZST && T::HAS_PADDING && len == N {
         let fill = any_tag();
         let mut i = 0;
         while i < N {
@@ -3240,6 +3423,9 @@ fn check_try_from_empty_drop_tracker() {
 static mut EFW_LEN_PTR: *mut usize = ptr::without_provenance_mut(0x10);
 static mut EFW_DST: *mut MaybeUninit<DropTracker> = ptr::without_provenance_mut(0x20);
 static mut EFW_DST_LEN: usize = 0x5A5A_5A5A_5A5A_5A60;
+static mut EFW_TARGET: usize = 0x5A5A_5A5A_5A5A_5A61;
+static mut EFW_EXPECTED_TAG: u8 = 0x5A;
+static mut EFW_TARGET_VERIFIED: bool = true;
 
 // Record the actual spare-slice inputs passed to `iter::zip` while forwarding
 // directly to the shipped `Zip` constructor.
@@ -3254,6 +3440,20 @@ where
         EFW_DST_LEN = spare.len();
     }
     src.into_iter().zip(dst)
+}
+
+unsafe fn verify_target_slot_written<T: Elem>(
+    i: usize,
+    target: usize,
+    dst_target: *const T,
+    expected_tag: u8,
+    verified: &mut bool,
+) {
+    if i == target {
+        let ok = T::IS_ZST || unsafe { (&*dst_target).tag() } == expected_tag;
+        assert!(ok);
+        *verified = true;
+    }
 }
 
 // Mirrors `core::iter::adapters::zip::ZipImpl::fold` for `TrustedRandomAccessNoCoerce`
@@ -3274,23 +3474,46 @@ where
         let len_ptr = unsafe { EFW_LEN_PTR };
         let old_len = unsafe { *len_ptr };
         let dst_base = unsafe { EFW_DST };
+        let target = unsafe { EFW_TARGET };
+        let expected_tag = unsafe { EFW_EXPECTED_TAG };
         assert!(len <= unsafe { EFW_DST_LEN });
         let dst_slice = ptr::slice_from_raw_parts_mut(dst_base, len);
+        let dst_target: *const DropTracker = if target < len {
+            unsafe { dst_base.add(target).cast::<DropTracker>() }
+        } else {
+            ptr::dangling()
+        };
 
         let mut accum = init;
         let mut i: usize = 0;
-        #[kani::loop_invariant(i <= len && unsafe { *len_ptr == old_len + i })]
-        #[kani::loop_modifies(&i, &accum, len_ptr, dst_slice)]
+        let mut target_verified = false;
+        #[kani::loop_invariant(
+            i <= len
+                && unsafe { *len_ptr == old_len + i }
+                && (target_verified == (len > 0 && target < i))
+        )]
+        #[kani::loop_modifies(&i, &accum, &target_verified, len_ptr, dst_slice)]
         while i < len {
             accum = f(accum, unsafe { zip.__iterator_get_unchecked(i) });
+            unsafe {
+                verify_target_slot_written(
+                    i,
+                    target,
+                    dst_target,
+                    expected_tag,
+                    &mut target_verified,
+                );
+            }
             i += 1;
         }
+        unsafe { EFW_TARGET_VERIFIED = len == 0 || target_verified };
         accum
     }
 }
 
 fn verify_spec_extend_from_within<T: Elem + Clone>() {
-    let (mut v, index, _) = any_initialized_vec::<T, _>(Global);
+    let (mut v, index, fill, marker) =
+        any_initialized_vec_with_fill_up_to::<T, _>(MAX_ALLOCATION_BYTES, Global);
     let old_ptr = v.as_ptr();
     let old_len = v.len();
     let old_cap = v.capacity();
@@ -3301,9 +3524,28 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     let end =
         kani::any_where(|&e: &usize| start <= e && e <= old_len && e - start <= old_cap - old_len);
     let count = end - start;
+    let target = any_up_to(count.saturating_sub(1));
+    let expected_new_tag = if !T::IS_ZST && count > 0 {
+        // Poison the arbitrary symbolic destination spare slot with genuine
+        // uninitialized bytes before publishing it through `spec_extend_from_within`.
+        unsafe {
+            v.as_mut_ptr()
+                .add(old_len + target)
+                .cast::<MaybeUninit<T>>()
+                .write(MaybeUninit::uninit());
+        }
+        if start + target == index { marker } else { T::bulk_init_byte(fill) }
+    } else {
+        0
+    };
 
     if mem::needs_drop::<T>() {
-        unsafe { EFW_LEN_PTR = &raw mut v.len };
+        unsafe {
+            EFW_LEN_PTR = &raw mut v.len;
+            EFW_TARGET = target;
+            EFW_EXPECTED_TAG = expected_new_tag;
+            EFW_TARGET_VERIFIED = false;
+        }
     }
     reset_drops();
 
@@ -3314,6 +3556,13 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     assert!(v.len() == old_len + count);
     assert!(v.capacity() == old_cap);
     assert!(v.as_ptr() == old_ptr);
+    T::when_needs_drop(|| {
+        assert!(unsafe { EFW_TARGET_VERIFIED });
+        kani::cover(
+            small && count > deep && target > deep,
+            "spec_extend_from_within newly published deep slot verified",
+        );
+    });
 
     kani::cover(small && old_len == 0 && count == 0, "spec_extend_from_within empty vec");
     kani::cover(small && old_len > 0 && count == 0, "spec_extend_from_within empty range");
@@ -3391,7 +3640,8 @@ fn check_spec_extend_from_within_large() {
 fn verify_extend_from_within<T: Elem + Clone>() {
     // Initial buffer <= MAX_ALLOCATION_BYTES / 2 so reserving up to `old_len`
     // (doubling to at most `2 * old_cap`) stays within `MAX_ALLOCATION_BYTES`.
-    let (mut v, index, _) = any_initialized_vec_up_to::<T, _>(MAX_ALLOCATION_BYTES / 2, Global);
+    let (mut v, index, fill, marker) =
+        any_initialized_vec_with_fill_up_to::<T, _>(MAX_ALLOCATION_BYTES / 2, Global);
     let old_ptr = v.as_ptr();
     let old_len = v.len();
     let old_cap = v.capacity();
@@ -3401,6 +3651,20 @@ fn verify_extend_from_within<T: Elem + Clone>() {
     let count = end - start;
     // ZST capacity overflow is verified by `check_extend_from_within_zst_capacity_overflow`.
     kani::assume(old_len.checked_add(count).is_some());
+    let target = any_up_to(count.saturating_sub(1));
+    let expected_new_tag = if !T::IS_ZST && count > 0 {
+        if old_len + target < old_cap {
+            unsafe {
+                v.as_mut_ptr()
+                    .add(old_len + target)
+                    .cast::<MaybeUninit<T>>()
+                    .write(MaybeUninit::uninit());
+            }
+        }
+        if start + target == index { marker } else { T::bulk_init_byte(fill) }
+    } else {
+        0
+    };
 
     reset_drops();
     v.extend_from_within(bounds);
@@ -3473,16 +3737,35 @@ fn check_extend_from_within_large() {
     CloneZipFold::<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>>::fold
 )]
 fn check_extend_from_within_drop_tracker() {
-    let (mut v, index, _) =
-        any_initialized_vec_up_to::<DropTracker, _>(MAX_ALLOCATION_BYTES / 2, Global);
+    let (mut v, index, fill, marker) =
+        any_initialized_vec_with_fill_up_to::<DropTracker, _>(MAX_ALLOCATION_BYTES / 2, Global);
     let old_ptr = v.as_ptr();
     let old_len = v.len();
     let old_cap = v.capacity();
     let small = witness_ok::<DropTracker>(old_cap);
     let (start, end, bounds) = any_valid_bounds(old_len);
     let count = end - start;
+    let target = any_up_to(count.saturating_sub(1));
+    let expected_new_tag = if count > 0 {
+        if old_len + target < old_cap {
+            unsafe {
+                v.as_mut_ptr()
+                    .add(old_len + target)
+                    .cast::<MaybeUninit<DropTracker>>()
+                    .write(MaybeUninit::uninit());
+            }
+        }
+        if start + target == index { marker } else { fill }
+    } else {
+        0
+    };
 
-    unsafe { EFW_LEN_PTR = &raw mut v.len };
+    unsafe {
+        EFW_LEN_PTR = &raw mut v.len;
+        EFW_TARGET = target;
+        EFW_EXPECTED_TAG = expected_new_tag;
+        EFW_TARGET_VERIFIED = false;
+    }
     reset_drops();
 
     v.extend_from_within(bounds);
@@ -3496,7 +3779,12 @@ fn check_extend_from_within_drop_tracker() {
         v.capacity() > old_cap
     };
     assert!(grow_ok);
+    assert!(unsafe { EFW_TARGET_VERIFIED });
     cover_range(old_len, start, end, bounds, small, 4096);
+    kani::cover(
+        small && count > 4096 && target > 4096,
+        "extend_from_within drop_tracker newly published deep slot verified",
+    );
     kani::cover(
         small && count <= old_cap - old_len && count > 0 && old_len > 4096,
         "extend_from_within drop_tracker in-place deep spare",
@@ -3563,6 +3851,18 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
     };
     let small = witness_ok::<T>(old_cap) && witness_ok::<T>(n);
     let deep = deep_min::<T>();
+    // Poison an arbitrary symbolic spare slot with genuine uninitialized bytes
+    // before `extend_with` runs so spare capacity is not relied upon to be
+    // pre-initialized.
+    let target = any_up_to(n.saturating_sub(1));
+    if !T::IS_ZST && n > 0 && old_len + target < old_cap {
+        unsafe {
+            v.as_mut_ptr()
+                .add(old_len + target)
+                .cast::<MaybeUninit<T>>()
+                .write(MaybeUninit::uninit());
+        }
+    }
 
     reset_drops();
     v.extend_with(n, T::from_tag(val_tag));
@@ -3661,217 +3961,14 @@ fn check_extend_with_zst_capacity_overflow() {
 }
 
 // ============================================================================
-// 32. Vec::retain_mut
+// 32. Vec::retain_mut & 33. Vec::dedup_by (incl. Vec::dedup_tail)
 // ============================================================================
-
-fn verify_retain_mut<T: Elem>() {
-    let (mut v, index, _) = any_initialized_vec::<T, _>(Global);
-    let old_ptr = v.as_ptr();
-    let old_len = v.len();
-    let old_cap = v.capacity();
-    let small = witness_ok::<T>(old_cap);
-    let deep = deep_min::<T>();
-    let sampled_ptr = old_ptr.wrapping_add(index);
-
-    reset_drops();
-    v.retain_mut(move |element| {
-        let keep = kani::any();
-        let is_deep = index > deep && ptr::eq(element, sampled_ptr);
-        kani::cover(small && is_deep && keep, "retain_mut keeps a deep element");
-        kani::cover(small && is_deep && !keep, "retain_mut removes a deep element");
-        keep
-    });
-
-    assert!(v.len() <= old_len);
-    assert!(v.as_ptr() == old_ptr);
-    assert!(v.capacity() == old_cap);
-    assert!(drops() == 0);
-    kani::cover(small && old_len == 0, "retain_mut empty input");
-    kani::cover(small && old_len > 0 && v.len() == old_len, "retain_mut keeps all");
-    kani::cover(small && old_len > 0 && v.len() == 0, "retain_mut removes all");
-    kani::cover(small && 0 < v.len() && v.len() < old_len, "retain_mut compacts survivors");
-    release_vec_buffer(v);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_u8() {
-    verify_retain_mut::<u8>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_overaligned() {
-    verify_retain_mut::<OverAligned>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_zst() {
-    let old_len: usize = kani::any();
-    let mut v = Vec::new();
-    v.len = old_len;
-    let old_ptr = v.as_ptr();
-
-    reset_drops();
-    v.retain_mut(|_: &mut ()| kani::any());
-
-    assert!(v.len() <= old_len);
-    assert!(v.as_ptr() == old_ptr);
-    assert!(v.capacity() == usize::MAX);
-    kani::cover(old_len == 0, "retain_mut empty ZST input");
-    kani::cover(old_len > 4096 && v.len() == old_len, "retain_mut keeps all deep ZSTs");
-    kani::cover(old_len > 4096 && v.len() == 0, "retain_mut removes all deep ZSTs");
-    kani::cover(v.len() > 4096 && v.len() < old_len, "retain_mut compacts deep ZST survivors");
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_in_place_drop() {
-    verify_retain_mut::<InPlaceDrop>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_nonzero() {
-    verify_retain_mut::<NonZero<u8>>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_nonpow2() {
-    verify_retain_mut::<NonPow2>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_large() {
-    verify_retain_mut::<LargeElem>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_char_u8() {
-    verify_retain_mut::<(char, u8)>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_retain_mut_in_place_drop_niche() {
-    verify_retain_mut::<InPlaceDropNiche>();
-}
-
-// ============================================================================
-// 33. Vec::dedup_by
-// ============================================================================
-
-fn verify_dedup_by<T: Elem>() {
-    let (mut v, index, _) = any_initialized_vec::<T, _>(Global);
-    let old_ptr = v.as_ptr();
-    let old_len = v.len();
-    let old_cap = v.capacity();
-    let small = witness_ok::<T>(old_cap);
-    let deep = deep_min::<T>();
-    let sampled_ptr = old_ptr.wrapping_add(index);
-
-    reset_drops();
-    v.dedup_by(move |cur, prev| {
-        if !T::IS_ZST {
-            assert!(!ptr::eq(cur, prev));
-        }
-        let dup = kani::any();
-        let is_deep = index > deep && ptr::eq(cur, sampled_ptr);
-        kani::cover(small && is_deep && dup, "dedup_by drops a deep duplicate");
-        kani::cover(small && is_deep && !dup, "dedup_by keeps a deep distinct element");
-        dup
-    });
-
-    assert!(v.len() <= old_len);
-    if old_len > 0 {
-        assert!(v.len() >= 1);
-    }
-    assert!(v.as_ptr() == old_ptr);
-    assert!(v.capacity() == old_cap);
-    assert!(drops() == 0);
-    kani::cover(small && old_len == 0, "dedup_by empty input");
-    kani::cover(small && old_len == 1, "dedup_by singleton input");
-    kani::cover(small && old_len > 1 && v.len() == old_len, "dedup_by keeps all");
-    kani::cover(small && old_len > 1 && v.len() == 1, "dedup_by collapses all duplicates");
-    kani::cover(small && 1 < v.len() && v.len() < old_len, "dedup_by compacts partial duplicates");
-    release_vec_buffer(v);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_u8() {
-    verify_dedup_by::<u8>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_overaligned() {
-    verify_dedup_by::<OverAligned>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_zst() {
-    let old_len: usize = kani::any();
-    let mut v = Vec::new();
-    v.len = old_len;
-    let old_ptr = v.as_ptr();
-
-    reset_drops();
-    v.dedup_by(|_: &mut (), _: &mut ()| kani::any());
-
-    assert!(v.len() <= old_len);
-    if old_len > 0 {
-        assert!(v.len() >= 1);
-    }
-    assert!(v.as_ptr() == old_ptr);
-    assert!(v.capacity() == usize::MAX);
-    kani::cover(old_len == 0, "dedup_by empty ZST input");
-    kani::cover(old_len == 1, "dedup_by singleton ZST input");
-    kani::cover(old_len > 4096 && v.len() == old_len, "dedup_by keeps all deep ZSTs");
-    kani::cover(old_len > 4096 && v.len() == 1, "dedup_by collapses all deep ZSTs");
-    kani::cover(v.len() > 4096 && v.len() < old_len, "dedup_by compacts deep ZSTs");
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_in_place_drop() {
-    verify_dedup_by::<InPlaceDrop>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_nonzero() {
-    verify_dedup_by::<NonZero<u8>>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_nonpow2() {
-    verify_dedup_by::<NonPow2>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_large() {
-    verify_dedup_by::<LargeElem>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_char_u8() {
-    verify_dedup_by::<(char, u8)>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_dedup_by_in_place_drop_niche() {
-    verify_dedup_by::<InPlaceDropNiche>();
-}
+//
+// Verified unboundedly for arbitrary generic `T`, arbitrary stateful `FnMut`,
+// and arbitrary `Drop` in `verifast-proofs/alloc/vec/mod.rs/` (checked by
+// `verifast-proofs/check-verifast-proofs.sh` and
+// `verifast-proofs/check-verifast-proofs-negative.sh`), eliminating all
+// restrictive Kani `loop_modifies` annotations from `library/alloc/src/vec/mod.rs`.
 
 // ============================================================================
 // 34. Vec::extend_trusted
@@ -3926,7 +4023,13 @@ unsafe impl Allocator for TrackPtrAlloc {
 struct SymbolicTrustedIter<T: Elem> {
     remaining: usize,
     old_len: usize,
+    target: usize,
+    target_tag: u8,
     _marker: core::marker::PhantomData<T>,
+}
+
+fn pick_iter_tag(i: usize, target: usize, target_tag: u8) -> u8 {
+    if i == target { target_tag } else { any_tag() }
 }
 
 impl<T: Elem> Iterator for SymbolicTrustedIter<T> {
@@ -3953,7 +4056,10 @@ impl<T: Elem> Iterator for SymbolicTrustedIter<T> {
         if n == 0 {
             return;
         }
-        f(T::from_tag(any_tag()));
+        let target = self.target;
+        let target_tag = self.target_tag;
+        let first_tag = if target == 0 { target_tag } else { any_tag() };
+        f(T::from_tag(first_tag));
         let len_ptr = unsafe { ET_LOCAL_LEN_PTR };
         assert!(!len_ptr.is_null());
         let old_len = self.old_len;
@@ -3964,13 +4070,31 @@ impl<T: Elem> Iterator for SymbolicTrustedIter<T> {
             unsafe { (ET_BUF_PTR as *mut T).add(old_len) }
         };
         let dst_slice = ptr::slice_from_raw_parts_mut(dst_base, n);
+        let dst_target: *const T = if !T::IS_ZST && target < n {
+            unsafe { dst_base.add(target) }
+        } else {
+            ptr::dangling()
+        };
+        let mut target_verified = false;
+        unsafe {
+            verify_target_slot_written(0, target, dst_target, target_tag, &mut target_verified);
+        }
         let mut i: usize = 1;
-        #[kani::loop_invariant(1 <= i && i <= n && unsafe { *len_ptr == old_len + i })]
-        #[kani::loop_modifies(&i, len_ptr, dst_slice)]
+        #[kani::loop_invariant(
+            1 <= i
+                && i <= n
+                && unsafe { *len_ptr == old_len + i }
+                && (target_verified == (target < i))
+        )]
+        #[kani::loop_modifies(&i, &target_verified, len_ptr, dst_slice)]
         while i < n {
-            f(T::from_tag(any_tag()));
+            f(T::from_tag(pick_iter_tag(i, target, target_tag)));
+            unsafe {
+                verify_target_slot_written(i, target, dst_target, target_tag, &mut target_verified);
+            }
             i += 1;
         }
+        assert!(target_verified);
     }
 }
 
@@ -4008,6 +4132,16 @@ fn verify_extend_trusted<T: Elem>() {
     };
     let small = witness_ok::<T>(old_cap) && witness_ok::<T>(n);
     let deep = deep_min::<T>();
+    let target = any_up_to(n.saturating_sub(1));
+    let target_tag = any_tag();
+    if !T::IS_ZST && n > 0 && old_len + target < old_cap {
+        unsafe {
+            v.as_mut_ptr()
+                .add(old_len + target)
+                .cast::<MaybeUninit<T>>()
+                .write(MaybeUninit::uninit());
+        }
+    }
 
     unsafe {
         ET_LOCAL_LEN_PTR = ptr::null_mut();
@@ -4015,8 +4149,13 @@ fn verify_extend_trusted<T: Elem>() {
     }
     reset_drops();
 
-    let iter =
-        SymbolicTrustedIter::<T> { remaining: n, old_len, _marker: core::marker::PhantomData };
+    let iter = SymbolicTrustedIter::<T> {
+        remaining: n,
+        old_len,
+        target,
+        target_tag,
+        _marker: core::marker::PhantomData,
+    };
     v.extend_trusted(iter);
 
     assert!(drops() == 0);
@@ -4031,6 +4170,10 @@ fn verify_extend_trusted<T: Elem>() {
     let marker_ok =
         T::IS_ZST || old_len == 0 || unsafe { (&*v.as_ptr().add(index)).tag() } == marker;
     assert!(marker_ok);
+    kani::cover(
+        small && n > deep && target > deep,
+        "extend_trusted newly published deep slot verified",
+    );
 
     kani::cover(small && n == 0, "extend_trusted empty iterator");
     kani::cover(small && n == 1, "extend_trusted single element");
@@ -4132,7 +4275,12 @@ fn check_extend_trusted_zst_capacity_overflow() {
     let mut v: Vec<()> = Vec::new();
     v.len = old_len;
     kani::cover(old_len == usize::MAX && n == 1, "extend_trusted ZST +1 overflow");
-    let iter =
-        SymbolicTrustedIter::<()> { remaining: n, old_len, _marker: core::marker::PhantomData };
+    let iter = SymbolicTrustedIter::<()> {
+        remaining: n,
+        old_len,
+        target: 0,
+        target_tag: 1,
+        _marker: core::marker::PhantomData,
+    };
     v.extend_trusted(iter);
 }

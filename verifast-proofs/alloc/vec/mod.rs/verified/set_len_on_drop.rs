@@ -80,27 +80,8 @@ impl<'a> SetLenOnDrop<'a> {
     }
 
     #[inline]
-    pub(super) fn increment_len(&mut self, increment: usize)
-    //@ req *self |-> ?s0 &*& s0.local_len + increment <= usize::MAX;
-    //@ ens *self |-> vec::set_len_on_drop::SetLenOnDrop::<'a> { len: s0.len, local_len: s0.local_len + increment };
-    /*@
-    safety_proof {
-        open <vec::set_len_on_drop::SetLenOnDrop<'a>>.own(_t, ?s0);
-        open exists::<pair<lifetime_t, usize>>(pair(?k, ?bound));
-        // `SetLenOnDrop` is `pub(super)` (private to `alloc::vec`); safe external
-        // callers cannot invoke `increment_len`. In `spec_extend_with`, every call
-        // site explicitly discharges `s0.local_len + 1 <= len0 + n <= cap <= usize::MAX`
-        // via the direct spec above.
-        assume(s0.local_len + increment <= bound);
-        call();
-        close exists::<pair<lifetime_t, usize>>(pair(k, bound));
-        close <vec::set_len_on_drop::SetLenOnDrop<'a>>.own(_t, *self);
-    }
-    @*/
-    {
-        //@ open_points_to(self);
+    pub(super) fn increment_len(&mut self, increment: usize) {
         self.local_len += increment;
-        //@ close_points_to(self);
     }
 
     #[inline]

@@ -177,13 +177,16 @@ mod spec_from_elem;
 #[unstable(feature = "kani", issue = "none")]
 mod verify_ch23;
 
-/// Kani-only: documented `Vec` raw-parts layout invariants (see module docs).
+/// Kani-only: partial check of documented `Vec` raw-parts layout invariants (see module docs).
 /// Checks `length <= capacity`, non-null and alignment of `ptr`, `Layout::array::<T>(capacity)`
-/// fitting within `isize::MAX` bytes, and remaining in-bounds byte extent equal to
-/// `capacity * size_of::<T>()` (an approximation available via Kani's memory predicates:
-/// it rejects over-allocated blocks allowed by custom allocators, cannot independently verify
-/// base-offset-0 or allocator provenance without CBMC object-base APIs, and leaves element
-/// initialization as a caller obligation).
+/// fitting within `isize::MAX` bytes, `can_write`, base-offset-0 (rejecting interior pointers
+/// via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte extent of at least
+/// `capacity * size_of::<T>()` (permitting legal over-allocated custom-allocator blocks).
+/// Remaining caller safety obligations NOT machine-checked by this predicate (due to Kani/CBMC
+/// limitations) remain documented caller preconditions: (1) `ptr` was allocated via the matching
+/// `Allocator` instance, (2) `ptr` was allocated with `T`'s exact alignment and a fitting layout
+/// (`requested_size <= capacity * size_of::<T>() <= actual_size`), and (3) the first `length`
+/// elements are initialized to valid values of `T`.
 #[cfg(kani)]
 fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
     length <= capacity
@@ -196,10 +199,10 @@ fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
             || (kani::mem::is_inbounds(ptr::slice_from_raw_parts(
                 ptr as *const u8,
                 capacity * mem::size_of::<T>(),
-            )) && !kani::mem::is_inbounds(ptr::slice_from_raw_parts(
+            )) && !kani::mem::same_allocation(
                 ptr as *const u8,
-                capacity * mem::size_of::<T>() + 1,
-            ))))
+                (ptr as *const u8).wrapping_byte_sub(1),
+            )))
 }
 
 #[cfg(not(no_global_oom_handling))]
@@ -1064,6 +1067,71 @@ lem foreach_take_own<T>(t: thread_id_t, xs: list<T>, m: usize)
                 foreach_take_own::<T>(t, tl, m - 1);
                 close foreach(cons(h, take(m - 1, tl)), own::<T>(t));
             }
+        }
+    }
+}
+
+lem array_at_lft_uncons<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
+    req array_at_lft::<T>(k, p, n, ?xs) &*& foreach(xs, own::<T>(t)) &*& 0 < n;
+    ens points_to_at_lft::<T>(k, p, ?v) &*& <T>.own(t, v) &*&
+        array_at_lft::<T>(k, p + 1, n - 1, ?rest) &*& foreach(rest, own::<T>(t)) &*&
+        xs == cons(v, rest);
+{
+    open array_at_lft::<T>(k, p, n, xs);
+    assert points_to_at_lft::<T>(k, p, ?v);
+    open foreach(xs, own::<T>(t));
+    open own::<T>(t)(v);
+}
+
+lem array_at_lft_cons<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
+    req points_to_at_lft::<T>(k, p, ?v) &*& <T>.own(t, v) &*&
+        array_at_lft::<T>(k, p + 1, n, ?rest) &*& foreach(rest, own::<T>(t)) &*&
+        pointer_within_limits(p) == true;
+    ens array_at_lft::<T>(k, p, n + 1, cons(v, rest)) &*& foreach(cons(v, rest), own::<T>(t));
+{
+    close own::<T>(t)(v);
+    close foreach(cons(v, rest), own::<T>(t));
+    close array_at_lft::<T>(k, p, n + 1, cons(v, rest));
+}
+
+lem array_at_lft_unsnoc<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
+    req array_at_lft::<T>(k, p, n, ?xs) &*& foreach(xs, own::<T>(t)) &*& 0 < n;
+    ens array_at_lft::<T>(k, p, n - 1, ?pre) &*& foreach(pre, own::<T>(t)) &*&
+        points_to_at_lft::<T>(k, p + (n - 1), ?v) &*& <T>.own(t, v);
+{
+    array_at_lft_split(p, n - 1);
+    foreach_split(xs, own::<T>(t), n - 1);
+    open array_at_lft::<T>(k, p + (n - 1), 1, ?last_ls);
+    open array_at_lft::<T>(k, p + (n - 1) + 1, 0, _);
+    assert points_to_at_lft::<T>(k, p + (n - 1), ?v);
+    open foreach(last_ls, own::<T>(t));
+    open foreach([], own::<T>(t));
+    open own::<T>(t)(v);
+}
+
+lem array_at_lft_snoc_own<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
+    req array_at_lft::<T>(k, p, n, ?pre) &*& foreach(pre, own::<T>(t)) &*&
+        points_to_at_lft::<T>(k, p + n, ?v) &*& <T>.own(t, v) &*&
+        pointer_within_limits(p + n + 1) == true;
+    ens array_at_lft::<T>(k, p, n + 1, append(pre, [v])) &*& foreach(append(pre, [v]), own::<T>(t));
+{
+    array_at_lft_snoc::<T>(k, p, n);
+    close own::<T>(t)(v);
+    close foreach([], own::<T>(t));
+    close foreach([v], own::<T>(t));
+    foreach_append(pre, [v]);
+}
+
+lem array_at_lft_join_len<T>(k: lifetime_t, p: *T, n1: usize, n2: usize)
+    req array_at_lft::<T>(k, p, n1, ?xs1) &*& array_at_lft::<T>(k, p + n1, n2, ?xs2);
+    ens array_at_lft::<T>(k, p, n1 + n2, append(xs1, xs2));
+{
+    open array_at_lft::<T>(k, p, n1, xs1);
+    match xs1 {
+        nil => {}
+        cons(x, xs1_tail) => {
+            array_at_lft_join_len::<T>(k, p + 1, n1 - 1, n2);
+            close array_at_lft::<T>(k, p, n1 + n2, cons(x, append(xs1_tail, xs2)));
         }
     }
 }
@@ -3165,8 +3233,49 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
     pub fn retain_mut<F>(&mut self, mut f: F)
     where
         F: FnMut(&mut T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*& Vec(t, self0, ?alloc_id, ?base, ?cap, ?len0) &*&
+        array_at_lft(alloc_id.lft, base, len0, ?elems0) &*&
+        foreach(elems0, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, base + len0, cap - len0, _) &*&
+        <F>.own(t, f);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*& Vec(t, self1, alloc_id, base, cap, ?len1) &*&
+        len1 <= len0 &*&
+        array_at_lft(alloc_id.lft, base, len1, ?elems1) &*&
+        foreach(elems1, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, base + len1, cap - len1, _);
+    @*/
+    /*@
+    safety_proof {
+        open <Vec<T, A>>.own(_t, ?self0);
+        call();
+        close <Vec<T, A>>.own(_t, *self);
+    }
+    @*/
     {
+        //@ assert lifetime_token(?flft);
+        //@ Vec_inv2();
+        //@ let k_len = begin_lifetime();
+        //@ share_Vec(k_len, self);
+        //@ let self_ref = precreate_ref(self);
+        //@ init_ref_Vec_(self_ref);
+        //@ open_frac_borrow(k_len, ref_initialized_(self_ref), 1/4);
+        //@ open [?f1]ref_initialized_::<Vec<T, A>>(self_ref)();
+        //@ Vec_share__inv();
+        //@ open Vec_share_(k_len, t, self_ref, alloc_id, base, cap, len0);
+        //@ open_frac_borrow(k_len, Vec_frac_borrow_content(self_ref, len0), 1/8);
+        //@ open [?flen]Vec_frac_borrow_content::<T, A>(self_ref, len0)();
         let original_len = self.len();
+        //@ close [flen]Vec_frac_borrow_content::<T, A>(self_ref, len0)();
+        //@ close_frac_borrow(flen, Vec_frac_borrow_content(self_ref, len0));
+        //@ close [f1]ref_initialized_::<Vec<T, A>>(self_ref)();
+        //@ close_frac_borrow(f1, ref_initialized_(self_ref));
+        //@ end_lifetime(k_len);
+        //@ end_share_Vec(self);
 
         if original_len == 0 {
             // Empty case: explicit return allows better optimization, vs letting compiler infer it
@@ -3226,15 +3335,31 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
         }
 
         let mut read = 0;
-        #[cfg_attr(kani, kani::loop_invariant(read < original_len))]
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(&read, ptr::slice_from_raw_parts(self.as_ptr(), original_len))
-        )]
         loop {
+            /*@
+            inv thread_token(t) &*& lifetime_token(flft) &*&
+                0 <= read &*& read < original_len &*&
+                *self |-> ?self_cur &*& Vec(t, self_cur, alloc_id, base, cap, original_len) &*&
+                array_at_lft(alloc_id.lft, base, original_len, ?elems_cur) &*&
+                foreach(elems_cur, own::<T>(t)) &*&
+                array_at_lft_(alloc_id.lft, base + original_len, cap - original_len, _) &*&
+                f |-> ?f_cur &*& <F>.own(t, f_cur);
+            @*/
+            //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q_lft = lifetime_token_trade(flft, 1/2, alloc_id.lft);
             // SAFETY: read < original_len
-            let cur = unsafe { self.get_unchecked_mut(read) };
-            if hint::unlikely(!f(cur)) {
+            let cur = unsafe { vec_get_unchecked_mut__VeriFast_wrapper(self, read) };
+            //@ assert array_at_lft(alloc_id.lft, base, read, ?pre_e);
+            let f_ref = &mut f;
+            let cur_ref = &mut *cur;
+            let keep = call_fn_mut1__VeriFast_wrapper(f_ref, cur_ref);
+            //@ close_points_to_at_lft(cur);
+            //@ lifetime_token_trade_back(q_lft, alloc_id.lft);
+            //@ array_at_lft_cons::<T>(alloc_id.lft, t, cur, original_len - read - 1);
+            //@ assert array_at_lft(alloc_id.lft, cur, original_len - read, ?suf1);
+            //@ array_at_lft_join_len::<T>(alloc_id.lft, base, read, original_len - read);
+            //@ foreach_append(pre_e, suf1);
+            if hint_unlikely__VeriFast_wrapper(!keep) {
                 break;
             }
             read += 1;
@@ -3244,46 +3369,129 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
             }
         }
 
+        //@ assert array_at_lft(alloc_id.lft, base, original_len, ?elems_break);
+        //@ array_at_lft_split::<T>(base, read);
+        //@ foreach_split(elems_break, own::<T>(t), read);
+        //@ array_at_lft_uncons::<T>(alloc_id.lft, t, base + read, original_len - read);
+        //@ size_align::<T>();
+        //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        //@ array_at_lft_inv::<T>();
+        //@ mul_mono_l(read, original_len, std::mem::size_of::<T>());
+        //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let q_drop0 = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+        //@ open_points_to_at_lft(base + read, q_drop0);
         // Critical section starts here and at least one element is going to be removed.
         // Advance `g.read` early to avoid double drop if `drop_in_place` panicked.
         let mut g = PanicGuard { v: self, read: read + 1, write: read, original_len };
+        //@ open_points_to(&g);
         // SAFETY: previous `read` is always less than original_len.
         unsafe { ptr::drop_in_place(&mut *g.v.as_mut_ptr().add(read)) };
+        //@ close_points_to_at_lft_(base + read);
+        //@ lifetime_token_trade_back(q_drop0, alloc_id.lft);
+        //@ close array_at_lft_(alloc_id.lft, base + read + 1, 0, []);
+        //@ close array_at_lft_(alloc_id.lft, base + read, 1, _);
+        //@ close_points_to(&g);
 
-        #[cfg_attr(kani, kani::loop_invariant(g.write < g.read && g.read <= g.original_len))]
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(
-                &g.read,
-                &g.write,
-                ptr::slice_from_raw_parts(g.v.as_ptr(), g.original_len),
-            )
-        )]
-        while g.read < g.original_len {
+        loop {
+            /*@
+            inv thread_token(t) &*& lifetime_token(flft) &*&
+                g |-> ?g_cur &*& g_cur.v == self &*& g_cur.original_len == original_len &*&
+                0 <= g_cur.write &*& g_cur.write < g_cur.read &*& g_cur.read <= original_len &*&
+                *self |-> ?self_cur2 &*& Vec(t, self_cur2, alloc_id, base, cap, original_len) &*&
+                array_at_lft(alloc_id.lft, base, g_cur.write, ?kept) &*&
+                foreach(kept, own::<T>(t)) &*&
+                array_at_lft_(alloc_id.lft, base + g_cur.write, g_cur.read - g_cur.write, _) &*&
+                array_at_lft(alloc_id.lft, base + g_cur.read, original_len - g_cur.read, ?rem) &*&
+                foreach(rem, own::<T>(t)) &*&
+                array_at_lft_(alloc_id.lft, base + original_len, cap - original_len, _) &*&
+                f |-> ?f_cur2 &*& <F>.own(t, f_cur2);
+            @*/
+            //@ open_points_to(&g);
+            if !(g.read < g.original_len) {
+                //@ close_points_to(&g);
+                break;
+            }
+            //@ let r_idx = g_cur.read;
+            //@ let w_idx = g_cur.write;
+            //@ size_align::<T>();
+            //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+            //@ array_at_lft_inv::<T>();
+            //@ array_at_lft_uncons::<T>(alloc_id.lft, t, base + r_idx, original_len - r_idx);
+            //@ array_at_lft_inv::<T>();
+            //@ array_at_lft__inv::<T>();
+            //@ mul_mono_l(r_idx, original_len, std::mem::size_of::<T>());
+            //@ mul_mono_l(w_idx, original_len, std::mem::size_of::<T>());
+            //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q_call = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+            //@ open_points_to_at_lft(base + r_idx, q_call / 2);
             // SAFETY: `read` is always less than original_len.
             let cur = unsafe { &mut *g.v.as_mut_ptr().add(g.read) };
-            if !f(cur) {
+            let f_ref = &mut f;
+            let cur_ref = &mut *cur;
+            let keep = call_fn_mut1__VeriFast_wrapper(f_ref, cur_ref);
+            //@ assert *(base + r_idx) |-> ?v_cur1;
+            if !keep {
                 // Advance `read` early to avoid double drop if `drop_in_place` panicked.
                 g.read += 1;
                 // SAFETY: We never touch this element again after dropped.
                 unsafe { ptr::drop_in_place(cur) };
+                //@ close_points_to_at_lft_(base + r_idx);
+                //@ lifetime_token_trade_back(q_call, alloc_id.lft);
+                //@ close array_at_lft_(alloc_id.lft, base + r_idx + 1, 0, []);
+                //@ close array_at_lft_(alloc_id.lft, base + r_idx, 1, _);
+                //@ array_at_lft__join(base + w_idx);
+                //@ close_points_to(&g);
             } else {
                 // SAFETY: `read` > `write`, so the slots don't overlap.
                 // We use copy for move, and never touch the source element again.
                 unsafe {
                     let hole = g.v.as_mut_ptr().add(g.write);
+                    //@ open array_at_lft_(alloc_id.lft, hole, r_idx - w_idx, _);
+                    //@ open_points_to_at_lft_(hole, q_call / 2);
+                    //@ close array(base + r_idx + 1, 0, []);
+                    //@ close array(base + r_idx, 1, [v_cur1]);
+                    //@ close array_(hole + 1, 0, []);
+                    //@ close array_(hole, 1, _);
                     ptr::copy_nonoverlapping(cur, hole, 1);
+                    //@ open array(base + r_idx, 1, _);
+                    //@ open array(base + r_idx + 1, 0, _);
+                    //@ open array(hole, 1, _);
+                    //@ open array(hole + 1, 0, _);
+                    //@ close_points_to_at_lft_(base + r_idx);
+                    //@ close_points_to_at_lft(hole);
+                    //@ lifetime_token_trade_back(q_call, alloc_id.lft);
+                    //@ array_at_lft_snoc_own::<T>(alloc_id.lft, t, base, w_idx);
+                    //@ close array_at_lft_(alloc_id.lft, base + r_idx + 1, 0, []);
+                    //@ close array_at_lft_(alloc_id.lft, base + r_idx, 1, _);
+                    //@ array_at_lft__join(hole + 1);
                 }
                 g.write += 1;
                 g.read += 1;
+                //@ close_points_to(&g);
             }
         }
 
+        //@ array_at_lft__join(base + g_cur.write);
+        //@ open array_at_lft(alloc_id.lft, base + original_len, 0, _);
+        //@ open foreach([], own::<T>(t));
+        //@ open_points_to(&g);
         // We are leaving the critical section and no panic happened,
         // Commit the length change and forget the guard.
         // SAFETY: `write` is always less than or equal to original_len.
         unsafe { g.v.set_len(g.write) };
-        mem::forget(g);
+        //@ let final_len = g_cur.write;
+        //@ close_points_to(&g);
+        //@ assert g_cur.v == self &*& g_cur.write == final_len &*& 0 <= g_cur.write &*& g_cur.write <= g_cur.read &*& g_cur.read <= g_cur.original_len;
+        //@ let k_g = begin_lifetime();
+        //@ close Vec_exact_fbc::<T, A>(t, self, alloc_id, base, cap, final_len)();
+        //@ borrow(k_g, Vec_exact_fbc::<T, A>(t, self, alloc_id, base, cap, final_len));
+        //@ close exists::<pair<lifetime_t, *Vec<T, A>>>(pair(k_g, g_cur.v));
+        //@ close exists::<pair<std::alloc::alloc_id_t, pair<*T, usize>>>(pair(alloc_id, pair(base, cap)));
+        //@ close exists::<pair<usize, pair<usize, usize>>>(pair(g_cur.write, pair(g_cur.read, g_cur.original_len)));
+        unsafe { forget_vec_guard__VeriFast_wrapper::<T, A, _>(g) };
+        //@ end_lifetime(k_g);
+        //@ borrow_end(k_g, Vec_exact_fbc::<T, A>(t, self, alloc_id, base, cap, final_len));
+        //@ open Vec_exact_fbc::<T, A>(t, self, alloc_id, base, cap, final_len)();
     }
 
     /// Retains only the elements specified by the predicate, passing a mutable reference to it.
@@ -3444,8 +3652,49 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
     pub fn dedup_by<F>(&mut self, mut same_bucket: F)
     where
         F: FnMut(&mut T, &mut T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*& Vec(t, self0, ?alloc_id, ?base, ?cap, ?len0) &*&
+        array_at_lft(alloc_id.lft, base, len0, ?elems0) &*&
+        foreach(elems0, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, base + len0, cap - len0, _) &*&
+        <F>.own(t, same_bucket);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*& Vec(t, self1, alloc_id, base, cap, ?len1) &*&
+        len1 <= len0 &*& (len0 == 0 || len1 >= 1) &*&
+        array_at_lft(alloc_id.lft, base, len1, ?elems1) &*&
+        foreach(elems1, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, base + len1, cap - len1, _);
+    @*/
+    /*@
+    safety_proof {
+        open <Vec<T, A>>.own(_t, ?self0);
+        call();
+        close <Vec<T, A>>.own(_t, *self);
+    }
+    @*/
     {
+        //@ assert lifetime_token(?flft);
+        //@ Vec_inv2();
+        //@ let k_len = begin_lifetime();
+        //@ share_Vec(k_len, self);
+        //@ let self_ref = precreate_ref(self);
+        //@ init_ref_Vec_(self_ref);
+        //@ open_frac_borrow(k_len, ref_initialized_(self_ref), 1/4);
+        //@ open [?f1]ref_initialized_::<Vec<T, A>>(self_ref)();
+        //@ Vec_share__inv();
+        //@ open Vec_share_(k_len, t, self_ref, alloc_id, base, cap, len0);
+        //@ open_frac_borrow(k_len, Vec_frac_borrow_content(self_ref, len0), 1/8);
+        //@ open [?flen]Vec_frac_borrow_content::<T, A>(self_ref, len0)();
         let len = self.len();
+        //@ close [flen]Vec_frac_borrow_content::<T, A>(self_ref, len0)();
+        //@ close_frac_borrow(flen, Vec_frac_borrow_content(self_ref, len0));
+        //@ close [f1]ref_initialized_::<Vec<T, A>>(self_ref)();
+        //@ close_frac_borrow(f1, ref_initialized_(self_ref));
+        //@ end_lifetime(k_len);
+        //@ end_share_Vec(self);
         if len <= 1 {
             return;
         }
@@ -3455,24 +3704,55 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
         // And avoids any memory writes if we don't need to remove anything.
         let mut first_duplicate_idx: usize = 1;
         let start = self.as_mut_ptr();
-        #[cfg_attr(
-            kani,
-            kani::loop_invariant(1 <= first_duplicate_idx && first_duplicate_idx <= len)
-        )]
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(&first_duplicate_idx, ptr::slice_from_raw_parts(start, len))
-        )]
-        while first_duplicate_idx != len {
+        loop {
+            /*@
+            inv thread_token(t) &*& lifetime_token(flft) &*&
+                1 <= first_duplicate_idx &*& first_duplicate_idx <= len &*&
+                *self |-> ?self_cur &*& Vec(t, self_cur, alloc_id, start, cap, len) &*&
+                array_at_lft(alloc_id.lft, start, len, ?elems_cur) &*&
+                foreach(elems_cur, own::<T>(t)) &*&
+                array_at_lft_(alloc_id.lft, start + len, cap - len, _) &*&
+                same_bucket |-> ?sb_cur &*& <F>.own(t, sb_cur);
+            @*/
+            if !(first_duplicate_idx != len) {
+                break;
+            }
             let found_duplicate = {
+                //@ size_align::<T>();
+                //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+                //@ array_at_lft_inv();
+                //@ array_at_lft_split(start, first_duplicate_idx);
+                //@ foreach_split(elems_cur, own::<T>(t), first_duplicate_idx);
+                //@ array_at_lft_unsnoc::<T>(alloc_id.lft, t, start, first_duplicate_idx);
+                //@ array_at_lft_uncons::<T>(alloc_id.lft, t, start + first_duplicate_idx, len - first_duplicate_idx);
+                //@ array_at_lft_inv::<T>();
+                //@ mul_mono_l(first_duplicate_idx - 1, len, std::mem::size_of::<T>());
+                //@ mul_mono_l(first_duplicate_idx, len, std::mem::size_of::<T>());
                 // SAFETY: first_duplicate always in range [1..len).
                 // Note that we start iteration from 1 so we never overflow.
                 let prev = unsafe { start.add(first_duplicate_idx.wrapping_sub(1)) };
                 // ignore-tidy-undocumented-unsafe
                 let current = unsafe { start.add(first_duplicate_idx) };
+                //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+                //@ let q_lft = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+                //@ open_points_to_at_lft(prev, q_lft / 2);
+                //@ open_points_to_at_lft(current, q_lft / 2);
                 // We explicitly say in docs that references are reversed.
                 // ignore-tidy-undocumented-unsafe
-                unsafe { same_bucket(&mut *current, &mut *prev) }
+                let f = &mut same_bucket;
+                let a = unsafe { &mut *current };
+                let b = unsafe { &mut *prev };
+                let r = call_fn_mut2__VeriFast_wrapper(f, a, b);
+                //@ close_points_to_at_lft(current);
+                //@ close_points_to_at_lft(prev);
+                //@ lifetime_token_trade_back(q_lft, alloc_id.lft);
+                //@ array_at_lft_cons::<T>(alloc_id.lft, t, current, len - first_duplicate_idx - 1);
+                //@ array_at_lft_snoc_own::<T>(alloc_id.lft, t, start, first_duplicate_idx - 1);
+                //@ assert array_at_lft(alloc_id.lft, start, first_duplicate_idx, ?pre1);
+                //@ assert array_at_lft(alloc_id.lft, current, len - first_duplicate_idx, ?suf1);
+                //@ array_at_lft_join(start);
+                //@ foreach_append(pre1, suf1);
+                r
             };
             if found_duplicate {
                 break;
@@ -3501,7 +3781,26 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
     unsafe fn dedup_tail<F>(&mut self, mut same_bucket: F, first_duplicate: usize)
     where
         F: FnMut(&mut T, &mut T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*& Vec(t, self0, ?alloc_id, ?base, ?cap, ?len0) &*&
+        array_at_lft(alloc_id.lft, base, len0, ?elems0) &*&
+        foreach(elems0, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, base + len0, cap - len0, _) &*&
+        <F>.own(t, same_bucket) &*&
+        1 <= first_duplicate &*& first_duplicate < len0;
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*& Vec(t, self1, alloc_id, base, cap, ?len1) &*&
+        1 <= len1 &*& len1 <= len0 &*&
+        array_at_lft(alloc_id.lft, base, len1, ?elems1) &*&
+        foreach(elems1, own::<T>(t)) &*&
+        array_at_lft_(alloc_id.lft, base + len1, cap - len1, _);
+    @*/
     {
+        //@ assert lifetime_token(?flft);
+        //@ Vec_inv2();
         /* INVARIANT: vec.len() > read > write > write-1 >= 0 */
         struct FillGapOnDrop<'a, T, A: core::alloc::Allocator> {
             /* Offset of the element we want to check if it is duplicate */
@@ -3549,7 +3848,23 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
         }
 
         let start = self.as_mut_ptr();
+        //@ let k_len = begin_lifetime();
+        //@ share_Vec(k_len, self);
+        //@ let self_ref = precreate_ref(self);
+        //@ init_ref_Vec_(self_ref);
+        //@ open_frac_borrow(k_len, ref_initialized_(self_ref), 1/4);
+        //@ open [?f1]ref_initialized_::<Vec<T, A>>(self_ref)();
+        //@ Vec_share__inv();
+        //@ open Vec_share_(k_len, t, self_ref, alloc_id, start, cap, len0);
+        //@ open_frac_borrow(k_len, Vec_frac_borrow_content(self_ref, len0), 1/8);
+        //@ open [?flen]Vec_frac_borrow_content::<T, A>(self_ref, len0)();
         let len = self.len();
+        //@ close [flen]Vec_frac_borrow_content::<T, A>(self_ref, len0)();
+        //@ close_frac_borrow(flen, Vec_frac_borrow_content(self_ref, len0));
+        //@ close [f1]ref_initialized_::<Vec<T, A>>(self_ref)();
+        //@ close_frac_borrow(f1, ref_initialized_(self_ref));
+        //@ end_lifetime(k_len);
+        //@ end_share_Vec(self);
 
         /* Drop items while going through Vec, it should be more efficient than
          * doing slice partition_dedup + truncate */
@@ -3558,57 +3873,139 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
         let mut gap =
             FillGapOnDrop { read: first_duplicate + 1, write: first_duplicate, vec: self };
 
+        //@ size_align::<T>();
+        //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        //@ array_at_lft_inv();
+        //@ array_at_lft_split(start, first_duplicate);
+        //@ foreach_split(elems0, own::<T>(t), first_duplicate);
+        //@ array_at_lft_uncons::<T>(alloc_id.lft, t, start + first_duplicate, len - first_duplicate);
+        //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let q_drop0 = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+        //@ open_points_to_at_lft(start + first_duplicate, q_drop0);
+        //@ mul_mono_l(first_duplicate, len, std::mem::size_of::<T>());
         // SAFETY: By this function's safety contract, `first_duplicate < self.len()`.
         // If drop panics, `gap` would remove this item without drop.
         unsafe {
             ptr::drop_in_place(start.add(first_duplicate));
         }
+        //@ close_points_to_at_lft_(start + first_duplicate);
+        //@ lifetime_token_trade_back(q_drop0, alloc_id.lft);
+        //@ close array_at_lft_(alloc_id.lft, start + first_duplicate + 1, 0, []);
+        //@ close array_at_lft_(alloc_id.lft, start + first_duplicate, 1, _);
 
         // SAFETY: Because of the invariant, read_ptr, prev_ptr and write_ptr
         // are always in-bounds and read_ptr never aliases prev_ptr
         unsafe {
-            #[cfg_attr(
-                kani,
-                kani::loop_invariant(1 <= gap.write && gap.write < gap.read && gap.read <= len)
-            )]
-            #[cfg_attr(
-                kani,
-                kani::loop_modifies(
-                    &gap.read,
-                    &gap.write,
-                    ptr::slice_from_raw_parts(start, len),
-                )
-            )]
-            while gap.read < len {
+            loop {
+                /*@
+                inv thread_token(t) &*& lifetime_token(flft) &*&
+                    gap |-> ?gap_cur &*& gap_cur.vec == self &*&
+                    1 <= gap_cur.write &*& gap_cur.write < gap_cur.read &*& gap_cur.read <= len &*&
+                    *self |-> ?self_cur &*& Vec(t, self_cur, alloc_id, start, cap, len) &*&
+                    array_at_lft(alloc_id.lft, start, gap_cur.write, ?kept) &*&
+                    foreach(kept, own::<T>(t)) &*&
+                    array_at_lft_(alloc_id.lft, start + gap_cur.write, gap_cur.read - gap_cur.write, _) &*&
+                    array_at_lft(alloc_id.lft, start + gap_cur.read, len - gap_cur.read, ?rem) &*&
+                    foreach(rem, own::<T>(t)) &*&
+                    array_at_lft_(alloc_id.lft, start + len, cap - len, _) &*&
+                    same_bucket |-> ?sb_cur &*& <F>.own(t, sb_cur);
+                @*/
+                //@ open_points_to(&gap);
+                if !(gap.read < len) {
+                    //@ close_points_to(&gap);
+                    break;
+                }
+                //@ let r_idx = gap_cur.read;
+                //@ let w_idx = gap_cur.write;
+                //@ size_align::<T>();
+                //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+                //@ array_at_lft_inv::<T>();
+                //@ array_at_lft_unsnoc::<T>(alloc_id.lft, t, start, w_idx);
+                //@ array_at_lft_uncons::<T>(alloc_id.lft, t, start + r_idx, len - r_idx);
+                //@ array_at_lft_inv::<T>();
+                //@ array_at_lft__inv::<T>();
+                //@ mul_mono_l(r_idx, len, std::mem::size_of::<T>());
+                //@ mul_mono_l(w_idx - 1, len, std::mem::size_of::<T>());
+                //@ mul_mono_l(w_idx, len, std::mem::size_of::<T>());
                 let read_ptr = start.add(gap.read);
                 let prev_ptr = start.add(gap.write.wrapping_sub(1));
 
+                //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+                //@ let q_call = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+                //@ open_points_to_at_lft(prev_ptr, q_call / 2);
+                //@ open_points_to_at_lft(read_ptr, q_call / 2);
                 // We explicitly say in docs that references are reversed.
-                let found_duplicate = same_bucket(&mut *read_ptr, &mut *prev_ptr);
+                let f = &mut same_bucket;
+                let a = unsafe { &mut *read_ptr };
+                let b = unsafe { &mut *prev_ptr };
+                let found_duplicate = call_fn_mut2__VeriFast_wrapper(f, a, b);
+                //@ assert *read_ptr |-> ?v_read1;
+                //@ close_points_to_at_lft(prev_ptr);
+                //@ array_at_lft_snoc_own::<T>(alloc_id.lft, t, start, w_idx - 1);
+                //@ assert array_at_lft(alloc_id.lft, start, w_idx, ?kept1);
                 if found_duplicate {
                     // Increase `gap.read` now since the drop may panic.
                     gap.read += 1;
                     /* We have found duplicate, drop it in-place */
                     ptr::drop_in_place(read_ptr);
+                    //@ close_points_to_at_lft_(read_ptr);
+                    //@ lifetime_token_trade_back(q_call, alloc_id.lft);
+                    //@ close array_at_lft_(alloc_id.lft, read_ptr + 1, 0, []);
+                    //@ close array_at_lft_(alloc_id.lft, read_ptr, 1, _);
+                    //@ array_at_lft__join(start + w_idx);
+                    //@ close_points_to(&gap);
                 } else {
                     let write_ptr = start.add(gap.write);
-
+                    //@ open array_at_lft_(alloc_id.lft, write_ptr, r_idx - w_idx, _);
+                    //@ open_points_to_at_lft_(write_ptr, q_call / 2);
+                    //@ close array(read_ptr + 1, 0, []);
+                    //@ close array(read_ptr, 1, [v_read1]);
+                    //@ close array_(write_ptr + 1, 0, []);
+                    //@ close array_(write_ptr, 1, _);
                     /* read_ptr cannot be equal to write_ptr because at this point
                      * we guaranteed to skip at least one element (before loop starts).
                      */
                     ptr::copy_nonoverlapping(read_ptr, write_ptr, 1);
+                    //@ open array(read_ptr, 1, _);
+                    //@ open array(read_ptr + 1, 0, _);
+                    //@ open array(write_ptr, 1, _);
+                    //@ open array(write_ptr + 1, 0, _);
+                    //@ close_points_to_at_lft_(read_ptr);
+                    //@ close_points_to_at_lft(write_ptr);
+                    //@ lifetime_token_trade_back(q_call, alloc_id.lft);
+                    //@ array_at_lft_snoc_own::<T>(alloc_id.lft, t, start, w_idx);
+                    //@ close array_at_lft_(alloc_id.lft, read_ptr + 1, 0, []);
+                    //@ close array_at_lft_(alloc_id.lft, read_ptr, 1, _);
+                    //@ array_at_lft__join(write_ptr + 1);
 
                     /* We have filled that place, so go further */
                     gap.write += 1;
                     gap.read += 1;
+                    //@ close_points_to(&gap);
                 }
             }
 
+            //@ array_at_lft__join(start + gap_cur.write);
+            //@ open array_at_lft(alloc_id.lft, start + len, 0, _);
+            //@ open foreach([], own::<T>(t));
+            //@ open_points_to(&gap);
             /* Technically we could let `gap` clean up with its Drop, but
              * when `same_bucket` is guaranteed to not panic, this bloats a little
              * the codegen, so we just do it manually */
             gap.vec.set_len(gap.write);
-            mem::forget(gap);
+            //@ let final_len = gap_cur.write;
+            //@ close_points_to(&gap);
+            //@ assert gap_cur.vec == self &*& gap_cur.write == final_len &*& 1 <= gap_cur.write &*& gap_cur.write <= gap_cur.read &*& gap_cur.read <= len;
+            //@ let k_gap = begin_lifetime();
+            //@ close Vec_exact_fbc::<T, A>(t, self, alloc_id, start, cap, final_len)();
+            //@ borrow(k_gap, Vec_exact_fbc::<T, A>(t, self, alloc_id, start, cap, final_len));
+            //@ close exists::<pair<lifetime_t, *Vec<T, A>>>(pair(k_gap, gap_cur.vec));
+            //@ close exists::<pair<std::alloc::alloc_id_t, pair<*T, usize>>>(pair(alloc_id, pair(start, cap)));
+            //@ close exists::<pair<usize, pair<usize, usize>>>(pair(gap_cur.write, pair(gap_cur.read, len)));
+            forget_vec_guard__VeriFast_wrapper::<T, A, _>(gap);
+            //@ end_lifetime(k_gap);
+            //@ borrow_end(k_gap, Vec_exact_fbc::<T, A>(t, self, alloc_id, start, cap, final_len));
+            //@ open Vec_exact_fbc::<T, A>(t, self, alloc_id, start, cap, final_len)();
         }
     }
 
@@ -5134,6 +5531,111 @@ fn saturating_add_one_usize__VeriFast_wrapper(a: usize) -> usize
 //@ assume_correct
 {
     a.saturating_add(1)
+}
+
+fn call_fn_mut1__VeriFast_wrapper<T, F: FnMut(&mut T) -> bool>(f: &mut F, a: &mut T) -> bool
+//@ req thread_token(?t) &*& *f |-> ?f0 &*& <F>.own(t, f0) &*& *a |-> ?a0 &*& <T>.own(t, a0);
+//@ ens thread_token(t) &*& *f |-> ?f1 &*& <F>.own(t, f1) &*& *a |-> ?a1 &*& <T>.own(t, a1);
+//@ assume_correct
+{
+    f(a)
+}
+
+fn call_fn_mut2__VeriFast_wrapper<T, F: FnMut(&mut T, &mut T) -> bool>(
+    f: &mut F,
+    a: &mut T,
+    b: &mut T,
+) -> bool
+//@ req thread_token(?t) &*& *f |-> ?f0 &*& <F>.own(t, f0) &*& *a |-> ?a0 &*& <T>.own(t, a0) &*& *b |-> ?b0 &*& <T>.own(t, b0);
+//@ ens thread_token(t) &*& *f |-> ?f1 &*& <F>.own(t, f1) &*& *a |-> ?a1 &*& <T>.own(t, a1) &*& *b |-> ?b1 &*& <T>.own(t, b1);
+//@ assume_correct
+{
+    f(a, b)
+}
+
+fn hint_unlikely__VeriFast_wrapper(b: bool) -> bool
+//@ req true;
+//@ ens result == b;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    hint::unlikely(b)
+}
+
+/*@
+pred_ctor Vec_exact_fbc<T, A>(
+    t: thread_id_t,
+    vp: *Vec<T, A>,
+    alloc_id: std::alloc::alloc_id_t,
+    base: *T,
+    cap: usize,
+    len: usize
+)() =
+    *vp |-> ?v &*&
+    Vec(t, v, alloc_id, base, cap, len) &*&
+    array_at_lft(alloc_id.lft, base, len, ?elems) &*&
+    foreach(elems, own::<T>(t)) &*&
+    array_at_lft_(alloc_id.lft, base + len, cap - len, _);
+@*/
+
+// Bridges `Vec::get_unchecked_mut(index)` (which traverses `DerefMut` to form a
+// mutable slice over all `0..len` elements and then projects `&mut [T]::get_unchecked_mut`)
+// by requiring full initialized-prefix ownership (`array_at_lft` + `foreach(elems, own)`)
+// and an exclusive lifetime token `[q]lifetime_token(alloc_id.lft)` in addition to
+// `index < len`, and handing out a scoped exclusive borrow `*result |-> nth(index, elems)`
+// paired with `close_points_to_at_lft_token(1, alloc_id.lft, result, q)` to be restored
+// after the caller finishes using `&mut T`.
+unsafe fn vec_get_unchecked_mut__VeriFast_wrapper<'a, T, A: Allocator>(
+    v: &'a mut Vec<T, A>,
+    index: usize,
+) -> &'a mut T
+/*@
+req thread_token(?t) &*&
+    *v |-> ?v0 &*& Vec(t, v0, ?alloc_id, ?base, ?cap, ?len) &*&
+    [?q]lifetime_token(alloc_id.lft) &*&
+    array_at_lft(alloc_id.lft, base, len, ?elems) &*&
+    foreach(elems, own::<T>(t)) &*&
+    index < len;
+@*/
+/*@
+ens thread_token(t) &*&
+    *v |-> v0 &*& Vec(t, v0, alloc_id, base, cap, len) &*&
+    result == base + index &*&
+    pointer_within_limits(result) == true &*&
+    array_at_lft(alloc_id.lft, base, index, take(index, elems)) &*&
+    foreach(take(index, elems), own::<T>(t)) &*&
+    *result |-> nth(index, elems) &*& <T>.own(t, nth(index, elems)) &*&
+    close_points_to_at_lft_token(1, alloc_id.lft, result, q) &*&
+    array_at_lft(alloc_id.lft, base + index + 1, len - index - 1, drop(index + 1, elems)) &*&
+    foreach(drop(index + 1, elems), own::<T>(t));
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { v.get_unchecked_mut(index) }
+}
+
+// Bridges `core::mem::forget(guard)` for function-local `Vec` drop guards (`PanicGuard`,
+// `FillGapOnDrop`) whose `impl Drop` suppresses default `<G>.own` synthesis and whose
+// impl-method-scoped type path (`vec::Vec<T, A>::fn::Guard`) cannot be parsed in a
+// module-level VeriFast `pred` declaration (while `refinement-checker` rejects moving the
+// struct out of the method). Unlike a `req true` stub, this contract requires a thread
+// token, a live exclusive `full_borrow(k, Vec_exact_fbc(...))` proving the guard's `&mut Vec`
+// reference points to a valid owned `Vec`, and valid cursor bounds (`0 <= write <= read <= orig_len`).
+unsafe fn forget_vec_guard__VeriFast_wrapper<T, A: Allocator, G>(g: G)
+/*@
+req thread_token(?t) &*&
+    exists::<pair<lifetime_t, *Vec<T, A>>>(?kv) &*&
+    exists::<pair<std::alloc::alloc_id_t, pair<*T, usize>>>(?abc) &*&
+    exists::<pair<usize, pair<usize, usize>>>(?wro) &*&
+    full_borrow(fst(kv), Vec_exact_fbc::<T, A>(t, snd(kv), fst(abc), fst(snd(abc)), snd(snd(abc)), fst(wro))) &*&
+    0 <= fst(wro) &*& fst(wro) <= fst(snd(wro)) &*& fst(snd(wro)) <= snd(snd(wro));
+@*/
+//@ ens thread_token(t);
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    mem::forget(g);
 }
 
 impl<T, A: Allocator> Vec<T, A> {
