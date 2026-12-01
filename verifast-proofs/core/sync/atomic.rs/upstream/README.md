@@ -19,8 +19,8 @@ Each stage builds on its own, and VeriFast's Rust test suite
 (`tests/rust/testsuite.mysh`, which includes the refinement-checker suite)
 passes at every stage on Linux x86-64 with `nightly-2026-09-25`, on top of
 VeriFast master (`0a83dba`): 199, 201, 204, 205 and 210 commands, 0 failures.
-VeriFast's own CI (all test suites on Ubuntu 22.04 and 24.04 and on Windows)
-passes on the fork; macOS has not run there.
+VeriFast's own CI (all test suites on Ubuntu 22.04 and 24.04, on Windows, and
+on macOS 15 on Apple silicon) passes on the fork.
 
 The fork has two sets of branches with the same VeriFast changes:
 * `upstream/01-*` to `upstream/05-*`: one commit per patch, for pull requests
