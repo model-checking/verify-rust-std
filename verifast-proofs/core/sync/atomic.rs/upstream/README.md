@@ -29,8 +29,8 @@ The fork has two sets of branches with the same VeriFast changes:
   together and mark each as depending on the previous one.
 * `rust-atomic/01-*` to `rust-atomic/05-*`: the review history, with the fixes
   for review findings as separate commits. These also carry the fork's CI
-  change from `master`, which runs the macOS job on `macos-15`; that change is
-  not part of the series.
+  changes from `master`, which run the macOS job on `macos-15` and find
+  `cargo` on that runner image; those changes are not part of the series.
 
 The same series is open as stacked pull requests in the fork
 [taylorelley/verifast](https://github.com/taylorelley/verifast), on branches
