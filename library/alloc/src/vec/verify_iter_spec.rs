@@ -377,6 +377,10 @@ pub(super) trait Shape: Sized {
     /// dead-branch unreachable `kani::cover` goals.
     fn when_zst(_f: impl FnOnce()) {}
 
+    /// Runs `f` only on over-aligned ZST instantiations (`align_of::<Self>() > 1`)
+    /// so non-ZST and 1-aligned ZST harnesses never emit unreachable covers.
+    fn when_aligned_zst(_f: impl FnOnce()) {}
+
     /// Initializes an uninitialized slot at `p` by writing its non-padding
     /// fields so every padding byte remains genuinely uninitialized while
     /// avoiding redundant multi-byte padding writes in CBMC.
@@ -491,6 +495,9 @@ impl Shape for AlignedZst {
     fn when_zst(f: impl FnOnce()) {
         f();
     }
+    fn when_aligned_zst(f: impl FnOnce()) {
+        f();
+    }
 }
 impl Shape for NonPow2 {
     fn from_byte(b: u8) -> Self {
@@ -533,6 +540,9 @@ impl Shape for DropZst {
     }
     fn when_non_zst(_f: impl FnOnce()) {}
     fn when_zst(f: impl FnOnce()) {
+        f();
+    }
+    fn when_aligned_zst(f: impl FnOnce()) {
         f();
     }
 }
@@ -1745,6 +1755,7 @@ fn check_into_iter_next_back<T: Shape>() {
     }
     let small = witness_ok::<T>(it.cap);
     let old_ptr = it.ptr;
+    assert!(old_ptr.as_ptr().is_aligned());
     reset_drops();
     match it.next_back() {
         None => assert!(n == 0),
@@ -1758,10 +1769,17 @@ fn check_into_iter_next_back<T: Shape>() {
     }
     assert!(drops() == 0);
     assert!(it.ptr == old_ptr);
+    assert!(it.ptr.as_ptr().is_aligned());
     assert!(it.len() == n.saturating_sub(1));
     kani::cover(n == 0, "exhausted");
     kani::cover(n == 1, "last element");
     kani::cover(small && n > 4096, "deep");
+    T::when_aligned_zst(|| {
+        kani::cover(
+            n > 0 && !(it.end as usize).is_multiple_of(mem::align_of::<T>()),
+            "aligned zst with misaligned end",
+        );
+    });
     finish::<T, _>(it);
 }
 
@@ -1819,6 +1837,36 @@ gen_harnesses! { check_into_iter_size_hint:
     check_into_iter_size_hint_drop_tracker => DropTracker,
     check_into_iter_size_hint_drop_niche => DropNiche,
     check_into_iter_size_hint_nonzero => NonZero<u8>,
+}
+
+/// Standalone Kani proof for ZST `IntoIter<()>` across the ENTIRE `0..=usize::MAX`
+/// length domain — including `len == usize::MAX` where `ptr = NonNull::dangling()`
+/// (`addr = 1`) and `end = ptr::null()` (`addr = 0`), exercising `size_hint`'s
+/// `wrapping_sub` and `is_empty()` without hitting CBMC's 52-bit `wrapping_byte_add`
+/// offset wraparound. Full symbolic ZST `0..=usize::MAX` across `next`, `next_back`,
+/// `size_hint`, `is_empty`, `fold`, `try_fold`, `advance_by`, and `advance_back_by`
+/// is also proved polymorphically in `verifast-proofs/alloc/vec/into_iter.rs/`.
+#[kani::proof]
+fn check_into_iter_size_hint_zst_null_end() {
+    let end_addr: usize = kani::any();
+    let ptr = NonNull::<()>::dangling();
+    let end: *const () = ptr::without_provenance(end_addr);
+    let expected = end_addr.wrapping_sub(ptr.as_ptr().addr());
+    let it = IntoIter::<(), Global> {
+        buf: ptr,
+        phantom: PhantomData,
+        cap: usize::MAX,
+        alloc: ManuallyDrop::new(Global),
+        ptr,
+        end,
+    };
+    assert!(it.size_hint() == (expected, Some(expected)));
+    assert!(it.len() == expected);
+    assert!(it.is_empty() == (expected == 0));
+    kani::cover(it.end.is_null() && expected == usize::MAX, "null end at usize::MAX");
+    kani::cover(expected == 0, "empty zst");
+    kani::cover(expected > isize::MAX as usize && expected < usize::MAX, "above isize::MAX");
+    drop(it);
 }
 
 gen_harnesses! { check_into_iter_as_slice:

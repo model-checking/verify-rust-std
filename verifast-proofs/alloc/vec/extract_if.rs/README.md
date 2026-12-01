@@ -12,8 +12,8 @@ arbitrary filter predicates `F: FnMut(&mut T) -> bool`, and arbitrary allocators
 
 ### `RawVec`-Bridged `Vec<T, A>` & `ExtractIf_fbc`
 
-VeriFast 26.10's built-in `std/lib.rsspec:1704` (`Vec_inv`) carries a stale
-`capacity <= isize::MAX` axiom that contradicts zero-sized `Vec`s (`cap == usize::MAX`)
+VeriFast 26.10's built-in `std/lib.rsspec:1704` (`Vec_inv`) currently states
+`capacity <= isize::MAX` (which does not cover zero-sized `Vec`s with `cap == usize::MAX`)
 and requires `thread_token(t)` in `Vec_to_own` (`std/lib.rsspec:1714`). Rather than
 replacing `RawVec` with an abstract handle, `original/lib.rs`, `with-directives/lib.rs`,
 and `verified/lib.rs` import the repository's already-verified

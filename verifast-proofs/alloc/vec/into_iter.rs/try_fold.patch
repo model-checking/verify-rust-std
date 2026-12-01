@@ -1,0 +1,189 @@
+--- verified/into_iter.rs
++++ verified_try_fold/into_iter.rs
+@@ -1009,6 +1009,49 @@
+ //@ assume_correct
+ {
+     f(accum, item)
++}
++
++fn call_try_fn__VeriFast_wrapper<B, T, R, F: FnMut(B, T) -> R>(f: &mut F, accum: B, item: T) -> R
++//@ req thread_token(?t) &*& *f |-> ?f0 &*& <F>.own(t, f0) &*& <B>.own(t, accum) &*& <T>.own(t, item);
++//@ ens thread_token(t) &*& *f |-> ?f1 &*& <F>.own(t, f1) &*& <R>.own(t, result);
++//@ on_unwind_ens thread_token(t) &*& *f |-> ?f1 &*& <F>.own(t, f1);
++//@ assume_correct
++{
++    f(accum, item)
++}
++
++/*@
++pred TryRes<Res>(t: thread_id_t, r_typeid: *_, res: Res);
++@*/
++
++unsafe fn try_branch__VeriFast_wrapper<B, R: core::ops::Try<Output = B>>(r: R) -> core::ops::ControlFlow<R::Residual, B>
++//@ req thread_token(?t) &*& <R>.own(t, r);
++/*@
++ens thread_token(t) &*&
++    match result {
++        ControlFlow::Continue(b) => <B>.own(t, b),
++        ControlFlow::Break(res) => TryRes(t, typeid(R), res)
++    };
++@*/
++//@ assume_correct
++{
++    core::ops::Try::branch(r)
++}
++
++unsafe fn try_from_residual__VeriFast_wrapper<B, R: core::ops::Try<Output = B>>(res: R::Residual) -> R
++//@ req thread_token(?t) &*& TryRes(t, typeid(R), res);
++//@ ens thread_token(t) &*& <R>.own(t, result);
++//@ assume_correct
++{
++    core::ops::FromResidual::from_residual(res)
++}
++
++fn try_from_output__VeriFast_wrapper<B, R: core::ops::Try<Output = B>>(b: B) -> R
++//@ req thread_token(?t) &*& <B>.own(t, b);
++//@ ens thread_token(t) &*& <R>.own(t, result);
++//@ assume_correct
++{
++    R::from_output(b)
+ }
+ 
+ fn const_ptr_addr__VeriFast_wrapper<T>(p: *const T) -> usize
+@@ -1913,7 +1956,10 @@
+         Self: Sized,
+         F: FnMut(B, T) -> R,
+         R: core::ops::Try<Output = B>,
++    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0) &*& <B>.own(t, accum) &*& <F>.own(t, f);
++    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <R>.own(t, result);
+     {
++        //@ assert lifetime_token(?flft);
+         if T::IS_ZST {
+             #[loop_invariant(kani_into_iter_zst_inv(
+                 self.ptr,
+@@ -1925,12 +1971,47 @@
+                 on_entry(self.cap),
+                 on_entry(self.end),
+             ))]
+-            while self.ptr.as_ptr() != self.end.cast_mut() {
++            while {
++                /*@ inv thread_token(t) &*& lifetime_token(flft) &*&
++                    *self |-> ?cur_it &*& <IntoIter<T, A>>.own(t, cur_it) &*&
++                    <B>.own(t, accum) &*&
++                    *(&f) |-> ?cur_f &*& <F>.own(t, cur_f); @*/
++                //@ open_points_to(self);
++                let ptr_raw = self.ptr.as_ptr();
++                let end_mut = const_ptr_cast_mut__VeriFast_wrapper(self.end);
++                let cont = ptr_raw != end_mut;
++                //@ close_points_to(self);
++                cont
++            } {
++                //@ open_points_to(self);
++                //@ open <IntoIter<T, A>>.own(t, cur_it);
++                //@ assert Allocator(t, cur_it.alloc, ?alloc_id);
++                //@ std::alloc::Allocator_inv();
++                //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
++                //@ std::ptr::NonNull_Sized_as_ptr(cur_it.ptr);
++                //@ wrapping_sub_usize_zero(cur_it.end as usize, cur_it.ptr.as_ptr() as usize);
++                //@ wrapping_sub_usize_dec(cur_it.end as usize, cur_it.ptr.as_ptr() as usize);
++                //@ let old_len = std::num::wrapping_sub_usize(cur_it.end as usize, cur_it.ptr.as_ptr() as usize);
++                //@ open array_at_lft::<T>(alloc_id.lft, cur_it.ptr.as_ptr(), old_len, ?elems);
++                //@ open foreach(elems, own::<T>(t));
++                //@ assert points_to_at_lft(alloc_id.lft, cur_it.ptr.as_ptr(), ?x0);
++                //@ open own::<T>(t)(x0);
++                //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
++                //@ open_points_to_at_lft(cur_it.ptr.as_ptr(), q_alloc/2);
+                 // SAFETY: we just checked that `self.ptr` is in bounds.
+-                let tmp = unsafe { self.ptr.read() };
++                let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
++                //@ close_points_to_at_lft_(cur_it.ptr.as_ptr());
++                //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
++                //@ leak points_to_at_lft_(alloc_id.lft, cur_it.ptr.as_ptr(), _);
+                 // See `next` for why we subtract from `end` here.
+-                self.end = self.end.wrapping_byte_sub(1);
+-                accum = f(accum, tmp)?;
++                self.end = const_ptr_wrapping_byte_sub_1__VeriFast_wrapper(self.end);
++                //@ close_points_to(self);
++                //@ close <IntoIter<T, A>>.own(t, *self);
++                let step = call_try_fn__VeriFast_wrapper(&mut f, accum, tmp);
++                accum = match unsafe { try_branch__VeriFast_wrapper::<B, R>(step) } {
++                    core::ops::ControlFlow::Continue(v) => v,
++                    core::ops::ControlFlow::Break(res) => return unsafe { try_from_residual__VeriFast_wrapper::<B, R>(res) },
++                };
+             }
+         } else {
+             // SAFETY: `self.end` can only be null if `T` is a ZST.
+@@ -1944,16 +2025,68 @@
+                 on_entry(self.cap),
+                 on_entry(self.end),
+             ))]
+-            while self.ptr != non_null!(self.end, T) {
++            while {
++                /*@ inv thread_token(t) &*& lifetime_token(flft) &*&
++                    *self |-> ?cur_it &*& <IntoIter<T, A>>.own(t, cur_it) &*&
++                    <B>.own(t, accum) &*&
++                    *(&f) |-> ?cur_f &*& <F>.own(t, cur_f); @*/
++                //@ open_points_to(self);
++                //@ open <IntoIter<T, A>>.own(t, cur_it);
++                //@ assert Allocator(t, cur_it.alloc, ?alloc_id_c);
++                //@ open IntoIter_non_zst_buf::<T, A>(t, cur_it.buf, cur_it.cap, alloc_id_c, cur_it.ptr, cur_it.end, ?adv_c, ?end_idx_c, ?elems_c);
++                //@ let ptr_r = precreate_ref(&(*self).ptr);
++                //@ std::ptr::init_ref_NonNull(ptr_r, 1/2);
++                //@ let end_r = precreate_ref(&(*self).end);
++                //@ init_ref_readonly(end_r, 1/2);
++                let is_ne = unsafe { ptr_ne_end__VeriFast_wrapper(&self.ptr, &self.end) };
++                //@ std::ptr::end_ref_NonNull(ptr_r);
++                //@ end_ref_readonly(end_r);
++                //@ close IntoIter_non_zst_buf::<T, A>(t, cur_it.buf, cur_it.cap, alloc_id_c, cur_it.ptr, cur_it.end, adv_c, end_idx_c, elems_c);
++                //@ close_points_to(self);
++                //@ close <IntoIter<T, A>>.own(t, *self);
++                is_ne
++            } {
++                //@ open_points_to(self);
++                //@ open <IntoIter<T, A>>.own(t, cur_it);
++                //@ assert Allocator(t, cur_it.alloc, ?alloc_id);
++                //@ std::alloc::Allocator_inv();
++                //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
++                //@ open IntoIter_non_zst_buf::<T, A>(t, cur_it.buf, cur_it.cap, alloc_id, cur_it.ptr, cur_it.end, ?adv, ?end_idx, ?elems);
++                //@ std::alloc::Layout_inv(Layout::new::<T>());
++                //@ mul_mono_l(1, cur_it.cap, std::mem::size_of::<T>());
++                //@ open array_at_lft::<T>(alloc_id.lft, cur_it.ptr.as_ptr(), end_idx - adv, elems);
++                //@ open foreach(elems, own::<T>(t));
++                //@ assert points_to_at_lft(alloc_id.lft, cur_it.ptr.as_ptr(), ?x0);
++                //@ points_to_at_lft_inv(cur_it.ptr.as_ptr());
++                //@ open own::<T>(t)(x0);
++                //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
++                //@ open_points_to_at_lft(cur_it.ptr.as_ptr(), q_alloc/2);
+                 // SAFETY: we just checked that `self.ptr` is in bounds.
+-                let tmp = unsafe { self.ptr.read() };
++                let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
++                //@ close_points_to_at_lft_(cur_it.ptr.as_ptr());
++                //@ close LiveSlot::<T>(cur_it.ptr.as_ptr(), alloc_id.lft, q_alloc, 1, none);
+                 // SAFETY: the maximum this can be is `self.end`.
+                 // Increment `self.ptr` first to avoid double dropping in the event of a panic.
+-                self.ptr = unsafe { self.ptr.add(1) };
+-                accum = f(accum, tmp)?;
++                self.ptr = unsafe { non_null_add_1__VeriFast_wrapper(self.ptr) };
++                //@ open LiveSlot::<T>(cur_it.ptr.as_ptr(), alloc_id.lft, q_alloc, 1, none);
++                //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
++                /*@ {
++                close array_at_lft_::<T>(alloc_id.lft, cur_it.ptr.as_ptr() + 1, 0, nil);
++                close array_at_lft_::<T>(alloc_id.lft, cur_it.ptr.as_ptr(), 1, _);
++                array_at_lft__join::<T>(cur_it.buf.as_ptr());
++                assert array_at_lft(alloc_id.lft, cur_it.ptr.as_ptr() + 1, end_idx - adv - 1, ?elems_rest);
++                close IntoIter_non_zst_buf::<T, A>(t, cur_it.buf, cur_it.cap, alloc_id, (*self).ptr, cur_it.end, adv + 1, end_idx, elems_rest);
++                close_points_to(self);
++                close <IntoIter<T, A>>.own(t, *self);
++                } @*/
++                let step = call_try_fn__VeriFast_wrapper(&mut f, accum, tmp);
++                accum = match unsafe { try_branch__VeriFast_wrapper::<B, R>(step) } {
++                    core::ops::ControlFlow::Continue(v) => v,
++                    core::ops::ControlFlow::Break(res) => return unsafe { try_from_residual__VeriFast_wrapper::<B, R>(res) },
++                };
+             }
+         }
+-        R::from_output(accum)
++        try_from_output__VeriFast_wrapper::<B, R>(accum)
+     }
+     #[requires(i < self.len())]
+     #[cfg_attr(kani, kani::modifies(self))]

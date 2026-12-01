@@ -1,0 +1,5 @@
+/*@
+lem close_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+    ens <(T1, T2)>.own(t, v);
+@*/

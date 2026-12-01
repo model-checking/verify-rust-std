@@ -21,5 +21,8 @@ cd alloc
     cd extract_if.rs
       bash verify.sh
     cd ..
+    cd into_iter.rs
+      bash verify.sh
+    cd ..
   cd ..
 cd ..
