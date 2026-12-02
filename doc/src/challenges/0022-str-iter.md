@@ -19,7 +19,10 @@ String and `str` types are widely used in Rust programs, so it is important that
 
 **Important note:** for this challenge, you can assume: 
 1. The safety and functional correctness of all functions in `slice` module. 
-2. The safety and functional correctness of all functions in (library/core/src/str/pattern.rs).
+2. The safety and functional correctness of all functions in (library/core/src/str/pattern.rs),
+   including the [safety contract of `Pattern`](https://doc.rust-lang.org/nightly/std/str/pattern/trait.Pattern.html#safety).
+   A `Pattern` implementation used in a proof harness must ensure that
+   `Searcher::haystack()` returns the same slice passed to `into_searcher`.
 3. That all functions in (library/core/src/str/validations.rs) are functionally correct (consistent with the UTF-8 encoding description in https://en.wikipedia.org/wiki/UTF-8). 
 4. That all the Iterators in (library/core/src/str/iter.rs) are derived from a valid UTF-8 string (str) (You can assume any property of valid UTF-8 encoded string).
 

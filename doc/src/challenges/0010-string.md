@@ -51,6 +51,11 @@ Verify the memory safety of all public functions that are safe abstractions over
 1. `pop`
 1. `remove`
 1. `remove_matches` (unbounded)
+
+   Any `Pattern` implementation used to verify `remove_matches` must uphold the
+   [safety contract of `Pattern`](https://doc.rust-lang.org/nightly/std/str/pattern/trait.Pattern.html#safety).
+   Its searcher's `haystack()` must return the same slice passed to `into_searcher`.
+
 1. `retain` (unbounded)
 1. `insert`
 1. `insert_str` (unbounded)
