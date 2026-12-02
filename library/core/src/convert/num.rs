@@ -744,36 +744,50 @@ mod verify {
     // Since the function may be fallible or infallible depending on `source` and `target`,
     // this macro supports generating both cases.
     macro_rules! generate_nonzero_int_try_from_nonzero_int_harness {
-        // Passing two identities - one for pass and one for panic - generates harnesses
-        // for fallible cases.
-        ($source:ty => $target:ty, $harness_pass:ident, $harness_panic:ident $(,)?) => {
+        // Passing two identifiers - one for in-range values and one for out-of-range
+        // values - generates harnesses for fallible cases.
+        ($source:ty => $target:ty, $harness_pass:ident, $harness_out_of_range:ident $(,)?) => {
             #[kani::proof]
             pub fn $harness_pass() {
                 let x_inner: $source = kani::any_where(|&v| {
                     (v > 0 && (v as u128) <= (<$target>::MAX as u128))
                         || (v < 0 && (v as i128) >= (<$target>::MIN as i128))
                 });
+                kani::cover(true, "non-vacuity witness: in-range non-zero input exists");
                 let x = NonZero::new(x_inner).unwrap();
                 let _ = NonZero::<$target>::try_from(x).unwrap();
             }
 
             #[kani::proof]
-            #[kani::should_panic]
-            pub fn $harness_panic() {
+            pub fn $harness_out_of_range() {
+                // Fail loudly if an infallible conversion is placed in the fallible list,
+                // which would make `kani::any_where` unsatisfiable and the proof vacuous.
+                assert!(
+                    ((<$source>::MAX as u128) > (<$target>::MAX as u128))
+                        || ((<$source>::MIN as i128) < (<$target>::MIN as i128)),
+                    "fallible out-of-range harness instantiated for an infallible conversion",
+                );
                 let x_inner: $source = kani::any_where(|&v| {
                     (v > 0 && (v as u128) > (<$target>::MAX as u128))
                         || (v < 0 && (v as i128) < (<$target>::MIN as i128))
-                        || (v == 0)
                 });
+                kani::cover(true, "non-vacuity witness: out-of-range non-zero input exists");
                 let x = NonZero::new(x_inner).unwrap();
-                let _ = NonZero::<$target>::try_from(x).unwrap();
+                assert!(NonZero::<$target>::try_from(x).is_err());
             }
         };
-        // Passing a single identity generates harnesses for infallible cases.
+        // Passing a single identifier generates a harness for infallible cases.
         ($source:ty => $target:ty, $harness_infallible:ident $(,)?) => {
             #[kani::proof]
             pub fn $harness_infallible() {
+                // Fail loudly if a fallible conversion is placed in the infallible list.
+                assert!(
+                    ((<$source>::MAX as u128) <= (<$target>::MAX as u128))
+                        && ((<$source>::MIN as i128) >= (<$target>::MIN as i128)),
+                    "infallible harness instantiated for a fallible conversion",
+                );
                 let x: NonZero<$source> = kani::any();
+                kani::cover(true, "non-vacuity witness: non-zero input exists");
                 let _ = NonZero::<$target>::try_from(x).unwrap();
             }
         };
@@ -796,7 +810,7 @@ mod verify {
                         generate_nonzero_int_try_from_nonzero_int_harness!(
                             $source => $target,
                             check_nonzero_int_try_from_nonzero_int,
-                            check_nonzero_int_try_from_nonzero_int_should_panic,
+                            check_nonzero_int_try_from_nonzero_int_out_of_range,
                         );
                     }
                 )*
@@ -815,6 +829,14 @@ mod verify {
     }
 
     // unsigned non-zero integer -> non-zero integer fallible
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_u8,
+        u8 => (
+            [i8],
+            [],
+        )
+    );
+
     #[cfg(any(target_pointer_width = "32", target_pointer_width = "64"))]
     generate_nonzero_int_try_from_nonzero_int_harnesses!(
         check_nonzero_int_try_from_u16,
@@ -886,6 +908,33 @@ mod verify {
         )
     );
 
+    #[cfg(target_pointer_width = "64")]
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_usize,
+        usize => (
+            [u8, u16, u32, i8, i16, i32, i64, isize],
+            [u64, u128, i128],
+        )
+    );
+
+    #[cfg(target_pointer_width = "32")]
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_usize,
+        usize => (
+            [u8, u16, i8, i16, i32, isize],
+            [u32, u64, u128, i64, i128],
+        )
+    );
+
+    #[cfg(target_pointer_width = "16")]
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_usize,
+        usize => (
+            [u8, i8, i16, isize],
+            [u16, u32, u64, u128, i32, i64, i128],
+        )
+    );
+
     // signed non-zero integer -> non-zero integer fallible
     generate_nonzero_int_try_from_nonzero_int_harnesses!(
         check_nonzero_int_try_from_i8,
@@ -944,6 +993,33 @@ mod verify {
         i128 => (
             [u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, isize],
             [],
+        )
+    );
+
+    #[cfg(target_pointer_width = "64")]
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_isize,
+        isize => (
+            [u8, u16, u32, u64, u128, usize, i8, i16, i32],
+            [i64, i128],
+        )
+    );
+
+    #[cfg(target_pointer_width = "32")]
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_isize,
+        isize => (
+            [u8, u16, u32, u64, u128, usize, i8, i16],
+            [i32, i64, i128],
+        )
+    );
+
+    #[cfg(target_pointer_width = "16")]
+    generate_nonzero_int_try_from_nonzero_int_harnesses!(
+        check_nonzero_int_try_from_isize,
+        isize => (
+            [u8, u16, u32, u64, u128, usize, i8],
+            [i16, i32, i64, i128],
         )
     );
 
