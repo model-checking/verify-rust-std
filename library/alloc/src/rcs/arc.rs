@@ -20,9 +20,9 @@ use core::ptr::{self, NonNull};
 use core::slice::from_raw_parts_mut;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use core::sync::atomic::{self, Atomic};
+use core::{borrow, fmt, hint, intrinsics};
 #[cfg(kani)]
 use core::{kani, ub_checks};
-use core::{borrow, fmt, hint, intrinsics};
 
 #[cfg(kani)]
 use safety::{ensures, requires};
