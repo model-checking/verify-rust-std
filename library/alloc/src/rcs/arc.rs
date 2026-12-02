@@ -20,7 +20,12 @@ use core::ptr::{self, NonNull};
 use core::slice::from_raw_parts_mut;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use core::sync::atomic::{self, Atomic};
+#[cfg(kani)]
+use core::{kani, ub_checks};
 use core::{borrow, fmt, hint, intrinsics};
+
+#[cfg(kani)]
+use safety::{ensures, requires};
 
 #[cfg(not(no_global_oom_handling))]
 use crate::alloc::handle_alloc_error;
@@ -3096,6 +3101,8 @@ impl<A: Allocator> Arc<dyn Any + Send + Sync, A> {
     /// [`downcast`]: Self::downcast
     #[inline]
     #[unstable(feature = "downcast_unchecked", issue = "90850")]
+    #[cfg_attr(kani, requires((*self).is::<T>()))]
+    #[cfg_attr(kani, ensures(|result| ub_checks::can_dereference(&**result as *const T)))]
     pub unsafe fn downcast_unchecked<T>(self) -> Arc<T, A>
     where
         T: Any + Send + Sync,
@@ -5217,3 +5224,88 @@ impl<T: ?Sized + Allocator, A: Allocator> AllocatorNightly for Arc<T, A> {}
 
 #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
 unsafe impl<T: Allocator + ?Sized, A: AllocatorClone> AllocatorClone for Arc<T, A> {}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    #![allow(missing_docs)]
+
+    use core::any::Any;
+    use core::kani;
+
+    use super::Arc;
+
+    /// Shows that the assumed precondition does not rule out every execution.
+    fn cover_reached() {
+        kani::cover(true, "non-vacuity witness: reached with the precondition assumed");
+    }
+
+    #[kani::proof_for_contract(Arc::<dyn core::any::Any + core::marker::Send + core::marker::Sync + 'static, A>::downcast_unchecked::<i32>)]
+    pub fn check_downcast_unchecked_i32() {
+        let value: i32 = kani::any();
+        let shared: bool = kani::any();
+        let erased: Arc<dyn Any + Send + Sync> =
+            if kani::any() { Arc::new(value) } else { Arc::new(0u16) };
+        let extra = if shared { Some(Arc::clone(&erased)) } else { None };
+        let expected_strong = if shared { 2 } else { 1 };
+        let arc = unsafe { erased.downcast_unchecked::<i32>() };
+        assert!(*arc == value);
+        assert!(Arc::strong_count(&arc) == expected_strong);
+        drop(extra);
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Arc::<dyn core::any::Any + core::marker::Send + core::marker::Sync + 'static, A>::downcast_unchecked::<bool>)]
+    pub fn check_downcast_unchecked_bool() {
+        let value: bool = kani::any();
+        let erased: Arc<dyn Any + Send + Sync> =
+            if kani::any() { Arc::new(value) } else { Arc::new(0u16) };
+        let arc = unsafe { erased.downcast_unchecked::<bool>() };
+        assert!(*arc == value);
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Arc::<dyn core::any::Any + core::marker::Send + core::marker::Sync + 'static, A>::downcast_unchecked::<()>)]
+    pub fn check_downcast_unchecked_zst() {
+        let erased: Arc<dyn Any + Send + Sync> =
+            if kani::any() { Arc::new(()) } else { Arc::new(0u16) };
+        let arc = unsafe { erased.downcast_unchecked::<()>() };
+        assert!(*arc == ());
+        cover_reached();
+    }
+
+    #[kani::proof]
+    pub fn check_downcast() {
+        let is_match: bool = kani::any();
+        let shared: bool = kani::any();
+        if is_match {
+            let value: i32 = kani::any();
+            let erased: Arc<dyn Any + Send + Sync> = Arc::new(value);
+            let extra = if shared { Some(Arc::clone(&erased)) } else { None };
+            let expected_strong = if shared { 2 } else { 1 };
+            match erased.downcast::<i32>() {
+                Ok(arc) => {
+                    assert!(*arc == value);
+                    assert!(Arc::strong_count(&arc) == expected_strong);
+                    kani::cover(true, "downcast Ok branch reached");
+                }
+                Err(_) => unreachable!("matching concrete type must downcast to Ok"),
+            }
+            drop(extra);
+        } else {
+            let other: u16 = kani::any();
+            let erased: Arc<dyn Any + Send + Sync> = Arc::new(other);
+            let extra = if shared { Some(Arc::clone(&erased)) } else { None };
+            let expected_strong = if shared { 2 } else { 1 };
+            match erased.downcast::<i32>() {
+                Ok(_) => unreachable!("mismatched concrete type must downcast to Err"),
+                Err(orig) => {
+                    assert!((*orig).is::<u16>());
+                    assert!(Arc::strong_count(&orig) == expected_strong);
+                    kani::cover(true, "downcast Err branch reached");
+                }
+            }
+            drop(extra);
+        }
+    }
+}
