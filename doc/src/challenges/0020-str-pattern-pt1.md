@@ -47,7 +47,12 @@ Those functions are implemented in (library/core/src/str/mod.rs), but the core o
 **Important note:** for this challenge, you can assume: 
 1. The safety and functional correctness of all functions in `slice` module.
 2. That all functions in (library/core/src/str/validations.rs) are functionally correct (consistent with the UTF-8 encoding description in https://en.wikipedia.org/wiki/UTF-8). 
-3. That all the Searchers in (library/core/src/str/iter.rs) are created by the into_searcher(_, haystack) with haystack being a valid UTF-8 string (str). You can assume any UTF-8 string property of haystack.
+
+The [safety contract of `Pattern`](https://doc.rust-lang.org/nightly/std/str/pattern/trait.Pattern.html#safety)
+requires a searcher returned by `into_searcher` to search the supplied haystack.
+In particular, `Searcher::haystack()` must return the same `&str` slice passed to
+`into_searcher`. Any `Pattern` implementation used in a proof harness must
+uphold this guarantee.
 
 Verify the safety of the functions in (library/core/src/str/pattern.rs) listed in the next section.
 
