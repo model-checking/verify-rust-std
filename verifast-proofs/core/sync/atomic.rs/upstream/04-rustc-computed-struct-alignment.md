@@ -35,8 +35,12 @@ the alignment depends on the type arguments.
   VeriFast also cannot always tell apart, get no fact.
 * No fact is produced if rustc cannot compute the layout generically, for
   lifetime or const arguments, for projections in the arguments, or for types
-  VeriFast does not know. VeriFast's own `vec` proof exercises these cases and
+  VeriFast does not know or cannot translate, such as `Wrap<Tag<'x'>>` with a
+  `char` const argument. VeriFast's own `vec` proof exercises these cases and
   still verifies the same statements.
+* The exporter collects the instances of all generic local structs in one pass
+  over the function signatures, indexed by struct definition. Nongeneric
+  structs get their alignment from `knownAlignment`.
 
 **Soundness note.** The facts are as trusted as the existing size and offset
 facts.
@@ -58,3 +62,8 @@ unknown. These must not prove their alignment:
 
 `mut_only` and `stored` check that a Rust function still gets the fact for an
 instance like `Atomic<*mut T>`, whose `*const` variant cannot exist.
+
+`tests/rust/instance_alignment_const_arg.rs` checks that an unannotated function
+whose signature mentions `Wrap<Tag<'x'>>` does not stop verification under
+`-skip_specless_fns`. Before, VeriFast failed with
+`Failure("Unsupported constant type or size")`.

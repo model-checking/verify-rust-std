@@ -1,4 +1,4 @@
-# Rust: verify every macro expansion, and fix generic predicate constructor arguments
+# Rust: preserve contracts across macro-generated functions, and fix generic predicate constructor arguments
 
 Three small fixes, each with a regression test that fails on 26.10.
 The inference in `open` and `close` covers type and lifetime parameters.
@@ -19,6 +19,12 @@ actually verified.
 **Change.** A body whose span comes from a macro expansion gets its own copy of
 the annotations in its span. The shared annotations are removed once all bodies
 have been encoded. Bodies outside macro expansions keep the existing behavior.
+
+**Limitation.** This covers macros defined at module level, as in
+`core::sync::atomic`. A `macro_rules!` defined inside a function body that
+generates annotated functions is still rejected: the preprocessor inserts a
+ghost statement into the generated function's signature, and rustc reports a
+parse error. That is existing preprocessor behavior, unchanged here.
 
 **Test.** `tests/rust/macro_fn_specs.rs`: of two expansions, only the second
 violates the shared contract. Unpatched: `No error found on line.`

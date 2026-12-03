@@ -513,7 +513,7 @@ index 9e81d09..db8f5d7 100644
      traitImpls @3: List(TraitImpl);
      bodies @1: List(Body);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 9621ba9..0d5d39b 100644
+index 9621ba9..d4f76bb 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -34,10 +34,12 @@ extern crate rustc_borrowck;
@@ -529,7 +529,21 @@ index 9621ba9..0d5d39b 100644
  
  mod hir_utils;
  mod preprocessor;
-@@ -726,6 +728,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -628,6 +630,13 @@ use rustc_span::RemapPathScopeComponents;
+         Adt,
+         Other,
+     }
++    /// The instances of each generic local struct, with their type parameters and
++    /// alignment; see `instance_alignments`.
++    type InstanceAlignments<'tcx> = std::collections::HashMap<
++        rustc_span::def_id::DefId,
++        Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)>,
++    >;
++
+     struct EncCtx<'tcx, 'a> {
+         req_adts: Vec<ty::AdtDef<'tcx>>,
+         tcx: TyCtxt<'tcx>,
+@@ -726,6 +735,7 @@ use rustc_span::RemapPathScopeComponents;
              let mut msg_cpn = ::capnp::message::TypedBuilder::<vf_mir_cpn::Owned>::new_default();
              let mut vf_mir_cpn = msg_cpn.init_root();
              vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
@@ -537,7 +551,7 @@ index 9621ba9..0d5d39b 100644
              vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
              self.encode_trait_impls(&mut vf_mir_cpn);
              self.encode_mir(vf_mir_cpn);
-@@ -786,6 +789,36 @@ use rustc_span::RemapPathScopeComponents;
+@@ -786,6 +796,36 @@ use rustc_span::RemapPathScopeComponents;
                  let mut trait_cpn = traits_cons_cpn.reborrow().init_h();
                  let name = self.tcx.def_path_str(trait_def_id);
                  trait_cpn.set_name(&name);
@@ -574,7 +588,7 @@ index 9621ba9..0d5d39b 100644
                  let mut required_fns_cpn = trait_cpn.reborrow().init_required_fns();
                  for item in self
                      .tcx
-@@ -930,6 +963,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -930,6 +970,7 @@ use rustc_span::RemapPathScopeComponents;
              // Encode traits (consumes annotations)
              self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
  
@@ -582,7 +596,7 @@ index 9621ba9..0d5d39b 100644
              vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
                  Self::encode_span_data(
                      self.tcx,
-@@ -937,17 +971,24 @@ use rustc_span::RemapPathScopeComponents;
+@@ -937,17 +978,24 @@ use rustc_span::RemapPathScopeComponents;
                      body_cpn.reborrow().init_fn_sig_span(),
                  );
                  let body_span = body.span.data();
@@ -618,7 +632,7 @@ index 9621ba9..0d5d39b 100644
                  let mut_annots = annots.extract_if(|annot| {
                      annot.kind == GhostRangeKind::Mut
                  }).map(|annot| {
-@@ -958,6 +999,12 @@ use rustc_span::RemapPathScopeComponents;
+@@ -958,6 +1006,12 @@ use rustc_span::RemapPathScopeComponents;
                  Self::encode_body(&mut enc_ctx, body_cpn);
                  req_adt_defs.extend(enc_ctx.get_req_adts());
              });
@@ -631,7 +645,32 @@ index 9621ba9..0d5d39b 100644
  
              // Encode directives
              vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
-@@ -1098,6 +1145,216 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1001,6 +1055,7 @@ use rustc_span::RemapPathScopeComponents;
+             // Encode Required Definitions
+             let mut adt_defs_cpn = vf_mir_cpn.init_adt_defs();
+             let mut encoded_adt_defs = Vec::new();
++            let instance_alignments = Self::instance_alignments(self.tcx);
+             while !req_adt_defs.is_empty() {
+                 let it = req_adt_defs.into_iter();
+                 req_adt_defs = Vec::new();
+@@ -1020,7 +1075,7 @@ use rustc_span::RemapPathScopeComponents;
+                             let adt_def_cpn = adt_defs_cons_cpn.reborrow().init_h();
+                             let mut enc_ctx =
+                                 EncCtx::new(self.tcx, EncKind::Adt, LinkedList::new(), Vec::new());
+-                            Self::encode_adt_def(self.tcx, &mut enc_ctx, &adt_def, adt_def_cpn);
++                            Self::encode_adt_def(self.tcx, &mut enc_ctx, &instance_alignments, &adt_def, adt_def_cpn);
+                             req_adt_defs.extend(enc_ctx.get_req_adts());
+                             encoded_adt_defs.push(adt_def);
+                             adt_defs_cpn = adt_defs_cons_cpn.init_t();
+@@ -1043,6 +1098,7 @@ use rustc_span::RemapPathScopeComponents;
+         fn encode_adt_def(
+             tcx: TyCtxt<'tcx>,
+             enc_ctx: &mut EncCtx<'tcx, 'a>,
++            instance_alignments: &InstanceAlignments<'tcx>,
+             adt_def: &ty::AdtDef<'tcx>,
+             mut adt_def_cpn: adt_def_cpn::Builder<'_>,
+         ) {
+@@ -1098,6 +1154,221 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -643,22 +682,26 @@ index 9621ba9..0d5d39b 100644
 +                }
 +            }
 +            if is_local && adt_def.is_struct() {
-+                let instances = Self::instance_alignments(tcx, adt_def.did());
++                let instances: &[_] = instance_alignments
++                    .get(&adt_def.did())
++                    .map_or(&[], |instances| instances.as_slice());
 +                let mut instances_cpn =
 +                    adt_def_cpn.reborrow().init_instance_alignments(instances.len());
-+                for (i, (args, type_params, alignment)) in instances.into_iter().enumerate() {
++                for (i, (args, type_params, alignment)) in instances.iter().enumerate() {
 +                    let mut instance_cpn = instances_cpn.reborrow().get(i);
 +                    instance_cpn.fill_generic_args(args.iter(), |arg_cpn, arg| {
 +                        Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
 +                    });
 +                    instance_cpn.fill_type_params(type_params.iter().map(|x| x.as_str()));
-+                    instance_cpn.set_alignment(alignment);
++                    instance_cpn.set_alignment(*alignment);
 +                }
 +            }
 +        }
 +
-+        /// Collects the instances of a local struct that occur in the signatures of local
-+        /// functions, with the ABI alignment rustc computes for each. An instance is
++        /// Collects, in one pass over the signatures of local functions, the instances of
++        /// generic local structs that occur there, with the ABI alignment rustc computes
++        /// for each, indexed by the struct's definition. A nongeneric struct gets its
++        /// alignment from `knownAlignment` instead. An instance is
 +        /// skipped if its layout depends on the function's generic parameters, if it has
 +        /// lifetime or const arguments, or if its arguments mention projections, which may
 +        /// have no VeriFast typeid.
@@ -675,12 +718,9 @@ index 9621ba9..0d5d39b 100644
 +        /// a function pointer, a function item or a closure is skipped. For raw pointers,
 +        /// each variant with the mutability of some pointers changed must have the same
 +        /// alignment, or must not exist because the struct's bounds cannot hold for it.
-+        fn instance_alignments(
-+            tcx: TyCtxt<'tcx>,
-+            adt_did: rustc_span::def_id::DefId,
-+        ) -> Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)> {
++        fn instance_alignments(tcx: TyCtxt<'tcx>) -> InstanceAlignments<'tcx> {
 +            use rustc_middle::ty::TypeVisitableExt;
-+            let mut instances: Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)> = Vec::new();
++            let mut index: InstanceAlignments<'tcx> = std::collections::HashMap::new();
 +            for fn_did in tcx.hir_body_owners() {
 +                let fn_did = fn_did.to_def_id();
 +                if !matches!(tcx.def_kind(fn_did), hir::def::DefKind::Fn | hir::def::DefKind::AssocFn) {
@@ -692,11 +732,15 @@ index 9621ba9..0d5d39b 100644
 +                    for arg in sig_ty.walk() {
 +                        let Some(ty) = arg.as_type() else { continue };
 +                        let ty::Adt(def, args) = ty.kind() else { continue };
-+                        if def.did() != adt_did || ty.has_free_regions() || ty.has_escaping_bound_vars()
++                        if !def.did().is_local() || !def.is_struct() || args.is_empty()
++                            || ty.has_free_regions() || ty.has_escaping_bound_vars()
 +                            || ty.has_aliases()
 +                            || args.iter().any(|a| a.as_type().is_none())
-+                            || instances.iter().any(|(a, _, _)| *a == *args)
 +                        {
++                            continue;
++                        }
++                        let instances = index.entry(def.did()).or_default();
++                        if instances.iter().any(|(a, _, _)| *a == *args) {
 +                            continue;
 +                        }
 +                        let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) else { continue };
@@ -718,7 +762,7 @@ index 9621ba9..0d5d39b 100644
 +                    }
 +                }
 +            }
-+            instances
++            index
 +        }
 +
 +        /// The typing environment of a function with only the `Sized` and `MetaSized`
@@ -848,7 +892,7 @@ index 9621ba9..0d5d39b 100644
          }
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
-@@ -1224,6 +1481,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1224,6 +1495,11 @@ use rustc_span::RemapPathScopeComponents;
                              Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, term_cpn.init_const()),
                      }
                  }
@@ -860,7 +904,7 @@ index 9621ba9..0d5d39b 100644
                  _ => clause_cpn.set_ignored(()),
              }
          }
-@@ -1325,6 +1587,12 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1325,6 +1601,12 @@ use rustc_span::RemapPathScopeComponents;
                          Self::encode_generic_param_def(generic_param, generic_param_cpn);
                      },
                  );
@@ -873,7 +917,7 @@ index 9621ba9..0d5d39b 100644
  
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
                  body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
-@@ -1826,9 +2094,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1826,9 +2108,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
@@ -918,7 +962,7 @@ index e0fcd7c..4c5ca4f 100644
      in_fn_body: bool,
      pub kind: GhostRangeKind,
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..bb831a2 100644
+index 4e237a6..20d88b3 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -484,9 +484,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -1242,7 +1286,7 @@ index 4e237a6..bb831a2 100644
              let field_defs_no_zst = List.map translate_to_vf_field_def fds_no_zst in
 +            (* Alignments of instances such as Atomic<i16>, computed by rustc. *)
 +            (* An instance whose type arguments VeriFast cannot represent, such as
-+               Box<str>, gets no fact. *)
++               Box<str> or Wrap<Tag<'x'>> with a char const argument, gets no fact. *)
 +            let instance_alignments =
 +              instance_alignments_get_list adt_def_cpn
 +              |> List.filter_map @@ fun instance_cpn ->
@@ -1254,7 +1298,7 @@ index 4e237a6..bb831a2 100644
 +                   match translate_generic_arg (D.decode_generic_arg arg_cpn) def_loc with
 +                   | Ok (Mir.GenArgType ty_info) -> Some ty_info.vf_ty
 +                   | _ -> None
-+                   | exception Ast.StaticError _ -> None
++                   | exception (Ast.StaticError _ | Failure _) -> None
 +                 in
 +                 let targs = List.map translate (generic_args_get_list instance_cpn) in
 +                 if List.mem None targs then None
@@ -1941,6 +1985,32 @@ index 0000000..058e68a
 +//@ ens true;
 +{
 +    //@ assert std::mem::align_of::<Stored<*mut Bytes> >() == 1; //~should_fail
++}
++
++fn main() {}
+diff --git a/tests/rust/instance_alignment_const_arg.rs b/tests/rust/instance_alignment_const_arg.rs
+new file mode 100644
+index 0000000..780aa1f
+--- /dev/null
++++ b/tests/rust/instance_alignment_const_arg.rs
+@@ -0,0 +1,20 @@
++// An instance whose type arguments VeriFast cannot translate, here because of a
++// char const argument, gets no alignment fact instead of stopping VeriFast. The
++// function that mentions it has no contract and is skipped.
++pub struct Tag<const C: char> {
++    x: u8,
++}
++
++pub struct Wrap<T> {
++    v: T,
++}
++
++pub fn unannotated(_p: *mut Wrap<Tag<'x'>>) {}
++
++pub fn annotated()
++//@ req true;
++//@ ens true;
++{
 +}
 +
 +fn main() {}
@@ -2668,10 +2738,10 @@ index 0000000..dbbb66b
 +
 +fn main() {}
 diff --git a/tests/rust/testsuite.mysh b/tests/rust/testsuite.mysh
-index 3c5ed1d..2b2d243 100644
+index 3c5ed1d..6c2416b 100644
 --- a/tests/rust/testsuite.mysh
 +++ b/tests/rust/testsuite.mysh
-@@ -17,6 +17,12 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
+@@ -17,6 +17,13 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
  verifast hidden_locals.rs
  verifast -allow_should_fail -allow_dead_code this_pred.rs
  verifast use_decls_in_modules.rs
@@ -2679,12 +2749,13 @@ index 3c5ed1d..2b2d243 100644
 +verifast -allow_should_fail -allow_assume -allow_dead_code pred_ctor_generic_args.rs
 +verifast -allow_should_fail macro_fn_specs.rs
 +verifast -allow_should_fail -allow_dead_code instance_alignment.rs
++verifast -skip_specless_fns instance_alignment_const_arg.rs
 +verifast -allow_should_fail self_in_ghost.rs
 +verifast -allow_should_fail -allow_dead_code pred_ctor_infer_targs.rs
  begin_sequential
  cd unverified
    cd platform
-@@ -33,6 +39,11 @@ popd
+@@ -33,6 +40,11 @@ popd
  verifast -ignore_ref_creation -allow_assume nonnull.rs
  verifast -skip_specless_fns nonnull_into.rs
  cd purely_unsafe
