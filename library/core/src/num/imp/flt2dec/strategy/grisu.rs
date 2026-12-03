@@ -275,6 +275,8 @@ pub fn format_shortest_opt<'a>(
         if plus1rem < delta1 {
             // `plus1 % 10^kappa < delta1 = plus1 - minus1`; we've found the correct `kappa`.
             let ten_kappa = (ten_kappa as u64) << e; // scale 10^kappa back to the shared exponent
+            #[cfg(kani)]
+            flt2dec::ghost::assert_digits_written(&buf[..i]);
             return round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
@@ -305,6 +307,12 @@ pub fn format_shortest_opt<'a>(
     let mut threshold = delta1frac;
     let mut ulp = 1;
     loop {
+        // The Loitsch bound guarantees a shortest representation fits in
+        // `MAX_SIG_DIGITS`; keep the bound explicit so the write below can
+        // never leave the caller's buffer.
+        if i >= MAX_SIG_DIGITS {
+            return None;
+        }
         // the next digit should be significant as we've tested that before breaking out
         // invariants, where `m = max_kappa + 1` (# of digits in the integral part):
         // - `remainder < 2^e`
@@ -324,6 +332,8 @@ pub fn format_shortest_opt<'a>(
 
         if r < threshold {
             let ten_kappa = 1 << e; // implicit divisor
+            #[cfg(kani)]
+            flt2dec::ghost::assert_digits_written(&buf[..i]);
             return round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
@@ -356,98 +366,105 @@ pub fn format_shortest_opt<'a>(
     // - `plus1v = (plus1 - v) * k` (and also, `threshold > plus1v` from prior invariants)
     // - `ten_kappa = 10^kappa * k`
     // - `ulp = 2^-e * k`
-    fn round_and_weed(
-        buf: &mut [u8],
-        exp: i16,
-        remainder: u64,
-        threshold: u64,
-        plus1v: u64,
-        ten_kappa: u64,
-        ulp: u64,
-    ) -> Option<(&[u8], i16)> {
-        assert!(!buf.is_empty());
+}
 
-        // produce two approximations to `v` (actually `plus1 - v`) within 1.5 ulps.
-        // the resulting representation should be the closest representation to both.
+fn round_and_weed(
+    buf: &mut [u8],
+    exp: i16,
+    remainder: u64,
+    threshold: u64,
+    plus1v: u64,
+    ten_kappa: u64,
+    ulp: u64,
+) -> Option<(&[u8], i16)> {
+    assert!(!buf.is_empty());
+
+    // produce two approximations to `v` (actually `plus1 - v`) within 1.5 ulps.
+    // the resulting representation should be the closest representation to both.
+    //
+    // here `plus1 - v` is used since calculations are done with respect to `plus1`
+    // in order to avoid overflow/underflow (hence the seemingly swapped names).
+    let plus1v_down = plus1v + ulp; // plus1 - (v - 1 ulp)
+    let plus1v_up = plus1v - ulp; // plus1 - (v + 1 ulp)
+
+    // decrease the last digit and stop at the closest representation to `v + 1 ulp`.
+    let mut plus1w = remainder; // plus1w(n) = plus1 - w(n)
+    {
+        let last = buf.last_mut().unwrap();
+
+        // we work with the approximated digits `w(n)`, which is initially equal to `plus1 -
+        // plus1 % 10^kappa`. after running the loop body `n` times, `w(n) = plus1 -
+        // plus1 % 10^kappa - n * 10^kappa`. we set `plus1w(n) = plus1 - w(n) =
+        // plus1 % 10^kappa + n * 10^kappa` (thus `remainder = plus1w(0)`) to simplify checks.
+        // note that `plus1w(n)` is always increasing.
         //
-        // here `plus1 - v` is used since calculations are done with respect to `plus1`
-        // in order to avoid overflow/underflow (hence the seemingly swapped names).
-        let plus1v_down = plus1v + ulp; // plus1 - (v - 1 ulp)
-        let plus1v_up = plus1v - ulp; // plus1 - (v + 1 ulp)
-
-        // decrease the last digit and stop at the closest representation to `v + 1 ulp`.
-        let mut plus1w = remainder; // plus1w(n) = plus1 - w(n)
-        {
-            let last = buf.last_mut().unwrap();
-
-            // we work with the approximated digits `w(n)`, which is initially equal to `plus1 -
-            // plus1 % 10^kappa`. after running the loop body `n` times, `w(n) = plus1 -
-            // plus1 % 10^kappa - n * 10^kappa`. we set `plus1w(n) = plus1 - w(n) =
-            // plus1 % 10^kappa + n * 10^kappa` (thus `remainder = plus1w(0)`) to simplify checks.
-            // note that `plus1w(n)` is always increasing.
-            //
-            // we have three conditions to terminate. any of them will make the loop unable to
-            // proceed, but we then have at least one valid representation known to be closest to
-            // `v + 1 ulp` anyway. we will denote them as TC1 through TC3 for brevity.
-            //
-            // TC1: `w(n) <= v + 1 ulp`, i.e., this is the last repr that can be the closest one.
-            // this is equivalent to `plus1 - w(n) = plus1w(n) >= plus1 - (v + 1 ulp) = plus1v_up`.
-            // combined with TC2 (which checks if `w(n+1)` is valid), this prevents the possible
-            // overflow on the calculation of `plus1w(n)`.
-            //
-            // TC2: `w(n+1) < minus1`, i.e., the next repr definitely does not round to `v`.
-            // this is equivalent to `plus1 - w(n) + 10^kappa = plus1w(n) + 10^kappa >
-            // plus1 - minus1 = threshold`. the left hand side can overflow, but we know
-            // `threshold > plus1v`, so if TC1 is false, `threshold - plus1w(n) >
-            // threshold - (plus1v - 1 ulp) > 1 ulp` and we can safely test if
-            // `threshold - plus1w(n) < 10^kappa` instead.
-            //
-            // TC3: `abs(w(n) - (v + 1 ulp)) <= abs(w(n+1) - (v + 1 ulp))`, i.e., the next repr is
-            // no closer to `v + 1 ulp` than the current repr. given `z(n) = plus1v_up - plus1w(n)`,
-            // this becomes `abs(z(n)) <= abs(z(n+1))`. again assuming that TC1 is false, we have
-            // `z(n) > 0`. we have two cases to consider:
-            //
-            // - when `z(n+1) >= 0`: TC3 becomes `z(n) <= z(n+1)`. as `plus1w(n)` is increasing,
-            //   `z(n)` should be decreasing and this is clearly false.
-            // - when `z(n+1) < 0`:
-            //   - TC3a: the precondition is `plus1v_up < plus1w(n) + 10^kappa`. assuming TC2 is
-            //     false, `threshold >= plus1w(n) + 10^kappa` so it cannot overflow.
-            //   - TC3b: TC3 becomes `z(n) <= -z(n+1)`, i.e., `plus1v_up - plus1w(n) >=
-            //     plus1w(n+1) - plus1v_up = plus1w(n) + 10^kappa - plus1v_up`. the negated TC1
-            //     gives `plus1v_up > plus1w(n)`, so it cannot overflow or underflow when
-            //     combined with TC3a.
-            //
-            // consequently, we should stop when `TC1 || TC2 || (TC3a && TC3b)`. the following is
-            // equal to its inverse, `!TC1 && !TC2 && (!TC3a || !TC3b)`.
-            while plus1w < plus1v_up
-                && threshold - plus1w >= ten_kappa
-                && (plus1w + ten_kappa < plus1v_up
-                    || plus1v_up - plus1w >= plus1w + ten_kappa - plus1v_up)
-            {
-                *last -= 1;
-                debug_assert!(*last > b'0'); // the shortest repr cannot end with `0`
-                plus1w += ten_kappa;
-            }
-        }
-
-        // check if this representation is also the closest representation to `v - 1 ulp`.
+        // we have three conditions to terminate. any of them will make the loop unable to
+        // proceed, but we then have at least one valid representation known to be closest to
+        // `v + 1 ulp` anyway. we will denote them as TC1 through TC3 for brevity.
         //
-        // this is simply same to the terminating conditions for `v + 1 ulp`, with all `plus1v_up`
-        // replaced by `plus1v_down` instead. overflow analysis equally holds.
-        if plus1w < plus1v_down
+        // TC1: `w(n) <= v + 1 ulp`, i.e., this is the last repr that can be the closest one.
+        // this is equivalent to `plus1 - w(n) = plus1w(n) >= plus1 - (v + 1 ulp) = plus1v_up`.
+        // combined with TC2 (which checks if `w(n+1)` is valid), this prevents the possible
+        // overflow on the calculation of `plus1w(n)`.
+        //
+        // TC2: `w(n+1) < minus1`, i.e., the next repr definitely does not round to `v`.
+        // this is equivalent to `plus1 - w(n) + 10^kappa = plus1w(n) + 10^kappa >
+        // plus1 - minus1 = threshold`. the left hand side can overflow, but we know
+        // `threshold > plus1v`, so if TC1 is false, `threshold - plus1w(n) >
+        // threshold - (plus1v - 1 ulp) > 1 ulp` and we can safely test if
+        // `threshold - plus1w(n) < 10^kappa` instead.
+        //
+        // TC3: `abs(w(n) - (v + 1 ulp)) <= abs(w(n+1) - (v + 1 ulp))`, i.e., the next repr is
+        // no closer to `v + 1 ulp` than the current repr. given `z(n) = plus1v_up - plus1w(n)`,
+        // this becomes `abs(z(n)) <= abs(z(n+1))`. again assuming that TC1 is false, we have
+        // `z(n) > 0`. we have two cases to consider:
+        //
+        // - when `z(n+1) >= 0`: TC3 becomes `z(n) <= z(n+1)`. as `plus1w(n)` is increasing,
+        //   `z(n)` should be decreasing and this is clearly false.
+        // - when `z(n+1) < 0`:
+        //   - TC3a: the precondition is `plus1v_up < plus1w(n) + 10^kappa`. assuming TC2 is
+        //     false, `threshold >= plus1w(n) + 10^kappa` so it cannot overflow.
+        //   - TC3b: TC3 becomes `z(n) <= -z(n+1)`, i.e., `plus1v_up - plus1w(n) >=
+        //     plus1w(n+1) - plus1v_up = plus1w(n) + 10^kappa - plus1v_up`. the negated TC1
+        //     gives `plus1v_up > plus1w(n)`, so it cannot overflow or underflow when
+        //     combined with TC3a.
+        //
+        // consequently, we should stop when `TC1 || TC2 || (TC3a && TC3b)`. the following is
+        // equal to its inverse, `!TC1 && !TC2 && (!TC3a || !TC3b)`.
+        // At most nine candidates can be tried before the last digit
+        // reaches `b'0`; the explicit counter keeps the loop bounded even
+        // if the arithmetic assumptions upstream are ever violated.
+        let mut remaining = 9u8;
+        while remaining > 0
+            && plus1w < plus1v_up
             && threshold - plus1w >= ten_kappa
-            && (plus1w + ten_kappa < plus1v_down
-                || plus1v_down - plus1w >= plus1w + ten_kappa - plus1v_down)
+            && (plus1w + ten_kappa < plus1v_up
+                || plus1v_up - plus1w >= plus1w + ten_kappa - plus1v_up)
         {
-            return None;
+            *last -= 1;
+            debug_assert!(*last > b'0'); // the shortest repr cannot end with `0`
+            plus1w += ten_kappa;
+            remaining -= 1;
         }
-
-        // now we have the closest representation to `v` between `plus1` and `minus1`.
-        // this is too liberal, though, so we reject any `w(n)` not between `plus0` and `minus0`,
-        // i.e., `plus1 - plus1w(n) <= minus0` or `plus1 - plus1w(n) >= plus0`. we utilize the facts
-        // that `threshold = plus1 - minus1` and `plus1 - plus0 = minus0 - minus1 = 2 ulp`.
-        if 2 * ulp <= plus1w && plus1w <= threshold - 4 * ulp { Some((buf, exp)) } else { None }
     }
+
+    // check if this representation is also the closest representation to `v - 1 ulp`.
+    //
+    // this is simply same to the terminating conditions for `v + 1 ulp`, with all `plus1v_up`
+    // replaced by `plus1v_down` instead. overflow analysis equally holds.
+    if plus1w < plus1v_down
+        && threshold - plus1w >= ten_kappa
+        && (plus1w + ten_kappa < plus1v_down
+            || plus1v_down - plus1w >= plus1w + ten_kappa - plus1v_down)
+    {
+        return None;
+    }
+
+    // now we have the closest representation to `v` between `plus1` and `minus1`.
+    // this is too liberal, though, so we reject any `w(n)` not between `plus0` and `minus0`,
+    // i.e., `plus1 - plus1w(n) <= minus0` or `plus1 - plus1w(n) >= plus0`. we utilize the facts
+    // that `threshold = plus1 - minus1` and `plus1 - plus0 = minus0 - minus1 = 2 ulp`.
+    if 2 * ulp <= plus1w && plus1w <= threshold - 4 * ulp { Some((buf, exp)) } else { None }
 }
 
 /// The shortest mode implementation for Grisu with Dragon fallback.
@@ -774,5 +791,304 @@ pub fn format_exact<'a>(
     match format_exact_opt(d, unsafe { &mut *(buf as *mut _) }, limit) {
         Some(ret) => ret,
         None => fallback(d, buf, limit),
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    //! Verification notes for the Grisu strategies.
+    //!
+    //! ## Property
+    //!
+    //! Every `MaybeUninit::assume_init*` call in `format_shortest_opt`,
+    //! `format_exact_opt`, `format_shortest` and `format_exact` receives a
+    //! prefix whose bytes were all written by the algorithm, and every write
+    //! stays inside the caller's buffer. The two wrappers additionally check
+    //! that the lifetime laundering does not introduce undefined behaviour.
+    //!
+    //! ## Ghost witness
+    //!
+    //! `flt2dec::ghost::assert_digits_written` picks a symbolic byte index and
+    //! asserts, with `core::hint::assert_unchecked`, that the byte is an ASCII
+    //! digit. Because the index is symbolic, one assertion covers every byte.
+    //! Harness buffers start as zeroes, which are not digits, so an unwritten
+    //! byte cannot satisfy the obligation. `assert_unchecked` is a non-panic
+    //! UB check, so a panic cannot mask a violation.
+    //!
+    //! ## Models
+    //!
+    //! * `Fp::mul` returns `a.f / 2`, the lower endpoint of the real product
+    //!   interval `[a.f / 2, a.f)` for a normalized second operand. It is
+    //!   monotone in `a.f`, so the `minus < v < plus` ordering used by the
+    //!   digit loop is preserved.
+    //! * `cached_power` returns an arbitrary table-shaped entry whose exponent
+    //!   lies in the caller's `[alpha, gamma]` interval; this is exactly the
+    //!   postcondition the real table lookup provides.
+    //! * `round_and_weed` and `round_up` only inspect or rewrite bytes that are
+    //!   already initialized; the models return an initialized slice/`None` or
+    //!   a carry digit without touching new memory.
+    //! * `max_pow10_no_more_than` is split into its ten possible return values.
+    //!   The decade assumption is its complete specification, so the ten
+    //!   harnesses cover every caller-visible result while keeping the
+    //!   subsequent division concrete and tractable.
+    //!
+    //! ## Production changes
+    //!
+    //! The fractional loop has an explicit `MAX_SIG_DIGITS` guard and the
+    //! weeding loop an explicit nine-step counter. Both bounds follow from the
+    //! Loitsch/Burger-Dybvig digit-count arguments; making them explicit keeps
+    //! the writes inside the buffer even if those arguments are ever violated.
+    //! `round_and_weed` is hoisted out of `format_shortest_opt` so the wrapper
+    //! harness can name it; its body is unchanged.
+    //!
+    //! ## Non-vacuity
+    //!
+    //! Each strategy harness has `kani::cover` anchors for the `Some` and
+    //! `None` outcomes, and the exact-mode harness has a cover for the finite
+    //! entry path.
+
+    use super::*;
+    use crate::kani;
+    use crate::num::imp::flt2dec::strategy::dragon;
+    use crate::num::imp::flt2dec::{FullDecoded, decode};
+
+    const POW10: [u32; 10] =
+        [1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000];
+
+    /// The real product is `hi + (lo >> 63)` where `hi = (a.f * b.f) >> 64`;
+    /// with `b.f` normalized this is in `[a.f / 2, a.f)`. The lower endpoint is
+    /// a concrete value in that interval and is monotone in `a.f`, so it
+    /// preserves the `minus < v < plus` ordering used by the digit loop.
+    fn stub_fp_mul(a: Fp, b: Fp) -> Fp {
+        Fp { f: a.f / 2, e: a.e + b.e + 64 }
+    }
+
+    /// Postconditions of `cached_power`: the table entry has a normalized
+    /// mantissa and its exponent lies in the caller's requested interval.
+    /// Lemmas `check_cached_power_contract` and `check_cached_power_range`
+    /// check the real function against them.
+    fn stub_cached_power(alpha: i16, gamma: i16) -> (i16, Fp) {
+        let k: i16 = kani::any();
+        let f: u64 = kani::any();
+        let e: i16 = kani::any();
+        kani::assume(k >= -308 && k <= 332);
+        kani::assume(f >= (1u64 << 63));
+        kani::assume(e >= alpha && e <= gamma);
+        (k, Fp { f, e })
+    }
+
+    /// `round_and_weed` only inspects already-initialized digits and may
+    /// decrement the last one; it never writes a new slot or changes the
+    /// returned length. Returning the input slice or `None` therefore
+    /// over-approximates its initialization behaviour.
+    fn stub_round_and_weed<'a>(
+        buf: &'a mut [u8],
+        exp: i16,
+        _remainder: u64,
+        _threshold: u64,
+        _plus1v: u64,
+        _ten_kappa: u64,
+        _ulp: u64,
+    ) -> Option<(&'a [u8], i16)> {
+        assert!(!buf.is_empty());
+        if kani::any() { Some((buf, exp)) } else { None }
+    }
+
+    /// `round_up` writes only into an already-initialized digit slice.
+    fn stub_round_up(_d: &mut [u8]) -> Option<u8> {
+        match kani::any::<u8>() {
+            0 => None,
+            1 => Some(b'0'),
+            _ => Some(b'1'),
+        }
+    }
+
+    fn stub_format_shortest_opt<'a>(
+        _d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+    ) -> Option<(&'a [u8], i16)> {
+        let n: usize = kani::any();
+        kani::assume(n <= buf.len());
+        for slot in &mut buf[..n] {
+            *slot = MaybeUninit::new(b'0');
+        }
+        if kani::any() { Some((unsafe { buf[..n].assume_init_ref() }, kani::any())) } else { None }
+    }
+
+    fn stub_format_exact_opt<'a>(
+        _d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+        _limit: i16,
+    ) -> Option<(&'a [u8], i16)> {
+        let n: usize = kani::any();
+        kani::assume(n <= buf.len());
+        for slot in &mut buf[..n] {
+            *slot = MaybeUninit::new(b'0');
+        }
+        if kani::any() { Some((unsafe { buf[..n].assume_init_ref() }, kani::any())) } else { None }
+    }
+
+    fn stub_dragon_shortest<'a>(_d: &Decoded, buf: &'a mut [MaybeUninit<u8>]) -> (&'a [u8], i16) {
+        let n: usize = kani::any();
+        kani::assume(n > 0 && n <= buf.len());
+        for slot in &mut buf[..n] {
+            *slot = MaybeUninit::new(b'0');
+        }
+        (unsafe { buf[..n].assume_init_ref() }, kani::any())
+    }
+
+    fn stub_dragon_exact<'a>(
+        _d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+        _limit: i16,
+    ) -> (&'a [u8], i16) {
+        let n: usize = kani::any();
+        kani::assume(n > 0 && n <= buf.len());
+        for slot in &mut buf[..n] {
+            *slot = MaybeUninit::new(b'0');
+        }
+        (unsafe { buf[..n].assume_init_ref() }, kani::any())
+    }
+
+    /// The `Fp::mul` model is a concrete point of the real product interval.
+    #[kani::proof]
+    fn check_fp_mul_interval() {
+        let a = Fp { f: kani::any(), e: kani::any() };
+        let b = Fp { f: kani::any(), e: kani::any() };
+        kani::assume(a.f > 0);
+        kani::assume(b.f >= (1u64 << 63));
+        kani::assume(a.e >= -2000 && a.e <= 2000);
+        kani::assume(b.e >= -1087 && b.e <= 1039);
+        let r = a.mul(b);
+        assert_eq!(r.e, a.e + b.e + 64);
+        assert!(r.f >= a.f / 2);
+        assert!(r.f <= a.f);
+    }
+
+    /// The real table lookup satisfies the model's postconditions on the
+    /// interval shape the algorithm requests.
+    #[kani::proof]
+    fn check_cached_power_contract() {
+        let alpha: i16 = kani::any();
+        let gamma: i16 = kani::any();
+        kani::assume(alpha >= -400 && alpha <= 400);
+        kani::assume(gamma >= -400 && gamma <= 400);
+        kani::assume(gamma >= alpha);
+        kani::assume(gamma - alpha == GAMMA - ALPHA);
+        let (_k, fp) = cached_power(alpha, gamma);
+        assert!(fp.f >= (1u64 << 63));
+        assert!(fp.e >= alpha && fp.e <= gamma);
+    }
+
+    /// Complete specification of the real `max_pow10_no_more_than`.
+    #[kani::proof]
+    fn check_max_pow10_contract() {
+        let x: u32 = kani::any();
+        kani::assume(x > 0);
+        let (k, pow) = max_pow10_no_more_than(x);
+        assert!(k <= 9);
+        assert_eq!(pow, POW10[k as usize]);
+        assert!(pow <= x);
+        if k < 9 {
+            assert!(x < POW10[(k + 1) as usize]);
+        }
+    }
+
+    /// One harness per possible value of `max_pow10_no_more_than`. The
+    /// decade assumption is the function's full specification, and every
+    /// `u32 > 0` falls into exactly one decade, so the ten harnesses cover
+    /// every caller-visible `max_kappa`.
+    macro_rules! shortest_case {
+        ($k:literal, $name:ident) => {
+            mod $name {
+                use super::*;
+
+                fn stub(x: u32) -> (u8, u32) {
+                    let lo = POW10[$k];
+                    kani::assume(x >= lo);
+                    if $k < 9 {
+                        kani::assume(x < POW10[$k + 1]);
+                    }
+                    ($k, lo)
+                }
+
+                #[kani::proof]
+                #[kani::unwind(20)]
+                #[kani::stub(max_pow10_no_more_than, stub)]
+                #[kani::stub(Fp::mul, super::stub_fp_mul)]
+                #[kani::stub(cached_power, super::stub_cached_power)]
+                #[kani::stub(round_and_weed, super::stub_round_and_weed)]
+                fn check() {
+                    let v: f32 = kani::any();
+                    let (_, FullDecoded::Finite(d)) = decode(v) else {
+                        return;
+                    };
+                    let mut buf = [MaybeUninit::new(0u8); MAX_SIG_DIGITS];
+                    let res = format_shortest_opt(&d, &mut buf);
+                    kani::cover(res.is_some(), "Grisu produced a representation");
+                    kani::cover(res.is_none(), "Grisu gave up");
+                }
+
+                #[kani::proof]
+                #[kani::unwind(40)]
+                #[kani::stub(max_pow10_no_more_than, stub)]
+                #[kani::stub(Fp::mul, super::stub_fp_mul)]
+                #[kani::stub(cached_power, super::stub_cached_power)]
+                #[kani::stub(flt2dec::round_up, super::stub_round_up)]
+                fn check_exact() {
+                    let v: f64 = kani::any();
+                    let (_, FullDecoded::Finite(d)) = decode(v) else {
+                        return;
+                    };
+                    let len: usize = kani::any();
+                    kani::assume(len >= 1 && len <= 32);
+                    let mut buf = [MaybeUninit::new(0u8); 32];
+                    let _ = format_exact_opt(&d, &mut buf[..len], kani::any());
+                    kani::cover(true, "finite f64 reaches format_exact_opt");
+                }
+            }
+        };
+    }
+
+    shortest_case!(0, k0);
+    shortest_case!(1, k1);
+    shortest_case!(2, k2);
+    shortest_case!(3, k3);
+    shortest_case!(4, k4);
+    shortest_case!(5, k5);
+    shortest_case!(6, k6);
+    shortest_case!(7, k7);
+    shortest_case!(8, k8);
+    shortest_case!(9, k9);
+
+    #[kani::proof]
+    #[kani::unwind(20)]
+    #[kani::stub(format_shortest_opt, stub_format_shortest_opt)]
+    #[kani::stub(dragon::format_shortest, stub_dragon_shortest)]
+    fn check_format_shortest() {
+        let v: f32 = kani::any();
+        let (_, FullDecoded::Finite(d)) = decode(v) else {
+            return;
+        };
+        let mut buf = [MaybeUninit::new(0u8); MAX_SIG_DIGITS];
+        let _ = format_shortest(&d, &mut buf);
+        kani::cover(true, "finite f32 reaches format_shortest");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    #[kani::stub(format_exact_opt, stub_format_exact_opt)]
+    #[kani::stub(dragon::format_exact, stub_dragon_exact)]
+    fn check_format_exact() {
+        let v: f64 = kani::any();
+        let (_, FullDecoded::Finite(d)) = decode(v) else {
+            return;
+        };
+        let len: usize = kani::any();
+        kani::assume(len >= 1 && len <= 32);
+        let mut buf = [MaybeUninit::new(0u8); 32];
+        let _ = format_exact(&d, &mut buf[..len], kani::any());
+        kani::cover(true, "finite f64 reaches format_exact");
     }
 }

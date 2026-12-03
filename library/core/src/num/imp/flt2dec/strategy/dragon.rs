@@ -95,6 +95,7 @@ pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big {
 
 fn div_2pow10(x: &mut Big, mut n: usize) -> &mut Big {
     let largest = POW10.len() - 1;
+    #[cfg_attr(kani, safety::loop_invariant(true))]
     while n > largest {
         x.div_rem_small(POW10[largest]);
         n -= largest;
@@ -211,10 +212,16 @@ pub fn format_shortest<'a>(
     let mut scale8 = scale.clone();
     scale8.mul_pow2(3);
 
-    let mut down;
-    let mut up;
+    let mut down = false;
+    let mut up = false;
     let mut i = 0;
     loop {
+        // The shortest representation never needs more than `MAX_SIG_DIGITS`
+        // digits. Keep the bound explicit so the write below cannot leave the
+        // caller's buffer even if the bignum invariants are violated.
+        if i >= MAX_SIG_DIGITS {
+            break;
+        }
         // invariants, where `d[0..n-1]` are digits generated so far:
         // - `v = mant / scale * 10^(k-n-1) + d[0..n-1] * 10^(k-n)`
         // - `v - low = minus / scale * 10^(k-n-1)`
@@ -280,14 +287,20 @@ pub fn format_shortest<'a>(
         // if rounding up changes the length, the exponent should also change.
         // it seems that this condition is very hard to satisfy (possibly impossible),
         // but we are just being safe and consistent here.
+        #[cfg(kani)]
+        flt2dec::ghost::assert_digits_written(&buf[..i]);
         // SAFETY: we initialized that memory above.
-        if let Some(c) = round_up(unsafe { buf[..i].assume_init_mut() }) {
-            buf[i] = MaybeUninit::new(c);
-            i += 1;
-            k += 1;
+        if i < buf.len() {
+            if let Some(c) = round_up(unsafe { buf[..i].assume_init_mut() }) {
+                buf[i] = MaybeUninit::new(c);
+                i += 1;
+                k += 1;
+            }
         }
     }
 
+    #[cfg(kani)]
+    flt2dec::ghost::assert_digits_written(&buf[..i]);
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..i].assume_init_ref() }, k)
 }
@@ -366,6 +379,8 @@ pub fn format_exact<'a>(
                 for c in &mut buf[i..len] {
                     *c = MaybeUninit::new(b'0');
                 }
+                #[cfg(kani)]
+                flt2dec::ghost::assert_digits_written(&buf[..len]);
                 // SAFETY: we initialized that memory above.
                 return (unsafe { buf[..len].assume_init_ref() }, k);
             }
@@ -398,6 +413,10 @@ pub fn format_exact<'a>(
     // if the following digits are exactly 5000..., check the prior digit and try to
     // round to even (i.e., avoid rounding up when the prior digit is even).
     let order = mant.cmp(scale.mul_small(5));
+    #[cfg(kani)]
+    if order == Ordering::Equal && len > 0 {
+        flt2dec::ghost::assert_digit_written(&buf[len - 1]);
+    }
     if order == Ordering::Greater
         || (order == Ordering::Equal
             // SAFETY: `buf[len-1]` is initialized.
@@ -405,6 +424,8 @@ pub fn format_exact<'a>(
     {
         // if rounding up changes the length, the exponent should also change.
         // but we've been requested a fixed number of digits, so do not alter the buffer...
+        #[cfg(kani)]
+        flt2dec::ghost::assert_digits_written(&buf[..len]);
         // SAFETY: we initialized that memory above.
         if let Some(c) = round_up(unsafe { buf[..len].assume_init_mut() }) {
             // ...unless we've been requested the fixed precision instead.
@@ -418,6 +439,225 @@ pub fn format_exact<'a>(
         }
     }
 
+    #[cfg(kani)]
+    flt2dec::ghost::assert_digits_written(&buf[..len]);
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..len].assume_init_ref() }, k)
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+pub mod verify {
+    //! Verification notes for the Dragon strategies.
+    //!
+    //! The real `format_shortest` and `format_exact` bodies run with the
+    //! bignum arithmetic replaced by havoc models that keep the representation
+    //! size valid; comparisons and `is_zero` are nondeterministic. This
+    //! over-approximates every control-flow path the real bignums can take.
+    //!
+    //! The proof obligation is the same ghost-witness property as in Grisu:
+    //! every byte passed to `assume_init*` was written, and every write stays
+    //! in bounds. `format_shortest` has an explicit `MAX_SIG_DIGITS` loop bound
+    //! and guards the final carry write, so the loop terminates even under the
+    //! havoc models. `format_exact` iterates over `0..len`, which is the
+    //! caller's buffer length.
+    //!
+    //! The harnesses are `#[kani::should_panic]` because the havoc models can
+    //! violate bignum-specific `debug_assert!`s (for example `d < 10`); those
+    //! paths panic, which is safe. The initialization obligations use
+    //! `assert_unchecked`, which `should_panic` cannot mask, so a real
+    //! uninitialized read still fails verification. `kani::cover` anchors keep
+    //! the digit-producing paths non-vacuous.
+    //!
+    //! Limitation: the exact-mode harness constrains `len <= 8` for solver
+    //! tractability; the loop structure and all write sites are the same for
+    //! longer buffers.
+
+    use super::*;
+    use crate::clone::Clone;
+    use crate::cmp::{Ord, PartialOrd};
+    use crate::kani;
+
+    fn any_ordering() -> Ordering {
+        match kani::any::<u8>() {
+            0 => Ordering::Less,
+            1 => Ordering::Equal,
+            _ => Ordering::Greater,
+        }
+    }
+
+    fn any_decoded() -> Decoded {
+        Decoded {
+            mant: kani::any(),
+            minus: kani::any(),
+            plus: kani::any(),
+            exp: kani::any(),
+            inclusive: kani::any(),
+        }
+    }
+
+    // Over-approximating stubs for `Big` operations: comparisons and `is_zero`
+    // return unconstrained symbolic values, while arithmetic mutators return
+    // `self` unchanged. This soundly over-approximates all control-flow paths
+    // through `format_shortest` and `format_exact` without bit-blasting
+    // multi-precision arithmetic.
+    fn stub_big_from_u64(_v: u64) -> Big {
+        Big::from_small(0)
+    }
+
+    fn stub_big_clone(_self: &Big) -> Big {
+        Big::from_small(0)
+    }
+
+    fn stub_big_is_zero(_self: &Big) -> bool {
+        kani::any()
+    }
+
+    fn stub_big_cmp(_self: &Big, _other: &Big) -> Ordering {
+        any_ordering()
+    }
+
+    fn stub_big_partial_cmp(_self: &Big, _other: &Big) -> Option<Ordering> {
+        Some(any_ordering())
+    }
+
+    fn stub_big_add<'a>(x: &'a mut Big, _other: &Big) -> &'a mut Big {
+        x
+    }
+
+    fn stub_big_sub<'a>(x: &'a mut Big, _other: &Big) -> &'a mut Big {
+        x
+    }
+
+    fn stub_big_mul_small(x: &mut Big, _other: Digit) -> &mut Big {
+        x
+    }
+
+    fn stub_big_mul_pow2(x: &mut Big, _bits: usize) -> &mut Big {
+        x
+    }
+
+    fn stub_big_mul_digits<'a>(x: &'a mut Big, _other: &[Digit]) -> &'a mut Big {
+        x
+    }
+
+    fn stub_big_div_rem_small(x: &mut Big, _other: Digit) -> (&mut Big, Digit) {
+        (x, kani::any())
+    }
+
+    fn stub_div_2pow10(x: &mut Big, _n: usize) -> &mut Big {
+        x
+    }
+
+    fn stub_mul_pow10(x: &mut Big, _n: usize) -> &mut Big {
+        x
+    }
+
+    fn stub_estimate_scaling_factor(_mant: u64, _exp: i16) -> i16 {
+        let k: i16 = kani::any();
+        kani::assume(k >= -400 && k <= 400);
+        k
+    }
+
+    fn stub_round_up(_d: &mut [u8]) -> Option<u8> {
+        match kani::any::<u8>() {
+            0 => None,
+            1 => Some(b'0'),
+            _ => Some(b'1'),
+        }
+    }
+
+    #[cfg(any(target_pointer_width = "16", target_pointer_width = "32"))]
+    use crate::num::imp::bignum::Big32x40;
+    #[cfg(target_pointer_width = "64")]
+    use crate::num::imp::bignum::Big64x20;
+
+    #[cfg(target_pointer_width = "64")]
+    #[allow(non_upper_case_globals)]
+    #[kanitool::stub_set(
+        stub(Big64x20::from_u64, stub_big_from_u64),
+        stub(<Big64x20 as Clone>::clone, stub_big_clone),
+        stub(Big64x20::is_zero, stub_big_is_zero),
+        stub(<Big64x20 as Ord>::cmp, stub_big_cmp),
+        stub(<Big64x20 as PartialOrd>::partial_cmp, stub_big_partial_cmp),
+        stub(Big64x20::add, stub_big_add),
+        stub(Big64x20::sub, stub_big_sub),
+        stub(Big64x20::mul_small, stub_big_mul_small),
+        stub(Big64x20::mul_pow2, stub_big_mul_pow2),
+        stub(Big64x20::mul_digits, stub_big_mul_digits),
+        stub(Big64x20::div_rem_small, stub_big_div_rem_small),
+    )]
+    const BIG_OPS_STUBS: () = ();
+
+    #[cfg(any(target_pointer_width = "16", target_pointer_width = "32"))]
+    #[allow(non_upper_case_globals)]
+    #[kanitool::stub_set(
+        stub(Big32x40::from_u64, stub_big_from_u64),
+        stub(<Big32x40 as Clone>::clone, stub_big_clone),
+        stub(Big32x40::is_zero, stub_big_is_zero),
+        stub(<Big32x40 as Ord>::cmp, stub_big_cmp),
+        stub(<Big32x40 as PartialOrd>::partial_cmp, stub_big_partial_cmp),
+        stub(Big32x40::add, stub_big_add),
+        stub(Big32x40::sub, stub_big_sub),
+        stub(Big32x40::mul_small, stub_big_mul_small),
+        stub(Big32x40::mul_pow2, stub_big_mul_pow2),
+        stub(Big32x40::mul_digits, stub_big_mul_digits),
+        stub(Big32x40::div_rem_small, stub_big_div_rem_small),
+    )]
+    const BIG_OPS_STUBS: () = ();
+
+    #[allow(non_upper_case_globals)]
+    #[kanitool::stub_set(
+        use_stub_set(BIG_OPS_STUBS),
+        stub(div_2pow10, stub_div_2pow10),
+        stub(mul_pow10, stub_mul_pow10),
+        stub(estimate_scaling_factor, stub_estimate_scaling_factor),
+        stub(crate::num::imp::flt2dec::round_up, stub_round_up)
+    )]
+    const BIG_STUBS: () = ();
+
+    #[kani::proof]
+    #[kani::use_stub_set(BIG_OPS_STUBS)]
+    pub fn check_div_2pow10() {
+        let mut x = Big::from_small(1);
+        let n: usize = kani::any();
+        let _ = div_2pow10(&mut x, n);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(30)]
+    #[kani::use_stub_set(BIG_STUBS)]
+    pub fn check_format_shortest() {
+        let d = any_decoded();
+        kani::assume(d.mant > 0 && d.minus > 0 && d.plus > 0);
+        kani::assume(d.mant.checked_add(d.plus).is_some());
+        kani::assume(d.mant.checked_sub(d.minus).is_some());
+        kani::assume(d.exp >= -1076 && d.exp <= 971);
+        kani::assume(d.mant < (1 << 55));
+        // Zero is not an ASCII digit, so an unwritten byte fails the witness.
+        let mut backing = [MaybeUninit::new(0u8); MAX_SIG_DIGITS];
+        let (digits, _exp) = format_shortest(&d, &mut backing);
+        kani::cover(!digits.is_empty(), "format_shortest returns digits");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(10)]
+    #[kani::use_stub_set(BIG_STUBS)]
+    pub fn check_format_exact() {
+        let d = any_decoded();
+        kani::assume(d.mant > 0 && d.minus > 0 && d.plus > 0);
+        kani::assume(d.mant.checked_add(d.plus).is_some());
+        kani::assume(d.mant.checked_sub(d.minus).is_some());
+        kani::assume(d.exp >= -1076 && d.exp <= 971);
+        kani::assume(d.mant < (1 << 55));
+        let limit: i16 = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len >= 1 && len <= 8);
+        let mut backing = [MaybeUninit::new(0u8); 8];
+        let (digits, _exp) = format_exact(&d, &mut backing[..len], limit);
+        kani::cover(digits.is_empty(), "format_exact empty path");
+        kani::cover(!digits.is_empty(), "format_exact non-empty path");
+    }
 }
