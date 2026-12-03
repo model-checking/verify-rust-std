@@ -951,6 +951,50 @@ mod verify {
         (unsafe { buf[..n].assume_init_ref() }, kani::any())
     }
 
+    /// The `Fp::mul` model is a concrete point of the real product interval.
+    #[kani::proof]
+    fn check_fp_mul_interval() {
+        let a = Fp { f: kani::any(), e: kani::any() };
+        let b = Fp { f: kani::any(), e: kani::any() };
+        kani::assume(a.f > 0);
+        kani::assume(b.f >= (1u64 << 63));
+        kani::assume(a.e >= -2000 && a.e <= 2000);
+        kani::assume(b.e >= -1087 && b.e <= 1039);
+        let r = a.mul(b);
+        assert_eq!(r.e, a.e + b.e + 64);
+        assert!(r.f >= a.f / 2);
+        assert!(r.f <= a.f);
+    }
+
+    /// The real table lookup satisfies the model's postconditions on the
+    /// interval shape the algorithm requests.
+    #[kani::proof]
+    fn check_cached_power_contract() {
+        let alpha: i16 = kani::any();
+        let gamma: i16 = kani::any();
+        kani::assume(alpha >= -400 && alpha <= 400);
+        kani::assume(gamma >= -400 && gamma <= 400);
+        kani::assume(gamma >= alpha);
+        kani::assume(gamma - alpha == GAMMA - ALPHA);
+        let (_k, fp) = cached_power(alpha, gamma);
+        assert!(fp.f >= (1u64 << 63));
+        assert!(fp.e >= alpha && fp.e <= gamma);
+    }
+
+    /// Complete specification of the real `max_pow10_no_more_than`.
+    #[kani::proof]
+    fn check_max_pow10_contract() {
+        let x: u32 = kani::any();
+        kani::assume(x > 0);
+        let (k, pow) = max_pow10_no_more_than(x);
+        assert!(k <= 9);
+        assert_eq!(pow, POW10[k as usize]);
+        assert!(pow <= x);
+        if k < 9 {
+            assert!(x < POW10[(k + 1) as usize]);
+        }
+    }
+
     /// One harness per possible value of `max_pow10_no_more_than`. The
     /// decade assumption is the function's full specification, and every
     /// `u32 > 0` falls into exactly one decade, so the ten harnesses cover
