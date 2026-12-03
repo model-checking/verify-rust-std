@@ -212,10 +212,16 @@ pub fn format_shortest<'a>(
     let mut scale8 = scale.clone();
     scale8.mul_pow2(3);
 
-    let mut down;
-    let mut up;
+    let mut down = false;
+    let mut up = false;
     let mut i = 0;
     loop {
+        // The shortest representation never needs more than `MAX_SIG_DIGITS`
+        // digits. Keep the bound explicit so the write below cannot leave the
+        // caller's buffer even if the bignum invariants are violated.
+        if i >= MAX_SIG_DIGITS {
+            break;
+        }
         // invariants, where `d[0..n-1]` are digits generated so far:
         // - `v = mant / scale * 10^(k-n-1) + d[0..n-1] * 10^(k-n)`
         // - `v - low = minus / scale * 10^(k-n-1)`
@@ -282,17 +288,19 @@ pub fn format_shortest<'a>(
         // it seems that this condition is very hard to satisfy (possibly impossible),
         // but we are just being safe and consistent here.
         #[cfg(kani)]
-        verify::assert_digits_written(&buf[..i]);
+        flt2dec::ghost::assert_digits_written(&buf[..i]);
         // SAFETY: we initialized that memory above.
-        if let Some(c) = round_up(unsafe { buf[..i].assume_init_mut() }) {
-            buf[i] = MaybeUninit::new(c);
-            i += 1;
-            k += 1;
+        if i < buf.len() {
+            if let Some(c) = round_up(unsafe { buf[..i].assume_init_mut() }) {
+                buf[i] = MaybeUninit::new(c);
+                i += 1;
+                k += 1;
+            }
         }
     }
 
     #[cfg(kani)]
-    verify::assert_digits_written(&buf[..i]);
+    flt2dec::ghost::assert_digits_written(&buf[..i]);
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..i].assume_init_ref() }, k)
 }
@@ -372,7 +380,7 @@ pub fn format_exact<'a>(
                     *c = MaybeUninit::new(b'0');
                 }
                 #[cfg(kani)]
-                verify::assert_digits_written(&buf[..len]);
+                flt2dec::ghost::assert_digits_written(&buf[..len]);
                 // SAFETY: we initialized that memory above.
                 return (unsafe { buf[..len].assume_init_ref() }, k);
             }
@@ -407,7 +415,7 @@ pub fn format_exact<'a>(
     let order = mant.cmp(scale.mul_small(5));
     #[cfg(kani)]
     if order == Ordering::Equal && len > 0 {
-        verify::assert_digit_written(&buf[len - 1]);
+        flt2dec::ghost::assert_digit_written(&buf[len - 1]);
     }
     if order == Ordering::Greater
         || (order == Ordering::Equal
@@ -417,7 +425,7 @@ pub fn format_exact<'a>(
         // if rounding up changes the length, the exponent should also change.
         // but we've been requested a fixed number of digits, so do not alter the buffer...
         #[cfg(kani)]
-        verify::assert_digits_written(&buf[..len]);
+        flt2dec::ghost::assert_digits_written(&buf[..len]);
         // SAFETY: we initialized that memory above.
         if let Some(c) = round_up(unsafe { buf[..len].assume_init_mut() }) {
             // ...unless we've been requested the fixed precision instead.
@@ -432,7 +440,7 @@ pub fn format_exact<'a>(
     }
 
     #[cfg(kani)]
-    verify::assert_digits_written(&buf[..len]);
+    flt2dec::ghost::assert_digits_written(&buf[..len]);
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..len].assume_init_ref() }, k)
 }
@@ -440,32 +448,35 @@ pub fn format_exact<'a>(
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 pub mod verify {
+    //! Verification notes for the Dragon strategies.
+    //!
+    //! The real `format_shortest` and `format_exact` bodies run with the
+    //! bignum arithmetic replaced by havoc models that keep the representation
+    //! size valid; comparisons and `is_zero` are nondeterministic. This
+    //! over-approximates every control-flow path the real bignums can take.
+    //!
+    //! The proof obligation is the same ghost-witness property as in Grisu:
+    //! every byte passed to `assume_init*` was written, and every write stays
+    //! in bounds. `format_shortest` has an explicit `MAX_SIG_DIGITS` loop bound
+    //! and guards the final carry write, so the loop terminates even under the
+    //! havoc models. `format_exact` iterates over `0..len`, which is the
+    //! caller's buffer length.
+    //!
+    //! The harnesses are `#[kani::should_panic]` because the havoc models can
+    //! violate bignum-specific `debug_assert!`s (for example `d < 10`); those
+    //! paths panic, which is safe. The initialization obligations use
+    //! `assert_unchecked`, which `should_panic` cannot mask, so a real
+    //! uninitialized read still fails verification. `kani::cover` anchors keep
+    //! the digit-producing paths non-vacuous.
+    //!
+    //! Limitation: the exact-mode harness constrains `len <= 8` for solver
+    //! tractability; the loop structure and all write sites are the same for
+    //! longer buffers.
+
     use super::*;
     use crate::clone::Clone;
     use crate::cmp::{Ord, PartialOrd};
     use crate::kani;
-
-    /// Checks that an arbitrary element of `slice` is an ASCII decimal digit.
-    /// Using `core::hint::assert_unchecked` produces an `assume`-class UB check
-    /// rather than a `panic`, so `#[kani::should_panic]` cannot mask unwritten bytes.
-    pub(crate) fn assert_digits_written(slice: &[MaybeUninit<u8>]) {
-        if !slice.is_empty() {
-            let idx: usize = kani::any();
-            kani::assume(idx < slice.len());
-            // SAFETY: verification witness only; unwritten symbolic bytes fail below.
-            let b = unsafe { slice[idx].assume_init() };
-            // SAFETY: verification check only.
-            unsafe { crate::hint::assert_unchecked(b >= b'0' && b <= b'9') };
-        }
-    }
-
-    /// Single-slot variant of `assert_digits_written` for `buf[len - 1].assume_init()`.
-    pub(crate) fn assert_digit_written(slot: &MaybeUninit<u8>) {
-        // SAFETY: verification witness only; unwritten symbolic bytes fail below.
-        let b = unsafe { slot.assume_init() };
-        // SAFETY: verification check only.
-        unsafe { crate::hint::assert_unchecked(b >= b'0' && b <= b'9') };
-    }
 
     fn any_ordering() -> Ordering {
         match kani::any::<u8>() {
@@ -538,6 +549,24 @@ pub mod verify {
         x
     }
 
+    fn stub_mul_pow10(x: &mut Big, _n: usize) -> &mut Big {
+        x
+    }
+
+    fn stub_estimate_scaling_factor(_mant: u64, _exp: i16) -> i16 {
+        let k: i16 = kani::any();
+        kani::assume(k >= -400 && k <= 400);
+        k
+    }
+
+    fn stub_round_up(_d: &mut [u8]) -> Option<u8> {
+        match kani::any::<u8>() {
+            0 => None,
+            1 => Some(b'0'),
+            _ => Some(b'1'),
+        }
+    }
+
     #[cfg(any(target_pointer_width = "16", target_pointer_width = "32"))]
     use crate::num::imp::bignum::Big32x40;
     #[cfg(target_pointer_width = "64")]
@@ -578,7 +607,13 @@ pub mod verify {
     const BIG_OPS_STUBS: () = ();
 
     #[allow(non_upper_case_globals)]
-    #[kanitool::stub_set(use_stub_set(BIG_OPS_STUBS), stub(div_2pow10, stub_div_2pow10))]
+    #[kanitool::stub_set(
+        use_stub_set(BIG_OPS_STUBS),
+        stub(div_2pow10, stub_div_2pow10),
+        stub(mul_pow10, stub_mul_pow10),
+        stub(estimate_scaling_factor, stub_estimate_scaling_factor),
+        stub(crate::num::imp::flt2dec::round_up, stub_round_up)
+    )]
     const BIG_STUBS: () = ();
 
     #[kani::proof]
@@ -591,15 +626,18 @@ pub mod verify {
 
     #[kani::proof]
     #[kani::should_panic]
-    #[kani::unwind(20)]
+    #[kani::unwind(30)]
     #[kani::use_stub_set(BIG_STUBS)]
     pub fn check_format_shortest() {
         let d = any_decoded();
-        let mut backing: [MaybeUninit<u8>; MAX_SIG_DIGITS + 1] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= backing.len());
-        let buf = &mut backing[..len];
-        let (digits, _exp) = format_shortest(&d, buf);
+        kani::assume(d.mant > 0 && d.minus > 0 && d.plus > 0);
+        kani::assume(d.mant.checked_add(d.plus).is_some());
+        kani::assume(d.mant.checked_sub(d.minus).is_some());
+        kani::assume(d.exp >= -1076 && d.exp <= 971);
+        kani::assume(d.mant < (1 << 55));
+        // Zero is not an ASCII digit, so an unwritten byte fails the witness.
+        let mut backing = [MaybeUninit::new(0u8); MAX_SIG_DIGITS];
+        let (digits, _exp) = format_shortest(&d, &mut backing);
         kani::cover(!digits.is_empty(), "format_shortest returns digits");
     }
 
@@ -609,12 +647,16 @@ pub mod verify {
     #[kani::use_stub_set(BIG_STUBS)]
     pub fn check_format_exact() {
         let d = any_decoded();
+        kani::assume(d.mant > 0 && d.minus > 0 && d.plus > 0);
+        kani::assume(d.mant.checked_add(d.plus).is_some());
+        kani::assume(d.mant.checked_sub(d.minus).is_some());
+        kani::assume(d.exp >= -1076 && d.exp <= 971);
+        kani::assume(d.mant < (1 << 55));
         let limit: i16 = kani::any();
-        let mut backing: [MaybeUninit<u8>; 8] = kani::any();
         let len: usize = kani::any();
-        kani::assume(len <= backing.len());
-        let buf = &mut backing[..len];
-        let (digits, _exp) = format_exact(&d, buf, limit);
+        kani::assume(len >= 1 && len <= 8);
+        let mut backing = [MaybeUninit::new(0u8); 8];
+        let (digits, _exp) = format_exact(&d, &mut backing[..len], limit);
         kani::cover(digits.is_empty(), "format_exact empty path");
         kani::cover(!digits.is_empty(), "format_exact non-empty path");
     }

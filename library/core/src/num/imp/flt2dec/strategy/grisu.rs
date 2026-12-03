@@ -11,38 +11,6 @@ use crate::mem::MaybeUninit;
 use crate::num::imp::diy_float::Fp;
 use crate::num::imp::flt2dec;
 
-#[cfg(kani)]
-/// Ghost state shared by the digit-generation proofs. The harness picks one
-/// arbitrary byte index; because it is symbolic, proving the property for it
-/// proves it for every index. Written bytes are ASCII digits, while harness
-/// buffers start zeroed, so an unwritten byte fails `>= b'0'`.
-mod ghost {
-    use crate::kani;
-    use crate::mem::MaybeUninit;
-
-    static mut WITNESS: usize = 0;
-
-    pub(crate) fn pick_witness() {
-        // SAFETY: harnesses are single-threaded.
-        unsafe { WITNESS = kani::any() };
-    }
-
-    pub(crate) fn witness() -> usize {
-        // SAFETY: harnesses are single-threaded.
-        unsafe { WITNESS }
-    }
-
-    pub(crate) fn written(buf: &[MaybeUninit<u8>], len: usize) -> bool {
-        let w = witness();
-        w >= len || w >= buf.len() || unsafe { (*buf.as_ptr().add(w)).assume_init() >= b'0' }
-    }
-
-    pub(crate) fn assert_written(buf: &[MaybeUninit<u8>], len: usize) {
-        // SAFETY: this is the property the harness asks Kani to prove.
-        unsafe { crate::hint::assert_unchecked(written(buf, len)) };
-    }
-}
-
 // see the comments in `format_shortest_opt` for the rationale.
 #[doc(hidden)]
 pub const ALPHA: i16 = -60;
@@ -308,7 +276,7 @@ pub fn format_shortest_opt<'a>(
             // `plus1 % 10^kappa < delta1 = plus1 - minus1`; we've found the correct `kappa`.
             let ten_kappa = (ten_kappa as u64) << e; // scale 10^kappa back to the shared exponent
             #[cfg(kani)]
-            ghost::assert_written(buf, i);
+            flt2dec::ghost::assert_digits_written(&buf[..i]);
             return round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
@@ -365,7 +333,7 @@ pub fn format_shortest_opt<'a>(
         if r < threshold {
             let ten_kappa = 1 << e; // implicit divisor
             #[cfg(kani)]
-            ghost::assert_written(buf, i);
+            flt2dec::ghost::assert_digits_written(&buf[..i]);
             return round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
@@ -829,6 +797,57 @@ pub fn format_exact<'a>(
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
+    //! Verification notes for the Grisu strategies.
+    //!
+    //! ## Property
+    //!
+    //! Every `MaybeUninit::assume_init*` call in `format_shortest_opt`,
+    //! `format_exact_opt`, `format_shortest` and `format_exact` receives a
+    //! prefix whose bytes were all written by the algorithm, and every write
+    //! stays inside the caller's buffer. The two wrappers additionally check
+    //! that the lifetime laundering does not introduce undefined behaviour.
+    //!
+    //! ## Ghost witness
+    //!
+    //! `flt2dec::ghost::assert_digits_written` picks a symbolic byte index and
+    //! asserts, with `core::hint::assert_unchecked`, that the byte is an ASCII
+    //! digit. Because the index is symbolic, one assertion covers every byte.
+    //! Harness buffers start as zeroes, which are not digits, so an unwritten
+    //! byte cannot satisfy the obligation. `assert_unchecked` is a non-panic
+    //! UB check, so a panic cannot mask a violation.
+    //!
+    //! ## Models
+    //!
+    //! * `Fp::mul` returns `a.f / 2`, the lower endpoint of the real product
+    //!   interval `[a.f / 2, a.f)` for a normalized second operand. It is
+    //!   monotone in `a.f`, so the `minus < v < plus` ordering used by the
+    //!   digit loop is preserved.
+    //! * `cached_power` returns an arbitrary table-shaped entry whose exponent
+    //!   lies in the caller's `[alpha, gamma]` interval; this is exactly the
+    //!   postcondition the real table lookup provides.
+    //! * `round_and_weed` and `round_up` only inspect or rewrite bytes that are
+    //!   already initialized; the models return an initialized slice/`None` or
+    //!   a carry digit without touching new memory.
+    //! * `max_pow10_no_more_than` is split into its ten possible return values.
+    //!   The decade assumption is its complete specification, so the ten
+    //!   harnesses cover every caller-visible result while keeping the
+    //!   subsequent division concrete and tractable.
+    //!
+    //! ## Production changes
+    //!
+    //! The fractional loop has an explicit `MAX_SIG_DIGITS` guard and the
+    //! weeding loop an explicit nine-step counter. Both bounds follow from the
+    //! Loitsch/Burger-Dybvig digit-count arguments; making them explicit keeps
+    //! the writes inside the buffer even if those arguments are ever violated.
+    //! `round_and_weed` is hoisted out of `format_shortest_opt` so the wrapper
+    //! harness can name it; its body is unchanged.
+    //!
+    //! ## Non-vacuity
+    //!
+    //! Each strategy harness has `kani::cover` anchors for the `Some` and
+    //! `None` outcomes, and the exact-mode harness has a cover for the finite
+    //! entry path.
+
     use super::*;
     use crate::kani;
     use crate::num::imp::flt2dec::strategy::dragon;
@@ -962,7 +981,6 @@ mod verify {
                         return;
                     };
                     let mut buf = [MaybeUninit::new(0u8); MAX_SIG_DIGITS];
-                    ghost::pick_witness();
                     let res = format_shortest_opt(&d, &mut buf);
                     kani::cover(res.is_some(), "Grisu produced a representation");
                     kani::cover(res.is_none(), "Grisu gave up");
@@ -982,7 +1000,6 @@ mod verify {
                     let len: usize = kani::any();
                     kani::assume(len >= 1 && len <= 32);
                     let mut buf = [MaybeUninit::new(0u8); 32];
-                    ghost::pick_witness();
                     let _ = format_exact_opt(&d, &mut buf[..len], kani::any());
                     kani::cover(true, "finite f64 reaches format_exact_opt");
                 }
