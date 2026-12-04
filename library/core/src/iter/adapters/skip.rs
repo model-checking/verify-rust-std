@@ -170,7 +170,7 @@ where
     #[doc(hidden)]
     // Subtraction-based bound (avoids `idx + self.n` overflow in the contract,
     // matching the overflow-safe form used for `Zip::get_unchecked`).
-    // Precondition (verified by the mirrored kani::assume in verify::check_* below, not as a contract): self.n <= self.iter.size_hint().0 && idx < self.iter.size_hint().0 - self.n.
+    #[cfg_attr(kani, kani::requires(self.n <= self.iter.size_hint().0 && idx < self.iter.size_hint().0 - self.n))]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
@@ -326,15 +326,15 @@ mod verify {
 
     // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess,
     // so the iterator length and skip count are fully symbolic (no backing
-    // array to cap them).
-    #[kani::proof]
+    // array to cap them). Checked as a contract: the `#[requires]` on
+    // `__iterator_get_unchecked` is the single source of truth for the
+    // precondition (resolved on the trait-impl target via kani#4865).
+    #[kani::proof_for_contract(<Skip<crate::ops::Range<usize>> as crate::iter::Iterator>::__iterator_get_unchecked)]
     fn check_skip_get_unchecked_unbounded() {
         let n: usize = kani::any();
         let k: usize = kani::any();
-        kani::assume(k <= n);
         let mut iter = Skip::new(0..n, k);
         let idx: usize = kani::any();
-        kani::assume(idx < iter.size_hint().0);
         kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
         let result = unsafe { iter.__iterator_get_unchecked(idx) };
         assert_eq!(result, k + idx);

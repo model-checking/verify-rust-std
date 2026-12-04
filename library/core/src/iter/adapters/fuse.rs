@@ -116,7 +116,7 @@ where
     }
 
     #[inline]
-    // Precondition (verified by the mirrored kani::assume in verify::check_* below, not as a contract): self.iter.is_some() && idx < self.iter.as_ref().unwrap().size_hint().0.
+    #[cfg_attr(kani, kani::requires(self.iter.is_some() && idx < self.iter.as_ref().unwrap().size_hint().0))]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
@@ -573,12 +573,11 @@ mod verify {
 
     // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess,
     // so the iterator length is fully symbolic (no backing array to cap it).
-    #[kani::proof]
+    #[kani::proof_for_contract(<Fuse<crate::ops::Range<usize>> as crate::iter::Iterator>::__iterator_get_unchecked)]
     fn check_fuse_get_unchecked_unbounded() {
         let n: usize = kani::any();
         let mut iter = Fuse::new(0..n);
         let idx: usize = kani::any();
-        kani::assume(idx < iter.size_hint().0);
         kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
         let result = unsafe { iter.__iterator_get_unchecked(idx) };
         assert_eq!(result, idx);
