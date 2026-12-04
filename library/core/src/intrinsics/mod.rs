@@ -5089,8 +5089,9 @@ mod verify {
     // `rustc_intrinsic` declarations (model-checking/kani#3345). These wrappers
     // are the Kani-facing specifications for the const-generic intrinsics above.
     // The harness instantiations follow the integer and pointer restrictions in
-    // the intrinsic documentation, while the contracts encode only the local
-    // memory obligations required by the intrinsic calls.
+    // the intrinsic documentation, while the contracts encode the local memory
+    // obligations and valid `AtomicOrdering` constraints required by the
+    // intrinsic calls.
     //
     // `can_dereference` and `can_write` express local memory requirements for `T`.
     // Checking initialization through `can_dereference` requires `-Z uninit-checks`.
@@ -5101,12 +5102,24 @@ mod verify {
 
     #[allow(dead_code)]
     #[kani::modifies(dst)]
+    #[requires(
+        ORD == AtomicOrdering::Relaxed
+            || ORD == AtomicOrdering::Release
+            || ORD == AtomicOrdering::SeqCst
+    )]
     #[requires(crate::ub_checks::can_write(dst))]
     unsafe fn atomic_store_wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) {
         unsafe { atomic_store::<T, ORD, false>(dst, val) }
     }
 
     #[allow(dead_code)]
+    #[requires(
+        ORD == AtomicOrdering::Relaxed
+            || ORD == AtomicOrdering::Acquire
+            || ORD == AtomicOrdering::SeqCst
+    )]
+    #[requires((ORD == AtomicOrdering::Relaxed && crate::sync::atomic::small_read_only_atomic_load::<T>())
+        || crate::ub_checks::can_write(src as *mut T))]
     #[requires(crate::ub_checks::can_dereference(src))]
     unsafe fn atomic_load_wrapper<T: Copy, const ORD: AtomicOrdering>(src: *const T) -> T {
         unsafe { atomic_load::<T, ORD, false>(src) }
@@ -5163,6 +5176,11 @@ mod verify {
         ($wrapper:ident, $intrinsic:ident) => {
             #[allow(dead_code)]
             #[kani::modifies(dst)]
+            #[requires(
+                ORD_FAIL == AtomicOrdering::Relaxed
+                    || ORD_FAIL == AtomicOrdering::Acquire
+                    || ORD_FAIL == AtomicOrdering::SeqCst
+            )]
             #[requires(crate::ub_checks::can_dereference(dst as *const T))]
             #[requires(crate::ub_checks::can_write(dst))]
             unsafe fn $wrapper<

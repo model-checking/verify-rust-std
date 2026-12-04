@@ -1,0 +1,15 @@
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -289,10 +289,10 @@
+ type_pred_def <usize>.atomic_content = rmw_usize_content;
+ type_pred_def <isize>.atomic_content = rmw_isize_content;
+ fix rmw_signed_type(t: *_) -> bool {
+-    t == typeid(i8) || t == typeid(i16) || t == typeid(i32) || t == typeid(i64) || t == typeid(isize)
++    t == typeid(i8) || t == typeid(i16) || t == typeid(i32) || t == typeid(i64) || t == typeid(isize) || t == typeid(i128)
+ }
+ fix rmw_unsigned_type(t: *_) -> bool {
+-    t == typeid(u8) || t == typeid(u16) || t == typeid(u32) || t == typeid(u64) || t == typeid(usize)
++    t == typeid(u8) || t == typeid(u16) || t == typeid(u32) || t == typeid(u64) || t == typeid(usize) || t == typeid(u128)
+ }
+ fix rmw_integer_type(t: *_) -> bool { rmw_signed_type(t) || rmw_unsigned_type(t) }
+ fix rmw_slot<T>(a: *Atomic<T>) -> *T { ref_origin(a) as *T }

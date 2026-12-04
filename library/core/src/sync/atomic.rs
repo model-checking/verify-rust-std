@@ -4391,6 +4391,8 @@ const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T,
 #[inline]
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+// Kani models writable object bounds and alignment. Page protections belong to the OS.
+#[requires((order == Relaxed && small_read_only_atomic_load::<T>()) || ub_checks::can_write(dst as *mut T))]
 #[requires(ub_checks::can_dereference(dst))]
 #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
 #[ensures(|_| ub_checks::can_dereference(dst))]
@@ -5101,6 +5103,20 @@ pub fn spin_loop_hint() {
     spin_loop()
 }
 
+// The module's read-only memory guarantee applies only to these small Relaxed loads.
+#[cfg(kani)]
+pub(crate) const fn small_read_only_atomic_load<T>() -> bool {
+    (crate::mem::size_of::<T>() <= 8 && cfg!(any(
+        target_arch = "x86_64", target_arch = "aarch64", target_arch = "loongarch64",
+        target_arch = "mips64", target_arch = "mips64r6", target_arch = "powerpc64",
+        target_arch = "riscv64", target_arch = "sparc64", target_arch = "s390x",
+    ))) || (crate::mem::size_of::<T>() <= 4 && cfg!(any(
+        target_arch = "x86", target_arch = "arm", target_arch = "loongarch32",
+        target_arch = "mips", target_arch = "mips32r6", target_arch = "powerpc",
+        target_arch = "riscv32", target_arch = "sparc", target_arch = "hexagon",
+    )))
+}
+
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
@@ -5178,6 +5194,10 @@ mod verify {
     from_ptr_harness!(harness_atomic_i128_from_ptr, AtomicI128, i128);
     #[cfg(target_has_atomic_load_store = "128")]
     from_ptr_harness!(harness_atomic_u128_from_ptr, AtomicU128, u128);
+    #[cfg(target_has_atomic_load_store = "ptr")]
+    from_ptr_harness!(harness_atomic_isize_from_ptr, AtomicIsize, isize);
+    #[cfg(target_has_atomic_load_store = "ptr")]
+    from_ptr_harness!(harness_atomic_usize_from_ptr, AtomicUsize, usize);
 
     // Harnesses for AtomicPtr::from_ptr.
     // Kani matches this selector against the generic impl's definition path.
@@ -5840,6 +5860,103 @@ mod verify {
 
     fn any_failure_order() -> Ordering {
         any_load_order()
+    }
+
+    // Check the frame of each public method carrying a modifies(self) contract.
+    macro_rules! rmw_contract {
+        ($target:ty, $method:ident, $initial:expr $(, $arg:expr)*) => {
+            #[allow(deprecated)]
+            #[kani::proof_for_contract(Atomic::<$target>::$method)]
+            pub fn $method() {
+                let cell = $initial;
+                let _ = cell.$method($($arg,)* any_ordering());
+                kani::cover(true, "atomic operation returned");
+            }
+        };
+    }
+
+    macro_rules! integer_rmw_contracts {
+        ($module:ident, $value:ty) => {
+            mod $module {
+                use super::*;
+
+                fn cell() -> Atomic<$value> {
+                    Atomic::<$value>::new(kani::any())
+                }
+
+                rmw_contract!($value, compare_and_swap, cell(), kani::any(), kani::any());
+                rmw_contract!($value, swap, cell(), kani::any());
+                rmw_contract!($value, fetch_add, cell(), kani::any());
+                rmw_contract!($value, fetch_sub, cell(), kani::any());
+                rmw_contract!($value, fetch_and, cell(), kani::any());
+                rmw_contract!($value, fetch_nand, cell(), kani::any());
+                rmw_contract!($value, fetch_or, cell(), kani::any());
+                rmw_contract!($value, fetch_xor, cell(), kani::any());
+                rmw_contract!($value, fetch_max, cell(), kani::any());
+                rmw_contract!($value, fetch_min, cell(), kani::any());
+            }
+        };
+    }
+
+    #[cfg(target_has_atomic = "8")]
+    integer_rmw_contracts!(rmw_i8, i8);
+    #[cfg(target_has_atomic = "8")]
+    integer_rmw_contracts!(rmw_u8, u8);
+    #[cfg(target_has_atomic = "16")]
+    integer_rmw_contracts!(rmw_i16, i16);
+    #[cfg(target_has_atomic = "16")]
+    integer_rmw_contracts!(rmw_u16, u16);
+    #[cfg(target_has_atomic = "32")]
+    integer_rmw_contracts!(rmw_i32, i32);
+    #[cfg(target_has_atomic = "32")]
+    integer_rmw_contracts!(rmw_u32, u32);
+    #[cfg(target_has_atomic = "64")]
+    integer_rmw_contracts!(rmw_i64, i64);
+    #[cfg(target_has_atomic = "64")]
+    integer_rmw_contracts!(rmw_u64, u64);
+    #[cfg(target_has_atomic = "128")]
+    integer_rmw_contracts!(rmw_i128, i128);
+    #[cfg(target_has_atomic = "128")]
+    integer_rmw_contracts!(rmw_u128, u128);
+    #[cfg(target_has_atomic = "ptr")]
+    integer_rmw_contracts!(rmw_isize, isize);
+    #[cfg(target_has_atomic = "ptr")]
+    integer_rmw_contracts!(rmw_usize, usize);
+
+    #[cfg(target_has_atomic = "8")]
+    mod rmw_bool {
+        use super::*;
+
+        fn cell() -> AtomicBool {
+            AtomicBool::new(kani::any())
+        }
+
+        rmw_contract!(bool, compare_and_swap, cell(), kani::any(), kani::any());
+        rmw_contract!(bool, swap, cell(), kani::any());
+        rmw_contract!(bool, fetch_and, cell(), kani::any());
+        rmw_contract!(bool, fetch_or, cell(), kani::any());
+        rmw_contract!(bool, fetch_xor, cell(), kani::any());
+        rmw_contract!(bool, fetch_nand, cell(), kani::any());
+        rmw_contract!(bool, fetch_not, cell());
+    }
+
+    #[cfg(target_has_atomic = "ptr")]
+    mod rmw_ptr {
+        use super::*;
+
+        fn pointer() -> *mut u8 {
+            kani::any::<usize>() as *mut u8
+        }
+
+        fn cell() -> AtomicPtr<u8> {
+            AtomicPtr::new(pointer())
+        }
+
+        rmw_contract!(*mut T, compare_and_swap, cell(), pointer(), pointer());
+        rmw_contract!(*mut T, swap, cell(), pointer());
+        rmw_contract!(*mut T, fetch_and, cell(), kani::any());
+        rmw_contract!(*mut T, fetch_or, cell(), kani::any());
+        rmw_contract!(*mut T, fetch_xor, cell(), kani::any());
     }
 
     // Harnesses for load and store methods of atomic types, with safe abstractions.

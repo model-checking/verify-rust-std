@@ -1,0 +1,342 @@
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -708,6 +708,52 @@
+     SeqCst,
+ }
+ 
++/*@
++pred ordering_access<T>(p: *T, needed: bool, f: real, af: real, inv_: fix(T, bool)) =
++    if needed { 0 < af &*& af <= 1 &*& [f]std::intrinsics::atomic_points_to::<T>(p, af, inv_) } else { true };
++fix bool_byte_slot(view: *Atomic<bool>) -> *u8 { ref_origin(view) as *u8 }
++lem begin_bool_access(view: *Atomic<bool>, k: lifetime_t, t: thread_id_t, q: real, needed: bool)
++    nonghost_callers_only
++    req [q]lifetime_token(k) &*& [_]Atomic_share::<bool>(k, t, view);
++    ens [_]frac_borrow(k, ref_initialized_(view)) &*& ordering_access(bool_byte_slot(view), needed, ?f, 1, valid_bool_byte) &*&
++        if needed { close_frac_borrow_token(f, bool_slot_content(ref_origin(view)), q, k) } else { [q]lifetime_token(k) };
++{
++    open Atomic_share::<bool>(k, t, view);
++    if needed {
++        let f = open_frac_borrow(k, bool_slot_content(ref_origin(view)), q);
++        open [f]bool_slot_content(ref_origin(view))();
++        close ordering_access(bool_byte_slot(view), true, f, 1, valid_bool_byte);
++    } else {
++        close ordering_access(bool_byte_slot(view), false, 1, 1, valid_bool_byte);
++    }
++}
++lem end_bool_access(view: *Atomic<bool>)
++    nonghost_callers_only
++    req [?f]std::intrinsics::atomic_points_to::<u8>(bool_byte_slot(view), 1, valid_bool_byte) &*&
++        close_frac_borrow_token(f, bool_slot_content(ref_origin(view)), ?q, ?k);
++    ens [q]lifetime_token(k);
++{
++    close [f]bool_slot_content(ref_origin(view))();
++    close_frac_borrow(f, bool_slot_content(ref_origin(view)));
++}
++lem prepare_ordered_slot<T>(view: *Atomic<T>, p: *T, k: lifetime_t, t: thread_id_t, q: real, needed: bool)
++    nonghost_callers_only
++    req [q]lifetime_token(k) &*& [_]Atomic_share::<T>(k, t, view) &*&
++        <T>.atomic_content(ref_origin(view)) == unsigned_content::<T>(p);
++    ens [_]frac_borrow(k, ref_initialized_(view)) &*& ordering_access(p, needed, ?f, 1, accepts_unsigned) &*&
++        if needed { close_frac_borrow_token(f, unsigned_content::<T>(p), q, k) } else { [q]lifetime_token(k) };
++{
++    if needed {
++        open_rmw_slot(view, p, k, t, q);
++        assert [?f]std::intrinsics::atomic_points_to::<T>(p, 1, accepts_unsigned);
++        close ordering_access(p, true, f, 1, accepts_unsigned);
++    } else {
++        open Atomic_share::<T>(k, t, view);
++        close ordering_access(p, false, 1, 1, accepts_unsigned);
++    }
++}
++@*/
++
+ /// An [`AtomicBool`] initialized to `false`.
+ #[cfg(target_has_atomic_load_store = "8")]
+ #[stable(feature = "rust1", since = "1.0.0")]
+@@ -987,7 +1049,14 @@
+     #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
+-    pub const fn load(&self, order: Ordering) -> bool {
++    pub const fn load(&self, order: Ordering) -> bool
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<bool>(k, currentThread, self) &*& Ordering_own(currentThread, order) &*& (if order == Ordering::Release || order == Ordering::AcqRel { thread_token(currentThread) } else { true });
++    //@ ens [q]lifetime_token(k) &*& order != Ordering::Release &*& order != Ordering::AcqRel;
++    //@ on_unwind_ens [q]lifetime_token(k) &*& (order == Ordering::Release || order == Ordering::AcqRel) &*& thread_token(currentThread);
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ begin_bool_access(self, k, currentThread, q/2, order != Ordering::Release && order != Ordering::AcqRel);
++        //@ vf_on_normal_return(end_bool_access(self));
+         // SAFETY: any data races are prevented by atomic intrinsics and the raw
+         // pointer passed in is valid because we got it from a reference.
+         unsafe {
+@@ -1035,12 +1088,20 @@
+     #[lint::should_not_be_called_on_const_items]
+     #[requires(order == Relaxed || order == Release || order == SeqCst)]
+     #[cfg_attr(kani, kani::modifies(self))]
+-    pub const fn store(&self, val: bool, order: Ordering) {
++    pub const fn store(&self, val: bool, order: Ordering)
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<bool>(k, currentThread, self) &*& Ordering_own(currentThread, order) &*& (if order == Ordering::Acquire || order == Ordering::AcqRel { thread_token(currentThread) } else { true });
++    //@ ens [q]lifetime_token(k) &*& order != Ordering::Acquire &*& order != Ordering::AcqRel;
++    //@ on_unwind_ens [q]lifetime_token(k) &*& (order == Ordering::Acquire || order == Ordering::AcqRel) &*& thread_token(currentThread);
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ begin_bool_access(self, k, currentThread, q/2, order != Ordering::Acquire && order != Ordering::AcqRel);
++        //@ if val {} else {}
+         // SAFETY: any data races are prevented by atomic intrinsics and the raw
+         // pointer passed in is valid because we got it from a reference.
+         unsafe {
+             atomic_store::<_, /* VOLATILE */ false>(self.v.get().cast::<u8>(), val as u8, order);
+         }
++        //@ end_bool_access(self);
+     }
+ 
+     /// Performs a volatile atomic store into the bool.
+@@ -3397,7 +3458,14 @@
+             #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+             #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+             #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
+-            pub const fn load(&self, order: Ordering) -> $int_type {
++            pub const fn load(&self, order: Ordering) -> $int_type
++            //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share(k, currentThread, self) &*& Ordering_own(currentThread, order) &*& (if order == Ordering::Release || order == Ordering::AcqRel { thread_token(currentThread) } else { true });
++            //@ ens [q]lifetime_token(k) &*& order != Ordering::Release &*& order != Ordering::AcqRel;
++            //@ on_unwind_ens [q]lifetime_token(k) &*& (order == Ordering::Release || order == Ordering::AcqRel) &*& thread_token(currentThread);
++            {
++                //@ open Ordering_own(currentThread, order);
++                //@ prepare_ordered_slot(self, rmw_slot(self), k, currentThread, q/2, order != Ordering::Release && order != Ordering::AcqRel);
++                //@ vf_on_normal_return(close_rmw_slot(rmw_slot(self)));
+                 // SAFETY: data races are prevented by atomic intrinsics.
+                 unsafe { atomic_load::<_, /* VOLATILE */ false>(self.as_ptr(), order) }
+             }
+@@ -3478,9 +3546,16 @@
+             #[lint::should_not_be_called_on_const_items]
+             #[requires(order == Relaxed || order == Release || order == SeqCst)]
+             #[cfg_attr(kani, kani::modifies(self))]
+-            pub const fn store(&self, val: $int_type, order: Ordering) {
++            pub const fn store(&self, val: $int_type, order: Ordering)
++            //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share(k, currentThread, self) &*& Ordering_own(currentThread, order) &*& (if order == Ordering::Acquire || order == Ordering::AcqRel { thread_token(currentThread) } else { true });
++            //@ ens [q]lifetime_token(k) &*& order != Ordering::Acquire &*& order != Ordering::AcqRel;
++            //@ on_unwind_ens [q]lifetime_token(k) &*& (order == Ordering::Acquire || order == Ordering::AcqRel) &*& thread_token(currentThread);
++            {
++                //@ open Ordering_own(currentThread, order);
++                //@ prepare_ordered_slot(self, rmw_slot(self), k, currentThread, q/2, order != Ordering::Acquire && order != Ordering::AcqRel);
+                 // SAFETY: data races are prevented by atomic intrinsics.
+                 unsafe { atomic_store::<_, /* VOLATILE */ false>(self.as_ptr(), val, order); }
++                //@ close_rmw_slot(rmw_slot(self));
+             }
+ 
+             /// Performs a volatile store into the atomic integer.
+@@ -3702,7 +3777,15 @@
+                                     current: $int_type,
+                                     new: $int_type,
+                                     success: Ordering,
+-                                    failure: Ordering) -> Result<$int_type, $int_type> {
++                                    failure: Ordering) -> Result<$int_type, $int_type>
++            //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share(k, currentThread, self) &*& Ordering_own(currentThread, success) &*& Ordering_own(currentThread, failure) &*& (if failure == Ordering::Release || failure == Ordering::AcqRel { thread_token(currentThread) } else { true });
++            //@ ens [q]lifetime_token(k) &*& failure != Ordering::Release &*& failure != Ordering::AcqRel &*& result::Result_own(currentThread, result) &*& match result { Result::Ok(v) => v == current, Result::Err(v) => v != current };
++            //@ on_unwind_ens [q]lifetime_token(k) &*& (failure == Ordering::Release || failure == Ordering::AcqRel) &*& thread_token(currentThread);
++            {
++                //@ open Ordering_own(currentThread, success);
++                //@ open Ordering_own(currentThread, failure);
++                //@ prepare_ordered_slot(self, rmw_slot(self), k, currentThread, q/2, failure != Ordering::Release && failure != Ordering::AcqRel);
++                //@ vf_on_normal_return(close_rmw_slot(rmw_slot(self)));
+                 // SAFETY: data races are prevented by atomic intrinsics.
+                 unsafe { atomic_compare_exchange(self.as_ptr(), current, new, success, failure) }
+             }
+@@ -3770,7 +3853,15 @@
+                                          current: $int_type,
+                                          new: $int_type,
+                                          success: Ordering,
+-                                         failure: Ordering) -> Result<$int_type, $int_type> {
++                                         failure: Ordering) -> Result<$int_type, $int_type>
++            //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share(k, currentThread, self) &*& Ordering_own(currentThread, success) &*& Ordering_own(currentThread, failure) &*& (if failure == Ordering::Release || failure == Ordering::AcqRel { thread_token(currentThread) } else { true });
++            //@ ens [q]lifetime_token(k) &*& failure != Ordering::Release &*& failure != Ordering::AcqRel &*& result::Result_own(currentThread, result) &*& match result { Result::Ok(v) => v == current, Result::Err(v) => true };
++            //@ on_unwind_ens [q]lifetime_token(k) &*& (failure == Ordering::Release || failure == Ordering::AcqRel) &*& thread_token(currentThread);
++            {
++                //@ open Ordering_own(currentThread, success);
++                //@ open Ordering_own(currentThread, failure);
++                //@ prepare_ordered_slot(self, rmw_slot(self), k, currentThread, q/2, failure != Ordering::Release && failure != Ordering::AcqRel);
++                //@ vf_on_normal_return(close_rmw_slot(rmw_slot(self)));
+                 // SAFETY: data races are prevented by atomic intrinsics.
+                 unsafe {
+                     atomic_compare_exchange_weak(self.as_ptr(), current, new, success, failure)
+@@ -4580,8 +4671,19 @@
+ #[requires(order == Relaxed || order == Release || order == SeqCst)]
+ #[ensures(|_| ub_checks::can_dereference(dst as *const T))]
+ #[ensures(|_| ub_checks::can_write(dst))]
+-const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering) {
++const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering) /*@
++    req rmw_integer_type(typeid(T)) == true &*& int_of_const(typeid(VOLATILE)) == 0 &*&
++        ordering_access(dst, order != Ordering::Acquire && order != Ordering::AcqRel, ?f, 1, ?inv_) &*&
++        (if order == Ordering::Acquire || order == Ordering::AcqRel { thread_token(currentThread) } else { inv_(val) == true });
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& order != Ordering::Acquire &*& order != Ordering::AcqRel;
++@*/
++/*@
++    on_unwind_ens (order == Ordering::Acquire || order == Ordering::AcqRel) &*& thread_token(currentThread);
++@*/{
+     // SAFETY: the caller must uphold the safety contract for `atomic_store`.
++    //@ open ordering_access(dst, _, f, 1, inv_);
+     unsafe {
+         match order {
+             Relaxed => intrinsics::atomic_store::<T, { AO::Relaxed }, VOLATILE>(dst, val),
+@@ -4601,8 +4703,20 @@
+ #[requires(ub_checks::can_dereference(dst))]
+ #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
+ #[ensures(|_| ub_checks::can_dereference(dst))]
+-const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order: Ordering) -> T {
++const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order: Ordering) -> T /*@
++    req rmw_integer_type(typeid(T)) == true &*& int_of_const(typeid(VOLATILE)) == 0 &*&
++        ordering_access(dst, order != Ordering::Release && order != Ordering::AcqRel, ?f, ?af, ?inv_) &*&
++        (if order == Ordering::Release || order == Ordering::AcqRel { thread_token(currentThread) } else { true });
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(dst, af, inv_) &*& 0 < af &*& af <= 1 &*& inv_(result) == true &*&
++        order != Ordering::Release &*& order != Ordering::AcqRel;
++@*/
++/*@
++    on_unwind_ens (order == Ordering::Release || order == Ordering::AcqRel) &*& thread_token(currentThread);
++@*/{
+     // SAFETY: the caller must uphold the safety contract for `atomic_load`.
++    //@ open ordering_access(dst, _, f, af, inv_);
+     unsafe {
+         match order {
+             Relaxed => intrinsics::atomic_load::<T, { AO::Relaxed }, VOLATILE>(dst),
+@@ -4705,8 +4819,13 @@
+     new: T,
+     success: Ordering,
+     failure: Ordering,
+-) -> Result<T, T> {
++) -> Result<T, T>
++//@ req rmw_integer_type(typeid(T)) == true &*& ordering_access(dst, failure != Ordering::Release && failure != Ordering::AcqRel, ?f, ?af, ?inv_) &*& (if failure == Ordering::Release || failure == Ordering::AcqRel { thread_token(currentThread) } else { if af == 1 { inv_(new) == true || inv_(old) == false } else { inv_(old) == false } });
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, af, inv_) &*& 0 < af &*& af <= 1 &*& failure != Ordering::Release &*& failure != Ordering::AcqRel &*& result::Result_own::<T,T>(currentThread, result) &*& match result { Result::Ok(v) => af == 1 &*& inv_(v) == true &*& v == old, Result::Err(v) => inv_(v) == true &*& v != old };
++//@ on_unwind_ens (failure == Ordering::Release || failure == Ordering::AcqRel) &*& thread_token(currentThread);
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_compare_exchange`.
++    //@ open ordering_access(dst, _, f, af, inv_);
+     let (val, ok) = unsafe {
+         match (success, failure) {
+             (Relaxed, Relaxed) => {
+@@ -4758,6 +4877,11 @@
+             (_, Release) => panic!("there is no such thing as a release failure ordering"),
+         }
+     };
++    /*@ if ok {
++        close result::Result_own::<T,T>(currentThread, result::Result::Ok(val));
++    } else {
++        close result::Result_own::<T,T>(currentThread, result::Result::Err(val));
++    } @*/
+     if ok { Ok(val) } else { Err(val) }
+ }
+ 
+@@ -4778,8 +4902,13 @@
+     new: T,
+     success: Ordering,
+     failure: Ordering,
+-) -> Result<T, T> {
++) -> Result<T, T>
++//@ req rmw_integer_type(typeid(T)) == true &*& ordering_access(dst, failure != Ordering::Release && failure != Ordering::AcqRel, ?f, ?af, ?inv_) &*& (if failure == Ordering::Release || failure == Ordering::AcqRel { thread_token(currentThread) } else { if af == 1 { inv_(new) == true || inv_(old) == false } else { inv_(old) == false } });
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, af, inv_) &*& 0 < af &*& af <= 1 &*& failure != Ordering::Release &*& failure != Ordering::AcqRel &*& result::Result_own::<T,T>(currentThread, result) &*& match result { Result::Ok(v) => af == 1 &*& inv_(v) == true &*& v == old, Result::Err(v) => inv_(v) == true };
++//@ on_unwind_ens (failure == Ordering::Release || failure == Ordering::AcqRel) &*& thread_token(currentThread);
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_compare_exchange_weak`.
++    //@ open ordering_access(dst, _, f, af, inv_);
+     let (val, ok) = unsafe {
+         match (success, failure) {
+             (Relaxed, Relaxed) => {
+@@ -4831,6 +4960,11 @@
+             (_, Release) => panic!("there is no such thing as a release failure ordering"),
+         }
+     };
++    /*@ if ok {
++        close result::Result_own::<T,T>(currentThread, result::Result::Ok(val));
++    } else {
++        close result::Result_own::<T,T>(currentThread, result::Result::Err(val));
++    } @*/
+     if ok { Ok(val) } else { Err(val) }
+ }
+ 
+--- a/intrinsics/mod.rs
++++ b/intrinsics/mod.rs
+@@ -160,7 +160,19 @@
+     dst: *mut T,
+     old: T,
+     src: T,
+-) -> (T, bool);
++) -> (T, bool)/*@
++    req sync::atomic::rmw_integer_type(typeid(T)) == true &*&
++        0 <= int_of_const(typeid(ORD_SUCC)) &*& int_of_const(typeid(ORD_SUCC)) <= 4 &*&
++        (int_of_const(typeid(ORD_FAIL)) == 0 || int_of_const(typeid(ORD_FAIL)) == 2 || int_of_const(typeid(ORD_FAIL)) == 4) &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, ?af, ?inv_) &*& 0 < af &*& af <= 1 &*& (if af == 1 { inv_(src) == true || inv_(old) == false } else { inv_(old) == false });
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(dst, af, inv_) &*& 0 < af &*& af <= 1 &*& inv_(result.0) == true &*&
++        <T>.own(currentThread, result.0) &*& result.1 == (result.0 == old);
++@*/
++/*@
++    on_unwind_ens false;
++@*/;
+ 
+ /// Stores a value if the current value is the same as the `old` value,
+ /// with the returned `T` being the previous value and the returned `bool` being
+@@ -194,7 +206,19 @@
+     _dst: *mut T,
+     _old: T,
+     _src: T,
+-) -> (T, bool);
++) -> (T, bool)/*@
++    req sync::atomic::rmw_integer_type(typeid(T)) == true &*&
++        0 <= int_of_const(typeid(ORD_SUCC)) &*& int_of_const(typeid(ORD_SUCC)) <= 4 &*&
++        (int_of_const(typeid(ORD_FAIL)) == 0 || int_of_const(typeid(ORD_FAIL)) == 2 || int_of_const(typeid(ORD_FAIL)) == 4) &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(_dst, ?af, ?inv_) &*& 0 < af &*& af <= 1 &*& (if af == 1 { inv_(_src) == true || inv_(_old) == false } else { inv_(_old) == false });
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(_dst, af, inv_) &*& 0 < af &*& af <= 1 &*& inv_(result.0) == true &*&
++        <T>.own(currentThread, result.0) &*& (result.1 == false || result.0 == _old);
++@*/
++/*@
++    on_unwind_ens false;
++@*/;
+ 
+ /// Loads the current value of the pointer.
+ /// `T` must be an integer or pointer type.
+@@ -217,7 +241,18 @@
+ #[rustc_nounwind]
+ pub const unsafe fn atomic_load<T: Copy, const ORD: AtomicOrdering, const VOLATILE: bool>(
+     src: *const T,
+-) -> T;
++) -> T/*@
++    req sync::atomic::rmw_integer_type(typeid(T)) == true &*&
++        (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 2 || int_of_const(typeid(ORD)) == 4) &*&
++        int_of_const(typeid(VOLATILE)) == 0 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(src, ?af, ?inv_) &*& 0 < af &*& af <= 1;
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(src, af, inv_) &*& 0 < af &*& af <= 1 &*& inv_(result) == true;
++@*/
++/*@
++    on_unwind_ens false;
++@*/;
+ 
+ /// Stores the value at the specified memory location.
+ /// `T` must be an integer or pointer type.
+@@ -241,7 +276,18 @@
+ pub const unsafe fn atomic_store<T: Copy, const ORD: AtomicOrdering, const VOLATILE: bool>(
+     dst: *mut T,
+     val: T,
+-);
++)/*@
++    req sync::atomic::rmw_integer_type(typeid(T)) == true &*&
++        (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 1 || int_of_const(typeid(ORD)) == 4) &*&
++        int_of_const(typeid(VOLATILE)) == 0 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& inv_(val) == true;
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_);
++@*/
++/*@
++    on_unwind_ens false;
++@*/;
+ 
+ /// Stores the value at the specified memory location, returning the old value.
+ /// `T` must be an integer or pointer type.
