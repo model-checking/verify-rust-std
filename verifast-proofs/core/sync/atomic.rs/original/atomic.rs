@@ -5106,15 +5106,30 @@ pub fn spin_loop_hint() {
 // The module's read-only memory guarantee applies only to these small Relaxed loads.
 #[cfg(kani)]
 pub(crate) const fn small_read_only_atomic_load<T>() -> bool {
-    (crate::mem::size_of::<T>() <= 8 && cfg!(any(
-        target_arch = "x86_64", target_arch = "aarch64", target_arch = "loongarch64",
-        target_arch = "mips64", target_arch = "mips64r6", target_arch = "powerpc64",
-        target_arch = "riscv64", target_arch = "sparc64", target_arch = "s390x",
-    ))) || (crate::mem::size_of::<T>() <= 4 && cfg!(any(
-        target_arch = "x86", target_arch = "arm", target_arch = "loongarch32",
-        target_arch = "mips", target_arch = "mips32r6", target_arch = "powerpc",
-        target_arch = "riscv32", target_arch = "sparc", target_arch = "hexagon",
-    )))
+    (crate::mem::size_of::<T>() <= 8
+        && cfg!(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "loongarch64",
+            target_arch = "mips64",
+            target_arch = "mips64r6",
+            target_arch = "powerpc64",
+            target_arch = "riscv64",
+            target_arch = "sparc64",
+            target_arch = "s390x",
+        )))
+        || (crate::mem::size_of::<T>() <= 4
+            && cfg!(any(
+                target_arch = "x86",
+                target_arch = "arm",
+                target_arch = "loongarch32",
+                target_arch = "mips",
+                target_arch = "mips32r6",
+                target_arch = "powerpc",
+                target_arch = "riscv32",
+                target_arch = "sparc",
+                target_arch = "hexagon",
+            )))
 }
 
 #[cfg(kani)]

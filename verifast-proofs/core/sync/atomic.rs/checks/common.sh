@@ -11,7 +11,7 @@ ACCESS_METHODS=(load store compare_exchange compare_exchange_weak)
 RMW_METHODS=(swap fetch_add fetch_sub fetch_and fetch_nand fetch_or fetch_xor fetch_max fetch_min)
 PTR_RMW_METHODS=(fetch_byte_add fetch_byte_sub fetch_and fetch_or fetch_xor)
 BOOL_RMW_METHODS=(swap fetch_and fetch_or fetch_xor fetch_nand fetch_not)
-BACKTRACE_TAR_SHA="66f3d6097f3ef1ced7ee5f05ca1f3797cc4ee6ba3212af303c13ea8eb540d8d0"
+BACKTRACE_TAR_SHA="c35fcaad87894021e190dba3da7ce47ec5fbad7d59f0d3df457bb36f4f8a0901"
 BACKTRACE_GITLINK="160000 d902726a1dcdc1e1c66f73d1162181b5423c645b"
 
 init_env() {
@@ -401,7 +401,7 @@ build_platform_runtime() {
     local bt="$SYSROOT/lib/rustlib/src/rust/library/backtrace"
     local bt_sha
     bt_sha=$(LC_ALL=C tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-        --format=gnu -cf - -C "$bt/src" . | sha256sum | cut -d' ' -f1)
+        --mode='u=rwX,go=rX,a-s' --format=gnu -cf - -C "$bt/src" . | sha256sum | cut -d' ' -f1)
     if [[ $bt_sha != "$BACKTRACE_TAR_SHA" ]]; then
         echo "Unexpected pinned backtrace source digest: $bt_sha" >&2
         exit 1

@@ -5172,33 +5172,47 @@ mod verify {
     define_atomic_extremum_wrapper!(atomic_umax_wrapper, atomic_umax);
     define_atomic_extremum_wrapper!(atomic_umin_wrapper, atomic_umin);
 
-    macro_rules! define_atomic_compare_exchange_wrapper {
-        ($wrapper:ident, $intrinsic:ident) => {
-            #[allow(dead_code)]
-            #[kani::modifies(dst)]
-            #[requires(
-                ORD_FAIL == AtomicOrdering::Relaxed
-                    || ORD_FAIL == AtomicOrdering::Acquire
-                    || ORD_FAIL == AtomicOrdering::SeqCst
-            )]
-            #[requires(crate::ub_checks::can_dereference(dst as *const T))]
-            #[requires(crate::ub_checks::can_write(dst))]
-            unsafe fn $wrapper<
-                T: Copy,
-                const ORD_SUCC: AtomicOrdering,
-                const ORD_FAIL: AtomicOrdering,
-            >(
-                dst: *mut T,
-                old: T,
-                new: T,
-            ) -> (T, bool) {
-                unsafe { $intrinsic::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
-            }
-        };
+    #[allow(dead_code)]
+    #[kani::modifies(dst)]
+    #[requires(
+        ORD_FAIL == AtomicOrdering::Relaxed
+            || ORD_FAIL == AtomicOrdering::Acquire
+            || ORD_FAIL == AtomicOrdering::SeqCst
+    )]
+    #[requires(crate::ub_checks::can_dereference(dst as *const T))]
+    #[requires(crate::ub_checks::can_write(dst))]
+    unsafe fn atomic_cxchg_wrapper<
+        T: Copy,
+        const ORD_SUCC: AtomicOrdering,
+        const ORD_FAIL: AtomicOrdering,
+    >(
+        dst: *mut T,
+        old: T,
+        new: T,
+    ) -> (T, bool) {
+        unsafe { atomic_cxchg::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
     }
 
-    define_atomic_compare_exchange_wrapper!(atomic_cxchg_wrapper, atomic_cxchg);
-    define_atomic_compare_exchange_wrapper!(atomic_cxchgweak_wrapper, atomic_cxchgweak);
+    #[allow(dead_code)]
+    #[kani::modifies(dst)]
+    #[requires(
+        ORD_FAIL == AtomicOrdering::Relaxed
+            || ORD_FAIL == AtomicOrdering::Acquire
+            || ORD_FAIL == AtomicOrdering::SeqCst
+    )]
+    #[requires(crate::ub_checks::can_dereference(dst as *const T))]
+    #[requires(crate::ub_checks::can_write(dst))]
+    unsafe fn atomic_cxchgweak_wrapper<
+        T: Copy,
+        const ORD_SUCC: AtomicOrdering,
+        const ORD_FAIL: AtomicOrdering,
+    >(
+        dst: *mut T,
+        old: T,
+        new: T,
+    ) -> (T, bool) {
+        unsafe { atomic_cxchgweak::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
+    }
 
     // Every ordering-specific harness below expands to every legal integer
     // width and to the pointer form.  Storage is a local object, so the raw
