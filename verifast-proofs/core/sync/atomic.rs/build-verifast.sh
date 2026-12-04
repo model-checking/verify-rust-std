@@ -28,9 +28,9 @@ patched_tree=0fbb82cafa6ec684eb12669e9c8cbbafdc51cf34
 if [[ -n $archives && -f $archives/source.tgz ]] || \
     curl --fail --location --retry 2 --output source.tgz \
         "https://api.github.com/repos/verifast/verifast/tarball/$source_commit"; then
+    # No archive digest: GitHub does not guarantee stable bytes for a commit
+    # tarball. The tree check after patching covers every file instead.
     [[ -f source.tgz ]] || cp -- "$archives/source.tgz" source.tgz
-    echo "2c33e7b554a917f085e53f4f92801e7174cade3cbd17ed23c9a07032ddf069c6  source.tgz" |
-        sha256sum --check --strict
     mkdir source
     tar -xzf source.tgz -C source --strip-components=1
 else
