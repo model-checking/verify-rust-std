@@ -1,0 +1,269 @@
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -270,6 +270,9 @@
+ type_pred_def <u8>.atomic_content = byte_content;
+ type_pred_def <u16>.atomic_content = halfword_content;
+ fix accepts_pointer<T>(payload: *T) -> bool { true }
++type_pred_decl <Self>.rmw_pointer_invariant : pred(fix(Self, bool));
++pred_ctor raw_rmw_pointer_invariant<P>()(inv_: fix(*P, bool)) = inv_ == accepts_pointer;
++type_pred_def for <P> <*P>.rmw_pointer_invariant = raw_rmw_pointer_invariant::<P>;
+ fix thin_raw_slot_type<S>() -> bool {
+     typeid(S) == typeid(*<S as intrinsics::bounds::BuiltinDeref>::Pointee) &&
+     ptr::metadata::Pointee::Metadata_typeid(intrinsics::bounds::BuiltinDeref::Pointee_typeid(typeid(S))) == typeid(())
+@@ -277,6 +280,9 @@
+ pred_ctor pointer_slot_content<T>(slot: *_)(;) =
+     thin_raw_slot_type::<*T>() == true &*&
+     std::intrinsics::atomic_points_to::<*T>(slot as **T, 1, accepts_pointer);
++pred pointer_usize_domain<S,U>(inv_: fix(S, bool)) =
++    thin_raw_slot_type::<S>() == true &*& typeid(U) == typeid(usize) &*&
++    [_](<S>.rmw_pointer_invariant)(inv_);
+ fix pointer_view_content<T>(slot: *_) -> pred(;) { pointer_slot_content::<T>(slot) }
+ type_pred_def for <T> <*T>.atomic_content = pointer_view_content::<T>;
+ lem close_pointer_exchange<P: ?Sized>(slot: **P)
+@@ -384,7 +390,24 @@
+     frac_borrow_mono(k, sub, ref_initialized_(l));
+     close exists(owned);
+     close Atomic_share::<T>(sub, t, l);
+     leak Atomic_share::<T>(sub, t, l);
++}
++lem open_pointer_usize_rmw<P: ?Sized>(a: *Atomic<*P>, k: lifetime_t, t: thread_id_t, q: real)
++    nonghost_callers_only
++    req [_]Atomic_share::<*P>(k, t, a) &*& [q]lifetime_token(k);
++    ens [?f]std::intrinsics::atomic_points_to::<*P>(ref_origin(a) as **P, 1, accepts_pointer) &*&
++        thin_raw_slot_type::<*P>() == true &*& [_]pointer_usize_domain::<*P, usize>(accepts_pointer) &*&
++        [_]frac_borrow(k, ref_initialized_(a)) &*&
++        close_frac_borrow_token(f, pointer_slot_content::<P>(ref_origin(a) as **P), q, k);
++{
++    let slot = ref_origin(a) as **P;
++    open Atomic_share::<*P>(k, t, a);
++    let f = open_frac_borrow(k, pointer_slot_content::<P>(slot), q);
++    open [f]pointer_slot_content::<P>(slot)();
++    close raw_rmw_pointer_invariant::<P>()(accepts_pointer);
++    leak raw_rmw_pointer_invariant::<P>()(accepts_pointer);
++    close pointer_usize_domain::<*P, usize>(accepts_pointer);
++    leak pointer_usize_domain::<*P, usize>(accepts_pointer);
+ }
+ lem init_ref_Atomic<T>(p: *Atomic<T>)
+     req type_interp::<T>() &*& atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]Atomic_share::<T>(?k, ?t, x) &*& [?q]lifetime_token(k);
+@@ -2732,7 +2755,14 @@
+     #[stable(feature = "strict_provenance_atomic_ptr", since = "1.91.0")]
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[lint::should_not_be_called_on_const_items]
+-    pub fn fetch_byte_add(&self, val: usize, order: Ordering) -> *mut T {
++    pub fn fetch_byte_add(&self, val: usize, order: Ordering) -> *mut T
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<*T>(k, currentThread, self) &*& Ordering_own(currentThread, order);
++    //@ ens [q]lifetime_token(k);
++    //@ on_unwind_ens false;
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ open_pointer_usize_rmw::<T>(self, k, currentThread, q/2);
++        //@ vf_on_normal_return(close_pointer_exchange::<T>(ref_origin(self) as **T));
+         // SAFETY: data races are prevented by atomic intrinsics.
+         unsafe { atomic_add(self.as_ptr(), val, order).cast() }
+     }
+@@ -2768,7 +2798,14 @@
+     #[stable(feature = "strict_provenance_atomic_ptr", since = "1.91.0")]
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[lint::should_not_be_called_on_const_items]
+-    pub fn fetch_byte_sub(&self, val: usize, order: Ordering) -> *mut T {
++    pub fn fetch_byte_sub(&self, val: usize, order: Ordering) -> *mut T
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<*T>(k, currentThread, self) &*& Ordering_own(currentThread, order);
++    //@ ens [q]lifetime_token(k);
++    //@ on_unwind_ens false;
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ open_pointer_usize_rmw::<T>(self, k, currentThread, q/2);
++        //@ vf_on_normal_return(close_pointer_exchange::<T>(ref_origin(self) as **T));
+         // SAFETY: data races are prevented by atomic intrinsics.
+         unsafe { atomic_sub(self.as_ptr(), val, order).cast() }
+     }
+@@ -2820,7 +2857,14 @@
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[lint::should_not_be_called_on_const_items]
+     #[cfg_attr(kani, kani::modifies(self))]
+-    pub fn fetch_or(&self, val: usize, order: Ordering) -> *mut T {
++    pub fn fetch_or(&self, val: usize, order: Ordering) -> *mut T
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<*T>(k, currentThread, self) &*& Ordering_own(currentThread, order);
++    //@ ens [q]lifetime_token(k);
++    //@ on_unwind_ens false;
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ open_pointer_usize_rmw::<T>(self, k, currentThread, q/2);
++        //@ vf_on_normal_return(close_pointer_exchange::<T>(ref_origin(self) as **T));
+         // SAFETY: data races are prevented by atomic intrinsics.
+         unsafe { atomic_or(self.as_ptr(), val, order).cast() }
+     }
+@@ -2871,7 +2915,14 @@
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[lint::should_not_be_called_on_const_items]
+     #[cfg_attr(kani, kani::modifies(self))]
+-    pub fn fetch_and(&self, val: usize, order: Ordering) -> *mut T {
++    pub fn fetch_and(&self, val: usize, order: Ordering) -> *mut T
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<*T>(k, currentThread, self) &*& Ordering_own(currentThread, order);
++    //@ ens [q]lifetime_token(k);
++    //@ on_unwind_ens false;
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ open_pointer_usize_rmw::<T>(self, k, currentThread, q/2);
++        //@ vf_on_normal_return(close_pointer_exchange::<T>(ref_origin(self) as **T));
+         // SAFETY: data races are prevented by atomic intrinsics.
+         unsafe { atomic_and(self.as_ptr(), val, order).cast() }
+     }
+@@ -2920,7 +2971,14 @@
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[lint::should_not_be_called_on_const_items]
+     #[cfg_attr(kani, kani::modifies(self))]
+-    pub fn fetch_xor(&self, val: usize, order: Ordering) -> *mut T {
++    pub fn fetch_xor(&self, val: usize, order: Ordering) -> *mut T
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<*T>(k, currentThread, self) &*& Ordering_own(currentThread, order);
++    //@ ens [q]lifetime_token(k);
++    //@ on_unwind_ens false;
++    {
++        //@ open Ordering_own(currentThread, order);
++        //@ open_pointer_usize_rmw::<T>(self, k, currentThread, q/2);
++        //@ vf_on_normal_return(close_pointer_exchange::<T>(ref_origin(self) as **T));
+         // SAFETY: data races are prevented by atomic intrinsics.
+         unsafe { atomic_xor(self.as_ptr(), val, order).cast() }
+     }
+@@ -4632,7 +4690,11 @@
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+ })]
+-const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
++const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
++//@ req [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& [_]pointer_usize_domain::<T, U>(inv_);
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++//@ on_unwind_ens false;
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_add`.
+     unsafe {
+         match order {
+@@ -4656,7 +4718,11 @@
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+ })]
+-const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
++const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
++//@ req [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& [_]pointer_usize_domain::<T, U>(inv_);
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++//@ on_unwind_ens false;
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_sub`.
+     unsafe {
+         match order {
+@@ -4828,7 +4894,11 @@
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+ })]
+-const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
++const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
++//@ req [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& [_]pointer_usize_domain::<T, U>(inv_);
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++//@ on_unwind_ens false;
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_and`
+     unsafe {
+         match order {
+@@ -4874,7 +4944,11 @@
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+ })]
+-const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
++const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
++//@ req [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& [_]pointer_usize_domain::<T, U>(inv_);
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++//@ on_unwind_ens false;
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_or`
+     unsafe {
+         match order {
+@@ -4897,7 +4971,11 @@
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+ })]
+-const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
++const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
++//@ req [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& [_]pointer_usize_domain::<T, U>(inv_);
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++//@ on_unwind_ens false;
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_xor`
+     unsafe {
+         match order {
+--- a/intrinsics/mod.rs
++++ b/intrinsics/mod.rs
+@@ -300,7 +300,13 @@
+ pub const unsafe fn atomic_xadd<T: Copy, U: Copy, const ORD: AtomicOrdering>(
+     dst: *mut T,
+     src: U,
+-) -> T;
++) -> T/*@
++    req 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*&
++        [_]sync::atomic::pointer_usize_domain::<T, U>(inv_);
++@*/
++/*@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true; @*/
++/*@ on_unwind_ens false; @*/;
+ 
+ /// Subtract from the current value, returning the previous value.
+ /// `T` must be an integer or pointer type.
+@@ -327,7 +333,13 @@
+ pub const unsafe fn atomic_xsub<T: Copy, U: Copy, const ORD: AtomicOrdering>(
+     dst: *mut T,
+     src: U,
+-) -> T;
++) -> T/*@
++    req 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*&
++        [_]sync::atomic::pointer_usize_domain::<T, U>(inv_);
++@*/
++/*@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true; @*/
++/*@ on_unwind_ens false; @*/;
+ 
+ /// Bitwise and with the current value, returning the previous value.
+ /// `T` must be an integer or pointer type.
+@@ -354,7 +366,13 @@
+ pub const unsafe fn atomic_and<T: Copy, U: Copy, const ORD: AtomicOrdering>(
+     dst: *mut T,
+     src: U,
+-) -> T;
++) -> T/*@
++    req 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*&
++        [_]sync::atomic::pointer_usize_domain::<T, U>(inv_);
++@*/
++/*@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true; @*/
++/*@ on_unwind_ens false; @*/;
+ 
+ /// Bitwise nand with the current value, returning the previous value.
+ /// `T` must be an integer or pointer type.
+@@ -402,7 +420,13 @@
+ pub const unsafe fn atomic_or<T: Copy, U: Copy, const ORD: AtomicOrdering>(
+     dst: *mut T,
+     src: U,
+-) -> T;
++) -> T/*@
++    req 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*&
++        [_]sync::atomic::pointer_usize_domain::<T, U>(inv_);
++@*/
++/*@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true; @*/
++/*@ on_unwind_ens false; @*/;
+ 
+ /// Bitwise xor with the current value, returning the previous value.
+ /// `T` must be an integer or pointer type.
+@@ -429,7 +453,13 @@
+ pub const unsafe fn atomic_xor<T: Copy, U: Copy, const ORD: AtomicOrdering>(
+     dst: *mut T,
+     src: U,
+-) -> T;
++) -> T/*@
++    req 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*&
++        [_]sync::atomic::pointer_usize_domain::<T, U>(inv_);
++@*/
++/*@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true; @*/
++/*@ on_unwind_ens false; @*/;
+ 
+ /// Maximum with the current value using a signed comparison.
+ /// `T` must be a signed integer type.

@@ -1,0 +1,152 @@
+/*@
+pred_ctor ordinary<T>(p: *T)(;) = *p |-> ?v;
+
+lem prepare_unsigned<T>(p: *T, k: lifetime_t)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& full_borrow(k, ordinary::<T>(p)) &*&
+        p as usize % std::intrinsics::atomic_align_of::<T>() == 0;
+    ens [q]lifetime_token(k) &*& [_]frac_borrow(k, sync::atomic::unsigned_content::<T>(p));
+{
+    let long = open_full_borrow_strong(k, ordinary::<T>(p), q);
+    open ordinary::<T>(p)();
+    {
+        pred Pre() = *p |-> ?v;
+        pred Post() = sync::atomic::unsigned_content::<T>(p)();
+        close Pre();
+        produce_lem_ptr_chunk atomic_block(Pre, Post)() {
+            open Pre();
+            std::intrinsics::close_atomic_points_to_m(p, sync::atomic::accepts_unsigned);
+            close sync::atomic::unsigned_content::<T>(p)();
+            close Post();
+        } { perform_atomically(); }
+        open Post();
+    }
+    {
+        pred Ctx() = true;
+        produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, sync::atomic::unsigned_content::<T>(p), long, ordinary::<T>(p))() {
+            open Ctx();
+            open sync::atomic::unsigned_content::<T>(p)();
+            std::intrinsics::open_atomic_points_to(p);
+            close ordinary::<T>(p)();
+        } {
+            close Ctx();
+            close_full_borrow_strong(long, ordinary::<T>(p), sync::atomic::unsigned_content::<T>(p));
+            full_borrow_mono(long, k, sync::atomic::unsigned_content::<T>(p));
+        }
+    }
+    full_borrow_into_frac(k, sync::atomic::unsigned_content::<T>(p));
+}
+
+lem halfword_excludes_byte(wide: *u16, index: usize)
+    req *wide |-> ?v &*& 0 <= index &*& index < 2 &*& [?g]points_to_::<u8>((wide as *u8) + index, ?a) &*& 0 < g;
+    ens false;
+{
+    to_u8s_(wide);
+    let start = wide as *u8;
+    array__split(start, index);
+    open array_(start + index, 2 - index, _);
+    merge_fractions points_to_::<u8>(start + index, _);
+    points_to__limits(start + index);
+}
+
+lem opened_halfword_excludes_byte(wide: *u16, k: lifetime_t, q: real, f: real, index: usize)
+    nonghost_callers_only
+    req 0 < q &*& q < 1 &*& [1-q]lifetime_token(k) &*&
+        [f]std::intrinsics::atomic_points_to::<u16>(wide, 1, sync::atomic::accepts_unsigned) &*&
+        close_frac_borrow_token(f, sync::atomic::unsigned_content::<u16>(wide), q, k) &*&
+        borrow_end_token(k, ordinary::<u16>(wide)) &*& 0 <= index &*& index < 2 &*&
+        [?g]points_to_::<u8>((wide as *u8) + index, ?v) &*& 0 < g;
+    ens false;
+{
+    close [f]sync::atomic::unsigned_content::<u16>(wide)();
+    close_frac_borrow(f, sync::atomic::unsigned_content::<u16>(wide));
+    end_lifetime(k);
+    borrow_end(k, ordinary::<u16>(wide));
+    open ordinary::<u16>(wide)();
+    halfword_excludes_byte(wide, index);
+}
+@*/
+/*@
+fix scalar_layout<T>(value: T) -> bool {
+    std::intrinsics::atomic_align_of::<T>() == std::mem::align_of::<T>()
+}
+
+pred open_scalar<T>(p: *T, k: lifetime_t, q: real, f: real) =
+    [f]std::intrinsics::atomic_points_to::<T>(p, 1, sync::atomic::accepts_unsigned) &*&
+    close_frac_borrow_token(f, sync::atomic::unsigned_content::<T>(p), q, k);
+
+lem open_integer<T>(p: *T, k: lifetime_t, q: real)
+    nonghost_callers_only
+    req [q]lifetime_token(k) &*& [_]frac_borrow(k, sync::atomic::unsigned_content::<T>(p));
+    ens open_scalar::<T>(p, k, q, ?f);
+{
+    let f = open_frac_borrow(k, sync::atomic::unsigned_content::<T>(p), q);
+    open [f]sync::atomic::unsigned_content::<T>(p)();
+    close open_scalar::<T>(p,k,q,f);
+}
+
+lem close_integer<T>(p: *T, k: lifetime_t, q: real)
+    nonghost_callers_only
+    req open_scalar::<T>(p, k, q, ?f);
+    ens [q]lifetime_token(k);
+{
+    open open_scalar::<T>(p,k,q,f);
+    close [f]sync::atomic::unsigned_content::<T>(p)();
+    close_frac_borrow(f, sync::atomic::unsigned_content::<T>(p));
+}
+
+lem open_view_fraction<T>(p: *T, k: lifetime_t, t: thread_id_t, view: *sync::atomic::Atomic<T>, q: real)
+    nonghost_callers_only
+    req [_]sync::atomic::Atomic_share::<T>(k, t, view) &*& ref_origin(view) as pointer == p as pointer &*&
+        [q]lifetime_token(k) &*& <T>.atomic_content(p) == sync::atomic::unsigned_content::<T>(p);
+    ens open_scalar::<T>(p, k, q, ?f);
+{
+    open sync::atomic::Atomic_share::<T>(k, t, view);
+    open_integer(p, k, q);
+}
+
+lem start_integer<T>(p: *T, k: lifetime_t)
+    nonghost_callers_only
+    req *p |-> ?value &*& [?q]lifetime_token(k) &*& p as usize % std::intrinsics::atomic_align_of::<T>() == 0;
+    ens [q]lifetime_token(k) &*& [_]frac_borrow(k, sync::atomic::unsigned_content::<T>(p)) &*& borrow_end_token(k, ordinary::<T>(p));
+{
+    close ordinary::<T>(p)();
+    borrow(k, ordinary::<T>(p));
+    prepare_unsigned(p, k);
+}
+
+lem finish_integer<T>(p: *T, k: lifetime_t)
+    nonghost_callers_only
+    req lifetime_token(k) &*& borrow_end_token(k, ordinary::<T>(p));
+    ens *p |-> ?value;
+{
+    end_lifetime(k);
+    borrow_end(k, ordinary::<T>(p));
+    open ordinary::<T>(p)();
+}
+
+lem integer_views_exclude_common_byte<T, U>(p: *T, k: lifetime_t, qa: real, qb: real, other: *U, i: usize, j: usize)
+    nonghost_callers_only
+    req 0 < qa &*& 0 < qb &*& qa + qb < 1 &*& [1-qa-qb]lifetime_token(k) &*&
+        open_scalar::<T>(p, k, qa, ?fa) &*& open_scalar::<T>(p, k, qb, ?fb) &*&
+        borrow_end_token(k, ordinary::<T>(p)) &*& [?g]points_to_(other, ?extra) &*& 0 < g &*&
+        0 <= i &*& i < std::mem::size_of::<T>() &*& 0 <= j &*& j < std::mem::size_of::<U>() &*&
+        (p as *u8) + i == (other as *u8) + j;
+    ens false;
+{
+    close_integer(p, k, qa);
+    close_integer(p, k, qb);
+    finish_integer(p, k);
+    to_u8s_(other);
+    let base = other as *u8;
+    array__split(base, j);
+    open [g]array_(base + j, std::mem::size_of::<U>() - j, _);
+    to_u8s_(p);
+    let first = p as *u8;
+    array__split(first, i);
+    open array_(first + i, std::mem::size_of::<T>() - i, _);
+    assert first + i == base + j;
+    merge_fractions points_to_::<u8>(first + i, _);
+    points_to__limits(first + i);
+}
+@*/

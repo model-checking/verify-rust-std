@@ -1,0 +1,135 @@
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -261,6 +261,7 @@
+ type_pred_decl <Self>.atomic_content : fix(*_, pred(;));
+ pred_ctor U32_atomic_content(p: *_)(;) =
+     std::intrinsics::atomic_points_to::<u32>(p as *u32, 1, accepts_word);
++type_pred_def <u32>.atomic_content = U32_atomic_content;
+ fix accepts_unsigned<T>(v: T) -> bool { true }
+ pred_ctor unsigned_content<T>(p: *_)(;) =
+     std::intrinsics::atomic_points_to::<T>(p as *T, 1, accepts_unsigned);
+@@ -268,6 +269,25 @@
+ fix halfword_content(p: *_) -> pred(;) { unsigned_content::<u16>(p) }
+ type_pred_def <u8>.atomic_content = byte_content;
+ type_pred_def <u16>.atomic_content = halfword_content;
++fix accepts_pointer<T>(payload: *T) -> bool { true }
++fix thin_raw_slot_type<S>() -> bool {
++    typeid(S) == typeid(*<S as intrinsics::bounds::BuiltinDeref>::Pointee) &&
++    ptr::metadata::Pointee::Metadata_typeid(intrinsics::bounds::BuiltinDeref::Pointee_typeid(typeid(S))) == typeid(())
++}
++pred_ctor pointer_slot_content<T>(slot: *_)(;) =
++    thin_raw_slot_type::<*T>() == true &*&
++    std::intrinsics::atomic_points_to::<*T>(slot as **T, 1, accepts_pointer);
++fix pointer_view_content<T>(slot: *_) -> pred(;) { pointer_slot_content::<T>(slot) }
++type_pred_def for <T> <*T>.atomic_content = pointer_view_content::<T>;
++lem close_pointer_exchange<P: ?Sized>(slot: **P)
++    nonghost_callers_only
++    req [?f]std::intrinsics::atomic_points_to::<*P>(slot, 1, accepts_pointer) &*& thin_raw_slot_type::<*P>() == true &*&
++        close_frac_borrow_token(f, pointer_slot_content::<P>(slot), ?q, ?k);
++    ens [q]lifetime_token(k);
++{
++    close [f]pointer_slot_content::<P>(slot)();
++    close_frac_borrow(f, pointer_slot_content::<P>(slot));
++}
+ fix unsigned_view_address<T>(p: *T) -> *Atomic<T> {
+     p as *Atomic<T>
+ }
+@@ -1799,8 +1819,17 @@
+     #[ensures(|result: &&AtomicPtr<T>| {
+         core::ptr::eq(*result, ptr.cast::<AtomicPtr<T>>())
+     })]
+-    pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T> {
++    pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T>
++    //@ req [?q]lifetime_token('a) &*& [_]frac_borrow('a, pointer_slot_content::<T>(ptr)) &*& ref_origin(ptr) == ptr;
++    //@ ens [q]lifetime_token('a) &*& [_]Atomic_share::<*T>('a, currentThread, result) &*& [_]frac_borrow('a, ref_initialized_(result)) &*& ref_origin(result) as pointer == ptr as pointer;
++    //@ on_unwind_ens false;
++    {
+         // SAFETY: guaranteed by the caller
++        //@ let view = precreate_ref(ptr as *Atomic<*T>);
++        //@ open_ref_init_perm_Atomic::<*T>(view);
++        //@ close_ref_initialized_Atomic::<*T>(view, 1);
++        //@ leak [1/2]ref_initialized(view);
++        //@ finish_unsigned_ref('a, currentThread, view);
+         unsafe { &*ptr.cast() }
+     }
+ 
+@@ -2208,8 +2237,18 @@
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     #[lint::should_not_be_called_on_const_items]
+     #[cfg_attr(kani, kani::modifies(self))]
+-    pub const fn swap(&self, ptr: *mut T, order: Ordering) -> *mut T {
++    pub const fn swap(&self, ptr: *mut T, order: Ordering) -> *mut T
++    //@ req [?q]lifetime_token(?k) &*& [_]Atomic_share::<*T>(k, currentThread, self) &*& Ordering_own(currentThread, order);
++    //@ ens [q]lifetime_token(k);
++    //@ on_unwind_ens false;
++    {
+         // SAFETY: data races are prevented by atomic intrinsics.
++        //@ open Ordering_own(currentThread, order);
++        //@ let slot = ref_origin(self) as **T;
++        //@ open Atomic_share::<*T>(k, currentThread, self);
++        //@ let f = open_frac_borrow(k, pointer_slot_content::<T>(slot), q/2);
++        //@ open [f]pointer_slot_content::<T>(slot)();
++        //@ vf_on_normal_return(close_pointer_exchange::<T>(ref_origin(self) as **T));
+         unsafe { atomic_swap(self.as_ptr(), ptr, order) }
+     }
+ 
+@@ -2921,7 +2960,11 @@
+     #[stable(feature = "atomic_as_ptr", since = "1.70.0")]
+     #[rustc_const_stable(feature = "atomic_as_ptr", since = "1.70.0")]
+     #[lint::never_returns_null_ptr]
+-    pub const fn as_ptr(&self) -> *mut *mut T {
++    pub const fn as_ptr(&self) -> *mut *mut T
++    //@ req true;
++    //@ ens result as pointer == ref_origin(self) as pointer;
++    //@ on_unwind_ens false;
++    {
+         self.v.get().cast()
+     }
+ }
+@@ -4561,7 +4604,11 @@
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+ })]
+-const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
++const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
++//@ req thin_raw_slot_type::<T>() == true &*& [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& inv_(val) == true;
++//@ ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++//@ on_unwind_ens false;
++{
+     // SAFETY: the caller must uphold the safety contract for `atomic_swap`.
+     unsafe {
+         match order {
+--- a/lib.rs
++++ b/lib.rs
+@@ -62,6 +62,11 @@
+     ),
+ ))]
+ #![no_core]
++
++/*@
++fix intrinsics::bounds::BuiltinDeref::Pointee_typeid(t: *_) -> *_;
++fix ptr::metadata::Pointee::Metadata_typeid(t: *_) -> *_;
++@*/
+ #![rustc_coherence_is_core]
+ #![rustc_preserve_ub_checks]
+ //
+--- a/intrinsics/mod.rs
++++ b/intrinsics/mod.rs
+@@ -264,7 +264,16 @@
+ /// [`AtomicPtr<P>::swap`]: AtomicPtr::swap
+ #[rustc_intrinsic]
+ #[rustc_nounwind]
+-pub const unsafe fn atomic_xchg<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, src: T) -> T;
++pub const unsafe fn atomic_xchg<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, src: T) -> T/*@
++    req sync::atomic::thin_raw_slot_type::<T>() == true &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
++        [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, ?inv_) &*& inv_(src) == true;
++@*/
++/*@
++    ens [f]std::intrinsics::atomic_points_to::<T>(dst, 1, inv_) &*& inv_(result) == true;
++@*/
++/*@
++    on_unwind_ens false;
++@*/;
+ 
+ /// Adds to the current value, returning the previous value.
+ /// `T` must be an integer or pointer type.
