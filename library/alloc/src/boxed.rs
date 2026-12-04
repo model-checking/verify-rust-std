@@ -53,20 +53,26 @@
 //!
 //! # Memory layout
 //!
-//! For non-zero-sized values, a [`Box`] will use the [`Global`] allocator for its allocation. It is
-//! valid to convert both ways between a [`Box`] and a raw pointer allocated with the [`Global`]
-//! allocator, given that the [`Layout`] used with the allocator is correct for the type and the raw
-//! pointer points to a valid value of the right type. More precisely, a `value: *mut T` that has
-//! been allocated with the [`Global`] allocator with `Layout::for_value(&*value)` may be converted
-//! into a box using [`Box::<T>::from_raw(value)`]. Conversely, the memory backing a `value: *mut T`
-//! obtained from [`Box::<T>::into_raw`] may be deallocated using the [`Global`] allocator with
-//! [`Layout::for_value(&*value)`].
+//! For non-zero-sized values, a [`Box<T, A>`] will use its allocator of type `A` for its allocation.
+//! It is valid to convert both ways between a `Box` and a raw pointer allocated with `A`, so long as:
+//! - the size of the pointee, as reported by [`size_of_val`], is non-zero,
+//! - the [`Layout::for_value`] of the pointee [*fits*](Allocator#memory-fitting) the memory block, and
+//! - the pointee is a valid instance of `T` (for the given metadata of the pointer).
 //!
-//! For zero-sized values, the `Box` pointer has to be non-null and sufficiently aligned. The
-//! recommended way to build a Box to a ZST if `Box::new` cannot be used is to use
-//! [`ptr::NonNull::dangling`].
+//! For zero-sized values, a [`Box<T, A>`] may use any sufficiently aligned non-null pointer.
+//! While it is sound to convert a zero-sized allocation from `A` into a `Box`, as
+//! long as it is backed by a valid value of `T`, doing so may lead to memory leaks, as
+//! the destructor of [`Box`] will not call [`deallocate`](Allocator::deallocate)
+//! on zero-sized values. It is recommended to use [`ptr::dangling`] instead.
 //!
-//! On top of these basic layout requirements, a `Box<T>` must point to a valid value of `T`.
+//! Likewise, manually deallocating the raw pointer acquired from a `Box` is only sound
+//! if the size of the pointee is non-zero, as zero-sized values may be represented by
+//! a pointer that is not [*currently allocated*] by that allocator. It is recommended to
+//! pair [`Box::into_raw_with_allocator`] with [`Box::from_raw_in`], rather than
+//! doing this.
+//!
+//! Note that even the [`Global`] allocator might not use dangling pointers for
+//! zero-sized allocations, even though *most* implementations do this.
 //!
 //! So long as `T: Sized`, a `Box<T>` is guaranteed to be represented
 //! as a single pointer and is also ABI-compatible with C pointers
@@ -172,6 +178,7 @@
 //! and it's best to avoid relying on this edition-dependent behavior if you wish to preserve
 //! compatibility with future versions of the compiler.
 //!
+//! [*currently allocated*]: Allocator#currently-allocated-memory
 //! [ucg#198]: https://github.com/rust-lang/unsafe-code-guidelines/issues/198
 //! [ucg#326]: https://github.com/rust-lang/unsafe-code-guidelines/issues/326
 //! [dereferencing]: core::ops::Deref
@@ -190,6 +197,8 @@ use core::error::{self, Error};
 use core::fmt;
 use core::future::Future;
 use core::hash::{Hash, Hasher};
+#[cfg(kani)]
+use core::kani;
 use core::marker::{PhantomData, Tuple, Unsize};
 #[cfg(not(no_global_oom_handling))]
 use core::mem::MaybeUninit;
@@ -203,6 +212,23 @@ use core::ops::{Residual, Try};
 use core::pin::{Pin, PinSafePointer};
 use core::ptr::{self, NonNull};
 use core::task::{Context, Poll};
+#[cfg(kani)]
+use core::ub_checks;
+
+use safety::{ensures, requires};
+
+/// Kani-only: documented Box raw-pointer layout besides “valid `T`”.
+/// `can_dereference` covers alignment and the allocation; Box also forbids size > `isize::MAX`.
+/// Kani checks initialization only under `-Z uninit-checks`, which CI does not pass, so
+/// initialization stays a caller obligation, as does allocator provenance, which we cannot express.
+#[cfg(kani)]
+fn box_ptr_fits_box_layout<T: ?Sized>(ptr: *const T) -> bool {
+    ub_checks::can_dereference(ptr) && {
+        // SAFETY: `can_dereference` means `ptr` is a valid `T`, so size/align exist.
+        let layout = unsafe { Layout::for_value_raw(ptr) };
+        layout.size() <= isize::MAX as usize
+    }
+}
 
 #[cfg(not(no_global_oom_handling))]
 use crate::alloc::handle_alloc_error;
@@ -299,7 +325,7 @@ impl<T: ?Sized> From<BoxRaw<T>> for NonNull<T> {
 // The declaration of the `Box` struct must be kept in sync with the
 // compiler or ICEs will happen.
 pub struct Box<
-    T: ?Sized,
+    #[rustc_assert_variance(covariant)] T: ?Sized,
     #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global,
 >(BoxRaw<T>, A);
 
@@ -343,12 +369,15 @@ impl<T> Box<T> {
     /// Allocates memory on the heap and then places `x` into it.
     ///
     /// This doesn't actually allocate if `T` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
     /// ```
     /// let five = Box::new(5);
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[cfg(not(no_global_oom_handling))]
     #[inline(always)]
     #[stable(feature = "rust1", since = "1.0.0")]
@@ -435,6 +464,7 @@ impl<T> Box<T> {
     /// returning an error if the allocation fails
     ///
     /// This doesn't actually allocate if `T` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -444,6 +474,8 @@ impl<T> Box<T> {
     /// let five = Box::try_new(5)?;
     /// # Ok::<(), std::alloc::AllocError>(())
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
     pub fn try_new(x: T) -> Result<Self, AllocError> {
@@ -502,6 +534,7 @@ impl<T, A: Allocator> Box<T, A> {
     /// Allocates memory in the given allocator then places `x` into it.
     ///
     /// This doesn't actually allocate if `T` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -510,6 +543,8 @@ impl<T, A: Allocator> Box<T, A> {
     ///
     /// let five = Box::new_in(5, System);
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[cfg(not(no_global_oom_handling))]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[must_use]
@@ -525,6 +560,7 @@ impl<T, A: Allocator> Box<T, A> {
     /// returning an error if the allocation fails
     ///
     /// This doesn't actually allocate if `T` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -536,6 +572,8 @@ impl<T, A: Allocator> Box<T, A> {
     /// let five = Box::try_new_in(5, System)?;
     /// # Ok::<(), std::alloc::AllocError>(())
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
     pub fn try_new_in(x: T, alloc: A) -> Result<Self, AllocError> {
@@ -842,6 +880,7 @@ impl<T: ?Sized + CloneToUninit> Box<T> {
     /// Allocates memory on the heap then clones `src` into it.
     ///
     /// This doesn't actually allocate if `src` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -850,6 +889,8 @@ impl<T: ?Sized + CloneToUninit> Box<T> {
     ///
     /// let hello: Box<str> = Box::clone_from_ref("hello");
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "clone_from_ref", issue = "149075")]
     #[must_use]
@@ -861,6 +902,7 @@ impl<T: ?Sized + CloneToUninit> Box<T> {
     /// Allocates memory on the heap then clones `src` into it, returning an error if allocation fails.
     ///
     /// This doesn't actually allocate if `src` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -870,6 +912,8 @@ impl<T: ?Sized + CloneToUninit> Box<T> {
     /// let hello: Box<str> = Box::try_clone_from_ref("hello")?;
     /// # Ok::<(), std::alloc::AllocError>(())
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[unstable(feature = "clone_from_ref", issue = "149075")]
     //#[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
@@ -882,6 +926,7 @@ impl<T: ?Sized + CloneToUninit, A: Allocator> Box<T, A> {
     /// Allocates memory in the given allocator then clones `src` into it.
     ///
     /// This doesn't actually allocate if `src` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -892,6 +937,8 @@ impl<T: ?Sized + CloneToUninit, A: Allocator> Box<T, A> {
     ///
     /// let hello: Box<str, System> = Box::clone_from_ref_in("hello", System);
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "clone_from_ref", issue = "149075")]
     //#[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
@@ -908,6 +955,7 @@ impl<T: ?Sized + CloneToUninit, A: Allocator> Box<T, A> {
     /// Allocates memory in the given allocator then clones `src` into it, returning an error if allocation fails.
     ///
     /// This doesn't actually allocate if `src` is zero-sized.
+    /// See the [memory layout] section for more details.
     ///
     /// # Examples
     ///
@@ -919,6 +967,8 @@ impl<T: ?Sized + CloneToUninit, A: Allocator> Box<T, A> {
     /// let hello: Box<str, System> = Box::try_clone_from_ref_in("hello", System)?;
     /// # Ok::<(), std::alloc::AllocError>(())
     /// ```
+    ///
+    /// [memory layout]: self#memory-layout
     #[unstable(feature = "clone_from_ref", issue = "149075")]
     //#[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
@@ -1276,6 +1326,14 @@ impl<T, A: Allocator> Box<mem::MaybeUninit<T>, A> {
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
     #[inline(always)]
+    // TODO: we can no longer attach this contract now that `assume_init` is a `const fn`:
+    // Kani's contract instrumentation fails with E0493 because the destructor of the owned
+    // `Box` receiver cannot be evaluated at compile time, see
+    // https://github.com/model-checking/kani/issues/4984. Until that works, the
+    // `check_assume_init_{i32,zst,bool}` harnesses in `mod verify` assume the precondition
+    // and assert the postcondition around each call.
+    // #[requires(ub_checks::can_dereference((&*self as *const mem::MaybeUninit<T>).cast::<T>()))]
+    // #[ensures(|result| ub_checks::can_dereference(&**result as *const T))]
     pub const unsafe fn assume_init(self) -> Box<T, A> {
         // This is used in the `vec!` macro, so we optimize for minimal IR generation
         // even in debug builds.
@@ -1346,6 +1404,13 @@ impl<T, A: Allocator> Box<[mem::MaybeUninit<T>], A> {
     /// ```
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[inline]
+    // SAFETY: every element must be a valid `T`. The contract casts `[MaybeUninit<T>]` to
+    // `[T]` and requires `can_dereference`, but Kani checks initialization only under
+    // `-Z uninit-checks`, which CI does not pass, so initialization stays the caller's obligation.
+    #[requires(ub_checks::can_dereference(
+        &*self as *const [mem::MaybeUninit<T>] as *const [T]
+    ))]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const [T]))]
     pub unsafe fn assume_init(self) -> Box<[T], A> {
         let (raw, alloc) = Box::into_raw_with_allocator(self);
         // SAFETY: Upheld by caller.
@@ -1368,9 +1433,16 @@ impl<T: ?Sized> Box<T> {
     /// memory problems. For example, a double-free may occur if the
     /// function is called twice on the same raw pointer.
     ///
-    /// The raw pointer must point to a block of memory allocated by the global allocator.
+    /// The exact safety requirements are described in the [memory layout] section, together
+    /// with recommendations about how to handle the special case of zero-sized allocations
+    /// correctly.
     ///
-    /// The safety conditions are described in the [memory layout] section.
+    /// In particular, if the size of the pointee, as reported by [`size_of_val`], is
+    /// nonzero, then the raw pointer must point to a block of memory allocated by
+    /// [`Global`].
+    /// If the size of the pointee is zero, then the raw pointer can be any
+    /// sufficiently aligned non-null pointer, e.g. [`ptr::dangling`].
+    ///
     /// Note that the [considerations for unsafe code] apply to all `Box<T>` values.
     ///
     /// # Examples
@@ -1401,6 +1473,11 @@ impl<T: ?Sized> Box<T> {
     #[stable(feature = "box_raw", since = "1.4.0")]
     #[inline]
     #[must_use = "call `drop(Box::from_raw(ptr))` if you intend to drop the `Box`"]
+    // Memory-layout contract: non-null, aligned, in-bounds, valid `T`,
+    // size ≤ isize::MAX (including ZST dangling pointers).
+    // Provenance/allocator identity is a caller obligation Kani cannot fully express.
+    #[requires(!raw.is_null() && box_ptr_fits_box_layout(raw))]
+    #[ensures(|result| (&**result) as *const T == raw as *const T)]
     pub unsafe fn from_raw(raw: *mut T) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_raw_in(raw, Global) }
@@ -1420,9 +1497,16 @@ impl<T: ?Sized> Box<T> {
     /// memory problems. For example, a double-free may occur if the
     /// function is called twice on the same `NonNull` pointer.
     ///
-    /// The non-null pointer must point to a block of memory allocated by the global allocator.
+    /// The exact safety requirements are described in the [memory layout] section, together
+    /// with recommendations about how to handle the special case of zero-sized allocations
+    /// correctly.
     ///
-    /// The safety conditions are described in the [memory layout] section.
+    /// In particular, if the size of the pointee, as reported by [`size_of_val`], is
+    /// nonzero, then the raw pointer must point to a block of memory allocated by
+    /// [`Global`].
+    /// If the size of the pointee is zero, then the raw pointer can be any
+    /// sufficiently aligned pointer, e.g. [`NonNull::dangling`].
+    ///
     /// Note that the [considerations for unsafe code] apply to all `Box<T>` values.
     ///
     /// # Examples
@@ -1454,6 +1538,8 @@ impl<T: ?Sized> Box<T> {
     #[stable(feature = "box_vec_non_null", since = "1.99.0")]
     #[inline]
     #[must_use = "call `drop(Box::from_non_null(ptr))` if you intend to drop the `Box`"]
+    #[requires(box_ptr_fits_box_layout(ptr.as_ptr()))]
+    #[ensures(|result| (&**result) as *const T == ptr.as_ptr() as *const T)]
     pub unsafe fn from_non_null(ptr: NonNull<T>) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_raw(ptr.as_ptr()) }
@@ -1470,6 +1556,11 @@ impl<T: ?Sized> Box<T> {
     /// do this is to convert the raw pointer back into a `Box` with the
     /// [`Box::from_raw`] function, allowing the `Box` destructor to perform
     /// the cleanup.
+    ///
+    /// While manually deallocating the pointer through [`deallocate`]
+    /// is possible, you must only do this if the pointee's size, as reported by
+    /// [`size_of_val`], is non-zero (the `Box` may be a dangling pointer
+    /// otherwise). See the [memory layout] section for more details.
     ///
     /// Note: this is an associated function, which means that you have
     /// to call it as `Box::into_raw(b)` instead of `b.into_raw()`. This
@@ -1506,6 +1597,7 @@ impl<T: ?Sized> Box<T> {
     /// ```
     ///
     /// [memory layout]: self#memory-layout
+    /// [`deallocate`]: Allocator::deallocate
     #[must_use = "losing the pointer will leak memory"]
     #[stable(feature = "box_raw", since = "1.4.0")]
     #[inline]
@@ -1532,6 +1624,11 @@ impl<T: ?Sized> Box<T> {
     /// do this is to convert the `NonNull` pointer back into a `Box` with the
     /// [`Box::from_non_null`] function, allowing the `Box` destructor to
     /// perform the cleanup.
+    ///
+    /// While manually deallocating the pointer through [`deallocate`]
+    /// is possible, you must only do this if the pointee's size, as reported by
+    /// [`size_of_val`], is non-zero (the `Box` may be a dangling pointer
+    /// otherwise). See the [memory layout] section for more details.
     ///
     /// Note: this is an associated function, which means that you have
     /// to call it as `Box::into_non_null(b)` instead of `b.into_non_null()`.
@@ -1567,6 +1664,7 @@ impl<T: ?Sized> Box<T> {
     /// ```
     ///
     /// [memory layout]: self#memory-layout
+    /// [`deallocate`]: Allocator::deallocate
     #[must_use = "losing the pointer will leak memory"]
     #[stable(feature = "box_vec_non_null", since = "1.99.0")]
     #[inline]
@@ -1585,9 +1683,8 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     ///
     /// After calling this function, the raw pointer is owned by the
     /// resulting `Box`. Specifically, the `Box` destructor will call
-    /// the destructor of `T` and free the allocated memory. For this
-    /// to be safe, the memory must have been allocated in accordance
-    /// with the [memory layout] used by `Box` .
+    /// the destructor of `T` and free the allocated memory, except
+    /// in the cases described in the [memory layout] section.
     ///
     /// # Safety
     ///
@@ -1595,9 +1692,16 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// memory problems. For example, a double-free may occur if the
     /// function is called twice on the same raw pointer.
     ///
-    /// The raw pointer must point to a block of memory allocated by `alloc`.
+    /// The exact safety requirements are described in the [memory layout] section, together
+    /// with recommendations about how to handle the special case of zero-sized allocations
+    /// correctly.
     ///
-    /// The safety conditions are described in the [memory layout] section.
+    /// In particular, if the size of the pointee, as reported by [`size_of_val`], is
+    /// nonzero, then the raw pointer must point to a block of memory allocated by
+    /// `alloc`.
+    /// If the size of the pointee is zero, then the raw pointer can be any
+    /// sufficiently aligned non-null pointer, e.g. [`ptr::dangling`].
+    ///
     /// Note that the [considerations for unsafe code] apply to all `Box<T, A>` values.
     ///
     /// # Examples
@@ -1632,6 +1736,8 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// [considerations for unsafe code]: self#considerations-for-unsafe-code
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[inline]
+    #[requires(!raw.is_null() && box_ptr_fits_box_layout(raw))]
+    #[ensures(|result| (&**result) as *const T == raw as *const T)]
     pub unsafe fn from_raw_in(raw: *mut T, alloc: A) -> Self {
         // SAFETY: Upheld by caller.
         Box(unsafe { BoxRaw::new_unchecked(raw) }, alloc)
@@ -1641,9 +1747,8 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     ///
     /// After calling this function, the `NonNull` pointer is owned by
     /// the resulting `Box`. Specifically, the `Box` destructor will call
-    /// the destructor of `T` and free the allocated memory. For this
-    /// to be safe, the memory must have been allocated in accordance
-    /// with the [memory layout] used by `Box` .
+    /// the destructor of `T` and free the allocated memory, except
+    /// in the cases described in the [memory layout] section.
     ///
     /// # Safety
     ///
@@ -1651,9 +1756,16 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// memory problems. For example, a double-free may occur if the
     /// function is called twice on the same raw pointer.
     ///
-    /// The non-null pointer must point to a block of memory allocated by `alloc`.
+    /// The exact safety requirements are described in the [memory layout] section, together
+    /// with recommendations about how to handle the special case of zero-sized allocations
+    /// correctly.
     ///
-    /// The safety conditions are described in the [memory layout] section.
+    /// In particular, if the size of the pointee, as reported by [`size_of_val`], is
+    /// nonzero, then the raw pointer must point to a block of memory allocated by
+    /// `alloc`.
+    /// If the size of the pointee is zero, then the raw pointer can be any
+    /// sufficiently aligned pointer, e.g. [`NonNull::dangling`].
+    ///
     /// Note that the [considerations for unsafe code] apply to all `Box<T, A>` values.
     ///
     /// # Examples
@@ -1685,6 +1797,8 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// [considerations for unsafe code]: self#considerations-for-unsafe-code
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[inline]
+    #[requires(box_ptr_fits_box_layout(raw.as_ptr()))]
+    #[ensures(|result| (&**result) as *const T == raw.as_ptr() as *const T)]
     pub unsafe fn from_non_null_in(raw: NonNull<T>, alloc: A) -> Self {
         // SAFETY: guaranteed by the caller.
         unsafe { Box::from_raw_in(raw.as_ptr(), alloc) }
@@ -1701,6 +1815,11 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// do this is to convert the raw pointer back into a `Box` with the
     /// [`Box::from_raw_in`] function, allowing the `Box` destructor to perform
     /// the cleanup.
+    ///
+    /// While manually deallocating the pointer through [`deallocate`]
+    /// is possible, you must only do this if the pointee's size, as reported by
+    /// [`size_of_val`], is non-zero (the `Box` may be a dangling pointer
+    /// otherwise). See the [memory layout] section for more details.
     ///
     /// Note: this is an associated function, which means that you have
     /// to call it as `Box::into_raw_with_allocator(b)` instead of `b.into_raw_with_allocator()`. This
@@ -1732,6 +1851,7 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// ```
     ///
     /// [memory layout]: self#memory-layout
+    /// [`deallocate`]: Allocator::deallocate
     #[must_use = "losing the pointer will leak memory"]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
@@ -1760,6 +1880,11 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// do this is to convert the `NonNull` pointer back into a `Box` with the
     /// [`Box::from_non_null_in`] function, allowing the `Box` destructor to
     /// perform the cleanup.
+    ///
+    /// While manually deallocating the pointer through [`deallocate`]
+    /// is possible, you must only do this if the pointee's size, as reported by
+    /// [`size_of_val`], is non-zero (the `Box` may be a dangling pointer
+    /// otherwise). See the [memory layout] section for more details.
     ///
     /// Note: this is an associated function, which means that you have
     /// to call it as `Box::into_non_null_with_allocator(b)` instead of
@@ -1790,6 +1915,7 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// ```
     ///
     /// [memory layout]: self#memory-layout
+    /// [`deallocate`]: Allocator::deallocate
     #[must_use = "losing the pointer will leak memory"]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[inline]
@@ -1832,9 +1958,9 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// [`as_non_null`]: Self::as_non_null
     #[must_use]
     #[stable(feature = "box_as_ptr", since = "1.98.0")]
-    #[rustc_never_returns_null_ptr]
-    #[rustc_as_ptr]
     #[inline]
+    #[lint::as_ptr]
+    #[lint::never_returns_null_ptr]
     pub fn as_mut_ptr(b: &mut Self) -> *mut T {
         // This is a primitive deref, not going through `DerefMut`, and therefore not materializing
         // any references.
@@ -1881,9 +2007,9 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// [`as_non_null`]: Self::as_non_null
     #[must_use]
     #[stable(feature = "box_as_ptr", since = "1.98.0")]
-    #[rustc_never_returns_null_ptr]
-    #[rustc_as_ptr]
     #[inline]
+    #[lint::as_ptr]
+    #[lint::never_returns_null_ptr]
     pub fn as_ptr(b: &Self) -> *const T {
         // This is a primitive deref, not going through `DerefMut`, and therefore not materializing
         // any references.
@@ -1925,7 +2051,7 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     /// [`as_non_null`]: Self::as_non_null
     #[must_use]
     #[unstable(feature = "box_as_non_null", issue = "157345")]
-    #[rustc_as_ptr]
+    #[lint::as_ptr]
     #[inline]
     pub fn as_non_null(b: &mut Self) -> NonNull<T> {
         // SAFETY: `Box` is guaranteed to be non-null.
@@ -2350,8 +2476,6 @@ impl<T: fmt::Debug + ?Sized, A: Allocator> fmt::Debug for Box<T, A> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T: ?Sized, A: Allocator> fmt::Pointer for Box<T, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // It's not possible to extract the inner Uniq directly from the Box,
-        // instead we cast it to a *const which aliases the Unique
         let ptr: *const T = &**self;
         fmt::Pointer::fmt(&ptr, f)
     }
@@ -2614,6 +2738,8 @@ unsafe impl<T: ?Sized + Allocator, A: Allocator> Allocator for Box<T, A> {
         unsafe { (**self).shrink(ptr, old_layout, new_layout) }
     }
 }
+
+/// This trait impl is unstable and only usable on nightly with `feature(allocator_ext)`.
 #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
 #[unstable_feature_bound(allocator_ext)]
 impl<T: ?Sized + Allocator, A: Allocator> AllocatorNightly for Box<T, A> {}
@@ -2623,5 +2749,481 @@ impl<R: core::random::Rng + ?Sized, A: Allocator> core::random::Rng for Box<R, A
     #[inline]
     fn fill_bytes(&mut self, bytes: &mut [u8]) {
         (**self).fill_bytes(bytes)
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    #![allow(missing_docs)]
+
+    use core::marker::PhantomPinned;
+    use core::mem::MaybeUninit;
+    use core::pin::Pin;
+    use core::{kani, ptr};
+
+    use super::*;
+    use crate::alloc::Allocator;
+
+    const SLICE_CAP: usize = 2;
+
+    fn alloc_write<T>(value: T) -> *mut T {
+        let layout = Layout::new::<T>();
+        if layout.size() == 0 {
+            let ptr = NonNull::<T>::dangling().as_ptr();
+            unsafe { ptr::write(ptr, value) };
+            ptr
+        } else {
+            let ptr = Global.allocate(layout).expect("alloc").cast::<T>().as_ptr();
+            unsafe { ptr::write(ptr, value) };
+            ptr
+        }
+    }
+
+    /// Heap-allocate a `[u8]` without `Box::from` / `from_raw_in` (Kani
+    /// `proof_for_contract` allows only one top-level call to the contracted fn).
+    fn alloc_write_slice(data: &[u8]) -> *mut [u8] {
+        let len = data.len();
+        let ptr = if len == 0 {
+            NonNull::<u8>::dangling().as_ptr()
+        } else {
+            let layout = Layout::array::<u8>(len).expect("layout");
+            let ptr = Global.allocate(layout).expect("alloc").cast::<u8>().as_ptr();
+            unsafe { ptr::copy_nonoverlapping(data.as_ptr(), ptr, len) };
+            ptr
+        };
+        ptr::slice_from_raw_parts_mut(ptr, len)
+    }
+
+    /// Shows that the harness reaches both an empty and a full slice.
+    fn cover_slice_len(len: usize) {
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len == SLICE_CAP, "slice of SLICE_CAP elements");
+    }
+
+    /// Shows that the assumed precondition does not rule out every execution.
+    fn cover_reached() {
+        kani::cover(true, "non-vacuity witness: reached with the precondition assumed");
+    }
+
+    // ---- required unsafe: assume_init (sized) ----
+    // `assume_init` is a `const fn` and cannot carry its contract under Kani (see the TODO
+    // on it), so these are plain proofs that mirror the contract: assume the precondition,
+    // call, then assert the postcondition. This follows the `transmute_unchecked` harnesses
+    // in `core::intrinsics::verify`, and `assume_init` is `transmute_unchecked(self)`. Each
+    // slot is written first, so the precondition also holds by construction.
+
+    fn assume_init_mirror<T>(slot: Box<MaybeUninit<T>>) -> Box<T> {
+        kani::assume(ub_checks::can_dereference((&*slot as *const MaybeUninit<T>).cast::<T>()));
+        let boxed = unsafe { slot.assume_init() };
+        assert!(ub_checks::can_dereference(&*boxed as *const T));
+        cover_reached();
+        boxed
+    }
+
+    #[kani::proof]
+    pub fn check_assume_init_i32() {
+        let value: i32 = kani::any();
+        let mut slot: Box<MaybeUninit<i32>> = Box::new_uninit();
+        (*slot).write(value);
+        let boxed = assume_init_mirror(slot);
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_assume_init_zst() {
+        let mut slot: Box<MaybeUninit<()>> = Box::new_uninit();
+        (*slot).write(());
+        let boxed = assume_init_mirror(slot);
+        assert!(*boxed == ());
+    }
+
+    #[kani::proof]
+    pub fn check_assume_init_bool() {
+        let value: bool = kani::any();
+        let mut slot: Box<MaybeUninit<bool>> = Box::new_uninit();
+        (*slot).write(value);
+        let boxed = assume_init_mirror(slot);
+        assert!(*boxed == value);
+    }
+
+    // ---- required unsafe: assume_init (slice) ----
+
+    #[kani::proof_for_contract(Box::<[core::mem::MaybeUninit<T>], A>::assume_init)]
+    #[kani::unwind(4)]
+    pub fn check_assume_init_slice_u8() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let mut slot: Box<[MaybeUninit<u8>]> = Box::new_uninit_slice(len);
+        for i in 0..len {
+            slot[i].write(kani::any());
+        }
+        let boxed = unsafe { slot.assume_init() };
+        assert!(boxed.len() == len);
+        cover_slice_len(len);
+    }
+
+    #[kani::proof_for_contract(Box::<[core::mem::MaybeUninit<T>], A>::assume_init)]
+    #[kani::unwind(4)]
+    pub fn check_assume_init_slice_i32() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let mut slot: Box<[MaybeUninit<i32>]> = Box::new_uninit_slice(len);
+        for i in 0..len {
+            slot[i].write(kani::any());
+        }
+        let boxed = unsafe { slot.assume_init() };
+        assert!(boxed.len() == len);
+        cover_slice_len(len);
+    }
+
+    // ---- required unsafe: from_raw ----
+
+    #[kani::proof_for_contract(Box::<i32>::from_raw)]
+    pub fn check_from_raw_i32() {
+        let value: i32 = kani::any();
+        let ptr = Box::into_raw(Box::new(value));
+        let boxed = unsafe { Box::from_raw(ptr) };
+        assert!(*boxed == value);
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<()>::from_raw)]
+    pub fn check_from_raw_zst() {
+        let ptr = Box::into_raw(Box::new(()));
+        let _boxed = unsafe { Box::from_raw(ptr) };
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<[u8]>::from_raw)]
+    pub fn check_from_raw_slice() {
+        let data: [u8; SLICE_CAP] = kani::any();
+        let slice = kani::slice::any_slice_of_array(&data);
+        let boxed: Box<[u8]> = Box::from(slice);
+        let len = boxed.len();
+        let ptr = Box::into_raw(boxed);
+        let boxed = unsafe { Box::<[u8]>::from_raw(ptr) };
+        assert!(boxed.len() == len);
+        cover_slice_len(len);
+    }
+
+    // ---- required unsafe: from_non_null ----
+
+    #[kani::proof_for_contract(Box::<i32>::from_non_null)]
+    pub fn check_from_non_null_i32() {
+        let value: i32 = kani::any();
+        let ptr = Box::into_non_null(Box::new(value));
+        let boxed = unsafe { Box::from_non_null(ptr) };
+        assert!(*boxed == value);
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<()>::from_non_null)]
+    pub fn check_from_non_null_zst() {
+        let ptr = Box::into_non_null(Box::new(()));
+        let _boxed = unsafe { Box::from_non_null(ptr) };
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<[u8]>::from_non_null)]
+    pub fn check_from_non_null_slice() {
+        let data: [u8; SLICE_CAP] = kani::any();
+        let slice = kani::slice::any_slice_of_array(&data);
+        let boxed: Box<[u8]> = Box::from(slice);
+        let len = boxed.len();
+        let ptr = Box::into_non_null(boxed);
+        let boxed = unsafe { Box::<[u8]>::from_non_null(ptr) };
+        assert!(boxed.len() == len);
+        cover_slice_len(len);
+    }
+
+    // ---- required unsafe: from_raw_in ----
+    // Setup cannot go through Box::new_in / from_raw: those call from_raw_in.
+
+    #[kani::proof_for_contract(Box::<i32, Global>::from_raw_in)]
+    pub fn check_from_raw_in_i32() {
+        let value: i32 = kani::any();
+        let ptr = alloc_write(value);
+        let boxed = unsafe { Box::from_raw_in(ptr, Global) };
+        assert!(*boxed == value);
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<(), Global>::from_raw_in)]
+    pub fn check_from_raw_in_zst() {
+        let ptr = alloc_write(());
+        let _boxed = unsafe { Box::from_raw_in(ptr, Global) };
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<[u8], Global>::from_raw_in)]
+    pub fn check_from_raw_in_slice() {
+        let data: [u8; SLICE_CAP] = kani::any();
+        let slice = kani::slice::any_slice_of_array(&data);
+        let len = slice.len();
+        let ptr = alloc_write_slice(slice);
+        let boxed = unsafe { Box::from_raw_in(ptr, Global) };
+        assert!(boxed.len() == len);
+        cover_slice_len(len);
+    }
+
+    // ---- required unsafe: from_non_null_in ----
+
+    #[kani::proof_for_contract(Box::<i32, Global>::from_non_null_in)]
+    pub fn check_from_non_null_in_i32() {
+        let value: i32 = kani::any();
+        let ptr = NonNull::new(alloc_write(value)).unwrap();
+        let boxed = unsafe { Box::from_non_null_in(ptr, Global) };
+        assert!(*boxed == value);
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<(), Global>::from_non_null_in)]
+    pub fn check_from_non_null_in_zst() {
+        let ptr = NonNull::new(alloc_write(())).unwrap();
+        let _boxed = unsafe { Box::from_non_null_in(ptr, Global) };
+        cover_reached();
+    }
+
+    #[kani::proof_for_contract(Box::<[u8], Global>::from_non_null_in)]
+    pub fn check_from_non_null_in_slice() {
+        let data: [u8; SLICE_CAP] = kani::any();
+        let slice = kani::slice::any_slice_of_array(&data);
+        let len = slice.len();
+        let ptr = NonNull::new(alloc_write_slice(slice)).unwrap();
+        let boxed = unsafe { Box::from_non_null_in(ptr, Global) };
+        assert!(boxed.len() == len);
+        cover_slice_len(len);
+    }
+
+    // ---- safe functions with unsafe bodies ----
+
+    #[kani::proof]
+    pub fn check_new_in() {
+        let value: i32 = kani::any();
+        let boxed = Box::new_in(value, Global);
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_try_new_in() {
+        let value: u8 = kani::any();
+        let boxed = Box::try_new_in(value, Global).expect("alloc");
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_try_new_uninit_in() {
+        let value: i32 = kani::any();
+        let mut slot = Box::<i32>::try_new_uninit_in(Global).expect("alloc");
+        (*slot).write(value);
+        let boxed = unsafe { slot.assume_init() };
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_try_new_zeroed_in() {
+        let slot = Box::<u32>::try_new_zeroed_in(Global).expect("alloc");
+        let boxed = unsafe { slot.assume_init() };
+        assert!(*boxed == 0);
+    }
+
+    #[kani::proof]
+    pub fn check_into_boxed_slice() {
+        let value: i32 = kani::any();
+        let slice = Box::into_boxed_slice(Box::new(value));
+        assert!(slice.len() == 1);
+        assert!(slice[0] == value);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_new_uninit_slice() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot: Box<[MaybeUninit<i32>]> = Box::new_uninit_slice(len);
+        assert!(slot.len() == len);
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_new_zeroed_slice() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot: Box<[MaybeUninit<u8>]> = Box::new_zeroed_slice(len);
+        let boxed = unsafe { slot.assume_init() };
+        for i in 0..len {
+            assert!(boxed[i] == 0);
+        }
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_try_new_uninit_slice() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot = Box::<[i32]>::try_new_uninit_slice(len).expect("alloc");
+        assert!(slot.len() == len);
+        assert!(Box::<[u64]>::try_new_uninit_slice(usize::MAX).is_err());
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_try_new_zeroed_slice() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot = Box::<[u8]>::try_new_zeroed_slice(len).expect("alloc");
+        let boxed = unsafe { slot.assume_init() };
+        assert!(boxed.len() == len);
+        for i in 0..len {
+            assert!(boxed[i] == 0);
+        }
+        assert!(Box::<[u64]>::try_new_zeroed_slice(usize::MAX).is_err());
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    pub fn check_into_array() {
+        // One element more than N, so the slice can be shorter or longer than N.
+        let data: [i32; SLICE_CAP + 1] = kani::any();
+        let slice = kani::slice::any_slice_of_array(&data);
+        let boxed: Box<[i32]> = Box::from(slice);
+        let len = boxed.len();
+        kani::cover(len < SLICE_CAP, "slice shorter than N");
+        kani::cover(len == SLICE_CAP, "slice of length N");
+        kani::cover(len > SLICE_CAP, "slice longer than N");
+        match boxed.into_array::<SLICE_CAP>() {
+            Ok(_arr) => assert!(len == SLICE_CAP),
+            Err(_) => assert!(len != SLICE_CAP),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_new_uninit_slice_in() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot: Box<[MaybeUninit<i32>], _> = Box::new_uninit_slice_in(len, Global);
+        assert!(slot.len() == len);
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_new_zeroed_slice_in() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot: Box<[MaybeUninit<u8>], _> = Box::new_zeroed_slice_in(len, Global);
+        let boxed = unsafe { slot.assume_init() };
+        assert!(boxed.len() == len);
+        for i in 0..len {
+            assert!(boxed[i] == 0);
+        }
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_try_new_uninit_slice_in() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot = Box::<[i32]>::try_new_uninit_slice_in(len, Global).expect("alloc");
+        assert!(slot.len() == len);
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn check_try_new_zeroed_slice_in() {
+        let len = kani::any_where(|n: &usize| *n <= SLICE_CAP);
+        let slot = Box::<[u8]>::try_new_zeroed_slice_in(len, Global).expect("alloc");
+        assert!(slot.len() == len);
+        cover_slice_len(len);
+    }
+
+    #[kani::proof]
+    pub fn check_write() {
+        let value: i32 = kani::any();
+        let boxed = Box::write(Box::new_uninit(), value);
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_into_non_null() {
+        let value: i32 = kani::any();
+        let ptr = Box::into_non_null(Box::new(value));
+        let boxed = unsafe { Box::from_non_null(ptr) };
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_into_raw_with_allocator() {
+        let value: i32 = kani::any();
+        let (ptr, alloc) = Box::into_raw_with_allocator(Box::new_in(value, Global));
+        let boxed = unsafe { Box::from_raw_in(ptr, alloc) };
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_into_non_null_with_allocator() {
+        let value: bool = kani::any();
+        let (ptr, alloc) = Box::into_non_null_with_allocator(Box::new_in(value, Global));
+        let boxed = unsafe { Box::from_non_null_in(ptr, alloc) };
+        assert!(*boxed == value);
+    }
+
+    #[kani::proof]
+    pub fn check_leak() {
+        let value: i32 = kani::any();
+        let leaked: &'static mut i32 = Box::leak(Box::new(value));
+        assert!(*leaked == value);
+        unsafe { drop(Box::from_raw(leaked as *mut i32)) };
+    }
+
+    #[kani::proof]
+    pub fn check_into_pin_unpin() {
+        let value: i32 = kani::any();
+        let pinned: Pin<Box<i32>> = Box::into_pin(Box::new(value));
+        assert!(*pinned == value);
+    }
+
+    #[kani::proof]
+    pub fn check_into_pin_not_unpin() {
+        struct Pinned(i32, PhantomPinned);
+        let value: i32 = kani::any();
+        let pinned = Box::into_pin(Box::new(Pinned(value, PhantomPinned)));
+        assert!(pinned.0 == value);
+    }
+
+    #[kani::proof]
+    pub fn check_drop_sized() {
+        drop(Box::new(kani::any::<i32>()));
+    }
+
+    #[kani::proof]
+    pub fn check_drop_zst() {
+        drop(Box::new(()));
+    }
+
+    #[kani::proof]
+    pub fn check_default_sized() {
+        let boxed: Box<i32> = Box::default();
+        assert!(*boxed == 0);
+    }
+
+    #[kani::proof]
+    pub fn check_default_str() {
+        let boxed: Box<str> = Box::default();
+        assert!(boxed.is_empty());
+    }
+
+    #[kani::proof]
+    pub fn check_clone_sized() {
+        let value: i32 = kani::any();
+        let boxed = Box::new(value);
+        let cloned = boxed.clone();
+        assert!(*cloned == value);
+        assert!((&*boxed as *const i32) != (&*cloned as *const i32));
+    }
+
+    #[kani::proof]
+    pub fn check_clone_str() {
+        let boxed: Box<str> = Box::from("ab");
+        let cloned = boxed.clone();
+        assert!(&*cloned == &*boxed);
     }
 }
