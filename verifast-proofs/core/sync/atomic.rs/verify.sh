@@ -1,6 +1,6 @@
 set -e -x
 
-# Run with the patched VeriFast 26.10 from build-store-verifast.sh on PATH.
+# Run with the patched VeriFast from build-verifast.sh on PATH.
 # Once a VeriFast release includes the patch, set VFVERSION here instead.
 cd "$(dirname "$0")"
 flags="--edition=2024 --crate-type=lib"

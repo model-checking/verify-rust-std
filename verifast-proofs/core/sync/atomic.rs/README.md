@@ -12,7 +12,7 @@ layout of the [LinkedList](../../../alloc/collections/linked_list.rs/) and
 | `verify.sh` | Verifies `verified/` for Linux x86-64 and AArch64 Linux, checks with `refinement-checker` that `original/` refines `verified/`, diffs `original/` against `library/`, and runs `check-intrinsics.py`. |
 | `check-intrinsics.py` | Checks that the toolchain VeriFast runs with declares `AtomicOrdering` and the atomic intrinsics that `atomic.rs` calls exactly as `library/core/src/intrinsics/mod.rs` does. See [Trusted base](#trusted-base). |
 | `check-module.py` | Checks that all 14 constructors and 15 helpers are reported verified on both targets. It then verifies a client of the module on both targets: an `AtomicBool` created by `from_ptr` passes its Boolean slot to the actual `atomic_and`, `atomic_or` and `atomic_xor` helpers. Finally it checks that ten weakened proofs are rejected. |
-| `verifast-26.10.patch`, `build-verifast.sh` | The VeriFast changes the proof needs, and the script that builds them on top of the 26.10 release. See [Trusted base](#trusted-base). |
+| `verifast-26.10.patch`, `build-verifast.sh` | The VeriFast changes the proof needs, and the script that builds them. It applies the patch to VeriFast commit `0a83dba`, the base of the upstream pull requests, checks that the result is exactly the tree of the last pull request, and pairs the build with the 26.10 release tools. See [Trusted base](#trusted-base). |
 | `supplementary/` | Additional evidence that is not part of the solution: per-operation proofs of the public methods, native and Miri client tests, LLVM dispatch comparisons and scoped-thread analyses. See [supplementary/README.md](supplementary/README.md). |
 
 ## Results
@@ -165,8 +165,15 @@ as what a volatile access needs.
 
 ## Trusted base
 
-1. **VeriFast 26.10 with `verifast-26.10.patch`.** [`upstream/`](upstream/)
-   splits the patch into five pull requests for `verifast/verifast`, and
+1. **VeriFast with `verifast-26.10.patch`.** The patch applies to VeriFast
+   master commit `0a83dba`. `build-verifast.sh` pins that commit for both the
+   archive download and the Git fallback, and fails unless the patched source
+   has tree `0fbb82ca`, the tree of the fork's PR 05 commit `724abf10`. The
+   required CI job therefore checks the proof with exactly the verifier source
+   of the pull requests. The 26.10 release supplies the remaining runtime
+   files. Master differs from 26.10 in no file under `bin/`.
+   [`upstream/`](upstream/) splits the patch into five pull requests for
+   `verifast/verifast`, and
    [`verifast-upstream.md`](verifast-upstream.md) explains each change. The
    patch adds a VeriFast regression test for each change.
    VeriFast's Rust and refinement-checker test suites pass with the patch. Once a

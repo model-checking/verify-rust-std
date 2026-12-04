@@ -1,7 +1,8 @@
 name: VeriFast Challenge 7
 
-# The Challenge 7 proof needs a patched VeriFast 26.10 (see
-# verifast-proofs/core/sync/atomic.rs/verifast-upstream.md). Once a VeriFast
+# The Challenge 7 proof needs VeriFast master 0a83dba with the patch series
+# applied, which build-verifast.sh checks against the tree of the last pull
+# request (see verifast-proofs/core/sync/atomic.rs/verifast-upstream.md). Once a VeriFast
 # release includes the patch, verify.sh moves to check-verifast-proofs.sh and
 # this workflow can be removed.
 

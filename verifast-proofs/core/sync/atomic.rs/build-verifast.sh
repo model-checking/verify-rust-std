@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build a patched VeriFast executable and pair it with the 26.10 release tools.
+# Build a patched VeriFast from the base of the patch series and pair it with the
+# 26.10 release tools.
 set -euo pipefail
 
 proof_dir=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -18,20 +19,27 @@ download() {
     echo "$digest  $file" | sha256sum --check --strict
 }
 
-source_commit=f76012fb518703b1d98e243ac4f487f16877cfcb # tag 26.10
+# The patch series is based on VeriFast master 0a83dba, which differs from the
+# 26.10 release (f76012fb) in eight files, none of them under bin/. The build
+# fails unless the patched source has exactly the tree of the last patch's
+# commit on the fork (upstream/05-const-generic-atomic-intrinsics, 724abf10).
+source_commit=0a83dba42db7ce0b445034ece5298afe980e57dc
+patched_tree=0fbb82cafa6ec684eb12669e9c8cbbafdc51cf34
 if [[ -n $archives && -f $archives/source.tgz ]] || \
     curl --fail --location --retry 2 --output source.tgz \
-        https://api.github.com/repos/verifast/verifast/tarball/26.10; then
+        "https://api.github.com/repos/verifast/verifast/tarball/$source_commit"; then
     [[ -f source.tgz ]] || cp -- "$archives/source.tgz" source.tgz
-    echo "8059ea1041685da2d2da52f720a28c22b0f13b963f38a02abdfff5ed51673493  source.tgz" |
+    echo "2c33e7b554a917f085e53f4f92801e7174cade3cbd17ed23c9a07032ddf069c6  source.tgz" |
         sha256sum --check --strict
     mkdir source
     tar -xzf source.tgz -C source --strip-components=1
 else
-    # Some networks block the tarball endpoint. Fall back to the tagged commit.
-    git clone --quiet --depth 1 --branch 26.10 https://github.com/verifast/verifast source
+    # Some networks block the tarball endpoint. Fall back to fetching the commit.
+    git init --quiet source
+    git -C source fetch --quiet --depth 1 https://github.com/verifast/verifast "$source_commit"
+    git -C source checkout --quiet FETCH_HEAD
     [[ $(git -C source rev-parse HEAD) == "$source_commit" ]] ||
-        { echo "VeriFast tag 26.10 does not name commit $source_commit" >&2; exit 1; }
+        { echo "Fetched the wrong VeriFast commit" >&2; exit 1; }
 fi
 download deps.txz https://github.com/verifast/vfdeps/releases/download/25.01/vfdeps-adf88dc-linux.txz \
     8d022c93d51a1d13ec1e782d767c60462405f6865d5ee416f82d6234e93ee580
@@ -61,6 +69,12 @@ CONFIG
 cargo +nightly-2026-09-25 install --locked --git https://github.com/btj/capnpc-ocaml-decoder \
     --rev 2d6606d9b59cd0c88a66729f3f076c10c0c8e0b2 --root "$work/decoder"
 git -C source apply "$proof_dir/verifast-26.10.patch"
+# Compare the complete patched tree, including files the patch does not touch.
+[[ -d source/.git ]] || git init --quiet source
+git -C source add --all --force
+tree=$(git -C source write-tree)
+[[ $tree == "$patched_tree" ]] ||
+    { echo "Patched VeriFast source has tree $tree, expected $patched_tree" >&2; exit 1; }
 rust_sysroot=$(rustc +nightly-2026-09-25 --print sysroot)
 LIBRARY_PATH="$LIBRARY_PATH:$rust_sysroot/lib" \
     cargo +nightly-2026-09-25 build --release --locked \

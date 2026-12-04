@@ -1,8 +1,12 @@
 # VeriFast changes for `core::sync::atomic`
 
-The proofs in this directory need `verifast-26.10.patch` on top of
-VeriFast 26.10 (commit `f76012fb`). The patch also applies cleanly to VeriFast
-master and carries its own regression tests. This brief explains each change:
+The proofs in this directory need `verifast-26.10.patch` on top of VeriFast
+master commit `0a83dba`, the base of the five pull requests. The patched source
+has exactly the tree of the last pull request's commit (`724abf10` on the
+fork's `upstream/05-const-generic-atomic-intrinsics`), and `build-verifast.sh`
+fails otherwise. The patch carries its own regression tests. Its name refers to
+the 26.10 release tools that the build reuses: master differs from 26.10
+(`f76012fb`) in eight files, none of them under `bin/`. This brief explains each change:
 why the atomic proof needs it and why it helps VeriFast more generally. It is
 written so that it can be adapted as the description of a pull request (or a
 series of them) to `verifast/verifast`.

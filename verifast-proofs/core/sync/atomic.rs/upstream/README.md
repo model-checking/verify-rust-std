@@ -3,7 +3,7 @@
 `verifast-26.10.patch` split into five stacked pull requests for
 `verifast/verifast`, in the order suggested in
 [`../verifast-upstream.md`](../verifast-upstream.md). Each `NN-*.patch` applies
-with `git apply` on top of VeriFast 26.10 (`f76012fb`) plus the earlier patches,
+with `git apply` on top of VeriFast master (`0a83dba`) plus the earlier patches,
 and `NN-*.md` is its pull request description. Applying all five gives exactly
 `../verifast-26.10.patch`.
 
