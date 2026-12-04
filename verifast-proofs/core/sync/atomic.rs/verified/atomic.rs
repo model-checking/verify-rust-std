@@ -391,9 +391,6 @@ pub struct Atomic<T: AtomicPrimitive> {
 // the operand type, which preserves the slot's value invariant.
 pred_ctor atomic_slot<T>(p: *T, inv_: fix(T, bool))(;) = std::intrinsics::atomic_points_to(p, 1, inv_);
 
-// The storage byte of an AtomicBool holds 0 or 1.
-fix bool_byte(b: u8) -> bool { b == 0 || b == 1 }
-
 // Ownership of an initialized location, returned to the caller when the lifetime ends.
 pred_ctor initialized<T>(p: *T)() = *p |-> ?v;
 
@@ -427,7 +424,7 @@ lem atomic_slot_new<T>(k: lifetime_t, p: *T)
 lem atomic_slot_new_bool(k: lifetime_t, p: *bool)
     req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& *p |-> ?v;
     ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*&
-        [_]frac_borrow(k, atomic_slot(p as *u8, bool_byte)) &*& borrow_end_token(k, initialized(p));
+        [_]frac_borrow(k, atomic_slot(p as *u8, std::intrinsics::atomic_bool_byte)) &*& borrow_end_token(k, initialized(p));
 {
     close initialized::<bool>(p)();
     borrow_m(k, initialized::<bool>(p));
@@ -436,19 +433,19 @@ lem atomic_slot_new_bool(k: lifetime_t, p: *bool)
     points_to_bool_to_u8(p);
     div_rem(p as usize, 1);
     std::intrinsics::atomic_align_of_u8();
-    std::intrinsics::close_atomic_points_to_m(p as *u8, bool_byte);
-    close atomic_slot::<u8>(p as *u8, bool_byte)();
+    std::intrinsics::close_atomic_points_to_m(p as *u8, std::intrinsics::atomic_bool_byte);
+    close atomic_slot::<u8>(p as *u8, std::intrinsics::atomic_bool_byte)();
     close True();
-    produce_lem_ptr_chunk restore_full_borrow_(True, atomic_slot::<u8>(p as *u8, bool_byte), initialized::<bool>(p))() {
+    produce_lem_ptr_chunk restore_full_borrow_(True, atomic_slot::<u8>(p as *u8, std::intrinsics::atomic_bool_byte), initialized::<bool>(p))() {
         open True();
-        open atomic_slot::<u8>(p as *u8, bool_byte)();
+        open atomic_slot::<u8>(p as *u8, std::intrinsics::atomic_bool_byte)();
         std::intrinsics::open_atomic_points_to(p as *u8);
         points_to_u8_to_bool(p as *u8);
         close initialized::<bool>(p)();
     } {
         close_full_borrow_strong_m_();
     }
-    full_borrow_into_frac_m(k, atomic_slot::<u8>(p as *u8, bool_byte));
+    full_borrow_into_frac_m(k, atomic_slot::<u8>(p as *u8, std::intrinsics::atomic_bool_byte));
 }
 
 // Atomic<T> has a single UnsafeCell field, so a new reference to it needs no
@@ -701,12 +698,12 @@ impl AtomicBool {
     req atomic_mask(MaskTop) &*& [?q]lifetime_token('a) &*&
         ptr as usize % std::mem::align_of::<Self>() == 0 &*&
         exists::<bool>(?fresh) &*&
-        if fresh { *ptr |-> ?value } else { [_]frac_borrow('a, atomic_slot(ptr as *u8, bool_byte)) };
+        if fresh { *ptr |-> ?value } else { [_]frac_borrow('a, atomic_slot(ptr as *u8, std::intrinsics::atomic_bool_byte)) };
     @*/
     /*@
     ens atomic_mask(MaskTop) &*& [q]lifetime_token('a) &*&
         ref_origin(result) == ref_origin(ptr as *Self) &*&
-        [_]frac_borrow('a, atomic_slot(ptr as *u8, bool_byte)) &*& [_]frac_borrow('a, ref_initialized_(result)) &*&
+        [_]frac_borrow('a, atomic_slot(ptr as *u8, std::intrinsics::atomic_bool_byte)) &*& [_]frac_borrow('a, ref_initialized_(result)) &*&
         if fresh { borrow_end_token('a, initialized(ptr)) } else { true };
     @*/
     //@ on_unwind_ens false;
@@ -4714,8 +4711,8 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
-//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, (std::intrinsics::atomic_value_allowed)(true));
-//@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, (std::intrinsics::atomic_value_allowed)(true));
+//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& std::intrinsics::atomic_bitwise_allowed(valid, val) == true;
+//@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid) &*& valid(result) == true;
 //@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_and`
@@ -4756,8 +4753,8 @@ const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderi
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
-//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, (std::intrinsics::atomic_value_allowed)(true));
-//@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, (std::intrinsics::atomic_value_allowed)(true));
+//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& std::intrinsics::atomic_bitwise_allowed(valid, val) == true;
+//@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid) &*& valid(result) == true;
 //@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_or`
@@ -4777,8 +4774,8 @@ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
-//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, (std::intrinsics::atomic_value_allowed)(true));
-//@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, (std::intrinsics::atomic_value_allowed)(true));
+//@ req thread_token(currentThread) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?valid) &*& std::intrinsics::atomic_bitwise_allowed(valid, val) == true;
+//@ ens thread_token(currentThread) &*& [f]std::intrinsics::atomic_points_to(dst, 1, valid) &*& valid(result) == true;
 //@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_xor`

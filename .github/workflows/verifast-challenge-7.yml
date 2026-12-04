@@ -51,7 +51,7 @@ jobs:
       - name: Build the patched VeriFast
         run: bash "$PROOF/build-verifast.sh" "$RUNNER_TEMP/verifast"
 
-      - name: Verify, refinement-check and diff the module
+      - name: Verify, refinement-check and diff the module and its intrinsic interface
         run: |
           bin="$RUNNER_TEMP/verifast/verifast-26.10/bin"
           export PATH="$bin:$PATH" LD_LIBRARY_PATH="$bin:$RUNNER_TEMP/verifast/vfdeps-adf88dc/lib"

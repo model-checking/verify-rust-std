@@ -21,3 +21,7 @@ for file in atomic.rs atomic_load_volatile.md atomic_store_volatile.md; do
     false
   fi
 done
+
+# VeriFast checks the proof against the intrinsics of the toolchain it runs
+# with. They must be declared as in this repository's library.
+python3 check-intrinsics.py

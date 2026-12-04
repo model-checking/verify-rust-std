@@ -75,9 +75,13 @@ intrinsic, which includes all of `core::sync::atomic`, fails before proof.
     ARM64EC.
   * Writes need permission `1` and operands that satisfy the invariant. The
     expected value of a compare-exchange need not satisfy it.
-  * Arithmetic and bitwise operations need a slot that admits every value.
-  * The byte AND, OR and XOR also accept the 0-or-1 invariant with a 0-or-1
-    operand.
+  * Add, sub and nand need a slot that admits every value.
+  * And, or and xor also accept a `u8` slot with the 0-or-1 invariant and a
+    0-or-1 `u8` operand. The generic contract states this with
+    `atomic_bitwise_allowed`, so that the generic helpers in
+    `core::sync::atomic` keep the `AtomicBool` invariant. It refers to
+    `atomic_bool_byte_at::<T>()`, which the lemma `atomic_bool_byte_at_u8`
+    specifies at `u8` only.
 * The patch also adds `atomic_align_of` facts for every integer width and for
   thin pointers, and `usize::wrapping_mul`.
 

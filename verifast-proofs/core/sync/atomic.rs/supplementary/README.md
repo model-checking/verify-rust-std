@@ -453,8 +453,10 @@ checks all five orderings against optimized LLVM output and detects
 changed orderings and opcodes.
 
 The primitive contracts preserve unrestricted integer and pointer slots.
-The byte contracts for AND, OR and XOR additionally accept Boolean slots
-with operands of 0 or 1. For Boolean NAND, the source and proof use XOR
+The contracts for AND, OR and XOR additionally accept Boolean `u8` slots
+with operands of 0 or 1, both for a concrete `u8` call and, through
+`atomic_bitwise_allowed`, for a generic one. A negative check confirms that
+a `u16` slot with a narrower invariant is rejected. For Boolean NAND, the source and proof use XOR
 with 1 or exchange with 1, depending on the input. A negative check
 replaces XOR with byte NAND and confirms that the narrower Boolean
 invariant prevents the call.

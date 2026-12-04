@@ -18,7 +18,7 @@ index 7554f15..c7ed49b 100644
          id: rename_artifact
          run: |
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d..fc480a4 100644
+index a5d925d..da6618d 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -148,6 +148,13 @@ mod num {
@@ -86,7 +86,7 @@ index a5d925d..fc480a4 100644
      lem_auto atomic_align_of_usize();
          req true;
          ens atomic_align_of::<usize>() == std::mem::size_of::<usize>();
-@@ -358,6 +409,153 @@ mod intrinsics {
+@@ -358,6 +409,173 @@ mod intrinsics {
      //@ ens [f]atomic_points_to(dst, 1, inv_);
      //@ on_unwind_ens false;
      
@@ -180,9 +180,29 @@ index a5d925d..fc480a4 100644
 +
 +    //@ fix atomic_bool_byte(value: u8) -> bool { value == 0 || value == 1 }
 +
++    /*@
++
++    // atomic_bool_byte at a generic operand type. It is specified only at u8,
++    // which lets a generic caller, such as a helper that is generic in the
++    // operand type, keep the Boolean invariant of a byte slot.
++    fix atomic_bool_byte_at<T>() -> fix(T, bool);
++
++    lem atomic_bool_byte_at_u8();
++        req true;
++        ens atomic_bool_byte_at::<u8>() == atomic_bool_byte;
++
++    // And, or and xor are closed over every slot type, and over bytes holding 0 or 1.
++    fix atomic_bitwise_allowed<T, U>(valid: fix(T, bool), delta: U) -> bool {
++        valid == (atomic_value_allowed)(true) ||
++        typeid(T) == typeid(u8) && typeid(U) == typeid(u8) &&
++        valid == atomic_bool_byte_at::<T>() && (atomic_bool_byte_at::<U>())(delta)
++    }
++
++    @*/
++
 +    unsafe fn atomic_and_safety<T, U>(dst: *mut T, delta: U) -> T;
-+    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
-+    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
 +    //@ on_unwind_ens false;
 +
 +    unsafe fn atomic_and_byte_safety(dst: *mut u8, delta: u8) -> u8;
@@ -196,8 +216,8 @@ index a5d925d..fc480a4 100644
 +    //@ on_unwind_ens false;
 +
 +    unsafe fn atomic_or_safety<T, U>(dst: *mut T, delta: U) -> T;
-+    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
-+    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
 +    //@ on_unwind_ens false;
 +
 +    unsafe fn atomic_or_byte_safety(dst: *mut u8, delta: u8) -> u8;
@@ -206,8 +226,8 @@ index a5d925d..fc480a4 100644
 +    //@ on_unwind_ens false;
 +
 +    unsafe fn atomic_xor_safety<T, U>(dst: *mut T, delta: U) -> T;
-+    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
-+    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
 +    //@ on_unwind_ens false;
 +
 +    unsafe fn atomic_xor_byte_safety(dst: *mut u8, delta: u8) -> u8;
@@ -2822,10 +2842,10 @@ index 0000000..e43bf9a
 +fn main() {}
 diff --git a/tests/rust/purely_unsafe/atomic_intrinsics.rs b/tests/rust/purely_unsafe/atomic_intrinsics.rs
 new file mode 100644
-index 0000000..0c4256f
+index 0000000..94f7032
 --- /dev/null
 +++ b/tests/rust/purely_unsafe/atomic_intrinsics.rs
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,184 @@
 +// Atomic intrinsics with const-generic orderings, for concrete and generic operands.
 +#![feature(core_intrinsics)]
 +#![allow(internal_features)]
@@ -2949,6 +2969,49 @@ index 0000000..0c4256f
 +    unsafe { intrinsics::atomic_and::<u8, u8, { AO::Relaxed }>(p, b) };
 +    unsafe { intrinsics::atomic_or::<u8, u8, { AO::Release }>(p, b) };
 +    unsafe { intrinsics::atomic_xor::<u8, u8, { AO::SeqCst }>(p, b) }
++}
++
++// The generic and, or and xor contracts also accept the Boolean byte slot, so a
++// helper that is generic in the operand type can keep that invariant.
++unsafe fn bitwise<T: Copy, U: Copy>(p: *mut T, d: U) -> T
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?valid) &*& std::intrinsics::atomic_bitwise_allowed(valid, d) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, valid) &*& valid(result) == true;
++{
++    unsafe { intrinsics::atomic_and::<T, U, { AO::Relaxed }>(p, d) };
++    unsafe { intrinsics::atomic_or::<T, U, { AO::AcqRel }>(p, d) };
++    unsafe { intrinsics::atomic_xor::<T, U, { AO::SeqCst }>(p, d) }
++}
++
++unsafe fn bool_byte_via_generic(p: *mut u8, b: u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& b == 0 || b == 1;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
++{
++    //@ std::intrinsics::atomic_bool_byte_at_u8();
++    unsafe { bitwise(p, b) }
++}
++
++unsafe fn i32_via_generic(p: *mut i32, d: i32) -> i32
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++{
++    unsafe { bitwise(p, d) }
++}
++
++// The Boolean alternative needs a 0 or 1 operand...
++unsafe fn bool_byte_via_generic_bad_operand(p: *mut u8)
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
++//@ ens true;
++{
++    //@ std::intrinsics::atomic_bool_byte_at_u8();
++    unsafe { bitwise(p, 2u8) }; //~should_fail
++}
++
++// ...and byte operands: atomic_bool_byte_at is unspecified at other types.
++unsafe fn bool_invariant_at_u16(p: *mut u16)
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte_at::<u16>());
++//@ ens true;
++{
++    unsafe { bitwise(p, 0u16) }; //~should_fail
 +}
 +
 +// Wider types and NAND use the general contract, which needs an unrestricted slot.

@@ -49,9 +49,13 @@ existing `atomic_store_*` specifications:
   that satisfies it. The expected value of a compare-exchange need not satisfy
   the invariant: if the comparison succeeds, it equals the current value, which
   does.
-* **Add, sub, and, nand, or, xor** need a slot that admits every value. The byte
-  AND, OR and XOR also accept the 0-or-1 invariant with a 0-or-1 operand, which
-  is what `AtomicBool` needs.
+* **Add, sub and nand** need a slot that admits every value. **And, or and
+  xor** also accept a `u8` slot with the 0-or-1 invariant and a 0-or-1 `u8`
+  operand, which is what `AtomicBool` needs. The generic contract states this
+  with `atomic_bitwise_allowed`, so that a helper that is generic in the operand
+  type, such as `atomic_and` in `core::sync::atomic`, can keep the invariant. It
+  refers to `atomic_bool_byte_at::<T>()`, which the lemma
+  `atomic_bool_byte_at_u8` specifies at `u8` only.
 * `atomic_align_of` facts for every integer width and thin pointers, and
   `usize::wrapping_mul`.
 
@@ -63,8 +67,10 @@ These are trusted specifications and deserve the closest review.
   which fails and leaves the slot unchanged;
 * integer and pointer arithmetic;
 * signed and unsigned min and max;
-* the byte AND, OR and XOR with a 0-or-1 slot, and NAND, which needs an
-  unrestricted slot.
+* the byte AND, OR and XOR with a 0-or-1 slot, directly and through a helper
+  that is generic in the operand type, and NAND, which needs an unrestricted
+  slot. The generic helper rejects an operand of 2 and the Boolean invariant at
+  `u16`.
 
 It checks that a small Relaxed load works with a read fraction. It also checks
 that these fail with one: a store, an Acquire load, a 128-bit Relaxed load, and

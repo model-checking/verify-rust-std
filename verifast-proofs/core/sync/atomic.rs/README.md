@@ -9,8 +9,9 @@ layout of the [LinkedList](../../../alloc/collections/linked_list.rs/) and
 | --- | --- |
 | `original/atomic.rs` | The library file. Four `#[rustc_diagnostic_item]` attributes become `#[doc]` attributes, because the proof crate cannot redefine core's diagnostic items. |
 | `verified/atomic.rs` | The same file with VeriFast annotations. The only code change is `let result = ...; result` in the three `from_ptr` bodies, so that a ghost command can follow the reference creation. |
-| `verify.sh` | Verifies `verified/` for Linux x86-64 and AArch64 Linux, checks with `refinement-checker` that `original/` refines `verified/`, and diffs `original/` against `library/`. |
-| `check-module.py` | Checks that all 14 constructors and 15 helpers are reported verified on both targets, then checks that eight weakened proofs are rejected. |
+| `verify.sh` | Verifies `verified/` for Linux x86-64 and AArch64 Linux, checks with `refinement-checker` that `original/` refines `verified/`, diffs `original/` against `library/`, and runs `check-intrinsics.py`. |
+| `check-intrinsics.py` | Checks that the toolchain VeriFast runs with declares `AtomicOrdering` and the atomic intrinsics that `atomic.rs` calls exactly as `library/core/src/intrinsics/mod.rs` does. See [Trusted base](#trusted-base). |
+| `check-module.py` | Checks that all 14 constructors and 15 helpers are reported verified on both targets. It then verifies a client of the module on both targets: an `AtomicBool` created by `from_ptr` passes its Boolean slot to the actual `atomic_and`, `atomic_or` and `atomic_xor` helpers. Finally it checks that ten weakened proofs are rejected. |
 | `verifast-26.10.patch`, `build-verifast.sh` | The VeriFast changes the proof needs, and the script that builds them on top of the 26.10 release. See [Trusted base](#trusted-base). |
 | `supplementary/` | Additional evidence that is not part of the solution: per-operation proofs of the public methods, native and Miri client tests, LLVM dispatch comparisons and scoped-thread analyses. See [supplementary/README.md](supplementary/README.md). |
 
@@ -20,7 +21,7 @@ layout of the [LinkedList](../../../alloc/collections/linked_list.rs/) and
 | --- | --- |
 | Part 1: contracts for the 12 `from_ptr` methods, verified for all values of the pointee | `AtomicBool::from_ptr`, `AtomicPtr::from_ptr` and `from_ptr` in `atomic_int!`. All 10 integer expansions on x86-64 and all 12 on AArch64 are verified, including `AtomicIsize` and `AtomicUsize`. `AtomicPtr<T>` is verified for every `Sized` `T` at once, which includes the required pointee sizes. |
 | Part 2: contracts for the 14 unsafe helpers | `atomic_store` to `atomic_umin`, plus `atomic_min`, at the end of `verified/atomic.rs`. The contracts are generic in `T` and verified once for all instantiations. |
-| Part 2 (optional): no panics | For `atomic_store`, `atomic_load` and both compare-exchange helpers, the `on_unwind_ens` clause states exactly what an invalid ordering preserves. The other helpers have `on_unwind_ens false`. Their bodies accept every ordering. |
+| Part 2 (optional): no panics | Partially covered. The optional criterion asks for contracts on the public safe methods that exclude the orderings that panic. The module does not give those methods contracts. It proves a different, weaker property of the helpers: for `atomic_store`, `atomic_load` and both compare-exchange helpers, the `on_unwind_ens` clause states what the permission is after an invalid ordering panics. The other helpers have `on_unwind_ens false`, because their bodies accept every ordering. The stricter check is supplementary: [Generic unsafe helpers](supplementary/README.md#generic-unsafe-helpers) adds preconditions to the helpers that exclude the panicking orderings, and then proves `on_unwind_ens false`. Neither part gives the public safe methods such preconditions. |
 | Part 3: contracts for the 91 intrinsic ordering variants | `lib.rsspec` in the patch. The current library declares one const-generic intrinsic per operation, such as `atomic_load::<T, ORD, VOLATILE>`, instead of one function per ordering. The translator decodes `ORD` and dispatches each legal ordering to its contract. Illegal orderings are static errors. |
 
 ## Tour of the proof
@@ -44,8 +45,8 @@ atomic view owns all of them, so no non-atomic access can happen at the same
 time. The outer fraction, `[f]atomic_points_to(...)`, is shared among the atomic
 users.
 
-For `AtomicBool`, the slot is the storage byte and `inv_` is `bool_byte`
-(0 or 1). For the integers, `inv_` admits every value. For `AtomicPtr`, it
+For `AtomicBool`, the slot is the storage byte and `inv_` is
+`std::intrinsics::atomic_bool_byte` (0 or 1) from the patched `lib.rsspec`. For the integers, `inv_` admits every value. For `AtomicPtr`, it
 admits every address, and the slot grants nothing about the pointee.
 
 ### Part 1: `from_ptr`
@@ -56,12 +57,12 @@ pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool
 req atomic_mask(MaskTop) &*& [?q]lifetime_token('a) &*&
     ptr as usize % std::mem::align_of::<Self>() == 0 &*&
     exists::<bool>(?fresh) &*&
-    if fresh { *ptr |-> ?value } else { [_]frac_borrow('a, atomic_slot(ptr as *u8, bool_byte)) };
+    if fresh { *ptr |-> ?value } else { [_]frac_borrow('a, atomic_slot(ptr as *u8, std::intrinsics::atomic_bool_byte)) };
 @*/
 /*@
 ens atomic_mask(MaskTop) &*& [q]lifetime_token('a) &*&
     ref_origin(result) == ref_origin(ptr as *Self) &*&
-    [_]frac_borrow('a, atomic_slot(ptr as *u8, bool_byte)) &*& [_]frac_borrow('a, ref_initialized_(result)) &*&
+    [_]frac_borrow('a, atomic_slot(ptr as *u8, std::intrinsics::atomic_bool_byte)) &*& [_]frac_borrow('a, ref_initialized_(result)) &*&
     if fresh { borrow_end_token('a, initialized(ptr)) } else { true };
 @*/
 ```
@@ -98,10 +99,16 @@ const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T,
 
 Each helper needs a share of an atomic slot that owns all of its bytes.
 Writes require the value to satisfy the slot invariant, and reads return a value
-that does. Arithmetic and bitwise helpers need a slot that admits every value.
-`AtomicBool` reaches `atomic_and`, `atomic_or` and `atomic_xor` with the
-narrower `bool_byte` invariant. The patch has dedicated byte contracts for those
-calls. Loads also need all bytes, because atomic accesses to read-only memory are
+that does. Arithmetic helpers and `atomic_nand` need a slot that admits every
+value. `AtomicBool` reaches `atomic_and`, `atomic_or` and `atomic_xor` with the
+narrower `atomic_bool_byte` invariant, so these three helpers take any slot and
+operand that satisfy `atomic_bitwise_allowed` from the patched `lib.rsspec`. That
+is a slot that admits every value, or a `u8` slot holding 0 or 1 together with a
+`u8` operand of 0 or 1, as the `AtomicBool` methods pass. The helpers are
+generic, so the patch states the Boolean case through `atomic_bool_byte_at::<T>()`,
+which is specified only at `u8`. A caller with the `AtomicBool` slot calls the
+lemma `atomic_bool_byte_at_u8` once. The client in `check-module.py` does this
+and calls the three helpers with the slot that `AtomicBool::from_ptr` returns. Loads also need all bytes, because atomic accesses to read-only memory are
 undefined behavior (module docs, "Atomic accesses to read-only memory"). The one
 exception is described under Part 3.
 
@@ -124,8 +131,9 @@ The intrinsics have no bodies, so their contracts are trusted. They are in
   permission and valid operands, and return a valid value. The expected value
   of a compare-exchange need not be valid, because a successful comparison
   means it equals the current value.
-* Add, sub, and, nand, or and xor need full byte permission to a slot that
-  admits every value.
+* Add, sub and nand need full byte permission to a slot that admits every
+  value. And, or and xor also accept a byte slot that holds 0 or 1, with an
+  operand of 0 or 1, as described under Part 2.
 
 The translator decodes the `AtomicOrdering` const argument and maps each call to
 its contract. It rejects these at verification time:
@@ -165,7 +173,13 @@ as what a volatile access needs.
    VeriFast release includes it, `verify.sh` can join
    `../../../check-verifast-proofs.sh` and the separate workflow can go.
 2. **The intrinsic contracts** in the patched `lib.rsspec`, and VeriFast's
-   existing atomic-permission lemmas, as described under Part 3.
+   existing atomic-permission lemmas, as described under Part 3. VeriFast reads
+   the intrinsic declarations from the toolchain it runs with
+   (`nightly-2026-09-25`), not from this repository's library.
+   `check-intrinsics.py`, run by `verify.sh` in the required job, fails if
+   `AtomicOrdering`, its discriminants or any atomic intrinsic that
+   `atomic.rs` calls is declared differently in
+   `library/core/src/intrinsics/mod.rs`.
 3. **VeriFast's known limitations.** VeriFast 26.10 does not fully check
    mutable-reference and `Box` aliasing ([Rust soundness notes](https://github.com/verifast/verifast/blob/f76012fb518703b1d98e243ac4f487f16877cfcb/tests/rust/README.md)).
    The constructors create shared references from raw pointers. Their contracts

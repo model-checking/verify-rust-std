@@ -257,9 +257,11 @@ unsafe fn rejected_operation(dst: *mut u16, val: u16) -> u16
     unsafe {{ intrinsics::{intrinsic}::<u16, u16, {{ AO::Relaxed }}>(dst, val) }}
 }}
 """
-                        verify(text + probe, f"reject-{name}-{op}", (
-                            "No matching heap chunks: [_]std::intrinsics::atomic_points_to",
-                        ), reject=True)
+                        # And, or and xor name the invariant they cannot accept.
+                        diagnostic = ("Cannot prove std::intrinsics::atomic_bitwise_allowed"
+                                      if name == "narrow-invariant" and op in ("and", "or", "xor")
+                                      else "No matching heap chunks: [_]std::intrinsics::atomic_points_to")
+                        verify(text + probe, f"reject-{name}-{op}", (diagnostic,), reject=True)
 
                 if label == "ptr-3":
                     wrong_delta = replace(text, calls["Relaxed"], calls["Relaxed"].replace(
