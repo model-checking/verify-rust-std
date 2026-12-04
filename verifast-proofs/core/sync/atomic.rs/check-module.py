@@ -15,6 +15,7 @@ PATH. The script checks three things:
    it fails without it.
 3. Weakening the proof in a way that would admit undefined behavior makes
    verification (or refinement checking) fail with the expected diagnostic.
+   These controls run on the default target, x86-64.
 """
 
 from pathlib import Path

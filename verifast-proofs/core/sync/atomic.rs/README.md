@@ -15,21 +15,35 @@ contracts of the atomic intrinsics are trusted; see [Trusted base](#trusted-base
 | Part 3: safety contracts for the 91 intrinsic ordering variants | Specified (trusted) | `lib.rsspec` in the patch. The current library declares one const-generic intrinsic per operation, such as `atomic_load::<T, ORD, VOLATILE>`, instead of one function per ordering. The verifier decodes `ORD` and dispatches each legal ordering to its contract. Illegal orderings are static errors. |
 | Part 2 (optional): no panics in the public safe methods | Partially covered | The public safe methods get no contracts. For the helpers, `atomic_store`, `atomic_load` and both compare-exchange helpers state in `on_unwind_ens` what the permission is after an invalid ordering panics. The other helpers have `on_unwind_ens false`, because their bodies accept every ordering. |
 
-The required `VeriFast Challenge 7` workflow checks all of this on both targets:
+The required `VeriFast Challenge 7` workflow runs these checks:
 
-* `verify.sh` verifies `verified/`, checks with `refinement-checker` that
-  `original/` refines `verified/`, diffs `original/` against `library/`, and
-  runs `check-intrinsics.py`.
-* `check-module.py` checks that the 14 constructors and 15 helpers are reported
-  verified, verifies the composition clients below, and checks that 11 weakened
-  proofs are rejected.
+* On x86-64 and AArch64, `verify.sh` verifies `verified/` and checks with
+  `refinement-checker` that `original/` refines `verified/`. It also diffs
+  `original/` against `library/` and runs `check-intrinsics.py`, which compares
+  the intrinsic declarations.
+* On x86-64 and AArch64, `check-module.py` checks that the 14 constructors and
+  15 helpers are reported verified, and verifies the two composition clients
+  below.
+* On x86-64 only, `check-module.py` checks that 11 weakened proofs are rejected
+  with their expected diagnostics.
 
 ## Why `from_ptr` is sound: ownership
 
 The safety section of `from_ptr` requires that `ptr` is aligned, valid for
-reads and writes for `'a`, and that the caller follows the memory model: no
-conflicting non-atomic access and no mixed-size atomic access while the
-reference lives. The contract turns these into ownership:
+reads and writes for `'a`, and that the caller follows the
+[memory model for atomic accesses](../../../../library/core/src/sync/atomic.rs).
+That model forbids only *non-synchronized* conflicting accesses:
+
+* a data race, where two accesses overlap, at least one writes, at least one is
+  non-atomic, and neither happens-before the other;
+* a mixed-size race, where two atomic accesses partially overlap, at least one
+  writes, and neither happens-before the other.
+
+Overlapping reads are always allowed, and conflicting accesses are allowed
+when synchronization orders them.
+
+The contract enforces a stricter rule that implies this one. It turns the
+location into ownership that is lent for all of `'a`:
 
 ```rust
 pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool
@@ -70,16 +84,24 @@ is how several references to one location are created.
 **How conflicting access is excluded during `'a`.** The caller gets back only
 `[_]frac_borrow('a, atomic_slot(...))`, a duplicable share that any thread can
 open with a fraction of `'a`'s lifetime token to obtain
-`[f]atomic_points_to(ptr, 1, inv_)`. Data races are decided by this:
+`[f]atomic_points_to(ptr, 1, inv_)`. The proof's rule is that, until `'a` ends,
+the location is reached only through this slot:
 
 * A non-atomic read or write needs `*ptr |-> _`, which is inside the borrow
-  until `'a` ends. No thread can perform one while the reference lives.
-* Every atomic access needs a share of the slot, which covers all bytes at one
-  type, so an atomic access of a different size, or to part of the location,
-  cannot be formed.
-* Concurrent atomic accesses through shares are not data races. VeriFast checks
-  each thread's resources separately, and the shares reach other threads through
-  the `Sync` reference.
+  until `'a` ends. No thread can perform one through that ownership while the
+  reference lives, even one that synchronization would order.
+* Every atomic access needs a share of the slot. The slot covers all bytes at
+  one type, so a differently sized or partial atomic access cannot be formed,
+  even a read.
+* Concurrent atomic accesses through shares are allowed: atomic accesses of the
+  same size never race. VeriFast checks each thread's resources separately, and
+  the shares reach other threads through the `Sync` reference.
+
+Every program that verifies is therefore free of data races and mixed-size
+races on the location. The rule is stricter than the memory model, so the
+contract does not cover two kinds of program that the memory model allows
+during `'a`: mixing in non-atomic accesses that synchronization orders, and
+overlapping reads of a different size.
 
 The same ownership excludes the other listed undefined behaviors:
 
@@ -153,11 +175,16 @@ The intrinsics have no bodies, so their contracts in `bin/rust/std/lib.rsspec`
 are trusted:
 
 * Loads need `[f]atomic_points_to(src, 1, valid)` and return a valid value.
-  `atomic_load_relaxed_up_to_eight_bytes` accepts any byte fraction. The
+  The exception is `atomic_load_relaxed_up_to_eight_bytes`, which accepts any
+  byte fraction. On the two verified targets, `x86_64` and `aarch64`, the
   verifier uses it only for a Relaxed load with a literal `VOLATILE = false`
-  whose operand fits the size limit in the module docs: 8 bytes on `x86_64` and
-  `aarch64`, 4 bytes on 32-bit targets, none on others such as `arm64ec`. Those
-  are exactly the loads that the docs guarantee to work on read-only memory.
+  of at most 8 bytes. That load is aligned, because the slot requires
+  `atomic_align_of`. These are the loads that the module docs guarantee to work
+  on read-only memory on those targets. Other architectures have their own
+  limits of 4 or 8 bytes by `target_arch`, listed in the table under "Atomic
+  accesses to read-only memory" in
+  [the module docs](../../../../library/core/src/sync/atomic.rs). Targets that
+  table does not list have no guarantee. This proof checks no other target.
 * Stores, exchanges, both compare-exchange forms, min and max need full byte
   permission and valid operands, and return a valid value. The expected value
   of a compare-exchange need not be valid.
