@@ -363,6 +363,45 @@ mod verify {
         // Scope end runs Buffer::drop from the arbitrary post-push state.
     }
 
+    // Direct, named proof of as_array_ref over the full reachable Buffer
+    // state (same havoced-start generator as above): the returned window is
+    // exactly the N initialized elements in push order.
+    #[kani::proof]
+    fn check_map_windows_as_array_ref() {
+        const N: usize = 2;
+        let start: usize = kani::any();
+        kani::assume(start <= N);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let mut storage: [[MaybeUninit<u8>; N]; 2] = [[MaybeUninit::uninit(); N]; 2];
+        let mut vals: [u8; N] = [0; N];
+        for k in 0..N {
+            let v: u8 = kani::any();
+            vals[k] = v;
+            let idx = start + k;
+            storage[idx / N][idx % N] = MaybeUninit::new(v);
+        }
+        let buf = Buffer { buffer: storage, start };
+        let window: &[u8; N] = buf.as_array_ref();
+        assert!(*window == vals);
+    }
+
+    // Direct, named proof of as_uninit_array_mut at every reachable start:
+    // writing a whole window through the uninit view (Buffer::clone's exact
+    // protocol) initializes precisely the window as_array_ref returns.
+    #[kani::proof]
+    fn check_map_windows_as_uninit_array_mut() {
+        const N: usize = 2;
+        let start: usize = kani::any();
+        kani::assume(start <= N);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let storage: [[MaybeUninit<u8>; N]; 2] = [[MaybeUninit::uninit(); N]; 2];
+        let mut buf = Buffer { buffer: storage, start };
+        let vals: [u8; N] = kani::any();
+        buf.as_uninit_array_mut().write(vals);
+        let window: &[u8; N] = buf.as_array_ref();
+        assert!(*window == vals);
+    }
+
     // A Clone type with real drop glue: exercises the Buffer push/drop paths that
     // Copy-only element types skip (drop of overwritten ring slots and of the
     // initialized tail when MapWindows is dropped).
