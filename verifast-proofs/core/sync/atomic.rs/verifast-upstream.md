@@ -17,8 +17,11 @@ the repository's standard setup: set `VFVERSION` in
 patch, add `verify.sh` to `verifast-proofs/check-verifast-proofs.sh`, and remove
 the `VeriFast Challenge 7` workflow.
 
-The [`upstream/`](upstream/) directory holds the same changes split into the
-suggested pull requests below, each as a patch with its own description.
+The same changes, split into the suggested pull requests below with a
+description each, are kept at a fixed commit in
+[`upstream/`](https://github.com/taylorelley/verify-rust-std/tree/5bd3a483258c6eb50daa964f457a3c3d59fc4366/verifast-proofs/core/sync/atomic.rs/upstream)
+and as fork branches ending at
+[`724abf10`](https://github.com/taylorelley/verifast/commit/724abf106f3a28fba654d5be82c0bfb177df7bb9).
 
 ## Summary
 
@@ -136,8 +139,7 @@ atomic module at all.
   before.
 
 **Test.** `tests/rust/assoc_type_projection.rs` covers implicit and explicit
-`Sized` bounds. The replay in this repository also checks that a `?Sized`
-projection is still rejected.
+`Sized` bounds, and checks that a `?Sized` projection is still rejected.
 
 ## 3. Rustc-computed struct alignment
 
@@ -268,7 +270,7 @@ field.
 **Why the atomic proof needs it.** The atomic proof follows the
 `original/`-`verified/` layout of the other standard-library VeriFast proofs.
 `refinement-checker` must accept the module. It must also reject a changed
-ordering, and the replay checks that it does.
+ordering, and `check-module.py` checks that it does.
 
 **General benefit.** Const generics with enum or struct arguments are
 increasingly common. Refinement checking is how verified copies stay tied to the
@@ -370,7 +372,9 @@ would therefore also need a form that takes the borrowed permission and opens
 it only in branches that do not unwind.
 
 Until the maintainers settle on a design, the public atomic methods are
-checked through specialized copies and compiled-code comparison.
+checked only in the exploratory material, through specialized copies and
+compiled-code comparison
+([`supplementary/`](https://github.com/taylorelley/verify-rust-std/tree/5bd3a483258c6eb50daa964f457a3c3d59fc4366/verifast-proofs/core/sync/atomic.rs/supplementary)).
 
 ## Suggested pull requests
 

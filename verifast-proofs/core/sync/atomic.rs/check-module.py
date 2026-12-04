@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Coverage, a client and negative controls for the Challenge 7 module proof.
+"""Coverage, clients and negative controls for the Challenge 7 module proof.
 
 Run after verify.sh, with the patched `verifast` and `refinement-checker` on
 PATH. The script checks three things:
 
 1. Every Challenge 7 constructor and unsafe helper is reported as verified in
    the module, on both targets, including every expansion of `atomic_int!`.
-2. The module's contracts compose: a client appended to the module creates an
-   `AtomicBool` with `from_ptr` and passes its Boolean slot and a Boolean
-   operand to the actual `atomic_and`, `atomic_or` and `atomic_xor` helpers.
+2. The module's contracts compose: clients appended to the module create an
+   `AtomicBool` with `from_ptr` and pass its Boolean slot and a Boolean
+   operand to the actual `atomic_and`, `atomic_or` and `atomic_xor` helpers,
+   once through the original pointer and once through the pointer that the
+   returned reference yields, as `AtomicBool::fetch_and` does. The second
+   needs the VeriFast premise `ref_origin(ptr) == ptr`; a control shows that
+   it fails without it.
 3. Weakening the proof in a way that would admit undefined behavior makes
    verification (or refinement checking) fail with the expected diagnostic.
 """
@@ -67,6 +71,38 @@ ens atomic_mask(MaskTop) &*& [q]lifetime_token('a) &*& thread_token(currentThrea
     //@ close_frac_borrow_m(f, atomic_slot(byte, std::intrinsics::atomic_bool_byte));
     a != 0 && o != 0 && x != 0
 }
+
+// The same client, with the storage pointer obtained from the returned reference
+// as in AtomicBool::fetch_and, fetch_or and fetch_xor (`self.v.get().cast::<u8>()`).
+// VeriFast models that pointer as `ref_origin` of the reference, which equals
+// `ref_origin(ptr)`. The atomic slot is keyed on `ptr`, so this client needs the
+// premise `ref_origin(ptr) == ptr`, which VeriFast's own AtomicBool::from_ptr
+// example also assumes; VeriFast cannot derive it, even for a local's address.
+unsafe fn challenge_7_bool_receiver_client<'a>(ptr: *mut bool, val: bool, order: Ordering) -> bool
+/*@
+req atomic_mask(MaskTop) &*& [?q]lifetime_token('a) &*& thread_token(currentThread) &*& *ptr |-> ?value &*&
+    ptr as usize % std::mem::align_of::<AtomicBool>() == 0 &*& ref_origin(ptr) == ptr;
+@*/
+/*@
+ens atomic_mask(MaskTop) &*& [q]lifetime_token('a) &*& thread_token(currentThread) &*&
+    borrow_end_token('a, initialized(ptr));
+@*/
+{
+    //@ close exists::<bool>(true);
+    let atomic = unsafe { AtomicBool::from_ptr/*@::<'a>@*/(ptr) };
+    //@ open_frac_borrow_m('a, atomic_slot(ptr as *u8, std::intrinsics::atomic_bool_byte), q);
+    //@ open [?f]atomic_slot::<u8>(ptr as *u8, std::intrinsics::atomic_bool_byte)();
+    //@ std::intrinsics::atomic_bool_byte_at_u8();
+    let a = unsafe { atomic_and(atomic.v.get().cast::<u8>(), val as u8, order) };
+    //@ assert a == 0 || a == 1;
+    let o = unsafe { atomic_or(atomic.v.get().cast::<u8>(), val as u8, order) };
+    //@ assert o == 0 || o == 1;
+    let x = unsafe { atomic_xor(atomic.v.get().cast::<u8>(), val as u8, order) };
+    //@ assert x == 0 || x == 1;
+    //@ close [f]atomic_slot::<u8>(ptr as *u8, std::intrinsics::atomic_bool_byte)();
+    //@ close_frac_borrow_m(f, atomic_slot(ptr as *u8, std::intrinsics::atomic_bool_byte));
+    a != 0 && o != 0 && x != 0
+}
 """
 
 
@@ -100,10 +136,11 @@ def check_client():
             module.write(CLIENT)
         for target in TARGETS:
             status, output = run(verifast(work, target), work)
-            if status or "0 errors found" not in output or \
-                    "Verifying function 'atomic::challenge_7_bool_bitwise_client'" not in output:
-                sys.exit(f"{target}: the AtomicBool bitwise client failed\n{output[-2000:]}")
-            print(f"{target}: the AtomicBool bitwise client verified")
+            clients = ("challenge_7_bool_bitwise_client", "challenge_7_bool_receiver_client")
+            if status or "0 errors found" not in output or any(
+                    f"Verifying function 'atomic::{client}'" not in output for client in clients):
+                sys.exit(f"{target}: the AtomicBool bitwise clients failed\n{output[-2000:]}")
+            print(f"{target}: the AtomicBool bitwise clients verified (original pointer and receiver)")
 
 
 # (name, occurrence, old, new, command, expected diagnostic). The controls run
@@ -168,6 +205,11 @@ CONTROLS = [
     # The Boolean slot admits only a Boolean operand.
     ("client-non-boolean-operand", None, "atomic_or(byte, val as u8, order)", "atomic_or(byte, 2, order)",
      VERIFY, "Cannot prove std::intrinsics::atomic_bitwise_allowed"),
+    # Through the receiver, the slot is reached only if ptr is its own ref_origin.
+    ("client-receiver-without-origin-premise", None,
+     "ptr as usize % std::mem::align_of::<AtomicBool>() == 0 &*& ref_origin(ptr) == ptr;",
+     "ptr as usize % std::mem::align_of::<AtomicBool>() == 0;", VERIFY,
+     "No matching heap chunks: [_]std::intrinsics::atomic_points_to<u8>(ref_origin("),
     # A helper body that differs from the library is caught by the refinement checker.
     ("refinement-changed-ordering", None,
      "Relaxed => intrinsics::atomic_xchg::<T, { AO::Relaxed }>(dst, val),",
