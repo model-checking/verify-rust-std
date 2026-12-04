@@ -151,6 +151,12 @@ jobs:
             --include-pattern "num::<impl.u64>::unchecked_add" \
             --include-pattern "num::<impl.u128>::unchecked_add" \
             --include-pattern "num::<impl.usize>::unchecked_add" \
+            --include-pattern "num::<impl.u8>::unchecked_funnel_sh" \
+            --include-pattern "num::<impl.u16>::unchecked_funnel_sh" \
+            --include-pattern "num::<impl.u32>::unchecked_funnel_sh" \
+            --include-pattern "num::<impl.u64>::unchecked_funnel_sh" \
+            --include-pattern "num::<impl.u128>::unchecked_funnel_sh" \
+            --include-pattern "num::<impl.usize>::unchecked_funnel_sh" \
             --include-pattern "num::<impl.i8>::unchecked_neg" \
             --include-pattern "num::<impl.i16>::unchecked_neg" \
             --include-pattern "num::<impl.i32>::unchecked_neg" \
