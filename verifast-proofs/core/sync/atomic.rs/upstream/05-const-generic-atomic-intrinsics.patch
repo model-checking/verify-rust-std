@@ -324,7 +324,7 @@ index 479346e..db8f5d7 100644
      traitImpls @3: List(TraitImpl);
      bodies @1: List(Body);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index b91214d..d4f76bb 100644
+index 484252e..1b09969 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -735,6 +735,7 @@ use rustc_span::RemapPathScopeComponents;
@@ -335,7 +335,7 @@ index b91214d..d4f76bb 100644
              vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
              self.encode_trait_impls(&mut vf_mir_cpn);
              self.encode_mir(vf_mir_cpn);
-@@ -2107,9 +2108,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2274,9 +2275,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
@@ -367,7 +367,7 @@ index b91214d..d4f76bb 100644
                  ty::TyKind::Ref(region, ty, mutability) => {
                      let ref_ty_cpn = ty_kind_cpn.init_ref();
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 5d1264f..20d88b3 100644
+index 4635210..0998f7a 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -484,6 +484,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -380,9 +380,9 @@ index 5d1264f..20d88b3 100644
 +  type read_only_loads = { size_limit : int option; pointer_size : int }
 +
    (* In a function of an inherent impl block, the name that stands for Self in
-      ghost code, applied to the impl's generic parameters. *)
-   let self_type_alias : string option ref = ref None
-@@ -1515,6 +1520,170 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+      ghost code, applied to the impl's generic parameters. The annotation parser
+      substitutes it for each Self token. *)
+@@ -1461,6 +1466,170 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          "std::mem::ManuallyDrop::deref_mut"
      | _ -> name
  
@@ -553,7 +553,7 @@ index 5d1264f..20d88b3 100644
    and translate_fn_def_ty (fn_def_ty_cpn : D.ty_kind_fn_def_ty) (loc : Ast.loc)
        =
      let id_cpn = fn_def_ty_cpn.id in
-@@ -1988,6 +2157,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -1934,6 +2103,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
    type body_tr_defs_ctx = {
      adt_defs : Mir.adt_def_tr list;
      directives : Mir.annot list;
@@ -561,7 +561,7 @@ index 5d1264f..20d88b3 100644
      fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
    }
  
-@@ -2445,17 +2615,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -2391,17 +2561,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
            translate_regular_fn_call [] fn_name
        | `TrTypedConstantFn fn_def_ty_cpn -> (
@@ -589,7 +589,7 @@ index 5d1264f..20d88b3 100644
            in
            let* substs =
              ListAux.try_map
-@@ -7751,8 +7921,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7697,8 +7867,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
      | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
          if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
@@ -600,7 +600,7 @@ index 5d1264f..20d88b3 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8221,8 +8391,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8167,8 +8337,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
@@ -998,10 +998,10 @@ index 0000000..7737bba
 +if __name__ == "__main__":
 +    main()
 diff --git a/tests/rust/testsuite.mysh b/tests/rust/testsuite.mysh
-index f7380de..6c2416b 100644
+index 30fe40c..25ca4fb 100644
 --- a/tests/rust/testsuite.mysh
 +++ b/tests/rust/testsuite.mysh
-@@ -40,6 +40,11 @@ popd
+@@ -42,6 +42,11 @@ popd
  verifast -ignore_ref_creation -allow_assume nonnull.rs
  verifast -skip_specless_fns nonnull_into.rs
  cd purely_unsafe

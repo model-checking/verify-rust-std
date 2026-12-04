@@ -48,7 +48,7 @@ index 1ef7733..479346e 100644
  
  enum AliasTyKind {
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index fa944cc..b91214d 100644
+index fa944cc..484252e 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -34,10 +34,12 @@ extern crate rustc_borrowck;
@@ -103,7 +103,7 @@ index fa944cc..b91214d 100644
              adt_def: &ty::AdtDef<'tcx>,
              mut adt_def_cpn: adt_def_cpn::Builder<'_>,
          ) {
-@@ -1142,6 +1153,221 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1142,6 +1153,388 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -145,12 +145,21 @@ index fa944cc..b91214d 100644
 +        /// `T: Trait<Assoc = u8>` can select the impl that fixes the layout of a field of
 +        /// type `<T as Trait>::Assoc`, and must not be assumed.
 +        ///
-+        /// VeriFast also gives some distinct Rust types the same type: `*const X` and
-+        /// `*mut X`, and function pointers that differ only in their parameters. A trait can
-+        /// still give such types different layouts, so an instance whose arguments contain
-+        /// a function pointer, a function item or a closure is skipped. For raw pointers,
-+        /// each variant with the mutability of some pointers changed must have the same
-+        /// alignment, or must not exist because the struct's bounds cannot hold for it.
++        /// VeriFast also gives some distinct Rust types the same type, and asserts the fact
++        /// for all of them, including types that never occur in a signature. A fact must
++        /// therefore hold for every Rust type with the same VeriFast type:
++        /// * `UnsafeCell<X>` and `ManuallyDrop<X>` have the type of `X`, and closures have
++        ///   the type `()`. An instance whose arguments contain one of these is skipped.
++        ///   Both wrappers are `repr(transparent)`, so wrapping a type changes the layout
++        ///   only through trait impls. If some struct in the instance has a field type that
++        ///   goes through a trait, the fact also requires that no variant with a wrapper
++        ///   inserted can exist; see `wrapped_variants_may_exist`. A closure can capture
++        ///   anything, so `()` is never safe.
++        /// * `*const X` and `*mut X`, and function pointers that differ only in their
++        ///   parameters. An instance whose arguments contain a function pointer, a function
++        ///   item or a trait object is skipped. For raw pointers, each variant with the
++        ///   mutability of some pointers changed must have the same alignment, or must not
++        ///   exist because the struct's bounds cannot hold for it.
 +        fn instance_alignments(tcx: TyCtxt<'tcx>) -> InstanceAlignments<'tcx> {
 +            use rustc_middle::ty::TypeVisitableExt;
 +            let mut index: InstanceAlignments<'tcx> = std::collections::HashMap::new();
@@ -169,6 +178,7 @@ index fa944cc..b91214d 100644
 +                            || ty.has_free_regions() || ty.has_escaping_bound_vars()
 +                            || ty.has_aliases()
 +                            || args.iter().any(|a| a.as_type().is_none())
++                            || Self::mentions_identified_types(args)
 +                        {
 +                            continue;
 +                        }
@@ -178,6 +188,9 @@ index fa944cc..b91214d 100644
 +                        }
 +                        let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) else { continue };
 +                        if !Self::pointer_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
++                            continue;
++                        }
++                        if Self::layout_depends_on_traits(tcx, ty) && Self::wrapped_variants_may_exist(tcx, ty) {
 +                            continue;
 +                        }
 +                        let mut type_params: Vec<String> = Vec::new();
@@ -196,6 +209,160 @@ index fa944cc..b91214d 100644
 +                }
 +            }
 +            index
++        }
++
++        /// Whether `args` contain a type that VeriFast gives the type of another Rust type:
++        /// `UnsafeCell<X>` or `ManuallyDrop<X>`, which VeriFast treats as `X`, or `()`,
++        /// which is also VeriFast's type for closures.
++        fn mentions_identified_types(args: ty::GenericArgsRef<'tcx>) -> bool {
++            args.iter().any(|arg| {
++                arg.walk().any(|inner| match inner.as_type().map(|t| t.kind()) {
++                    Some(ty::Adt(def, _)) => def.is_unsafe_cell() || def.is_manually_drop(),
++                    Some(ty::Tuple(tys)) => tys.is_empty(),
++                    _ => false,
++                })
++            })
++        }
++
++        /// Whether the layout of `ty` may depend on trait impls: whether some struct, enum
++        /// or union in `ty`, or in the field types of those, transitively, has a field type
++        /// that mentions an associated type or another alias. Otherwise rustc computes the
++        /// layout from the layouts of the type arguments alone.
++        fn layout_depends_on_traits(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_middle::ty::TypeVisitableExt;
++            let mut seen = std::collections::HashSet::new();
++            let mut todo = vec![ty];
++            while let Some(t) = todo.pop() {
++                for inner in t.walk() {
++                    let Some(inner_ty) = inner.as_type() else { continue };
++                    let ty::Adt(def, _) = inner_ty.kind() else { continue };
++                    if !seen.insert(def.did()) {
++                        continue;
++                    }
++                    for field in def.all_fields() {
++                        let field_ty = tcx.type_of(field.did).instantiate_identity().skip_normalization();
++                        if field_ty.has_aliases() {
++                            return true;
++                        }
++                        todo.push(field_ty);
++                    }
++                }
++            }
++            false
++        }
++
++        /// Whether a Rust type that VeriFast cannot tell apart from the instance `ty` may
++        /// exist that contains `UnsafeCell` or `ManuallyDrop`. Such a type has an outermost
++        /// wrapper, at some position of `ty`'s arguments that is not a type parameter. (A
++        /// wrapper at or under a type parameter gives an instance of the generic fact.) For
++        /// each such position, the generalization that has a wrapper of an unknown type
++        /// there, the same type constructors on the path to it, with either mutability for
++        /// raw pointers, and unknown types everywhere else, must be known not to be well
++        /// formed.
++        fn wrapped_variants_may_exist(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_infer::infer::TyCtxtInferExt;
++            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++            const LIMIT: usize = 64;
++            if !matches!(ty.kind(), ty::Adt(..)) {
++                return true;
++            }
++            let wrappers: Vec<ty::AdtDef<'tcx>> = [tcx.lang_items().unsafe_cell_type(), tcx.lang_items().manually_drop()]
++                .into_iter()
++                .flatten()
++                .map(|did| tcx.adt_def(did))
++                .collect();
++            if wrappers.len() != 2 {
++                return true;
++            }
++            let infcx = tcx.infer_ctxt().build(ty::TypingMode::PostAnalysis);
++            let fresh = || infcx.next_ty_var(rustc_span::DUMMY_SP);
++            // The generalizations with the outermost wrapper at or under `t`.
++            fn variants<'tcx>(
++                tcx: TyCtxt<'tcx>,
++                wrappers: &[ty::AdtDef<'tcx>],
++                fresh: &dyn Fn() -> ty::Ty<'tcx>,
++                t: ty::Ty<'tcx>,
++                out: &mut Vec<ty::Ty<'tcx>>,
++            ) -> bool {
++                if out.len() > LIMIT {
++                    return false;
++                }
++                if let ty::Param(_) = t.kind() {
++                    return true;
++                }
++                for w in wrappers {
++                    out.push(ty::Ty::new_adt(tcx, *w, tcx.mk_args(&[fresh().into()])));
++                }
++                let mut inner = Vec::new();
++                match *t.kind() {
++                    ty::Adt(def, args) => {
++                        for (i, arg) in args.iter().enumerate() {
++                            let Some(arg_ty) = arg.as_type() else { continue };
++                            inner.clear();
++                            if !variants(tcx, wrappers, fresh, arg_ty, &mut inner) {
++                                return false;
++                            }
++                            for v in &inner {
++                                let new_args = tcx.mk_args_from_iter(args.iter().enumerate().map(|(j, a)| {
++                                    if j == i { (*v).into() } else if a.as_type().is_some() { fresh().into() } else { a }
++                                }));
++                                out.push(ty::Ty::new_adt(tcx, def, new_args));
++                            }
++                        }
++                    }
++                    ty::Tuple(tys) => {
++                        for (i, elem) in tys.iter().enumerate() {
++                            inner.clear();
++                            if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                                return false;
++                            }
++                            for v in &inner {
++                                let elems: Vec<_> = (0..tys.len()).map(|j| if j == i { *v } else { fresh() }).collect();
++                                out.push(ty::Ty::new_tup(tcx, &elems));
++                            }
++                        }
++                    }
++                    ty::Array(elem, len) => {
++                        if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                            return false;
++                        }
++                        out.extend(inner.iter().map(|v| ty::Ty::new_array_with_const_len(tcx, *v, len)));
++                    }
++                    ty::Slice(elem) => {
++                        if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                            return false;
++                        }
++                        out.extend(inner.iter().map(|v| ty::Ty::new_slice(tcx, *v)));
++                    }
++                    ty::RawPtr(pointee, _) => {
++                        if !variants(tcx, wrappers, fresh, pointee, &mut inner) {
++                            return false;
++                        }
++                        for v in &inner {
++                            out.push(ty::Ty::new_ptr(tcx, *v, ty::Mutability::Not));
++                            out.push(ty::Ty::new_ptr(tcx, *v, ty::Mutability::Mut));
++                        }
++                    }
++                    ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str | ty::Never => {}
++                    _ => return false,
++                }
++                out.len() <= LIMIT
++            }
++            // The variants of the whole instance, without the two that wrap the instance
++            // itself.
++            let mut candidates = Vec::new();
++            if !variants(tcx, &wrappers, &fresh, ty, &mut candidates) {
++                return true;
++            }
++            candidates.into_iter().skip(wrappers.len()).any(|candidate| {
++                let obligation = rustc_infer::traits::Obligation::new(
++                    tcx,
++                    rustc_infer::traits::ObligationCause::dummy(),
++                    ty::ParamEnv::empty(),
++                    ty::ClauseKind::WellFormed(candidate.into()),
++                );
++                infcx.predicate_may_hold(&obligation)
++            })
 +        }
 +
 +        /// The typing environment of a function with only the `Sized` and `MetaSized`
@@ -326,10 +493,10 @@ index fa944cc..b91214d 100644
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index e0e8c11..5d1264f 100644
+index 358f14e..4635210 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-@@ -6350,6 +6350,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -6296,6 +6296,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              let [ variant_def_no_zst ] = variants_no_zst in
              let fds_no_zst = variant_def_no_zst.fields in
              let field_defs_no_zst = List.map translate_to_vf_field_def fds_no_zst in
@@ -358,7 +525,7 @@ index e0e8c11..5d1264f 100644
              let struct_decl =
                Ast.Struct
                  ( def_loc,
-@@ -6361,7 +6383,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -6307,7 +6329,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        (*instance_pred_decl list*) [],
                        (*is polymorphic*) false ),
                    (*struct_attr list*)
@@ -710,16 +877,123 @@ index 0000000..780aa1f
 +}
 +
 +fn main() {}
+diff --git a/tests/rust/instance_alignment_wrappers.rs b/tests/rust/instance_alignment_wrappers.rs
+new file mode 100644
+index 0000000..cc92149
+--- /dev/null
++++ b/tests/rust/instance_alignment_wrappers.rs
+@@ -0,0 +1,100 @@
++// VeriFast gives UnsafeCell<X> and ManuallyDrop<X> the type of X, and a
++// closure the type (). A trait can still give a generic struct a different
++// layout for each of these Rust types, so an alignment fact about one instance
++// would also be asserted for the others.
++use std::cell::UnsafeCell;
++use std::mem::ManuallyDrop;
++
++pub trait Pick {
++    type Out;
++}
++
++impl Pick for u8 {
++    type Out = u8;
++}
++
++impl Pick for UnsafeCell<u8> {
++    type Out = u32;
++}
++
++impl Pick for ManuallyDrop<u8> {
++    type Out = u64;
++}
++
++#[repr(C)]
++pub struct Sel<T: Pick> {
++    v: T::Out,
++}
++
++// The fact for Sel<u8> would also cover Sel<UnsafeCell<u8>> and
++// Sel<ManuallyDrop<u8>>, whose alignments are 4 and 8.
++pub fn plain(_p: *mut Sel<u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 1; //~should_fail
++}
++
++pub fn cell(_p: *mut Sel<UnsafeCell<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 4; //~should_fail
++}
++
++pub fn manual(_p: *mut Sel<ManuallyDrop<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 8; //~should_fail
++}
++
++// With all three instances in one signature, the facts would contradict each
++// other.
++pub fn all(_p: *mut Sel<u8>, _q: *mut Sel<UnsafeCell<u8>>, _r: *mut Sel<ManuallyDrop<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert false; //~should_fail
++}
++
++// A wrapper inside a pointer argument is not visible to VeriFast either.
++impl Pick for *mut u8 {
++    type Out = u8;
++}
++
++impl Pick for *mut UnsafeCell<u8> {
++    type Out = u64;
++}
++
++pub fn pointer(_p: *mut Sel<*mut u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<*mut u8> >() == 1; //~should_fail
++}
++
++// A struct whose layout does not depend on a trait keeps its facts: the
++// wrappers are repr(transparent).
++#[repr(C)]
++pub struct Plain<T> {
++    v: T,
++}
++
++pub fn structural(_p: *mut Plain<u16>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Plain<u16> >() == 2;
++}
++
++// A closure that captures a u64 has the type () in VeriFast, but Plain of it is
++// 8-aligned.
++pub fn unit(_p: *mut Plain<()>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Plain<()> >() == 1; //~should_fail
++}
++
++fn main() {}
 diff --git a/tests/rust/testsuite.mysh b/tests/rust/testsuite.mysh
-index 61fc95d..f7380de 100644
+index 89984ad..30fe40c 100644
 --- a/tests/rust/testsuite.mysh
 +++ b/tests/rust/testsuite.mysh
-@@ -20,6 +20,8 @@ verifast use_decls_in_modules.rs
+@@ -20,6 +20,9 @@ verifast use_decls_in_modules.rs
  verifast -skip_specless_fns assoc_type_projection.rs
  verifast -allow_should_fail -allow_assume -allow_dead_code pred_ctor_generic_args.rs
  verifast -allow_should_fail macro_fn_specs.rs
 +verifast -allow_should_fail -allow_dead_code instance_alignment.rs
 +verifast -skip_specless_fns instance_alignment_const_arg.rs
++verifast -allow_should_fail -allow_dead_code instance_alignment_wrappers.rs
  verifast -allow_should_fail self_in_ghost.rs
+ verifast -expect_json_result self_in_ghost_error_loc.json self_in_ghost_error_loc.rs
  verifast -allow_should_fail -allow_dead_code pred_ctor_infer_targs.rs
- begin_sequential

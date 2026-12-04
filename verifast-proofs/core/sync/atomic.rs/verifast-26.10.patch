@@ -513,7 +513,7 @@ index 9e81d09..db8f5d7 100644
      traitImpls @3: List(TraitImpl);
      bodies @1: List(Body);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 9621ba9..d4f76bb 100644
+index 9621ba9..1b09969 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -34,10 +34,12 @@ extern crate rustc_borrowck;
@@ -670,7 +670,7 @@ index 9621ba9..d4f76bb 100644
              adt_def: &ty::AdtDef<'tcx>,
              mut adt_def_cpn: adt_def_cpn::Builder<'_>,
          ) {
-@@ -1098,6 +1154,221 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1098,6 +1154,388 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -712,12 +712,21 @@ index 9621ba9..d4f76bb 100644
 +        /// `T: Trait<Assoc = u8>` can select the impl that fixes the layout of a field of
 +        /// type `<T as Trait>::Assoc`, and must not be assumed.
 +        ///
-+        /// VeriFast also gives some distinct Rust types the same type: `*const X` and
-+        /// `*mut X`, and function pointers that differ only in their parameters. A trait can
-+        /// still give such types different layouts, so an instance whose arguments contain
-+        /// a function pointer, a function item or a closure is skipped. For raw pointers,
-+        /// each variant with the mutability of some pointers changed must have the same
-+        /// alignment, or must not exist because the struct's bounds cannot hold for it.
++        /// VeriFast also gives some distinct Rust types the same type, and asserts the fact
++        /// for all of them, including types that never occur in a signature. A fact must
++        /// therefore hold for every Rust type with the same VeriFast type:
++        /// * `UnsafeCell<X>` and `ManuallyDrop<X>` have the type of `X`, and closures have
++        ///   the type `()`. An instance whose arguments contain one of these is skipped.
++        ///   Both wrappers are `repr(transparent)`, so wrapping a type changes the layout
++        ///   only through trait impls. If some struct in the instance has a field type that
++        ///   goes through a trait, the fact also requires that no variant with a wrapper
++        ///   inserted can exist; see `wrapped_variants_may_exist`. A closure can capture
++        ///   anything, so `()` is never safe.
++        /// * `*const X` and `*mut X`, and function pointers that differ only in their
++        ///   parameters. An instance whose arguments contain a function pointer, a function
++        ///   item or a trait object is skipped. For raw pointers, each variant with the
++        ///   mutability of some pointers changed must have the same alignment, or must not
++        ///   exist because the struct's bounds cannot hold for it.
 +        fn instance_alignments(tcx: TyCtxt<'tcx>) -> InstanceAlignments<'tcx> {
 +            use rustc_middle::ty::TypeVisitableExt;
 +            let mut index: InstanceAlignments<'tcx> = std::collections::HashMap::new();
@@ -736,6 +745,7 @@ index 9621ba9..d4f76bb 100644
 +                            || ty.has_free_regions() || ty.has_escaping_bound_vars()
 +                            || ty.has_aliases()
 +                            || args.iter().any(|a| a.as_type().is_none())
++                            || Self::mentions_identified_types(args)
 +                        {
 +                            continue;
 +                        }
@@ -745,6 +755,9 @@ index 9621ba9..d4f76bb 100644
 +                        }
 +                        let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) else { continue };
 +                        if !Self::pointer_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
++                            continue;
++                        }
++                        if Self::layout_depends_on_traits(tcx, ty) && Self::wrapped_variants_may_exist(tcx, ty) {
 +                            continue;
 +                        }
 +                        let mut type_params: Vec<String> = Vec::new();
@@ -763,6 +776,160 @@ index 9621ba9..d4f76bb 100644
 +                }
 +            }
 +            index
++        }
++
++        /// Whether `args` contain a type that VeriFast gives the type of another Rust type:
++        /// `UnsafeCell<X>` or `ManuallyDrop<X>`, which VeriFast treats as `X`, or `()`,
++        /// which is also VeriFast's type for closures.
++        fn mentions_identified_types(args: ty::GenericArgsRef<'tcx>) -> bool {
++            args.iter().any(|arg| {
++                arg.walk().any(|inner| match inner.as_type().map(|t| t.kind()) {
++                    Some(ty::Adt(def, _)) => def.is_unsafe_cell() || def.is_manually_drop(),
++                    Some(ty::Tuple(tys)) => tys.is_empty(),
++                    _ => false,
++                })
++            })
++        }
++
++        /// Whether the layout of `ty` may depend on trait impls: whether some struct, enum
++        /// or union in `ty`, or in the field types of those, transitively, has a field type
++        /// that mentions an associated type or another alias. Otherwise rustc computes the
++        /// layout from the layouts of the type arguments alone.
++        fn layout_depends_on_traits(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_middle::ty::TypeVisitableExt;
++            let mut seen = std::collections::HashSet::new();
++            let mut todo = vec![ty];
++            while let Some(t) = todo.pop() {
++                for inner in t.walk() {
++                    let Some(inner_ty) = inner.as_type() else { continue };
++                    let ty::Adt(def, _) = inner_ty.kind() else { continue };
++                    if !seen.insert(def.did()) {
++                        continue;
++                    }
++                    for field in def.all_fields() {
++                        let field_ty = tcx.type_of(field.did).instantiate_identity().skip_normalization();
++                        if field_ty.has_aliases() {
++                            return true;
++                        }
++                        todo.push(field_ty);
++                    }
++                }
++            }
++            false
++        }
++
++        /// Whether a Rust type that VeriFast cannot tell apart from the instance `ty` may
++        /// exist that contains `UnsafeCell` or `ManuallyDrop`. Such a type has an outermost
++        /// wrapper, at some position of `ty`'s arguments that is not a type parameter. (A
++        /// wrapper at or under a type parameter gives an instance of the generic fact.) For
++        /// each such position, the generalization that has a wrapper of an unknown type
++        /// there, the same type constructors on the path to it, with either mutability for
++        /// raw pointers, and unknown types everywhere else, must be known not to be well
++        /// formed.
++        fn wrapped_variants_may_exist(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_infer::infer::TyCtxtInferExt;
++            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++            const LIMIT: usize = 64;
++            if !matches!(ty.kind(), ty::Adt(..)) {
++                return true;
++            }
++            let wrappers: Vec<ty::AdtDef<'tcx>> = [tcx.lang_items().unsafe_cell_type(), tcx.lang_items().manually_drop()]
++                .into_iter()
++                .flatten()
++                .map(|did| tcx.adt_def(did))
++                .collect();
++            if wrappers.len() != 2 {
++                return true;
++            }
++            let infcx = tcx.infer_ctxt().build(ty::TypingMode::PostAnalysis);
++            let fresh = || infcx.next_ty_var(rustc_span::DUMMY_SP);
++            // The generalizations with the outermost wrapper at or under `t`.
++            fn variants<'tcx>(
++                tcx: TyCtxt<'tcx>,
++                wrappers: &[ty::AdtDef<'tcx>],
++                fresh: &dyn Fn() -> ty::Ty<'tcx>,
++                t: ty::Ty<'tcx>,
++                out: &mut Vec<ty::Ty<'tcx>>,
++            ) -> bool {
++                if out.len() > LIMIT {
++                    return false;
++                }
++                if let ty::Param(_) = t.kind() {
++                    return true;
++                }
++                for w in wrappers {
++                    out.push(ty::Ty::new_adt(tcx, *w, tcx.mk_args(&[fresh().into()])));
++                }
++                let mut inner = Vec::new();
++                match *t.kind() {
++                    ty::Adt(def, args) => {
++                        for (i, arg) in args.iter().enumerate() {
++                            let Some(arg_ty) = arg.as_type() else { continue };
++                            inner.clear();
++                            if !variants(tcx, wrappers, fresh, arg_ty, &mut inner) {
++                                return false;
++                            }
++                            for v in &inner {
++                                let new_args = tcx.mk_args_from_iter(args.iter().enumerate().map(|(j, a)| {
++                                    if j == i { (*v).into() } else if a.as_type().is_some() { fresh().into() } else { a }
++                                }));
++                                out.push(ty::Ty::new_adt(tcx, def, new_args));
++                            }
++                        }
++                    }
++                    ty::Tuple(tys) => {
++                        for (i, elem) in tys.iter().enumerate() {
++                            inner.clear();
++                            if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                                return false;
++                            }
++                            for v in &inner {
++                                let elems: Vec<_> = (0..tys.len()).map(|j| if j == i { *v } else { fresh() }).collect();
++                                out.push(ty::Ty::new_tup(tcx, &elems));
++                            }
++                        }
++                    }
++                    ty::Array(elem, len) => {
++                        if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                            return false;
++                        }
++                        out.extend(inner.iter().map(|v| ty::Ty::new_array_with_const_len(tcx, *v, len)));
++                    }
++                    ty::Slice(elem) => {
++                        if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                            return false;
++                        }
++                        out.extend(inner.iter().map(|v| ty::Ty::new_slice(tcx, *v)));
++                    }
++                    ty::RawPtr(pointee, _) => {
++                        if !variants(tcx, wrappers, fresh, pointee, &mut inner) {
++                            return false;
++                        }
++                        for v in &inner {
++                            out.push(ty::Ty::new_ptr(tcx, *v, ty::Mutability::Not));
++                            out.push(ty::Ty::new_ptr(tcx, *v, ty::Mutability::Mut));
++                        }
++                    }
++                    ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str | ty::Never => {}
++                    _ => return false,
++                }
++                out.len() <= LIMIT
++            }
++            // The variants of the whole instance, without the two that wrap the instance
++            // itself.
++            let mut candidates = Vec::new();
++            if !variants(tcx, &wrappers, &fresh, ty, &mut candidates) {
++                return true;
++            }
++            candidates.into_iter().skip(wrappers.len()).any(|candidate| {
++                let obligation = rustc_infer::traits::Obligation::new(
++                    tcx,
++                    rustc_infer::traits::ObligationCause::dummy(),
++                    ty::ParamEnv::empty(),
++                    ty::ClauseKind::WellFormed(candidate.into()),
++                );
++                infcx.predicate_may_hold(&obligation)
++            })
 +        }
 +
 +        /// The typing environment of a function with only the `Sized` and `MetaSized`
@@ -892,7 +1059,7 @@ index 9621ba9..d4f76bb 100644
          }
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
-@@ -1224,6 +1495,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1224,6 +1662,11 @@ use rustc_span::RemapPathScopeComponents;
                              Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, term_cpn.init_const()),
                      }
                  }
@@ -904,7 +1071,7 @@ index 9621ba9..d4f76bb 100644
                  _ => clause_cpn.set_ignored(()),
              }
          }
-@@ -1325,6 +1601,12 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1325,6 +1768,12 @@ use rustc_span::RemapPathScopeComponents;
                          Self::encode_generic_param_def(generic_param, generic_param_cpn);
                      },
                  );
@@ -917,7 +1084,7 @@ index 9621ba9..d4f76bb 100644
  
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
                  body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
-@@ -1826,9 +2108,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1826,9 +2275,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
@@ -961,11 +1128,77 @@ index e0fcd7c..4c5ca4f 100644
  pub struct GhostRange {
      in_fn_body: bool,
      pub kind: GhostRangeKind,
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+index c575614..7026899 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+@@ -8,16 +8,52 @@ module Make (Args : VF_MIR_ANNOT_PARSER_ARGS) = struct
+   type src_pos = Ast.srcpos
+   type src_span = Ast.loc0
+ 
++  let make_lexer start_pos text =
++    Lexer.make_lexer_core
++      Parser.rust_keywords
++      Parser.rust_ghost_keywords start_pos
++      text
++      Args.report_range (* inComment *) false (* inGhostRange *) false
++      (* exceptionOnError *) true Args.report_should_fail
++      Lexer.default_file_options.annot_char
++
++  (* In a function of an inherent impl block, the type that ghost code names
++     Self, written as an alias applied to the impl's generic parameters. *)
++  let self_type_alias : string option ref = ref None
++
++  (* Replaces each Self token with the tokens of [alias]. The replacement tokens
++     get the location of the Self token, so the locations of all other tokens
++     stay those of the source. *)
++  let substitute_self alias token_stream =
++    let _, _, alias_stream, _, _ = make_lexer ("<Self>", 1, 1) alias in
++    let rec alias_tokens acc =
++      match Lexer.Stream.peek alias_stream with
++      | None | Some (_, Lexer.Eof) -> List.rev acc
++      | Some (_, tk) -> Lexer.Stream.junk alias_stream; alias_tokens (tk :: acc)
++    in
++    let alias_tokens = alias_tokens [] in
++    let pending = ref [] in
++    Lexer.Stream.from (fun _ ->
++      match !pending with
++      | tk :: rest -> pending := rest; Some tk
++      | [] ->
++        match Lexer.Stream.peek token_stream with
++        | Some (l, Lexer.Kwd "Self") ->
++          Lexer.Stream.junk token_stream;
++          begin match List.map (fun tk -> (l, tk)) alias_tokens with
++          | tk :: rest -> pending := rest; Some tk
++          | [] -> None
++          end
++        | Some _ as tk -> Lexer.Stream.junk token_stream; tk
++        | None -> None)
++
+   let token_stream_from_annot ((start_pos, text) : src_pos * string) =
+-    let get_current_loc, _, token_stream, _, _ =
+-      Lexer.make_lexer_core
+-        Parser.rust_keywords
+-        Parser.rust_ghost_keywords start_pos
+-        (* append a newline to be able to parse //@ annotations *)
+-        (text ^ "\n")
+-        Args.report_range (* inComment *) false (* inGhostRange *) false
+-        (* exceptionOnError *) true Args.report_should_fail
+-        Lexer.default_file_options.annot_char
++    (* append a newline to be able to parse //@ annotations *)
++    let get_current_loc, _, token_stream, _, _ = make_lexer start_pos (text ^ "\n") in
++    let token_stream =
++      match !self_type_alias with
++      | None -> token_stream
++      | Some alias -> substitute_self alias token_stream
+     in
+     (get_current_loc, token_stream)
+ 
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..20d88b3 100644
+index 4e237a6..0998f7a 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-@@ -484,9 +484,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -484,6 +484,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let annot : Mir.annot = { span; raw } in
      Ok annot
  
@@ -975,72 +1208,14 @@ index 4e237a6..20d88b3 100644
 +  type read_only_loads = { size_limit : int option; pointer_size : int }
 +
 +  (* In a function of an inherent impl block, the name that stands for Self in
-+     ghost code, applied to the impl's generic parameters. *)
-+  let self_type_alias : string option ref = ref None
-+
-+  (* Replaces each occurrence of the identifier Self in [raw] with [alias].
-+     String literals, character literals and comments are copied unchanged. *)
-+  let replace_self_ident alias raw =
-+    (* The characters that the ghost lexer accepts in an identifier (see ident in
-+       lexer.ml). *)
-+    let is_ident_char c =
-+      match c with
-+      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' | '$' | '\128' .. '\255' -> true
-+      | _ -> false
-+    in
-+    let n = String.length raw in
-+    let buf = Buffer.create n in
-+    (* Copies raw.[i..j-1] and continues at j. *)
-+    let rec copy_to i j = Buffer.add_string buf (String.sub raw i (j - i)); iter j
-+    (* The index just past the closing quote of the literal opened at i. *)
-+    and literal_end q i =
-+      let rec go k =
-+        if k >= n then n
-+        else if raw.[k] = '\\' then go (k + 2)
-+        else if raw.[k] = q then k + 1
-+        else go (k + 1)
-+      in
-+      min n (go (i + 1))
-+    and iter i =
-+      if i >= n then ()
-+      else if raw.[i] = '"' then copy_to i (literal_end '"' i)
-+      else if raw.[i] = '\'' && i + 2 < n && raw.[i + 1] <> '\\' && raw.[i + 2] = '\'' then
-+        copy_to i (i + 3)
-+      else if raw.[i] = '\'' && i + 1 < n && raw.[i + 1] = '\\' then copy_to i (literal_end '\'' i)
-+      (* Ordinary comments; //@ and /*@ start annotations, which are code. *)
-+      else if i + 1 < n && raw.[i] = '/' && raw.[i + 1] = '/' && (i + 2 >= n || raw.[i + 2] <> '@') then
-+        copy_to i (match String.index_from_opt raw i '\n' with Some j -> j | None -> n)
-+      else if i + 1 < n && raw.[i] = '/' && raw.[i + 1] = '*' && (i + 2 >= n || raw.[i + 2] <> '@') then begin
-+        let rec close k =
-+          if k + 1 >= n then n
-+          else if raw.[k] = '*' && raw.[k + 1] = '/' then k + 2
-+          else close (k + 1)
-+        in
-+        copy_to i (close (i + 2))
-+      end
-+      else if i + 4 <= n && String.sub raw i 4 = "Self"
-+              && (i = 0 || not (is_ident_char raw.[i - 1]))
-+              && (i + 4 = n || not (is_ident_char raw.[i + 4])) then begin
-+        Buffer.add_string buf alias;
-+        iter (i + 4)
-+      end else begin
-+        Buffer.add_char buf raw.[i];
-+        iter (i + 1)
-+      end
-+    in
-+    iter 0;
-+    Buffer.contents buf
++     ghost code, applied to the impl's generic parameters. The annotation parser
++     substitutes it for each Self token. *)
++  let self_type_alias = VfMirAnnotParser.self_type_alias
 +
    let translate_annot_to_vf_parser_inp ({ span; raw } : Mir.annot) =
      let spos, epos = Ast.lexed_loc span in
--    (spos, raw)
-+    match !self_type_alias with
-+    | None -> (spos, raw)
-+    | Some alias -> (spos, replace_self_ident alias raw)
- 
-   let translate_contract (contract_cpn : ContractRd.t) =
-     let open ContractRd in
-@@ -1456,6 +1520,170 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     (spos, raw)
+@@ -1456,6 +1466,170 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          "std::mem::ManuallyDrop::deref_mut"
      | _ -> name
  
@@ -1211,7 +1386,7 @@ index 4e237a6..20d88b3 100644
    and translate_fn_def_ty (fn_def_ty_cpn : D.ty_kind_fn_def_ty) (loc : Ast.loc)
        =
      let id_cpn = fn_def_ty_cpn.id in
-@@ -1929,6 +2157,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -1929,6 +2103,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
    type body_tr_defs_ctx = {
      adt_defs : Mir.adt_def_tr list;
      directives : Mir.annot list;
@@ -1219,7 +1394,7 @@ index 4e237a6..20d88b3 100644
      fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
    }
  
-@@ -2386,17 +2615,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -2386,17 +2561,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
            translate_regular_fn_call [] fn_name
        | `TrTypedConstantFn fn_def_ty_cpn -> (
@@ -1247,7 +1422,7 @@ index 4e237a6..20d88b3 100644
            in
            let* substs =
              ListAux.try_map
-@@ -4801,7 +5030,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4801,7 +4976,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      (TraitRd.RequiredFn.contract_get required_fn_cpn)))
        else required_fns
      in
@@ -1280,7 +1455,7 @@ index 4e237a6..20d88b3 100644
  
    let decode_clause (clause_cpn : D.clause) =
      match clause_cpn with
-@@ -6267,6 +6520,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -6267,6 +6466,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              let [ variant_def_no_zst ] = variants_no_zst in
              let fds_no_zst = variant_def_no_zst.fields in
              let field_defs_no_zst = List.map translate_to_vf_field_def fds_no_zst in
@@ -1309,7 +1484,7 @@ index 4e237a6..20d88b3 100644
              let struct_decl =
                Ast.Struct
                  ( def_loc,
-@@ -6278,7 +6553,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -6278,7 +6499,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        (*instance_pred_decl list*) [],
                        (*is polymorphic*) false ),
                    (*struct_attr list*)
@@ -1328,7 +1503,7 @@ index 4e237a6..20d88b3 100644
              in
              let struct_typedef_aux =
                Ast.TypedefDecl
-@@ -7636,8 +7921,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7636,8 +7867,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
      | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
          if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
@@ -1339,7 +1514,7 @@ index 4e237a6..20d88b3 100644
          if mut1 = mut2 then match_types env ty1 ty2 else None
      | _ -> None
  
-@@ -8106,15 +8391,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8106,15 +8337,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
@@ -1416,7 +1591,7 @@ index 4e237a6..20d88b3 100644
        in
        Rocq_writer.rocq_print Args.rocq_writer ".\n";
        let body_sig_opts, body_decls, debug_infos =
-@@ -8138,7 +8481,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8138,7 +8427,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let decls =
          List.map
            (modularize_decl module_imports_map)
@@ -2011,6 +2186,112 @@ index 0000000..780aa1f
 +//@ req true;
 +//@ ens true;
 +{
++}
++
++fn main() {}
+diff --git a/tests/rust/instance_alignment_wrappers.rs b/tests/rust/instance_alignment_wrappers.rs
+new file mode 100644
+index 0000000..cc92149
+--- /dev/null
++++ b/tests/rust/instance_alignment_wrappers.rs
+@@ -0,0 +1,100 @@
++// VeriFast gives UnsafeCell<X> and ManuallyDrop<X> the type of X, and a
++// closure the type (). A trait can still give a generic struct a different
++// layout for each of these Rust types, so an alignment fact about one instance
++// would also be asserted for the others.
++use std::cell::UnsafeCell;
++use std::mem::ManuallyDrop;
++
++pub trait Pick {
++    type Out;
++}
++
++impl Pick for u8 {
++    type Out = u8;
++}
++
++impl Pick for UnsafeCell<u8> {
++    type Out = u32;
++}
++
++impl Pick for ManuallyDrop<u8> {
++    type Out = u64;
++}
++
++#[repr(C)]
++pub struct Sel<T: Pick> {
++    v: T::Out,
++}
++
++// The fact for Sel<u8> would also cover Sel<UnsafeCell<u8>> and
++// Sel<ManuallyDrop<u8>>, whose alignments are 4 and 8.
++pub fn plain(_p: *mut Sel<u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 1; //~should_fail
++}
++
++pub fn cell(_p: *mut Sel<UnsafeCell<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 4; //~should_fail
++}
++
++pub fn manual(_p: *mut Sel<ManuallyDrop<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 8; //~should_fail
++}
++
++// With all three instances in one signature, the facts would contradict each
++// other.
++pub fn all(_p: *mut Sel<u8>, _q: *mut Sel<UnsafeCell<u8>>, _r: *mut Sel<ManuallyDrop<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert false; //~should_fail
++}
++
++// A wrapper inside a pointer argument is not visible to VeriFast either.
++impl Pick for *mut u8 {
++    type Out = u8;
++}
++
++impl Pick for *mut UnsafeCell<u8> {
++    type Out = u64;
++}
++
++pub fn pointer(_p: *mut Sel<*mut u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<*mut u8> >() == 1; //~should_fail
++}
++
++// A struct whose layout does not depend on a trait keeps its facts: the
++// wrappers are repr(transparent).
++#[repr(C)]
++pub struct Plain<T> {
++    v: T,
++}
++
++pub fn structural(_p: *mut Plain<u16>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Plain<u16> >() == 2;
++}
++
++// A closure that captures a u64 has the type () in VeriFast, but Plain of it is
++// 8-aligned.
++pub fn unit(_p: *mut Plain<()>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Plain<()> >() == 1; //~should_fail
 +}
 +
 +fn main() {}
@@ -2737,11 +3018,44 @@ index 0000000..dbbb66b
 +}
 +
 +fn main() {}
+diff --git a/tests/rust/self_in_ghost_error_loc.json b/tests/rust/self_in_ghost_error_loc.json
+new file mode 100644
+index 0000000..1e17baf
+--- /dev/null
++++ b/tests/rust/self_in_ghost_error_loc.json
+@@ -0,0 +1 @@
++["StaticError",["Lexed",[["self_in_ghost_error_loc.rs",13,58],["self_in_ghost_error_loc.rs",13,70]]],"No such variable, constructor, regular function, predicate, enum element, global variable, or module: unknown_name",{}]
+\ No newline at end of file
+diff --git a/tests/rust/self_in_ghost_error_loc.rs b/tests/rust/self_in_ghost_error_loc.rs
+new file mode 100644
+index 0000000..421c518
+--- /dev/null
++++ b/tests/rust/self_in_ghost_error_loc.rs
+@@ -0,0 +1,19 @@
++// Ghost code refers to the self type of an inherent impl as Self, which stands
++// for a longer alias applied to the impl's parameters. Errors after Self must
++// still be reported at their source columns; self_in_ghost_error_loc.json holds
++// the expected location of unknown_name.
++pub struct Pair<A, B> {
++    a: A,
++    b: B,
++}
++
++impl<A, B> Pair<A, B> {
++    pub fn identity(p: *mut Pair<A, B>) -> *mut Pair<A, B>
++    //@ req true;
++    //@ ens result == p as *Self &*& p as *Self == p &*& unknown_name == 0;
++    {
++        p
++    }
++}
++
++fn main() {}
 diff --git a/tests/rust/testsuite.mysh b/tests/rust/testsuite.mysh
-index 3c5ed1d..6c2416b 100644
+index 3c5ed1d..25ca4fb 100644
 --- a/tests/rust/testsuite.mysh
 +++ b/tests/rust/testsuite.mysh
-@@ -17,6 +17,13 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
+@@ -17,6 +17,15 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
  verifast hidden_locals.rs
  verifast -allow_should_fail -allow_dead_code this_pred.rs
  verifast use_decls_in_modules.rs
@@ -2750,12 +3064,14 @@ index 3c5ed1d..6c2416b 100644
 +verifast -allow_should_fail macro_fn_specs.rs
 +verifast -allow_should_fail -allow_dead_code instance_alignment.rs
 +verifast -skip_specless_fns instance_alignment_const_arg.rs
++verifast -allow_should_fail -allow_dead_code instance_alignment_wrappers.rs
 +verifast -allow_should_fail self_in_ghost.rs
++verifast -expect_json_result self_in_ghost_error_loc.json self_in_ghost_error_loc.rs
 +verifast -allow_should_fail -allow_dead_code pred_ctor_infer_targs.rs
  begin_sequential
  cd unverified
    cd platform
-@@ -33,6 +40,11 @@ popd
+@@ -33,6 +42,11 @@ popd
  verifast -ignore_ref_creation -allow_assume nonnull.rs
  verifast -skip_specless_fns nonnull_into.rs
  cd purely_unsafe

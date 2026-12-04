@@ -133,81 +133,89 @@ index 515b952..0460fca 100644
  
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
                  body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+index c575614..7026899 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+@@ -8,16 +8,52 @@ module Make (Args : VF_MIR_ANNOT_PARSER_ARGS) = struct
+   type src_pos = Ast.srcpos
+   type src_span = Ast.loc0
+ 
++  let make_lexer start_pos text =
++    Lexer.make_lexer_core
++      Parser.rust_keywords
++      Parser.rust_ghost_keywords start_pos
++      text
++      Args.report_range (* inComment *) false (* inGhostRange *) false
++      (* exceptionOnError *) true Args.report_should_fail
++      Lexer.default_file_options.annot_char
++
++  (* In a function of an inherent impl block, the type that ghost code names
++     Self, written as an alias applied to the impl's generic parameters. *)
++  let self_type_alias : string option ref = ref None
++
++  (* Replaces each Self token with the tokens of [alias]. The replacement tokens
++     get the location of the Self token, so the locations of all other tokens
++     stay those of the source. *)
++  let substitute_self alias token_stream =
++    let _, _, alias_stream, _, _ = make_lexer ("<Self>", 1, 1) alias in
++    let rec alias_tokens acc =
++      match Lexer.Stream.peek alias_stream with
++      | None | Some (_, Lexer.Eof) -> List.rev acc
++      | Some (_, tk) -> Lexer.Stream.junk alias_stream; alias_tokens (tk :: acc)
++    in
++    let alias_tokens = alias_tokens [] in
++    let pending = ref [] in
++    Lexer.Stream.from (fun _ ->
++      match !pending with
++      | tk :: rest -> pending := rest; Some tk
++      | [] ->
++        match Lexer.Stream.peek token_stream with
++        | Some (l, Lexer.Kwd "Self") ->
++          Lexer.Stream.junk token_stream;
++          begin match List.map (fun tk -> (l, tk)) alias_tokens with
++          | tk :: rest -> pending := rest; Some tk
++          | [] -> None
++          end
++        | Some _ as tk -> Lexer.Stream.junk token_stream; tk
++        | None -> None)
++
+   let token_stream_from_annot ((start_pos, text) : src_pos * string) =
+-    let get_current_loc, _, token_stream, _, _ =
+-      Lexer.make_lexer_core
+-        Parser.rust_keywords
+-        Parser.rust_ghost_keywords start_pos
+-        (* append a newline to be able to parse //@ annotations *)
+-        (text ^ "\n")
+-        Args.report_range (* inComment *) false (* inGhostRange *) false
+-        (* exceptionOnError *) true Args.report_should_fail
+-        Lexer.default_file_options.annot_char
++    (* append a newline to be able to parse //@ annotations *)
++    let get_current_loc, _, token_stream, _, _ = make_lexer start_pos (text ^ "\n") in
++    let token_stream =
++      match !self_type_alias with
++      | None -> token_stream
++      | Some alias -> substitute_self alias token_stream
+     in
+     (get_current_loc, token_stream)
+ 
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..e0e8c11 100644
+index 4e237a6..358f14e 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-@@ -484,9 +484,68 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -484,6 +484,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let annot : Mir.annot = { span; raw } in
      Ok annot
  
 +  (* In a function of an inherent impl block, the name that stands for Self in
-+     ghost code, applied to the impl's generic parameters. *)
-+  let self_type_alias : string option ref = ref None
-+
-+  (* Replaces each occurrence of the identifier Self in [raw] with [alias].
-+     String literals, character literals and comments are copied unchanged. *)
-+  let replace_self_ident alias raw =
-+    (* The characters that the ghost lexer accepts in an identifier (see ident in
-+       lexer.ml). *)
-+    let is_ident_char c =
-+      match c with
-+      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' | '$' | '\128' .. '\255' -> true
-+      | _ -> false
-+    in
-+    let n = String.length raw in
-+    let buf = Buffer.create n in
-+    (* Copies raw.[i..j-1] and continues at j. *)
-+    let rec copy_to i j = Buffer.add_string buf (String.sub raw i (j - i)); iter j
-+    (* The index just past the closing quote of the literal opened at i. *)
-+    and literal_end q i =
-+      let rec go k =
-+        if k >= n then n
-+        else if raw.[k] = '\\' then go (k + 2)
-+        else if raw.[k] = q then k + 1
-+        else go (k + 1)
-+      in
-+      min n (go (i + 1))
-+    and iter i =
-+      if i >= n then ()
-+      else if raw.[i] = '"' then copy_to i (literal_end '"' i)
-+      else if raw.[i] = '\'' && i + 2 < n && raw.[i + 1] <> '\\' && raw.[i + 2] = '\'' then
-+        copy_to i (i + 3)
-+      else if raw.[i] = '\'' && i + 1 < n && raw.[i + 1] = '\\' then copy_to i (literal_end '\'' i)
-+      (* Ordinary comments; //@ and /*@ start annotations, which are code. *)
-+      else if i + 1 < n && raw.[i] = '/' && raw.[i + 1] = '/' && (i + 2 >= n || raw.[i + 2] <> '@') then
-+        copy_to i (match String.index_from_opt raw i '\n' with Some j -> j | None -> n)
-+      else if i + 1 < n && raw.[i] = '/' && raw.[i + 1] = '*' && (i + 2 >= n || raw.[i + 2] <> '@') then begin
-+        let rec close k =
-+          if k + 1 >= n then n
-+          else if raw.[k] = '*' && raw.[k + 1] = '/' then k + 2
-+          else close (k + 1)
-+        in
-+        copy_to i (close (i + 2))
-+      end
-+      else if i + 4 <= n && String.sub raw i 4 = "Self"
-+              && (i = 0 || not (is_ident_char raw.[i - 1]))
-+              && (i + 4 = n || not (is_ident_char raw.[i + 4])) then begin
-+        Buffer.add_string buf alias;
-+        iter (i + 4)
-+      end else begin
-+        Buffer.add_char buf raw.[i];
-+        iter (i + 1)
-+      end
-+    in
-+    iter 0;
-+    Buffer.contents buf
++     ghost code, applied to the impl's generic parameters. The annotation parser
++     substitutes it for each Self token. *)
++  let self_type_alias = VfMirAnnotParser.self_type_alias
 +
    let translate_annot_to_vf_parser_inp ({ span; raw } : Mir.annot) =
      let spos, epos = Ast.lexed_loc span in
--    (spos, raw)
-+    match !self_type_alias with
-+    | None -> (spos, raw)
-+    | Some alias -> (spos, replace_self_ident alias raw)
- 
-   let translate_contract (contract_cpn : ContractRd.t) =
-     let open ContractRd in
-@@ -4801,7 +4860,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     (spos, raw)
+@@ -4801,7 +4806,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      (TraitRd.RequiredFn.contract_get required_fn_cpn)))
        else required_fns
      in
@@ -240,7 +248,7 @@ index 4e237a6..e0e8c11 100644
  
    let decode_clause (clause_cpn : D.clause) =
      match clause_cpn with
-@@ -8109,12 +8192,52 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8109,12 +8138,52 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let body_tr_defs_ctx =
          { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
        in
@@ -295,7 +303,7 @@ index 4e237a6..e0e8c11 100644
        in
        Rocq_writer.rocq_print Args.rocq_writer ".\n";
        let body_sig_opts, body_decls, debug_infos =
-@@ -8138,7 +8261,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8138,7 +8207,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let decls =
          List.map
            (modularize_decl module_imports_map)
@@ -514,11 +522,44 @@ index 0000000..dbbb66b
 +}
 +
 +fn main() {}
+diff --git a/tests/rust/self_in_ghost_error_loc.json b/tests/rust/self_in_ghost_error_loc.json
+new file mode 100644
+index 0000000..1e17baf
+--- /dev/null
++++ b/tests/rust/self_in_ghost_error_loc.json
+@@ -0,0 +1 @@
++["StaticError",["Lexed",[["self_in_ghost_error_loc.rs",13,58],["self_in_ghost_error_loc.rs",13,70]]],"No such variable, constructor, regular function, predicate, enum element, global variable, or module: unknown_name",{}]
+\ No newline at end of file
+diff --git a/tests/rust/self_in_ghost_error_loc.rs b/tests/rust/self_in_ghost_error_loc.rs
+new file mode 100644
+index 0000000..421c518
+--- /dev/null
++++ b/tests/rust/self_in_ghost_error_loc.rs
+@@ -0,0 +1,19 @@
++// Ghost code refers to the self type of an inherent impl as Self, which stands
++// for a longer alias applied to the impl's parameters. Errors after Self must
++// still be reported at their source columns; self_in_ghost_error_loc.json holds
++// the expected location of unknown_name.
++pub struct Pair<A, B> {
++    a: A,
++    b: B,
++}
++
++impl<A, B> Pair<A, B> {
++    pub fn identity(p: *mut Pair<A, B>) -> *mut Pair<A, B>
++    //@ req true;
++    //@ ens result == p as *Self &*& p as *Self == p &*& unknown_name == 0;
++    {
++        p
++    }
++}
++
++fn main() {}
 diff --git a/tests/rust/testsuite.mysh b/tests/rust/testsuite.mysh
-index c3b6b0b..61fc95d 100644
+index c3b6b0b..89984ad 100644
 --- a/tests/rust/testsuite.mysh
 +++ b/tests/rust/testsuite.mysh
-@@ -17,8 +17,10 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
+@@ -17,8 +17,11 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
  verifast hidden_locals.rs
  verifast -allow_should_fail -allow_dead_code this_pred.rs
  verifast use_decls_in_modules.rs
@@ -526,6 +567,7 @@ index c3b6b0b..61fc95d 100644
  verifast -allow_should_fail -allow_assume -allow_dead_code pred_ctor_generic_args.rs
  verifast -allow_should_fail macro_fn_specs.rs
 +verifast -allow_should_fail self_in_ghost.rs
++verifast -expect_json_result self_in_ghost_error_loc.json self_in_ghost_error_loc.rs
  verifast -allow_should_fail -allow_dead_code pred_ctor_infer_targs.rs
  begin_sequential
  cd unverified
