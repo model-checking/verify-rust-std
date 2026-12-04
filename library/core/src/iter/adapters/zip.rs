@@ -825,13 +825,50 @@ mod verify {
         let _ = Iterator::next(&mut zip);
     }
 
-    // nth is not harnessed: for slice::Iter MAY_HAVE_SIDE_EFFECT is false, so nth's own
-    // get_unchecked is dead, and the only live get_unchecked (via super_nth -> next) is
-    // already covered by check_zip_next_u8 and, at arbitrary length, by
-    // check_zip_next_unbounded. A direct unbounded nth proof is blocked by the same
-    // capability gap as spec_fold below: super_nth's loop safety rests on the inner
-    // iterators' remaining counts, which no loop_invariant can name for generic
-    // sources (model-checking/kani#4993).
+    // nth (TRA specialized -- an index-advance loop whose own get_unchecked
+    // calls are live only for side-effecting sources, then super_nth -> next).
+    // Bounded end-to-end: small lengths let the advance loop and super_nth
+    // unroll without an unwind bound; the assert pins the Some/None boundary.
+    // A receiver-unbounded nth is blocked by the same capability gap as
+    // spec_fold below: the advance loop's safety rests on the inner iterators'
+    // remaining counts, which no loop_invariant can name for generic sources
+    // (model-checking/kani#4993).
+    #[kani::proof]
+    fn check_zip_nth_bounded_e2e() {
+        const MAX_LEN: usize = 4;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let len = cmp::min(slice_a.len(), slice_b.len());
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let n: usize = kani::any();
+        kani::assume(n <= MAX_LEN + 1);
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // Side-effecting source: Map's MAY_HAVE_SIDE_EFFECT = true makes nth's own
+    // per-step get_unchecked calls live (that loop is dead code for pure
+    // slice/Range sources).
+    #[kani::proof]
+    fn check_zip_nth_sideeffect_source_u8() {
+        const MAX_LEN: usize = 4;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let len = cmp::min(slice_a.len(), slice_b.len());
+        let mut zip = Zip::new(slice_a.iter().map(|&x| x), slice_b.iter());
+        let n: usize = kani::any();
+        kani::assume(n <= MAX_LEN + 1);
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
 
     // next_back (TRA specialized — uses __iterator_get_unchecked internally)
     // Single call on large array: next_back() makes one get_unchecked call per invocation.
