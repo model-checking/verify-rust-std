@@ -513,7 +513,7 @@ index 9e81d09..db8f5d7 100644
      traitImpls @3: List(TraitImpl);
      bodies @1: List(Body);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 9621ba9..1b09969 100644
+index 9621ba9..e4d4919 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -34,10 +34,12 @@ extern crate rustc_borrowck;
@@ -670,7 +670,7 @@ index 9621ba9..1b09969 100644
              adt_def: &ty::AdtDef<'tcx>,
              mut adt_def_cpn: adt_def_cpn::Builder<'_>,
          ) {
-@@ -1098,6 +1154,388 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1098,6 +1154,445 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -717,11 +717,13 @@ index 9621ba9..1b09969 100644
 +        /// therefore hold for every Rust type with the same VeriFast type:
 +        /// * `UnsafeCell<X>` and `ManuallyDrop<X>` have the type of `X`, and closures have
 +        ///   the type `()`. An instance whose arguments contain one of these is skipped.
-+        ///   Both wrappers are `repr(transparent)`, so wrapping a type changes the layout
-+        ///   only through trait impls. If some struct in the instance has a field type that
-+        ///   goes through a trait, the fact also requires that no variant with a wrapper
-+        ///   inserted can exist; see `wrapped_variants_may_exist`. A closure can capture
-+        ///   anything, so `()` is never safe.
++        ///   If some struct in the instance has a field type that goes through a trait, the
++        ///   fact also requires that no variant with a wrapper inserted can exist; see
++        ///   `wrapped_variants_may_exist`. Otherwise the layout depends only on the layouts
++        ///   of the type arguments. Both wrappers are `repr(transparent)`, but
++        ///   `UnsafeCell` hides the niche of the wrapped type, which can change the layout
++        ///   of an enum that contains it; see `unsafe_cell_variants_agree`. A closure can
++        ///   capture anything, so `()` is never safe.
 +        /// * `*const X` and `*mut X`, and function pointers that differ only in their
 +        ///   parameters. An instance whose arguments contain a function pointer, a function
 +        ///   item or a trait object is skipped. For raw pointers, each variant with the
@@ -757,7 +759,11 @@ index 9621ba9..1b09969 100644
 +                        if !Self::pointer_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
 +                            continue;
 +                        }
-+                        if Self::layout_depends_on_traits(tcx, ty) && Self::wrapped_variants_may_exist(tcx, ty) {
++                        if Self::layout_depends_on_traits(tcx, ty) {
++                            if Self::wrapped_variants_may_exist(tcx, ty) {
++                                continue;
++                            }
++                        } else if !Self::unsafe_cell_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
 +                            continue;
 +                        }
 +                        let mut type_params: Vec<String> = Vec::new();
@@ -816,6 +822,57 @@ index 9621ba9..1b09969 100644
 +                }
 +            }
 +            false
++        }
++
++        /// Whether wrapping parts of the type arguments of `ty` in `UnsafeCell` leaves its
++        /// alignment `alignment`, for an instance whose layout does not depend on trait
++        /// impls. Its layout then depends only on the layouts of the arguments' parts.
++        /// `ManuallyDrop` does not change a layout, nor does a second `UnsafeCell` around
++        /// or inside one, and a part at or under a type parameter is covered by the
++        /// generic fact. So it suffices to wrap each set of positions in the arguments that
++        /// are not type parameters.
++        fn unsafe_cell_variants_agree(
++            tcx: TyCtxt<'tcx>,
++            env: ty::TypingEnv<'tcx>,
++            ty: ty::Ty<'tcx>,
++            alignment: u64,
++        ) -> bool {
++            use rustc_middle::ty::TypeFoldable;
++            let ty::Adt(def, args) = ty.kind() else { return false };
++            let Some(unsafe_cell) = tcx.lang_items().unsafe_cell_type() else { return false };
++            let unsafe_cell = tcx.adt_def(unsafe_cell);
++            // Wraps the positions in `mask`, numbered in the order in which the fold visits
++            // them, and returns the number of positions.
++            let wrap = |mask: u64| {
++                let mut index = 0u32;
++                let new_args = args.fold_with(&mut ty::BottomUpFolder {
++                    tcx,
++                    ty_op: |t: ty::Ty<'tcx>| {
++                        if let ty::Param(_) = t.kind() {
++                            return t;
++                        }
++                        let i = index;
++                        index += 1;
++                        if i < 64 && (mask >> i) & 1 == 1 {
++                            ty::Ty::new_adt(tcx, unsafe_cell, tcx.mk_args(&[t.into()]))
++                        } else {
++                            t
++                        }
++                    },
++                    lt_op: |r| r,
++                    ct_op: |c| c,
++                });
++                (ty::Ty::new_adt(tcx, *def, new_args), index)
++            };
++            let (_, positions) = wrap(0);
++            if positions > 6 {
++                return false;
++            }
++            (1u64..(1 << positions)).all(|mask| {
++                let (variant, _) = wrap(mask);
++                matches!(tcx.layout_of(env.as_query_input(variant)),
++                    Ok(layout) if layout.align.abi.bytes() == alignment)
++            })
 +        }
 +
 +        /// Whether a Rust type that VeriFast cannot tell apart from the instance `ty` may
@@ -1059,7 +1116,7 @@ index 9621ba9..1b09969 100644
          }
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
-@@ -1224,6 +1662,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1224,6 +1719,11 @@ use rustc_span::RemapPathScopeComponents;
                              Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, term_cpn.init_const()),
                      }
                  }
@@ -1071,7 +1128,7 @@ index 9621ba9..1b09969 100644
                  _ => clause_cpn.set_ignored(()),
              }
          }
-@@ -1325,6 +1768,12 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1325,6 +1825,12 @@ use rustc_span::RemapPathScopeComponents;
                          Self::encode_generic_param_def(generic_param, generic_param_cpn);
                      },
                  );
@@ -1084,7 +1141,7 @@ index 9621ba9..1b09969 100644
  
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
                  body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
-@@ -1826,9 +2275,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1826,9 +2332,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
@@ -2191,10 +2248,10 @@ index 0000000..780aa1f
 +fn main() {}
 diff --git a/tests/rust/instance_alignment_wrappers.rs b/tests/rust/instance_alignment_wrappers.rs
 new file mode 100644
-index 0000000..cc92149
+index 0000000..1947615
 --- /dev/null
 +++ b/tests/rust/instance_alignment_wrappers.rs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,420 @@
 +// VeriFast gives UnsafeCell<X> and ManuallyDrop<X> the type of X, and a
 +// closure the type (). A trait can still give a generic struct a different
 +// layout for each of these Rust types, so an alignment fact about one instance
@@ -2292,6 +2349,326 @@ index 0000000..cc92149
 +//@ ens true;
 +{
 +    //@ assert std::mem::align_of::<Plain<()> >() == 1; //~should_fail
++}
++
++// UnsafeCell hides the niche of the type it wraps, which changes layouts even
++// without a trait. Holding a char, P has alignment 1 and a niche large enough for
++// the 300 other variants of Big; UnsafeCell<P> has none, so Big<UnsafeCell<P>>
++// needs a u16 tag. Niched<P> has alignment 1, Niched<UnsafeCell<P>> alignment 2.
++#[repr(C, packed)]
++pub struct P(char);
++
++pub enum Big<T> {
++    V(T),
++    A0,
++    A1,
++    A2,
++    A3,
++    A4,
++    A5,
++    A6,
++    A7,
++    A8,
++    A9,
++    A10,
++    A11,
++    A12,
++    A13,
++    A14,
++    A15,
++    A16,
++    A17,
++    A18,
++    A19,
++    A20,
++    A21,
++    A22,
++    A23,
++    A24,
++    A25,
++    A26,
++    A27,
++    A28,
++    A29,
++    A30,
++    A31,
++    A32,
++    A33,
++    A34,
++    A35,
++    A36,
++    A37,
++    A38,
++    A39,
++    A40,
++    A41,
++    A42,
++    A43,
++    A44,
++    A45,
++    A46,
++    A47,
++    A48,
++    A49,
++    A50,
++    A51,
++    A52,
++    A53,
++    A54,
++    A55,
++    A56,
++    A57,
++    A58,
++    A59,
++    A60,
++    A61,
++    A62,
++    A63,
++    A64,
++    A65,
++    A66,
++    A67,
++    A68,
++    A69,
++    A70,
++    A71,
++    A72,
++    A73,
++    A74,
++    A75,
++    A76,
++    A77,
++    A78,
++    A79,
++    A80,
++    A81,
++    A82,
++    A83,
++    A84,
++    A85,
++    A86,
++    A87,
++    A88,
++    A89,
++    A90,
++    A91,
++    A92,
++    A93,
++    A94,
++    A95,
++    A96,
++    A97,
++    A98,
++    A99,
++    A100,
++    A101,
++    A102,
++    A103,
++    A104,
++    A105,
++    A106,
++    A107,
++    A108,
++    A109,
++    A110,
++    A111,
++    A112,
++    A113,
++    A114,
++    A115,
++    A116,
++    A117,
++    A118,
++    A119,
++    A120,
++    A121,
++    A122,
++    A123,
++    A124,
++    A125,
++    A126,
++    A127,
++    A128,
++    A129,
++    A130,
++    A131,
++    A132,
++    A133,
++    A134,
++    A135,
++    A136,
++    A137,
++    A138,
++    A139,
++    A140,
++    A141,
++    A142,
++    A143,
++    A144,
++    A145,
++    A146,
++    A147,
++    A148,
++    A149,
++    A150,
++    A151,
++    A152,
++    A153,
++    A154,
++    A155,
++    A156,
++    A157,
++    A158,
++    A159,
++    A160,
++    A161,
++    A162,
++    A163,
++    A164,
++    A165,
++    A166,
++    A167,
++    A168,
++    A169,
++    A170,
++    A171,
++    A172,
++    A173,
++    A174,
++    A175,
++    A176,
++    A177,
++    A178,
++    A179,
++    A180,
++    A181,
++    A182,
++    A183,
++    A184,
++    A185,
++    A186,
++    A187,
++    A188,
++    A189,
++    A190,
++    A191,
++    A192,
++    A193,
++    A194,
++    A195,
++    A196,
++    A197,
++    A198,
++    A199,
++    A200,
++    A201,
++    A202,
++    A203,
++    A204,
++    A205,
++    A206,
++    A207,
++    A208,
++    A209,
++    A210,
++    A211,
++    A212,
++    A213,
++    A214,
++    A215,
++    A216,
++    A217,
++    A218,
++    A219,
++    A220,
++    A221,
++    A222,
++    A223,
++    A224,
++    A225,
++    A226,
++    A227,
++    A228,
++    A229,
++    A230,
++    A231,
++    A232,
++    A233,
++    A234,
++    A235,
++    A236,
++    A237,
++    A238,
++    A239,
++    A240,
++    A241,
++    A242,
++    A243,
++    A244,
++    A245,
++    A246,
++    A247,
++    A248,
++    A249,
++    A250,
++    A251,
++    A252,
++    A253,
++    A254,
++    A255,
++    A256,
++    A257,
++    A258,
++    A259,
++    A260,
++    A261,
++    A262,
++    A263,
++    A264,
++    A265,
++    A266,
++    A267,
++    A268,
++    A269,
++    A270,
++    A271,
++    A272,
++    A273,
++    A274,
++    A275,
++    A276,
++    A277,
++    A278,
++    A279,
++    A280,
++    A281,
++    A282,
++    A283,
++    A284,
++    A285,
++    A286,
++    A287,
++    A288,
++    A289,
++    A290,
++    A291,
++    A292,
++    A293,
++    A294,
++    A295,
++    A296,
++    A297,
++    A298,
++    A299,
++}
++
++pub struct Niched<T>(Big<T>);
++
++pub fn niche(_p: *mut Niched<P>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Niched<P> >() == 1; //~should_fail
 +}
 +
 +fn main() {}

@@ -40,16 +40,24 @@ the alignment depends on the type arguments.
   `Sel<ManuallyDrop<u8>>` have alignments 1, 4 and 8. Therefore:
   * An instance whose arguments contain `UnsafeCell`, `ManuallyDrop` or `()`
     gets no fact.
-  * Both wrappers are `repr(transparent)`, so wrapping changes a layout only
-    through a trait. If some struct in the instance, or in its field types,
-    has a field type with an associated type, the fact also requires that no
-    wrapped variant can exist. Such a variant has an outermost wrapper at some
-    position of the arguments that is not a type parameter. For each position,
-    the instance with a wrapper of an unknown type there, unknown types
+  * If some struct in the instance, or in its field types, has a field type
+    with an associated type, the fact requires that no wrapped variant can
+    exist. Such a variant has an outermost wrapper at some position of the
+    arguments that is not a type parameter. For each position, the instance
+    with a wrapper of an unknown type there, unknown types
     elsewhere and either mutability for raw pointers on the path must not be
     well formed. Wrappers at or under a type parameter are covered by the
     quantified fact. `Atomic<*mut T>` keeps its fact, because `AtomicPrimitive`
     has no impl for the wrappers.
+  * Otherwise the layout depends only on the layouts of the arguments. Both
+    wrappers are `repr(transparent)`, but `UnsafeCell` hides the niche of the
+    wrapped type, which can change an enum's tag: with `P` a packed struct
+    holding a `char`, and `Big<T>` an enum with `V(T)` and 300 unit variants,
+    `Niched<P>(Big<P>)` has alignment 1 and `Niched<UnsafeCell<P>>` alignment 2.
+    The fact therefore requires the same alignment with `UnsafeCell` around
+    each set of positions of the arguments that are not type parameters (at
+    most six). `ManuallyDrop` keeps niches, and nested `UnsafeCell`s add
+    nothing.
 * No fact is produced if rustc cannot compute the layout generically, for
   lifetime or const arguments, for projections in the arguments, or for types
   VeriFast does not know or cannot translate, such as `Wrap<Tag<'x'>>` with a
@@ -85,8 +93,9 @@ the fact for `Sel<u8>` must not be provable, since it would cover the wrapped
 instances, and neither must the facts for the wrapped instances, or `false`
 with all three in one signature. Without the check, VeriFast proved
 `align_of::<Sel<u8>>() == 1` for all three. It also covers a wrapper under a
-pointer (`Sel<*mut u8>`), a closure (`Plain<()>`), and a struct whose layout
-does not depend on a trait, which keeps its fact.
+pointer (`Sel<*mut u8>`), a closure (`Plain<()>`), the hidden niche
+(`Niched<P>`, which VeriFast proved 1-aligned before), and a struct whose layout
+does not depend on a trait and has no niche, which keeps its fact.
 
 `tests/rust/instance_alignment_const_arg.rs` checks that an unannotated function
 whose signature mentions `Wrap<Tag<'x'>>` does not stop verification under

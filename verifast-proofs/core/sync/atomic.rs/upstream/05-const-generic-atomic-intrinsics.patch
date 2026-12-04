@@ -324,7 +324,7 @@ index 479346e..db8f5d7 100644
      traitImpls @3: List(TraitImpl);
      bodies @1: List(Body);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 484252e..1b09969 100644
+index daefed1..e4d4919 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -735,6 +735,7 @@ use rustc_span::RemapPathScopeComponents;
@@ -335,7 +335,7 @@ index 484252e..1b09969 100644
              vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
              self.encode_trait_impls(&mut vf_mir_cpn);
              self.encode_mir(vf_mir_cpn);
-@@ -2274,9 +2275,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2331,9 +2332,27 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
                  }
                  ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
