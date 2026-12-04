@@ -207,6 +207,7 @@ rustup toolchain install nightly-2026-09-25 --profile minimal \
   --component rustc-dev,rust-src --target aarch64-unknown-linux-gnu
 bash "$proof/build-verifast.sh" /tmp/verifast-c7
 export PATH=/tmp/verifast-c7/verifast-26.10/bin:$PATH RUSTUP_TOOLCHAIN=nightly-2026-09-25
+export LD_LIBRARY_PATH="/tmp/verifast-c7/verifast-26.10/bin:/tmp/verifast-c7/vfdeps-adf88dc/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 bash "$proof/verify.sh"
 python3 "$proof/check-module.py"
 ```

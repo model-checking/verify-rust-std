@@ -68,9 +68,11 @@ CONFIG
 
 cargo +nightly-2026-09-25 install --locked --git https://github.com/btj/capnpc-ocaml-decoder \
     --rev 2d6606d9b59cd0c88a66729f3f076c10c0c8e0b2 --root "$work/decoder"
+# Make the extracted archive a repository first, so that git apply does not
+# discover an enclosing checkout when the build directory is inside one.
+[[ -d source/.git ]] || git init --quiet source
 git -C source apply "$proof_dir/verifast-26.10.patch"
 # Compare the complete patched tree, including files the patch does not touch.
-[[ -d source/.git ]] || git init --quiet source
 git -C source add --all --force
 tree=$(git -C source write-tree)
 [[ $tree == "$patched_tree" ]] ||
