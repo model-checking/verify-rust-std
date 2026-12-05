@@ -6,11 +6,12 @@ with (`rustc --print sysroot`, which needs the `rust-src` component), while the
 challenge targets `library/core/src/intrinsics/mod.rs` of this repository. The
 contracts in the patched `lib.rsspec` and the translator's ordering decoder
 rely on the declarations compared here: `AtomicOrdering` with its
-discriminants, and every atomic intrinsic that `atomic.rs` calls, each with
+discriminants, and every intrinsic used by the verified helpers, each with
 its whole outer attribute group, which may span blank lines, comments and
 multiline attributes. Comments, whitespace and lint and doc attributes are
 ignored. A self-test first checks the scanner on modified copies of a small
-synthetic declaration file.
+synthetic declaration file. The module also calls `atomic_fence` and
+`atomic_singlethreadfence`, which are outside Challenge 7 and not compared.
 """
 
 from pathlib import Path

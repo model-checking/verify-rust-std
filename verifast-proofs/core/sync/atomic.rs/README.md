@@ -13,14 +13,14 @@ contracts of the atomic intrinsics are trusted; see [Trusted base](#trusted-base
 | Part 1: safety contracts for the 12 `from_ptr` methods, verified for all values of the pointee | Verified | `AtomicBool::from_ptr`, `AtomicPtr::from_ptr` and `from_ptr` in `atomic_int!`. All 10 integer expansions on x86-64 and all 12 on AArch64 are verified, including `AtomicIsize` and `AtomicUsize`. `AtomicPtr<T>` is verified for every `Sized` `T` at once, which includes the required pointee sizes. |
 | Part 2: safety contracts for the 14 unsafe helpers | Verified | `atomic_store` to `atomic_umin`, plus `atomic_min`, at the end of `verified/atomic.rs`. The contracts are generic in `T` and verified once for all instantiations. |
 | Part 3: safety contracts for the 91 intrinsic ordering variants | Specified (trusted) | `lib.rsspec` in the patch. The current library declares one const-generic intrinsic per operation, such as `atomic_load::<T, ORD, VOLATILE>`, instead of one function per ordering. The verifier decodes `ORD` and dispatches each legal ordering to its contract. Illegal orderings are static errors. |
-| Part 2 (optional): no panics in the public safe methods | Partially covered | The public safe methods get no contracts. For the helpers, `atomic_store`, `atomic_load` and both compare-exchange helpers state in `on_unwind_ens` what the permission is after an invalid ordering panics. The other helpers have `on_unwind_ens false`, because their bodies accept every ordering. |
+| Part 2 (optional): no panics in the public safe methods | Unclaimed | The public safe methods get no contracts. For the helpers, `atomic_store`, `atomic_load` and both compare-exchange helpers state in `on_unwind_ens` what the permission is after an invalid ordering panics. The other helpers have `on_unwind_ens false`, because their bodies accept every ordering. |
 
 The required `VeriFast Challenge 7` workflow runs these checks:
 
 * On x86-64 and AArch64, `verify.sh` verifies `verified/` and checks with
   `refinement-checker` that `original/` refines `verified/`. It also diffs
   `original/` against `library/` and runs `check-intrinsics.py`, which compares
-  the intrinsic declarations.
+  `AtomicOrdering` and the 15 intrinsics used by the verified helpers.
 * On x86-64 and AArch64, `check-module.py` checks that the 14 constructors and
   15 helpers are reported verified, and verifies the two composition clients
   below.
@@ -98,10 +98,9 @@ the location is reached only through this slot:
   the shares reach other threads through the `Sync` reference.
 
 Every program that verifies is therefore free of data races and mixed-size
-races on the location. The rule is stricter than the memory model, so the
-contract does not cover two kinds of program that the memory model allows
-during `'a`: mixing in non-atomic accesses that synchronization orders, and
-overlapping reads of a different size.
+races on the location. This discipline also excludes some legal Rust programs,
+including concurrent atomic and ordinary reads, and conflicting accesses
+ordered by synchronization.
 
 The same ownership excludes the other listed undefined behaviors:
 
@@ -117,8 +116,8 @@ The same ownership excludes the other listed undefined behaviors:
 **How ownership returns.** The borrow is created with a restore lemma that turns
 the slot back into `*ptr |-> v` (`open_atomic_points_to`). After the last use of
 the reference the caller ends `'a` and exchanges `borrow_end_token('a,
-initialized(ptr))` for ordinary ownership of the location, holding whatever
-value the atomic operations left there.
+initialized(ptr))` for ordinary ownership `*ptr |-> ?v` of an initialized
+value. The contract records no write history.
 
 The integer constructors in `atomic_int!` and `AtomicPtr::from_ptr` have the
 same contract, with the unrestricted invariant. A VeriFast bug that skipped the
@@ -155,7 +154,8 @@ and calls the actual `atomic_and`, `atomic_or` and `atomic_xor` helpers with a
 Boolean operand:
 
 * `challenge_7_bool_bitwise_client` passes the original pointer, cast to
-  `*mut u8`. It verifies under exactly the preconditions of `from_ptr`.
+  `*mut u8`. It uses the fresh-storage case of `from_ptr` and supplies the
+  `thread_token` the helpers need, and it needs no pointer-origin premise.
 * `challenge_7_bool_receiver_client` passes `atomic.v.get().cast::<u8>()`, the
   pointer `AtomicBool::fetch_and`, `fetch_or` and `fetch_xor` use. VeriFast models
   a pointer derived from a reference as `ref_origin` of that reference, and
@@ -214,8 +214,8 @@ writable storage and is at least as strong as a volatile access needs.
    existing atomic-permission lemmas. VeriFast reads the intrinsic declarations
    from the toolchain it runs with (`nightly-2026-09-25`), not from this
    repository's library. `check-intrinsics.py` fails if `AtomicOrdering`, its
-   discriminants or any atomic intrinsic that `atomic.rs` calls is declared
-   differently in `library/core/src/intrinsics/mod.rs`.
+   discriminants or any of the 15 intrinsics used by the verified helpers is
+   declared differently in `library/core/src/intrinsics/mod.rs`.
 3. **VeriFast's known limitations.** VeriFast 26.10 does not fully check
    mutable-reference and `Box` aliasing ([Rust soundness notes](https://github.com/verifast/verifast/blob/f76012fb518703b1d98e243ac4f487f16877cfcb/tests/rust/README.md)).
    The constructors create shared references from raw pointers, and their
