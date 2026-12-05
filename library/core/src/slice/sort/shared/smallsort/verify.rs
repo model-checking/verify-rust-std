@@ -26,6 +26,9 @@
 //!   for the call to the Freeze method.
 //! - `scratch_geometry`: real stable u64 sorting with separate minimal scratch and
 //!   full-value counts.
+//! - `fallback_n8`: the insertion fallback on eight u64 elements with the `lt_u64` profile
+//!   comparator (key `x >> 1`), composed from checked `insert_tail` calls: key order, the
+//!   multiplicity of an arbitrary probe word, and the frame.
 //!
 //! Real helper contract domains (comparators read both arguments and return arbitrary bools):
 //! - `helper_contracts`: swap of u8, u64, or `[u8; 17]` in four elements; u8 in nine or thirteen;
@@ -40,6 +43,11 @@
 //! matches the eight-element scratch merge proof. Each pair must pass with the same element
 //! type, comparator, and allocation geometry. A callback-cover hook is omitted in the smaller
 //! swap consumers because verified stubs bypass the comparator, while preserving its type.
+//!
+//! `fallback_n8` checks the same `insert_tail` with exactly `LtU64::CMP` at tail offsets 1 to 7
+//! from `&v[1]` in ten elements, one Check per offset, and its composition replaces each call on
+//! exactly that domain. Its functional clauses are active only for that comparator and a non-null
+//! `N8_BEGIN`, which every harness there sets; otherwise they are `true`.
 //!
 //! The five real helper write sets list only element or destination memory. Kani cannot express
 //! the footprint of an arbitrary `FnMut`. These contracts may be used with `stub_verified` only
@@ -77,6 +85,7 @@
 //! `--kani-args --harness <full-name> --exact` to the verification command.
 
 mod comparators;
+pub(super) mod fallback_n8;
 mod fixed_inputs;
 mod forwarding_contracts;
 mod helper_contracts;

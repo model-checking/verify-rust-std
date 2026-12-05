@@ -618,7 +618,7 @@ where
 }
 
 // Contract-only geometry. Return zero for invalid inputs, including equal pointers, so the
-// modifies expression stays total even in a consumer that deliberately violates requires.
+// requires stay total even in a consumer that deliberately violates them.
 #[cfg(kani)]
 fn insert_tail_contract_len<T>(begin: *mut T, tail: *mut T) -> usize {
     let elem_size = size_of::<T>();
@@ -628,6 +628,32 @@ fn insert_tail_contract_len<T>(begin: *mut T, tail: *mut T) -> usize {
     let Some(bytes) = (tail as usize).checked_sub(begin as usize) else {
         return 0;
     };
+    if bytes > isize::MAX as usize || bytes % elem_size != 0 {
+        return 0;
+    }
+    (bytes / elem_size).saturating_add(1)
+}
+
+// Length of the `insert_tail` write set `begin..=tail` in Kani's object model, where a pointer is
+// an object and an offset in it. When the requires hold, `insert_tail_contract_len` is above one:
+// `begin` and `tail` lie in one allocation, `begin < tail`, and their byte distance is a multiple
+// of the element size. Their offsets in that object differ by the same distance, so this function
+// returns the same length. The requires keep the address-based function, which every replaced
+// call already asserts. The write set reads the object and offsets instead: symbolic execution
+// reduces them to a constant when `tail` is `begin` plus a constant, so a replaced call havocs a
+// write set of constant length.
+#[cfg(kani)]
+fn insert_tail_modifies_len<T>(begin: *mut T, tail: *mut T) -> usize {
+    use crate::kani::mem::{pointer_object, pointer_offset};
+    let elem_size = size_of::<T>();
+    if elem_size == 0 || pointer_object(begin as *const T) != pointer_object(tail as *const T) {
+        return 0;
+    }
+    let (start, end) = (pointer_offset(begin as *const T), pointer_offset(tail as *const T));
+    if end <= start {
+        return 0;
+    }
+    let bytes = end - start;
     if bytes > isize::MAX as usize || bytes % elem_size != 0 {
         return 0;
     }
@@ -655,7 +681,24 @@ fn insert_tail_contract_len<T>(begin: *mut T, tail: *mut T) -> usize {
     kani,
     crate::kani::modifies(ptr::slice_from_raw_parts_mut(
         begin,
-        insert_tail_contract_len(begin, tail)
+        insert_tail_modifies_len(begin, tail)
+    ))
+)]
+// Functional contract of one u64 session of `verify::fallback_n8`: active only for `u64` with the
+// comparator exactly `LtU64::CMP` and a non-null `N8_BEGIN`, `true` otherwise. Check harnesses
+// start statics arbitrary, so every harness on this domain must set `N8_BEGIN` with `arm`.
+#[cfg_attr(
+    kani,
+    crate::kani::requires(<() as verify::fallback_n8::N8Model<T, F>>::tail_pre(
+        begin, tail, is_less,
+    ))
+)]
+#[cfg_attr(
+    kani,
+    crate::kani::ensures(|_| <() as verify::fallback_n8::N8Model<T, F>>::tail_post(
+        old(<() as verify::fallback_n8::N8Model<T, F>>::tail_snapshot(begin, tail, is_less)),
+        begin,
+        tail,
     ))
 )]
 unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, is_less: &mut F) {
