@@ -1,0 +1,10 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -6561,7 +6561,6 @@
+             return None;
+         }
+ 
+-        acquire!(slot.inner().strong);
+         /*@ match h {
+             NoHeader => {}
+             HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {

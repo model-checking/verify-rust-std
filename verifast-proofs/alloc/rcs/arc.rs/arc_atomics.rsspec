@@ -1,0 +1,878 @@
+// Arc's integer atomics. The callback exchanges counted ghost-cell fractions.
+// Physical resources cross the API only at its order-specific boundary.
+/*@
+// Semantic subtyping preserves the Rust representation and pointer metadata.
+// share_upcast requires the interpretations of both types. The points-to
+// rule moves one exclusive initialized Sized cell. Its value ownership is
+// transported separately by own_mono. Stock to_u8s_/from_u8s_ cover vacancy.
+lem share_upcast<T0: ?Sized, T1: ?Sized>(k: lifetime_t, t: thread_id_t, p: *T0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*& [_](<T0>.share)(k, t, p);
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& (p as *T1) as pointer == p as pointer &*& [_](<T1>.share)(k, t, p as *T1);
+
+lem points_to_upcast<T0, T1>(p: *T0);
+    req is_subtype_of::<T0, T1>() == true &*& *p |-> ?v;
+    ens *(p as *T1) |-> upcast::<T0, T1>(v) &*& (p as *T1) as pointer == p as pointer &*&
+        std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
+
+// A view of the allocation's original linear full-borrow content and its
+// vacated bytes. Only the view can be duplicated. Subtyping is read-only.
+pred_ctor vacant_bytes(data: pointer, size: usize)() = (data as *u8)[..size] |-?-> _;
+fix cell_bytes<T>(data: *T) -> pred() {
+    vacant_bytes(data as pointer, std::mem::size_of_val(data))
+}
+pred cell_box<T>(origin: thread_id_t, data: *T, protected: pred(), vacated: pred());
+lem make_cell_box<T: ?Sized>(origin: thread_id_t, data: *T);
+    req type_interp::<T>();
+    ens type_interp::<T>() &*& [_]cell_box::<T>(origin, data, (<T>.full_borrow_content)(origin, data), cell_bytes::<T>(data));
+lem upcast_cell_box<T0: ?Sized, T1: ?Sized>(origin: thread_id_t, data: *T0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*&
+        [_]cell_box::<T0>(origin, data, ?protected, ?vacated);
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_]cell_box::<T1>(origin, data as *T1, protected, vacated);
+lem send_cell_box<T: ?Sized>(origin: thread_id_t, t: thread_id_t, data: *T);
+    req type_interp::<T>() &*& is_Send(typeid(T)) == true &*& [_]cell_box::<T>(origin, data, ?protected, ?vacated);
+    ens type_interp::<T>() &*& [_]cell_box::<T>(t, data, protected, vacated);
+lem open_cell_box<T: ?Sized>(origin: thread_id_t, t: thread_id_t, data: *T);
+    req type_interp::<T>() &*& (origin == t || is_Send(typeid(T))) &*&
+        [_]cell_box::<T>(origin, data, ?protected, ?vacated) &*& protected();
+    ens type_interp::<T>() &*& *data |-> ?v &*& <T>.own(t, v);
+lem close_vacated_cell_box<T: ?Sized>(origin: thread_id_t, data: *T);
+    req [_]cell_box::<T>(origin, data, ?protected, ?vacated) &*& *data |-?-> _;
+    ens vacated();
+@*/
+
+mod ops {
+    // A normal call of a value of type F with these arguments can return r.
+    // It carries no memory permission. Unwinding produces no such observation.
+    /*@ fix callback_returned<F, Args, R>(a: Args, r: R) -> bool; @*/
+}
+mod sync {
+    mod atomic {
+        enum Ordering { Relaxed, Release, Acquire, AcqRel, SeqCst }
+        struct Atomic<T>;
+        type AtomicUsize = Atomic<usize>;
+        trait AtomicPrimitive { type AtomicInner; }
+
+        /*@
+        // The concrete standard-library AtomicUsize interpretation has no
+        // user-defined type parameters. Its Sync implementation is unconditional.
+        lem usize_type_interp();
+            req true;
+            ens type_interp::<AtomicUsize>() &*& is_Sync(typeid(AtomicUsize)) == true;
+        fix Atomic::inner<T>(v: Atomic<T>) -> T;
+        inductive publication = Publication(usize, pred());
+        fix was_published(event: publication, log: list<publication>) -> bool {
+            match log { nil => false, cons(x, rest) => x == event || was_published(event, rest) }
+        }
+        // Each load has its own reads-from choice. A validated preceding
+        // observation bounds that choice for the thread that acquired it.
+        fix write_read_floor(reader: thread_id_t, stamp: option<pair<thread_id_t, usize>>) -> usize {
+            match stamp { none => 0, some(w) => if fst(w) == reader { snd(w) } else { 0 } }
+        }
+        fix visible_since(event: publication, history: list<publication>, floor: usize) -> bool {
+            match history { nil => false, cons(x, rest) =>
+                length(rest) >= floor && (x == event || visible_since(event, rest, floor)) }
+        }
+        fix publication_value_at(event: publication) -> usize { match event { Publication(n, v) => n } }
+        fix bounded_since(history: list<publication>, floor: usize, minimum: usize) -> bool {
+            match history { nil => true, cons(x, rest) => length(rest) < floor ||
+                publication_value_at(x) >= minimum && bounded_since(rest, floor, minimum) }
+        }
+        inductive read_sample = ReadSample(*AtomicUsize, list<publication>, publication);
+        inductive read_window = ReadWindow(gen: i32, epoch: i32, first: usize, share: real,
+                                           writer: thread_id_t, observer: thread_id_t, site: *AtomicUsize, birth: usize, value: usize);
+        fix window_stamp(window: option<read_window>) -> option<pair<thread_id_t, usize>> {
+            match window { none => none, some(w) => some(pair(w.observer, w.birth)) }
+        }
+        pred query_descriptor(id: i32; slot: i32, window: option<read_window>) =
+            [_]ghost_cell(id, some(pair(slot, window)));
+        pred window_pin(window: option<read_window>) = match window {
+            none => true,
+            some(w) => 0 < w.share &*& [w.share]epoch_floor(w.epoch, w.first) &*&
+                [_]ghost_cell::<pair<i32, i32>>(w.gen, pair(?fields, w.epoch)) &*&
+                [_]rmw_event(w.gen, w.writer, w.site, w.birth, w.value) &*& [_]known_write(w.gen, w.observer, w.site, w.birth) &*& w.first <= w.birth &*& w.value >= 2
+        };
+        pred query_word(call: option<i32>, gen: i32, site: *AtomicUsize, root: bool) =
+            match call { none => true, some(id) => [_]query_descriptor(id, _, ?window) &*&
+                match window { none => true, some(w) => root && w.gen == gen && w.site == site }
+            };
+        pred query_pin(call: option<i32>) = match call {
+            none => true, some(id) => [_]query_descriptor(id, _, ?window) &*& window_pin(window)
+        };
+        pred query_start(call: option<i32>) =
+            query_pin(call) &*& match call { none => true, some(id) =>
+                [_]query_descriptor(id, ?slot, _) &*& ghost_cell(slot, none::<read_sample>)
+            };
+        pred query_read(call: option<i32>, t: thread_id_t, site: *AtomicUsize, n: usize) =
+            match call { none => true, some(id) =>
+                [_]query_descriptor(id, ?slot, ?window) &*&
+                ghost_cell(slot, some(ReadSample(site, ?history, Publication(n, ?view)))) &*&
+                visible_since(Publication(n, view), history, write_read_floor(t, window_stamp(window))) == true &*&
+                match window { none => true, some(w) => bounded_since(history, w.first, 2) == true }
+            };
+        inductive word_history = WordHistory(gen: i32, head: pred(), past: list<publication>);
+        // The writer performed this RMW at its per-location modification index.
+        // The event identifies its writer even when a handle changes threads.
+        pred rmw_event(gen: i32, writer: thread_id_t, site: *AtomicUsize, index: usize, value: usize);
+        // A release authenticates its executing thread independently of its supplied view.
+        pred_ctor published_by(sender: thread_id_t, view: pred())() = [_]view();
+        // Issued only by a physical Acquire for its actual reads-from choice.
+        pred acquire_read(reader: thread_id_t, gate: *AtomicUsize, value: usize, head: pred());
+        // The physical Send handoff transports the creation write of this linear handle.
+        pred sent_write(gen: i32, reader: thread_id_t, site: *AtomicUsize, index: usize);
+        inductive write_witness = LocalWrite | ViaSend | ViaAcquire(thread_id_t, *AtomicUsize, usize, pred());
+        pred known_write(gen: i32, observer: thread_id_t, site: *AtomicUsize, index: usize) =
+            exists::<write_witness>(?w) &*& match w {
+                ViaSend => [_]sent_write(gen, observer, site, index),
+                LocalWrite => [_]rmw_event(gen, observer, site, index, _),
+                ViaAcquire(sender, gate, value, payload) =>
+                    [_]acquire_read(observer, gate, value, published_by(sender, write_publication(gen, sender, site, index, payload)))
+            };
+        pred_ctor write_publication(gen: i32, sender: thread_id_t, site: *AtomicUsize, index: usize, payload: pred())() =
+            [_]known_write(gen, sender, site, index) &*& [_]payload();
+        pred epoch_floor(id: i32; first: usize) = ghost_cell(id, first);
+        pred handle_interval(gen: i32, observer: thread_id_t, site: *AtomicUsize, birth: usize) =
+            [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, ?epoch)) &*&
+            ticket(epoch_floor, epoch, ?weight) &*& [weight]epoch_floor(epoch, ?first) &*&
+            [_]rmw_event(gen, ?writer, site, birth, ?value) &*& [_]known_write(gen, observer, site, birth) &*& first <= birth &*& value >= 2;
+        lem send_handle_interval(gen: i32, from: thread_id_t, to: thread_id_t, site: *AtomicUsize, index: usize, binding: i32);
+            req ghost_cell(binding, from) &*& handle_interval(gen, from, site, index);
+            ens ghost_cell(binding, to) &*& handle_interval(gen, to, site, index);
+        pred recorded_word(era: option<i32>, p: *AtomicUsize, value: usize, messages: list<pred()>,
+                           view: pred(), past: list<publication>);
+        pred pending_acquire_reclaim(t: thread_id_t, p: *AtomicUsize, messages: list<pred()>);
+        // Observations describe real events in one thread and contain no storage permission.
+        pred cas_succeeded(t: thread_id_t, p: *AtomicUsize, old: usize, value: usize);
+        pred read_after_cas(t: thread_id_t, prior: *AtomicUsize, old: usize, value: usize, p: *AtomicUsize, call: option<i32>, observed: usize);
+        // A named owner query borrows the complete handle ticket. Its fresh id
+        // binds the receiver, the allocation generation and the physical read.
+        type_pred_decl <Self>.arc_query_count : pred(pointer, bool, i32, *std::sync::atomic::AtomicUsize, *std::sync::atomic::AtomicUsize, pred(;));
+        type_pred_decl <Self>.arc_query_base : pred(Self, pointer);
+        pred owner_read(t: thread_id_t, id: i32, gen: i32, sp: *AtomicUsize, wp: *AtomicUsize, count: pred(;), restore: pred());
+        lem begin_owner_read<H>(t: thread_id_t, gen: i32, sp: *AtomicUsize, wp: *AtomicUsize,
+                             count: pred(;), k: lifetime_t, place: *H) -> i32;
+            req thread_token(t) &*& *place |-> ?v &*& (<H>.arc_query_base)(v, ?base) &*& (<usize>.arc_query_count)(base, ?heap, gen, sp, wp, count) &*&
+                count() &*& close_full_borrow_token_strong_(k, (<H>.full_borrow_content)(t, place), ?q);
+            ens *place |-> v &*& query_thread(t, result, sp, wp) &*& count() &*& ghost_cell(result, none::<pair<i32, option<read_window>>>) &*&
+                owner_read(t, result, gen, sp, wp, count, restore_owner(k, (<H>.full_borrow_content)(t, place), q));
+        pred_ctor restore_owner(k: lifetime_t, whole: pred(), q: real)() = close_full_borrow_token_strong_(k, whole, q);
+        lem cancel_owner_read();
+            req owner_read(?t, ?id, ?gen, ?sp, ?wp, ?count, ?restore);
+            ens restore();
+
+        // A named successful load lends the executing thread token until its
+        // matching weak Release. No intervening clone or downgrade can use it.
+        inductive unlock_read = UnlockRead(id: i32, strong: *AtomicUsize, weak: *AtomicUsize);
+        pred query_thread(t: thread_id_t, id: i32, strong: *AtomicUsize, weak: *AtomicUsize);
+        pred locked_cas_thread(t: thread_id_t, id: i32, strong: *AtomicUsize, weak: *AtomicUsize);
+        fix query_unlock(query: option<i32>, strong: *AtomicUsize, weak: *AtomicUsize) -> option<unlock_read> {
+            match query { none => none, some(id) => some(UnlockRead(id, strong, weak)) }
+        }
+        pred locked_read_thread(t: thread_id_t, id: i32, strong: *AtomicUsize, weak: *AtomicUsize);
+        pred unlocked_read_thread(t: thread_id_t, id: i32, strong: *AtomicUsize, weak: *AtomicUsize);
+        fix unlock_from(c: change, site: *AtomicUsize, n: usize) -> option<unlock_read> {
+            match c { ObserveAfterCas(w, old, next, reader, query) => match query {
+                none => none, some(id) => if old == 1 && next == usize::MAX && n == 1 { some(UnlockRead(id, site, w)) } else { none }
+            }, Observe => none, AddRelaxed => none, AddRelease(m) => none, SubRelease(m) => none,
+                SubRetiring(m, res) => none, StoreRelease(nr, m) => none, TakeRelaxed => none, TakeRetiring(res) => none,
+                CasAcquire(a, b, weak) => none, ObserveAcquire => none, Publish(nr, m, view) => none }
+        }
+        pred store_thread(t: thread_id_t, p: *AtomicUsize, n: usize, job: option<unlock_read>) =
+            match job { none => thread_token(t), some(u) => n == 1 &*& u.weak == ref_origin(p) &*& locked_read_thread(t, u.id, u.strong, ref_origin(p)) };
+        pred stored_thread(t: thread_id_t, p: *AtomicUsize, old: usize, job: option<unlock_read>) =
+            match job { none => thread_token(t), some(u) => if old == usize::MAX { unlocked_read_thread(t, u.id, u.strong, ref_origin(p)) } else { thread_token(t) } };
+        // The only unlocking store that can finish this session replaces the
+        // lock sentinel. The strong Acquire drains the accumulated peer releases
+        // once. The physical words retain their modification histories.
+        lem finish_owner_read(t: thread_id_t, id: i32, gen: i32, sp: *AtomicUsize, wp: *AtomicUsize);
+            req owner_read(t, id, gen, ref_origin(sp), ref_origin(wp), ?count, ?restore) &*&
+                (<usize>.arc_query_count)(?base, true, gen, ref_origin(sp), ref_origin(wp), count) &*& count() &*&
+                query_read(some(id), t, ref_origin(sp), 1) &*& unlocked_read_thread(t, id, ref_origin(sp), ref_origin(wp)) &*&
+                [_]read_after_cas(t, ref_origin(wp), 1, usize::MAX, ref_origin(sp), some(id), 1) &*&
+                word_at(sp, ?s, ?ms, ?head, ?past) &*& word(wp, ?w, ?weak_ms);
+            ens count() &*& restore() &*& thread_token(t) &*& s == 1 &*& w == 1 &*&
+                word_at(sp, s, nil, head, past) &*& word(wp, w, weak_ms) &*& delivered(ms);
+        // One outstanding increment consumes its caller's thread token until abort.
+        // These linear obligations count only threads in the post-increment window.
+        pred awaiting_abort(t: thread_id_t, p: *AtomicUsize);
+        pred in_flight_increment(p: *AtomicUsize, t: thread_id_t);
+        pred abort_window(p: *AtomicUsize, n: usize) =
+            if n == 0 { true } else { 0 < n &*& in_flight_increment(p, ?t) &*& abort_window(p, n - 1) };
+
+        // past contains all preceding modifications in reverse order. Only a
+        // fresh word can enter the protocol with an empty history from bytes.
+        pred word_at(p: *AtomicUsize, value: usize, messages: list<pred()>, view: pred(), past: list<publication>) =
+            if past == nil && messages == nil && view == True {
+                *p |-> ?a &*& a.inner() == value
+            } else { recorded_word(none, p, value, messages, view, past) };
+        // The initialization permission can name only one modification order.
+        // The remaining fraction identifies the header throughout its lifetime.
+        pred word_at_era(era: option<i32>, p: *AtomicUsize, value: usize, messages: list<pred()>,
+                         view: pred(), past: list<publication>) =
+            match era {
+                none => word_at(p, value, messages, view, past),
+                some(id) => if past == nil && messages == nil && view == True {
+                    *p |-> ?a &*& a.inner() == value &*& [3/4]ghost_cell::<pair<i32, i32>>(id, _)
+                } else { recorded_word(era, p, value, messages, view, past) }
+            };
+        pred word(p: *AtomicUsize, value: usize, messages: list<pred()>) =
+            exists::<pred()>(?view) &*& exists::<list<publication>>(?past) &*& word_at(p, value, messages, view, past);
+        pred history_word(p: *AtomicUsize, v: usize, ms: list<pred()>, h: option<word_history>) =
+            match h { none => word(p, v, ms), some(h0) => word_at_era(some(h0.gen), p, v, ms, h0.head, h0.past) };
+        // Consumes the entire modification history and the physical word.
+        lem retire_word(p: *AtomicUsize);
+            req word(p, 0, ?messages);
+            ens *p |-?-> _;
+
+        lem_type inspect_live_word(site: *AtomicUsize, pre: pred(), post: pred()) = lem(actual: *AtomicUsize, h: option<word_history>);
+            req ref_origin(actual) == ref_origin(site) &*& pre() &*& history_word(actual, ?v, ?messages, h);
+            ens post() &*& history_word(actual, v, messages, h);
+        lem_type access_live_word(site: *AtomicUsize, counted: pred(;), context: pred()) = lem();
+            req atomic_mask(MaskTop) &*& [_]context() &*& [?f]counted() &*& 0 < f &*&
+                is_inspect_live_word(?inspect, site, ?pre, ?post) &*& pre();
+            ens atomic_mask(MaskTop) &*& [f]counted() &*& is_inspect_live_word(inspect, site, pre, post) &*& post();
+
+        // A ticket borrowed for k permits atomic access to this physical word
+        // throughout k. Atomic operations still require their ordering callbacks.
+        lem share_live_word(k: lifetime_t, t: thread_id_t, site: *AtomicUsize, counted: pred(;));
+            req [_]frac_borrow(k, counted) &*& [_]is_access_live_word(_, site, counted, ?context) &*& [_]context();
+            ens [_](<AtomicUsize>.share)(k, t, site) &*& is_Sync(typeid(AtomicUsize)) == true;
+        // An atomic reference is valid for k if its physical word can be
+        // inspected whenever k is alive. Each inspection returns the word.
+        lem_type access_word_during(k: lifetime_t, site: *AtomicUsize, context: pred()) = lem();
+            req atomic_mask(MaskTop) &*& [_]context() &*& [?q]lifetime_token(k) &*&
+                is_inspect_live_word(?inspect, site, ?pre, ?post) &*& pre();
+            ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& is_inspect_live_word(inspect, site, pre, post) &*& post();
+        lem share_word_during(k: lifetime_t, t: thread_id_t, site: *AtomicUsize);
+            req [_]is_access_word_during(_, k, site, ?context) &*& [_]context();
+            ens [_](<AtomicUsize>.share)(k, t, site) &*& is_Sync(typeid(AtomicUsize)) == true;
+        pred deposit(message: pred()) = message();
+        pred delivered(messages: list<pred()>) =
+            match messages { nil => true, cons(m, ms) => m() &*& delivered(ms) };
+
+        pred handle_cell(id: i32; generation: usize) = ghost_cell(id, generation);
+        pred_ctor lifetime_handle(k: lifetime_t)(id: i32; generation: usize) =
+            handle_cell(id, generation) &*& lifetime_token(k);
+        fix counted_resource(k: option<lifetime_t>) -> pred(i32; usize) {
+            match k { none => handle_cell, some(dk) => lifetime_handle(dk) }
+        }
+        inductive ticket = Ticket(i32, real, usize) | Handle(i32, real, usize)
+                         | NewWeak(i32, usize) | NewCount(option<lifetime_t>, i32, usize, option<pair<thread_id_t, *AtomicUsize>>)
+                         | EndInterval(i32, thread_id_t, *AtomicUsize)
+                         | CountPart(option<lifetime_t>, i32, real, usize, real)
+                         | LockReceipt(i32, real, real) | LockName(i32, i32, i32)
+                         | StartRead(option<i32>, i32, *AtomicUsize, bool) | EndRead(option<i32>, thread_id_t, *AtomicUsize, usize);
+        pred tickets(xs: list<ticket>) =
+            match xs {
+                nil => true,
+                cons(x, rest) => match x {
+                    StartRead(call, gen, site, root) => [_]query_word(call, gen, site, root) &*& query_start(call) &*& tickets(rest),
+                    EndRead(call, t, p, n) => query_read(call, t, p, n) &*& query_pin(call) &*& tickets(rest),
+                    Ticket(id, f, n) => 0 < f &*& f <= 1 &*& [f]ghost_cell(id, n) &*& tickets(rest),
+                    Handle(id, f, generation) => ticket(handle_cell, id, f) &*& [f]handle_cell(id, generation) &*& tickets(rest),
+                    NewWeak(id, generation) => exists::<real>(?f) &*& 0 < f &*&
+                        ticket(handle_cell, id, f) &*& [f]handle_cell(id, generation) &*& tickets(rest),
+                    EndInterval(gen, writer, site) => handle_interval(gen, writer, site, _) &*& tickets(rest),
+                    NewCount(k, id, generation, creation) => (match creation {
+                        none => true, some(where_) => handle_interval(generation as i32, fst(where_), snd(where_), _)
+                    }) &*& exists::<real>(?f) &*& 0 < f &*&
+                        ticket(counted_resource(k), id, f) &*& [f](counted_resource(k))(id, generation) &*& tickets(rest),
+                    CountPart(k, id, f, generation, q) => 0 < q &*& 0 < f &*&
+                        [q]ticket(counted_resource(k), id, f) &*& [q*f](counted_resource(k))(id, generation) &*& tickets(rest),
+                    LockReceipt(lease, f, q) => [1/2]ghost_cell(lease, pair(f, q)) &*& tickets(rest),
+                    LockName(state, lease, phase_id) => [_]ghost_cell(state, pair(lease, phase_id)) &*& tickets(rest)
+                }
+            };
+
+        inductive change = Observe | AddRelaxed | AddRelease(pred())
+                         | SubRelease(pred()) | SubRetiring(pred(), pred()) | StoreRelease(usize, pred()) | TakeRelaxed | TakeRetiring(pred())
+                         | CasAcquire(usize, usize, bool) | ObserveAcquire
+                         | ObserveAfterCas(*AtomicUsize, usize, usize, thread_id_t, option<i32>) | Publish(usize, pred(), pred());
+        inductive reply = Read(usize) | Wrote(usize) | Miss(usize);
+        fix read_tickets(call: option<i32>, t: thread_id_t, p: *AtomicUsize, lease: ticket, r: reply) -> list<ticket> {
+            match r { Read(n) => cons(EndRead(call, t, p, n), cons(lease, nil)), Wrote(n) => nil, Miss(n) => nil }
+        }
+        fix retiring_resource(c: change) -> pred() {
+            match c {
+                TakeRetiring(resource) => resource, SubRetiring(m, resource) => resource,
+                Observe => True, ObserveAcquire => True, ObserveAfterCas(p, old, n, reader, call) => True,
+                AddRelaxed => True, AddRelease(m) => True, SubRelease(m) => True,
+                StoreRelease(n, m) => True, TakeRelaxed => True, CasAcquire(old, n, weak) => True, Publish(n, m, view) => True
+            }
+        }
+        fix release_message(c: change) -> pred() {
+            match c {
+                SubRelease(m) => m, SubRetiring(m, resource) => m, Observe => True, AddRelaxed => True,
+                AddRelease(m) => True, StoreRelease(n, m) => True, TakeRelaxed => True, TakeRetiring(resource) => True,
+                CasAcquire(a, b, weak) => True, ObserveAcquire => True, ObserveAfterCas(p, old, n, reader, call) => True, Publish(n, m, view) => True
+            }
+        }
+        fix add_one(v: usize) -> usize { (v + 1) % (usize::MAX + 1) }
+        fix publication_value(c: change) -> option<usize> {
+            match c {
+                Publish(n, m, view) => some(n), StoreRelease(n, m) => some(n),
+                Observe => none, ObserveAcquire => none, ObserveAfterCas(p, old, n, reader, call) => none, AddRelaxed => none, AddRelease(m) => none,
+                SubRelease(m) => none, SubRetiring(m, resource) => none, TakeRelaxed => none, TakeRetiring(resource) => none, CasAcquire(a, b, weak) => none
+            }
+        }
+        fix uses_publication(c: change) -> bool {
+            match c {
+                ObserveAcquire => true, ObserveAfterCas(p, old, n, reader, call) => true, Publish(n, m, view) => true, StoreRelease(n, m) => false,
+                Observe => false, AddRelaxed => false, AddRelease(m) => false,
+                SubRelease(m) => false, SubRetiring(m, resource) => false, TakeRelaxed => false, TakeRetiring(resource) => false, CasAcquire(a, b, weak) => false
+            }
+        }
+
+        fix permitted(c: change, v: usize, ms: list<pred()>) -> bool {
+            match c {
+                Observe => true, AddRelaxed => false,
+                AddRelease(m) => v < usize::MAX,
+                SubRelease(m) => v > 0, SubRetiring(m, resource) => v > 0, StoreRelease(n, m) => ms == nil,
+                TakeRelaxed => true, TakeRetiring(resource) => true, CasAcquire(old, new, weak) => true,
+                ObserveAcquire => false, ObserveAfterCas(p, old, n, reader, call) => false, Publish(n, m, view) => false
+            }
+        }
+        // A load may observe a stale value. RMWs read their predecessor in
+        // modification order. A weak CAS can fail even at the expected value.
+        pred changed(p: *AtomicUsize, c: change, v: usize, ms: list<pred()>, r: reply) =
+            match c {
+                Observe => word(p, v, ms) &*& match r {
+                    Read(n) => 0 <= n && n <= usize::MAX, Wrote(n) => false, Miss(n) => false
+                },
+                AddRelaxed => word(p, add_one(v), ms) &*& r == Wrote(v),
+                AddRelease(m) => word(p, add_one(v), cons(m, ms)) &*& r == Wrote(v),
+                SubRelease(m) => word(p, v - 1, if v == 1 { nil } else { cons(m, ms) }) &*& r == Wrote(v),
+                SubRetiring(m, resource) => word(p, v - 1, if v == 1 { nil } else { cons(m, ms) }) &*& r == Wrote(v),
+                StoreRelease(n, m) => word(p, n, cons(m, nil)) &*& r == Wrote(v),
+                TakeRelaxed => if v == 1 { word(p, 0, nil) &*& r == Wrote(1) }
+                               else { word(p, v, ms) &*& r == Miss(v) },
+                TakeRetiring(resource) => if v == 1 { word(p, 0, nil) &*& r == Wrote(1) }
+                                          else { word(p, v, ms) &*& r == Miss(v) },
+                CasAcquire(old, new, weak) =>
+                    if r == Wrote(v) { v == old &*& word(p, new, nil) }
+                    else { r == Miss(v) &*& (weak || v != old) &*& word(p, v, ms) },
+                ObserveAcquire => false, ObserveAfterCas(prior, old, n, reader, call) => false, Publish(n, m, view) => false
+            };
+
+        // A read or failed CAS keeps the history. A successful RMW appends
+        // one modification and continues the predecessor's release sequence.
+        pred changed_history(writer: thread_id_t, p: *AtomicUsize, c: change, v: usize, ms: list<pred()>, r: reply, h: word_history) =
+            match r {
+                Read(n) => c == Observe &*& 0 <= n &*& n <= usize::MAX &*& word_at_era(some(h.gen), p, v, ms, h.head, h.past),
+                Miss(n) => n == v &*& (match c {
+                    CasAcquire(old, new, weak) => weak || v != old,
+                    TakeRetiring(resource) => v != 1,
+                    Observe => false, AddRelaxed => false, AddRelease(m) => false, SubRelease(m) => false,
+                    SubRetiring(m, res) => false, StoreRelease(value, m) => false, TakeRelaxed => false,
+                    ObserveAcquire => false, ObserveAfterCas(prior, old, value, reader, call) => false,
+                    Publish(value, m, view) => false
+                }) &*& word_at_era(some(h.gen), p, v, ms, h.head, h.past),
+                Wrote(n) => n == v &*& match c {
+                    CasAcquire(old, new, weak) => old == v &*&
+                        word_at_era(some(h.gen), p, new, nil, h.head, cons(Publication(v, h.head), h.past)) &*&
+                        [_]rmw_event(h.gen, writer, ref_origin(p), length(h.past) + 1, new),
+                    SubRelease(m) => word_at_era(some(h.gen), p, v - 1, if v == 1 { nil } else { cons(m, ms) }, h.head, cons(Publication(v, h.head), h.past)),
+                    TakeRetiring(resource) => v == 1 &*& word_at_era(some(h.gen), p, 0, nil, h.head, cons(Publication(v, h.head), h.past)),
+                    Observe => false, AddRelaxed => false, AddRelease(m) => false, SubRetiring(m, res) => false,
+                    StoreRelease(value, m) => false, TakeRelaxed => false, ObserveAcquire => false,
+                    ObserveAfterCas(prior, old, value, reader, call) => false, Publish(value, m, view) => false
+                }
+            };
+
+        lem_type counter_op(writer: thread_id_t, p: *AtomicUsize, c: change, P: pred(), Q: pred(usize, list<pred()>, reply)) = lem(h: option<word_history>);
+            req P() &*& history_word(p, ?v, ?ms, h) &*& permitted(c, v, ms) == true &*&
+                (h == none || match c {
+                    Observe => true, CasAcquire(old, new, weak) => true, SubRelease(m) => true, TakeRetiring(resource) => true,
+                    AddRelaxed => false, AddRelease(m) => false, SubRetiring(m, res) => false, StoreRelease(value, m) => false,
+                    TakeRelaxed => false, ObserveAcquire => false, ObserveAfterCas(prior, old, value, reader, call) => false,
+                    Publish(value, m, view) => false
+                });
+            ens Q(v, ms, ?r) &*& match h { none => changed(p, c, v, ms, r), some(h0) => changed_history(writer, p, c, v, ms, r, h0) };
+
+        lem_type counter_ghop(p: *AtomicUsize, c: change, ns: mask_t, I: pred(),
+                              input: list<ticket>, output: fix(reply, list<ticket>),
+                              claim: fix(usize, list<pred()>, reply, bool)) = lem();
+            req atomic_mask(MaskTop) &*& [_]atomic_space(ns, I) &*& tickets(input) &*&
+                is_counter_op(?op, ?writer, p, c, ?P, ?Q) &*& P();
+            ens atomic_mask(MaskTop) &*& is_counter_op(op, writer, p, c, P, Q) &*& Q(?v, ?ms, ?r) &*&
+                tickets(output(r)) &*& claim(v, ms, r) == true &*&
+                if r == Wrote(1) && (c == TakeRetiring(retiring_resource(c)) ||
+                        c == SubRetiring(release_message(c), retiring_resource(c))) { (retiring_resource(c))() } else { true };
+
+        // At this RMW the executing thread is distinct from the n threads
+        // already waiting to abort. The platform bounds their combined number.
+        // The caller proves the live-reference bound independently for its word.
+        lem_type increment_op(t: thread_id_t, p: *AtomicUsize, P: pred(), Q: pred(usize, list<pred()>, reply)) = lem(h: option<word_history>);
+            req P() &*& history_word(p, ?v, ?ms, h) &*& abort_window(p, ?n) &*& 0 <= n &*& v <= isize::MAX + 1 + n;
+            ens Q(v, ms, Wrote(v)) &*& (match h {
+                    none => word(p, add_one(v), ms),
+                    some(h0) => word_at_era(some(h0.gen), p, add_one(v), ms, h0.head, cons(Publication(v, h0.head), h0.past)) &*&
+                        [_]rmw_event(h0.gen, t, ref_origin(p), length(h0.past) + 1, add_one(v))
+                }) &*& abort_window(p, n) &*&
+                if v > isize::MAX { n + 1 < usize::MAX - isize::MAX - 1 &*& in_flight_increment(p, t) }
+                else { n < usize::MAX - isize::MAX - 1 };
+
+        lem_type increment_ghop(t: thread_id_t, p: *AtomicUsize, ns: mask_t, I: pred(),
+                              input: list<ticket>, output: fix(reply, list<ticket>),
+                              claim: fix(usize, list<pred()>, reply, bool)) = lem();
+            req atomic_mask(MaskTop) &*& [_]atomic_space(ns, I) &*& tickets(input) &*&
+                is_increment_op(?op, t, p, ?P, ?Q) &*& P();
+            ens atomic_mask(MaskTop) &*& is_increment_op(op, t, p, P, Q) &*& Q(?v, ?ms, Wrote(v)) &*&
+                tickets(output(Wrote(v))) &*& claim(v, ms, Wrote(v)) == true;
+
+        // A write observed locally or imported by this reader bounds its load.
+        pred preceding_write(era: option<i32>, p: *AtomicUsize, stamp: option<pair<thread_id_t, usize>>) =
+            match stamp { none => true, some(w) => match era { none => false, some(gen) => [_]known_write(gen, fst(w), ref_origin(p), snd(w)) } };
+        lem_type publication_op(t: thread_id_t, p: *AtomicUsize, c: change, P: pred(), Q: pred(usize, list<pred()>, reply)) = lem(era: option<i32>, stamp: option<pair<thread_id_t, usize>>);
+            req P() &*& preceding_write(era, p, stamp) &*& word_at_era(era, p, ?v, ?ms, ?head, ?past) &*&
+                uses_publication(c) == true &*& (publication_value(c) == none || ms == nil);
+            ens match c {
+                ObserveAcquire => word_at_era(era, p, v, ms, head, past) &*& Q(v, cons(?view, nil), Read(?n)) &*&
+                    was_published(Publication(n, view), cons(Publication(v, head), past)) == true,
+                ObserveAfterCas(prior, old, value, reader, call) => word_at_era(era, p, v, ms, head, past) &*& Q(v, cons(?view, nil), Read(?n)) &*&
+                    visible_since(Publication(n, view), cons(Publication(v, head), past),
+                        write_read_floor(reader, stamp)) == true,
+                Publish(n, m, view) => word_at_era(era, p, n, cons(m, nil), published_by(t, view), cons(Publication(v, head), past)) &*& Q(v, ms, Wrote(v)),
+                Observe => false, AddRelaxed => false, AddRelease(m) => false, SubRelease(m) => false,
+                StoreRelease(n, m) => false, SubRetiring(m, resource) => false, TakeRelaxed => false, TakeRetiring(resource) => false, CasAcquire(a, b, weak) => false
+            };
+        lem_type publication_ghop(t: thread_id_t, p: *AtomicUsize, c: change, ns: mask_t, I: pred(),
+                                  input: list<ticket>, output: fix(reply, list<ticket>),
+                                  claim: fix(usize, list<pred()>, reply, bool)) = lem();
+            req atomic_mask(MaskTop) &*& [_]atomic_space(ns, I) &*& tickets(input) &*&
+                is_publication_op(?op, t, p, c, ?P, ?Q) &*& P();
+            ens atomic_mask(MaskTop) &*& is_publication_op(op, t, p, c, P, Q) &*& Q(?v, ?ms, ?r) &*&
+                tickets(output(r)) &*& claim(v, ms, r) == true;
+
+        pred before(t: thread_id_t, p: *AtomicUsize, c: change,
+                    output: fix(reply, list<ticket>), claim: fix(usize, list<pred()>, reply, bool)) =
+            (if c == AddRelaxed {
+                is_increment_ghop(_, t, ?site, ?ns, ?I, ?input, output, claim) &*& ref_origin(site) == ref_origin(p) &*& [_]atomic_space(ns, I) &*& tickets(input)
+            } else if uses_publication(c) {
+                is_publication_ghop(_, t, ?site, c, ?ns, ?I, ?input, output, claim) &*& ref_origin(site) == ref_origin(p) &*& [_]atomic_space(ns, I) &*& tickets(input)
+            } else {
+                is_counter_ghop(_, ?site, c, ?ns, ?I, ?input, output, claim) &*& ref_origin(site) == ref_origin(p) &*& [_]atomic_space(ns, I) &*& tickets(input)
+            }) &*&
+            match c {
+                AddRelaxed => true,
+                AddRelease(m) => deposit(m), SubRelease(m) => deposit(m), SubRetiring(m, resource) => deposit(m), StoreRelease(n, m) => deposit(m),
+                Observe => true, TakeRelaxed => true, TakeRetiring(resource) => true, CasAcquire(old, new, weak) => true,
+                ObserveAcquire => true, ObserveAfterCas(prior, old, n, reader, call) => reader == t &*& [_]cas_succeeded(t, prior, old, n),
+                Publish(n, m, view) => deposit(m) &*& [_]view()
+            };
+
+        pred after(t: thread_id_t, p: *AtomicUsize, c: change, r: reply,
+                   output: fix(reply, list<ticket>), claim: fix(usize, list<pred()>, reply, bool)) =
+            exists(?v) &*& exists(?ms) &*& claim(v, ms, r) == true &*& tickets(output(r)) &*&
+            match c {
+                AddRelaxed => true,
+                SubRelease(m) => if v == 1 { pending_acquire_reclaim(t, p, cons(m, ms)) } else { true },
+                SubRetiring(m, resource) => if v == 1 { pending_acquire_reclaim(t, p, cons(resource, cons(m, ms))) } else { true },
+                TakeRelaxed => if r == Wrote(1) { pending_acquire_reclaim(t, p, ms) } else { true },
+                // The linear resource came from this successful RMW's ghost
+                // operation. Its Acquire fence also redeems previous releases.
+                TakeRetiring(resource) => if r == Wrote(1) { pending_acquire_reclaim(t, p, cons(resource, ms)) } else { true },
+                CasAcquire(old, new, weak) => if r == Wrote(v) { delivered(ms) } else { true },
+                Observe => true, AddRelease(m) => true, StoreRelease(n, m) => true, Publish(n, m, view) => true,
+                ObserveAcquire => match ms { nil => false, cons(view, tail) =>
+                    tail == nil &*& [_]view() &*& match r { Read(n) => [_]acquire_read(t, ref_origin(p), n, view),
+                        Wrote(n) => false, Miss(n) => false } },
+                ObserveAfterCas(prior, old, value, reader, call) => match ms { nil => false, cons(view, tail) =>
+                    tail == nil &*& [_]view() &*& match r { Read(n) => [_]acquire_read(t, ref_origin(p), n, view) &*&
+                        [_]read_after_cas(t, prior, old, value, ref_origin(p), call, n),
+                        Wrote(n) => false, Miss(n) => false } }
+            };
+
+        pred cas_return(value: std::result::Result<usize, usize>, r: reply) =
+            match r { Wrote(v) => value == std::result::Result::Ok(v),
+                      Miss(v) => value == std::result::Result::Err(v), Read(v) => false };
+
+        fix no_tickets(r: reply) -> list<ticket> { nil }
+        fix keep_on_miss(xs: list<ticket>, r: reply) -> list<ticket> {
+            match r { Miss(old) => xs, Wrote(old) => nil, Read(old) => nil }
+        }
+        fix lock_result(part: ticket, lease: ticket, r: reply) -> list<ticket> {
+            match r { Wrote(old) => cons(lease, nil), Miss(old) => cons(part, nil), Read(old) => nil }
+        }
+        fix bounded_reply(r: reply) -> bool {
+            match r { Read(n) => 0 <= n && n <= usize::MAX, Miss(n) => 0 <= n && n <= usize::MAX, Wrote(n) => 0 <= n && n <= usize::MAX }
+        }
+        fix bounded_observation(v: usize, ms: list<pred()>, r: reply) -> bool { bounded_reply(r) }
+        fix observation(v: usize, ms: list<pred()>, r: reply) -> bool { true }
+        fix keep_reserve(reserve: list<ticket>, r: reply) -> list<ticket> { reserve }
+        fix retry_tickets(reserve: list<ticket>, gain: fix(usize, usize, list<ticket>), next: usize, r: reply) -> list<ticket> {
+            match r { Wrote(old) => append(reserve, gain(old, next)), Read(v) => reserve, Miss(v) => reserve }
+        }
+        fix checked_increment_returns(n: usize, decision: std::option::Option<usize>) -> bool {
+            if n == 0 { decision == std::option::Option::None }
+            else { 0 < n && n <= isize::MAX as usize && decision == std::option::Option::Some(n + 1) }
+        }
+
+        // The callback runs outside the atomic space. A separate ghost
+        // operation is needed for each proposal, including repeated proposals.
+        fix proposed<F>(old: usize, decision: std::option::Option<usize>) -> bool {
+            std::ops::callback_returned::<F, std_tuple_1_<usize>, std::option::Option<usize>>(std_tuple_1_::<usize> { 0: old }, decision)
+        }
+        // The private Arc crate registers only the compiler's nominal function
+        // item for the independently checked nested checked_increment body.
+        type_pred_decl <Self>.arc_checked_item : pred(*_);
+        pred named_increment<F>() = std::mem::size_of::<F>() == 0 &*&
+            [_](<usize>.arc_checked_item)(typeid(F));
+        lem named_increment_own<F>(f: F, t: thread_id_t);
+            req [_]named_increment::<F>();
+            ens <F>.own(t, f) &*& typeid(<F as std::ops::FnOnce<std_tuple_1_<usize>>>::Output) == typeid(std::option::Option<usize>);
+        lem named_increment_return<F>(old: usize, decision: std::option::Option<usize>);
+            req [_]named_increment::<F>() &*& proposed::<F>(old, decision) == true;
+            ens checked_increment_returns(old, decision) == true;
+        pred update_callback<F>(t: thread_id_t, f: F) =
+            exists::<bool>(?named) &*& if named { [_]named_increment::<F>() } else {
+                <F>.own(t, f) &*& typeid(<F as std::ops::FnOnce<std_tuple_1_<usize>>>::Output) == typeid(std::option::Option<usize>)
+            };
+        fix proposal_some<F>(kind: *F, old: usize, next: usize) -> bool { proposed::<F>(old, std::option::Option::Some(next)) }
+        lem_type retry_arm(t: thread_id_t, p: *AtomicUsize, ns: mask_t, I: pred(), guard: pred(), valid: fix(usize, usize, bool), reserve: list<ticket>,
+                           gain: fix(usize, usize, list<ticket>),
+                           claim: fix(usize, usize, usize, list<pred()>, reply, bool)) = lem(old: usize, next: usize);
+            req [_]guard() &*& valid(old, next) == true &*&
+                atomic_mask(MaskTop) &*& [_]atomic_space(ns, I) &*& tickets(reserve) &*&
+                is_counter_op(?op, t, p, CasAcquire(old, next, true), ?P, ?Q) &*& P();
+            ens atomic_mask(MaskTop) &*& is_counter_op(op, t, p, CasAcquire(old, next, true), P, Q) &*&
+                Q(?v, ?ms, ?r) &*& tickets(retry_tickets(reserve, gain, next, r)) &*& claim(old, next, v, ms, r) == true;
+        pred retry_session<F>(t: thread_id_t, p: *AtomicUsize, guard: pred(), reserve: list<ticket>, gain: fix(usize, usize, list<ticket>),
+                           claim: fix(usize, usize, usize, list<pred()>, reply, bool)) =
+            [_]guard() &*& [_]is_retry_arm(_, t, ?site, ?ns, ?I, guard, (proposal_some)(0 as *F), reserve, gain, claim) &*&
+            ref_origin(site) == ref_origin(p) &*& [_]atomic_space(ns, I);
+        // A retry supplies the same counter ghost operation universally for all
+        // successful callback proposals. A direct CAS supplies it for one pair.
+        pred weak_before(t: thread_id_t, p: *AtomicUsize, old: usize, next: usize, out: fix(reply, list<ticket>), post: fix(usize, list<pred()>, reply, bool)) =
+            exists::<bool>(?retry) &*& if retry {
+                [_]is_retry_arm(_, t, ?site, ?ns, ?I, ?guard, ?valid, ?reserve, ?gain, ?claim) &*&
+                ref_origin(site) == ref_origin(p) &*& [_]atomic_space(ns, I) &*& [_]guard() &*& valid(old, next) == true &*&
+                tickets(reserve) &*& out == (retry_tickets)(reserve, gain, next) &*& post == (claim)(old, next)
+            } else { before(t, p, CasAcquire(old, next, true), out, post) };
+        pred retry_returned<F>(t: thread_id_t, p: *AtomicUsize, result: std::result::Result<usize, usize>,
+                            reserve: list<ticket>, gain: fix(usize, usize, list<ticket>), claim: fix(usize, usize, usize, list<pred()>, reply, bool)) =
+            if std::result::update_succeeded(result) {
+                exists::<usize>(?next) &*&
+                after(t, p, CasAcquire(std::result::update_observed(result), next, true), ?r,
+                    (retry_tickets)(reserve, gain, next), (claim)(std::result::update_observed(result), next)) &*& cas_return(result, r) &*&
+                proposed::<F>(std::result::update_observed(result), std::option::Option::Some(next)) == true
+            } else { tickets(reserve) &*& proposed::<F>(std::result::update_observed(result), std::option::Option::None) == true };
+        @*/
+
+        impl Atomic<usize> {
+            fn new(v: usize) -> AtomicUsize;
+            //@ req thread_token(?t);
+            /*@ ens thread_token(t) &*& <AtomicUsize>.own(t, result) &*& result.inner() == v &*&
+                    result == transmute_uint::<AtomicUsize>(v) &*& is_Send(typeid(AtomicUsize)) == true &*&
+                    is_subtype_of::<AtomicUsize, AtomicUsize>() == true; @*/
+            //@ on_unwind_ens false;
+
+            fn load<'a>(self: &'a AtomicUsize, order: Ordering) -> usize;
+            /*@ req before(?t, self, ?c, ?out, ?claim) &*& (order == Ordering::Relaxed || order == Ordering::Acquire) &*&
+                    (match unlock_from(c, ref_origin(self), 1) { none => thread_token(t), some(u) => locked_cas_thread(t, u.id, u.strong, u.weak) }) &*&
+                    (if order == Ordering::Acquire { uses_publication(c) && publication_value(c) == none } else { c == Observe }); @*/
+            /*@ ens after(t, self, c, Read(result), out, claim) &*& match unlock_from(c, ref_origin(self), result) {
+                    none => thread_token(t), some(u) => locked_read_thread(t, u.id, u.strong, u.weak)
+                }; @*/
+            //@ on_unwind_ens false;
+
+            fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
+            /*@ req thread_token(?t) &*& val == 1 &*& before(t, self, ?c, ?out, ?claim) &*&
+                    match c { AddRelaxed => order == Ordering::Relaxed,
+                              AddRelease(m) => order == Ordering::Release, Observe => false,
+                              SubRelease(m) => false, SubRetiring(m, resource) => false, StoreRelease(n, m) => false,
+                              TakeRelaxed => false, TakeRetiring(resource) => false, CasAcquire(old, new, weak) => false,
+                              ObserveAcquire => false, ObserveAfterCas(prior, old, n, reader, call) => false, Publish(n, m, view) => false }; @*/
+            /*@ ens after(t, self, c, Wrote(result), out, claim) &*&
+                    if c == AddRelaxed && result > isize::MAX { awaiting_abort(t, self) } else { thread_token(t) }; @*/
+            //@ on_unwind_ens false;
+
+            fn store<'a>(self: &'a AtomicUsize, val: usize, order: Ordering);
+            /*@ req exists::<option<unlock_read>>(?job) &*& store_thread(?t, self, val, job) &*& order == Ordering::Release &*&
+                    before(t, self, ?c, ?out, ?claim) &*& publication_value(c) == some(val); @*/
+            //@ ens after(t, self, c, Wrote(?old), out, claim) &*& stored_thread(t, self, old, job);
+            //@ on_unwind_ens false;
+
+            fn fetch_sub<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
+            /*@ req thread_token(?t) &*& val == 1 &*& order == Ordering::Release &*& before(t, self, ?c, ?out, ?claim) &*&
+                    (c == SubRelease(release_message(c)) || c == SubRetiring(release_message(c), retiring_resource(c))); @*/
+            //@ ens thread_token(t) &*& after(t, self, c, Wrote(result), out, claim);
+            //@ on_unwind_ens false;
+
+            fn compare_exchange<'a>(self: &'a AtomicUsize, current: usize, new: usize,
+                                    success: Ordering, failure: Ordering) -> std::result::Result<usize, usize>;
+            /*@ req before(?t, self, ?c, ?out, ?claim) &*& exists::<option<unlock_read>>(?job) &*&
+                    (match job { none => thread_token(t), some(u) => current == 1 && new == usize::MAX && success == Ordering::Acquire && u.weak == ref_origin(self) &*& query_thread(t, u.id, u.strong, u.weak) }) &*&
+                    failure == Ordering::Relaxed &*&
+                    (success == Ordering::Acquire && c == CasAcquire(current, new, false) ||
+                     success == Ordering::Relaxed && current == 1 && new == 0 &&
+                     (c == TakeRelaxed || c == TakeRetiring(retiring_resource(c)))); @*/
+            /*@ ens (match job { none => thread_token(t), some(u) => if result == std::result::Result::Ok(current) { locked_cas_thread(t, u.id, u.strong, u.weak) } else { thread_token(t) } }) &*&
+                    after(t, self, c, ?r, out, claim) &*& cas_return(result, r) &*&
+                    (!std::result::update_succeeded(result) || std::result::update_observed(result) == current) &*&
+                    if success == Ordering::Acquire && result == std::result::Result::Ok(current) {
+                        [_]cas_succeeded(t, ref_origin(self), current, new)
+                    } else { true }; @*/
+            //@ on_unwind_ens false;
+
+            fn compare_exchange_weak<'a>(self: &'a AtomicUsize, current: usize, new: usize,
+                                         success: Ordering, failure: Ordering) -> std::result::Result<usize, usize>;
+            /*@ req thread_token(?t) &*& success == Ordering::Acquire &*& failure == Ordering::Relaxed &*&
+                    weak_before(t, self, current, new, ?out, ?claim); @*/
+            /*@ ens thread_token(t) &*& after(t, self, CasAcquire(current, new, true), ?r, out, claim) &*& cas_return(result, r) &*&
+                    (!std::result::update_succeeded(result) || std::result::update_observed(result) == current); @*/
+            //@ on_unwind_ens false;
+
+            // MIR supplies the function item as the only explicit type argument.
+            // The reference to the receiver stays initialized during this call.
+            fn try_update<F, 'a>(self: &'a AtomicUsize, set_order: Ordering, fetch_order: Ordering, f: F) -> std::result::Result<usize, usize>;
+            /*@ req thread_token(?t) &*& [_]frac_borrow(?k, ref_initialized_(self)) &*& [?q]lifetime_token(k) &*&
+                    update_callback(t, f) &*& set_order == Ordering::Acquire &*& fetch_order == Ordering::Relaxed &*&
+                    [_]retry_session::<F>(t, self, ?guard, ?reserve, ?gain, ?claim) &*& before(t, self, Observe, (keep_reserve)(reserve), observation); @*/
+            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& retry_returned::<F>(t, self, result, reserve, gain, claim);
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+        }
+        fn fence(order: Ordering);
+        //@ req thread_token(?t) &*& pending_acquire_reclaim(t, ?p, ?ms) &*& order == Ordering::Acquire;
+        //@ ens thread_token(t) &*& delivered(ms);
+        //@ on_unwind_ens false;
+    }
+}
+// The September compatibility crate re-exports the same non-unwinding trap here.
+mod intrinsics {
+    fn abort_immediate() -> !;
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens false;
+}
+mod hint {
+    fn spin_loop();
+    //@ req true;
+    //@ ens true;
+    //@ on_unwind_ens false;
+}
+mod process {
+    fn abort_immediate() -> !;
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens false;
+}
+
+// The Arc callers inspect the discriminant of the CAS result by reference.
+mod result {
+    /*@
+    fix update_succeeded<T, E>(r: Result<T, E>) -> bool {
+        match r { Result::Ok(n) => true, Result::Err(n) => false }
+    }
+    fix update_observed(r: Result<usize, usize>) -> usize {
+        match r { Result::Ok(n) => n, Result::Err(n) => n }
+    }
+    @*/
+    impl<T, E> Result<T, E> {
+        fn is_err<'a>(self: &'a Result<T, E>) -> bool;
+        //@ req [?f](*self |-> ?r);
+        //@ ens [f](*self |-> r) &*& result == match r { Result::Ok(v) => false, Result::Err(e) => true };
+        //@ on_unwind_ens false;
+
+        fn is_ok<'a>(self: &'a Result<T, E>) -> bool;
+        //@ req [?f](*self |-> ?r);
+        //@ ens [f](*self |-> r) &*& result == update_succeeded(r);
+        //@ on_unwind_ens false;
+    }
+}
+
+
+mod ptr {
+    /*@
+    // The Arc crate registers one field-wise read of its private repr(C)
+    // header. The retiring reader pins the typed value and every field for k.
+    type_pred_decl <Self>.arc_header_read : pred(lifetime_t, thread_id_t, *Self);
+    pred nonnull_read<T>(k: lifetime_t, t: thread_id_t, p: *T, fields: bool) =
+        if fields { (<T>.arc_header_read)(k, t, p) } else { [_](<T>.share)(k, t, p) };
+    @*/
+    // Both primitives preserve the data address, provenance and DST metadata.
+    // The in-bounds precondition also discharges RustBelt's NonNull invariant.
+    impl<T: ?Sized> NonNull<T> {
+        unsafe fn new_unchecked(ptr: *mut T) -> NonNull<T>;
+        //@ req thread_token(?t) &*& ptr as usize != 0 &*& pointer_within_limits(ptr) == true;
+        //@ ens thread_token(t) &*& result.as_ptr() == ptr &*& <NonNull<T>>.own(t, result);
+        //@ on_unwind_ens false;
+
+        fn as_ptr(self: NonNull<T>) -> *mut T;
+        //@ req true;
+        //@ ens result == self.as_ptr();
+        //@ on_unwind_ens false;
+
+        // The dereference creates a shared reference at the prepared tag.
+        // Its lifetime and pointee permissions must already be justified.
+        unsafe fn as_ref<'a, 'b>(self: &'b NonNull<T>) -> &'a T;
+        /*@ req [?q](*self |-> ?v) &*& [?live]lifetime_token('a) &*& ref_precreated_token(v.as_ptr(), ?p) &*&
+                [?f]ref_initialized(p) &*& nonnull_read('a, ?t, p, ?fields); @*/
+        /*@ ens [q](*self |-> v) &*& [live]lifetime_token('a) &*& ref_origin(result) == ref_origin(v.as_ptr()) &*& result == p &*& [f]ref_initialized(p) &*&
+                nonnull_read('a, t, p, fields); @*/
+        //@ on_unwind_ens false;
+    }
+}
+
+mod clone {
+    /*@
+    pred normal_clone<T>(k: lifetime_t, t: thread_id_t, from: *T, v: T);
+    type_pred_decl <Self>.clone_forwards_arc : pred();
+    type_pred_decl <Self>.arc_clone_post : pred(lifetime_t, *Self, Self);
+    // ManuallyDrop's one-field derived Clone forwards its inner Clone's
+    // normal return. The private Arc instance proves this very postcondition.
+    lem forward_arc_post<H>(k: lifetime_t, t: thread_id_t, p: *H, v: H);
+        req (<H>.clone_forwards_arc)() &*& [_]normal_clone(k, t, p, v) &*& [_](<H>.share)(k, t, p) &*& [?q]lifetime_token(k);
+        ens [q]lifetime_token(k) &*& [_](<H>.arc_clone_post)(k, p, v);
+    @*/
+    trait Clone {
+        // Global's derived Clone copies its fieldless value.
+        fn clone<'a>(self: &'a Self) -> Self;
+        /*@ req thread_token(?t) &*& [_](<Self>.share)('a, t, self) &*& [?q]lifetime_token('a); @*/
+        /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <Self>.own(t, result) &*& [_]normal_clone('a, t, self, result); @*/
+        /*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& typeid(Self) != typeid(std::alloc::Global); @*/
+    }
+}
+
+mod verifast {
+    // A zero-offset reference to a whole local static carries rustc's definition path.
+    // Equality of non-zero-sized objects' addresses grants no byte permission.
+    /*@
+    fix local_static_address(key: u64) -> usize;
+    fix arc_static_constant() -> pointer;
+    pred local_static_origin<T>(path: list<u8>, p: *T);
+    @*/
+    fn produce_local_static_ref<T>(path: &'static str, key: u64) -> *T;
+    /*@ req thread_token(?t) &*& [_]array::<u8>(path as *u8, ptr_len(path), ?name); @*/
+    /*@ ens thread_token(t) &*& <&'static T>.own(t, result) &*& [_]ref_initialized(result) &*&
+            [_]local_static_origin::<T>(name, result) &*& pointer_within_limits(result) == true &*&
+            0 < result as usize &*& result as usize <= usize::MAX &*&
+            (std::mem::size_of::<T>() == 0 || result as usize == local_static_address(key)) &*&
+            (name != "arc::STATIC_INNER_SLICE" || result as pointer == arc_static_constant()); @*/
+    //@ on_unwind_ens false;
+}
+
+mod ptr {
+    fn addr_eq<T: ?Sized, U: ?Sized>(p: *const T, q: *const U) -> bool;
+    //@ req true;
+    //@ ens result == (p as usize == q as usize);
+    //@ on_unwind_ens false;
+
+    impl<T> NonNull<T> {
+        // The MIR scalar for the sole sentinel argument is checked by rustc
+        // in sentinel-abi.rs before the private specification is assembled.
+        fn without_provenance(addr: std::num::NonZero<usize>) -> NonNull<T>;
+        //@ req true;
+        /*@ ens result == NonNull::without_provenance(addr) &*&
+                (addr != transmute_uint::<std::num::NonZero<usize>>(usize::MAX) || result.as_ptr() as usize == usize::MAX); @*/
+        //@ on_unwind_ens false;
+    }
+    impl<'a, T: ?Sized> std::convert::From<&'a T> for std::ptr::NonNull<T> {
+        fn from(value: *const T) -> std::ptr::NonNull<T>;
+        //@ req value as usize != 0 &*& pointer_within_limits(value) == true;
+        //@ ens result.as_ptr() == value;
+        //@ on_unwind_ens false;
+    }
+}
+
+mod ptr {
+    mod const_ptr {
+        impl<T: ?Sized> *const T {
+            fn cast<U>(self: *const T) -> *const U;
+            //@ req true;
+            //@ ens (result as pointer) == strip_pointer_metadata(self as pointer);
+            //@ on_unwind_ens false;
+
+            fn addr(self: *const T) -> usize;
+            //@ req true;
+            //@ ens result == (self as pointer).address;
+            //@ on_unwind_ens false;
+        }
+    }
+}
+
+mod boxed {
+    impl<T> Box<T> {
+        fn try_new(x: T) -> std::result::Result<Box<T, std::alloc::Global>, std::alloc::AllocError>;
+        //@ req thread_token(?t) &*& drop_perm::<T>(true, ?R, t, x);
+        /*@ ens thread_token(t) &*& match result {
+                Result::Ok(b) => Box(b, x) &*& drop_perm::<T>(true, R, t, x),
+                Result::Err(e) => <std::alloc::AllocError>.own(t, e)
+            }; @*/
+        //@ on_unwind_ens thread_token(t);
+
+        fn new_uninit() -> Box<std::mem::MaybeUninit<T>, std::alloc::Global>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <Box<std::mem::MaybeUninit<T>, std::alloc::Global>>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+
+        // The global Box transfers the same allocation and value as into_raw.
+        fn into_non_null(b: Box<T, std::alloc::Global>) -> std::ptr::NonNull<T>;
+        //@ req Box(b, ?v);
+        /*@ ens *result.as_ptr() |-> v &*&
+                std::alloc::alloc_block(result.as_ptr() as *u8, std::alloc::Layout::new::<T>()); @*/
+        //@ on_unwind_ens false;
+    }
+
+    impl<T, A> Box<T, A> {
+        fn try_new_in(x: T, alloc: A) -> std::result::Result<Box<T, A>, std::alloc::AllocError>;
+        //@ req thread_token(?t) &*& std::alloc::Allocator(t, alloc, ?id) &*& drop_perm::<T>(true, ?R, t, x);
+        /*@ ens thread_token(t) &*& match result {
+                Result::Ok(b) => Box_in(t, b, id, x) &*& drop_perm::<T>(true, R, t, x),
+                Result::Err(e) => <std::alloc::AllocError>.own(t, e)
+            }; @*/
+        //@ on_unwind_ens thread_token(t);
+    }
+
+    impl<T, A> Box<core::mem::MaybeUninit<T>, A> {
+        fn write(boxed: Box<std::mem::MaybeUninit<T>, A>, value: T) -> Box<T, A>;
+        //@ req <Box<std::mem::MaybeUninit<T>, A>>.own(?t, boxed);
+        //@ ens Box_in(t, result, _, value);
+        //@ on_unwind_ens false;
+    }
+
+    /*@ lem global_box<T>(b: Box<T, std::alloc::Global>);
+        req Box_in::<T, std::alloc::Global>(?t, b, _, ?v);
+        ens Box(b, v); @*/
+}
+
+mod default {
+    trait Default {
+        fn default() -> Self;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <Self>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+    }
+}
+
+mod pin {
+    struct Pin<P>;
+    //@ type_pred_decl <Self>.arc_fresh_for_pin : pred(thread_id_t, Self);
+
+    impl<Ptr> Pin<Ptr> {
+        unsafe fn new_unchecked(pointer: Ptr) -> Pin<Ptr>;
+        //@ req (<Ptr>.arc_fresh_for_pin)(?t, pointer);
+        //@ ens <Pin<Ptr>>.own(t, result);
+        //@ on_unwind_ens false;
+    }
+}
+// Conditional sharing is a persistent separating implication. The gate is
+// spatial and can only be eliminated by supplying its persistent evidence.
+/*@
+pred_ctor shared_at<T>(k: lifetime_t, t: thread_id_t, p: *T)() = [_](<T>.share)(k, t, p);
+pred conditional_share<T>(gate: pred(), k: lifetime_t, t: thread_id_t, p: *T);
+lem conditional_share_identity<T: ?Sized>(k: lifetime_t, t: thread_id_t, p: *T);
+    req true;
+    ens [_]conditional_share::<T>(shared_at::<T>(k, t, p), k, t, p);
+lem conditional_share_intro<T: ?Sized>(gate: pred(), k: lifetime_t, t: thread_id_t, p: *T);
+    req [_](<T>.share)(k, t, p);
+    ens [_]conditional_share::<T>(gate, k, t, p);
+lem conditional_share_elim<T: ?Sized>(gate: pred(), k: lifetime_t, t: thread_id_t, p: *T);
+    req [_]conditional_share::<T>(gate, k, t, p) &*& [_]gate();
+    ens [_](<T>.share)(k, t, p);
+lem conditional_share_upcast<T0: ?Sized, T1: ?Sized>(gate: pred(), k: lifetime_t, t: thread_id_t, p: *T0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*& [_]conditional_share::<T0>(gate, k, t, p);
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& (p as *T1) as pointer == p as pointer &*& [_]conditional_share::<T1>(gate, k, t, p as *T1);
+lem conditional_share_sync<T: ?Sized>(gate: pred(), k: lifetime_t, t0: thread_id_t, t1: thread_id_t, p: *T);
+    req type_interp::<T>() &*& is_Sync(typeid(T)) == true &*& [_]conditional_share::<T>(gate, k, t0, p);
+    ens type_interp::<T>() &*& [_]conditional_share::<T>(gate, k, t1, p);
+@*/

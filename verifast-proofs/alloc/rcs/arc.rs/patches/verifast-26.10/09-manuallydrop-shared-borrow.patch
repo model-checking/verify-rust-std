@@ -1,0 +1,17 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -3240,7 +3240,13 @@
+           let ignore_ref_creation =
+             bor_kind = Mut
+             ||
+-            not place_is_mutable && place_does_not_need_drop
++            (not place_is_mutable && place_does_not_need_drop &&
++             (* ManuallyDrop::deref forwards its argument. The reborrow of
++                the result must see the tag created for this shared borrow. *)
++             match (D.decode_ty (place_ty_get ref_data_cpn)).kind with
++             | Adt { id = { name = ("std::mem::ManuallyDrop" | "core::mem::ManuallyDrop") }; _ } ->
++                 false
++             | _ -> true)
+             ||
+             (* ignore &mut E for now *)
+             if TranslatorArgs.ignore_ref_creation then true

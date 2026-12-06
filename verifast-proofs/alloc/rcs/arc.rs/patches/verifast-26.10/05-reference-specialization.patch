@@ -1,0 +1,44 @@
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -990,6 +990,8 @@
+   IdentTypeExpr (_, None, x) -> x
+ | ConstructedTypeExpr (_, x, targs) -> Printf.sprintf "%s<%s>" x (String.concat ", " (List.map string_of_type_expr targs))
+ | ManifestTypeExpr (_, tp) -> Verifast0.rust_string_of_type tp
++| RustRefTypeExpr (_, lft, Shared, inner) ->
++    Printf.sprintf "&%s %s" (string_of_type_expr lft) (string_of_type_expr inner)
+ | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
+ 
+ let own_pred_decls_for_enum l en ctors tparams =
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -7635,13 +7635,16 @@
+     | Param x, _ -> (
+         match List.assoc_opt x env.type_env with
+         | None -> Some { env with type_env = (x, ty2) :: env.type_env }
+-        | Some ty1' -> match_types env ty1' ty2)
++        | Some bound -> if bound = ty2 then Some env else None)
+     | Bool, Bool -> Some env
+     | Never, Never -> Some env
+     | Int intTy1, Int intTy2 -> if intTy1 = intTy2 then Some env else None
+     | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
+     | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
+         if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
++    | Ref {region = r1; mutability = Not; ty = a}, Ref {region = r2; mutability = Not; ty = b} ->
++        if r1.id = "'static" && r1.id <> r2.id then None else
++        match_gen_args env {kind=Lifetime r1} {kind=Lifetime r2} >>= fun env' -> match_types env' a b
+     | ( RawPtr { ty = ty1; mutability = mut1 },
+         RawPtr { ty = ty2; mutability = mut2 } ) ->
+         if mut1 = mut2 then match_types env ty1 ty2 else None
+@@ -7905,6 +7908,12 @@
+           { kind = Type {kind=Param x} }
+       else
+         { kind = Type {kind=Adt { id = {name=x}; kind=StructKind; substs = [] }} }
++    | Ast.RustRefTypeExpr (loc, (Ast.IdentTypeExpr (_, None, name) as lt), Shared, inner)
++        when List.mem_assoc name tparams ->
++        begin match generic_arg_of_type_expr tparams lt, generic_arg_of_type_expr tparams inner with
++        | {kind=Lifetime region}, {kind=Type ty} -> {kind=Type {kind=Ref {region; mutability=Not; ty}}}
++        | _ -> Ast.static_error loc "Expected a lifetime and a pointee type in reference specialization" None
++        end
+     | Ast.ConstructedTypeExpr (_, x, targs) ->
+       { kind = Type {kind=Adt { id = {name=x}; kind=StructKind; substs = List.map (generic_arg_of_type_expr tparams) targs }} }
+     | Ast.ManifestTypeExpr (_, Int (Unsigned, FixedWidthRank 0)) -> {kind = Type {kind=UInt U8}}

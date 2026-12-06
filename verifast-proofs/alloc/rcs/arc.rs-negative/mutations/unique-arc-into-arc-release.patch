@@ -1,0 +1,11 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -12072,7 +12072,7 @@
+             /*@ prepare_builder_store(t, p, h, tag); @*/
+             /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
+             /*@ close std::sync::atomic::store_thread(t, tag, 1, none); @*/
+-            strong.store(1, Release); //~ignore_ref_creation
++            strong.store(1, Relaxed); //~ignore_ref_creation
+             /*@ open std::sync::atomic::stored_thread(t, tag, ?old, none); @*/
+             /*@ finish_builder_store(t, p, h, tag); @*/
+             /*@ let dst = precreate_ref(&packed); @*/

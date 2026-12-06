@@ -1,0 +1,51 @@
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -489,6 +489,7 @@
+     alloc @0: GlobalAlloc; # For now, we assume the allocation graph is a tree
+     immutable @1: Bool;
+     sharedRef @2: Bool;
++    localStaticKey @3: UInt64; # Local DefIndex + 1; zero for all other provenances.
+ }
+ 
+ struct Pointer {
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -2864,7 +2864,16 @@
+                     let scalar_cpn = const_value_cpn.init_scalar();
+                     let mut scalar_ptr_cpn = scalar_cpn.init_ptr();
+                     let (prov, offset) = pointer.prov_and_relative_offset();
+-                    Self::encode_provenance(tcx, prov, scalar_ptr_cpn.reborrow().init_provenance());
++                    let mut provenance = scalar_ptr_cpn.reborrow().init_provenance();
++                    match (ty.kind(), tcx.global_alloc(prov.alloc_id())) {
++                        (ty::TyKind::Ref(_, pointee, _), rustc_middle::mir::interpret::GlobalAlloc::Static(id))
++                            if id.is_local() && tcx.type_of(id).instantiate_identity().skip_normalization() == *pointee =>
++                        {
++                            provenance.set_local_static_key(u64::from(id.index.as_u32()) + 1);
++                        }
++                        _ => {}
++                    }
++                    Self::encode_provenance(tcx, prov, provenance);
+                     scalar_ptr_cpn.set_offset(offset.bits());
+                 }
+                 CV::ZeroSized => {
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -2130,10 +2130,16 @@
+       let open ScalarRd in
+       match s_cpn with
+       | Int scalar_int_cpn -> translate_scalar_int scalar_int_cpn ty loc
+-      | Ptr _ ->
++      | Ptr {provenance; offset} ->
+           match ty with
+           | Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) ->
+-            let expr = Ast.CallExpr (loc, "std::verifast::produce_const_ref", [pointee_ty], [], [], Static) in
++            let fn, args = match provenance.alloc with
++              | Static path when offset = Stdint.Uint64.zero && provenance.local_static_key <> Stdint.Uint64.zero ->
++                  let key = Big_int.big_int_of_string (Stdint.Uint64.to_string provenance.local_static_key) in
++                  "std::verifast::produce_local_static_ref",
++                  [Ast.LitPat (Ast.StringLit (loc, path)); Ast.LitPat (Ast.IntLit (loc, key, true, true, Ast.LLSuffix))]
++              | _ -> "std::verifast::produce_const_ref", [] in
++            let expr = Ast.CallExpr (loc, fn, [pointee_ty], [], args, Static) in
+             let expr = result_of_outcome loc expr in
+             Ok expr
+           | _ -> Ast.static_error loc "TODO: Scalar::Ptr with non-ref type" None

@@ -1,0 +1,10 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -10332,7 +10332,6 @@
+                 open_points_to(self);
+             } @*/
+             if old == 1 {
+-                acquire!(inner.weak);
+                 /*@ open [_]weak_receiver(k, t, receiver, value.ptr, h); @*/
+                 /*@ open [_]heap_payload_view::<T>(t, value.ptr.as_ptr() as pointer, heap_payload_site(h)); @*/
+                 /*@ match h {

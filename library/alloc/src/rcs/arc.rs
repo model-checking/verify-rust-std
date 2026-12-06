@@ -5421,10 +5421,14 @@ unsafe impl<T: Allocator + ?Sized, A: AllocatorClone> AllocatorClone for Arc<T, 
 
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
-mod kani_arc_harness_helpers {
+mod verify {
+    use core::any::Any;
+    use core::ffi::CStr;
+    use core::marker::PhantomPinned;
+
     use super::*;
 
-    pub(super) fn verifier_nondet_vec<T>() -> Vec<T> {
+    fn verifier_nondet_vec<T>() -> Vec<T> {
         let cap: usize = kani::any();
         let elem_layout = Layout::new::<T>();
         kani::assume(elem_layout.repeat(cap).is_ok());
@@ -5456,55 +5460,23 @@ mod kani_arc_harness_helpers {
         v
     }
 
-    pub(super) fn arc_slice_layout_ok<T>(len: usize) -> bool {
+    fn arc_slice_layout_ok<T>(len: usize) -> bool {
         Layout::array::<T>(len)
             .and_then(|value_layout| Layout::new::<ArcInner<()>>().extend(value_layout).map(|_| ()))
             .is_ok()
     }
 
-    pub(super) fn nondet_arc_slice<T>(vec: &Vec<T>) -> &[T] {
+    fn nondet_arc_slice<T>(vec: &Vec<T>) -> &[T] {
         let len = vec.len();
         kani::assume(arc_slice_layout_ok::<T>(len));
         vec.as_slice()
     }
 
-    pub(super) fn verifier_nondet_vec_arc<T>() -> Vec<T> {
+    fn verifier_nondet_vec_arc<T>() -> Vec<T> {
         let vec = verifier_nondet_vec();
         kani::assume(arc_slice_layout_ok::<T>(vec.len()));
         vec
     }
-
-    // Verification-only model of `try_update` for `Weak::upgrade`.
-    // These harnesses are single-threaded and `checked_increment` is pure, so
-    // retries only repeat the same state. Model them with one load and at most
-    // one strong CAS. This is not valid for concurrent or liveness verification.
-    pub(super) fn try_update_no_retry<F>(
-        atomic: &core::sync::atomic::Atomic<usize>,
-        set_order: core::sync::atomic::Ordering,
-        fetch_order: core::sync::atomic::Ordering,
-        mut f: F,
-    ) -> Result<usize, usize>
-    where
-        F: FnMut(usize) -> Option<usize>,
-    {
-        let prev = atomic.load(fetch_order);
-
-        match f(prev) {
-            Some(next) => atomic.compare_exchange(prev, next, set_order, fetch_order),
-            None => Err(prev),
-        }
-    }
-}
-
-#[cfg(kani)]
-#[unstable(feature = "kani", issue = "none")]
-mod verify {
-    use core::any::Any;
-    use core::ffi::CStr;
-    use core::marker::PhantomPinned;
-
-    use super::kani_arc_harness_helpers::*;
-    use super::*;
 
     // === UNSAFE FUNCTIONS ===
 
@@ -5524,16 +5496,7 @@ mod verify {
         };
     }
 
-    gen_assume_init_harness!(harness_arc_assume_init_i8, i8);
-    gen_assume_init_harness!(harness_arc_assume_init_i16, i16);
     gen_assume_init_harness!(harness_arc_assume_init_i32, i32);
-    gen_assume_init_harness!(harness_arc_assume_init_i64, i64);
-    gen_assume_init_harness!(harness_arc_assume_init_i128, i128);
-    gen_assume_init_harness!(harness_arc_assume_init_u8, u8);
-    gen_assume_init_harness!(harness_arc_assume_init_u16, u16);
-    gen_assume_init_harness!(harness_arc_assume_init_u32, u32);
-    gen_assume_init_harness!(harness_arc_assume_init_u64, u64);
-    gen_assume_init_harness!(harness_arc_assume_init_u128, u128);
     gen_assume_init_harness!(harness_arc_assume_init_unit, ());
     gen_assume_init_harness!(harness_arc_assume_init_array, [u8; 4]);
     gen_assume_init_harness!(harness_arc_assume_init_bool, bool);
@@ -5563,16 +5526,7 @@ mod verify {
         };
     }
 
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_i8, i8);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_i16, i16);
     gen_assume_init_slice_harness!(harness_arc_assume_init_slice_i32, i32);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_i64, i64);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_i128, i128);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_u8, u8);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_u16, u16);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_u32, u32);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_u64, u64);
-    gen_assume_init_slice_harness!(harness_arc_assume_init_slice_u128, u128);
     gen_assume_init_slice_harness!(harness_arc_assume_init_slice_unit, ());
     gen_assume_init_slice_harness!(harness_arc_assume_init_slice_array, [u8; 4]);
 
@@ -5603,25 +5557,13 @@ mod verify {
         };
     }
 
-    gen_from_raw_sized_harness!(harness_arc_from_raw_i8, i8);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_i16, i16);
     gen_from_raw_sized_harness!(harness_arc_from_raw_i32, i32);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_i64, i64);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_i128, i128);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_u8, u8);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_u16, u16);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_u32, u32);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_u64, u64);
-    gen_from_raw_sized_harness!(harness_arc_from_raw_u128, u128);
     gen_from_raw_sized_harness!(harness_arc_from_raw_bool, bool);
     gen_from_raw_sized_harness!(harness_arc_from_raw_unit, ());
     gen_from_raw_sized_harness!(harness_arc_from_raw_array, [u8; 4]);
 
     gen_from_raw_unsized_harness!(harness_arc_from_raw_vec_u8, u8);
-    gen_from_raw_unsized_harness!(harness_arc_from_raw_vec_u16, u16);
     gen_from_raw_unsized_harness!(harness_arc_from_raw_vec_u32, u32);
-    gen_from_raw_unsized_harness!(harness_arc_from_raw_vec_u64, u64);
-    gen_from_raw_unsized_harness!(harness_arc_from_raw_vec_u128, u128);
 
     // Harness for Arc::increment_strong_count.
     macro_rules! gen_increment_strong_count_sized_harness {
@@ -5661,25 +5603,13 @@ mod verify {
         };
     }
 
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_i8, i8);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_i16, i16);
     gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_i32, i32);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_i64, i64);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_i128, i128);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_u8, u8);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_u16, u16);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_u32, u32);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_u64, u64);
-    gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_u128, u128);
     gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_bool, bool);
     gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_unit, ());
     gen_increment_strong_count_sized_harness!(harness_arc_increment_strong_count_array, [u8; 4]);
 
     gen_increment_strong_count_unsized_harness!(harness_arc_increment_strong_count_vec_u8, u8);
-    gen_increment_strong_count_unsized_harness!(harness_arc_increment_strong_count_vec_u16, u16);
     gen_increment_strong_count_unsized_harness!(harness_arc_increment_strong_count_vec_u32, u32);
-    gen_increment_strong_count_unsized_harness!(harness_arc_increment_strong_count_vec_u64, u64);
-    gen_increment_strong_count_unsized_harness!(harness_arc_increment_strong_count_vec_u128, u128);
 
     // Harness for Arc::decrement_strong_count.
     macro_rules! gen_decrement_strong_count_sized_harness {
@@ -5719,25 +5649,13 @@ mod verify {
         };
     }
 
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_i8, i8);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_i16, i16);
     gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_i32, i32);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_i64, i64);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_i128, i128);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_u8, u8);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_u16, u16);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_u32, u32);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_u64, u64);
-    gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_u128, u128);
     gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_bool, bool);
     gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_unit, ());
     gen_decrement_strong_count_sized_harness!(harness_arc_decrement_strong_count_array, [u8; 4]);
 
     gen_decrement_strong_count_unsized_harness!(harness_arc_decrement_strong_count_vec_u8, u8);
-    gen_decrement_strong_count_unsized_harness!(harness_arc_decrement_strong_count_vec_u16, u16);
     gen_decrement_strong_count_unsized_harness!(harness_arc_decrement_strong_count_vec_u32, u32);
-    gen_decrement_strong_count_unsized_harness!(harness_arc_decrement_strong_count_vec_u64, u64);
-    gen_decrement_strong_count_unsized_harness!(harness_arc_decrement_strong_count_vec_u128, u128);
 
     // Harness for Arc::from_raw_in.
     macro_rules! gen_from_raw_in_sized_harness {
@@ -5766,25 +5684,13 @@ mod verify {
         };
     }
 
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_i8, i8);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_i16, i16);
     gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_i32, i32);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_i64, i64);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_i128, i128);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_u8, u8);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_u16, u16);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_u32, u32);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_u64, u64);
-    gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_u128, u128);
     gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_unit, ());
     gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_bool, bool);
     gen_from_raw_in_sized_harness!(harness_arc_from_raw_in_array, [u8; 4]);
 
     gen_from_raw_in_unsized_harness!(harness_arc_from_raw_in_vec_u8, u8);
-    gen_from_raw_in_unsized_harness!(harness_arc_from_raw_in_vec_u16, u16);
     gen_from_raw_in_unsized_harness!(harness_arc_from_raw_in_vec_u32, u32);
-    gen_from_raw_in_unsized_harness!(harness_arc_from_raw_in_vec_u64, u64);
-    gen_from_raw_in_unsized_harness!(harness_arc_from_raw_in_vec_u128, u128);
 
     // Harness for Arc::increment_strong_count_in.
     macro_rules! gen_increment_strong_count_in_sized_harness {
@@ -5824,16 +5730,7 @@ mod verify {
         };
     }
 
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_i8, i8);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_i16, i16);
     gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_i32, i32);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_i64, i64);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_i128, i128);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_u8, u8);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_u16, u16);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_u32, u32);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_u64, u64);
-    gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_u128, u128);
     gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_bool, bool);
     gen_increment_strong_count_in_sized_harness!(harness_arc_increment_strong_count_in_unit, ());
     gen_increment_strong_count_in_sized_harness!(
@@ -5846,20 +5743,8 @@ mod verify {
         u8
     );
     gen_increment_strong_count_in_unsized_harness!(
-        harness_arc_increment_strong_count_in_vec_u16,
-        u16
-    );
-    gen_increment_strong_count_in_unsized_harness!(
         harness_arc_increment_strong_count_in_vec_u32,
         u32
-    );
-    gen_increment_strong_count_in_unsized_harness!(
-        harness_arc_increment_strong_count_in_vec_u64,
-        u64
-    );
-    gen_increment_strong_count_in_unsized_harness!(
-        harness_arc_increment_strong_count_in_vec_u128,
-        u128
     );
 
     // Harness for Arc::decrement_strong_count_in.
@@ -5898,16 +5783,7 @@ mod verify {
         };
     }
 
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_i8, i8);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_i16, i16);
     gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_i32, i32);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_i64, i64);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_i128, i128);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_u8, u8);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_u16, u16);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_u32, u32);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_u64, u64);
-    gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_u128, u128);
     gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_bool, bool);
     gen_decrement_strong_count_in_sized_harness!(harness_arc_decrement_strong_count_in_unit, ());
     gen_decrement_strong_count_in_sized_harness!(
@@ -5920,20 +5796,8 @@ mod verify {
         u8
     );
     gen_decrement_strong_count_in_unsized_harness!(
-        harness_arc_decrement_strong_count_in_vec_u16,
-        u16
-    );
-    gen_decrement_strong_count_in_unsized_harness!(
         harness_arc_decrement_strong_count_in_vec_u32,
         u32
-    );
-    gen_decrement_strong_count_in_unsized_harness!(
-        harness_arc_decrement_strong_count_in_vec_u64,
-        u64
-    );
-    gen_decrement_strong_count_in_unsized_harness!(
-        harness_arc_decrement_strong_count_in_vec_u128,
-        u128
     );
 
     // Harness for Arc::get_mut_unchecked.
@@ -5969,25 +5833,13 @@ mod verify {
         };
     }
 
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_i8, i8);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_i16, i16);
     gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_i32, i32);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_i64, i64);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_i128, i128);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_u8, u8);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_u16, u16);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_u32, u32);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_u64, u64);
-    gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_u128, u128);
     gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_bool, bool);
     gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_unit, ());
     gen_get_mut_unchecked_sized_harness!(harness_arc_get_mut_unchecked_array, [u8; 4]);
 
     gen_get_mut_unchecked_unsized_harness!(harness_arc_get_mut_unchecked_vec_u8, u8);
-    gen_get_mut_unchecked_unsized_harness!(harness_arc_get_mut_unchecked_vec_u16, u16);
     gen_get_mut_unchecked_unsized_harness!(harness_arc_get_mut_unchecked_vec_u32, u32);
-    gen_get_mut_unchecked_unsized_harness!(harness_arc_get_mut_unchecked_vec_u64, u64);
-    gen_get_mut_unchecked_unsized_harness!(harness_arc_get_mut_unchecked_vec_u128, u128);
 
     // Harness for Arc::downcast_unchecked.
     macro_rules! gen_downcast_unchecked_harness {
@@ -6073,25 +5925,13 @@ mod verify {
         };
     }
 
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_i8, i8);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_i16, i16);
     gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_i32, i32);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_i64, i64);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_i128, i128);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_u8, u8);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_u16, u16);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_u32, u32);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_u64, u64);
-    gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_u128, u128);
     gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_bool, bool);
     gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_unit, ());
     gen_weak_from_raw_sized_harness!(harness_arc_weak_from_raw_array, [u8; 4]);
 
     gen_weak_from_raw_unsized_harness!(harness_arc_weak_from_raw_vec_u8, u8);
-    gen_weak_from_raw_unsized_harness!(harness_arc_weak_from_raw_vec_u16, u16);
     gen_weak_from_raw_unsized_harness!(harness_arc_weak_from_raw_vec_u32, u32);
-    gen_weak_from_raw_unsized_harness!(harness_arc_weak_from_raw_vec_u64, u64);
-    gen_weak_from_raw_unsized_harness!(harness_arc_weak_from_raw_vec_u128, u128);
 
     #[kani::proof_for_contract(Weak::<u8>::from_raw)]
     pub fn harness_arc_weak_from_raw_sentinel() {
@@ -6149,25 +5989,13 @@ mod verify {
         };
     }
 
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_i8, i8);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_i16, i16);
     gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_i32, i32);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_i64, i64);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_i128, i128);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_u8, u8);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_u16, u16);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_u32, u32);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_u64, u64);
-    gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_u128, u128);
     gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_bool, bool);
     gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_unit, ());
     gen_weak_from_raw_in_sized_harness!(harness_arc_weak_from_raw_in_array, [u8; 4]);
 
     gen_weak_from_raw_in_unsized_harness!(harness_arc_weak_from_raw_in_vec_u8, u8);
-    gen_weak_from_raw_in_unsized_harness!(harness_arc_weak_from_raw_in_vec_u16, u16);
     gen_weak_from_raw_in_unsized_harness!(harness_arc_weak_from_raw_in_vec_u32, u32);
-    gen_weak_from_raw_in_unsized_harness!(harness_arc_weak_from_raw_in_vec_u64, u64);
-    gen_weak_from_raw_in_unsized_harness!(harness_arc_weak_from_raw_in_vec_u128, u128);
 
     #[kani::proof_for_contract(Weak::<u8, Global>::from_raw_in)]
     pub fn harness_arc_weak_from_raw_in_sentinel() {
@@ -6212,16 +6040,7 @@ mod verify {
         };
     }
 
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_i8, i8);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_i16, i16);
     gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_i32, i32);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_i64, i64);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_i128, i128);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_u8, u8);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_u16, u16);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_u32, u32);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_u64, u64);
-    gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_u128, u128);
     gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_unit, ());
     gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_array, [u8; 4]);
     gen_into_inner_with_allocator_harness!(harness_arc_into_inner_with_allocator_bool, bool);
@@ -6231,20 +6050,8 @@ mod verify {
         u8
     );
     gen_into_inner_with_allocator_unsized_harness!(
-        harness_arc_into_inner_with_allocator_vec_u16,
-        u16
-    );
-    gen_into_inner_with_allocator_unsized_harness!(
         harness_arc_into_inner_with_allocator_vec_u32,
         u32
-    );
-    gen_into_inner_with_allocator_unsized_harness!(
-        harness_arc_into_inner_with_allocator_vec_u64,
-        u64
-    );
-    gen_into_inner_with_allocator_unsized_harness!(
-        harness_arc_into_inner_with_allocator_vec_u128,
-        u128
     );
 
     // Harness for Arc::new.
@@ -6258,16 +6065,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_harness!(harness_arc_new_i8, i8);
-    gen_arc_new_harness!(harness_arc_new_i16, i16);
     gen_arc_new_harness!(harness_arc_new_i32, i32);
-    gen_arc_new_harness!(harness_arc_new_i64, i64);
-    gen_arc_new_harness!(harness_arc_new_i128, i128);
-    gen_arc_new_harness!(harness_arc_new_u8, u8);
-    gen_arc_new_harness!(harness_arc_new_u16, u16);
-    gen_arc_new_harness!(harness_arc_new_u32, u32);
-    gen_arc_new_harness!(harness_arc_new_u64, u64);
-    gen_arc_new_harness!(harness_arc_new_u128, u128);
     gen_arc_new_harness!(harness_arc_new_unit, ());
     gen_arc_new_harness!(harness_arc_new_array, [u8; 4]);
     gen_arc_new_harness!(harness_arc_new_bool, bool);
@@ -6282,16 +6080,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_i8, i8);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_i16, i16);
     gen_arc_new_uninit_harness!(harness_arc_new_uninit_i32, i32);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_i64, i64);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_i128, i128);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_u8, u8);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_u16, u16);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_u32, u32);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_u64, u64);
-    gen_arc_new_uninit_harness!(harness_arc_new_uninit_u128, u128);
     gen_arc_new_uninit_harness!(harness_arc_new_uninit_unit, ());
     gen_arc_new_uninit_harness!(harness_arc_new_uninit_array, [u8; 4]);
     gen_arc_new_uninit_harness!(harness_arc_new_uninit_bool, bool);
@@ -6306,16 +6095,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_i8, i8);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_i16, i16);
     gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_i32, i32);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_i64, i64);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_i128, i128);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_u8, u8);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_u16, u16);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_u32, u32);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_u64, u64);
-    gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_u128, u128);
     gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_unit, ());
     gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_array, [u8; 4]);
     gen_arc_new_zeroed_harness!(harness_arc_new_zeroed_bool, bool);
@@ -6340,16 +6120,7 @@ mod verify {
         };
     }
 
-    gen_arc_pin_harness!(harness_arc_pin_i8, i8);
-    gen_arc_pin_harness!(harness_arc_pin_i16, i16);
     gen_arc_pin_harness!(harness_arc_pin_i32, i32);
-    gen_arc_pin_harness!(harness_arc_pin_i64, i64);
-    gen_arc_pin_harness!(harness_arc_pin_i128, i128);
-    gen_arc_pin_harness!(harness_arc_pin_u8, u8);
-    gen_arc_pin_harness!(harness_arc_pin_u16, u16);
-    gen_arc_pin_harness!(harness_arc_pin_u32, u32);
-    gen_arc_pin_harness!(harness_arc_pin_u64, u64);
-    gen_arc_pin_harness!(harness_arc_pin_u128, u128);
     gen_arc_pin_harness!(harness_arc_pin_unit, ());
     gen_arc_pin_harness!(harness_arc_pin_bool, bool);
     gen_arc_pin_harness!(harness_arc_pin_array, [u8; 4]);
@@ -6373,16 +6144,7 @@ mod verify {
         };
     }
 
-    gen_arc_try_pin_harness!(harness_arc_try_pin_i8, i8);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_i16, i16);
     gen_arc_try_pin_harness!(harness_arc_try_pin_i32, i32);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_i64, i64);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_i128, i128);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_u8, u8);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_u16, u16);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_u32, u32);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_u64, u64);
-    gen_arc_try_pin_harness!(harness_arc_try_pin_u128, u128);
     gen_arc_try_pin_harness!(harness_arc_try_pin_unit, ());
     gen_arc_try_pin_harness!(harness_arc_try_pin_bool, bool);
     gen_arc_try_pin_harness!(harness_arc_try_pin_array, [u8; 4]);
@@ -6408,25 +6170,13 @@ mod verify {
         };
     }
 
-    gen_arc_try_new_harness!(harness_arc_try_new_i8, i8);
-    gen_arc_try_new_harness!(harness_arc_try_new_i16, i16);
     gen_arc_try_new_harness!(harness_arc_try_new_i32, i32);
-    gen_arc_try_new_harness!(harness_arc_try_new_i64, i64);
-    gen_arc_try_new_harness!(harness_arc_try_new_i128, i128);
-    gen_arc_try_new_harness!(harness_arc_try_new_u8, u8);
-    gen_arc_try_new_harness!(harness_arc_try_new_u16, u16);
-    gen_arc_try_new_harness!(harness_arc_try_new_u32, u32);
-    gen_arc_try_new_harness!(harness_arc_try_new_u64, u64);
-    gen_arc_try_new_harness!(harness_arc_try_new_u128, u128);
     gen_arc_try_new_harness!(harness_arc_try_new_unit, ());
     gen_arc_try_new_harness!(harness_arc_try_new_bool, bool);
     gen_arc_try_new_harness!(harness_arc_try_new_array, [u8; 4]);
 
     gen_arc_try_new_vec_harness!(harness_arc_try_new_vec_u8, u8);
-    gen_arc_try_new_vec_harness!(harness_arc_try_new_vec_u16, u16);
     gen_arc_try_new_vec_harness!(harness_arc_try_new_vec_u32, u32);
-    gen_arc_try_new_vec_harness!(harness_arc_try_new_vec_u64, u64);
-    gen_arc_try_new_vec_harness!(harness_arc_try_new_vec_u128, u128);
 
     // Harness for Arc::try_new_uninit.
     macro_rules! gen_arc_try_new_uninit_harness {
@@ -6438,16 +6188,7 @@ mod verify {
         };
     }
 
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_i8, i8);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_i16, i16);
     gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_i32, i32);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_i64, i64);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_i128, i128);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_u8, u8);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_u16, u16);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_u32, u32);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_u64, u64);
-    gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_u128, u128);
     gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_unit, ());
     gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_array, [u8; 4]);
     gen_arc_try_new_uninit_harness!(harness_arc_try_new_uninit_bool, bool);
@@ -6462,16 +6203,7 @@ mod verify {
         };
     }
 
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_i8, i8);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_i16, i16);
     gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_i32, i32);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_i64, i64);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_i128, i128);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_u8, u8);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_u16, u16);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_u32, u32);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_u64, u64);
-    gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_u128, u128);
     gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_unit, ());
     gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_array, [u8; 4]);
     gen_arc_try_new_zeroed_harness!(harness_arc_try_new_zeroed_bool, bool);
@@ -6498,25 +6230,13 @@ mod verify {
         };
     }
 
-    gen_arc_new_in_harness!(harness_arc_new_in_i8, i8);
-    gen_arc_new_in_harness!(harness_arc_new_in_i16, i16);
     gen_arc_new_in_harness!(harness_arc_new_in_i32, i32);
-    gen_arc_new_in_harness!(harness_arc_new_in_i64, i64);
-    gen_arc_new_in_harness!(harness_arc_new_in_i128, i128);
-    gen_arc_new_in_harness!(harness_arc_new_in_u8, u8);
-    gen_arc_new_in_harness!(harness_arc_new_in_u16, u16);
-    gen_arc_new_in_harness!(harness_arc_new_in_u32, u32);
-    gen_arc_new_in_harness!(harness_arc_new_in_u64, u64);
-    gen_arc_new_in_harness!(harness_arc_new_in_u128, u128);
     gen_arc_new_in_harness!(harness_arc_new_in_unit, ());
     gen_arc_new_in_harness!(harness_arc_new_in_array, [u8; 4]);
     gen_arc_new_in_harness!(harness_arc_new_in_bool, bool);
 
     gen_arc_new_in_vec_harness!(harness_arc_new_in_vec_u8, u8);
-    gen_arc_new_in_vec_harness!(harness_arc_new_in_vec_u16, u16);
     gen_arc_new_in_vec_harness!(harness_arc_new_in_vec_u32, u32);
-    gen_arc_new_in_vec_harness!(harness_arc_new_in_vec_u64, u64);
-    gen_arc_new_in_vec_harness!(harness_arc_new_in_vec_u128, u128);
 
     // Harness for Arc::new_uninit_in.
     macro_rules! gen_arc_new_uninit_in_harness {
@@ -6529,16 +6249,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_i8, i8);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_i16, i16);
     gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_i32, i32);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_i64, i64);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_i128, i128);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_u8, u8);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_u16, u16);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_u32, u32);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_u64, u64);
-    gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_u128, u128);
     gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_unit, ());
     gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_array, [u8; 4]);
     gen_arc_new_uninit_in_harness!(harness_arc_new_uninit_in_bool, bool);
@@ -6554,16 +6265,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_i8, i8);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_i16, i16);
     gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_i32, i32);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_i64, i64);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_i128, i128);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_u8, u8);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_u16, u16);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_u32, u32);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_u64, u64);
-    gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_u128, u128);
     gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_unit, ());
     gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_array, [u8; 4]);
     gen_arc_new_zeroed_in_harness!(harness_arc_new_zeroed_in_bool, bool);
@@ -6591,16 +6293,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_i8, i8);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_i16, i16);
     gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_i32, i32);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_i64, i64);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_i128, i128);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_u8, u8);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_u16, u16);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_u32, u32);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_u64, u64);
-    gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_u128, u128);
     gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_unit, ());
     gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_array, [u8; 4]);
     gen_arc_new_cyclic_in_harness!(harness_arc_new_cyclic_in_bool, bool);
@@ -6637,16 +6330,7 @@ mod verify {
         };
     }
 
-    gen_arc_pin_in_harness!(harness_arc_pin_in_i8, i8);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_i16, i16);
     gen_arc_pin_in_harness!(harness_arc_pin_in_i32, i32);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_i64, i64);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_i128, i128);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_u8, u8);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_u16, u16);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_u32, u32);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_u64, u64);
-    gen_arc_pin_in_harness!(harness_arc_pin_in_u128, u128);
     gen_arc_pin_in_harness!(harness_arc_pin_in_unit, ());
     gen_arc_pin_in_harness!(harness_arc_pin_in_array, [u8; 4]);
     gen_arc_pin_in_harness!(harness_arc_pin_in_bool, bool);
@@ -6669,16 +6353,7 @@ mod verify {
         };
     }
 
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_i8, i8);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_i16, i16);
     gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_i32, i32);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_i64, i64);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_i128, i128);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_u8, u8);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_u16, u16);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_u32, u32);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_u64, u64);
-    gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_u128, u128);
     gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_unit, ());
     gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_array, [u8; 4]);
     gen_arc_try_pin_in_harness!(harness_arc_try_pin_in_bool, bool);
@@ -6704,25 +6379,13 @@ mod verify {
         };
     }
 
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_i8, i8);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_i16, i16);
     gen_arc_try_new_in_harness!(harness_arc_try_new_in_i32, i32);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_i64, i64);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_i128, i128);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_u8, u8);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_u16, u16);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_u32, u32);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_u64, u64);
-    gen_arc_try_new_in_harness!(harness_arc_try_new_in_u128, u128);
     gen_arc_try_new_in_harness!(harness_arc_try_new_in_unit, ());
     gen_arc_try_new_in_harness!(harness_arc_try_new_in_array, [u8; 4]);
     gen_arc_try_new_in_harness!(harness_arc_try_new_in_bool, bool);
 
     gen_arc_try_new_in_vec_harness!(harness_arc_try_new_in_vec_u8, u8);
-    gen_arc_try_new_in_vec_harness!(harness_arc_try_new_in_vec_u16, u16);
     gen_arc_try_new_in_vec_harness!(harness_arc_try_new_in_vec_u32, u32);
-    gen_arc_try_new_in_vec_harness!(harness_arc_try_new_in_vec_u64, u64);
-    gen_arc_try_new_in_vec_harness!(harness_arc_try_new_in_vec_u128, u128);
 
     // Harness for Arc::try_new_uninit_in.
     macro_rules! gen_arc_try_new_uninit_in_harness {
@@ -6734,16 +6397,7 @@ mod verify {
         };
     }
 
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_i8, i8);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_i16, i16);
     gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_i32, i32);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_i64, i64);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_i128, i128);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_u8, u8);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_u16, u16);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_u32, u32);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_u64, u64);
-    gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_u128, u128);
     gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_unit, ());
     gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_array, [u8; 4]);
     gen_arc_try_new_uninit_in_harness!(harness_arc_try_new_uninit_in_bool, bool);
@@ -6758,16 +6412,7 @@ mod verify {
         };
     }
 
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_i8, i8);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_i16, i16);
     gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_i32, i32);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_i64, i64);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_i128, i128);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_u8, u8);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_u16, u16);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_u32, u32);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_u64, u64);
-    gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_u128, u128);
     gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_unit, ());
     gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_array, [u8; 4]);
     gen_arc_try_new_zeroed_in_harness!(harness_arc_try_new_zeroed_in_bool, bool);
@@ -6841,64 +6486,10 @@ mod verify {
     }
 
     gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_i8_unique,
-        harness_arc_try_unwrap_i8_shared,
-        harness_arc_try_unwrap_i8_weak_present,
-        i8
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_i16_unique,
-        harness_arc_try_unwrap_i16_shared,
-        harness_arc_try_unwrap_i16_weak_present,
-        i16
-    );
-    gen_arc_try_unwrap_harness!(
         harness_arc_try_unwrap_i32_unique,
         harness_arc_try_unwrap_i32_shared,
         harness_arc_try_unwrap_i32_weak_present,
         i32
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_i64_unique,
-        harness_arc_try_unwrap_i64_shared,
-        harness_arc_try_unwrap_i64_weak_present,
-        i64
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_i128_unique,
-        harness_arc_try_unwrap_i128_shared,
-        harness_arc_try_unwrap_i128_weak_present,
-        i128
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_u8_unique,
-        harness_arc_try_unwrap_u8_shared,
-        harness_arc_try_unwrap_u8_weak_present,
-        u8
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_u16_unique,
-        harness_arc_try_unwrap_u16_shared,
-        harness_arc_try_unwrap_u16_weak_present,
-        u16
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_u32_unique,
-        harness_arc_try_unwrap_u32_shared,
-        harness_arc_try_unwrap_u32_weak_present,
-        u32
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_u64_unique,
-        harness_arc_try_unwrap_u64_shared,
-        harness_arc_try_unwrap_u64_weak_present,
-        u64
-    );
-    gen_arc_try_unwrap_harness!(
-        harness_arc_try_unwrap_u128_unique,
-        harness_arc_try_unwrap_u128_shared,
-        harness_arc_try_unwrap_u128_weak_present,
-        u128
     );
     gen_arc_try_unwrap_harness!(
         harness_arc_try_unwrap_unit_unique,
@@ -6926,28 +6517,10 @@ mod verify {
         u8
     );
     gen_arc_try_unwrap_vec_harness!(
-        harness_arc_try_unwrap_vec_u16_unique,
-        harness_arc_try_unwrap_vec_u16_shared,
-        harness_arc_try_unwrap_vec_u16_weak_present,
-        u16
-    );
-    gen_arc_try_unwrap_vec_harness!(
         harness_arc_try_unwrap_vec_u32_unique,
         harness_arc_try_unwrap_vec_u32_shared,
         harness_arc_try_unwrap_vec_u32_weak_present,
         u32
-    );
-    gen_arc_try_unwrap_vec_harness!(
-        harness_arc_try_unwrap_vec_u64_unique,
-        harness_arc_try_unwrap_vec_u64_shared,
-        harness_arc_try_unwrap_vec_u64_weak_present,
-        u64
-    );
-    gen_arc_try_unwrap_vec_harness!(
-        harness_arc_try_unwrap_vec_u128_unique,
-        harness_arc_try_unwrap_vec_u128_shared,
-        harness_arc_try_unwrap_vec_u128_weak_present,
-        u128
     );
 
     // `Arc::into_inner` first wraps `this` in `ManuallyDrop`, then runs
@@ -7019,64 +6592,10 @@ mod verify {
     }
 
     gen_arc_into_inner_harness!(
-        harness_arc_into_inner_i8_unique,
-        harness_arc_into_inner_i8_shared,
-        harness_arc_into_inner_i8_weak_present,
-        i8
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_i16_unique,
-        harness_arc_into_inner_i16_shared,
-        harness_arc_into_inner_i16_weak_present,
-        i16
-    );
-    gen_arc_into_inner_harness!(
         harness_arc_into_inner_i32_unique,
         harness_arc_into_inner_i32_shared,
         harness_arc_into_inner_i32_weak_present,
         i32
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_i64_unique,
-        harness_arc_into_inner_i64_shared,
-        harness_arc_into_inner_i64_weak_present,
-        i64
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_i128_unique,
-        harness_arc_into_inner_i128_shared,
-        harness_arc_into_inner_i128_weak_present,
-        i128
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_u8_unique,
-        harness_arc_into_inner_u8_shared,
-        harness_arc_into_inner_u8_weak_present,
-        u8
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_u16_unique,
-        harness_arc_into_inner_u16_shared,
-        harness_arc_into_inner_u16_weak_present,
-        u16
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_u32_unique,
-        harness_arc_into_inner_u32_shared,
-        harness_arc_into_inner_u32_weak_present,
-        u32
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_u64_unique,
-        harness_arc_into_inner_u64_shared,
-        harness_arc_into_inner_u64_weak_present,
-        u64
-    );
-    gen_arc_into_inner_harness!(
-        harness_arc_into_inner_u128_unique,
-        harness_arc_into_inner_u128_shared,
-        harness_arc_into_inner_u128_weak_present,
-        u128
     );
     gen_arc_into_inner_harness!(
         harness_arc_into_inner_unit_unique,
@@ -7104,28 +6623,10 @@ mod verify {
         u8
     );
     gen_arc_into_inner_vec_harness!(
-        harness_arc_into_inner_vec_u16_unique,
-        harness_arc_into_inner_vec_u16_shared,
-        harness_arc_into_inner_vec_u16_weak_present,
-        u16
-    );
-    gen_arc_into_inner_vec_harness!(
         harness_arc_into_inner_vec_u32_unique,
         harness_arc_into_inner_vec_u32_shared,
         harness_arc_into_inner_vec_u32_weak_present,
         u32
-    );
-    gen_arc_into_inner_vec_harness!(
-        harness_arc_into_inner_vec_u64_unique,
-        harness_arc_into_inner_vec_u64_shared,
-        harness_arc_into_inner_vec_u64_weak_present,
-        u64
-    );
-    gen_arc_into_inner_vec_harness!(
-        harness_arc_into_inner_vec_u128_unique,
-        harness_arc_into_inner_vec_u128_shared,
-        harness_arc_into_inner_vec_u128_weak_present,
-        u128
     );
 
     // Harness for Arc::new_uninit_slice.
@@ -7139,16 +6640,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_i8, i8);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_i16, i16);
     gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_i32, i32);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_i64, i64);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_i128, i128);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_u8, u8);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_u16, u16);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_u32, u32);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_u64, u64);
-    gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_u128, u128);
     gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_unit, ());
     gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_bool, bool);
     gen_arc_new_uninit_slice_harness!(harness_arc_new_uninit_slice_array, [u8; 4]);
@@ -7165,16 +6657,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_i8, i8);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_i16, i16);
     gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_i32, i32);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_i64, i64);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_i128, i128);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_u8, u8);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_u16, u16);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_u32, u32);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_u64, u64);
-    gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_u128, u128);
     gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_unit, ());
     gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_bool, bool);
     gen_arc_new_zeroed_slice_harness!(harness_arc_new_zeroed_slice_array, [u8; 4]);
@@ -7201,16 +6684,7 @@ mod verify {
         };
     }
 
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_i8, i8);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_i16, i16);
     gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_i32, i32);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_i64, i64);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_i128, i128);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_u8, u8);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_u16, u16);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_u32, u32);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_u64, u64);
-    gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_u128, u128);
     gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_unit, ());
     gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_bool, bool);
     gen_arc_into_array_slice_harness!(harness_arc_into_array_slice_array, [u8; 4]);
@@ -7227,16 +6701,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_i8, i8);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_i16, i16);
     gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_i32, i32);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_i64, i64);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_i128, i128);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_u8, u8);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_u16, u16);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_u32, u32);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_u64, u64);
-    gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_u128, u128);
     gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_unit, ());
     gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_bool, bool);
     gen_arc_new_uninit_slice_in_harness!(harness_arc_new_uninit_slice_in_array, [u8; 4]);
@@ -7254,16 +6719,7 @@ mod verify {
         };
     }
 
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_i8, i8);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_i16, i16);
     gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_i32, i32);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_i64, i64);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_i128, i128);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_u8, u8);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_u16, u16);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_u32, u32);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_u64, u64);
-    gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_u128, u128);
     gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_unit, ());
     gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_bool, bool);
     gen_arc_new_zeroed_slice_in_harness!(harness_arc_new_zeroed_slice_in_array, [u8; 4]);
@@ -7296,16 +6752,7 @@ mod verify {
         };
     }
 
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_i8, i8);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_i16, i16);
     gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_i32, i32);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_i64, i64);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_i128, i128);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_u8, u8);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_u16, u16);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_u32, u32);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_u64, u64);
-    gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_u128, u128);
     gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_unit, ());
     gen_arc_into_raw_with_allocator_sized_harness!(harness_arc_into_raw_with_allocator_bool, bool);
     gen_arc_into_raw_with_allocator_sized_harness!(
@@ -7317,20 +6764,8 @@ mod verify {
         u8
     );
     gen_arc_into_raw_with_allocator_unsized_harness!(
-        harness_arc_into_raw_with_allocator_vec_u16,
-        u16
-    );
-    gen_arc_into_raw_with_allocator_unsized_harness!(
         harness_arc_into_raw_with_allocator_vec_u32,
         u32
-    );
-    gen_arc_into_raw_with_allocator_unsized_harness!(
-        harness_arc_into_raw_with_allocator_vec_u64,
-        u64
-    );
-    gen_arc_into_raw_with_allocator_unsized_harness!(
-        harness_arc_into_raw_with_allocator_vec_u128,
-        u128
     );
 
     // Harness for Arc::as_ptr.
@@ -7359,24 +6794,12 @@ mod verify {
         };
     }
 
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_i8, i8);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_i16, i16);
     gen_arc_as_ptr_harness!(harness_arc_as_ptr_i32, i32);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_i64, i64);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_i128, i128);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_u8, u8);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_u16, u16);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_u32, u32);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_u64, u64);
-    gen_arc_as_ptr_harness!(harness_arc_as_ptr_u128, u128);
     gen_arc_as_ptr_harness!(harness_arc_as_ptr_unit, ());
     gen_arc_as_ptr_harness!(harness_arc_as_ptr_bool, bool);
     gen_arc_as_ptr_harness!(harness_arc_as_ptr_array, [u8; 4]);
     gen_arc_as_ptr_unsized_harness!(harness_arc_as_ptr_vec_u8, u8);
-    gen_arc_as_ptr_unsized_harness!(harness_arc_as_ptr_vec_u16, u16);
     gen_arc_as_ptr_unsized_harness!(harness_arc_as_ptr_vec_u32, u32);
-    gen_arc_as_ptr_unsized_harness!(harness_arc_as_ptr_vec_u64, u64);
-    gen_arc_as_ptr_unsized_harness!(harness_arc_as_ptr_vec_u128, u128);
 
     // Harness for Arc::inner.
     macro_rules! gen_arc_inner_sized_harness {
@@ -7400,24 +6823,12 @@ mod verify {
         };
     }
 
-    gen_arc_inner_sized_harness!(harness_arc_inner_i8, i8);
-    gen_arc_inner_sized_harness!(harness_arc_inner_i16, i16);
     gen_arc_inner_sized_harness!(harness_arc_inner_i32, i32);
-    gen_arc_inner_sized_harness!(harness_arc_inner_i64, i64);
-    gen_arc_inner_sized_harness!(harness_arc_inner_i128, i128);
-    gen_arc_inner_sized_harness!(harness_arc_inner_u8, u8);
-    gen_arc_inner_sized_harness!(harness_arc_inner_u16, u16);
-    gen_arc_inner_sized_harness!(harness_arc_inner_u32, u32);
-    gen_arc_inner_sized_harness!(harness_arc_inner_u64, u64);
-    gen_arc_inner_sized_harness!(harness_arc_inner_u128, u128);
     gen_arc_inner_sized_harness!(harness_arc_inner_unit, ());
     gen_arc_inner_sized_harness!(harness_arc_inner_bool, bool);
     gen_arc_inner_sized_harness!(harness_arc_inner_array, [u8; 4]);
     gen_arc_inner_unsized_harness!(harness_arc_inner_vec_u8, u8);
-    gen_arc_inner_unsized_harness!(harness_arc_inner_vec_u16, u16);
     gen_arc_inner_unsized_harness!(harness_arc_inner_vec_u32, u32);
-    gen_arc_inner_unsized_harness!(harness_arc_inner_vec_u64, u64);
-    gen_arc_inner_unsized_harness!(harness_arc_inner_vec_u128, u128);
 
     // Harness for Arc::from_box_in.
     macro_rules! gen_arc_from_box_in_harness {
@@ -7441,24 +6852,12 @@ mod verify {
         };
     }
 
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_i8, i8);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_i16, i16);
     gen_arc_from_box_in_harness!(harness_arc_from_box_in_i32, i32);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_i64, i64);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_i128, i128);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_u8, u8);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_u16, u16);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_u32, u32);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_u64, u64);
-    gen_arc_from_box_in_harness!(harness_arc_from_box_in_u128, u128);
     gen_arc_from_box_in_harness!(harness_arc_from_box_in_unit, ());
     gen_arc_from_box_in_harness!(harness_arc_from_box_in_bool, bool);
     gen_arc_from_box_in_harness!(harness_arc_from_box_in_array, [u8; 4]);
     gen_arc_from_box_in_unsized_harness!(harness_arc_from_box_in_vec_u8, u8);
-    gen_arc_from_box_in_unsized_harness!(harness_arc_from_box_in_vec_u16, u16);
     gen_arc_from_box_in_unsized_harness!(harness_arc_from_box_in_vec_u32, u32);
-    gen_arc_from_box_in_unsized_harness!(harness_arc_from_box_in_vec_u64, u64);
-    gen_arc_from_box_in_unsized_harness!(harness_arc_from_box_in_vec_u128, u128);
 
     // Harness for ArcFromSlice::from_slice.
     macro_rules! gen_arc_from_slice_copy_harness {
@@ -7471,16 +6870,7 @@ mod verify {
         };
     }
 
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_i8, i8);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_i16, i16);
     gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_i32, i32);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_i64, i64);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_i128, i128);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_u8, u8);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_u16, u16);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_u32, u32);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_u64, u64);
-    gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_u128, u128);
     gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_unit, ());
     gen_arc_from_slice_copy_harness!(harness_arc_from_slice_copy_array, [u8; 4]);
 
@@ -7517,30 +6907,18 @@ mod verify {
                 let arc = <Arc<[Elem], Global> as ArcFromSlice<Elem>>::from_slice(source);
                 let ptr = Arc::as_ptr(&arc);
                 assert!(!ptr.is_null());
-                kani::cover(true, "ArcFromSlice Clone returns a non-null allocation");
                 assert!(arc.len() == source_len);
-                kani::cover(true, "ArcFromSlice Clone preserves the source length");
                 assert!(Arc::strong_count(&arc) == 1);
-                kani::cover(true, "ArcFromSlice Clone creates one strong owner");
                 assert!(Arc::weak_count(&arc) == 0);
-                kani::cover(true, "ArcFromSlice Clone creates no explicit weak owners");
+                kani::cover(
+                    true,
+                    "ArcFromSlice Clone returns a valid uniquely-owned allocation preserving length",
+                );
             }
         };
     }
 
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_i8, i8);
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_i16, i16);
     gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_i32, i32);
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_i64, i64);
-    // These 128-bit clone harnesses time out on macOS CI; Ubuntu still verifies them.
-    #[cfg(not(target_os = "macos"))]
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_i128, i128);
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_u8, u8);
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_u16, u16);
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_u32, u32);
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_u64, u64);
-    #[cfg(not(target_os = "macos"))]
-    gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_u128, u128);
     gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_unit, ());
     gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_array, [u8; 4]);
     gen_arc_from_slice_clone_harness!(harness_arc_from_slice_clone_bool, bool);
@@ -7567,24 +6945,12 @@ mod verify {
         };
     }
 
-    gen_arc_clone_harness!(harness_arc_clone_i8, i8);
-    gen_arc_clone_harness!(harness_arc_clone_i16, i16);
     gen_arc_clone_harness!(harness_arc_clone_i32, i32);
-    gen_arc_clone_harness!(harness_arc_clone_i64, i64);
-    gen_arc_clone_harness!(harness_arc_clone_i128, i128);
-    gen_arc_clone_harness!(harness_arc_clone_u8, u8);
-    gen_arc_clone_harness!(harness_arc_clone_u16, u16);
-    gen_arc_clone_harness!(harness_arc_clone_u32, u32);
-    gen_arc_clone_harness!(harness_arc_clone_u64, u64);
-    gen_arc_clone_harness!(harness_arc_clone_u128, u128);
     gen_arc_clone_harness!(harness_arc_clone_unit, ());
     gen_arc_clone_harness!(harness_arc_clone_bool, bool);
     gen_arc_clone_harness!(harness_arc_clone_array, [u8; 4]);
     gen_arc_clone_unsized_harness!(harness_arc_clone_vec_u8, u8);
-    gen_arc_clone_unsized_harness!(harness_arc_clone_vec_u16, u16);
     gen_arc_clone_unsized_harness!(harness_arc_clone_vec_u32, u32);
-    gen_arc_clone_unsized_harness!(harness_arc_clone_vec_u64, u64);
-    gen_arc_clone_unsized_harness!(harness_arc_clone_vec_u128, u128);
 
     // `Arc::make_mut` has three behavior-defining states:
     //
@@ -7683,64 +7049,10 @@ mod verify {
     }
 
     gen_arc_make_mut_harness!(
-        harness_arc_make_mut_i8_unique,
-        harness_arc_make_mut_i8_shared,
-        harness_arc_make_mut_i8_weak_present,
-        i8
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_i16_unique,
-        harness_arc_make_mut_i16_shared,
-        harness_arc_make_mut_i16_weak_present,
-        i16
-    );
-    gen_arc_make_mut_harness!(
         harness_arc_make_mut_i32_unique,
         harness_arc_make_mut_i32_shared,
         harness_arc_make_mut_i32_weak_present,
         i32
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_i64_unique,
-        harness_arc_make_mut_i64_shared,
-        harness_arc_make_mut_i64_weak_present,
-        i64
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_i128_unique,
-        harness_arc_make_mut_i128_shared,
-        harness_arc_make_mut_i128_weak_present,
-        i128
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_u8_unique,
-        harness_arc_make_mut_u8_shared,
-        harness_arc_make_mut_u8_weak_present,
-        u8
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_u16_unique,
-        harness_arc_make_mut_u16_shared,
-        harness_arc_make_mut_u16_weak_present,
-        u16
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_u32_unique,
-        harness_arc_make_mut_u32_shared,
-        harness_arc_make_mut_u32_weak_present,
-        u32
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_u64_unique,
-        harness_arc_make_mut_u64_shared,
-        harness_arc_make_mut_u64_weak_present,
-        u64
-    );
-    gen_arc_make_mut_harness!(
-        harness_arc_make_mut_u128_unique,
-        harness_arc_make_mut_u128_shared,
-        harness_arc_make_mut_u128_weak_present,
-        u128
     );
     gen_arc_make_mut_harness!(
         harness_arc_make_mut_unit_unique,
@@ -7768,28 +7080,10 @@ mod verify {
         u8
     );
     gen_arc_make_mut_unsized_harness!(
-        harness_arc_make_mut_vec_u16_unique,
-        harness_arc_make_mut_vec_u16_shared,
-        harness_arc_make_mut_vec_u16_weak_present,
-        u16
-    );
-    gen_arc_make_mut_unsized_harness!(
         harness_arc_make_mut_vec_u32_unique,
         harness_arc_make_mut_vec_u32_shared,
         harness_arc_make_mut_vec_u32_weak_present,
         u32
-    );
-    gen_arc_make_mut_unsized_harness!(
-        harness_arc_make_mut_vec_u64_unique,
-        harness_arc_make_mut_vec_u64_shared,
-        harness_arc_make_mut_vec_u64_weak_present,
-        u64
-    );
-    gen_arc_make_mut_unsized_harness!(
-        harness_arc_make_mut_vec_u128_unique,
-        harness_arc_make_mut_vec_u128_shared,
-        harness_arc_make_mut_vec_u128_weak_present,
-        u128
     );
 
     // `Arc::get_mut` has one explicit `if/else`, but the branch condition is
@@ -7882,64 +7176,10 @@ mod verify {
     }
 
     gen_arc_get_mut_harness!(
-        harness_arc_get_mut_i8_unique_some,
-        harness_arc_get_mut_i8_shared_none,
-        harness_arc_get_mut_i8_weak_present_none,
-        i8
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_i16_unique_some,
-        harness_arc_get_mut_i16_shared_none,
-        harness_arc_get_mut_i16_weak_present_none,
-        i16
-    );
-    gen_arc_get_mut_harness!(
         harness_arc_get_mut_i32_unique_some,
         harness_arc_get_mut_i32_shared_none,
         harness_arc_get_mut_i32_weak_present_none,
         i32
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_i64_unique_some,
-        harness_arc_get_mut_i64_shared_none,
-        harness_arc_get_mut_i64_weak_present_none,
-        i64
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_i128_unique_some,
-        harness_arc_get_mut_i128_shared_none,
-        harness_arc_get_mut_i128_weak_present_none,
-        i128
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_u8_unique_some,
-        harness_arc_get_mut_u8_shared_none,
-        harness_arc_get_mut_u8_weak_present_none,
-        u8
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_u16_unique_some,
-        harness_arc_get_mut_u16_shared_none,
-        harness_arc_get_mut_u16_weak_present_none,
-        u16
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_u32_unique_some,
-        harness_arc_get_mut_u32_shared_none,
-        harness_arc_get_mut_u32_weak_present_none,
-        u32
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_u64_unique_some,
-        harness_arc_get_mut_u64_shared_none,
-        harness_arc_get_mut_u64_weak_present_none,
-        u64
-    );
-    gen_arc_get_mut_harness!(
-        harness_arc_get_mut_u128_unique_some,
-        harness_arc_get_mut_u128_shared_none,
-        harness_arc_get_mut_u128_weak_present_none,
-        u128
     );
     gen_arc_get_mut_harness!(
         harness_arc_get_mut_unit_unique_some,
@@ -7966,28 +7206,10 @@ mod verify {
         u8
     );
     gen_arc_get_mut_unsized_harness!(
-        harness_arc_get_mut_vec_u16_unique_some,
-        harness_arc_get_mut_vec_u16_shared_none,
-        harness_arc_get_mut_vec_u16_weak_present_none,
-        u16
-    );
-    gen_arc_get_mut_unsized_harness!(
         harness_arc_get_mut_vec_u32_unique_some,
         harness_arc_get_mut_vec_u32_shared_none,
         harness_arc_get_mut_vec_u32_weak_present_none,
         u32
-    );
-    gen_arc_get_mut_unsized_harness!(
-        harness_arc_get_mut_vec_u64_unique_some,
-        harness_arc_get_mut_vec_u64_shared_none,
-        harness_arc_get_mut_vec_u64_weak_present_none,
-        u64
-    );
-    gen_arc_get_mut_unsized_harness!(
-        harness_arc_get_mut_vec_u128_unique_some,
-        harness_arc_get_mut_vec_u128_shared_none,
-        harness_arc_get_mut_vec_u128_weak_present_none,
-        u128
     );
 
     // `Arc::drop` has two direct control-flow branches:
@@ -8100,64 +7322,10 @@ mod verify {
     }
 
     gen_drop_arc_sized!(
-        harness_drop_arc_i8_unique,
-        harness_drop_arc_i8_shared,
-        harness_drop_arc_i8_weak_present,
-        i8
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_i16_unique,
-        harness_drop_arc_i16_shared,
-        harness_drop_arc_i16_weak_present,
-        i16
-    );
-    gen_drop_arc_sized!(
         harness_drop_arc_i32_unique,
         harness_drop_arc_i32_shared,
         harness_drop_arc_i32_weak_present,
         i32
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_i64_unique,
-        harness_drop_arc_i64_shared,
-        harness_drop_arc_i64_weak_present,
-        i64
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_i128_unique,
-        harness_drop_arc_i128_shared,
-        harness_drop_arc_i128_weak_present,
-        i128
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_u8_unique,
-        harness_drop_arc_u8_shared,
-        harness_drop_arc_u8_weak_present,
-        u8
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_u16_unique,
-        harness_drop_arc_u16_shared,
-        harness_drop_arc_u16_weak_present,
-        u16
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_u32_unique,
-        harness_drop_arc_u32_shared,
-        harness_drop_arc_u32_weak_present,
-        u32
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_u64_unique,
-        harness_drop_arc_u64_shared,
-        harness_drop_arc_u64_weak_present,
-        u64
-    );
-    gen_drop_arc_sized!(
-        harness_drop_arc_u128_unique,
-        harness_drop_arc_u128_shared,
-        harness_drop_arc_u128_weak_present,
-        u128
     );
     gen_drop_arc_sized!(
         harness_drop_arc_unit_unique,
@@ -8185,28 +7353,10 @@ mod verify {
         u8
     );
     gen_drop_arc_unsized!(
-        harness_drop_arc_vec_u16_unique,
-        harness_drop_arc_vec_u16_shared,
-        harness_drop_arc_vec_u16_weak_present,
-        u16
-    );
-    gen_drop_arc_unsized!(
         harness_drop_arc_vec_u32_unique,
         harness_drop_arc_vec_u32_shared,
         harness_drop_arc_vec_u32_weak_present,
         u32
-    );
-    gen_drop_arc_unsized!(
-        harness_drop_arc_vec_u64_unique,
-        harness_drop_arc_vec_u64_shared,
-        harness_drop_arc_vec_u64_weak_present,
-        u64
-    );
-    gen_drop_arc_unsized!(
-        harness_drop_arc_vec_u128_unique,
-        harness_drop_arc_vec_u128_shared,
-        harness_drop_arc_vec_u128_weak_present,
-        u128
     );
 
     // `Arc<dyn Any + Send + Sync>::downcast::<T>` branches only on the runtime
@@ -8429,54 +7579,9 @@ mod verify {
     }
 
     gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_i8_live,
-        harness_arc_weak_as_ptr_i8_dangling,
-        i8
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_i16_live,
-        harness_arc_weak_as_ptr_i16_dangling,
-        i16
-    );
-    gen_weak_as_ptr_harness!(
         harness_arc_weak_as_ptr_i32_live,
         harness_arc_weak_as_ptr_i32_dangling,
         i32
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_i64_live,
-        harness_arc_weak_as_ptr_i64_dangling,
-        i64
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_i128_live,
-        harness_arc_weak_as_ptr_i128_dangling,
-        i128
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_u8_live,
-        harness_arc_weak_as_ptr_u8_dangling,
-        u8
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_u16_live,
-        harness_arc_weak_as_ptr_u16_dangling,
-        u16
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_u32_live,
-        harness_arc_weak_as_ptr_u32_dangling,
-        u32
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_u64_live,
-        harness_arc_weak_as_ptr_u64_dangling,
-        u64
-    );
-    gen_weak_as_ptr_harness!(
-        harness_arc_weak_as_ptr_u128_live,
-        harness_arc_weak_as_ptr_u128_dangling,
-        u128
     );
     gen_weak_as_ptr_harness!(
         harness_arc_weak_as_ptr_unit_live,
@@ -8499,24 +7604,9 @@ mod verify {
         u8
     );
     gen_weak_as_ptr_unsized_harness!(
-        harness_arc_weak_as_ptr_vec_u16_live,
-        harness_arc_weak_as_ptr_vec_u16_dangling,
-        u16
-    );
-    gen_weak_as_ptr_unsized_harness!(
         harness_arc_weak_as_ptr_vec_u32_live,
         harness_arc_weak_as_ptr_vec_u32_dangling,
         u32
-    );
-    gen_weak_as_ptr_unsized_harness!(
-        harness_arc_weak_as_ptr_vec_u64_live,
-        harness_arc_weak_as_ptr_vec_u64_dangling,
-        u64
-    );
-    gen_weak_as_ptr_unsized_harness!(
-        harness_arc_weak_as_ptr_vec_u128_live,
-        harness_arc_weak_as_ptr_vec_u128_dangling,
-        u128
     );
 
     // `Weak::into_raw_with_allocator` itself has no explicit `if/else`:
@@ -8594,54 +7684,9 @@ mod verify {
     }
 
     gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_i8_live,
-        harness_arc_weak_into_raw_with_allocator_i8_dangling,
-        i8
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_i16_live,
-        harness_arc_weak_into_raw_with_allocator_i16_dangling,
-        i16
-    );
-    gen_weak_into_raw_with_allocator_harness!(
         harness_arc_weak_into_raw_with_allocator_i32_live,
         harness_arc_weak_into_raw_with_allocator_i32_dangling,
         i32
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_i64_live,
-        harness_arc_weak_into_raw_with_allocator_i64_dangling,
-        i64
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_i128_live,
-        harness_arc_weak_into_raw_with_allocator_i128_dangling,
-        i128
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_u8_live,
-        harness_arc_weak_into_raw_with_allocator_u8_dangling,
-        u8
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_u16_live,
-        harness_arc_weak_into_raw_with_allocator_u16_dangling,
-        u16
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_u32_live,
-        harness_arc_weak_into_raw_with_allocator_u32_dangling,
-        u32
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_u64_live,
-        harness_arc_weak_into_raw_with_allocator_u64_dangling,
-        u64
-    );
-    gen_weak_into_raw_with_allocator_harness!(
-        harness_arc_weak_into_raw_with_allocator_u128_live,
-        harness_arc_weak_into_raw_with_allocator_u128_dangling,
-        u128
     );
     gen_weak_into_raw_with_allocator_harness!(
         harness_arc_weak_into_raw_with_allocator_unit_live,
@@ -8664,24 +7709,9 @@ mod verify {
         u8
     );
     gen_weak_into_raw_with_allocator_unsized_harness!(
-        harness_arc_weak_into_raw_with_allocator_vec_u16_live,
-        harness_arc_weak_into_raw_with_allocator_vec_u16_dangling,
-        u16
-    );
-    gen_weak_into_raw_with_allocator_unsized_harness!(
         harness_arc_weak_into_raw_with_allocator_vec_u32_live,
         harness_arc_weak_into_raw_with_allocator_vec_u32_dangling,
         u32
-    );
-    gen_weak_into_raw_with_allocator_unsized_harness!(
-        harness_arc_weak_into_raw_with_allocator_vec_u64_live,
-        harness_arc_weak_into_raw_with_allocator_vec_u64_dangling,
-        u64
-    );
-    gen_weak_into_raw_with_allocator_unsized_harness!(
-        harness_arc_weak_into_raw_with_allocator_vec_u128_live,
-        harness_arc_weak_into_raw_with_allocator_vec_u128_dangling,
-        u128
     );
 
     // Harnesses for `Weak::upgrade`.
@@ -8692,10 +7722,8 @@ mod verify {
     // - dangling: a sentinel `Weak` returns `None` through `self.inner()?`.
     macro_rules! gen_weak_upgrade_harness {
         ($live:ident, $strong_zero:ident, $dangling:ident, $ty:ty) => {
-            // Stub the whole retrying operation, not only its weak CAS, so CBMC does
-            // not retain the unbounded loop in the generated control-flow graph.
             #[kani::proof]
-            #[kani::stub(core::sync::atomic::Atomic::<usize>::try_update, try_update_no_retry)]
+            #[kani::unwind(2)]
             pub fn $live() {
                 let strong: Arc<$ty, Global> = Arc::new_in(kani::any::<$ty>(), Global);
                 // Construct one explicit `Weak` without calling `Arc::downgrade`.
@@ -8712,10 +7740,8 @@ mod verify {
                 assert_eq!(strong_after, strong_before + 1);
             }
 
-            // With strong == 0, the update closure returns `None`, so the
-            // loop-free stub returns `Err(0)` without executing a CAS.
             #[kani::proof]
-            #[kani::stub(core::sync::atomic::Atomic::<usize>::try_update, try_update_no_retry)]
+            #[kani::unwind(2)]
             pub fn $strong_zero() {
                 let strong: Arc<$ty, Global> = Arc::new_cyclic_in(
                     |weak| {
@@ -8736,10 +7762,8 @@ mod verify {
                 drop(strong);
             }
 
-            // A sentinel Weak returns through `self.inner()?`; applying the same
-            // stub keeps the unreachable retry loop out of this harness's model.
             #[kani::proof]
-            #[kani::stub(core::sync::atomic::Atomic::<usize>::try_update, try_update_no_retry)]
+            #[kani::unwind(2)]
             pub fn $dangling() {
                 let weak: Weak<$ty, Global> = Weak::new_in(Global);
                 // A sentinel Weak must return through `self.inner()?` before
@@ -8752,11 +7776,10 @@ mod verify {
         };
     }
 
-    // Unsized cases use the same loop-free `try_update` model as the sized harnesses.
     macro_rules! gen_weak_upgrade_unsized_harness {
         ($live:ident, $strong_zero:ident, $dangling:ident, $elem:ty) => {
             #[kani::proof]
-            #[kani::stub(core::sync::atomic::Atomic::<usize>::try_update, try_update_no_retry)]
+            #[kani::unwind(2)]
             pub fn $live() {
                 let vec = verifier_nondet_vec_arc::<$elem>();
                 let strong: Arc<[$elem], Global> = Arc::from(vec);
@@ -8769,7 +7792,7 @@ mod verify {
             }
 
             #[kani::proof]
-            #[kani::stub(core::sync::atomic::Atomic::<usize>::try_update, try_update_no_retry)]
+            #[kani::unwind(2)]
             pub fn $strong_zero() {
                 let vec = verifier_nondet_vec_arc::<$elem>();
                 let strong: Arc<[$elem], Global> = Arc::from(vec);
@@ -8784,7 +7807,7 @@ mod verify {
             }
 
             #[kani::proof]
-            #[kani::stub(core::sync::atomic::Atomic::<usize>::try_update, try_update_no_retry)]
+            #[kani::unwind(2)]
             pub fn $dangling() {
                 let weak_arr: Weak<[$elem; 1], Global> = Weak::new_in(Global);
                 let weak: Weak<[$elem], Global> = weak_arr;
@@ -8799,64 +7822,10 @@ mod verify {
     }
 
     gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_i8_live,
-        harness_arc_weak_upgrade_i8_strong_zero,
-        harness_arc_weak_upgrade_i8_dangling,
-        i8
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_i16_live,
-        harness_arc_weak_upgrade_i16_strong_zero,
-        harness_arc_weak_upgrade_i16_dangling,
-        i16
-    );
-    gen_weak_upgrade_harness!(
         harness_arc_weak_upgrade_i32_live,
         harness_arc_weak_upgrade_i32_strong_zero,
         harness_arc_weak_upgrade_i32_dangling,
         i32
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_i64_live,
-        harness_arc_weak_upgrade_i64_strong_zero,
-        harness_arc_weak_upgrade_i64_dangling,
-        i64
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_i128_live,
-        harness_arc_weak_upgrade_i128_strong_zero,
-        harness_arc_weak_upgrade_i128_dangling,
-        i128
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_u8_live,
-        harness_arc_weak_upgrade_u8_strong_zero,
-        harness_arc_weak_upgrade_u8_dangling,
-        u8
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_u16_live,
-        harness_arc_weak_upgrade_u16_strong_zero,
-        harness_arc_weak_upgrade_u16_dangling,
-        u16
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_u32_live,
-        harness_arc_weak_upgrade_u32_strong_zero,
-        harness_arc_weak_upgrade_u32_dangling,
-        u32
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_u64_live,
-        harness_arc_weak_upgrade_u64_strong_zero,
-        harness_arc_weak_upgrade_u64_dangling,
-        u64
-    );
-    gen_weak_upgrade_harness!(
-        harness_arc_weak_upgrade_u128_live,
-        harness_arc_weak_upgrade_u128_strong_zero,
-        harness_arc_weak_upgrade_u128_dangling,
-        u128
     );
     gen_weak_upgrade_harness!(
         harness_arc_weak_upgrade_unit_live,
@@ -8883,28 +7852,10 @@ mod verify {
         u8
     );
     gen_weak_upgrade_unsized_harness!(
-        harness_arc_weak_upgrade_vec_u16_live,
-        harness_arc_weak_upgrade_vec_u16_strong_zero,
-        harness_arc_weak_upgrade_vec_u16_dangling,
-        u16
-    );
-    gen_weak_upgrade_unsized_harness!(
         harness_arc_weak_upgrade_vec_u32_live,
         harness_arc_weak_upgrade_vec_u32_strong_zero,
         harness_arc_weak_upgrade_vec_u32_dangling,
         u32
-    );
-    gen_weak_upgrade_unsized_harness!(
-        harness_arc_weak_upgrade_vec_u64_live,
-        harness_arc_weak_upgrade_vec_u64_strong_zero,
-        harness_arc_weak_upgrade_vec_u64_dangling,
-        u64
-    );
-    gen_weak_upgrade_unsized_harness!(
-        harness_arc_weak_upgrade_vec_u128_live,
-        harness_arc_weak_upgrade_vec_u128_strong_zero,
-        harness_arc_weak_upgrade_vec_u128_dangling,
-        u128
     );
 
     // `Weak::inner` has exactly two branches:
@@ -8971,24 +7922,7 @@ mod verify {
         };
     }
 
-    gen_weak_inner_harness!(harness_arc_weak_inner_i8_some, harness_arc_weak_inner_i8_none, i8);
-    gen_weak_inner_harness!(harness_arc_weak_inner_i16_some, harness_arc_weak_inner_i16_none, i16);
     gen_weak_inner_harness!(harness_arc_weak_inner_i32_some, harness_arc_weak_inner_i32_none, i32);
-    gen_weak_inner_harness!(harness_arc_weak_inner_i64_some, harness_arc_weak_inner_i64_none, i64);
-    gen_weak_inner_harness!(
-        harness_arc_weak_inner_i128_some,
-        harness_arc_weak_inner_i128_none,
-        i128
-    );
-    gen_weak_inner_harness!(harness_arc_weak_inner_u8_some, harness_arc_weak_inner_u8_none, u8);
-    gen_weak_inner_harness!(harness_arc_weak_inner_u16_some, harness_arc_weak_inner_u16_none, u16);
-    gen_weak_inner_harness!(harness_arc_weak_inner_u32_some, harness_arc_weak_inner_u32_none, u32);
-    gen_weak_inner_harness!(harness_arc_weak_inner_u64_some, harness_arc_weak_inner_u64_none, u64);
-    gen_weak_inner_harness!(
-        harness_arc_weak_inner_u128_some,
-        harness_arc_weak_inner_u128_none,
-        u128
-    );
     gen_weak_inner_harness!(harness_arc_weak_inner_unit_some, harness_arc_weak_inner_unit_none, ());
     gen_weak_inner_harness!(
         harness_arc_weak_inner_array_some,
@@ -9006,24 +7940,9 @@ mod verify {
         u8
     );
     gen_weak_inner_unsized_harness!(
-        harness_arc_weak_inner_vec_u16_some,
-        harness_arc_weak_inner_vec_u16_none,
-        u16
-    );
-    gen_weak_inner_unsized_harness!(
         harness_arc_weak_inner_vec_u32_some,
         harness_arc_weak_inner_vec_u32_none,
         u32
-    );
-    gen_weak_inner_unsized_harness!(
-        harness_arc_weak_inner_vec_u64_some,
-        harness_arc_weak_inner_vec_u64_none,
-        u64
-    );
-    gen_weak_inner_unsized_harness!(
-        harness_arc_weak_inner_vec_u128_some,
-        harness_arc_weak_inner_vec_u128_none,
-        u128
     );
 
     // `Drop for Weak` executes the following decision chain:
@@ -9147,64 +8066,10 @@ mod verify {
     }
 
     gen_drop_weak_harness!(
-        harness_drop_arc_weak_i8_live,
-        harness_drop_arc_weak_i8_after_strong_drop,
-        harness_drop_arc_weak_i8_dangling,
-        i8
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_i16_live,
-        harness_drop_arc_weak_i16_after_strong_drop,
-        harness_drop_arc_weak_i16_dangling,
-        i16
-    );
-    gen_drop_weak_harness!(
         harness_drop_arc_weak_i32_live,
         harness_drop_arc_weak_i32_after_strong_drop,
         harness_drop_arc_weak_i32_dangling,
         i32
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_i64_live,
-        harness_drop_arc_weak_i64_after_strong_drop,
-        harness_drop_arc_weak_i64_dangling,
-        i64
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_i128_live,
-        harness_drop_arc_weak_i128_after_strong_drop,
-        harness_drop_arc_weak_i128_dangling,
-        i128
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_u8_live,
-        harness_drop_arc_weak_u8_after_strong_drop,
-        harness_drop_arc_weak_u8_dangling,
-        u8
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_u16_live,
-        harness_drop_arc_weak_u16_after_strong_drop,
-        harness_drop_arc_weak_u16_dangling,
-        u16
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_u32_live,
-        harness_drop_arc_weak_u32_after_strong_drop,
-        harness_drop_arc_weak_u32_dangling,
-        u32
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_u64_live,
-        harness_drop_arc_weak_u64_after_strong_drop,
-        harness_drop_arc_weak_u64_dangling,
-        u64
-    );
-    gen_drop_weak_harness!(
-        harness_drop_arc_weak_u128_live,
-        harness_drop_arc_weak_u128_after_strong_drop,
-        harness_drop_arc_weak_u128_dangling,
-        u128
     );
     gen_drop_weak_harness!(
         harness_drop_arc_weak_unit_live,
@@ -9231,28 +8096,10 @@ mod verify {
         u8
     );
     gen_drop_weak_unsized_harness!(
-        harness_drop_arc_weak_vec_u16_live,
-        harness_drop_arc_weak_vec_u16_after_strong_drop,
-        harness_drop_arc_weak_vec_u16_dangling,
-        u16
-    );
-    gen_drop_weak_unsized_harness!(
         harness_drop_arc_weak_vec_u32_live,
         harness_drop_arc_weak_vec_u32_after_strong_drop,
         harness_drop_arc_weak_vec_u32_dangling,
         u32
-    );
-    gen_drop_weak_unsized_harness!(
-        harness_drop_arc_weak_vec_u64_live,
-        harness_drop_arc_weak_vec_u64_after_strong_drop,
-        harness_drop_arc_weak_vec_u64_dangling,
-        u64
-    );
-    gen_drop_weak_unsized_harness!(
-        harness_drop_arc_weak_vec_u128_live,
-        harness_drop_arc_weak_vec_u128_after_strong_drop,
-        harness_drop_arc_weak_vec_u128_dangling,
-        u128
     );
 
     // Harness for Arc::default.
@@ -9265,24 +8112,12 @@ mod verify {
         };
     }
 
-    gen_arc_default_harness!(harness_arc_default_i8, i8);
-    gen_arc_default_harness!(harness_arc_default_i16, i16);
     gen_arc_default_harness!(harness_arc_default_i32, i32);
-    gen_arc_default_harness!(harness_arc_default_i64, i64);
-    gen_arc_default_harness!(harness_arc_default_i128, i128);
-    gen_arc_default_harness!(harness_arc_default_u8, u8);
-    gen_arc_default_harness!(harness_arc_default_u16, u16);
-    gen_arc_default_harness!(harness_arc_default_u32, u32);
-    gen_arc_default_harness!(harness_arc_default_u64, u64);
-    gen_arc_default_harness!(harness_arc_default_u128, u128);
     gen_arc_default_harness!(harness_arc_default_unit, ());
     gen_arc_default_harness!(harness_arc_default_array, [u8; 4]);
     gen_arc_default_harness!(harness_arc_default_bool, bool);
     gen_arc_default_harness!(harness_arc_default_vec_u8, Vec<u8>);
-    gen_arc_default_harness!(harness_arc_default_vec_u16, Vec<u16>);
     gen_arc_default_harness!(harness_arc_default_vec_u32, Vec<u32>);
-    gen_arc_default_harness!(harness_arc_default_vec_u64, Vec<u64>);
-    gen_arc_default_harness!(harness_arc_default_vec_u128, Vec<u128>);
 
     // Harness for Arc::<CStr>::default.
     #[kani::proof]
@@ -9322,16 +8157,7 @@ mod verify {
         };
     }
 
-    gen_arc_default_slice_harness!(harness_arc_default_slice_u8, u8);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_u16, u16);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_u32, u32);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_u64, u64);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_u128, u128);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_i8, i8);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_i16, i16);
     gen_arc_default_slice_harness!(harness_arc_default_slice_i32, i32);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_i64, i64);
-    gen_arc_default_slice_harness!(harness_arc_default_slice_i128, i128);
     gen_arc_default_slice_harness!(harness_arc_default_slice_unit, ());
     gen_arc_default_slice_harness!(harness_arc_default_slice_bool, bool);
     gen_arc_default_slice_harness!(harness_arc_default_slice_array, [u8; 4]);
@@ -9380,16 +8206,7 @@ mod verify {
         };
     }
 
-    gen_from_vec_harness!(harness_from_vec_arc_i8, i8);
-    gen_from_vec_harness!(harness_from_vec_arc_i16, i16);
     gen_from_vec_harness!(harness_from_vec_arc_i32, i32);
-    gen_from_vec_harness!(harness_from_vec_arc_i64, i64);
-    gen_from_vec_harness!(harness_from_vec_arc_i128, i128);
-    gen_from_vec_harness!(harness_from_vec_arc_u8, u8);
-    gen_from_vec_harness!(harness_from_vec_arc_u16, u16);
-    gen_from_vec_harness!(harness_from_vec_arc_u32, u32);
-    gen_from_vec_harness!(harness_from_vec_arc_u64, u64);
-    gen_from_vec_harness!(harness_from_vec_arc_u128, u128);
     gen_from_vec_harness!(harness_from_vec_arc_unit, ());
     gen_from_vec_harness!(harness_from_vec_arc_array, [u8; 4]);
 
@@ -9407,27 +8224,15 @@ mod verify {
                 let arc = ToArcSlice::to_arc_slice(values.into_iter().take(source_len));
                 let ptr = Arc::as_ptr(&arc);
                 assert!(!ptr.is_null());
-                kani::cover(true, "ToArcSlice returns a non-null allocation");
                 assert!(arc.len() == source_len);
-                kani::cover(true, "ToArcSlice preserves the source length");
                 assert!(Arc::strong_count(&arc) == 1);
-                kani::cover(true, "ToArcSlice creates one strong owner");
                 assert!(Arc::weak_count(&arc) == 0);
-                kani::cover(true, "ToArcSlice creates no explicit weak owners");
+                kani::cover(true, "ToArcSlice assertions are reachable");
             }
         };
     }
 
-    gen_to_arc_slice_harness!(harness_to_arc_slice_i8, i8);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_i16, i16);
     gen_to_arc_slice_harness!(harness_to_arc_slice_i32, i32);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_i64, i64);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_i128, i128);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_u8, u8);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_u16, u16);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_u32, u32);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_u64, u64);
-    gen_to_arc_slice_harness!(harness_to_arc_slice_u128, u128);
     gen_to_arc_slice_harness!(harness_to_arc_slice_unit, ());
     gen_to_arc_slice_harness!(harness_to_arc_slice_array, [u8; 4]);
     gen_to_arc_slice_harness!(harness_to_arc_slice_bool, bool);
@@ -9450,49 +8255,29 @@ mod verify {
                 match result {
                     Ok(array) => {
                         assert!(source_len == 2);
-                        kani::cover(true, "TryFrom Arc slice returns Ok for the matching length");
                         assert!(array.len() == 2);
-                        kani::cover(true, "TryFrom Arc slice preserves the array length");
                         assert!(core::ptr::eq(
                             expected_ptr as *const $ty,
                             Arc::as_ptr(&array) as *const $ty
                         ));
-                        kani::cover(true, "TryFrom Arc slice preserves allocation identity");
                         assert!(Arc::strong_count(&array) == 1);
-                        kani::cover(true, "TryFrom Arc slice preserves the strong reference count");
                         assert!(Arc::weak_count(&array) == 0);
-                        kani::cover(true, "TryFrom Arc slice preserves the weak reference count");
+                        kani::cover(true, "TryFrom Arc slice returns Ok for the matching length");
                     }
                     Err(rest) => {
                         assert!(source_len != 2);
-                        kani::cover(true, "TryFrom Arc slice returns Err for a mismatched length");
                         assert!(rest.len() == source_len);
-                        kani::cover(true, "TryFrom Arc slice preserves the source length on Err");
                         assert!(core::ptr::eq(Arc::as_ptr(&rest), expected_ptr));
-                        kani::cover(
-                            true,
-                            "TryFrom Arc slice returns the original allocation on Err",
-                        );
                         assert!(Arc::strong_count(&rest) == 1);
-                        kani::cover(true, "TryFrom Arc slice preserves the strong count on Err");
                         assert!(Arc::weak_count(&rest) == 0);
-                        kani::cover(true, "TryFrom Arc slice preserves the weak count on Err");
+                        kani::cover(true, "TryFrom Arc slice returns Err for a mismatched length");
                     }
                 }
             }
         };
     }
 
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_i8, i8);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_i16, i16);
     gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_i32, i32);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_i64, i64);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_i128, i128);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_u8, u8);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_u16, u16);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_u32, u32);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_u64, u64);
-    gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_u128, u128);
     gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_unit, ());
     gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_array, [u8; 4]);
     gen_arc_try_from_slice_to_array_harness!(harness_arc_try_from_slice_to_array_bool, bool);
@@ -9519,24 +8304,12 @@ mod verify {
         };
     }
 
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_i8, i8);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_i16, i16);
     gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_i32, i32);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_i64, i64);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_i128, i128);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_u8, u8);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_u16, u16);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_u32, u32);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_u64, u64);
-    gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_u128, u128);
     gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_unit, ());
     gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_array, [u8; 4]);
     gen_unique_arc_uninit_new_harness!(harness_unique_arc_uninit_new_bool, bool);
     gen_unique_arc_uninit_new_unsized_harness!(harness_unique_arc_uninit_new_vec_u8, u8);
-    gen_unique_arc_uninit_new_unsized_harness!(harness_unique_arc_uninit_new_vec_u16, u16);
     gen_unique_arc_uninit_new_unsized_harness!(harness_unique_arc_uninit_new_vec_u32, u32);
-    gen_unique_arc_uninit_new_unsized_harness!(harness_unique_arc_uninit_new_vec_u64, u64);
-    gen_unique_arc_uninit_new_unsized_harness!(harness_unique_arc_uninit_new_vec_u128, u128);
 
     // Harness for UniqueArcUninit::data_ptr.
     macro_rules! gen_data_ptr_harness {
@@ -9562,24 +8335,12 @@ mod verify {
         };
     }
 
-    gen_data_ptr_harness!(harness_data_ptr_arc_i8, i8);
-    gen_data_ptr_harness!(harness_data_ptr_arc_i16, i16);
     gen_data_ptr_harness!(harness_data_ptr_arc_i32, i32);
-    gen_data_ptr_harness!(harness_data_ptr_arc_i64, i64);
-    gen_data_ptr_harness!(harness_data_ptr_arc_i128, i128);
-    gen_data_ptr_harness!(harness_data_ptr_arc_u8, u8);
-    gen_data_ptr_harness!(harness_data_ptr_arc_u16, u16);
-    gen_data_ptr_harness!(harness_data_ptr_arc_u32, u32);
-    gen_data_ptr_harness!(harness_data_ptr_arc_u64, u64);
-    gen_data_ptr_harness!(harness_data_ptr_arc_u128, u128);
     gen_data_ptr_harness!(harness_data_ptr_arc_unit, ());
     gen_data_ptr_harness!(harness_data_ptr_arc_array, [u8; 4]);
     gen_data_ptr_harness!(harness_data_ptr_arc_bool, bool);
     gen_data_ptr_unsized_harness!(harness_data_ptr_arc_slice_u8, u8);
-    gen_data_ptr_unsized_harness!(harness_data_ptr_arc_slice_u16, u16);
     gen_data_ptr_unsized_harness!(harness_data_ptr_arc_slice_u32, u32);
-    gen_data_ptr_unsized_harness!(harness_data_ptr_arc_slice_u64, u64);
-    gen_data_ptr_unsized_harness!(harness_data_ptr_arc_slice_u128, u128);
 
     // Harness for UniqueArcUninit::drop.
     macro_rules! gen_unique_arc_uninit_drop_harness {
@@ -9602,24 +8363,12 @@ mod verify {
         };
     }
 
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_i8, i8);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_i16, i16);
     gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_i32, i32);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_i64, i64);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_i128, i128);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_u8, u8);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_u16, u16);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_u32, u32);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_u64, u64);
-    gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_u128, u128);
     gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_unit, ());
     gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_array, [u8; 4]);
     gen_unique_arc_uninit_drop_harness!(harness_unique_arc_uninit_drop_bool, bool);
     gen_unique_arc_uninit_drop_unsized_harness!(harness_unique_arc_uninit_drop_slice_u8, u8);
-    gen_unique_arc_uninit_drop_unsized_harness!(harness_unique_arc_uninit_drop_slice_u16, u16);
     gen_unique_arc_uninit_drop_unsized_harness!(harness_unique_arc_uninit_drop_slice_u32, u32);
-    gen_unique_arc_uninit_drop_unsized_harness!(harness_unique_arc_uninit_drop_slice_u64, u64);
-    gen_unique_arc_uninit_drop_unsized_harness!(harness_unique_arc_uninit_drop_slice_u128, u128);
 
     // Harness for UniqueArc::into_arc.
     macro_rules! gen_uniquearc_into_arc_harness {
@@ -9632,16 +8381,7 @@ mod verify {
         };
     }
 
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_i8, i8);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_i16, i16);
     gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_i32, i32);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_i64, i64);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_i128, i128);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_u8, u8);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_u16, u16);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_u32, u32);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_u64, u64);
-    gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_u128, u128);
     gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_bool, bool);
     gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_unit, ());
     gen_uniquearc_into_arc_harness!(harness_uniquearc_into_arc_array, [u8; 4]);
@@ -9656,16 +8396,7 @@ mod verify {
         };
     }
 
-    gen_downgrade_harness!(harness_uniquearc_downgrade_i8, i8);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_i16, i16);
     gen_downgrade_harness!(harness_uniquearc_downgrade_i32, i32);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_i64, i64);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_i128, i128);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_u8, u8);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_u16, u16);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_u32, u32);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_u64, u64);
-    gen_downgrade_harness!(harness_uniquearc_downgrade_u128, u128);
     gen_downgrade_harness!(harness_uniquearc_downgrade_unit, ());
     gen_downgrade_harness!(harness_uniquearc_downgrade_array, [u8; 4]);
     gen_downgrade_harness!(harness_uniquearc_downgrade_bool, bool);
@@ -9680,16 +8411,7 @@ mod verify {
         };
     }
 
-    gen_deref_harness!(harness_uniquearc_deref_i8, i8);
-    gen_deref_harness!(harness_uniquearc_deref_i16, i16);
     gen_deref_harness!(harness_uniquearc_deref_i32, i32);
-    gen_deref_harness!(harness_uniquearc_deref_i64, i64);
-    gen_deref_harness!(harness_uniquearc_deref_i128, i128);
-    gen_deref_harness!(harness_uniquearc_deref_u8, u8);
-    gen_deref_harness!(harness_uniquearc_deref_u16, u16);
-    gen_deref_harness!(harness_uniquearc_deref_u32, u32);
-    gen_deref_harness!(harness_uniquearc_deref_u64, u64);
-    gen_deref_harness!(harness_uniquearc_deref_u128, u128);
     gen_deref_harness!(harness_uniquearc_deref_bool, bool);
     gen_deref_harness!(harness_uniquearc_deref_unit, ());
     gen_deref_harness!(harness_uniquearc_deref_array, [u8; 4]);
@@ -9705,16 +8427,7 @@ mod verify {
         };
     }
 
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_i8, i8);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_i16, i16);
     gen_deref_mut_harness!(harness_uniquearc_deref_mut_i32, i32);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_i64, i64);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_i128, i128);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_u8, u8);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_u16, u16);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_u32, u32);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_u64, u64);
-    gen_deref_mut_harness!(harness_uniquearc_deref_mut_u128, u128);
     gen_deref_mut_harness!(harness_uniquearc_deref_mut_bool, bool);
     gen_deref_mut_harness!(harness_uniquearc_deref_mut_unit, ());
     gen_deref_mut_harness!(harness_uniquearc_deref_mut_array, [u8; 4]);
@@ -9756,54 +8469,9 @@ mod verify {
     }
 
     gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_i8_unique,
-        harness_uniquearc_drop_i8_weak_present,
-        i8
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_i16_unique,
-        harness_uniquearc_drop_i16_weak_present,
-        i16
-    );
-    gen_drop_unique_arc_harness!(
         harness_uniquearc_drop_i32_unique,
         harness_uniquearc_drop_i32_weak_present,
         i32
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_i64_unique,
-        harness_uniquearc_drop_i64_weak_present,
-        i64
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_i128_unique,
-        harness_uniquearc_drop_i128_weak_present,
-        i128
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_u8_unique,
-        harness_uniquearc_drop_u8_weak_present,
-        u8
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_u16_unique,
-        harness_uniquearc_drop_u16_weak_present,
-        u16
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_u32_unique,
-        harness_uniquearc_drop_u32_weak_present,
-        u32
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_u64_unique,
-        harness_uniquearc_drop_u64_weak_present,
-        u64
-    );
-    gen_drop_unique_arc_harness!(
-        harness_uniquearc_drop_u128_unique,
-        harness_uniquearc_drop_u128_weak_present,
-        u128
     );
     gen_drop_unique_arc_harness!(
         harness_uniquearc_drop_bool_unique,

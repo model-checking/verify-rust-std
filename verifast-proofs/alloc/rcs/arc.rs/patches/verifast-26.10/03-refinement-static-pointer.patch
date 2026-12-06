@@ -1,0 +1,38 @@
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -320,7 +320,7 @@
+ | Closure of term list
+ | FnDef of string * gen_arg list
+ | ScalarInt of literal_const_expr
+-| StaticPtr of string
++| StaticPtr of string * bool * bool (* definition, immutable provenance, shared reference *)
+ | ConstPtr of string (* The bytes the constant pointer points to *)
+ | SliceConstant of ty * string
+ | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
+@@ -335,6 +335,7 @@
+ | EnumValue (variant, ts) -> Printf.sprintf "EnumValue %s %s" variant (string_of_terms ts)
+ | FnDef (fn, genArgs) -> Printf.sprintf "FnDef %s [%s]" fn (String.concat "; " (List.map string_of_gen_arg genArgs))
+ | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
++| StaticPtr (id, immutable, shared) -> Printf.sprintf "StaticPtr %s (immutable=%b, shared=%b)" id immutable shared
+ | ConstPtr bytes -> Printf.sprintf "ConstPtr %s" bytes
+ | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+ | Closure ts -> Printf.sprintf "Closure %s" (string_of_terms ts)
+@@ -372,13 +373,14 @@
+         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
+       | Ptr {provenance; offset} ->
+         assert (offset = Stdint.Uint64.zero);
+-        assert (provenance.immutable);
+-        assert (provenance.shared_ref);
+         match provenance.alloc with
+           Function -> failwith "TODO: GlobalAlloc::Function"
+         | VTable -> failwith "TODO: GlobalAlloc::VTable"
+-        | Static def_id -> StaticPtr def_id
+-        | Memory alloc -> ConstPtr alloc.bytes
++        | Static def_id -> StaticPtr (def_id, provenance.immutable, provenance.shared_ref)
++        | Memory alloc ->
++            assert (provenance.immutable);
++            assert (provenance.shared_ref);
++            ConstPtr alloc.bytes
+         | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
+       end
+     | ZeroSized ->

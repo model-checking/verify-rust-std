@@ -1,0 +1,10 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -6234,7 +6234,6 @@
+             return err;
+         }
+ 
+-        acquire!(this.inner().strong);
+         /*@ open static_creation(h, t); @*/
+         /*@ match h {
+             NoHeader => {}

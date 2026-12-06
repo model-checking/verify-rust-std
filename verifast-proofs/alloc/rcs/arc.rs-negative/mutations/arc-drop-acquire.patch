@@ -1,0 +1,10 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -9268,7 +9268,6 @@
+         //
+         // [1]: (www.boost.org/doc/libs/1_55_0/doc/html/atomic/usage_examples.html)
+         // [2]: (https://github.com/rust-lang/rust/pull/41714)
+-        acquire!(self.inner().strong);
+         /*@ open_points_to(self); @*/
+ 
+         // Make sure we aren't trying to "drop" the shared static for empty slices

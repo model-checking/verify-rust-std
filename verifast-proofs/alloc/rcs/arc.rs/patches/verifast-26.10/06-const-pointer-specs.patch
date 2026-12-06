@@ -1,0 +1,16 @@
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -1021,7 +1021,12 @@
+ let parse_decls parse_rsspec_file =
+ let rec parse_impl_rest l tparams = function%parser
+   [
+-    parse_type as tp;
++    [%let tp = function%parser
++      [ (lp, Kwd "*"); (_, Kwd "const"); (_, Ident x) ] ->
++        if not (List.mem_assoc x tparams) then static_error lp "Expected a pointer impl type parameter" None;
++        IdentTypeExpr (lp, None, Printf.sprintf "<impl *const %s>" x)
++    | [ parse_type as tp ] -> tp
++    ];
+     [%let forClause = function%parser
+       [ (_, Kwd "for"); parse_type as tp ] -> Some tp
+     | [ ] -> None

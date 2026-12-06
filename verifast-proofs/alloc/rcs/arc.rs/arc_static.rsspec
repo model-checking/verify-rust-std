@@ -1,0 +1,225 @@
+// A lookup may borrow a registered root after startup has supplied its
+// initialized counter words once. An origin receipt alone carries no bytes.
+mod verifast {
+    /*@
+    pred registered_arc_static<T>(p: *T, root: pred(*T)) =
+        [_]local_static_origin::<T>("arc::STATIC_INNER_SLICE", p) &*& [_]root(p);
+
+    type_pred_decl <Self>.arc_static_initial : pred(*Self);
+    type_pred_decl <Self>.arc_static_root : pred(*Self);
+
+    lem_type register_arc_root<T>(p: *T) = lem();
+        req [_]local_static_origin::<T>("arc::STATIC_INNER_SLICE", p) &*& (<T>.arc_static_initial)(p);
+        ens [_](<T>.arc_static_root)(p);
+
+    // The named static owns the initial words once. All lookups share the
+    // fixed root published by registration. The caller never receives the words.
+    lem lookup_arc_static<T>(p: *T);
+        nonghost_callers_only
+        req [_]local_static_origin::<T>("arc::STATIC_INNER_SLICE", p) &*& p as pointer == arc_static_constant() &*&
+            is_register_arc_root::<T>(?register, p);
+        ens [_](<T>.arc_static_root)(p);
+    @*/
+}
+
+mod alloc {
+    /*@
+    // The provenance of a nonempty allocation identifies the allocator and
+    // requested layout. Clones of a standard allocator use its same ID.
+    fix arc_block_descriptor(base: *u8) -> pair<alloc_id_t, Layout>;
+    fix standard_allocator_id<A>() -> alloc_id_t;
+    lem arc_allocator_id<A>(a: A);
+        req Allocator(?t, a, ?id);
+        ens Allocator(t, a, id) &*& standard_allocator_id::<A>() == id;
+    lem arc_allocator_share_id<A>(p: *A);
+        req [_]Allocator_share(?k, ?t, p, ?id);
+        ens standard_allocator_id::<A>() == id;
+    lem arc_global_block(p: *u8);
+        req alloc_block(p, ?layout);
+        ens alloc_block_in(Global_alloc_id, p, layout);
+    pred arc_layout<T>(p: *T, layout: Layout);
+    lem arc_sized_layout<T>(p: *T);
+        req [?f]alloc_block_in(?id, p as *u8, Layout::new::<T>());
+        ens [f]alloc_block_in(id, p as *u8, Layout::new::<T>()) &*& [_]arc_layout(p, Layout::new::<T>()) &*& Layout::for_value(p) == Layout::new::<T>();
+    // A live, nonempty allocation cannot start at this occupied static address.
+    lem arc_global_block_not_static(p: *u8);
+        req [?f]alloc_block(p, ?layout) &*& 0 < layout.size();
+        ens [f]alloc_block(p, layout) &*& p as usize != std::verifast::arc_static_constant().address;
+    lem arc_block_in_not_static(p: *u8);
+        req [?f]alloc_block_in(?aid, p, ?layout) &*& 0 < layout.size();
+        ens [f]alloc_block_in(aid, p, layout) &*& p as usize != std::verifast::arc_static_constant().address &*&
+            arc_block_descriptor(p) == pair(aid, layout);
+    @*/
+    impl Layout {
+        unsafe fn for_value_raw<T: ?Sized>(p: *const T) -> Layout;
+        //@ req [_]arc_layout::<T>(p, ?layout);
+        //@ ens result == layout;
+        //@ on_unwind_ens false;
+    }
+}
+
+// Rust's repr(C) layout places the second of two identical fields one
+// element after the first. The private crate registers ArcInner::weak only.
+// This boundary supplies a byte offset and carries no memory permission.
+/*@
+type_pred_decl <Self>.arc_weak_field : pred(*Self, *std::sync::atomic::AtomicUsize);
+lem arc_weak_field_offset<H: ?Sized>(base: *H, field: *std::sync::atomic::AtomicUsize);
+    req (<H>.arc_weak_field)(base, field);
+    ens field as usize == base as usize + std::mem::size_of::<std::sync::atomic::AtomicUsize>();
+@*/
+
+// Lifetime subtyping of the tail of this repr(C) header preserves its offset,
+// metadata, and padding bytes. The projections carry no field permissions.
+/*@
+type_pred_decl <Self>.arc_tail : pred(*Self, *_, pointer);
+type_pred_decl <Self>.arc_padding : fix(*Self, pred(;));
+
+// The Arc and Weak Sync impls both require T: Send + Sync. 26.10's
+// generated is_Sync lemma extracts only the Sync clauses of those impls.
+type_pred_decl <Self>.arc_sync_tail : pred(*_);
+lem arc_sync_tail_send<H, T: ?Sized>();
+    req is_Sync(typeid(H)) == true &*& (<H>.arc_sync_tail)(typeid(T));
+    ens is_Send(typeid(T)) == true;
+
+// repr(C) leaves exactly two possible gaps around the final field.
+pred_ctor arc_gap_bytes(base: pointer, tail: pointer, n: usize, total: usize)(;) =
+    (base as *u8 + 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>())
+        [..tail.address - base.address - 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>()] |-?-> _ &*&
+    (tail as *u8 + n)[..total - (tail.address - base.address) - n] |-?-> _;
+lem arc_padding_bytes<H: ?Sized, T: ?Sized>(p: *H, a: *T, to_bytes: bool, f: real);
+    req (<H>.arc_tail)(p, typeid(T), a as pointer) &*&
+        if to_bytes { [f]((<H>.arc_padding)(p))() }
+        else { [f]arc_gap_bytes(p as pointer, a as pointer, std::mem::size_of_val(a), std::mem::size_of_val(p))() };
+    ens if to_bytes { [f]arc_gap_bytes(p as pointer, a as pointer, std::mem::size_of_val(a), std::mem::size_of_val(p))() }
+        else { [f]((<H>.arc_padding)(p))() };
+
+lem arc_tail_layout<H0, H1, T0, T1>(p: *H0, a: *T0, b: *T1);
+    req is_subtype_of::<T0, T1>() == true &*&
+        (<H0>.arc_tail)(p, typeid(T0), a as pointer) &*& (<H1>.arc_tail)(p as *H1, typeid(T1), b as pointer);
+    ens a as pointer == b as pointer &*& std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*&
+        std::mem::align_of::<T0>() == std::mem::align_of::<T1>() &*& std::mem::align_of_val(a) == std::mem::align_of_val(b) &*&
+        std::mem::size_of_val(a) == std::mem::size_of_val(b) &*& std::mem::size_of_val(p) == std::mem::size_of_val(p as *H1);
+
+lem arc_tail_padding<H0, H1, T0, T1>(p: *H0, a: *T0, b: *T1, forward: bool, f: real);
+    req is_subtype_of::<T0, T1>() == true &*&
+        (<H0>.arc_tail)(p, typeid(T0), a as pointer) &*& (<H1>.arc_tail)(p as *H1, typeid(T1), b as pointer) &*&
+        if forward { [f]((<H0>.arc_padding)(p))() } else { [f]((<H1>.arc_padding)(p as *H1))() };
+    ens if forward { [f]((<H1>.arc_padding)(p as *H1))() } else { [f]((<H0>.arc_padding)(p))() };
+lem arc_tail_allocation_layout<H0, H1, T0, T1>(p: *H0, a: *T0, b: *T1);
+    req is_subtype_of::<T0, T1>() == true &*&
+        (<H0>.arc_tail)(p, typeid(T0), a as pointer) &*& (<H1>.arc_tail)(p as *H1, typeid(T1), b as pointer) &*&
+        [_]std::alloc::arc_layout(p, ?layout);
+    ens [_]std::alloc::arc_layout(p as *H1, layout);
+@*/
+
+mod alloc {
+    // Global, System, and shared references to them have immutable handles.
+    // The borrow retains both allocator ownership and a read fraction for k.
+    /*@
+    pred_ctor arc_allocator_field<A>(t: thread_id_t, l: *A, a: A, id: alloc_id_t, f: real)() =
+        [f](*l |-> a) &*& Allocator(t, a, id);
+    lem arc_share_allocator_field<A>(k: lifetime_t, t: thread_id_t, l: *A, a: A, id: alloc_id_t, f: real);
+        req full_borrow(k, arc_allocator_field(t, l, a, id, f)) &*& [?q]lifetime_token(k) &*& 0 < f;
+        ens [q]lifetime_token(k) &*& [_]Allocator_share(k, t, l, id);
+    @*/
+    // Bytes between a prefix of size n and the next aligned field.
+    /*@ fix arc_padding_for(l: Layout, a: std::mem::Alignment) -> usize {
+        (a.as_nonzero_usize().get() - l.size() % a.as_nonzero_usize().get()) % a.as_nonzero_usize().get()
+    } @*/
+    impl Layout {
+        fn padding_needed_for<'a>(self: &'a Layout, a: std::mem::Alignment) -> usize;
+        //@ req [?f](*self |-> ?l);
+        //@ ens [f](*self |-> l) &*& result == arc_padding_for(l, a) &*& l.size() + result <= usize::MAX;
+        //@ on_unwind_ens false;
+    }
+}
+// MaybeUninit<T> has the size, alignment and ABI of T. Reinterpreting
+// this repr(C) header changes only the type of the final slot.
+/*@
+type_pred_decl <Self>.arc_words : pred(*Self, *std::sync::atomic::AtomicUsize, *std::sync::atomic::AtomicUsize);
+lem arc_init_layout<U, H, T>(p: *U, q: *H, a: *std::mem::MaybeUninit<T>, b: *T,
+        s: *std::sync::atomic::AtomicUsize, w: *std::sync::atomic::AtomicUsize,
+        s1: *std::sync::atomic::AtomicUsize, w1: *std::sync::atomic::AtomicUsize);
+    req p as pointer == q as pointer &*& (<U>.arc_tail)(p, typeid(std::mem::MaybeUninit<T>), a as pointer) &*&
+        (<H>.arc_tail)(q, typeid(T), b as pointer) &*& (<U>.arc_words)(p, s, w) &*& (<H>.arc_words)(q, s1, w1);
+    ens s == s1 &*& w == w1 &*& a as pointer == b as pointer &*&
+        std::alloc::Layout::new::<U>() == std::alloc::Layout::new::<H>() &*& std::mem::size_of_val(p) == std::mem::size_of_val(q) &*&
+        std::mem::size_of_val(a) == std::mem::size_of_val(b);
+@*/
+mod mem {
+    impl<T> MaybeUninit<T> {
+        fn uninit() -> MaybeUninit<T>;
+        //@ req true;
+        //@ ens result == MaybeUninit::uninit::<T>() &*& result.inner() == none;
+        //@ on_unwind_ens false;
+    }
+    //@ pred raw_tail_metadata<T>(p: *T);
+    impl Alignment {
+        unsafe fn of_val_raw<T: ?Sized>(p: *const T) -> Alignment;
+        //@ req [_]raw_tail_metadata(p);
+        //@ ens result == Alignment::new(align_of_val(p));
+        //@ on_unwind_ens false;
+    }
+}
+// A raw projection of the registered tail retains its allocation and DST
+// metadata. A subobject tag in VeriFast is distinct from the enclosing tag.
+// Redeem the recorded inverse only at the exact repr(C) byte displacement.
+/*@
+type_pred_decl <Self>.arc_raw_projection : pred(*Self, *_, pointer, std::alloc::Layout, pred(;));
+pred arc_tail_inverse<T>(p: *T, n: usize, base: pointer, pin: pred(;));
+lem arc_record_tail<H: ?Sized, T: ?Sized>(base: *H, p: *T, prefix: std::alloc::Layout, pin: pred(;));
+    req (<H>.arc_raw_projection)(base, typeid(T), p as pointer, prefix, pin);
+    ens [_]mem::raw_tail_metadata(p) &*& p as usize != usize::MAX &*&
+        [_]arc_tail_inverse(p, prefix.size() + alloc::arc_padding_for(prefix, mem::Alignment::new(mem::align_of_val(p))), base as pointer, pin);
+@*/
+/*@
+lem arc_tail_cast<H: ?Sized, T: ?Sized>(p: *H, data: *T);
+    req (<H>.arc_tail)(p, typeid(T), data as pointer);
+    ens pointer_cast(typeid(*H), typeid(*T), p as pointer) == p as pointer &*&
+        pointer_cast(typeid(*T), typeid(*H), p as pointer) == p as pointer;
+@*/
+mod ptr {
+    mod const_ptr {
+        impl<T: ?Sized> *const T {
+            unsafe fn byte_sub(self: *const T, count: usize) -> *const T;
+            //@ req [_]std::arc_tail_inverse(self, count, ?base, ?pin) &*& pin();
+            //@ ens result as pointer == base &*& pin();
+            //@ on_unwind_ens false;
+        }
+    }
+}
+// A repr(C) header with a slice tail keeps its length metadata, offsets,
+// allocation layout and padding when MaybeUninit<E> is reinterpreted as E.
+/*@
+lem arc_init_slice_layout<U: ?Sized, H: ?Sized, E>(p: *U, a: *[std::mem::MaybeUninit<E>], b: *[E]);
+    req (<U>.arc_tail)(p, typeid([std::mem::MaybeUninit<E>]), a as pointer) &*&
+        (<H>.arc_tail)(pointer_cast(typeid(*U), typeid(*H), p as pointer) as *H, typeid([E]), b as pointer) &*&
+        [_]std::alloc::arc_layout(p, ?layout);
+    ens pointer_cast(typeid(*U), typeid(*H), p as pointer) == p as pointer &*& a as pointer == b as pointer &*&
+        a.len() == b.len() &*& std::mem::size_of_val(a) == std::mem::size_of_val(b) &*&
+        std::mem::size_of_val(p) == std::mem::size_of_val(p as *H) &*& [_]std::alloc::arc_layout(p as *H, layout);
+@*/
+// Subtyping only shortens lifetimes inside an Option. Layout has no lifetime parameters.
+mod option {
+    /*@
+    lem arc_upcast_some<T, U>(x: T);
+        req is_subtype_of::<T, U>() == true;
+        ens upcast::<Option<T>, Option<U>>(Option::Some(x)) == Option::Some(upcast::<T, U>(x));
+    @*/
+}
+mod alloc {
+    /*@
+    lem arc_upcast_layout(l: Layout);
+        req true;
+        ens upcast::<Layout, Layout>(l) == l;
+    @*/
+}
+// The header and its unsized final field use the same pointer metadata.
+// A byte displacement changes only the address component.
+/*@
+type_pred_decl <Self>.arc_prefix_layout : pred(std::alloc::Layout);
+lem arc_offset_tail_cast<H: ?Sized, T: ?Sized>(p: *H, data: *T, prefix: std::alloc::Layout, n: usize);
+    req (<H>.arc_tail)(p, typeid(T), data as pointer) &*& (<H>.arc_prefix_layout)(prefix);
+    ens pointer_cast(typeid(*H), typeid(*T), ptr_add(p as pointer, n)) == ptr_add(p as pointer, n) &*&
+        data as usize == p as usize + prefix.size() + alloc::arc_padding_for(prefix, mem::Alignment::new(mem::align_of_val(data)));
+@*/
