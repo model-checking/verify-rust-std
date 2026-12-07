@@ -1,6 +1,6 @@
 --- verified/into_iter.rs
 +++ mutant1_zst_next_back_read_end/into_iter.rs
-@@ -2963,8 +2963,9 @@
+@@ -2969,8 +2969,9 @@
              // Note that even though this is next_back() we're reading from `self.ptr`, not
              // `self.end`. We track our length using the byte offset from `self.ptr` to `self.end`,
              // so the end pointer may not be suitably aligned for T.

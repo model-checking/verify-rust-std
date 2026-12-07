@@ -24,5 +24,8 @@ cd alloc
     cd into_iter.rs
       bash verify.sh
     cd ..
+    cd spec_iter.rs
+      bash verify.sh
+    cd ..
   cd ..
 cd ..

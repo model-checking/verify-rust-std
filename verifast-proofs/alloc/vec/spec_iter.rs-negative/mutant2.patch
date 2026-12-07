@@ -1,0 +1,11 @@
+--- verified/spec_from_iter.rs
++++ mutant2.patch/spec_from_iter.rs
+@@ -130,7 +130,7 @@
+                     //@ close exists::<usize>(len0);
+                     let copy_len = into_iter_len_md__VeriFast_wrapper(&it);
+                     //@ end_ref_readonly(md_ref1);
+-                    ptr::copy(src_p, dst_p, copy_len);
++                    ptr::copy(src_p, dst_p, 0);
+                     /*@
+                     if adv >= len0 {
+                         array__join((buf_p as *u8) + len0 * sz);

@@ -1,0 +1,11 @@
+--- verified/lib.rs
++++ mutant4.patch/lib.rs
+@@ -1338,7 +1338,7 @@
+                 //@ close foreach([el], own::<T>(t));
+                 //@ foreach_append(elems0, [el]);
+                 //@ lifetime_token_trade_back(qa, alloc_id.lft);
+-                self.set_len(len + 1);
++                self.set_len(len + 2);
+             }
+             //@ open_points_to(&(*self).buf);
+             //@ close_points_to(self);

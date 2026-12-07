@@ -31,3 +31,9 @@ popd
 pushd alloc/vec/into_iter.rs-negative
   patch_proof
 popd
+pushd alloc/vec/spec_iter.rs
+  patch_proof
+popd
+pushd alloc/vec/spec_iter.rs-negative
+  patch_proof
+popd

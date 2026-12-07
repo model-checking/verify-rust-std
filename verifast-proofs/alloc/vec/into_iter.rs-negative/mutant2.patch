@@ -1,6 +1,6 @@
 --- verified/into_iter.rs
 +++ mutant2_fold_skip_ptr_advance/into_iter.rs
-@@ -2756,7 +2756,7 @@
+@@ -2761,7 +2761,7 @@
                  //@ close LiveSlot::<T>(cur_it.ptr.as_ptr(), alloc_id.lft, q_alloc, 1, none);
                  // SAFETY: the maximum this can be is `self.end`.
                  // Increment `self.ptr` first to avoid double dropping in the event of a panic.

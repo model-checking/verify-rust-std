@@ -1,6 +1,6 @@
 --- verified/into_iter.rs
 +++ mutant3_into_vecdeque_uninit_prefix/into_iter.rs
-@@ -2177,7 +2177,8 @@
+@@ -2182,7 +2182,8 @@
              let end_i = unsafe { const_ptr_offset_from_unsigned_alloc__VeriFast_wrapper(e_val, buf) };
              //@ open LiveAllocSubrange::<T>(alloc_id, self0.buf.as_ptr(), self0.cap, 0, end_idx, 1);
              //@ close IntoIter_non_zst_buf::<T, A>(t, self0.buf, self0.cap, alloc_id, self0.ptr, self0.end, adv, end_idx, elems);

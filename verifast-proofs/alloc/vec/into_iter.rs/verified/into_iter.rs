@@ -2017,10 +2017,15 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// to avoid producing a needless `drop_in_place::<[T]>()`.
     #[inline]
     pub(crate) fn forget_remaining_elements_and_dealloc(self)
-    //@ req thread_token(?t) &*& t == currentThread &*& <IntoIter<T, A>>.own(t, self);
+    //@ req thread_token(?t) &*& t == currentThread &*& IntoIter_raw_buf::<T, A>(t, self);
     //@ ens thread_token(t);
+    /*@
+    safety_proof {
+        IntoIter_own_to_raw_buf::<T, A>(_t, self);
+        call();
+    }
+    @*/
     {
-        //@ IntoIter_own_to_raw_buf::<T, A>(t, self);
         let mut this = ManuallyDrop::new(self);
         // SAFETY: `this` is in ManuallyDrop, so it will not be double-freed.
         unsafe {
@@ -2776,6 +2781,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         // There are in fact no remaining elements to forget, but by doing this we can avoid
         // potentially generating a needless loop to drop the elements that cannot exist at
         // this point.
+        //@ IntoIter_own_to_raw_buf::<T, A>(t, cur_it);
         self.forget_remaining_elements_and_dealloc();
         //@ close_points_to(&self);
 

@@ -1,0 +1,10 @@
+--- verified/spec_extend.rs
++++ mutant3.patch/spec_extend.rs
+@@ -67,7 +67,6 @@
+         close IntoIter_raw_buf::<T, A2>(t, it_val);
+         } @*/
+         //@ open_points_to(&iterator);
+-        iterator.forget_remaining_elements_and_dealloc();
+         //@ close_points_to(&iterator);
+     }
+ }
