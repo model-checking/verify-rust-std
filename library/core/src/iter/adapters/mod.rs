@@ -999,93 +999,91 @@ pub(crate) mod verify_common {
         crate::intrinsics::const_eval_select((a, b), at_const, at_runtime)
     }
 
-    /// Const-callable fat-pointer equality for `#[cfg(kani)]` loop invariants in `const fn`.
-    #[inline(always)]
-    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
-    pub(crate) const fn kani_slice_ptr_eq<T>(a: *const [T], b: *const [T]) -> bool {
-        const fn at_const<T>(_a: *const [T], _b: *const [T]) -> bool {
-            true
-        }
+    /// Copy/const-cloneable token returned by `KaniWriteIter::kani_write_token` so
+    /// `on_entry(...)` inside `const unsafe fn array::write` can call `.clone()` in const context.
+    #[derive(Copy, Clone)]
+    pub(crate) struct KaniWriteToken(
+        pub(crate) *const (),
+        pub(crate) *const (),
+        pub(crate) *const (),
+        pub(crate) usize,
+    );
+
+    impl KaniWriteToken {
         #[inline(always)]
-        fn at_runtime<T>(a: *const [T], b: *const [T]) -> bool {
-            a == b
+        #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+        pub(crate) const fn clone(&self) -> Self {
+            *self
         }
-        crate::intrinsics::const_eval_select((a, b), at_const::<T>, at_runtime::<T>)
     }
 
     /// Const-compatible invariant helper for `core::array::write`.
-    /// `kani_write_token` and `kani_write_mod_ptrs` are called strictly outside the loop while
-    /// `kani_write_inv` is called strictly inside `#[safety::loop_invariant]` (avoiding kani#4796).
+    /// `kani_write_token` and `kani_write_mod_ptr_{0,1,2}` are called strictly outside the loop
+    /// (via `on_entry(...)` and `kani::loop_modifies(...)`) while `kani_write_inv` is called
+    /// strictly inside `#[safety::loop_invariant]` (avoiding kani#4796).
     /// The blanket impl is fail-closed (`kani_write_inv` returns `false`), guaranteeing no
     /// iterator silently falls back to a trivial `true` invariant; concrete impls (`Range<usize>`,
     /// `Take<Rev<&mut slice::Iter>>`) narrow writes and enforce exact step relations.
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     pub(crate) const trait KaniWriteIter {
-        fn kani_write_token(&self) -> (*const (), *const (), *const (), usize);
-        fn kani_write_mod_ptrs(&self)
-        -> (*const usize, *const *const (), *const [MaybeUninit<u8>]);
-        fn kani_write_inv(
-            &self,
-            tok: (*const (), *const (), *const (), usize),
-            k: usize,
-            len: usize,
-        ) -> bool;
+        fn kani_write_token(&self) -> KaniWriteToken;
+        fn kani_write_mod_ptr_0(&self) -> *const usize;
+        fn kani_write_mod_ptr_1(&self) -> *const *const ();
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>];
+        fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool;
     }
 
     static KANI_WRITE_DUMMY_SLOT: usize = 0x243F_6A88_85A3_08D3;
 
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     const impl<I> KaniWriteIter for I {
-        default fn kani_write_token(&self) -> (*const (), *const (), *const (), usize) {
-            (ptr::null(), ptr::null(), ptr::null(), 0)
+        default fn kani_write_token(&self) -> KaniWriteToken {
+            KaniWriteToken(ptr::null(), ptr::null(), ptr::null(), 0)
         }
-        default fn kani_write_mod_ptrs(
-            &self,
-        ) -> (*const usize, *const *const (), *const [MaybeUninit<u8>]) {
-            (
-                &raw const KANI_WRITE_DUMMY_SLOT,
-                &raw const KANI_WRITE_DUMMY_SLOT as *const *const (),
-                ptr::slice_from_raw_parts(
-                    (self as *const I).cast::<MaybeUninit<u8>>(),
-                    size_of::<I>(),
-                ),
+        default fn kani_write_mod_ptr_0(&self) -> *const usize {
+            &raw const KANI_WRITE_DUMMY_SLOT
+        }
+        default fn kani_write_mod_ptr_1(&self) -> *const *const () {
+            &raw const KANI_WRITE_DUMMY_SLOT as *const *const ()
+        }
+        default fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (self as *const I).cast::<MaybeUninit<u8>>(),
+                size_of::<I>(),
             )
         }
-        default fn kani_write_inv(
-            &self,
-            _tok: (*const (), *const (), *const (), usize),
-            _k: usize,
-            _len: usize,
-        ) -> bool {
+        default fn kani_write_inv(&self, _tok: KaniWriteToken, _k: usize, _len: usize) -> bool {
             false
         }
     }
 
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     const impl KaniWriteIter for crate::ops::Range<usize> {
-        fn kani_write_token(&self) -> (*const (), *const (), *const (), usize) {
-            (ptr::null(), ptr::without_provenance(self.start), ptr::without_provenance(self.end), 0)
-        }
-
-        fn kani_write_mod_ptrs(
-            &self,
-        ) -> (*const usize, *const *const (), *const [MaybeUninit<u8>]) {
-            (
-                &raw const self.start,
-                &raw const KANI_WRITE_DUMMY_SLOT as *const *const (),
-                ptr::slice_from_raw_parts(
-                    (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
-                    0,
-                ),
+        fn kani_write_token(&self) -> KaniWriteToken {
+            KaniWriteToken(
+                ptr::null(),
+                ptr::without_provenance(self.start),
+                ptr::without_provenance(self.end),
+                0,
             )
         }
 
-        fn kani_write_inv(
-            &self,
-            tok: (*const (), *const (), *const (), usize),
-            k: usize,
-            len: usize,
-        ) -> bool {
+        fn kani_write_mod_ptr_0(&self) -> *const usize {
+            &raw const self.start
+        }
+
+        fn kani_write_mod_ptr_1(&self) -> *const *const () {
+            &raw const KANI_WRITE_DUMMY_SLOT as *const *const ()
+        }
+
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+
+        fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
             // SAFETY: `tok.1` and `tok.2` were constructed via `ptr::without_provenance(usize)`.
             let init_start = unsafe { *(&raw const tok.1 as *const usize) };
             let init_end = unsafe { *(&raw const tok.2 as *const usize) };
@@ -1098,33 +1096,30 @@ pub(crate) mod verify_common {
 
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     const impl<'a, T> KaniWriteIter for super::Take<super::Rev<&mut slice::Iter<'a, T>>> {
-        fn kani_write_token(&self) -> (*const (), *const (), *const (), usize) {
+        fn kani_write_token(&self) -> KaniWriteToken {
             let (rev, init_n) = self.kani_parts();
             let inner: &slice::Iter<'a, T> = *rev.kani_inner();
             let (p, e) = inner.kani_raw_parts();
-            (&raw const *inner as *const (), p, e, init_n)
+            KaniWriteToken(&raw const *inner as *const (), p, e, init_n)
         }
 
-        fn kani_write_mod_ptrs(
-            &self,
-        ) -> (*const usize, *const *const (), *const [MaybeUninit<u8>]) {
+        fn kani_write_mod_ptr_0(&self) -> *const usize {
+            self.kani_n_ptr()
+        }
+
+        fn kani_write_mod_ptr_1(&self) -> *const *const () {
             let inner: &slice::Iter<'a, T> = *self.kani_parts().0.kani_inner();
-            (
-                self.kani_n_ptr(),
-                inner.kani_end_ptr(),
-                ptr::slice_from_raw_parts(
-                    (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
-                    0,
-                ),
+            inner.kani_end_ptr()
+        }
+
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
             )
         }
 
-        fn kani_write_inv(
-            &self,
-            tok: (*const (), *const (), *const (), usize),
-            k: usize,
-            len: usize,
-        ) -> bool {
+        fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
             let (rev, n) = self.kani_parts_inv();
             let inner: &slice::Iter<'a, T> = *rev.kani_inner_inv();
             kani_ptr_eq(&raw const *inner as *const (), tok.0)

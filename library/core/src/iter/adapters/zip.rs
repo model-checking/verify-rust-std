@@ -28,17 +28,11 @@ impl<A: Iterator, B: Iterator> Zip<A, B> {
         ZipImpl::new(a, b)
     }
     fn super_nth(&mut self, mut n: usize) -> Option<(A::Item, B::Item)> {
-        #[cfg(kani)]
-        let kani_a_backing = self.a.kani_backing_token();
-        #[cfg(kani)]
-        let kani_b_backing = self.b.kani_backing_token();
-        #[cfg(kani)]
-        let kani_init_len = self.len;
         #[safety::loop_invariant(
             self.index <= self.len
-            && self.len == kani_init_len
-            && self.a.kani_iter_valid(kani_a_backing)
-            && self.b.kani_iter_valid(kani_b_backing)
+            && self.len == on_entry(self.len)
+            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
+            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
             && self.a.kani_rem_u128() >= self.len as u128
             && self.b.kani_rem_u128() >= self.len as u128
         )]
@@ -300,20 +294,12 @@ where
     {
         let mut accum = init;
         let len = ZipImpl::size_hint(&self).0;
-        #[cfg(kani)]
-        let kani_a_backing = self.a.kani_backing_token();
-        #[cfg(kani)]
-        let kani_b_backing = self.b.kani_backing_token();
-        #[cfg(kani)]
-        let kani_init_index = self.index;
-        #[cfg(kani)]
-        let kani_init_len = self.len;
         #[safety::loop_invariant(
             kani::index <= len
-            && self.index == kani_init_index
-            && self.len == kani_init_len
-            && self.a.kani_iter_valid(kani_a_backing)
-            && self.b.kani_iter_valid(kani_b_backing)
+            && self.index == on_entry(self.index)
+            && self.len == on_entry(self.len)
+            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
+            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
             && self.a.kani_rem_u128() >= (self.index as u128) + (len as u128)
             && self.b.kani_rem_u128() >= (self.index as u128) + (len as u128)
         )]
@@ -366,18 +352,12 @@ where
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         let delta = cmp::min(n, self.len - self.index);
         let end = self.index + delta;
-        #[cfg(kani)]
-        let kani_a_backing = self.a.kani_backing_token();
-        #[cfg(kani)]
-        let kani_b_backing = self.b.kani_backing_token();
-        #[cfg(kani)]
-        let kani_init_len = self.len;
         #[safety::loop_invariant(
             self.index <= end
             && end <= self.len
-            && self.len == kani_init_len
-            && self.a.kani_iter_valid(kani_a_backing)
-            && self.b.kani_iter_valid(kani_b_backing)
+            && self.len == on_entry(self.len)
+            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
+            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
             && self.a.kani_rem_u128() >= self.len as u128
             && self.b.kani_rem_u128() >= self.len as u128
         )]
@@ -434,18 +414,12 @@ where
                 // otherwise we will break the restriction on calls to `self.next_back()`
                 // after calling `get_unchecked()`.
                 if sz_a != sz_b && (old_len == sz_a || old_len == sz_b) {
-                    #[cfg(kani)]
-                    let kani_a_backing = self.a.kani_backing_token();
-                    #[cfg(kani)]
-                    let kani_b_backing = self.b.kani_backing_token();
-                    #[cfg(kani)]
-                    let kani_init_len = self.len;
                     if A::MAY_HAVE_SIDE_EFFECT && sz_a > old_len {
                         #[safety::loop_invariant(
                             kani::index <= sz_a - old_len
-                            && self.len == kani_init_len
-                            && self.a.kani_iter_valid(kani_a_backing)
-                            && self.b.kani_iter_valid(kani_b_backing)
+                            && self.len == on_entry(self.len)
+                            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
+                            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
                             && self.a.kani_rem_u128() == (sz_a - kani::index) as u128
                             && self.b.kani_rem_u128() == sz_b as u128
                         )]
@@ -457,9 +431,9 @@ where
                     if B::MAY_HAVE_SIDE_EFFECT && sz_b > old_len {
                         #[safety::loop_invariant(
                             kani::index <= sz_b - old_len
-                            && self.len == kani_init_len
-                            && self.a.kani_iter_valid(kani_a_backing)
-                            && self.b.kani_iter_valid(kani_b_backing)
+                            && self.len == on_entry(self.len)
+                            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
+                            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
                             && self.a.kani_rem_u128() == sz_a as u128
                             && self.b.kani_rem_u128() == (sz_b - kani::index) as u128
                         )]

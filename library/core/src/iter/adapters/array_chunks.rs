@@ -227,13 +227,20 @@ where
         let mut accum = init;
         let inner_len = self.iter.size();
         let mut i = 0;
-        #[cfg(kani)]
-        let kani_iter_backing = self.iter.kani_backing_token();
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
         #[safety::loop_invariant(
             i <= inner_len
-            && self.iter.kani_iter_valid(kani_iter_backing)
+            && self.iter.kani_iter_valid(on_entry(self.iter.kani_backing_token()))
             && self.iter.kani_rem_u128() >= inner_len as u128
+        )]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(
+                &i,
+                &accum,
+                &f,
+                unsafe { &*self.iter.kani_get_unchecked_mod_bytes() }
+            )
         )]
         while inner_len - i >= N {
             let chunk = crate::array::from_fn(|local| {

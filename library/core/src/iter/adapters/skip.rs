@@ -190,17 +190,14 @@ where
         //   before something is written into the storage used by the prefix
         unsafe {
             if Self::MAY_HAVE_SIDE_EFFECT && idx == 0 {
-                #[cfg(kani)]
-                let kani_iter_backing = self.iter.kani_backing_token();
-                #[cfg(kani)]
-                let kani_iter_mod = self.iter.kani_get_unchecked_mod_bytes();
-                #[cfg(kani)]
-                let kani_init_n = self.n;
-                #[cfg_attr(kani, kani::loop_modifies(&*kani_iter_mod))]
+                #[cfg_attr(
+                    kani,
+                    kani::loop_modifies(unsafe { &*self.iter.kani_get_unchecked_mod_bytes() })
+                )]
                 #[safety::loop_invariant(
                     kani::index <= self.n
-                    && self.n == kani_init_n
-                    && self.iter.kani_iter_valid(kani_iter_backing)
+                    && self.n == on_entry(self.n)
+                    && self.iter.kani_iter_valid(on_entry(self.iter.kani_backing_token()))
                     && self.iter.kani_rem_u128() > self.n as u128
                 )]
                 for skipped_idx in 0..self.n {

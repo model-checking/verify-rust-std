@@ -1096,23 +1096,13 @@ const unsafe fn write<T, const N: usize>(
     from: &mut impl [const] Iterator<Item = T>,
     len: usize,
 ) {
-    #[cfg(kani)]
-    let kani_to_arr: *const [MaybeUninit<T>; N] = to as *const [MaybeUninit<T>; N];
     let mut guard = Guard { array_mut: to, initialized: 0 };
-    #[cfg(kani)]
-    let kani_to_slice: *const [MaybeUninit<T>] = &*guard.array_mut;
-    #[cfg(kani)]
-    let kani_from_tok = crate::iter::KaniWriteIter::kani_write_token(from);
-    #[cfg(kani)]
-    let (kani_n_ptr, kani_end_ptr, kani_generic_from) =
-        crate::iter::KaniWriteIter::kani_write_mod_ptrs(from);
     #[safety::loop_invariant(
         guard.initialized <= len
         && len <= N
-        && crate::iter::kani_slice_ptr_eq(&*guard.array_mut as *const [MaybeUninit<T>], kani_to_slice)
         && crate::iter::KaniWriteIter::kani_write_inv(
             from,
-            kani_from_tok,
+            on_entry(crate::iter::KaniWriteIter::kani_write_token(from)),
             guard.initialized,
             len,
         )
@@ -1121,10 +1111,10 @@ const unsafe fn write<T, const N: usize>(
         kani,
         kani::loop_modifies(
             &guard.initialized,
-            unsafe { &*kani_to_arr },
-            unsafe { &*kani_n_ptr },
-            unsafe { &*kani_end_ptr },
-            unsafe { &*kani_generic_from }
+            &*guard.array_mut,
+            unsafe { &*crate::iter::KaniWriteIter::kani_write_mod_ptr_0(from) },
+            unsafe { &*crate::iter::KaniWriteIter::kani_write_mod_ptr_1(from) },
+            unsafe { &*crate::iter::KaniWriteIter::kani_write_mod_ptr_2(from) }
         )
     )]
     while guard.initialized < len {
