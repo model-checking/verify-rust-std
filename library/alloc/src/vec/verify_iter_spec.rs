@@ -46,12 +46,14 @@
 //! bytes via `write_bytes` (so `IntoIter::as_slice` / `IntoIter::drop` uphold
 //! `IntoIter`'s initialized-live-slice type invariant under `-Z uninit-checks`,
 //! while consumed `[0..adv]` and spare `[len..cap]` remain genuinely
-//! uninitialized) and overwrite every accessed/witness slot via typed
-//! `ptr::write` (`mark`, resetting its padding bytes to uninitialized in Kani's
-//! `mem_init` shadow memory). Note that bulk `write_bytes` initializes padding
-//! bytes on unmarked background slots; zero-`write_bytes` padding coverage is
-//! provided by `ExtractIf::next`, concrete `_witness` harnesses, `mod
-//! bounded_evidence`, `mod stub_refinement`, and the polymorphic VeriFast
+//! uninitialized) and overwrite every accessed/witness slot via `mark`
+//! (`ptr::write` on small shapes `<= 16 B`, resetting their padding bytes to
+//! uninitialized in Kani's `mem_init` shadow memory, and a 1-byte offset-0
+//! write `p.cast::<u8>().write(b)` on 2048 B `LargeElem` to avoid 2048-byte
+//! symbolic-offset CBMC array blowup). Note that bulk `write_bytes` initializes
+//! padding bytes on unmarked background slots; zero-`write_bytes` padding
+//! coverage is provided by `ExtractIf::next`, concrete `_witness` harnesses,
+//! `mod bounded_evidence`, `mod stub_refinement`, and the polymorphic VeriFast
 //! proofs (18/19 generic targets). Both Kani modular stubs (`drop_slice_summary`
 //! and `Vec::extend_desugared_symbolic_stub`) have direct refinement harnesses
 //! in `mod stub_refinement` below, and the unstubbed real functions are
@@ -533,9 +535,11 @@ pub(super) trait Shape: Sized {
     /// so non-ZST and 1-aligned ZST harnesses never emit unreachable covers.
     fn when_aligned_zst(_f: impl FnOnce()) {}
 
-    /// Initializes an uninitialized slot at `p` by writing its non-padding
-    /// fields so every padding byte remains genuinely uninitialized while
-    /// avoiding redundant multi-byte padding writes in CBMC.
+    /// Writes a typed `Self` value tagged with `b` to `p`. Default uses
+    /// `ptr::write`, resetting any padding bytes to genuinely uninitialized in
+    /// Kani's `mem_init` shadow memory; `LargeElem` overrides this to write
+    /// only its offset-0 `u8` field so CBMC avoids 2048-byte symbolic-offset
+    /// array blowup.
     unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
         // SAFETY: Caller guarantees `p` is valid for writes of `Self` and `b`
         // satisfies `Self::ALLOW_ZERO`.
@@ -558,12 +562,6 @@ impl Shape for OverAligned {
     fn tag_byte(&self) -> u8 {
         self.0
     }
-    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: `p` is valid for writes of `OverAligned`; writing its sole
-        // field `.0` initializes the value while leaving all 15 padding bytes
-        // genuinely uninitialized.
-        unsafe { ptr::addr_of_mut!((*p).0).write(b) };
-    }
 }
 impl Shape for OverAlignedTc {
     fn from_byte(b: u8) -> Self {
@@ -571,11 +569,6 @@ impl Shape for OverAlignedTc {
     }
     fn tag_byte(&self) -> u8 {
         self.0
-    }
-    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: `p` is valid for writes of `OverAlignedTc`; writing `.0`
-        // initializes the value while leaving all 15 padding bytes uninitialized.
-        unsafe { ptr::addr_of_mut!((*p).0).write(b) };
     }
 }
 /// Constructs `NonZero<u8>` directly via `#[repr(transparent)]` layout without
@@ -602,14 +595,6 @@ impl Shape for PaddedNiche {
     fn matches_tag(&self, expect: u8) -> bool {
         self.0.get() == expect && self.1 == u32::from_ne_bytes([expect; 4])
     }
-    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: Writing every field of `PaddedNiche` initializes the struct
-        // while leaving the 3 interior padding bytes genuinely uninitialized.
-        unsafe {
-            ptr::addr_of_mut!((*p).0).write(nonzero_u8(b));
-            ptr::addr_of_mut!((*p).1).write(u32::from_ne_bytes([b; 4]));
-        }
-    }
 }
 impl Shape for (char, u8) {
     const FIXED_FILL: Option<u8> = Some(0);
@@ -621,14 +606,6 @@ impl Shape for (char, u8) {
     }
     fn matches_tag(&self, expect: u8) -> bool {
         self.1 == expect && self.0 == char::from(expect)
-    }
-    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: Writing every field of `(char, u8)` initializes the tuple
-        // while leaving the 3 padding bytes genuinely uninitialized.
-        unsafe {
-            ptr::addr_of_mut!((*p).0).write(char::from(b));
-            ptr::addr_of_mut!((*p).1).write(b);
-        }
     }
 }
 impl Shape for () {
@@ -672,9 +649,13 @@ impl Shape for LargeElem {
         self.0
     }
     unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: `p` is valid for writes of `LargeElem`; writing `.0`
-        // initializes the value while leaving all 2047 padding bytes uninitialized.
-        unsafe { ptr::addr_of_mut!((*p).0).write(b) };
+        // SAFETY: `LargeElem` is `#[repr(C, align(2048))]` with its sole `u8`
+        // field at byte offset 0. Writing just that 1 byte via `p.cast::<u8>()`
+        // avoids both `(*p).0` raw-pointer derefs under `-Z uninit-checks` and
+        // 2048-byte symbolic-offset CBMC array updates while leaving all 2047
+        // padding bytes untouched.
+        const { assert!(mem::offset_of!(LargeElem, 0) == 0) };
+        unsafe { p.cast::<u8>().write(b) };
     }
 }
 impl Shape for DropTracker {
@@ -742,15 +723,13 @@ pub(super) unsafe fn tag_matches<T: Shape>(p: *const T, expect: u8) -> bool {
     unsafe { (*p).matches_tag(expect) }
 }
 
-/// Writes a typed `T` value tagged with `b` to `p` via `ptr::write`, resetting
-/// any padding bytes in `T` (e.g., `OverAligned`, `OverAlignedTc`, `LargeElem`,
-/// `PaddedNiche`, `(char, u8)`) to genuinely uninitialized in Kani's `mem_init`
-/// shadow memory without triggering raw-pointer field-deref checks under
-/// `-Z uninit-checks`.
+/// Writes a typed `T` value tagged with `b` to `p` via `Shape::init_uninit_slot`
+/// (`ptr::write` for small shapes `<= 16 B`, resetting padding bytes to uninit
+/// in Kani's `mem_init`, and a 1-byte offset-0 write for 2048 B `LargeElem`).
 pub(super) unsafe fn mark<T: Shape>(p: *mut T, b: u8) {
     // SAFETY: Caller guarantees `p` is valid for writes of `T` and `b`
     // satisfies `T::ALLOW_ZERO`.
-    unsafe { ptr::write(p, T::from_byte(b)) };
+    unsafe { T::init_uninit_slot(p, b) };
 }
 
 /// A symbolic value in `0..=max` biased toward small witnesses under CaDiCaL
@@ -2167,7 +2146,7 @@ fn check_into_iter_get_unchecked<T: Shape + Copy>() {
         } else {
             fill
         };
-        // SAFETY: `i < n == it.len()`; field-wise write leaves padding genuinely uninit.
+        // SAFETY: `i < n == it.len()`; `mark` initializes slot `i`.
         unsafe { mark(it.ptr.as_ptr().add(i), tag) };
     }
     let old_ptr = it.ptr;
