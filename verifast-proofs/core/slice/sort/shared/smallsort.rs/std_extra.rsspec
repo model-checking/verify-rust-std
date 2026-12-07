@@ -35,6 +35,14 @@ mod intrinsics {
     //@ on_unwind_ens false;
 }
 
+mod mem {
+    /*@
+    lem array__to_Array_<T, N>(p: *[T; N]);
+        req [?f](p as *T)[..int_of_const(typeid(N))] |-?-> ?elems_;
+        ens [f](*p |-?-> _);
+    @*/
+}
+
 mod slice {
     /*@
     lem slice_len_range<T>(s: *[T]);

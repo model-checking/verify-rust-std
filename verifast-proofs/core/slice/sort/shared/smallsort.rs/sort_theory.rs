@@ -1395,6 +1395,132 @@ lem array_put_elem<T>(p: *T, n: usize, i: usize, v: T)
     array_join(p);
 }
 
+lem array_append_exact<T>(p: *T, n1: usize, n2: usize)
+    req p[..n1] |-> ?xs &*& (p + n1)[..n2] |-> ?ys;
+    ens p[..n1 + n2] |-> append(xs, ys);
+{
+    if n1 == 0 {
+        open array(p, 0, xs);
+    } else {
+        open array(p, n1, xs);
+        array_append_exact(p + 1, n1 - 1, n2);
+        close array(p, n1 + n2, cons(head(xs), append(tail(xs), ys)));
+    }
+}
+
+lem array_to_array_n<T>(p: *T, n: usize)
+    req p[..n] |-> ?xs;
+    ens p[..n] |-> _;
+{
+    if n == 0 {
+        open array(p, 0, xs);
+        close array_(p, 0, nil);
+    } else {
+        open array(p, n, xs);
+        open points_to(p, _);
+        array_to_array_n(p + 1, n - 1);
+        close array_(p, n, _);
+    }
+}
+
+lem array__append_exact<T>(p: *T, n1: usize, n2: usize)
+    req p[..n1] |-> _ &*& (p + n1)[..n2] |-> _;
+    ens p[..n1 + n2] |-> _;
+{
+    if n1 == 0 {
+        open array_(p, 0, _);
+    } else {
+        open array_(p, n1, _);
+        array__append_exact(p + 1, n1 - 1, n2);
+        close array_(p, n1 + n2, _);
+    }
+}
+
+lem array__snoc<T>(p: *T, n: usize)
+    req p[..n] |-> _ &*& points_to_(p + n, _);
+    ens p[..n + 1] |-> _;
+{
+    if n == 0 {
+        open array_(p, 0, _);
+        points_to__limits(p);
+        close array_(p + 1, 0, nil);
+        close array_(p, 1, _);
+    } else {
+        open array_(p, n, _);
+        array__snoc(p + 1, n - 1);
+        close array_(p, n + 1, _);
+    }
+}
+
+lem array_snoc<T>(p: *T, n: usize, v: T)
+    req p[..n] |-> ?xs &*& *(p + n) |-> v;
+    ens p[..n + 1] |-> append(xs, [v]);
+{
+    if n == 0 {
+        open array(p, 0, xs);
+        points_to_limits(p);
+        close array(p + 1, 0, nil);
+        close array(p, 1, [v]);
+    } else {
+        open array(p, n, xs);
+        array_snoc(p + 1, n - 1, v);
+        close array(p, n + 1, cons(head(xs), append(tail(xs), [v])));
+    }
+}
+
+lem open_mu_array<T>(p: *std::mem::MaybeUninit<T>, n: usize)
+    req p[..n] |-> ?ms;
+    ens (p as *T)[..n] |-> _;
+{
+    if n == 0 {
+        open array(p, 0, ms);
+        close array_(p as *T, 0, nil);
+    } else {
+        open array(p, n, ms);
+        std::mem::open_MaybeUninit(p);
+        open_mu_array(p + 1, n - 1);
+        close array_(p as *T, n, _);
+    }
+}
+
+lem list_eq_9<T>(xs: list<T>)
+    req length(xs) == 9;
+    ens xs == [nth(0, xs), nth(1, xs), nth(2, xs), nth(3, xs), nth(4, xs), nth(5, xs), nth(6, xs), nth(7, xs), nth(8, xs)];
+{
+    match xs { nil => {} cons(v0, r1) => {
+    match r1 { nil => {} cons(v1, r2) => {
+    match r2 { nil => {} cons(v2, r3) => {
+    match r3 { nil => {} cons(v3, r4) => {
+    match r4 { nil => {} cons(v4, r5) => {
+    match r5 { nil => {} cons(v5, r6) => {
+    match r6 { nil => {} cons(v6, r7) => {
+    match r7 { nil => {} cons(v7, r8) => {
+    match r8 { nil => {} cons(v8, r9) => {
+    match r9 { nil => {} cons(u, ur) => {} }
+    }}}}}}}}}}}}}}}}}}
+}
+
+lem list_eq_13<T>(xs: list<T>)
+    req length(xs) == 13;
+    ens xs == [nth(0, xs), nth(1, xs), nth(2, xs), nth(3, xs), nth(4, xs), nth(5, xs), nth(6, xs), nth(7, xs), nth(8, xs), nth(9, xs), nth(10, xs), nth(11, xs), nth(12, xs)];
+{
+    match xs { nil => {} cons(v0, r1) => {
+    match r1 { nil => {} cons(v1, r2) => {
+    match r2 { nil => {} cons(v2, r3) => {
+    match r3 { nil => {} cons(v3, r4) => {
+    match r4 { nil => {} cons(v4, r5) => {
+    match r5 { nil => {} cons(v5, r6) => {
+    match r6 { nil => {} cons(v6, r7) => {
+    match r7 { nil => {} cons(v7, r8) => {
+    match r8 { nil => {} cons(v8, r9) => {
+    match r9 { nil => {} cons(v9, r10) => {
+    match r10 { nil => {} cons(v10, r11) => {
+    match r11 { nil => {} cons(v11, r12) => {
+    match r12 { nil => {} cons(v12, r13) => {
+    match r13 { nil => {} cons(u, ur) => {} }
+    }}}}}}}}}}}}}}}}}}}}}}}}}}
+}
+
 lem array_valid_ptr<T>(p: *T)
     req [?f]p[..?n] |-> ?vs &*& n >= 1;
     ens [f]p[..n] |-> vs &*& p != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*&
