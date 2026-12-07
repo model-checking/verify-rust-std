@@ -12,25 +12,30 @@ Run: `bash verify.sh` (on x86_64, `VFTARGET=aarch64-unknown-linux-gnu bash verif
 - **Part 1:** all `from_ptr` methods: `AtomicBool`, `AtomicPtr<T>` (for every `T`), `AtomicI8` to
   `AtomicU128`, `AtomicIsize`, `AtomicUsize`. Contract (RustBelt style, as in VeriFast's own atomics test):
   ```
-  req [?q]lifetime_token('a) &*& full_borrow('a, <slot>_full_borrow_content(currentThread, ptr));
+  req [?q]lifetime_token('a) &*& full_borrow('a, <slot>_full_borrow_content(currentThread, ptr)) &*&
+      ptr as usize % std::mem::align_of::<Atomic<T>>() == 0;
   ens [q]lifetime_token('a) &*& [_](<Atomic<T>>.share('a, currentThread, result));
   ```
-  The share predicate is a fractured borrow of `atomic_points_to(slot, 1, atomic_inv_true)`. While the
+  The alignment is a condition of its own because an `Atomic<T>` can be more aligned than a `T` (`AtomicU64` on
+  32-bit x86). The share predicate says that the address is valid for a reference, and holds a fractured borrow
+  of `atomic_points_to(slot, 1, atomic_inv_true)`. While the
   reference lives, the slot can only be accessed atomically, so there are no data races and no mixed-size
   accesses. The permission comes back when `'a` ends.
 - **Part 2:** `atomic_store`, `atomic_load`, `atomic_swap`, `atomic_add`, `atomic_sub`,
   `atomic_compare_exchange`, `atomic_compare_exchange_weak`, `atomic_and`, `atomic_nand`, `atomic_or`,
-  `atomic_xor`, `atomic_max`, `atomic_min`, `atomic_umax`, `atomic_umin`. Writes need the full permission;
-  reads accept any fraction, so they may run beside ordinary reads.
+  `atomic_xor`, `atomic_max`, `atomic_min`, `atomic_umax`, `atomic_umin`. All of them need an
+  atomic slot that was made from the full permission for the memory. That includes `atomic_load`: std asks for memory that is valid for writes there
+  too, because an atomic load from read-only memory can be undefined behaviour.
 - **Part 3:** the contracts of the intrinsics they call (A1-A5 below).
-- 642 statements, 98 functions, 0 errors. Refinement checker clean.
+- 29 functions of `atomic.rs`: 14 `from_ptr` methods and 15 helpers. VeriFast also checks 70 lemmas (proof steps,
+  most of them generated). 645 statements, 0 errors. Refinement checker clean.
 
 ## Trust list
 
 - **A1-A5, intrinsic specifications** (in VeriFast's `bin/rust/std/lib.rsspec`; intrinsics have no body to
   verify):
   - A1 `atomic_store`: needs `[f]atomic_points_to(dst, 1, inv)` and `inv(val)`; ordering Relaxed, Release or SeqCst.
-  - A2 `atomic_load`: needs `[f]atomic_points_to(src, frac, inv)`; returns `v` with `inv(v)`; ordering
+  - A2 `atomic_load`: needs `[f]atomic_points_to(src, 1, inv)`; returns `v` with `inv(v)`; ordering
     Relaxed, Acquire or SeqCst.
   - A3 `atomic_xchg`: needs the full fraction and `inv(val)`; returns `v` with `inv(v)`; any ordering.
   - A4 `atomic_xadd/xsub/and/nand/or/xor/max/min/umax/umin`: need the full fraction on a slot whose
@@ -45,7 +50,7 @@ Run: `bash verify.sh` (on x86_64, `VFTARGET=aarch64-unknown-linux-gnu bash verif
   "The associated `Self::Storage` type must have the same size, but may have fewer validity invariants or a
   higher alignment requirement than `Self`."
   - T7a: an `Atomic<T>` whose storage is valid as `T` gives a `T` at the same address, aligned for atomic access.
-  - T7b: the reverse.
+  - T7b: the reverse, if the address is aligned for `Atomic<T>`.
   - T7c: the storage's ownership predicate holds for any value (every `Storage` wraps an integer or raw pointer).
   - T7d: for `p: *T`, the slot of `p as *Atomic<T>` is `p`.
 - **B:** VeriFast's own `atomic_points_to` model (unchanged).
