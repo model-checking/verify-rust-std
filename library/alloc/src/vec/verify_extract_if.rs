@@ -4,29 +4,35 @@ use core::num::NonZero;
 
 use super::{ExtractIf, Vec};
 use crate::vec::verify_iter_spec::{
-    AlignedZst, DropNiche, DropTracker, MAX_ALLOCATION_BYTES, OverAligned, PaddedNiche, Shape,
-    any_up_to, down_from, drops, finish, mark, markers_for, reset_drops, tag_matches, witness_ok,
+    AlignedZst, DropNiche, DropTracker, LargeElem, MAX_ALLOCATION_BYTES, OverAligned, PaddedNiche,
+    Shape, any_up_to, deep_threshold, down_from, drops, finish, mark, markers_for, reset_drops,
+    tag_matches, witness_ok,
 };
 
 /// Inductive-step verification of `ExtractIf::next` from an arbitrary reachable
 /// state `del <= idx <= end <= old_len <= cap` (symbolic up to
 /// `MAX_ALLOCATION_BYTES`), with zero `#[kani::unwind]`.
 ///
-/// Only the witness/accessed slots (`idx`, `idx + 1`, and symbolic frame
-/// indices `j`/`k`) are initialized via typed `ptr::write` (`mark`), leaving
-/// the moved-out hole `[idx - del..idx]`, spare capacity `[old_len..cap]`, and
-/// all struct padding bytes genuinely uninitialized (while avoiding CBMC's
-/// symbolic-length `memset` witness OOM `kani#4905`); full-buffer separation
-/// logic ownership over `[0..idx - del]` and `[idx..old_len]` is proved
-/// polymorphically in VeriFast.
+/// ## Issue #734 Coverage Argument
 ///
-/// Unbounded polymorphic safety across all `<T, F: FnMut(&mut T) -> bool, A: Allocator>`
-/// and arbitrary iteration counts is additionally proved in VeriFast under
-/// `verifast-proofs/alloc/vec/extract_if.rs/` (`verifast` + `refinement-checker`),
-/// complementing this Kani inductive-step + concrete-layout harness (a mechanized
-/// Kani `#[loop_invariant]` on `ExtractIf::next` is blocked by the open
-/// `#[loop_invariant]` support PR `kani#5071`).
-fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool) {
+/// `ExtractIf::next` branches on `size_of::<T>() == 0` (pointer stride /
+/// `ptr::read` / `ptr::copy_nonoverlapping` of 1 element), `align_of::<T>()`
+/// (reference creation `&mut *ptr`), validity niches (`NonZero<u8>`,
+/// `PaddedNiche`, `(char, u8)`, `DropNiche`), and `mem::needs_drop::<T>()`
+/// (dropping yielded elements without spurious drops on retained elements).
+/// Instantiated over all five Issue #734 Option A axes (`()`/`AlignedZst`, `u8`,
+/// `LargeElem` `> 1 KiB`, `DropTracker`/`DropNiche`, `OverAligned`) plus
+/// niche/padded shapes, and complemented by a polymorphic `<T, F, A>` VeriFast
+/// proof under `verifast-proofs/alloc/vec/extract_if.rs/`.
+///
+/// Only the witness/accessed slots (`idx`, `idx + 1`, and symbolic frame
+/// indices `j`/`k`) are initialized field-wise via `mark` (zero `write_bytes`),
+/// leaving the moved-out hole `[idx - del..idx]`, spare capacity `[old_len..cap]`,
+/// and all struct padding bytes genuinely uninitialized; full-buffer separation
+/// logic ownership over `[0..idx - del]` and `[idx..old_len]` is proved
+/// polymorphically in VeriFast (a mechanized Kani `#[loop_invariant]` on
+/// `ExtractIf::next` is blocked by `kani#5071`).
+fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool, check_contents: bool) {
     let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
     let (fill, m1, m2) = markers_for::<T>();
     let m1_mut = T::any_distinct_three(fill, m1, m2);
@@ -99,7 +105,7 @@ fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool) {
     let pred = |x: &mut T| -> bool {
         let is_first = mem::replace(&mut first_call, false);
         let (expect, mutate_to) = if is_first { (m1, m1_mut) } else { (m2, m2_mut) };
-        if !T::IS_ZST {
+        if check_contents && !T::IS_ZST {
             pred_ok &= x.matches_tag(expect);
             // Exercise typed in-place mutation through `&mut T` (preserving
             // uninitialized padding on padded types).
@@ -132,12 +138,12 @@ fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool) {
         Some(x) => {
             let (want_idx, want_tag) = if shifted { (idx + 2, m2_mut) } else { (idx + 1, m1_mut) };
             ok &= del2 == del + 1 && idx2 == want_idx;
-            if !T::IS_ZST {
+            if check_contents && !T::IS_ZST {
                 ok &= x.matches_tag(want_tag);
             }
         }
     }
-    if !T::IS_ZST {
+    if check_contents && !T::IS_ZST {
         if shifted {
             if del > 0 {
                 // Retained (mutated) element moved into the hole `idx - del`.
@@ -170,13 +176,14 @@ fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool) {
     drop(r);
     ok &= drops() == if mem::needs_drop::<T>() { usize::from(yielded) } else { 0 };
     assert!(ok);
+    let deep = deep_threshold::<T>();
     kani::cover(small && idx == end, "range exhausted");
     T::when_non_zst(|| kani::cover(actual_cap == 0, "zero capacity"));
-    kani::cover(small && idx < end && first && idx > 4096, "deep drain");
+    kani::cover(small && idx < end && first && idx > deep, "deep drain");
     kani::cover(small && shifted && del > 0 && yielded, "move into hole, then drain");
     kani::cover(small && shifted && del == 0 && yielded, "retain without hole, then drain");
     kani::cover(small && shifted && del > 0 && !yielded, "move into hole, then exhausted");
-    kani::cover(small && shifted && del > 4096, "deep hole");
+    kani::cover(small && shifted && del > deep, "deep hole");
     finish::<T, _>(v);
 }
 
@@ -342,9 +349,10 @@ fn check_extract_if_drop<T: Shape>() {
         drop(ei);
     }
     assert!(drops() == 0 && v.len() == old_len - del && v.capacity() == actual_cap);
+    let deep = deep_threshold::<T>();
     kani::cover(small && del == 0, "drop without hole");
     kani::cover(small && del > 0 && tail_len > 0, "drop closes hole via ptr::copy");
-    kani::cover(small && del > 4096 && tail_len > 0, "drop closes deep hole");
+    kani::cover(small && del > deep && tail_len > 0, "drop closes deep hole");
     finish::<T, _>(v);
 }
 
@@ -419,11 +427,12 @@ fn check_extract_if_drop_witness<T: Shape>() {
         assert!(tag_matches(v2.as_ptr().add(3), b3));
     }
     finish::<T, _>(v2);
+    kani::cover(true, "extract_if drop witness both adjacent and overlapping reached");
 }
 
 #[kani::proof]
 fn check_extract_if_next_u8() {
-    check_extract_if_next::<u8>(false, true);
+    check_extract_if_next::<u8>(false, true, true);
 }
 
 #[kani::proof]
@@ -432,44 +441,53 @@ fn check_extract_if_next_overaligned() {
     // 16-byte `OverAligned`: still checks `m1`, `m2`, in-place mutation `m1_mut`/`m2_mut`,
     // moved-into-hole `v[idx - del]`, and yielded value while keeping CBMC RSS bounded;
     // full untouched-frame preservation is verified on 8-byte padded `PaddedNiche` & `(char, u8)`.
-    check_extract_if_next::<OverAligned>(true, false);
+    check_extract_if_next::<OverAligned>(true, false, true);
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_extract_if_next_padded_niche() {
-    check_extract_if_next::<PaddedNiche>(true, true);
+    check_extract_if_next::<PaddedNiche>(true, true, true);
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_extract_if_next_char_u8() {
-    check_extract_if_next::<(char, u8)>(true, true);
+    check_extract_if_next::<(char, u8)>(true, true, true);
 }
 
 #[kani::proof]
 fn check_extract_if_next_zst() {
-    check_extract_if_next::<()>(false, true);
+    check_extract_if_next::<()>(false, true, true);
 }
 
 #[kani::proof]
 fn check_extract_if_next_aligned_zst() {
-    check_extract_if_next::<AlignedZst>(false, true);
+    check_extract_if_next::<AlignedZst>(false, true, true);
 }
 
 #[kani::proof]
 fn check_extract_if_next_drop_tracker() {
-    check_extract_if_next::<DropTracker>(false, true);
+    check_extract_if_next::<DropTracker>(false, true, true);
 }
 
 #[kani::proof]
 fn check_extract_if_next_drop_niche() {
-    check_extract_if_next::<DropNiche>(false, true);
+    check_extract_if_next::<DropNiche>(false, true, true);
 }
 
 #[kani::proof]
 fn check_extract_if_next_nonzero() {
-    check_extract_if_next::<NonZero<u8>>(false, true);
+    check_extract_if_next::<NonZero<u8>>(false, true, true);
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_extract_if_next_large() {
+    // 2048-byte `LargeElem`: safety-only mode (verifies all bounds, alignment,
+    // non-overlap, state transitions, and deallocation without bit-blasting a
+    // 2048-byte symbolic-offset value readback through CBMC's SAT solver).
+    check_extract_if_next::<LargeElem>(true, false, false);
 }
 
 #[kani::proof]
@@ -522,6 +540,11 @@ fn check_extract_if_drop_drop_tracker() {
 #[kani::proof]
 fn check_extract_if_drop_drop_niche() {
     check_extract_if_drop::<DropNiche>();
+}
+
+#[kani::proof]
+fn check_extract_if_drop_large() {
+    check_extract_if_drop::<LargeElem>();
 }
 
 #[kani::proof]

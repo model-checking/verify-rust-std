@@ -1,6 +1,6 @@
 --- verified/into_iter.rs
 +++ mutant4_get_unchecked_oob/into_iter.rs
-@@ -2885,7 +2885,8 @@
+@@ -2762,7 +2762,8 @@
          // Also note the implementation of `Self: TrustedRandomAccess` requires
          // that `T: Copy` so reading elements from the buffer doesn't invalidate
          // them for `Drop`.
