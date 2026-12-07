@@ -22,3 +22,6 @@ popd
 pushd alloc/raw_vec/mod.rs
   patch_proof
 popd
+pushd core/ffi/c_str.rs
+  patch_proof
+popd
