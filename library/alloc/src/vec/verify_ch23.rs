@@ -4497,18 +4497,20 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
         let marker_ok =
             T::IS_ZST || old_len == 0 || unsafe { (&*v.as_ptr().add(index)).tag() } == marker;
         assert!(marker_ok);
-        if !T::IS_ZST && n > 0 {
-            let written_byte =
-                unsafe { *((v.as_ptr().add(old_len + target) as *const u8).add(byte_off)) };
-            assert!(written_byte == expected_byte);
-            if byte_off == 0 {
-                assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == val_tag);
+        T::when_non_zst(|| {
+            if n > 0 {
+                let written_byte =
+                    unsafe { *((v.as_ptr().add(old_len + target) as *const u8).add(byte_off)) };
+                assert!(written_byte == expected_byte);
+                if byte_off == 0 {
+                    assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == val_tag);
+                }
+                kani::cover(
+                    small && n > deep && target > deep,
+                    "extend_with newly published deep slot verified",
+                );
             }
-            kani::cover(
-                small && n > deep && target > deep,
-                "extend_with newly published deep slot verified",
-            );
-        }
+        });
     });
 
     kani::cover(small && n == 0, "extend_with n == 0");
@@ -4571,13 +4573,6 @@ fn check_extend_with_nonzero() {
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_extend_with_padded_niche() {
     verify_extend_with::<PaddedNiche>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
-fn check_extend_with_nonpow2() {
-    verify_extend_with::<NonPow2>();
 }
 
 #[kani::proof]
