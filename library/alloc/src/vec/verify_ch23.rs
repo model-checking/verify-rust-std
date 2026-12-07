@@ -341,6 +341,18 @@ impl Elem for OverAligned {
     fn tag(&self) -> u8 {
         self.0
     }
+    unsafe fn write_witness(dst: *mut Self, tag: u8) {
+        // SAFETY: callers bulk-initialize `0..cap` with `__CPROVER_array_set`
+        // before calling `write_witness`; writing field 0 preserves a valid
+        // `OverAligned(tag)` without 15 symbolic padding byte-updates in setup.
+        unsafe { ptr::write(&raw mut (*dst).0, tag) };
+    }
+    fn set_tag(&mut self, tag: u8) {
+        self.0 = tag;
+    }
+    unsafe fn poison_spare(dst: *mut Self) {
+        unsafe { (&raw mut (*dst).0).cast::<MaybeUninit<u8>>().write(MaybeUninit::uninit()) };
+    }
 }
 
 impl Elem for LargeElem {
