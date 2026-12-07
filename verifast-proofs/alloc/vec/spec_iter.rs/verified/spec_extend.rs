@@ -7,7 +7,7 @@ use crate::alloc::Allocator;
 
 //@ use alloc::Global;
 //@ use into_iter::{IntoIter, IntoIter_non_zst_buf, IntoIter_raw_buf, IntoIter_share_, IntoIter_share_full};
-//@ use trivial_clone_ext::{trivial_clone_slice_open, trivial_clone_slice_close};
+//@ use trivial_clone_ext::is_TrivialClone;
 
 // Specialization trait used for Vec::extend
 pub(super) trait SpecExtend<T, I> {
@@ -22,9 +22,19 @@ where
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Vec<T, A>>.own(t, v0) &*& <I>.own(t, iter);
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Vec<T, A>>.own(t, v1);
     {
-        let r = self.extend_desugared(iter);
-        r
+        spec_extend_default_body__VeriFast_wrapper(self, iter)
     }
+}
+
+pub(super) fn spec_extend_default_body__VeriFast_wrapper<T, I: Iterator<Item = T>, A: Allocator>(
+    this: &mut Vec<T, A>,
+    iter: I,
+)
+//@ req thread_token(?t) &*& t == currentThread &*& *this |-> ?v0 &*& <Vec<T, A>>.own(t, v0) &*& <I>.own(t, iter);
+//@ ens thread_token(t) &*& *this |-> ?v1 &*& <Vec<T, A>>.own(t, v1);
+{
+    let r = this.extend_desugared(iter);
+    r
 }
 
 impl<T, I, A: Allocator> SpecExtend<T, I> for Vec<T, A>
@@ -41,35 +51,47 @@ impl<T, A1: Allocator, A2: Allocator> SpecExtend<T, IntoIter<T, A2>> for Vec<T, 
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Vec<T, A1>>.own(t, v0) &*& <IntoIter<T, A2>>.own(t, iterator);
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Vec<T, A1>>.own(t, v1);
     {
-        //@ assert lifetime_token(?flft);
-        //@ open <Vec<T, A1>>.own(t, v0);
-        //@ let it_ref = precreate_ref(&iterator);
-        //@ init_ref_readonly(it_ref, 1/2);
-        // ignore-tidy-undocumented-unsafe
-        unsafe {
-            self.append_elements(into_iter_as_slice_raw__VeriFast_wrapper(&iterator));
-        }
-        //@ end_ref_readonly(it_ref);
-        //@ merge_fractions points_to(&iterator, _);
-        //@ close <Vec<T, A1>>.own(t, *self);
-        //@ assert iterator |-> ?it_val;
-        //@ open IntoIter_opened_rest::<T, A2>(t, it_val, flft, 1/2, ?s_ptr, ?s_len, ?it_alloc_id, ?q2_out);
-        //@ array_to_array_(s_ptr);
-        //@ close_array_at_lft_(s_ptr);
-        //@ lifetime_token_trade_back(q2_out, it_alloc_id.lft);
-        /*@ {
-        if std::mem::size_of::<T>() != 0 {
-            array_at_lft__join(it_val.buf.as_ptr());
-            array_at_lft__join(it_val.buf.as_ptr());
-        } else {
-            leak array_at_lft_(it_alloc_id.lft, s_ptr, s_len, _);
-        }
-        close IntoIter_raw_buf::<T, A2>(t, it_val);
-        } @*/
-        //@ open_points_to(&iterator);
-        iterator.forget_remaining_elements_and_dealloc();
-        //@ close_points_to(&iterator);
+        spec_extend_into_iter_body__VeriFast_wrapper(self, iterator)
     }
+}
+
+pub(super) fn spec_extend_into_iter_body__VeriFast_wrapper<T, A1: Allocator, A2: Allocator>(
+    this: &mut Vec<T, A1>,
+    mut iterator: IntoIter<T, A2>,
+)
+//@ req thread_token(?t) &*& t == currentThread &*& *this |-> ?v0 &*& <Vec<T, A1>>.own(t, v0) &*& <IntoIter<T, A2>>.own(t, iterator);
+//@ ens thread_token(t) &*& *this |-> ?v1 &*& <Vec<T, A1>>.own(t, v1);
+{
+    //@ assert lifetime_token(?flft);
+    //@ open <Vec<T, A1>>.own(t, v0);
+    //@ let it_ref = precreate_ref(&iterator);
+    //@ init_ref_readonly(it_ref, 1/2);
+    // ignore-tidy-undocumented-unsafe
+    //@ close exists::<lifetime_t>(flft);
+    //@ close exists::<bool>(false);
+    unsafe {
+        this.append_elements(into_iter_as_slice_raw__VeriFast_wrapper(&iterator));
+    }
+    //@ end_ref_readonly(it_ref);
+    //@ merge_fractions points_to(&iterator, _);
+    //@ close <Vec<T, A1>>.own(t, *this);
+    //@ assert iterator |-> ?it_val;
+    //@ open IntoIter_opened_rest::<T, A2>(t, it_val, flft, 1/2, ?s_ptr, ?s_len, ?it_alloc_id, ?q2_out);
+    //@ array_to_array_(s_ptr);
+    //@ close_array_at_lft_(s_ptr);
+    //@ lifetime_token_trade_back(q2_out, it_alloc_id.lft);
+    /*@ {
+    if std::mem::size_of::<T>() != 0 {
+        array_at_lft__join(it_val.buf.as_ptr());
+        array_at_lft__join(it_val.buf.as_ptr());
+    } else {
+        leak array_at_lft_(it_alloc_id.lft, s_ptr, s_len, _);
+    }
+    close IntoIter_raw_buf::<T, A2>(t, it_val);
+    } @*/
+    //@ open_points_to(&iterator);
+    iterator.forget_remaining_elements_and_dealloc();
+    //@ close_points_to(&iterator);
 }
 
 impl<'a, T: 'a, I, A: Allocator> SpecExtend<&'a T, I> for Vec<T, A>
@@ -90,24 +112,35 @@ where
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Vec<T, A>>.own(t, v0) &*& <std::slice::Iter<'a, T>>.own(t, iterator) &*& [?qa]lifetime_token('a);
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Vec<T, A>>.own(t, v1) &*& [qa]lifetime_token('a);
     {
-        //@ assert lifetime_token(?flft);
-        //@ let it_ref = precreate_ref(&iterator);
-        //@ init_ref_readonly(it_ref, 1/2);
-        let slice = unsafe { slice_iter_as_slice__VeriFast_wrapper/*@::<T, 'a, 'a>@*/(&iterator) };
-        //@ end_ref_readonly(it_ref);
-        //@ merge_fractions points_to(&iterator, _);
-        /*@ {
-        leak <std::slice::Iter<'a, T>>.own(t, _);
-        trivial_clone_slice_open::<T>('a, t, slice);
-        open <Vec<T, A>>.own(t, v0);
-        } @*/
-        // ignore-tidy-undocumented-unsafe
-        unsafe { self.append_elements(slice) };
-        /*@ {
-        close <Vec<T, A>>.own(t, *self);
-        trivial_clone_slice_close::<T>(slice);
-        } @*/
+        // Rust's `where T: TrivialClone` bound guarantees `T` implements `unsafe trait TrivialClone`
+        // (VeriFast 26.10 does not expose non-`Send`/`Sync` trait bounds in ghost logic).
+        //@ assume(is_TrivialClone(typeid(T)) == true);
+        unsafe { spec_extend_slice_body__VeriFast_wrapper/*@::<'a, T, A, 'a>@*/(self, iterator) }
     }
+}
+
+pub(super) unsafe fn spec_extend_slice_body__VeriFast_wrapper<'a, T: 'a + TrivialClone, A: Allocator>(
+    this: &mut Vec<T, A>,
+    mut iterator: slice::Iter<'a, T>,
+)
+//@ req thread_token(?t) &*& t == currentThread &*& is_TrivialClone(typeid(T)) == true &*& *this |-> ?v0 &*& <Vec<T, A>>.own(t, v0) &*& <std::slice::Iter<'a, T>>.own(t, iterator) &*& [?qa]lifetime_token('a);
+//@ ens thread_token(t) &*& *this |-> ?v1 &*& <Vec<T, A>>.own(t, v1) &*& [qa]lifetime_token('a);
+{
+    //@ assert lifetime_token(?flft);
+    //@ let it_ref = precreate_ref(&iterator);
+    //@ init_ref_readonly(it_ref, 1/2);
+    let slice = unsafe { slice_iter_as_slice__VeriFast_wrapper/*@::<T, 'a, 'a>@*/(&iterator) };
+    //@ end_ref_readonly(it_ref);
+    //@ merge_fractions points_to(&iterator, _);
+    /*@ {
+    leak <std::slice::Iter<'a, T>>.own(t, _);
+    open <Vec<T, A>>.own(t, v0);
+    close exists::<lifetime_t>(flft);
+    close exists::<bool>(true);
+    } @*/
+    // ignore-tidy-undocumented-unsafe
+    unsafe { this.append_elements(slice) };
+    //@ close <Vec<T, A>>.own(t, *this);
 }
 
 unsafe fn slice_iter_as_slice__VeriFast_wrapper<'a, 'b, T>(it: &'b slice::Iter<'a, T>) -> *const [T]

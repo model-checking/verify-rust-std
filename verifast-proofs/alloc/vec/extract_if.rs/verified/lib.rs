@@ -473,3 +473,70 @@ impl<T, A: Allocator> Vec<T, A> {
         self.buf.allocator()
     }
 }
+
+// Non-vacuity client proof: starts from an ordinary caller state (only `thread_token`,
+// an owned `T`, and an owned predicate `F` — no `Vec` or `ExtractIf` predicates in `req`),
+// constructs a real 1-element `Vec<T, Global>` via `RawVec::with_capacity_in`, establishes
+// `<Vec<T, Global>>.own`, invokes `ExtractIf::new` to establish `<ExtractIf>.own`,
+// calls `ExtractIf::next` and `drop_body__VeriFast_wrapper`, and recovers `<Vec<T, Global>>.own`.
+fn client_extract_if__VeriFast_wrapper<
+    T,
+    F: FnMut(&mut T) -> bool,
+    A: Allocator,
+    R: core::ops::RangeBounds<usize>,
+>(
+    x0: T,
+    pred: F,
+    alloc: A,
+    range: R,
+) -> Vec<T, A>
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <F>.own(t, `pred`) &*& <A>.own(t, alloc) &*& <R>.own(t, range);
+//@ ens thread_token(t) &*& <Vec<T, A>>.own(t, result);
+{
+    //@ assert lifetime_token(?flft);
+    //@ std::alloc::open_Allocator_own::<A>(alloc);
+    let rv = RawVec::<T, A>::with_capacity_in(1, alloc);
+    //@ assert RawVec(t, ?rv0, ?alloc_id, ?ptr, ?cap);
+    //@ RawVec_inv::<T, A>();
+    //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+    let mut v = Vec { buf: rv, len: 0 };
+    //@ close_points_to(&v.buf);
+    let p = v.as_mut_ptr();
+    //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+    //@ open array_at_lft_::<T>(alloc_id.lft, ptr, cap, _);
+    //@ open_points_to_at_lft_(ptr, q_alloc/2);
+    unsafe {
+        core::ptr::write(p, x0);
+        v.set_len(1);
+    }
+    //@ close_points_to_at_lft(ptr);
+    //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
+    //@ close array_at_lft::<T>(alloc_id.lft, ptr + 1, 0, nil);
+    //@ close array_at_lft::<T>(alloc_id.lft, ptr, 1, [x0]);
+    //@ close own::<T>(t)(x0);
+    //@ close foreach(nil, own::<T>(t));
+    //@ close foreach([x0], own::<T>(t));
+    //@ open_points_to(&v.buf);
+    //@ close_points_to(&v);
+    //@ assert v |-> ?v0;
+    //@ close <Vec<T, A>>.own(t, v0);
+    let opt = {
+        //@ let k = begin_lifetime();
+        //@ close_full_borrow_content::<Vec<T, A>>(t, &v);
+        //@ borrow(k, <Vec<T, A>>.full_borrow_content(t, &v));
+        let opt;
+        {
+            //@ let_lft 'a = k;
+            opt = unsafe {
+                extract_if::client_extract_if_borrow__VeriFast_wrapper/*@::<T, F, A, R, 'a>@*/(&mut v, pred, range)
+            };
+        }
+        //@ end_lifetime(k);
+        //@ borrow_end(k, <Vec<T, A>>.full_borrow_content(t, &v));
+        //@ open_full_borrow_content::<Vec<T, A>>(t, &v);
+        opt
+    };
+    core::mem::drop(opt);
+    //@ open_points_to(&v);
+    v
+}

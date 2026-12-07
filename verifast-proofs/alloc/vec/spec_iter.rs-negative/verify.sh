@@ -27,8 +27,12 @@ stage_variant() {
      ../into_iter.rs/verified/into_iter.rs \
      "$STUB_DIR/raw_vec.rs" "$dir/"
   if [[ -n "$patch_file" ]]; then
+    local orig_src="../spec_iter.rs/verified/$target_file"
+    if [[ "$target_file" == "into_iter.rs" ]]; then
+      orig_src="../into_iter.rs/verified/into_iter.rs"
+    fi
     patch -f -N -F 0 "$dir/$target_file" "$patch_file" > /dev/null
-    if cmp -s "../spec_iter.rs/verified/$target_file" "$dir/$target_file"; then
+    if cmp -s "$orig_src" "$dir/$target_file"; then
       echo "ERROR: $patch_file produced no diff for $name/$target_file" >&2
       exit 1
     fi
@@ -132,7 +136,31 @@ expect_reject mutant4_verifast "error: Potential arithmetic overflow." \
 expect_reject mutant4_refinement "are not equal" \
   refinement-checker --rustc-args "$RUSTC_ARGS" "$STUB_DIR/with-directives/lib.rs" "$STUB_DIR/mutant4/lib.rs"
 
-# 7. Enforce upstream correspondence
+# 7. Non-vacuity mutants: redefining each key precondition predicate as `false` MUST fail VeriFast
+stage_variant mutant5 lib.rs mutant5_vacuous_vec_own.patch
+stage_variant mutant6 lib.rs mutant6_vacuous_vec_parts.patch
+stage_variant mutant7 into_iter.rs mutant7_vacuous_into_iter_own.patch
+
+expect_reject mutant5_vacuous_vec_own "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" \
+    -extern_spec tuple_ext=tuple_ext.rsspec \
+    -extern_spec std=std_ext.rsspec \
+    -extern_spec trivial_clone_ext=trivial_clone_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant5/lib.rs"
+expect_reject mutant6_vacuous_vec_parts "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" \
+    -extern_spec tuple_ext=tuple_ext.rsspec \
+    -extern_spec std=std_ext.rsspec \
+    -extern_spec trivial_clone_ext=trivial_clone_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant6/lib.rs"
+expect_reject mutant7_vacuous_into_iter_own "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" \
+    -extern_spec tuple_ext=tuple_ext.rsspec \
+    -extern_spec std=std_ext.rsspec \
+    -extern_spec trivial_clone_ext=trivial_clone_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant7/lib.rs"
+
+# 8. Enforce upstream correspondence
 for f in spec_extend.rs spec_from_iter.rs spec_from_iter_nested.rs; do
   if ! diff "../../../../library/alloc/src/vec/$f" "../spec_iter.rs/original/$f"; then
     echo "::error title=Please run verifast-proofs/patch-verifast-proofs.sh::Some VeriFast proofs are out of date; please chdir to verifast-proofs and run patch-verifast-proofs.sh to update them."

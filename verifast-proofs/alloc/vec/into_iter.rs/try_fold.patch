@@ -1,9 +1,11 @@
 --- verified/into_iter.rs
 +++ verified_try_fold/into_iter.rs
-@@ -1406,6 +1406,49 @@
+@@ -1404,6 +1404,49 @@
+ //@ assume_correct
+ {
      f(accum, item)
- }
- 
++}
++
 +fn call_try_fn__VeriFast_wrapper<B, T, R, F: FnMut(B, T) -> R>(f: &mut F, accum: B, item: T) -> R
 +//@ req thread_token(?t) &*& *f |-> ?f0 &*& <F>.own(t, f0) &*& <B>.own(t, accum) &*& <T>.own(t, item);
 +//@ ens thread_token(t) &*& *f |-> ?f1 &*& <F>.own(t, f1) &*& <R>.own(t, result);
@@ -45,11 +47,9 @@
 +//@ assume_correct
 +{
 +    R::from_output(b)
-+}
-+
+ }
+ 
  fn const_ptr_addr__VeriFast_wrapper<T>(p: *const T) -> usize
- //@ req true;
- //@ ens result == p as usize;
 @@ -2677,7 +2720,10 @@
          Self: Sized,
          F: FnMut(B, T) -> R,
@@ -187,3 +187,30 @@
      }
      #[requires(i < self.len())]
      #[cfg_attr(kani, kani::modifies(self))]
+@@ -3561,3 +3694,26 @@
+     }
+     elem
+ }
++
++// Non-vacuity client proof for `try_fold` on the hand-desugared copy:
++// builds a real 1-element `IntoIter<T, A>` from ordinary caller state and calls `try_fold`.
++fn client_try_fold__VeriFast_wrapper<T, B, A: Allocator, F: FnMut(B, T) -> R, R: core::ops::Try<Output = B>>(
++    x0: T,
++    alloc: A,
++    init: B,
++    f: F,
++) -> R
++//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <A>.own(t, alloc) &*& <B>.own(t, init) &*& <F>.own(t, f);
++//@ ens thread_token(t) &*& <R>.own(t, result);
++{
++    let it_raw = make_into_iter_1__VeriFast_wrapper(x0, alloc);
++    //@ IntoIter_len_to_own::<T, A>(t, it_raw, 1);
++    let mut it = ManuallyDrop::new(it_raw);
++    let r = <ManuallyDrop<IntoIter<T, A>> as core::ops::DerefMut>::deref_mut(&mut it);
++    let res = r.try_fold(init, f);
++    //@ close_full_borrow_content::<IntoIter<T, A>>(t, r);
++    unsafe {
++        verify_into_iter_drop_composition__VeriFast_wrapper(r);
++    }
++    res
++}

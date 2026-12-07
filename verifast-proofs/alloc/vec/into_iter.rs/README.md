@@ -83,9 +83,10 @@ The ownership predicate `<IntoIter<T, A>>.own(t, it)` and shared predicate
 
 ### Verified Functions & Type Obligations
 
-Verified cleanly with **`0 errors found (3450 statements verified)`** in `verified/lib.rs`
+Verified cleanly with **`0 errors found (3703 statements verified)`** in `verified/lib.rs`
 (passing `refinement-checker` against `with-directives/lib.rs`) and **`0 errors found
-(3584 statements verified)`** in staged `verified_try_fold/lib.rs` (adding `try_fold`):
+(3858 statements verified)`** in staged `verified_try_fold/lib.rs` (adding `try_fold` and
+`client_try_fold__VeriFast_wrapper`):
 
 - **Type & variance obligations (`verified/into_iter.rs` & `verified/lib.rs`):**
   `IntoIter_send`, `IntoIter_sync`, `IntoIter_own_mono`, `IntoIter_share_mono`,
@@ -127,8 +128,10 @@ Verified cleanly with **`0 errors found (3450 statements verified)`** in `verifi
   - `Iterator::size_hint`
   - `ExactSizeIterator::is_empty` + `verify_exact_size_len_from_size_hint__VeriFast_wrapper`
   - `Iterator::__iterator_get_unchecked` (proves `ptr.add(i)` bounds/alignment/live-range
-    and `ptr.read()` under `i < len` and `dup_own_t<T>` witness for `T: NonDrop`/`Copy`,
-    preserving `<IntoIter>.own`)
+    and `ptr.read()` under `i < len`, preserving `<IntoIter>.own`; **conditional** on a
+    caller-supplied `dup_own_t<T>(own::<T>(t))` ownership-duplication witness because
+    VeriFast 26.10 lacks a built-in `Copy` ownership-duplication axiom — discharged without
+    `assume` for `T = u8` via `dup_own_u8` in `client_into_iter_get_unchecked_u8__VeriFast_wrapper`)
 - **Unbounded folding loops & bulk advancement:**
   - `Iterator::fold<B, F>` (unbounded ZST + non-ZST loops concluding with verified
     `forget_remaining_elements_and_dealloc`)
@@ -136,6 +139,21 @@ Verified cleanly with **`0 errors found (3450 statements verified)`** in `verifi
     `try_fold.patch`)
   - `Iterator::advance_by` and `DoubleEndedIterator::advance_back_by` (real unbounded
     `ptr::drop_in_place` + inductive `zst_array_at_lft_move`)
+- **Non-vacuity client proofs (`verified/into_iter.rs`, `try_fold.patch`, `../into_iter.rs-negative/`):**
+  Zero-`assume_correct` constructor `make_into_iter_1__VeriFast_wrapper` builds a real
+  1-element `IntoIter<T, A>` from ordinary caller state (`<T>.own` and `<A>.own` — no
+  `IntoIter` predicate in `req`) via verified `RawVec::with_capacity_in(1, alloc)` for both
+  ZST and non-ZST `T`. Client proofs `client_into_iter_shared__VeriFast_wrapper`,
+  `client_into_iter_ops__VeriFast_wrapper`, `client_into_iter_get_unchecked_u8__VeriFast_wrapper`,
+  and `client_try_fold__VeriFast_wrapper` establish the precondition of and invoke all 17
+  verified targets (`as_slice`, `size_hint`, `is_empty`, `as_mut_slice`, `next`, `next_back`,
+  `advance_by`, `advance_back_by`, `forget_remaining_elements`,
+  `forget_remaining_elements_and_dealloc`, `forget_allocation_drop_remaining`, `into_vecdeque`,
+  `fold`, `__iterator_get_unchecked` at `T = u8` via `dup_own_u8`, `drop_elements`,
+  `dealloc_only`, `verify_into_iter_drop_composition`, and `try_fold`). Companion negative
+  suite `../into_iter.rs-negative/` verifies that redefining `<IntoIter>.own := false`,
+  `IntoIter_own_len := false`, `IntoIter_raw_buf := false`, or `<IntoIter>.share := false`
+  makes `verifast` fail (`Cannot prove condition. (Cannot prove false.)`).
 
 ## Scope & Correspondence (Reproduced VeriFast 26.10 Tool Boundaries)
 

@@ -35,3 +35,11 @@ positive control** through both `verifast` and `refinement-checker`, and explici
    the allocation origin rather than the live front cursor.
    - Expected `verifast` diagnostic: `error: Cannot prove condition.`
    - Expected `refinement-checker` diagnostic: `are not equal`
+6. **`mutant6_vacuous_own.patch` (non-vacuity):** Redefines `<IntoIter<T, A>>.own(t, it) = false`.
+   - Expected `verifast` diagnostic: `error: Cannot prove condition. (Cannot prove false.)`
+7. **`mutant7_vacuous_own_len.patch` (non-vacuity):** Redefines `IntoIter_own_len(t, it, len) = false`.
+   - Expected `verifast` diagnostic: `error: Cannot prove condition. (Cannot prove false.)`
+8. **`mutant8_vacuous_raw_buf.patch` (non-vacuity):** Redefines `IntoIter_raw_buf(t, it) = false`.
+   - Expected `verifast` diagnostic: `error: Cannot prove condition. (Cannot prove false.)`
+9. **`mutant9_vacuous_share.patch` (non-vacuity):** Redefines `<IntoIter<T, A>>.share(k, t, l) = false`.
+   - Expected `verifast` diagnostic: `error: Cannot prove condition. (Cannot prove false.)`

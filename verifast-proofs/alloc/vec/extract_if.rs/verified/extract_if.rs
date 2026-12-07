@@ -825,3 +825,33 @@ where
 #[cfg(all(kani, not(no_global_oom_handling)))]
 #[path = "verify_extract_if.rs"]
 mod verify;
+
+pub(super) unsafe fn client_extract_if_borrow__VeriFast_wrapper<
+    'a,
+    T,
+    F: FnMut(&mut T) -> bool,
+    A: Allocator,
+    R: RangeBounds<usize>,
+>(
+    v: &'a mut Vec<T, A>,
+    pred: F,
+    range: R,
+) -> Option<T>
+//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& full_borrow('a, <Vec<T, A>>.full_borrow_content(t, v)) &*& <F>.own(t, `pred`) &*& <R>.own(t, range);
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <std::option::Option<T>>.own(t, result);
+{
+    let mut ei = core::mem::ManuallyDrop::new(ExtractIf::new/*@::<'a, T, F, A, R>@*/(v, pred, range));
+    let ei_ref = <core::mem::ManuallyDrop<ExtractIf<'a, T, F, A>> as core::ops::DerefMut>::deref_mut(&mut ei);
+    let opt = ei_ref.next/*@::<'a, T, F, A, 'a>@*/();
+    /*@ {
+    close_full_borrow_content::<ExtractIf<'a, T, F, A>>(t, ei_ref);
+    } @*/
+    unsafe {
+        drop_body__VeriFast_wrapper/*@::<T, F, A, 'a, 'a>@*/(ei_ref);
+    }
+    let pred_out = unsafe { ptr::read(&raw const ei_ref.pred) };
+    core::mem::drop(pred_out);
+    //@ close_points_to(ei_ref);
+    //@ leak full_borrow(_, _);
+    opt
+}

@@ -17,3 +17,9 @@ tools as a positive control:
 4. **`mutant4.patch` (`lib.rs` `Vec::extend_desugared`):** `self.set_len(len + 2)` instead
    of `self.set_len(len + 1)` advances `len` past the initialized slot (and overflows
    `usize`) inside the unbounded `while let Some(element)` loop.
+5. **`mutant5_vacuous_vec_own.patch` (non-vacuity):** Redefines `<Vec<T, A>>.own(t, v) = false`.
+   Must fail `verifast` (`Cannot prove condition. (Cannot prove false.)`).
+6. **`mutant6_vacuous_vec_parts.patch` (non-vacuity):** Redefines `Vec_parts(...) = false`.
+   Must fail `verifast` (`Cannot prove condition. (Cannot prove false.)`).
+7. **`mutant7_vacuous_into_iter_own.patch` (non-vacuity):** Redefines `<IntoIter<T, A>>.own(t, it) = false`.
+   Must fail `verifast` (`Cannot prove condition. (Cannot prove false.)`).

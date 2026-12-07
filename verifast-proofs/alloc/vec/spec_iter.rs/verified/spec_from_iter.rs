@@ -37,8 +37,17 @@ where
     //@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, iterator);
     //@ ens thread_token(t) &*& <Vec<T, Global>>.own(t, result);
     {
-        crate::spec_from_iter_nested_call__VeriFast_wrapper(iterator)
+        spec_from_iter_default_body__VeriFast_wrapper(iterator)
     }
+}
+
+pub(super) fn spec_from_iter_default_body__VeriFast_wrapper<T, I: Iterator<Item = T>>(
+    iterator: I,
+) -> Vec<T>
+//@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, iterator);
+//@ ens thread_token(t) &*& <Vec<T, Global>>.own(t, result);
+{
+    crate::spec_from_iter_nested_call__VeriFast_wrapper(iterator)
 }
 
 impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
@@ -46,6 +55,16 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
     //@ req thread_token(?t) &*& t == currentThread &*& <IntoIter<T, Global>>.own(t, iterator);
     //@ ens thread_token(t) &*& <Vec<T, Global>>.own(t, result);
     {
+        spec_from_iter_into_iter_body__VeriFast_wrapper(iterator)
+    }
+}
+
+pub(super) fn spec_from_iter_into_iter_body__VeriFast_wrapper<T>(
+    mut iterator: IntoIter<T>,
+) -> Vec<T>
+//@ req thread_token(?t) &*& t == currentThread &*& <IntoIter<T, Global>>.own(t, iterator);
+//@ ens thread_token(t) &*& <Vec<T, Global>>.own(t, result);
+{
         // A common case is passing a vector into a function which immediately
         // re-collects into a vector. We can short circuit this if the IntoIter
         // has not been advanced at all.
@@ -85,9 +104,20 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
                 //@ open IntoIter_own_len::<T, Global>(t, it_init, len0);
                 //@ assert Allocator(t, it_init.alloc, ?alloc_id);
                 //@ std::alloc::Layout_inv(Layout::new::<T>());
+                //@ let adv0 = 0;
+                //@ let end_idx0 = 0;
+                /*@
+                if std::mem::size_of::<T>() != 0 {
+                    open IntoIter_non_zst_buf::<T, Global>(t, it_init.buf, it_init.cap, alloc_id, it_init.ptr, it_init.end, ?adv_v, ?end_idx_v, ?elems_v);
+                    adv0 = adv_v;
+                    end_idx0 = end_idx_v;
+                }
+                @*/
                 if has_advanced {
-                    //@ open IntoIter_non_zst_buf::<T, Global>(t, it_init.buf, it_init.cap, alloc_id, it_init.ptr, it_init.end, ?adv, ?end_idx, ?elems);
-                    //@ assert adv > 0;
+                    //@ assert adv0 > 0;
+                    //@ let adv = adv0;
+                    //@ let end_idx = end_idx0;
+                    //@ assert array_at_lft(alloc_id.lft, it_init.ptr.as_ptr(), end_idx - adv, ?elems);
                     //@ let sz = std::mem::size_of::<T>();
                     //@ let buf_p = it_init.buf.as_ptr();
                     //@ let ptr_p = it_init.ptr.as_ptr();
@@ -128,6 +158,7 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
                     //@ let md_ref1 = precreate_ref(&it);
                     //@ init_ref_readonly(md_ref1, 1/2);
                     //@ close exists::<usize>(len0);
+                    //@ close exists::<pair<usize, usize>>(pair(adv0, end_idx0));
                     let copy_len = into_iter_len_md__VeriFast_wrapper(&it);
                     //@ end_ref_readonly(md_ref1);
                     ptr::copy(src_p, dst_p, copy_len);
@@ -150,11 +181,10 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
                 } else {
                     /*@
                     if std::mem::size_of::<T>() != 0 {
-                        open IntoIter_non_zst_buf::<T, Global>(t, it_init.buf, it_init.cap, alloc_id, it_init.ptr, it_init.end, ?adv, ?end_idx, ?elems);
-                        if adv > 0 {
-                            mul_mono_l(1, adv, std::mem::size_of::<T>());
+                        if adv0 > 0 {
+                            mul_mono_l(1, adv0, std::mem::size_of::<T>());
                         }
-                        assert adv == 0;
+                        assert adv0 == 0;
                         match it_init.buf.as_ptr() as pointer { pointer_ctor(prov, addr, meta) => {} }
                         open array_at_lft_::<T>(alloc_id.lft, it_init.buf.as_ptr(), 0, _);
                     }
@@ -167,6 +197,7 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
                 //@ let md_ref2 = precreate_ref(&it);
                 //@ init_ref_readonly(md_ref2, 1/2);
                 //@ close exists::<usize>(len0);
+                //@ if std::mem::size_of::<T>() != 0 { close exists::<pair<usize, usize>>(pair(adv0, end_idx0)); }
                 let final_len = into_iter_len_md__VeriFast_wrapper(&it);
                 //@ end_ref_readonly(md_ref2);
                 //@ let r_cap2 = precreate_ref(&it);
@@ -192,7 +223,6 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
         //@ leak raw_vec::RawVecInner_alloc::<Global>(&vec.buf.inner, _);
         //@ open_points_to(&vec.buf.inner.alloc);
         vec
-    }
 }
 
 unsafe fn into_iter_md_ptr__VeriFast_wrapper<T>(it: &ManuallyDrop<IntoIter<T>>) -> core::ptr::NonNull<T>
@@ -266,14 +296,27 @@ unsafe fn into_iter_len_md__VeriFast_wrapper<T>(it: &ManuallyDrop<IntoIter<T>>) 
 /*@
 req [?f](*it |-> ?md) &*& exists::<usize>(?len) &*&
     if std::mem::size_of::<T>() == 0 {
-        len == std::num::wrapping_sub_usize(md.end as usize, md.ptr.as_ptr() as usize)
+        len == std::num::wrapping_sub_usize(md.end as usize, md.ptr.as_ptr() as usize) &*&
+        ens [f](*it |-> md) &*& result == len
     } else {
-        md.ptr.as_ptr() + len == md.end &*&
+        exists::<pair<usize, usize>>(pair(?adv, ?end_idx)) &*&
+        0 <= adv &*& adv <= end_idx &*& end_idx <= md.cap &*&
+        len == end_idx - adv &*&
+        md.ptr.as_ptr() == md.buf.as_ptr() + adv &*&
+        md.end == md.buf.as_ptr() + end_idx &*&
         pointer_within_limits(md.end) == true &*&
-        len * std::mem::size_of::<T>() <= isize::MAX
+        md.cap * std::mem::size_of::<T>() <= isize::MAX &*&
+        if md.cap == 0 {
+            ens [f](*it |-> md) &*& result == len
+        } else {
+            Layout::new::<T>().repeat(md.cap) == some(pair(?allocLayout, ?stride)) &*&
+            [?f_ab]alloc_block_in(?alloc_id, md.buf.as_ptr() as *u8, allocLayout) &*&
+            ens [f](*it |-> md) &*& result == len &*&
+                [f_ab]alloc_block_in(alloc_id, md.buf.as_ptr() as *u8, allocLayout)
+        }
     };
 @*/
-//@ ens [f](*it |-> md) &*& result == len;
+//@ ens true;
 //@ assume_correct
 {
     it.len()

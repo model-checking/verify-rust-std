@@ -1,0 +1,26 @@
+--- a/into_iter.rs
++++ b/into_iter.rs
+@@ -330,22 +330,7 @@
+     });
+ }
+ 
+-pred IntoIter_raw_buf<T, A>(t: thread_id_t, it: IntoIter<T, A>) =
+-    Allocator(t, it.alloc, ?alloc_id) &*&
+-    it.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
+-    pointer_within_limits(it.buf.as_ptr()) == true &*&
+-    if std::mem::size_of::<T>() == 0 {
+-        true
+-    } else {
+-        it.cap * std::mem::size_of::<T>() <= isize::MAX &*&
+-        (if it.cap == 0 {
+-            true
+-        } else {
+-            Layout::new::<T>().repeat(it.cap) == some(pair(?allocLayout, ?stride)) &*&
+-            alloc_block_in(alloc_id, it.buf.as_ptr() as *u8, allocLayout)
+-        }) &*&
+-        array_at_lft_(alloc_id.lft, it.buf.as_ptr(), it.cap, _)
+-    };
++pred IntoIter_raw_buf<T, A>(t: thread_id_t, it: IntoIter<T, A>) = false;
+ 
+ lem IntoIter_own_to_raw_buf<T, A>(t: thread_id_t, it: IntoIter<T, A>)
+     req <IntoIter<T, A>>.own(t, it);

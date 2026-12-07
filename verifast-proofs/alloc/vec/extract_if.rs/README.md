@@ -51,9 +51,9 @@ The borrow payload `ExtractIf_fbc` tracks two states via a shared `ghost_cell`:
 
 ### Verified Functions & Connecting Lemmas
 
-Verified cleanly with **`0 errors found (2268 statements verified)`** (including all
-1,690 statements of `raw_vec.rs` plus 578 statements of `Vec` and `ExtractIf`), passing
-both `refinement-checker` checks (`with-directives/lib.rs` vs `verified/lib.rs`, and
+Verified cleanly with **`0 errors found (2343 statements verified)`** (including all
+1,690 statements of `raw_vec.rs`, `Vec`, `ExtractIf`, and the non-vacuity client proofs),
+passing both `refinement-checker` checks (`with-directives/lib.rs` vs `verified/lib.rs`, and
 `--ignore-directives original/lib.rs` vs `with-directives/lib.rs`) and byte-for-byte
 `diff` against both `library/alloc/src/vec/extract_if.rs` and
 `library/alloc/src/raw_vec/mod.rs`:
@@ -95,6 +95,17 @@ both `refinement-checker` checks (`with-directives/lib.rs` vs `verified/lib.rs`,
 - **Type obligations (`Vec_own_mono`, `ExtractIf_drop`, `ExtractIf_send`,
   `ExtractIf_own_mono`):** Verified with **zero `assume(false)`** across all files authored
   in `verifast-proofs/alloc/vec/extract_if.rs/`.
+- **Non-vacuity client proofs & vacuity mutants (`verified/lib.rs`, `verified/extract_if.rs`,
+  `../extract_if.rs-negative/`):** Zero-`assume_correct` client proofs
+  `client_extract_if__VeriFast_wrapper` + `client_extract_if_borrow__VeriFast_wrapper` start
+  from ordinary caller state (only `thread_token`, `<T>.own`, `<F>.own`, `<A>.own`, `<R>.own`
+  — no `<Vec>.own` or `<ExtractIf>.own` in `req`), construct a real 1-element `Vec<T, A>` via
+  verified `RawVec::with_capacity_in(1, alloc)`, call `ExtractIf::new`,
+  `<ExtractIf as Iterator>::next`, and `drop_body__VeriFast_wrapper`, and recover
+  `<Vec<T, A>>.own`. Companion negative suite `../extract_if.rs-negative/` verifies that
+  redefining `<ExtractIf>.own := false`, `<Vec>.own := false`, or `ExtractIf_fbc := false`
+  makes `verifast` fail (`Cannot prove condition. (Cannot prove false.)`), and that a 1-line
+  UB mutant (`set_len(this.old_len)`) is rejected by both `verifast` and `refinement-checker`.
 
 ## Caveats
 

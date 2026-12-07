@@ -1,6 +1,6 @@
---- verified/spec_from_iter_nested.rs
-+++ mutant1.patch/spec_from_iter_nested.rs
-@@ -67,7 +67,7 @@
+--- a/spec_from_iter_nested.rs
++++ b/spec_from_iter_nested.rs
+@@ -95,7 +95,7 @@
                      //@ close own::<T>(t)(el);
                      //@ close foreach([el], own::<T>(t));
                      //@ lifetime_token_trade_back(qa, alloc_id.lft);

@@ -692,9 +692,9 @@ lem array_at_lft_fbc_to_slice_fbc<T>(k: lifetime_t, k0: lifetime_t, t: thread_id
     }
 }
 
-lem_type dup_own_t<T>() = lem(t: thread_id_t, v: T);
-    req <T>.own(t, v);
-    ens <T>.own(t, v) &*& <T>.own(t, v);
+lem_type dup_own_t<T>(p: pred(T)) = lem(v: T);
+    req p(v);
+    ens p(v) &*& p(v);
 
 pred_ctor IntoIter_shared_val<T, A>(l: *IntoIter<T, A>, v: IntoIter<T, A>)(;) =
     (*l).buf |-> v.buf &*&
@@ -2730,8 +2730,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
-    //@ req thread_token(?t) &*& *self |-> ?self0 &*& IntoIter_own_len::<T, A>(t, self0, ?len) &*& 0 <= i &*& i < len &*& is_dup_own_t::<T>(?dup);
-    //@ ens thread_token(t) &*& *self |-> self0 &*& IntoIter_own_len::<T, A>(t, self0, len) &*& <T>.own(t, result) &*& is_dup_own_t::<T>(dup);
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& IntoIter_own_len::<T, A>(t, self0, ?len) &*& 0 <= i &*& i < len &*& is_dup_own_t::<T>(?dup, own::<T>(t));
+    //@ ens thread_token(t) &*& *self |-> self0 &*& IntoIter_own_len::<T, A>(t, self0, len) &*& <T>.own(t, result) &*& is_dup_own_t::<T>(dup, own::<T>(t));
     {
         //@ assert lifetime_token(?flft);
         //@ open_points_to(self);
@@ -2783,9 +2783,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             lifetime_token_trade_back(q_alloc, alloc_id.lft);
             assert foreach(?tail_z, own::<T>(t));
             open foreach(tail_z, own::<T>(t));
+            dup(val);
             open own::<T>(t)(val);
-            dup(t, val);
-            close own::<T>(t)(val);
             close foreach(tail_z, own::<T>(t));
             close array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, tail_z);
             array_at_lft_join::<T>(self0.ptr.as_ptr());
@@ -2797,9 +2796,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             lifetime_token_trade_back(q_alloc, alloc_id.lft);
             assert foreach(?tail_e, own::<T>(t));
             open foreach(tail_e, own::<T>(t));
+            dup(val);
             open own::<T>(t)(val);
-            dup(t, val);
-            close own::<T>(t)(val);
             close foreach(tail_e, own::<T>(t));
             close array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, tail_e);
             if i == 0 {
@@ -3294,4 +3292,272 @@ unsafe impl<T> AsVecIntoIter for IntoIter<T> {
     fn as_into_iter(&mut self) -> &mut IntoIter<Self::Item> {
         self
     }
+}
+
+/*@
+lem wrapping_sub_max_eq_add_1(a: usize)
+    req 0 <= a &*& a <= usize::MAX;
+    ens std::num::wrapping_sub_usize(std::num::wrapping_sub_usize(a, usize::MAX), a) == 1;
+{
+}
+
+lem dup_own_u8(t: thread_id_t, v: u8)
+    req <u8>.own(t, v);
+    ens <u8>.own(t, v) &*& <u8>.own(t, v);
+{
+    close u8_own(t, v);
+}
+@*/
+
+// Non-vacuity constructor: starts from an ordinary caller state (only `thread_token`,
+// an owned `T`, and an owned allocator `A` — no `IntoIter` predicate in `req`), allocates
+// a real 1-element buffer via verified `RawVec::with_capacity_in(1, alloc)`, writes `x0`,
+// and establishes `IntoIter_own_len::<T, A>(t, result, 1)` (and hence `<IntoIter<T, A>>.own`)
+// for both ZST and non-ZST `T` with zero `assume_correct` and zero `assume`.
+pub(crate) fn make_into_iter_1__VeriFast_wrapper<T, A: Allocator>(x0: T, alloc: A) -> IntoIter<T, A>
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <A>.own(t, alloc);
+//@ ens thread_token(t) &*& IntoIter_own_len::<T, A>(t, result, 1);
+/*@
+safety_proof {
+    let r = call();
+    IntoIter_len_to_own::<T, A>(_t, r, 1);
+}
+@*/
+{
+    //@ assert lifetime_token(?flft);
+    //@ std::alloc::open_Allocator_own::<A>(alloc);
+    let /*@~mut@*/ rv = RawVec::<T, A>::with_capacity_in(1, alloc);
+    //@ assert RawVec(t, ?rv0, ?alloc_id, ?ptr, ?cap);
+    //@ raw_vec::RawVec_inv2::<T, A>();
+    //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+    let buf: NonNull<T>;
+    let cap_val: usize;
+    {
+        //@ let k0 = begin_lifetime();
+        //@ close_points_to(&rv);
+        //@ points_to_limits(&rv);
+        //@ share_RawVec(k0, &rv);
+        //@ let rv_ref0 = precreate_ref(&rv);
+        //@ init_ref_RawVec_(rv_ref0);
+        //@ open_frac_borrow(k0, ref_initialized_(rv_ref0), 1/2);
+        //@ open [?f0]ref_initialized_::<RawVec<T, A>>(rv_ref0)();
+        let r0: &RawVec<T, A> = &rv;
+        buf = r0.non_null();
+        cap_val = r0.capacity();
+        //@ close [f0]ref_initialized_::<RawVec<T, A>>(rv_ref0)();
+        //@ close_frac_borrow(f0, ref_initialized_(rv_ref0));
+        //@ end_lifetime(k0);
+        //@ end_share_RawVec(&rv);
+    }
+    //@ assert *(&rv) |-> ?rv1;
+    let alloc_out: A;
+    {
+        //@ let k1 = begin_lifetime();
+        //@ close mk_points_to::<RawVec<T, A>>(&rv, rv1)();
+        //@ borrow(k1, mk_points_to::<RawVec<T, A>>(&rv, rv1));
+        //@ full_borrow_into_frac(k1, mk_points_to::<RawVec<T, A>>(&rv, rv1));
+        //@ close points_to_shared(k1, &rv, rv1);
+        //@ leak points_to_shared(k1, &rv, rv1);
+        //@ let rv_ref1 = precreate_ref(&rv);
+        //@ init_ref_readonly_points_to_shared(rv_ref1);
+        //@ open_frac_borrow(k1, ref_initialized_(rv_ref1), 1/2);
+        //@ open [?f1]ref_initialized_::<RawVec<T, A>>(rv_ref1)();
+        //@ close exists(true);
+        let a_ref = rv.allocator();
+        //@ open points_to_shared(k1, a_ref, rv1.alloc());
+        //@ open_frac_borrow(k1, mk_points_to::<A>(a_ref, rv1.alloc()), 1/4);
+        //@ open [?fa]mk_points_to::<A>(a_ref, rv1.alloc())();
+        alloc_out = unsafe { ptr::read(a_ref as *const A) };
+        //@ close [fa]mk_points_to::<A>(a_ref, rv1.alloc())();
+        //@ close_frac_borrow(fa, mk_points_to::<A>(a_ref, rv1.alloc()));
+        //@ close [f1]ref_initialized_::<RawVec<T, A>>(rv_ref1)();
+        //@ close_frac_borrow(f1, ref_initialized_(rv_ref1));
+        //@ end_lifetime(k1);
+        //@ borrow_end(k1, mk_points_to::<RawVec<T, A>>(&rv, rv1));
+        //@ open mk_points_to::<RawVec<T, A>>(&rv, rv1)();
+    }
+    //@ open_points_to(&rv);
+    let _rv_md = ManuallyDrop::new(rv);
+    //@ raw_vec::RawVec_into_raw_parts::<T, A>(rv1);
+    //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+    //@ open array_at_lft_::<T>(alloc_id.lft, ptr, cap, _);
+    //@ open_points_to_at_lft_(ptr, q_alloc/2);
+    unsafe {
+        ptr::write(buf.as_ptr(), x0);
+    }
+    //@ close_points_to_at_lft(ptr);
+    let end: *const T = if T::IS_ZST {
+        //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
+        //@ std::ptr::NonNull_Sized_as_ptr(buf);
+        //@ wrapping_sub_max_eq_add_1(buf.as_ptr() as usize);
+        const_ptr_wrapping_byte_sub__VeriFast_wrapper(buf.as_ptr(), usize::MAX)
+    } else {
+        //@ std::alloc::Layout_inv(Layout::new::<T>());
+        //@ mul_mono_l(1, cap, std::mem::size_of::<T>());
+        //@ points_to_at_lft_inv(ptr);
+        //@ close LiveSlot::<T>(ptr, alloc_id.lft, q_alloc/2, 1, some(x0));
+        let end_nn = unsafe { non_null_add_1__VeriFast_wrapper(buf) };
+        //@ open LiveSlot::<T>(ptr, alloc_id.lft, q_alloc/2, 1, some(x0));
+        //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
+        //@ std::ptr::NonNull_Sized_as_ptr(end_nn);
+        //@ std::ptr::NonNull_as_ptr_nonnull(end_nn);
+        //@ match buf.as_ptr() as pointer { pointer_ctor(prov, addr, meta) => {} }
+        end_nn.as_ptr()
+    };
+    let res = IntoIter {
+        buf,
+        phantom: PhantomData,
+        cap: cap_val,
+        alloc: ManuallyDrop::new(alloc_out),
+        ptr: buf,
+        end,
+    };
+    /*@ {
+    close array_at_lft::<T>(alloc_id.lft, ptr + 1, 0, nil);
+    close array_at_lft::<T>(alloc_id.lft, ptr, 1, [x0]);
+    close own::<T>(t)(x0);
+    close foreach(nil, own::<T>(t));
+    close foreach([x0], own::<T>(t));
+    if std::mem::size_of::<T>() == 0 {
+        leak array_at_lft_(alloc_id.lft, ptr + 1, cap - 1, _);
+    } else {
+        close array_at_lft_::<T>(alloc_id.lft, ptr, 0, nil);
+        close IntoIter_non_zst_buf::<T, A>(t, buf, cap_val, alloc_id, buf, end, 0, 1, [x0]);
+    }
+    close IntoIter_own_len::<T, A>(t, res, 1);
+    } @*/
+    res
+}
+
+// Non-vacuity client proof for shared-reference targets (`as_slice`, `size_hint`, `is_empty`)
+// and drop composition (`drop_elements__VeriFast_wrapper` + `dealloc_only`), starting from
+// ordinary caller state only (`<T>.own` and `<A>.own`).
+fn client_into_iter_shared__VeriFast_wrapper<T, A: Allocator>(x0: T, alloc: A)
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <A>.own(t, alloc);
+//@ ens thread_token(t);
+{
+    let it_raw = make_into_iter_1__VeriFast_wrapper(x0, alloc);
+    //@ IntoIter_len_to_own::<T, A>(t, it_raw, 1);
+    let mut it = ManuallyDrop::new(it_raw);
+    let it_ref = <ManuallyDrop<IntoIter<T, A>> as core::ops::DerefMut>::deref_mut(&mut it);
+    {
+        //@ let k = begin_lifetime();
+        //@ close_full_borrow_content::<IntoIter<T, A>>(t, it_ref);
+        //@ borrow(k, <IntoIter<T, A>>.full_borrow_content(t, it_ref));
+        //@ produce_type_interp::<IntoIter<T, A>>();
+        //@ share_full_borrow::<IntoIter<T, A>>(k, t, it_ref);
+        //@ let r_pre = precreate_ref(it_ref);
+        //@ init_ref_share::<IntoIter<T, A>>(k, t, r_pre);
+        //@ leak type_interp::<IntoIter<T, A>>();
+        //@ open_frac_borrow(k, ref_initialized_(r_pre), 1/2);
+        //@ open [?fr]ref_initialized_::<IntoIter<T, A>>(r_pre)();
+        {
+            //@ let_lft 'a = k;
+            //@ open <IntoIter<T, A>>.share('a, t, r_pre);
+            let r: &IntoIter<T, A> = &*it_ref;
+            let _s = r.as_slice/*@::<T, A, 'a>@*/();
+            let _sh = r.size_hint();
+            let _emp = r.is_empty();
+        }
+        //@ close [fr]ref_initialized_::<IntoIter<T, A>>(r_pre)();
+        //@ close_frac_borrow(fr, ref_initialized_(r_pre));
+        //@ end_lifetime(k);
+        //@ borrow_end(k, <IntoIter<T, A>>.full_borrow_content(t, it_ref));
+        //@ open_full_borrow_content::<IntoIter<T, A>>(t, it_ref);
+    }
+    //@ close_full_borrow_content::<IntoIter<T, A>>(t, it_ref);
+    unsafe {
+        verify_into_iter_drop_composition__VeriFast_wrapper(it_ref);
+    }
+}
+
+// Non-vacuity client proof for mutable/consuming targets (`as_mut_slice`, `next`, `next_back`,
+// `advance_by`, `advance_back_by`, `forget_remaining_elements`,
+// `forget_remaining_elements_and_dealloc`, `forget_allocation_drop_remaining`, `into_vecdeque`,
+// `fold`, `drop_elements__VeriFast_wrapper`, `dealloc_only`), starting from ordinary caller state.
+fn client_into_iter_ops__VeriFast_wrapper<T, B, A: Allocator, F: FnMut(B, T) -> B>(
+    x0: T,
+    x1: T,
+    x2: T,
+    x3: T,
+    a0: A,
+    a1: A,
+    a2: A,
+    a3: A,
+    init: B,
+    f: F,
+) -> B
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <T>.own(t, x1) &*& <T>.own(t, x2) &*& <T>.own(t, x3) &*& <A>.own(t, a0) &*& <A>.own(t, a1) &*& <A>.own(t, a2) &*& <A>.own(t, a3) &*& <B>.own(t, init) &*& <F>.own(t, f);
+//@ ens thread_token(t) &*& <B>.own(t, result);
+{
+    let it0_raw = make_into_iter_1__VeriFast_wrapper(x0, a0);
+    //@ IntoIter_len_to_own::<T, A>(t, it0_raw, 1);
+    let mut it0 = ManuallyDrop::new(it0_raw);
+    {
+        let r0_m = <ManuallyDrop<IntoIter<T, A>> as core::ops::DerefMut>::deref_mut(&mut it0);
+        //@ let k = begin_lifetime();
+        //@ close_full_borrow_content::<IntoIter<T, A>>(t, r0_m);
+        //@ borrow(k, <IntoIter<T, A>>.full_borrow_content(t, r0_m));
+        {
+            //@ let_lft 'a = k;
+            let _ms = r0_m.as_mut_slice/*@::<T, A, 'a>@*/();
+            //@ leak full_borrow('a, _);
+        }
+        //@ end_lifetime(k);
+        //@ borrow_end(k, <IntoIter<T, A>>.full_borrow_content(t, r0_m));
+        //@ open_full_borrow_content::<IntoIter<T, A>>(t, r0_m);
+    }
+    let r0 = <ManuallyDrop<IntoIter<T, A>> as core::ops::DerefMut>::deref_mut(&mut it0);
+    let o1 = r0.next();
+    core::mem::drop(o1);
+    let o2 = r0.next_back();
+    core::mem::drop(o2);
+    let _r1 = r0.advance_by(1);
+    //@ leak <std::result::Result<(), std::num::NonZero<usize>>>.own(t, _);
+    let _r2 = r0.advance_back_by(1);
+    //@ leak <std::result::Result<(), std::num::NonZero<usize>>>.own(t, _);
+    r0.forget_remaining_elements();
+    let it0_val = unsafe { manually_drop_take__VeriFast_wrapper(&mut it0) };
+    //@ IntoIter_own_to_raw_buf::<T, A>(t, it0_val);
+    it0_val.forget_remaining_elements_and_dealloc();
+
+    let it1_raw = make_into_iter_1__VeriFast_wrapper(x1, a1);
+    //@ IntoIter_len_to_own::<T, A>(t, it1_raw, 1);
+    let mut it1 = ManuallyDrop::new(it1_raw);
+    let r1 = <ManuallyDrop<IntoIter<T, A>> as core::ops::DerefMut>::deref_mut(&mut it1);
+    r1.forget_allocation_drop_remaining();
+    unsafe {
+        drop_elements__VeriFast_wrapper(r1);
+        r1.dealloc_only();
+    }
+
+    let it2 = make_into_iter_1__VeriFast_wrapper(x2, a2);
+    //@ IntoIter_len_to_own::<T, A>(t, it2, 1);
+    let _vd = it2.into_vecdeque();
+    //@ leak <VecDeque<T, A>>.own(t, _);
+
+    let it3 = make_into_iter_1__VeriFast_wrapper(x3, a3);
+    //@ IntoIter_len_to_own::<T, A>(t, it3, 1);
+    it3.fold(init, f)
+}
+
+// Non-vacuity client proof for `__iterator_get_unchecked` instantiated at `T = u8`
+// (supplying real `dup_own_u8` with zero `assume`).
+fn client_into_iter_get_unchecked_u8__VeriFast_wrapper<A: Allocator>(x0: u8, alloc: A) -> u8
+//@ req thread_token(?t) &*& t == currentThread &*& <u8>.own(t, x0) &*& <A>.own(t, alloc);
+//@ ens thread_token(t) &*& <u8>.own(t, result);
+{
+    let it_raw = make_into_iter_1__VeriFast_wrapper(x0, alloc);
+    let mut it = ManuallyDrop::new(it_raw);
+    let r = <ManuallyDrop<IntoIter<u8, A>> as core::ops::DerefMut>::deref_mut(&mut it);
+    //@ produce_lem_ptr_chunk dup_own_t<u8>(own::<u8>(t))(v_) { open own::<u8>(t)(v_); dup_own_u8(t, v_); close own::<u8>(t)(v_); close own::<u8>(t)(v_); };
+    let elem = unsafe { r.__iterator_get_unchecked(0) };
+    //@ leak is_dup_own_t::<u8>(_, _);
+    //@ assert *r |-> ?it_end;
+    //@ IntoIter_len_to_own::<u8, A>(t, it_end, 1);
+    //@ close_full_borrow_content::<IntoIter<u8, A>>(t, r);
+    unsafe {
+        verify_into_iter_drop_composition__VeriFast_wrapper(r);
+    }
+    elem
 }

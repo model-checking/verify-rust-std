@@ -1,0 +1,12 @@
+--- a/lib.rs
++++ b/lib.rs
+@@ -466,8 +466,7 @@
+     array_at_lft(alloc_id.lft, ptr, v.len, elems) &*& foreach(elems, own::<T>(t)) &*&
+     array_at_lft_(alloc_id.lft, ptr + v.len, cap - v.len, _);
+ 
+-pred<T, A> <Vec<T, A>>.own(t, v) =
+-    Vec_parts::<T, A>(t, v, ?alloc_id, ?ptr, ?cap, ?elems);
++pred<T, A> <Vec<T, A>>.own(t, v) = false;
+ 
+ pred_ctor Vec_len_val<T, A>(l: *Vec<T, A>, len: usize)(;) =
+     (*l).len |-> len &*& struct_Vec_padding::<T, A>(l);

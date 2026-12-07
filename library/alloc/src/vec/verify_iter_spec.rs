@@ -230,7 +230,7 @@ const EXTEND_CONTENTS_CAP: usize = (1 << 12) + 256;
 
 /// Checks the postcondition shared by all `from_elem` specializations at a
 /// symbolic index, so the proof covers every position of an unbounded vector.
-fn check_filled<T: PartialEq + Copy>(v: &Vec<T>, elem: T, n: usize) {
+fn check_filled<T: PartialEq + Copy, A: crate::alloc::Allocator>(v: &Vec<T, A>, elem: T, n: usize) {
     assert!(v.len() == n);
     assert!(v.capacity() >= n);
     if n > 0 {
@@ -271,6 +271,62 @@ fn check_from_elem_unit() {
     let v = <() as SpecFromElem>::from_elem((), n, Global);
     check_filled(&v, (), n);
     kani::cover(n == usize::MAX, "maximal length");
+}
+
+#[kani::proof]
+fn check_from_elem_u8_stateful_alloc() {
+    let elem: u8 = kani::any();
+    let tag: u8 = kani::any_where(|&t: &u8| t != 0);
+    let n: usize = kani::any_where(|&n: &usize| n <= MAX_ALLOCATION_BYTES);
+    reset_deallocs();
+    let v = <u8 as SpecFromElem>::from_elem(elem, n, StatefulAlloc(tag));
+    check_filled(&v, elem, n);
+    let expected_cap = v.capacity();
+    drop(v);
+    if expected_cap > 0 {
+        assert!(
+            deallocs() == 1 && last_dealloc_size() == expected_cap && last_dealloc_tag() == tag
+        );
+    } else {
+        assert!(deallocs() == 0);
+    }
+    kani::cover(elem == 0 && n > 0, "zeroed-allocation branch with custom allocator");
+    kani::cover(elem != 0 && n > 0, "write_bytes branch with custom allocator");
+    kani::cover(n == 0, "empty vector with custom allocator");
+}
+
+#[kani::proof]
+fn check_from_elem_i8_stateful_alloc() {
+    let elem: i8 = kani::any();
+    let tag: u8 = kani::any_where(|&t: &u8| t != 0);
+    let n: usize = kani::any_where(|&n: &usize| n <= MAX_ALLOCATION_BYTES);
+    reset_deallocs();
+    let v = <i8 as SpecFromElem>::from_elem(elem, n, StatefulAlloc(tag));
+    check_filled(&v, elem, n);
+    let expected_cap = v.capacity();
+    drop(v);
+    if expected_cap > 0 {
+        assert!(
+            deallocs() == 1 && last_dealloc_size() == expected_cap && last_dealloc_tag() == tag
+        );
+    } else {
+        assert!(deallocs() == 0);
+    }
+    kani::cover(elem == 0 && n > 0, "zeroed-allocation branch with custom allocator");
+    kani::cover(elem != 0 && n > 0, "write_bytes branch with custom allocator");
+    kani::cover(n == 0, "empty vector with custom allocator");
+}
+
+#[kani::proof]
+fn check_from_elem_unit_stateful_alloc() {
+    let tag: u8 = kani::any_where(|&t: &u8| t != 0);
+    let n: usize = kani::any();
+    reset_deallocs();
+    let v = <() as SpecFromElem>::from_elem((), n, StatefulAlloc(tag));
+    check_filled(&v, (), n);
+    drop(v);
+    assert!(deallocs() == 0);
+    kani::cover(n == usize::MAX, "maximal length with custom allocator");
 }
 
 // ---------------------------------------------------------------------------
@@ -1209,8 +1265,10 @@ macro_rules! gen_harnesses {
     };
 }
 
-// Unbounded safety harnesses across all 10 shapes (`BUDGET` = 2^49 bytes,
-// `usize::MAX` for ZSTs), paired with `check_spec_extend_into_iter_contents_*`
+// Symbolic-length safety harnesses across all 10 shapes (`BUDGET` = 2^49 bytes
+// for non-ZSTs; destination `Vec` up to `usize::MAX` and source `IntoIter` up
+// to `MAX_ALLOCATION_BYTES = 2^51 - 1` for ZSTs due to CBMC's 52-bit offset
+// width), paired with `check_spec_extend_into_iter_contents_*`
 // (up to `EXTEND_CONTENTS_CAP = 4352` elements, `> 4096` deep) for universally
 // quantified typed element integrity without hitting `kani#4905`.
 gen_harnesses! { check_spec_extend_into_iter:
@@ -2220,13 +2278,16 @@ gen_harnesses! { check_into_iter_size_hint:
     check_into_iter_size_hint_nonzero => NonZero<u8>,
 }
 
-/// Standalone Kani proof for ZST `IntoIter<()>` across the ENTIRE `0..=usize::MAX`
-/// length domain — including `len == usize::MAX` where `ptr = NonNull::dangling()`
-/// (`addr = 1`) and `end = ptr::null()` (`addr = 0`), exercising `size_hint`'s
-/// `wrapping_sub` and `is_empty()` without hitting CBMC's 52-bit `wrapping_byte_add`
-/// offset wraparound. Full symbolic ZST `0..=usize::MAX` across `next`, `next_back`,
-/// `size_hint`, `is_empty`, `fold`, `try_fold`, `advance_by`, and `advance_back_by`
-/// is also proved polymorphically in `verifast-proofs/alloc/vec/into_iter.rs/`.
+/// Standalone Kani proof for ZST `IntoIter<()>` observers (`size_hint`, `len`,
+/// `is_empty`) across the ENTIRE `0..=usize::MAX` length domain — including
+/// `len == usize::MAX` where `ptr = NonNull::dangling()` (`addr = 1`) and
+/// `end = ptr::null()` (`addr = 0`), exercising `size_hint`'s `wrapping_sub`
+/// and `is_empty()` without hitting CBMC's 52-bit `wrapping_byte_add` offset
+/// wraparound (other Kani ZST `IntoIter` harnesses cap length at `2^51 - 1`).
+/// Full symbolic ZST `0..=usize::MAX` across `next`, `next_back`, `size_hint`,
+/// `is_empty`, `fold`, `advance_by`, and `advance_back_by` (plus the
+/// hand-desugared `try_fold` copy) is proved polymorphically in
+/// `verifast-proofs/alloc/vec/into_iter.rs/`.
 #[kani::proof]
 fn check_into_iter_size_hint_zst_null_end() {
     let end_addr: usize = kani::any();
@@ -2413,7 +2474,7 @@ fn spec_extend_slice_iter<T: Shape + core::clone::TrivialClone, M: ExtendMode>(b
         } else if count > 0 {
             // SAFETY: `old_len + k < dst.len()`.
             ok &= unsafe { tag_matches(dst.as_ptr().add(old_len.wrapping_add(k)), tag) };
-            // Confirm immutable source slice was not modified.
+            // Confirm source slice slot still holds its original tag after `spec_extend`.
             // SAFETY: `adv + k < src.len()`.
             ok &= unsafe { tag_matches(src.as_ptr().add(adv.wrapping_add(k)), tag) };
         }
@@ -2440,9 +2501,10 @@ fn spec_extend_slice_iter<T: Shape + core::clone::TrivialClone, M: ExtendMode>(b
             "nonempty append without growth",
         );
     });
-    // `TrivialClone` implies `!needs_drop::<T>()`, so dropping both checks deallocation in O(1).
-    drop(dst);
-    drop(src);
+    // Use `finish` so any `!needs_drop::<T>()` instantiation checks O(1) deallocation
+    // without assuming `TrivialClone` implies `!needs_drop::<T>()`.
+    finish::<T, _>(dst);
+    finish::<T, _>(src);
 }
 
 fn check_spec_extend_slice_iter<T: Shape + core::clone::TrivialClone>() {
@@ -2453,8 +2515,8 @@ fn check_spec_extend_slice_iter_contents<T: Shape + core::clone::TrivialClone>()
     spec_extend_slice_iter::<T, FullContents>(EXTEND_CONTENTS_CAP * mem::size_of::<T>())
 }
 
-// `SpecExtend<&T, slice::Iter<T>>` requires `T: TrivialClone`, so `DropTracker`
-// is not a valid instantiation.
+// `SpecExtend<&T, slice::Iter<T>>` requires `T: TrivialClone`; our `DropTracker`
+// shape does not implement `TrivialClone` (though a custom `Drop` type may).
 gen_harnesses! { check_spec_extend_slice_iter:
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_u8 => u8,
@@ -3551,42 +3613,18 @@ fn check_into_iter_next_chunk_n<T: Shape, C: ChunkSpec, M: ExtendMode, const N: 
     use_up_to: bool,
 ) {
     let (fill, first, last) = markers_for::<T>();
-    // Allocate uninitialized backing storage (zero symbolic-length `write_bytes`)
-    // and initialize every slot accessed by `next_chunk` (`0..min(len, N)` via
-    // bounded `write_bytes` in `SafetyOnly`; `0..min(len, N + 1)` field-wise via
-    // `Shape::init_uninit_slot` in `FullContents`).
+    // Initialize the entire live slice `[adv..adv + len]` in `any_into_iter_opt`
+    // (leaving consumed `[0..adv]` and spare `[adv + len..cap]` uninitialized) so
+    // `IntoIter`'s initialized-range invariant holds across ALL `len` elements,
+    // including any remaining suffix `N..len` dropped by `finish::<T, _>(it)`.
+    // In `FullContents`, overwrite slots `0..min(len, N + 1)` field-wise via
+    // `Shape::init_uninit_slot` with distinct symbolic markers (`first`/`fill`/`last`).
     let (mut it, len) =
-        any_into_iter_opt::<T, Global>(MAX_ALLOCATION_BYTES, true, Global, use_up_to, false);
+        any_into_iter_opt::<T, Global>(MAX_ALLOCATION_BYTES, true, Global, use_up_to, true);
     let k_ok: usize =
         if M::CHECK_CONTENTS && N > 0 { kani::any_where(|&k: &usize| k < N) } else { 0 };
     let use_simple_tags = mem::size_of::<T>() > 8 || N > 4;
-    if !M::CHECK_CONTENTS && !T::IS_ZST && N > 0 && len > 0 {
-        let init_count = cmp::min(len, N);
-        let fill_byte = if let Some(b) = T::FIXED_FILL {
-            b
-        } else if T::ALLOW_ZERO {
-            0u8
-        } else {
-            1u8
-        };
-        // SAFETY: `init_count <= len == it.len()` and `init_count <= N`, so
-        // `init_count * size_of::<T>()` bytes starting at `it.ptr` lie inside
-        // the live allocation and `fill_byte` is a valid bit pattern for `T`.
-        unsafe {
-            core::intrinsics::write_bytes(
-                it.ptr.as_ptr().cast::<u8>(),
-                fill_byte,
-                init_count * mem::size_of::<T>(),
-            );
-        }
-    } else if M::CHECK_CONTENTS && !T::IS_ZST && len > 0 {
-        // Initialize every slot touched by `next_chunk` (`0..min(len, N + 1)`, at most `N + 1`
-        // constant iterations) field-wise via `Shape::init_uninit_slot` so
-        // `copy_nonoverlapping`, `raw_ary.transpose().assume_init()`, and
-        // `Drop::drop` never read or materialize uninitialized memory while keeping
-        // all padding bytes and untouched tail slots genuinely uninitialized (zero
-        // `write_bytes`). For `size_of > 8` or `N > 4`, use a single symbolic
-        // `fill` (zero per-slot symbolic ITEs).
+    if M::CHECK_CONTENTS && !T::IS_ZST && len > 0 {
         let mut init_i = 0;
         while init_i <= N && init_i < len {
             let tag = if use_simple_tags {
@@ -3602,9 +3640,8 @@ fn check_into_iter_next_chunk_n<T: Shape, C: ChunkSpec, M: ExtendMode, const N: 
             } else {
                 1u8
             };
-            // SAFETY: `init_i < len == it.len()` and `it`'s backing buffer was
-            // allocated uninitialized; field-wise writes initialize every live
-            // field while leaving all padding bytes genuinely uninitialized.
+            // SAFETY: `init_i < len == it.len()`, so `it.ptr.add(init_i)` points
+            // to a live slot within `it`'s allocation.
             unsafe { T::init_uninit_slot(it.ptr.as_ptr().add(init_i), tag) };
             init_i += 1;
         }

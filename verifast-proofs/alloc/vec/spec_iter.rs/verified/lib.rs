@@ -442,6 +442,7 @@ use self::spec_from_iter_nested::SpecFromIterNested;
 //@ use alloc::Global;
 //@ use std::alloc::{Allocator, Layout, alloc_block_in, alloc_id_t};
 //@ use raw_vec::{RawVec, RawVecInner, RawVec_inv, RawVec_inv2, RawVec_own, RawVec_send_, RawVec_sync_, RawVec_to_own, RawVec_share_, RawVec_share__mono, RawVec_share_full_, RawVec_full_borrow, close_RawVec_full_borrow, close_RawVec_full_borrow_content_, open_RawVec_full_borrow_content_, share_RawVec, end_share_RawVec, init_ref_RawVec_, init_ref_RawVec_m, RawVec_full_borrow_content_};
+//@ use trivial_clone_ext::{is_TrivialClone, trivial_clone_slice_open, trivial_clone_slice_close};
 
 #[stable(feature = "rust1", since = "1.0.0")]
 pub(crate) unsafe trait AsVecIntoIter {
@@ -1132,16 +1133,26 @@ impl<T, A: Allocator> Vec<T, A> {
     /*@
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?v0 &*& Vec_parts::<T, A>(t, v0, ?alloc_id, ?ptr0, ?cap0, ?elems0) &*&
-        [?q]lifetime_token(?kl) &*& lifetime_inclusion(kl, lft_of_type::<A>()) == true &*&
-        [?fo]((other as *T)[..other.len()] |-> ?other_elems) &*&
-        foreach(other_elems, own::<T>(t));
+        exists::<lifetime_t>(?kl) &*& [?q]lifetime_token(kl) &*& lifetime_inclusion(kl, lft_of_type::<A>()) == true &*&
+        exists::<bool>(?from_shared_tc) &*&
+        if from_shared_tc {
+            is_TrivialClone(typeid(T)) == true &*&
+            [?qs]lifetime_token(?ks) &*&
+            [_](<[T]>.share(ks, t, other)) &*&
+            ens thread_token(t) &*&
+                *self |-> ?v1 &*& Vec_parts::<T, A>(t, v1, alloc_id, ?ptr1, ?cap1, ?elems1) &*&
+                [q]lifetime_token(kl) &*&
+                [qs]lifetime_token(ks)
+        } else {
+            [?fo]((other as *T)[..other.len()] |-> ?other_elems) &*&
+            foreach(other_elems, own::<T>(t)) &*&
+            ens thread_token(t) &*&
+                *self |-> ?v1 &*& Vec_parts::<T, A>(t, v1, alloc_id, ?ptr1, ?cap1, append(elems0, other_elems)) &*&
+                [q]lifetime_token(kl) &*&
+                [fo]((other as *T)[..other.len()] |-> other_elems)
+        };
     @*/
-    /*@
-    ens thread_token(t) &*&
-        *self |-> ?v1 &*& Vec_parts::<T, A>(t, v1, alloc_id, ?ptr1, ?cap1, append(elems0, other_elems)) &*&
-        [q]lifetime_token(kl) &*&
-        [fo]((other as *T)[..other.len()] |-> other_elems);
-    @*/
+    //@ ens true;
     {
         self.reserve(other.len());
         /*@ {
@@ -1151,12 +1162,21 @@ impl<T, A: Allocator> Vec<T, A> {
         lifetime_inclusion_trans(kl, lft_of_type::<A>(), alloc_id.lft);
         lifetime_token_trade(kl, q, alloc_id.lft);
         close Vec_parts::<T, A>(t, vm, alloc_id, ptrm, capm, elems0);
+        if from_shared_tc {
+            assert [_](<[T]>.share(?ks, t, other));
+            trivial_clone_slice_open::<T>(ks, t, other);
+        }
         } @*/
         //@ assert [?qa]lifetime_token(alloc_id.lft);
         unsafe {
             self.append_elements_unreserved(other);
         }
-        //@ lifetime_token_trade_back(qa, alloc_id.lft);
+        /*@ {
+        if from_shared_tc {
+            trivial_clone_slice_close::<T>(other);
+        }
+        lifetime_token_trade_back(qa, alloc_id.lft);
+        } @*/
     }
 
     #[inline]
@@ -1309,10 +1329,28 @@ impl<T, A: Allocator> Vec<T, A> {
             //@ assert *self |-> ?vm0;
             //@ close Vec_parts::<T, A>(t, vm0, alloc_id, ptr0, cap0, elems0);
             if len == cap {
-                //@ let it_ref = precreate_ref(&iterator);
-                //@ init_ref_readonly(it_ref, 1/2);
-                let lower = unsafe { iter_size_hint_lower__VeriFast_wrapper(&iterator) };
-                //@ end_ref_readonly(it_ref);
+                let lower: usize;
+                {
+                    //@ let k_sh = begin_lifetime();
+                    //@ close_full_borrow_content::<I>(t, &iterator);
+                    //@ borrow(k_sh, <I>.full_borrow_content(t, &iterator));
+                    //@ produce_type_interp::<I>();
+                    //@ share_full_borrow::<I>(k_sh, t, &iterator);
+                    //@ let it_ref = precreate_ref(&iterator);
+                    //@ init_ref_share::<I>(k_sh, t, it_ref);
+                    //@ leak type_interp::<I>();
+                    //@ open_frac_borrow(k_sh, ref_initialized_(it_ref), 1/2);
+                    //@ open [?f_it]ref_initialized_::<I>(it_ref)();
+                    {
+                        //@ let_lft 'sh = k_sh;
+                        lower = iter_size_hint_lower__VeriFast_wrapper/*@::<T, I, 'sh>@*/(&iterator);
+                    }
+                    //@ close [f_it]ref_initialized_::<I>(it_ref)();
+                    //@ close_frac_borrow(f_it, ref_initialized_(it_ref));
+                    //@ end_lifetime(k_sh);
+                    //@ borrow_end(k_sh, <I>.full_borrow_content(t, &iterator));
+                    //@ open_full_borrow_content::<I>(t, &iterator);
+                }
                 self.reserve(lower.saturating_add(1));
             }
             //@ assert *self |-> ?vm1;
@@ -1370,9 +1408,9 @@ fn iter_next__VeriFast_wrapper<T, I: Iterator<Item = T>>(it: &mut I) -> Option<T
     it.next()
 }
 
-unsafe fn iter_size_hint_lower__VeriFast_wrapper<T, I: Iterator<Item = T>>(it: &I) -> usize
-//@ req thread_token(?t) &*& [?f](*it |-> ?it0) &*& <I>.own(t, it0);
-//@ ens thread_token(t) &*& [f](*it |-> it0) &*& <I>.own(t, it0);
+fn iter_size_hint_lower__VeriFast_wrapper<'a, T, I: Iterator<Item = T>>(it: &'a I) -> usize
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<I>.share('a, t, it));
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
 //@ assume_correct
 {
     let (lower, _) = it.size_hint();
@@ -1393,5 +1431,86 @@ fn spec_from_iter_nested_call__VeriFast_wrapper<T, I: Iterator<Item = T>>(iter: 
 //@ assume_correct
 {
     SpecFromIterNested::from_iter(iter)
+}
+
+// Non-vacuity client proof: starts from ordinary caller state ONLY (`<T>.own` and
+// `<A1>.own` / `<A2>.own` — NO `<Vec>.own` or `<IntoIter>.own` in `req`), builds real
+// `Vec` instances via `Vec::new()` / `Vec::new_in(a1)` and real 1-element `IntoIter`
+// instances via `into_iter::make_into_iter_1__VeriFast_wrapper`, and invokes all 5
+// generic `SpecFromIter` / `SpecFromIterNested` / `SpecExtend` targets (plus real
+// `Vec::extend_desugared` and `Vec::append_elements`).
+fn client_spec_iter__VeriFast_wrapper<T, A1: Allocator, A2: Allocator>(
+    x0: T,
+    x1: T,
+    x2: T,
+    x3: T,
+    x4: T,
+    a1: A1,
+    a2: A2,
+) -> Vec<T, A1>
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <T>.own(t, x1) &*& <T>.own(t, x2) &*& <T>.own(t, x3) &*& <T>.own(t, x4) &*& <A1>.own(t, a1) &*& <A2>.own(t, a2);
+//@ ens thread_token(t) &*& <Vec<T, A1>>.own(t, result);
+{
+    //@ close <alloc::Global>.own(t, alloc::Global {});
+    let it0 = into_iter::make_into_iter_1__VeriFast_wrapper(x0, Global);
+    //@ into_iter::IntoIter_len_to_own::<T, Global>(t, it0, 1);
+    let v0 = spec_from_iter::spec_from_iter_into_iter_body__VeriFast_wrapper(it0);
+    core::mem::drop(v0);
+
+    //@ close <alloc::Global>.own(t, alloc::Global {});
+    let it1 = into_iter::make_into_iter_1__VeriFast_wrapper(x1, Global);
+    //@ into_iter::IntoIter_len_to_own::<T, Global>(t, it1, 1);
+    let v1 = spec_from_iter::spec_from_iter_default_body__VeriFast_wrapper(it1);
+    core::mem::drop(v1);
+
+    //@ close <alloc::Global>.own(t, alloc::Global {});
+    let it2 = into_iter::make_into_iter_1__VeriFast_wrapper(x2, Global);
+    //@ into_iter::IntoIter_len_to_own::<T, Global>(t, it2, 1);
+    let v2 = spec_from_iter_nested::spec_from_iter_nested_default_body__VeriFast_wrapper(it2);
+    core::mem::drop(v2);
+
+    //@ close <alloc::Global>.own(t, alloc::Global {});
+    let it4 = into_iter::make_into_iter_1__VeriFast_wrapper(x4, Global);
+    //@ into_iter::IntoIter_len_to_own::<T, Global>(t, it4, 1);
+    let mut v4 = Vec::<T>::new();
+    //@ close_points_to(&v4.buf.inner.alloc);
+    //@ close_points_to(&v4.buf.inner);
+    //@ close_points_to(&v4.buf);
+    spec_extend::spec_extend_default_body__VeriFast_wrapper(&mut v4, it4);
+    //@ open_points_to(&v4);
+    //@ leak raw_vec::RawVecInner_alloc::<Global>(&v4.buf.inner, _);
+    //@ open_points_to(&v4.buf.inner.alloc);
+    core::mem::drop(v4);
+
+    let it3 = into_iter::make_into_iter_1__VeriFast_wrapper(x3, a2);
+    //@ into_iter::IntoIter_len_to_own::<T, A2>(t, it3, 1);
+    //@ std::alloc::open_Allocator_own::<A1>(a1);
+    let mut v3 = Vec::<T, A1>::new_in(a1);
+    //@ close_points_to(&v3.buf.inner);
+    //@ close_points_to(&v3.buf);
+    spec_extend::spec_extend_into_iter_body__VeriFast_wrapper(&mut v3, it3);
+    //@ open_points_to(&v3);
+    v3
+}
+
+// Non-vacuity client proof for `SpecExtend<&'a u8, slice::Iter<'a, u8>>`:
+// constructs a real `Vec<u8, A>` via `Vec::new_in(alloc)` (no `<Vec>.own` in `req`),
+// relies on `is_TrivialClone_u8_def()`, and invokes `spec_extend`.
+fn client_spec_iter_slice_u8__VeriFast_wrapper<'a, A: Allocator>(
+    alloc: A,
+    it: core::slice::Iter<'a, u8>,
+) -> Vec<u8, A>
+//@ req thread_token(?t) &*& t == currentThread &*& <A>.own(t, alloc) &*& <std::slice::Iter<'a, u8>>.own(t, it) &*& [?qa]lifetime_token('a);
+//@ ens thread_token(t) &*& <Vec<u8, A>>.own(t, result) &*& [qa]lifetime_token('a);
+{
+    //@ std::alloc::open_Allocator_own::<A>(alloc);
+    let mut v = Vec::<u8, A>::new_in(alloc);
+    //@ close_points_to(&v.buf.inner);
+    //@ close_points_to(&v.buf);
+    unsafe {
+        spec_extend::spec_extend_slice_body__VeriFast_wrapper/*@::<'a, u8, A, 'a>@*/(&mut v, it);
+    }
+    //@ open_points_to(&v);
+    v
 }
 

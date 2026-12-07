@@ -109,7 +109,26 @@ expect_reject mutant5_verifast "error: Cannot prove condition." \
 expect_reject mutant5_refinement "are not equal" \
   refinement-checker --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/mutant5/lib.rs"
 
-# 8. Enforce upstream correspondence
+# 8. Non-vacuity mutants: redefining each key precondition predicate as `false` MUST fail VeriFast
+stage_variant mutant6 mutant6_vacuous_own.patch
+stage_variant mutant7 mutant7_vacuous_own_len.patch
+stage_variant mutant8 mutant8_vacuous_raw_buf.patch
+stage_variant mutant9 mutant9_vacuous_share.patch
+
+expect_reject mutant6_vacuous_own "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant6/lib.rs"
+expect_reject mutant7_vacuous_own_len "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant7/lib.rs"
+expect_reject mutant8_vacuous_raw_buf "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant8/lib.rs"
+expect_reject mutant9_vacuous_share "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant9/lib.rs"
+
+# 9. Enforce upstream correspondence
 if ! diff ../../../../library/alloc/src/vec/into_iter.rs original/into_iter.rs; then
   echo "::error title=Please run verifast-proofs/patch-verifast-proofs.sh::Some VeriFast proofs are out of date; please chdir to verifast-proofs and run patch-verifast-proofs.sh to update them."
   false
