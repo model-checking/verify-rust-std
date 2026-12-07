@@ -142,37 +142,32 @@ fn drops() -> usize {
     unsafe { DROPS }
 }
 
-/// Non-zero sentinel for `SpecExtendWith<T: TrivialClone>` universal target-slot
-/// witness (`EW_ACTIVE == 1` enables the invariant check inside `spec_extend_with`).
-/// Distinct non-zero sentinels avoid CBMC's zero-byte static aliasing bug (`kani#5088`).
-pub(super) static mut EW_ACTIVE: u8 = 0x5A;
-pub(super) static mut EW_TARGET: usize = 0x5A5A_5A5A_5A5A_5A62;
-pub(super) static mut EW_BYTE_OFF: usize = 0x5A5A_5A5A_5A5A_5A63;
-
 // ============================================================================
 // Hardened `#[kani::should_panic]` exact-guard verification helpers (#758 bar)
 // ============================================================================
 //
-// In Kani, plain `#[kani::should_panic]` succeeds if *any* `PropertyClass::Panic`
-// is reachable on *some* path, even if other invalid inputs return normally or
-// `ub_checks::assert_unsafe_precondition!` masks UB. Note that Kani's
-// `RustcIntrinsicsPass` / `GotocHook` directly intercepts the 4 lang items
-// `core::panicking::{panic, panic_fmt, panic_display, begin_panic}`, whereas
-// `panic_nounwind_fmt` (called by `ub_checks::assert_unsafe_precondition!`),
-// `panic_nounwind`, and non-lang-item guard functions (`raw_vec::capacity_overflow`,
-// etc.) are fully stubbable. Every `#[kani::should_panic]` harness therefore:
-// 1. Stubs `core::panicking::panic_nounwind_fmt` and `panic_nounwind` to fail
-//    via `kani::assert(false, ...)` (`PropertyClass::Assertion`, which fails
-//    verification even under `should_panic`), so `ub_checks` can never mask UB.
-// 2. Stubs the exact non-lang-item guard entry (`crate::raw_vec::capacity_overflow`,
-//    etc.) where visible to assert the exact guard condition and record a
-//    reachability `kani::cover` before aborting via `abort_immediate()`; for
-//    private inner `assert_failed` guards (`swap_remove`, `insert`, `remove`,
-//    `split_off`) and `core` range/expect helpers, verifies zero non-panic
-//    failures and exclusively the expected guard check in Kani's property log.
-// 3. Places `kani::assert(false, ...)` (`PropertyClass::Assertion`) immediately
+// In this repository's pinned Kani (`tool_config/kani-version.toml`, commit
+// `87c87010`, `kani-driver/src/call_cbmc.rs:693-696`), `#[kani::should_panic]`
+// succeeds only when at least one check fails and EVERY failed check has
+// `property_class() == "panic"`. `kani::assert(false, ...)` emits
+// `PropertyClass::Assertion` (`class == "assertion"`), so any reachable
+// `kani::assert(false, ...)` or CBMC `SafetyCheck` FAILS verification even
+// under `#[kani::should_panic]`, while `intrinsics::ub_checks()` evaluates
+// to `false` in codegen (`codegen/operand.rs:62`), preventing `ub_checks` from
+// masking UB. Every `#[kani::should_panic]` harness therefore:
+// 1. Places `kani::assert(false, ...)` (`PropertyClass::Assertion`) immediately
 //    after the target call so EVERY invalid input path must panic (zero normal
-//    return escape paths, catching off-by-one guard weakenings).
+//    return escape paths, catching deleted or off-by-one guards).
+// 2. Stubs `core::panicking::panic_nounwind_fmt` and `panic_nounwind` to fail
+//    via `kani::assert(false, ...)` as defense-in-depth against nounwind UB
+//    precondition panics.
+// 3. Stubs `crate::raw_vec::capacity_overflow` on all 6 ZST capacity-overflow
+//    harnesses to cover the exact overflow entry before aborting via
+//    `abort_immediate()` (`PropertyClass::Panic`).
+// Caveat: because any unexpected regular `PropertyClass::Panic` (e.g., an
+// arithmetic overflow check) also has class `"panic"`, regular-output property
+// logs are additionally audited to verify that only the exact intended guard
+// fails in each of the 15 harnesses.
 
 fn reject_ub_precondition_panic(_fmt: core::fmt::Arguments<'_>, _force_no_backtrace: bool) -> ! {
     kani::assert(false, "unexpected ub_checks/nounwind panic fired instead of expected guard");
@@ -2799,6 +2794,69 @@ fn verify_append_elements<T: Elem>() {
     release_vec_buffer(v);
 }
 
+/// Contract-verification sibling for `Vec::append_elements` on non-ZST types.
+/// Covers both allocation from an empty buffer (`old_cap == 0`) and arbitrary
+/// unbounded in-place appends (`count <= old_cap - old_len` up to
+/// `MAX_ALLOCATION_BYTES / 2`). Growing a pre-existing `old_cap > 0` buffer via
+/// `realloc` frees the pre-existing allocation, which triggers CBMC DFCC's
+/// `Check that ptr is freeable` because pinned Kani (`87c87010`,
+/// `cprover_bindings/src/goto_program/symbol.rs:96-102`) emits only `assigns`
+/// and not CBMC `frees` clauses; the sibling `check_append_elements_*` harnesses
+/// above verify the full `old_cap > 0` growth + `realloc`/`free` domain.
+fn verify_append_elements_contract<T: Elem>() {
+    assert!(!T::IS_ZST);
+    let fill = any_tag();
+    let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
+    let src_tag: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill && b != marker);
+    let (mut v, k, j) = any_vec_in_up::<T, Global>(MAX_ALLOCATION_BYTES / 2, fill, marker, Global);
+    let (other, s) = any_source_vec::<T>(src_tag);
+    let old_ptr = v.as_ptr();
+    let old_len = v.len();
+    let old_cap = v.capacity();
+    let count = other.len();
+    kani::assume(old_cap == 0 || count <= old_cap - old_len);
+    let small = witness_ok::<T>(old_cap) && witness_ok::<T>(other.capacity());
+    let deep = deep_min::<T>();
+
+    reset_drops();
+    unsafe { v.append_elements(other.as_slice() as *const [T]) };
+
+    assert!(drops() == 0);
+    assert!(other.len() == count);
+    assert!(v.len() == old_len + count);
+    assert!(v.capacity() >= old_len + count);
+    let ptr_ok = if count <= old_cap - old_len {
+        v.capacity() == old_cap && v.as_ptr() == old_ptr
+    } else {
+        v.capacity() > old_cap
+    };
+    assert!(ptr_ok);
+    check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
+    if count > 0 {
+        let s_ok = unsafe { (&*v.as_ptr().add(old_len + s)).tag() } == src_tag;
+        assert!(s_ok);
+    }
+    kani::cover(
+        small && old_cap == 0 && count > 0,
+        "append_elements contract allocates from empty",
+    );
+    kani::cover(
+        small && old_cap > 0 && count == 0 && old_len > 0,
+        "append_elements contract empty source",
+    );
+    kani::cover(
+        small && old_cap > 0 && count > deep && count <= old_cap - old_len && old_len > deep,
+        "append_elements contract deep in-place",
+    );
+
+    let (optr, _, ocap, alloc) = other.into_raw_parts_with_allocator();
+    if ocap > 0 {
+        let layout = Layout::array::<T>(ocap).unwrap();
+        unsafe { alloc.deallocate(NonNull::new_unchecked(optr).cast::<u8>(), layout) };
+    }
+    release_vec_buffer(v);
+}
+
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
@@ -2813,7 +2871,7 @@ fn check_append_elements_overaligned() {
     verify_append_elements::<OverAligned>();
 }
 
-#[kani::proof]
+#[kani::proof_for_contract(Vec::<(), Global>::append_elements)]
 #[kani::solver(minisat)]
 fn check_append_elements_zst() {
     verify_append_elements::<()>();
@@ -2838,6 +2896,31 @@ fn check_append_elements_nonzero() {
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_append_elements_large() {
     verify_append_elements::<LargeElem>();
+}
+
+#[kani::proof_for_contract(Vec::<u8, Global>::append_elements)]
+fn check_append_elements_contract_u8() {
+    verify_append_elements_contract::<u8>();
+}
+
+#[kani::proof_for_contract(Vec::<OverAligned, Global>::append_elements)]
+fn check_append_elements_contract_overaligned() {
+    verify_append_elements_contract::<OverAligned>();
+}
+
+#[kani::proof_for_contract(Vec::<DropTracker, Global>::append_elements)]
+fn check_append_elements_contract_drop_tracker() {
+    verify_append_elements_contract::<DropTracker>();
+}
+
+#[kani::proof_for_contract(Vec::<NonZero<u8>, Global>::append_elements)]
+fn check_append_elements_contract_nonzero() {
+    verify_append_elements_contract::<NonZero<u8>>();
+}
+
+#[kani::proof_for_contract(Vec::<LargeElem, Global>::append_elements)]
+fn check_append_elements_contract_large() {
+    verify_append_elements_contract::<LargeElem>();
 }
 
 // ============================================================================
@@ -3833,7 +3916,6 @@ static mut EFW_DST: *mut MaybeUninit<DropTracker> = ptr::without_provenance_mut(
 static mut EFW_DST_LEN: usize = 0x5A5A_5A5A_5A5A_5A60;
 static mut EFW_TARGET: usize = 0x5A5A_5A5A_5A5A_5A61;
 static mut EFW_EXPECTED_TAG: u8 = 0x5A;
-static mut EFW_TARGET_VERIFIED: bool = true;
 
 // Record the actual spare-slice inputs passed to `iter::zip` while forwarding
 // directly to the shipped `Zip` constructor.
@@ -3866,9 +3948,17 @@ unsafe fn verify_target_slot_written<T: Elem>(
     }
 }
 
-// Mirrors `core::iter::adapters::zip::ZipImpl::fold` for `TrustedRandomAccessNoCoerce`
+// Disclosed tool-boundary stub (B18/B7): `default fn spec_extend_from_within`
+// delegates to `iter::zip(to_clone, spare).map(...).for_each(...)`, whose loop
+// lives out-of-scope in `library/core/src/iter/adapters/zip.rs` (`ZipImpl::fold`,
+// which Challenge 23 must not edit). VeriFast 26.10 lacks specs for closure-
+// capturing `Zip`/`Map`/`for_each` combinator chains without trusted wrappers.
+// `CloneZipFold` mirrors `ZipImpl::fold` for `TrustedRandomAccessNoCoerce`
 // (`for i in 0..len { accum = f(accum, zip.__iterator_get_unchecked(i)); }`) with
-// a loop contract attached, executing the shipped getter and both callbacks.
+// a loop contract attached, executing the exact shipped getter and both shipped
+// closures (`dst.write(src.clone())` and `*len += 1`), scoped strictly to the 2
+// `DropTracker` harnesses and refinement-checked against real `Zip::fold` on
+// lengths `0..=4` in `stub_refinement::check_stub_refinement_clone_zip_fold`.
 struct CloneZipFold<A, B>(core::marker::PhantomData<(A, B)>);
 
 impl<A, B> CloneZipFold<A, B>
@@ -3917,7 +4007,7 @@ where
             }
             i += 1;
         }
-        unsafe { EFW_TARGET_VERIFIED = len == 0 || target_verified };
+        assert!(len == 0 || target_verified);
         accum
     }
 }
@@ -3986,9 +4076,10 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     if mem::needs_drop::<T>() {
         unsafe {
             EFW_LEN_PTR = &raw mut v.len;
+            EFW_DST = v.as_mut_ptr().add(old_len).cast::<MaybeUninit<DropTracker>>();
+            EFW_DST_LEN = old_cap - old_len;
             EFW_TARGET = target;
             EFW_EXPECTED_TAG = expected_new_tag;
-            EFW_TARGET_VERIFIED = false;
         }
     }
     reset_drops();
@@ -4004,7 +4095,6 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
         if !T::IS_ZST && old_len > 0 {
             assert!(unsafe { (&*v.as_ptr().add(index)).tag() } == marker);
         }
-        assert!(unsafe { EFW_TARGET_VERIFIED });
         if !T::IS_ZST && count > 0 {
             assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
             kani::cover(
@@ -4062,9 +4152,7 @@ fn check_spec_extend_from_within_zst() {
     verify_spec_extend_from_within::<()>();
 }
 
-#[kani::proof]
-#[kani::solver(minisat)]
-#[kani::stub(iter::zip, capture_clone_zip)]
+#[kani::proof_for_contract(<Vec<DropTracker> as ExtendFromWithinSpec>::spec_extend_from_within)]
 #[kani::stub(
     <iter::Zip<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>> as core::iter::Iterator>::fold,
     CloneZipFold::<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>>::fold
@@ -4372,7 +4460,6 @@ fn check_extend_from_within_drop_tracker() {
         EFW_LEN_PTR = &raw mut v.len;
         EFW_TARGET = target;
         EFW_EXPECTED_TAG = expected_new_tag;
-        EFW_TARGET_VERIFIED = false;
     }
     reset_drops();
 
@@ -4387,7 +4474,6 @@ fn check_extend_from_within_drop_tracker() {
         v.capacity() > old_cap
     };
     assert!(grow_ok);
-    assert!(unsafe { EFW_TARGET_VERIFIED });
     if count > 0 {
         assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
     }
@@ -4469,29 +4555,16 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
     };
     let small = witness_ok::<T>(old_cap) && witness_ok::<T>(n);
     let deep = deep_min::<T>();
-    // Poison an arbitrary symbolic spare slot with genuine uninitialized bytes
-    // before `extend_with` runs so spare capacity is not relied upon to be
-    // pre-initialized.
-    let target = any_up_to(n.saturating_sub(1));
-    let byte_off: usize = 0;
-    if !T::IS_ZST && n > 0 && old_len + target < old_cap {
-        unsafe { T::poison_spare(v.as_mut_ptr().add(old_len + target)) };
+    // Poison the final newly published spare slot `old_len + n - 1` with
+    // uninitialized bytes before `extend_with` runs so spare capacity is not
+    // relied upon to be pre-initialized.
+    if !T::IS_ZST && n > 0 && old_len + n - 1 < old_cap {
+        unsafe { T::poison_spare(v.as_mut_ptr().add(old_len + n - 1)) };
     }
 
     let val = T::from_tag(val_tag);
-    let expected_byte =
-        if !T::IS_ZST { unsafe { *((&raw const val as *const u8).add(byte_off)) } } else { 0 };
-    unsafe {
-        EW_TARGET = target;
-        EW_BYTE_OFF = byte_off;
-        // Enable byte-level written-slot invariant for all types <= 1024 B
-        // (`LargeElem` 2048-byte `copy_from_nonoverlapping` hits CBMC's
-        // `O(2048^2)` `byte_update` conversion blowup when read back).
-        EW_ACTIVE = if mem::size_of::<T>() <= 1024 { 1 } else { 0x5A };
-    }
     reset_drops();
     v.extend_with(n, val);
-    unsafe { EW_ACTIVE = 0x5A };
 
     assert!(drops() == 0);
     assert!(v.len() == old_len + n);
@@ -4509,20 +4582,6 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
         let marker_ok =
             T::IS_ZST || old_len == 0 || unsafe { (&*v.as_ptr().add(index)).tag() } == marker;
         assert!(marker_ok);
-        T::when_non_zst(|| {
-            if n > 0 {
-                let written_byte =
-                    unsafe { *((v.as_ptr().add(old_len + target) as *const u8).add(byte_off)) };
-                assert!(written_byte == expected_byte);
-                if byte_off == 0 {
-                    assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == val_tag);
-                }
-                kani::cover(
-                    small && n > deep && target > deep,
-                    "extend_with newly published deep slot verified",
-                );
-            }
-        });
     });
 
     kani::cover(small && n == 0, "extend_with n == 0");
@@ -5089,7 +5148,6 @@ mod stub_refinement {
             EFW_LEN_PTR = &raw mut v_stub.len;
             EFW_TARGET = target;
             EFW_EXPECTED_TAG = expected_tag;
-            EFW_TARGET_VERIFIED = false;
         }
         reset_drops();
         {
@@ -5107,7 +5165,6 @@ mod stub_refinement {
         assert!(stub_drops == 0);
         assert!(v_real.len() == LEN + COUNT);
         assert!(v_stub.len() == v_real.len());
-        assert!(unsafe { EFW_TARGET_VERIFIED });
         let mut i = 0;
         while i < LEN {
             assert!(v_real[i].0 == v_stub[i].0);

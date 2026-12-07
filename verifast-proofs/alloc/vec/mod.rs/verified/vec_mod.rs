@@ -177,20 +177,19 @@ mod spec_from_elem;
 #[unstable(feature = "kani", issue = "none")]
 mod verify_ch23;
 
-/// Kani-only: check of expressible documented `Vec` raw-parts safety invariants
+/// Kani-only: check of expressible documented `Vec` raw-parts layout invariants
 /// (see module docs). Checks `length <= capacity`, non-null and alignment of `ptr`,
 /// `Layout::array::<T>(capacity)` fitting within `isize::MAX` bytes,
 /// `ub_checks::can_write` across `0..capacity`, `ub_checks::can_dereference`
-/// across the initialized prefix `0..length` (enforcing initialization/validity
-/// when `-Z uninit-checks` / `-Z valid-value-checks` are enabled; CI `run-kani.sh`
-/// omits both flags under pinned Kani 0.68), base-offset-0 (rejecting interior
-/// pointers via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte extent of
-/// at least `capacity * size_of::<T>()` (permitting legal over-allocated
-/// custom-allocator blocks). Remaining caller safety obligations NOT expressible
-/// in Kani/CBMC remain documented caller preconditions: (1) `ptr` was allocated
-/// via the matching `Allocator` instance, and (2) `ptr` was allocated with `T`'s
-/// exact alignment and a fitting layout
-/// (`requested_size <= capacity * size_of::<T>() <= actual_size`).
+/// across `0..length` (pointer validity, alignment, and in-bounds readability only;
+/// does not prove initialization or value validity), base-offset-0 (rejecting
+/// interior pointers via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte
+/// extent of at least `capacity * size_of::<T>()` (permitting legal over-allocated
+/// custom-allocator blocks). Remaining caller safety obligations NOT checked by
+/// this predicate remain documented caller obligations: (1) the first `length`
+/// elements are initialized to valid values of `T`, (2) `ptr` was allocated via
+/// the matching `Allocator` instance, and (3) `ptr` was allocated with `T`'s exact
+/// alignment and a fitting layout (`requested_size <= capacity * size_of::<T>() <= actual_size`).
 #[cfg(kani)]
 fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
     length <= capacity
@@ -4179,8 +4178,34 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
     }
 
     /// Appends elements to `self` from other buffer.
+    // Note: this contract checks pointer non-nullness, alignment, in-bounds byte
+    // extent, and non-aliasing with `self`'s allocation; initializing `other`'s
+    // elements and ensuring the caller does not double-drop them after the
+    // bitwise move remain caller obligations.
     #[cfg(not(no_global_oom_handling))]
     #[inline]
+    #[requires(
+        !(other as *const T).is_null()
+            && (other as *const T).is_aligned()
+            && (T::IS_ZST
+                || (crate::alloc::Layout::array::<T>(other.len()).is_ok()
+                    && kani::mem::is_inbounds(ptr::slice_from_raw_parts(
+                        other as *const u8,
+                        other.len() * mem::size_of::<T>(),
+                    ))))
+    )]
+    #[requires(
+        T::IS_ZST
+            || other.len() == 0
+            || self.capacity() == 0
+            || !kani::mem::same_allocation(other as *const T, self.as_ptr())
+    )]
+    #[ensures(|_| self.len() == old(self.len()) + old(other.len()) && self.capacity() >= self.len())]
+    #[ensures(|_| {
+        old(other.len()) > old(self.capacity()) - old(self.len())
+            || (self.capacity() == old(self.capacity()) && self.as_ptr() == old(self.as_ptr()))
+    })]
+    #[cfg_attr(kani, kani::modifies(self, ptr::slice_from_raw_parts(self.as_ptr(), self.capacity())))]
     unsafe fn append_elements(&mut self, other: *const [T]) {
         self.reserve(other.len());
         // ignore-tidy-undocumented-unsafe
@@ -5219,6 +5244,21 @@ trait ExtendFromWithinSpec {
 
 #[cfg(not(no_global_oom_handling))]
 impl<T: Clone, A: Allocator> ExtendFromWithinSpec for Vec<T, A> {
+    // Uses `kani::{requires, ensures}` directly because `safety::kani::rewrite_attr`
+    // (`library/contracts/safety/src/kani.rs:30`) parses `syn::ItemFn`, which does not
+    // accept the `default` specialization keyword (`kani_macros` parses `syn::ImplItemFn`).
+    #[cfg_attr(kani, kani::requires(src.start <= src.end && src.end <= self.len()))]
+    #[cfg_attr(kani, kani::requires(src.end - src.start <= self.capacity() - self.len()))]
+    #[cfg_attr(kani, kani::ensures(|_| self.len() == old(self.len()) + old(src.end - src.start)))]
+    #[cfg_attr(kani, kani::ensures(|_| self.capacity() == old(self.capacity())))]
+    #[cfg_attr(kani, kani::ensures(|_| self.as_ptr() == old(self.as_ptr())))]
+    #[cfg_attr(
+        kani,
+        kani::modifies(
+            &self.len,
+            ptr::slice_from_raw_parts(self.as_ptr().wrapping_add(self.len()), src.end - src.start),
+        )
+    )]
     default unsafe fn spec_extend_from_within(&mut self, src: Range<usize>) {
         // SAFETY:
         // - len is increased only after initializing elements

@@ -196,6 +196,7 @@
 //
 // Language features:
 // tidy-alphabetical-start
+#![cfg_attr(kani, feature(proc_macro_hygiene))]
 #![feature(allocator_internals)]
 #![feature(allow_internal_unstable)]
 #![feature(cfg_sanitize)]
@@ -214,7 +215,6 @@
 #![feature(min_specialization)]
 #![feature(multiple_supertrait_upcastable)]
 #![feature(negative_impls)]
-#![feature(proc_macro_hygiene)]
 #![feature(rustc_attrs)]
 #![feature(slice_internals)]
 #![feature(staged_api)]
