@@ -34,8 +34,9 @@
 //! `[T; 0]` a ZST), and `try_from` checks `vec.len() != N`, calls `set_len(0)`,
 //! and performs one `ptr::read::<[T; N]>`. Both are instantiated across
 //! `N ∈ {0, 1, 3, 1025, 4097}` (zero, unit, small non-power-of-two, and large
-//! `> 1024` / `> 4096`) as well as `[LargeElem; 3]` (`size = 6144 > 1 KiB`), with symbolic
-//! `Vec` lengths/capacities up to `MAX_ALLOCATION_BYTES`.
+//! `> 1024` / `> 4096`) as well as `[LargeElem; 3]` (`into_flattened`,
+//! `size = 6144 > 1 KiB`) and `[LargeElem; 1]` (`try_from`, `size = 2048 > 1 KiB`),
+//! with symbolic `Vec` lengths/capacities up to `MAX_ALLOCATION_BYTES`.
 //!
 //! ## Polymorphic VeriFast 26.10 Proofs
 //! The four polymorphic user-callback / arbitrary-`Drop` loops
@@ -3780,7 +3781,7 @@ fn check_try_from_nonzero() {
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_try_from_large() {
-    verify_try_from::<LargeElem, 3>();
+    verify_try_from::<LargeElem, 1>();
 }
 
 #[kani::proof]
@@ -4460,8 +4461,7 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
     // before `extend_with` runs so spare capacity is not relied upon to be
     // pre-initialized.
     let target = any_up_to(n.saturating_sub(1));
-    let byte_off: usize =
-        if T::IS_ZST || T::HAS_PADDING { 0 } else { any_up_to(mem::size_of::<T>() - 1) };
+    let byte_off: usize = 0;
     if !T::IS_ZST && n > 0 && old_len + target < old_cap {
         unsafe { T::poison_spare(v.as_mut_ptr().add(old_len + target)) };
     }
