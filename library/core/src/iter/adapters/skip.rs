@@ -323,80 +323,93 @@ mod verify {
     use super::*;
     use crate::iter::Iterator;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+        AlignedWord, AlignedZst, LargeBytes, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, ValidFill,
     };
     use crate::slice;
 
-    macro_rules! verify_skip_get_unchecked {
+    fn verify_skip_get_unchecked<T: ValidFill>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let n: usize = kani::any();
+        let idx: usize = kani::any();
+        if let Some(pos) = idx.checked_add(n) {
+            if pos < backing.len() {
+                backing.poke(pos, kani::any());
+            }
+        }
+        let mut iter = Skip::new(backing.iter(), n);
+        kani::cover(
+            idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
+            "valid skipped index",
+        );
+        kani::cover(
+            n > 16 && idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
+            "unbounded skip count > 16",
+        );
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+
+    macro_rules! instantiate_skip_get_unchecked {
         ($name:ident, $ty:ty) => {
             #[kani::proof_for_contract(<Skip<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
             fn $name() {
-                let mut backing = SymbolicSlice::<$ty>::any();
-                let n: usize = kani::any();
-                let idx: usize = kani::any();
-                if let Some(pos) = idx.checked_add(n) {
-                    if pos < backing.len() {
-                        backing.poke(pos, kani::any());
-                    }
-                }
-                let mut iter = Skip::new(backing.iter(), n);
-                kani::cover(
-                    idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
-                    "valid skipped index",
-                );
-                kani::cover(
-                    n > 16 && idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
-                    "unbounded skip count > 16",
-                );
-                let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+                verify_skip_get_unchecked::<$ty>();
             }
         };
     }
 
-    verify_skip_get_unchecked!(check_skip_get_unchecked_unit, ());
-    verify_skip_get_unchecked!(check_skip_get_unchecked_aligned_zst, AlignedZst);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_u8, u8);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_bool, bool);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_nonzero, NonZero<u8>);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_arr3, [u8; 3]);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_padded, Padded);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_aligned_word, AlignedWord);
-    verify_skip_get_unchecked!(check_skip_get_unchecked_tracked_drop, TrackedDrop);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_unit, ());
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_aligned_zst, AlignedZst);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_u8, u8);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_bool, bool);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_nonzero, NonZero<u8>);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_arr3, [u8; 3]);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_padded, Padded);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_aligned_word, AlignedWord);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_large_bytes, LargeBytes);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_tracked_drop, TrackedDrop);
 
-    macro_rules! verify_skip_get_unchecked_side_effect {
+    fn verify_skip_get_unchecked_side_effect<T: ValidFill>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let n: usize = kani::any();
+        let idx: usize = kani::any();
+        if let Some(pos) = idx.checked_add(n) {
+            if pos < backing.len() {
+                backing.poke(pos, kani::any());
+            }
+        }
+        let mut iter = Skip::new(SideEffectSliceIter::new(backing.as_slice()), n);
+        kani::cover(
+            idx == 0 && n > 0 && n < iter.iter.size_hint().0,
+            "side-effect prefix loop (idx == 0, n > 0)",
+        );
+        kani::cover(
+            idx > 0 && idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
+            "side-effect non-zero idx",
+        );
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+
+    macro_rules! instantiate_skip_get_unchecked_side_effect {
         ($name:ident, $ty:ty) => {
             #[kani::proof_for_contract(<Skip<SideEffectSliceIter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
             fn $name() {
-                let mut backing = SymbolicSlice::<$ty>::any();
-                let n: usize = kani::any();
-                let idx: usize = kani::any();
-                if let Some(pos) = idx.checked_add(n) {
-                    if pos < backing.len() {
-                        backing.poke(pos, kani::any());
-                    }
-                }
-                let mut iter = Skip::new(SideEffectSliceIter::new(backing.as_slice()), n);
-                kani::cover(
-                    idx == 0 && n > 0 && n < iter.iter.size_hint().0,
-                    "side-effect prefix loop (idx == 0, n > 0)",
-                );
-                kani::cover(
-                    idx > 0 && idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
-                    "side-effect non-zero idx",
-                );
-                let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+                verify_skip_get_unchecked_side_effect::<$ty>();
             }
         };
     }
 
-    verify_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_unit, ());
-    verify_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_u8, u8);
-    verify_skip_get_unchecked_side_effect!(
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_unit, ());
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_u8, u8);
+    instantiate_skip_get_unchecked_side_effect!(
         check_skip_get_unchecked_side_effect_nonzero,
         NonZero<u8>
     );
-    verify_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_padded, Padded);
-    verify_skip_get_unchecked_side_effect!(
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_padded,
+        Padded
+    );
+    instantiate_skip_get_unchecked_side_effect!(
         check_skip_get_unchecked_side_effect_tracked_drop,
         TrackedDrop
     );

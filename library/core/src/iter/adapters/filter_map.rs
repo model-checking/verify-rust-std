@@ -228,100 +228,118 @@ mod verify {
     //! # Upstream soundness note (`rust-lang/rust#153803`)
     //!
     //! Shipping `FilterMap::next_chunk` has the same two open upstream soundness bugs
-    //! as `Filter::next_chunk_dropless` (`rust-lang/rust#153803`):
+    //! as `Filter::next_chunk_dropless` (`rust-lang/rust#153803`, fix PR `rust-lang/rust#153813`):
     //! 1. `N == 0` overruns `[MaybeUninit<B>; 0]` on the first element.
     //! 2. An adversarial `Iterator::try_for_each` ignoring `ControlFlow::Break(())`
     //!    overruns `array`.
     //!
-    //! The harnesses below prove UB-freedom unconditionally for `N >= 1` and compliant
-    //! `try_for_each` iterators over slices of arbitrary unbounded length, across both
-    //! `!needs_drop` and `needs_drop` output types (with and without `Option<B>` niche).
+    //! The generic harness below is instantiated across the full Option A type coverage set
+    //! (ZST, small `Copy`, over-aligned, >1 KiB, and `Drop` with/without `Option<B>` niche)
+    //! and const chunk sizes `N ∈ {1, 2, 3, 4, 8, 17}` (with `N == 0` excluded due to `#153803`)
+    //! for compliant `try_for_each` iterators over slices of arbitrary unbounded length.
 
     use super::*;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, CountedDrop, Padded, SymbolicSlice, TrackedDrop,
+        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, SymbolicSlice, TrackedDrop,
         TrackedDropNoNiche, UnboundedChunkSliceIter, ValidFill, drop_counter, reset_drop_counter,
     };
 
-    macro_rules! verify_filter_map_next_chunk {
-        ($name:ident, $out_ty:ty, $n:expr) => {
-            #[kani::proof]
-            fn $name() {
-                let backing = SymbolicSlice::<u8>::any();
-                let len = backing.len();
-                kani::cover(len == 0, "empty input slice");
-                kani::cover(len > 100, "unbounded input slice > 100");
-                let iter = UnboundedChunkSliceIter::<u8, $out_ty, $n>::new(backing.as_slice());
-                let mut fm = FilterMap::new(iter, |_x: u8| -> Option<$out_ty> {
-                    if kani::any() { Some(<$out_ty as ValidFill>::any_valid()) } else { None }
-                });
-                let res = fm.next_chunk::<$n>();
-                match res {
-                    Ok(chunk) => {
-                        kani::cover(true, "Ok full chunk produced");
-                        let _ = &chunk[0];
-                        let _ = &chunk[$n - 1];
-                        drop(chunk);
-                    }
-                    Err(mut rem) => {
-                        let rem_len = rem.len();
-                        kani::cover(rem_len == 0, "Err empty remainder");
-                        kani::cover(rem_len > 0 && rem_len < $n, "Err partial remainder");
-                        kani::assert(rem_len < $n, "remainder length strictly < N");
-                        let mut drained = 0usize;
-                        for _ in 0..$n {
-                            if let Some(v) = rem.next() {
-                                drained += 1;
-                                drop(v);
-                            }
-                        }
-                        kani::assert(
-                            drained == rem_len,
-                            "every initialized remainder item yielded",
-                        );
-                        kani::assert(rem.len() == 0, "remainder fully drained");
-                        // All `rem_len` elements were explicitly drained and dropped above;
-                        // forgetting the now-empty `IntoIter` avoids CBMC symex unrolling
-                        // compiler-generated `drop_glue::<[T]>` over a symbolic empty range.
-                        crate::mem::forget(rem);
-                    }
-                }
-            }
-        };
-    }
-
-    #[kani::proof]
-    fn check_filter_map_next_chunk_u8_n1() {
+    fn verify_filter_map_next_chunk_n1<Out: ValidFill>() {
         let backing = SymbolicSlice::<u8>::any();
         let len = backing.len();
-        kani::cover(len == 0, "empty slice");
-        kani::cover(len > 100, "unbounded slice > 100");
-        let iter = UnboundedChunkSliceIter::<u8, u8, 1>::new(backing.as_slice());
-        let mut fm = FilterMap::new(iter, |x: u8| if kani::any() { Some(x) } else { None });
+        kani::cover(len == 0, "empty input slice");
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, Out, 1>::new(backing.as_slice());
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<Out> {
+            if kani::any() { Some(<Out as ValidFill>::any_valid()) } else { None }
+        });
         let res = fm.next_chunk::<1>();
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok 1-element chunk");
-                let _ = chunk[0];
+                let _ = &chunk[0];
+                drop(chunk);
             }
             Err(rem) => {
                 kani::cover(true, "Err empty remainder");
                 kani::assert(rem.len() == 0, "N=1 remainder must be empty");
+                crate::mem::forget(rem);
             }
         }
     }
 
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_unit_n4, (), 4);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_zst_n4, AlignedZst, 4);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n2, u8, 2);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n4, u8, 4);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_bool_n4, bool, 4);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_nonzero_n4, NonZero<u8>, 4);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_arr3_n3, [u8; 3], 3);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_padded_n4, Padded, 4);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_word_n2, AlignedWord, 2);
-    verify_filter_map_next_chunk!(check_filter_map_next_chunk_tracked_drop_n4, TrackedDrop, 4);
-    verify_filter_map_next_chunk!(
+    fn verify_filter_map_next_chunk<Out: ValidFill, const N: usize>() {
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        kani::cover(len == 0, "empty input slice");
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, Out, N>::new(backing.as_slice());
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<Out> {
+            if kani::any() { Some(<Out as ValidFill>::any_valid()) } else { None }
+        });
+        let res = fm.next_chunk::<N>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full chunk produced");
+                let _ = &chunk[0];
+                let _ = &chunk[N - 1];
+                drop(chunk);
+            }
+            Err(mut rem) => {
+                let rem_len = rem.len();
+                kani::cover(rem_len == 0, "Err empty remainder");
+                kani::cover(rem_len > 0 && rem_len < N, "Err partial remainder");
+                kani::assert(rem_len < N, "remainder length strictly < N");
+                let mut drained = 0usize;
+                for _ in 0..N {
+                    if let Some(v) = rem.next() {
+                        drained += 1;
+                        drop(v);
+                    }
+                }
+                kani::assert(drained == rem_len, "every initialized remainder item yielded");
+                kani::assert(rem.len() == 0, "remainder fully drained");
+                // All `rem_len` elements were explicitly drained and dropped above;
+                // forgetting the now-empty `IntoIter` avoids CBMC symex unrolling
+                // compiler-generated `drop_glue::<[T]>` over a symbolic empty range.
+                crate::mem::forget(rem);
+            }
+        }
+    }
+
+    macro_rules! instantiate_filter_map_next_chunk_n1 {
+        ($name:ident, $out_ty:ty) => {
+            #[kani::proof]
+            fn $name() {
+                verify_filter_map_next_chunk_n1::<$out_ty>();
+            }
+        };
+    }
+
+    macro_rules! instantiate_filter_map_next_chunk {
+        ($name:ident, $out_ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_filter_map_next_chunk::<$out_ty, $n>();
+            }
+        };
+    }
+
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_unit_n4, (), 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_zst_n4, AlignedZst, 4);
+    instantiate_filter_map_next_chunk_n1!(check_filter_map_next_chunk_u8_n1, u8);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n2, u8, 2);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n4, u8, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n8, u8, 8);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n17, u8, 17);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_bool_n4, bool, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_nonzero_n4, NonZero<u8>, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_arr3_n3, [u8; 3], 3);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_padded_n4, Padded, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_word_n2, AlignedWord, 2);
+    instantiate_filter_map_next_chunk_n1!(check_filter_map_next_chunk_large_bytes_n1, LargeBytes);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_tracked_drop_n4, TrackedDrop, 4);
+    instantiate_filter_map_next_chunk!(
         check_filter_map_next_chunk_drop_noniche_n4,
         TrackedDropNoNiche,
         4

@@ -303,7 +303,7 @@ impl<T, const N: usize> Invariant for Buffer<T, N> {
 mod verify {
     use super::*;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, Padded, TokenDrop, TrackedDropNoNiche, drop_counter,
+        AlignedWord, AlignedZst, LargeBytes, Padded, TokenDrop, TrackedDropNoNiche, drop_counter,
         dropped_token_mask, reset_drop_counter,
     };
     use crate::num::NonZero;
@@ -341,7 +341,107 @@ mod verify {
         (Buffer { buffer, start }, expected)
     }
 
-    macro_rules! verify_buffer_ops {
+    /// Element equality check for `Buffer` functional postconditions.
+    /// Uses full `PartialEq` for all standard types, and spot-checks head/interior/tail
+    /// words (`tag`, `payload[0]`, `payload[62]`, `payload[125]`, `tail`) for 2,048-byte
+    /// `LargeBytes` to avoid full-array equality bit-blasting while still verifying full-stride copy.
+    trait WindowCheck {
+        fn window_eq(&self, other: &Self) -> bool;
+    }
+
+    impl<T: PartialEq> WindowCheck for T {
+        default fn window_eq(&self, other: &Self) -> bool {
+            self == other
+        }
+    }
+
+    impl WindowCheck for LargeBytes {
+        fn window_eq(&self, other: &Self) -> bool {
+            self.tag == other.tag
+                && self.payload[0] == other.payload[0]
+                && self.payload[62] == other.payload[62]
+                && self.payload[125] == other.payload[125]
+                && self.tail == other.tail
+        }
+    }
+
+    fn verify_buffer_as_array_ref<T: kani::Arbitrary + Clone + WindowCheck, const N: usize>() {
+        let (buf, expected) = any_valid_buffer_with_expected::<T, N>();
+        kani::cover(buf.start == 0, "start == 0");
+        kani::cover(buf.start == N, "start == N");
+        let arr = buf.as_array_ref();
+        for k in 0..N {
+            kani::assert(
+                arr[k].window_eq(&expected[k]),
+                "as_array_ref returns exact initialized window",
+            );
+        }
+        drop(buf);
+    }
+
+    fn verify_buffer_as_uninit_array_mut<
+        T: kani::Arbitrary + Clone + WindowCheck,
+        const N: usize,
+    >() {
+        let start: usize = kani::any();
+        kani::assume(start <= N);
+        kani::cover(start == 0, "start == 0");
+        kani::cover(start == N, "start == N");
+        let mut buf = ManuallyDrop::new(Buffer::<T, N> {
+            buffer: [[const { MaybeUninit::uninit() }; N], [const { MaybeUninit::uninit() }; N]],
+            start,
+        });
+        let vals: [T; N] = crate::array::from_fn(|_| kani::any());
+        let expected = vals.clone();
+        buf.as_uninit_array_mut().write(vals);
+        let buf = ManuallyDrop::into_inner(buf);
+        kani::assert(buf.is_safe(), "Buffer invariant holds");
+        let arr = buf.as_array_ref();
+        for k in 0..N {
+            kani::assert(
+                arr[k].window_eq(&expected[k]),
+                "as_uninit_array_mut writes exact window",
+            );
+        }
+        drop(buf);
+    }
+
+    fn verify_buffer_push<T: kani::Arbitrary + Clone + WindowCheck, const N: usize>() {
+        let (mut buf, expected) = any_valid_buffer_with_expected::<T, N>();
+        let prev_start = buf.start;
+        kani::cover(prev_start < N, "in-place advance branch (start < N)");
+        kani::cover(prev_start == N, "shift-to-front branch (start == N)");
+        let next_val: T = kani::any();
+        let next_expected = next_val.clone();
+        buf.push(next_val);
+        kani::assert(buf.is_safe(), "push preserves Buffer invariant");
+        if prev_start == N {
+            kani::assert(buf.start == 0, "shift branch resets start to 0");
+        } else {
+            kani::assert(buf.start == prev_start + 1, "advance branch increments start");
+        }
+        let arr = buf.as_array_ref();
+        for k in 0..(N - 1) {
+            kani::assert(
+                arr[k].window_eq(&expected[k + 1]),
+                "push shifts active window left by 1",
+            );
+        }
+        kani::assert(
+            arr[N - 1].window_eq(&next_expected),
+            "push places new element at window end",
+        );
+        drop(buf);
+    }
+
+    fn verify_buffer_drop<T: kani::Arbitrary, const N: usize>() {
+        let buf = any_valid_buffer::<T, N>();
+        kani::cover(buf.start == 0, "drop at start == 0");
+        kani::cover(buf.start == N, "drop at start == N");
+        drop(buf);
+    }
+
+    macro_rules! instantiate_buffer_ops {
         (
             $ref_name:ident,
             $uninit_name:ident,
@@ -352,78 +452,27 @@ mod verify {
         ) => {
             #[kani::proof]
             fn $ref_name() {
-                let (buf, expected) = any_valid_buffer_with_expected::<$ty, $n>();
-                kani::cover(buf.start == 0, "start == 0");
-                kani::cover(buf.start == $n, "start == N");
-                let arr = buf.as_array_ref();
-                for k in 0..$n {
-                    kani::assert(
-                        arr[k] == expected[k],
-                        "as_array_ref returns exact initialized window",
-                    );
-                }
-                drop(buf);
+                verify_buffer_as_array_ref::<$ty, $n>();
             }
 
             #[kani::proof]
             fn $uninit_name() {
-                let start: usize = kani::any();
-                kani::assume(start <= $n);
-                kani::cover(start == 0, "start == 0");
-                kani::cover(start == $n, "start == N");
-                let mut buf = ManuallyDrop::new(Buffer::<$ty, $n> {
-                    buffer: [
-                        [const { MaybeUninit::uninit() }; $n],
-                        [const { MaybeUninit::uninit() }; $n],
-                    ],
-                    start,
-                });
-                let vals: [$ty; $n] = crate::array::from_fn(|_| kani::any());
-                let expected = vals.clone();
-                buf.as_uninit_array_mut().write(vals);
-                let buf = ManuallyDrop::into_inner(buf);
-                kani::assert(buf.is_safe(), "Buffer invariant holds");
-                let arr = buf.as_array_ref();
-                for k in 0..$n {
-                    kani::assert(arr[k] == expected[k], "as_uninit_array_mut writes exact window");
-                }
-                drop(buf);
+                verify_buffer_as_uninit_array_mut::<$ty, $n>();
             }
 
             #[kani::proof]
             fn $push_name() {
-                let (mut buf, expected) = any_valid_buffer_with_expected::<$ty, $n>();
-                let prev_start = buf.start;
-                kani::cover(prev_start < $n, "in-place advance branch (start < N)");
-                kani::cover(prev_start == $n, "shift-to-front branch (start == N)");
-                let next_val: $ty = kani::any();
-                let next_expected = next_val.clone();
-                buf.push(next_val);
-                kani::assert(buf.is_safe(), "push preserves Buffer invariant");
-                if prev_start == $n {
-                    kani::assert(buf.start == 0, "shift branch resets start to 0");
-                } else {
-                    kani::assert(buf.start == prev_start + 1, "advance branch increments start");
-                }
-                let arr = buf.as_array_ref();
-                for k in 0..($n - 1) {
-                    kani::assert(arr[k] == expected[k + 1], "push shifts active window left by 1");
-                }
-                kani::assert(arr[$n - 1] == next_expected, "push places new element at window end");
-                drop(buf);
+                verify_buffer_push::<$ty, $n>();
             }
 
             #[kani::proof]
             fn $drop_name() {
-                let buf = any_valid_buffer::<$ty, $n>();
-                kani::cover(buf.start == 0, "drop at start == 0");
-                kani::cover(buf.start == $n, "drop at start == N");
-                drop(buf);
+                verify_buffer_drop::<$ty, $n>();
             }
         };
     }
 
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_unit_n4,
         check_map_windows_as_uninit_array_mut_unit_n4,
         check_map_windows_push_unit_n4,
@@ -431,7 +480,7 @@ mod verify {
         (),
         4
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_aligned_zst_n4,
         check_map_windows_as_uninit_array_mut_aligned_zst_n4,
         check_map_windows_push_aligned_zst_n4,
@@ -439,7 +488,7 @@ mod verify {
         AlignedZst,
         4
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_u8_n1,
         check_map_windows_as_uninit_array_mut_u8_n1,
         check_map_windows_push_u8_n1,
@@ -447,7 +496,7 @@ mod verify {
         u8,
         1
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_u8_n2,
         check_map_windows_as_uninit_array_mut_u8_n2,
         check_map_windows_push_u8_n2,
@@ -455,7 +504,7 @@ mod verify {
         u8,
         2
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_u8_n4,
         check_map_windows_as_uninit_array_mut_u8_n4,
         check_map_windows_push_u8_n4,
@@ -463,7 +512,23 @@ mod verify {
         u8,
         4
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
+        check_map_windows_as_array_ref_u8_n8,
+        check_map_windows_as_uninit_array_mut_u8_n8,
+        check_map_windows_push_u8_n8,
+        check_map_windows_drop_u8_n8,
+        u8,
+        8
+    );
+    instantiate_buffer_ops!(
+        check_map_windows_as_array_ref_u8_n17,
+        check_map_windows_as_uninit_array_mut_u8_n17,
+        check_map_windows_push_u8_n17,
+        check_map_windows_drop_u8_n17,
+        u8,
+        17
+    );
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_bool_n4,
         check_map_windows_as_uninit_array_mut_bool_n4,
         check_map_windows_push_bool_n4,
@@ -471,7 +536,7 @@ mod verify {
         bool,
         4
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_nonzero_n4,
         check_map_windows_as_uninit_array_mut_nonzero_n4,
         check_map_windows_push_nonzero_n4,
@@ -479,7 +544,7 @@ mod verify {
         NonZero<u8>,
         4
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_arr3_n3,
         check_map_windows_as_uninit_array_mut_arr3_n3,
         check_map_windows_push_arr3_n3,
@@ -487,7 +552,7 @@ mod verify {
         [u8; 3],
         3
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_padded_n4,
         check_map_windows_as_uninit_array_mut_padded_n4,
         check_map_windows_push_padded_n4,
@@ -495,7 +560,7 @@ mod verify {
         Padded,
         4
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_aligned_word_n2,
         check_map_windows_as_uninit_array_mut_aligned_word_n2,
         check_map_windows_push_aligned_word_n2,
@@ -503,7 +568,15 @@ mod verify {
         AlignedWord,
         2
     );
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
+        check_map_windows_as_array_ref_large_bytes_n1,
+        check_map_windows_as_uninit_array_mut_large_bytes_n1,
+        check_map_windows_push_large_bytes_n1,
+        check_map_windows_drop_large_bytes_n1,
+        LargeBytes,
+        1
+    );
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_drop_noniche_n4,
         check_map_windows_as_uninit_array_mut_drop_noniche_n4,
         check_map_windows_push_drop_noniche_n4,
@@ -514,7 +587,7 @@ mod verify {
 
     // Size-17 align-1 element (`size_of::<[u8; 17]>() = 17 > size_of::<usize>() + padding`),
     // ensuring any over-read past `buffer` by even 1 element exceeds `Buffer`'s allocation.
-    verify_buffer_ops!(
+    instantiate_buffer_ops!(
         check_map_windows_as_array_ref_arr17_n2,
         check_map_windows_as_uninit_array_mut_arr17_n2,
         check_map_windows_push_arr17_n2,

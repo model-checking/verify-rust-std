@@ -285,32 +285,12 @@ unsafe impl<I: InPlaceIterable + Iterator, const N: usize> InPlaceIterable for A
 mod verify {
     use super::*;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+        AlignedWord, AlignedZst, LargeBytes, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, ValidFill,
     };
 
-    macro_rules! verify_array_chunks_fold {
-        ($name:ident, $ty:ty, $n:expr) => {
-            #[kani::proof]
-            fn $name() {
-                let backing = SymbolicSlice::<$ty>::any();
-                let len = backing.len();
-                kani::cover(len == 0, "empty slice");
-                kani::cover(len > 0 && len < $n, "remainder-only slice (< N)");
-                kani::cover(len >= $n && len % $n == 0, "exact multiple of N");
-                kani::cover(len > 100 && len % $n != 0, "unbounded slice > 100 with remainder");
-                let chunks = ArrayChunks::<_, $n>::new(backing.iter());
-                let count = <ArrayChunks<_, $n> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
-                    let _ = chunk[0];
-                    acc.wrapping_add(1)
-                });
-                let _ = count;
-            }
-        };
-    }
-
-    #[kani::proof]
-    fn check_array_chunks_fold_u8_n1() {
-        let backing = SymbolicSlice::<u8>::any();
+    fn verify_array_chunks_fold_n1<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
         let len = backing.len();
         kani::cover(len == 0, "empty slice");
         kani::cover(len > 100, "unbounded slice > 100");
@@ -321,16 +301,48 @@ mod verify {
         });
     }
 
-    verify_array_chunks_fold!(check_array_chunks_fold_unit_n4, (), 4);
-    verify_array_chunks_fold!(check_array_chunks_fold_aligned_zst_n4, AlignedZst, 4);
-    verify_array_chunks_fold!(check_array_chunks_fold_u8_n2, u8, 2);
-    verify_array_chunks_fold!(check_array_chunks_fold_u8_n4, u8, 4);
-    verify_array_chunks_fold!(check_array_chunks_fold_bool_n4, bool, 4);
-    verify_array_chunks_fold!(check_array_chunks_fold_nonzero_n4, NonZero<u8>, 4);
-    verify_array_chunks_fold!(check_array_chunks_fold_arr3_n3, [u8; 3], 3);
-    verify_array_chunks_fold!(check_array_chunks_fold_padded_n4, Padded, 4);
-    verify_array_chunks_fold!(check_array_chunks_fold_aligned_word_n2, AlignedWord, 2);
-    verify_array_chunks_fold!(check_array_chunks_fold_tracked_drop_n4, TrackedDrop, 4);
+    fn verify_array_chunks_fold<T: ValidFill, const N: usize>() {
+        let backing = SymbolicSlice::<T>::any();
+        let len = backing.len();
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len > 0 && len < N, "remainder-only slice (< N)");
+        kani::cover(len >= N && len % N == 0, "exact multiple of N");
+        kani::cover(len > 100 && len % N != 0, "unbounded slice > 100 with remainder");
+        let chunks = ArrayChunks::<_, N>::new(backing.iter());
+        let count = <ArrayChunks<_, N> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
+            let _ = chunk[0];
+            acc.wrapping_add(1)
+        });
+        let _ = count;
+    }
+
+    macro_rules! instantiate_array_chunks_fold {
+        ($name:ident, $ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_array_chunks_fold::<$ty, $n>();
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_fold_u8_n1() {
+        verify_array_chunks_fold_n1::<u8>();
+    }
+
+    instantiate_array_chunks_fold!(check_array_chunks_fold_unit_n4, (), 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_aligned_zst_n4, AlignedZst, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n2, u8, 2);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n4, u8, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n8, u8, 8);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n17, u8, 17);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_bool_n4, bool, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_nonzero_n4, NonZero<u8>, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_arr3_n3, [u8; 3], 3);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_padded_n4, Padded, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_aligned_word_n2, AlignedWord, 2);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_large_bytes_n2, LargeBytes, 2);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_tracked_drop_n4, TrackedDrop, 4);
 
     #[kani::proof]
     fn check_array_chunks_fold_side_effect_u8_n4() {
@@ -343,85 +355,114 @@ mod verify {
         });
     }
 
-    macro_rules! verify_array_chunks_next_back_remainder {
-        ($name:ident, $ty:ty, $n:expr) => {
-            #[kani::proof]
-            fn $name() {
-                let backing = SymbolicSlice::<$ty>::any();
-                let orig_len = backing.len();
-                let expected_rem = orig_len % $n;
-                kani::cover(orig_len == 0, "empty slice");
-                kani::cover(expected_rem > 0 && orig_len > 100, "unbounded non-zero remainder");
-                kani::cover(expected_rem == 0 && orig_len >= $n, "unbounded exact multiple");
-                let mut chunks = ArrayChunks::<_, $n>::new(backing.iter());
-                chunks.next_back_remainder();
-                kani::assert(
-                    chunks.iter.len() == orig_len - expected_rem,
-                    "iter len divisible by N",
-                );
-                kani::assert(chunks.iter.len() % $n == 0, "remaining len divisible by N");
-                let rem = chunks.remainder.as_ref().expect("remainder populated");
-                kani::assert(rem.len() == expected_rem, "remainder length equals orig_len % N");
-                // Calling a second time exercises the early-return `remainder.is_some()` branch.
-                chunks.next_back_remainder();
-                kani::assert(
-                    chunks.iter.len() == orig_len - expected_rem,
-                    "idempotent second call",
-                );
-            }
-        };
-    }
-
-    verify_array_chunks_next_back_remainder!(check_array_chunks_next_back_remainder_unit_n4, (), 4);
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_aligned_zst_n4,
-        AlignedZst,
-        4
-    );
-    verify_array_chunks_next_back_remainder!(check_array_chunks_next_back_remainder_u8_n2, u8, 2);
-    verify_array_chunks_next_back_remainder!(check_array_chunks_next_back_remainder_u8_n4, u8, 4);
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_bool_n4,
-        bool,
-        4
-    );
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_nonzero_n4,
-        NonZero<u8>,
-        4
-    );
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_arr3_n3,
-        [u8; 3],
-        3
-    );
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_padded_n4,
-        Padded,
-        4
-    );
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_aligned_word_n2,
-        AlignedWord,
-        2
-    );
-    verify_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_tracked_drop_n4,
-        TrackedDrop,
-        4
-    );
-
-    #[kani::proof]
-    fn check_array_chunks_next_back_remainder_u8_n1() {
-        let backing = SymbolicSlice::<u8>::any();
+    fn verify_array_chunks_next_back_remainder_n1<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
         let orig_len = backing.len();
-        kani::cover(orig_len == 0, "empty");
-        kani::cover(orig_len > 100, "unbounded > 100");
+        kani::cover(orig_len == 0, "empty slice");
+        kani::cover(orig_len > 100, "unbounded slice > 100");
         let mut chunks = ArrayChunks::<_, 1>::new(backing.iter());
         chunks.next_back_remainder();
         kani::assert(chunks.iter.len() == orig_len, "N=1 leaves full iter");
         kani::assert(chunks.remainder.as_ref().unwrap().len() == 0, "N=1 remainder is empty");
     }
+
+    fn verify_array_chunks_next_back_remainder<T: ValidFill, const N: usize>() {
+        let backing = SymbolicSlice::<T>::any();
+        let orig_len = backing.len();
+        let expected_rem = orig_len % N;
+        kani::cover(orig_len == 0, "empty slice");
+        kani::cover(expected_rem > 0 && orig_len > 100, "unbounded non-zero remainder");
+        kani::cover(expected_rem == 0 && orig_len >= N, "unbounded exact multiple");
+        let mut chunks = ArrayChunks::<_, N>::new(backing.iter());
+        chunks.next_back_remainder();
+        kani::assert(chunks.iter.len() == orig_len - expected_rem, "iter len divisible by N");
+        kani::assert(chunks.iter.len() % N == 0, "remaining len divisible by N");
+        let rem = chunks.remainder.as_ref().expect("remainder populated");
+        kani::assert(rem.len() == expected_rem, "remainder length equals orig_len % N");
+        // Calling a second time exercises the early-return `remainder.is_some()` branch.
+        chunks.next_back_remainder();
+        kani::assert(chunks.iter.len() == orig_len - expected_rem, "idempotent second call");
+    }
+
+    macro_rules! instantiate_array_chunks_next_back_remainder {
+        ($name:ident, $ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_array_chunks_next_back_remainder::<$ty, $n>();
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_u8_n1() {
+        verify_array_chunks_next_back_remainder_n1::<u8>();
+    }
+
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_unit_n4,
+        (),
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_aligned_zst_n4,
+        AlignedZst,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n2,
+        u8,
+        2
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n4,
+        u8,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n8,
+        u8,
+        8
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n16,
+        u8,
+        16
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_bool_n4,
+        bool,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_nonzero_n4,
+        NonZero<u8>,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_arr3_n3,
+        [u8; 3],
+        3
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_padded_n4,
+        Padded,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_aligned_word_n2,
+        AlignedWord,
+        2
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_large_bytes_n2,
+        LargeBytes,
+        2
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_tracked_drop_n4,
+        TrackedDrop,
+        4
+    );
 
     // Proves `core::array::write`'s `KaniWriteIter` invariant holds for arbitrary
     // `Take` quota `quota >= N` (not only `quota == rem < N`) and for ordinary

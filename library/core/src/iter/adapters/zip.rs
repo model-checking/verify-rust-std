@@ -763,94 +763,140 @@ mod verify {
     use super::*;
     use crate::iter::Iterator;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, NthSideEffectSliceIter, OnlyTraNoCoerceIter, Padded,
-        SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+        AlignedWord, AlignedZst, LargeBytes, NthSideEffectSliceIter, OnlyTraNoCoerceIter, Padded,
+        SideEffectSliceIter, SymbolicSlice, TrackedDrop, ValidFill,
     };
     use crate::slice;
 
     // -------------------------------------------------------------------------
     // 1. Zip::__iterator_get_unchecked & ZipImpl::get_unchecked
     // -------------------------------------------------------------------------
-    macro_rules! verify_zip_get_unchecked {
-        ($iter_name:ident, $impl_name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(<Zip<slice::Iter<'static, $ty>, slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+    fn verify_zip_iter_get_unchecked<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let mut z = Zip::new(a_buf.iter(), b_buf.iter());
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        let idx: usize = kani::any();
+        kani::cover(idx < Iterator::size_hint(&z).0, "valid in-bounds zip index");
+        kani::cover(cur > 0 && idx < Iterator::size_hint(&z).0, "non-zero index offset");
+        let _ = unsafe { z.__iterator_get_unchecked(idx) };
+    }
+
+    fn verify_zip_impl_get_unchecked<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let mut z = Zip::new(a_buf.iter(), b_buf.iter());
+        let cur: usize = kani::any();
+        let rem_len: usize = kani::any();
+        kani::assume(cur <= rem_len && rem_len <= z.len);
+        z.index = cur;
+        z.len = rem_len;
+        let idx: usize = kani::any();
+        kani::cover(
+            idx < ZipImpl::size_hint(&z).0
+                && cur.checked_add(idx).is_some_and(|i| i < z.a.size() && i < z.b.size()),
+            "valid ZipImpl::get_unchecked index",
+        );
+        kani::cover(
+            cur > 0 && rem_len < cmp::min(a_buf.len(), b_buf.len()) && idx < ZipImpl::size_hint(&z).0,
+            "both forward-advanced and backward-trimmed state",
+        );
+        let _ = unsafe { ZipImpl::get_unchecked(&mut z, idx) };
+    }
+
+    macro_rules! instantiate_zip_get_unchecked {
+        ($iter_name:ident, $impl_name:ident, $ty_a:ty, $ty_b:ty) => {
+            #[kani::proof_for_contract(<Zip<slice::Iter<'static, $ty_a>, slice::Iter<'static, $ty_b>> as Iterator>::__iterator_get_unchecked)]
             fn $iter_name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(a_buf.iter(), b_buf.iter());
-                let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
-                z.index = cur;
-                let idx: usize = kani::any();
-                kani::cover(idx < Iterator::size_hint(&z).0, "valid in-bounds zip index");
-                kani::cover(cur > 0 && idx < Iterator::size_hint(&z).0, "non-zero index offset");
-                let _ = unsafe { z.__iterator_get_unchecked(idx) };
+                verify_zip_iter_get_unchecked::<$ty_a, $ty_b>();
             }
 
-            #[kani::proof_for_contract(<Zip<slice::Iter<'static, $ty>, slice::Iter<'static, $ty>> as ZipImpl<slice::Iter<'static, $ty>, slice::Iter<'static, $ty>>>::get_unchecked)]
+            #[kani::proof_for_contract(<Zip<slice::Iter<'static, $ty_a>, slice::Iter<'static, $ty_b>> as ZipImpl<slice::Iter<'static, $ty_a>, slice::Iter<'static, $ty_b>>>::get_unchecked)]
             fn $impl_name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(a_buf.iter(), b_buf.iter());
-                let cur: usize = kani::any();
-                let rem_len: usize = kani::any();
-                kani::assume(cur <= rem_len && rem_len <= z.len);
-                z.index = cur;
-                z.len = rem_len;
-                let idx: usize = kani::any();
-                kani::cover(
-                    idx < ZipImpl::size_hint(&z).0
-                        && cur.checked_add(idx).is_some_and(|i| i < z.a.size() && i < z.b.size()),
-                    "valid ZipImpl::get_unchecked index",
-                );
-                kani::cover(
-                    cur > 0 && rem_len < cmp::min(a_buf.len(), b_buf.len()) && idx < ZipImpl::size_hint(&z).0,
-                    "both forward-advanced and backward-trimmed state",
-                );
-                let _ = unsafe { ZipImpl::get_unchecked(&mut z, idx) };
+                verify_zip_impl_get_unchecked::<$ty_a, $ty_b>();
             }
         };
     }
 
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_unit,
         check_zip_impl_get_unchecked_unit,
+        (),
         ()
     );
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_aligned_zst,
         check_zip_impl_get_unchecked_aligned_zst,
+        AlignedZst,
         AlignedZst
     );
-    verify_zip_get_unchecked!(check_zip_iter_get_unchecked_u8, check_zip_impl_get_unchecked_u8, u8);
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
+        check_zip_iter_get_unchecked_u8,
+        check_zip_impl_get_unchecked_u8,
+        u8,
+        u8
+    );
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_bool,
         check_zip_impl_get_unchecked_bool,
+        bool,
         bool
     );
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_nonzero,
         check_zip_impl_get_unchecked_nonzero,
+        NonZero<u8>,
         NonZero<u8>
     );
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_arr3,
         check_zip_impl_get_unchecked_arr3,
+        [u8; 3],
         [u8; 3]
     );
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_padded,
         check_zip_impl_get_unchecked_padded,
+        Padded,
         Padded
     );
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_aligned_word,
         check_zip_impl_get_unchecked_aligned_word,
+        AlignedWord,
         AlignedWord
     );
-    verify_zip_get_unchecked!(
+    instantiate_zip_get_unchecked!(
+        check_zip_iter_get_unchecked_large_bytes,
+        check_zip_impl_get_unchecked_large_bytes,
+        LargeBytes,
+        LargeBytes
+    );
+    instantiate_zip_get_unchecked!(
         check_zip_iter_get_unchecked_tracked_drop,
         check_zip_impl_get_unchecked_tracked_drop,
+        TrackedDrop,
+        TrackedDrop
+    );
+    // Heterogeneous (A, B) pairs: ZST x non-ZST, small x over-aligned, Copy x Drop.
+    instantiate_zip_get_unchecked!(
+        check_zip_iter_get_unchecked_het_unit_u8,
+        check_zip_impl_get_unchecked_het_unit_u8,
+        (),
+        u8
+    );
+    instantiate_zip_get_unchecked!(
+        check_zip_iter_get_unchecked_het_u8_aligned,
+        check_zip_impl_get_unchecked_het_u8_aligned,
+        u8,
+        AlignedWord
+    );
+    instantiate_zip_get_unchecked!(
+        check_zip_iter_get_unchecked_het_u8_drop,
+        check_zip_impl_get_unchecked_het_u8_drop,
+        u8,
         TrackedDrop
     );
 
@@ -870,40 +916,48 @@ mod verify {
     // -------------------------------------------------------------------------
     // 2. Zip::next (TrustedRandomAccess specialization)
     // -------------------------------------------------------------------------
-    macro_rules! verify_zip_next {
-        ($name:ident, $ty:ty) => {
+    fn verify_zip_next<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let mut z = Zip::new(a_buf.iter(), b_buf.iter());
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        kani::cover(cur < z.len, "Some branch");
+        kani::cover(cur == z.len, "None branch");
+        kani::cover(z.len > 100 && cur < z.len, "unbounded length > 100");
+        let res = Iterator::next(&mut z);
+        if cur < z.len {
+            kani::assert(res.is_some(), "next returns Some when index < len");
+            kani::assert(z.index == cur + 1, "index incremented");
+        } else {
+            kani::assert(res.is_none(), "next returns None when exhausted");
+            kani::assert(z.index == cur, "index unchanged");
+        }
+    }
+
+    macro_rules! instantiate_zip_next {
+        ($name:ident, $ty_a:ty, $ty_b:ty) => {
             #[kani::proof]
             fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(a_buf.iter(), b_buf.iter());
-                let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
-                z.index = cur;
-                kani::cover(cur < z.len, "Some branch");
-                kani::cover(cur == z.len, "None branch");
-                kani::cover(z.len > 100 && cur < z.len, "unbounded length > 100");
-                let res = Iterator::next(&mut z);
-                if cur < z.len {
-                    kani::assert(res.is_some(), "next returns Some when index < len");
-                    kani::assert(z.index == cur + 1, "index incremented");
-                } else {
-                    kani::assert(res.is_none(), "next returns None when exhausted");
-                    kani::assert(z.index == cur, "index unchanged");
-                }
+                verify_zip_next::<$ty_a, $ty_b>();
             }
         };
     }
 
-    verify_zip_next!(check_zip_next_unit, ());
-    verify_zip_next!(check_zip_next_aligned_zst, AlignedZst);
-    verify_zip_next!(check_zip_next_u8, u8);
-    verify_zip_next!(check_zip_next_bool, bool);
-    verify_zip_next!(check_zip_next_nonzero, NonZero<u8>);
-    verify_zip_next!(check_zip_next_arr3, [u8; 3]);
-    verify_zip_next!(check_zip_next_padded, Padded);
-    verify_zip_next!(check_zip_next_aligned_word, AlignedWord);
-    verify_zip_next!(check_zip_next_tracked_drop, TrackedDrop);
+    instantiate_zip_next!(check_zip_next_unit, (), ());
+    instantiate_zip_next!(check_zip_next_aligned_zst, AlignedZst, AlignedZst);
+    instantiate_zip_next!(check_zip_next_u8, u8, u8);
+    instantiate_zip_next!(check_zip_next_bool, bool, bool);
+    instantiate_zip_next!(check_zip_next_nonzero, NonZero<u8>, NonZero<u8>);
+    instantiate_zip_next!(check_zip_next_arr3, [u8; 3], [u8; 3]);
+    instantiate_zip_next!(check_zip_next_padded, Padded, Padded);
+    instantiate_zip_next!(check_zip_next_aligned_word, AlignedWord, AlignedWord);
+    instantiate_zip_next!(check_zip_next_large_bytes, LargeBytes, LargeBytes);
+    instantiate_zip_next!(check_zip_next_tracked_drop, TrackedDrop, TrackedDrop);
+    instantiate_zip_next!(check_zip_next_het_unit_u8, (), u8);
+    instantiate_zip_next!(check_zip_next_het_u8_aligned, u8, AlignedWord);
+    instantiate_zip_next!(check_zip_next_het_u8_drop, u8, TrackedDrop);
 
     #[kani::proof]
     fn check_zip_next_side_effect_u8() {
@@ -925,183 +979,218 @@ mod verify {
     // -------------------------------------------------------------------------
     // 3. Zip::nth (TrustedRandomAccess specialization, both pure & side-effect)
     // -------------------------------------------------------------------------
-    macro_rules! verify_zip_nth {
-        ($name:ident, $ty:ty) => {
+    fn verify_zip_nth<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let mut z = Zip::new(a_buf.iter(), b_buf.iter());
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        let n: usize = kani::any();
+        let rem = z.len - cur;
+        kani::cover(n < rem && n > 16, "unbounded in-range nth (n > 16)");
+        kani::cover(n >= rem && rem > 16, "unbounded out-of-range nth");
+        let res = Iterator::nth(&mut z, n);
+        kani::assert(z.index <= z.len, "Zip index invariant preserved");
+        if n < rem {
+            kani::assert(res.is_some(), "nth returns Some when n < remaining");
+        } else {
+            kani::assert(res.is_none(), "nth returns None when n >= remaining");
+        }
+    }
+
+    macro_rules! instantiate_zip_nth {
+        ($name:ident, $ty_a:ty, $ty_b:ty) => {
             #[kani::proof]
             fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(a_buf.iter(), b_buf.iter());
-                let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
-                z.index = cur;
-                let n: usize = kani::any();
-                let rem = z.len - cur;
-                kani::cover(n < rem && n > 16, "unbounded in-range nth (n > 16)");
-                kani::cover(n >= rem && rem > 16, "unbounded out-of-range nth");
-                let res = Iterator::nth(&mut z, n);
-                kani::assert(z.index <= z.len, "Zip index invariant preserved");
-                if n < rem {
-                    kani::assert(res.is_some(), "nth returns Some when n < remaining");
-                } else {
-                    kani::assert(res.is_none(), "nth returns None when n >= remaining");
-                }
+                verify_zip_nth::<$ty_a, $ty_b>();
             }
         };
     }
 
-    verify_zip_nth!(check_zip_nth_unit, ());
-    verify_zip_nth!(check_zip_nth_aligned_zst, AlignedZst);
-    verify_zip_nth!(check_zip_nth_u8, u8);
-    verify_zip_nth!(check_zip_nth_bool, bool);
-    verify_zip_nth!(check_zip_nth_nonzero, NonZero<u8>);
-    verify_zip_nth!(check_zip_nth_arr3, [u8; 3]);
-    verify_zip_nth!(check_zip_nth_padded, Padded);
-    verify_zip_nth!(check_zip_nth_aligned_word, AlignedWord);
-    verify_zip_nth!(check_zip_nth_tracked_drop, TrackedDrop);
+    instantiate_zip_nth!(check_zip_nth_unit, (), ());
+    instantiate_zip_nth!(check_zip_nth_aligned_zst, AlignedZst, AlignedZst);
+    instantiate_zip_nth!(check_zip_nth_u8, u8, u8);
+    instantiate_zip_nth!(check_zip_nth_bool, bool, bool);
+    instantiate_zip_nth!(check_zip_nth_nonzero, NonZero<u8>, NonZero<u8>);
+    instantiate_zip_nth!(check_zip_nth_arr3, [u8; 3], [u8; 3]);
+    instantiate_zip_nth!(check_zip_nth_padded, Padded, Padded);
+    instantiate_zip_nth!(check_zip_nth_aligned_word, AlignedWord, AlignedWord);
+    instantiate_zip_nth!(check_zip_nth_large_bytes, LargeBytes, LargeBytes);
+    instantiate_zip_nth!(check_zip_nth_tracked_drop, TrackedDrop, TrackedDrop);
+    instantiate_zip_nth!(check_zip_nth_het_unit_u8, (), u8);
+    instantiate_zip_nth!(check_zip_nth_het_u8_aligned, u8, AlignedWord);
+    instantiate_zip_nth!(check_zip_nth_het_u8_drop, u8, TrackedDrop);
 
-    macro_rules! verify_zip_nth_side_effect {
+    fn verify_zip_nth_side_effect<T: ValidFill>() {
+        let a_buf = SymbolicSlice::<T>::any();
+        let b_buf = SymbolicSlice::<T>::any();
+        let mut z = Zip::new(
+            NthSideEffectSliceIter::new(a_buf.as_slice()),
+            NthSideEffectSliceIter::new(b_buf.as_slice()),
+        );
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        let n: usize = kani::any();
+        let rem = z.len - cur;
+        kani::cover(n < rem && n > 0, "side-effect in-range nth");
+        kani::cover(n >= rem && rem > 0, "side-effect out-of-range nth");
+        let res = Iterator::nth(&mut z, n);
+        kani::assert(z.index <= z.len, "Zip index invariant preserved");
+        if n < rem {
+            kani::assert(res.is_some(), "side-effect nth returns Some");
+        } else {
+            kani::assert(res.is_none(), "side-effect nth returns None");
+        }
+    }
+
+    macro_rules! instantiate_zip_nth_side_effect {
         ($name:ident, $ty:ty) => {
             #[kani::proof]
             fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(
-                    NthSideEffectSliceIter::new(a_buf.as_slice()),
-                    NthSideEffectSliceIter::new(b_buf.as_slice()),
-                );
-                let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
-                z.index = cur;
-                let n: usize = kani::any();
-                let rem = z.len - cur;
-                kani::cover(n < rem && n > 0, "side-effect in-range nth");
-                kani::cover(n >= rem && rem > 0, "side-effect out-of-range nth");
-                let res = Iterator::nth(&mut z, n);
-                kani::assert(z.index <= z.len, "Zip index invariant preserved");
-                if n < rem {
-                    kani::assert(res.is_some(), "side-effect nth returns Some");
-                } else {
-                    kani::assert(res.is_none(), "side-effect nth returns None");
-                }
+                verify_zip_nth_side_effect::<$ty>();
             }
         };
     }
 
-    verify_zip_nth_side_effect!(check_zip_nth_side_effect_unit, ());
-    verify_zip_nth_side_effect!(check_zip_nth_side_effect_u8, u8);
-    verify_zip_nth_side_effect!(check_zip_nth_side_effect_nonzero, NonZero<u8>);
-    verify_zip_nth_side_effect!(check_zip_nth_side_effect_padded, Padded);
-    verify_zip_nth_side_effect!(check_zip_nth_side_effect_tracked_drop, TrackedDrop);
+    instantiate_zip_nth_side_effect!(check_zip_nth_side_effect_unit, ());
+    instantiate_zip_nth_side_effect!(check_zip_nth_side_effect_u8, u8);
+    instantiate_zip_nth_side_effect!(check_zip_nth_side_effect_nonzero, NonZero<u8>);
+    instantiate_zip_nth_side_effect!(check_zip_nth_side_effect_padded, Padded);
+    instantiate_zip_nth_side_effect!(check_zip_nth_side_effect_tracked_drop, TrackedDrop);
 
     // -------------------------------------------------------------------------
     // 4. Zip::next_back (TrustedRandomAccess specialization, pure & side-effect)
     // -------------------------------------------------------------------------
-    macro_rules! verify_zip_next_back {
-        ($name:ident, $ty:ty) => {
+    fn verify_zip_next_back<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let mut z = Zip::new(a_buf.iter(), b_buf.iter());
+        let cur: usize = kani::any();
+        let len: usize = kani::any();
+        kani::assume(cur <= len && len <= z.len);
+        z.index = cur;
+        z.len = len;
+        kani::cover(cur < len, "Some branch");
+        kani::cover(cur == len, "None branch");
+        let res = crate::iter::DoubleEndedIterator::next_back(&mut z);
+        if cur < len {
+            kani::assert(res.is_some(), "next_back returns Some when index < len");
+            kani::assert(z.len == len - 1, "len decremented");
+        } else {
+            kani::assert(res.is_none(), "next_back returns None when exhausted");
+            kani::assert(z.len == len, "len unchanged");
+        }
+    }
+
+    macro_rules! instantiate_zip_next_back {
+        ($name:ident, $ty_a:ty, $ty_b:ty) => {
             #[kani::proof]
             fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(a_buf.iter(), b_buf.iter());
-                let cur: usize = kani::any();
-                let len: usize = kani::any();
-                kani::assume(cur <= len && len <= z.len);
-                z.index = cur;
-                z.len = len;
-                kani::cover(cur < len, "Some branch");
-                kani::cover(cur == len, "None branch");
-                let res = crate::iter::DoubleEndedIterator::next_back(&mut z);
-                if cur < len {
-                    kani::assert(res.is_some(), "next_back returns Some when index < len");
-                    kani::assert(z.len == len - 1, "len decremented");
-                } else {
-                    kani::assert(res.is_none(), "next_back returns None when exhausted");
-                    kani::assert(z.len == len, "len unchanged");
-                }
+                verify_zip_next_back::<$ty_a, $ty_b>();
             }
         };
     }
 
-    verify_zip_next_back!(check_zip_next_back_unit, ());
-    verify_zip_next_back!(check_zip_next_back_aligned_zst, AlignedZst);
-    verify_zip_next_back!(check_zip_next_back_u8, u8);
-    verify_zip_next_back!(check_zip_next_back_bool, bool);
-    verify_zip_next_back!(check_zip_next_back_nonzero, NonZero<u8>);
-    verify_zip_next_back!(check_zip_next_back_arr3, [u8; 3]);
-    verify_zip_next_back!(check_zip_next_back_padded, Padded);
-    verify_zip_next_back!(check_zip_next_back_aligned_word, AlignedWord);
-    verify_zip_next_back!(check_zip_next_back_tracked_drop, TrackedDrop);
+    instantiate_zip_next_back!(check_zip_next_back_unit, (), ());
+    instantiate_zip_next_back!(check_zip_next_back_aligned_zst, AlignedZst, AlignedZst);
+    instantiate_zip_next_back!(check_zip_next_back_u8, u8, u8);
+    instantiate_zip_next_back!(check_zip_next_back_bool, bool, bool);
+    instantiate_zip_next_back!(check_zip_next_back_nonzero, NonZero<u8>, NonZero<u8>);
+    instantiate_zip_next_back!(check_zip_next_back_arr3, [u8; 3], [u8; 3]);
+    instantiate_zip_next_back!(check_zip_next_back_padded, Padded, Padded);
+    instantiate_zip_next_back!(check_zip_next_back_aligned_word, AlignedWord, AlignedWord);
+    instantiate_zip_next_back!(check_zip_next_back_large_bytes, LargeBytes, LargeBytes);
+    instantiate_zip_next_back!(check_zip_next_back_tracked_drop, TrackedDrop, TrackedDrop);
+    instantiate_zip_next_back!(check_zip_next_back_het_unit_u8, (), u8);
+    instantiate_zip_next_back!(check_zip_next_back_het_u8_aligned, u8, AlignedWord);
+    instantiate_zip_next_back!(check_zip_next_back_het_u8_drop, u8, TrackedDrop);
 
-    macro_rules! verify_zip_next_back_side_effect {
+    fn verify_zip_next_back_side_effect<T: ValidFill>() {
+        let a_buf = SymbolicSlice::<T>::any();
+        let b_buf = SymbolicSlice::<T>::any();
+        let mut z = Zip::new(
+            SideEffectSliceIter::new(a_buf.as_slice()),
+            SideEffectSliceIter::new(b_buf.as_slice()),
+        );
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        let a_sz = z.a.size();
+        let b_sz = z.b.size();
+        let old_len = z.len;
+        kani::cover(cur < old_len && a_sz > b_sz, "first next_back trims longer A");
+        kani::cover(cur < old_len && b_sz > a_sz, "first next_back trims longer B");
+        kani::cover(cur < old_len && a_sz == b_sz, "equal lengths");
+        kani::cover(cur == old_len, "exhausted");
+        let res = crate::iter::DoubleEndedIterator::next_back(&mut z);
+        if cur < old_len {
+            kani::assert(res.is_some(), "side-effect next_back returns Some");
+            kani::assert(z.len == old_len - 1, "len decremented");
+        } else {
+            kani::assert(res.is_none(), "side-effect next_back returns None");
+        }
+    }
+
+    macro_rules! instantiate_zip_next_back_side_effect {
         ($name:ident, $ty:ty) => {
             #[kani::proof]
             fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(
-                    SideEffectSliceIter::new(a_buf.as_slice()),
-                    SideEffectSliceIter::new(b_buf.as_slice()),
-                );
-                let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
-                z.index = cur;
-                let a_sz = z.a.size();
-                let b_sz = z.b.size();
-                let old_len = z.len;
-                kani::cover(cur < old_len && a_sz > b_sz, "first next_back trims longer A");
-                kani::cover(cur < old_len && b_sz > a_sz, "first next_back trims longer B");
-                kani::cover(cur < old_len && a_sz == b_sz, "equal lengths");
-                kani::cover(cur == old_len, "exhausted");
-                let res = crate::iter::DoubleEndedIterator::next_back(&mut z);
-                if cur < old_len {
-                    kani::assert(res.is_some(), "side-effect next_back returns Some");
-                    kani::assert(z.len == old_len - 1, "len decremented");
-                } else {
-                    kani::assert(res.is_none(), "side-effect next_back returns None");
-                }
+                verify_zip_next_back_side_effect::<$ty>();
             }
         };
     }
 
-    verify_zip_next_back_side_effect!(check_zip_next_back_side_effect_unit, ());
-    verify_zip_next_back_side_effect!(check_zip_next_back_side_effect_u8, u8);
-    verify_zip_next_back_side_effect!(check_zip_next_back_side_effect_nonzero, NonZero<u8>);
-    verify_zip_next_back_side_effect!(check_zip_next_back_side_effect_padded, Padded);
-    verify_zip_next_back_side_effect!(check_zip_next_back_side_effect_tracked_drop, TrackedDrop);
+    instantiate_zip_next_back_side_effect!(check_zip_next_back_side_effect_unit, ());
+    instantiate_zip_next_back_side_effect!(check_zip_next_back_side_effect_u8, u8);
+    instantiate_zip_next_back_side_effect!(check_zip_next_back_side_effect_nonzero, NonZero<u8>);
+    instantiate_zip_next_back_side_effect!(check_zip_next_back_side_effect_padded, Padded);
+    instantiate_zip_next_back_side_effect!(
+        check_zip_next_back_side_effect_tracked_drop,
+        TrackedDrop
+    );
 
     // -------------------------------------------------------------------------
     // 5. Zip::fold (TrustedRandomAccessNoCoerce specialization)
     // -------------------------------------------------------------------------
-    macro_rules! verify_zip_fold {
-        ($name:ident, $ty:ty) => {
+    fn verify_zip_fold<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let mut z = Zip::new(a_buf.iter(), b_buf.iter());
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        kani::cover(z.len == 0, "empty zip fold");
+        kani::cover(z.len - cur > 100, "unbounded zip fold > 100");
+        let _ = Iterator::fold(z, 0usize, |acc, pair| {
+            let _ = pair;
+            acc.wrapping_add(1)
+        });
+    }
+
+    macro_rules! instantiate_zip_fold {
+        ($name:ident, $ty_a:ty, $ty_b:ty) => {
             #[kani::proof]
             fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                let mut z = Zip::new(a_buf.iter(), b_buf.iter());
-                let cur: usize = kani::any();
-                kani::assume(cur <= z.len);
-                z.index = cur;
-                kani::cover(z.len == 0, "empty zip fold");
-                kani::cover(z.len - cur > 100, "unbounded zip fold > 100");
-                let _ = Iterator::fold(z, 0usize, |acc, pair| {
-                    let _ = pair;
-                    acc.wrapping_add(1)
-                });
+                verify_zip_fold::<$ty_a, $ty_b>();
             }
         };
     }
 
-    verify_zip_fold!(check_zip_fold_unit, ());
-    verify_zip_fold!(check_zip_fold_aligned_zst, AlignedZst);
-    verify_zip_fold!(check_zip_fold_u8, u8);
-    verify_zip_fold!(check_zip_fold_bool, bool);
-    verify_zip_fold!(check_zip_fold_nonzero, NonZero<u8>);
-    verify_zip_fold!(check_zip_fold_arr3, [u8; 3]);
-    verify_zip_fold!(check_zip_fold_padded, Padded);
-    verify_zip_fold!(check_zip_fold_aligned_word, AlignedWord);
-    verify_zip_fold!(check_zip_fold_tracked_drop, TrackedDrop);
+    instantiate_zip_fold!(check_zip_fold_unit, (), ());
+    instantiate_zip_fold!(check_zip_fold_aligned_zst, AlignedZst, AlignedZst);
+    instantiate_zip_fold!(check_zip_fold_u8, u8, u8);
+    instantiate_zip_fold!(check_zip_fold_bool, bool, bool);
+    instantiate_zip_fold!(check_zip_fold_nonzero, NonZero<u8>, NonZero<u8>);
+    instantiate_zip_fold!(check_zip_fold_arr3, [u8; 3], [u8; 3]);
+    instantiate_zip_fold!(check_zip_fold_padded, Padded, Padded);
+    instantiate_zip_fold!(check_zip_fold_aligned_word, AlignedWord, AlignedWord);
+    instantiate_zip_fold!(check_zip_fold_large_bytes, LargeBytes, LargeBytes);
+    instantiate_zip_fold!(check_zip_fold_tracked_drop, TrackedDrop, TrackedDrop);
+    instantiate_zip_fold!(check_zip_fold_het_unit_u8, (), u8);
+    instantiate_zip_fold!(check_zip_fold_het_u8_aligned, u8, AlignedWord);
+    instantiate_zip_fold!(check_zip_fold_het_u8_drop, u8, TrackedDrop);
 
     #[kani::proof]
     fn check_zip_fold_tra_nocoerce_u8() {

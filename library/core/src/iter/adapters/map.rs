@@ -243,7 +243,8 @@ mod verify {
     use super::*;
     use crate::iter::Iterator;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, Padded, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, SideEffectSliceIter,
+        SymbolicSlice, TrackedDrop, ValidFill, drop_counter, reset_drop_counter,
     };
     use crate::slice;
 
@@ -255,37 +256,49 @@ mod verify {
         NonZero::new((*x) | 1).unwrap()
     }
 
-    macro_rules! verify_map_get_unchecked {
+    fn verify_map_get_unchecked<T: ValidFill + Clone>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let f: fn(&T) -> T = map_clone::<T>;
+        let mut iter = Map::new(backing.iter(), f);
+        kani::cover(idx < iter.iter.size_hint().0, "valid in-bounds index");
+        kani::cover(
+            iter.iter.size_hint().0 > 16 && idx < iter.iter.size_hint().0,
+            "unbounded slice length > 16",
+        );
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        drop(val);
+    }
+
+    macro_rules! instantiate_map_get_unchecked {
         ($name:ident, $ty:ty) => {
             #[kani::proof_for_contract(<Map<slice::Iter<'static, $ty>, fn(&$ty) -> $ty> as Iterator>::__iterator_get_unchecked)]
             fn $name() {
-                let mut backing = SymbolicSlice::<$ty>::any();
-                let idx: usize = kani::any();
-                if idx < backing.len() {
-                    backing.poke(idx, kani::any());
-                }
-                let f: fn(&$ty) -> $ty = map_clone::<$ty>;
-                let mut iter = Map::new(backing.iter(), f);
-                kani::cover(idx < iter.iter.size_hint().0, "valid in-bounds index");
-                kani::cover(
-                    iter.iter.size_hint().0 > 16 && idx < iter.iter.size_hint().0,
-                    "unbounded slice length > 16",
-                );
-                let val = unsafe { iter.__iterator_get_unchecked(idx) };
-                drop(val);
+                verify_map_get_unchecked::<$ty>();
             }
         };
     }
 
-    verify_map_get_unchecked!(check_map_get_unchecked_unit, ());
-    verify_map_get_unchecked!(check_map_get_unchecked_aligned_zst, AlignedZst);
-    verify_map_get_unchecked!(check_map_get_unchecked_u8, u8);
-    verify_map_get_unchecked!(check_map_get_unchecked_bool, bool);
-    verify_map_get_unchecked!(check_map_get_unchecked_nonzero, NonZero<u8>);
-    verify_map_get_unchecked!(check_map_get_unchecked_arr3, [u8; 3]);
-    verify_map_get_unchecked!(check_map_get_unchecked_padded, Padded);
-    verify_map_get_unchecked!(check_map_get_unchecked_aligned_word, AlignedWord);
-    verify_map_get_unchecked!(check_map_get_unchecked_tracked_drop, TrackedDrop);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_unit, ());
+    instantiate_map_get_unchecked!(check_map_get_unchecked_aligned_zst, AlignedZst);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_u8, u8);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_bool, bool);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_nonzero, NonZero<u8>);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_arr3, [u8; 3]);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_padded, Padded);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_aligned_word, AlignedWord);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_large_bytes, LargeBytes);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(<Map<slice::Iter<'static, CountedDrop>, fn(&CountedDrop) -> CountedDrop> as Iterator>::__iterator_get_unchecked)]
+    fn check_map_get_unchecked_counted_drop() {
+        reset_drop_counter();
+        verify_map_get_unchecked::<CountedDrop>();
+        kani::assert(drop_counter() == 1, "mapped owned CountedDrop value dropped exactly once");
+    }
 
     #[kani::proof_for_contract(<Map<SideEffectSliceIter<'static, u8>, fn(&u8) -> NonZero<u8>> as Iterator>::__iterator_get_unchecked)]
     fn check_map_get_unchecked_side_effect_u8_to_nonzero() {

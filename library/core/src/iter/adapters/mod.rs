@@ -265,25 +265,49 @@ pub(crate) mod verify_common {
     //   - `[u8; 3]`: non-power-of-two stride (size 3, align 1), Copy, !needs_drop
     //   - `Padded`: repr(C) struct with padding + niche field (size 8, align 4), Copy, !needs_drop
     //   - `AlignedWord`: overaligned non-ZST (size 16, align 16), Copy, !needs_drop
-    //   - `LargeBytes`: >1 KiB element (size 1040, align 1) with bool niche, Copy, !needs_drop
+    //   - `LargeBytes`: >1 KiB element (size 2048, align 16), Copy, !needs_drop
     //   - `TrackedDrop`: non-trivial Drop + niche (NonZero<u8>), Clone, needs_drop
     //   - `CountedDrop`: non-trivial Drop with observable counter side effect + niche
     //   - `TokenDrop`: linear non-Clone Drop with bitmask side effect (exact 1-to-1 drop proof)
     //   - `TrackedDropNoNiche`: non-trivial Drop without niche (u8), Clone, needs_drop
 
-    /// >1 KiB element (`size_of::<LargeBytes>() == 1040 > 1024`) with a leading `bool`
-    /// niche at offset 0 and a 1039-byte payload.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    /// >1 KiB element (`size_of::<LargeBytes>() == 2048 == 2 KiB > 1 KiB`, power-of-two
+    /// stride for fast CBMC pointer division, zero uninitialized padding) with a symbolic
+    /// leading `u32` (`tag`), symbolic trailing `u128` (`tail`), and concrete interior
+    /// `[u128; 126]` payload (129 fields instead of 2,048). Because the verified adapters
+    /// are parametrically polymorphic and only move/copy element bytes without inspecting
+    /// interior payload values, concrete interior bytes with symbolic head/tail words
+    /// exercise the full 2 KiB size, stride, and memcpy extent while keeping CBMC peak
+    /// RSS well below 5 GiB. (Niche layouts are covered separately by `bool`, `NonZero<u8>`,
+    /// `Padded`, `TrackedDrop`, and `CountedDrop`.)
+    #[derive(Copy, Debug, PartialEq, Eq)]
     #[repr(C)]
     pub(crate) struct LargeBytes {
-        pub(crate) tag: bool,
-        pub(crate) payload: [u8; 1039],
+        pub(crate) tag: u32,
+        pub(crate) pad_4: u32,
+        pub(crate) pad_8: u64,
+        pub(crate) payload: [u128; 126],
+        pub(crate) tail: u128,
+    }
+
+    const _: () = assert!(size_of::<LargeBytes>() == 2048);
+
+    impl Clone for LargeBytes {
+        #[inline]
+        fn clone(&self) -> Self {
+            *self
+        }
     }
 
     impl kani::Arbitrary for LargeBytes {
         fn any() -> Self {
-            let fill: u8 = kani::any();
-            LargeBytes { tag: kani::any(), payload: [fill; 1039] }
+            LargeBytes {
+                tag: kani::any(),
+                pad_4: 0,
+                pad_8: 0,
+                payload: [0; 126],
+                tail: kani::any(),
+            }
         }
     }
 
@@ -520,13 +544,11 @@ pub(crate) mod verify_common {
 
     impl ValidFill for LargeBytes {
         fn valid_fill_byte() -> u8 {
-            kani::any::<bool>() as u8
-        }
-
-        unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
-            // `tag` is the first byte of `#[repr(C)] struct LargeBytes { tag: bool, payload: [u8; 1039] }`.
-            let b = unsafe { *(slot as *const u8) };
-            b <= 1
+            // Concrete zero fill across the 2 KiB stride so CBMC does not bit-blast
+            // 2,048 symbolic bytes per element copy. All small/ZST/Drop/over-aligned
+            // types stay fully symbolic, and `LargeBytes::any()` keeps `tag` and `tail`
+            // symbolic.
+            0
         }
     }
 
@@ -558,8 +580,9 @@ pub(crate) mod verify_common {
         }
     }
 
-    /// Owns an unbounded symbolic-length backing allocation initialized with valid
-    /// elements of `T`, supporting interior subslices and empty dangling slices.
+    /// Owns an unbounded symbolic-length backing allocation of exact extent `[0..slice_len]`
+    /// initialized with valid elements of `T` (or an arbitrary non-null aligned dangling
+    /// pointer when `slice_len == 0` or `size_of::<T>() == 0`).
     pub(crate) struct SymbolicSlice<T: ValidFill> {
         alloc_ptr: *mut u8,
         alloc_bytes: usize,
@@ -589,10 +612,10 @@ pub(crate) mod verify_common {
                 };
             }
 
-            let backing_len: usize = kani::any();
-            kani::assume(backing_len <= MAX_SYMBOLIC_BYTES / elem_size);
+            let slice_len: usize = kani::any();
+            kani::assume(slice_len <= MAX_SYMBOLIC_BYTES / elem_size);
 
-            if backing_len == 0 {
+            if slice_len == 0 {
                 let addr: usize = kani::any();
                 kani::assume(addr != 0 && addr % elem_align == 0);
                 let slice_ptr = NonNull::new(ptr::without_provenance_mut::<T>(addr)).unwrap();
@@ -606,25 +629,23 @@ pub(crate) mod verify_common {
                 };
             }
 
-            let alloc_bytes = backing_len * elem_size;
+            // Allocate the exact active slice extent `[0..slice_len]` with zero trailing
+            // or leading initialized padding bytes:
+            //   1. Any off-by-one read before index 0 or at/past `slice_len` immediately
+            //      fails CBMC's object-bounds check (even without `-Z uninit-checks`).
+            //   2. Initializing the entire allocation from offset 0 hits CBMC's O(1)
+            //      `array_of(fill)` fast path for both small and >1 KiB element types.
+            let alloc_bytes = slice_len * elem_size;
             let alloc_ptr = unsafe { __rust_alloc(alloc_bytes, elem_align) };
             kani::assume(!alloc_ptr.is_null());
             kani::assume((alloc_ptr as usize) % elem_align == 0);
 
-            let start: usize = kani::any();
-            let end: usize = kani::any();
-            kani::assume(start <= end && end <= backing_len);
-            let slice_len = end - start;
-            let slice_ptr = unsafe { NonNull::new_unchecked((alloc_ptr as *mut T).add(start)) };
-            // Initialize ONLY the active slice `[start..end]`, leaving the leading
-            // `[0..start]` and trailing `[end..backing_len]` guard regions genuinely
-            // uninitialized so `-Z uninit-checks` catches any off-by-one read.
-            if slice_len > 0 {
-                let fill = T::valid_fill_byte();
-                unsafe {
-                    ptr::write_bytes(slice_ptr.as_ptr().cast::<u8>(), fill, slice_len * elem_size);
-                }
+            let fill = T::valid_fill_byte();
+            unsafe {
+                ptr::write_bytes(alloc_ptr, fill, alloc_bytes);
             }
+
+            let slice_ptr = unsafe { NonNull::new_unchecked(alloc_ptr as *mut T) };
             SymbolicSlice {
                 alloc_ptr,
                 alloc_bytes,
@@ -1257,6 +1278,79 @@ pub(crate) mod verify_common {
             )]
             while self.pos < self.slice.len() {
                 let elem = self.slice[self.pos];
+                self.pos += 1;
+                match f(elem).branch() {
+                    ControlFlow::Continue(()) => {}
+                    ControlFlow::Break(r) => return R::from_residual(r),
+                }
+            }
+            R::from_output(())
+        }
+    }
+
+    /// Unbounded generator iterator whose `try_for_each` yields arbitrary valid
+    /// `T: ValidFill` values for an arbitrary unbounded symbolic length `0..len`
+    /// without extracting `T` from a dynamic heap allocation, carrying the same
+    /// Kani loop contract over the registered chunk ghost state (`T`, `N`).
+    pub(crate) struct UnboundedChunkGenIter<T: ValidFill, const N: usize> {
+        pub(crate) len: usize,
+        pub(crate) pos: usize,
+        _marker: PhantomData<T>,
+    }
+
+    impl<T: ValidFill, const N: usize> UnboundedChunkGenIter<T, N> {
+        pub(crate) fn new(len: usize) -> Self {
+            Self { len, pos: 0, _marker: PhantomData }
+        }
+    }
+
+    impl<T: ValidFill, const N: usize> Iterator for UnboundedChunkGenIter<T, N> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            if self.pos < self.len {
+                self.pos += 1;
+                Some(T::any_valid())
+            } else {
+                None
+            }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            let rem = self.len - self.pos;
+            (rem, Some(rem))
+        }
+
+        fn try_for_each<F, R>(&mut self, mut f: F) -> R
+        where
+            Self: Sized,
+            F: FnMut(Self::Item) -> R,
+            R: Try<Output = ()>,
+        {
+            let kani_init_ptr = unsafe { CHUNK_GHOST_INIT_PTR };
+            let kani_arr_ptr = unsafe { CHUNK_GHOST_ARR_PTR };
+            let kani_arr_bytes = unsafe { CHUNK_GHOST_ARR_BYTES };
+            #[kani::loop_invariant(
+                self.pos <= self.len
+                && unsafe {
+                    CHUNK_GHOST_INIT_PTR == kani_init_ptr
+                    && CHUNK_GHOST_LIMIT == N
+                    && CHUNK_GHOST_ARR_PTR == kani_arr_ptr
+                    && CHUNK_GHOST_ARR_BYTES == kani_arr_bytes
+                }
+                && chunk_ghost_inv_at::<T, N>(kani_init_ptr, kani_arr_ptr)
+            )]
+            #[kani::loop_modifies(
+                &self.pos,
+                unsafe { &mut *kani_init_ptr },
+                unsafe { slice::from_raw_parts_mut(kani_arr_ptr, kani_arr_bytes) },
+                unsafe { &raw mut CHUNK_GHOST_INIT_PTR },
+                unsafe { &raw mut CHUNK_GHOST_LIMIT },
+                unsafe { &raw mut CHUNK_GHOST_ARR_PTR },
+                unsafe { &raw mut CHUNK_GHOST_ARR_BYTES }
+            )]
+            while self.pos < self.len {
+                let elem = T::any_valid();
                 self.pos += 1;
                 match f(elem).branch() {
                     ControlFlow::Continue(()) => {}
