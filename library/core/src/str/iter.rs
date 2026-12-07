@@ -1666,231 +1666,9 @@ escape_types_impls!(EscapeDebug, EscapeDefault, EscapeUnicode);
 
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
-pub mod verify {
+pub mod verify_support {
     use super::*;
     use crate::str::pattern::SearchStep;
-
-    // `library/core` is `#![no_std]` and has no `alloc` dependency, and Kani's
-    // `kani_core` omits `kani::any_slice_ref_unbounded` because it requires `alloc`
-    // (`kani/src/arbitrary.rs`). Using `kani::slice::any_slice_of_array` would impose
-    // a fixed stack-array length cap, violating Challenge 22's unbounded-length
-    // requirement. Binding Kani's `kani_lib.c` shims (`__rust_alloc`/`__rust_dealloc`,
-    // recognized by `codegen_cprover_gotoc/codegen/foreign_function.rs` `RUST_ALLOC_FNS`)
-    // is the only way in `core` to allocate a CBMC symbolic-size byte buffer without a
-    // fixed array bound. Flagged in the PR description for maintainer sign-off.
-    unsafe extern "C" {
-        fn __rust_alloc(size: usize, align: usize) -> *mut u8;
-        fn __rust_dealloc(ptr: *mut u8, size: usize, align: usize);
-    }
-
-    /// Matches `--cbmc-args --object-bits 12` in `scripts/run-kani.sh`.
-    /// CBMC reserves the top `CBMC_OBJECT_BITS` bits of a 64-bit pointer for the
-    /// object ID, leaving `usize::BITS - CBMC_OBJECT_BITS` (52) offset bits.
-    /// Computing the one-past-the-end pointer `ptr.add(len)` inside `slice::Iter`
-    /// overflows CBMC's 52-bit offset field at `len == 1usize << 52`
-    /// (`Offset result address must equal original pointer address plus offset`),
-    /// whereas `len == CBMC_MAX_OBJECT_LEN` succeeds and is covered below.
-    /// (Rust's theoretical slice ceiling is `isize::MAX == (1usize << 63) - 1`;
-    /// this CBMC `--object-bits` ceiling is flagged for maintainer sign-off.)
-    const CBMC_OBJECT_BITS: u32 = 12;
-    const CBMC_MAX_OBJECT_LEN: usize = (1usize << (usize::BITS - CBMC_OBJECT_BITS)) - 1;
-
-    #[inline(always)]
-    const fn is_cont(b: u8) -> bool {
-        (b & 0xC0) == 0x80
-    }
-
-    #[inline(always)]
-    const fn valid_3byte_second(b0: u8, b1: u8) -> bool {
-        (b0 == 0xE0 && b1 >= 0xA0 && b1 <= 0xBF)
-            || (b0 >= 0xE1 && b0 <= 0xEC && b1 >= 0x80 && b1 <= 0xBF)
-            || (b0 == 0xED && b1 >= 0x80 && b1 <= 0x9F)
-            || (b0 >= 0xEE && b0 <= 0xEF && b1 >= 0x80 && b1 <= 0xBF)
-    }
-
-    #[inline(always)]
-    const fn valid_4byte_second(b0: u8, b1: u8) -> bool {
-        (b0 == 0xF0 && b1 >= 0x90 && b1 <= 0xBF)
-            || (b0 >= 0xF1 && b0 <= 0xF3 && b1 >= 0x80 && b1 <= 0xBF)
-            || (b0 == 0xF4 && b1 >= 0x80 && b1 <= 0x8F)
-    }
-
-    /// Sound over-approximation of valid UTF-8 for operations that only inspect
-    /// the leading UTF-8 code point (`Chars::next`): constrains the first 1..=4
-    /// bytes (and the following boundary byte, if any) to RFC 3629 UTF-8 while
-    /// leaving the remaining suffix unconstrained.
-    unsafe fn assume_valid_first_char(ptr: *const u8, len: usize) {
-        if len == 0 {
-            return;
-        }
-        let b0 = unsafe { *ptr };
-        let valid = if b0 < 0x80 {
-            len == 1 || !is_cont(unsafe { *ptr.wrapping_add(1) })
-        } else if b0 >= 0xC2 && b0 <= 0xDF {
-            len >= 2
-                && is_cont(unsafe { *ptr.wrapping_add(1) })
-                && (len == 2 || !is_cont(unsafe { *ptr.wrapping_add(2) }))
-        } else if b0 >= 0xE0 && b0 <= 0xEF {
-            len >= 3
-                && valid_3byte_second(b0, unsafe { *ptr.wrapping_add(1) })
-                && is_cont(unsafe { *ptr.wrapping_add(2) })
-                && (len == 3 || !is_cont(unsafe { *ptr.wrapping_add(3) }))
-        } else if b0 >= 0xF0 && b0 <= 0xF4 {
-            len >= 4
-                && valid_4byte_second(b0, unsafe { *ptr.wrapping_add(1) })
-                && is_cont(unsafe { *ptr.wrapping_add(2) })
-                && is_cont(unsafe { *ptr.wrapping_add(3) })
-                && (len == 4 || !is_cont(unsafe { *ptr.wrapping_add(4) }))
-        } else {
-            false
-        };
-        kani::assume(valid);
-    }
-
-    /// Sound over-approximation of valid UTF-8 for operations that only inspect
-    /// the trailing UTF-8 code point (`Chars::next_back`): constrains the final
-    /// 1..=4 bytes to RFC 3629 UTF-8 while leaving the prefix unconstrained.
-    unsafe fn assume_valid_last_char(ptr: *const u8, len: usize) {
-        if len == 0 {
-            return;
-        }
-        let w = unsafe { *ptr.wrapping_add(len - 1) };
-        let valid = if w < 0x80 {
-            true
-        } else if is_cont(w) {
-            if len >= 2 && !is_cont(unsafe { *ptr.wrapping_add(len - 2) }) {
-                let b0 = unsafe { *ptr.wrapping_add(len - 2) };
-                b0 >= 0xC2 && b0 <= 0xDF
-            } else if len >= 3
-                && is_cont(unsafe { *ptr.wrapping_add(len - 2) })
-                && !is_cont(unsafe { *ptr.wrapping_add(len - 3) })
-            {
-                let b0 = unsafe { *ptr.wrapping_add(len - 3) };
-                let b1 = unsafe { *ptr.wrapping_add(len - 2) };
-                valid_3byte_second(b0, b1)
-            } else if len >= 4
-                && is_cont(unsafe { *ptr.wrapping_add(len - 2) })
-                && is_cont(unsafe { *ptr.wrapping_add(len - 3) })
-                && !is_cont(unsafe { *ptr.wrapping_add(len - 4) })
-            {
-                let b0 = unsafe { *ptr.wrapping_add(len - 4) };
-                let b1 = unsafe { *ptr.wrapping_add(len - 3) };
-                valid_4byte_second(b0, b1)
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        kani::assume(valid);
-    }
-
-    struct SymbolicStr {
-        ptr: *mut u8,
-        len: usize,
-    }
-
-    impl SymbolicStr {
-        fn new_arbitrary_bytes() -> Self {
-            let len: usize = kani::any();
-            kani::assume(len <= CBMC_MAX_OBJECT_LEN);
-            let ptr = if len == 0 {
-                crate::ptr::NonNull::<u8>::dangling().as_ptr()
-            } else {
-                let p = unsafe { __rust_alloc(len, 1) };
-                kani::assume(!p.is_null());
-                p
-            };
-            Self { ptr, len }
-        }
-
-        fn new_front_utf8() -> Self {
-            let s = Self::new_arbitrary_bytes();
-            unsafe { assume_valid_first_char(s.ptr, s.len) };
-            s
-        }
-
-        fn new_back_utf8() -> Self {
-            let s = Self::new_arbitrary_bytes();
-            unsafe { assume_valid_last_char(s.ptr, s.len) };
-            s
-        }
-
-        fn as_str(&self) -> &str {
-            let bytes = unsafe { crate::slice::from_raw_parts(self.ptr, self.len) };
-            unsafe { from_utf8_unchecked(bytes) }
-        }
-    }
-
-    impl Drop for SymbolicStr {
-        fn drop(&mut self) {
-            if self.len > 0 {
-                unsafe { __rust_dealloc(self.ptr, self.len, 1) };
-            }
-        }
-    }
-
-    #[kani::proof]
-    fn check_chars_next() {
-        let s = SymbolicStr::new_front_utf8();
-        let mut chars = s.as_str().chars();
-        let ch = chars.next();
-        match ch {
-            Some(c) => assert_eq!(chars.as_str().len(), s.len - c.len_utf8()),
-            None => assert_eq!(s.len, 0),
-        }
-        kani::cover(ch.is_some() && s.len > 4096, "chars.next Some len > 4096");
-        kani::cover(
-            ch.is_some() && s.len == CBMC_MAX_OBJECT_LEN,
-            "chars.next Some at CBMC_MAX_OBJECT_LEN",
-        );
-        kani::cover(matches!(ch, Some(c) if c.len_utf8() == 4), "chars.next 4-byte UTF-8");
-        kani::cover(ch.is_none(), "chars.next None");
-    }
-
-    #[kani::proof]
-    fn check_chars_next_back() {
-        let s = SymbolicStr::new_back_utf8();
-        let mut chars = s.as_str().chars();
-        let ch = chars.next_back();
-        match ch {
-            Some(c) => assert_eq!(chars.as_str().len(), s.len - c.len_utf8()),
-            None => assert_eq!(s.len, 0),
-        }
-        kani::cover(ch.is_some() && s.len > 4096, "chars.next_back Some len > 4096");
-        kani::cover(
-            ch.is_some() && s.len == CBMC_MAX_OBJECT_LEN,
-            "chars.next_back Some at CBMC_MAX_OBJECT_LEN",
-        );
-        kani::cover(matches!(ch, Some(c) if c.len_utf8() == 4), "chars.next_back 4-byte UTF-8");
-        kani::cover(ch.is_none(), "chars.next_back None");
-    }
-
-    #[kani::proof]
-    fn check_chars_as_str() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let chars = s.as_str().chars();
-        let view = chars.as_str();
-        assert_eq!(view.as_ptr(), s.as_str().as_ptr());
-        assert_eq!(view.len(), s.len);
-        kani::cover(s.len == 0, "chars.as_str empty");
-        kani::cover(s.len > 4096, "chars.as_str len > 4096");
-        kani::cover(s.len == CBMC_MAX_OBJECT_LEN, "chars.as_str at CBMC_MAX_OBJECT_LEN");
-    }
-
-    #[kani::proof_for_contract(Bytes::__iterator_get_unchecked)]
-    fn check_bytes_iterator_get_unchecked() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut bytes = s.as_str().bytes();
-        let idx: usize = kani::any();
-        let b = unsafe { bytes.__iterator_get_unchecked(idx) };
-        assert_eq!(b, s.as_str().as_bytes()[idx]);
-        kani::cover(idx < s.len && s.len > 4096, "bytes.__iterator_get_unchecked len > 4096");
-        kani::cover(
-            idx < s.len && s.len == CBMC_MAX_OBJECT_LEN,
-            "bytes.__iterator_get_unchecked at CBMC_MAX_OBJECT_LEN",
-        );
-    }
 
     // Most-general sound symbolic `Pattern` / `Searcher` / `ReverseSearcher` /
     // `DoubleEndedSearcher` over-approximating every legal `pattern.rs` implementation.
@@ -1903,8 +1681,9 @@ pub mod verify {
     // unchanged and every returned `(a, b)` satisfies `front <= a <= b <= back <= len`
     // with `haystack.is_char_boundary(a) && haystack.is_char_boundary(b)` without
     // revisiting consumed portions. Concrete stdlib searchers (`CharSearcher`,
-    // `CharSliceSearcher`, `StrSearcher`) are additionally cross-checked against these
-    // exact postconditions by the refinement harnesses below.
+    // `CharSliceSearcher`, `StrSearcher` `EmptyNeedle`/`ByteNeedle`) are cross-checked
+    // from arbitrary reachable states in `library/core/src/str/pattern.rs` and driven
+    // by unbounded harnesses in `library/alloc/src/str.rs`.
     struct SymbolicPattern;
 
     #[derive(Clone)]
@@ -2024,19 +1803,21 @@ pub mod verify {
             && h.is_char_boundary(s.end)
     }
 
-    /// Inductive base-case harness: proves that public `str` split/match
-    /// constructors (`split`, `split_inclusive`, `rsplit`, `split_terminator`,
-    /// `matches`, `match_indices`, `split_ascii_whitespace`) establish the
-    /// iterator invariants assumed by the inductive step harnesses below.
-    #[kani::proof]
-    fn check_split_internal_base_case() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let haystack = s.as_str();
-        // A valid UTF-8 `&str` has byte 0 as a character boundary when non-empty
-        // (and `is_char_boundary(0)` / `is_char_boundary(len)` hold for every `&str`).
-        if !haystack.is_empty() {
-            kani::assume(haystack.is_char_boundary(0));
-        }
+    fn any_symbolic_searcher(haystack: &str) -> SymbolicSearcher<'_> {
+        let len = haystack.len();
+        let front: usize = kani::any();
+        let back: usize = kani::any();
+        kani::assume(front <= back && back <= len);
+        kani::assume(haystack.is_char_boundary(front));
+        kani::assume(haystack.is_char_boundary(back));
+        SymbolicSearcher { haystack, front, back }
+    }
+
+    /// Inductive base-case helper: proves public `str` split/match constructors
+    /// establish the invariants assumed by the inductive step helpers below.
+    pub fn check_split_internal_base_case_on(haystack: &str) {
+        assert!(haystack.is_char_boundary(0));
+        assert!(haystack.is_char_boundary(haystack.len()));
 
         let sp = haystack.split(SymbolicPattern);
         assert!(split_internal_inv(&sp.0));
@@ -2057,155 +1838,135 @@ pub mod verify {
         assert!(mi.0.0.is_valid());
 
         let saw = haystack.split_ascii_whitespace();
-        assert_eq!(saw.remainder().map(|r| r.len()), Some(s.len));
-
-        kani::cover(s.len == 0, "base_case empty str");
-        kani::cover(s.len > 4096, "base_case len > 4096");
-        kani::cover(s.len == CBMC_MAX_OBJECT_LEN, "base_case at CBMC_MAX_OBJECT_LEN");
+        assert_eq!(saw.remainder().map(|r| r.len()), Some(haystack.len()));
     }
 
-    #[kani::proof]
-    fn check_split_internal_get_end() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut split = any_split_internal(s.as_str());
+    pub fn check_split_internal_get_end_on(haystack: &str) -> Option<&str> {
+        let mut split = any_split_internal(haystack);
+        let was_finished = split.finished;
+        let allow_trailing = split.allow_trailing_empty;
+        let old_start = split.start;
+        let old_end = split.end;
         let res = split.get_end();
         assert!(split.finished);
         assert!(split_internal_inv(&split));
-        kani::cover(res.is_some() && s.len > 4096, "get_end Some len > 4096");
-        kani::cover(res.is_none(), "get_end None");
+        if !was_finished && (allow_trailing || old_end > old_start) {
+            let tail = res.unwrap();
+            assert_eq!(tail.len(), old_end - old_start);
+            assert_eq!(tail.as_ptr(), haystack.as_ptr().wrapping_add(old_start));
+        } else {
+            assert!(res.is_none());
+        }
+        res
     }
 
-    #[kani::proof]
-    fn check_split_internal_next() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut split = any_split_internal(s.as_str());
+    pub fn check_split_internal_next_on(haystack: &str) -> (Option<&str>, bool) {
+        let mut split = any_split_internal(haystack);
         let res = split.next();
         assert!(split_internal_inv(&split));
-        kani::cover(
-            res.is_some() && !split.finished && s.len > 4096,
-            "split.next match len > 4096",
-        );
-        kani::cover(
-            res.is_some() && !split.finished && s.len == CBMC_MAX_OBJECT_LEN,
-            "split.next match at CBMC_MAX_OBJECT_LEN",
-        );
-        kani::cover(res.is_some() && split.finished, "split.next trailing");
-        kani::cover(res.is_none(), "split.next None");
+        if let Some(part) = res {
+            assert!(part.len() <= haystack.len());
+        }
+        (res, split.finished)
     }
 
-    #[kani::proof]
-    fn check_split_internal_next_inclusive() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut split = any_split_internal(s.as_str());
+    pub fn check_split_internal_next_inclusive_on(haystack: &str) -> (Option<&str>, bool) {
+        let mut split = any_split_internal(haystack);
         let res = split.next_inclusive();
         assert!(split_internal_inv(&split));
-        kani::cover(
-            res.is_some() && !split.finished && s.len > 4096,
-            "split.next_inclusive match len > 4096",
-        );
-        kani::cover(res.is_some() && split.finished, "split.next_inclusive trailing");
-        kani::cover(res.is_none(), "split.next_inclusive None");
+        if let Some(part) = res {
+            assert!(part.len() <= haystack.len());
+        }
+        (res, split.finished)
     }
 
     // Covers the `next_match_back | SplitInternal` entry in `0022-str-iter.md`
     // (the actual `SplitInternal` method is `SplitInternal::next_back`).
-    #[kani::proof]
-    fn check_split_internal_next_back() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut split = any_split_internal(s.as_str());
+    pub fn check_split_internal_next_back_on(haystack: &str) -> (Option<&str>, bool) {
+        let mut split = any_split_internal(haystack);
         let res = split.next_back();
         assert!(split_internal_inv(&split));
-        kani::cover(
-            res.is_some() && !split.finished && s.len > 4096,
-            "split.next_back match len > 4096",
-        );
-        kani::cover(res.is_some() && split.finished, "split.next_back final");
-        kani::cover(res.is_none(), "split.next_back None");
+        if let Some(part) = res {
+            assert!(part.len() <= haystack.len());
+        }
+        (res, split.finished)
     }
 
-    #[kani::proof]
-    fn check_split_internal_next_back_inclusive() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut split = any_split_internal(s.as_str());
+    pub fn check_split_internal_next_back_inclusive_on(haystack: &str) -> (Option<&str>, bool) {
+        let mut split = any_split_internal(haystack);
         let res = split.next_back_inclusive();
         assert!(split_internal_inv(&split));
-        kani::cover(
-            res.is_some() && !split.finished && s.len > 4096,
-            "split.next_back_inclusive match len > 4096",
-        );
-        kani::cover(res.is_some() && split.finished, "split.next_back_inclusive final");
-        kani::cover(res.is_none(), "split.next_back_inclusive None");
+        if let Some(part) = res {
+            assert!(part.len() <= haystack.len());
+        }
+        (res, split.finished)
     }
 
-    #[kani::proof]
-    fn check_split_internal_remainder() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let split = any_split_internal(s.as_str());
+    pub fn check_split_internal_remainder_on(haystack: &str) -> Option<&str> {
+        let split = any_split_internal(haystack);
         let res = split.remainder();
-        kani::cover(res.is_some() && s.len > 4096, "split.remainder Some len > 4096");
-        kani::cover(res.is_none(), "split.remainder None");
+        if split.finished {
+            assert!(res.is_none());
+        } else {
+            let rem = res.unwrap();
+            assert_eq!(rem.len(), split.end - split.start);
+            assert_eq!(rem.as_ptr(), haystack.as_ptr().wrapping_add(split.start));
+            assert!(haystack.is_char_boundary(split.start));
+            assert!(haystack.is_char_boundary(split.end));
+        }
+        res
     }
 
-    fn any_symbolic_searcher(haystack: &str) -> SymbolicSearcher<'_> {
-        let len = haystack.len();
-        let front: usize = kani::any();
-        let back: usize = kani::any();
-        kani::assume(front <= back && back <= len);
-        kani::assume(haystack.is_char_boundary(front));
-        kani::assume(haystack.is_char_boundary(back));
-        SymbolicSearcher { haystack, front, back }
-    }
-
-    #[kani::proof]
-    fn check_match_indices_internal_next() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut mi = MatchIndicesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
+    pub fn check_match_indices_internal_next_on(haystack: &str) -> Option<(usize, &str)> {
+        let mut mi = MatchIndicesInternal::<SymbolicPattern>(any_symbolic_searcher(haystack));
         let res = mi.next();
         assert!(mi.0.is_valid());
-        kani::cover(res.is_some() && s.len > 4096, "match_indices.next Some len > 4096");
-        kani::cover(res.is_none(), "match_indices.next None");
+        if let Some((idx, part)) = res {
+            assert!(idx <= haystack.len() && part.len() <= haystack.len() - idx);
+            assert_eq!(part.as_ptr(), haystack.as_ptr().wrapping_add(idx));
+        }
+        res
     }
 
-    #[kani::proof]
-    fn check_match_indices_internal_next_back() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut mi = MatchIndicesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
+    pub fn check_match_indices_internal_next_back_on(haystack: &str) -> Option<(usize, &str)> {
+        let mut mi = MatchIndicesInternal::<SymbolicPattern>(any_symbolic_searcher(haystack));
         let res = mi.next_back();
         assert!(mi.0.is_valid());
-        kani::cover(res.is_some() && s.len > 4096, "match_indices.next_back Some len > 4096");
-        kani::cover(res.is_none(), "match_indices.next_back None");
+        if let Some((idx, part)) = res {
+            assert!(idx <= haystack.len() && part.len() <= haystack.len() - idx);
+            assert_eq!(part.as_ptr(), haystack.as_ptr().wrapping_add(idx));
+        }
+        res
     }
 
-    #[kani::proof]
-    fn check_matches_internal_next() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut m = MatchesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
+    pub fn check_matches_internal_next_on(haystack: &str) -> Option<&str> {
+        let mut m = MatchesInternal::<SymbolicPattern>(any_symbolic_searcher(haystack));
         let res = m.next();
         assert!(m.0.is_valid());
-        kani::cover(res.is_some() && s.len > 4096, "matches.next Some len > 4096");
-        kani::cover(res.is_none(), "matches.next None");
+        if let Some(part) = res {
+            assert!(part.len() <= haystack.len());
+        }
+        res
     }
 
-    #[kani::proof]
-    fn check_matches_internal_next_back() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut m = MatchesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
+    pub fn check_matches_internal_next_back_on(haystack: &str) -> Option<&str> {
+        let mut m = MatchesInternal::<SymbolicPattern>(any_symbolic_searcher(haystack));
         let res = m.next_back();
         assert!(m.0.is_valid());
-        kani::cover(res.is_some() && s.len > 4096, "matches.next_back Some len > 4096");
-        kani::cover(res.is_none(), "matches.next_back None");
+        if let Some(part) = res {
+            assert!(part.len() <= haystack.len());
+        }
+        res
     }
 
-    #[kani::proof]
-    fn check_split_ascii_whitespace_remainder() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let mut iter = s.as_str().split_ascii_whitespace();
+    pub fn check_split_ascii_whitespace_remainder_on(haystack: &str) -> Option<&str> {
+        let mut iter = haystack.split_ascii_whitespace();
         let lo: usize = kani::any();
         let hi: usize = kani::any();
-        kani::assume(lo <= hi && hi <= s.len);
-        kani::assume(s.as_str().is_char_boundary(lo));
-        kani::assume(s.as_str().is_char_boundary(hi));
-        iter.inner.iter.iter.v = &s.as_str().as_bytes()[lo..hi];
+        kani::assume(lo <= hi && hi <= haystack.len());
+        kani::assume(haystack.is_char_boundary(lo));
+        kani::assume(haystack.is_char_boundary(hi));
+        iter.inner.iter.iter.v = &haystack.as_bytes()[lo..hi];
         iter.inner.iter.iter.finished = kani::any();
         let res = iter.remainder();
         if iter.inner.iter.iter.finished {
@@ -2213,326 +1974,8 @@ pub mod verify {
         } else {
             let rem = res.unwrap();
             assert_eq!(rem.len(), hi - lo);
+            assert_eq!(rem.as_ptr(), haystack.as_ptr().wrapping_add(lo));
         }
-        kani::cover(res.is_some() && s.len > 4096, "split_ascii_whitespace.remainder Some > 4096");
-        kani::cover(res.is_none(), "split_ascii_whitespace.remainder None");
-    }
-
-    // -------------------------------------------------------------------------
-    // Searcher refinement harnesses (cross-checking concrete `pattern.rs`
-    // searchers against the `SymbolicSearcher` postconditions, complementing
-    // Challenge 22 Assumption 2).
-    // -------------------------------------------------------------------------
-
-    // -------------------------------------------------------------------------
-    // Searcher refinement harnesses (unbounded `0..=CBMC_MAX_OBJECT_LEN`, zero
-    // `#[kani::unwind]`), cross-checking concrete `pattern.rs` searchers
-    // (`CharSearcher`, `CharSliceSearcher`, `StrSearcher`) against the
-    // `SymbolicSearcher` postconditions, complementing Challenge 22 Assumption 2
-    // (`doc/src/challenges/0022-str-iter.md`: safety & functional correctness of
-    // `library/core/src/str/pattern.rs`).
-    //
-    // Note: `StrSearcherImpl::TwoWay` (`needle.len() >= 2`) invokes `memcmp` and
-    // Two-Way search loops (Challenge 21, itself blocked by `kani#4959`/`#5071`/
-    // `#5209` on pinned Kani `87c87010`) and is covered via Challenge 22
-    // Assumption 2. For `next_match`/`next_match_back` on `CharSearcher` (ASCII)
-    // and `StrSearcher` (`ByteNeedle`), `slice::memchr::{memchr, memrchr}` are
-    // over-approximated under Challenge 22 Assumption 1 (`core::slice` safety
-    // and functional correctness) and cross-checked by `check_refinement_memchr`.
-    // -------------------------------------------------------------------------
-
-    fn kani_memchr_stub(x: u8, text: &[u8]) -> Option<usize> {
-        if text.is_empty() || kani::any() {
-            None
-        } else {
-            let i: usize = kani::any();
-            kani::assume(i < text.len() && text[i] == x);
-            Some(i)
-        }
-    }
-
-    fn kani_memrchr_stub(x: u8, text: &[u8]) -> Option<usize> {
-        if text.is_empty() || kani::any() {
-            None
-        } else {
-            let i: usize = kani::any();
-            kani::assume(i < text.len() && text[i] == x);
-            Some(i)
-        }
-    }
-
-    /// Refinement check for `kani_memchr_stub`: proves real
-    /// `crate::slice::memchr::memchr` always returns either `None` or `Some(i)`
-    /// with `i < text.len() && text[i] == x` (exact match with the stub's
-    /// over-approximation; `memrchr` is symmetric under Challenge Assumption 1).
-    #[kani::proof]
-    fn check_refinement_memchr() {
-        let buf: [u8; 8] = kani::any();
-        let x: u8 = kani::any();
-        let fwd = crate::slice::memchr::memchr(x, &buf);
-        if let Some(i) = fwd {
-            assert!(i < buf.len() && buf[i] == x);
-        }
-        kani::cover(fwd.is_some(), "memchr found");
-        kani::cover(fwd.is_none(), "memchr none");
-    }
-
-    fn assert_search_step_fwd(step: SearchStep, haystack: &str) {
-        match step {
-            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
-                assert!(a == 0 && a <= b && b <= haystack.len());
-                assert!(haystack.is_char_boundary(a));
-                assert!(haystack.is_char_boundary(b));
-            }
-            SearchStep::Done => assert_eq!(haystack.len(), 0),
-        }
-    }
-
-    fn assert_search_step_bwd(step: SearchStep, haystack: &str) {
-        match step {
-            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
-                assert!(a <= b && b == haystack.len());
-                assert!(haystack.is_char_boundary(a));
-                assert!(haystack.is_char_boundary(b));
-            }
-            SearchStep::Done => assert_eq!(haystack.len(), 0),
-        }
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `CharSearcher::{haystack, next}` for arbitrary Unicode `char`
-    /// (1..=4 byte UTF-8) meet `SymbolicSearcher`'s forward step postconditions
-    /// on arbitrary-length `&str` (`0..=CBMC_MAX_OBJECT_LEN`).
-    #[kani::proof]
-    fn check_refinement_char_searcher_fwd() {
-        let needle: char = kani::any();
-        let sf = SymbolicStr::new_front_utf8();
-        let hf = sf.as_str();
-        let mut s_fwd = needle.into_searcher(hf);
-        assert_eq!(s_fwd.haystack().as_ptr(), hf.as_ptr());
-        assert_eq!(s_fwd.haystack().len(), hf.len());
-        let step_f = s_fwd.next();
-        assert_search_step_fwd(step_f, hf);
-
-        kani::cover(
-            matches!(step_f, SearchStep::Match(_, _)) && needle.len_utf8() == 4 && sf.len > 4096,
-            "CharSearcher::next 4-byte match len > 4096",
-        );
-        kani::cover(matches!(step_f, SearchStep::Reject(_, _)), "CharSearcher::next reject");
-        kani::cover(matches!(step_f, SearchStep::Done), "CharSearcher::next done");
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `CharSearcher::{haystack, next_back}` for arbitrary Unicode `char`
-    /// (1..=4 byte UTF-8) meet `SymbolicSearcher`'s reverse step postconditions
-    /// on arbitrary-length `&str` (`0..=CBMC_MAX_OBJECT_LEN`).
-    #[kani::proof]
-    fn check_refinement_char_searcher_bwd() {
-        let needle: char = kani::any();
-        let sb = SymbolicStr::new_back_utf8();
-        let hb = sb.as_str();
-        let mut s_bwd = needle.into_searcher(hb);
-        assert_eq!(s_bwd.haystack().as_ptr(), hb.as_ptr());
-        assert_eq!(s_bwd.haystack().len(), hb.len());
-        let step_b = s_bwd.next_back();
-        assert_search_step_bwd(step_b, hb);
-
-        kani::cover(
-            matches!(step_b, SearchStep::Match(_, _)) && needle.len_utf8() == 4 && sb.len > 4096,
-            "CharSearcher::next_back 4-byte match len > 4096",
-        );
-        kani::cover(matches!(step_b, SearchStep::Reject(_, _)), "CharSearcher::next_back reject");
-        kani::cover(matches!(step_b, SearchStep::Done), "CharSearcher::next_back done");
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `CharSliceSearcher::{haystack, next}` for arbitrary Unicode `&[char]`
-    /// slice meet `SymbolicSearcher`'s forward step postconditions on
-    /// arbitrary-length `&str` (`0..=CBMC_MAX_OBJECT_LEN`).
-    #[kani::proof]
-    fn check_refinement_char_slice_searcher_fwd() {
-        let pat_arr: [char; 2] = kani::any();
-        let pat: &[char] = &pat_arr[..];
-
-        let sf = SymbolicStr::new_front_utf8();
-        let hf = sf.as_str();
-        let mut s_fwd = pat.into_searcher(hf);
-        assert_eq!(s_fwd.haystack().as_ptr(), hf.as_ptr());
-        assert_eq!(s_fwd.haystack().len(), hf.len());
-        let step_f = s_fwd.next();
-        assert_search_step_fwd(step_f, hf);
-
-        kani::cover(
-            matches!(step_f, SearchStep::Match(_, _)) && sf.len > 4096,
-            "CharSliceSearcher::next match len > 4096",
-        );
-        kani::cover(matches!(step_f, SearchStep::Reject(_, _)), "CharSliceSearcher::next reject");
-        kani::cover(matches!(step_f, SearchStep::Done), "CharSliceSearcher::next done");
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `CharSliceSearcher::{haystack, next_back}` for arbitrary Unicode `&[char]`
-    /// slice meet `SymbolicSearcher`'s reverse step postconditions on
-    /// arbitrary-length `&str` (`0..=CBMC_MAX_OBJECT_LEN`).
-    #[kani::proof]
-    fn check_refinement_char_slice_searcher_bwd() {
-        let pat_arr: [char; 2] = kani::any();
-        let pat: &[char] = &pat_arr[..];
-
-        let sb = SymbolicStr::new_back_utf8();
-        let hb = sb.as_str();
-        let mut s_bwd = pat.into_searcher(hb);
-        assert_eq!(s_bwd.haystack().as_ptr(), hb.as_ptr());
-        assert_eq!(s_bwd.haystack().len(), hb.len());
-        let step_b = s_bwd.next_back();
-        assert_search_step_bwd(step_b, hb);
-
-        kani::cover(
-            matches!(step_b, SearchStep::Match(_, _)) && sb.len > 4096,
-            "CharSliceSearcher::next_back match len > 4096",
-        );
-        kani::cover(
-            matches!(step_b, SearchStep::Reject(_, _)),
-            "CharSliceSearcher::next_back reject",
-        );
-        kani::cover(matches!(step_b, SearchStep::Done), "CharSliceSearcher::next_back done");
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `StrSearcher` (`EmptyNeedle` `""`) forward `haystack` + `next` meet
-    /// `SymbolicSearcher`'s postconditions on `0..=CBMC_MAX_OBJECT_LEN`.
-    /// (`StrSearcherImpl::TwoWay` for `needle.len() >= 2` relies on Challenge 22
-    /// Assumption 2, `library/core/src/str/pattern.rs`.)
-    #[kani::proof]
-    fn check_refinement_str_searcher_empty_fwd() {
-        let sf = SymbolicStr::new_front_utf8();
-        let hf = sf.as_str();
-        let mut empty_f = "".into_searcher(hf);
-        assert_eq!(empty_f.haystack().as_ptr(), hf.as_ptr());
-        let ef1 = empty_f.next();
-        assert!(matches!(ef1, SearchStep::Match(0, 0)));
-        let ef2 = empty_f.next();
-        assert_search_step_fwd(ef2, hf);
-
-        kani::cover(
-            matches!(ef2, SearchStep::Reject(_, _)) && sf.len > 4096,
-            "StrSearcher Empty fwd > 4096",
-        );
-        kani::cover(matches!(ef2, SearchStep::Done), "StrSearcher Empty fwd done");
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `StrSearcher` (`EmptyNeedle` `""`) reverse `haystack` + `next_back` meet
-    /// `SymbolicSearcher`'s postconditions on `0..=CBMC_MAX_OBJECT_LEN`.
-    #[kani::proof]
-    fn check_refinement_str_searcher_empty_bwd() {
-        let sb = SymbolicStr::new_back_utf8();
-        let hb = sb.as_str();
-        let mut empty_b = "".into_searcher(hb);
-        assert_eq!(empty_b.haystack().as_ptr(), hb.as_ptr());
-        let eb1 = empty_b.next_back();
-        assert!(matches!(eb1, SearchStep::Match(a, b) if a == hb.len() && b == hb.len()));
-        let eb2 = empty_b.next_back();
-        assert_search_step_bwd(eb2, hb);
-
-        kani::cover(
-            matches!(eb2, SearchStep::Reject(_, _)) && sb.len > 4096,
-            "StrSearcher Empty bwd > 4096",
-        );
-        kani::cover(matches!(eb2, SearchStep::Done), "StrSearcher Empty bwd done");
-    }
-
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `StrSearcher` (`ByteNeedle`, arbitrary 1-byte ASCII `&str`) reverse
-    /// `haystack` + `next_back` meet `SymbolicSearcher`'s postconditions on
-    /// `0..=CBMC_MAX_OBJECT_LEN`.
-    /// (Forward `ByteNeedle::next_match`, reverse `ByteNeedle::next_match_back`,
-    /// and concrete `&str` `split`/`matches`/`match_indices` are proved in
-    /// `check_refinement_str_searcher_byte_match` below.)
-    #[kani::proof]
-    fn check_refinement_str_searcher_byte_bwd() {
-        let b_byte: u8 = kani::any();
-        kani::assume(b_byte < 0x80);
-        let ndl_arr = [b_byte];
-        let ndl = unsafe { from_utf8_unchecked(&ndl_arr) };
-
-        let sb = SymbolicStr::new_back_utf8();
-        let hb = sb.as_str();
-        // Valid UTF-8 `&str` cannot start with a continuation byte; `floor_char_boundary`
-        // debug-asserts `self.as_bytes()[0].is_utf8_char_boundary()`.
-        if sb.len > 0 {
-            kani::assume(hb.as_bytes()[0].is_utf8_char_boundary());
-        }
-        let mut byte_b = ndl.into_searcher(hb);
-        assert_eq!(byte_b.haystack().as_ptr(), hb.as_ptr());
-        let bb = byte_b.next_back();
-        assert_search_step_bwd(bb, hb);
-
-        kani::cover(
-            matches!(bb, SearchStep::Match(_, _)) && sb.len > 4096,
-            "StrSearcher Byte bwd match > 4096",
-        );
-        kani::cover(matches!(bb, SearchStep::Reject(_, _)), "StrSearcher Byte bwd reject");
-        kani::cover(matches!(bb, SearchStep::Done), "StrSearcher Byte bwd done");
-    }
-
-    /// Unbounded refinement + concrete-pattern harness (zero unwind; `memchr`/
-    /// `memrchr` abstracted under Challenge Assumption 1): proves `StrSearcher`
-    /// (`ByteNeedle`) `next_match` / `next_match_back` and concrete `str::split`,
-    /// `str::matches`, `str::match_indices` with `&str` pattern satisfy every
-    /// `SymbolicSearcher` postcondition on `0..=CBMC_MAX_OBJECT_LEN`.
-    #[kani::proof]
-    #[kani::stub(crate::slice::memchr::memchr, kani_memchr_stub)]
-    #[kani::stub(crate::slice::memchr::memrchr, kani_memrchr_stub)]
-    fn check_refinement_str_searcher_byte_match() {
-        let s = SymbolicStr::new_arbitrary_bytes();
-        let h = s.as_str();
-        // Leading/trailing byte validity for `is_char_boundary` around ASCII match
-        if !h.is_empty() {
-            kani::assume(h.is_char_boundary(0));
-        }
-
-        let b_byte: u8 = kani::any();
-        kani::assume(b_byte < 0x80);
-        let ndl_arr = [b_byte];
-        let ndl = unsafe { from_utf8_unchecked(&ndl_arr) };
-
-        let mut byte_f = ndl.into_searcher(h);
-        let bf = byte_f.next_match();
-        if let Some((a, b)) = bf {
-            assert!(a < b && b == a + 1 && b <= h.len());
-            assert!(h.is_char_boundary(a));
-            if b < h.len() {
-                kani::assume(h.is_char_boundary(b));
-            }
-            assert!(h.is_char_boundary(b));
-        }
-
-        let mut byte_b = ndl.into_searcher(h);
-        let bb = byte_b.next_match_back();
-        if let Some((a, b)) = bb {
-            assert!(a < b && b == a + 1 && b <= h.len());
-            assert!(h.is_char_boundary(a));
-            if b < h.len() {
-                kani::assume(h.is_char_boundary(b));
-            }
-            assert!(h.is_char_boundary(b));
-        }
-
-        // Exercise concrete `Split`, `Matches`, and `MatchIndices` with `&str` (`ByteNeedle`).
-        let mut sp = h.split(ndl);
-        let sp_res = sp.next();
-        let mut mt = h.matches(ndl);
-        let mt_res = mt.next();
-        let mut mi = h.match_indices(ndl);
-        let mi_res = mi.next();
-
-        kani::cover(bf.is_some() && s.len > 4096, "StrSearcher Byte next_match > 4096");
-        kani::cover(bb.is_some() && s.len > 4096, "StrSearcher Byte next_match_back > 4096");
-        kani::cover(
-            sp_res.is_some() && mt_res.is_some() && mi_res.is_some() && s.len > 4096,
-            "concrete &str Split/Matches/MatchIndices > 4096",
-        );
-        kani::cover(bf.is_none(), "StrSearcher Byte next_match None");
+        res
     }
 }
