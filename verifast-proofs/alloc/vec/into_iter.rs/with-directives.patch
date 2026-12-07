@@ -9,7 +9,19 @@
      }},
  }
  
-@@ -427,7 +427,7 @@
+@@ -155,7 +155,10 @@
+         // struct and then overwriting &mut self.
+         // this creates less assembly
+         self.cap = 0;
+-        self.buf = RawVec::new().non_null();
++        {
++            let /*@~mut@*/ rv = RawVec::new();
++            self.buf = rv.non_null();
++        }
+         self.ptr = self.buf;
+         self.end = self.buf.as_ptr();
+ 
+@@ -427,7 +430,7 @@
      }
  
      #[inline]
@@ -18,7 +30,7 @@
          let step_size = self.len().min(n);
          let to_drop = self.ptr.as_ptr().cast_slice(step_size);
          if T::IS_ZST {
-@@ -494,7 +494,7 @@
+@@ -494,7 +497,7 @@
      #[inline]
      fn fold<B, F>(mut self, mut accum: B, mut f: F) -> B
      where
@@ -27,7 +39,7 @@
      {
          if T::IS_ZST {
              #[loop_invariant(kani_into_iter_zst_inv(
-@@ -548,7 +548,7 @@
+@@ -548,7 +551,7 @@
      fn try_fold<B, F, R>(&mut self, mut accum: B, mut f: F) -> R
      where
          Self: Sized,
@@ -36,7 +48,16 @@
          R: core::ops::Try<Output = B>,
      {
          if T::IS_ZST {
-@@ -680,7 +680,7 @@
+@@ -595,7 +598,7 @@
+ 
+     #[requires(i < self.len())]
+     #[cfg_attr(kani, kani::modifies(self))]
+-    unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> Self::Item
++    unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> T
+     where
+         Self: TrustedRandomAccessNoCoerce,
+     {
+@@ -680,7 +683,7 @@
      }
  
      #[inline]

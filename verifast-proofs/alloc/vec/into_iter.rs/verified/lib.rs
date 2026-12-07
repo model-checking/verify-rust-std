@@ -57,6 +57,102 @@ pub mod alloc {
     #[lang = "global_alloc_ty"]
     pub struct Global;
 
+    /*@
+    pred_ctor Global_val(l: *Global)(;) = *l |-> Global {};
+    pred <Global>.own(t, v) = true;
+    pred <Global>.share(k, t, l) = [_]frac_borrow(k, Global_val(l));
+    lem Global_drop()
+        req Global_own(?_t, ?_v);
+        ens true;
+    {
+        open Global_own(_t, _v);
+    }
+    lem Global_send(t1: thread_id_t)
+        req Global_own(?t0, ?v);
+        ens Global_own(t1, v);
+    {
+        open Global_own(t0, v);
+        close Global_own(t1, v);
+    }
+    lem Global_sync(t1: thread_id_t)
+        req [_]Global_share(?k, ?t0, ?l);
+        ens [_]Global_share(k, t1, l);
+    {
+        open Global_share(k, t0, l);
+        close Global_share(k, t1, l);
+        leak Global_share(k, t1, l);
+    }
+    lem Global_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *Global)
+        req lifetime_inclusion(k1, k) == true &*& [_]Global_share(k, t, l);
+        ens [_]Global_share(k1, t, l);
+    {
+        open Global_share(k, t, l);
+        frac_borrow_mono(k, k1, Global_val(l));
+        close Global_share(k1, t, l);
+        leak Global_share(k1, t, l);
+    }
+    lem Global_share_full(k: lifetime_t, t: thread_id_t, l: *Global)
+        req atomic_mask(MaskTop) &*& full_borrow(k, Global_full_borrow_content(t, l)) &*& [?q]lifetime_token(k);
+        ens atomic_mask(MaskTop) &*& [_]Global_share(k, t, l) &*& [q]lifetime_token(k);
+    {
+        let klong = open_full_borrow_strong_m(k, Global_full_borrow_content(t, l), q);
+        open Global_full_borrow_content(t, l)();
+        assert *l |-> ?v;
+        open Global_own(t, v);
+        close Global_val(l)();
+        {
+            pred Ctx() = true;
+            produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, Global_val(l), klong, Global_full_borrow_content(t, l))() {
+                open Ctx();
+                open Global_val(l)();
+                close Global_own(t, Global {});
+                close Global_full_borrow_content(t, l)();
+            } {
+                close Ctx();
+                close_full_borrow_strong_m(klong, Global_full_borrow_content(t, l), Global_val(l));
+                full_borrow_into_frac_m(klong, Global_val(l));
+                frac_borrow_mono(klong, k, Global_val(l));
+            }
+        }
+        close Global_share(k, t, l);
+        leak Global_share(k, t, l);
+    }
+    lem init_ref_Global(p: *Global)
+        req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]Global_share(?k, ?t, x) &*& [?q]lifetime_token(k);
+        ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]Global_share(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+    {
+        open Global_share(k, t, x);
+        let klong = open_frac_borrow_strong_m(k, Global_val(x), q);
+        open [?f]Global_val(x)();
+        init_ref_readonly(p, 1/2);
+        {
+            pred Ctx() = ref_readonly_end_token(p, x, f/2) &*& [f/2](*x |-> Global {}) &*& [1 - f/2]ref_initialized(p);
+            produce_lem_ptr_chunk frac_borrow_convert_strong(Ctx, scaledp(f/2, sep_(ref_initialized_(p), Global_val(p))), klong, f, Global_val(x))() {
+                open scaledp(f/2, sep_(ref_initialized_(p), Global_val(p)))();
+                open sep_(ref_initialized_(p), Global_val(p))();
+                open ref_initialized_::<Global>(p)();
+                open Global_val(p)();
+                open Ctx();
+                end_ref_readonly(p);
+                close [f]Global_val(x)();
+            } {
+                close Ctx();
+                close [f/2]ref_initialized_::<Global>(p)();
+                close [f/2]Global_val(p)();
+                close [f/2]sep_(ref_initialized_(p), Global_val(p))();
+                close scaledp(f/2, sep_(ref_initialized_(p), Global_val(p)))();
+                close_frac_borrow_strong_m();
+                full_borrow_mono(klong, k, scaledp(f/2, sep_(ref_initialized_(p), Global_val(p))));
+                full_borrow_into_frac_m(k, scaledp(f/2, sep_(ref_initialized_(p), Global_val(p))));
+                frac_borrow_implies_scaled(k, f/2, sep_(ref_initialized_(p), Global_val(p)));
+                frac_borrow_split(k, ref_initialized_(p), Global_val(p));
+            }
+        }
+        close Global_share(k, t, p);
+        leak Global_share(k, t, p);
+    }
+    @*/
+
     #[stable(feature = "rust1", since = "1.0.0")]
     unsafe impl Allocator for Global {
         fn allocate(&self, _layout: Layout) -> Result<NonNull<[u8]>, AllocError> { loop {} }
@@ -273,7 +369,38 @@ pub mod collections {
             _initialized: core::ops::Range<usize>,
             _cap: usize,
             _alloc: A,
-        ) -> Self { loop {} }
+        ) -> Self
+        /*@
+        req thread_token(?t) &*&
+            std::alloc::Allocator(t, _alloc, ?alloc_id) &*&
+            _ptr != 0 &*&
+            _ptr as usize % std::mem::align_of::<T>() == 0 &*&
+            pointer_within_limits(_ptr) == true &*&
+            0 <= _initialized.start &*&
+            _initialized.start <= _initialized.end &*&
+            _initialized.end <= _cap &*&
+            ((_initialized.start == 0 && _cap == 0) || _initialized.start < _cap) &*&
+            if std::mem::size_of::<T>() == 0 {
+                array_at_lft(alloc_id.lft, _ptr, _initialized.end - _initialized.start, ?elems) &*&
+                foreach(elems, own::<T>(t))
+            } else {
+                _cap * std::mem::size_of::<T>() <= isize::MAX &*&
+                (if _cap == 0 {
+                    true
+                } else {
+                    std::alloc::Layout::new::<T>().repeat(_cap) == some(pair(?allocLayout, ?stride)) &*&
+                    std::alloc::alloc_block_in(alloc_id, _ptr as *u8, allocLayout)
+                }) &*&
+                array_at_lft_(alloc_id.lft, _ptr, _initialized.start, _) &*&
+                array_at_lft(alloc_id.lft, _ptr + _initialized.start, _initialized.end - _initialized.start, ?elems) &*&
+                foreach(elems, own::<T>(t)) &*&
+                array_at_lft_(alloc_id.lft, _ptr + _initialized.end, _cap - _initialized.end, _)
+            };
+        @*/
+        //@ ens thread_token(t) &*& <VecDeque<T, A>>.own(t, result);
+        //@ on_unwind_ens false;
+        //@ assume_correct
+        { loop {} }
     }
 }
 

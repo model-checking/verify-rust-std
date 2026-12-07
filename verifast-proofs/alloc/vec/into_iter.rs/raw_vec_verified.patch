@@ -9,7 +9,31 @@
  
  #[cfg(test)]
  mod tests;
-@@ -1255,7 +1255,7 @@
+@@ -1078,7 +1078,22 @@
+     /// `RawVec` with capacity `usize::MAX`. Useful for implementing
+     /// delayed allocation.
+     #[must_use]
+-    pub(crate) const fn new() -> Self {
++    pub(crate) const fn new() -> Self
++    //@ req thread_token(?t);
++    /*@
++    ens thread_token(t) &*&
++        RawVec::<T, alloc::Global>(t, result, ?alloc_id, ?ptr, ?capacity) &*&
++        array_at_lft_(alloc_id.lft, ptr, capacity, _);
++    @*/
++    /*@
++    safety_proof {
++        let result = call();
++        close <RawVec<T, alloc::Global>>.own(_t, result);
++    }
++    @*/
++    {
++        //@ close <alloc::Global>.own(t, alloc::Global {});
++        //@ std::alloc::open_Allocator_own::<alloc::Global>(alloc::Global {});
+         Self::new_in(Global)
+     }
+ 
+@@ -1255,7 +1270,7 @@
      /// an allocator could overallocate and return a greater memory block than requested.
      pub(crate) unsafe fn into_box(mut self, len: usize) -> Box<[MaybeUninit<T>], A>
      //@ req thread_token(?t) &*& RawVec(t, self, ?alloc_id, ?ptr, ?capacity_) &*& array_at_lft_(alloc_id.lft, ptr as *T, len, ?vs) &*& if std::mem::size_of::<T>() == 0 { true } else { len == capacity_ };
@@ -18,7 +42,7 @@
      //@ on_unwind_ens thread_token(t);
      {
          //@ RawVec_inv2();
-@@ -1390,7 +1390,7 @@
+@@ -1390,7 +1405,7 @@
              alloc_block_in(alloc_id, ptr.as_ptr() as *u8, allocLayout)
          };
      @*/
@@ -27,7 +51,36 @@
      {
          // SAFETY: Precondition passed to the caller
          unsafe {
-@@ -1925,7 +1925,7 @@
+@@ -1442,8 +1457,26 @@
+     }
+ 
+     #[inline]
+-    pub(crate) const fn non_null(&self) -> NonNull<T> {
+-        self.inner.non_null()
++    pub(crate) const fn non_null(&self) -> NonNull<T>
++    //@ req [_]RawVec_share_(?k, ?t, self, ?alloc_id, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
++    //@ ens [q]lifetime_token(k) &*& result.as_ptr() == ptr;
++    /*@
++    safety_proof {
++        open <RawVec<T, A>>.share(?k, _t, self);
++        let result = call();
++        std::ptr::close_NonNull_own::<T>(_t, result);
++    }
++    @*/
++    {
++        //@ open RawVec_share_(k, t, self, alloc_id, ptr, capacity);
++        //@ let inner_ref = precreate_ref(&(*self).inner);
++        //@ init_ref_RawVecInner_(inner_ref);
++        //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
++        //@ open [?f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
++        let r = self.inner.non_null();
++        //@ close [f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
++        //@ close_frac_borrow(f, ref_initialized_(inner_ref));
++        r
+     }
+ 
+     /// Gets the capacity of the allocation.
+@@ -1925,7 +1958,7 @@
              Err(_) => {
                  //@ leak <TryReserveError>.own(_, _);
                  //@ std::alloc::Allocator_to_own(alloc);
@@ -36,7 +89,7 @@
                  return Err(CapacityOverflow.into())
              },
          };
-@@ -1991,7 +1991,7 @@
+@@ -1991,7 +2024,7 @@
                  let err1 = AllocError { layout, non_exhaustive: () };
                  //@ std::alloc::close_Layout_own(currentThread, layout);
                  //@ close_tuple_0_own(currentThread);
@@ -45,7 +98,7 @@
                  return Err(err1.into())
              }
          };
-@@ -2080,14 +2080,14 @@
+@@ -2080,14 +2113,14 @@
          if elem_layout.size() == 0 {
              // Since we return a capacity of `usize::MAX` when `elem_size` is
              // 0, getting to here necessarily means the `RawVec` is overfull.
@@ -63,7 +116,7 @@
  
          //@ open_points_to(self);
          //@ std::num::niche_types::UsizeNoHighBit_inv(self0.cap);
-@@ -2281,7 +2281,7 @@
+@@ -2281,7 +2314,7 @@
                  let e = AllocError { layout: *new_layout_ref, non_exhaustive: () };
                  //@ std::alloc::close_Layout_own(t, new_layout);
                  //@ close_tuple_0_own(t);
@@ -72,7 +125,7 @@
                  Err(e.into())
              }
          }
-@@ -2944,13 +2944,13 @@
+@@ -2944,13 +2977,13 @@
              // Since we return a capacity of `usize::MAX` when the type size is
              // 0, getting to here necessarily means the `RawVec` is overfull.
              let e = CapacityOverflow;
@@ -89,7 +142,7 @@
  
          //@ let k = begin_lifetime();
          //@ open RawVecInner(t, self0, elem_layout, alloc_id, ptr0, capacity0);
-@@ -3183,7 +3183,7 @@
+@@ -3183,7 +3216,7 @@
                          let e = AllocError { layout: *new_layout_ref, non_exhaustive: () };
                          //@ std::alloc::close_Layout_own(t, new_layout);
                          //@ close_tuple_0_own(t);
@@ -98,7 +151,7 @@
                          Err(e)
                      }
                  }?
-@@ -3313,7 +3313,7 @@
+@@ -3313,7 +3346,7 @@
          }
          Err(err) => {
              let e = CapacityOverflow;

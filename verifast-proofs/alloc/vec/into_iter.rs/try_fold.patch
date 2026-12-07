@@ -1,11 +1,9 @@
 --- verified/into_iter.rs
 +++ verified_try_fold/into_iter.rs
-@@ -1009,6 +1009,49 @@
- //@ assume_correct
- {
+@@ -1406,6 +1406,49 @@
      f(accum, item)
-+}
-+
+ }
+ 
 +fn call_try_fn__VeriFast_wrapper<B, T, R, F: FnMut(B, T) -> R>(f: &mut F, accum: B, item: T) -> R
 +//@ req thread_token(?t) &*& *f |-> ?f0 &*& <F>.own(t, f0) &*& <B>.own(t, accum) &*& <T>.own(t, item);
 +//@ ens thread_token(t) &*& *f |-> ?f1 &*& <F>.own(t, f1) &*& <R>.own(t, result);
@@ -47,10 +45,12 @@
 +//@ assume_correct
 +{
 +    R::from_output(b)
- }
- 
++}
++
  fn const_ptr_addr__VeriFast_wrapper<T>(p: *const T) -> usize
-@@ -1913,7 +1956,10 @@
+ //@ req true;
+ //@ ens result == p as usize;
+@@ -2788,7 +2831,10 @@
          Self: Sized,
          F: FnMut(B, T) -> R,
          R: core::ops::Try<Output = B>,
@@ -61,7 +61,7 @@
          if T::IS_ZST {
              #[loop_invariant(kani_into_iter_zst_inv(
                  self.ptr,
-@@ -1925,12 +1971,47 @@
+@@ -2800,12 +2846,47 @@
                  on_entry(self.cap),
                  on_entry(self.end),
              ))]
@@ -113,7 +113,7 @@
              }
          } else {
              // SAFETY: `self.end` can only be null if `T` is a ZST.
-@@ -1944,16 +2025,68 @@
+@@ -2819,16 +2900,68 @@
                  on_entry(self.cap),
                  on_entry(self.end),
              ))]

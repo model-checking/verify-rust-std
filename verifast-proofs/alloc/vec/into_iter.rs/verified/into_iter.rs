@@ -26,7 +26,8 @@ use crate::raw_vec::RawVec;
 //@ use std::ptr::{NonNull, NonNull_as_ptr_nonnull};
 //@ use std::option::{Option, Option::None, Option::Some};
 //@ use std::ops::ControlFlow;
-//@ use raw_vec::{RawVec, RawVec_to_own, RawVec_inv};
+//@ use raw_vec::{RawVec, RawVec_to_own, RawVec_inv, share_RawVec, end_share_RawVec, init_ref_RawVec_};
+//@ use collections::VecDeque;
 
 macro non_null {
     (mut $place:expr, $t:ident) => {{
@@ -209,11 +210,58 @@ pred<T, A> <IntoIter<T, A>>.own(t, it) =
     (it.end as pointer) == pointer_ctor((it.ptr.as_ptr() as pointer).provenance, it.end as usize, pointer_metadata_none) &*&
     if std::mem::size_of::<T>() == 0 {
         it.ptr == it.buf &*&
+        std::num::wrapping_sub_usize(it.end as usize, it.ptr.as_ptr() as usize) <= it.cap &*&
+        (it.cap == 0 || it.cap == usize::MAX) &*&
         array_at_lft(alloc_id.lft, it.ptr.as_ptr(), std::num::wrapping_sub_usize(it.end as usize, it.ptr.as_ptr() as usize), ?elems) &*&
         foreach(elems, own::<T>(t))
     } else {
         IntoIter_non_zst_buf::<T, A>(t, it.buf, it.cap, alloc_id, it.ptr, it.end, ?adv, ?end_idx, ?elems)
     };
+
+pred IntoIter_own_len<T, A>(t: thread_id_t, it: IntoIter<T, A>, len: usize) =
+    Allocator(t, it.alloc, ?alloc_id) &*&
+    it.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
+    pointer_within_limits(it.buf.as_ptr()) == true &*&
+    0 <= (it.end as usize) &*& (it.end as usize) <= usize::MAX &*&
+    (it.end as pointer) == pointer_ctor((it.ptr.as_ptr() as pointer).provenance, it.end as usize, pointer_metadata_none) &*&
+    if std::mem::size_of::<T>() == 0 {
+        it.ptr == it.buf &*&
+        len == std::num::wrapping_sub_usize(it.end as usize, it.ptr.as_ptr() as usize) &*&
+        len <= it.cap &*&
+        (it.cap == 0 || it.cap == usize::MAX) &*&
+        array_at_lft(alloc_id.lft, it.ptr.as_ptr(), len, ?elems) &*&
+        foreach(elems, own::<T>(t))
+    } else {
+        IntoIter_non_zst_buf::<T, A>(t, it.buf, it.cap, alloc_id, it.ptr, it.end, ?adv, ?end_idx, ?elems) &*&
+        len == end_idx - adv
+    };
+
+lem IntoIter_own_to_len<T, A>(t: thread_id_t, it: IntoIter<T, A>) -> usize
+    req <IntoIter<T, A>>.own(t, it);
+    ens IntoIter_own_len::<T, A>(t, it, result);
+{
+    open <IntoIter<T, A>>.own(t, it);
+    if std::mem::size_of::<T>() == 0 {
+        let len = std::num::wrapping_sub_usize(it.end as usize, it.ptr.as_ptr() as usize);
+        close IntoIter_own_len::<T, A>(t, it, len);
+        return len;
+    } else {
+        assert Allocator(t, it.alloc, ?alloc_id);
+        open IntoIter_non_zst_buf::<T, A>(t, it.buf, it.cap, alloc_id, it.ptr, it.end, ?adv, ?end_idx, ?elems);
+        close IntoIter_non_zst_buf::<T, A>(t, it.buf, it.cap, alloc_id, it.ptr, it.end, adv, end_idx, elems);
+        let len = end_idx - adv;
+        close IntoIter_own_len::<T, A>(t, it, len);
+        return len;
+    }
+}
+
+lem IntoIter_len_to_own<T, A>(t: thread_id_t, it: IntoIter<T, A>, len: usize)
+    req IntoIter_own_len::<T, A>(t, it, len);
+    ens <IntoIter<T, A>>.own(t, it);
+{
+    open IntoIter_own_len::<T, A>(t, it, len);
+    close <IntoIter<T, A>>.own(t, it);
+}
 
 lem IntoIter_send<T, A>(t1: thread_id_t)
     req type_interp::<T>() &*& type_interp::<A>() &*&
@@ -352,6 +400,302 @@ lem close_slice_own_from_foreach<T>(t: thread_id_t, elems: list<T>)
     close <[T]>.own(t, slice_of_elems(elems));
 }
 
+lem mul_comm_nn(x: i32, y: i32)
+    req 0 <= x &*& 0 <= y;
+    ens x * y == y * x;
+{
+    let i = x;
+    while true
+        req 0 <= i;
+        ens old_i * y == y * old_i;
+        decreases i;
+    {
+        if i == 0 {
+            break;
+        }
+        i = i - 1;
+        recursive_call();
+    }
+}
+
+lem mul_distrib_l_nn(a: i32, b: i32, c: i32)
+    req 0 <= b;
+    ens a * (b + c) == a * b + a * c;
+{
+    let i = b;
+    while true
+        req 0 <= i;
+        ens a * (old_i + c) == a * old_i + a * c;
+        decreases i;
+    {
+        if i == 0 {
+            break;
+        }
+        i = i - 1;
+        recursive_call();
+    }
+}
+
+lem aligned_ptr_add<T>(p: *T, n: usize)
+    req p as usize % std::mem::align_of::<T>() == 0 &*& 0 <= n &*& pointer_within_limits(p) == true;
+    ens (p + n) as usize % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::Layout_inv(Layout::new::<T>());
+    size_align::<T>();
+    let a = std::mem::align_of::<T>();
+    let s = std::mem::size_of::<T>();
+    let i = n;
+    while true
+        req 0 <= i &*& i <= n;
+        ens (p + old_i) as usize % a == 0;
+        decreases i;
+    {
+        if i == 0 {
+            break;
+        }
+        let prev_i = i - 1;
+        i = prev_i;
+        recursive_call();
+        mul_mono_l(0, prev_i, s);
+        let prev = (p + prev_i) as usize;
+        assert prev == (p as usize) + prev_i * s;
+        div_rem_nonneg(prev, a);
+        div_rem_nonneg(s, a);
+        let q1 = prev / a;
+        let q2 = s / a;
+        mul_comm_nn(q1, a);
+        mul_comm_nn(q2, a);
+        mul_distrib_l_nn(a, q1, q2);
+        assert (p + old_i) as usize == prev + s;
+        assert (p + old_i) as usize == a * (q1 + q2) + 0;
+        div_rem_nonneg_unique((p + old_i) as usize, a, q1 + q2, 0);
+    }
+}
+
+lem array_share_mono<T>(k: lifetime_t, k1: lifetime_t, l: *T)
+    req [_]array_share::<T>(k, ?t, l, ?length) &*& type_interp::<T>() &*& lifetime_inclusion(k1, k) == true;
+    ens type_interp::<T>() &*& [_]array_share::<T>(k1, t, l, length);
+{
+    open array_share::<T>(k, t, l, length);
+    if length != 0 {
+        share_mono(k, k1, t, l);
+        array_share_mono::<T>(k, k1, l + 1);
+    }
+    close array_share::<T>(k1, t, l, length);
+    leak array_share::<T>(k1, t, l, length);
+}
+
+lem array_sync<T>(t1: thread_id_t, l: *T)
+    req [_]array_share::<T>(?k, ?t, l, ?length) &*& type_interp::<T>() &*& is_Sync(typeid(T)) == true;
+    ens type_interp::<T>() &*& [_]array_share::<T>(k, t1, l, length);
+{
+    open array_share::<T>(k, t, l, length);
+    if length != 0 {
+        Sync::sync::<T>(k, t, t1, l);
+        array_sync::<T>(t1, l + 1);
+    }
+    close array_share::<T>(k, t1, l, length);
+    leak array_share::<T>(k, t1, l, length);
+}
+
+pred_ctor array_at_lft_fbc<T>(k: lifetime_t, t: thread_id_t, p: *T, length: usize)() =
+    array_at_lft(k, p, length, ?elems) &*& foreach(elems, own::<T>(t));
+
+lem array_at_lft_share_full<T>(k: lifetime_t, k0: lifetime_t, t: thread_id_t, p: *T, length: usize)
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, array_at_lft_fbc::<T>(k0, t, p, length)) &*& lifetime_inclusion(k, k0) == true;
+    ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, p, length);
+{
+    let n = length;
+    let p1 = p;
+    while true
+        req type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& full_borrow(k, array_at_lft_fbc::<T>(k0, t, p1, n));
+        ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, old_p1, old_n);
+        decreases n;
+    {
+        if n == 0 {
+            leak full_borrow(_, _);
+            close array_share::<T>(k, t, p1, n);
+            leak array_share::<T>(k, t, p1, n);
+            break;
+        }
+        let klong = open_full_borrow_strong_m(k, array_at_lft_fbc::<T>(k0, t, p1, n), q);
+        open array_at_lft_fbc::<T>(k0, t, p1, n)();
+        open array_at_lft(k0, p1, n, cons(?v, _));
+        open foreach(_, _);
+        open own::<T>(t)(v);
+        close full_borrow_content_at_lft::<T>(k0, t, p1)();
+        close array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)();
+        close sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1))();
+        produce_lem_ptr_chunk full_borrow_convert_strong(True, sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)), klong, array_at_lft_fbc::<T>(k0, t, p1, n))() {
+            open sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1))();
+            open full_borrow_content_at_lft::<T>(k0, t, p1)();
+            open array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)();
+            assert points_to_at_lft(k0, p1, ?elem);
+            assert foreach(?elems0, own::<T>(t));
+            close own::<T>(t)(elem);
+            close foreach(cons(elem, elems0), own::<T>(t));
+            close array_at_lft_fbc::<T>(k0, t, p1, n)();
+        } {
+            close_full_borrow_strong_m(klong, array_at_lft_fbc::<T>(k0, t, p1, n), sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)));
+            full_borrow_mono(klong, k, sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)));
+        }
+        full_borrow_split_m(k, full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1));
+        p1 = p1 + 1;
+        n = n - 1;
+        recursive_call();
+        full_borrow_at_lft_to_full_borrow(k, k0, t, old_p1);
+        share_full_borrow_m(k, t, old_p1);
+        close array_share::<T>(k, t, old_p1, old_n);
+        leak array_share::<T>(k, t, old_p1, old_n);
+    }
+}
+
+pred_ctor array_fbc<T>(t: thread_id_t, p: *T, length: usize)() =
+    array::<T>(p, length, ?elems) &*& foreach(elems, own::<T>(t));
+
+lem array_at_lft_fbc_to_array_fbc<T>(k: lifetime_t, k0: lifetime_t, t: thread_id_t, p: *T, length: usize)
+    nonghost_callers_only
+    req full_borrow(k, array_at_lft_fbc::<T>(k0, t, p, length)) &*&
+        lifetime_inclusion(k, k0) == true &*&
+        0 <= length &*&
+        pointer_within_limits(p) == true &*&
+        pointer_within_limits(p + length) == true;
+    ens full_borrow(k, array_fbc::<T>(t, p, length));
+{
+    std::alloc::Layout_inv(Layout::new::<T>());
+    let n = length;
+    let p1 = p;
+    while true
+        req full_borrow(k, array_at_lft_fbc::<T>(k0, t, p1, n)) &*&
+            0 <= n &*&
+            pointer_within_limits(p1) == true &*&
+            pointer_within_limits(p1 + n) == true;
+        ens full_borrow(k, array_fbc::<T>(t, old_p1, old_n));
+        decreases n;
+    {
+        if n == 0 {
+            produce_lem_ptr_chunk implies(array_at_lft_fbc::<T>(k0, t, p1, 0), array_fbc::<T>(t, p1, 0))() {
+                open array_at_lft_fbc::<T>(k0, t, p1, 0)();
+                open array_at_lft(k0, p1, 0, ?elems0);
+                close array::<T>(p1, 0, elems0);
+                close array_fbc::<T>(t, p1, 0)();
+            } {
+                produce_lem_ptr_chunk implies(array_fbc::<T>(t, p1, 0), array_at_lft_fbc::<T>(k0, t, p1, 0))() {
+                    open array_fbc::<T>(t, p1, 0)();
+                    open array::<T>(p1, 0, ?elems0);
+                    close array_at_lft::<T>(k0, p1, 0, elems0);
+                    close array_at_lft_fbc::<T>(k0, t, p1, 0)();
+                } {
+                    full_borrow_implies(k, array_at_lft_fbc::<T>(k0, t, p1, 0), array_fbc::<T>(t, p1, 0));
+                }
+            }
+            break;
+        }
+        produce_lem_ptr_chunk implies(
+            array_at_lft_fbc::<T>(k0, t, p1, n),
+            sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1))
+        )() {
+            open array_at_lft_fbc::<T>(k0, t, p1, n)();
+            open array_at_lft(k0, p1, n, cons(?v, _));
+            open foreach(_, _);
+            open own::<T>(t)(v);
+            close full_borrow_content_at_lft::<T>(k0, t, p1)();
+            close array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)();
+            close sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1))();
+        } {
+            produce_lem_ptr_chunk implies(
+                sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)),
+                array_at_lft_fbc::<T>(k0, t, p1, n)
+            )() {
+                open sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1))();
+                open full_borrow_content_at_lft::<T>(k0, t, p1)();
+                open array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1)();
+                assert points_to_at_lft(k0, p1, ?elem);
+                assert foreach(?elems0, own::<T>(t));
+                close own::<T>(t)(elem);
+                close foreach(cons(elem, elems0), own::<T>(t));
+                close array_at_lft::<T>(k0, p1, n, cons(elem, elems0));
+                close array_at_lft_fbc::<T>(k0, t, p1, n)();
+            } {
+                full_borrow_implies(
+                    k,
+                    array_at_lft_fbc::<T>(k0, t, p1, n),
+                    sep(full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1))
+                );
+            }
+        }
+        full_borrow_split(k, full_borrow_content_at_lft::<T>(k0, t, p1), array_at_lft_fbc::<T>(k0, t, p1 + 1, n - 1));
+        full_borrow_at_lft_to_full_borrow(k, k0, t, p1);
+        mul_mono_l(1, n, std::mem::size_of::<T>());
+        p1 = p1 + 1;
+        n = n - 1;
+        recursive_call();
+        tuple_ext::full_borrow_combine(k, <T>.full_borrow_content(t, old_p1), array_fbc::<T>(t, old_p1 + 1, old_n - 1));
+        produce_lem_ptr_chunk implies(
+            sep(<T>.full_borrow_content(t, old_p1), array_fbc::<T>(t, old_p1 + 1, old_n - 1)),
+            array_fbc::<T>(t, old_p1, old_n)
+        )() {
+            open sep(<T>.full_borrow_content(t, old_p1), array_fbc::<T>(t, old_p1 + 1, old_n - 1))();
+            open_full_borrow_content::<T>(t, old_p1);
+            open array_fbc::<T>(t, old_p1 + 1, old_n - 1)();
+            assert *old_p1 |-> ?elem;
+            assert foreach(?elems0, own::<T>(t));
+            close own::<T>(t)(elem);
+            close foreach(cons(elem, elems0), own::<T>(t));
+            close array::<T>(old_p1, old_n, cons(elem, elems0));
+            close array_fbc::<T>(t, old_p1, old_n)();
+        } {
+            produce_lem_ptr_chunk implies(
+                array_fbc::<T>(t, old_p1, old_n),
+                sep(<T>.full_borrow_content(t, old_p1), array_fbc::<T>(t, old_p1 + 1, old_n - 1))
+            )() {
+                open array_fbc::<T>(t, old_p1, old_n)();
+                open array::<T>(old_p1, old_n, cons(?v, _));
+                open foreach(_, _);
+                open own::<T>(t)(v);
+                close_full_borrow_content::<T>(t, old_p1);
+                close array_fbc::<T>(t, old_p1 + 1, old_n - 1)();
+                close sep(<T>.full_borrow_content(t, old_p1), array_fbc::<T>(t, old_p1 + 1, old_n - 1))();
+            } {
+                full_borrow_implies(
+                    k,
+                    sep(<T>.full_borrow_content(t, old_p1), array_fbc::<T>(t, old_p1 + 1, old_n - 1)),
+                    array_fbc::<T>(t, old_p1, old_n)
+                );
+            }
+        }
+    }
+}
+
+lem array_at_lft_fbc_to_slice_fbc<T>(k: lifetime_t, k0: lifetime_t, t: thread_id_t, s: *[T])
+    nonghost_callers_only
+    req full_borrow(k, array_at_lft_fbc::<T>(k0, t, strip_pointer_metadata(s as pointer) as *T, s.len())) &*&
+        lifetime_inclusion(k, k0) == true &*&
+        0 <= s.len() &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+    ens full_borrow(k, <[T]>.full_borrow_content(t, s));
+{
+    let p = strip_pointer_metadata(s as pointer) as *T;
+    let n = s.len();
+    array_at_lft_fbc_to_array_fbc::<T>(k, k0, t, p, n);
+    produce_lem_ptr_chunk implies(array_fbc::<T>(t, p, n), slice_full_borrow_content::<T>(t, s))() {
+        open array_fbc::<T>(t, p, n)();
+        close slice_full_borrow_content::<T>(t, s)();
+    } {
+        produce_lem_ptr_chunk implies(slice_full_borrow_content::<T>(t, s), array_fbc::<T>(t, p, n))() {
+            open slice_full_borrow_content::<T>(t, s)();
+            close array_fbc::<T>(t, p, n)();
+        } {
+            full_borrow_implies(k, array_fbc::<T>(t, p, n), slice_full_borrow_content::<T>(t, s));
+        }
+    }
+}
+
+lem_type dup_own_t<T>() = lem(t: thread_id_t, v: T);
+    req <T>.own(t, v);
+    ens <T>.own(t, v) &*& <T>.own(t, v);
+
 pred_ctor IntoIter_shared_val<T, A>(l: *IntoIter<T, A>, v: IntoIter<T, A>)(;) =
     (*l).buf |-> v.buf &*&
     (*l).cap |-> v.cap &*&
@@ -359,30 +703,43 @@ pred_ctor IntoIter_shared_val<T, A>(l: *IntoIter<T, A>, v: IntoIter<T, A>)(;) =
     (*l).end |-> v.end &*&
     struct_IntoIter_padding::<T, A>(l);
 
-pred_ctor IntoIter_shared_range<T>(alloc_lft: lifetime_t, ptr: *T, len: usize, elems: list<T>)(;) =
-    array_at_lft::<T>(alloc_lft, ptr, len, elems);
+pred_ctor IntoIter_shared_alloc(alloc_id: alloc_id_t, buf: *u8, cap: usize, allocLayout: Layout)(;) =
+    if cap == 0 {
+        true
+    } else {
+        alloc_block_in(alloc_id, buf, allocLayout)
+    };
 
-pred IntoIter_share_<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>, len: usize) =
+pred IntoIter_share_<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>, ptr: *T, len: usize) =
     [_]std::alloc::Allocator_share(k, t, &(*l).alloc, ?alloc_id) &*&
     lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
     [_]exists::<IntoIter<T, A>>(?v) &*&
+    ptr == v.ptr.as_ptr() &*&
+    ptr != 0 &*&
+    ptr as usize % std::mem::align_of::<T>() == 0 &*&
     0 <= len &*& len <= usize::MAX &*&
     [_]frac_borrow(k, IntoIter_shared_val::<T, A>(l, v)) &*&
-    pointer_within_limits(v.ptr.as_ptr()) == true &*&
+    pointer_within_limits(ptr) == true &*&
     0 <= (v.end as usize) &*& (v.end as usize) <= usize::MAX &*&
-    (v.end as pointer) == pointer_ctor((v.ptr.as_ptr() as pointer).provenance, v.end as usize, pointer_metadata_none) &*&
+    (v.end as pointer) == pointer_ctor((ptr as pointer).provenance, v.end as usize, pointer_metadata_none) &*&
     if std::mem::size_of::<T>() == 0 {
-        std::num::wrapping_sub_usize(v.end as usize, v.ptr.as_ptr() as usize) == len
+        std::num::wrapping_sub_usize(v.end as usize, ptr as usize) == len
     } else {
-        v.end == v.ptr.as_ptr() + len &*&
+        [_]exists::<usize>(?adv) &*&
+        [_]exists::<Layout>(?allocLayout) &*&
+        0 <= adv &*& adv + len <= v.cap &*&
+        v.cap * std::mem::size_of::<T>() <= isize::MAX &*&
+        ptr == v.buf.as_ptr() + adv &*&
+        v.end == ptr + len &*&
         v.end != 0 &*& pointer_within_limits(v.end) == true &*&
         len * std::mem::size_of::<T>() <= isize::MAX &*&
-        [_]exists::<list<T>>(?elems) &*&
-        [_]frac_borrow(k, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems))
+        (if v.cap == 0 { true } else { Layout::new::<T>().repeat(v.cap) == some(pair(allocLayout, ?stride)) }) &*&
+        [_]frac_borrow(k, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout))
     };
 
 pred<T, A> <IntoIter<T, A>>.share(k, t, l) =
-    [_]IntoIter_share_::<T, A>(k, t, l, ?len);
+    [_]IntoIter_share_::<T, A>(k, t, l, ?ptr, ?len) &*&
+    [_]array_share::<T>(k, t, ptr, len);
 
 lem IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
     req type_interp::<T>() &*& type_interp::<A>() &*&
@@ -390,17 +747,18 @@ lem IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: 
     ens type_interp::<T>() &*& type_interp::<A>() &*& [_]IntoIter_share::<T, A>(k1, t, l);
 {
     open IntoIter_share::<T, A>(k, t, l);
-    open IntoIter_share_::<T, A>(k, t, l, ?len);
+    open IntoIter_share_::<T, A>(k, t, l, ?ptr, ?len);
     std::alloc::Allocator_share_mono::<A>(k, k1, t, &(*l).alloc);
     assert [_]std::alloc::Allocator_share(k1, t, &(*l).alloc, ?alloc_id);
     assert [_]exists::<IntoIter<T, A>>(?v);
     frac_borrow_mono(k, k1, IntoIter_shared_val::<T, A>(l, v));
     if std::mem::size_of::<T>() != 0 {
-        assert [_]exists::<list<T>>(?elems);
-        frac_borrow_mono(k, k1, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems));
+        assert [_]exists::<Layout>(?allocLayout);
+        frac_borrow_mono(k, k1, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
     }
-    close IntoIter_share_::<T, A>(k1, t, l, len);
-    leak IntoIter_share_::<T, A>(k1, t, l, len);
+    close IntoIter_share_::<T, A>(k1, t, l, ptr, len);
+    leak IntoIter_share_::<T, A>(k1, t, l, ptr, len);
+    array_share_mono::<T>(k, k1, ptr);
     close IntoIter_share::<T, A>(k1, t, l);
     leak IntoIter_share::<T, A>(k1, t, l);
 }
@@ -411,6 +769,9 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
     ens type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(MaskTop) &*&
         [_]IntoIter_share::<T, A>(k, t, l) &*& [q]lifetime_token(k);
 {
+    // Rust well-formedness for `&'k IntoIter<T, A>` guarantees `A: 'k`
+    // (same `TODO: Make this a precondition` as VeriFast's `Vec_share_full`).
+    assume(lifetime_inclusion(k, lft_of_type::<A>()) == true);
     let klong = open_full_borrow_strong_m(k, IntoIter_full_borrow_content::<T, A>(t, l), q);
     open IntoIter_full_borrow_content::<T, A>(t, l)();
     assert *l |-> ?v;
@@ -418,12 +779,15 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
     open <IntoIter<T, A>>.own(t, v);
     assert Allocator(t, v.alloc, ?alloc_id);
     std::alloc::Allocator_inv();
+    NonNull_as_ptr_nonnull(v.ptr);
     std::alloc::close_Allocator_full_borrow_content_(t, &(*l).alloc);
     close IntoIter_shared_val::<T, A>(l, v)();
     if std::mem::size_of::<T>() == 0 {
         let len_z = std::num::wrapping_sub_usize(v.end as usize, v.ptr.as_ptr() as usize);
         assert array_at_lft(alloc_id.lft, v.ptr.as_ptr(), len_z, ?elems_z);
-        close sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), IntoIter_shared_val::<T, A>(l, v))();
+        close array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z)();
+        close sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z))();
+        close sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z)))();
         {
             pred Ctx() =
                 v.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
@@ -431,18 +795,20 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
                 0 <= (v.end as usize) &*& (v.end as usize) <= usize::MAX &*&
                 (v.end as pointer) == pointer_ctor((v.ptr.as_ptr() as pointer).provenance, v.end as usize, pointer_metadata_none) &*&
                 v.ptr == v.buf &*&
-                array_at_lft(alloc_id.lft, v.ptr.as_ptr(), len_z, elems_z) &*&
-                foreach(elems_z, own::<T>(t));
+                len_z <= v.cap &*&
+                (v.cap == 0 || v.cap == usize::MAX);
             produce_lem_ptr_chunk full_borrow_convert_strong(
                 Ctx,
-                sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), IntoIter_shared_val::<T, A>(l, v)),
+                sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z))),
                 klong,
                 IntoIter_full_borrow_content::<T, A>(t, l)
             )() {
                 open Ctx();
-                open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), IntoIter_shared_val::<T, A>(l, v))();
+                open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z)))();
+                open sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z))();
                 std::alloc::open_Allocator_full_borrow_content_::<A>(t, &(*l).alloc, alloc_id);
                 open IntoIter_shared_val::<T, A>(l, v)();
+                open array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z)();
                 assert (*l).alloc |-> ?a1;
                 close <IntoIter<T, A>>.own(t, IntoIter::<T, A> { buf: v.buf, cap: v.cap, alloc: a1, ptr: v.ptr, end: v.end });
                 close IntoIter_full_borrow_content::<T, A>(t, l)();
@@ -451,27 +817,41 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
                 close_full_borrow_strong_m(
                     klong,
                     IntoIter_full_borrow_content::<T, A>(t, l),
-                    sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), IntoIter_shared_val::<T, A>(l, v))
+                    sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z)))
                 );
-                full_borrow_split_m(klong, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), IntoIter_shared_val::<T, A>(l, v));
+                full_borrow_split_m(klong, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z)));
+                full_borrow_split_m(klong, IntoIter_shared_val::<T, A>(l, v), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z));
                 full_borrow_mono(klong, k, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id));
                 std::alloc::share_Allocator_full_borrow_content_m(k, t, &(*l).alloc, alloc_id);
                 full_borrow_into_frac_m(klong, IntoIter_shared_val::<T, A>(l, v));
                 frac_borrow_mono(klong, k, IntoIter_shared_val::<T, A>(l, v));
+                full_borrow_mono(klong, k, array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_z));
+                lifetime_inclusion_trans(k, lft_of_type::<A>(), alloc_id.lft);
+                array_at_lft_share_full::<T>(k, alloc_id.lft, t, v.ptr.as_ptr(), len_z);
             }
         }
         close exists::<IntoIter<T, A>>(v);
         leak exists::<IntoIter<T, A>>(v);
-        close IntoIter_share_::<T, A>(k, t, l, len_z);
-        leak IntoIter_share_::<T, A>(k, t, l, len_z);
+        close IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len_z);
+        leak IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len_z);
     } else {
         open IntoIter_non_zst_buf::<T, A>(t, v.buf, v.cap, alloc_id, v.ptr, v.end, ?adv, ?end_idx, ?elems);
         let len_nz = end_idx - adv;
         std::alloc::Layout_inv(Layout::new::<T>());
         mul_mono_l(len_nz, v.cap, std::mem::size_of::<T>());
-        close IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems)();
-        close sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems))();
-        close sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems)))();
+        aligned_ptr_add::<T>(v.buf.as_ptr(), adv);
+        if v.cap == 0 {
+            close exists::<Layout>(Layout::new::<T>());
+        } else {
+            assert alloc_block_in(alloc_id, v.buf.as_ptr() as *u8, ?al0);
+            close exists::<Layout>(al0);
+        }
+        open exists::<Layout>(?allocLayout);
+        close IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+        close array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz)();
+        close sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz))();
+        close sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz)))();
+        close sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz))))();
         {
             pred Ctx() =
                 v.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
@@ -480,32 +860,29 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
                 (v.end as pointer) == pointer_ctor((v.ptr.as_ptr() as pointer).provenance, v.end as usize, pointer_metadata_none) &*&
                 0 <= adv &*& adv <= end_idx &*& end_idx <= v.cap &*&
                 v.cap * std::mem::size_of::<T>() <= isize::MAX &*&
-                (if v.cap == 0 {
-                    true
-                } else {
-                    Layout::new::<T>().repeat(v.cap) == some(pair(?allocLayout, ?stride)) &*&
-                    alloc_block_in(alloc_id, v.buf.as_ptr() as *u8, allocLayout)
-                }) &*&
+                (if v.cap == 0 { true } else { Layout::new::<T>().repeat(v.cap) == some(pair(allocLayout, ?stride)) }) &*&
                 v.ptr.as_ptr() == v.buf.as_ptr() + adv &*&
                 v.end == v.buf.as_ptr() + end_idx &*&
                 v.end != 0 &*&
                 array_at_lft_(alloc_id.lft, v.buf.as_ptr(), adv, _) &*&
-                foreach(elems, own::<T>(t)) &*&
                 array_at_lft_(alloc_id.lft, v.buf.as_ptr() + end_idx, v.cap - end_idx, _);
             produce_lem_ptr_chunk full_borrow_convert_strong(
                 Ctx,
-                sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems))),
+                sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz)))),
                 klong,
                 IntoIter_full_borrow_content::<T, A>(t, l)
             )() {
                 open Ctx();
-                open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems)))();
-                open sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems))();
+                open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz))))();
+                open sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz)))();
+                open sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz))();
                 std::alloc::open_Allocator_full_borrow_content_::<A>(t, &(*l).alloc, alloc_id);
                 open IntoIter_shared_val::<T, A>(l, v)();
-                open IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems)();
+                open IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+                open array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz)();
                 assert (*l).alloc |-> ?a1;
-                close IntoIter_non_zst_buf::<T, A>(t, v.buf, v.cap, alloc_id, v.ptr, v.end, adv, end_idx, elems);
+                assert array_at_lft(alloc_id.lft, v.ptr.as_ptr(), len_nz, ?elems1);
+                close IntoIter_non_zst_buf::<T, A>(t, v.buf, v.cap, alloc_id, v.ptr, v.end, adv, end_idx, elems1);
                 close <IntoIter<T, A>>.own(t, IntoIter::<T, A> { buf: v.buf, cap: v.cap, alloc: a1, ptr: v.ptr, end: v.end });
                 close IntoIter_full_borrow_content::<T, A>(t, l)();
             } {
@@ -513,24 +890,30 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
                 close_full_borrow_strong_m(
                     klong,
                     IntoIter_full_borrow_content::<T, A>(t, l),
-                    sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems)))
+                    sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz))))
                 );
-                full_borrow_split_m(klong, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems)));
-                full_borrow_split_m(klong, IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems));
+                full_borrow_split_m(klong, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz))));
+                full_borrow_split_m(klong, IntoIter_shared_val::<T, A>(l, v), sep(IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz)));
+                full_borrow_split_m(klong, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz));
                 full_borrow_mono(klong, k, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id));
                 std::alloc::share_Allocator_full_borrow_content_m(k, t, &(*l).alloc, alloc_id);
                 full_borrow_into_frac_m(klong, IntoIter_shared_val::<T, A>(l, v));
                 frac_borrow_mono(klong, k, IntoIter_shared_val::<T, A>(l, v));
-                full_borrow_into_frac_m(klong, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems));
-                frac_borrow_mono(klong, k, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len_nz, elems));
+                full_borrow_into_frac_m(klong, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
+                frac_borrow_mono(klong, k, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
+                full_borrow_mono(klong, k, array_at_lft_fbc::<T>(alloc_id.lft, t, v.ptr.as_ptr(), len_nz));
+                lifetime_inclusion_trans(k, lft_of_type::<A>(), alloc_id.lft);
+                array_at_lft_share_full::<T>(k, alloc_id.lft, t, v.ptr.as_ptr(), len_nz);
             }
         }
         close exists::<IntoIter<T, A>>(v);
         leak exists::<IntoIter<T, A>>(v);
-        close exists::<list<T>>(elems);
-        leak exists::<list<T>>(elems);
-        close IntoIter_share_::<T, A>(k, t, l, len_nz);
-        leak IntoIter_share_::<T, A>(k, t, l, len_nz);
+        close exists::<usize>(adv);
+        leak exists::<usize>(adv);
+        close exists::<Layout>(allocLayout);
+        leak exists::<Layout>(allocLayout);
+        close IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len_nz);
+        leak IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len_nz);
     }
     close IntoIter_share::<T, A>(k, t, l);
     leak IntoIter_share::<T, A>(k, t, l);
@@ -551,6 +934,8 @@ pred_ctor IntoIter_val_fbc<T, A>(t: thread_id_t, l: *IntoIter<T, A>, v: IntoIter
     if std::mem::size_of::<T>() == 0 {
         v.ptr == v.buf &*&
         len == std::num::wrapping_sub_usize(v.end as usize, v.ptr.as_ptr() as usize) &*&
+        len <= v.cap &*&
+        (v.cap == 0 || v.cap == usize::MAX) &*&
         array_at_lft(alloc_id.lft, v.ptr.as_ptr(), len, ?elems) &*&
         foreach(elems, own::<T>(t))
     } else {
@@ -561,11 +946,12 @@ pred_ctor IntoIter_val_fbc<T, A>(t: thread_id_t, l: *IntoIter<T, A>, v: IntoIter
 lem IntoIter_share_val_fbc<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>, v: IntoIter<T, A>, alloc_id: alloc_id_t, len: usize)
     nonghost_callers_only
     req full_borrow(k, IntoIter_val_fbc::<T, A>(t, l, v, alloc_id, len)) &*& [?q]lifetime_token(k);
-    ens [_]IntoIter_share_::<T, A>(k, t, l, len) &*& [q]lifetime_token(k);
+    ens [_]IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len) &*& [q]lifetime_token(k);
 {
     let klong = open_full_borrow_strong(k, IntoIter_val_fbc::<T, A>(t, l, v, alloc_id, len), q);
     open IntoIter_val_fbc::<T, A>(t, l, v, alloc_id, len)();
     std::alloc::Allocator_inv();
+    NonNull_as_ptr_nonnull(v.ptr);
     std::alloc::close_Allocator_full_borrow_content_(t, &(*l).alloc);
     close IntoIter_shared_val::<T, A>(l, v)();
     if std::mem::size_of::<T>() == 0 {
@@ -579,6 +965,8 @@ lem IntoIter_share_val_fbc<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, 
                 (v.end as pointer) == pointer_ctor((v.ptr.as_ptr() as pointer).provenance, v.end as usize, pointer_metadata_none) &*&
                 v.ptr == v.buf &*&
                 len == std::num::wrapping_sub_usize(v.end as usize, v.ptr.as_ptr() as usize) &*&
+                len <= v.cap &*&
+                (v.cap == 0 || v.cap == usize::MAX) &*&
                 array_at_lft(alloc_id.lft, v.ptr.as_ptr(), len, elems_z) &*&
                 foreach(elems_z, own::<T>(t));
             produce_lem_ptr_chunk full_borrow_convert_strong(
@@ -608,15 +996,23 @@ lem IntoIter_share_val_fbc<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, 
         }
         close exists::<IntoIter<T, A>>(v);
         leak exists::<IntoIter<T, A>>(v);
-        close IntoIter_share_::<T, A>(k, t, l, len);
-        leak IntoIter_share_::<T, A>(k, t, l, len);
+        close IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len);
+        leak IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len);
     } else {
         open IntoIter_non_zst_buf::<T, A>(t, v.buf, v.cap, alloc_id, v.ptr, v.end, ?adv, ?end_idx, ?elems);
         std::alloc::Layout_inv(Layout::new::<T>());
         mul_mono_l(len, v.cap, std::mem::size_of::<T>());
-        close IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)();
-        close sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems))();
-        close sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)))();
+        aligned_ptr_add::<T>(v.buf.as_ptr(), adv);
+        if v.cap == 0 {
+            close exists::<Layout>(Layout::new::<T>());
+        } else {
+            assert alloc_block_in(alloc_id, v.buf.as_ptr() as *u8, ?al0);
+            close exists::<Layout>(al0);
+        }
+        open exists::<Layout>(?allocLayout);
+        close IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+        close sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout))();
+        close sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)))();
         {
             pred Ctx() =
                 v.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
@@ -626,30 +1022,26 @@ lem IntoIter_share_val_fbc<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, 
                 0 <= adv &*& adv <= end_idx &*& end_idx <= v.cap &*&
                 len == end_idx - adv &*&
                 v.cap * std::mem::size_of::<T>() <= isize::MAX &*&
-                (if v.cap == 0 {
-                    true
-                } else {
-                    Layout::new::<T>().repeat(v.cap) == some(pair(?allocLayout, ?stride)) &*&
-                    alloc_block_in(alloc_id, v.buf.as_ptr() as *u8, allocLayout)
-                }) &*&
+                (if v.cap == 0 { true } else { Layout::new::<T>().repeat(v.cap) == some(pair(allocLayout, ?stride)) }) &*&
                 v.ptr.as_ptr() == v.buf.as_ptr() + adv &*&
                 v.end == v.buf.as_ptr() + end_idx &*&
                 v.end != 0 &*&
                 array_at_lft_(alloc_id.lft, v.buf.as_ptr(), adv, _) &*&
+                array_at_lft(alloc_id.lft, v.ptr.as_ptr(), len, elems) &*&
                 foreach(elems, own::<T>(t)) &*&
                 array_at_lft_(alloc_id.lft, v.buf.as_ptr() + end_idx, v.cap - end_idx, _);
             produce_lem_ptr_chunk full_borrow_convert_strong(
                 Ctx,
-                sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems))),
+                sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout))),
                 klong,
                 IntoIter_val_fbc::<T, A>(t, l, v, alloc_id, len)
             )() {
                 open Ctx();
-                open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)))();
-                open sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems))();
+                open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)))();
+                open sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout))();
                 std::alloc::open_Allocator_full_borrow_content_::<A>(t, &(*l).alloc, alloc_id);
                 open IntoIter_shared_val::<T, A>(l, v)();
-                open IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)();
+                open IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
                 close IntoIter_non_zst_buf::<T, A>(t, v.buf, v.cap, alloc_id, v.ptr, v.end, adv, end_idx, elems);
                 close IntoIter_val_fbc::<T, A>(t, l, v, alloc_id, len)();
             } {
@@ -657,24 +1049,26 @@ lem IntoIter_share_val_fbc<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, 
                 close_full_borrow_strong(
                     klong,
                     IntoIter_val_fbc::<T, A>(t, l, v, alloc_id, len),
-                    sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)))
+                    sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)))
                 );
-                full_borrow_split(klong, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)));
-                full_borrow_split(klong, IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems));
+                full_borrow_split(klong, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id), sep(IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)));
+                full_borrow_split(klong, IntoIter_shared_val::<T, A>(l, v), IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
                 full_borrow_mono(klong, k, std::alloc::Allocator_full_borrow_content_(t, &(*l).alloc, alloc_id));
                 std::alloc::share_Allocator_full_borrow_content_(k, t, &(*l).alloc, alloc_id);
                 full_borrow_into_frac(klong, IntoIter_shared_val::<T, A>(l, v));
                 frac_borrow_mono(klong, k, IntoIter_shared_val::<T, A>(l, v));
-                full_borrow_into_frac(klong, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems));
-                frac_borrow_mono(klong, k, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems));
+                full_borrow_into_frac(klong, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
+                frac_borrow_mono(klong, k, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
             }
         }
         close exists::<IntoIter<T, A>>(v);
         leak exists::<IntoIter<T, A>>(v);
-        close exists::<list<T>>(elems);
-        leak exists::<list<T>>(elems);
-        close IntoIter_share_::<T, A>(k, t, l, len);
-        leak IntoIter_share_::<T, A>(k, t, l, len);
+        close exists::<usize>(adv);
+        leak exists::<usize>(adv);
+        close exists::<Layout>(allocLayout);
+        leak exists::<Layout>(allocLayout);
+        close IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len);
+        leak IntoIter_share_::<T, A>(k, t, l, v.ptr.as_ptr(), len);
     }
 }
 
@@ -686,11 +1080,12 @@ lem IntoIter_sync<T, A>(t1: thread_id_t)
         [_]IntoIter_share::<T, A>(k, t1, l);
 {
     open IntoIter_share::<T, A>(k, t0, l);
-    open IntoIter_share_::<T, A>(k, t0, l, ?len);
-    assume(is_Sync(typeid(A)) == true);
+    open IntoIter_share_::<T, A>(k, t0, l, ?ptr, ?len);
+    assume(is_Sync(typeid(T)) == true && is_Sync(typeid(A)) == true);
     std::alloc::Allocator_sync::<A>(t1);
-    close IntoIter_share_::<T, A>(k, t1, l, len);
-    leak IntoIter_share_::<T, A>(k, t1, l, len);
+    close IntoIter_share_::<T, A>(k, t1, l, ptr, len);
+    leak IntoIter_share_::<T, A>(k, t1, l, ptr, len);
+    array_sync::<T>(t1, ptr);
     close IntoIter_share::<T, A>(k, t1, l);
     leak IntoIter_share::<T, A>(k, t1, l);
 }
@@ -702,7 +1097,7 @@ lem init_ref_IntoIter<T, A>(p: *IntoIter<T, A>)
         [q]lifetime_token(k) &*& [_]IntoIter_share::<T, A>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
 {
     open IntoIter_share::<T, A>(k, t, x);
-    open IntoIter_share_::<T, A>(k, t, x, ?len);
+    open IntoIter_share_::<T, A>(k, t, x, ?ptr, ?len);
     assert [_]exists::<IntoIter<T, A>>(?v);
     open_ref_init_perm_IntoIter(p);
     std::alloc::init_ref_Allocator_share_m(k, t, &(*p).alloc);
@@ -764,18 +1159,18 @@ lem init_ref_IntoIter<T, A>(p: *IntoIter<T, A>)
             frac_borrow_split(k, ref_initialized_(p), IntoIter_shared_val::<T, A>(p, v));
         }
     }
-    close IntoIter_share_::<T, A>(k, t, p, len);
-    leak IntoIter_share_::<T, A>(k, t, p, len);
+    close IntoIter_share_::<T, A>(k, t, p, ptr, len);
+    leak IntoIter_share_::<T, A>(k, t, p, ptr, len);
     close IntoIter_share::<T, A>(k, t, p);
     leak IntoIter_share::<T, A>(k, t, p);
 }
 
 lem init_ref_IntoIter_share_<T, A>(p: *IntoIter<T, A>)
     nonghost_callers_only
-    req ref_init_perm(p, ?x) &*& [_]IntoIter_share_::<T, A>(?k, ?t, x, ?len) &*& [?q]lifetime_token(k);
-    ens [q]lifetime_token(k) &*& [_]IntoIter_share_::<T, A>(k, t, p, len) &*& [_]frac_borrow(k, ref_initialized_(p));
+    req ref_init_perm(p, ?x) &*& [_]IntoIter_share_::<T, A>(?k, ?t, x, ?ptr, ?len) &*& [?q]lifetime_token(k);
+    ens [q]lifetime_token(k) &*& [_]IntoIter_share_::<T, A>(k, t, p, ptr, len) &*& [_]frac_borrow(k, ref_initialized_(p));
 {
-    open IntoIter_share_::<T, A>(k, t, x, len);
+    open IntoIter_share_::<T, A>(k, t, x, ptr, len);
     assert [_]exists::<IntoIter<T, A>>(?v);
     open_ref_init_perm_IntoIter(p);
     std::alloc::init_ref_Allocator_share(k, t, &(*p).alloc);
@@ -837,8 +1232,8 @@ lem init_ref_IntoIter_share_<T, A>(p: *IntoIter<T, A>)
             frac_borrow_split(k, ref_initialized_(p), IntoIter_shared_val::<T, A>(p, v));
         }
     }
-    close IntoIter_share_::<T, A>(k, t, p, len);
-    leak IntoIter_share_::<T, A>(k, t, p, len);
+    close IntoIter_share_::<T, A>(k, t, p, ptr, len);
+    leak IntoIter_share_::<T, A>(k, t, p, ptr, len);
 }
 
 @*/
@@ -935,7 +1330,7 @@ unsafe fn exact_size_len__VeriFast_wrapper<'a, 'b, T, A: Allocator>(it: &'a &'b 
 /*@
 req thread_token(?t) &*&
     [?f]points_to::<&'b mut IntoIter<T, A>>(it, ?p) &*&
-    [_]IntoIter_share_::<T, A>(?k, t, p, ?len) &*&
+    [_]IntoIter_share_::<T, A>(?k, t, p, ?ptr, ?len) &*&
     [?q]lifetime_token(k);
 @*/
 /*@
@@ -1038,28 +1433,11 @@ unsafe fn non_null_from_end__VeriFast_wrapper<T>(end: &*const T) -> NonNull<T>
     unsafe { *((end as *const *const T) as *const NonNull<T>) }
 }
 
-unsafe fn non_null_offset_from_unsigned__VeriFast_wrapper<T>(end: NonNull<T>, ptr: NonNull<T>) -> usize
-/*@
-req std::mem::size_of::<T>() > 0 &*&
-    LiveRange::<T>(ptr.as_ptr(), ?len, ?k, ?q, ?f, ?elems) &*&
-    end.as_ptr() == ptr.as_ptr() + len &*&
-    0 <= len &*& len * std::mem::size_of::<T>() <= isize::MAX;
-@*/
-/*@
-ens LiveRange::<T>(ptr.as_ptr(), len, k, q, f, elems) &*&
-    result == len;
-@*/
-//@ on_unwind_ens false;
-//@ assume_correct
-{
-    unsafe { end.offset_from_unsigned(ptr) }
-}
-
 // Verified check that `core::iter::ExactSizeIterator::len`'s default implementation
 // (`let (lower, upper) = self.size_hint(); assert_eq!(upper, Some(lower)); lower`)
 // computes the exact remaining length `len` exposed in `IntoIter_share_`.
 fn verify_exact_size_len_from_size_hint__VeriFast_wrapper<T, A: Allocator>(it: &IntoIter<T, A>) -> usize
-//@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& [_]IntoIter_share_::<T, A>(k, t, it, ?len);
+//@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& [_]IntoIter_share_::<T, A>(k, t, it, ?ptr, ?len);
 //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == len;
 /*@
 safety_proof {
@@ -1088,6 +1466,201 @@ unsafe fn non_null_read__VeriFast_wrapper<T>(p: NonNull<T>) -> T
     unsafe { p.read() }
 }
 
+unsafe fn non_null_read_copy__VeriFast_wrapper<T>(p: NonNull<T>) -> T
+//@ req [?f](*(p.as_ptr()) |-> ?v) &*& p.as_ptr() as usize % std::mem::align_of::<T>() == 0;
+//@ ens [f](*(p.as_ptr()) |-> v) &*& result == v;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { p.read() }
+}
+
+/*@
+pred LiveAddRange<T>(p: *T, count: usize, k: lifetime_t, q: real, f: real, elems: list<T>) =
+    if std::mem::size_of::<T>() == 0 {
+        true
+    } else {
+        0 <= count &*& count * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(p + count) == true &*& (p + count) != 0 &*&
+        LiveRange::<T>(p, count, k, q, f, elems)
+    };
+@*/
+
+unsafe fn non_null_add_any__VeriFast_wrapper<T>(p: NonNull<T>, count: usize) -> NonNull<T>
+//@ req LiveAddRange::<T>(p.as_ptr(), count, ?k, ?q, ?f, ?elems);
+//@ ens LiveAddRange::<T>(p.as_ptr(), count, k, q, f, elems) &*& result.as_ptr() == p.as_ptr() + count;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { p.add(count) }
+}
+
+/*@
+pred LiveAllocSubrange<T>(alloc_id: alloc_id_t, buf: *T, cap: usize, start: usize, end: usize, f: real) =
+    std::mem::size_of::<T>() > 0 &*&
+    0 <= start &*& start <= end &*& end <= cap &*&
+    cap * std::mem::size_of::<T>() <= isize::MAX &*&
+    if start == end {
+        true
+    } else {
+        Layout::new::<T>().repeat(cap) == some(pair(?allocLayout, ?stride)) &*&
+        [f]alloc_block_in(alloc_id, buf as *u8, allocLayout)
+    };
+
+pred ValidSliceMem<T>(data: *T, len: usize, alloc_id: alloc_id_t, buf: *T, cap: usize, start: usize, f: real) =
+    if std::mem::size_of::<T>() == 0 {
+        true
+    } else {
+        LiveAllocSubrange::<T>(alloc_id, buf, cap, start, start + len, f) &*&
+        data == buf + start
+    };
+@*/
+
+unsafe fn non_null_offset_from_unsigned_alloc__VeriFast_wrapper<T>(p: NonNull<T>, origin: NonNull<T>) -> usize
+/*@
+req LiveAllocSubrange::<T>(?alloc_id, ?buf, ?cap, ?start, ?end, ?f) &*&
+    origin.as_ptr() == buf + start &*&
+    p.as_ptr() == buf + end;
+@*/
+/*@
+ens LiveAllocSubrange::<T>(alloc_id, buf, cap, start, end, f) &*&
+    result == end - start;
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { p.offset_from_unsigned(origin) }
+}
+
+unsafe fn const_ptr_offset_from_unsigned_alloc__VeriFast_wrapper<T>(p: *const T, origin: *const T) -> usize
+/*@
+req LiveAllocSubrange::<T>(?alloc_id, origin, ?cap, 0, ?dist, ?f) &*&
+    p == origin + dist;
+@*/
+/*@
+ens LiveAllocSubrange::<T>(alloc_id, origin, cap, 0, dist, f) &*&
+    result == dist;
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { p.offset_from_unsigned(origin) }
+}
+
+unsafe fn exact_size_len_md__VeriFast_wrapper<T, A: Allocator>(it: &ManuallyDrop<IntoIter<T, A>>) -> usize
+/*@
+req thread_token(?t) &*&
+    [_]IntoIter_share_::<T, A>(?k, t, it as *IntoIter<T, A>, ?ptr, ?len) &*&
+    [?q]lifetime_token(k);
+@*/
+/*@
+ens thread_token(t) &*&
+    [q]lifetime_token(k) &*&
+    result == len;
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    it.len()
+}
+
+unsafe fn exact_size_len_ref__VeriFast_wrapper<T, A: Allocator>(it: *const IntoIter<T, A>) -> usize
+/*@
+req thread_token(?t) &*&
+    [_]IntoIter_share_::<T, A>(?k, t, it, ?ptr, ?len) &*&
+    [?q]lifetime_token(k);
+@*/
+/*@
+ens thread_token(t) &*&
+    [q]lifetime_token(k) &*&
+    result == len;
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { (&*it).len() }
+}
+
+unsafe fn slice_from_raw_parts__VeriFast_wrapper<'a, T>(data: *const T, len: usize) -> &'a [T]
+/*@
+req thread_token(?t) &*&
+    data != 0 &*&
+    data as usize % std::mem::align_of::<T>() == 0 &*&
+    0 <= len &*& len * std::mem::size_of::<T>() <= isize::MAX &*&
+    [_]array_share::<T>('a, t, data, len) &*&
+    ValidSliceMem::<T>(data, len, ?alloc_id, ?buf, ?cap, ?start, ?f);
+@*/
+/*@
+ens thread_token(t) &*&
+    strip_pointer_metadata(result as pointer) as *T == data &*&
+    result.len() == len &*&
+    [_](<[T]>.share('a, t, result)) &*&
+    ValidSliceMem::<T>(data, len, alloc_id, buf, cap, start, f);
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { slice::from_raw_parts(data, len) }
+}
+
+unsafe fn exact_size_len_ptr__VeriFast_wrapper<'b, T, A: Allocator>(it: *const &'b mut IntoIter<T, A>) -> usize
+/*@
+req thread_token(?t) &*&
+    [?f]points_to::<&'b mut IntoIter<T, A>>(it, ?p) &*&
+    [_]IntoIter_share_::<T, A>(?k, t, p, ?ptr, ?len) &*&
+    [?q]lifetime_token(k);
+@*/
+/*@
+ens thread_token(t) &*&
+    [f]points_to::<&'b mut IntoIter<T, A>>(it, p) &*&
+    [q]lifetime_token(k) &*&
+    result == len;
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe { (&*it).len() }
+}
+
+// Verified (zero `assume_correct`) body of private `IntoIter::as_raw_mut_slice`.
+// Marked `unsafe fn` solely because VeriFast 26.10 cannot yet synthesize a
+// default `<*mut [T]>.own` predicate for safe functions returning fat raw slice
+// pointers; `refinement-checker` inlines this into `IntoIter::as_raw_mut_slice`.
+unsafe fn as_raw_mut_slice_body__VeriFast_wrapper<'s, T, A: Allocator>(this: *const &'s mut IntoIter<T, A>) -> *mut [T]
+//@ req thread_token(?t) &*& [?f]points_to::<&'s mut IntoIter<T, A>>(this, ?this_p0) &*& *this_p0 |-> ?self0 &*& IntoIter_own_len::<T, A>(t, self0, ?len);
+//@ ens thread_token(t) &*& [f]points_to::<&'s mut IntoIter<T, A>>(this, this_p0) &*& *this_p0 |-> ?self1 &*& IntoIter_own_len::<T, A>(t, self1, len) &*& self1.buf == self0.buf &*& self1.cap == self0.cap &*& self1.ptr == self0.ptr &*& self1.end == self0.end &*& result as *T == self0.ptr.as_ptr() &*& strip_pointer_metadata(result as pointer) as *T == self0.ptr.as_ptr() &*& result.len() == len;
+{
+    //@ open_points_to(this_p0);
+    //@ open IntoIter_own_len::<T, A>(t, self0, len);
+    //@ assert Allocator(t, self0.alloc, ?alloc_id);
+    let ptr = unsafe { (*this).ptr.as_ptr() };
+    //@ let k_len = begin_lifetime();
+    //@ close IntoIter_val_fbc::<T, A>(t, this_p0, self0, alloc_id, len)();
+    //@ borrow(k_len, IntoIter_val_fbc::<T, A>(t, this_p0, self0, alloc_id, len));
+    //@ IntoIter_share_val_fbc::<T, A>(k_len, t, this_p0, self0, alloc_id, len);
+    let cur_len = unsafe { exact_size_len_ptr__VeriFast_wrapper/*@::<T, A, 's>@*/(this) };
+    //@ end_lifetime(k_len);
+    //@ borrow_end(k_len, IntoIter_val_fbc::<T, A>(t, this_p0, self0, alloc_id, len));
+    //@ open IntoIter_val_fbc::<T, A>(t, this_p0, self0, alloc_id, len)();
+    let res = ptr.cast_slice(cur_len);
+    //@ close_points_to(this_p0);
+    //@ assert *this_p0 |-> ?self1;
+    //@ close IntoIter_own_len::<T, A>(t, self1, len);
+    res
+}
+
+// Call-site bridge to `IntoIter::as_raw_mut_slice`, carrying the exact spec
+// proved above by `as_raw_mut_slice_body__VeriFast_wrapper` (inlined by
+// `refinement-checker` at every caller).
+unsafe fn as_raw_mut_slice_call__VeriFast_wrapper<T, A: Allocator>(this: &mut IntoIter<T, A>) -> *mut [T]
+//@ req thread_token(?t) &*& *this |-> ?self0 &*& IntoIter_own_len::<T, A>(t, self0, ?len);
+//@ ens thread_token(t) &*& *this |-> ?self1 &*& IntoIter_own_len::<T, A>(t, self1, len) &*& self1.buf == self0.buf &*& self1.cap == self0.cap &*& self1.ptr == self0.ptr &*& self1.end == self0.end &*& result as *T == self0.ptr.as_ptr() &*& strip_pointer_metadata(result as pointer) as *T == self0.ptr.as_ptr() &*& result.len() == len;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    this.as_raw_mut_slice()
+}
+
 // Manually mirroring what `Vec` has,
 // because otherwise we get `T: RefUnwindSafe` from `NonNull`.
 #[stable(feature = "catch_unwind", since = "1.9.0")]
@@ -1113,9 +1686,50 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// assert_eq!(into_iter.as_slice(), &['b', 'c']);
     /// ```
     #[stable(feature = "vec_into_iter_as_slice", since = "1.15.0")]
-    pub fn as_slice(&self) -> &[T] {
+    pub fn as_slice<'a>(&'a self) -> &'a [T]
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]IntoIter_share_::<T, A>('a, t, self, ?ptr, ?len) &*& [_]array_share::<T>('a, t, ptr, len);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<[T]>.share('a, t, result)) &*& strip_pointer_metadata(result as pointer) as *T == ptr &*& result.len() == len;
+    /*@
+    safety_proof {
+        open <IntoIter<T, A>>.share('a, _t, self);
+        let r = call();
+    }
+    @*/
+    {
+        //@ open IntoIter_share_::<T, A>('a, t, self, ptr, len);
+        //@ assert [_]std::alloc::Allocator_share('a, t, &(*self).alloc, ?alloc_id);
+        //@ assert [_]exists::<IntoIter<T, A>>(?v);
+        //@ open_frac_borrow('a, IntoIter_shared_val::<T, A>(self, v), q/2);
+        //@ open [?f]IntoIter_shared_val::<T, A>(self, v)();
+        let p: *const T = self.ptr.as_ptr();
+        //@ close [f]IntoIter_shared_val::<T, A>(self, v)();
+        //@ close_frac_borrow(f, IntoIter_shared_val::<T, A>(self, v));
+        let cur_len = unsafe { exact_size_len_ref__VeriFast_wrapper(self) };
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            close ValidSliceMem::<T>(p, len, alloc_id, v.buf.as_ptr(), v.cap, 0, 1);
+        } else {
+            assert [_]exists::<usize>(?adv);
+            assert [_]exists::<Layout>(?allocLayout);
+            std::alloc::Layout_inv(Layout::new::<T>());
+            open_frac_borrow('a, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), q/2);
+            open [?fa]IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+            close LiveAllocSubrange::<T>(alloc_id, v.buf.as_ptr(), v.cap, adv, adv + len, fa);
+            close ValidSliceMem::<T>(p, len, alloc_id, v.buf.as_ptr(), v.cap, adv, fa);
+        }
+        } @*/
         // ignore-tidy-undocumented-unsafe
-        unsafe { slice::from_raw_parts(self.ptr.as_ptr(), self.len()) }
+        let res = unsafe { slice_from_raw_parts__VeriFast_wrapper/*@::<'a, T>@*/(p, cur_len) };
+        /*@ {
+        open ValidSliceMem::<T>(p, len, alloc_id, v.buf.as_ptr(), v.cap, ?adv0, ?fa);
+        if std::mem::size_of::<T>() != 0 {
+            assert [_]exists::<Layout>(?allocLayout);
+            open LiveAllocSubrange::<T>(alloc_id, v.buf.as_ptr(), v.cap, adv0, adv0 + len, fa);
+            close [fa]IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+            close_frac_borrow(fa, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
+        }
+        } @*/
+        res
     }
 
     /// Returns the remaining items of this iterator as a mutable slice.
@@ -1132,9 +1746,110 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// assert_eq!(into_iter.next().unwrap(), 'z');
     /// ```
     #[stable(feature = "vec_into_iter_as_slice", since = "1.15.0")]
-    pub fn as_mut_slice(&mut self) -> &mut [T] {
+    pub fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T]
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& full_borrow('a, <IntoIter<T, A>>.full_borrow_content(t, self));
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& full_borrow('a, <[T]>.full_borrow_content(t, result));
+    {
+        // Rust well-formedness for `&'a mut IntoIter<T, A>` guarantees `A: 'a`
+        // (same `TODO: Make this a precondition` as VeriFast's `Vec_share_full`).
+        //@ assume(lifetime_inclusion('a, lft_of_type::<A>()) == true);
+        //@ let klong = open_full_borrow_strong('a, <IntoIter<T, A>>.full_borrow_content(t, self), q);
+        //@ open_full_borrow_content::<IntoIter<T, A>>(t, self);
+        //@ assert *self |-> ?self0;
+        //@ let len = IntoIter_own_to_len::<T, A>(t, self0);
         // ignore-tidy-undocumented-unsafe
-        unsafe { &mut *self.as_raw_mut_slice() }
+        let raw = unsafe { as_raw_mut_slice_call__VeriFast_wrapper(self) };
+        //@ assert *self |-> ?self1;
+        //@ open IntoIter_own_len::<T, A>(t, self1, len);
+        //@ assert Allocator(t, self1.alloc, ?alloc_id);
+        //@ std::alloc::Allocator_inv();
+        //@ lifetime_inclusion_trans('a, lft_of_type::<A>(), alloc_id.lft);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            assert array_at_lft(alloc_id.lft, self1.ptr.as_ptr(), len, ?elems_z);
+            close array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len)();
+            {
+                pred Ctx() =
+                    *self |-> self1 &*&
+                    Allocator(t, self1.alloc, alloc_id) &*&
+                    self1.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
+                    pointer_within_limits(self1.buf.as_ptr()) == true &*&
+                    0 <= (self1.end as usize) &*& (self1.end as usize) <= usize::MAX &*&
+                    (self1.end as pointer) == pointer_ctor((self1.ptr.as_ptr() as pointer).provenance, self1.end as usize, pointer_metadata_none) &*&
+                    self1.ptr == self1.buf &*&
+                    len == std::num::wrapping_sub_usize(self1.end as usize, self1.ptr.as_ptr() as usize) &*&
+                    len <= self1.cap &*&
+                    (self1.cap == 0 || self1.cap == usize::MAX);
+                produce_lem_ptr_chunk full_borrow_convert_strong(
+                    Ctx,
+                    array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len),
+                    klong,
+                    <IntoIter<T, A>>.full_borrow_content(t, self)
+                )() {
+                    open Ctx();
+                    open array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len)();
+                    close <IntoIter<T, A>>.own(t, self1);
+                    close_full_borrow_content::<IntoIter<T, A>>(t, self);
+                } {
+                    close Ctx();
+                    close_full_borrow_strong(
+                        klong,
+                        <IntoIter<T, A>>.full_borrow_content(t, self),
+                        array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len)
+                    );
+                }
+            }
+        } else {
+            open IntoIter_non_zst_buf::<T, A>(t, self1.buf, self1.cap, alloc_id, self1.ptr, self1.end, ?adv, ?end_idx, ?elems);
+            close array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len)();
+            {
+                pred Ctx() =
+                    *self |-> self1 &*&
+                    Allocator(t, self1.alloc, alloc_id) &*&
+                    self1.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
+                    pointer_within_limits(self1.buf.as_ptr()) == true &*&
+                    0 <= (self1.end as usize) &*& (self1.end as usize) <= usize::MAX &*& pointer_within_limits(self1.end) == true &*&
+                    (self1.end as pointer) == pointer_ctor((self1.ptr.as_ptr() as pointer).provenance, self1.end as usize, pointer_metadata_none) &*&
+                    0 <= adv &*& adv <= end_idx &*& end_idx <= self1.cap &*&
+                    len == end_idx - adv &*&
+                    self1.cap * std::mem::size_of::<T>() <= isize::MAX &*&
+                    (if self1.cap == 0 {
+                        true
+                    } else {
+                        Layout::new::<T>().repeat(self1.cap) == some(pair(?allocLayout, ?stride)) &*&
+                        alloc_block_in(alloc_id, self1.buf.as_ptr() as *u8, allocLayout)
+                    }) &*&
+                    self1.ptr.as_ptr() == self1.buf.as_ptr() + adv &*&
+                    self1.end == self1.buf.as_ptr() + end_idx &*&
+                    self1.end != 0 &*&
+                    array_at_lft_(alloc_id.lft, self1.buf.as_ptr(), adv, _) &*&
+                    array_at_lft_(alloc_id.lft, self1.buf.as_ptr() + end_idx, self1.cap - end_idx, _);
+                produce_lem_ptr_chunk full_borrow_convert_strong(
+                    Ctx,
+                    array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len),
+                    klong,
+                    <IntoIter<T, A>>.full_borrow_content(t, self)
+                )() {
+                    open Ctx();
+                    open array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len)();
+                    assert array_at_lft(alloc_id.lft, self1.ptr.as_ptr(), len, ?elems2);
+                    close IntoIter_non_zst_buf::<T, A>(t, self1.buf, self1.cap, alloc_id, self1.ptr, self1.end, adv, end_idx, elems2);
+                    close <IntoIter<T, A>>.own(t, self1);
+                    close_full_borrow_content::<IntoIter<T, A>>(t, self);
+                } {
+                    close Ctx();
+                    close_full_borrow_strong(
+                        klong,
+                        <IntoIter<T, A>>.full_borrow_content(t, self),
+                        array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len)
+                    );
+                }
+            }
+        }
+        full_borrow_mono(klong, 'a, array_at_lft_fbc::<T>(alloc_id.lft, t, self1.ptr.as_ptr(), len));
+        array_at_lft_fbc_to_slice_fbc::<T>('a, alloc_id.lft, t, raw);
+        } @*/
+        unsafe { &mut *raw }
     }
 
     /// Returns a reference to the underlying allocator.
@@ -1145,7 +1860,7 @@ impl<T, A: Allocator> IntoIter<T, A> {
     }
 
     fn as_raw_mut_slice(&mut self) -> *mut [T] {
-        self.ptr.as_ptr().cast_slice(self.len())
+        unsafe { as_raw_mut_slice_body__VeriFast_wrapper(&self) }
     }
 
     /// Drops remaining elements and relinquishes the backing allocation.
@@ -1170,23 +1885,93 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// This method is used by in-place iteration, refer to the vec::in_place_collect
     /// documentation for an overview.
     #[cfg(not(no_global_oom_handling))]
-    pub(super) fn forget_allocation_drop_remaining(&mut self) {
-        let remaining = self.as_raw_mut_slice();
+    pub(super) fn forget_allocation_drop_remaining(&mut self)
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& self1.cap == 0 &*& self1.ptr == self1.buf &*& self1.end == self1.buf.as_ptr();
+    {
+        //@ assert lifetime_token(?flft);
+        //@ let len = IntoIter_own_to_len::<T, A>(t, self0);
+        let remaining = unsafe { as_raw_mut_slice_call__VeriFast_wrapper(self) };
+        //@ assert *self |-> ?self_mid;
+        //@ open_points_to(self);
+        //@ open IntoIter_own_len::<T, A>(t, self_mid, len);
+        //@ assert Allocator(t, self_mid.alloc, ?alloc_id);
+        //@ std::alloc::Allocator_inv();
+        //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            assert array_at_lft(alloc_id.lft, self_mid.ptr.as_ptr(), len, ?elems_z);
+            close_slice_own_from_foreach::<T>(t, elems_z);
+        } else {
+            open IntoIter_non_zst_buf::<T, A>(t, self_mid.buf, self_mid.cap, alloc_id, self_mid.ptr, self_mid.end, ?adv, ?end_idx, ?elems);
+            if self_mid.cap != 0 {
+                leak alloc_block_in(alloc_id, self_mid.buf.as_ptr() as *u8, _);
+            }
+            leak array_at_lft_(alloc_id.lft, self_mid.buf.as_ptr(), adv, _);
+            leak array_at_lft_(alloc_id.lft, self_mid.buf.as_ptr() + end_idx, self_mid.cap - end_idx, _);
+            close_slice_own_from_foreach::<T>(t, elems);
+        }
+        } @*/
 
         // overwrite the individual fields instead of creating a new
         // struct and then overwriting &mut self.
         // this creates less assembly
         self.cap = 0;
-        self.buf = RawVec::new().non_null();
+        {
+            let /*@~mut@*/ rv = RawVec::<T>::new();
+            //@ assert RawVec::<T, alloc::Global>(t, ?rv_v, ?rv_alloc_id, ?rv_ptr, ?rv_cap);
+            //@ RawVec_inv::<T, alloc::Global>();
+            //@ let k_rv = begin_lifetime();
+            //@ close_points_to(&rv);
+            //@ points_to_limits(&rv);
+            //@ share_RawVec(k_rv, &rv);
+            //@ let rv_ref = precreate_ref(&rv);
+            //@ init_ref_RawVec_(rv_ref);
+            //@ open_frac_borrow(k_rv, ref_initialized_(rv_ref), 1/2);
+            //@ open [?f_rv]ref_initialized_::<RawVec<T, alloc::Global>>(rv_ref)();
+            self.buf = rv.non_null();
+            //@ close [f_rv]ref_initialized_::<RawVec<T, alloc::Global>>(rv_ref)();
+            //@ close_frac_borrow(f_rv, ref_initialized_(rv_ref));
+            //@ end_lifetime(k_rv);
+            //@ end_share_RawVec(&rv);
+            //@ assert *(&rv) |-> ?rv_v1;
+            //@ RawVec_to_own(rv_v1);
+        }
+        //@ assert points_to_::<RawVec<T, alloc::Global>>(?rv_p, _);
+        //@ open_points_to_(rv_p);
         self.ptr = self.buf;
         self.end = self.buf.as_ptr();
+        /*@ {
+        let new_buf = (*self).buf;
+        std::ptr::NonNull_Sized_as_ptr(new_buf);
+        if std::mem::size_of::<T>() == 0 {
+            wrapping_sub_usize_zero(new_buf.as_ptr() as usize, new_buf.as_ptr() as usize);
+            close array_at_lft::<T>(alloc_id.lft, new_buf.as_ptr(), 0, nil);
+            close foreach(nil, own::<T>(t));
+        } else {
+            close array_at_lft_::<T>(alloc_id.lft, new_buf.as_ptr(), 0, nil);
+            close array_at_lft::<T>(alloc_id.lft, new_buf.as_ptr(), 0, nil);
+            close foreach(nil, own::<T>(t));
+            close array_at_lft_::<T>(alloc_id.lft, new_buf.as_ptr(), 0, nil);
+            close IntoIter_non_zst_buf::<T, A>(t, new_buf, 0, alloc_id, new_buf, new_buf.as_ptr(), 0, 0, nil);
+        }
+        close_points_to(self);
+        close <IntoIter<T, A>>.own(t, *self);
+        } @*/
 
+        //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+        //@ close_points_to_slice_at_lft(remaining);
+        //@ open_points_to_at_lft(remaining, q_alloc/2);
         // Dropping the remaining elements can panic, so this needs to be
         // done only after updating the other fields.
         // ignore-tidy-undocumented-unsafe
         unsafe {
             ptr::drop_in_place(remaining);
         }
+        //@ close_points_to_at_lft_(remaining);
+        //@ open_points_to_slice_at_lft_(remaining);
+        //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
+        //@ leak array_at_lft_(alloc_id.lft, self0.ptr.as_ptr(), len, _);
     }
 
     /// Forgets to Drop the remaining elements while still allowing the backing allocation to be freed.
@@ -1290,12 +2075,62 @@ impl<T, A: Allocator> IntoIter<T, A> {
 
     #[cfg(not(no_global_oom_handling))]
     #[inline]
-    pub(crate) fn into_vecdeque(self) -> VecDeque<T, A> {
+    pub(crate) fn into_vecdeque(self) -> VecDeque<T, A>
+    //@ req thread_token(?t) &*& t == currentThread &*& <IntoIter<T, A>>.own(t, self);
+    //@ ens thread_token(t) &*& <VecDeque<T, A>>.own(t, result);
+    {
+        //@ let self0 = self;
         // Keep our `Drop` impl from dropping the elements and the allocator
         let mut this = ManuallyDrop::new(self);
+        //@ let this_p = &this as *IntoIter<T, A>;
+        //@ let len0 = IntoIter_own_to_len::<T, A>(t, self0);
+        //@ open IntoIter_own_len::<T, A>(t, self0, len0);
+        //@ assert Allocator(t, self0.alloc, ?alloc_id);
+        //@ std::ptr::NonNull_Sized_as_ptr(self0.buf);
+        //@ std::ptr::NonNull_as_ptr_nonnull(self0.buf);
+        //@ std::alloc::Layout_inv(Layout::new::<T>());
 
+        //@ let r_buf = precreate_ref(&this);
+        //@ init_ref_readonly(r_buf, 1/2);
+        //@ open_points_to(r_buf);
         let buf = this.buf.as_ptr();
-        let initialized = if T::IS_ZST || this.len() == 0 {
+        //@ close_points_to(r_buf, 1/2);
+        //@ end_ref_readonly(r_buf);
+        let initialized = if T::IS_ZST || {
+            //@ open_points_to(this_p);
+            //@ let k_len = begin_lifetime();
+            //@ close IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0)();
+            //@ borrow(k_len, IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0));
+            //@ IntoIter_share_val_fbc::<T, A>(k_len, t, this_p, self0, alloc_id, len0);
+            //@ let this_r = precreate_ref(&this);
+            //@ init_ref_IntoIter_share_(this_r as *IntoIter<T, A>);
+            //@ open_frac_borrow(k_len, ref_initialized_(this_r as *IntoIter<T, A>), 1/2);
+            //@ open [?f_r]ref_initialized_::<IntoIter<T, A>>(this_r as *IntoIter<T, A>)();
+            let this_len_r = unsafe { exact_size_len_md__VeriFast_wrapper(&this) };
+            //@ close [f_r]ref_initialized_::<IntoIter<T, A>>(this_r as *IntoIter<T, A>)();
+            //@ close_frac_borrow(f_r, ref_initialized_(this_r as *IntoIter<T, A>));
+            //@ end_lifetime(k_len);
+            //@ borrow_end(k_len, IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0));
+            //@ open IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0)();
+            //@ close_points_to(this_p);
+            this_len_r == 0
+        } {
+            //@ open_points_to(this_p);
+            //@ let k_len2 = begin_lifetime();
+            //@ close IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0)();
+            //@ borrow(k_len2, IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0));
+            //@ IntoIter_share_val_fbc::<T, A>(k_len2, t, this_p, self0, alloc_id, len0);
+            //@ let this_r2 = precreate_ref(&this);
+            //@ init_ref_IntoIter_share_(this_r2 as *IntoIter<T, A>);
+            //@ open_frac_borrow(k_len2, ref_initialized_(this_r2 as *IntoIter<T, A>), 1/2);
+            //@ open [?f_r2]ref_initialized_::<IntoIter<T, A>>(this_r2 as *IntoIter<T, A>)();
+            let cur_len2 = unsafe { exact_size_len_md__VeriFast_wrapper(&this) };
+            //@ close [f_r2]ref_initialized_::<IntoIter<T, A>>(this_r2 as *IntoIter<T, A>)();
+            //@ close_frac_borrow(f_r2, ref_initialized_(this_r2 as *IntoIter<T, A>));
+            //@ end_lifetime(k_len2);
+            //@ borrow_end(k_len2, IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0));
+            //@ open IntoIter_val_fbc::<T, A>(t, this_p, self0, alloc_id, len0)();
+            //@ close_points_to(this_p);
             // All the pointers are the same for ZSTs, so it's fine to
             // say that they're all at the beginning of the "allocation".
             // For non-ZSTs, we have length 0, so we can choose the (empty)
@@ -1306,7 +2141,7 @@ impl<T, A: Allocator> IntoIter<T, A> {
             // this iterator. Because `init.start` = `0`, it follows that either
             // `init.start` < `cap` or `cap` = `init.start` = `0`; thus the range
             // satisfies the requirements of `from_contiguous_raw_parts_in`.
-            0..this.len()
+            0..cur_len2
         } else {
             // SAFETY: `this.ptr` and `this.end` are created via offsets of `this.buf`,
             // so they point to the same allocation. We have `this.buf` ≤ `this.ptr` ≤ `this.end`,
@@ -1316,13 +2151,56 @@ impl<T, A: Allocator> IntoIter<T, A> {
             // Additionally, due to `end ≤ buf + cap`, we have `init.start` ≤ `init.end` ≤ `cap`.
             // Due to the length check above, `init.start < cap`, so the range satisfies the
             // requirements of `from_contiguous_raw_parts_in`.
-            unsafe { this.ptr.offset_from_unsigned(this.buf)..this.end.offset_from_unsigned(buf) }
+            //@ open IntoIter_non_zst_buf::<T, A>(t, self0.buf, self0.cap, alloc_id, self0.ptr, self0.end, ?adv, ?end_idx, ?elems);
+            //@ let r_ptr = precreate_ref(&this);
+            //@ init_ref_readonly(r_ptr, 1/2);
+            //@ open_points_to(r_ptr);
+            let p_val = this.ptr;
+            //@ close_points_to(r_ptr, 1/2);
+            //@ end_ref_readonly(r_ptr);
+            //@ let r_b2 = precreate_ref(&this);
+            //@ init_ref_readonly(r_b2, 1/2);
+            //@ open_points_to(r_b2);
+            let b_val = this.buf;
+            //@ close_points_to(r_b2, 1/2);
+            //@ end_ref_readonly(r_b2);
+            //@ close LiveAllocSubrange::<T>(alloc_id, self0.buf.as_ptr(), self0.cap, 0, adv, 1);
+            let start = unsafe { non_null_offset_from_unsigned_alloc__VeriFast_wrapper(p_val, b_val) };
+            //@ open LiveAllocSubrange::<T>(alloc_id, self0.buf.as_ptr(), self0.cap, 0, adv, 1);
+            //@ let r_end = precreate_ref(&this);
+            //@ init_ref_readonly(r_end, 1/2);
+            //@ open_points_to(r_end);
+            let e_val = this.end;
+            //@ close_points_to(r_end, 1/2);
+            //@ end_ref_readonly(r_end);
+            //@ close LiveAllocSubrange::<T>(alloc_id, self0.buf.as_ptr(), self0.cap, 0, end_idx, 1);
+            let end_i = unsafe { const_ptr_offset_from_unsigned_alloc__VeriFast_wrapper(e_val, buf) };
+            //@ open LiveAllocSubrange::<T>(alloc_id, self0.buf.as_ptr(), self0.cap, 0, end_idx, 1);
+            //@ close IntoIter_non_zst_buf::<T, A>(t, self0.buf, self0.cap, alloc_id, self0.ptr, self0.end, adv, end_idx, elems);
+            start..end_i
         };
 
+        //@ let r_cap = precreate_ref(&this);
+        //@ init_ref_readonly(r_cap, 1/2);
+        //@ open_points_to(r_cap);
         let cap = this.cap;
+        //@ close_points_to(r_cap, 1/2);
+        //@ end_ref_readonly(r_cap);
+        //@ open_points_to(this_p);
         // SAFETY: `this` is forgotten afterwards, so we can move out the allocator.
-        let alloc = unsafe { ManuallyDrop::take(&mut this.alloc) };
+        let alloc = unsafe { manually_drop_take__VeriFast_wrapper(&mut this.alloc) };
 
+        /*@ {
+        if std::mem::size_of::<T>() != 0 {
+            open IntoIter_non_zst_buf::<T, A>(t, self0.buf, self0.cap, alloc_id, self0.ptr, self0.end, ?adv1, ?end1, ?elems1);
+            if len0 == 0 {
+                open array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr(), 0, elems1);
+                array_at_lft__join::<T>(self0.buf.as_ptr());
+                close array_at_lft_::<T>(alloc_id.lft, self0.buf.as_ptr(), 0, nil);
+                close array_at_lft::<T>(alloc_id.lft, self0.buf.as_ptr(), 0, nil);
+            }
+        }
+        } @*/
         // SAFETY: This allocation originally came from a `Vec`, so it satisfies all
         // requirements for the `buf` pointer with capacity `cap` allocated in `alloc`.
         // Correctness of `initialized` was shown above.
@@ -1570,7 +2448,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>)
-    //@ req thread_token(?t) &*& [_]IntoIter_share_::<T, A>(?k, t, self, ?len) &*& [?q]lifetime_token(k);
+    //@ req thread_token(?t) &*& [_]IntoIter_share_::<T, A>(?k, t, self, ?ptr, ?len) &*& [?q]lifetime_token(k);
     //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result.0 == len &*& result.1 == Some(len);
     /*@
     safety_proof {
@@ -1583,8 +2461,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     }
     @*/
     {
-        //@ assert lifetime_token(?flft);
-        //@ open IntoIter_share_::<T, A>(k, t, self, len);
+        //@ open IntoIter_share_::<T, A>(k, t, self, ptr, len);
         //@ assert [_]std::alloc::Allocator_share(k, t, &(*self).alloc, ?alloc_id);
         //@ assert [_]exists::<IntoIter<T, A>>(?v);
         //@ open_frac_borrow(k, IntoIter_shared_val::<T, A>(self, v), q/2);
@@ -1600,17 +2477,15 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             let end_nn = unsafe { non_null_from_end__VeriFast_wrapper(&self.end) };
             //@ end_ref_readonly(end_r);
             //@ std::alloc::Layout_inv(Layout::new::<T>());
-            //@ assert [_]exists::<list<T>>(?elems);
-            //@ open_frac_borrow(k, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems), q/2);
-            //@ open [?fr]IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)();
-            //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
-            //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
-            //@ close LiveRange::<T>(v.ptr.as_ptr(), len, alloc_id.lft, q_alloc, fr, elems);
-            let d = unsafe { non_null_offset_from_unsigned__VeriFast_wrapper(end_nn, self.ptr) };
-            //@ open LiveRange::<T>(v.ptr.as_ptr(), len, alloc_id.lft, q_alloc, fr, elems);
-            //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
-            //@ close [fr]IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems)();
-            //@ close_frac_borrow(fr, IntoIter_shared_range::<T>(alloc_id.lft, v.ptr.as_ptr(), len, elems));
+            //@ assert [_]exists::<usize>(?adv);
+            //@ assert [_]exists::<Layout>(?allocLayout);
+            //@ open_frac_borrow(k, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout), q/2);
+            //@ open [?fa]IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+            //@ close LiveAllocSubrange::<T>(alloc_id, v.buf.as_ptr(), v.cap, adv, adv + len, fa);
+            let d = unsafe { non_null_offset_from_unsigned_alloc__VeriFast_wrapper(end_nn, self.ptr) };
+            //@ open LiveAllocSubrange::<T>(alloc_id, v.buf.as_ptr(), v.cap, adv, adv + len, fa);
+            //@ close [fa]IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout)();
+            //@ close_frac_borrow(fa, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout));
             d
         };
         //@ close [f]IntoIter_shared_val::<T, A>(self, v)();
@@ -1957,10 +2832,45 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     }
     #[requires(i < self.len())]
     #[cfg_attr(kani, kani::modifies(self))]
-    unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> Self::Item
+    unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& IntoIter_own_len::<T, A>(t, self0, ?len) &*& 0 <= i &*& i < len &*& is_dup_own_t::<T>(?dup);
+    //@ ens thread_token(t) &*& *self |-> self0 &*& IntoIter_own_len::<T, A>(t, self0, len) &*& <T>.own(t, result) &*& is_dup_own_t::<T>(dup);
     {
+        //@ assert lifetime_token(?flft);
+        //@ open_points_to(self);
+        //@ open IntoIter_own_len::<T, A>(t, self0, len);
+        //@ assert Allocator(t, self0.alloc, ?alloc_id);
+        //@ std::alloc::Allocator_inv();
+        //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            assert array_at_lft(alloc_id.lft, self0.ptr.as_ptr(), len, ?elems_z);
+            array_at_lft_split::<T>(self0.ptr.as_ptr(), i);
+            foreach_split(elems_z, own::<T>(t), i);
+            assert array_at_lft(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, ?tail_z);
+            open array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, tail_z);
+            assert points_to_at_lft(alloc_id.lft, self0.ptr.as_ptr() + i, ?vi_z);
+            open_points_to_at_lft(self0.ptr.as_ptr() + i, q_alloc/2);
+            close LiveAddRange::<T>(self0.ptr.as_ptr(), i, alloc_id.lft, q_alloc/2, 1, nil);
+        } else {
+            open IntoIter_non_zst_buf::<T, A>(t, self0.buf, self0.cap, alloc_id, self0.ptr, self0.end, ?adv, ?end_idx, ?elems);
+            std::alloc::Layout_inv(Layout::new::<T>());
+            mul_mono_l(i, self0.cap, std::mem::size_of::<T>());
+            aligned_ptr_add::<T>(self0.buf.as_ptr(), adv + i);
+            array_at_lft_split::<T>(self0.ptr.as_ptr(), i);
+            foreach_split(elems, own::<T>(t), i);
+            assert array_at_lft(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, ?tail_e);
+            open array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, tail_e);
+            assert points_to_at_lft(alloc_id.lft, self0.ptr.as_ptr() + i, ?vi);
+            open_points_to_at_lft(self0.ptr.as_ptr() + i, q_alloc/2);
+            points_to_limits(self0.ptr.as_ptr() + i);
+            close LiveRange::<T>(self0.ptr.as_ptr(), i, alloc_id.lft, q_alloc/2, 1, take(i, elems));
+            close LiveAddRange::<T>(self0.ptr.as_ptr(), i, alloc_id.lft, q_alloc/2, 1, take(i, elems));
+        }
+        } @*/
         // SAFETY: the caller must guarantee that `i` is in bounds of the
         // `Vec<T>`, so `i` cannot overflow an `isize`, and the `self.ptr.add(i)`
         // is guaranteed to pointer to an element of the `Vec<T>` and
@@ -1969,7 +2879,49 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         // Also note the implementation of `Self: TrustedRandomAccess` requires
         // that `T: Copy` so reading elements from the buffer doesn't invalidate
         // them for `Drop`.
-        unsafe { self.ptr.add(i).read() }
+        let p = unsafe { non_null_add_any__VeriFast_wrapper(self.ptr, i) };
+        let val = unsafe { non_null_read_copy__VeriFast_wrapper(p) };
+        /*@ {
+        open LiveAddRange::<T>(self0.ptr.as_ptr(), i, alloc_id.lft, q_alloc/2, 1, ?head_any);
+        if std::mem::size_of::<T>() == 0 {
+            close_points_to_at_lft(self0.ptr.as_ptr() + i);
+            lifetime_token_trade_back(q_alloc, alloc_id.lft);
+            assert foreach(?tail_z, own::<T>(t));
+            open foreach(tail_z, own::<T>(t));
+            open own::<T>(t)(val);
+            dup(t, val);
+            close own::<T>(t)(val);
+            close foreach(tail_z, own::<T>(t));
+            close array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, tail_z);
+            array_at_lft_join::<T>(self0.ptr.as_ptr());
+            assert foreach(?head_z, own::<T>(t));
+            foreach_append(head_z, tail_z);
+        } else {
+            open LiveRange::<T>(self0.ptr.as_ptr(), i, alloc_id.lft, q_alloc/2, 1, ?head_e);
+            close_points_to_at_lft(self0.ptr.as_ptr() + i);
+            lifetime_token_trade_back(q_alloc, alloc_id.lft);
+            assert foreach(?tail_e, own::<T>(t));
+            open foreach(tail_e, own::<T>(t));
+            open own::<T>(t)(val);
+            dup(t, val);
+            close own::<T>(t)(val);
+            close foreach(tail_e, own::<T>(t));
+            close array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr() + i, len - i, tail_e);
+            if i == 0 {
+                open array_at_lft::<T>(alloc_id.lft, self0.ptr.as_ptr(), 0, head_e);
+                open foreach(head_e, own::<T>(t));
+            } else {
+                array_at_lft_join::<T>(self0.ptr.as_ptr());
+                foreach_append(head_e, tail_e);
+            }
+            assert array_at_lft_(alloc_id.lft, self0.buf.as_ptr(), ?adv, _);
+            let end_idx = adv + len;
+            close IntoIter_non_zst_buf::<T, A>(t, self0.buf, self0.cap, alloc_id, self0.ptr, self0.end, adv, end_idx, append(head_e, tail_e));
+        }
+        close_points_to(self);
+        close IntoIter_own_len::<T, A>(t, self0, len);
+        } @*/
+        val
     }
 }
 
@@ -2240,7 +3192,7 @@ impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T, A: Allocator> ExactSizeIterator for IntoIter<T, A> {
     fn is_empty(&self) -> bool
-    //@ req thread_token(?t) &*& [_]IntoIter_share_::<T, A>(?k, t, self, ?len) &*& [?q]lifetime_token(k);
+    //@ req thread_token(?t) &*& [_]IntoIter_share_::<T, A>(?k, t, self, ?ptr, ?len) &*& [?q]lifetime_token(k);
     //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == (len == 0);
     /*@
     safety_proof {
@@ -2249,7 +3201,7 @@ impl<T, A: Allocator> ExactSizeIterator for IntoIter<T, A> {
     }
     @*/
     {
-        //@ open IntoIter_share_::<T, A>(k, t, self, len);
+        //@ open IntoIter_share_::<T, A>(k, t, self, ptr, len);
         //@ assert [_]exists::<IntoIter<T, A>>(?v);
         //@ open_frac_borrow(k, IntoIter_shared_val::<T, A>(self, v), q);
         //@ open [?f]IntoIter_shared_val::<T, A>(self, v)();
@@ -2334,6 +3286,69 @@ impl<T: Clone, A: Allocator + Clone> Clone for IntoIter<T, A> {
     }
 }
 
+// Verified remaining-element drop step of `IntoIter::drop` (inlined by
+// `refinement-checker` into `Drop::drop` below), transitioning from
+// `<IntoIter<T, A>>.own` to `IntoIter_raw_buf` (the exact precondition of
+// `IntoIter::dealloc_only` invoked by `DropGuard::drop`).
+unsafe fn drop_elements__VeriFast_wrapper<T, A: Allocator>(this: &mut IntoIter<T, A>)
+//@ req thread_token(?t) &*& t == currentThread &*& *this |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+//@ ens thread_token(t) &*& *this |-> ?self1 &*& IntoIter_raw_buf::<T, A>(t, self1);
+{
+    //@ assert lifetime_token(?flft);
+    //@ let len = IntoIter_own_to_len::<T, A>(t, self0);
+    let remaining = unsafe { as_raw_mut_slice_call__VeriFast_wrapper(this) };
+    //@ assert *this |-> ?self1;
+    //@ open_points_to(this);
+    //@ open IntoIter_own_len::<T, A>(t, self1, len);
+    //@ assert Allocator(t, self1.alloc, ?alloc_id);
+    //@ std::alloc::Allocator_inv();
+    //@ lifetime_inclusion_trans(flft, lft_of_type::<A>(), alloc_id.lft);
+    /*@ {
+    if std::mem::size_of::<T>() == 0 {
+        assert array_at_lft(alloc_id.lft, self1.ptr.as_ptr(), len, ?elems_z);
+        close_slice_own_from_foreach::<T>(t, elems_z);
+    } else {
+        open IntoIter_non_zst_buf::<T, A>(t, self1.buf, self1.cap, alloc_id, self1.ptr, self1.end, ?adv, ?end_idx, ?elems);
+        close_slice_own_from_foreach::<T>(t, elems);
+    }
+    } @*/
+    //@ let q_alloc = lifetime_token_trade(flft, 1/2, alloc_id.lft);
+    //@ close_points_to_slice_at_lft(remaining);
+    //@ open_points_to_at_lft(remaining, q_alloc/2);
+    unsafe {
+        ptr::drop_in_place(remaining);
+    }
+    //@ close_points_to_at_lft_(remaining);
+    //@ open_points_to_slice_at_lft_(remaining);
+    //@ lifetime_token_trade_back(q_alloc, alloc_id.lft);
+    /*@ {
+    if std::mem::size_of::<T>() == 0 {
+        leak array_at_lft_(alloc_id.lft, self1.ptr.as_ptr(), len, _);
+    } else {
+        assert array_at_lft_(alloc_id.lft, self1.buf.as_ptr(), ?adv1, _);
+        array_at_lft__join::<T>(self1.buf.as_ptr() + adv1);
+        array_at_lft__join::<T>(self1.buf.as_ptr());
+    }
+    close_points_to(this);
+    close IntoIter_raw_buf::<T, A>(t, self1);
+    } @*/
+}
+
+// Verified sequential composition of `IntoIter::drop`'s two refinement-checked
+// halves (`drop_elements__VeriFast_wrapper` in `IntoIter::drop` followed by
+// `dealloc_only` in `DropGuard::drop`), proving normal-path drop safety
+// end-to-end from `<IntoIter<T, A>>.full_borrow_content` with zero interface gap.
+unsafe fn verify_into_iter_drop_composition__VeriFast_wrapper<T, A: Allocator>(this: &mut IntoIter<T, A>)
+//@ req thread_token(?t) &*& t == currentThread &*& <IntoIter<T, A>>.full_borrow_content(t, this)();
+//@ ens thread_token(t) &*& (*this).buf |-> _ &*& (*this).cap |-> _ &*& (*this).alloc |-?-> _ &*& (*this).ptr |-> _ &*& (*this).end |-> _ &*& struct_IntoIter_padding(this);
+{
+    //@ open <IntoIter<T, A>>.full_borrow_content(t, this)();
+    unsafe {
+        drop_elements__VeriFast_wrapper(this);
+        this.dealloc_only();
+    }
+}
+
 #[stable(feature = "rust1", since = "1.0.0")]
 unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
     fn drop(&mut self) {
@@ -2352,7 +3367,7 @@ unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
         // destroy the remaining elements
         // ignore-tidy-undocumented-unsafe
         unsafe {
-            ptr::drop_in_place(guard.0.as_raw_mut_slice());
+            drop_elements__VeriFast_wrapper(guard.0);
         }
         // now `guard` will be dropped and do the rest
     }

@@ -25,20 +25,24 @@ if ! git diff --quiet .; then
   false
 else
   UPSTREAM=../../../../library/alloc/src/vec/into_iter.rs
+  TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TMP_DIR"' EXIT
+
+  # Materialize try_fold before merging verified/into_iter.rs so we can re-diff cleanly
+  cp verified/into_iter.rs "$TMP_DIR/try_fold_prev.rs"
+  patch -f -N -F 0 "$TMP_DIR/try_fold_prev.rs" try_fold.patch > /dev/null
+
   git merge-file --diff3 with-directives/into_iter.rs original/into_iter.rs "$UPSTREAM"
   git merge-file --diff3 verified/into_iter.rs original/into_iter.rs "$UPSTREAM"
-  git merge-file --diff3 verified_try_fold/into_iter.rs original/into_iter.rs "$UPSTREAM"
+  git merge-file --diff3 "$TMP_DIR/try_fold_prev.rs" original/into_iter.rs "$UPSTREAM"
   cp "$UPSTREAM" original/into_iter.rs
-
-  # Refresh bridged verified/raw_vec.rs from accepted Ch. 19 raw_vec.rs + reviewed ghost-only patch
-  cp ../../raw_vec/mod.rs/verified/raw_vec.rs verified/raw_vec.rs
-  patch -p0 --batch --forward --fuzz=0 verified/raw_vec.rs raw_vec_verified.patch
-  rm -f verified/raw_vec.rs.orig
 
   write_expected_diff original/into_iter.rs with-directives/into_iter.rs \
     original/into_iter.rs with-directives/into_iter.rs with-directives.patch
   write_expected_diff verified/into_iter.rs verified_try_fold/into_iter.rs \
-    verified/into_iter.rs verified_try_fold/into_iter.rs try_fold.patch
-  write_expected_diff raw_vec/mod.rs/verified/raw_vec.rs verified/raw_vec.rs \
-    ../../raw_vec/mod.rs/verified/raw_vec.rs verified/raw_vec.rs raw_vec_verified.patch
+    verified/into_iter.rs "$TMP_DIR/try_fold_prev.rs" try_fold.patch
+
+  # Verify raw_vec_verified.patch still applies cleanly to accepted Ch. 19 raw_vec.rs
+  cp ../../raw_vec/mod.rs/verified/raw_vec.rs "$TMP_DIR/raw_vec.rs"
+  patch -f -N -F 0 "$TMP_DIR/raw_vec.rs" raw_vec_verified.patch > /dev/null
 fi

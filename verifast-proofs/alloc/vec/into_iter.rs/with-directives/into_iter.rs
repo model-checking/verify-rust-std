@@ -155,7 +155,10 @@ impl<T, A: Allocator> IntoIter<T, A> {
         // struct and then overwriting &mut self.
         // this creates less assembly
         self.cap = 0;
-        self.buf = RawVec::new().non_null();
+        {
+            let /*@~mut@*/ rv = RawVec::new();
+            self.buf = rv.non_null();
+        }
         self.ptr = self.buf;
         self.end = self.buf.as_ptr();
 
@@ -595,7 +598,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
 
     #[requires(i < self.len())]
     #[cfg_attr(kani, kani::modifies(self))]
-    unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> Self::Item
+    unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
     {
