@@ -1,0 +1,29 @@
+--- original/smallsort.rs
++++ with-directives/smallsort.rs
+@@ -405,7 +405,7 @@
+         let v_a_swap = hint::select_unpredictable(should_swap, v_b, v_a);
+         let v_b_swap = hint::select_unpredictable(should_swap, v_a, v_b);
+ 
+-        let v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
++        let /*@~mut@*/ v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
+         ptr::copy(v_a_swap, v_a, 1);
+         ptr::copy_nonoverlapping(&*v_b_swap_tmp, v_b, 1);
+     }
+@@ -547,7 +547,7 @@
+         // effectively a move, not a copy. Should a panic occur, or we have found
+         // the correct insertion position, gap_guard ensures the element is moved
+         // back into the array.
+-        let tmp = ManuallyDrop::new(tail.read());
++        let /*@~mut@*/ tmp = ManuallyDrop::new(tail.read());
+         let mut gap_guard = CopyOnDrop { src: &*tmp, dst: tail, len: 1 };
+ 
+         loop {
+@@ -567,6 +567,8 @@
+                 break;
+             }
+         }
++        ptr::copy_nonoverlapping(gap_guard.src, gap_guard.dst, gap_guard.len);
++        mem::forget(gap_guard);
+     }
+ }
+ 
