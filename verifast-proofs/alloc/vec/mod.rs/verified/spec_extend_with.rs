@@ -204,7 +204,7 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // has been observed to have less register pressure in the loop initialization.
         // https://llvm.org/docs/Vectorizers.html#inductions
         #[cfg_attr(
-            kani,
+            all(kani, not(no_global_oom_handling)),
             kani::loop_invariant(
                 i <= n
                     && (mem::size_of::<T>() == 0
@@ -218,6 +218,7 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
                         })
             )
         )]
+        #[cfg_attr(all(kani, no_global_oom_handling), kani::loop_invariant(i <= n))]
         #[cfg_attr(kani, kani::loop_modifies(&i, ptr::slice_from_raw_parts_mut(ptr, n)))]
         while i < n {
             // SAFETY: `TrivialClone` indicates that copying `value` is equivalent to
