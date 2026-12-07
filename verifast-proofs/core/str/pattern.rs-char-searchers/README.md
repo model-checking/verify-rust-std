@@ -113,7 +113,10 @@ differs from `library/`.
   `verify.sh` checks that there are no others.
 - **VeriFast itself.** The VeriFast version used here has known soundness bugs that are not yet fixed. We checked this
   proof against each one known to us on 2026-12-07, by re-running it with fixes where we had them and otherwise by
-  inspection, and found none that it relies on. This does not rule out bugs not yet found.
+  inspection. One of them concerns this proof: VeriFast did not check that the length of an array in ghost code is not
+  negative, and six functions (those of `CharArraySearcher`) use such a step. With our fix (tonygair/verifast, commit
+  `cbda2576`), the proof passes unchanged. We found no other that it relies on. This does not rule out bugs not yet
+  found.
 
 ## Flags
 
