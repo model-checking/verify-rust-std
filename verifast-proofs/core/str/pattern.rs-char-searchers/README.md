@@ -119,8 +119,11 @@ differs from `library/`.
   known to us on 2026-12-07 and found none that it relies on. This does not rule out bugs not yet found.
   - One is repaired in a later version of ours, and the proof passes there unchanged.
   - One bug is that the contracts of some `str`, slice and iterator functions do not ask that the memory is still there.
-    The proof has not been changed for this, but a test copy passes with stricter contracts for the functions that it
-    calls. The copy has more annotations and a few small changes to the code.
+    The proof has not been changed for this. A test copy passes with stricter contracts for most of the functions that
+    it calls, but not for the two that read from the four-byte array in `CharSearcher` (`get_unchecked` with an index,
+    and indexing with a range). The copy is not a proof of the original code, and it fails the refinement check: it
+    calls a helper function in place of `as_bytes`, and in the part that belongs to `StrSearcher` it loops forever where
+    the original would panic.
   - The rest we checked by inspection, also of the MIR. Most need something that this code does not have: raw pointers,
     `UnsafeCell`, transmutes, function pointers, statics. Some let a proof use a reference whose memory is gone, and
     have no finished repair yet. The code has no raw pointers, and the only unsafe library functions that the verified
