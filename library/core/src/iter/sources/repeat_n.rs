@@ -83,18 +83,6 @@ pub struct RepeatN<A> {
     inner: Option<RepeatNInner<A>>,
 }
 
-#[cfg(kani)]
-impl<A> RepeatN<A> {
-    /// Invariant-only remaining-element count avoiding shared callees with `size_hint` (kani#4796).
-    #[inline]
-    pub(crate) fn kani_rem(&self) -> usize {
-        match &self.inner {
-            Some(inner) => inner.count.get(),
-            None => 0,
-        }
-    }
-}
-
 impl<A> RepeatN<A> {
     /// If we haven't already dropped the element, return it in an option.
     #[inline]

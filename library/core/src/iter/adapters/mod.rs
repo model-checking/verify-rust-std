@@ -256,7 +256,7 @@ pub(crate) mod verify_common {
     }
 
     // Representative element layouts exercising every type-dependent property
-    // observed across `core::iter::adapters` and `core::slice::Iter`:
+    // observed across `core::iter::adapters` and `core::slice::Iter` (#734 Option A):
     //   - `()`: ZST, align 1, Copy, !needs_drop
     //   - `AlignedZst`: ZST, align 16, Copy, !needs_drop
     //   - `u8`: 1-byte unrestricted scalar, Copy, !needs_drop
@@ -265,8 +265,27 @@ pub(crate) mod verify_common {
     //   - `[u8; 3]`: non-power-of-two stride (size 3, align 1), Copy, !needs_drop
     //   - `Padded`: repr(C) struct with padding + niche field (size 8, align 4), Copy, !needs_drop
     //   - `AlignedWord`: overaligned non-ZST (size 16, align 16), Copy, !needs_drop
+    //   - `LargeBytes`: >1 KiB element (size 1040, align 1) with bool niche, Copy, !needs_drop
     //   - `TrackedDrop`: non-trivial Drop + niche (NonZero<u8>), Clone, needs_drop
+    //   - `CountedDrop`: non-trivial Drop with observable counter side effect + niche
+    //   - `TokenDrop`: linear non-Clone Drop with bitmask side effect (exact 1-to-1 drop proof)
     //   - `TrackedDropNoNiche`: non-trivial Drop without niche (u8), Clone, needs_drop
+
+    /// >1 KiB element (`size_of::<LargeBytes>() == 1040 > 1024`) with a leading `bool`
+    /// niche at offset 0 and a 1039-byte payload.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(C)]
+    pub(crate) struct LargeBytes {
+        pub(crate) tag: bool,
+        pub(crate) payload: [u8; 1039],
+    }
+
+    impl kani::Arbitrary for LargeBytes {
+        fn any() -> Self {
+            let fill: u8 = kani::any();
+            LargeBytes { tag: kani::any(), payload: [fill; 1039] }
+        }
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[repr(align(16))]
@@ -499,6 +518,18 @@ pub(crate) mod verify_common {
         }
     }
 
+    impl ValidFill for LargeBytes {
+        fn valid_fill_byte() -> u8 {
+            kani::any::<bool>() as u8
+        }
+
+        unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
+            // `tag` is the first byte of `#[repr(C)] struct LargeBytes { tag: bool, payload: [u8; 1039] }`.
+            let b = unsafe { *(slot as *const u8) };
+            b <= 1
+        }
+    }
+
     impl ValidFill for TrackedDrop {
         fn valid_fill_byte() -> u8 {
             any_nonzero_u8().get()
@@ -580,21 +611,26 @@ pub(crate) mod verify_common {
             kani::assume(!alloc_ptr.is_null());
             kani::assume((alloc_ptr as usize) % elem_align == 0);
 
-            let fill = T::valid_fill_byte();
-            unsafe {
-                ptr::write_bytes(alloc_ptr, fill, alloc_bytes);
-            }
-
             let start: usize = kani::any();
             let end: usize = kani::any();
             kani::assume(start <= end && end <= backing_len);
+            let slice_len = end - start;
             let slice_ptr = unsafe { NonNull::new_unchecked((alloc_ptr as *mut T).add(start)) };
+            // Initialize ONLY the active slice `[start..end]`, leaving the leading
+            // `[0..start]` and trailing `[end..backing_len]` guard regions genuinely
+            // uninitialized so `-Z uninit-checks` catches any off-by-one read.
+            if slice_len > 0 {
+                let fill = T::valid_fill_byte();
+                unsafe {
+                    ptr::write_bytes(slice_ptr.as_ptr().cast::<u8>(), fill, slice_len * elem_size);
+                }
+            }
             SymbolicSlice {
                 alloc_ptr,
                 alloc_bytes,
                 alloc_align: elem_align,
                 slice_ptr,
-                slice_len: end - start,
+                slice_len,
                 _marker: PhantomData,
             }
         }
@@ -812,116 +848,14 @@ pub(crate) mod verify_common {
         const MAY_HAVE_SIDE_EFFECT: bool = false;
     }
 
-    /// Symbolic `TrustedLen` iterator with arbitrary remaining count in `0..=usize::MAX`
-    /// (without `TrustedRandomAccess`, so `Zip::fold` dispatches to `SpecFold::spec_fold`).
-    pub(crate) struct SymbolicTrustedLenIter<T> {
-        pub(crate) rem: usize,
-        make_item: fn() -> T,
-    }
-
-    impl<T: kani::Arbitrary> SymbolicTrustedLenIter<T> {
-        pub(crate) fn new(rem: usize) -> Self {
-            Self { rem, make_item: kani::any::<T> }
-        }
-    }
-
-    impl<T> Iterator for SymbolicTrustedLenIter<T> {
-        type Item = T;
-
-        fn next(&mut self) -> Option<T> {
-            if self.rem > 0 {
-                self.rem -= 1;
-                Some((self.make_item)())
-            } else {
-                None
-            }
-        }
-
-        fn size_hint(&self) -> (usize, Option<usize>) {
-            (self.rem, Some(self.rem))
-        }
-    }
-
-    unsafe impl<T> TrustedLen for SymbolicTrustedLenIter<T> {}
-
-    /// Symbolic `TrustedLen` iterator whose remaining count can exceed `usize::MAX`,
-    /// returning `(usize::MAX, None)` from `size_hint()` to exercise `more == true`
-    /// in `Zip::spec_fold`.
-    pub(crate) struct WideTrustedLenIter<T> {
-        pub(crate) rem: u128,
-        make_item: fn() -> T,
-    }
-
-    impl<T: kani::Arbitrary> WideTrustedLenIter<T> {
-        pub(crate) fn new(rem: u128) -> Self {
-            Self { rem, make_item: kani::any::<T> }
-        }
-    }
-
-    impl<T> Iterator for WideTrustedLenIter<T> {
-        type Item = T;
-
-        fn next(&mut self) -> Option<T> {
-            if self.rem > 0 {
-                self.rem -= 1;
-                Some((self.make_item)())
-            } else {
-                None
-            }
-        }
-
-        fn size_hint(&self) -> (usize, Option<usize>) {
-            if self.rem <= usize::MAX as u128 {
-                let r = self.rem as usize;
-                (r, Some(r))
-            } else {
-                (usize::MAX, None)
-            }
-        }
-    }
-
-    unsafe impl<T> TrustedLen for WideTrustedLenIter<T> {}
-
-    /// Slice-backed `TrustedLen` iterator WITHOUT `TrustedRandomAccess`, so
-    /// `Zip::fold` dispatches to `SpecFold::spec_fold` over real unbounded slices.
-    pub(crate) struct TrustedLenSliceIter<'a, T> {
-        pub(crate) slice: &'a [T],
-        pub(crate) len: usize,
-        pub(crate) pos: usize,
-    }
-
-    impl<'a, T> TrustedLenSliceIter<'a, T> {
-        pub(crate) fn new(slice: &'a [T]) -> Self {
-            Self { slice, len: slice.len(), pos: 0 }
-        }
-    }
-
-    impl<'a, T> Iterator for TrustedLenSliceIter<'a, T> {
-        type Item = &'a T;
-
-        fn next(&mut self) -> Option<&'a T> {
-            if self.pos < self.len {
-                let idx = self.pos;
-                self.pos += 1;
-                Some(&self.slice[idx])
-            } else {
-                None
-            }
-        }
-
-        fn size_hint(&self) -> (usize, Option<usize>) {
-            let rem = self.len - self.pos;
-            (rem, Some(rem))
-        }
-    }
-
-    unsafe impl<'a, T> TrustedLen for TrustedLenSliceIter<'a, T> {}
-
-    /// Invariant-only helper trait for `Zip::spec_fold`, `Zip::fold`, `Zip::nth`,
-    /// `Zip::next_back`, and `ArrayChunks::fold` loop contracts.
+    /// Invariant-only helper trait for `Zip::fold`, `Zip::nth`, `Zip::next_back`,
+    /// `Skip::__iterator_get_unchecked`, and `ArrayChunks::fold` loop contracts.
     /// `kani_backing_token` is called strictly outside loops, while `kani_rem_u128`
     /// and `kani_iter_valid` are called strictly inside `#[safety::loop_invariant]`
     /// with zero shared callees (avoiding kani#4796).
+    ///
+    /// The blanket default impl is fail-closed (`kani_iter_valid` returns `false`),
+    /// guaranteeing no loop invariant can silently degrade to `true`.
     pub(crate) trait KaniIterInv {
         fn kani_backing_token(&self) -> (*const (), *const (), usize);
         fn kani_rem_u128(&self) -> u128;
@@ -929,15 +863,15 @@ pub(crate) mod verify_common {
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>];
     }
 
-    impl<I: Iterator> KaniIterInv for I {
+    impl<I> KaniIterInv for I {
         default fn kani_backing_token(&self) -> (*const (), *const (), usize) {
             (ptr::null(), ptr::null(), 0)
         }
         default fn kani_rem_u128(&self) -> u128 {
-            self.size_hint().0 as u128
+            0
         }
         default fn kani_iter_valid(&self, _tok: (*const (), *const (), usize)) -> bool {
-            true
+            false
         }
         default fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
             ptr::slice_from_raw_parts(
@@ -979,7 +913,7 @@ pub(crate) mod verify_common {
         }
     }
 
-    impl KaniIterInv for super::Cloned<slice::Iter<'_, TrackedDrop>> {
+    impl<T> KaniIterInv for super::Cloned<slice::Iter<'_, T>> {
         fn kani_backing_token(&self) -> (*const (), *const (), usize) {
             let (p, e) = self.kani_inner().kani_raw_parts();
             (p, e, 0)
@@ -992,60 +926,6 @@ pub(crate) mod verify_common {
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
             ptr::slice_from_raw_parts(NonNull::<MaybeUninit<u8>>::dangling().as_ptr(), 0)
-        }
-    }
-
-    impl KaniIterInv for crate::iter::RepeatN<u8> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (ptr::null(), ptr::null(), 0)
-        }
-        fn kani_rem_u128(&self) -> u128 {
-            self.kani_rem() as u128
-        }
-        fn kani_iter_valid(&self, _tok: (*const (), *const (), usize)) -> bool {
-            true
-        }
-        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(
-                (self as *const Self).cast::<MaybeUninit<u8>>(),
-                size_of::<Self>(),
-            )
-        }
-    }
-
-    impl<T> KaniIterInv for SymbolicTrustedLenIter<T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (self.make_item as *const (), ptr::null(), 0)
-        }
-        fn kani_rem_u128(&self) -> u128 {
-            self.rem as u128
-        }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            (self.make_item as *const ()) == tok.0
-        }
-        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(
-                (self as *const Self).cast::<MaybeUninit<u8>>(),
-                size_of::<Self>(),
-            )
-        }
-    }
-
-    impl<T> KaniIterInv for WideTrustedLenIter<T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (self.make_item as *const (), ptr::null(), 0)
-        }
-        fn kani_rem_u128(&self) -> u128 {
-            self.rem
-        }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            (self.make_item as *const ()) == tok.0
-        }
-        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(
-                (self as *const Self).cast::<MaybeUninit<u8>>(),
-                size_of::<Self>(),
-            )
         }
     }
 
@@ -1084,25 +964,6 @@ pub(crate) mod verify_common {
         }
     }
 
-    impl<T> KaniIterInv for TrustedLenSliceIter<'_, T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (self.slice as *const [T] as *const (), ptr::null(), self.len)
-        }
-        fn kani_rem_u128(&self) -> u128 {
-            (self.len - self.pos) as u128
-        }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            let expected = ptr::from_raw_parts::<[T]>(tok.0, tok.2);
-            (self.slice as *const [T]) == expected && self.len == tok.2 && self.pos <= self.len
-        }
-        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(
-                (self as *const Self).cast::<MaybeUninit<u8>>(),
-                size_of::<Self>(),
-            )
-        }
-    }
-
     /// Const-callable raw pointer equality for `#[cfg(kani)]` loop invariants in `const fn`.
     #[inline(always)]
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
@@ -1134,10 +995,9 @@ pub(crate) mod verify_common {
     /// Const-compatible invariant helper for `core::array::write`.
     /// `kani_write_token` and `kani_write_mod_ptrs` are called strictly outside the loop while
     /// `kani_write_inv` is called strictly inside `#[safety::loop_invariant]` (avoiding kani#4796).
-    /// The blanket impl places the entire `*self` iterator into the write set via
-    /// `&[MaybeUninit<u8>]` so arbitrary `TrustedLen` iterators remain sound; the
-    /// `Take<Rev<&mut slice::Iter>>` impl narrows writes to `(n, end_or_len)` and records
-    /// the initial `Take` quota `init_n >= len` so `n == init_n - k` holds for any `init_n >= len`.
+    /// The blanket impl is fail-closed (`kani_write_inv` returns `false`), guaranteeing no
+    /// iterator silently falls back to a trivial `true` invariant; concrete impls (`Range<usize>`,
+    /// `Take<Rev<&mut slice::Iter>>`) narrow writes and enforce exact step relations.
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     pub(crate) const trait KaniWriteIter {
         fn kani_write_token(&self) -> (*const (), *const (), *const (), usize);
@@ -1176,7 +1036,7 @@ pub(crate) mod verify_common {
             _k: usize,
             _len: usize,
         ) -> bool {
-            true
+            false
         }
     }
 

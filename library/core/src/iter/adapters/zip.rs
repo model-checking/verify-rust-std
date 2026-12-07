@@ -733,10 +733,6 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
         F: FnMut(Acc, Self::Item) -> Acc,
     {
         let mut accum = init;
-        #[cfg(kani)]
-        let kani_a_backing = self.a.kani_backing_token();
-        #[cfg(kani)]
-        let kani_b_backing = self.b.kani_backing_token();
         loop {
             let (upper, more) = if let Some(upper) = ZipImpl::size_hint(&self).1 {
                 (upper, false)
@@ -745,13 +741,6 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                 (usize::MAX, true)
             };
 
-            #[safety::loop_invariant(
-                kani::index <= upper
-                && self.a.kani_iter_valid(kani_a_backing)
-                && self.b.kani_iter_valid(kani_b_backing)
-                && self.a.kani_rem_u128() >= (upper - kani::index) as u128
-                && self.b.kani_rem_u128() >= (upper - kani::index) as u128
-            )]
             for _ in 0..upper {
                 let pair =
                     // SAFETY: TrustedLen guarantees that at least `upper` many items are available
@@ -775,8 +764,7 @@ mod verify {
     use crate::iter::Iterator;
     use crate::iter::adapters::verify_common::{
         AlignedWord, AlignedZst, NthSideEffectSliceIter, OnlyTraNoCoerceIter, Padded,
-        SideEffectSliceIter, SymbolicSlice, SymbolicTrustedLenIter, TrackedDrop,
-        TrustedLenSliceIter, WideTrustedLenIter,
+        SideEffectSliceIter, SymbolicSlice, TrackedDrop,
     };
     use crate::slice;
 
@@ -1144,89 +1132,29 @@ mod verify {
     }
 
     // -------------------------------------------------------------------------
-    // 6. Zip::spec_fold (TrustedLen specialization — real shipping loop!)
+    // 6. Zip::spec_fold (TrustedLen specialization) — documented tool blocker
     // -------------------------------------------------------------------------
-    macro_rules! verify_zip_spec_fold_slice {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            fn $name() {
-                let a_buf = SymbolicSlice::<$ty>::any();
-                let b_buf = SymbolicSlice::<$ty>::any();
-                kani::cover(a_buf.len() == 0 || b_buf.len() == 0, "empty spec_fold");
-                kani::cover(a_buf.len() > 100 && b_buf.len() > 100, "unbounded slice spec_fold");
-                let z = Zip::new(
-                    TrustedLenSliceIter::new(a_buf.as_slice()),
-                    TrustedLenSliceIter::new(b_buf.as_slice()),
-                );
-                let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0usize, |acc, pair| {
-                    let _ = pair;
-                    acc.wrapping_add(1)
-                });
-            }
-        };
-    }
-
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_unit, ());
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_aligned_zst, AlignedZst);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_u8, u8);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_bool, bool);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_nonzero, NonZero<u8>);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_arr3, [u8; 3]);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_padded, Padded);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_aligned_word, AlignedWord);
-    verify_zip_spec_fold_slice!(check_zip_spec_fold_slice_tracked_drop, TrackedDrop);
-
-    #[kani::proof]
-    fn check_zip_spec_fold_symbolic_usize_max() {
-        let a_len: usize = kani::any();
-        let b_len: usize = kani::any();
-        kani::cover(a_len == usize::MAX && b_len == usize::MAX, "full usize::MAX domain");
-        kani::cover(a_len == 0 && b_len > 0, "one side empty");
-        let z = Zip::new(
-            SymbolicTrustedLenIter::<u8>::new(a_len),
-            SymbolicTrustedLenIter::<TrackedDrop>::new(b_len),
-        );
-        let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0u8, |acc, (x, y)| {
-            acc.wrapping_add(x).wrapping_add(y.0.get())
-        });
-    }
-
-    #[kani::proof]
-    fn check_zip_spec_fold_wide_none_upper() {
-        let a_len: u128 = kani::any();
-        let b_len: u128 = kani::any();
-        // Covers BOTH `size_hint().1 == None` (`more == true`, > usize::MAX items)
-        // and `size_hint().1 == Some(upper)` (`more == false`)!
-        kani::cover(
-            a_len > usize::MAX as u128 && b_len > usize::MAX as u128,
-            "None upper bound (more == true) outer loop",
-        );
-        kani::cover(
-            a_len <= usize::MAX as u128 || b_len <= usize::MAX as u128,
-            "Some upper bound (more == false)",
-        );
-        let z =
-            Zip::new(WideTrustedLenIter::<u8>::new(a_len), WideTrustedLenIter::<bool>::new(b_len));
-        let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0u8, |acc, (x, b)| {
-            acc.wrapping_add(x).wrapping_add(b as u8)
-        });
-    }
-
-    // Proves `Zip::spec_fold` works with ordinary standard-library `TrustedLen`
-    // iterators (`RepeatN<u8>`) via the blanket `KaniIterInv` impl (zero model-specific impls).
-    #[kani::proof]
-    fn check_zip_spec_fold_repeat_n_u8() {
-        let a_n: usize = kani::any();
-        let b_n: usize = kani::any();
-        kani::cover(a_n == 0 || b_n == 0, "empty RepeatN");
-        kani::cover(a_n > 100 && b_n > 100, "unbounded RepeatN > 100");
-        let a = crate::iter::repeat_n(kani::any::<u8>(), a_n);
-        let b = crate::iter::repeat_n(kani::any::<u8>(), b_n);
-        let z = Zip::new(a, b);
-        let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0u8, |acc, (x, y)| {
-            acc.wrapping_add(x).wrapping_add(y)
-        });
-    }
+    // Unmodified `Zip::spec_fold` (lines 729-769 above) contains a nested
+    // `loop { let (upper, more) = ...; for _ in 0..upper { ... } if !more { break; } }`
+    // with a generic non-`Copy` accumulator `Acc`. Under the pinned toolchains in this
+    // repository (with zero runtime-logic changes and zero `#[kani::unwind]`):
+    //   1. Inner-only `#[safety::loop_invariant]` triggers a CBMC 6.11.0 DFCC bug:
+    //      `goto-instrument --apply-loop-contracts` emits a reference to an undeclared
+    //      symbol `__address_of_write_set_loop_1` for the unannotated enclosing outer
+    //      `loop`, failing `Check assigns clause inclusion` and `unwinding assertion`.
+    //   2. Annotating both loops triggers Kani `87c87010` MIR bug
+    //      `kani-compiler/src/kani_middle/transform/loop_contracts.rs:972-1097`
+    //      (`move_storagelive_call_to_loophead`), which unconditionally hoists
+    //      `kani_into_iter(0..upper)` before the outer loop head (where `upper` is
+    //      uninitialized) and deletes the in-loop `kani_into_iter` call (lines 1087-1096).
+    //   3. Using `prev(...)` on the outer `loop` expands the first iteration into a
+    //      closure that captures generic non-`Copy` `accum: Acc` by move (`E0382`).
+    //   4. Stock VeriFast 26.10 hangs in `fn_specializer` on calls to local generic
+    //      traits (`trait ZipImpl<A, B>`), which `refinement-checker` forbids rewriting,
+    //      and rejects explicit specs on safe required trait methods.
+    // Leaving `Zip::spec_fold` byte-identical to upstream avoids any runtime-logic edit
+    // (general-rules.md:45); see the PR description for minimal reproducers and the
+    // upstream Kani / rust-lang/rust options for the committee.
 
     // Mixed side-effect orientations for `Zip::next_back` (only one side has
     // `MAY_HAVE_SIDE_EFFECT = true`). Note: when ONLY the strictly shorter side has

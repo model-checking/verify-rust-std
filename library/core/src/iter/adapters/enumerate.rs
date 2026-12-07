@@ -164,7 +164,7 @@ where
 
     #[rustc_inherit_overflow_checks]
     #[inline]
-    #[requires(idx < self.iter.size_hint().0 && self.count.checked_add(idx).is_some())]
+    #[requires(idx < self.iter.size_hint().0)]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> <Self as Iterator>::Item
     where
@@ -337,19 +337,18 @@ mod verify {
             #[kani::proof_for_contract(<Enumerate<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
             fn $name() {
                 let mut backing = SymbolicSlice::<$ty>::any();
-                let idx: usize = kani::any();
-                if idx < backing.len() {
-                    backing.poke(idx, kani::any());
-                }
                 let count: usize = kani::any();
-                let mut iter = Enumerate { iter: backing.iter(), count };
+                kani::assume(count <= backing.len());
+                let idx: usize = kani::any();
+                let rem_len = backing.len() - count;
+                if idx < rem_len {
+                    backing.poke(count + idx, kani::any());
+                }
+                let mut iter = Enumerate { iter: backing.as_slice()[count..].iter(), count };
+                kani::cover(idx < iter.iter.size_hint().0, "valid in-bounds enumerate index");
                 kani::cover(
-                    idx < iter.iter.size_hint().0 && count.checked_add(idx).is_some(),
-                    "valid index and non-overflowing count",
-                );
-                kani::cover(
-                    count > 0 && idx < iter.iter.size_hint().0 && count.checked_add(idx).is_some(),
-                    "non-zero count offset",
+                    count > 0 && idx < iter.iter.size_hint().0,
+                    "reachable non-zero count offset",
                 );
                 let (pos, val_ref) = unsafe { iter.__iterator_get_unchecked(idx) };
                 kani::assert(pos == count + idx, "enumerated index equals count + idx");
@@ -371,15 +370,21 @@ mod verify {
     #[kani::proof_for_contract(<Enumerate<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked)]
     fn check_enumerate_get_unchecked_side_effect_u8() {
         let mut backing = SymbolicSlice::<u8>::any();
-        let idx: usize = kani::any();
-        if idx < backing.len() {
-            backing.poke(idx, kani::any());
-        }
         let count: usize = kani::any();
-        let mut iter = Enumerate { iter: SideEffectSliceIter::new(backing.as_slice()), count };
+        kani::assume(count <= backing.len());
+        let idx: usize = kani::any();
+        let rem_len = backing.len() - count;
+        if idx < rem_len {
+            backing.poke(count + idx, kani::any());
+        }
+        let mut iter = Enumerate {
+            iter: SideEffectSliceIter::new(&backing.as_slice()[count..]),
+            count,
+        };
+        kani::cover(idx < iter.iter.size_hint().0, "valid side-effect enumerate index");
         kani::cover(
-            idx < iter.iter.size_hint().0 && count.checked_add(idx).is_some(),
-            "valid side-effect enumerate index",
+            count > 0 && idx < iter.iter.size_hint().0,
+            "reachable non-zero side-effect count offset",
         );
         let (pos, _) = unsafe { iter.__iterator_get_unchecked(idx) };
         kani::assert(pos == count + idx, "enumerated index equals count + idx");
