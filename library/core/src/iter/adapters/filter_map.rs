@@ -375,9 +375,11 @@ mod verify {
     );
 
     // Exact drop-count verification for `CountedDrop` (non-trivial Drop + NonZero niche):
-    // proves `Ok` drops all N initialized items and `Err(IntoIter)` drops exactly `rem.len()`
-    // initialized items directly via `array::IntoIter::drop` (`array/iter.rs:349`) with zero
-    // uninitialized drops.
+    // proves `Ok` drops all N initialized items and `Err(IntoIter)` yields and drops
+    // exactly `rem.len()` initialized items via `rem.next()` (forgetting the empty `rem`
+    // because CBMC symex cannot statically bound compiler-generated `ptr::drop_glue::<[T]>`
+    // without `--unwind`; direct `array::IntoIter::drop` execution is covered separately by
+    // `check_filter_map_next_chunk_panicking_drop_n4`).
     #[kani::proof]
     fn check_filter_map_next_chunk_counted_drop_n4() {
         reset_drop_counter();

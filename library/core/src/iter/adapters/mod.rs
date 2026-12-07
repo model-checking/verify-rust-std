@@ -1292,12 +1292,13 @@ pub(crate) mod verify_common {
     pub(crate) fn chunk_ghost_inv_at<Out: ValidFill, const N: usize>(
         init_ptr: *const usize,
         base_ptr: *const MaybeUninit<u8>,
+        pos: usize,
         tag: u8,
         require_eq: bool,
     ) -> bool {
         unsafe {
             let init = *init_ptr;
-            if init >= N {
+            if init >= N || init > pos {
                 return false;
             }
             let stride = size_of::<MaybeUninit<Out>>();
@@ -1391,7 +1392,13 @@ pub(crate) mod verify_common {
                     && CHUNK_GHOST_ARR_PTR == kani_arr_ptr
                     && CHUNK_GHOST_ARR_BYTES == kani_arr_bytes
                 }
-                && chunk_ghost_inv_at::<Out, N>(kani_init_ptr, kani_arr_ptr, expected_tag, require_eq)
+                && chunk_ghost_inv_at::<Out, N>(
+                    kani_init_ptr,
+                    kani_arr_ptr,
+                    self.pos,
+                    expected_tag,
+                    require_eq,
+                )
             )]
             #[kani::loop_modifies(
                 &self.pos,
@@ -1466,7 +1473,13 @@ pub(crate) mod verify_common {
                     && CHUNK_GHOST_ARR_PTR == kani_arr_ptr
                     && CHUNK_GHOST_ARR_BYTES == kani_arr_bytes
                 }
-                && chunk_ghost_inv_at::<T, N>(kani_init_ptr, kani_arr_ptr, expected_tag, true)
+                && chunk_ghost_inv_at::<T, N>(
+                    kani_init_ptr,
+                    kani_arr_ptr,
+                    self.pos,
+                    expected_tag,
+                    true,
+                )
             )]
             #[kani::loop_modifies(
                 &self.pos,

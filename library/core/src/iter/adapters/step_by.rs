@@ -683,6 +683,12 @@ mod verify {
         verify_step_by_original_step_new::<u8>();
     }
 
+    // Note (B19 precision): Kani's `#[kani::should_panic]` accepts no `expected` panic-message
+    // filter and enables overflow checks (`-C overflow-checks=on`). Thus `StepBy::new(iter, 0)`
+    // panics at `assert!(step != 0)` (`step_by.rs:46`), and removing that assertion would still
+    // panic via underflow at `step - 1` (`step_by.rs:48`); this harness proves `step == 0`
+    // always panics before producing an invalid `StepBy`, with the panic-site precision limit
+    // disclosed explicitly.
     #[kani::proof]
     #[kani::should_panic]
     fn check_step_by_new_zero_panics() {

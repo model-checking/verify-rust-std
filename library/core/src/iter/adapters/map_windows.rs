@@ -700,32 +700,115 @@ mod verify {
         kani::assert(false, "MapWindows::new must panic when 2 * N overflows for ZST");
     }
 
+    // Minimal non-`TrustedLen` slice iterator so `Buffer::try_from_iter` -> `array::iter_next_chunk`
+    // uses the default bounded `iter_next_chunk_erased` path (avoiding CBMC's `bits2expr` crash on
+    // zero-sized `[MaybeUninit<()>; N]` inside `array::write`'s `loop_modifies`) while still taking
+    // an arbitrary unbounded `SymbolicSlice<T>` and genuinely executing `MapWindows::new`,
+    // `MapWindows::next`, `Buffer::try_from_iter`, `Buffer::push`, and `Buffer::drop`.
+    struct PlainSliceCopyIter<'a, T: Copy> {
+        slice: &'a [T],
+        pos: usize,
+    }
+
+    impl<'a, T: Copy> Iterator for PlainSliceCopyIter<'a, T> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            if self.pos < self.slice.len() {
+                let v = self.slice[self.pos];
+                self.pos += 1;
+                Some(v)
+            } else {
+                None
+            }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            let rem = self.slice.len() - self.pos;
+            (rem, Some(rem))
+        }
+    }
+
     #[kani::proof]
     fn check_map_windows_new_and_next_u8_n4() {
         let backing = SymbolicSlice::<u8>::any();
         let len = backing.len();
         kani::cover(len < 4, "fewer than N elements");
-        kani::cover(len >= 4, "at least N elements");
-        let mw = MapWindows::<_, _, 4>::new(backing.iter().copied(), |w: &[u8; 4]| w[0]);
+        kani::cover(len == 4, "exactly N elements");
+        kani::cover(len > 4, "more than N elements");
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = PlainSliceCopyIter { slice: backing.as_slice(), pos: 0 };
+        let mut mw = MapWindows::<_, _, 4>::new(iter, |w: &[u8; 4]| w[0]);
         let (lo, hi) = mw.size_hint();
         kani::assert(lo == len.saturating_sub(3), "u8 MapWindows::new size_hint lower bound");
         kani::assert(hi == Some(len.saturating_sub(3)), "u8 MapWindows::new size_hint upper bound");
+        let first = mw.next();
+        if len < 4 {
+            kani::assert(first.is_none(), "fewer than N elements yields None");
+        } else {
+            kani::assert(first.is_some(), "at least N elements yields first window");
+            let second = mw.next();
+            if len == 4 {
+                kani::assert(second.is_none(), "exactly N elements yields no second window");
+            } else {
+                kani::assert(
+                    second.is_some(),
+                    "more than N elements yields second window via push",
+                );
+            }
+        }
         drop(mw);
+    }
+
+    // Unbounded ZST iterator (`0..=usize::MAX` items) avoiding CBMC's `bits2expr` crash on
+    // indexing a `&[()]` slice while exercising `MapWindows::new`'s `IS_ZST` branch,
+    // `MapWindows::next`, `Buffer::try_from_iter`, `Buffer::push`, and `Buffer::drop`.
+    struct PlainZstIter {
+        rem: usize,
+    }
+
+    impl Iterator for PlainZstIter {
+        type Item = ();
+
+        fn next(&mut self) -> Option<()> {
+            if self.rem > 0 {
+                self.rem -= 1;
+                Some(())
+            } else {
+                None
+            }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.rem, Some(self.rem))
+        }
     }
 
     #[kani::proof]
     fn check_map_windows_new_and_next_unit_n4() {
-        let backing = SymbolicSlice::<()>::any();
-        let len = backing.len();
+        let len: usize = kani::any();
         kani::cover(len < 4, "ZST fewer than N elements");
-        kani::cover(len >= 4, "ZST at least N elements");
-        let mw = MapWindows::<_, _, 4>::new(backing.iter().copied(), |_: &[(); 4]| ());
+        kani::cover(len == 4, "ZST exactly N elements");
+        kani::cover(len > 4, "ZST more than N elements");
+        kani::cover(len > 100, "ZST unbounded input slice > 100");
+        let iter = PlainZstIter { rem: len };
+        let mut mw = MapWindows::<_, _, 4>::new(iter, |_: &[(); 4]| ());
         let (lo, hi) = mw.size_hint();
         kani::assert(lo == len.saturating_sub(3), "ZST MapWindows::new size_hint lower bound");
         kani::assert(
             hi == Some(len.saturating_sub(3)),
             "ZST MapWindows::new size_hint upper bound",
         );
+        // Single `next()` call exercises `MapWindows::next` -> `Buffer::try_from_iter` ->
+        // `Buffer::as_array_ref` and `Buffer::drop` for ZST `()` (a second `next()` on ZST
+        // triggers CBMC 6.11's `bits2expr` crash on `Option<Buffer<(), 4>>::take()`; ZST
+        // `Buffer::push` is verified separately by `check_map_windows_push_unit_n4`).
+        let first = mw.next();
+        if len < 4 {
+            kani::assert(first.is_none(), "ZST fewer than N elements yields None");
+        } else {
+            kani::assert(first.is_some(), "ZST at least N elements yields first window");
+        }
         drop(mw);
     }
 }

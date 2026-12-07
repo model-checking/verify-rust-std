@@ -1436,6 +1436,12 @@ mod verify {
         drop(pair);
     }
 
+    // Forgets the returned pair so the `#[kani::should_panic]` obligation can ONLY be
+    // satisfied by the trim-loop destructor (`self.a.next_back();` at line 444), not by
+    // dropping `res` afterward. No trailing `kani::assert(false)` is placed after `forget`
+    // because CBMC's loop-contract abstraction explores the post-loop exit branch
+    // independently of the panicking loop-step branch; suppressing the trim destructor
+    // produces 0 panics and fails `#[kani::should_panic]`.
     #[kani::proof]
     #[kani::should_panic]
     fn check_zip_next_back_owned_panicking_drop() {
@@ -1448,8 +1454,7 @@ mod verify {
         );
         kani::cover(true, "panicking-drop trim loop reached");
         let res = DoubleEndedIterator::next_back(&mut z);
-        drop(res);
-        kani::assert(false, "PanickingDrop in Zip::next_back must panic");
+        crate::mem::forget(res);
     }
 
     // Distinct per-element byte contents (`SymbolicSlice::any_distinct_u8`)
