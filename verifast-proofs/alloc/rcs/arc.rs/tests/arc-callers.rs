@@ -49,6 +49,7 @@ fn exclusive_while_shared(mut handle: Arc<usize>) {
     std::hint::black_box(view);
 }
 
+// Heap and make_mut caller proofs
 // The proof gate also checks this write against the actual Arc module's private ownership predicates.
 #[cfg(arc_heap_proof)]
 unsafe fn check_heap_write_and_republish(p: *mut ArcInner<u8>)
@@ -97,4 +98,58 @@ unsafe fn check_heap_write_and_republish(p: *mut ArcInner<u8>)
     /*@ borrow_end(k, owner); @*/
     /*@ assert unpublished_payload::<u8>(t, p as pointer, sp, wp)(); @*/
     /*@ publish_unique_heap::<u8>(t, p, sp, wp); @*/
+}
+
+// Checked in the production Arc module with the private guard and its real methods.
+#[cfg(arc_heap_proof)]
+unsafe fn check_guard_write<T, A: Allocator>(mut guard: UniqueArcUninit<T, A>, value: T) -> Arc<T, A>
+/*@ req thread_token(?t) &*& <UniqueArcUninit<T, A>>.own(t, guard) &*& <T>.own(t, value); @*/
+/*@ ens thread_token(t) &*& result.ptr.as_ptr() == guard.ptr.as_ptr() &*& <Arc<T, A>>.own(t, result) &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, result.ptr); @*/
+/*@ on_unwind_ens false; @*/
+{
+    let ptr = guard.data_ptr();
+    /*@ assert <UniqueArcUninit<T, A>>.own(t, ?saved); @*/
+    /*@ open_guard_for_init(t, saved); @*/
+    /*@ let p = saved.ptr.as_ptr(); @*/
+    /*@ let data = &(*p).data; @*/
+    /*@ from_u8s_::<T>(ptr); @*/
+    #[cfg(not(arc_skip_guard_write))]
+    unsafe { ptr.write(value); }
+    /*@ close_full_borrow_content::<T>(t, data); @*/
+    /*@ close unpublished_payload::<T>(t, p as pointer, &(*p).strong, &(*p).weak)(); @*/
+    /*@ close exists::<option<private_header>>(some(PrivateHeader(&(*p).strong, &(*p).weak))); @*/
+    /*@ close owned_payload::<T>(t, p); @*/
+    /*@ open_points_to(&guard); @*/
+    let result = unsafe { guard.into_arc() };
+    /*@ close UniqueArcUninit_ptr::<T, A>(&guard, saved.ptr); @*/
+    /*@ close UniqueArcUninit_layout_for_value::<T, A>(&guard, saved.layout_for_value); @*/
+    /*@ close UniqueArcUninit_alloc::<T, A>(&guard, saved.alloc); @*/
+    result
+}
+
+// Exercise the private result contract at a real generic call site.
+#[cfg(arc_heap_proof)]
+unsafe fn check_cloned_arc<'a, T: ?Sized + CloneToUninit, A: Allocator>(value: &'a T, alloc: A) -> Arc<T, A>
+/*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(value)) &*& [_](<T>.share)('a, t, value) &*& <A>.own(t, alloc); @*/
+/*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& unpublished_arc::<T, A>(t, result) &*& exists::<bool>(false); @*/
+/*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& exists::<bool>(?early) &*& if early { no_allocation_state()() } else { true }; @*/
+{
+    /*@ close keep_private_header(value as pointer, true); @*/
+    Arc::clone_from_ref_in/*@::<T, A, 'a>@*/(value, alloc)
+}
+
+// The caller has stored the return of clone_from_ref_in in its receiver.
+#[cfg(arc_heap_proof)]
+unsafe fn check_fresh_mut<'a, T: ?Sized, A: Allocator>(this: &'a mut Arc<T, A>) -> &'a mut T
+/*@ req thread_token(?t) &*& close_full_borrow_token_strong_('a, Arc_full_borrow_content::<T, A>(t, this), ?q) &*&
+        *this |-> ?v &*& unpublished_arc::<T, A>(t, v); @*/
+/*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& full_borrow('a,(<T>.full_borrow_content)(t, result)) &*&
+        result == &(*v.ptr.as_ptr()).data; @*/
+//@ on_unwind_ens false;
+{
+    /*@ open unpublished_arc::<T, A>(t, v); @*/
+    /*@ open exists::<private_header>(?words); @*/
+    /*@ lend_arc_payload('a, t, this, words); @*/
+    /*@ close exists::<std::ptr::NonNull<ArcInner<T>>>(v.ptr); @*/
+    unsafe { Arc::get_mut_unchecked(this) }
 }

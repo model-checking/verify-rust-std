@@ -35,9 +35,21 @@ ensure_toolchain nightly-2026-11-21 rust-src
 patched=$(bash "$proof_dir/build-verifast.sh")
 # Validate the concrete scalar-to-address fact used by the weak sentinel on
 # the same target as the MIR exporter and repository compiler.
+cat > sentinel-abi.rs <<'RS'
+#![no_std]
+use core::{num::NonZeroUsize, ptr::NonNull};
+
+// This pointer is constructed solely from an integer with no provenance.
+const _: () = {
+    let bits = unsafe { core::mem::transmute::<usize, NonZeroUsize>(usize::MAX) };
+    assert!(bits.get() == NonZeroUsize::MAX.get());
+    let ptr = NonNull::<u8>::without_provenance(bits);
+    assert!(unsafe { core::mem::transmute::<NonNull<u8>, usize>(ptr) } == usize::MAX);
+};
+RS
 for toolchain in nightly-2026-09-25 nightly-2026-11-21; do
     rustup run "$toolchain" rustc --edition 2024 --crate-type lib --emit metadata \
-        "$proof_dir/tests/sentinel-abi.rs" -o "sentinel-$toolchain.rmeta"
+        sentinel-abi.rs -o "sentinel-$toolchain.rmeta"
 done
 # The Rust frontend resolves std/lib.rsspec relative to its executable.
 mkdir -p bin/rust/std

@@ -3,6 +3,115 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 proof=$here/../arc.rs
+
+apply_mutation() {
+    local name=$1 src=$2 dst=$3
+    awk -v name="$name" '
+        /^(unsafe )?impl/ {
+            if ($0 ~ /Drop for Arc</) ctx = "arc_drop"
+            else if ($0 ~ /Drop for Weak</) ctx = "weak_drop"
+            else if ($0 ~ /Drop for UniqueArcUninit</) ctx = "uninit_drop"
+            else ctx = ""
+            fn_name = ""
+        }
+        /^fn arcinner_layout_for_value_layout\(/ { ctx = ""; fn_name = "layout" }
+        /^    (pub |const |unsafe )*fn / { fn_name = "" }
+        /^    pub fn new_zeroed\(\) -> Arc<mem::MaybeUninit<T>>/ { fn_name = "new_zeroed" }
+        /^    pub fn new_zeroed_slice\(len: usize\) -> Arc<\[mem::MaybeUninit<T>\]>/ { fn_name = "new_zeroed_slice" }
+        /^    pub fn new_cyclic_in<F>\(/ { fn_name = "new_cyclic_in" }
+        /^    pub fn try_unwrap\(/ { fn_name = "try_unwrap" }
+        /^    pub fn into_inner\(/ { fn_name = "into_inner" }
+        /^    pub unsafe fn assume_init\(self\) -> Arc<T, A>/ { fn_name = "assume_init_sized" }
+        /^    pub unsafe fn assume_init\(self\) -> Arc<\[T\], A>/ { fn_name = "assume_init_slice" }
+        /^    unsafe fn initialize_arcinner\(/ { fn_name = "initialize_arcinner" }
+        /^    pub fn make_mut</ { fn_name = "make_mut" }
+        /^    pub fn is_unique</ { fn_name = "is_unique" }
+        /^    pub fn into_arc\(this: Self\) -> Arc<T, A>/ { fn_name = "unique_into_arc" }
+        /^        fn checked_increment\(n: usize\) -> Option<usize>/ { fn_name = "checked_increment" }
+        /^    fn drop\(&mut self\)/ { fn_name = ctx }
+
+        name == "arc-drop-acquire" && fn_name == "arc_drop" && $0 == "        acquire!(self.inner().strong);" {
+            edits++; next
+        }
+        name == "arc-drop-release" && fn_name == "arc_drop" && prev == "            } @*/" && $0 == "            Release" {
+            print "            Relaxed"; edits++; prev = $0; next
+        }
+        name == "assume-init-clear" && fn_name == "assume_init_sized" && prev == "        /*@ open_points_to(p); @*/" && $0 == "        // ignore-tidy-undocumented-unsafe" {
+            print "        unsafe { ptr::write(&raw mut (*ptr.as_ptr()).data, mem::MaybeUninit::uninit()) };"
+            edits++
+        }
+        name == "initialize-strong-zero" && fn_name == "initialize_arcinner" && $0 == "            (&raw mut (*inner).strong).write(atomic::AtomicUsize::new(1));" {
+            print "            (&raw mut (*inner).strong).write(atomic::AtomicUsize::new(0));"; edits++; prev = $0; next
+        }
+        name == "into-inner-acquire" && fn_name == "into_inner" && $0 == "        acquire!(slot.inner().strong);" {
+            edits++; next
+        }
+        name == "layout-no-padding" && fn_name == "layout" && $0 == "        .pad_to_align()" {
+            edits++; next
+        }
+        name == "make-mut-acquire" && fn_name == "make_mut" && prev ~ /prepare_make_mut_cas::/ && $0 == "                Acquire" {
+            print "                Relaxed"; edits++; prev = $0; next
+        }
+        name == "make-mut-drop-guard" && fn_name == "make_mut" && $0 == "                mem::forget(guard);" {
+            print "                mem::drop(guard);"; edits++; prev = $0; next
+        }
+        name == "make-mut-guard-release" && fn_name == "make_mut" && $0 == "                    self.inner.strong.store(1, Release);" {
+            print "                    self.inner.strong.store(1, Relaxed);"; edits++; prev = $0; next
+        }
+        name == "make-mut-release" && fn_name == "make_mut" && prev ~ /prepare_make_mut_sole_restore::/ && $0 == "                Release" {
+            print "                Relaxed"; edits++; prev = $0; next
+        }
+        name == "new-cyclic-release" && fn_name == "new_cyclic_in" && prev == "                /*@ prepare_builder_store(t, p, h, word); @*/" && $0 == "                Release" {
+            print "                Relaxed"; edits++; prev = $0; next
+        }
+        name == "new-zeroed-allocate" && fn_name == "new_zeroed" && $0 == "                    Global.allocate_zeroed(layout)," {
+            print "                    Global.allocate(layout),"; edits++; prev = $0; next
+        }
+        name == "slice-assume-init-clear" && fn_name == "assume_init_slice" && $0 == "        /*@ init_slice_header::<T>(p, sp, wp); @*/" {
+            print "        /*@ open exists::<list<T>>(values); @*/"
+            print "        /*@ open unique_heap_header::<[std::mem::MaybeUninit<T>]>(p, sp, wp); @*/"
+            print "        let raw = unsafe { &raw mut (*ptr.as_ptr()).data };"
+            print "        /*@ close unique_heap_header::<[std::mem::MaybeUninit<T>]>(p, sp, wp); @*/"
+            print "        if raw.len() != 0 {"
+            print "            /*@ open initialized_slots(t, strip_pointer_metadata(&(*p).data as pointer) as *std::mem::MaybeUninit<T>, values); @*/"
+            print "            unsafe { ptr::write(raw as *mut mem::MaybeUninit<T>, mem::MaybeUninit::uninit()) };"
+            print "            /*@ close initialized_slots(t, strip_pointer_metadata(&(*p).data as pointer) as *std::mem::MaybeUninit<T>, values); @*/"
+            print "        }"
+            print "        /*@ close exists::<list<T>>(values); @*/"
+            edits++
+        }
+        name == "slice-length-xor" && fn_name == "new_zeroed_slice" && $0 == "                    mem.cast::<T>().cast_slice(len) as *mut ArcInner<[mem::MaybeUninit<T>]>," {
+            print "                    mem.cast::<T>().cast_slice(len ^ 1) as *mut ArcInner<[mem::MaybeUninit<T>]>,"; edits++; prev = $0; next
+        }
+        name == "try-unwrap-acquire" && fn_name == "try_unwrap" && $0 == "        acquire!(this.inner().strong);" {
+            edits++; next
+        }
+        name == "uninit-drop-layout" && fn_name == "uninit_drop" && $0 == "                arcinner_layout_for_value_layout(self.layout_for_value)," {
+            print "                self.layout_for_value,"; edits++; prev = $0; next
+        }
+        name == "unique-acquire" && fn_name == "is_unique" && $0 == "            let observed = locked_header.strong.load(Acquire);" {
+            print "            let observed = locked_header.strong.load(Relaxed);"; edits++; prev = $0; next
+        }
+        name == "unique-arc-into-arc-release" && fn_name == "unique_into_arc" && $0 == "            strong.store(1, Release); //~ignore_ref_creation" {
+            print "            strong.store(1, Relaxed); //~ignore_ref_creation"; edits++; prev = $0; next
+        }
+        name == "upgrade-zero" && fn_name == "checked_increment" && $0 == "            if n == 0 {" {
+            skip = 3; edits++; prev = $0; next
+        }
+        skip > 0 { skip--; prev = $0; next }
+        name == "weak-drop-acquire" && fn_name == "weak_drop" && $0 == "                acquire!(inner.weak);" {
+            edits++; next
+        }
+        { print; prev = $0 }
+        END {
+            if (edits != 1 || skip != 0) {
+                printf "Mutation %s matched %d site(s) (expected 1)\n", name, edits > "/dev/stderr"
+                exit 1
+            }
+        }
+    ' "$src" > "$dst"
+}
+
 export RUSTUP_TOOLCHAIN=nightly-2026-09-25
 build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
@@ -26,14 +135,35 @@ if grep -Fq 'Detected an inconsistency after axiom instantiations' clean.log; th
 "${refine[@]}" "$proof/verified/lib.rs" > clean-refinement.log 2>&1 || { cat clean-refinement.log >&2; exit 1; }
 grep -Fx 'No refinement errors found' clean-refinement.log
 
+mutations=(
+    arc-drop-acquire
+    arc-drop-release
+    assume-init-clear
+    initialize-strong-zero
+    into-inner-acquire
+    layout-no-padding
+    make-mut-acquire
+    make-mut-drop-guard
+    make-mut-guard-release
+    make-mut-release
+    new-cyclic-release
+    new-zeroed-allocate
+    slice-assume-init-clear
+    slice-length-xor
+    try-unwrap-acquire
+    uninit-drop-layout
+    unique-acquire
+    unique-arc-into-arc-release
+    upgrade-zero
+    weak-drop-acquire
+)
+
 total=0
 count=0
 exact=0
 verified_rejections=0
 native_rejections=0
-for change in "$here"/mutations/*.patch; do
-    name=${change##*/}
-    name=${name%.patch}
+for name in "${mutations[@]}"; do
     ((++total))
     case $name in
         slice-length-xor) expected='error: Cannot prove condition.*std::ptr::slice_metadata\(n\)' ;;
@@ -67,13 +197,8 @@ for change in "$here"/mutations/*.patch; do
         slice-assume-init-clear) difference='^ *[0-9]+: RawPtr \*\(mut _[0-9]+\)\.2$' ;;
         assume-init-clear) difference='The constants FnDef std::ptr::NonNull::<T>::cast .* and FnDef std::ptr::NonNull::<T>::as_ptr .* are not equal' ;;
     esac
-    cp "$proof/verified/arc.rs" input/arc.rs
-    patch --batch --forward --fuzz=0 -p1 -d input < "$change" > patch.log || { cat patch.log >&2; exit 1; }
-    if grep -Ei 'offset|fuzz' patch.log; then
-        echo "$name did not apply at its recorded line" >&2
-    else
-        ((++exact))
-    fi
+    apply_mutation "$name" "$proof/verified/arc.rs" input/arc.rs
+    ((++exact))
     vf_ok=0
     native_ok=0
     if "${vf[@]}" input/lib.rs > mutant.log 2>&1; then
@@ -128,5 +253,5 @@ done
 printf 'VeriFast semantic rejections: %d/%d\n' "$verified_rejections" "$total"
 printf 'Native refinement rejections: %d/%d\n' "$native_rejections" "$total"
 printf 'Production mutations rejected by both checkers: %d/%d\n' "$count" "$total"
-printf 'Production patches applied at their recorded lines: %d/%d\n' "$exact" "$total"
+printf 'Exact single-site production mutations applied: %d/%d\n' "$exact" "$total"
 [[ $total == 20 && $count == "$total" && $exact == "$total" ]]

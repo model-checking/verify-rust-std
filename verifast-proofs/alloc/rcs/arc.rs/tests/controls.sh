@@ -154,11 +154,11 @@ for method in get_mut is_unique; do
         if [[ $source == "$runtime_arc" ]]; then diff -u snapshot-body unique-body; else mv unique-body snapshot-body; fi
     done
 done
-"$nov" --edition 2024 "$tests/unique-borrow.rs" -o unique-borrow
+"$nov" --edition 2024 "$tests/arc-callers.rs" -o unique-borrow
 ./unique-borrow
 echo 'is_unique returned true across a live shared payload borrow'
 echo 'Heap write/readback passed. Static Weak re-upgrade and Arc handoff returned None from get_mut'
-reject 'error[E0502]' "$nov" --edition 2024 --cfg check_exclusive_borrow "$tests/unique-borrow.rs"
+reject 'error[E0502]' "$nov" --edition 2024 --cfg check_exclusive_borrow "$tests/arc-callers.rs"
 
 # Compile the production header and layout algorithm on the repository toolchain.
 cat > layout-geometry.rs <<'RS'
@@ -234,6 +234,620 @@ RS
 "$nov" --edition 2024 layout-geometry.rs -o layout-geometry
 ./layout-geometry
 
+cat > sentinel-abi.rs <<'RS'
+#![no_std]
+use core::{num::NonZeroUsize, ptr::NonNull};
+
+// This pointer is constructed solely from an integer with no provenance.
+const _: () = {
+    let bits = unsafe { core::mem::transmute::<usize, NonZeroUsize>(usize::MAX) };
+    assert!(bits.get() == NonZeroUsize::MAX.get());
+    let ptr = NonNull::<u8>::without_provenance(bits);
+    assert!(unsafe { core::mem::transmute::<NonNull<u8>, usize>(ptr) } == usize::MAX);
+};
+RS
+cat > release-sequence.rs <<'RS'
+#![no_std]
+use core::sync::atomic::{self, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+/*@
+pred_ctor payload(p: *u8)() = *p |-> 17;
+pred_ctor mailbox(a: *std::sync::atomic::AtomicUsize, p: *u8, id: i32)() =
+    exists::<usize>(?v) &*& (v == 0 || v == 1) &*&
+    [1/2]ghost_cell::<usize>(id, ?used) &*& (used == 1 || used == 0 && v == 0) &*&
+    std::sync::atomic::release_seq_era(a, _, _) &*& std::sync::atomic::word(a, v, if v == 1 { cons(payload(p), nil) } else { nil });
+lem start(a: *std::sync::atomic::AtomicUsize, p: *u8) -> i32
+    req std::sync::atomic::word(a, 0, nil) &*& std::sync::atomic::release_seq_era(a, _, _);
+    ens [_]atomic_space(MaskTop, mailbox(a, p, result)) &*& [1/2]ghost_cell::<usize>(result, 0);
+{
+    let id = create_ghost_cell::<usize>(0);
+    close exists::<usize>(0);
+    close mailbox(a, p, id)();
+    create_atomic_space(MaskTop, mailbox(a, p, id));
+    leak atomic_space(MaskTop, mailbox(a, p, id));
+    return id;
+}
+fix empty_tickets(r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> { nil }
+fix published(v: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool { true }
+fix reclaim_out(p: *u8, v: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool {
+    ms == if v == 1 { cons(payload(p), nil) } else { nil } &&
+    (v == 1 && r == std::sync::atomic::Wrote(1) || v == 0 && r == std::sync::atomic::Miss(0))
+}
+@*/
+unsafe fn publish<'a>(a: &'a AtomicUsize, p: *mut u8)
+/*@ req [?q]lifetime_token('a) &*& thread_token(?t) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        exists::<i32>(?id) &*& [_]atomic_space(MaskTop, mailbox(a, p, id)) &*&
+        [1/2]ghost_cell::<usize>(id, 0) &*& *p |-> 17; @*/
+/*@ ens [q]lifetime_token('a) &*& thread_token(t); @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        produce_lem_ptr_chunk std::sync::atomic::counter_ghop(
+            a, std::sync::atomic::StoreRelease(1, payload(p)), MaskTop, mailbox(a, p, id),
+            cons(std::sync::atomic::Ticket(id, 1/2, 0), nil), empty_tickets, published)() {
+            open std::sync::atomic::tickets(_);
+            open_atomic_space(MaskTop, mailbox(a, p, id));
+            open mailbox(a, p, id)();
+            open exists::<usize>(?v);
+            merge_fractions ghost_cell::<usize>(id, _);
+            ghost_cell_mutate::<usize>(id, 1);
+            assert std::sync::atomic::is_counter_op(?op, _, _, _, _, _);
+            close std::sync::atomic::history_word(a, _, _, none);
+            op(none);
+            open std::sync::atomic::changed(_, _, _, _, _);
+            close exists::<usize>(1);
+            close mailbox(a, p, id)();
+            close_atomic_space(MaskTop);
+            leak [1/2]ghost_cell::<usize>(id, 1);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::tickets(cons(std::sync::atomic::Ticket(id, 1/2, 0), nil));
+        close payload(p)();
+        close std::sync::atomic::deposit(payload(p));
+        close std::sync::atomic::before(t, a, std::sync::atomic::StoreRelease(1, payload(p)), empty_tickets, published);
+    } @*/
+    //@ close std::sync::atomic::store_thread(t, a, 1, none);
+    //@ close exists::<option<std::sync::atomic::unlock_read>>(none);
+    a.store(1, Release);
+    //@ open std::sync::atomic::stored_thread(t, a, _, none);
+    //@ open std::sync::atomic::after(_, _, _, _, _, _);
+    //@ open exists::<usize>(_);
+    //@ open exists::<list<pred()>>(_);
+    //@ open std::sync::atomic::tickets(nil);
+}
+unsafe fn take<'a>(a: &'a AtomicUsize, p: *mut u8) -> bool
+/*@ req [?q]lifetime_token('a) &*& thread_token(?t) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        exists::<i32>(?id) &*& [_]atomic_space(MaskTop, mailbox(a, p, id)); @*/
+/*@ ens [q]lifetime_token('a) &*& thread_token(t) &*& if result { *p |-> 17 } else { true }; @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        produce_lem_ptr_chunk std::sync::atomic::counter_ghop(
+            a, std::sync::atomic::TakeRelaxed, MaskTop, mailbox(a, p, id), nil, empty_tickets, (reclaim_out)(p))() {
+            open std::sync::atomic::tickets(nil);
+            open_atomic_space(MaskTop, mailbox(a, p, id));
+            open mailbox(a, p, id)();
+            open exists::<usize>(?v);
+            assert std::sync::atomic::is_counter_op(?op, _, _, _, _, _);
+            close std::sync::atomic::history_word(a, _, _, none);
+            op(none);
+            open std::sync::atomic::changed(_, _, _, _, ?r);
+            close exists::<usize>(0);
+            close mailbox(a, p, id)();
+            close_atomic_space(MaskTop);
+            close std::sync::atomic::tickets(nil);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::before(t, a, std::sync::atomic::TakeRelaxed, empty_tickets, (reclaim_out)(p));
+    } @*/
+    //@ close exists::<option<std::sync::atomic::unlock_read>>(none);
+    let res = a.compare_exchange(1, 0, Relaxed, Relaxed);
+    //@ open std::sync::atomic::after(_, _, _, ?r, _, _);
+    //@ open std::sync::atomic::cas_return(_, _);
+    //@ open exists::<usize>(?v);
+    //@ open exists::<list<pred()>>(?ms);
+    //@ open std::sync::atomic::tickets(nil);
+    if res.is_ok() {
+        atomic::fence(Acquire);
+        //@ open std::sync::atomic::delivered(_);
+        //@ open std::sync::atomic::delivered(nil);
+        //@ open payload(p)();
+        unsafe { *p == 17 }
+    } else {
+        false
+    }
+}
+RS
+cat > retirement.rs <<'RS'
+#![no_std]
+use core::sync::atomic::{self, AtomicUsize, Ordering::{Acquire, Release}};
+
+/*@
+pred_ctor payload(p: *u8)() = *p |-> 37;
+pred_ctor header(a: *std::sync::atomic::AtomicUsize, p: *u8, id: i32)() =
+    [1/2]ghost_cell::<usize>(id, ?n) &*& std::sync::atomic::word(a, n, nil) &*&
+    if n == 1 { payload(p)() } else { true };
+fix last(v: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool {
+    v == 1 && ms == nil && r == std::sync::atomic::Wrote(1)
+}
+@*/
+unsafe fn retire<'a>(a: &'a AtomicUsize, p: *mut u8) -> u8
+/*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        exists::<i32>(?id) &*& [1/2]ghost_cell::<usize>(id, 1) &*& [_]atomic_space(MaskTop, header(a, p, id)); @*/
+/*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *p |-> 37 &*& result == 37; @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        let dec = std::sync::atomic::SubRetiring(True, payload(p));
+        let xs = cons(std::sync::atomic::Ticket(id, 1/2, 1), nil);
+        produce_lem_ptr_chunk std::sync::atomic::counter_ghop(a, dec, MaskTop, header(a, p, id), xs,
+                std::sync::atomic::no_tickets, last)() {
+            open std::sync::atomic::tickets(xs);
+            open_atomic_space(MaskTop, header(a, p, id));
+            open header(a, p, id)();
+            merge_fractions ghost_cell::<usize>(id, _);
+            assert std::sync::atomic::is_counter_op(?op, _, _, _, _, _);
+            close std::sync::atomic::history_word(a, _, _, none);
+            op(none);
+            open std::sync::atomic::changed(_, _, _, _, _);
+            ghost_cell_mutate::<usize>(id, 0);
+            close header(a, p, id)();
+            close_atomic_space(MaskTop);
+            leak [1/2]ghost_cell::<usize>(id, 0);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::tickets(xs);
+        close True();
+        close std::sync::atomic::deposit(True);
+        close std::sync::atomic::before(t, a, dec, std::sync::atomic::no_tickets, last);
+    } @*/
+    let old = a.fetch_sub(1, Release);
+    //@ open std::sync::atomic::after(_, _, _, _, _, _);
+    //@ open exists::<usize>(_);
+    //@ open exists::<list<pred()>>(_);
+    //@ open std::sync::atomic::tickets(nil);
+    //@ assert old == 1;
+    atomic::fence(Acquire);
+    //@ open std::sync::atomic::delivered(_);
+    //@ open payload(p)();
+    //@ leak std::sync::atomic::delivered(_);
+    unsafe { *p }
+}
+RS
+cat > weak-cas.rs <<'RS'
+#![no_std]
+use core::sync::atomic::{AtomicUsize, Ordering::{Acquire, Relaxed}};
+
+/*@
+pred_ctor zero_counter(a: *std::sync::atomic::AtomicUsize)() = std::sync::atomic::word(a, 0, nil);
+fix empty(r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> { nil }
+fix zero_result(v: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool {
+    v == 0 && ms == nil && (r == std::sync::atomic::Wrote(0) || r == std::sync::atomic::Miss(0))
+}
+@*/
+unsafe fn try_zero<'a>(a: &'a AtomicUsize) -> Result<usize, usize>
+/*@ req [?q]lifetime_token('a) &*& thread_token(?t) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        [_]atomic_space(MaskTop, zero_counter(a)); @*/
+/*@ ens [q]lifetime_token('a) &*& thread_token(t) &*&
+        (result == std::result::Result::Ok(0) || result == std::result::Result::Err(0)); @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        produce_lem_ptr_chunk std::sync::atomic::counter_ghop(a,
+                std::sync::atomic::CasAcquire(0, 0, true), MaskTop, zero_counter(a), nil, empty, zero_result)() {
+            open_atomic_space(MaskTop, zero_counter(a));
+            open zero_counter(a)();
+            assert std::sync::atomic::is_counter_op(?op, _, _, _, _, _);
+            close std::sync::atomic::history_word(a, _, _, none);
+            op(none);
+            open std::sync::atomic::changed(_, _, _, _, _);
+            close zero_counter(a)();
+            close_atomic_space(MaskTop);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::before(t, a, std::sync::atomic::CasAcquire(0, 0, true), empty, zero_result);
+    } @*/
+    /*@ assert std::sync::atomic::before(?thread, ?site, std::sync::atomic::CasAcquire(0, 0, true), ?out, ?post); @*/
+    /*@ close exists::<bool>(false); @*/
+    /*@ close std::sync::atomic::weak_before(thread, site, 0, 0, std::sync::atomic::CasAcquire(0, 0, true), out, post); @*/
+    let result = a.compare_exchange_weak(0, 0, Acquire, Relaxed);
+    //@ open std::sync::atomic::after(_, _, _, ?r, _, _);
+    //@ open std::sync::atomic::cas_return(_, _);
+    //@ open exists::<usize>(?v);
+    //@ open exists::<list<pred()>>(?ms);
+    //@ open std::sync::atomic::tickets(nil);
+    //@ if r == std::sync::atomic::Wrote(v) { open std::sync::atomic::delivered(nil); }
+    result
+}
+RS
+cat > overflow.rs <<'RS'
+#![no_std]
+#![feature(abort_immediate)]
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+/*@
+pred_ctor counted(a: *std::sync::atomic::AtomicUsize, id: i32)() =
+    [1/2]ghost_cell::<usize>(id, ?v) &*& std::sync::atomic::word(a, v, nil);
+fix empty_out(r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> { nil }
+fix incremented(n: usize, v: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool {
+    v == n && r == std::sync::atomic::Wrote(n)
+}
+@*/
+unsafe fn increment<'a>(a: &'a AtomicUsize) -> usize
+/*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        exists::<i32>(?id) &*& [1/2]ghost_cell::<usize>(id, ?n) &*&
+        0 <= n &*& n <= isize::MAX + 1 &*& [_]atomic_space(MaskTop, counted(a, id)); @*/
+/*@ ens thread_token(t) &*& [q]lifetime_token('a) &*&
+        result == n &*& result <= isize::MAX; @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t, a, none,
+                MaskTop, counted(a, id), cons(std::sync::atomic::Ticket(id, 1/2, n), nil),
+                empty_out, (incremented)(n))() {
+            open std::sync::atomic::tickets(_);
+            open_atomic_space(MaskTop, counted(a, id));
+            open counted(a, id)();
+            merge_fractions ghost_cell::<usize>(id, _);
+            close std::sync::atomic::abort_window(a, 0);
+            assert std::sync::atomic::is_increment_op(?op, _, _, _, _);
+            close std::sync::atomic::history_word(a, _, _, none);
+            op(none);
+            open std::sync::atomic::abort_window(a, 0);
+            if n > isize::MAX { leak std::sync::atomic::in_flight_increment(a, t); }
+            ghost_cell_mutate::<usize>(id, std::sync::atomic::add_one(n));
+            close counted(a, id)();
+            close_atomic_space(MaskTop);
+            leak [1/2]ghost_cell::<usize>(id, _);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::tickets(cons(std::sync::atomic::Ticket(id, 1/2, n), nil));
+        close std::sync::atomic::before(t, a, std::sync::atomic::AddRelaxed, empty_out, (incremented)(n));
+    } @*/
+    let old = a.fetch_add(1, Relaxed);
+    //@ open std::sync::atomic::after(_, _, _, _, _, _);
+    //@ open exists::<usize>(_);
+    //@ open exists::<list<pred()>>(_);
+    //@ open std::sync::atomic::tickets(nil);
+    if old > isize::MAX as usize {
+        core::process::abort_immediate();
+    }
+    old
+}
+RS
+cat > acquire-load.rs <<'RS'
+#![no_std]
+use core::sync::atomic::{AtomicUsize, Ordering::{Acquire, Release}};
+
+/*@
+pred_ctor byte(p: *u8)() = *p |-> 17;
+inductive transfer = Transfer(sender: thread_id_t, gen: i32, site: *std::sync::atomic::AtomicUsize, index: usize);
+fix message(x: transfer, p: *u8) -> pred() {
+    std::sync::atomic::write_publication(x.gen, x.sender, x.site, x.index, byte(p))
+}
+fix release_head(x: transfer, p: *u8) -> pred() { std::sync::atomic::published_by(x.sender, message(x, p)) }
+pred_ctor latch(a: *std::sync::atomic::AtomicUsize, p: *u8, id: i32, x: transfer)() =
+    [1/2]ghost_cell::<usize>(id, ?v) &*&
+    std::sync::atomic::release_seq_era(a, _, _) &*&
+    if v == 0 { std::sync::atomic::word_at(a, 0, nil, True, nil) } else {
+        v == 1 &*& std::sync::atomic::word_at(a, 1, cons(True, nil), release_head(x, p),
+                                               cons(std::sync::atomic::Publication(0, True), nil))
+    };
+lem write_read_coherence(writer: thread_id_t, reader: thread_id_t)
+    req true;
+    ens true;
+{
+    let startup = std::sync::atomic::Publication(1, True);
+    let clone = std::sync::atomic::Publication(2, True);
+    let history = cons(clone, cons(startup, nil));
+    let stamp = some(pair::<thread_id_t, usize>(writer, 1));
+    assert std::sync::atomic::write_read_floor(writer, stamp) == 1;
+    if writer != reader {
+        assert std::sync::atomic::visible_since(startup, history, std::sync::atomic::write_read_floor(reader, stamp)) == true;
+    }
+    assert std::sync::atomic::visible_since(startup, history, 0) == true;
+    assert std::sync::atomic::visible_since(startup, history, 1) == false;
+    assert std::sync::atomic::visible_since(clone, history, 1) == true;
+    // A heap owner's initial count predates a subsequent peer clone.
+    let allocation = some(pair::<thread_id_t, usize>(reader, 0));
+    assert std::sync::atomic::visible_since(startup, history, std::sync::atomic::write_read_floor(reader, allocation)) == true;
+    assert std::sync::atomic::publication_value_at(clone) == 2;
+    let released = cons(startup, history);
+    assert std::sync::atomic::visible_since(startup, released, 1) == true;
+}
+
+lem start(a: *std::sync::atomic::AtomicUsize, p: *u8, x: transfer) -> i32
+    req *a |-> ?initial &*& initial.inner() == 0;
+    ens [_]atomic_space(MaskTop, latch(a, p, result, x)) &*& [1/2]ghost_cell::<usize>(result, 0);
+{
+    let id = create_ghost_cell::<usize>(0);
+    std::sync::atomic::initialize_word(a, create_ghost_cell(true));
+    close std::sync::atomic::word_at(a, 0, nil, True, nil);
+    close latch(a, p, id, x)();
+    create_atomic_space(MaskTop, latch(a, p, id, x));
+    leak atomic_space(_, _);
+    return id;
+}
+fix empty(r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> { nil }
+fix stored(v: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool { r == std::sync::atomic::Wrote(0) }
+fix observed(x: transfer, p: *u8, v: usize, views: list<pred()>, r: std::sync::atomic::reply) -> bool {
+    r == std::sync::atomic::Read(0) && views == cons(True, nil) ||
+    r == std::sync::atomic::Read(1) && views == cons(release_head(x, p), nil)
+}
+@*/
+
+unsafe fn publish<'a>(a: &'a AtomicUsize, p: *mut u8)
+/*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        exists::<i32>(?id) &*& exists::<transfer>(?x) &*& [_]atomic_space(MaskTop, latch(a, p, id, x)) &*& [1/2]ghost_cell::<usize>(id, 0) &*& *p |-> 17 &*&
+        x.sender == t &*& [_]std::sync::atomic::rmw_event(x.gen, t, x.site, x.index, _); @*/
+/*@ ens thread_token(t) &*& [q]lifetime_token('a); @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        produce_lem_ptr_chunk std::sync::atomic::publication_ghop(t, a, std::sync::atomic::Publish(1, True, message(x, p)),
+                MaskTop, latch(a, p, id, x), cons(std::sync::atomic::Ticket(id, 1/2, 0), nil), empty, stored)() {
+            open std::sync::atomic::tickets(_);
+            open_atomic_space(MaskTop, latch(a, p, id, x));
+            open latch(a, p, id, x)();
+            merge_fractions ghost_cell::<usize>(id, _);
+            assert std::sync::atomic::is_publication_op(?op, t, _, _, _, _);
+            close std::sync::atomic::word_at_era(none, a, _, _, _, _);
+            close std::sync::atomic::preceding_write(none, a, none);
+            op(none, none);
+            open std::sync::atomic::word_at_era(none, a, _, _, _, _);
+            ghost_cell_mutate::<usize>(id, 1);
+            close latch(a, p, id, x)();
+            close_atomic_space(MaskTop);
+            leak [1/2]ghost_cell::<usize>(id, 1);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::tickets(cons(std::sync::atomic::Ticket(id, 1/2, 0), nil));
+        close byte(p)();
+        leak byte(p)();
+        close exists::<std::sync::atomic::write_witness>(std::sync::atomic::LocalWrite);
+        close std::sync::atomic::known_write(x.gen, t, x.site, x.index);
+        leak std::sync::atomic::known_write(x.gen, t, x.site, x.index);
+        close std::sync::atomic::write_publication(x.gen, t, x.site, x.index, byte(p))();
+        leak std::sync::atomic::write_publication(x.gen, t, x.site, x.index, byte(p))();
+        close True();
+        close std::sync::atomic::deposit(True);
+        close std::sync::atomic::before(t, a, std::sync::atomic::Publish(1, True, message(x, p)), empty, stored);
+    } @*/
+    //@ close std::sync::atomic::store_thread(t, a, 1, none);
+    //@ close exists::<option<std::sync::atomic::unlock_read>>(none);
+    a.store(1, Release);
+    //@ open std::sync::atomic::stored_thread(t, a, _, none);
+    //@ open std::sync::atomic::after(_, _, _, _, _, _);
+    //@ open exists::<usize>(_);
+    //@ open exists::<list<pred()>>(_);
+    //@ open std::sync::atomic::tickets(nil);
+}
+
+unsafe fn read<'a>(a: &'a AtomicUsize, p: *const u8) -> u8
+/*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(a)) &*&
+        exists::<i32>(?id) &*& exists::<transfer>(?x) &*& [_]atomic_space(MaskTop, latch(a, p, id, x)); @*/
+/*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& (result == 0 || result == 17) &*&
+        if result == 17 { [_]std::sync::atomic::known_write(x.gen, t, x.site, x.index) } else { true }; @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ {
+        produce_lem_ptr_chunk std::sync::atomic::publication_ghop(t, a, std::sync::atomic::ObserveAcquire, MaskTop,
+                latch(a, p, id, x), nil, empty, (observed)(x, p))() {
+            open_atomic_space(MaskTop, latch(a, p, id, x));
+            open latch(a, p, id, x)();
+            assert std::sync::atomic::is_publication_op(?op, t, _, _, _, _);
+            close std::sync::atomic::word_at_era(none, a, _, _, _, _);
+            close std::sync::atomic::preceding_write(none, a, none);
+            op(none, none);
+            open std::sync::atomic::word_at_era(none, a, _, _, _, _);
+            close latch(a, p, id, x)();
+            close_atomic_space(MaskTop);
+        };
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::before(t, a, std::sync::atomic::ObserveAcquire, empty, (observed)(x, p));
+    } @*/
+    let n = a.load(Acquire);
+    //@ open std::sync::atomic::after(_, _, _, _, _, _);
+    //@ open exists::<usize>(_);
+    //@ open exists::<list<pred()>>(_);
+    //@ open std::sync::atomic::tickets(nil);
+    if n == 1 {
+        //@ open [_]std::sync::atomic::published_by(x.sender, message(x, p))();
+        //@ open [_]std::sync::atomic::write_publication(x.gen, x.sender, x.site, x.index, byte(p))();
+        //@ close exists::<std::sync::atomic::write_witness>(std::sync::atomic::ViaAcquire(x.sender, ref_origin(a), 1, byte(p)));
+        //@ close std::sync::atomic::known_write(x.gen, t, x.site, x.index);
+        //@ leak std::sync::atomic::known_write(x.gen, t, x.site, x.index);
+        //@ open [_]byte(p)();
+        unsafe { *p }
+    } else { 0 }
+}
+RS
+cat > try-update.rs <<'RS'
+#![no_std]
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+trait Retry {
+    unsafe fn checked_loop<'a, F: FnMut(usize) -> Option<usize>>(
+        &'a self, set_order: Ordering, fetch_order: Ordering, f: F,
+    ) -> Result<usize, usize>;
+}
+
+/*@
+lem owned_callback<F>(t: thread_id_t, f: F)
+    req <F>.own(t, f) &*& typeid(<F as std::ops::FnOnce<std_tuple_1_<usize>>>::Output) == typeid(std::option::Option<usize>);
+    ens std::sync::atomic::update_callback(t, f);
+{
+    close exists::<bool>(false);
+    close std::sync::atomic::update_callback(t, f);
+}
+
+lem arm_proposal<F>(t: thread_id_t, a: *std::sync::atomic::AtomicUsize, guard: pred(), reserve: list<std::sync::atomic::ticket>,
+                    gain: fix(usize, usize, list<std::sync::atomic::ticket>),
+                    claim: fix(usize, usize, usize, list<pred()>, std::sync::atomic::reply, bool), old: usize, next: usize)
+    req [_]std::sync::atomic::retry_session::<F>(t, a, guard, reserve, gain, claim) &*& std::sync::atomic::tickets(reserve) &*&
+        std::sync::atomic::proposed::<F>(old, std::option::Option::Some(next)) == true;
+    ens std::sync::atomic::weak_before(t, a, old, next, std::sync::atomic::CasAcquire(old, next, true), (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(old, next));
+{
+    open [_]std::sync::atomic::retry_session::<F>(t, a, guard, reserve, gain, claim);
+    close exists::<bool>(true);
+    close std::sync::atomic::weak_before(t, a, old, next, std::sync::atomic::CasAcquire(old, next, true), (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(old, next));
+}
+
+lem fold_retry_result<F>(t: thread_id_t, a: *std::sync::atomic::AtomicUsize, r: std::result::Result<usize, usize>,
+                         reserve: list<std::sync::atomic::ticket>, gain: fix(usize, usize, list<std::sync::atomic::ticket>),
+                         claim: fix(usize, usize, usize, list<pred()>, std::sync::atomic::reply, bool))
+    req if std::result::update_succeeded(r) {
+            exists::<usize>(?next) &*&
+            std::sync::atomic::after(t, a, std::sync::atomic::CasAcquire(std::result::update_observed(r), next, true), ?reply,
+                (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(std::result::update_observed(r), next)) &*&
+            std::sync::atomic::cas_return(r, reply) &*&
+            std::sync::atomic::proposed::<F>(std::result::update_observed(r), std::option::Option::Some(next)) == true
+        } else { std::sync::atomic::tickets(reserve) &*& std::sync::atomic::proposed::<F>(std::result::update_observed(r), std::option::Option::None) == true };
+    ens std::sync::atomic::retry_returned::<F>(t, a, r, reserve, gain, claim);
+{
+    close std::sync::atomic::retry_returned::<F>(t, a, r, reserve, gain, claim);
+}
+@*/
+
+impl Retry for AtomicUsize {
+    unsafe fn checked_loop<'a, F: FnMut(usize) -> Option<usize>>(
+        &'a self, set_order: Ordering, fetch_order: Ordering, mut f: F,
+    ) -> Result<usize, usize>
+    /*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(self)) &*&
+            std::sync::atomic::update_callback(t, f) &*& set_order == std::sync::atomic::Ordering::Acquire &*& fetch_order == std::sync::atomic::Ordering::Relaxed &*&
+            [_]std::sync::atomic::retry_session::<F>(t, self, ?guard, ?reserve, ?gain, ?claim) &*&
+            std::sync::atomic::before(t, self, std::sync::atomic::Observe, (std::sync::atomic::keep_reserve)(reserve), std::sync::atomic::observation); @*/
+    /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& exists::<option<pair<usize, usize>>>(?attempt) &*& if std::result::update_succeeded(result) {
+                exists::<usize>(?proposal) &*&
+                attempt == some(pair(std::result::update_observed(result), proposal)) &*&
+                std::sync::atomic::after(t, self, std::sync::atomic::CasAcquire(std::result::update_observed(result), proposal, true), ?reply,
+                    (std::sync::atomic::retry_tickets)(reserve, gain, proposal), (claim)(std::result::update_observed(result), proposal)) &*&
+                std::sync::atomic::cas_return(result, reply) &*&
+                std::sync::atomic::proposed::<F>(std::result::update_observed(result), std::option::Option::Some(proposal)) == true
+            } else { attempt == none &*& std::sync::atomic::tickets(reserve) &*& std::sync::atomic::proposed::<F>(std::result::update_observed(result), std::option::Option::None) == true }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& exists::<option<pair<usize, usize>>>(?attempt) &*&
+            match attempt {
+                none => std::sync::atomic::tickets(reserve),
+                some(proposal) => exists::<usize>(snd(proposal)) &*&
+                    std::sync::atomic::after(t, self, std::sync::atomic::CasAcquire(fst(proposal), snd(proposal), true), ?r,
+                        (std::sync::atomic::retry_tickets)(reserve, gain, snd(proposal)), (claim)(fst(proposal), snd(proposal))) &*&
+                    std::sync::atomic::cas_return(std::result::Result::Ok(fst(proposal)), r)
+            }; @*/
+    {
+                /*@ std::ptr::arc_ordinary_drop(); @*/
+                /*@ open std::sync::atomic::update_callback(t, f); @*/
+                /*@ open exists::<bool>(?named); @*/
+                /*@ if named { std::sync::atomic::named_increment_own::<F>(f, t); } @*/
+                let mut prev = self.load(fetch_order);
+                /*@ open std::sync::atomic::after(_, _, _, _, _, _); @*/
+                /*@ open exists::<usize>(_); @*/
+                /*@ open exists::<list<pred()>>(_); @*/
+                /*@ close usize_own(t, prev); @*/
+                /*@ close <std_tuple_1_<usize>>.own(t, std_tuple_1_::<usize> { 0: prev }); @*/
+                /*@ assert std_tuple_1__0_::<usize>(?argument_slot, _); @*/
+                /*@ close exists::<option<pair<usize, usize>>>(none); @*/
+                while let Some(next) = f(prev) {
+                    /*@ leak < <F as std::ops::FnOnce<std_tuple_1_<usize>>>::Output>.own(t, _); @*/
+                    /*@ arm_proposal::<F>(t, self, guard, reserve, gain, claim, prev, next); @*/
+                    /*@ close exists::<usize>(next); @*/
+                    /*@ open exists::<option<pair<usize, usize>>>(none); @*/
+                    /*@ close exists::<option<pair<usize, usize>>>(some(pair(prev, next))); @*/
+                    match self.compare_exchange_weak(prev, next, set_order, fetch_order) {
+                        x @ Ok(_) => return x,
+                        Err(next_prev) => prev = next_prev
+                    }
+                    /*@ open exists::<usize>(_); @*/
+                    /*@ open exists::<option<pair<usize, usize>>>(_); @*/
+                    /*@ close exists::<option<pair<usize, usize>>>(none); @*/
+                    /*@ open std::sync::atomic::cas_return(_, ?r); @*/
+                    /*@ open std::sync::atomic::after(_, _, _, r, _, _); @*/
+                    /*@ open exists::<usize>(_); @*/
+                    /*@ open exists::<list<pred()>>(_); @*/
+                    /*@ close usize_own(t, prev); @*/
+                    /*@ close <std_tuple_1_<usize>>.own(t, std_tuple_1_::<usize> { 0: prev }); @*/
+                    /*@ inv [_]std::ptr::arc_drop_mode(true) &*& thread_token(t) &*& [q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(self)) &*&
+                            [_]std::sync::atomic::retry_session::<F>(t, self, guard, reserve, gain, claim) &*&
+                            std::sync::atomic::tickets(reserve) &*& exists::<option<pair<usize, usize>>>(none) &*& lifetime_token(func_lft) &*& std_tuple_1__0::<usize>(argument_slot, _) &*&
+                            <std_tuple_1_<usize>>.own(t, std_tuple_1_::<usize> { 0: prev }) &*&
+                            f |-> ?fv &*& <F>.own(t, fv) &*& set_order == std::sync::atomic::Ordering::Acquire &*&
+                            fetch_order == std::sync::atomic::Ordering::Relaxed; @*/
+                }
+                /*@ leak < <F as std::ops::FnOnce<std_tuple_1_<usize>>>::Output>.own(t, _); @*/
+                Err(prev)
+    }
+}
+RS
+cat > static-origin.rs <<'RS'
+#![no_std]
+
+use core::ptr::NonNull;
+use core::sync::atomic::AtomicUsize;
+
+static FIRST: AtomicUsize = AtomicUsize::new(1);
+static SECOND: AtomicUsize = AtomicUsize::new(1);
+
+pub fn same_static() -> bool
+/*@ req thread_token(?t); @*/
+/*@ ens thread_token(t) &*& result == true; @*/
+/*@ on_unwind_ens false; @*/
+{
+    let a = NonNull::from(&FIRST);
+    let b = NonNull::from(&FIRST);
+    /*@ assert [_]std::verifast::local_static_origin::<std::sync::atomic::AtomicUsize>("FIRST", b.as_ptr()); @*/
+    /*@ leak <&'static std::sync::atomic::AtomicUsize>.own(t, a.as_ptr()); @*/
+    /*@ leak <&'static std::sync::atomic::AtomicUsize>.own(t, b.as_ptr()); @*/
+    a.as_ptr() as usize == b.as_ptr() as usize
+}
+
+unsafe fn convert<'a, T: ?Sized>(x: &'a T) -> NonNull<T>
+/*@ req (x as pointer).address != 0 &*& pointer_within_limits(x) == true; @*/
+/*@ ens result.as_ptr() as pointer == x as pointer; @*/
+/*@ on_unwind_ens false; @*/
+{ NonNull::from(x) }
+RS
+cat > raw-address.rs <<'RS'
+#![no_std]
+pub fn data_address<T: ?Sized>(p: *const T) -> usize
+/*@ req true; @*/
+/*@ ens result == (p as pointer).address; @*/
+/*@ on_unwind_ens false; @*/
+{ p.cast::<u8>().addr() }
+
+pub fn data_pointer<T: ?Sized>(p: *const T) -> *const u8
+/*@ req true; @*/
+/*@ ens result as pointer == strip_pointer_metadata(p as pointer); @*/
+/*@ on_unwind_ens false; @*/
+{ p.cast::<u8>() }
+RS
+cat > pair.rs <<'RS'
+#![no_std]
+
+fn pair<X, Y>(x: X, y: Y) -> (X, Y)
+/*@ req thread_token(?t) &*& <X>.own(t, x) &*& <Y>.own(t, y); @*/
+/*@ ens thread_token(t) &*& <(X, Y)>.own(t, result); @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ close <(X, Y)>.own(t, std_tuple_2_::<X, Y> { 0: x, 1: y }); @*/
+    (x, y)
+}
+RS
+cat > nonnull-as-ref.rs <<'RS'
+#![no_std]
+
+use core::ptr::NonNull;
+
+unsafe fn tagged_address<'a, 'b, T: ?Sized>(pointer: &'b NonNull<T>) -> *const T
+/*@ req [?q](*pointer |-> ?v) &*& [_]frac_borrow('b, ref_initialized_(pointer)) &*& [?token]lifetime_token('b) &*&
+        [?live]lifetime_token('a) &*& ref_precreated_token(v.as_ptr(), ?tag) &*& [?f]ref_initialized(tag) &*&
+        [_](<T>.share)('a, ?t, tag); @*/
+/*@ ens [q](*pointer |-> v) &*& [token]lifetime_token('b) &*& [live]lifetime_token('a) &*& result == tag &*& ref_origin(result) == ref_origin(v.as_ptr()) &*& [f]ref_initialized(result); @*/
+/*@ on_unwind_ens false; @*/
+{
+    /*@ close std::ptr::nonnull_read('a, t, tag, false); @*/
+    let address = unsafe { pointer.as_ref/*@::<T, 'a, 'b>@*/() as *const T };
+    /*@ open std::ptr::nonnull_read('a, t, tag, false); @*/
+    address
+}
+RS
 # Read the integer macro in the pinned rust-src. The control adds ghost
 # statements on their own lines, leaving every executable line byte-identical.
 core_atomics=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core/src/sync/atomic.rs
@@ -247,34 +861,34 @@ awk '/^                let mut prev = self.load\(fetch_order\);$/ { copy = 1 }
      copy && !ghost { print }
      ghost && /@\*\/[[:space:]]*$/ { ghost = 0 }
      copy && /^                Err\(prev\)$/ { found = 1; exit }
-     END { if (!found || ghost) exit 1 }' "$tests/try-update.rs" > control-loop
+     END { if (!found || ghost) exit 1 }' try-update.rs > control-loop
 diff -u pinned-loop control-loop
 echo 'try_update loop matches pinned rust-src'
 
 for input in release-sequence retirement weak-cas overflow acquire-load try-update static-origin raw-address pair nonnull-as-ref; do
-    check "$tests/$input.rs"
+    check "$input.rs"
 done
-sed 's/NonZeroUsize>(usize::MAX)/NonZeroUsize>(usize::MAX - 1)/' "$tests/sentinel-abi.rs" > wrong_sentinel_bits.rs
+sed 's/NonZeroUsize>(usize::MAX)/NonZeroUsize>(usize::MAX - 1)/' sentinel-abi.rs > wrong_sentinel_bits.rs
 reject 'error[E0080]' "$nov" --edition 2024 --crate-type lib --emit metadata wrong_sentinel_bits.rs
-sed "s/\[\_\](<T>.share)('a, ?t, tag);/exists::<thread_id_t>(?t);/" "$tests/nonnull-as-ref.rs" > unshared-dst.rs
+sed "s/\[\_\](<T>.share)('a, ?t, tag);/exists::<thread_id_t>(?t);/" nonnull-as-ref.rs > unshared-dst.rs
 negative_vf unshared-dst.rs 'No matching heap chunks: [_]share(T_typeid)'
-sed 's/tag, false);/tag, true);/g' "$tests/nonnull-as-ref.rs" > unpinned-header.rs
+sed 's/tag, false);/tag, true);/g' nonnull-as-ref.rs > unpinned-header.rs
 negative_vf unpinned-header.rs 'No matching heap chunks: arc_header_read(T_typeid)'
 for ty in X Y; do
-    sed -E "s/^fn pair/unsafe fn pair/;s/ &\\*\\& <$ty>.own\\(t, [xy]\\)//" "$tests/pair.rs" > "missing-$ty.rs"
+    sed -E "s/^fn pair/unsafe fn pair/;s/ &\\*\\& <$ty>.own\\(t, [xy]\\)//" pair.rs > "missing-$ty.rs"
     negative_vf "missing-$ty.rs" "No matching heap chunks: own(${ty}_typeid)"
 done
-sed '/^[[:space:]]*atomic::fence(Acquire);/d' "$tests/release-sequence.rs" > missing_fence.rs
+sed '/^[[:space:]]*atomic::fence(Acquire);/d' release-sequence.rs > missing_fence.rs
 negative_vf missing_fence.rs 'std::sync::atomic::delivered'
-sed '/^[[:space:]]*atomic::fence(Acquire);/d' "$tests/retirement.rs" > unfenced_retirement.rs
+sed '/^[[:space:]]*atomic::fence(Acquire);/d' retirement.rs > unfenced_retirement.rs
 negative_vf unfenced_retirement.rs 'std::sync::atomic::delivered'
-sed 's/if n == 1 { payload(p)() } else { true }/true/' "$tests/retirement.rs" > missing_retired_payload.rs
+sed 's/if n == 1 { payload(p)() } else { true }/true/' retirement.rs > missing_retired_payload.rs
 negative_vf missing_retired_payload.rs 'No matching heap chunks: std::sync::atomic::retiring_resource(std::sync::atomic::SubRetiring(True, payload(p)))()'
-sed 's/a.store(1, Release)/a.store(1, Relaxed)/' "$tests/release-sequence.rs" > relaxed_store.rs
+sed 's/a.store(1, Release)/a.store(1, Relaxed)/' release-sequence.rs > relaxed_store.rs
 negative_vf relaxed_store.rs 'Ordering::Relaxed = std::sync::atomic::Ordering::Release'
-sed 's/ || result == std::result::Result::Err(0)//' "$tests/weak-cas.rs" > must_succeed.rs
+sed 's/ || result == std::result::Result::Err(0)//' weak-cas.rs > must_succeed.rs
 negative_vf must_succeed.rs 'Cannot prove'
-sed '/core::process::abort_immediate();/d' "$tests/overflow.rs" > no_abort.rs
+sed '/core::process::abort_immediate();/d' overflow.rs > no_abort.rs
 negative_vf no_abort.rs 'No matching heap chunks: thread_token'
 # Exercise both directions of the bounded Relaxed callback with a real load.
 cat > bounded.rs <<'RS'
@@ -336,7 +950,7 @@ for side in incoming sending; do
 done
 
 # Exercise the slot loan through a real fetch_add, including its abort branch.
-sed '/exists::<i32>(?id)/i\        exists::<i32>(?slot) \&*\& [1/2]std::sync::atomic::handle_slot(slot, true) \&*\&' "$tests/overflow.rs" |
+sed '/exists::<i32>(?id)/i\        exists::<i32>(?slot) \&*\& [1/2]std::sync::atomic::handle_slot(slot, true) \&*\&' overflow.rs |
     sed 's/increment_ghop(t, a, none,/increment_ghop(t, a, some(pair::<i32, real>(slot, 1\/2)),/; s/::AddRelaxed, /::AddRelaxedSlot(slot, 1\/2), /; s/result == n \&\*\&/[1\/2]std::sync::atomic::handle_slot(slot, true) \&*\& result == n \&*\&/' > scoped-increment.rs
 check scoped-increment.rs
 sed '/exists::<i32>(?slot)/s/ \&\*\& \[1\/2\]std::sync::atomic::handle_slot(slot, true)//' scoped-increment.rs > missing-slot-loan.rs
@@ -471,7 +1085,7 @@ negative_vf reversed-sequence.rs 'rel_step < acq_step'
 sed -e 's/zero_counter(a), nil, empty/zero_counter(a), cons(std::sync::atomic::Resource(True), nil), empty/' \
     -e '/open_atomic_space/i\            open std::sync::atomic::tickets(cons(std::sync::atomic::Resource(True), nil)); open True();' \
     -e '/close std::sync::atomic::before/i\        close True(); close std::sync::atomic::tickets(cons(std::sync::atomic::Resource(True), nil));' \
-    "$tests/weak-cas.rs" > cas-resource-input.rs
+    weak-cas.rs > cas-resource-input.rs
 negative_vf cas-resource-input.rs 'no_resource_tickets'
 
 for reply in Wrote Miss; do
@@ -479,7 +1093,7 @@ for reply in Wrote Miss; do
         -e 's/open std::sync::atomic::changed(_, _, _, _, _)/open std::sync::atomic::changed(_, _, _, _, ?r)/' \
         -e "/close_atomic_space/a\\            if r == std::sync::atomic::$reply(0) { close True(); close std::sync::atomic::tickets(empty(r)); }" \
         -e "/^    \\/\\/@ open std::sync::atomic::tickets(nil)/i\\    //@ if r == std::sync::atomic::$reply(0) { open std::sync::atomic::tickets(empty(r)); open True(); }" \
-        "$tests/weak-cas.rs" > "cas-resource-$reply.rs"
+        weak-cas.rs > "cas-resource-$reply.rs"
 done
 check cas-resource-Wrote.rs
 negative_vf cas-resource-Miss.rs 'no_resource_tickets'
@@ -494,7 +1108,7 @@ for spec in release-sequence acquire-load; do
         {print}
         /leak \[1\/2\]ghost_cell::<usize>\(id, 1\);/ {
             print "            close True(); close std::sync::atomic::tickets(cons(std::sync::atomic::Resource(True), nil));"
-        }' "$tests/$spec.rs" > "$spec-resource-output.rs"
+        }' "$spec.rs" > "$spec-resource-output.rs"
     negative_vf "$spec-resource-output.rs" 'no_resource_tickets'
 done
 
@@ -509,7 +1123,7 @@ awk '
         print "            assert std::sync::atomic::release_seq_era(a, prior, _);"
         active=0
     }
-' "$tests/release-sequence.rs" > stale-store-era.rs
+' release-sequence.rs > stale-store-era.rs
 sed 's/release_seq_era(a, prior, _);/release_seq_era(a, std::sync::atomic::NextSeq(prior), 0);/' stale-store-era.rs > refreshed-store-era.rs
 check refreshed-store-era.rs
 negative_vf stale-store-era.rs 'release_seq_era(a, prior, _)'
@@ -537,7 +1151,7 @@ awk '
     /close std::sync::atomic::tickets\(cons/ {print "        close half_cell(id, n)();"}
     {print}
     /open std::sync::atomic::tickets\(_\);/ {print "            open half_cell(id, n)();"}
-' "$tests/overflow.rs" > relaxed-resource-input.rs
+' overflow.rs > relaxed-resource-input.rs
 negative_vf relaxed-resource-input.rs 'no_resource_tickets'
 awk '
     /^fix empty_out/ {sub(/\{ nil \}/, "{ cons(std::sync::atomic::Resource(True), nil) }")}
@@ -546,31 +1160,31 @@ awk '
         print "            close std::sync::atomic::tickets(empty_out(std::sync::atomic::Wrote(n)));"
     }
     {print}
-' "$tests/overflow.rs" > relaxed-resource-output.rs
+' overflow.rs > relaxed-resource-output.rs
 negative_vf relaxed-resource-output.rs 'no_resource_tickets'
-sed 's/a.load(Acquire)/a.load(core::sync::atomic::Ordering::Relaxed)/' "$tests/acquire-load.rs" > relaxed_acquisition.rs
+sed 's/a.load(Acquire)/a.load(core::sync::atomic::Ordering::Relaxed)/' acquire-load.rs > relaxed_acquisition.rs
 negative_vf relaxed_acquisition.rs 'Cannot prove std::sync::atomic::ObserveAcquire = std::sync::atomic::Observe'
-sed 's/unsafe { \*p }/unsafe { *(p as *mut u8) = 17; *p }/' "$tests/acquire-load.rs" > exclusive_read.rs
+sed 's/unsafe { \*p }/unsafe { *(p as *mut u8) = 17; *p }/' acquire-load.rs > exclusive_read.rs
 negative_vf exclusive_read.rs 'No matching heap chunks: points_to_<u8>'
-sed 's/visible_since(startup, history, 0) == true/visible_since(startup, history, 0) == false/' "$tests/acquire-load.rs" > stale-startup.rs
+sed 's/visible_since(startup, history, 0) == true/visible_since(startup, history, 0) == false/' acquire-load.rs > stale-startup.rs
 negative_vf stale-startup.rs 'Cannot prove'
-sed 's/visible_since(startup, history, 1) == false/visible_since(startup, history, 1) == true/' "$tests/acquire-load.rs" > preclone-startup.rs
+sed 's/visible_since(startup, history, 1) == false/visible_since(startup, history, 1) == true/' acquire-load.rs > preclone-startup.rs
 negative_vf preclone-startup.rs 'Cannot prove'
-sed 's/ViaAcquire(x.sender, ref_origin(a), 1,/ViaAcquire(t, ref_origin(a), 1,/' "$tests/acquire-load.rs" > wrong-release-writer.rs
+sed 's/ViaAcquire(x.sender, ref_origin(a), 1,/ViaAcquire(t, ref_origin(a), 1,/' acquire-load.rs > wrong-release-writer.rs
 negative_vf wrong-release-writer.rs 'acquire_read'
-sed 's/ViaAcquire(x.sender, ref_origin(a), 1,/ViaAcquire(x.sender, ref_origin(a), 0,/' "$tests/acquire-load.rs" > wrong-acquire-value.rs
+sed 's/ViaAcquire(x.sender, ref_origin(a), 1,/ViaAcquire(x.sender, ref_origin(a), 0,/' acquire-load.rs > wrong-acquire-value.rs
 negative_vf wrong-acquire-value.rs 'acquire_read'
-sed 's/write_read_floor(reader, allocation)) == true/write_read_floor(reader, allocation)) == false/' "$tests/acquire-load.rs" > heap-birth-hides-peer.rs
+sed 's/write_read_floor(reader, allocation)) == true/write_read_floor(reader, allocation)) == false/' acquire-load.rs > heap-birth-hides-peer.rs
 negative_vf heap-birth-hides-peer.rs 'Cannot prove'
 
-sed 's/Err(next_prev) => prev = next_prev/Err(next_prev) => return Err(next_prev)/' "$tests/try-update.rs" > early_retry_exit.rs
+sed 's/Err(next_prev) => prev = next_prev/Err(next_prev) => return Err(next_prev)/' try-update.rs > early_retry_exit.rs
 negative_vf early_retry_exit.rs 'std::sync::atomic::cas_return(std::result::Result::Ok(fst(proposal)), r)'
 
-sed 's/let b = NonNull::from(\&FIRST)/let b = NonNull::from(\&SECOND)/' "$tests/static-origin.rs" > wrong_origin.rs
+sed 's/let b = NonNull::from(\&FIRST)/let b = NonNull::from(\&SECOND)/' static-origin.rs > wrong_origin.rs
 negative_vf wrong_origin.rs 'No matching heap chunks: [_]std::verifast::local_static_origin'
-sed 's/result == (p as pointer).address/result != (p as pointer).address/' "$tests/raw-address.rs" > wrong_address.rs
+sed 's/result == (p as pointer).address/result != (p as pointer).address/' raw-address.rs > wrong_address.rs
 negative_vf wrong_address.rs 'Cannot prove'
-sed "s/x: \&'a T/x: \&'a mut T/" "$tests/static-origin.rs" > mutable_source.rs
+sed "s/x: \&'a T/x: \&'a mut T/" static-origin.rs > mutable_source.rs
 negative_vf mutable_source.rs 'No such function: std::convert::From::from'
 cat >variance.rs <<'RS'
 #![feature(rustc_attrs)]
