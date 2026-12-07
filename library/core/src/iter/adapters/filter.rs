@@ -288,20 +288,24 @@ mod verify {
 
     fn verify_filter_next_chunk_dropless_gen_n1<T: ValidFill + Copy>() {
         let len: usize = kani::any();
+        let tag: u8 = kani::any();
         kani::cover(len == 0, "empty iterator");
         kani::cover(len > 100, "unbounded iterator > 100");
-        let iter = UnboundedChunkGenIter::<T, 1>::new(len);
+        let iter = UnboundedChunkGenIter::<T, 1>::new_eq(len, tag);
         let mut filter = Filter::new(iter, |_: &T| kani::any());
         let res = filter.next_chunk_dropless::<1>();
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok 1-element chunk");
-                let _ = &chunk[0];
+                if size_of::<T>() > 0 {
+                    let b = unsafe { *(&raw const chunk[0] as *const u8) };
+                    kani::assert(b == tag, "written chunk[0] matches yielded tag byte");
+                }
             }
             Err(rem) => {
                 kani::cover(true, "Err empty remainder");
                 kani::assert(rem.len() == 0, "N=1 remainder must be empty");
-                crate::mem::forget(rem);
+                drop(rem);
             }
         }
     }
@@ -309,19 +313,24 @@ mod verify {
     fn verify_filter_next_chunk_dropless_n1<T: ValidFill + Copy>() {
         let backing = SymbolicSlice::<T>::any();
         let len = backing.len();
+        let tag = backing.fill_byte();
         kani::cover(len == 0, "empty slice");
         kani::cover(len > 100, "unbounded slice > 100");
-        let iter = UnboundedChunkSliceIter::<T, T, 1>::new(backing.as_slice());
+        let iter = UnboundedChunkSliceIter::<T, T, 1>::new_eq(backing.as_slice(), tag);
         let mut filter = Filter::new(iter, |_: &T| kani::any());
         let res = filter.next_chunk_dropless::<1>();
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok 1-element chunk");
-                let _ = chunk[0];
+                if size_of::<T>() > 0 {
+                    let b = unsafe { *(&raw const chunk[0] as *const u8) };
+                    kani::assert(b == tag, "written chunk[0] matches yielded tag byte");
+                }
             }
             Err(rem) => {
                 kani::cover(true, "Err empty remainder");
                 kani::assert(rem.len() == 0, "N=1 remainder must be empty");
+                drop(rem);
             }
         }
     }
@@ -329,24 +338,32 @@ mod verify {
     fn verify_filter_next_chunk_dropless<T: ValidFill + Copy, const N: usize>() {
         let backing = SymbolicSlice::<T>::any();
         let len = backing.len();
+        let tag = backing.fill_byte();
         kani::cover(len == 0, "empty slice");
         kani::cover(len > 100, "unbounded slice > 100");
-        let iter = UnboundedChunkSliceIter::<T, T, N>::new(backing.as_slice());
+        let iter = UnboundedChunkSliceIter::<T, T, N>::new_eq(backing.as_slice(), tag);
         let mut filter = Filter::new(iter, |_: &T| kani::any());
         let res = filter.next_chunk_dropless::<N>();
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok full chunk produced");
-                let _ = chunk[0];
-                let _ = chunk[N - 1];
+                if size_of::<T>() > 0 {
+                    let b0 = unsafe { *(&raw const chunk[0] as *const u8) };
+                    let blast = unsafe { *(&raw const chunk[N - 1] as *const u8) };
+                    kani::assert(b0 == tag && blast == tag, "written chunk matches yielded tag");
+                }
             }
             Err(mut rem) => {
                 kani::cover(rem.len() == 0, "Err empty remainder");
                 kani::cover(rem.len() > 0 && rem.len() < N, "Err partial remainder");
                 kani::assert(rem.len() < N, "remainder length strictly < N");
                 if let Some(v) = rem.next() {
-                    let _ = v;
+                    if size_of::<T>() > 0 {
+                        let b = unsafe { *(&raw const v as *const u8) };
+                        kani::assert(b == tag, "remainder item matches yielded tag");
+                    }
                 }
+                drop(rem);
             }
         }
     }
@@ -404,10 +421,14 @@ mod verify {
     fn check_filter_next_chunk_dropless_reentrant_u8_n2() {
         let outer_buf = SymbolicSlice::<u8>::any();
         let inner_buf = SymbolicSlice::<u8>::any();
+        let outer_tag = outer_buf.fill_byte();
+        let inner_tag = inner_buf.fill_byte();
         kani::cover(outer_buf.len() > 10, "unbounded outer slice");
-        let outer_iter = UnboundedChunkSliceIter::<u8, u8, 2>::new(outer_buf.as_slice());
+        let outer_iter =
+            UnboundedChunkSliceIter::<u8, u8, 2>::new_eq(outer_buf.as_slice(), outer_tag);
         let mut outer = Filter::new(outer_iter, |_: &u8| {
-            let inner_iter = UnboundedChunkSliceIter::<u8, u8, 2>::new(inner_buf.as_slice());
+            let inner_iter =
+                UnboundedChunkSliceIter::<u8, u8, 2>::new_eq(inner_buf.as_slice(), inner_tag);
             let mut inner = Filter::new(inner_iter, |_: &u8| kani::any());
             let _ = inner.next_chunk_dropless::<2>();
             kani::any()
@@ -416,11 +437,34 @@ mod verify {
         match res {
             Ok(chunk) => {
                 kani::cover(true, "reentrant Ok chunk");
-                let _ = chunk[0];
+                kani::assert(chunk[0] == outer_tag && chunk[1] == outer_tag, "outer chunk written");
             }
             Err(rem) => {
                 kani::cover(true, "reentrant Err remainder");
                 kani::assert(rem.len() < 2, "reentrant remainder len < 2");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_distinct_u8_n4() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        let forbidden: u8 = kani::any();
+        kani::cover(sl.len() >= 4 && sl[0] != sl[1], "distinct adjacent bytes filtered");
+        let iter = UnboundedChunkSliceIter::<u8, u8, 4>::new_ne(sl, forbidden);
+        let mut filter = Filter::new(iter, |x: &u8| *x != forbidden && kani::any());
+        match filter.next_chunk_dropless::<4>() {
+            Ok(chunk) => {
+                kani::cover(true, "distinct Ok chunk");
+                kani::assert(
+                    chunk[0] != forbidden && chunk[3] != forbidden,
+                    "distinct written chunk excludes forbidden byte",
+                );
+            }
+            Err(rem) => {
+                kani::cover(true, "distinct Err remainder");
+                kani::assert(rem.len() < 4, "distinct remainder len < 4");
             }
         }
     }

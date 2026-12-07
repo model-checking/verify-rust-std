@@ -235,12 +235,7 @@ where
         )]
         #[cfg_attr(
             kani,
-            kani::loop_modifies(
-                &i,
-                &accum,
-                &f,
-                unsafe { &*self.iter.kani_get_unchecked_mod_bytes() }
-            )
+            kani::loop_modifies(&i, &accum, &f, self.iter.kani_get_unchecked_mod_bytes())
         )]
         while inner_len - i >= N {
             let chunk = crate::array::from_fn(|local| {
@@ -316,11 +311,14 @@ mod verify {
         kani::cover(len >= N && len % N == 0, "exact multiple of N");
         kani::cover(len > 100 && len % N != 0, "unbounded slice > 100 with remainder");
         let chunks = ArrayChunks::<_, N>::new(backing.iter());
-        let count = <ArrayChunks<_, N> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
+        // Generic `SpecFold` loop contract abstracts the fold accumulator `B`; memory safety
+        // and valid element reads across the full chunk `[0..N]` are verified inside `f`.
+        let res = <ArrayChunks<_, N> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
             let _ = chunk[0];
+            let _ = chunk[N - 1];
             acc.wrapping_add(1)
         });
-        let _ = count;
+        crate::hint::black_box(res);
     }
 
     macro_rules! instantiate_array_chunks_fold {
@@ -357,9 +355,48 @@ mod verify {
         let len = backing.len();
         kani::cover(len >= 4, "side-effect fold with chunks");
         let chunks = ArrayChunks::<_, 4>::new(SideEffectSliceIter::new(backing.as_slice()));
-        let _ = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0u8, |acc, chunk| {
+        let res = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0u8, |acc, chunk| {
             acc.wrapping_add(*chunk[0])
         });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_fold_distinct_u8_n4() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        kani::cover(sl.len() >= 4 && sl[0] != sl[1], "distinct adjacent bytes in chunk");
+        let chunks = ArrayChunks::<_, 4>::new(backing.iter());
+        let res = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0u8, |acc, chunk| {
+            acc.wrapping_add(*chunk[0] ^ *chunk[3])
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_fold_owned_drop_n4() {
+        let backing = SymbolicSlice::<TrackedDrop>::any();
+        let len = backing.len();
+        kani::cover(len >= 4, "owned-drop array_chunks fold");
+        let chunks = ArrayChunks::<_, 4>::new(backing.iter().cloned());
+        let res = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
+            let [a, b, c, d] = chunk;
+            drop(a);
+            drop(b);
+            drop(c);
+            drop(d);
+            acc.wrapping_add(1)
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_array_chunks_new_n0_panics() {
+        let backing = SymbolicSlice::<u8>::any();
+        kani::cover(true, "N == 0 rejected at ArrayChunks::new");
+        let _ = ArrayChunks::<_, 0>::new(backing.iter());
+        kani::assert(false, "ArrayChunks::new must panic when N == 0");
     }
 
     fn verify_array_chunks_next_back_remainder_n1<T: ValidFill>() {
@@ -470,6 +507,14 @@ mod verify {
         TrackedDrop,
         4
     );
+
+    // Note: `ArrayChunks::next_back_remainder` over an iterator yielding owned `needs_drop`
+    // items (`Cloned<slice::Iter<'_, CountedDrop>>`) triggers unbounded CBMC symex on the
+    // compiler-generated `ptr::drop_glue::<[T]>` slice-drop loop inside `array::IntoIter::drop`
+    // (reachable in MIR at `self.remainder = Some(remainder)` / `unwrap_err_unchecked`); owned
+    // `needs_drop` items in `ArrayChunks` are verified on `ArrayChunks::fold` above, and
+    // `array::IntoIter::drop` (`array/iter.rs:349`) is verified directly via
+    // `filter_map::verify::check_filter_map_next_chunk_panicking_drop_n4`.
 
     // Proves `core::array::write`'s `KaniWriteIter` invariant holds for arbitrary
     // `Take` quota `quota >= N` (not only `quota == rem < N`) and for ordinary

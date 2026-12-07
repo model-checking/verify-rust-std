@@ -190,10 +190,7 @@ where
         //   before something is written into the storage used by the prefix
         unsafe {
             if Self::MAY_HAVE_SIDE_EFFECT && idx == 0 {
-                #[cfg_attr(
-                    kani,
-                    kani::loop_modifies(unsafe { &*self.iter.kani_get_unchecked_mod_bytes() })
-                )]
+                #[cfg_attr(kani, kani::loop_modifies(self.iter.kani_get_unchecked_mod_bytes()))]
                 #[safety::loop_invariant(
                     kani::index <= self.n
                     && self.n == on_entry(self.n)
@@ -397,14 +394,28 @@ mod verify {
     }
 
     instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_unit, ());
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_aligned_zst,
+        AlignedZst
+    );
     instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_u8, u8);
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_bool, bool);
     instantiate_skip_get_unchecked_side_effect!(
         check_skip_get_unchecked_side_effect_nonzero,
         NonZero<u8>
     );
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_arr3, [u8; 3]);
     instantiate_skip_get_unchecked_side_effect!(
         check_skip_get_unchecked_side_effect_padded,
         Padded
+    );
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_aligned_word,
+        AlignedWord
+    );
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_large_bytes,
+        LargeBytes
     );
     instantiate_skip_get_unchecked_side_effect!(
         check_skip_get_unchecked_side_effect_tracked_drop,

@@ -41,14 +41,8 @@ impl<T> Rev<T> {
     }
 
     #[cfg(kani)]
-    #[inline]
+    #[inline(always)]
     pub(crate) const fn kani_inner(&self) -> &T {
-        &self.iter
-    }
-
-    #[cfg(kani)]
-    #[inline]
-    pub(crate) const fn kani_inner_inv(&self) -> &T {
         &self.iter
     }
 }

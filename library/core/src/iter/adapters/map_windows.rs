@@ -303,8 +303,8 @@ impl<T, const N: usize> Invariant for Buffer<T, N> {
 mod verify {
     use super::*;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, LargeBytes, Padded, TokenDrop, TrackedDropNoNiche, drop_counter,
-        dropped_token_mask, reset_drop_counter,
+        AlignedWord, AlignedZst, LargeBytes, Padded, PanickingDrop, SymbolicSlice, TokenDrop,
+        TrackedDropNoNiche, drop_counter, dropped_token_mask, reset_drop_counter,
     };
     use crate::num::NonZero;
 
@@ -654,5 +654,78 @@ mod verify {
             dropped_token_mask() == ((1u16 << 1) | (1u16 << 2) | (1u16 << 3) | (1u16 << 4)),
             "Buffer::drop destroys distinct tokens 1..=4 exactly once",
         );
+    }
+
+    // Panicking-drop coverage for `Buffer::push` and `Buffer::drop` (B2/B15).
+    // Note: Kani compiles with `-C panic=abort` and does not model stack unwinding.
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_push_panicking_drop_n4() {
+        let mut buf = any_valid_buffer::<PanickingDrop, 4>();
+        kani::cover(buf.start < 4, "panicking-drop advance branch");
+        kani::cover(buf.start == 4, "panicking-drop shift branch");
+        buf.push(kani::any());
+        kani::assert(false, "Buffer::push must panic when dropping evicted PanickingDrop");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_drop_panicking_drop_n4() {
+        let buf = any_valid_buffer::<PanickingDrop, 4>();
+        kani::cover(buf.start == 0, "panicking-drop at start == 0");
+        kani::cover(buf.start == 4, "panicking-drop at start == 4");
+        drop(buf);
+        kani::assert(false, "Buffer::drop must panic when dropping PanickingDrop");
+    }
+
+    // Const-generic `N == 0` rejection proof (B3) + full `MapWindows::new` / `next` reachability.
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_new_n0_panics() {
+        let backing = SymbolicSlice::<u8>::any();
+        kani::cover(true, "N == 0 rejected at MapWindows::new");
+        let _ = MapWindows::<_, _, 0>::new(backing.iter(), |_: &[&u8; 0]| ());
+        kani::assert(false, "MapWindows::new must panic when N == 0");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_new_zst_overflow_panics() {
+        let backing = SymbolicSlice::<()>::any();
+        kani::cover(true, "ZST N * 2 overflow rejected at MapWindows::new");
+        let _ = MapWindows::<_, _, { usize::MAX / 2 + 1 }>::new(
+            backing.iter().copied(),
+            |_: &[(); usize::MAX / 2 + 1]| (),
+        );
+        kani::assert(false, "MapWindows::new must panic when 2 * N overflows for ZST");
+    }
+
+    #[kani::proof]
+    fn check_map_windows_new_and_next_u8_n4() {
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        kani::cover(len < 4, "fewer than N elements");
+        kani::cover(len >= 4, "at least N elements");
+        let mw = MapWindows::<_, _, 4>::new(backing.iter().copied(), |w: &[u8; 4]| w[0]);
+        let (lo, hi) = mw.size_hint();
+        kani::assert(lo == len.saturating_sub(3), "u8 MapWindows::new size_hint lower bound");
+        kani::assert(hi == Some(len.saturating_sub(3)), "u8 MapWindows::new size_hint upper bound");
+        drop(mw);
+    }
+
+    #[kani::proof]
+    fn check_map_windows_new_and_next_unit_n4() {
+        let backing = SymbolicSlice::<()>::any();
+        let len = backing.len();
+        kani::cover(len < 4, "ZST fewer than N elements");
+        kani::cover(len >= 4, "ZST at least N elements");
+        let mw = MapWindows::<_, _, 4>::new(backing.iter().copied(), |_: &[(); 4]| ());
+        let (lo, hi) = mw.size_hint();
+        kani::assert(lo == len.saturating_sub(3), "ZST MapWindows::new size_hint lower bound");
+        kani::assert(
+            hi == Some(len.saturating_sub(3)),
+            "ZST MapWindows::new size_hint upper bound",
+        );
+        drop(mw);
     }
 }

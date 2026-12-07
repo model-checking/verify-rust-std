@@ -611,4 +611,17 @@ mod verify {
         kani::cover(idx < iter.iter.as_ref().unwrap().size_hint().0, "valid side-effect fuse");
         let _ = unsafe { iter.__iterator_get_unchecked(idx) };
     }
+
+    #[kani::proof_for_contract(<Fuse<crate::iter::Cloned<slice::Iter<'static, TrackedDrop>>> as Iterator>::__iterator_get_unchecked)]
+    fn check_fuse_get_unchecked_owned_drop() {
+        let mut backing = SymbolicSlice::<TrackedDrop>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Fuse::new(backing.iter().cloned());
+        kani::cover(idx < iter.iter.as_ref().unwrap().size_hint().0, "valid owned-drop fuse");
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        drop(val);
+    }
 }

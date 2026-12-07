@@ -237,33 +237,57 @@ mod verify {
     //! (ZST, small `Copy`, over-aligned, >1 KiB, and `Drop` with/without `Option<B>` niche)
     //! and const chunk sizes `N ∈ {1, 2, 3, 4, 8, 17}` (with `N == 0` excluded due to `#153803`)
     //! for compliant `try_for_each` iterators over slices of arbitrary unbounded length.
+    //!
+    //! # Unwind-path and `drop_glue::<[T]>` limitations
+    //!
+    //! 1. Kani compiles with `-C panic=abort` and does not model stack unwinding. Because normal
+    //!    returns wrap `guard` in `ManuallyDrop::new(guard)` (line 118), `Guard::drop` (line 86)
+    //!    executes only on stack unwinding if `self.f` or `self.iter` panics mid-loop; therefore
+    //!    `Guard::drop` is **not reached and not proven** by Kani.
+    //! 2. In non-panicking `needs_drop` harnesses, `Err(rem)` has a symbolic remainder length
+    //!    `0..N`; CBMC symex cannot statically bound compiler-generated `ptr::drop_glue::<[T]>`
+    //!    without `--unwind`, so non-panicking `needs_drop` harnesses explicitly drain and drop
+    //!    every initialized item via `rem.next()` and forget the empty `rem`. The actual
+    //!    `array::IntoIter::drop` `needs_drop` branch (`library/core/src/array/iter.rs:349`) is
+    //!    directly executed (without `mem::forget`) by `check_filter_map_next_chunk_panicking_drop_n4`.
 
     use super::*;
     use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, SymbolicSlice, TrackedDrop,
-        TrackedDropNoNiche, UnboundedChunkSliceIter, ValidFill, drop_counter, reset_drop_counter,
+        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, PanickingDrop, SymbolicSlice,
+        TrackedDrop, TrackedDropNoNiche, UnboundedChunkSliceIter, ValidFill, drop_counter,
+        reset_drop_counter,
     };
 
     fn verify_filter_map_next_chunk_n1<Out: ValidFill>() {
         let backing = SymbolicSlice::<u8>::any();
         let len = backing.len();
+        let tag: u8 = if size_of::<Out>() == 0 {
+            0
+        } else if size_of::<Out>() > 16 {
+            kani::any()
+        } else {
+            Out::valid_fill_byte()
+        };
         kani::cover(len == 0, "empty input slice");
         kani::cover(len > 100, "unbounded input slice > 100");
-        let iter = UnboundedChunkSliceIter::<u8, Out, 1>::new(backing.as_slice());
+        let iter = UnboundedChunkSliceIter::<u8, Out, 1>::new_eq(backing.as_slice(), tag);
         let mut fm = FilterMap::new(iter, |_x: u8| -> Option<Out> {
-            if kani::any() { Some(<Out as ValidFill>::any_valid()) } else { None }
+            if kani::any() { Some(<Out as ValidFill>::any_valid_with_tag(tag)) } else { None }
         });
         let res = fm.next_chunk::<1>();
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok 1-element chunk");
-                let _ = &chunk[0];
+                if size_of::<Out>() > 0 {
+                    let b = unsafe { *(&raw const chunk[0] as *const u8) };
+                    kani::assert(b == tag, "written chunk[0] matches yielded tag byte");
+                }
                 drop(chunk);
             }
             Err(rem) => {
                 kani::cover(true, "Err empty remainder");
                 kani::assert(rem.len() == 0, "N=1 remainder must be empty");
-                crate::mem::forget(rem);
+                drop(rem);
             }
         }
     }
@@ -271,18 +295,22 @@ mod verify {
     fn verify_filter_map_next_chunk<Out: ValidFill, const N: usize>() {
         let backing = SymbolicSlice::<u8>::any();
         let len = backing.len();
+        let tag: u8 = Out::valid_fill_byte();
         kani::cover(len == 0, "empty input slice");
         kani::cover(len > 100, "unbounded input slice > 100");
-        let iter = UnboundedChunkSliceIter::<u8, Out, N>::new(backing.as_slice());
+        let iter = UnboundedChunkSliceIter::<u8, Out, N>::new_eq(backing.as_slice(), tag);
         let mut fm = FilterMap::new(iter, |_x: u8| -> Option<Out> {
-            if kani::any() { Some(<Out as ValidFill>::any_valid()) } else { None }
+            if kani::any() { Some(<Out as ValidFill>::any_valid_with_tag(tag)) } else { None }
         });
         let res = fm.next_chunk::<N>();
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok full chunk produced");
-                let _ = &chunk[0];
-                let _ = &chunk[N - 1];
+                if size_of::<Out>() > 0 {
+                    let b0 = unsafe { *(&raw const chunk[0] as *const u8) };
+                    let blast = unsafe { *(&raw const chunk[N - 1] as *const u8) };
+                    kani::assert(b0 == tag && blast == tag, "written chunk matches yielded tag");
+                }
                 drop(chunk);
             }
             Err(mut rem) => {
@@ -293,15 +321,16 @@ mod verify {
                 let mut drained = 0usize;
                 for _ in 0..N {
                     if let Some(v) = rem.next() {
+                        if size_of::<Out>() > 0 {
+                            let b = unsafe { *(&raw const v as *const u8) };
+                            kani::assert(b == tag, "remainder item matches yielded tag");
+                        }
                         drained += 1;
                         drop(v);
                     }
                 }
                 kani::assert(drained == rem_len, "every initialized remainder item yielded");
                 kani::assert(rem.len() == 0, "remainder fully drained");
-                // All `rem_len` elements were explicitly drained and dropped above;
-                // forgetting the now-empty `IntoIter` avoids CBMC symex unrolling
-                // compiler-generated `drop_glue::<[T]>` over a symbolic empty range.
                 crate::mem::forget(rem);
             }
         }
@@ -347,22 +376,28 @@ mod verify {
 
     // Exact drop-count verification for `CountedDrop` (non-trivial Drop + NonZero niche):
     // proves `Ok` drops all N initialized items and `Err(IntoIter)` drops exactly `rem.len()`
-    // initialized items with zero uninitialized drops.
+    // initialized items directly via `array::IntoIter::drop` (`array/iter.rs:349`) with zero
+    // uninitialized drops.
     #[kani::proof]
     fn check_filter_map_next_chunk_counted_drop_n4() {
         reset_drop_counter();
         let backing = SymbolicSlice::<u8>::any();
         let len = backing.len();
+        let tag = CountedDrop::valid_fill_byte();
         kani::cover(len > 100, "unbounded input slice > 100");
-        let iter = UnboundedChunkSliceIter::<u8, CountedDrop, 4>::new(backing.as_slice());
+        let iter = UnboundedChunkSliceIter::<u8, CountedDrop, 4>::new_eq(backing.as_slice(), tag);
         let mut fm = FilterMap::new(iter, |_x: u8| -> Option<CountedDrop> {
-            if kani::any() { Some(kani::any()) } else { None }
+            if kani::any() { Some(CountedDrop::any_valid_with_tag(tag)) } else { None }
         });
         let res = fm.next_chunk::<4>();
         kani::assert(drop_counter() == 0, "no drops during next_chunk (val forgotten)");
         match res {
             Ok(chunk) => {
                 kani::cover(true, "Ok full CountedDrop chunk");
+                kani::assert(
+                    chunk[0].0.get() == tag && chunk[3].0.get() == tag,
+                    "written CountedDrop chunk matches yielded tag",
+                );
                 drop(chunk);
                 kani::assert(drop_counter() == 4, "Ok drops exactly 4 elements");
             }
@@ -373,17 +408,44 @@ mod verify {
                 let mut drained = 0usize;
                 for _ in 0..4 {
                     if let Some(v) = rem.next() {
+                        kani::assert(v.0.get() == tag, "remainder CountedDrop matches yielded tag");
                         drained += 1;
                         drop(v);
                     }
                 }
                 kani::assert(drained == rem_len, "every initialized remainder item yielded");
                 kani::assert(rem.len() == 0, "remainder fully drained");
-                // All `rem_len` initialized slots were explicitly yielded and dropped above;
-                // forgetting the now-empty `IntoIter` avoids CBMC unbounded symex on
-                // `array::IntoIter::drop`'s unannotated `drop_in_place` slice loop.
                 crate::mem::forget(rem);
                 kani::assert(drop_counter() == rem_len, "Err drops exactly rem_len elements");
+            }
+        }
+    }
+
+    // Panicking-drop coverage for `FilterMap::next_chunk` output `PanickingDrop` (B2/B15).
+    // Note: Kani compiles with `-C panic=abort` and does not model stack unwinding, so
+    // `Guard::drop` unwind paths when `self.f` panics mid-loop are not modeled by Kani.
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_filter_map_next_chunk_panicking_drop_n4() {
+        let backing = SymbolicSlice::<u8>::any();
+        let tag = PanickingDrop::valid_fill_byte();
+        let iter = UnboundedChunkSliceIter::<u8, PanickingDrop, 4>::new_eq(backing.as_slice(), tag);
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<PanickingDrop> {
+            if kani::any() { Some(PanickingDrop::any_valid_with_tag(tag)) } else { None }
+        });
+        let res = fm.next_chunk::<4>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok PanickingDrop chunk dropped");
+                drop(chunk);
+                kani::assert(false, "dropping Ok([PanickingDrop; 4]) must panic");
+            }
+            Err(rem) => {
+                let rem_len = rem.len();
+                kani::assume(rem_len > 0);
+                kani::cover(true, "Err non-empty PanickingDrop remainder dropped");
+                drop(rem);
+                kani::assert(false, "dropping Err remainder PanickingDrop must panic");
             }
         }
     }

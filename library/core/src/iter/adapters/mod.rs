@@ -245,10 +245,10 @@ pub(crate) mod verify_common {
     use crate::ptr::{self, NonNull};
     use crate::{kani, slice};
 
-    // Maximum byte length of a single non-ZST symbolic allocation under CBMC's
-    // `--object-bits 12` (52-bit offsets; `1 << 48` stays strictly below `isize::MAX`
-    // and CBMC's 2^51 object-size ceiling).
-    pub(crate) const MAX_SYMBOLIC_BYTES: usize = 1usize << 48;
+    // Maximum byte length of a single non-ZST symbolic allocation under CI's
+    // `--object-bits 12` (`scripts/run-kani.sh`): 64 - 12 = 52 signed offset bits,
+    // giving an exact non-negative object-size ceiling of `2^51 - 1` bytes.
+    pub(crate) const MAX_SYMBOLIC_BYTES: usize = (1usize << 51) - 1;
 
     unsafe extern "C" {
         fn __rust_alloc(size: usize, align: usize) -> *mut u8;
@@ -270,6 +270,8 @@ pub(crate) mod verify_common {
     //   - `CountedDrop`: non-trivial Drop with observable counter side effect + niche
     //   - `TokenDrop`: linear non-Clone Drop with bitmask side effect (exact 1-to-1 drop proof)
     //   - `TrackedDropNoNiche`: non-trivial Drop without niche (u8), Clone, needs_drop
+    //   - `PanickingDrop`: non-trivial Drop + niche that panics on drop (`should_panic` harnesses;
+    //     note Kani compiles with `-C panic=abort` and does not model stack unwinding)
 
     /// >1 KiB element (`size_of::<LargeBytes>() == 2048 == 2 KiB > 1 KiB`, power-of-two
     /// stride for fast CBMC pointer division, zero uninitialized padding) with a symbolic
@@ -457,6 +459,28 @@ pub(crate) mod verify_common {
         }
     }
 
+    /// Type with a `Drop` implementation that panics after verifying its `NonZero<u8>`
+    /// niche, used in `#[kani::should_panic]` harnesses for `Buffer::push`, `Buffer::drop`,
+    /// `FilterMap::next_chunk`, `Cloned::__iterator_get_unchecked`, and `Zip::next_back`.
+    ///
+    /// Note: Kani compiles with `-C panic=abort` and does not model stack unwinding, so
+    /// unwind-cleanup paths (e.g., `FilterMap::next_chunk`'s `Guard::drop`) are not proven.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct PanickingDrop(pub(crate) NonZero<u8>);
+
+    impl kani::Arbitrary for PanickingDrop {
+        fn any() -> Self {
+            PanickingDrop(any_nonzero_u8())
+        }
+    }
+
+    impl Drop for PanickingDrop {
+        fn drop(&mut self) {
+            kani::assert(self.0.get() != 0, "PanickingDrop dropped with invalid zero niche");
+            panic!("PanickingDrop::drop panicked");
+        }
+    }
+
     /// Trait providing valid-byte initialization, loop-safe arbitrary construction, and
     /// slot validity predicates for every representative element shape.
     pub(crate) trait ValidFill: Sized + kani::Arbitrary {
@@ -466,6 +490,14 @@ pub(crate) mod verify_common {
         /// `memcmp` builtin (used inside `#[kani::loop_modifies]` closures).
         fn any_valid() -> Self {
             kani::any()
+        }
+
+        /// Generates an arbitrary valid value of `Self` whose leading byte equals `tag`
+        /// (for `size_of::<Self>() > 0`), leaving all remaining bytes/fields symbolic.
+        /// Used by `Filter`/`FilterMap` chunk harnesses to prove every initialized slot
+        /// was genuinely written (killing skipped-write UB mutants even for `!niche` types).
+        fn any_valid_with_tag(_tag: u8) -> Self {
+            Self::any_valid()
         }
 
         /// Checks that a `MaybeUninit<Self>` slot contains a valid bit pattern of `Self`.
@@ -490,11 +522,19 @@ pub(crate) mod verify_common {
         fn valid_fill_byte() -> u8 {
             kani::any()
         }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            tag
+        }
     }
 
     impl ValidFill for bool {
         fn valid_fill_byte() -> u8 {
             kani::any::<bool>() as u8
+        }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            tag != 0
         }
 
         unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
@@ -512,6 +552,11 @@ pub(crate) mod verify_common {
             any_nonzero_u8()
         }
 
+        fn any_valid_with_tag(tag: u8) -> Self {
+            kani::assume(tag != 0);
+            unsafe { crate::mem::transmute::<u8, NonZero<u8>>(tag) }
+        }
+
         unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
             let b = unsafe { *(slot as *const u8) };
             b != 0
@@ -522,11 +567,19 @@ pub(crate) mod verify_common {
         fn valid_fill_byte() -> u8 {
             kani::any()
         }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            [tag, kani::any(), kani::any()]
+        }
     }
 
     impl ValidFill for Padded {
         fn valid_fill_byte() -> u8 {
             kani::any::<bool>() as u8
+        }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            Padded { tag: tag != 0, val: kani::any() }
         }
 
         unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
@@ -540,6 +593,14 @@ pub(crate) mod verify_common {
         fn valid_fill_byte() -> u8 {
             kani::any()
         }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            let mut x: u64 = kani::any();
+            unsafe {
+                *(&raw mut x as *mut u8) = tag;
+            }
+            AlignedWord(x)
+        }
     }
 
     impl ValidFill for LargeBytes {
@@ -550,11 +611,24 @@ pub(crate) mod verify_common {
             // symbolic.
             0
         }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            let mut lb: LargeBytes = kani::any();
+            unsafe {
+                *(&raw mut lb as *mut u8) = tag;
+            }
+            lb
+        }
     }
 
     impl ValidFill for TrackedDrop {
         fn valid_fill_byte() -> u8 {
             any_nonzero_u8().get()
+        }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            kani::assume(tag != 0);
+            TrackedDrop(unsafe { crate::mem::transmute::<u8, NonZero<u8>>(tag) })
         }
 
         unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
@@ -568,6 +642,11 @@ pub(crate) mod verify_common {
             any_nonzero_u8().get()
         }
 
+        fn any_valid_with_tag(tag: u8) -> Self {
+            kani::assume(tag != 0);
+            CountedDrop(unsafe { crate::mem::transmute::<u8, NonZero<u8>>(tag) })
+        }
+
         unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
             let b = unsafe { *(slot as *const u8) };
             b != 0
@@ -577,6 +656,30 @@ pub(crate) mod verify_common {
     impl ValidFill for TrackedDropNoNiche {
         fn valid_fill_byte() -> u8 {
             kani::any()
+        }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            TrackedDropNoNiche(tag)
+        }
+    }
+
+    impl ValidFill for PanickingDrop {
+        fn valid_fill_byte() -> u8 {
+            any_nonzero_u8().get()
+        }
+
+        fn any_valid() -> Self {
+            PanickingDrop(any_nonzero_u8())
+        }
+
+        fn any_valid_with_tag(tag: u8) -> Self {
+            kani::assume(tag != 0);
+            PanickingDrop(unsafe { crate::mem::transmute::<u8, NonZero<u8>>(tag) })
+        }
+
+        unsafe fn slot_is_valid(slot: *const MaybeUninit<Self>) -> bool {
+            let b = unsafe { *(slot as *const u8) };
+            b != 0
         }
     }
 
@@ -589,6 +692,7 @@ pub(crate) mod verify_common {
         alloc_align: usize,
         slice_ptr: NonNull<T>,
         slice_len: usize,
+        fill_byte: u8,
         _marker: PhantomData<T>,
     }
 
@@ -608,6 +712,7 @@ pub(crate) mod verify_common {
                     alloc_align: elem_align,
                     slice_ptr,
                     slice_len: len,
+                    fill_byte: 0,
                     _marker: PhantomData,
                 };
             }
@@ -625,6 +730,7 @@ pub(crate) mod verify_common {
                     alloc_align: elem_align,
                     slice_ptr,
                     slice_len: 0,
+                    fill_byte: T::valid_fill_byte(),
                     _marker: PhantomData,
                 };
             }
@@ -652,8 +758,13 @@ pub(crate) mod verify_common {
                 alloc_align: elem_align,
                 slice_ptr,
                 slice_len,
+                fill_byte: fill,
                 _marker: PhantomData,
             }
+        }
+
+        pub(crate) fn fill_byte(&self) -> u8 {
+            self.fill_byte
         }
 
         pub(crate) fn poke(&mut self, idx: usize, val: T) {
@@ -679,6 +790,73 @@ pub(crate) mod verify_common {
         }
     }
 
+    impl SymbolicSlice<u8> {
+        /// Allocates an exact-sized unbounded symbolic-length `&[u8]` where every byte
+        /// is initialized by an invariant-annotated loop to an independent symbolic `u8`
+        /// (distinct per-element contents across the entire unbounded slice).
+        pub(crate) fn any_distinct_u8() -> Self {
+            let slice_len: usize = kani::any();
+            kani::assume(slice_len <= MAX_SYMBOLIC_BYTES);
+            if slice_len == 0 {
+                let addr: usize = kani::any();
+                kani::assume(addr != 0);
+                let slice_ptr = NonNull::new(ptr::without_provenance_mut::<u8>(addr)).unwrap();
+                return SymbolicSlice {
+                    alloc_ptr: ptr::null_mut(),
+                    alloc_bytes: 0,
+                    alloc_align: 1,
+                    slice_ptr,
+                    slice_len: 0,
+                    fill_byte: 0,
+                    _marker: PhantomData,
+                };
+            }
+            let alloc_ptr = unsafe { __rust_alloc(slice_len, 1) };
+            kani::assume(!alloc_ptr.is_null());
+            let mut i = 0usize;
+            #[kani::loop_invariant(i <= slice_len)]
+            #[kani::loop_modifies(&i, ptr::slice_from_raw_parts_mut(alloc_ptr, slice_len))]
+            while i < slice_len {
+                unsafe {
+                    *alloc_ptr.add(i) = kani::any();
+                }
+                i += 1;
+            }
+            let slice_ptr = unsafe { NonNull::new_unchecked(alloc_ptr) };
+            SymbolicSlice {
+                alloc_ptr,
+                alloc_bytes: slice_len,
+                alloc_align: 1,
+                slice_ptr,
+                slice_len,
+                fill_byte: 0,
+                _marker: PhantomData,
+            }
+        }
+    }
+
+    impl SymbolicSlice<Padded> {
+        /// Allocates an exact-sized unbounded symbolic-length `&[Padded]` initialized with
+        /// valid `Padded` bytes plus two arbitrary symbolic elements written at two arbitrary
+        /// symbolic indices, allowing distinct adjacent/distant `Padded` values while keeping
+        /// every slot valid under `-Z valid-value-checks` and `-Z uninit-checks`.
+        pub(crate) fn any_distinct_padded() -> Self {
+            let mut s = Self::any();
+            let len = s.len();
+            if len > 0 {
+                let i1: usize = kani::any();
+                if i1 < len {
+                    s.poke(i1, kani::any());
+                }
+                let i2: usize = kani::any();
+                if i2 < len {
+                    s.poke(i2, kani::any());
+                }
+            }
+            s
+        }
+    }
+
     impl<T: ValidFill> Drop for SymbolicSlice<T> {
         fn drop(&mut self) {
             if !self.alloc_ptr.is_null() {
@@ -690,7 +868,8 @@ pub(crate) mod verify_common {
     }
 
     /// `TrustedRandomAccess` slice iterator with `MAY_HAVE_SIDE_EFFECT = true`
-    /// and a real observable mutable state update (`effects`) on every access.
+    /// and a real observable mutable state update (`self.effects`) on every
+    /// `next`, `next_back`, and `__iterator_get_unchecked` call.
     #[derive(Clone)]
     pub(crate) struct SideEffectSliceIter<'a, T> {
         pub(crate) slice: &'a [T],
@@ -759,78 +938,6 @@ pub(crate) mod verify_common {
     unsafe impl<'a, T> TrustedRandomAccess for SideEffectSliceIter<'a, T> {}
 
     unsafe impl<'a, T> TrustedRandomAccessNoCoerce for SideEffectSliceIter<'a, T> {
-        const MAY_HAVE_SIDE_EFFECT: bool = true;
-    }
-
-    /// `TrustedRandomAccess` slice iterator with `MAY_HAVE_SIDE_EFFECT = true` whose
-    /// `__iterator_get_unchecked` uses `black_box` (used in `Zip::nth`, where `super_nth`
-    /// -> `ZipImpl::next` guards `__iterator_get_unchecked` behind `if self.index < self.len`,
-    /// triggering Kani's conditional `&mut` auto-assigns `car_set_insert` bug if
-    /// `__iterator_get_unchecked` mutates a field of `self`).
-    #[derive(Clone)]
-    pub(crate) struct NthSideEffectSliceIter<'a, T> {
-        pub(crate) slice: &'a [T],
-        pub(crate) start: usize,
-        pub(crate) end: usize,
-    }
-
-    impl<'a, T> NthSideEffectSliceIter<'a, T> {
-        pub(crate) fn new(slice: &'a [T]) -> Self {
-            Self { slice, start: 0, end: slice.len() }
-        }
-    }
-
-    impl<'a, T> Iterator for NthSideEffectSliceIter<'a, T> {
-        type Item = &'a T;
-
-        fn next(&mut self) -> Option<&'a T> {
-            if self.start < self.end {
-                let idx = self.start;
-                self.start += 1;
-                Some(crate::hint::black_box(&self.slice[idx]))
-            } else {
-                None
-            }
-        }
-
-        fn size_hint(&self) -> (usize, Option<usize>) {
-            let rem = self.end - self.start;
-            (rem, Some(rem))
-        }
-
-        unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> &'a T
-        where
-            Self: TrustedRandomAccessNoCoerce,
-        {
-            let elem = unsafe { self.slice.get_unchecked(self.start + idx) };
-            crate::hint::black_box(elem)
-        }
-    }
-
-    impl<'a, T> DoubleEndedIterator for NthSideEffectSliceIter<'a, T> {
-        fn next_back(&mut self) -> Option<&'a T> {
-            if self.start < self.end {
-                self.end -= 1;
-                Some(crate::hint::black_box(&self.slice[self.end]))
-            } else {
-                None
-            }
-        }
-    }
-
-    impl<'a, T> ExactSizeIterator for NthSideEffectSliceIter<'a, T> {
-        fn len(&self) -> usize {
-            self.end - self.start
-        }
-    }
-
-    impl<'a, T> FusedIterator for NthSideEffectSliceIter<'a, T> {}
-
-    unsafe impl<'a, T> TrustedLen for NthSideEffectSliceIter<'a, T> {}
-
-    unsafe impl<'a, T> TrustedRandomAccess for NthSideEffectSliceIter<'a, T> {}
-
-    unsafe impl<'a, T> TrustedRandomAccessNoCoerce for NthSideEffectSliceIter<'a, T> {
         const MAY_HAVE_SIDE_EFFECT: bool = true;
     }
 
@@ -940,13 +1047,28 @@ pub(crate) mod verify_common {
             (p, e, 0)
         }
         fn kani_rem_u128(&self) -> u128 {
-            self.kani_inner_inv().kani_rem_elems() as u128
+            self.kani_inner().kani_rem_elems() as u128
         }
         fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            self.kani_inner_inv().kani_matches_raw_parts(tok.0, tok.1)
+            self.kani_inner().kani_matches_raw_parts(tok.0, tok.1)
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
             ptr::slice_from_raw_parts(NonNull::<MaybeUninit<u8>>::dangling().as_ptr(), 0)
+        }
+    }
+
+    impl<T> KaniIterInv for super::Cloned<SideEffectSliceIter<'_, T>> {
+        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
+            self.kani_inner().kani_backing_token()
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            self.kani_inner().kani_rem_u128()
+        }
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
+            self.kani_inner().kani_iter_valid(tok)
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            self.kani_inner().kani_get_unchecked_mod_bytes()
         }
     }
 
@@ -966,22 +1088,6 @@ pub(crate) mod verify_common {
                 (&raw const self.effects).cast::<MaybeUninit<u8>>(),
                 size_of::<usize>(),
             )
-        }
-    }
-
-    impl<T> KaniIterInv for NthSideEffectSliceIter<'_, T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (self.slice as *const [T] as *const (), ptr::null(), self.slice.len())
-        }
-        fn kani_rem_u128(&self) -> u128 {
-            (self.end - self.start) as u128
-        }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            let expected = ptr::from_raw_parts::<[T]>(tok.0, tok.2);
-            (self.slice as *const [T]) == expected && self.start <= self.end && self.end <= tok.2
-        }
-        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(NonNull::<MaybeUninit<u8>>::dangling().as_ptr(), 0)
         }
     }
 
@@ -1047,10 +1153,7 @@ pub(crate) mod verify_common {
             &raw const KANI_WRITE_DUMMY_SLOT as *const *const ()
         }
         default fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(
-                (self as *const I).cast::<MaybeUninit<u8>>(),
-                size_of::<I>(),
-            )
+            ptr::slice_from_raw_parts((self as *const I).cast::<MaybeUninit<u8>>(), size_of::<I>())
         }
         default fn kani_write_inv(&self, _tok: KaniWriteToken, _k: usize, _len: usize) -> bool {
             false
@@ -1120,8 +1223,8 @@ pub(crate) mod verify_common {
         }
 
         fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
-            let (rev, n) = self.kani_parts_inv();
-            let inner: &slice::Iter<'a, T> = *rev.kani_inner_inv();
+            let (rev, n) = self.kani_parts();
+            let inner: &slice::Iter<'a, T> = *rev.kani_inner();
             kani_ptr_eq(&raw const *inner as *const (), tok.0)
                 && tok.3 >= len
                 && n == tok.3 - k
@@ -1135,8 +1238,9 @@ pub(crate) mod verify_common {
     /// output buffer inside `Filter::next_chunk_dropless` and `FilterMap::next_chunk`
     /// without altering any non-Kani code (kani#4893).
     ///
-    /// Uses `*mut MaybeUninit<u8>` (producing `&mut [MaybeUninit<u8>]` in `loop_modifies`)
-    /// so creating the pre-loop frame over uninitialized output storage is sound in Rust.
+    /// Passes raw pointers (`*mut usize`, `*mut [MaybeUninit<u8>]`) directly to
+    /// `#[kani::loop_modifies(...)]` (avoiding any `&mut` reference creation that
+    /// could alias the closure's live `&mut` captures under Stacked/Tree Borrows).
     static mut CHUNK_GHOST_INIT_SENTINEL: usize = 0x9E37_79B9_7F4A_7C15;
     static mut CHUNK_GHOST_ARR_SENTINEL: [MaybeUninit<u8>; 1] = [MaybeUninit::new(0x94)];
     pub(crate) static mut CHUNK_GHOST_INIT_PTR: *mut usize = &raw mut CHUNK_GHOST_INIT_SENTINEL;
@@ -1188,6 +1292,8 @@ pub(crate) mod verify_common {
     pub(crate) fn chunk_ghost_inv_at<Out: ValidFill, const N: usize>(
         init_ptr: *const usize,
         base_ptr: *const MaybeUninit<u8>,
+        tag: u8,
+        require_eq: bool,
     ) -> bool {
         unsafe {
             let init = *init_ptr;
@@ -1197,10 +1303,21 @@ pub(crate) mod verify_common {
             let stride = size_of::<MaybeUninit<Out>>();
             let mut k = 0;
             while k < N {
-                if k < init
-                    && !Out::slot_is_valid(base_ptr.add(k * stride).cast::<MaybeUninit<Out>>())
-                {
-                    return false;
+                if k < init {
+                    let slot = base_ptr.add(k * stride).cast::<MaybeUninit<Out>>();
+                    if !Out::slot_is_valid(slot) {
+                        return false;
+                    }
+                    if size_of::<Out>() > 0 {
+                        let b = *(slot as *const u8);
+                        if require_eq {
+                            if b != tag {
+                                return false;
+                            }
+                        } else if b == tag {
+                            return false;
+                        }
+                    }
                 }
                 k += 1;
             }
@@ -1214,12 +1331,24 @@ pub(crate) mod verify_common {
     pub(crate) struct UnboundedChunkSliceIter<'a, T, Out: ValidFill, const N: usize> {
         pub(crate) slice: &'a [T],
         pub(crate) pos: usize,
+        pub(crate) expected_tag: u8,
+        pub(crate) require_eq: bool,
         _out: PhantomData<Out>,
     }
 
     impl<'a, T, Out: ValidFill, const N: usize> UnboundedChunkSliceIter<'a, T, Out, N> {
-        pub(crate) fn new(slice: &'a [T]) -> Self {
-            Self { slice, pos: 0, _out: PhantomData }
+        pub(crate) fn new_eq(slice: &'a [T], expected_tag: u8) -> Self {
+            Self { slice, pos: 0, expected_tag, require_eq: true, _out: PhantomData }
+        }
+
+        pub(crate) fn new_ne(slice: &'a [T], forbidden_tag: u8) -> Self {
+            Self {
+                slice,
+                pos: 0,
+                expected_tag: forbidden_tag,
+                require_eq: false,
+                _out: PhantomData,
+            }
         }
     }
 
@@ -1252,6 +1381,8 @@ pub(crate) mod verify_common {
             let kani_init_ptr = unsafe { CHUNK_GHOST_INIT_PTR };
             let kani_arr_ptr = unsafe { CHUNK_GHOST_ARR_PTR };
             let kani_arr_bytes = unsafe { CHUNK_GHOST_ARR_BYTES };
+            let expected_tag = self.expected_tag;
+            let require_eq = self.require_eq;
             #[kani::loop_invariant(
                 self.pos <= self.slice.len()
                 && unsafe {
@@ -1260,16 +1391,16 @@ pub(crate) mod verify_common {
                     && CHUNK_GHOST_ARR_PTR == kani_arr_ptr
                     && CHUNK_GHOST_ARR_BYTES == kani_arr_bytes
                 }
-                && chunk_ghost_inv_at::<Out, N>(kani_init_ptr, kani_arr_ptr)
+                && chunk_ghost_inv_at::<Out, N>(kani_init_ptr, kani_arr_ptr, expected_tag, require_eq)
             )]
             #[kani::loop_modifies(
                 &self.pos,
-                unsafe { &mut *kani_init_ptr },
-                unsafe { slice::from_raw_parts_mut(kani_arr_ptr, kani_arr_bytes) },
-                unsafe { &raw mut CHUNK_GHOST_INIT_PTR },
-                unsafe { &raw mut CHUNK_GHOST_LIMIT },
-                unsafe { &raw mut CHUNK_GHOST_ARR_PTR },
-                unsafe { &raw mut CHUNK_GHOST_ARR_BYTES }
+                kani_init_ptr,
+                ptr::slice_from_raw_parts_mut(kani_arr_ptr, kani_arr_bytes),
+                &raw mut CHUNK_GHOST_INIT_PTR,
+                &raw mut CHUNK_GHOST_LIMIT,
+                &raw mut CHUNK_GHOST_ARR_PTR,
+                &raw mut CHUNK_GHOST_ARR_BYTES
             )]
             while self.pos < self.slice.len() {
                 let elem = self.slice[self.pos];
@@ -1290,12 +1421,13 @@ pub(crate) mod verify_common {
     pub(crate) struct UnboundedChunkGenIter<T: ValidFill, const N: usize> {
         pub(crate) len: usize,
         pub(crate) pos: usize,
+        pub(crate) expected_tag: u8,
         _marker: PhantomData<T>,
     }
 
     impl<T: ValidFill, const N: usize> UnboundedChunkGenIter<T, N> {
-        pub(crate) fn new(len: usize) -> Self {
-            Self { len, pos: 0, _marker: PhantomData }
+        pub(crate) fn new_eq(len: usize, expected_tag: u8) -> Self {
+            Self { len, pos: 0, expected_tag, _marker: PhantomData }
         }
     }
 
@@ -1305,7 +1437,7 @@ pub(crate) mod verify_common {
         fn next(&mut self) -> Option<T> {
             if self.pos < self.len {
                 self.pos += 1;
-                Some(T::any_valid())
+                Some(T::any_valid_with_tag(self.expected_tag))
             } else {
                 None
             }
@@ -1325,6 +1457,7 @@ pub(crate) mod verify_common {
             let kani_init_ptr = unsafe { CHUNK_GHOST_INIT_PTR };
             let kani_arr_ptr = unsafe { CHUNK_GHOST_ARR_PTR };
             let kani_arr_bytes = unsafe { CHUNK_GHOST_ARR_BYTES };
+            let expected_tag = self.expected_tag;
             #[kani::loop_invariant(
                 self.pos <= self.len
                 && unsafe {
@@ -1333,19 +1466,19 @@ pub(crate) mod verify_common {
                     && CHUNK_GHOST_ARR_PTR == kani_arr_ptr
                     && CHUNK_GHOST_ARR_BYTES == kani_arr_bytes
                 }
-                && chunk_ghost_inv_at::<T, N>(kani_init_ptr, kani_arr_ptr)
+                && chunk_ghost_inv_at::<T, N>(kani_init_ptr, kani_arr_ptr, expected_tag, true)
             )]
             #[kani::loop_modifies(
                 &self.pos,
-                unsafe { &mut *kani_init_ptr },
-                unsafe { slice::from_raw_parts_mut(kani_arr_ptr, kani_arr_bytes) },
-                unsafe { &raw mut CHUNK_GHOST_INIT_PTR },
-                unsafe { &raw mut CHUNK_GHOST_LIMIT },
-                unsafe { &raw mut CHUNK_GHOST_ARR_PTR },
-                unsafe { &raw mut CHUNK_GHOST_ARR_BYTES }
+                kani_init_ptr,
+                ptr::slice_from_raw_parts_mut(kani_arr_ptr, kani_arr_bytes),
+                &raw mut CHUNK_GHOST_INIT_PTR,
+                &raw mut CHUNK_GHOST_LIMIT,
+                &raw mut CHUNK_GHOST_ARR_PTR,
+                &raw mut CHUNK_GHOST_ARR_BYTES
             )]
             while self.pos < self.len {
-                let elem = T::any_valid();
+                let elem = T::any_valid_with_tag(expected_tag);
                 self.pos += 1;
                 match f(elem).branch() {
                     ControlFlow::Continue(()) => {}

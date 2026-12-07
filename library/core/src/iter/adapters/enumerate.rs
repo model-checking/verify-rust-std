@@ -390,4 +390,21 @@ mod verify {
         let (pos, _) = unsafe { iter.__iterator_get_unchecked(idx) };
         kani::assert(pos == count + idx, "enumerated index equals count + idx");
     }
+
+    #[kani::proof_for_contract(<Enumerate<crate::iter::Cloned<slice::Iter<'static, TrackedDrop>>> as Iterator>::__iterator_get_unchecked)]
+    fn check_enumerate_get_unchecked_owned_drop() {
+        let mut backing = SymbolicSlice::<TrackedDrop>::any();
+        let count: usize = kani::any();
+        kani::assume(count <= backing.len());
+        let idx: usize = kani::any();
+        let rem_len = backing.len() - count;
+        if idx < rem_len {
+            backing.poke(count + idx, kani::any());
+        }
+        let mut iter = Enumerate { iter: backing.as_slice()[count..].iter().cloned(), count };
+        kani::cover(idx < iter.iter.size_hint().0, "valid owned-drop enumerate index");
+        let (pos, val) = unsafe { iter.__iterator_get_unchecked(idx) };
+        kani::assert(pos == count + idx, "owned-drop enumerated index equals count + idx");
+        drop(val);
+    }
 }

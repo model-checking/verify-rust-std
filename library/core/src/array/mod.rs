@@ -1112,9 +1112,9 @@ const unsafe fn write<T, const N: usize>(
         kani::loop_modifies(
             &guard.initialized,
             &*guard.array_mut,
-            unsafe { &*crate::iter::KaniWriteIter::kani_write_mod_ptr_0(from) },
-            unsafe { &*crate::iter::KaniWriteIter::kani_write_mod_ptr_1(from) },
-            unsafe { &*crate::iter::KaniWriteIter::kani_write_mod_ptr_2(from) }
+            crate::iter::KaniWriteIter::kani_write_mod_ptr_0(from),
+            crate::iter::KaniWriteIter::kani_write_mod_ptr_1(from),
+            crate::iter::KaniWriteIter::kani_write_mod_ptr_2(from)
         )
     )]
     while guard.initialized < len {

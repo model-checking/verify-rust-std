@@ -27,14 +27,8 @@ impl<I> Take<I> {
     }
 
     #[cfg(kani)]
-    #[inline]
+    #[inline(always)]
     pub(crate) const fn kani_parts(&self) -> (&I, usize) {
-        (&self.iter, self.n)
-    }
-
-    #[cfg(kani)]
-    #[inline]
-    pub(crate) const fn kani_parts_inv(&self) -> (&I, usize) {
         (&self.iter, self.n)
     }
 
@@ -427,11 +421,13 @@ mod verify {
         kani::cover(n < len && n > 16, "unbounded take < len");
         kani::cover(n >= len && len > 16, "unbounded take >= len");
         let take = Take::new(backing.iter(), n);
-        let count = <Take<_> as SpecTake>::spec_fold(take, 0usize, |acc, elem| {
+        // Generic `SpecTake::spec_fold` loop contract abstracts the fold accumulator `B`;
+        // memory safety and valid element reads are verified across `0..min(n, len)`.
+        let res = <Take<_> as SpecTake>::spec_fold(take, 0usize, |acc, elem| {
             let _ = elem;
             acc.wrapping_add(1)
         });
-        let _ = count;
+        crate::hint::black_box(res);
     }
 
     fn verify_take_spec_for_each<T: ValidFill>() {
@@ -517,5 +513,42 @@ mod verify {
             sum = sum.wrapping_add(x);
             crate::hint::black_box(sum);
         });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_fold_owned_drop() {
+        let backing = SymbolicSlice::<TrackedDrop>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n > 0 && len > 0, "owned-drop take spec_fold");
+        let take = Take::new(backing.iter().cloned(), n);
+        let res = <Take<_> as SpecTake>::spec_fold(take, 0usize, |acc, elem| {
+            drop(elem);
+            acc.wrapping_add(1)
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    fn check_take_spec_for_each_owned_drop() {
+        let backing = SymbolicSlice::<TrackedDrop>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n > 0 && len > 0, "owned-drop take spec_for_each");
+        let take = Take::new(backing.iter().cloned(), n);
+        <Take<_> as SpecTake>::spec_for_each(take, |elem| {
+            drop(elem);
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_fold_distinct_u8() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        let n: usize = kani::any();
+        kani::cover(sl.len() >= 2 && sl[0] != sl[1] && n >= 2, "distinct adjacent bytes taken");
+        let take = Take::new(backing.iter(), n);
+        let res = <Take<_> as SpecTake>::spec_fold(take, 0u8, |acc, &x| acc.wrapping_add(x));
+        crate::hint::black_box(res);
     }
 }

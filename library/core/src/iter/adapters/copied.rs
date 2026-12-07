@@ -469,4 +469,47 @@ mod verify {
     fn check_copied_spec_next_chunk_large_bytes_n1() {
         verify_copied_spec_next_chunk_n1::<LargeBytes>();
     }
+
+    #[kani::proof]
+    fn check_copied_spec_next_chunk_distinct_u8_n4() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        let orig_len = sl.len();
+        kani::cover(orig_len >= 4 && sl[0] != sl[1], "distinct adjacent bytes copied");
+        let expected_first = if orig_len >= 1 { Some(sl[0]) } else { None };
+        let expected_second = if orig_len >= 2 { Some(sl[1]) } else { None };
+        let mut iter = backing.iter();
+        match <slice::Iter<'_, u8> as SpecNextChunk<'_, 4, u8>>::spec_next_chunk(&mut iter) {
+            Ok(chunk) => {
+                kani::assert(orig_len >= 4, "Ok requires len >= 4");
+                kani::assert(chunk[0] == expected_first.unwrap(), "chunk[0] matches sl[0]");
+                kani::assert(chunk[1] == expected_second.unwrap(), "chunk[1] matches sl[1]");
+            }
+            Err(rem) => {
+                kani::assert(orig_len < 4 && rem.len() == orig_len, "Err preserves remainder len");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_copied_spec_next_chunk_distinct_padded_n4() {
+        let backing = SymbolicSlice::any_distinct_padded();
+        let sl = backing.as_slice();
+        let orig_len = sl.len();
+        kani::cover(orig_len >= 4 && sl[0] != sl[1], "distinct adjacent Padded copied");
+        let expected_first = if orig_len >= 1 { Some(sl[0]) } else { None };
+        let expected_second = if orig_len >= 2 { Some(sl[1]) } else { None };
+        let mut iter = backing.iter();
+        match <slice::Iter<'_, Padded> as SpecNextChunk<'_, 4, Padded>>::spec_next_chunk(&mut iter)
+        {
+            Ok(chunk) => {
+                kani::assert(orig_len >= 4, "Ok requires len >= 4");
+                kani::assert(chunk[0] == expected_first.unwrap(), "chunk[0] matches sl[0]");
+                kani::assert(chunk[1] == expected_second.unwrap(), "chunk[1] matches sl[1]");
+            }
+            Err(rem) => {
+                kani::assert(orig_len < 4 && rem.len() == orig_len, "Err preserves remainder len");
+            }
+        }
+    }
 }

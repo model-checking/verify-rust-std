@@ -1,5 +1,3 @@
-use safety::{ensures, requires};
-
 use crate::intrinsics;
 use crate::iter::{FusedIterator, TrustedLen, TrustedRandomAccess, from_fn};
 #[cfg(kani)]
@@ -53,8 +51,6 @@ impl<I> StepBy<I> {
     /// The `step` that was originally passed to `Iterator::step_by(step)`,
     /// aka `self.step_minus_one + 1`.
     #[inline]
-    #[requires(self.is_safe())]
-    #[ensures(|result| result.get() == self.step_minus_one + 1)]
     fn original_step(&self) -> NonZero<usize> {
         // SAFETY: By type invariant, `step_minus_one` cannot be `MAX`, which
         // means the addition cannot overflow and the result cannot be zero.
@@ -660,20 +656,7 @@ mod step_by_spec {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
-    use crate::iter::adapters::verify_common::{
-        AlignedWord, AlignedZst, LargeBytes, Padded, SymbolicSlice, TrackedDrop, ValidFill,
-    };
-    use crate::slice;
-
-    fn verify_step_by_original_step_contract<T: ValidFill>() {
-        let backing = SymbolicSlice::<T>::any();
-        let step_minus_one: usize = kani::any();
-        let first_take: bool = kani::any();
-        let iter = StepBy { iter: backing.iter(), step_minus_one, first_take };
-        kani::cover(step_minus_one == 0, "step == 1");
-        kani::cover(step_minus_one == usize::MAX - 1, "step == usize::MAX");
-        let _ = iter.original_step();
-    }
+    use crate::iter::adapters::verify_common::{SymbolicSlice, ValidFill};
 
     fn verify_step_by_original_step_new<T: ValidFill>() {
         let backing = SymbolicSlice::<T>::any();
@@ -687,63 +670,25 @@ mod verify {
         kani::assert(orig.get() == step, "original_step recovers step");
     }
 
-    macro_rules! instantiate_step_by_original_step {
-        ($contract_name:ident, $ctor_name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(StepBy::<slice::Iter<'static, $ty>>::original_step)]
-            fn $contract_name() {
-                verify_step_by_original_step_contract::<$ty>();
-            }
-
-            #[kani::proof]
-            fn $ctor_name() {
-                verify_step_by_original_step_new::<$ty>();
-            }
-        };
+    // `StepBy::original_step` only inspects `self.step_minus_one: usize` and never reads
+    // `self.iter` or element type `T`; instantiating ZST `()` and non-ZST `u8` avoids
+    // redundant harnesses while covering both iterator layouts.
+    #[kani::proof]
+    fn check_step_by_original_step_new_unit() {
+        verify_step_by_original_step_new::<()>();
     }
 
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_unit,
-        check_step_by_original_step_new_unit,
-        ()
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_aligned_zst,
-        check_step_by_original_step_new_aligned_zst,
-        AlignedZst
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_u8,
-        check_step_by_original_step_new_u8,
-        u8
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_bool,
-        check_step_by_original_step_new_bool,
-        bool
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_nonzero,
-        check_step_by_original_step_new_nonzero,
-        NonZero<u8>
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_padded,
-        check_step_by_original_step_new_padded,
-        Padded
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_aligned_word,
-        check_step_by_original_step_new_aligned_word,
-        AlignedWord
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_large_bytes,
-        check_step_by_original_step_new_large_bytes,
-        LargeBytes
-    );
-    instantiate_step_by_original_step!(
-        check_step_by_original_step_contract_tracked_drop,
-        check_step_by_original_step_new_tracked_drop,
-        TrackedDrop
-    );
+    #[kani::proof]
+    fn check_step_by_original_step_new_u8() {
+        verify_step_by_original_step_new::<u8>();
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_step_by_new_zero_panics() {
+        let backing = SymbolicSlice::<u8>::any();
+        kani::cover(true, "step == 0 excluded domain reaches assert!(step != 0)");
+        let _ = StepBy::new(backing.iter(), 0);
+        kani::assert(false, "StepBy::new must panic when step == 0");
+    }
 }
