@@ -1,0 +1,29 @@
+// Trusted `-extern_spec` for `core::num::niche_types::UsizeNoHighBitMinusOne`,
+// mirroring `UsizeNoHighBit` in VeriFast 26.10's `bin/rust/std/lib.rsspec:210-261`.
+
+struct UsizeNoHighBitMinusOne;
+
+//@ fix UsizeNoHighBitMinusOne::new(n: usize) -> UsizeNoHighBitMinusOne;
+//@ fix UsizeNoHighBitMinusOne::as_inner(n: UsizeNoHighBitMinusOne) -> usize;
+
+/*@
+lem_auto(UsizeNoHighBitMinusOne::new(n).as_inner()) UsizeNoHighBitMinusOne_as_inner_new(n: usize);
+    req 0 <= n && n < isize::MAX;
+    ens UsizeNoHighBitMinusOne::new(n).as_inner() == n;
+
+lem UsizeNoHighBitMinusOne_inv(n: UsizeNoHighBitMinusOne);
+    req true;
+    ens 0 <= n.as_inner() &*& n.as_inner() < isize::MAX;
+@*/
+
+impl UsizeNoHighBitMinusOne {
+    fn as_inner(self: UsizeNoHighBitMinusOne) -> usize;
+    //@ req true;
+    //@ ens result == self.as_inner();
+    //@ on_unwind_ens false;
+
+    fn new_unchecked(value: usize) -> UsizeNoHighBitMinusOne;
+    //@ req value < isize::MAX;
+    //@ ens result == UsizeNoHighBitMinusOne::new(value);
+    //@ on_unwind_ens false;
+}
