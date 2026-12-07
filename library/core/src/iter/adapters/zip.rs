@@ -732,52 +732,11 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
     where
         F: FnMut(Acc, Self::Item) -> Acc,
     {
-        // Note: `fold_chunk` is a semantics-preserving `#[inline(always)]` extraction of the
-        // inner `for _ in 0..upper` loop so Kani's nested-loop MIR pass
-        // (`loop_contracts.rs::move_storagelive_call_to_loophead`) does not hoist
-        // `kani_into_iter(0..upper)` above `ZipImpl::size_hint(&self)` before `upper` is initialized.
-        #[inline(always)]
-        fn fold_chunk<
-            A: TrustedLen,
-            B: TrustedLen,
-            Acc,
-            F: FnMut(Acc, (A::Item, B::Item)) -> Acc,
-        >(
-            z: &mut Zip<A, B>,
-            upper: usize,
-            mut accum: Acc,
-            f: &mut F,
-        ) -> Acc {
-            #[cfg(kani)]
-            let kani_a_backing = z.a.kani_backing_token();
-            #[cfg(kani)]
-            let kani_b_backing = z.b.kani_backing_token();
-            #[safety::loop_invariant(
-                kani::index <= upper
-                && z.a.kani_iter_valid(kani_a_backing)
-                && z.b.kani_iter_valid(kani_b_backing)
-                && z.a.kani_rem_u128() >= (upper - kani::index) as u128
-                && z.b.kani_rem_u128() >= (upper - kani::index) as u128
-            )]
-            for _ in 0..upper {
-                let pair =
-                    // SAFETY: TrustedLen guarantees that at least `upper` many items are available
-                    // therefore we know they can't be None
-                    unsafe { (z.a.next().unwrap_unchecked(), z.b.next().unwrap_unchecked()) };
-                accum = f(accum, pair);
-            }
-            accum
-        }
-
         let mut accum = init;
         #[cfg(kani)]
         let kani_a_backing = self.a.kani_backing_token();
         #[cfg(kani)]
         let kani_b_backing = self.b.kani_backing_token();
-        #[safety::loop_invariant(
-            self.a.kani_iter_valid(kani_a_backing)
-            && self.b.kani_iter_valid(kani_b_backing)
-        )]
         loop {
             let (upper, more) = if let Some(upper) = ZipImpl::size_hint(&self).1 {
                 (upper, false)
@@ -786,7 +745,20 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                 (usize::MAX, true)
             };
 
-            accum = fold_chunk(&mut self, upper, accum, &mut f);
+            #[safety::loop_invariant(
+                kani::index <= upper
+                && self.a.kani_iter_valid(kani_a_backing)
+                && self.b.kani_iter_valid(kani_b_backing)
+                && self.a.kani_rem_u128() >= (upper - kani::index) as u128
+                && self.b.kani_rem_u128() >= (upper - kani::index) as u128
+            )]
+            for _ in 0..upper {
+                let pair =
+                    // SAFETY: TrustedLen guarantees that at least `upper` many items are available
+                    // therefore we know they can't be None
+                    unsafe { (self.a.next().unwrap_unchecked(), self.b.next().unwrap_unchecked()) };
+                accum = f(accum, pair);
+            }
 
             if !more {
                 break;
