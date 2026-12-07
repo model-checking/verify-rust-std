@@ -14,20 +14,44 @@ BOOL_RMW_METHODS=(swap fetch_and fetch_or fetch_xor fetch_nand fetch_not)
 BACKTRACE_TAR_SHA="c35fcaad87894021e190dba3da7ce47ec5fbad7d59f0d3df457bb36f4f8a0901"
 BACKTRACE_GITLINK="160000 d902726a1dcdc1e1c66f73d1162181b5423c645b"
 
+unpack_bundle() {
+    local bundle=$1 outdir=$2
+    mkdir -p "$outdir"
+    awk -v dir="$outdir" '
+        /^\/\/ === file: .+ ===$/ {
+            if (out != "") close(out)
+            name = substr($0, 14, length($0) - 17)
+            out = dir "/" name
+            next
+        }
+        out != "" { print > out }
+    ' "$bundle"
+}
+
 init_env() {
     PROOF=$(cd "$1" && pwd)
-    CHECKS="$PROOF/checks"
+    CHECKS_SRC="$PROOF/checks"
     TOOLS=$(cd "$2" && pwd)
     WORK=$(cd "$3" && pwd)
+    CHECKS="$WORK/checks"
+    TOOL_TESTS="$WORK/tool-tests"
     REPO=$(cd "$PROOF/../../../.." && pwd)
     LIB="$REPO/library"
     CORE="$LIB/core/src"
     BOOK="$REPO/doc/src/challenges/0007-atomic-types.md"
     LAST_LOG="$WORK/last.log"
 
-    mkdir -p "$WORK/library"
+    mkdir -p "$WORK/library" "$CHECKS/threads" "$TOOL_TESTS"
     ln -sfn "$LIB/stdarch" "$WORK/library/stdarch"
     ln -sfn "$LIB/portable-simd" "$WORK/library/portable-simd"
+
+    unpack_bundle "$CHECKS_SRC/tool_tests.rs" "$TOOL_TESTS"
+    local b
+    for b in bool integer pointer u32 storage; do
+        unpack_bundle "$CHECKS_SRC/${b}.rs" "$CHECKS"
+    done
+    unpack_bundle "$CHECKS_SRC/threads.rs" "$CHECKS/threads"
+    cp "$CHECKS_SRC/readonly.rs" "$CHECKS/readonly.rs"
 
     SYSROOT=$(rustc "$TC" --print sysroot)
     TOKEN_LD="$SYSROOT/lib:$SYSROOT/lib/rustlib/$HOST/lib"
@@ -37,10 +61,10 @@ init_env() {
 
     run_expect "build Rust token comparison" 0 0 -- \
         rustc "$TC" --edition=2024 -Cprefer-dynamic -L "native=$SYSROOT/lib" \
-        "$PROOF/tool-tests/source_tokens.rs" -o "$SOURCE_TOKENS"
+        "$CHECKS_SRC/source_tokens.rs" -o "$SOURCE_TOKENS"
 
     run_expect "build MIR and inventory checker" 0 0 -- \
-        rustc "$TC" --edition=2024 -O "$CHECKS/check_mir.rs" -o "$CHECK_MIR"
+        rustc "$TC" --edition=2024 -O "$CHECKS_SRC/check_mir.rs" -o "$CHECK_MIR"
 }
 
 build_safety_macro() {
@@ -159,18 +183,6 @@ scalar_types_for() {
     fi
 }
 
-layer_diffs_for() {
-    case $1 in
-        access) printf '%s\n' borrow widths integer-storage panic access ;;
-        rmw) printf '%s\n' borrow widths integer-storage rmw ;;
-        pointer-access) printf '%s\n' borrow widths pointer-slot panic pointer-access ;;
-        pointer-rmw) printf '%s\n' borrow widths pointer-slot pointer-rmw ;;
-        u32) printf '%s\n' borrow panic u32 ;;
-        readonly) printf '%s\n' borrow panic readonly ;;
-        *) echo "Unknown family: $1" >&2; exit 2 ;;
-    esac
-}
-
 setup_crate() {
     local target=$1 family=$2
     CRATE_TARGET=$target
@@ -190,12 +202,14 @@ setup_crate() {
     mkdir -p "$(dirname "$CRATE_SRC")"
     cp -a "$CORE" "$CRATE_SRC"
 
-    local diff
-    while IFS= read -r diff; do
-        GIT_CEILING_DIRECTORIES="$WORK" git -C "$CRATE_SRC" apply --whitespace=nowarn "$PROOF/specs/${diff}.diff"
-    done < <(layer_diffs_for "$family")
+    GIT_CEILING_DIRECTORIES="$WORK" git -C "$CRATE_SRC" apply --whitespace=nowarn "$PROOF/specs/${family}.diff"
     if [[ $target == "$ARM" && ( $family == access || $family == rmw ) ]]; then
-        GIT_CEILING_DIRECTORIES="$WORK" git -C "$CRATE_SRC" apply "$PROOF/specs/i128.diff"
+        replace_one "$CRATE_ATOMIC" \
+            "t == typeid(i8) || t == typeid(i16) || t == typeid(i32) || t == typeid(i64) || t == typeid(isize)" \
+            "t == typeid(i8) || t == typeid(i16) || t == typeid(i32) || t == typeid(i64) || t == typeid(isize) || t == typeid(i128)"
+        replace_one "$CRATE_ATOMIC" \
+            "t == typeid(u8) || t == typeid(u16) || t == typeid(u32) || t == typeid(u64) || t == typeid(usize)" \
+            "t == typeid(u8) || t == typeid(u16) || t == typeid(u32) || t == typeid(u64) || t == typeid(usize) || t == typeid(u128)"
     fi
 
     local rel
@@ -377,7 +391,34 @@ check_dead_swap() {
     if [[ $CRATE_FAMILY == rmw ]]; then
         run_crate_verifast 0 "$CRATE_TARGET target-constant swap" 1 1 ": dead code"
         cp "$LAST_LOG" "$WORK/dead.log"
-        awk -f "$CHECKS/bool-swap.awk" "$CRATE_ATOMIC" "$WORK/dead.log"
+        awk '
+            FNR == NR {
+                if ($0 ~ /^    pub const fn swap\(&self, val: bool,/) { fn++ ; in_swap=1 }
+                if (in_swap && /^        if EMULATE_ATOMIC_BOOL \{$/) first=FNR
+                if (in_swap && /^        } else \{$/) middle=FNR
+                if (in_swap && middle && /^        }$/) last=FNR
+                if (in_swap && /^    }$/) in_swap=0
+                next
+            }
+            /error:|Fatal error|Detected an inconsistency|panicked at/ { bad=1 }
+            /: dead code$/ {
+                count++
+                if (!match($0, /\/sync\/atomic\.rs\([0-9]+,[0-9]+(-([0-9]+,)?[0-9]+)?\): dead code$/)) { bad=1; next }
+                coords=substr($0,RSTART+length("/sync/atomic.rs("))
+                sub(/\): dead code$/, "", coords)
+                split(coords, ends, "-")
+                split(ends[1], start, ",")
+                split(ends[2], finish, ",")
+                a=start[1]+0; b=(finish[2]!="" ? finish[1]+0 : a)
+                if (a==first && b==last) header++
+                else if (a>first && b<middle) arm++
+                else {print "unexpected dead range " coords > "/dev/stderr"; bad=1}
+            }
+            END {
+                if (fn!=1 || !(first<middle && middle<last) || header!=1 || !arm || bad) exit 1
+                print count " dead-code diagnostics matched the target-constant swap branch"
+            }
+        ' "$CRATE_ATOMIC" "$WORK/dead.log"
     fi
 }
 
@@ -484,7 +525,7 @@ build_platform_runtime() {
 }
 
 build_pointer_spec() {
-    local lib="$PROOF/tool-tests/pointer_lib.rs"
+    local lib="$TOOL_TESTS/pointer_lib.rs"
     local spec="$WORK/pointer.rsspec"
     awk '
         BEGIN { print "struct Slot<T>;" }

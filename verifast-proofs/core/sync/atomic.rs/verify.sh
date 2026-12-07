@@ -17,7 +17,7 @@ init_env "$here" "$tools" "$work"
 "$CHECK_MIR" patch-audit "$PROOF/verifast-core.patch" "$PROOF/TRUSTED-BASE.md"
 
 run_positive_tool_tests() {
-    local folder="$PROOF/tool-tests"
+    local folder="$TOOL_TESTS"
     local root_file="$WORK/diff-roots.txt"
     local target export flags model
 

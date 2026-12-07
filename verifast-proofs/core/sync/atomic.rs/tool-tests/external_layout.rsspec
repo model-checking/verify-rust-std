@@ -1,6 +1,0 @@
-struct Inherent<T>;
-struct Opaque<T>;
-struct Width<T>;
-struct Associated<T>;
-struct Fixed<T>;
-struct Bytes<N>;
