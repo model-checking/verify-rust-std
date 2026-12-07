@@ -117,8 +117,10 @@ nothing else differs from `library/`.
   - Most are repaired in our later versions, and the proof passes there unchanged. Part of these repairs is in the later
     commit named under "Where it comes from"; the others are not published yet.
   - One bug is that the contracts of some `str` and slice functions do not ask that the memory is still there. The proof
-    has not been changed for this, but a test copy passes with stricter contracts for the functions that it calls. The
-    copy has more annotations and a few small changes to the code.
+    has not been changed for this. A test copy passes with stricter contracts for most of the functions that it calls,
+    but not for `get` and `get_unchecked` with an index. The copy is not a proof of the original code, and it fails the
+    refinement check: it calls helper functions in place of `as_bytes` and of one range index, and it loops forever
+    where the original would panic.
   - The rest we checked by inspection, also of the MIR. Most need something that this code does not have: raw pointers,
     `UnsafeCell`, transmutes, function pointers, statics. Some let a proof use a reference whose memory is gone.
     The code has no raw pointers, and the only unsafe library function that the verified functions call is
