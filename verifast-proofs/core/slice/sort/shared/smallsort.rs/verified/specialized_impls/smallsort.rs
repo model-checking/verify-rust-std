@@ -221,13 +221,15 @@ req thread_token(?t) &*&
     is_freeze_type(typeid(T)) == true &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
     [?fra]ref_initialized(a) &*& [?frb]ref_initialized(b) &*&
-    [?fa](*a |-> ?va) &*& [?fb](*b |-> ?vb);
+    [?fa](*a |-> ?va) &*& <T>.own(t, va) &*&
+    [?fb](*b |-> ?vb) &*& <T>.own(t, vb);
 @*/
 /*@
 ens thread_token(t) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     [fra]ref_initialized(a) &*& [frb]ref_initialized(b) &*&
-    [fa](*a |-> va) &*& [fb](*b |-> vb) &*&
+    [fa](*a |-> va) &*& <T>.own(t, va) &*&
+    [fb](*b |-> vb) &*& <T>.own(t, vb) &*&
     (!is_sw_order::<T, F>(f0) || (
         is_sw_order::<T, F>(f1) &&
         sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
@@ -282,7 +284,7 @@ ens thread_token(t) &*& *it |-> ?s1 &*&
 unsafe fn mul_48_usize__VeriFast_wrapper(x: usize) -> usize
 //@ req true;
 //@ ens true;
-//@ on_unwind_ens false;
+//@ on_unwind_ens true;
 //@ assume_correct
 {
     x * SMALL_SORT_GENERAL_SCRATCH_LEN
@@ -291,7 +293,7 @@ unsafe fn mul_48_usize__VeriFast_wrapper(x: usize) -> usize
 unsafe fn mul_32_usize__VeriFast_wrapper(x: usize) -> usize
 //@ req true;
 //@ ens true;
-//@ on_unwind_ens false;
+//@ on_unwind_ens true;
 //@ assume_correct
 {
     x * SMALL_SORT_NETWORK_SCRATCH_LEN
@@ -304,7 +306,6 @@ unsafe fn mul_32_usize__VeriFast_wrapper(x: usize) -> usize
 unsafe fn call_unstable_freeze_small_sort_threshold__VeriFast_wrapper<T: FreezeMarker>() -> usize
 //@ req true;
 //@ ens result == 32 || result == 16;
-//@ on_unwind_ens false;
 //@ assume_correct
 {
     <T as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold()
@@ -376,7 +377,7 @@ unsafe fn usize_is_multiple_of_2__VeriFast_wrapper(x: usize) -> bool
 unsafe fn add_16_checked__VeriFast_wrapper(x: usize) -> usize
 //@ req true;
 //@ ens result == x + 16 &*& x + 16 <= usize::MAX;
-//@ on_unwind_ens false;
+//@ on_unwind_ens true;
 //@ assume_correct
 {
     x + 16
@@ -554,7 +555,6 @@ impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
     fn small_sort_threshold() -> usize
     //@ req true;
     //@ ens result == 32 || result == 16;
-    //@ on_unwind_ens false;
     /*@
     safety_proof {
         call();
@@ -634,7 +634,6 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
     fn small_sort_threshold() -> usize
     //@ req true;
     //@ ens result == 32 || result == 16;
-    //@ on_unwind_ens false;
     /*@
     safety_proof {
         call();
@@ -1802,8 +1801,18 @@ ens thread_token(t) &*&
         // }
 
         // The goal is to generate cmov instructions here.
+        /*@ {
+        close raw_ptr_own::<T>(t, v_b);
+        close raw_ptr_own::<T>(t, v_a);
+        } @*/
         let v_a_swap = hint::select_unpredictable(should_swap, v_b, v_a);
+        /*@ {
+        open raw_ptr_own::<T>(t, v_a_swap);
+        close raw_ptr_own::<T>(t, v_a);
+        close raw_ptr_own::<T>(t, v_b);
+        } @*/
         let v_b_swap = hint::select_unpredictable(should_swap, v_a, v_b);
+        //@ open raw_ptr_own::<T>(t, v_b_swap);
         //@ std::hint::select_val_elim(should_swap, v_b, v_a);
         //@ std::hint::select_val_elim(should_swap, v_a, v_b);
 
@@ -3318,10 +3327,32 @@ ens thread_token(t) &*&
         //@ finish_cmp_distinct::<T, F>(k4, t, f_3, d, b, r4_d, r4_b, c4);
         //@ assert *is_less |-> ?f_4;
 
+        /*@ {
+        close raw_ptr_own::<T>(t, c);
+        close raw_ptr_own::<T>(t, a);
+        } @*/
         let min = hint::select_unpredictable(c3, c, a);
+        /*@ {
+        open raw_ptr_own::<T>(t, min);
+        close raw_ptr_own::<T>(t, b);
+        close raw_ptr_own::<T>(t, d);
+        } @*/
         let max = hint::select_unpredictable(c4, b, d);
+        /*@ {
+        open raw_ptr_own::<T>(t, max);
+        close raw_ptr_own::<T>(t, a);
+        close raw_ptr_own::<T>(t, c);
+        close raw_ptr_own::<T>(t, b);
+        } @*/
         let unknown_left = hint::select_unpredictable(c3, a, hint::select_unpredictable(c4, c, b));
+        /*@ {
+        open raw_ptr_own::<T>(t, unknown_left);
+        close raw_ptr_own::<T>(t, d);
+        close raw_ptr_own::<T>(t, b);
+        close raw_ptr_own::<T>(t, c);
+        } @*/
         let unknown_right = hint::select_unpredictable(c4, d, hint::select_unpredictable(c3, b, c));
+        //@ open raw_ptr_own::<T>(t, unknown_right);
         //@ reorder4_own(t, c3, c4, a, b, c, d);
 
         // Sort the last two unknown elements.
@@ -3331,8 +3362,18 @@ ens thread_token(t) &*&
         let c5 = call_is_less__VeriFast_wrapper(is_less, &*unknown_right, &*unknown_left);
         //@ finish_cmp_distinct::<T, F>(k5, t, f_4, unknown_right, unknown_left, r5_ur, r5_ul, c5);
 
+        /*@ {
+        close raw_ptr_own::<T>(t, unknown_right);
+        close raw_ptr_own::<T>(t, unknown_left);
+        } @*/
         let lo = hint::select_unpredictable(c5, unknown_right, unknown_left);
+        /*@ {
+        open raw_ptr_own::<T>(t, lo);
+        close raw_ptr_own::<T>(t, unknown_left);
+        close raw_ptr_own::<T>(t, unknown_right);
+        } @*/
         let hi = hint::select_unpredictable(c5, unknown_left, unknown_right);
+        //@ open raw_ptr_own::<T>(t, hi);
         //@ select_pair_own(t, c5, unknown_left, unknown_right);
 
         /*@ {
@@ -3506,13 +3547,15 @@ unsafe fn merge_up<T, F: FnMut(&T, &T) -> bool>(
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     is_freeze_type(typeid(T)) == true &*&
-    [?fl](*left_src |-> ?vl) &*& [?fr](*right_src |-> ?vr) &*&
+    [?fl](*left_src |-> ?vl) &*& <T>.own(t, vl) &*&
+    [?fr](*right_src |-> ?vr) &*& <T>.own(t, vr) &*&
     points_to_(dst, _) &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0);
 @*/
 /*@
 ens thread_token(t) &*&
-    [fl](*left_src |-> vl) &*& [fr](*right_src |-> vr) &*&
+    [fl](*left_src |-> vl) &*& <T>.own(t, vl) &*&
+    [fr](*right_src |-> vr) &*& <T>.own(t, vr) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     exists::<bool>(?is_l) &*&
     *dst |-> std::hint::select_val(is_l, vl, vr) &*&
@@ -3592,14 +3635,16 @@ unsafe fn merge_down<T, F: FnMut(&T, &T) -> bool>(
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     is_freeze_type(typeid(T)) == true &*&
-    [?fl](*left_src |-> ?vl) &*& [?fr](*right_src |-> ?vr) &*&
+    [?fl](*left_src |-> ?vl) &*& <T>.own(t, vl) &*&
+    [?fr](*right_src |-> ?vr) &*& <T>.own(t, vr) &*&
     points_to_(dst, _) &*&
     pointer_within_limits(dst - 1) == true &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0);
 @*/
 /*@
 ens thread_token(t) &*&
-    [fl](*left_src |-> vl) &*& [fr](*right_src |-> vr) &*&
+    [fl](*left_src |-> vl) &*& <T>.own(t, vl) &*&
+    [fr](*right_src |-> vr) &*& <T>.own(t, vr) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     exists::<bool>(?is_l) &*&
     *dst |-> std::hint::select_val(is_l, vr, vl) &*&
@@ -3733,14 +3778,17 @@ pred bimerge_sorted_pre<T, F>(f0: F, l_xs: list<T>, r_xs: list<T>, check_sorted:
 
 /*@
 lem bimerge_put_pair<T>(
-    src: *T, m: usize, rlen: usize, l_xs: list<T>, r_xs: list<T>, li: i32, ri: i32
+    t: thread_id_t, src: *T, m: usize, rlen: usize, l_xs: list<T>, r_xs: list<T>, li: i32, ri: i32
 )
     req src[..li] |-> take(li, l_xs) &*& *(src + li) |-> nth(li, l_xs) &*& (src + li + 1)[..m - li - 1] |-> drop(li + 1, l_xs) &*&
+        foreach(take(li, l_xs), own::<T>(t)) &*& <T>.own(t, nth(li, l_xs)) &*& foreach(drop(li + 1, l_xs), own::<T>(t)) &*&
         (src + m)[..ri] |-> take(ri, r_xs) &*& *(src + m + ri) |-> nth(ri, r_xs) &*& (src + m + ri + 1)[..rlen - ri - 1] |-> drop(ri + 1, r_xs) &*&
+        foreach(take(ri, r_xs), own::<T>(t)) &*& <T>.own(t, nth(ri, r_xs)) &*& foreach(drop(ri + 1, r_xs), own::<T>(t)) &*&
         0 <= li &*& li < m &*& length(l_xs) == m &*&
         0 <= ri &*& ri < rlen &*& length(r_xs) == rlen &*&
         bimerge_zst_facts(l_xs, r_xs);
-    ens src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+    ens src[..m] |-> l_xs &*& foreach(l_xs, own::<T>(t)) &*&
+        (src + m)[..rlen] |-> r_xs &*& foreach(r_xs, own::<T>(t)) &*&
         bimerge_zst_facts(l_xs, r_xs);
 {
     if std::mem::size_of::<T>() == 0 {
@@ -3750,8 +3798,10 @@ lem bimerge_put_pair<T>(
         close bimerge_zst_facts(l_xs, r_xs);
     }
     array_put_elem(src, m, li, nth(li, l_xs));
+    foreach_own_put_elem(t, take(li, l_xs), nth(li, l_xs), drop(li + 1, l_xs));
     take_drop_nth(l_xs, li);
     array_put_elem(src + m, rlen, ri, nth(ri, r_xs));
+    foreach_own_put_elem(t, take(ri, r_xs), nth(ri, r_xs), drop(ri + 1, r_xs));
     take_drop_nth(r_xs, ri);
 }
 
@@ -4250,6 +4300,7 @@ ens thread_token(t) &*&
     // `v.len()` writes.
     unsafe {
         //@ bimerge_init_lem::<T, F>(src, dst0, len, m, rlen, f0);
+        //@ foreach_own_split(t, vs, m);
         //@ open exists::<bool>(?check_sorted);
         let mut left = src;
         let mut right = src.add(len_div_2);
@@ -4282,7 +4333,8 @@ ens thread_token(t) &*&
                 dst_cur == dst0 + it_cur.start &*&
                 dst_rev == dst0 + (len - 1 - it_cur.start) &*&
                 bimerge_rev_ptrs(src, m, rlen, lr, rr, left_rev, right_rev) &*&
-                src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+                src[..m] |-> l_xs &*& foreach(l_xs, own::<T>(t)) &*&
+                (src + m)[..rlen] |-> r_xs &*& foreach(r_xs, own::<T>(t)) &*&
                 dst0[..it_cur.start] |-> ?up_out &*&
                 array_(dst0 + it_cur.start, len - 2 * it_cur.start, _) &*&
                 (dst0 + (len - it_cur.start))[..it_cur.start] |-> ?dn_out &*&
@@ -4307,7 +4359,9 @@ ens thread_token(t) &*&
                     //@ open bimerge_dn_idx(lr, rr);
                     /*@ {
                     array_get_elem(src, m, l);
+                    foreach_own_get_elem(t, l_xs, l);
                     array_get_elem(src + m, rlen, r);
+                    foreach_own_get_elem(t, r_xs, r);
                     open array_(dst0 + i, len - 2 * i, _);
                     } @*/
                     let mut up_res = merge_up(left, right, dst_cur, is_less);
@@ -4317,13 +4371,15 @@ ens thread_token(t) &*&
                     //@ open exists::<bool>(?is_l_up);
                     //@ assert *is_less |-> ?f_mid;
                     /*@ {
-                    bimerge_put_pair(src, m, rlen, l_xs, r_xs, l, r);
+                    bimerge_put_pair(t, src, m, rlen, l_xs, r_xs, l, r);
                     array_snoc(dst0, i, std::hint::select_val(is_l_up, nth(l, l_xs), nth(r, r_xs)));
                     bimerge_step_up_lem::<T, F>(f0, f_cur, f_mid, src, m, l_xs, r_xs, l, r, left0, right0, left, right, up_out, is_l_up, check_sorted);
                     open bimerge_rev_ptrs(src, m, rlen, lr, rr, left_rev0, right_rev0);
                     bimerge_prep_dn_bounds(src, m, rlen, lr, rr);
                     array_get_elem(src, m, m - 1 - lr);
+                    foreach_own_get_elem(t, l_xs, m - 1 - lr);
                     array_get_elem(src + m, rlen, rlen - 1 - rr);
+                    foreach_own_get_elem(t, r_xs, rlen - 1 - rr);
                     array__split(dst0 + i + 1, len - 2 * i - 2);
                     bimerge_dst_rev_sub1_limits(dst0, len, i);
                     open array_(dst0 + (len - 1 - i), 1, _);
@@ -4336,7 +4392,7 @@ ens thread_token(t) &*&
                     //@ open exists::<bool>(?is_l_dn);
                     //@ assert *is_less |-> ?f_end;
                     /*@ {
-                    bimerge_put_pair(src, m, rlen, l_xs, r_xs, m - 1 - lr, rlen - 1 - rr);
+                    bimerge_put_pair(t, src, m, rlen, l_xs, r_xs, m - 1 - lr, rlen - 1 - rr);
                     points_to_limits(dst0 + (len - 1 - i));
                     close array(dst0 + (len - 1 - i), i + 1, cons(std::hint::select_val(is_l_dn, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs)), dn_out));
                     bimerge_step_dn_lem::<T, F>(f0, f_mid, f_end, src, m, rlen, l_xs, r_xs, lr, rr, left_rev0, right_rev0, left_rev, right_rev, dn_out, is_l_dn, check_sorted);
@@ -4346,6 +4402,8 @@ ens thread_token(t) &*&
         }
         //@ open bimerge_up_idx(?l_f, ?r_f);
         //@ open bimerge_dn_idx(?lr_f, ?rr_f);
+        //@ foreach_own_join(t, l_xs, r_xs);
+        //@ append_take_drop_n(vs, m);
         //@ assert dst0[..m] |-> ?up_f &*& (dst0 + (len - m))[..m] |-> ?dn_f;
         //@ assert *is_less |-> ?f_final;
 
@@ -4443,6 +4501,11 @@ pub(crate) const fn has_efficient_in_place_swap<T>() -> bool
 //@ req true;
 //@ ens result == (std::mem::size_of::<T>() <= 8);
 //@ on_unwind_ens false;
+/*@
+safety_proof {
+    call();
+}
+@*/
 {
     // Heuristic that holds true on all tested 64-bit capable architectures.
     size_of::<T>() <= 8 // size_of::<u64>()
