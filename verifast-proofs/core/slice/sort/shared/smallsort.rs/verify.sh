@@ -37,11 +37,14 @@ files = [
     "verified/specialized_impls/smallsort.rs",
 ]
 
+assume_pat = re.compile(r"\bassume\s*\(")
+assume_false_pat = re.compile(r"\bassume\s*\(\s*false\s*\)")
+
 for rel in files:
     text = pathlib.Path(rel).read_text()
-    if "assume(false)" in text:
+    if assume_false_pat.search(text):
         sys.exit(f"ERROR: forbidden assume(false) in {rel}")
-    found = [line.strip() for line in text.splitlines() if "assume(" in line]
+    found = [line.strip() for line in text.splitlines() if assume_pat.search(line)]
     exp = allowed.get(rel, [])
     if found != exp:
         sys.exit(f"ERROR: unexpected assume( occurrences in {rel}:\n  found:    {found}\n  expected: {exp}")
