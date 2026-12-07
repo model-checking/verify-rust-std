@@ -35,15 +35,6 @@ mod intrinsics {
     //@ on_unwind_ens false;
 }
 
-mod num {
-    impl usize {
-        fn is_multiple_of(self: usize, rhs: usize) -> bool;
-        //@ req true;
-        //@ ens result == if rhs == 0 { self == 0 } else { self % rhs == 0 };
-        //@ on_unwind_ens false;
-    }
-}
-
 mod slice {
     /*@
     lem slice_len_range<T>(s: *[T]);

@@ -171,13 +171,54 @@ ens thread_token(t) &*&
     is_less(a, b)
 }
 
-unsafe fn call_is_less_freeze__VeriFast_wrapper<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
+/*@
+fix is_freeze_type(type_id: *_) -> bool;
+@*/
+
+unsafe fn slice_as_mut_ptr__VeriFast_wrapper<T>(v: &mut [T]) -> *mut T
+//@ req true;
+//@ ens result == v as *T;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    v.as_mut_ptr()
+}
+
+unsafe fn slice_as_ptr__VeriFast_wrapper<T>(v: &[T]) -> *const T
+//@ req true;
+//@ ens result == v as *T;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    v.as_ptr()
+}
+
+unsafe fn slice_as_ptr_freeze__VeriFast_wrapper<T: FreezeMarker>(v: &[T]) -> *const T
+//@ req true;
+//@ ens result == v as *T &*& is_freeze_type(typeid(T)) == true;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    v.as_ptr()
+}
+
+unsafe fn ptr_from_ref__VeriFast_wrapper<T>(r: &T) -> *const T
+//@ req [?fr]ref_initialized(r) &*& ref_readonly_end_token(r, ?x, ?f);
+//@ ens [fr]ref_initialized(r) &*& ref_readonly_end_token(r, x, f) &*& result == x;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    r
+}
+
+unsafe fn call_is_less_freeze__VeriFast_wrapper<T, F: FnMut(&T, &T) -> bool>(
     is_less: &mut F,
     a: &T,
     b: &T,
 ) -> bool
 /*@
 req thread_token(?t) &*&
+    is_freeze_type(typeid(T)) == true &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
     [?fra]ref_initialized(a) &*& [?frb]ref_initialized(b) &*&
     [?fa](*a |-> ?va) &*& [?fb](*b |-> ?vb);
@@ -254,16 +295,28 @@ ens if count == 0 {
     p.wrapping_sub(count)
 }
 
+/*@
+pred ptr_wrap_add_1_post<T>(p: *T, base: *T, res: *T) =
+    (p != ptr_wrap_sub_1(base) || res == base) &*&
+    (!(pointer_within_limits(p) && pointer_within_limits(p + 1)) || res == p + 1);
+@*/
+
 unsafe fn const_ptr_wrapping_add_1__VeriFast_wrapper<T>(p: *const T) -> *const T
 //@ req exists::<*T>(?base);
-/*@
-ens (p != ptr_wrap_sub_1(base) || result == base) &*&
-    (!(pointer_within_limits(p) && pointer_within_limits(p + 1)) || result == p + 1);
-@*/
+//@ ens ptr_wrap_add_1_post(p, base, result);
 //@ on_unwind_ens false;
 //@ assume_correct
 {
     p.wrapping_add(1)
+}
+
+unsafe fn usize_is_multiple_of_2__VeriFast_wrapper(x: usize) -> bool
+//@ req true;
+//@ ens if x % 2 == 0 { result == true } else { result == false &*& x % 2 > 0 };
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    x.is_multiple_of(2)
 }
 
 // It's important to differentiate between SMALL_SORT_THRESHOLD performance for
@@ -458,9 +511,44 @@ const SMALL_SORT_NETWORK_SCRATCH_LEN: usize = SMALL_SORT_NETWORK_THRESHOLD;
 /// within this limit.
 const MAX_STACK_ARRAY_SIZE: usize = 4096;
 
-fn small_sort_fallback<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F) {
+fn small_sort_fallback<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    (v as *T)[..v.len()] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    (v as *T)[..v.len()] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        is_perm(vs1, vs) && is_sorted(sw_lt::<T, F>(f0), vs1)
+    ));
+@*/
+/*@
+safety_proof {
+    call();
+}
+@*/
+{
     if v.len() >= 2 {
+        /*@ {
+        match vs { nil => {} cons(x, r) => {} }
+        } @*/
         insertion_sort_shift_left(v, 1, is_less);
+    } else {
+        /*@ {
+        if is_sw_order::<T, F>(f0) {
+            is_perm_refl(vs);
+            match vs {
+                nil => {}
+                cons(x, r) => {
+                    match r { nil => {} cons(y, r2) => {} }
+                }
+            }
+        }
+        } @*/
     }
 }
 
@@ -570,11 +658,20 @@ impl<T> Drop for CopyOnDrop<T> {
     fn drop(&mut self)
     /*@
     req (*self).src |-> ?s &*& (*self).dst |-> ?d &*& (*self).len |-> ?n &*&
-        [?f]s[..n] |-> ?vs &*& d[..n] |-> _;
+        exists::<real>(?f) &*& exists::<list<T>>(?vs) &*&
+        if n == 1 {
+            length(vs) == 1 &*& [f](*s |-> head(vs)) &*& points_to_(d, _)
+        } else {
+            [f]s[..n] |-> vs &*& d[..n] |-> _
+        };
     @*/
     /*@
     ens (*self).src |-> s &*& (*self).dst |-> d &*& (*self).len |-> n &*&
-        [f]s[..n] |-> vs &*& d[..n] |-> vs;
+        if n == 1 {
+            [f](*s |-> head(vs)) &*& *d |-> head(vs)
+        } else {
+            [f]s[..n] |-> vs &*& d[..n] |-> vs
+        };
     @*/
     //@ on_unwind_ens false;
     /*@
@@ -582,16 +679,41 @@ impl<T> Drop for CopyOnDrop<T> {
         open <CopyOnDrop<T>>.full_borrow_content(_t, self)();
         assert (*self).src |-> ?s &*& (*self).dst |-> ?d &*& (*self).len |-> ?n;
         open <CopyOnDrop<T>>.own(_t, *self);
+        assert [?f]s[..n] |-> ?vs;
+        if n == 1 {
+            match vs { nil => {} cons(h, tl) => { match tl { nil => {} cons(h2, tl2) => {} } } }
+            array1_to_points_to(s);
+            array_1_to_points_to_(d);
+        }
+        close exists::<real>(f);
+        close exists::<list<T>>(vs);
         call();
-        leak [?f1]array(s, n, _);
-        leak array(d, n, _);
+        if n == 1 {
+            leak [f](*s |-> _);
+            leak *d |-> _;
+        } else {
+            leak [f]array(s, n, _);
+            leak array(d, n, _);
+        }
     }
     @*/
     {
         // SAFETY: `src` must contain `len` initialized elements, and dst must
         // be valid to write `len` elements.
         unsafe {
+            /*@
+            if n == 1 {
+                points_to_to_array1(s);
+                points_to__to_array_1(d);
+            }
+            @*/
             ptr::copy_nonoverlapping(self.src, self.dst, self.len);
+            /*@
+            if n == 1 {
+                array1_to_points_to(s);
+                array1_to_points_to(d);
+            }
+            @*/
         }
     }
 }
@@ -1093,44 +1215,245 @@ where
     }
 }
 
+/*@
+pred insert_tail_post_ctx<T, F>(
+    t: thread_id_t, begin: *T, n: usize, vs: list<T>, f0: F,
+    gap_pos: i32, pre_vs: list<T>, suf_vs: list<T>, v_tmp: T, f_end: F
+) =
+    0 <= gap_pos &*& gap_pos <= n - 2 &*&
+    begin[..gap_pos] |-> pre_vs &*& foreach(pre_vs, own::<T>(t)) &*&
+    (begin + gap_pos + 1)[..n - gap_pos - 1] |-> suf_vs &*& foreach(suf_vs, own::<T>(t)) &*&
+    <T>.own(t, v_tmp) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f_end) && sw_lt::<T, F>(f_end) == sw_lt::<T, F>(f0) &&
+        v_tmp == nth(n - 1, vs) &&
+        pre_vs == take(gap_pos, take(n - 1, vs)) &&
+        suf_vs == drop(gap_pos, take(n - 1, vs)) &&
+        lt_of(sw_lt::<T, F>(f0), v_tmp, nth(gap_pos, take(n - 1, vs))) == true &&
+        (gap_pos == 0 || lt_of(sw_lt::<T, F>(f0), v_tmp, nth(gap_pos - 1, take(n - 1, vs))) == false)
+    ));
+
+lem ptr_add_eq_cancel<T>(base: *T, a: i32, b: i32)
+    req base + a == base + b &*& std::mem::size_of::<T>() > 0;
+    ens a == b;
+{
+    if a < b {
+        mul_mono_l(a + 1, b, std::mem::size_of::<T>());
+    } else if b < a {
+        mul_mono_l(b + 1, a, std::mem::size_of::<T>());
+    }
+}
+@*/
+
 /// Sorts range [begin, tail] assuming [begin, tail) is already sorted.
 ///
 /// # Safety
 /// begin < tail and p must be valid and initialized for all begin <= p <= tail.
-unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, is_less: &mut F) {
+unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, is_less: &mut F)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    begin[..?n] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    n >= 2 &*& tail == begin + (n - 1) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    begin[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        is_perm(vs1, vs) &&
+        (!is_sorted(sw_lt::<T, F>(f0), take(n - 1, vs)) || is_sorted(sw_lt::<T, F>(f0), vs1))
+    ));
+@*/
+{
     // SAFETY: see individual comments.
     unsafe {
+        /*@ {
+        produce_type_interp::<T>();
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        mul_mono_l(1, n, std::mem::size_of::<T>());
+        mul_mono_l(n - 2, n, std::mem::size_of::<T>());
+        mul_mono_l(n - 1, n, std::mem::size_of::<T>());
+        array_get_elem(begin, n, n - 1);
+        foreach_own_get_elem(t, vs, n - 1);
+        array_get_elem(begin, n - 1, n - 2);
+        foreach_own_get_elem(t, take(n - 1, vs), n - 2);
+        take_take(n - 2, n - 1, vs);
+        nth_take(n - 2, n - 1, vs);
+        points_to_limits(begin + (n - 2));
+        points_to_limits(begin + (n - 1));
+        } @*/
         // SAFETY: in-bounds as tail > begin.
         let mut sift = tail.sub(1);
-        if !is_less(&*tail, &*sift) {
+        //@ let r0_t = precreate_ref(tail);
+        //@ let r0_s = precreate_ref(sift);
+        //@ let k0 = prep_cmp_distinct::<T, F>(t, f0, tail, sift, r0_t, r0_s);
+        if !call_is_less__VeriFast_wrapper(is_less, &*tail, &*sift) {
+            /*@ {
+            finish_cmp_distinct::<T, F>(k0, t, f0, tail, sift, r0_t, r0_s, false);
+            assert *(begin + (n - 2)) |-> ?vs_n2 &*& *(begin + (n - 1)) |-> ?vs_n1;
+            array_put_elem(begin, n - 1, n - 2, vs_n2);
+            foreach_own_put_elem(t, take(n - 2, vs), vs_n2, nil);
+            array_put_elem(begin, n, n - 1, vs_n1);
+            foreach_own_put_elem(t, append(take(n - 2, vs), cons(vs_n2, nil)), vs_n1, nil);
+            if is_sw_order::<T, F>(f0) {
+                take_drop_nth(take(n - 1, vs), n - 2);
+                take_drop_nth(vs, n - 1);
+                is_perm_refl(vs);
+                if is_sorted(sw_lt::<T, F>(f0), take(n - 1, vs)) {
+                    is_sorted_snoc(sw_lt::<T, F>(f0), take(n - 1, vs), nth(n - 1, vs));
+                }
+            }
+            leak type_interp::<T>();
+            } @*/
             return;
         }
+        //@ finish_cmp_distinct::<T, F>(k0, t, f0, tail, sift, r0_t, r0_s, true);
+        /*@ {
+        if is_sw_order::<T, F>(f0) && std::mem::size_of::<T>() == 0 {
+            is_sw_order_implies_swo::<T, F>(f0);
+            zst_points_to_eq(tail, sift);
+            swo_irrefl(sw_lt::<T, F>(f0), nth(n - 1, vs));
+            assert false;
+        }
+        } @*/
 
         // SAFETY: after this read tail is never read from again, as we only ever
         // read from sift, sift < tail and we only ever decrease sift. Thus this is
         // effectively a move, not a copy. Should a panic occur, or we have found
         // the correct insertion position, gap_guard ensures the element is moved
         // back into the array.
+        //@ assert *(begin + (n - 1)) |-> ?v_tail0;
         let /*@~mut@*/ tmp = ManuallyDrop::new(tail.read());
-        let mut gap_guard = CopyOnDrop { src: &*tmp, dst: tail, len: 1 };
+        //@ let r_tmp_init = precreate_ref(&tmp);
+        //@ init_ref_readonly(r_tmp_init, 1/2);
+        let mut gap_guard = CopyOnDrop { src: ptr_from_ref__VeriFast_wrapper(&*tmp), dst: tail, len: 1 };
+        //@ end_ref_readonly(r_tmp_init);
+        //@ open array(begin + (n - 1), 0, _);
+        //@ open foreach(drop(n - 1, take(n - 1, vs)), own::<T>(t));
+        //@ close exists::<i32>(n - 2);
 
         loop {
+            /*@
+            req thread_token(t) &*& type_interp::<T>() &*&
+                exists::<i32>(?k) &*& 0 <= k &*& k <= n - 2 &*&
+                sift == begin + k &*&
+                gap_guard.src |-> &tmp &*& gap_guard.dst |-> begin + (k + 1) &*& gap_guard.len |-> 1 &*&
+                begin[..k] |-> ?pre_vs &*& foreach(pre_vs, own::<T>(t)) &*&
+                *(begin + k) |-> ?v_sift &*& <T>.own(t, v_sift) &*&
+                points_to_(begin + (k + 1), _) &*&
+                (begin + (k + 2))[..n - k - 2] |-> ?suf_vs &*& foreach(suf_vs, own::<T>(t)) &*&
+                *(&tmp) |-> ?v_tmp &*& <T>.own(t, v_tmp) &*&
+                *is_less |-> ?f_cur &*& <F>.own(t, f_cur) &*&
+                (!is_sw_order::<T, F>(f0) || (
+                    std::mem::size_of::<T>() > 0 &&
+                    is_sw_order::<T, F>(f_cur) && sw_lt::<T, F>(f_cur) == sw_lt::<T, F>(f0) &&
+                    v_tmp == nth(n - 1, vs) &&
+                    pre_vs == take(k, take(n - 1, vs)) &&
+                    v_sift == nth(k, take(n - 1, vs)) &&
+                    suf_vs == drop(k + 1, take(n - 1, vs)) &&
+                    lt_of(sw_lt::<T, F>(f0), v_tmp, v_sift) == true
+                ));
+            ens thread_token(t) &*& type_interp::<T>() &*&
+                gap_guard.src |-> &tmp &*& gap_guard.dst |-> ?gd_e &*& gap_guard.len |-> 1 &*&
+                *(&tmp) |-> ?v_tmp_e &*&
+                *is_less |-> ?f_end &*& <F>.own(t, f_end) &*&
+                insert_tail_post_ctx::<T, F>(t, begin, n, vs, f0, ?gap_pos, ?pre_e, ?suf_e, v_tmp_e, f_end) &*&
+                gd_e == begin + gap_pos &*&
+                points_to_(begin + gap_pos, _);
+            @*/
+            //@ open exists::<i32>(k);
             // SAFETY: we move sift into the gap (which is valid), and point the
             // gap guard destination at sift, ensuring that if a panic occurs the
             // gap is once again filled.
+            //@ points_to_to_array1(sift);
+            //@ points_to__to_array_1(begin + (k + 1));
             ptr::copy_nonoverlapping(sift, gap_guard.dst, 1);
+            //@ array1_to_points_to(sift);
+            //@ array1_to_points_to(begin + (k + 1));
+            //@ open points_to(begin + k, _);
             gap_guard.dst = sift;
+            /*@ {
+            points_to_limits(begin + (k + 1));
+            close array(begin + (k + 1), n - k - 1, cons(v_sift, suf_vs));
+            close own::<T>(t)(v_sift);
+            close foreach(cons(v_sift, suf_vs), own::<T>(t));
+            if is_sw_order::<T, F>(f0) {
+                drop_n_plus_one(k, take(n - 1, vs));
+            }
+            } @*/
 
             if sift == begin {
+                /*@ {
+                if is_sw_order::<T, F>(f0) {
+                    ptr_add_eq_cancel(begin, k, 0);
+                }
+                close insert_tail_post_ctx::<T, F>(t, begin, n, vs, f0, k, pre_vs, cons(v_sift, suf_vs), v_tmp, f_cur);
+                } @*/
                 break;
             }
+            /*@ {
+            array_get_elem(begin, k, k - 1);
+            foreach_own_get_elem(t, pre_vs, k - 1);
+            open array(begin + k, 0, _);
+            open foreach(drop(k, pre_vs), own::<T>(t));
+            points_to_limits(begin + (k - 1));
+            if is_sw_order::<T, F>(f0) {
+                take_take(k - 1, k, take(n - 1, vs));
+                nth_take(k - 1, k, take(n - 1, vs));
+            }
+            } @*/
 
             // SAFETY: we checked that sift != begin, thus this is in-bounds.
             sift = sift.sub(1);
-            if !is_less(&tmp, &*sift) {
+            //@ let r_t = precreate_ref(&tmp);
+            //@ let r_s = precreate_ref(sift);
+            //@ let kl = prep_cmp_distinct::<T, F>(t, f_cur, &tmp, sift, r_t, r_s);
+            if !call_is_less__VeriFast_wrapper(is_less, &tmp, &*sift) {
+                /*@ {
+                finish_cmp_distinct::<T, F>(kl, t, f_cur, &tmp, sift, r_t, r_s, false);
+                assert *is_less |-> ?f_next;
+                assert *(&tmp) |-> ?v_tmp_b;
+                assert *(begin + (k - 1)) |-> ?v_km1;
+                close array(begin + k, 0, nil);
+                array_put_elem(begin, k, k - 1, v_km1);
+                close foreach(nil, own::<T>(t));
+                foreach_own_put_elem(t, take(k - 1, pre_vs), v_km1, nil);
+                if is_sw_order::<T, F>(f0) {
+                    take_drop_nth(pre_vs, k - 1);
+                }
+                close insert_tail_post_ctx::<T, F>(t, begin, n, vs, f0, k, append(take(k - 1, pre_vs), cons(v_km1, nil)), cons(v_sift, suf_vs), v_tmp_b, f_next);
+                } @*/
                 break;
             }
+            //@ finish_cmp_distinct::<T, F>(kl, t, f_cur, &tmp, sift, r_t, r_s, true);
+            //@ close exists::<i32>(k - 1);
         }
+        //@ open insert_tail_post_ctx::<T, F>(t, begin, n, vs, f0, gap_pos, pre_e, suf_e, v_tmp_e, f_end);
+        //@ points_to_to_array1(&tmp);
+        //@ points_to__to_array_1(begin + gap_pos);
+        ptr::copy_nonoverlapping(gap_guard.src, gap_guard.dst, gap_guard.len);
+        //@ array1_to_points_to(&tmp);
+        //@ array1_to_points_to(begin + gap_pos);
+        forget_copy_on_drop__VeriFast_wrapper(gap_guard);
+        /*@ {
+        array_put_elem(begin, n, gap_pos, v_tmp_e);
+        foreach_own_put_elem(t, pre_e, v_tmp_e, suf_e);
+        if is_sw_order::<T, F>(f0) {
+            is_sw_order_implies_swo::<T, F>(f0);
+            swo_asym(sw_lt::<T, F>(f0), v_tmp_e, nth(gap_pos, take(n - 1, vs)));
+            take_take(gap_pos, n - 1, vs);
+            drop_drop(0, n, vs);
+            assert drop(n, vs) == nil;
+            append_nil(drop(gap_pos, take(n - 1, vs)));
+            is_perm_move_left(vs, gap_pos, n - 1);
+            if is_sorted(sw_lt::<T, F>(f0), take(n - 1, vs)) {
+                is_sorted_insert_at(sw_lt::<T, F>(f0), take(n - 1, vs), gap_pos, v_tmp_e);
+            }
+        }
+        leak type_interp::<T>();
+        } @*/
     }
 }
 
@@ -1139,7 +1462,28 @@ pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
     v: &mut [T],
     offset: usize,
     is_less: &mut F,
-) {
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    (v as *T)[..v.len()] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    (v as *T)[..v.len()] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        is_perm(vs1, vs) &&
+        (!is_sorted(sw_lt::<T, F>(f0), take(offset, vs)) || is_sorted(sw_lt::<T, F>(f0), vs1))
+    ));
+@*/
+/*@
+safety_proof {
+    call();
+}
+@*/
+{
     let len = v.len();
     if offset == 0 || offset > len {
         intrinsics::abort_immediate();
@@ -1151,17 +1495,84 @@ pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
         // for loop LLVM likes to unroll this loop which we do not want.
         // SAFETY: v_end is the one-past-end pointer, and we checked that
         // offset <= len, thus tail is also in-bounds.
-        let v_base = v.as_mut_ptr();
+        let v_base = slice_as_mut_ptr__VeriFast_wrapper(v);
+        /*@ {
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        mul_mono_l(offset, len, std::mem::size_of::<T>());
+        mul_mono_l(1, len, std::mem::size_of::<T>());
+        array_split(v_base, offset);
+        array_join(v_base);
+        if std::mem::size_of::<T>() == 0 {
+            open array(v_base, len, vs);
+            zst_array_all_eq(v_base + 1, len - 1, v_base, head(vs));
+            close array(v_base, len, vs);
+        }
+        } @*/
         let v_end = v_base.add(len);
         let mut tail = v_base.add(offset);
-        while tail != v_end {
+        //@ is_perm_refl(vs);
+        //@ close exists::<i32>(offset);
+        loop { // while tail != v_end {
+            /*@
+            inv thread_token(t) &*&
+                exists::<i32>(?k) &*& offset <= k &*& k <= len &*&
+                tail == v_base + k &*&
+                v_base[..len] |-> ?vs_cur &*& foreach(vs_cur, own::<T>(t)) &*&
+                *is_less |-> ?f_cur &*& <F>.own(t, f_cur) &*&
+                (std::mem::size_of::<T>() != 0 || vs_cur == vs) &*&
+                (!is_sw_order::<T, F>(f0) || (
+                    is_sw_order::<T, F>(f_cur) && sw_lt::<T, F>(f_cur) == sw_lt::<T, F>(f0) &&
+                    is_perm(vs_cur, vs) &&
+                    (!is_sorted(sw_lt::<T, F>(f0), take(offset, vs)) || is_sorted(sw_lt::<T, F>(f0), take(k, vs_cur)))
+                ));
+            @*/
+            if !(tail != v_end) {
+                break;
+            }
+            //@ open exists::<i32>(k);
+            /*@ {
+            array_split(v_base, k + 1);
+            foreach_own_split(t, vs_cur, k + 1);
+            if is_sw_order::<T, F>(f0) {
+                take_take(k, k + 1, vs_cur);
+            }
+            } @*/
             // SAFETY: v_base and tail are both valid pointers to elements, and
             // v_base < tail since we checked offset != 0.
             insert_tail(v_base, tail, is_less);
+            /*@ {
+            assert v_base[..k + 1] |-> ?pref1;
+            array_join(v_base);
+            foreach_own_join(t, pref1, drop(k + 1, vs_cur));
+            if is_sw_order::<T, F>(f0) {
+                is_perm_refl(drop(k + 1, vs_cur));
+                is_perm_append(pref1, take(k + 1, vs_cur), drop(k + 1, vs_cur), drop(k + 1, vs_cur));
+                append_take_drop_n(vs_cur, k + 1);
+                is_perm_trans(append(pref1, drop(k + 1, vs_cur)), vs_cur, vs);
+                take_append(k + 1, pref1, drop(k + 1, vs_cur));
+            }
+            } @*/
 
             // SAFETY: we checked that tail is not yet the one-past-end pointer.
             tail = tail.add(1);
+            //@ close exists::<i32>(k + 1);
         }
+        /*@ {
+        open exists::<i32>(?k_end);
+        assert v_base[..len] |-> ?vs_end;
+        if is_sw_order::<T, F>(f0) {
+            if std::mem::size_of::<T>() == 0 {
+                is_sw_order_implies_swo::<T, F>(f0);
+                open array(v_base, len, vs_end);
+                zst_array_all_eq(v_base + 1, len - 1, v_base, head(vs_end));
+                close array(v_base, len, vs_end);
+                zst_list_sorted_and_perm(sw_lt::<T, F>(f0), vs_end, vs, head(vs));
+            } else {
+                ptr_add_eq_cancel(v_base, k_end, len);
+                take_length(vs_end);
+            }
+        }
+        } @*/
     }
 }
 
@@ -1538,19 +1949,84 @@ unsafe fn sort8_stable<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     dst: *mut T,
     scratch_base: *mut T,
     is_less: &mut F,
-) {
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    v_base[..8] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    scratch_base[..8] |-> _ &*&
+    dst[..8] |-> _ &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    v_base[..8] |-> ?vs_src &*&
+    scratch_base[..8] |-> _ &*&
+    dst[..8] |-> ?vs_dst &*& foreach(vs_dst, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        vs_src == vs &&
+        is_perm(vs_dst, vs) && is_sorted(sw_lt::<T, F>(f0), vs_dst)
+    ));
+@*/
+{
     // SAFETY: these pointers are all in-bounds by the precondition of our function.
     unsafe {
+        /*@ {
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        mul_mono_l(4, 8, std::mem::size_of::<T>());
+        array_split(v_base, 4);
+        foreach_own_split(t, vs, 4);
+        array__split(scratch_base, 4);
+        } @*/
         sort4_stable(v_base, scratch_base, is_less);
         sort4_stable(v_base.add(4), scratch_base.add(4), is_less);
+        /*@ {
+        assert scratch_base[..4] |-> ?s1 &*& (scratch_base + 4)[..4] |-> ?s2;
+        array_join(v_base);
+        array_join(scratch_base);
+        foreach_own_join(t, s1, s2);
+        array_valid_ptr(scratch_base);
+        take_append(4, s1, s2);
+        drop_append(4, s1, s2);
+        } @*/
     }
 
     // SAFETY: scratch_base[0..8] is now initialized, allowing us to merge back
     // into dst.
     unsafe {
         bidirectional_merge(slice::from_raw_parts(scratch_base, 8), dst, is_less);
+        /*@ {
+        assert scratch_base[..8] |-> ?s_end &*& dst[..8] |-> ?d_end;
+        array_to_array_(scratch_base);
+        if is_sw_order::<T, F>(f0) {
+            append_take_drop_n(vs, 4);
+            append_take_drop_n(s_end, 4);
+            is_perm_append(take(4, s_end), take(4, vs), drop(4, s_end), drop(4, vs));
+            is_perm_trans(d_end, s_end, vs);
+        }
+        } @*/
     }
 }
+
+/*@
+pred merge_up_post<T, F>(f0: F, f1: F, vl: T, vr: T, is_l: bool) =
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        is_l == !lt_of(sw_lt::<T, F>(f0), vr, vl)
+    ));
+
+pred merge_down_post<T, F>(
+    f0: F, f1: F, left_src: *T, right_src: *T, left_out: *T, right_out: *T,
+    vl: T, vr: T, is_l: bool
+) =
+    (is_l || !pointer_within_limits(left_src - 1) || left_out == left_src - 1) &*&
+    (!is_l || !pointer_within_limits(right_src - 1) || right_out == right_src - 1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        is_l == !lt_of(sw_lt::<T, F>(f0), vr, vl)
+    ));
+@*/
 
 #[inline(always)]
 unsafe fn merge_up<T, F: FnMut(&T, &T) -> bool>(
@@ -1558,7 +2034,26 @@ unsafe fn merge_up<T, F: FnMut(&T, &T) -> bool>(
     mut right_src: *const T,
     mut dst: *mut T,
     is_less: &mut F,
-) -> (*const T, *const T, *mut T) {
+) -> (*const T, *const T, *mut T)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    is_freeze_type(typeid(T)) == true &*&
+    [?fl](*left_src |-> ?vl) &*& [?fr](*right_src |-> ?vr) &*&
+    points_to_(dst, _) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    [fl](*left_src |-> vl) &*& [fr](*right_src |-> vr) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    exists::<bool>(?is_l) &*&
+    *dst |-> std::hint::select_val(is_l, vl, vr) &*&
+    result.0 == std::hint::select_val(is_l, left_src + 1, left_src) &*&
+    result.1 == std::hint::select_val(is_l, right_src, right_src + 1) &*&
+    result.2 == dst + 1 &*&
+    merge_up_post(f0, f1, vl, vr, is_l);
+@*/
+{
     // This is a branchless merge utility function.
     // The equivalent code with a branch would be:
     //
@@ -1574,12 +2069,46 @@ unsafe fn merge_up<T, F: FnMut(&T, &T) -> bool>(
     // SAFETY: The caller must guarantee that `left_src`, `right_src` are valid
     // to read and `dst` is valid to write, while not aliasing.
     unsafe {
-        let is_l = !is_less(&*right_src, &*left_src);
+        /*@ {
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        points_to_limits(left_src);
+        points_to_limits(right_src);
+        points_to__limits(dst);
+        } @*/
+        //@ let rr = precreate_ref(right_src);
+        //@ let rl = precreate_ref(left_src);
+        //@ init_ref_readonly(rr, 1/2);
+        //@ init_ref_readonly(rl, 1/2);
+        let is_l = !call_is_less_freeze__VeriFast_wrapper(is_less, &*right_src, &*left_src);
+        //@ end_ref_readonly(rl);
+        //@ end_ref_readonly(rr);
         let src = if is_l { left_src } else { right_src };
+        /*@
+        if is_l {
+            points_to_to_array1(left_src);
+        } else {
+            points_to_to_array1(right_src);
+        }
+        @*/
+        //@ points_to__to_array_1(dst);
         ptr::copy_nonoverlapping(src, dst, 1);
+        /*@
+        if is_l {
+            array1_to_points_to(left_src);
+        } else {
+            array1_to_points_to(right_src);
+        }
+        @*/
+        //@ array1_to_points_to(dst);
+        //@ std::hint::select_val_elim(is_l, vl, vr);
+        //@ std::hint::select_val_elim(is_l, left_src + 1, left_src);
+        //@ std::hint::select_val_elim(is_l, right_src, right_src + 1);
         right_src = right_src.add(!is_l as usize);
         left_src = left_src.add(is_l as usize);
         dst = dst.add(1);
+        //@ assert *is_less |-> ?f1_;
+        //@ close merge_up_post(f0, f1_, vl, vr, is_l);
+        //@ close exists::<bool>(is_l);
     }
 
     (left_src, right_src, dst)
@@ -1591,7 +2120,27 @@ unsafe fn merge_down<T, F: FnMut(&T, &T) -> bool>(
     mut right_src: *const T,
     mut dst: *mut T,
     is_less: &mut F,
-) -> (*const T, *const T, *mut T) {
+) -> (*const T, *const T, *mut T)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    is_freeze_type(typeid(T)) == true &*&
+    [?fl](*left_src |-> ?vl) &*& [?fr](*right_src |-> ?vr) &*&
+    points_to_(dst, _) &*&
+    pointer_within_limits(dst - 1) == true &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    [fl](*left_src |-> vl) &*& [fr](*right_src |-> vr) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    exists::<bool>(?is_l) &*&
+    *dst |-> std::hint::select_val(is_l, vr, vl) &*&
+    result.0 == std::hint::select_val(is_l, left_src, ptr_wrap_sub_1(left_src)) &*&
+    result.1 == std::hint::select_val(is_l, ptr_wrap_sub_1(right_src), right_src) &*&
+    result.2 == dst - 1 &*&
+    merge_down_post(f0, f1, left_src, right_src, result.0, result.1, vl, vr, is_l);
+@*/
+{
     // This is a branchless merge utility function.
     // The equivalent code with a branch would be:
     //
@@ -1607,16 +2156,599 @@ unsafe fn merge_down<T, F: FnMut(&T, &T) -> bool>(
     // SAFETY: The caller must guarantee that `left_src`, `right_src` are valid
     // to read and `dst` is valid to write, while not aliasing.
     unsafe {
-        let is_l = !is_less(&*right_src, &*left_src);
+        /*@ {
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        points_to_limits(left_src);
+        points_to_limits(right_src);
+        points_to__limits(dst);
+        } @*/
+        //@ let rr = precreate_ref(right_src);
+        //@ let rl = precreate_ref(left_src);
+        //@ init_ref_readonly(rr, 1/2);
+        //@ init_ref_readonly(rl, 1/2);
+        let is_l = !call_is_less_freeze__VeriFast_wrapper(is_less, &*right_src, &*left_src);
+        //@ end_ref_readonly(rl);
+        //@ end_ref_readonly(rr);
         let src = if is_l { right_src } else { left_src };
+        /*@
+        if is_l {
+            points_to_to_array1(right_src);
+        } else {
+            points_to_to_array1(left_src);
+        }
+        @*/
+        //@ points_to__to_array_1(dst);
         ptr::copy_nonoverlapping(src, dst, 1);
-        right_src = right_src.wrapping_sub(is_l as usize);
-        left_src = left_src.wrapping_sub(!is_l as usize);
+        /*@
+        if is_l {
+            array1_to_points_to(right_src);
+        } else {
+            array1_to_points_to(left_src);
+        }
+        @*/
+        //@ array1_to_points_to(dst);
+        //@ std::hint::select_val_elim(is_l, vr, vl);
+        //@ std::hint::select_val_elim(is_l, left_src, ptr_wrap_sub_1(left_src));
+        //@ std::hint::select_val_elim(is_l, ptr_wrap_sub_1(right_src), right_src);
+        //@ let l0 = left_src;
+        //@ let r0 = right_src;
+        right_src = const_ptr_wrapping_sub__VeriFast_wrapper(right_src, is_l as usize);
+        left_src = const_ptr_wrapping_sub__VeriFast_wrapper(left_src, !is_l as usize);
         dst = dst.sub(1);
+        //@ assert *is_less |-> ?f1_;
+        //@ close merge_down_post(f0, f1_, l0, r0, left_src, right_src, vl, vr, is_l);
+        //@ close exists::<bool>(is_l);
     }
 
     (left_src, right_src, dst)
 }
+
+/*@
+pred bimerge_up_inv<T>(
+    lt: rel_t, l_xs: list<T>, r_xs: list<T>,
+    l: i32, r: i32, up_out: list<T>, check_sorted: bool
+) =
+    is_perm(up_out, append(take(l, l_xs), take(r, r_xs))) == true &*&
+    (std::mem::size_of::<T>() != 0 || forall(up_out, (eq)(head(l_xs))) == true) &*&
+    if check_sorted {
+        is_sorted(lt, up_out) == true &*&
+        (up_out == nil || l == length(l_xs) || lt_of(lt, nth(l, l_xs), nth(length(up_out) - 1, up_out)) == false) &*&
+        (up_out == nil || r == length(r_xs) || lt_of(lt, nth(r, r_xs), nth(length(up_out) - 1, up_out)) == false) &*&
+        (l == 0 || r == length(r_xs) || lt_of(lt, nth(r, r_xs), nth(l - 1, l_xs)) == false) &*&
+        (r == 0 || l == length(l_xs) || lt_of(lt, nth(r - 1, r_xs), nth(l, l_xs)) == true)
+    } else {
+        true
+    };
+
+pred bimerge_dn_inv<T>(
+    lt: rel_t, l_xs: list<T>, r_xs: list<T>,
+    lr: i32, rr: i32, dn_out: list<T>, check_sorted: bool
+) =
+    is_perm(dn_out, append(drop(length(l_xs) - lr, l_xs), drop(length(r_xs) - rr, r_xs))) == true &*&
+    (std::mem::size_of::<T>() != 0 || forall(dn_out, (eq)(head(l_xs))) == true) &*&
+    if check_sorted {
+        is_sorted(lt, dn_out) == true &*&
+        (dn_out == nil || lr == length(l_xs) || lt_of(lt, head(dn_out), nth(length(l_xs) - 1 - lr, l_xs)) == false) &*&
+        (dn_out == nil || rr == length(r_xs) || lt_of(lt, head(dn_out), nth(length(r_xs) - 1 - rr, r_xs)) == false) &*&
+        (lr == 0 || rr == length(r_xs) || lt_of(lt, nth(length(r_xs) - 1 - rr, r_xs), nth(length(l_xs) - lr, l_xs)) == true) &*&
+        (rr == 0 || lr == length(l_xs) || lt_of(lt, nth(length(r_xs) - rr, r_xs), nth(length(l_xs) - 1 - lr, l_xs)) == false)
+    } else {
+        true
+    };
+
+pred bimerge_rev_ptrs<T>(src: *T, m: usize, rlen: usize, lr: i32, rr: i32, left_rev: *T, right_rev: *T) =
+    (if lr < m { left_rev == src + (m - 1 - lr) } else { left_rev == ptr_wrap_sub_1(src) }) &*&
+    (if rr < rlen { right_rev == src + (m + rlen - 1 - rr) } else { right_rev == ptr_wrap_sub_1(src + m) });
+
+pred bimerge_up_idx(l: i32, r: i32) = true;
+pred bimerge_dn_idx(lr: i32, rr: i32) = true;
+
+pred bimerge_zst_facts<T>(l_xs: list<T>, r_xs: list<T>) =
+    (std::mem::size_of::<T>() != 0 || (
+        forall(l_xs, (eq)(head(l_xs))) == true &&
+        forall(r_xs, (eq)(head(l_xs))) == true
+    ));
+
+pred bimerge_cmp_inv<T, F>(f0: F, f_cur: F) =
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f_cur) && sw_lt::<T, F>(f_cur) == sw_lt::<T, F>(f0)
+    ));
+
+pred bimerge_dn_bounds<T>(src: *T, m: usize, rlen: usize, lr: i32, rr: i32) =
+    (m - 1 - lr == 0 || pointer_within_limits(src + (m - 2 - lr)) == true) &*&
+    (rlen - 1 - rr == 0 || pointer_within_limits(src + (m + rlen - 2 - rr)) == true);
+
+pred bimerge_sorted_pre<T, F>(f0: F, l_xs: list<T>, r_xs: list<T>, check_sorted: bool) =
+    check_sorted == (is_sw_order::<T, F>(f0) && is_sorted(sw_lt::<T, F>(f0), l_xs) && is_sorted(sw_lt::<T, F>(f0), r_xs)) &*&
+    (!check_sorted || is_swo::<T>(sw_lt::<T, F>(f0)) == true);
+@*/
+
+/*@
+lem array_snoc<T>(p: *T, n: usize, v: T)
+    req p[..n] |-> ?xs &*& *(p + n) |-> v;
+    ens p[..n + 1] |-> append(xs, [v]);
+{
+    if n == 0 {
+        open array(p, 0, xs);
+        points_to_limits(p);
+        close array(p + 1, 0, nil);
+        close array(p, 1, [v]);
+    } else {
+        open array(p, n, xs);
+        array_snoc(p + 1, n - 1, v);
+        close array(p, n + 1, cons(head(xs), append(tail(xs), [v])));
+    }
+}
+
+lem bimerge_put_pair<T>(
+    src: *T, m: usize, rlen: usize, l_xs: list<T>, r_xs: list<T>, li: i32, ri: i32
+)
+    req src[..li] |-> take(li, l_xs) &*& *(src + li) |-> nth(li, l_xs) &*& (src + li + 1)[..m - li - 1] |-> drop(li + 1, l_xs) &*&
+        (src + m)[..ri] |-> take(ri, r_xs) &*& *(src + m + ri) |-> nth(ri, r_xs) &*& (src + m + ri + 1)[..rlen - ri - 1] |-> drop(ri + 1, r_xs) &*&
+        0 <= li &*& li < m &*& length(l_xs) == m &*&
+        0 <= ri &*& ri < rlen &*& length(r_xs) == rlen &*&
+        bimerge_zst_facts(l_xs, r_xs);
+    ens src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+        bimerge_zst_facts(l_xs, r_xs);
+{
+    if std::mem::size_of::<T>() == 0 {
+        open bimerge_zst_facts(l_xs, r_xs);
+        forall_eq_nth(l_xs, head(l_xs), li);
+        forall_eq_nth(r_xs, head(l_xs), ri);
+        close bimerge_zst_facts(l_xs, r_xs);
+    }
+    array_put_elem(src, m, li, nth(li, l_xs));
+    take_drop_nth(l_xs, li);
+    array_put_elem(src + m, rlen, ri, nth(ri, r_xs));
+    take_drop_nth(r_xs, ri);
+}
+
+lem bimerge_dst_rev_sub1_limits<T>(dst0: *T, len: usize, i: usize)
+    req dst0[..i + 1] |-> ?up &*& array_(dst0 + i + 1, len - 2 * i - 2, _) &*&
+        0 <= i &*& 2 * i + 2 <= len;
+    ens dst0[..i + 1] |-> up &*& array_(dst0 + i + 1, len - 2 * i - 2, _) &*&
+        pointer_within_limits((dst0 + (len - 1 - i)) - 1) == true;
+{
+    if len - 2 * i - 2 == 0 {
+        array_split(dst0, i);
+        open array(dst0 + i, 1, _);
+        points_to_limits(dst0 + i);
+        close array(dst0 + i, 1, drop(i, up));
+        array_join(dst0);
+    } else {
+        array__split(dst0 + i + 1, len - 2 * i - 3);
+        open array_(dst0 + (len - 2 - i), 1, _);
+        points_to__limits(dst0 + (len - 2 - i));
+        close array_(dst0 + (len - 2 - i), 1, _);
+        array__join(dst0 + i + 1);
+    }
+}
+
+lem bimerge_init_lem<T, F>(src: *T, dst0: *T, len: usize, m: usize, rlen: usize, f0: F)
+    req src[..len] |-> ?vs &*& dst0[..len] |-> _ &*&
+        len >= 2 &*& m == len / 2 &*& rlen == len - m &*& m >= 1 &*& rlen >= 1 &*&
+        len * std::mem::size_of::<T>() <= isize::MAX;
+    ens src[..m] |-> take(m, vs) &*& (src + m)[..rlen] |-> drop(m, vs) &*&
+        dst0[..len] |-> _ &*&
+        pointer_within_limits(src + (m - 1)) == true &*&
+        pointer_within_limits(src + m) == true &*&
+        pointer_within_limits(src + (len - 1)) == true &*&
+        pointer_within_limits(dst0 + (len - 1)) == true &*&
+        (m - 1) * std::mem::size_of::<T>() <= isize::MAX &*&
+        m * std::mem::size_of::<T>() <= isize::MAX &*&
+        (len - 1) * std::mem::size_of::<T>() <= isize::MAX &*&
+        bimerge_zst_facts(take(m, vs), drop(m, vs)) &*&
+        bimerge_cmp_inv::<T, F>(f0, f0) &*&
+        exists::<bool>(?check_sorted) &*&
+        bimerge_sorted_pre::<T, F>(f0, take(m, vs), drop(m, vs), check_sorted);
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(m - 1, len, std::mem::size_of::<T>());
+    mul_mono_l(m, len, std::mem::size_of::<T>());
+    mul_mono_l(len - 1, len, std::mem::size_of::<T>());
+    mul_mono_l(1, len, std::mem::size_of::<T>());
+    array_split(src, m);
+    array_split(src, m - 1);
+    array_join(src);
+    array_split(src + m, rlen - 1);
+    array_join(src + m);
+    array__split(dst0, len - 1);
+    array__join(dst0);
+    let l_xs = take(m, vs);
+    let r_xs = drop(m, vs);
+    if std::mem::size_of::<T>() == 0 {
+        open array(src, m, l_xs);
+        zst_array_all_eq(src + 1, m - 1, src, head(l_xs));
+        zst_array_all_eq(src + m, rlen, src, head(l_xs));
+        close array(src, m, l_xs);
+    }
+    let cs = is_sw_order::<T, F>(f0) && is_sorted(sw_lt::<T, F>(f0), l_xs) && is_sorted(sw_lt::<T, F>(f0), r_xs);
+    if cs {
+        is_sw_order_implies_swo::<T, F>(f0);
+    }
+    close bimerge_zst_facts(l_xs, r_xs);
+    close bimerge_cmp_inv::<T, F>(f0, f0);
+    close bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, cs);
+    close exists::<bool>(cs);
+}
+
+lem bimerge_prep_dn_bounds<T>(src: *T, m: usize, rlen: usize, lr: i32, rr: i32)
+    req src[..m] |-> ?l_xs &*& (src + m)[..rlen] |-> ?r_xs &*&
+        0 <= lr &*& lr < m &*& 0 <= rr &*& rr < rlen;
+    ens src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+        bimerge_dn_bounds(src, m, rlen, lr, rr);
+{
+    if std::mem::size_of::<T>() > 0 {
+        if m - 1 - lr > 0 {
+            array_split(src, m - 2 - lr);
+            array_join(src);
+        }
+        if rlen - 1 - rr > 0 {
+            array_split(src + m, rlen - 2 - rr);
+            array_join(src + m);
+        }
+    } else {
+        open array(src, m, l_xs);
+        points_to_limits(src);
+        close array(src, m, l_xs);
+        open array(src + m, rlen, r_xs);
+        points_to_limits(src + m);
+        close array(src + m, rlen, r_xs);
+    }
+    close bimerge_dn_bounds(src, m, rlen, lr, rr);
+}
+@*/
+
+/*@
+lem bimerge_step_up_lem<T, F>(
+    f0: F, f_cur: F, f_next: F, src: *T, m: usize, l_xs: list<T>, r_xs: list<T>,
+    l: i32, r: i32, left0: *T, right0: *T, left1: *T, right1: *T,
+    up_out: list<T>, is_l_up: bool, check_sorted: bool
+)
+    req bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, l, r, up_out, check_sorted) &*&
+        bimerge_zst_facts(l_xs, r_xs) &*&
+        bimerge_cmp_inv::<T, F>(f0, f_cur) &*&
+        bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+        merge_up_post(f_cur, f_next, nth(l, l_xs), nth(r, r_xs), is_l_up) &*&
+        0 <= l &*& l < length(l_xs) &*& 0 <= r &*& r < length(r_xs) &*& length(l_xs) == m &*&
+        left0 == src + l &*& right0 == src + m + r &*&
+        left1 == std::hint::select_val(is_l_up, left0 + 1, left0) &*&
+        right1 == std::hint::select_val(is_l_up, right0, right0 + 1);
+    ens bimerge_up_idx(?l1, ?r1) &*&
+        bimerge_zst_facts(l_xs, r_xs) &*&
+        bimerge_cmp_inv::<T, F>(f0, f_next) &*&
+        bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+        0 <= l1 &*& l1 <= l + 1 &*& 0 <= r1 &*& r1 <= r + 1 &*& l1 + r1 == l + r + 1 &*&
+        left1 == src + l1 &*& right1 == src + m + r1 &*&
+        bimerge_up_inv(
+            sw_lt::<T, F>(f0), l_xs, r_xs, l1, r1,
+            append(up_out, [std::hint::select_val(is_l_up, nth(l, l_xs), nth(r, r_xs))]),
+            check_sorted
+        );
+{
+    let lt = sw_lt::<T, F>(f0);
+    open bimerge_up_inv(lt, l_xs, r_xs, l, r, up_out, check_sorted);
+    open bimerge_zst_facts(l_xs, r_xs);
+    open bimerge_cmp_inv::<T, F>(f0, f_cur);
+    open bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted);
+    open merge_up_post(f_cur, f_next, nth(l, l_xs), nth(r, r_xs), is_l_up);
+    std::hint::select_val_elim(is_l_up, left0 + 1, left0);
+    std::hint::select_val_elim(is_l_up, right0, right0 + 1);
+    std::hint::select_val_elim(is_l_up, nth(l, l_xs), nth(r, r_xs));
+    if is_l_up {
+        bimerge_up_step(lt, l_xs, r_xs, up_out, l, r, true, check_sorted);
+        if std::mem::size_of::<T>() == 0 {
+            forall_eq_nth(l_xs, head(l_xs), l);
+            forall_append(up_out, [nth(l, l_xs)], (eq)(head(l_xs)));
+        }
+        close bimerge_up_idx(l + 1, r);
+        close bimerge_up_inv(
+            lt, l_xs, r_xs, l + 1, r,
+            append(up_out, [std::hint::select_val(is_l_up, nth(l, l_xs), nth(r, r_xs))]),
+            check_sorted
+        );
+    } else {
+        bimerge_up_step(lt, l_xs, r_xs, up_out, l, r, false, check_sorted);
+        if std::mem::size_of::<T>() == 0 {
+            forall_eq_nth(r_xs, head(l_xs), r);
+            forall_append(up_out, [nth(r, r_xs)], (eq)(head(l_xs)));
+        }
+        close bimerge_up_idx(l, r + 1);
+        close bimerge_up_inv(
+            lt, l_xs, r_xs, l, r + 1,
+            append(up_out, [std::hint::select_val(is_l_up, nth(l, l_xs), nth(r, r_xs))]),
+            check_sorted
+        );
+    }
+    close bimerge_zst_facts(l_xs, r_xs);
+    close bimerge_cmp_inv::<T, F>(f0, f_next);
+    close bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted);
+}
+
+lem bimerge_step_dn_lem<T, F>(
+    f0: F, f_cur: F, f_next: F, src: *T, m: usize, rlen: usize, l_xs: list<T>, r_xs: list<T>,
+    lr: i32, rr: i32, left_rev0: *T, right_rev0: *T, left_rev1: *T, right_rev1: *T,
+    dn_out: list<T>, is_l_dn: bool, check_sorted: bool
+)
+    req bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, lr, rr, dn_out, check_sorted) &*&
+        bimerge_zst_facts(l_xs, r_xs) &*&
+        bimerge_cmp_inv::<T, F>(f0, f_cur) &*&
+        bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+        bimerge_dn_bounds(src, m, rlen, lr, rr) &*&
+        merge_down_post(f_cur, f_next, left_rev0, right_rev0, left_rev1, right_rev1, nth(m - 1 - lr, l_xs), nth(rlen - 1 - rr, r_xs), is_l_dn) &*&
+        0 <= lr &*& lr < m &*& 0 <= rr &*& rr < rlen &*& length(l_xs) == m &*& length(r_xs) == rlen &*&
+        left_rev0 == src + (m - 1 - lr) &*& right_rev0 == src + (m + rlen - 1 - rr) &*&
+        left_rev1 == std::hint::select_val(is_l_dn, left_rev0, ptr_wrap_sub_1(left_rev0)) &*&
+        right_rev1 == std::hint::select_val(is_l_dn, ptr_wrap_sub_1(right_rev0), right_rev0);
+    ens bimerge_dn_idx(?lr1, ?rr1) &*&
+        bimerge_zst_facts(l_xs, r_xs) &*&
+        bimerge_cmp_inv::<T, F>(f0, f_next) &*&
+        bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+        0 <= lr1 &*& lr1 <= lr + 1 &*& 0 <= rr1 &*& rr1 <= rr + 1 &*& lr1 + rr1 == lr + rr + 1 &*&
+        bimerge_rev_ptrs(src, m, rlen, lr1, rr1, left_rev1, right_rev1) &*&
+        bimerge_dn_inv(
+            sw_lt::<T, F>(f0), l_xs, r_xs, lr1, rr1,
+            cons(std::hint::select_val(is_l_dn, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs)), dn_out),
+            check_sorted
+        );
+{
+    let lt = sw_lt::<T, F>(f0);
+    open bimerge_dn_inv(lt, l_xs, r_xs, lr, rr, dn_out, check_sorted);
+    open bimerge_zst_facts(l_xs, r_xs);
+    open bimerge_cmp_inv::<T, F>(f0, f_cur);
+    open bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted);
+    open bimerge_dn_bounds(src, m, rlen, lr, rr);
+    open merge_down_post(f_cur, f_next, left_rev0, right_rev0, left_rev1, right_rev1, nth(m - 1 - lr, l_xs), nth(rlen - 1 - rr, r_xs), is_l_dn);
+    std::hint::select_val_elim(is_l_dn, left_rev0, ptr_wrap_sub_1(left_rev0));
+    std::hint::select_val_elim(is_l_dn, ptr_wrap_sub_1(right_rev0), right_rev0);
+    std::hint::select_val_elim(is_l_dn, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs));
+    if is_l_dn {
+        bimerge_down_step(lt, l_xs, r_xs, dn_out, lr, rr, true, check_sorted);
+        if std::mem::size_of::<T>() == 0 {
+            forall_eq_nth(r_xs, head(l_xs), rlen - 1 - rr);
+        }
+        close bimerge_dn_idx(lr, rr + 1);
+        close bimerge_rev_ptrs(src, m, rlen, lr, rr + 1, left_rev1, right_rev1);
+        close bimerge_dn_inv(
+            lt, l_xs, r_xs, lr, rr + 1,
+            cons(std::hint::select_val(is_l_dn, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs)), dn_out),
+            check_sorted
+        );
+    } else {
+        bimerge_down_step(lt, l_xs, r_xs, dn_out, lr, rr, false, check_sorted);
+        if std::mem::size_of::<T>() == 0 {
+            forall_eq_nth(l_xs, head(l_xs), m - 1 - lr);
+        }
+        close bimerge_dn_idx(lr + 1, rr);
+        close bimerge_rev_ptrs(src, m, rlen, lr + 1, rr, left_rev1, right_rev1);
+        close bimerge_dn_inv(
+            lt, l_xs, r_xs, lr + 1, rr,
+            cons(std::hint::select_val(is_l_dn, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs)), dn_out),
+            check_sorted
+        );
+    }
+    close bimerge_zst_facts(l_xs, r_xs);
+    close bimerge_cmp_inv::<T, F>(f0, f_next);
+    close bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted);
+}
+@*/
+
+/*@
+lem ptr_lt_order<T>(base: *T, a: i32, b: i32)
+    req 0 <= a &*& 0 <= b &*& std::mem::size_of::<T>() > 0 &*&
+        pointer_within_limits(base + a) == true &*& pointer_within_limits(base + b) == true;
+    ens (base + a < base + b) == (a < b);
+{
+    if a < b {
+        mul_mono_l(a + 1, b, std::mem::size_of::<T>());
+    } else if b < a {
+        mul_mono_l(b + 1, a, std::mem::size_of::<T>());
+    }
+}
+
+lem array_append_exact<T>(p: *T, n1: usize, n2: usize)
+    req p[..n1] |-> ?xs &*& (p + n1)[..n2] |-> ?ys;
+    ens p[..n1 + n2] |-> append(xs, ys);
+{
+    if n1 == 0 {
+        open array(p, 0, xs);
+    } else {
+        open array(p, n1, xs);
+        array_append_exact(p + 1, n1 - 1, n2);
+        close array(p, n1 + n2, cons(head(xs), append(tail(xs), ys)));
+    }
+}
+
+lem bimerge_resolve_ends_lem<T>(
+    src: *T, m: usize, rlen: usize, lr_f: i32, rr_f: i32,
+    left_rev: *T, right_rev: *T, left_end: *T, right_end: *T
+)
+    req src[..m] |-> ?l_xs &*& (src + m)[..rlen] |-> ?r_xs &*&
+        0 <= lr_f &*& lr_f <= m &*& 0 <= rr_f &*& rr_f <= rlen &*&
+        bimerge_rev_ptrs(src, m, rlen, lr_f, rr_f, left_rev, right_rev) &*&
+        ptr_wrap_add_1_post(left_rev, src, left_end) &*&
+        ptr_wrap_add_1_post(right_rev, src + m, right_end);
+    ens src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+        left_end == src + (m - lr_f) &*& right_end == src + m + (rlen - rr_f);
+{
+    open bimerge_rev_ptrs(src, m, rlen, lr_f, rr_f, left_rev, right_rev);
+    open ptr_wrap_add_1_post(left_rev, src, left_end);
+    open ptr_wrap_add_1_post(right_rev, src + m, right_end);
+    if lr_f < m {
+        array_split(src, m - 1 - lr_f);
+        open array(src + (m - 1 - lr_f), lr_f + 1, _);
+        points_to_limits(src + (m - 1 - lr_f));
+        close array(src + (m - 1 - lr_f), lr_f + 1, drop(m - 1 - lr_f, l_xs));
+        array_join(src);
+    }
+    if rr_f < rlen {
+        array_split(src + m, rlen - 1 - rr_f);
+        open array(src + m + (rlen - 1 - rr_f), rr_f + 1, _);
+        points_to_limits(src + m + (rlen - 1 - rr_f));
+        close array(src + m + (rlen - 1 - rr_f), rr_f + 1, drop(rlen - 1 - rr_f, r_xs));
+        array_join(src + m);
+    }
+}
+
+lem bimerge_odd_left_lt_lem<T>(src: *T, m: usize, l_f: i32, lr_f: i32)
+    req src[..m] |-> ?l_xs &*& 0 <= l_f &*& l_f <= m &*& 0 <= lr_f &*& lr_f <= m &*&
+        src + l_f < src + (m - lr_f);
+    ens src[..m] |-> l_xs &*& l_f < m - lr_f &*& l_f < m;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    if std::mem::size_of::<T>() > 0 {
+        array_split(src, l_f);
+        array_join(src);
+        array_split(src, m - lr_f);
+        array_join(src);
+        ptr_lt_order(src, l_f, m - lr_f);
+    }
+}
+
+lem bimerge_odd_add_limits_lem<T>(src: *T, m: usize, rlen: usize, l2: i32, r2: i32)
+    req src[..m] |-> ?l_xs &*& (src + m)[..rlen] |-> ?r_xs &*&
+        0 <= l2 &*& l2 <= m &*& 0 <= r2 &*& r2 <= rlen;
+    ens src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+        pointer_within_limits(src + l2) == true &*&
+        pointer_within_limits((src + m) + r2) == true;
+{
+    array_split(src, l2);
+    array_join(src);
+    array_split(src + m, r2);
+    array_join(src + m);
+}
+
+lem bimerge_finalize_odd_lem<T, F>(
+    t: thread_id_t, f0: F, f_final: F, src: *T, dst0: *T, len: usize, m: usize, rlen: usize,
+    vs: list<T>, l_xs: list<T>, r_xs: list<T>, up_f: list<T>, dn_f: list<T>,
+    l_f: i32, r_f: i32, lr_f: i32, rr_f: i32, ln: bool, v_mid: T, check_sorted: bool
+)
+    req src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+        dst0[..len] |-> append(up_f, cons(v_mid, dn_f)) &*&
+        foreach(vs, own::<T>(t)) &*&
+        len >= 2 &*& m == len / 2 &*& rlen == len - m &*& len % 2 != 0 &*&
+        l_xs == take(m, vs) &*& r_xs == drop(m, vs) &*& length(vs) == len &*&
+        0 <= l_f &*& l_f <= m &*& 0 <= r_f &*& r_f <= m &*& l_f + r_f == m &*&
+        0 <= lr_f &*& lr_f <= m &*& 0 <= rr_f &*& rr_f <= m &*& lr_f + rr_f == m &*&
+        (if ln { l_f < m && v_mid == nth(l_f, l_xs) } else { r_f < rlen && v_mid == nth(r_f, r_xs) }) &*&
+        src + (l_f + (if ln { 1 } else { 0 })) == src + (m - lr_f) &*&
+        src + m + (r_f + (if ln { 0 } else { 1 })) == src + m + (rlen - rr_f) &*&
+        bimerge_zst_facts(l_xs, r_xs) &*&
+        bimerge_cmp_inv::<T, F>(f0, f_final) &*&
+        bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+        bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, l_f, r_f, up_f, check_sorted) &*&
+        bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, lr_f, rr_f, dn_f, check_sorted);
+    ens src[..len] |-> vs &*&
+        dst0[..len] |-> append(up_f, cons(v_mid, dn_f)) &*&
+        foreach(append(up_f, cons(v_mid, dn_f)), own::<T>(t)) &*&
+        is_perm(append(up_f, cons(v_mid, dn_f)), vs) == true &*&
+        (!is_sw_order::<T, F>(f0) || (
+            is_sw_order::<T, F>(f_final) && sw_lt::<T, F>(f_final) == sw_lt::<T, F>(f0) &&
+            (!(is_sorted(sw_lt::<T, F>(f0), l_xs) && is_sorted(sw_lt::<T, F>(f0), r_xs)) ||
+             is_sorted(sw_lt::<T, F>(f0), append(up_f, cons(v_mid, dn_f))))
+        ));
+{
+    let dst_all = append(up_f, cons(v_mid, dn_f));
+    open bimerge_zst_facts(l_xs, r_xs);
+    open bimerge_cmp_inv::<T, F>(f0, f_final);
+    open bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted);
+    open bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, l_f, r_f, up_f, check_sorted);
+    open bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, lr_f, rr_f, dn_f, check_sorted);
+    array_append_exact(src, m, rlen);
+    append_take_drop_n(vs, m);
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    is_perm_length(up_f, append(take(l_f, l_xs), take(r_f, r_xs)));
+    is_perm_length(dn_f, append(drop(m - lr_f, l_xs), drop(rlen - rr_f, r_xs)));
+    if std::mem::size_of::<T>() == 0 {
+        if ln {
+            forall_eq_nth(l_xs, head(l_xs), l_f);
+        } else {
+            forall_eq_nth(r_xs, head(l_xs), r_f);
+        }
+        forall_append(up_f, cons(v_mid, dn_f), (eq)(head(l_xs)));
+        forall_append(l_xs, r_xs, (eq)(head(l_xs)));
+        zst_list_perm_only(dst_all, vs, head(l_xs));
+        is_perm_foreach_own(t, dst_all, vs);
+        if check_sorted {
+            zst_list_sorted_and_perm(sw_lt::<T, F>(f0), dst_all, vs, head(l_xs));
+        }
+    } else {
+        let lf2 = l_f + (if ln { 1 } else { 0 });
+        let rf2 = r_f + (if ln { 0 } else { 1 });
+        ptr_add_eq_cancel(src, lf2, m - lr_f);
+        ptr_add_eq_cancel(src + m, rf2, rlen - rr_f);
+        bimerge_odd_step_perm(l_xs, r_xs, up_f, l_f, r_f, ln);
+        append_assoc(up_f, [v_mid], dn_f);
+        bimerge_perm_only(l_xs, r_xs, append(up_f, [v_mid]), dn_f, lf2, rf2, lr_f, rr_f);
+        is_perm_foreach_own(t, dst_all, vs);
+        if check_sorted {
+            bimerge_finish_odd(sw_lt::<T, F>(f0), l_xs, r_xs, up_f, dn_f, l_f, r_f, lr_f, rr_f);
+        }
+    }
+}
+
+lem bimerge_finalize_even_lem<T, F>(
+    t: thread_id_t, f0: F, f_final: F, src: *T, dst0: *T, len: usize, m: usize, rlen: usize,
+    vs: list<T>, l_xs: list<T>, r_xs: list<T>, up_f: list<T>, dn_f: list<T>,
+    l_f: i32, r_f: i32, lr_f: i32, rr_f: i32, check_sorted: bool
+)
+    req src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+        dst0[..m] |-> up_f &*& array_(dst0 + m, 0, _) &*& (dst0 + m)[..m] |-> dn_f &*&
+        foreach(vs, own::<T>(t)) &*&
+        len >= 2 &*& m == len / 2 &*& rlen == len - m &*& len % 2 == 0 &*&
+        l_xs == take(m, vs) &*& r_xs == drop(m, vs) &*& length(vs) == len &*&
+        0 <= l_f &*& l_f <= m &*& 0 <= r_f &*& r_f <= m &*& l_f + r_f == m &*&
+        0 <= lr_f &*& lr_f <= m &*& 0 <= rr_f &*& rr_f <= m &*& lr_f + rr_f == m &*&
+        src + l_f == src + (m - lr_f) &*&
+        src + m + r_f == src + m + (rlen - rr_f) &*&
+        bimerge_zst_facts(l_xs, r_xs) &*&
+        bimerge_cmp_inv::<T, F>(f0, f_final) &*&
+        bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+        bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, l_f, r_f, up_f, check_sorted) &*&
+        bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, lr_f, rr_f, dn_f, check_sorted);
+    ens src[..len] |-> vs &*&
+        dst0[..len] |-> append(up_f, dn_f) &*&
+        foreach(append(up_f, dn_f), own::<T>(t)) &*&
+        is_perm(append(up_f, dn_f), vs) == true &*&
+        (!is_sw_order::<T, F>(f0) || (
+            is_sw_order::<T, F>(f_final) && sw_lt::<T, F>(f_final) == sw_lt::<T, F>(f0) &&
+            (!(is_sorted(sw_lt::<T, F>(f0), l_xs) && is_sorted(sw_lt::<T, F>(f0), r_xs)) ||
+             is_sorted(sw_lt::<T, F>(f0), append(up_f, dn_f)))
+        ));
+{
+    let dst_all = append(up_f, dn_f);
+    open bimerge_zst_facts(l_xs, r_xs);
+    open bimerge_cmp_inv::<T, F>(f0, f_final);
+    open bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted);
+    open bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, l_f, r_f, up_f, check_sorted);
+    open bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, lr_f, rr_f, dn_f, check_sorted);
+    open array_(dst0 + m, 0, _);
+    div_rem_nonneg(len, 2);
+    array_append_exact(dst0, m, m);
+    array_append_exact(src, m, rlen);
+    append_take_drop_n(vs, m);
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    is_perm_length(up_f, append(take(l_f, l_xs), take(r_f, r_xs)));
+    is_perm_length(dn_f, append(drop(m - lr_f, l_xs), drop(rlen - rr_f, r_xs)));
+    if std::mem::size_of::<T>() == 0 {
+        forall_append(up_f, dn_f, (eq)(head(l_xs)));
+        forall_append(l_xs, r_xs, (eq)(head(l_xs)));
+        zst_list_perm_only(dst_all, vs, head(l_xs));
+        is_perm_foreach_own(t, dst_all, vs);
+        if check_sorted {
+            zst_list_sorted_and_perm(sw_lt::<T, F>(f0), dst_all, vs, head(l_xs));
+        }
+    } else {
+        ptr_add_eq_cancel(src, l_f, m - lr_f);
+        ptr_add_eq_cancel(src + m, r_f, rlen - rr_f);
+        bimerge_perm_only(l_xs, r_xs, up_f, dn_f, l_f, r_f, lr_f, rr_f);
+        is_perm_foreach_own(t, dst_all, vs);
+        if check_sorted {
+            bimerge_finish_even(sw_lt::<T, F>(f0), l_xs, r_xs, up_f, dn_f, l_f, r_f, lr_f, rr_f);
+        }
+    }
+}
+@*/
 
 /// Merge v assuming v[..len / 2] and v[len / 2..] are sorted.
 ///
@@ -1634,40 +2766,39 @@ unsafe fn bidirectional_merge<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v: &[T],
     dst: *mut T,
     is_less: &mut F,
-) {
-    // It helps to visualize the merge:
-    //
-    // Initial:
-    //
-    //  |dst (in dst)
-    //  |left               |right
-    //  v                   v
-    // [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
-    //                     ^                   ^
-    //                     |left_rev           |right_rev
-    //                                         |dst_rev (in dst)
-    //
-    // After:
-    //
-    //                      |dst (in dst)
-    //        |left         |           |right
-    //        v             v           v
-    // [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
-    //       ^             ^           ^
-    //       |left_rev     |           |right_rev
-    //                     |dst_rev (in dst)
-    //
-    // In each iteration one of left or right moves up one position, and one of
-    // left_rev or right_rev moves down one position, whereas dst always moves
-    // up one position and dst_rev always moves down one position. Assuming
-    // the input was sorted and the comparison function is correctly implemented
-    // at the end we will have left == left_rev + 1, and right == right_rev + 1,
-    // fully consuming the input having written it to dst.
-
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    (v as *T)[..v.len()] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    v.len() >= 2 &*&
+    dst[..v.len()] |-> _ &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    (v as *T)[..v.len()] |-> vs &*&
+    dst[..v.len()] |-> ?vs_dst &*& foreach(vs_dst, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    is_perm(vs_dst, vs) == true &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        (!(is_sorted(sw_lt::<T, F>(f0), take(v.len() / 2, vs)) &&
+           is_sorted(sw_lt::<T, F>(f0), drop(v.len() / 2, vs))) ||
+         is_sorted(sw_lt::<T, F>(f0), vs_dst))
+    ));
+@*/
+{
     let len = v.len();
-    let src = v.as_ptr();
+    //@ std::slice::slice_len_range(v);
+    let src = slice_as_ptr_freeze__VeriFast_wrapper(v);
 
     let len_div_2 = len / 2;
+    //@ div_rem_nonneg(len, 2);
+    //@ let m = len_div_2;
+    //@ let rlen = len - m;
+    //@ let l_xs = take(m, vs);
+    //@ let r_xs = drop(m, vs);
+    //@ let dst0 = dst;
 
     // SAFETY: The caller has to ensure that len >= 2.
     unsafe {
@@ -1679,27 +2810,150 @@ unsafe fn bidirectional_merge<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     // will always be in bounds if the caller guarantees that `dst` is valid for
     // `v.len()` writes.
     unsafe {
+        //@ bimerge_init_lem::<T, F>(src, dst0, len, m, rlen, f0);
+        //@ open exists::<bool>(?check_sorted);
         let mut left = src;
         let mut right = src.add(len_div_2);
-        let mut dst = dst;
+        let mut dst_cur = dst;
 
         let mut left_rev = src.add(len_div_2 - 1);
         let mut right_rev = src.add(len - 1);
-        let mut dst_rev = dst.add(len - 1);
+        let mut dst_rev = dst_cur.add(len - 1);
 
-        for _ in 0..len_div_2 {
-            (left, right, dst) = merge_up(left, right, dst, is_less);
-            (left_rev, right_rev, dst_rev) = merge_down(left_rev, right_rev, dst_rev, is_less);
+        //@ close array(dst0, 0, nil);
+        //@ close array(dst0 + len, 0, nil);
+        //@ close bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, 0, 0, nil, check_sorted);
+        //@ close bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, 0, 0, nil, check_sorted);
+        //@ close bimerge_rev_ptrs(src, m, rlen, 0, 0, left_rev, right_rev);
+        //@ close bimerge_up_idx(0, 0);
+        //@ close bimerge_dn_idx(0, 0);
+        let r_range = core::ops::Range { start: 0, end: len_div_2 };
+        let mut it = r_range.into_iter();
+        loop {
+            /*@
+            inv thread_token(t) &*&
+                it |-> ?it_cur &*& it_cur.end == m &*& 0 <= it_cur.start &*& it_cur.start <= m &*&
+                up_res.0 |-> _ &*& up_res.1 |-> _ &*& up_res.2 |-> _ &*& struct_std_tuple_3__padding(&up_res) &*&
+                dn_res.0 |-> _ &*& dn_res.1 |-> _ &*& dn_res.2 |-> _ &*& struct_std_tuple_3__padding(&dn_res) &*&
+                bimerge_up_idx(?l, ?r) &*&
+                bimerge_dn_idx(?lr, ?rr) &*&
+                0 <= l &*& l <= it_cur.start &*& 0 <= r &*& r <= it_cur.start &*& l + r == it_cur.start &*&
+                0 <= lr &*& lr <= it_cur.start &*& 0 <= rr &*& rr <= it_cur.start &*& lr + rr == it_cur.start &*&
+                left == src + l &*& right == src + m + r &*&
+                dst_cur == dst0 + it_cur.start &*&
+                dst_rev == dst0 + (len - 1 - it_cur.start) &*&
+                bimerge_rev_ptrs(src, m, rlen, lr, rr, left_rev, right_rev) &*&
+                src[..m] |-> l_xs &*& (src + m)[..rlen] |-> r_xs &*&
+                dst0[..it_cur.start] |-> ?up_out &*&
+                array_(dst0 + it_cur.start, len - 2 * it_cur.start, _) &*&
+                (dst0 + (len - it_cur.start))[..it_cur.start] |-> ?dn_out &*&
+                *is_less |-> ?f_cur &*& <F>.own(t, f_cur) &*&
+                bimerge_zst_facts(l_xs, r_xs) &*&
+                bimerge_cmp_inv::<T, F>(f0, f_cur) &*&
+                bimerge_sorted_pre::<T, F>(f0, l_xs, r_xs, check_sorted) &*&
+                bimerge_up_inv(sw_lt::<T, F>(f0), l_xs, r_xs, l, r, up_out, check_sorted) &*&
+                bimerge_dn_inv(sw_lt::<T, F>(f0), l_xs, r_xs, lr, rr, dn_out, check_sorted);
+            @*/
+            let it_ref = &mut it;
+            let opt = it_ref.next();
+            match opt {
+                None => break,
+                Some(_) => {
+                    //@ let i = it_cur.start;
+                    //@ let left0 = left;
+                    //@ let right0 = right;
+                    //@ let left_rev0 = left_rev;
+                    //@ let right_rev0 = right_rev;
+                    //@ open bimerge_up_idx(l, r);
+                    //@ open bimerge_dn_idx(lr, rr);
+                    /*@ {
+                    array_get_elem(src, m, l);
+                    array_get_elem(src + m, rlen, r);
+                    open array_(dst0 + i, len - 2 * i, _);
+                    } @*/
+                    let mut up_res = merge_up(left, right, dst_cur, is_less);
+                    left = up_res.0;
+                    right = up_res.1;
+                    dst_cur = up_res.2;
+                    //@ open exists::<bool>(?is_l_up);
+                    //@ assert *is_less |-> ?f_mid;
+                    /*@ {
+                    bimerge_put_pair(src, m, rlen, l_xs, r_xs, l, r);
+                    array_snoc(dst0, i, std::hint::select_val(is_l_up, nth(l, l_xs), nth(r, r_xs)));
+                    bimerge_step_up_lem::<T, F>(f0, f_cur, f_mid, src, m, l_xs, r_xs, l, r, left0, right0, left, right, up_out, is_l_up, check_sorted);
+                    open bimerge_rev_ptrs(src, m, rlen, lr, rr, left_rev0, right_rev0);
+                    bimerge_prep_dn_bounds(src, m, rlen, lr, rr);
+                    array_get_elem(src, m, m - 1 - lr);
+                    array_get_elem(src + m, rlen, rlen - 1 - rr);
+                    array__split(dst0 + i + 1, len - 2 * i - 2);
+                    bimerge_dst_rev_sub1_limits(dst0, len, i);
+                    open array_(dst0 + (len - 1 - i), 1, _);
+                    open array_(dst0 + (len - i), 0, _);
+                    } @*/
+                    let mut dn_res = merge_down(left_rev, right_rev, dst_rev, is_less);
+                    left_rev = dn_res.0;
+                    right_rev = dn_res.1;
+                    dst_rev = dn_res.2;
+                    //@ open exists::<bool>(?is_l_dn);
+                    //@ assert *is_less |-> ?f_end;
+                    /*@ {
+                    bimerge_put_pair(src, m, rlen, l_xs, r_xs, m - 1 - lr, rlen - 1 - rr);
+                    points_to_limits(dst0 + (len - 1 - i));
+                    close array(dst0 + (len - 1 - i), i + 1, cons(std::hint::select_val(is_l_dn, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs)), dn_out));
+                    bimerge_step_dn_lem::<T, F>(f0, f_mid, f_end, src, m, rlen, l_xs, r_xs, lr, rr, left_rev0, right_rev0, left_rev, right_rev, dn_out, is_l_dn, check_sorted);
+                    } @*/
+                }
+            }
         }
+        //@ open bimerge_up_idx(?l_f, ?r_f);
+        //@ open bimerge_dn_idx(?lr_f, ?rr_f);
+        //@ assert dst0[..m] |-> ?up_f &*& (dst0 + (len - m))[..m] |-> ?dn_f;
+        //@ assert *is_less |-> ?f_final;
 
-        let left_end = left_rev.wrapping_add(1);
-        let right_end = right_rev.wrapping_add(1);
+        //@ close exists::<*T>(src);
+        let left_end = const_ptr_wrapping_add_1__VeriFast_wrapper(left_rev);
+        //@ close exists::<*T>(src + m);
+        let right_end = const_ptr_wrapping_add_1__VeriFast_wrapper(right_rev);
+        //@ bimerge_resolve_ends_lem(src, m, rlen, lr_f, rr_f, left_rev, right_rev, left_end, right_end);
+        //@ div_rem_nonneg(len, 2);
 
         // Odd length, so one element is left unconsumed in the input.
-        if !len.is_multiple_of(2) {
+        if !usize_is_multiple_of_2__VeriFast_wrapper(len) {
             let left_nonempty = left < left_end;
             let last_src = if left_nonempty { left } else { right };
-            ptr::copy_nonoverlapping(last_src, dst, 1);
+            /*@ {
+            open array_(dst0 + m, 1, _);
+            open array_(dst0 + m + 1, 0, _);
+            if left_nonempty {
+                bimerge_odd_left_lt_lem(src, m, l_f, lr_f);
+                array_get_elem(src, m, l_f);
+                points_to_to_array1(src + l_f);
+            } else {
+                array_get_elem(src + m, rlen, r_f);
+                points_to_to_array1(src + m + r_f);
+            }
+            points_to__to_array_1(dst0 + m);
+            } @*/
+            ptr::copy_nonoverlapping(last_src, dst_cur, 1);
+            /*@ {
+            let v_mid = if left_nonempty { nth(l_f, l_xs) } else { nth(r_f, r_xs) };
+            if left_nonempty {
+                array1_to_points_to(src + l_f);
+                array_put_elem(src, m, l_f, nth(l_f, l_xs));
+                take_drop_nth(l_xs, l_f);
+                bimerge_odd_add_limits_lem(src, m, rlen, l_f + 1, r_f);
+            } else {
+                array1_to_points_to(src + m + r_f);
+                array_put_elem(src + m, rlen, r_f, nth(r_f, r_xs));
+                take_drop_nth(r_xs, r_f);
+                bimerge_odd_add_limits_lem(src, m, rlen, l_f, r_f + 1);
+            }
+            array1_to_points_to(dst0 + m);
+            points_to_limits(dst0 + m);
+            close array(dst0 + m, m + 1, cons(v_mid, dn_f));
+            array_append_exact(dst0, m, m + 1);
+            close exists::<pair<bool, T>>(pair(left_nonempty, v_mid));
+            } @*/
             left = left.add(left_nonempty as usize);
             right = right.add((!left_nonempty) as usize);
         }
@@ -1710,12 +2964,24 @@ unsafe fn bidirectional_merge<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
         if left != left_end || right != right_end {
             panic_on_ord_violation();
         }
+        /*@ {
+        if len % 2 != 0 {
+            open exists::<pair<bool, T>>(pair(?ln, ?v_mid));
+            bimerge_finalize_odd_lem::<T, F>(t, f0, f_final, src, dst0, len, m, rlen, vs, l_xs, r_xs, up_f, dn_f, l_f, r_f, lr_f, rr_f, ln, v_mid, check_sorted);
+        } else {
+            bimerge_finalize_even_lem::<T, F>(t, f0, f_final, src, dst0, len, m, rlen, vs, l_xs, r_xs, up_f, dn_f, l_f, r_f, lr_f, rr_f, check_sorted);
+        }
+        } @*/
     }
 }
 
 #[cfg_attr(not(panic = "immediate-abort"), inline(never), cold)]
 #[cfg_attr(panic = "immediate-abort", inline)]
-fn panic_on_ord_violation() -> ! {
+fn panic_on_ord_violation() -> !
+//@ req thread_token(?t) &*& t == currentThread;
+//@ ens false;
+//@ safety_proof { call(); }
+{
     // This is indicative of a logic bug in the user-provided comparison function or Ord
     // implementation. They are expected to implement a total order as explained in the Ord
     // documentation.

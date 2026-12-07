@@ -567,6 +567,8 @@ unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, 
                 break;
             }
         }
+        ptr::copy_nonoverlapping(gap_guard.src, gap_guard.dst, gap_guard.len);
+        mem::forget(gap_guard);
     }
 }
 

@@ -1448,10 +1448,10 @@ lem points_to__to_array_1<T>(p: *T)
 }
 
 lem array_1_to_points_to_<T>(p: *T)
-    req [?f]array_(p, 1, cons(?v, nil));
-    ens [f]points_to_(p, v);
+    req [?f]array_(p, 1, ?vs);
+    ens [f]points_to_(p, head(vs));
 {
-    open [f]array_(p, 1, cons(v, nil));
+    open [f]array_(p, 1, vs);
     open [f]array_(p + 1, 0, _);
 }
 
@@ -1858,6 +1858,233 @@ lem bimerge_perm_only<T>(
         append(append(take(l, l_xs), take(r, r_xs)), append(drop(l, l_xs), drop(r, r_xs))),
         append(l_xs, r_xs)
     );
+}
+
+lem take_snoc_nth<T>(xs: list<T>, i: i32)
+    req 0 <= i &*& i < length(xs);
+    ens take(i + 1, xs) == append(take(i, xs), [nth(i, xs)]);
+{
+    match xs {
+        nil => {}
+        cons(h, t) => {
+            if i > 0 {
+                take_snoc_nth(t, i - 1);
+            }
+        }
+    }
+}
+
+lem zst_list_perm_only<T>(xs: list<T>, ys: list<T>, v0: T)
+    req length(xs) == length(ys) &*&
+        forall(xs, (eq)(v0)) == true &*& forall(ys, (eq)(v0)) == true;
+    ens is_perm(xs, ys) == true;
+{
+    match xs {
+        nil => {
+            match ys { nil => {} cons(yh, yt) => {} }
+        }
+        cons(xh, xt) => {
+            match ys {
+                nil => {}
+                cons(yh, yt) => {
+                    zst_list_perm_only(xt, yt, v0);
+                }
+            }
+        }
+    }
+}
+
+lem forall_eq_nth<T>(xs: list<T>, v0: T, i: i32)
+    req forall(xs, (eq)(v0)) == true &*& 0 <= i &*& i < length(xs);
+    ens nth(i, xs) == v0;
+{
+    match xs {
+        nil => {}
+        cons(h, t) => {
+            if i > 0 {
+                forall_eq_nth(t, v0, i - 1);
+            }
+        }
+    }
+}
+
+lem bimerge_up_step<T>(
+    lt: rel_t, l_xs: list<T>, r_xs: list<T>, up_out: list<T>,
+    l: i32, r: i32, is_l: bool, check_sorted: bool
+)
+    req 0 <= l &*& l < length(l_xs) &*& 0 <= r &*& r < length(r_xs) &*&
+        is_perm(up_out, append(take(l, l_xs), take(r, r_xs))) == true &*&
+        (!check_sorted || (
+            is_swo::<T>(lt) && is_sorted(lt, l_xs) && is_sorted(lt, r_xs) &&
+            is_sorted(lt, up_out) &&
+            is_l == !lt_of(lt, nth(r, r_xs), nth(l, l_xs)) &&
+            (up_out == nil || lt_of(lt, nth(l, l_xs), nth(length(up_out) - 1, up_out)) == false) &&
+            (up_out == nil || lt_of(lt, nth(r, r_xs), nth(length(up_out) - 1, up_out)) == false) &&
+            (l == 0 || lt_of(lt, nth(r, r_xs), nth(l - 1, l_xs)) == false) &&
+            (r == 0 || lt_of(lt, nth(r - 1, r_xs), nth(l, l_xs)) == true)
+        ));
+    ens is_perm(
+            append(up_out, [if is_l { nth(l, l_xs) } else { nth(r, r_xs) }]),
+            append(take(if is_l { l + 1 } else { l }, l_xs), take(if is_l { r } else { r + 1 }, r_xs))
+        ) == true &*&
+        (!check_sorted || (
+            is_sorted(lt, append(up_out, [if is_l { nth(l, l_xs) } else { nth(r, r_xs) }])) &&
+            ((if is_l { l + 1 } else { l }) == length(l_xs) ||
+             lt_of(lt, nth(if is_l { l + 1 } else { l }, l_xs), nth(length(up_out), append(up_out, [if is_l { nth(l, l_xs) } else { nth(r, r_xs) }]))) == false) &&
+            ((if is_l { r } else { r + 1 }) == length(r_xs) ||
+             lt_of(lt, nth(if is_l { r } else { r + 1 }, r_xs), nth(length(up_out), append(up_out, [if is_l { nth(l, l_xs) } else { nth(r, r_xs) }]))) == false) &&
+            ((if is_l { l + 1 } else { l }) == 0 || (if is_l { r } else { r + 1 }) == length(r_xs) ||
+             lt_of(lt, nth(if is_l { r } else { r + 1 }, r_xs), nth((if is_l { l + 1 } else { l }) - 1, l_xs)) == false) &&
+            ((if is_l { r } else { r + 1 }) == 0 || (if is_l { l + 1 } else { l }) == length(l_xs) ||
+             lt_of(lt, nth((if is_l { r } else { r + 1 }) - 1, r_xs), nth(if is_l { l + 1 } else { l }, l_xs)) == true)
+        ));
+{
+    let v = if is_l { nth(l, l_xs) } else { nth(r, r_xs) };
+    let up1 = append(up_out, [v]);
+    nth_append_r(up_out, [v], 0);
+    if is_l {
+        take_snoc_nth(l_xs, l);
+        is_perm_refl([v]);
+        is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), [v], [v]);
+        append_assoc(take(l, l_xs), take(r, r_xs), [v]);
+        is_perm_append_comm(take(r, r_xs), [v]);
+        is_perm_refl(take(l, l_xs));
+        is_perm_append(take(l, l_xs), take(l, l_xs), append(take(r, r_xs), [v]), append([v], take(r, r_xs)));
+        append_assoc(take(l, l_xs), [v], take(r, r_xs));
+        is_perm_trans(up1, append(append(take(l, l_xs), take(r, r_xs)), [v]), append(take(l + 1, l_xs), take(r, r_xs)));
+        if check_sorted {
+            is_sorted_snoc(lt, up_out, v);
+            if l + 1 < length(l_xs) {
+                is_sorted_nth_le(lt, l_xs, l, l + 1);
+                if r > 0 {
+                    if !lt_of(lt, nth(r - 1, r_xs), nth(l + 1, l_xs)) {
+                        swo_neg_trans(lt, nth(r - 1, r_xs), nth(l + 1, l_xs), nth(l, l_xs));
+                    }
+                }
+            }
+        }
+    } else {
+        take_snoc_nth(r_xs, r);
+        is_perm_refl([v]);
+        is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), [v], [v]);
+        append_assoc(take(l, l_xs), take(r, r_xs), [v]);
+        if check_sorted {
+            is_sorted_snoc(lt, up_out, v);
+            swo_asym(lt, nth(r, r_xs), nth(l, l_xs));
+            if r + 1 < length(r_xs) {
+                is_sorted_nth_le(lt, r_xs, r, r + 1);
+                if l > 0 {
+                    swo_neg_trans(lt, nth(r + 1, r_xs), nth(r, r_xs), nth(l - 1, l_xs));
+                }
+            }
+        }
+    }
+}
+
+lem bimerge_down_step<T>(
+    lt: rel_t, l_xs: list<T>, r_xs: list<T>, dn_out: list<T>,
+    lr: i32, rr: i32, is_l: bool, check_sorted: bool
+)
+    req 0 <= lr &*& lr < length(l_xs) &*& 0 <= rr &*& rr < length(r_xs) &*&
+        is_perm(dn_out, append(drop(length(l_xs) - lr, l_xs), drop(length(r_xs) - rr, r_xs))) == true &*&
+        (!check_sorted || (
+            is_swo::<T>(lt) && is_sorted(lt, l_xs) && is_sorted(lt, r_xs) &&
+            is_sorted(lt, dn_out) &&
+            is_l == !lt_of(lt, nth(length(r_xs) - 1 - rr, r_xs), nth(length(l_xs) - 1 - lr, l_xs)) &&
+            (dn_out == nil || lt_of(lt, head(dn_out), nth(length(l_xs) - 1 - lr, l_xs)) == false) &&
+            (dn_out == nil || lt_of(lt, head(dn_out), nth(length(r_xs) - 1 - rr, r_xs)) == false) &&
+            (lr == 0 || lt_of(lt, nth(length(r_xs) - 1 - rr, r_xs), nth(length(l_xs) - lr, l_xs)) == true) &&
+            (rr == 0 || lt_of(lt, nth(length(r_xs) - rr, r_xs), nth(length(l_xs) - 1 - lr, l_xs)) == false)
+        ));
+    ens is_perm(
+            cons(if is_l { nth(length(r_xs) - 1 - rr, r_xs) } else { nth(length(l_xs) - 1 - lr, l_xs) }, dn_out),
+            append(
+                drop(length(l_xs) - (if is_l { lr } else { lr + 1 }), l_xs),
+                drop(length(r_xs) - (if is_l { rr + 1 } else { rr }), r_xs)
+            )
+        ) == true &*&
+        (!check_sorted || (
+            is_sorted(lt, cons(if is_l { nth(length(r_xs) - 1 - rr, r_xs) } else { nth(length(l_xs) - 1 - lr, l_xs) }, dn_out)) &&
+            ((if is_l { lr } else { lr + 1 }) == length(l_xs) ||
+             lt_of(lt, if is_l { nth(length(r_xs) - 1 - rr, r_xs) } else { nth(length(l_xs) - 1 - lr, l_xs) },
+                   nth(length(l_xs) - 1 - (if is_l { lr } else { lr + 1 }), l_xs)) == false) &&
+            ((if is_l { rr + 1 } else { rr }) == length(r_xs) ||
+             lt_of(lt, if is_l { nth(length(r_xs) - 1 - rr, r_xs) } else { nth(length(l_xs) - 1 - lr, l_xs) },
+                   nth(length(r_xs) - 1 - (if is_l { rr + 1 } else { rr }), r_xs)) == false) &&
+            ((if is_l { lr } else { lr + 1 }) == 0 || (if is_l { rr + 1 } else { rr }) == length(r_xs) ||
+             lt_of(lt, nth(length(r_xs) - 1 - (if is_l { rr + 1 } else { rr }), r_xs),
+                   nth(length(l_xs) - (if is_l { lr } else { lr + 1 }), l_xs)) == true) &&
+            ((if is_l { rr + 1 } else { rr }) == 0 || (if is_l { lr } else { lr + 1 }) == length(l_xs) ||
+             lt_of(lt, nth(length(r_xs) - (if is_l { rr + 1 } else { rr }), r_xs),
+                   nth(length(l_xs) - 1 - (if is_l { lr } else { lr + 1 }), l_xs)) == false)
+        ));
+{
+    let m = length(l_xs);
+    let rlen = length(r_xs);
+    let v = if is_l { nth(rlen - 1 - rr, r_xs) } else { nth(m - 1 - lr, l_xs) };
+    if is_l {
+        drop_n_plus_one(rlen - 1 - rr, r_xs);
+        is_perm_refl([v]);
+        is_perm_append([v], [v], dn_out, append(drop(m - lr, l_xs), drop(rlen - rr, r_xs)));
+        is_perm_cons_mid(drop(m - lr, l_xs), v, drop(rlen - rr, r_xs));
+        is_perm_trans(cons(v, dn_out), cons(v, append(drop(m - lr, l_xs), drop(rlen - rr, r_xs))), append(drop(m - lr, l_xs), drop(rlen - (rr + 1), r_xs)));
+        if check_sorted {
+            is_sorted_cons(lt, v, dn_out);
+            if rr + 1 < rlen {
+                is_sorted_nth_le(lt, r_xs, rlen - 1 - (rr + 1), rlen - 1 - rr);
+                if lr > 0 {
+                    if !lt_of(lt, nth(rlen - 1 - (rr + 1), r_xs), nth(m - lr, l_xs)) {
+                        swo_neg_trans(lt, nth(rlen - 1 - rr, r_xs), nth(rlen - 1 - (rr + 1), r_xs), nth(m - lr, l_xs));
+                    }
+                }
+            }
+        }
+    } else {
+        drop_n_plus_one(m - 1 - lr, l_xs);
+        is_perm_refl([v]);
+        is_perm_append([v], [v], dn_out, append(drop(m - lr, l_xs), drop(rlen - rr, r_xs)));
+        if check_sorted {
+            is_sorted_cons(lt, v, dn_out);
+            swo_asym(lt, nth(rlen - 1 - rr, r_xs), nth(m - 1 - lr, l_xs));
+            if lr + 1 < m {
+                is_sorted_nth_le(lt, l_xs, m - 1 - (lr + 1), m - 1 - lr);
+                if rr > 0 {
+                    swo_neg_trans(lt, nth(rlen - rr, r_xs), nth(m - 1 - lr, l_xs), nth(m - 1 - (lr + 1), l_xs));
+                }
+            }
+        }
+    }
+}
+
+lem bimerge_odd_step_perm<T>(
+    l_xs: list<T>, r_xs: list<T>, up_out: list<T>,
+    l: i32, r: i32, left_nonempty: bool
+)
+    req 0 <= l &*& 0 <= r &*&
+        (if left_nonempty { l < length(l_xs) && r <= length(r_xs) } else { l <= length(l_xs) && r < length(r_xs) }) &*&
+        is_perm(up_out, append(take(l, l_xs), take(r, r_xs))) == true;
+    ens is_perm(
+            append(up_out, [if left_nonempty { nth(l, l_xs) } else { nth(r, r_xs) }]),
+            append(take(if left_nonempty { l + 1 } else { l }, l_xs), take(if left_nonempty { r } else { r + 1 }, r_xs))
+        ) == true;
+{
+    let v = if left_nonempty { nth(l, l_xs) } else { nth(r, r_xs) };
+    if left_nonempty {
+        take_snoc_nth(l_xs, l);
+        is_perm_refl([v]);
+        is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), [v], [v]);
+        append_assoc(take(l, l_xs), take(r, r_xs), [v]);
+        is_perm_append_comm(take(r, r_xs), [v]);
+        is_perm_refl(take(l, l_xs));
+        is_perm_append(take(l, l_xs), take(l, l_xs), append(take(r, r_xs), [v]), append([v], take(r, r_xs)));
+        append_assoc(take(l, l_xs), [v], take(r, r_xs));
+        is_perm_trans(append(up_out, [v]), append(append(take(l, l_xs), take(r, r_xs)), [v]), append(take(l + 1, l_xs), take(r, r_xs)));
+    } else {
+        take_snoc_nth(r_xs, r);
+        is_perm_refl([v]);
+        is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), [v], [v]);
+        append_assoc(take(l, l_xs), take(r, r_xs), [v]);
+    }
 }
 
 @*/
