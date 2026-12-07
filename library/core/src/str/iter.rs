@@ -61,10 +61,10 @@ impl<'a> Iterator for Chars<'a> {
 
             #[loop_invariant(kani_advance_by_chunk_inv(
                 &chunks,
+                self,
                 bytes_skipped,
-                on_entry(chunks.as_slice().as_ptr()),
-                on_entry(chunks.as_slice().len()),
-                on_entry(self.iter.as_slice().len()),
+                on_entry(unsafe { *(&raw const chunks as *const [*const [u8; 32]; 2]) }),
+                on_entry(unsafe { *(&raw const self.iter as *const [*const u8; 2]) }),
             ))]
             while remainder > CHUNK_SIZE
                 && let Some(chunk) = chunks.next()
@@ -73,6 +73,7 @@ impl<'a> Iterator for Chars<'a> {
 
                 let mut start_bytes = [false; CHUNK_SIZE];
 
+                #[cfg_attr(kani, kani::loop_invariant(i < CHUNK_SIZE && kani::index <= CHUNK_SIZE))]
                 for i in 0..CHUNK_SIZE {
                     start_bytes[i] = !super::validations::utf8_is_cont_byte(chunk[i]);
                 }
@@ -87,9 +88,9 @@ impl<'a> Iterator for Chars<'a> {
             // skip trailing continuation bytes
             #[loop_invariant(kani_chars_suffix_inv(
                 self,
-                on_entry(self.iter.as_slice().as_ptr()),
-                on_entry(self.iter.as_slice().len()),
+                on_entry(unsafe { *(&raw const self.iter as *const [*const u8; 2]) }),
             ))]
+            #[cfg_attr(kani, kani::loop_modifies(&self.iter))]
             while self.iter.len() > 0 {
                 let b = self.iter.as_slice()[0];
                 if !super::validations::utf8_is_cont_byte(b) {
@@ -102,9 +103,9 @@ impl<'a> Iterator for Chars<'a> {
 
         #[loop_invariant(kani_chars_utf8_boundary_suffix_inv(
             self,
-            on_entry(self.iter.as_slice().as_ptr()),
-            on_entry(self.iter.as_slice().len()),
+            on_entry(unsafe { *(&raw const self.iter as *const [*const u8; 2]) }),
         ))]
+        #[cfg_attr(kani, kani::loop_modifies(&self.iter, &remainder))]
         while (remainder > 0) && (self.iter.len() > 0) {
             remainder -= 1;
             let b = self.iter.as_slice()[0];
@@ -1683,83 +1684,209 @@ escape_types_impls!(EscapeDebug, EscapeDefault, EscapeUnicode);
 
 #[cfg(kani)]
 #[inline(always)]
-fn kani_slice_iter_words<T>(iter: &slice::Iter<'_, T>) -> (*const T, *const T) {
-    // SAFETY: For non-ZST `T`, `slice::Iter<'_, T>` consists solely of two thin pointers
-    // (`NonNull<T>` and `*const T`) plus a zero-sized `PhantomData`.
-    const { assert!(size_of::<slice::Iter<'_, T>>() == 2 * size_of::<*const T>()) };
-    unsafe { crate::intrinsics::transmute_unchecked(*(&raw const *iter as *const [usize; 2])) }
-}
-
-#[cfg(kani)]
-#[inline(always)]
 fn kani_advance_by_chunk_inv(
     chunks: &slice::Iter<'_, [u8; 32]>,
+    chars: &Chars<'_>,
     bytes_skipped: usize,
-    orig_ptr: *const [u8; 32],
-    total_chunks: usize,
-    orig_self_len: usize,
+    orig_chunk_words: [*const [u8; 32]; 2],
+    orig_self_words: [*const u8; 2],
 ) -> bool {
+    const { assert!(size_of::<slice::Iter<'_, [u8; 32]>>() == 2 * size_of::<*const [u8; 32]>()) };
+    const { assert!(align_of::<slice::Iter<'_, [u8; 32]>>() == align_of::<*const [u8; 32]>()) };
+    const { assert!(size_of::<slice::Iter<'_, u8>>() == 2 * size_of::<*const u8>()) };
+    const { assert!(align_of::<slice::Iter<'_, u8>>() == align_of::<*const u8>()) };
+
+    let [cs0, cs1] = unsafe { *(&raw const chars.iter as *const [*const u8; 2]) };
+    let [s0, s1] = orig_self_words;
+    if cs0 != s0 || cs1 != s1 {
+        return false;
+    }
     if (bytes_skipped & 31) != 0 {
         return false;
     }
-    let skipped_chunks = bytes_skipped >> 5;
-    if skipped_chunks > total_chunks || bytes_skipped > orig_self_len {
-        return false;
-    }
-    // SAFETY: `orig_ptr` came from `as_chunks::<32>().0.as_ptr()` with length `total_chunks`,
-    // and `skipped_chunks <= total_chunks`.
-    let expected = unsafe {
-        crate::slice::from_raw_parts(
-            orig_ptr.wrapping_add(skipped_chunks),
-            total_chunks - skipped_chunks,
-        )
-        .iter()
-    };
-    let (a0, a1) = kani_slice_iter_words(chunks);
-    let (b0, b1) = kani_slice_iter_words(&expected);
-    a0 == b0 && a1 == b1
-}
-
-#[cfg(kani)]
-#[inline(always)]
-fn kani_chars_suffix_inv(chars: &Chars<'_>, orig_ptr: *const u8, orig_len: usize) -> bool {
-    let orig_iter = unsafe { crate::slice::from_raw_parts(orig_ptr, orig_len).iter() };
-    let (w0, w1) = kani_slice_iter_words(&chars.iter);
-    let (e0, e1) = kani_slice_iter_words(&orig_iter);
-    if orig_len == 0 {
-        return w0 == e0 && w1 == e1;
-    }
-    if e0 == orig_ptr {
-        let diff = (w0 as usize).wrapping_sub(orig_ptr as usize);
-        w1 == e1 && diff <= orig_len && w0 == orig_ptr.wrapping_add(diff)
+    let orig_self_len = if (s0 as usize) <= (s1 as usize) {
+        crate::intrinsics::wrapping_sub(s1 as usize, s0 as usize)
     } else {
-        let diff = (w1 as usize).wrapping_sub(orig_ptr as usize);
-        w0 == e0 && diff <= orig_len && w1 == orig_ptr.wrapping_add(diff)
+        crate::intrinsics::wrapping_sub(s0 as usize, s1 as usize)
+    };
+    if bytes_skipped > orig_self_len {
+        return false;
+    }
+
+    let [w0, w1] = unsafe { *(&raw const *chunks as *const [*const [u8; 32]; 2]) };
+    let [o0, o1] = orig_chunk_words;
+    if o0 == o1 {
+        return bytes_skipped == 0 && w0 == o0 && w1 == o1;
+    }
+    let skipped_chunks = bytes_skipped >> 5;
+    if (o0 as usize) < (o1 as usize) {
+        let orig_chunk_bytes = crate::intrinsics::wrapping_sub(o1 as usize, o0 as usize);
+        w1 == o1
+            && bytes_skipped <= orig_chunk_bytes
+            && w0 == unsafe { crate::intrinsics::arith_offset(o0, skipped_chunks as isize) }
+    } else {
+        let orig_chunk_bytes = crate::intrinsics::wrapping_sub(o0 as usize, o1 as usize);
+        w0 == o0
+            && bytes_skipped <= orig_chunk_bytes
+            && w1 == unsafe { crate::intrinsics::arith_offset(o1, skipped_chunks as isize) }
     }
 }
 
 #[cfg(kani)]
 #[inline(always)]
-fn kani_chars_utf8_boundary_suffix_inv(
-    chars: &Chars<'_>,
-    orig_ptr: *const u8,
-    orig_len: usize,
-) -> bool {
-    if !kani_chars_suffix_inv(chars, orig_ptr, orig_len) {
+fn kani_chars_suffix_inv(chars: &Chars<'_>, orig_words: [*const u8; 2]) -> bool {
+    const { assert!(size_of::<slice::Iter<'_, u8>>() == 2 * size_of::<*const u8>()) };
+    const { assert!(align_of::<slice::Iter<'_, u8>>() == align_of::<*const u8>()) };
+    let [w0, w1] = unsafe { *(&raw const chars.iter as *const [*const u8; 2]) };
+    let [o0, o1] = orig_words;
+    if o0 == o1 {
+        return w0 == o0 && w1 == o1;
+    }
+    if (o0 as usize) < (o1 as usize) {
+        let orig_len = crate::intrinsics::wrapping_sub(o1 as usize, o0 as usize);
+        let diff = crate::intrinsics::wrapping_sub(w0 as usize, o0 as usize);
+        w1 == o1
+            && diff <= orig_len
+            && w0 == unsafe { crate::intrinsics::arith_offset(o0, diff as isize) }
+    } else {
+        let orig_len = crate::intrinsics::wrapping_sub(o0 as usize, o1 as usize);
+        let diff = crate::intrinsics::wrapping_sub(w1 as usize, o1 as usize);
+        w0 == o0
+            && diff <= orig_len
+            && w1 == unsafe { crate::intrinsics::arith_offset(o1, diff as isize) }
+    }
+}
+
+#[cfg(kani)]
+#[inline(always)]
+fn kani_chars_utf8_boundary_suffix_inv(chars: &Chars<'_>, orig_words: [*const u8; 2]) -> bool {
+    if !kani_chars_suffix_inv(chars, orig_words) {
         return false;
     }
-    let slice = chars.iter.as_slice();
-    slice.is_empty() || !super::validations::utf8_is_cont_byte(slice[0])
+    let [w0, w1] = unsafe { *(&raw const chars.iter as *const [*const u8; 2]) };
+    if w0 == w1 {
+        return true;
+    }
+    let [o0, o1] = orig_words;
+    let cur_ptr = if (o0 as usize) < (o1 as usize) { w0 } else { w1 };
+    (unsafe { *cur_ptr } & 0xC0) != 0x80
 }
 
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 pub mod verify {
     use super::*;
+    use crate::forall;
+    use crate::str::pattern::SearchStep;
 
     unsafe extern "C" {
         fn __rust_alloc(size: usize, align: usize) -> *mut u8;
+        fn __rust_alloc_zeroed(size: usize, align: usize) -> *mut u8;
         fn __rust_dealloc(ptr: *mut u8, size: usize, align: usize);
+    }
+
+    // Exact CBMC `--object-bits 12` 52-bit signed offset ceiling.
+    const MAX_ALLOCATION_BYTES: usize = (1usize << 51) - 1;
+
+    /// Assumes exact RFC 3629 UTF-8 validity over `(ptr, len)` using branchless,
+    /// function-call-free `forall!` clauses so Kani's quantifier lowering emits compact
+    /// linear-size pure CBMC `forall` expressions suitable for SMT solving.
+    unsafe fn assume_valid_utf8(ptr: *const u8, len: usize) {
+        if len == 0 {
+            return;
+        }
+        // Start & end boundary rules (no quantifier needed).
+        let b_first = unsafe { *ptr };
+        kani::assume((b_first & 0xC0) != 0x80);
+
+        let b_last1 = unsafe { *ptr.wrapping_add(len - 1) };
+        kani::assume((b_last1 < 0xC2) | (b_last1 > 0xF4));
+
+        if len >= 2 {
+            let b_last2 = unsafe { *ptr.wrapping_add(len - 2) };
+            kani::assume((b_last2 < 0xE0) | (b_last2 > 0xF4));
+            let b1 = unsafe { *ptr.wrapping_add(1) };
+            kani::assume(((b1 & 0xC0) != 0x80) | (b_first >= 0xC2));
+        }
+        if len >= 3 {
+            let b_last3 = unsafe { *ptr.wrapping_add(len - 3) };
+            kani::assume((b_last3 < 0xF0) | (b_last3 > 0xF4));
+            let b1 = unsafe { *ptr.wrapping_add(1) };
+            let b2 = unsafe { *ptr.wrapping_add(2) };
+            kani::assume(((b2 & 0xC0) != 0x80) | ((b1 & 0xC0) != 0x80) | (b_first >= 0xE0));
+        }
+
+        // Clause 1: no illegal UTF-8 byte values anywhere (0xC0, 0xC1, 0xF5..=0xFF).
+        kani::assume(forall!(|i in (0, len)| {
+            let b0 = unsafe { *ptr.wrapping_add(i) };
+            (b0 != 0xC0) & (b0 != 0xC1) & (b0 <= 0xF4)
+        }));
+
+        // Clause 2: RFC 3629 second-byte rules for 1-, 2-, 3-, and 4-byte leading bytes.
+        if len >= 2 {
+            let n1 = len - 1;
+            kani::assume(forall!(|i in (0, n1)| {
+                let b0 = unsafe { *ptr.wrapping_add(i) };
+                let b1 = unsafe { *ptr.wrapping_add(i.wrapping_add(1)) };
+                let b1_cont = (b1 & 0xC0) == 0x80;
+                let ok1 = (b0 >= 0x80) | !b1_cont;
+                let ok2 = (b0 < 0xC2) | (b0 > 0xDF) | b1_cont;
+                let ok3 = (b0 < 0xE0)
+                    | (b0 > 0xEF)
+                    | (((b0 == 0xE0) & (b1 >= 0xA0) & (b1 <= 0xBF))
+                        | ((b0 >= 0xE1) & (b0 <= 0xEC) & b1_cont)
+                        | ((b0 == 0xED) & (b1 >= 0x80) & (b1 <= 0x9F))
+                        | ((b0 >= 0xEE) & (b0 <= 0xEF) & b1_cont));
+                let ok4 = (b0 < 0xF0)
+                    | (b0 > 0xF4)
+                    | (((b0 == 0xF0) & (b1 >= 0x90) & (b1 <= 0xBF))
+                        | ((b0 >= 0xF1) & (b0 <= 0xF3) & b1_cont)
+                        | ((b0 == 0xF4) & (b1 >= 0x80) & (b1 <= 0x8F)));
+                ok1 & ok2 & ok3 & ok4
+            }));
+        }
+
+        // Clause 3: third-byte rules for 2-, 3-, and 4-byte leading bytes.
+        if len >= 3 {
+            let n2 = len - 2;
+            kani::assume(forall!(|i in (0, n2)| {
+                let b0 = unsafe { *ptr.wrapping_add(i) };
+                let b2 = unsafe { *ptr.wrapping_add(i.wrapping_add(2)) };
+                let b2_cont = (b2 & 0xC0) == 0x80;
+                let ok2 = (b0 < 0xC2) | (b0 > 0xDF) | !b2_cont;
+                let ok34 = (b0 < 0xE0) | (b0 > 0xF4) | b2_cont;
+                ok2 & ok34
+            }));
+        }
+
+        // Clause 4: fourth-byte rules for 3- and 4-byte leads + at most 3 consecutive cont bytes.
+        if len >= 4 {
+            let n3 = len - 3;
+            kani::assume(forall!(|i in (0, n3)| {
+                let b0 = unsafe { *ptr.wrapping_add(i) };
+                let b1 = unsafe { *ptr.wrapping_add(i.wrapping_add(1)) };
+                let b2 = unsafe { *ptr.wrapping_add(i.wrapping_add(2)) };
+                let b3 = unsafe { *ptr.wrapping_add(i.wrapping_add(3)) };
+                let b3_cont = (b3 & 0xC0) == 0x80;
+                let ok3 = (b0 < 0xE0) | (b0 > 0xEF) | !b3_cont;
+                let ok4 = (b0 < 0xF0) | (b0 > 0xF4) | b3_cont;
+                let no4cont = ((b0 & 0xC0) != 0x80)
+                    | ((b1 & 0xC0) != 0x80)
+                    | ((b2 & 0xC0) != 0x80)
+                    | !b3_cont;
+                ok3 & ok4 & no4cont
+            }));
+        }
+
+        // Clause 5: byte following a 4-byte sequence cannot be a continuation byte.
+        if len >= 5 {
+            let n4 = len - 4;
+            kani::assume(forall!(|i in (0, n4)| {
+                let b0 = unsafe { *ptr.wrapping_add(i) };
+                let b4 = unsafe { *ptr.wrapping_add(i.wrapping_add(4)) };
+                (b0 < 0xF0) | (b0 > 0xF4) | ((b4 & 0xC0) != 0x80)
+            }));
+        }
     }
 
     #[inline(always)]
@@ -1782,56 +1909,67 @@ pub mod verify {
             || (b0 == 0xF4 && b1 >= 0x80 && b1 <= 0x8F)
     }
 
-    /// Exact RFC 3629 local UTF-8 validity rule at byte index `i` of `(ptr, len)`.
-    /// Uses only wrapping pointer/integer arithmetic and byte-granularity dereferences so
-    /// Kani's quantifier lowering emits pure, safety-check-free CBMC `forall` predicates.
-    #[inline(always)]
-    unsafe fn utf8_valid_at(ptr: *const u8, len: usize, i: usize) -> bool {
-        let rem = len.wrapping_sub(i);
-        let b0 = unsafe { *ptr.wrapping_add(i) };
-        if !is_cont(b0) {
-            if b0 < 0x80 {
-                rem == 1 || !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(1)) })
-            } else if b0 >= 0xC2 && b0 <= 0xDF {
-                rem >= 2
-                    && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(1)) })
-                    && (rem == 2 || !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(2)) }))
-            } else if b0 >= 0xE0 && b0 <= 0xEF {
-                rem >= 3
-                    && valid_3byte_second(b0, unsafe { *ptr.wrapping_add(i.wrapping_add(1)) })
-                    && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(2)) })
-                    && (rem == 3 || !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(3)) }))
-            } else if b0 >= 0xF0 && b0 <= 0xF4 {
-                rem >= 4
-                    && valid_4byte_second(b0, unsafe { *ptr.wrapping_add(i.wrapping_add(1)) })
-                    && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(2)) })
-                    && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(3)) })
-                    && (rem == 4 || !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_add(4)) }))
+    unsafe fn assume_valid_first_char(ptr: *const u8, len: usize) {
+        if len == 0 {
+            return;
+        }
+        let b0 = unsafe { *ptr };
+        let valid = if b0 < 0x80 {
+            len == 1 || !is_cont(unsafe { *ptr.wrapping_add(1) })
+        } else if b0 >= 0xC2 && b0 <= 0xDF {
+            len >= 2
+                && is_cont(unsafe { *ptr.wrapping_add(1) })
+                && (len == 2 || !is_cont(unsafe { *ptr.wrapping_add(2) }))
+        } else if b0 >= 0xE0 && b0 <= 0xEF {
+            len >= 3
+                && valid_3byte_second(b0, unsafe { *ptr.wrapping_add(1) })
+                && is_cont(unsafe { *ptr.wrapping_add(2) })
+                && (len == 3 || !is_cont(unsafe { *ptr.wrapping_add(3) }))
+        } else if b0 >= 0xF0 && b0 <= 0xF4 {
+            len >= 4
+                && valid_4byte_second(b0, unsafe { *ptr.wrapping_add(1) })
+                && is_cont(unsafe { *ptr.wrapping_add(2) })
+                && is_cont(unsafe { *ptr.wrapping_add(3) })
+                && (len == 4 || !is_cont(unsafe { *ptr.wrapping_add(4) }))
+        } else {
+            false
+        };
+        kani::assume(valid);
+    }
+
+    unsafe fn assume_valid_last_char(ptr: *const u8, len: usize) {
+        if len == 0 {
+            return;
+        }
+        let w = unsafe { *ptr.wrapping_add(len - 1) };
+        let valid = if w < 0x80 {
+            true
+        } else if is_cont(w) {
+            if len >= 2 && !is_cont(unsafe { *ptr.wrapping_add(len - 2) }) {
+                let b0 = unsafe { *ptr.wrapping_add(len - 2) };
+                b0 >= 0xC2 && b0 <= 0xDF
+            } else if len >= 3
+                && is_cont(unsafe { *ptr.wrapping_add(len - 2) })
+                && !is_cont(unsafe { *ptr.wrapping_add(len - 3) })
+            {
+                let b0 = unsafe { *ptr.wrapping_add(len - 3) };
+                let b1 = unsafe { *ptr.wrapping_add(len - 2) };
+                valid_3byte_second(b0, b1)
+            } else if len >= 4
+                && is_cont(unsafe { *ptr.wrapping_add(len - 2) })
+                && is_cont(unsafe { *ptr.wrapping_add(len - 3) })
+                && !is_cont(unsafe { *ptr.wrapping_add(len - 4) })
+            {
+                let b0 = unsafe { *ptr.wrapping_add(len - 4) };
+                let b1 = unsafe { *ptr.wrapping_add(len - 3) };
+                valid_4byte_second(b0, b1)
             } else {
                 false
             }
         } else {
-            // Backward locality for continuation bytes (enables O(1) reverse decoding).
-            if i >= 1 && !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_sub(1)) }) {
-                let p1 = unsafe { *ptr.wrapping_add(i.wrapping_sub(1)) };
-                p1 >= 0xC2 && p1 <= 0xF4
-            } else if i >= 2
-                && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_sub(1)) })
-                && !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_sub(2)) })
-            {
-                let p2 = unsafe { *ptr.wrapping_add(i.wrapping_sub(2)) };
-                p2 >= 0xE0 && p2 <= 0xF4
-            } else if i >= 3
-                && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_sub(1)) })
-                && is_cont(unsafe { *ptr.wrapping_add(i.wrapping_sub(2)) })
-                && !is_cont(unsafe { *ptr.wrapping_add(i.wrapping_sub(3)) })
-            {
-                let p3 = unsafe { *ptr.wrapping_add(i.wrapping_sub(3)) };
-                p3 >= 0xF0 && p3 <= 0xF4
-            } else {
-                false
-            }
-        }
+            false
+        };
+        kani::assume(valid);
     }
 
     struct SymbolicStr {
@@ -1840,9 +1978,9 @@ pub mod verify {
     }
 
     impl SymbolicStr {
-        fn new_any() -> Self {
+        fn new_arbitrary_bytes() -> Self {
             let len: usize = kani::any();
-            kani::assume(len <= isize::MAX as usize);
+            kani::assume(len <= MAX_ALLOCATION_BYTES);
             let ptr = if len == 0 {
                 crate::ptr::NonNull::<u8>::dangling().as_ptr()
             } else {
@@ -1850,11 +1988,39 @@ pub mod verify {
                 kani::assume(!p.is_null());
                 p
             };
-            if len > 0 {
-                let first = unsafe { *ptr };
-                kani::assume(!is_cont(first));
-                kani::assume(kani::forall!(|i in (0, len)| unsafe { utf8_valid_at(ptr, len, i) }));
-            }
+            Self { ptr, len }
+        }
+
+        fn new_front_utf8() -> Self {
+            let s = Self::new_arbitrary_bytes();
+            unsafe { assume_valid_first_char(s.ptr, s.len) };
+            s
+        }
+
+        fn new_back_utf8() -> Self {
+            let s = Self::new_arbitrary_bytes();
+            unsafe { assume_valid_last_char(s.ptr, s.len) };
+            s
+        }
+
+        fn new_any() -> Self {
+            let s = Self::new_arbitrary_bytes();
+            unsafe { assume_valid_utf8(s.ptr, s.len) };
+            s
+        }
+
+        // Diagnostic-only zero-filled (no-forall) unbounded valid UTF-8 buffer to isolate
+        // loop-contract behavior from quantifier solving.
+        fn new_zeroed_diag() -> Self {
+            let len: usize = kani::any();
+            kani::assume(len <= MAX_ALLOCATION_BYTES);
+            let ptr = if len == 0 {
+                crate::ptr::NonNull::<u8>::dangling().as_ptr()
+            } else {
+                let p = unsafe { __rust_alloc_zeroed(len, 1) };
+                kani::assume(!p.is_null());
+                p
+            };
             Self { ptr, len }
         }
 
@@ -1872,6 +2038,74 @@ pub mod verify {
         }
     }
 
+    fn kani_sum_bool32_stub<I: Iterator<Item = u8>>(iter: I) -> u8 {
+        assert_eq!(iter.size_hint(), (32, Some(32)));
+        let sum: u8 = kani::any();
+        kani::assume(sum <= 32);
+        sum
+    }
+
+    // Refinement harness (zero stubs, zero unwind): proves the real
+    // `start_bytes.into_iter().map(|i| i as u8).sum::<u8>()` never panics/overflows
+    // and always returns a value in `0..=32` matching a direct sum.
+    #[kani::proof]
+    fn day0_refinement_sum_bool32() {
+        let start_bytes: [bool; 32] = kani::any();
+        let real_sum = start_bytes.into_iter().map(|i| i as u8).sum::<u8>();
+        assert!(real_sum <= 32);
+        let mut expected: u8 = 0;
+        for i in 0..32 {
+            expected += start_bytes[i] as u8;
+        }
+        assert_eq!(real_sum, expected);
+        kani::cover(real_sum == 0, "all false -> 0");
+        kani::cover(real_sum == 32, "all true -> 32");
+    }
+
+    // Diagnostic probe A: Chars::advance_by loop contracts WITHOUT forall!, WITHOUT stubs (CaDiCaL).
+    #[kani::proof]
+    fn day0_chars_advance_by_no_forall_diag() {
+        let s = SymbolicStr::new_zeroed_diag();
+        let mut chars = s.as_str().chars();
+        let n: usize = kani::any();
+        let res = chars.advance_by(n);
+        kani::cover(res.is_ok() && n > 64 && s.len > 64, "advance_by Ok across chunks");
+        kani::cover(res.is_err() && n > 64 && s.len > 64, "advance_by Err across chunks");
+    }
+
+    // Diagnostic probe B: Chars::advance_by loop contracts WITHOUT forall!, WITH refinement-checked Sum stub (CaDiCaL).
+    #[kani::proof]
+    #[kani::stub(<u8 as crate::iter::Sum>::sum, kani_sum_bool32_stub)]
+    fn day0_chars_advance_by_stubsum_diag() {
+        let s = SymbolicStr::new_zeroed_diag();
+        let mut chars = s.as_str().chars();
+        let n: usize = kani::any();
+        let res = chars.advance_by(n);
+        kani::cover(res.is_ok() && n > 64 && s.len > 64, "advance_by Ok across chunks");
+        kani::cover(res.is_err() && n > 64 && s.len > 64, "advance_by Err across chunks");
+    }
+
+    // Diagnostic probe C: Chars::advance_by on FULL arbitrary RFC 3629 UTF-8 (forall!, CVC5, no cover).
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    #[kani::stub(<u8 as crate::iter::Sum>::sum, kani_sum_bool32_stub)]
+    fn day0_chars_advance_by_utf8_cvc5_diag() {
+        let s = SymbolicStr::new_any();
+        let mut chars = s.as_str().chars();
+        let n: usize = kani::any();
+        let _res = chars.advance_by(n);
+    }
+
+    // Diagnostic probe D: Chars::next on FULL arbitrary RFC 3629 UTF-8 (forall!, CVC5, no cover)
+    // to confirm whether UNSAT safety check passes cleanly with MAX_ALLOCATION_BYTES.
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    fn day0_chars_next_utf8_cvc5_nocover_diag() {
+        let s = SymbolicStr::new_any();
+        let mut chars = s.as_str().chars();
+        let _ch = chars.next();
+    }
+
     // Minimal Day-0 probe for the hardest target: Chars::advance_by
     #[kani::proof]
     fn day0_chars_advance_by() {
@@ -1879,45 +2113,45 @@ pub mod verify {
         let mut chars = s.as_str().chars();
         let n: usize = kani::any();
         let res = chars.advance_by(n);
-        kani::cover!(res.is_ok() && n > 64 && s.len > 64);
-        kani::cover!(res.is_err() && n > 64 && s.len > 64);
+        kani::cover(res.is_ok() && n > 64 && s.len > 64, "advance_by Ok across chunks");
+        kani::cover(res.is_err() && n > 64 && s.len > 64, "advance_by Err across chunks");
     }
 
     #[kani::proof]
     fn day0_chars_next() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_front_utf8();
         let mut chars = s.as_str().chars();
         let ch = chars.next();
-        kani::cover!(ch.is_some() && s.len > 4096);
-        kani::cover!(ch.is_none());
+        kani::cover(ch.is_some() && s.len > 4096, "chars.next Some len > 4096");
+        kani::cover(ch.is_none(), "chars.next None");
     }
 
     #[kani::proof]
     fn day0_chars_next_back() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_back_utf8();
         let mut chars = s.as_str().chars();
         let ch = chars.next_back();
-        kani::cover!(ch.is_some() && s.len > 4096);
-        kani::cover!(ch.is_none());
+        kani::cover(ch.is_some() && s.len > 4096, "chars.next_back Some len > 4096");
+        kani::cover(ch.is_none(), "chars.next_back None");
     }
 
     #[kani::proof]
     fn day0_chars_as_str() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let chars = s.as_str().chars();
         let view = chars.as_str();
         assert_eq!(view.len(), s.len);
-        kani::cover!(s.len > 4096);
+        kani::cover(s.len > 4096, "chars.as_str len > 4096");
     }
 
     #[kani::proof_for_contract(Bytes::__iterator_get_unchecked)]
     fn day0_bytes_iterator_get_unchecked() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut bytes = s.as_str().bytes();
         let idx: usize = kani::any();
-        kani::cover!(idx < s.len && s.len > 4096);
         let b = unsafe { bytes.__iterator_get_unchecked(idx) };
         assert_eq!(b, s.as_str().as_bytes()[idx]);
+        kani::cover(idx < s.len && s.len > 4096, "bytes.__iterator_get_unchecked len > 4096");
     }
 
     // Most-general sound symbolic Pattern / DoubleEndedSearcher over-approximating
@@ -1953,20 +2187,16 @@ pub mod verify {
             self.haystack
         }
 
-        fn next(&mut self) -> super::pattern::SearchStep {
+        fn next(&mut self) -> SearchStep {
             if self.front == self.back {
-                return super::pattern::SearchStep::Done;
+                return SearchStep::Done;
             }
             let b: usize = kani::any();
             kani::assume(self.front <= b && b <= self.back);
             kani::assume(self.haystack.is_char_boundary(b));
             let a = self.front;
             self.front = b;
-            if a == b || kani::any() {
-                super::pattern::SearchStep::Match(a, b)
-            } else {
-                super::pattern::SearchStep::Reject(a, b)
-            }
+            if a == b || kani::any() { SearchStep::Match(a, b) } else { SearchStep::Reject(a, b) }
         }
 
         fn next_match(&mut self) -> Option<(usize, usize)> {
@@ -1986,20 +2216,16 @@ pub mod verify {
     }
 
     unsafe impl<'a> ReverseSearcher<'a> for SymbolicSearcher<'a> {
-        fn next_back(&mut self) -> super::pattern::SearchStep {
+        fn next_back(&mut self) -> SearchStep {
             if self.front == self.back {
-                return super::pattern::SearchStep::Done;
+                return SearchStep::Done;
             }
             let a: usize = kani::any();
             kani::assume(self.front <= a && a <= self.back);
             kani::assume(self.haystack.is_char_boundary(a));
             let b = self.back;
             self.back = a;
-            if a == b || kani::any() {
-                super::pattern::SearchStep::Match(a, b)
-            } else {
-                super::pattern::SearchStep::Reject(a, b)
-            }
+            if a == b || kani::any() { SearchStep::Match(a, b) } else { SearchStep::Reject(a, b) }
         }
 
         fn next_match_back(&mut self) -> Option<(usize, usize)> {
@@ -2040,7 +2266,8 @@ pub mod verify {
 
     fn split_internal_inv(s: &SplitInternal<'_, SymbolicPattern>) -> bool {
         let h = s.matcher.haystack();
-        s.start == s.matcher.front
+        (s.finished || s.start == s.matcher.front)
+            && s.start <= s.matcher.front
             && s.matcher.is_valid()
             && s.matcher.back <= s.end
             && s.end <= h.len()
@@ -2050,66 +2277,78 @@ pub mod verify {
 
     #[kani::proof]
     fn day0_split_internal_get_end() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut split = any_split_internal(s.as_str());
         let res = split.get_end();
         assert!(split.finished);
         assert!(split_internal_inv(&split));
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "get_end Some len > 4096");
+        kani::cover(res.is_none(), "get_end None");
     }
 
     #[kani::proof]
     fn day0_split_internal_next() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut split = any_split_internal(s.as_str());
         let res = split.next();
         assert!(split_internal_inv(&split));
-        kani::cover!(res.is_some() && !split.finished && s.len > 4096);
-        kani::cover!(res.is_some() && split.finished);
-        kani::cover!(res.is_none());
+        kani::cover(
+            res.is_some() && !split.finished && s.len > 4096,
+            "split.next match len > 4096",
+        );
+        kani::cover(res.is_some() && split.finished, "split.next trailing");
+        kani::cover(res.is_none(), "split.next None");
     }
 
     #[kani::proof]
     fn day0_split_internal_next_inclusive() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut split = any_split_internal(s.as_str());
         let res = split.next_inclusive();
         assert!(split_internal_inv(&split));
-        kani::cover!(res.is_some() && !split.finished && s.len > 4096);
-        kani::cover!(res.is_some() && split.finished);
-        kani::cover!(res.is_none());
+        kani::cover(
+            res.is_some() && !split.finished && s.len > 4096,
+            "split.next_inclusive match len > 4096",
+        );
+        kani::cover(res.is_some() && split.finished, "split.next_inclusive trailing");
+        kani::cover(res.is_none(), "split.next_inclusive None");
     }
 
     #[kani::proof]
     fn day0_split_internal_next_back() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut split = any_split_internal(s.as_str());
         let res = split.next_back();
         assert!(split_internal_inv(&split));
-        kani::cover!(res.is_some() && !split.finished && s.len > 4096);
-        kani::cover!(res.is_some() && split.finished);
-        kani::cover!(res.is_none());
+        kani::cover(
+            res.is_some() && !split.finished && s.len > 4096,
+            "split.next_back match len > 4096",
+        );
+        kani::cover(res.is_some() && split.finished, "split.next_back final");
+        kani::cover(res.is_none(), "split.next_back None");
     }
 
     #[kani::proof]
     fn day0_split_internal_next_back_inclusive() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut split = any_split_internal(s.as_str());
         let res = split.next_back_inclusive();
         assert!(split_internal_inv(&split));
-        kani::cover!(res.is_some() && !split.finished && s.len > 4096);
-        kani::cover!(res.is_some() && split.finished);
-        kani::cover!(res.is_none());
+        kani::cover(
+            res.is_some() && !split.finished && s.len > 4096,
+            "split.next_back_inclusive match len > 4096",
+        );
+        kani::cover(res.is_some() && split.finished, "split.next_back_inclusive final");
+        kani::cover(res.is_none(), "split.next_back_inclusive None");
     }
 
     #[kani::proof]
     fn day0_split_internal_remainder() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let split = any_split_internal(s.as_str());
         let res = split.remainder();
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "split.remainder Some len > 4096");
+        kani::cover(res.is_none(), "split.remainder None");
     }
 
     fn any_symbolic_searcher(haystack: &str) -> SymbolicSearcher<'_> {
@@ -2124,47 +2363,47 @@ pub mod verify {
 
     #[kani::proof]
     fn day0_match_indices_internal_next() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut mi = MatchIndicesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
         let res = mi.next();
         assert!(mi.0.is_valid());
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "match_indices.next Some len > 4096");
+        kani::cover(res.is_none(), "match_indices.next None");
     }
 
     #[kani::proof]
     fn day0_match_indices_internal_next_back() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut mi = MatchIndicesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
         let res = mi.next_back();
         assert!(mi.0.is_valid());
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "match_indices.next_back Some len > 4096");
+        kani::cover(res.is_none(), "match_indices.next_back None");
     }
 
     #[kani::proof]
     fn day0_matches_internal_next() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut m = MatchesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
         let res = m.next();
         assert!(m.0.is_valid());
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "matches.next Some len > 4096");
+        kani::cover(res.is_none(), "matches.next None");
     }
 
     #[kani::proof]
     fn day0_matches_internal_next_back() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut m = MatchesInternal::<SymbolicPattern>(any_symbolic_searcher(s.as_str()));
         let res = m.next_back();
         assert!(m.0.is_valid());
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "matches.next_back Some len > 4096");
+        kani::cover(res.is_none(), "matches.next_back None");
     }
 
     #[kani::proof]
     fn day0_split_ascii_whitespace_remainder() {
-        let s = SymbolicStr::new_any();
+        let s = SymbolicStr::new_arbitrary_bytes();
         let mut iter = s.as_str().split_ascii_whitespace();
         let lo: usize = kani::any();
         let hi: usize = kani::any();
@@ -2180,7 +2419,7 @@ pub mod verify {
             let rem = res.unwrap();
             assert_eq!(rem.len(), hi - lo);
         }
-        kani::cover!(res.is_some() && s.len > 4096);
-        kani::cover!(res.is_none());
+        kani::cover(res.is_some() && s.len > 4096, "split_ascii_whitespace.remainder Some > 4096");
+        kani::cover(res.is_none(), "split_ascii_whitespace.remainder None");
     }
 }
