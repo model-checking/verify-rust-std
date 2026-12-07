@@ -32,12 +32,19 @@
 //! required axes (ZST `()`/`AlignedZst`, small `Copy` `u8`, `> 1 KiB`
 //! `LargeElem`, `Drop` with side effects where bounds allow, and over-aligned
 //! `OverAligned`/`OverAlignedTc`) plus niche/padded/non-pow2 shapes. In
-//! addition, 18/19 generic targets are verified polymorphically for arbitrary
-//! `<T, I, A>` (Option B) in VeriFast under
-//! `verifast-proofs/alloc/vec/{into_iter.rs,extract_if.rs,spec_iter.rs}/`; the
-//! sole const-generic target `IntoIter::next_chunk<const N>` is verified in Kani
-//! across `N in {0, 1, 2, 3, 4, 5, 8, 16}` (VeriFast 26.10 rejects const-generic
-//! parameters with `Todo: ConstKind::Param`).
+//! addition, 16/19 generic targets are directly verified polymorphically for
+//! arbitrary `<T, I, A>` (Option B) and `refinement-checker`-verified in
+//! VeriFast under
+//! `verifast-proofs/alloc/vec/{into_iter.rs,extract_if.rs,spec_iter.rs}/`. The
+//! 3 remaining generic targets have documented VeriFast 26.10 limitations:
+//! `IntoIter::next_chunk<const N>` (`Todo: ConstKind::Param`, verified in Kani
+//! over `N in {0, 1, 2, 3, 4, 5, 8, 16}`), `IntoIter::try_fold` (hand-desugared
+//! copy in VeriFast, not refinement-checked due to `TODO: Alias` on
+//! `R::Residual`; verified unbounded on the real body in Kani), and
+//! `IntoIter::drop` (`Drop::drop` and nested `DropGuard::drop` skipped by
+//! `-skip_specless_fns`; VeriFast verifies only the normal-path helper halves
+//! `drop_elements__VeriFast_wrapper`, `dealloc_only`, and their sequential
+//! composition).
 //!
 //! ## Padding & Stub Hygiene
 //!
@@ -54,11 +61,18 @@
 //! padding bytes on unmarked background slots; zero-`write_bytes` padding
 //! coverage (leaving every padding byte genuinely uninitialized) is provided by
 //! `ExtractIf::next`, concrete `_witness` harnesses, `mod bounded_evidence`,
-//! `mod stub_refinement`, and the polymorphic VeriFast proofs (18/19 generic
-//! targets). Both Kani modular stubs (`drop_slice_summary` and
-//! `Vec::extend_desugared_symbolic_stub`) have direct refinement harnesses in
-//! `mod stub_refinement` below, and the unstubbed real functions are
-//! additionally proved unbounded and polymorphic in VeriFast.
+//! `mod stub_checks`, and the polymorphic VeriFast proofs (16/19 generic
+//! targets directly verified and refinement-checked).
+//!
+//! **Stub scope:** In Kani, real compiler-synthesized drop of `Drop`-type
+//! elements is checked only for `LEN <= 4` (`refine_drop_slice_const` and `mod
+//! bounded_evidence`), while unbounded `Drop`-type drop relies on VeriFast
+//! (`advance_by`, `advance_back_by`, `forget_allocation_drop_remaining`, and
+//! `IntoIter::drop`'s helper halves). Likewise,
+//! `Vec::extend_desugared_symbolic_stub` is a precondition-checking no-op
+//! harness stub (not an output-matching refinement of `Vec::extend_desugared`);
+//! unbounded verification of `SpecFromIterNested::from_iter`'s real
+//! `extend_desugared` loop is met solely through VeriFast (`spec_iter.rs`).
 
 use core::marker::PhantomData;
 use core::mem::{self, ManuallyDrop, SizedTypeProperties};
@@ -281,8 +295,9 @@ unsafe impl core::clone::TrivialClone for OverAlignedTc {}
 
 /// Padded + niche multi-field element: size 8, align 4, 3 interior padding bytes
 /// between `NonZero<u8>` (offset 0) and `u32` (offset 4), plus a `NonZero<u8>`
-/// validity niche (`ALLOW_ZERO = false`). Typed `ptr::write` (`mark`) leaves the
-/// 3 interior padding bytes genuinely uninitialized.
+/// validity niche (`ALLOW_ZERO = false`). Field-wise `mark`
+/// (`Shape::init_uninit_slot`) writes both fields at their byte offsets without
+/// touching the 3 interior padding bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PaddedNiche(NonZero<u8>, u32);
@@ -491,7 +506,7 @@ pub(super) trait Shape: Sized {
     /// Optional fixed bulk-fill byte for shapes whose arbitrary repeated byte
     /// is not valid (e.g. `(char, u8)` uses `0` → `('\0', 0u8)` for bulk fills
     /// while all marked elements use arbitrary symbolic non-zero `u8` values
-    /// written via typed `ptr::write`).
+    /// written via `mark` / `Shape::init_uninit_slot`).
     const FIXED_FILL: Option<u8> = None;
 
     fn from_byte(b: u8) -> Self;
@@ -1419,7 +1434,7 @@ fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>() {
         };
         ok &= v.len() == 1 && (T::IS_ZST || v.capacity() >= initial);
         if M::CHECK_CONTENTS && !T::IS_ZST {
-            // SAFETY: `0 < 1 == v.len()`, initialized via typed `ptr::write`.
+            // SAFETY: `0 < 1 == v.len()`, initialized by `SpecFromIterNested::from_iter`'s `ptr::write`.
             ok &= unsafe { tag_matches(v.as_ptr(), tag1) };
         }
     }
@@ -1515,7 +1530,7 @@ fn check_from_iter_default_unbounded_mode<T: Shape, M: ExtendMode>() {
         };
         ok &= v.len() == 1 && (T::IS_ZST || v.capacity() >= initial);
         if M::CHECK_CONTENTS && !T::IS_ZST {
-            // SAFETY: `0 < 1 == v.len()`, initialized via typed `ptr::write`.
+            // SAFETY: `0 < 1 == v.len()`, initialized by `SpecFromIterNested::from_iter`'s `ptr::write`.
             ok &= unsafe { tag_matches(v.as_ptr(), tag1) };
         }
     }
@@ -1957,9 +1972,8 @@ fn any_into_iter<T>(max_bytes: usize, fill: u8, may_advance: bool) -> (IntoIter<
 }
 
 /// Marks the first, last, and one universally quantified interior element `mid`
-/// (`0 < mid < n - 1`, when `n > 2`) via typed `ptr::write` (`mark`), resetting
-/// padding bytes on every marked slot to genuinely uninitialized while keeping
-/// `[adv..len]` validly initialized for `IntoIter`'s type invariant.
+/// (`0 < mid < n - 1`, when `n > 2`) via `mark` (`Shape::init_uninit_slot`)
+/// while keeping `[adv..len]` validly initialized for `IntoIter`'s type invariant.
 fn any_into_iter_marked_in<T: Shape, A: crate::alloc::Allocator>(
     fill: u8,
     first: u8,
@@ -2009,17 +2023,17 @@ fn check_into_iter_size_hint<T: Shape>() {
 }
 
 /// `IntoIter::as_slice`: the remaining elements, in place. In `FullContents` mode
-/// marks a universally quantified symbolic element `k in 0..n` via typed
-/// `ptr::write` (`mark`, resetting its padding to uninitialized); in `SafetyOnly`
-/// mode (`NonPow2`, where `offset_from_unsigned` emits a 64-bit `/ 3` circuit)
-/// marks slot `0` to avoid an extra symbolic `* 3` byte-array index while still
-/// verifying full unbounded `s.len() == n`, pointer identity, and typed read.
+/// marks a universally quantified symbolic element `k in 0..n` via `mark`
+/// (`Shape::init_uninit_slot`); in `SafetyOnly` mode (`NonPow2`, where
+/// `offset_from_unsigned` emits a 64-bit `/ 3` circuit) marks slot `0` to avoid
+/// an extra symbolic `* 3` byte-array index while still verifying full unbounded
+/// `s.len() == n`, pointer identity, and typed read.
 fn check_into_iter_as_slice_mode<T: Shape, M: ExtendMode>() {
     let tag = T::any_byte();
     let (it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     let k = if M::CHECK_CONTENTS && n > 0 { down_from(n - 1) } else { 0 };
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `k < n == it.len()`; typed `ptr::write` resets padding to uninit.
+        // SAFETY: `k < n == it.len()`; `mark` writes non-padding fields of slot `k`.
         unsafe { mark(it.ptr.as_ptr().add(k), tag) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2050,7 +2064,7 @@ fn check_into_iter_as_mut_slice_mode<T: Shape, M: ExtendMode>() {
     let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     let k = if M::CHECK_CONTENTS && n > 0 { down_from(n - 1) } else { 0 };
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `k < n == it.len()`; typed `ptr::write` resets padding to uninit.
+        // SAFETY: `k < n == it.len()`; `mark` writes non-padding fields of slot `k`.
         unsafe { mark(it.ptr.as_ptr().add(k), tag) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2088,7 +2102,7 @@ fn check_into_iter_next<T: Shape>() {
     let first = T::any_byte();
     let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `0 < n == it.len()`; typed `ptr::write` resets padding to uninit.
+        // SAFETY: `0 < n == it.len()`; `mark` writes non-padding fields of slot `0`.
         unsafe { mark(it.ptr.as_ptr(), first) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2122,7 +2136,7 @@ fn check_into_iter_next_back<T: Shape>() {
     let last = T::any_byte();
     let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `n - 1 < n == it.len()`; typed `ptr::write` resets padding to uninit.
+        // SAFETY: `n - 1 < n == it.len()`; `mark` writes non-padding fields of slot `n - 1`.
         unsafe { mark(it.ptr.as_ptr().add(n - 1), last) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -3910,7 +3924,7 @@ fn check_into_iter_next_chunk_n16_drop_tracker() {
 /// advance_back_by, forget_allocation_drop_remaining, drop}`. Using concrete
 /// `const LEN` lets CBMC unroll the compiler-synthesized drop loop finitely
 /// without any `#[kani::unwind]` attribute; every element is initialized via
-/// typed `ptr::write` (`mark`, zero `write_bytes`).
+/// field-wise `mark` (`Shape::init_uninit_slot`, zero `write_bytes`).
 mod bounded_evidence {
     use core::kani;
     use core::mem::{self, ManuallyDrop, SizedTypeProperties};
@@ -3936,7 +3950,7 @@ mod bounded_evidence {
             let buf: NonNull<T> = unsafe { NonNull::new_unchecked(p.cast::<T>()) };
             let mut i = 0;
             while i < LEN {
-                // SAFETY: `ADV + i < cap`; typed `ptr::write` leaves any padding uninit.
+                // SAFETY: `ADV + i < cap`; field-wise `mark` leaves any padding uninit.
                 unsafe { mark(buf.as_ptr().add(ADV + i), T::any_byte()) };
                 i += 1;
             }
@@ -4066,24 +4080,24 @@ mod bounded_evidence {
 }
 
 // ---------------------------------------------------------------------------
-// Direct stub refinement harnesses (`drop_slice_summary` and
-// `Vec::extend_desugared_symbolic_stub` vs real std implementations)
+// Bounded drop-glue comparison (`LEN <= 4`) and `extend_desugared` handoff checks
 // ---------------------------------------------------------------------------
 
-/// Direct refinement harnesses proving that both Kani modular stubs in this
-/// file match the real `std` implementations they summarize:
-/// 1. `drop_slice_summary::<E, [E]>` vs real `core::ptr::drop_in_place::<[E]>`
-///    across all 5 `Drop` shapes (`DropTracker`, `DropTracker8`, `DropZst`,
-///    `DropNiche`, `ConsumingDrop`) and thin non-`Drop` pointers (`StatefulAlloc`).
-/// 2. `Vec::extend_desugared_symbolic_stub` vs real `Vec::extend_desugared`
-///    from any handoff state satisfying the stub's checked preconditions
-///    (`len == 1`, `cap >= 1`).
-///
-/// In addition, the unstubbed real `IntoIter::{drop, advance_by, advance_back_by,
-/// forget_allocation_drop_remaining}` and `Vec::extend_desugared` are verified
-/// unbounded and polymorphically over arbitrary `<T, I, A>` in VeriFast under
-/// `verifast-proofs/alloc/vec/{into_iter.rs,spec_iter.rs}/`.
-mod stub_refinement {
+/// Supplementary Kani checks for the two modular harness stubs in this file:
+/// 1. `drop_slice_summary::<E, [E]>` compared against real
+///    `core::ptr::drop_in_place::<[E]>` for **`LEN <= 4` only** (`LEN in {0, 1,
+///    2, 4}`) across all 5 `Drop` shapes (`DropTracker`, `DropTracker8`,
+///    `DropZst`, `DropNiche`, `ConsumingDrop`) and thin non-`Drop` pointers
+///    (`StatefulAlloc`). Unbounded drop of `Drop`-type elements relies on
+///    VeriFast (`verifast-proofs/alloc/vec/into_iter.rs/`).
+/// 2. `check_extend_desugared_handoff_*`: checks that real
+///    `Vec::extend_desugared` safely accepts any handoff state (`len == 1`,
+///    `cap >= 1`) checked by `Vec::extend_desugared_symbolic_stub` on 0–2 tail
+///    elements. Because `extend_desugared_symbolic_stub` is a no-op
+///    precondition-checking stub (NOT an output-matching refinement), unbounded
+///    verification of `SpecFromIterNested::from_iter`'s real `extend_desugared`
+///    loop relies solely on VeriFast (`verifast-proofs/alloc/vec/spec_iter.rs/`).
+mod stub_checks {
     use core::marker::PhantomData;
     use core::mem::{self, MaybeUninit, SizedTypeProperties};
     use core::{kani, ptr};
@@ -4190,7 +4204,7 @@ mod stub_refinement {
         assert!(a1.0 == tag && a2.0 == tag);
     }
 
-    fn refine_extend_desugared_stub<T: Shape, M: ExtendMode>() {
+    fn check_extend_desugared_handoff<T: Shape, M: ExtendMode>() {
         let tag0 = T::any_byte();
         let tag1 = T::any_distinct_from(tag0);
         let tag2 = T::any_distinct_from(tag1);
@@ -4285,36 +4299,36 @@ mod stub_refinement {
 
     #[kani::proof]
     #[kani::solver(minisat)]
-    fn check_refine_extend_desugared_stub_u8() {
-        refine_extend_desugared_stub::<u8, FullContents>();
+    fn check_extend_desugared_handoff_u8() {
+        check_extend_desugared_handoff::<u8, FullContents>();
     }
 
     #[kani::proof]
     #[kani::solver(minisat)]
-    fn check_refine_extend_desugared_stub_overaligned() {
-        refine_extend_desugared_stub::<OverAligned, FullContents>();
+    fn check_extend_desugared_handoff_overaligned() {
+        check_extend_desugared_handoff::<OverAligned, FullContents>();
     }
 
     #[kani::proof]
     #[kani::solver(minisat)]
-    fn check_refine_extend_desugared_stub_padded_niche() {
-        refine_extend_desugared_stub::<PaddedNiche, FullContents>();
+    fn check_extend_desugared_handoff_padded_niche() {
+        check_extend_desugared_handoff::<PaddedNiche, FullContents>();
     }
 
     #[kani::proof]
     #[kani::solver(minisat)]
-    fn check_refine_extend_desugared_stub_large() {
-        refine_extend_desugared_stub::<LargeElem, SafetyOnly>();
+    fn check_extend_desugared_handoff_large() {
+        check_extend_desugared_handoff::<LargeElem, SafetyOnly>();
     }
 
     #[kani::proof]
-    fn check_refine_extend_desugared_stub_zst() {
-        refine_extend_desugared_stub::<(), FullContents>();
+    fn check_extend_desugared_handoff_zst() {
+        check_extend_desugared_handoff::<(), FullContents>();
     }
 
     #[kani::proof]
     #[kani::solver(minisat)]
-    fn check_refine_extend_desugared_stub_drop_tracker() {
-        refine_extend_desugared_stub::<DropTracker, FullContents>();
+    fn check_extend_desugared_handoff_drop_tracker() {
+        check_extend_desugared_handoff::<DropTracker, FullContents>();
     }
 }

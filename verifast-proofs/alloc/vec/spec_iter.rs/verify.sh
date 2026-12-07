@@ -72,7 +72,34 @@ verifast -rustc_args "$RUSTC_ARGS" \
 # 3. Verify MIR refinement between staged with-directives/lib.rs and staged verified/lib.rs
 refinement-checker --rustc-args "$RUSTC_ARGS" "$STUB_DIR/with-directives/lib.rs" "$STUB_DIR/verified/lib.rs" > /dev/null
 
+# 3b. Verify MIR refinement (--ignore-directives) between original and with-directives for all 3 spec_*.rs modules
+#     (sharing with-directives/{into_iter,raw_vec}.rs because those have disclosed non-directive patches)
+mkdir -p "$STUB_DIR/orig_spec_only"
+cp original/lib.rs original/spec_extend.rs original/spec_from_iter.rs original/spec_from_iter_nested.rs "$STUB_DIR/orig_spec_only/"
+cp "$STUB_DIR/with-directives/into_iter.rs" "$STUB_DIR/with-directives/raw_vec.rs" "$STUB_DIR/orig_spec_only/"
+refinement-checker --ignore-directives --rustc-args "$RUSTC_ARGS" "$STUB_DIR/orig_spec_only/lib.rs" "$STUB_DIR/with-directives/lib.rs" > /dev/null
+
 # 4. Mechanically enforce exact upstream correspondence and reviewed patch boundaries
+extract_vec_method() {
+  local file="$1"
+  local sig="$2"
+  awk -v sig="$sig" '
+    index($0, sig) > 0 { found = 1 }
+    found { print; if ($0 == "    }") { exit 0 } }
+    END { if (!found) exit 1 }
+  ' "$file"
+}
+for sig in \
+  "    unsafe fn append_elements(&mut self, other: *const [T]) {" \
+  "    unsafe fn append_elements_unreserved(&mut self, other: *const [T]) {" \
+  "    fn extend_desugared<I: Iterator<Item = T>>(&mut self, mut iterator: I) {"; do
+  extract_vec_method original/lib.rs "$sig" > "$STUB_DIR/orig_fn.rs"
+  extract_vec_method ../../../../library/alloc/src/vec/mod.rs "$sig" > "$STUB_DIR/upstream_fn.rs"
+  if ! diff -u --label "original/lib.rs ($sig)" --label "library/alloc/src/vec/mod.rs ($sig)" "$STUB_DIR/orig_fn.rs" "$STUB_DIR/upstream_fn.rs"; then
+    echo "::error title=spec_iter original/lib.rs Vec method out of date::Method $sig in spec_iter.rs/original/lib.rs differs from library/alloc/src/vec/mod.rs"
+    false
+  fi
+done
 for f in spec_extend.rs spec_from_iter.rs spec_from_iter_nested.rs; do
   if ! diff "original/$f" "../../../../library/alloc/src/vec/$f"; then
     echo "::error title=Please run verifast-proofs/patch-verifast-proofs.sh::Some VeriFast proofs are out of date; please chdir to verifast-proofs and run patch-verifast-proofs.sh to update them."

@@ -33,22 +33,33 @@ allocators `A, A1, A2: Allocator`**:
 
 ## Proof Overview
 
-- **Zero duplicated upstream modules:** `original/{spec_extend,spec_from_iter,spec_from_iter_nested}.rs`
+- **Zero duplicated upstream modules & verbatim pinning:** `original/{spec_extend,spec_from_iter,spec_from_iter_nested}.rs`
   are byte-for-byte identical to `library/alloc/src/vec/{spec_extend,spec_from_iter,spec_from_iter_nested}.rs`
-  (enforced by `diff` in `verify.sh`). `into_iter.rs` and `raw_vec.rs` are staged at
-  verification time from `../into_iter.rs/` and accepted Ch. 19 `../../raw_vec/mod.rs/`
-  using zero-fuzz (`patch -F 0`) patches.
+  (enforced by `diff` in `verify.sh`), and `original/lib.rs`'s `Vec::{append_elements,
+  append_elements_unreserved, extend_desugared}` are mechanically pinned verbatim via
+  `diff -u` against `library/alloc/src/vec/mod.rs` in `verify.sh`. `into_iter.rs` and
+  `raw_vec.rs` are staged at verification time from `../into_iter.rs/` and accepted Ch. 19
+  `../../raw_vec/mod.rs/` using zero-fuzz (`patch -F 0`) patches.
 - **Byte-preserving `RawVec::reserve` (`raw_vec_reserve.patch` + `raw_vec_with_directives.patch`):**
   Extends accepted Ch. 19 `raw_vec.rs` with verified specs for `RawVec::reserve` ->
   `RawVecInner::reserve` -> `do_reserve_and_handle` -> `grow_amortized` -> `finish_grow`
   establishing `capacity0 <= capacity1`, `len + additional <= capacity1`, and element-byte
   preservation `take(capacity0, vs1) == vs0` across `Allocator::grow`.
-  `raw_vec_with_directives.patch` lifts nested `fn do_reserve_and_handle` to module scope
-  (a pure scope lift required by VeriFast 26.10, carrying zero behavioral change).
+  **Disclosed non-directive patch:** `raw_vec_with_directives.patch` moves nested
+  `unsafe fn do_reserve_and_handle` out of `RawVecInner::reserve` to module scope so
+  VeriFast 26.10 can parse its `//@ req`/`//@ ens` specification (causing
+  `refinement-checker --ignore-directives` between full `original/` and `with-directives/`
+  to report `FnDef raw_vec::RawVecInner::<A>::reserve::do_reserve_and_handle` vs
+  `raw_vec::do_reserve_and_handle`). **Disclosed trust assumption:**
+  `raw_vec_reserve.patch:119` assumes `Allocator::grow` preserves the prefix bytes
+  (`assume(take(capacity0 * elem_layout.size(), new_bs) == bs0)`), absent from VeriFast
+  26.10's `std/lib.rsspec`.
 - **Verified cleanly:**
   - `verifast`: **`0 errors found (4306 statements verified)`**
   - `refinement-checker`: **`No refinement errors found`** between staged
-    `with-directives/lib.rs` and staged `verified/lib.rs`.
+    `with-directives/lib.rs` and staged `verified/lib.rs`, AND
+    `refinement-checker --ignore-directives` passes across all three `spec_*.rs` files
+    (`original/spec_{extend,from_iter,from_iter_nested}.rs` -> `with-directives/spec_*.rs`).
   - `with-directives-spec_extend.patch` and `with-directives-spec_from_iter.patch` contain
     **only** standard VeriFast `/*@~mut@*/` directives (2 each; `spec_from_iter_nested.rs`
     requires 0 directives and is symlinked directly to `original/spec_from_iter_nested.rs`).

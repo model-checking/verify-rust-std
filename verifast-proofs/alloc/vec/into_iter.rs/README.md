@@ -1,22 +1,31 @@
-# Verification of `Vec::IntoIter` with VeriFast (13 / 14 Challenge 24 targets)
+# Verification of `Vec::IntoIter` with VeriFast (11 / 14 Challenge 24 targets refinement-checked)
 
 With certain [caveats](#caveats) and conditional on the documented 1-line `core`
 wrapper contracts listed in the [Trust Inventory](#trust-inventory), this proof proves
 unbounded, polymorphic ownership and normal-path memory
-[soundness](https://doc.rust-lang.org/nomicon/working-with-unsafe.html) of **13 of the 14**
-Challenge 24 `alloc::vec::IntoIter<T, A>` target methods (every non-const-generic target in
-`into_iter.rs`) for **arbitrary element types `T`** (including non-power-of-two strides
+[soundness](https://doc.rust-lang.org/nomicon/working-with-unsafe.html) of **11 of the 14**
+Challenge 24 `alloc::vec::IntoIter<T, A>` target methods directly under `refinement-checker`
+(`as_slice`, `as_mut_slice`, `forget_allocation_drop_remaining`, `into_vecdeque`, `next`,
+`size_hint`, `advance_by`, `fold`, `__iterator_get_unchecked`, `next_back`,
+`advance_back_by`) for **arbitrary element types `T`** (including non-power-of-two strides
 such as `[u8; 3]`, arbitrary `Drop` implementations, over-aligned types, and aligned
 zero-sized types across the full `0..=usize::MAX` length range), **arbitrary stateful
-closures `F: FnMut(...)`**, **arbitrary `Try` return types `R: core::ops::Try<Output = B>`**,
-and **arbitrary allocators `A: Allocator`** (including non-`'static` allocators), for any
-iterator satisfying `<IntoIter<T, A>>.own`.
+closures `F: FnMut(...)`**, and **arbitrary allocators `A: Allocator`** (including
+non-`'static` allocators), for any iterator satisfying `<IntoIter<T, A>>.own`.
 
-The single remaining `IntoIter` target — `Iterator::next_chunk<const N: usize>` — cannot
-yet be processed by stock VeriFast 26.10 because its MIR translator rejects all const
-generic parameters (`error: Todo: ConstKind::Param`, reproducible on the 3-line function
-`fn f<T, const N: usize>(x: [T; N]) -> [T; N] { x }`). It is verified in the companion
-Kani suite (`library/alloc/src/vec/verify_iter_spec.rs`).
+The remaining **3 of 14** `IntoIter` targets have documented VeriFast 26.10 limitations
+(and are verified in the companion Kani suite `library/alloc/src/vec/verify_iter_spec.rs`):
+1. `Iterator::try_fold<B, F, R>` — verified by VeriFast only on a hand-desugared copy
+   (`try_fold.patch`, **not** checked by `refinement-checker` because `refinement-checker`
+   hits `Failure("TODO: Alias")` on `R::Residual`).
+2. `Drop::drop` (and nested `DropGuard::drop`) — **skipped by `-skip_specless_fns`**
+   (no `//@ req`/`//@ ens` on `<IntoIter as Drop>::drop` or `<DropGuard as Drop>::drop`
+   due to VeriFast 26.10 parser/prototype limits detailed in Section "Scope & Correspondence"
+   #3); VeriFast verifies only the two component helpers (`drop_elements__VeriFast_wrapper`,
+   inlined into `Drop::drop` by `refinement-checker`, and `dealloc_only`) plus their
+   normal-path sequential composition `verify_into_iter_drop_composition__VeriFast_wrapper`.
+3. `Iterator::next_chunk<const N: usize>` — rejected by VeriFast 26.10's MIR translator
+   (`error: Todo: ConstKind::Param`).
 
 ## Proof Overview
 
@@ -104,12 +113,13 @@ Verified cleanly with **`0 errors found (3450 statements verified)`** in `verifi
     `VecDeque::from_contiguous_raw_parts_in`: `0 <= start <= end <= cap`,
     `start < cap || (start == 0 && cap == 0)`, `cap * size_of::<T>() <= isize::MAX`,
     `alloc_block_in`, and exact initialized/uninitialized subrange partition)
-  - `Drop::drop` (verified in two refinement-checked halves composed end-to-end:
-    `drop_elements__VeriFast_wrapper` called inside `IntoIter::drop` executes real unbounded
-    `ptr::drop_in_place(remaining)` transitioning `<IntoIter>.own` -> `IntoIter_raw_buf`;
-    `DropGuard::drop` calls verified `self.0.dealloc_only()` freeing `IntoIter_raw_buf`;
-    and `verify_into_iter_drop_composition__VeriFast_wrapper` proves both halves compose
-    cleanly from `<IntoIter>.full_borrow_content`)
+  - `Drop::drop` component helpers (**note: `<IntoIter as Drop>::drop` and nested
+    `<DropGuard as Drop>::drop` themselves have no `//@ req`/`//@ ens` and ARE skipped
+    by `-skip_specless_fns` — see Scope #3**): VeriFast verifies
+    `drop_elements__VeriFast_wrapper` (inlined into `IntoIter::drop` by
+    `refinement-checker`, executing real unbounded `ptr::drop_in_place(remaining)`),
+    `self.0.dealloc_only()` (called by `DropGuard::drop`), and their normal-path sequential
+    composition `verify_into_iter_drop_composition__VeriFast_wrapper`.
 - **Core iteration, random access, and exact observers:**
   - `Iterator::next`
   - `DoubleEndedIterator::next_back`
@@ -151,14 +161,22 @@ Verified cleanly with **`0 errors found (3450 statements verified)`** in `verifi
    desugaring, staged from `verified/into_iter.rs` with `patch -F 0`, type-checked by
    `rustc +nightly-2026-09-25`, and verified by VeriFast — we explicitly do **not** claim
    automated MIR refinement checking for `try_fold`.
-3. **Nested `DropGuard` in `IntoIter::drop`:**
-   VeriFast 26.10 rejects `impl Drop for DropGuard<'_, T, A>` (`A drop function for a struct
-   type whose type arguments are not identical to its type parameters is not yet supported`)
-   and lifts `DropGuard` cannot match `refinement-checker` (`Function body ... not found`).
-   We therefore keep the nested `DropGuard` untouched (passing `refinement-checker`), verify
-   the remaining-element drop inside `IntoIter::drop` (`drop_elements__VeriFast_wrapper`),
-   verify `self.0.dealloc_only()` called by `DropGuard::drop`, and verify their end-to-end
-   composition (`verify_into_iter_drop_composition__VeriFast_wrapper`).
+3. **Nested `DropGuard` and `ManuallyDrop<A>` in `IntoIter::drop` (`Drop::drop` skipped):**
+   `<IntoIter<T, A> as Drop>::drop` and nested `<DropGuard<'_, T, A> as Drop>::drop`
+   (`verified/into_iter.rs:3236-3257`) carry no `//@ req`/`//@ ens` and are **skipped**
+   by `-skip_specless_fns` due to two reproduced VeriFast 26.10 limitations:
+   - Adding `//@ req` on nested `impl Drop for DropGuard` inside `fn drop(&mut self)`
+     causes VeriFast's preprocessor to emit `crate::VeriFast_ghost_command();` in an item
+     position (`error: expected one of ->, where, or {, found keyword crate`).
+   - Adding `//@ req`/`//@ ens` on outer `<IntoIter<T, A> as Drop>::drop` triggers
+     `error: No matching heap chunks: own(A_typeid)(_t, alloc)` at `into_iter.rs:67`
+     because VeriFast 26.10 erases `alloc: ManuallyDrop<A>` to `A` in `Drop::drop`'s
+     prototype check, demanding `<A>.own(t, alloc)` after `dealloc_only` has legitimately
+     taken and dropped `alloc` via `ManuallyDrop::take`.
+   Accordingly, we do **not** claim `<IntoIter as Drop>::drop` or `<DropGuard as Drop>::drop`
+   are directly verified by VeriFast; only the two helper halves (`drop_elements__VeriFast_wrapper`
+   and `dealloc_only`) and their normal-path sequential composition
+   (`verify_into_iter_drop_composition__VeriFast_wrapper`) are verified in VeriFast.
 
 ## Trust Inventory
 
