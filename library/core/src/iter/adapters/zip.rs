@@ -800,7 +800,9 @@ mod verify {
             "valid ZipImpl::get_unchecked index",
         );
         kani::cover(
-            cur > 0 && rem_len < cmp::min(a_buf.len(), b_buf.len()) && idx < ZipImpl::size_hint(&z).0,
+            cur > 0
+                && rem_len < cmp::min(a_buf.len(), b_buf.len())
+                && idx < ZipImpl::size_hint(&z).0,
             "both forward-advanced and backward-trimmed state",
         );
         let _ = unsafe { ZipImpl::get_unchecked(&mut z, idx) };

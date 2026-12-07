@@ -424,9 +424,9 @@ mod verify {
         8
     );
     instantiate_array_chunks_next_back_remainder!(
-        check_array_chunks_next_back_remainder_u8_n16,
+        check_array_chunks_next_back_remainder_u8_n9,
         u8,
-        16
+        9
     );
     instantiate_array_chunks_next_back_remainder!(
         check_array_chunks_next_back_remainder_bool_n4,

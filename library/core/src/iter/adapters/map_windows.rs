@@ -398,10 +398,7 @@ mod verify {
         kani::assert(buf.is_safe(), "Buffer invariant holds");
         let arr = buf.as_array_ref();
         for k in 0..N {
-            kani::assert(
-                arr[k].window_eq(&expected[k]),
-                "as_uninit_array_mut writes exact window",
-            );
+            kani::assert(arr[k].window_eq(&expected[k]), "as_uninit_array_mut writes exact window");
         }
         drop(buf);
     }
@@ -422,15 +419,9 @@ mod verify {
         }
         let arr = buf.as_array_ref();
         for k in 0..(N - 1) {
-            kani::assert(
-                arr[k].window_eq(&expected[k + 1]),
-                "push shifts active window left by 1",
-            );
+            kani::assert(arr[k].window_eq(&expected[k + 1]), "push shifts active window left by 1");
         }
-        kani::assert(
-            arr[N - 1].window_eq(&next_expected),
-            "push places new element at window end",
-        );
+        kani::assert(arr[N - 1].window_eq(&next_expected), "push places new element at window end");
         drop(buf);
     }
 

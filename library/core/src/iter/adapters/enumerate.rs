@@ -344,10 +344,7 @@ mod verify {
         }
         let mut iter = Enumerate { iter: backing.as_slice()[count..].iter(), count };
         kani::cover(idx < iter.iter.size_hint().0, "valid in-bounds enumerate index");
-        kani::cover(
-            count > 0 && idx < iter.iter.size_hint().0,
-            "reachable non-zero count offset",
-        );
+        kani::cover(count > 0 && idx < iter.iter.size_hint().0, "reachable non-zero count offset");
         let (pos, val_ref) = unsafe { iter.__iterator_get_unchecked(idx) };
         kani::assert(pos == count + idx, "enumerated index equals count + idx");
         let _ = val_ref;
