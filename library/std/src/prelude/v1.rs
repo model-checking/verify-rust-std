@@ -79,7 +79,7 @@ mod ambiguous_macros_only {
 #[doc(no_inline)]
 pub use self::ambiguous_macros_only::{vec, panic};
 
-#[unstable(feature = "cfg_select", issue = "115585")]
+#[stable(feature = "cfg_select", since = "1.95.0")]
 #[doc(no_inline)]
 pub use core::prelude::v1::cfg_select;
 
@@ -115,10 +115,14 @@ pub use core::prelude::v1::trace_macros;
 // (no public module for them to be re-exported from).
 #[stable(feature = "builtin_macro_prelude", since = "1.38.0")]
 pub use core::prelude::v1::{
-    alloc_error_handler, bench, derive, global_allocator, test, test_case,
+    alloc_error_handler, bench, global_allocator, test, test_case,
 };
 
-#[unstable(feature = "derive_const", issue = "118304")]
+#[stable(feature = "builtin_macro_prelude", since = "1.38.0")]
+#[doc(no_inline)]
+pub use core::prelude::v1::derive;
+
+#[unstable(feature = "derive_const", issue = "143874")]
 pub use core::prelude::v1::derive_const;
 
 // Do not `doc(no_inline)` either.
@@ -140,7 +144,7 @@ pub use core::prelude::v1::cfg_eval;
 // Do not `doc(no_inline)` either.
 #[unstable(
     feature = "type_ascription",
-    issue = "23416",
+    issue = "101728",
     reason = "placeholder syntax for type ascription"
 )]
 pub use core::prelude::v1::type_ascribe;

@@ -21,7 +21,7 @@
 //! necessary lang items for the compiler. All panics are funneled through this
 //! one function. The actual symbol is declared through the `#[panic_handler]` attribute.
 
-#![allow(dead_code, missing_docs)]
+#![allow(dead_code)]
 #![unstable(
     feature = "panic_internals",
     reason = "internal details of the implementation of the `panic!` and related macros",
@@ -59,7 +59,7 @@ compile_error!(
 #[rustc_const_stable_indirect] // must follow stable const rules since it is exposed to stable
 pub const fn panic_fmt(fmt: fmt::Arguments<'_>) -> ! {
     if cfg!(panic = "immediate-abort") {
-        super::intrinsics::abort()
+        super::intrinsics::abort_immediate()
     }
 
     // NOTE This function never crosses the FFI boundary; it's a Rust-to-Rust call
@@ -100,7 +100,7 @@ pub const fn panic_nounwind_fmt(fmt: fmt::Arguments<'_>, force_no_backtrace: boo
             panic_fmt(fmt)
         } else #[track_caller] {
             if cfg!(panic = "immediate-abort") {
-                super::intrinsics::abort()
+                super::intrinsics::abort_immediate()
             }
 
             // NOTE This function never crosses the FFI boundary; it's a Rust-to-Rust call
@@ -182,6 +182,7 @@ macro_rules! panic_const {
 // slightly different forms. It's not clear if there's a good way to deduplicate without adding
 // special cases to the compiler (e.g., a const generic function wouldn't have a single definition
 // shared across crates, which is exactly what we want here).
+#[allow(missing_docs)]
 pub mod panic_const {
     use super::*;
     panic_const! {
@@ -233,9 +234,10 @@ pub fn panic_nounwind_nobacktrace(expr: &'static str) -> ! {
     panic_nounwind_fmt(fmt::Arguments::from_str(expr), /* force_no_backtrace */ true);
 }
 
+/// Needed by `non-fmt-panics` lint.
 #[inline]
 #[track_caller]
-#[rustc_diagnostic_item = "unreachable_display"] // needed for `non-fmt-panics` lint
+#[rustc_diagnostic_item = "unreachable_display"]
 pub fn unreachable_display<T: fmt::Display>(x: &T) -> ! {
     panic_fmt(format_args!("internal error: entered unreachable code: {}", *x));
 }
@@ -250,9 +252,10 @@ pub const fn panic_str_2015(expr: &str) -> ! {
     panic_display(&expr);
 }
 
+/// Needed for const-evaluated panics.
 #[inline]
 #[track_caller]
-#[lang = "panic_display"] // needed for const-evaluated panics
+#[lang = "panic_display"]
 #[rustc_do_not_const_check] // hooked by const-eval
 #[rustc_const_stable_indirect] // must follow stable const rules since it is exposed to stable
 pub const fn panic_display<T: fmt::Display>(x: &T) -> ! {
@@ -265,7 +268,7 @@ pub const fn panic_display<T: fmt::Display>(x: &T) -> ! {
 #[lang = "panic_bounds_check"] // needed by codegen for panic on OOB array/slice access
 fn panic_bounds_check(index: usize, len: usize) -> ! {
     if cfg!(panic = "immediate-abort") {
-        super::intrinsics::abort()
+        super::intrinsics::abort_immediate()
     }
 
     panic!("index out of bounds: the len is {len} but the index is {index}")
@@ -278,7 +281,7 @@ fn panic_bounds_check(index: usize, len: usize) -> ! {
 #[rustc_nounwind] // `CheckAlignment` MIR pass requires this function to never unwind
 fn panic_misaligned_pointer_dereference(required: usize, found: usize) -> ! {
     if cfg!(panic = "immediate-abort") {
-        super::intrinsics::abort()
+        super::intrinsics::abort_immediate()
     }
 
     panic_nounwind_fmt(
@@ -296,7 +299,7 @@ fn panic_misaligned_pointer_dereference(required: usize, found: usize) -> ! {
 #[rustc_nounwind] // `CheckNull` MIR pass requires this function to never unwind
 fn panic_null_pointer_dereference() -> ! {
     if cfg!(panic = "immediate-abort") {
-        super::intrinsics::abort()
+        super::intrinsics::abort_immediate()
     }
 
     panic_nounwind_fmt(
@@ -308,11 +311,24 @@ fn panic_null_pointer_dereference() -> ! {
 #[cfg_attr(not(panic = "immediate-abort"), inline(never), cold, optimize(size))]
 #[cfg_attr(panic = "immediate-abort", inline)]
 #[track_caller]
+#[lang = "panic_null_reference_constructed"] // needed by codegen for panic on null reference formation
+#[rustc_nounwind] // `CheckNull` MIR pass requires this function to never unwind
+fn panic_null_reference_constructed() -> ! {
+    if cfg!(panic = "immediate-abort") {
+        super::intrinsics::abort_immediate()
+    }
+
+    panic_nounwind_fmt(format_args!("null reference produced"), /* force_no_backtrace */ false)
+}
+
+#[cfg_attr(not(panic = "immediate-abort"), inline(never), cold, optimize(size))]
+#[cfg_attr(panic = "immediate-abort", inline)]
+#[track_caller]
 #[lang = "panic_invalid_enum_construction"] // needed by codegen for panic on invalid enum construction.
 #[rustc_nounwind] // `CheckEnums` MIR pass requires this function to never unwind
 fn panic_invalid_enum_construction(source: u128) -> ! {
     if cfg!(panic = "immediate-abort") {
-        super::intrinsics::abort()
+        super::intrinsics::abort_immediate()
     }
 
     panic_nounwind_fmt(
@@ -432,14 +448,46 @@ fn assert_failed_inner(
 
     match args {
         Some(args) => panic!(
-            r#"assertion `left {op} right` failed: {args}
+            r"assertion `left {op} right` failed: {args}
   left: {left:?}
- right: {right:?}"#
+ right: {right:?}"
         ),
         None => panic!(
-            r#"assertion `left {op} right` failed
+            r"assertion `left {op} right` failed
   left: {left:?}
- right: {right:?}"#
+ right: {right:?}"
         ),
     }
+}
+
+/// `panic!()` without args expands to this, to generate slightly less code.
+#[cfg_attr(not(panic = "immediate-abort"), inline(never), cold)]
+#[cfg_attr(panic = "immediate-abort", inline)]
+#[track_caller]
+pub const fn panic_default_msg() -> ! {
+    panic("explicit panic")
+}
+
+/// `unreachable!()` without args expands to this, to generate slightly less code.
+#[cfg_attr(not(panic = "immediate-abort"), inline(never), cold)]
+#[cfg_attr(panic = "immediate-abort", inline)]
+#[track_caller]
+pub const fn unreachable_default_msg() -> ! {
+    panic("internal error: entered unreachable code")
+}
+
+/// `unimplemented!()` without args expands to this, to generate slightly less code.
+#[cfg_attr(not(panic = "immediate-abort"), inline(never), cold)]
+#[cfg_attr(panic = "immediate-abort", inline)]
+#[track_caller]
+pub const fn unimplemented_default_msg() -> ! {
+    panic("not implemented")
+}
+
+/// `todo!()` without args expands to this, to generate slightly less code.
+#[cfg_attr(not(panic = "immediate-abort"), inline(never), cold)]
+#[cfg_attr(panic = "immediate-abort", inline)]
+#[track_caller]
+pub const fn todo_default_msg() -> ! {
+    panic("not yet implemented")
 }

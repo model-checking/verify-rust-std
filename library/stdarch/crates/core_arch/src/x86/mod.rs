@@ -5,6 +5,79 @@ use crate::mem::transmute;
 #[macro_use]
 mod macros;
 
+/// The x87 80-bit extended-precision floating-point type.
+///
+/// FIXME: extend the documentation.
+#[doc(alias = "long double")]
+#[doc(alias = "x86_fp80")]
+#[doc(alias = "__float80")]
+#[unstable(feature = "x87_f80", issue = "163982")]
+#[allow(non_camel_case_types)]
+#[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub struct x87_f80(crate::num::imp::x87_f80::x87_f80);
+
+const _: () = assert!(
+    size_of::<x87_f80>()
+        == cfg_select! {
+            target_arch = "x86" => cfg_select! {
+                target_vendor = "apple" => 16,
+                target_env = "msvc" => 16,
+                _ => 12,
+            },
+            target_arch = "x86_64" => 16,
+            _ => size_of::<x87_f80>(), // for doc builds
+        }
+);
+
+const _: () = assert!(
+    align_of::<x87_f80>()
+        == cfg_select! {
+            target_arch = "x86" => cfg_select! {
+                target_vendor = "apple" => 16,
+                target_env = "msvc" => 16,
+                _ => 4,
+            },
+            target_arch = "x86_64" => 16,
+            _ => align_of::<x87_f80>(), // for doc builds
+        }
+);
+
+#[unstable(feature = "x87_f80", issue = "163982")]
+impl crate::fmt::Debug for x87_f80 {
+    #[inline]
+    fn fmt(&self, f: &mut crate::fmt::Formatter<'_>) -> crate::fmt::Result {
+        let mut bytes = [0u8; 16];
+        bytes[..10].copy_from_slice(&self.to_ne_bytes());
+        write!(f, "x87_f80({:#022x})", u128::from_ne_bytes(bytes))
+    }
+}
+
+impl x87_f80 {
+    /// Returns the memory representation of this floating point number as a byte array in
+    /// native byte order.
+    #[unstable(feature = "x87_f80", issue = "163982")]
+    #[inline]
+    pub const fn to_ne_bytes(self) -> [u8; 10] {
+        // SAFETY: the first 10 bytes are initialized.
+        unsafe { (&raw const self).cast::<[u8; 10]>().read() }
+    }
+
+    /// Creates a floating point value from its representation as a byte array in native endian.
+    #[unstable(feature = "x87_f80", issue = "163982")]
+    #[inline]
+    pub const fn from_ne_bytes(bytes: [u8; 10]) -> Self {
+        // SAFETY: we initialize the first 10 bytes, the remaining bytes remain uninitialized.
+        // That is exactly the layout of x87_f80.
+        unsafe {
+            let mut this = crate::mem::MaybeUninit::<x87_f80>::uninit();
+            this.as_mut_ptr().cast::<[u8; 10]>().write(bytes);
+            this.assume_init()
+        }
+    }
+}
+
 types! {
     #![stable(feature = "simd_x86", since = "1.27.0")]
 
@@ -40,12 +113,12 @@ types! {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
     /// #[cfg(target_arch = "x86")]
     /// use std::arch::x86::*;
     /// #[cfg(target_arch = "x86_64")]
     /// use std::arch::x86_64::*;
     ///
-    /// # fn main() {
     /// # #[target_feature(enable = "sse2")]
     /// # #[allow(unused_unsafe)] // temporary, to unstick CI
     /// # unsafe fn foo() { unsafe {
@@ -56,6 +129,7 @@ types! {
     /// # if is_x86_feature_detected!("sse2") { unsafe { foo() } }
     /// # }
     /// ```
+    #[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
     pub struct __m128i(2 x i64);
 
     /// 128-bit wide set of four `f32` types, x86-specific
@@ -83,12 +157,12 @@ types! {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
     /// #[cfg(target_arch = "x86")]
     /// use std::arch::x86::*;
     /// #[cfg(target_arch = "x86_64")]
     /// use std::arch::x86_64::*;
     ///
-    /// # fn main() {
     /// # #[target_feature(enable = "sse")]
     /// # #[allow(unused_unsafe)] // temporary, to unstick CI
     /// # unsafe fn foo() { unsafe {
@@ -99,6 +173,7 @@ types! {
     /// # if is_x86_feature_detected!("sse") { unsafe { foo() } }
     /// # }
     /// ```
+    #[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
     pub struct __m128(4 x f32);
 
     /// 128-bit wide set of two `f64` types, x86-specific
@@ -126,12 +201,12 @@ types! {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
     /// #[cfg(target_arch = "x86")]
     /// use std::arch::x86::*;
     /// #[cfg(target_arch = "x86_64")]
     /// use std::arch::x86_64::*;
     ///
-    /// # fn main() {
     /// # #[target_feature(enable = "sse2")]
     /// # #[allow(unused_unsafe)] // temporary, to unstick CI
     /// # unsafe fn foo() { unsafe {
@@ -142,6 +217,7 @@ types! {
     /// # if is_x86_feature_detected!("sse2") { unsafe { foo() } }
     /// # }
     /// ```
+    #[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
     pub struct __m128d(2 x f64);
 
     /// 256-bit wide integer vector type, x86-specific
@@ -173,12 +249,12 @@ types! {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
     /// #[cfg(target_arch = "x86")]
     /// use std::arch::x86::*;
     /// #[cfg(target_arch = "x86_64")]
     /// use std::arch::x86_64::*;
     ///
-    /// # fn main() {
     /// # #[target_feature(enable = "avx")]
     /// # #[allow(unused_unsafe)] // temporary, to unstick CI
     /// # unsafe fn foo() { unsafe {
@@ -189,6 +265,7 @@ types! {
     /// # if is_x86_feature_detected!("avx") { unsafe { foo() } }
     /// # }
     /// ```
+    #[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
     pub struct __m256i(4 x i64);
 
     /// 256-bit wide set of eight `f32` types, x86-specific
@@ -216,12 +293,12 @@ types! {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
     /// #[cfg(target_arch = "x86")]
     /// use std::arch::x86::*;
     /// #[cfg(target_arch = "x86_64")]
     /// use std::arch::x86_64::*;
     ///
-    /// # fn main() {
     /// # #[target_feature(enable = "avx")]
     /// # #[allow(unused_unsafe)] // temporary, to unstick CI
     /// # unsafe fn foo() { unsafe {
@@ -232,6 +309,7 @@ types! {
     /// # if is_x86_feature_detected!("avx") { unsafe { foo() } }
     /// # }
     /// ```
+    #[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
     pub struct __m256(8 x f32);
 
     /// 256-bit wide set of four `f64` types, x86-specific
@@ -259,12 +337,12 @@ types! {
     /// # Examples
     ///
     /// ```
+    /// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
     /// #[cfg(target_arch = "x86")]
     /// use std::arch::x86::*;
     /// #[cfg(target_arch = "x86_64")]
     /// use std::arch::x86_64::*;
     ///
-    /// # fn main() {
     /// # #[target_feature(enable = "avx")]
     /// # #[allow(unused_unsafe)] // temporary, to unstick CI
     /// # unsafe fn foo() { unsafe {
@@ -275,6 +353,7 @@ types! {
     /// # if is_x86_feature_detected!("avx") { unsafe { foo() } }
     /// # }
     /// ```
+    #[doc(cfg(any(target_arch = "x86", target_arch = "x86_64")))]
     pub struct __m256d(4 x f64);
 }
 
@@ -401,7 +480,7 @@ types! {
 }
 
 types! {
-    #![stable(feature = "stdarch_x86_avx512fp16", since = "CURRENT_RUSTC_VERSION")]
+    #![stable(feature = "stdarch_x86_avx512fp16", since = "1.94.0")]
 
     /// 128-bit wide set of 8 `f16` types, x86-specific
     ///
@@ -692,6 +771,10 @@ mod adx;
 #[stable(feature = "simd_x86_adx", since = "1.33.0")]
 pub use self::adx::*;
 
+mod clflushopt;
+#[unstable(feature = "simd_x86_clflushopt", issue = "157096")]
+pub use self::clflushopt::*;
+
 #[cfg(test)]
 use stdarch_test::assert_instr;
 
@@ -768,9 +851,17 @@ mod avxneconvert;
 pub use self::avxneconvert::*;
 
 mod avx512fp16;
-#[stable(feature = "stdarch_x86_avx512fp16", since = "CURRENT_RUSTC_VERSION")]
+#[stable(feature = "stdarch_x86_avx512fp16", since = "1.94.0")]
 pub use self::avx512fp16::*;
 
 mod kl;
 #[stable(feature = "keylocker_x86", since = "1.89.0")]
 pub use self::kl::*;
+
+mod movrs;
+#[unstable(feature = "movrs_target_feature", issue = "137976")]
+pub use self::movrs::*;
+
+mod avx512vp2intersect;
+#[unstable(feature = "stdarch_x86_avx512vp2intersect", issue = "111137")]
+pub use self::avx512vp2intersect::*;

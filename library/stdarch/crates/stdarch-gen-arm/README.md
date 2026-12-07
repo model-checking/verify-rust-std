@@ -1,11 +1,11 @@
 # stdarch-gen-arm generator guide
 ## Running the generator
-- Run: `cargo run --bin=stdarch-gen-arm -- crates/stdarch-gen-arm/spec`
-```
-$ cargo run --bin=stdarch-gen-arm -- crates/stdarch-gen-arm/spec
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
-     Running `target/debug/stdarch-gen-arm crates/stdarch-gen-arm/spec`
-```
+
+Run: `cargo +nightly run --bin=stdarch-gen-arm -- crates/stdarch-gen-arm/spec crates/core_arch/src`
+
+NOTE: If you are running this from rust-lang/rust, you must be in the `library/stdarch`
+working directory.
+
 ## Input/Output
 ### Input files (intrinsic YAML definitions)
  - `crates/stdarch-gen-arm/spec/<feature>/*.spec.yml`
@@ -91,7 +91,7 @@ attribute:
 - `target_features` (_Optional_)
     - A sequence of target features to enable for this intrinsic (merged with any global `arch_cfgs` settings).
 - `assert_instr` (_Optional_)
-    - A sequence of strings expected to be found in the assembly. Required if `attr` is not set.
+    - A string expected to be found in the assembly, followed by value assignments for const generic arguments to be used for this test. Required if `attr` is not set.
 - `safety` (_Optional_)
     - Use `safe`, or map `unsafe:` to a sequence of unsafety comments:
         - `custom: "<string>"`
@@ -205,9 +205,6 @@ MatchKind:
 - `Array`
     - An array of expressions
     - Usage: `Array: [<expression>, ...]`
-- `SvUndef`
-    - Returns the LLVM `undef` symbol
-    - Usage: `SvUndef`
 - `Multiply`
     - Simply `*`
     - Usage: `Multiply: [<expression>, <expression>]`

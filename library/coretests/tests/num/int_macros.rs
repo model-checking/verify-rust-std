@@ -2,7 +2,8 @@ macro_rules! int_module {
     ($T:ident, $U:ident) => {
         use core::num::ParseIntError;
         use core::ops::{BitAnd, BitOr, BitXor, Not, Shl, Shr};
-        use core::$T::*;
+        const MAX: $T = $T::MAX;
+        const MIN: $T = $T::MIN;
 
         const UMAX: $U = $U::MAX;
 
@@ -31,7 +32,6 @@ macro_rules! int_module {
         }
 
         test_runtime_and_compiletime! {
-
             fn test_rem_euclid() {
                 assert_eq_const_safe!($T: (-1 as $T).rem_euclid(MIN), MAX);
             }
@@ -72,6 +72,58 @@ macro_rules! int_module {
         const _1: $T = !0;
 
         test_runtime_and_compiletime! {
+            fn test_bit() {
+                assert!(!A.bit(0));
+                assert!(!A.bit(1));
+                assert!(A.bit(2));
+                assert!(A.bit(3));
+                assert!(!A.bit(4));
+                assert!(A.bit(5));
+                assert!(!A.bit(6));
+
+                assert!(B.bit(0));
+                assert!(!B.bit(1));
+                assert!(!B.bit(2));
+                assert!(!B.bit(3));
+                assert!(!B.bit(4));
+                assert!(B.bit(5));
+                assert!(!B.bit(6));
+
+                assert!(C.bit(0));
+                assert!(!C.bit(1));
+                assert!(!C.bit(2));
+                assert!(C.bit(3));
+                assert!(C.bit(4));
+                assert!(C.bit(5));
+                assert!(C.bit(6));
+            }
+
+            fn test_set_bit() {
+                assert_eq_const_safe!($T: A.set_bit(0, true), 0b0101101);
+                assert_eq_const_safe!($T: A.set_bit(1, true), 0b0101110);
+                assert_eq_const_safe!($T: A.set_bit(2, false), 0b0101000);
+                assert_eq_const_safe!($T: A.set_bit(3, false), 0b0100100);
+                assert_eq_const_safe!($T: A.set_bit(4, true), 0b0111100);
+                assert_eq_const_safe!($T: A.set_bit(5, false), 0b0001100);
+                assert_eq_const_safe!($T: A.set_bit(6, true), 0b1101100);
+
+                assert_eq_const_safe!($T: B.set_bit(0, false), 0b0100000);
+                assert_eq_const_safe!($T: B.set_bit(1, true), 0b0100011);
+                assert_eq_const_safe!($T: B.set_bit(2, true), 0b0100101);
+                assert_eq_const_safe!($T: B.set_bit(3, true), 0b0101001);
+                assert_eq_const_safe!($T: B.set_bit(4, true), 0b0110001);
+                assert_eq_const_safe!($T: B.set_bit(5, false), 0b0000001);
+                assert_eq_const_safe!($T: B.set_bit(6, true), 0b1100001);
+
+                assert_eq_const_safe!($T: C.set_bit(0, false), 0b1111000);
+                assert_eq_const_safe!($T: C.set_bit(1, true), 0b1111011);
+                assert_eq_const_safe!($T: C.set_bit(2, true), 0b1111101);
+                assert_eq_const_safe!($T: C.set_bit(3, false), 0b1110001);
+                assert_eq_const_safe!($T: C.set_bit(4, false), 0b1101001);
+                assert_eq_const_safe!($T: C.set_bit(5, false), 0b1011001);
+                assert_eq_const_safe!($T: C.set_bit(6, false), 0b0111001);
+            }
+
             fn test_count_ones() {
                 assert_eq_const_safe!(u32: A.count_ones(), 3);
                 assert_eq_const_safe!(u32: B.count_ones(), 2);
@@ -317,49 +369,290 @@ macro_rules! int_module {
 
             fn test_pow() {
                 {
-                    const R: $T = 2;
-                    assert_eq_const_safe!($T: R.pow(2), 4 as $T);
-                    assert_eq_const_safe!($T: R.pow(0), 1 as $T);
-                    assert_eq_const_safe!($T: R.wrapping_pow(2), 4 as $T);
+                    const R: $T = 0;
                     assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
-                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(4 as $T));
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(2), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS - 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS + 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), 0 as $T);
+
                     assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
-                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (4 as $T, false));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(0 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(0 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS - 1), Some(0 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS), Some(0 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS + 1), Some(0 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), Some(0 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), Some(0 as $T));
+
                     assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
-                    assert_eq_const_safe!($T: R.saturating_pow(2), 4 as $T);
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (0 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (0 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS - 1), (0 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS), (0 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS + 1), (0 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (0 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (0 as $T, false));
+
                     assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), 0 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), 0 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), 0 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), 0 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), 0 as $T);
                 }
 
                 {
-                    const R: $T = MAX;
-                    // use `^` to represent .pow() with no overflow.
-                    // if itest::MAX == 2^j-1, then itest is a `j` bit int,
-                    // so that `itest::MAX*itest::MAX == 2^(2*j)-2^(j+1)+1`,
-                    // thussaturating_pow the overflowing result is exactly 1.
+                    const R: $T = 1;
+                    assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), 1 as $T);
                     assert_eq_const_safe!($T: R.wrapping_pow(2), 1 as $T);
-                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), None);
-                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (1 as $T, true));
-                    assert_eq_const_safe!($T: R.saturating_pow(2), MAX);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS - 1), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS + 1), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), 1 as $T);
+
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS - 1), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS + 1), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), Some(1 as $T));
+
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS - 1), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS + 1), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (1 as $T, false));
+
+                    assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), 1 as $T);
                 }
 
                 {
-                    // test for negative exponent.
-                    const R: $T = -2;
-                    assert_eq_const_safe!($T: R.pow(2), 4 as $T);
-                    assert_eq_const_safe!($T: R.pow(3), -8 as $T);
-                    assert_eq_const_safe!($T: R.pow(0), 1 as $T);
-                    assert_eq_const_safe!($T: R.wrapping_pow(2), 4 as $T);
-                    assert_eq_const_safe!($T: R.wrapping_pow(3), -8 as $T);
+                    const R: $T = -1;
                     assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
-                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(4 as $T));
-                    assert_eq_const_safe!(Option<$T>: R.checked_pow(3), Some(-8 as $T));
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), -1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(2), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS - 1), -1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS + 1), -1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), -1 as $T);
+
                     assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
-                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (4 as $T, false));
-                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(3), (-8 as $T, false));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(-1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS - 1), Some(-1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS + 1), Some(-1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), Some(-1 as $T));
+
                     assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
-                    assert_eq_const_safe!($T: R.saturating_pow(2), 4 as $T);
-                    assert_eq_const_safe!($T: R.saturating_pow(3), -8 as $T);
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (-1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS - 1), (-1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS + 1), (-1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (-1 as $T, false));
+
                     assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), -1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), -1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), -1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), -1 as $T);
+                }
+
+                {
+                    const R: $T = 2;
+                    assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), 2 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(2), 4 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS - 1), $T::MIN);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS + 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), 0 as $T);
+
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(2 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(4 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS - 1), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS + 1), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), None);
+
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (2 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (4 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS - 1), ($T::MIN, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS + 1), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (0 as $T, true));
+
+                    assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), 2 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), 4 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), $T::MAX);
+                }
+
+                {
+                    const R: $T = -2;
+                    assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), -2 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(2), 4 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS - 1), $T::MIN);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS + 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), 0 as $T);
+
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(-2 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), Some(4 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS - 1), Some($T::MIN));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS + 1), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), None);
+
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (-2 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (4 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS - 1), ($T::MIN, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS + 1), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (0 as $T, true));
+
+                    assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), -2 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), 4 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), $T::MIN);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), $T::MIN);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), $T::MIN);
+                }
+
+                // Overflow in the shift caclculation should result in the final
+                // result being 0 rather than accidentally succeeding due to a
+                // shift within the word size.
+                // eg `4 ** 0x8000_0000` should give 0 rather than 1 << 0
+                {
+                    const R: $T = 4;
+                    const HALF: u32 = u32::MAX / 2 + 1;
+                    assert_eq_const_safe!($T: R.wrapping_pow(HALF), 0 as $T);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(HALF), None);
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(HALF), (0 as $T, true));
+                    assert_eq_const_safe!($T: R.saturating_pow(HALF), $T::MAX);
+                }
+
+                {
+                    const R: $T = -4;
+                    const HALF: u32 = u32::MAX / 2 + 1;
+                    assert_eq_const_safe!($T: R.wrapping_pow(HALF), 0 as $T);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(HALF), None);
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(HALF), (0 as $T, true));
+                    assert_eq_const_safe!($T: R.saturating_pow(HALF), $T::MAX);
+                }
+
+                {
+                    const R: $T = $T::MAX;
+                    assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), R as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(2), 1 as $T);
+
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), R as $T);
+
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(R as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), None);
+
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (R as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (1 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (1 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (R as $T, true));
+
+                    assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), R as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), $T::MAX);
+                }
+
+                {
+                    const R: $T = $T::MIN;
+                    assert_eq_const_safe!($T: R.wrapping_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(1), R as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(2), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS - 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow($T::BITS + 1), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(128), 0 as $T);
+                    assert_eq_const_safe!($T: R.wrapping_pow(129), 0 as $T);
+
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(0), Some(1 as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(1), Some(R as $T));
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(2), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS - 1), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow($T::BITS + 1), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(128), None);
+                    assert_eq_const_safe!(Option<$T>: R.checked_pow(129), None);
+
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(0), (1 as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(1), (R as $T, false));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(2), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS - 1), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow($T::BITS + 1), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(128), (0 as $T, true));
+                    assert_eq_const_safe!(($T, bool): R.overflowing_pow(129), (0 as $T, true));
+
+                    assert_eq_const_safe!($T: R.saturating_pow(0), 1 as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(1), R as $T);
+                    assert_eq_const_safe!($T: R.saturating_pow(2), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS - 1), $T::MIN);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow($T::BITS + 1), $T::MIN);
+                    assert_eq_const_safe!($T: R.saturating_pow(128), $T::MAX);
+                    assert_eq_const_safe!($T: R.saturating_pow(129), $T::MIN);
                 }
             }
 
@@ -430,12 +723,6 @@ macro_rules! int_module {
                 assert_eq_const_safe!(($T, bool): MAX.borrowing_sub(-1, true), (MAX, false)); // no intermediate overflow
                 assert_eq_const_safe!(($T, bool): (0 as $T).borrowing_sub(MIN, false), (MIN, true));
                 assert_eq_const_safe!(($T, bool): (0 as $T).borrowing_sub(MIN, true), (MAX, false));
-            }
-
-            fn test_widening_mul() {
-                assert_eq_const_safe!(($U, $T): MAX.widening_mul(MAX), (1, MAX / 2));
-                assert_eq_const_safe!(($U, $T): MIN.widening_mul(MAX), (MIN as $U, MIN / 2));
-                assert_eq_const_safe!(($U, $T): MIN.widening_mul(MIN), (0, MAX / 2 + 1));
             }
 
             fn test_carrying_mul() {

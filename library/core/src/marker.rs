@@ -46,15 +46,12 @@ use crate::pin::UnsafePinned;
 /// marker_impls! {
 ///     MarkerTrait for
 ///         u8, i8,
-///         {T: ?Sized} *const T,
-///         {T: ?Sized} *mut T,
+///         {T: PointeeSized} *const T,
+///         {T: PointeeSized} *mut T,
 ///         {T: MarkerTrait} PhantomData<T>,
 ///         u32,
 /// }
 /// ```
-#[unstable(feature = "internal_impls_macro", issue = "none")]
-// Allow implementations of `UnsizedConstParamTy` even though std cannot use that feature.
-#[allow_internal_unstable(unsized_const_params)]
 macro marker_impls {
     ( $(#[$($meta:tt)*])* $Trait:ident for $({$($bounds:tt)*})? $T:ty $(, $($rest:tt)*)? ) => {
         $(#[$($meta)*])* impl< $($($bounds)*)? > $Trait for $T {}
@@ -87,6 +84,7 @@ macro marker_impls {
 /// [arc]: ../../std/sync/struct.Arc.html
 /// [ub]: ../../reference/behavior-considered-undefined.html
 #[stable(feature = "rust1", since = "1.0.0")]
+#[lang = "send"]
 #[rustc_diagnostic_item = "Send"]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be sent between threads safely",
@@ -230,7 +228,7 @@ pub trait PointeeSized {
 ///
 /// [`ops::CoerceUnsized`]: crate::ops::CoerceUnsized
 /// [`Rc`]: ../../std/rc/struct.Rc.html
-/// [RFC982]: https://github.com/rust-lang/rfcs/blob/master/text/0982-dst-coercion.md
+/// [RFC982]: https://rust-lang.github.io/rfcs/0982-dst-coercion.html
 /// [nomicon-coerce]: ../../nomicon/coercions.html
 /// [^1]: Formerly known as *object safe*.
 #[unstable(feature = "unsize", issue = "18598")]
@@ -485,7 +483,7 @@ marker_impls! {
 
 }
 
-#[unstable(feature = "never_type", issue = "35121")]
+#[stable(feature = "never_type", since = "1.100.0")]
 impl Copy for ! {}
 
 /// Shared references can be copied, but mutable references *cannot*!
@@ -851,7 +849,7 @@ impl<T: PointeeSized> Copy for PhantomData<T> {}
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T: PointeeSized> Clone for PhantomData<T> {
     fn clone(&self) -> Self {
-        Self
+        *self
     }
 }
 
@@ -861,7 +859,7 @@ unsafe impl<T: PointeeSized> TrivialClone for PhantomData<T> {}
 
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_const_unstable(feature = "const_default", issue = "143894")]
-impl<T: PointeeSized> const Default for PhantomData<T> {
+const impl<T: PointeeSized> Default for PhantomData<T> {
     fn default() -> Self {
         Self
     }
@@ -889,7 +887,7 @@ pub trait DiscriminantKind {
     /// The type of the discriminant, which must satisfy the trait
     /// bounds required by `mem::Discriminant`.
     #[lang = "discriminant_type"]
-    type Discriminant: Clone + Copy + Debug + Eq + PartialEq + Hash + Send + Sync + Unpin;
+    type Discriminant: Copy + Debug + Eq + Hash + Ord + Send + Sync + Unpin;
 }
 
 /// Used to determine whether a type contains
@@ -929,14 +927,22 @@ marker_impls! {
 /// This is part of [RFC 3467](https://rust-lang.github.io/rfcs/3467-unsafe-pinned.html), and is
 /// tracked by [#125735](https://github.com/rust-lang/rust/issues/125735).
 #[lang = "unsafe_unpin"]
-pub(crate) unsafe auto trait UnsafeUnpin {}
+#[unstable(feature = "unsafe_unpin", issue = "125735")]
+pub unsafe auto trait UnsafeUnpin {}
 
-impl<T: ?Sized> !UnsafeUnpin for UnsafePinned<T> {}
-unsafe impl<T: ?Sized> UnsafeUnpin for PhantomData<T> {}
-unsafe impl<T: ?Sized> UnsafeUnpin for *const T {}
-unsafe impl<T: ?Sized> UnsafeUnpin for *mut T {}
-unsafe impl<T: ?Sized> UnsafeUnpin for &T {}
-unsafe impl<T: ?Sized> UnsafeUnpin for &mut T {}
+#[unstable(feature = "unsafe_unpin", issue = "125735")]
+impl<T: PointeeSized> !UnsafeUnpin for UnsafePinned<T> {}
+marker_impls! {
+#[unstable(feature = "unsafe_unpin", issue = "125735")]
+    unsafe UnsafeUnpin for
+        {T: PointeeSized} PhantomData<T>,
+        {T: PointeeSized} *const T,
+        {T: PointeeSized} *mut T,
+        {T: PointeeSized} &T,
+        {T: PointeeSized} &mut T,
+        {T: PointeeSized} pattern_type!(*const T is !null),
+        {T: PointeeSized} pattern_type!(*mut T is !null),
+}
 
 /// Types that do not require any pinning guarantees.
 ///
@@ -1020,6 +1026,7 @@ pub auto trait Unpin {}
 // will likely eventually be deprecated, and all new code should be using `UnsafePinned` instead.
 #[stable(feature = "pin", since = "1.33.0")]
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[rustc_diagnostic_item = "PhantomPinned"]
 pub struct PhantomPinned;
 
 #[stable(feature = "pin", since = "1.33.0")]
@@ -1029,6 +1036,7 @@ impl !Unpin for PhantomPinned {}
 // continue working. Ideally PhantomPinned could just wrap an `UnsafePinned<()>` to get the same
 // effect, but we can't add a new field to an already stable unit struct -- that would be a breaking
 // change.
+#[unstable(feature = "unsafe_unpin", issue = "125735")]
 impl !UnsafeUnpin for PhantomPinned {}
 
 marker_impls! {
@@ -1052,7 +1060,7 @@ marker_impls! {
 #[unstable(feature = "const_destruct", issue = "133214")]
 #[rustc_const_unstable(feature = "const_destruct", issue = "133214")]
 #[lang = "destruct"]
-#[rustc_on_unimplemented(message = "can't drop `{Self}`", append_const_msg)]
+#[diagnostic::on_unimplemented(message = "can't drop `{Self}`")]
 #[rustc_deny_explicit_impl]
 #[rustc_dyn_incompatible_trait]
 pub const trait Destruct: PointeeSized {}
@@ -1061,12 +1069,34 @@ pub const trait Destruct: PointeeSized {}
 ///
 /// The implementation of this trait is built-in and cannot be implemented
 /// for any user type.
-#[unstable(feature = "tuple_trait", issue = "none")]
+#[unstable(feature = "tuple_trait", issue = "157987")]
 #[lang = "tuple_trait"]
 #[diagnostic::on_unimplemented(message = "`{Self}` is not a tuple")]
+#[fundamental]
 #[rustc_deny_explicit_impl]
 #[rustc_dyn_incompatible_trait]
 pub trait Tuple {}
+
+// HACK(khyperia): if this is missing, the gca macro's `implied_by = "gca_adts"` emits an error
+#[unstable(feature = "gca_adts", issue = "163420")]
+#[expect(dead_code)]
+struct HackGcaAdtsFeature;
+
+/// Creates a new style directly represented const argument.
+/// ```ignore (cannot test this from within core yet)
+/// const BAR<const N: usize>: usize = gca!(N);
+/// const FOO<const N: usize>: usize = gca!(BAR::<N>);
+/// ```
+#[rustc_builtin_macro(gca)]
+// HACK: abuse implied_by, this should be enabled if gca_min_const_items or gca_adts is enabled,
+// neither one is more particularly special than the other
+#[unstable(feature = "gca_min_const_items", issue = "132980", implied_by = "gca_adts")]
+#[macro_export]
+macro_rules! gca {
+    ($($arg:tt)*) => {
+        /* compiler built-in */
+    };
+}
 
 /// A marker for types which can be used as types of `const` generic parameters.
 ///
@@ -1075,7 +1105,7 @@ pub trait Tuple {}
 /// that all fields are also `ConstParamTy`, which implies that recursively, all fields
 /// are `StructuralPartialEq`.
 #[lang = "const_param_ty"]
-#[unstable(feature = "unsized_const_params", issue = "95174")]
+#[unstable(feature = "const_param_ty_trait", issue = "95174", implied_by = "unsized_const_params")]
 #[diagnostic::on_unimplemented(message = "`{Self}` can't be used as a const parameter type")]
 #[allow(multiple_supertrait_upcastable)]
 // We name this differently than the derive macro so that the `adt_const_params` can
@@ -1085,15 +1115,19 @@ pub trait ConstParamTy_: StructuralPartialEq + Eq {}
 
 /// Derive macro generating an impl of the trait `ConstParamTy`.
 #[rustc_builtin_macro]
-#[allow_internal_unstable(unsized_const_params)]
-#[unstable(feature = "adt_const_params", issue = "95174")]
+#[allow_internal_unstable(const_param_ty_trait)]
+#[unstable(feature = "min_adt_const_params", issue = "154042", implied_by = "adt_const_params")]
 pub macro ConstParamTy($item:item) {
     /* compiler built-in */
 }
 
+// For `adt_const_params` to be recognized as a feature
+#[unstable(feature = "adt_const_params", issue = "95174")]
+const _: () = ();
+
 // FIXME(adt_const_params): handle `ty::FnDef`/`ty::Closure`
 marker_impls! {
-    #[unstable(feature = "adt_const_params", issue = "95174")]
+    #[unstable(feature = "min_adt_const_params", issue = "154042")]
     ConstParamTy_ for
         usize, u8, u16, u32, u64, u128,
         isize, i8, i16, i32, i64, i128,
@@ -1104,30 +1138,12 @@ marker_impls! {
 }
 
 marker_impls! {
-    #[unstable(feature = "unsized_const_params", issue = "95174")]
+    #[unstable(feature = "unsized_const_params", issue = "128028")]
     #[unstable_feature_bound(unsized_const_params)]
     ConstParamTy_ for
         str,
         {T: ConstParamTy_} [T],
         {T: ConstParamTy_ + ?Sized} &T,
-}
-
-/// A common trait implemented by all function pointers.
-//
-// Note that while the trait is internal and unstable it is nevertheless
-// exposed as a public bound of the stable `core::ptr::fn_addr_eq` function.
-#[unstable(
-    feature = "fn_ptr_trait",
-    issue = "none",
-    reason = "internal trait for implementing various traits for all function pointers"
-)]
-#[lang = "fn_ptr_trait"]
-#[rustc_deny_explicit_impl]
-#[rustc_dyn_incompatible_trait]
-pub trait FnPtr: Copy + Clone {
-    /// Returns the address of the function pointer.
-    #[lang = "fn_ptr_addr"]
-    fn addr(self) -> *const ();
 }
 
 /// Derive macro that makes a smart pointer usable with trait objects.
@@ -1296,7 +1312,7 @@ pub trait FnPtr: Copy + Clone {
 ///             value,
 ///         });
 ///         Self {
-///             inner: NonNull::from(Box::leak(inner)),
+///             inner: Box::into_non_null(inner),
 ///         }
 ///     }
 /// }
@@ -1338,4 +1354,112 @@ pub macro CoercePointee($item:item) {
 #[doc(hidden)]
 pub trait CoercePointeeValidated {
     /* compiler built-in */
+}
+
+/// Allows value to be reborrowed as exclusive, creating a copy of the value
+/// that disables the source for reads and writes for the lifetime of the copy.
+#[lang = "reborrow"]
+#[unstable(feature = "reborrow", issue = "145612")]
+pub trait Reborrow {
+    /* compiler built-in */
+}
+
+/// Derive macro generating an impl of the trait `Reborrow`.
+#[rustc_builtin_macro(Reborrow)]
+#[allow_internal_unstable(reborrow)]
+#[unstable(feature = "reborrow", issue = "145612")]
+pub macro Reborrow($item:item) {
+    /* compiler built-in */
+}
+
+/// Allows reborrowable value to be reborrowed as shared, creating a copy
+/// that disables the source for writes for the lifetime of the copy.
+#[lang = "coerce_shared"]
+#[unstable(feature = "reborrow", issue = "145612")]
+pub trait CoerceShared<Target: Copy>: Reborrow {
+    /* compiler built-in */
+}
+
+/// Derive macro generating an impl of the trait `CoerceShared`.
+///
+/// The shared target type must be specified with `#[coerce_shared(Target)]`.
+#[rustc_builtin_macro(CoerceShared, attributes(coerce_shared))]
+#[allow_internal_unstable(reborrow)]
+#[unstable(feature = "reborrow", issue = "145612")]
+pub macro CoerceShared($item:item) {
+    /* compiler built-in */
+}
+
+/// Marks a type as "forgettable", giving it the ability to be passed to
+/// [`mem::forget`](core::mem::forget), and other apis that may forget values.
+/// A notable example of forgetting values, though slightly less obvious than
+/// `mem::forget`, is using a value inside an `Rc`. Values inside `Rc`s or `Arc`s
+/// can end up being forgotten as the result of a reference cycle.
+///
+/// By default, all types are assumed to be `Forget`. Similar to [`Sized`], the
+/// syntax `T: ?Forget` can be used to relax this bound for some type `T`. However,
+/// `Forget` bounds are implicitly added in *all* cases unless explicitly opted out
+/// of - notably, in trait definitions and associated types. If the `forget_trait`
+/// feature is enabled, these can similarly be opted out of:
+/// ```ignore (illustrative, unsupported)
+/// #![feature(forget_trait)]
+/// use std::marker::Forget;
+///
+/// trait Foo: ?Forget {
+///     type Bar: ?Forget;
+/// }
+/// ```
+/// The explicit goal of [`mem::forget`](core::mem::forget) is not to run the destructor
+/// of a value (i.e. its implementation of [`Drop`](core::ops::Drop)).
+/// As a dual to this, since `?Forget` types cannot be forgotten, the destructors
+/// of `?Forget` types are **guaranteed to be run**.
+#[rustc_specialization_trait]
+#[rustc_coinductive]
+#[diagnostic::on_unimplemented(
+    message = "values of type `{Self}` may not be forgotten",
+    label = "value may be forgotten"
+)]
+#[lang = "forget"]
+#[unstable(feature = "forget_trait", issue = "165370")]
+pub unsafe auto trait Forget {
+    // Empty.
+}
+/// Marks a type as freely movable to another address in memory.
+///
+/// By default, all types are assumed to be `Move`. Similar to [`Sized`], the
+/// syntax `T: ?Move` can be used to relax this bound for some type `T`. However,
+/// `Move` bounds are implicitly added in *all* cases unless explicitly opted out
+/// of - notably, in trait definitions and associated types. If the `move_trait`
+/// feature is enabled, these can similarly be opted out of:
+/// ```
+/// #![allow(incomplete_features)]
+/// #![feature(move_trait)]
+/// use std::marker::Move;
+///
+/// trait Foo: ?Move {
+///     type Bar: ?Move;
+/// }
+/// ```
+#[lang = "move_trait"]
+#[rustc_specialization_trait]
+#[rustc_coinductive]
+#[diagnostic::on_unimplemented(
+    message = "values of type `{Self}` may not be movable",
+    label = "may not be movable"
+)]
+#[unstable(feature = "move_trait", issue = "149607")]
+pub unsafe auto trait Move {
+    // Empty.
+}
+
+marker_impls! {
+    #[unstable(feature = "move_trait", issue = "149607")]
+    unsafe Move for
+        {T: PointeeSized + ?Move} *const T,
+        {T: PointeeSized + ?Move} *mut T,
+        {T: PointeeSized + ?Move} &T,
+        {T: PointeeSized + ?Move} &mut T,
+        {T: PointeeSized + ?Move} PhantomData<T>,
+        {T: PointeeSized + ?Move} pattern_type!(*const T is !null),
+        {T: PointeeSized + ?Move} pattern_type!(*mut T is !null),
 }

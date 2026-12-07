@@ -143,7 +143,7 @@ pub trait Error: Debug + Display {
         since = "1.33.0",
         note = "replaced by Error::source, which can support downcasting"
     )]
-    #[allow(missing_docs)]
+    /// Replaced by [`Error::source`].
     fn cause(&self) -> Option<&dyn Error> {
         self.source()
     }
@@ -268,8 +268,14 @@ mod private {
     pub struct Internal;
 }
 
-#[unstable(feature = "never_type", issue = "35121")]
+#[stable(feature = "never_type", since = "1.100.0")]
 impl Error for ! {}
+
+#[unstable(feature = "error_type_id_internal", issue = "none")]
+#[doc(hidden)]
+pub fn error_type_id<E: ?Sized + Error + 'static>(err: &E) -> TypeId {
+    E::type_id(err, private::Internal)
+}
 
 // Copied from `any.rs`.
 impl dyn Error + 'static {
@@ -281,7 +287,7 @@ impl dyn Error + 'static {
         let t = TypeId::of::<T>();
 
         // Get `TypeId` of the type in the trait object (`self`).
-        let concrete = self.type_id(private::Internal);
+        let concrete = error_type_id::<Self>(self);
 
         // Compare both `TypeId`s on equality.
         t == concrete
@@ -494,7 +500,7 @@ where
 /// `Request` supports generic, type-driven access to data. Its use is currently restricted to the
 /// standard library in cases where trait authors wish to allow trait implementors to share generic
 /// information across trait boundaries. The motivating and prototypical use case is
-/// `core::error::Error` which would otherwise require a method per concrete type (eg.
+/// `core::error::Error` which would otherwise require a method per concrete type (e.g.
 /// `std::backtrace::Backtrace` instance that implementors want to expose to users).
 ///
 /// # Data flow
@@ -502,29 +508,29 @@ where
 /// To describe the intended data flow for Request objects, let's consider two conceptual users
 /// separated by API boundaries:
 ///
-/// * Consumer - the consumer requests objects using a Request instance; eg a crate that offers
+/// * Consumer - the consumer requests objects using a Request instance; e.g. a crate that offers
 ///   fancy `Error`/`Result` reporting to users wants to request a Backtrace from a given `dyn Error`.
 ///
-/// * Producer - the producer provides objects when requested via Request; eg. a library with an
+/// * Producer - the producer provides objects when requested via Request; e.g. a library with an
 ///   an `Error` implementation that automatically captures backtraces at the time instances are
 ///   created.
 ///
-/// The consumer only needs to know where to submit their request and are expected to handle the
+/// The consumer only needs to know where to submit their request and is expected to handle the
 /// request not being fulfilled by the use of `Option<T>` in the responses offered by the producer.
 ///
 /// * A Producer initializes the value of one of its fields of a specific type. (or is otherwise
-///   prepared to generate a value requested). eg, `backtrace::Backtrace` or
-///   `std::backtrace::Backtrace`
+///   prepared to generate a value requested). e.g., `backtrace::Backtrace` or
+///   `std::backtrace::Backtrace`.
 /// * A Consumer requests an object of a specific type (say `std::backtrace::Backtrace`). In the
 ///   case of a `dyn Error` trait object (the Producer), there are functions called `request_ref` and
 ///   `request_value` to simplify obtaining an `Option<T>` for a given type.
 /// * The Producer, when requested, populates the given Request object which is given as a mutable
 ///   reference.
 /// * The Consumer extracts a value or reference to the requested type from the `Request` object
-///   wrapped in an `Option<T>`; in the case of `dyn Error` the aforementioned `request_ref` and `
-///   request_value` methods mean that `dyn Error` users don't have to deal with the `Request` type at
+///   wrapped in an `Option<T>`; in the case of `dyn Error` the aforementioned `request_ref` and
+///   `request_value` methods mean that `dyn Error` users don't have to deal with the `Request` type at
 ///   all (but `Error` implementors do). The `None` case of the `Option` suggests only that the
-///   Producer cannot currently offer an instance of the requested type, not it can't or never will.
+///   Producer cannot currently offer an instance of the requested type, not that it can't or never will.
 ///
 /// # Examples
 ///

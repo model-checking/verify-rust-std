@@ -2,7 +2,7 @@ use core::clone::TrivialClone;
 use core::iter::TrustedLen;
 #[cfg(kani)]
 use core::kani;
-use core::slice::{self};
+use core::slice;
 
 use super::{IntoIter, Vec};
 use crate::alloc::Allocator;
@@ -31,11 +31,12 @@ where
 }
 
 impl<T, A1: Allocator, A2: Allocator> SpecExtend<T, IntoIter<T, A2>> for Vec<T, A1> {
-    fn spec_extend(&mut self, mut iterator: IntoIter<T, A2>) {
+    fn spec_extend(&mut self, iterator: IntoIter<T, A2>) {
+        // ignore-tidy-undocumented-unsafe
         unsafe {
             self.append_elements(iterator.as_slice() as _);
         }
-        iterator.forget_remaining_elements();
+        iterator.forget_remaining_elements_and_dealloc();
     }
 }
 
@@ -55,6 +56,7 @@ where
 {
     fn spec_extend(&mut self, iterator: slice::Iter<'a, T>) {
         let slice = iterator.as_slice();
+        // ignore-tidy-undocumented-unsafe
         unsafe { self.append_elements(slice) };
     }
 }

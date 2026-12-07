@@ -1,6 +1,9 @@
 //! `core_arch`
 
 #![allow(unknown_lints, unnecessary_transmutes)]
+// Allow these FCW: anyone soundly using the intrinsics has to enable
+// the target feature, and that will generate a warning for them.
+#![allow(aarch64_softfloat_neon, x86_softfloat_sse)]
 
 #[macro_use]
 mod macros;
@@ -305,9 +308,11 @@ pub mod arch {
     /// See the [module documentation](../index.html) for more details.
     #[cfg(any(target_arch = "loongarch64", doc))]
     #[doc(cfg(target_arch = "loongarch64"))]
-    #[unstable(feature = "stdarch_loongarch", issue = "117427")]
+    #[stable(feature = "stdarch_loongarch64", since = "1.101.0")]
     pub mod loongarch64 {
+        #[stable(feature = "stdarch_loongarch64", since = "1.101.0")]
         pub use crate::core_arch::loongarch_shared::*;
+        #[stable(feature = "stdarch_loongarch64", since = "1.101.0")]
         pub use crate::core_arch::loongarch64::*;
     }
 
@@ -319,6 +324,19 @@ pub mod arch {
     #[unstable(feature = "stdarch_s390x", issue = "135681")]
     pub mod s390x {
         pub use crate::core_arch::s390x::*;
+    }
+
+    /// Platform-specific intrinsics for the `hexagon` platform.
+    ///
+    /// This module provides intrinsics for the Qualcomm Hexagon DSP architecture,
+    /// including the Hexagon Vector Extensions (HVX).
+    ///
+    /// See the [module documentation](../index.html) for more details.
+    #[cfg(any(target_arch = "hexagon", doc))]
+    #[doc(cfg(target_arch = "hexagon"))]
+    #[unstable(feature = "stdarch_hexagon", issue = "151523")]
+    pub mod hexagon {
+        pub use crate::core_arch::hexagon::*;
     }
 }
 
@@ -379,3 +397,7 @@ mod loongarch64;
 #[cfg(any(target_arch = "s390x", doc))]
 #[doc(cfg(target_arch = "s390x"))]
 mod s390x;
+
+#[cfg(any(target_arch = "hexagon", doc))]
+#[doc(cfg(target_arch = "hexagon"))]
+mod hexagon;
