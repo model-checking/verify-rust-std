@@ -173,16 +173,20 @@ mod spec_from_elem;
 #[unstable(feature = "kani", issue = "none")]
 mod verify_ch23;
 
-/// Kani-only: partial check of documented `Vec` raw-parts layout invariants (see module docs).
-/// Checks `length <= capacity`, non-null and alignment of `ptr`, `Layout::array::<T>(capacity)`
-/// fitting within `isize::MAX` bytes, `can_write`, base-offset-0 (rejecting interior pointers
-/// via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte extent of at least
-/// `capacity * size_of::<T>()` (permitting legal over-allocated custom-allocator blocks).
-/// Remaining caller safety obligations NOT machine-checked by this predicate (due to Kani/CBMC
-/// limitations) remain documented caller preconditions: (1) `ptr` was allocated via the matching
-/// `Allocator` instance, (2) `ptr` was allocated with `T`'s exact alignment and a fitting layout
-/// (`requested_size <= capacity * size_of::<T>() <= actual_size`), and (3) the first `length`
-/// elements are initialized to valid values of `T`.
+/// Kani-only: check of expressible documented `Vec` raw-parts safety invariants
+/// (see module docs). Checks `length <= capacity`, non-null and alignment of `ptr`,
+/// `Layout::array::<T>(capacity)` fitting within `isize::MAX` bytes,
+/// `ub_checks::can_write` across `0..capacity`, `ub_checks::can_dereference`
+/// across the initialized prefix `0..length` (enforcing initialization/validity
+/// when `-Z uninit-checks` / `-Z valid-value-checks` are enabled; CI `run-kani.sh`
+/// omits both flags under pinned Kani 0.68), base-offset-0 (rejecting interior
+/// pointers via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte extent of
+/// at least `capacity * size_of::<T>()` (permitting legal over-allocated
+/// custom-allocator blocks). Remaining caller safety obligations NOT expressible
+/// in Kani/CBMC remain documented caller preconditions: (1) `ptr` was allocated
+/// via the matching `Allocator` instance, and (2) `ptr` was allocated with `T`'s
+/// exact alignment and a fitting layout
+/// (`requested_size <= capacity * size_of::<T>() <= actual_size`).
 #[cfg(kani)]
 fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
     length <= capacity
@@ -190,6 +194,7 @@ fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
         && ptr.is_aligned()
         && (T::IS_ZST || crate::alloc::Layout::array::<T>(capacity).is_ok())
         && ub_checks::can_write(ptr::slice_from_raw_parts_mut(ptr, capacity))
+        && ub_checks::can_dereference(ptr::slice_from_raw_parts(ptr as *const T, length))
         && (T::IS_ZST
             || capacity == 0
             || (kani::mem::is_inbounds(ptr::slice_from_raw_parts(
@@ -2194,6 +2199,7 @@ impl<T, A: Allocator> Vec<T, A> {
     )]
     #[cfg_attr(kani, kani::modifies(&self.len))]
     #[ensures(|_| self.len() == new_len)]
+    #[ensures(|_| self.capacity() == old(self.capacity()) && self.as_ptr() == old(self.as_ptr()))]
     pub const unsafe fn set_len(&mut self, new_len: usize) {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
@@ -3495,7 +3501,13 @@ impl<T, A: Allocator> Vec<T, A> {
     ///
     /// This method provides unique access to all vec parts at once in `extend_from_within`.
     #[requires(self.len <= self.buf.capacity())]
+    #[requires(ub_checks::can_dereference(ptr::slice_from_raw_parts(self.as_ptr(), self.len)))]
+    #[requires(ub_checks::can_write(ptr::slice_from_raw_parts_mut(
+        self.as_ptr().cast_mut(),
+        self.buf.capacity(),
+    )))]
     #[ensures(|result| result.0.len() == *result.2 && result.0.len() + result.1.len() == old(self.capacity()))]
+    #[ensures(|result| result.0.as_ptr() == old(self.as_ptr()) && result.1.as_ptr() as *const T == old(self.as_ptr()).wrapping_add(old(self.len())))]
     const unsafe fn split_at_spare_mut_with_len(
         &mut self,
     ) -> (&mut [T], &mut [MaybeUninit<T>], &mut usize) {

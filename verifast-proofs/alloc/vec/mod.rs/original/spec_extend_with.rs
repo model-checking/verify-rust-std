@@ -85,7 +85,21 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // We use an incrementing index here instead of incrementing pointer because the former
         // has been observed to have less register pressure in the loop initialization.
         // https://llvm.org/docs/Vectorizers.html#inductions
-        #[cfg_attr(kani, kani::loop_invariant(i <= n))]
+        #[cfg_attr(
+            kani,
+            kani::loop_invariant(
+                i <= n
+                    && (mem::size_of::<T>() == 0
+                        || unsafe { crate::vec::verify_ch23::EW_ACTIVE != 1 }
+                        || unsafe { crate::vec::verify_ch23::EW_TARGET >= i }
+                        || unsafe {
+                            *((ptr.wrapping_add(crate::vec::verify_ch23::EW_TARGET) as *const u8)
+                                .wrapping_add(crate::vec::verify_ch23::EW_BYTE_OFF))
+                                == *(((&raw const value) as *const u8)
+                                    .wrapping_add(crate::vec::verify_ch23::EW_BYTE_OFF))
+                        })
+            )
+        )]
         #[cfg_attr(kani, kani::loop_modifies(&i, ptr::slice_from_raw_parts_mut(ptr, n)))]
         while i < n {
             // SAFETY: `TrivialClone` indicates that copying `value` is equivalent to

@@ -1,19 +1,54 @@
 //! Unbounded Kani verification harnesses for Challenge 23 (`Vec` part 1,
 //! `library/alloc/src/vec/mod.rs`).
 //!
-//! All harnesses allocate symbolic capacities up to the CBMC object-model bound
-//! (`MAX_ALLOCATION_BYTES = (1 << 51) - 1` under `--object-bits 12`) with zero
-//! `#[kani::unwind]` annotations on data loops, and instantiate targets across
-//! representative element types (`u8`, `OverAligned`, `()`, `DropTracker`,
-//! `NonZero<u8>`, plus `LargeElem`, `PaddedNiche`, `(char, u8)`, `NonPow2`,
-//! and `AlignedZst` per issue #734). The four polymorphic user-callback /
-//! arbitrary-`Drop` loops (`Vec::extend_desugared`, the default `T: Clone` impl
-//! of `SpecExtendWith::spec_extend_with` with `SetLenOnDrop`, `Vec::retain_mut`,
-//! and `Vec::dedup_by` / `dedup_tail`) are verified unboundedly for arbitrary
-//! generic `T`, arbitrary `Iterator` / stateful `FnMut`, and arbitrary `Drop` in
-//! the unified real-`alloc` VeriFast 26.10 crate at
-//! `verifast-proofs/alloc/vec/mod.rs/` (with zero `kani::loop_modifies`
-//! annotations in `library/alloc/src/vec/mod.rs`).
+//! All Challenge 23 harnesses allocate symbolic capacities up to the CBMC
+//! object-model bound (`MAX_ALLOCATION_BYTES = (1 << 51) - 1` under
+//! `--object-bits 12`) with zero `#[kani::unwind]` annotations on data loops.
+//!
+//! ## Generic-`T` Option A Coverage Argument (Issue `#734`)
+//! Every one of the 33 Kani-verified Challenge 23 functions is written generically
+//! over `T: Elem` and instantiated over the complete mandatory coverage set:
+//! - `()` (ZST, align 1): exercises `T::IS_ZST`, `capacity() == usize::MAX`,
+//!   zero-byte allocations, and ZST length/overflow arithmetic.
+//! - `u8` (1-byte `Copy`, align 1): exercises `RawVecInner::min_non_zero_cap`
+//!   branch `size == 1` (`MIN_NON_ZERO_CAP == 8`) and baseline bounds.
+//! - `OverAligned` (`#[repr(align(16))]`, size 16, 15B padding): exercises
+//!   alignment > 1, padding, and `min_non_zero_cap` branch `1 < size <= 1024`
+//!   (`MIN_NON_ZERO_CAP == 4`).
+//! - `LargeElem` (`#[repr(align(2048))]`, size 2048 > 1 KiB, 2047B padding):
+//!   exercises `RawVecInner::min_non_zero_cap` branch `size > 1024`
+//!   (`MIN_NON_ZERO_CAP == 1`, the `#734` counterexample) and large stride/align.
+//! - `DropTracker` (non-`Copy` `Drop` with side effect `DROPS += 1`): exercises
+//!   `mem::needs_drop::<T>()`, drop counts, and non-`TrivialClone` specialization
+//!   (`extend_with` in Kani covers `T: TrivialClone` only; its default `T: Clone`
+//!   path with arbitrary `Drop` is verified polymorphically in VeriFast 26.10).
+//! - `NonZero<u8>` (1-byte niche): exercises non-zero validity invariants.
+//! Additional edge-case instantiations (`PaddedNiche`, `(char, u8)`, `NonPow2`,
+//! `AlignedZst`) exercise interior/trailing padding + niches, non-power-of-two
+//! strides, and over-aligned ZSTs.
+//!
+//! ## Const-Generic `N` Coverage Argument (`into_flattened`, `try_from`)
+//! Neither `Vec::into_flattened` nor `TryFrom<Vec<T, A>> for [T; N]` loops over
+//! `N`: `into_flattened` performs a single `checked_mul`/`unchecked_mul` of
+//! `len`/`cap` by `N` (branching only on `T::IS_ZST` and `N == 0`, which makes
+//! `[T; 0]` a ZST), and `try_from` checks `vec.len() != N`, calls `set_len(0)`,
+//! and performs one `ptr::read::<[T; N]>`. Both are instantiated across
+//! `N ∈ {0, 1, 3, 4097}` (zero, unit, small non-power-of-two, and large prime
+//! `> 4096`) as well as `[LargeElem; 3]` (`size = 6144 > 1 KiB`), with symbolic
+//! `Vec` lengths/capacities up to `MAX_ALLOCATION_BYTES`.
+//!
+//! ## Polymorphic VeriFast 26.10 Proofs
+//! The four polymorphic user-callback / arbitrary-`Drop` loops
+//! (`Vec::extend_desugared`, default `SpecExtendWith::spec_extend_with<T: Clone>`
+//! with `SetLenOnDrop`, `Vec::retain_mut`, and `Vec::dedup_by` / `dedup_tail`)
+//! are verified unboundedly for arbitrary generic `T`, arbitrary `Iterator` /
+//! stateful `FnMut`, arbitrary `Drop`, and arbitrary `A: Allocator` in
+//! `verifast-proofs/alloc/vec/mod.rs/`.
+//!
+//! ## Bounded Stub-Refinement Evidence
+//! `mod stub_refinement` at the end of this file validates each verification stub
+//! against the real standard-library code on small lengths (zero `#[kani::unwind]`);
+//! those harnesses are explicitly excluded from the unbounded challenge count.
 
 use core::alloc::{AllocError, Allocator, Layout};
 use core::clone::TrivialClone;
@@ -104,6 +139,143 @@ fn reset_drops() {
 
 fn drops() -> usize {
     unsafe { DROPS }
+}
+
+/// Non-zero sentinel for `SpecExtendWith<T: TrivialClone>` universal target-slot
+/// witness (`EW_ACTIVE == 1` enables the invariant check inside `spec_extend_with`).
+/// Distinct non-zero sentinels avoid CBMC's zero-byte static aliasing bug (`kani#5088`).
+pub(super) static mut EW_ACTIVE: u8 = 0x5A;
+pub(super) static mut EW_TARGET: usize = 0x5A5A_5A5A_5A5A_5A62;
+pub(super) static mut EW_BYTE_OFF: usize = 0x5A5A_5A5A_5A5A_5A63;
+
+// ============================================================================
+// Hardened `#[kani::should_panic]` exact-guard verification helpers (#758 bar)
+// ============================================================================
+//
+// In Kani, plain `#[kani::should_panic]` succeeds if *any* panic (including a
+// `ub_checks::assert_unsafe_precondition!` or `debug_assert!` masking UB, or a
+// setup panic) is reachable on *some* path, even if other invalid inputs return
+// normally. Every `#[kani::should_panic]` harness in this module therefore:
+// 1. Stubs `core::panicking::panic_nounwind_fmt` and `panic_nounwind` to fail
+//    via `kani::assert(false, ...)` (`PropertyClass::Assertion`, which fails
+//    verification even under `should_panic`), so `ub_checks` can never mask UB.
+// 2. Stubs `panic` / `panic_fmt` / `panic_display` so ONLY the exact expected
+//    guard message passes (asserting the exact literal/prefix via `kani::assert`,
+//    recording a reachability `kani::cover`, and aborting via
+//    `core::intrinsics::abort_immediate()` which emits `PropertyClass::Panic`).
+//    Any other panic (wrong guard, `debug_assert!`, or fixture setup) fails.
+// 3. Places `kani::assert(false, ...)` (`PropertyClass::Assertion`) immediately
+//    after the target call so EVERY invalid input path must panic (zero normal
+//    return escape paths, catching off-by-one guard weakenings).
+
+/// Captures only the first static literal piece passed to `core::fmt::write`
+/// and returns `Err` immediately before any dynamic argument is formatted
+/// (zero formatting loops, zero `#[kani::unwind]`).
+struct ExpectedPrefixMatcher {
+    a: &'static str,
+    b: &'static str,
+    c: &'static str,
+    matched_idx: u8,
+}
+
+impl ExpectedPrefixMatcher {
+    fn new(a: &'static str, b: &'static str, c: &'static str) -> Self {
+        Self { a, b, c, matched_idx: 0 }
+    }
+}
+
+impl core::fmt::Write for ExpectedPrefixMatcher {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        if s == self.a {
+            self.matched_idx = 1;
+        } else if !self.b.is_empty() && s == self.b {
+            self.matched_idx = 2;
+        } else if !self.c.is_empty() && s == self.c {
+            self.matched_idx = 3;
+        }
+        Err(core::fmt::Error)
+    }
+}
+
+fn reject_ub_precondition_panic(_fmt: core::fmt::Arguments<'_>, _force_no_backtrace: bool) -> ! {
+    kani::assert(false, "unexpected ub_checks/nounwind panic fired instead of expected guard");
+    core::intrinsics::abort_immediate()
+}
+
+fn reject_nounwind_str_panic(_expr: &'static str) -> ! {
+    kani::assert(false, "unexpected panic_nounwind fired instead of expected guard");
+    core::intrinsics::abort_immediate()
+}
+
+fn reject_unexpected_panic_str(_expr: &'static str) -> ! {
+    kani::assert(false, "unexpected unformatted panic fired instead of expected guard");
+    core::intrinsics::abort_immediate()
+}
+
+fn reject_unexpected_panic_fmt(_fmt: core::fmt::Arguments<'_>) -> ! {
+    kani::assert(false, "unexpected formatted panic fired instead of expected guard");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_capacity_overflow_panic(expr: &'static str) -> ! {
+    kani::assert(expr == "capacity overflow", "expected exact \"capacity overflow\" panic");
+    kani::cover(true, "reached exact capacity overflow panic");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_into_flattened_overflow_panic(x: &&str) -> ! {
+    kani::assert(
+        *x == "the product of vec len and N shouldn't overflow",
+        "expected exact into_flattened overflow message",
+    );
+    kani::cover(true, "reached exact into_flattened overflow panic");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_swap_remove_oob_panic(fmt: core::fmt::Arguments<'_>) -> ! {
+    let mut m = ExpectedPrefixMatcher::new("swap_remove index (is ", "", "");
+    let _ = core::fmt::write(&mut m, fmt);
+    kani::assert(m.matched_idx == 1, "expected exact swap_remove out-of-bounds panic");
+    kani::cover(true, "reached exact swap_remove out-of-bounds panic");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_insert_oob_panic(fmt: core::fmt::Arguments<'_>) -> ! {
+    let mut m = ExpectedPrefixMatcher::new("insertion index (is ", "", "");
+    let _ = core::fmt::write(&mut m, fmt);
+    kani::assert(m.matched_idx == 1, "expected exact insert out-of-bounds panic");
+    kani::cover(true, "reached exact insert out-of-bounds panic");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_remove_oob_panic(fmt: core::fmt::Arguments<'_>) -> ! {
+    let mut m = ExpectedPrefixMatcher::new("removal index (is ", "", "");
+    let _ = core::fmt::write(&mut m, fmt);
+    kani::assert(m.matched_idx == 1, "expected exact remove out-of-bounds panic");
+    kani::cover(true, "reached exact remove out-of-bounds panic");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_split_off_oob_panic(fmt: core::fmt::Arguments<'_>) -> ! {
+    let mut m = ExpectedPrefixMatcher::new("`at` split index (is ", "", "");
+    let _ = core::fmt::write(&mut m, fmt);
+    kani::assert(m.matched_idx == 1, "expected exact split_off out-of-bounds panic");
+    kani::cover(true, "reached exact split_off out-of-bounds panic");
+    core::intrinsics::abort_immediate()
+}
+
+fn expect_slice_range_panic(fmt: core::fmt::Arguments<'_>) -> ! {
+    let mut m = ExpectedPrefixMatcher::new(
+        "range start index ",
+        "range end index ",
+        "slice index starts at ",
+    );
+    let _ = core::fmt::write(&mut m, fmt);
+    kani::assert(m.matched_idx != 0, "expected exact slice::range invalid-range panic");
+    kani::cover(m.matched_idx == 1, "reached exact slice::range start-out-of-range panic");
+    kani::cover(m.matched_idx == 2, "reached exact slice::range end-out-of-range panic");
+    kani::cover(m.matched_idx == 3, "reached exact slice::range start-greater-than-end panic");
+    core::intrinsics::abort_immediate()
 }
 
 /// Number of `DropAlloc` instances dropped so far.
@@ -662,6 +834,12 @@ fn check_from_raw_parts_aligned_zst() {
     verify_from_raw_parts::<AlignedZst, true>();
 }
 
+#[kani::proof_for_contract(Vec::<LargeElem>::from_raw_parts)]
+#[kani::solver(minisat)]
+fn check_from_raw_parts_large() {
+    verify_from_raw_parts::<LargeElem, true>();
+}
+
 // ============================================================================
 // 2. Vec::from_parts (Challenge 23: Vec::from_nonnull)
 // ============================================================================
@@ -727,6 +905,11 @@ fn check_from_parts_nonzero() {
     verify_from_parts::<NonZero<u8>>();
 }
 
+#[kani::proof_for_contract(Vec::<LargeElem>::from_parts)]
+fn check_from_parts_large() {
+    verify_from_parts::<LargeElem>();
+}
+
 // ============================================================================
 // 3. Vec::from_parts_in (Challenge 23: Vec::from_nonnull_in)
 // ============================================================================
@@ -790,6 +973,11 @@ fn check_from_parts_in_drop_tracker() {
 #[kani::proof_for_contract(Vec::<NonZero<u8>, Global>::from_parts_in)]
 fn check_from_parts_in_nonzero() {
     verify_from_parts_in_global::<NonZero<u8>>();
+}
+
+#[kani::proof_for_contract(Vec::<LargeElem, Global>::from_parts_in)]
+fn check_from_parts_in_large() {
+    verify_from_parts_in_global::<LargeElem>();
 }
 
 #[kani::proof_for_contract(Vec::<u8, DropAlloc>::from_parts_in)]
@@ -936,6 +1124,11 @@ fn check_into_raw_parts_with_allocator_nonzero() {
 }
 
 #[kani::proof]
+fn check_into_raw_parts_with_allocator_large() {
+    verify_into_raw_parts_with_allocator_global::<LargeElem>();
+}
+
+#[kani::proof]
 fn check_into_raw_parts_with_allocator_drop_alloc() {
     let tag_val: NonZero<u8> = kani::any();
     let fill = any_tag();
@@ -1008,7 +1201,7 @@ fn verify_set_len<T: Elem>() {
     kani::cover(small && new_len == old_len && old_len > 0, "set_len unchanged nonzero");
     kani::cover(small && new_len > old_len, "set_len grows into initialized spare capacity");
     kani::cover(small && new_len == actual_cap && actual_cap > 0, "set_len fills full capacity");
-    kani::cover(small && new_len > 4096, "set_len deep length > 4096");
+    kani::cover(small && new_len > deep_min::<T>(), "set_len deep length");
 
     release_vec_buffer(v);
 }
@@ -1038,6 +1231,11 @@ fn check_set_len_nonzero() {
     verify_set_len::<NonZero<u8>>();
 }
 
+#[kani::proof_for_contract(Vec::<LargeElem, Global>::set_len)]
+fn check_set_len_large() {
+    verify_set_len::<LargeElem>();
+}
+
 // ============================================================================
 // 6. Vec::deref
 // ============================================================================
@@ -1065,7 +1263,7 @@ fn verify_deref<T: Elem>() {
             if !T::IS_ZST {
                 assert!(slice[j].tag() == fill);
             }
-            kani::cover(small && j > 4096, "deep slice index deref");
+            kani::cover(small && j > deep_min::<T>(), "deep slice index deref");
         }
     }
     cover_vec_regimes::<T>(expected_len, expected_cap, small);
@@ -1096,6 +1294,11 @@ fn check_deref_drop_tracker() {
 #[kani::proof]
 fn check_deref_nonzero() {
     verify_deref::<NonZero<u8>>();
+}
+
+#[kani::proof]
+fn check_deref_large() {
+    verify_deref::<LargeElem>();
 }
 
 // ============================================================================
@@ -1131,7 +1334,7 @@ fn verify_deref_mut<T: Elem>() {
                 if !T::IS_ZST {
                     assert!(slice[j].tag() == fill);
                 }
-                kani::cover(small && j > 4096, "deep slice index deref_mut");
+                kani::cover(small && j > deep_min::<T>(), "deep slice index deref_mut");
             }
         }
     }
@@ -1170,6 +1373,11 @@ fn check_deref_mut_nonzero() {
     verify_deref_mut::<NonZero<u8>>();
 }
 
+#[kani::proof]
+fn check_deref_mut_large() {
+    verify_deref_mut::<LargeElem>();
+}
+
 // ============================================================================
 // 8. Vec::spare_capacity_mut
 // ============================================================================
@@ -1197,7 +1405,7 @@ fn verify_spare_capacity_mut<T: Elem>() {
             if !T::IS_ZST {
                 assert!(unsafe { spare[s_idx].assume_init_ref().tag() } == spare_val);
             }
-            kani::cover(small && s_idx > 4096, "deep spare index written");
+            kani::cover(small && s_idx > deep_min::<T>(), "deep spare index written");
         }
     }
     assert!(drops() == 0);
@@ -1234,6 +1442,11 @@ fn check_spare_capacity_mut_nonzero() {
     verify_spare_capacity_mut::<NonZero<u8>>();
 }
 
+#[kani::proof]
+fn check_spare_capacity_mut_large() {
+    verify_spare_capacity_mut::<LargeElem>();
+}
+
 // ============================================================================
 // 9. Vec::split_at_spare_mut
 // ============================================================================
@@ -1263,7 +1476,7 @@ fn verify_split_at_spare_mut<T: Elem>() {
             if !T::IS_ZST {
                 assert!(unsafe { spare[s_idx].assume_init_ref().tag() } == spare_val);
             }
-            kani::cover(small && s_idx > 4096, "deep spare index written");
+            kani::cover(small && s_idx > deep_min::<T>(), "deep spare index written");
         }
         if expected_len > 0 {
             if !T::IS_ZST {
@@ -1273,7 +1486,10 @@ fn verify_split_at_spare_mut<T: Elem>() {
                 if !T::IS_ZST {
                     assert!(init[j].tag() == fill);
                 }
-                kani::cover(small && j > 4096, "deep init index verified after spare write");
+                kani::cover(
+                    small && j > deep_min::<T>(),
+                    "deep init index verified after spare write",
+                );
             }
         }
     }
@@ -1308,6 +1524,11 @@ fn check_split_at_spare_mut_drop_tracker() {
 #[kani::proof]
 fn check_split_at_spare_mut_nonzero() {
     verify_split_at_spare_mut::<NonZero<u8>>();
+}
+
+#[kani::proof]
+fn check_split_at_spare_mut_large() {
+    verify_split_at_spare_mut::<LargeElem>();
 }
 
 // ============================================================================
@@ -1346,7 +1567,7 @@ fn verify_split_at_spare_mut_with_len<T: Elem, const UP: bool>() {
             }
             *len_ref += 1;
             grew = true;
-            kani::cover(small && s_idx > 4096, "deep spare index written");
+            kani::cover(small && s_idx > deep_min::<T>(), "deep spare index written");
         }
         if expected_len > 0 {
             if !T::IS_ZST {
@@ -1356,7 +1577,7 @@ fn verify_split_at_spare_mut_with_len<T: Elem, const UP: bool>() {
                 if !T::IS_ZST {
                     assert!(init[j].tag() == fill);
                 }
-                kani::cover(small && j > 4096, "deep init index verified");
+                kani::cover(small && j > deep_min::<T>(), "deep init index verified");
             }
         }
     }
@@ -1397,6 +1618,12 @@ fn check_split_at_spare_mut_with_len_nonzero() {
     verify_split_at_spare_mut_with_len::<NonZero<u8>, false>();
 }
 
+#[kani::proof_for_contract(Vec::<LargeElem, Global>::split_at_spare_mut_with_len)]
+#[kani::solver(minisat)]
+fn check_split_at_spare_mut_with_len_large() {
+    verify_split_at_spare_mut_with_len::<LargeElem, true>();
+}
+
 // ============================================================================
 // 11. Vec::push_within_capacity and Vec::push
 // ============================================================================
@@ -1420,7 +1647,10 @@ fn verify_push_within_capacity<T: Elem>() {
             if !T::IS_ZST {
                 assert!(r.tag() == new_val);
             }
-            kani::cover(small && old_len > 4096, "push_within_capacity Ok at deep position");
+            kani::cover(
+                small && old_len > deep_min::<T>(),
+                "push_within_capacity Ok at deep position",
+            );
         }
         Err(e) => {
             assert!(full);
@@ -1471,6 +1701,11 @@ fn check_push_within_capacity_drop_tracker() {
 #[kani::proof]
 fn check_push_within_capacity_nonzero() {
     verify_push_within_capacity::<NonZero<u8>>();
+}
+
+#[kani::proof]
+fn check_push_within_capacity_large() {
+    verify_push_within_capacity::<LargeElem>();
 }
 
 fn verify_sized_push<T: Elem, const UP: bool>() {
@@ -1582,13 +1817,25 @@ fn check_push_nonpow2() {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
+fn check_push_large() {
+    verify_sized_push::<LargeElem, true>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_push_zst_capacity_overflow() {
     // All `()` elements exist without any backing storage.
     let mut v = Vec::new();
     v.len = usize::MAX;
     kani::cover(v.len() == usize::MAX, "push would overflow ZST length");
     v.push(());
+    kani::assert(false, "push must panic on ZST capacity overflow");
 }
 
 // ============================================================================
@@ -1620,7 +1867,7 @@ fn verify_pop<T: Elem>() {
             }
             drop(x);
             assert!(drops() == usize::from(mem::needs_drop::<T>()));
-            kani::cover(small && old_len > 4096, "pop from deep position");
+            kani::cover(small && old_len > deep_min::<T>(), "pop from deep position");
         }
         None => {
             assert!(old_len == 0);
@@ -1666,6 +1913,11 @@ fn check_pop_drop_tracker() {
 #[kani::proof]
 fn check_pop_nonzero() {
     verify_pop::<NonZero<u8>>();
+}
+
+#[kani::proof]
+fn check_pop_large() {
+    verify_pop::<LargeElem>();
 }
 
 // ============================================================================
@@ -1719,7 +1971,7 @@ fn verify_swap_remove<T: Elem, const UP: bool>() {
     kani::cover(small && index == last, "swap_remove last element");
     kani::cover(small && index < last, "swap_remove moves last into hole");
     kani::cover(small && index < last && k < last && k != index, "retained element checked");
-    kani::cover(small && index > 4096, "swap_remove deep index");
+    kani::cover(small && index > deep_min::<T>(), "swap_remove deep index");
     kani::cover(small && old_len == 1, "swap_remove only element");
     kani::cover(small && old_len < old_cap, "swap_remove partially filled");
     kani::cover(small && old_len == old_cap, "swap_remove full buffer");
@@ -1754,7 +2006,17 @@ fn check_swap_remove_nonzero() {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+fn check_swap_remove_large() {
+    verify_swap_remove::<LargeElem, true>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_swap_remove_oob_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_swap_remove_out_of_bounds() {
     let (mut v, _, _) = any_vec_in::<u8, Global>(MAX_ALLOCATION_BYTES, 1, 2, Global);
     let index = kani::any_where(|&i: &usize| i >= v.len());
@@ -1764,6 +2026,7 @@ fn check_swap_remove_out_of_bounds() {
         "out-of-bounds swap_remove after a deep initialized prefix",
     );
     let _ = v.swap_remove(index);
+    kani::assert(false, "swap_remove must panic for every index >= len");
 }
 
 // ============================================================================
@@ -1824,6 +2087,11 @@ fn check_leak_drop_tracker() {
 #[kani::proof]
 fn check_leak_nonzero() {
     verify_leak::<NonZero<u8>>();
+}
+
+#[kani::proof]
+fn check_leak_large() {
+    verify_leak::<LargeElem>();
 }
 
 // ============================================================================
@@ -1942,6 +2210,10 @@ fn check_insert_char_u8() {
 
 #[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_insert_oob_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_insert_out_of_bounds() {
     let (mut v, _, _) = any_vec_in::<u8, Global>(MAX_ALLOCATION_BYTES, 1, 2, Global);
     let index = kani::any_where(|&i: &usize| i > v.len());
@@ -1951,10 +2223,15 @@ fn check_insert_out_of_bounds() {
         "out-of-bounds insert right past deep initialized prefix",
     );
     v.insert(index, 7);
+    kani::assert(false, "insert must panic for every index > len");
 }
 
 #[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_insert_zst_capacity_overflow() {
     let mut v = Vec::new();
     v.len = usize::MAX;
@@ -1962,6 +2239,7 @@ fn check_insert_zst_capacity_overflow() {
     kani::cover(index == usize::MAX, "insert at end would overflow ZST length");
     kani::cover(index == 0, "insert at front would overflow ZST length");
     v.insert(index, ());
+    kani::assert(false, "insert must panic on ZST capacity overflow");
 }
 
 // ============================================================================
@@ -2006,7 +2284,7 @@ fn verify_remove<T: Elem>() {
     kani::cover(small && old_len < old_cap, "remove from partially filled buffer");
     kani::cover(small && old_len == old_cap, "remove from full buffer");
     kani::cover(
-        small && index > 4096 && old_len - 1 - index > 4096,
+        small && index > deep_min::<T>() && old_len - 1 - index > deep_min::<T>(),
         "remove at deep index with deep shifted tail",
     );
 
@@ -2044,7 +2322,17 @@ fn check_remove_nonzero() {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+fn check_remove_large() {
+    verify_remove::<LargeElem>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_remove_oob_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_remove_out_of_bounds() {
     let (mut v, _, _) = any_vec_in::<u8, Global>(MAX_ALLOCATION_BYTES, 1, 2, Global);
     let index = kani::any_where(|&i: &usize| i >= v.len());
@@ -2054,6 +2342,7 @@ fn check_remove_out_of_bounds() {
         "out-of-bounds remove right past deep initialized prefix",
     );
     let _ = v.remove(index);
+    kani::assert(false, "remove must panic for every index >= len");
 }
 
 // ============================================================================
@@ -2141,10 +2430,13 @@ fn verify_truncate<T: Elem>(expect_drops: bool) {
     kani::cover(small && old_len > 0 && new_len == old_len, "truncate equal len no-op");
     kani::cover(small && new_len > old_len, "truncate greater len no-op");
     kani::cover(
-        small && new_len > 4096 && dropped > 4096,
+        small && new_len > deep_min::<T>() && dropped > deep_min::<T>(),
         "truncate deep surviving prefix and deep dropped tail",
     );
-    kani::cover(small && k < expected_len && k > 4096, "deep surviving element verified");
+    kani::cover(
+        small && k < expected_len && k > deep_min::<T>(),
+        "deep surviving element verified",
+    );
 
     release_vec_buffer(v);
 }
@@ -2173,6 +2465,11 @@ fn check_truncate_drop_tracker() {
 #[kani::proof]
 fn check_truncate_nonzero() {
     verify_truncate::<NonZero<u8>>(false);
+}
+
+#[kani::proof]
+fn check_truncate_large() {
+    verify_truncate::<LargeElem>(false);
 }
 
 fn verify_clear<T: Elem>(expect_drops: bool) {
@@ -2229,6 +2526,11 @@ fn check_clear_nonzero() {
     verify_clear::<NonZero<u8>>(false);
 }
 
+#[kani::proof]
+fn check_clear_large() {
+    verify_clear::<LargeElem>(false);
+}
+
 // ============================================================================
 // 19. Vec::split_off
 // ============================================================================
@@ -2283,7 +2585,10 @@ fn verify_split_off<T: Elem>() {
     kani::cover(small && at > 0 && at < old_len, "split_off in middle");
     kani::cover(small && old_len > 0 && at == old_len, "split_off empty tail");
     kani::cover(small && old_len == old_cap && old_cap > 0, "split_off full buffer");
-    kani::cover(small && at > 4096 && other_len > 4096, "split_off deep prefix and deep tail");
+    kani::cover(
+        small && at > deep_min::<T>() && other_len > deep_min::<T>(),
+        "split_off deep prefix and deep tail",
+    );
 
     release_vec_buffer(other);
     release_vec_buffer(v);
@@ -2320,7 +2625,17 @@ fn check_split_off_nonzero() {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+fn check_split_off_large() {
+    verify_split_off::<LargeElem>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_split_off_oob_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_split_off_out_of_bounds() {
     let (mut v, _, _) = any_vec_in::<u8, Global>(MAX_ALLOCATION_BYTES, 1, 2, Global);
     let at = kani::any_where(|&i: &usize| i > v.len());
@@ -2330,6 +2645,7 @@ fn check_split_off_out_of_bounds() {
         "out-of-bounds split_off right past deep initialized prefix",
     );
     let _ = v.split_off(at);
+    kani::assert(false, "split_off must panic for every at > len");
 }
 
 // ============================================================================
@@ -2459,13 +2775,27 @@ fn check_append_padded_niche() {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
+fn check_append_large() {
+    verify_append::<LargeElem>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_append_zst_capacity_overflow() {
-    let (mut v, _, _) = any_vec_in::<(), Global>(MAX_ALLOCATION_BYTES, 1, 1, Global);
-    let (mut other, _, _) = any_vec_in::<(), Global>(MAX_ALLOCATION_BYTES, 1, 1, Global);
+    let mut v: Vec<()> = Vec::new();
+    let mut other: Vec<()> = Vec::new();
+    v.len = kani::any();
+    other.len = kani::any();
     kani::assume(v.len().checked_add(other.len()).is_none());
     kani::cover(v.len() == usize::MAX && other.len() == 1, "append one past ZST length limit");
     v.append(&mut other);
+    kani::assert(false, "append must panic on ZST capacity overflow");
 }
 
 fn verify_append_elements<T: Elem>() {
@@ -2530,6 +2860,13 @@ fn check_append_elements_drop_tracker() {
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_append_elements_nonzero() {
     verify_append_elements::<NonZero<u8>>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
+fn check_append_elements_large() {
+    verify_append_elements::<LargeElem>();
 }
 
 // ============================================================================
@@ -2636,46 +2973,58 @@ fn check_into_boxed_slice_padded_niche() {
     verify_into_boxed_slice::<PaddedNiche>();
 }
 
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_shrinking_realloc)]
+fn check_into_boxed_slice_large() {
+    verify_into_boxed_slice::<LargeElem>();
+}
+
 // ============================================================================
 // 23. Vec::into_flattened
 // ============================================================================
 
-/// Arrays of length 3 built and observed element-wise (no loops), forwarding
-/// `T`'s padding and bulk-initialization validity rules.
-impl<T: Elem> Elem for [T; 3] {
-    const HAS_PADDING: bool = T::HAS_PADDING;
-    fn bulk_init_byte(fill: u8) -> u8 {
-        T::bulk_init_byte(fill)
-    }
-    fn from_tag(b: u8) -> Self {
-        [T::from_tag(b), T::from_tag(b), T::from_tag(b)]
-    }
-    fn tag(&self) -> u8 {
-        self[0].tag()
-    }
-    fn when_non_zst(f: impl FnOnce()) {
-        T::when_non_zst(f);
-    }
-    fn when_zst(f: impl FnOnce()) {
-        T::when_zst(f);
-    }
-    fn when_needs_drop(f: impl FnOnce()) {
-        T::when_needs_drop(f);
-    }
-}
-
-fn verify_into_flattened<T: Elem>() {
-    const N: usize = 3;
+/// Generic over both `T: Elem` and `const N: usize` (`N > 0`, zero loops over `N`):
+/// bulk-initializes the `[T; N]` backing buffer and writes typed witness elements
+/// directly at sub-element offsets `k * N + sub` and `j * N + sub`.
+fn verify_into_flattened<T: Elem, const N: usize>() {
+    assert!(N > 0);
     let fill = any_tag();
     let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
-    let (v, k, j) = any_vec_in_up::<[T; N], Global>(MAX_ALLOCATION_BYTES, fill, marker, Global);
-    let old_ptr = v.as_ptr();
-    let len = v.len();
-    let cap = v.capacity();
+    let elem_size = mem::size_of::<[T; N]>();
+    let cap: usize =
+        if <[T; N]>::IS_ZST { usize::MAX } else { any_up_to(MAX_ALLOCATION_BYTES / elem_size) };
+    let len: usize = any_up_to(cap);
     // Only ZST `len * N` can overflow (covered by a should_panic harness).
     kani::assume(len.checked_mul(N).is_some());
-    let small = witness_ok::<[T; N]>(cap);
-    let sub: usize = kani::any_where(|&i: &usize| i < N);
+    let ptr: NonNull<[T; N]> = if <[T; N]>::IS_ZST {
+        any_zst_ptr::<[T; N]>()
+    } else if cap == 0 {
+        NonNull::dangling()
+    } else {
+        unsafe extern "C" {
+            fn __CPROVER_array_set(dst: *mut u8, value: u8);
+        }
+        let layout = Layout::array::<[T; N]>(cap).unwrap();
+        let raw = Global.allocate(layout).expect("allocation failed").cast::<u8>();
+        unsafe { __CPROVER_array_set(raw.as_ptr(), T::bulk_init_byte(fill)) };
+        raw.cast::<[T; N]>()
+    };
+    let k: usize = kani::any_where(|&k: &usize| k < len || (len == 0 && k == 0));
+    let j: usize = kani::any();
+    let sub: usize = any_up_to(N - 1);
+    if !T::IS_ZST && len > 0 {
+        let base = ptr.as_ptr() as *mut T;
+        if j < len && j != k {
+            unsafe { ptr::write(base.add(j * N + sub), T::from_tag(fill)) };
+        }
+        unsafe { ptr::write(base.add(k * N + sub), T::from_tag(marker)) };
+    }
+    let v: Vec<[T; N], Global> = unsafe { Vec::from_parts_in(ptr, len, cap, Global) };
+    let old_ptr = v.as_ptr();
+    let actual_cap = v.capacity();
+    let small = witness_ok::<[T; N]>(actual_cap);
+    let deep = deep_min::<[T; N]>();
 
     reset_drops();
     let flat = v.into_flattened();
@@ -2686,28 +3035,28 @@ fn verify_into_flattened<T: Elem>() {
     if T::IS_ZST {
         assert!(flat.capacity() == usize::MAX);
     } else {
-        assert!(flat.capacity() == cap * N);
+        assert!(flat.capacity() == actual_cap * N);
         if len > 0 {
             assert!(unsafe { (&*flat.as_ptr().add(k * N + sub)).tag() } == marker);
             if j < len && j != k {
                 assert!(unsafe { (&*flat.as_ptr().add(j * N + sub)).tag() } == fill);
                 T::when_non_zst(|| {
-                    kani::cover(small && j > 4096, "deep flattened element checked");
+                    kani::cover(small && j > deep, "deep flattened element checked");
                 });
             }
         }
     }
     kani::cover(
-        small && if T::IS_ZST { len == usize::MAX / N } else { cap == 0 },
+        small && if T::IS_ZST { len == usize::MAX / N } else { actual_cap == 0 },
         "zero capacity (or ZST max non-overflowing length)",
     );
-    kani::cover(small && len == 0 && cap > 0, "empty with nonzero capacity");
-    kani::cover(small && len > 0 && len < cap, "partially filled");
+    kani::cover(small && len == 0 && actual_cap > 0, "empty with nonzero capacity");
+    kani::cover(small && len > 0 && len < actual_cap, "partially filled");
     T::when_non_zst(|| {
-        kani::cover(small && len == cap && cap > 0, "full buffer");
+        kani::cover(small && len == actual_cap && actual_cap > 0, "full buffer");
     });
-    kani::cover(small && len > 4096, "deep length > 4096");
-    kani::cover(small && k > 4096 && sub == N - 1, "last sub-element of a deep array");
+    kani::cover(small && len > deep, "deep length");
+    kani::cover(small && k > deep && sub == N - 1, "last sub-element of a deep array");
 
     release_vec_buffer(flat);
 }
@@ -2715,40 +3064,71 @@ fn verify_into_flattened<T: Elem>() {
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_into_flattened_u8() {
-    verify_into_flattened::<u8>();
+    verify_into_flattened::<u8, 3>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_into_flattened_overaligned() {
-    verify_into_flattened::<OverAligned>();
+    verify_into_flattened::<OverAligned, 3>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_into_flattened_zst() {
-    verify_into_flattened::<()>();
+    verify_into_flattened::<(), 3>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_into_flattened_drop_tracker() {
-    verify_into_flattened::<DropTracker>();
+    verify_into_flattened::<DropTracker, 3>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_into_flattened_nonzero() {
-    verify_into_flattened::<NonZero<u8>>();
+    verify_into_flattened::<NonZero<u8>, 3>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_flattened_large() {
+    verify_into_flattened::<LargeElem, 3>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_flattened_n1_u8() {
+    verify_into_flattened::<u8, 1>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_flattened_large_n_u8() {
+    verify_into_flattened::<u8, 4097>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_flattened_large_n_zst() {
+    verify_into_flattened::<(), 4097>();
 }
 
 #[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_display::<&str>, expect_into_flattened_overflow_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_into_flattened_zst_overflow() {
-    let (v, _, _) = any_vec_in::<[(); 3], Global>(MAX_ALLOCATION_BYTES, 1, 1, Global);
+    let mut v: Vec<[(); 3]> = Vec::new();
+    v.len = kani::any();
     kani::assume(v.len().checked_mul(3).is_none());
     kani::cover(v.len() == usize::MAX / 3 + 1, "smallest overflowing ZST length");
     let _ = v.into_flattened();
+    kani::assert(false, "into_flattened must panic on ZST length overflow");
 }
 
 #[kani::proof]
@@ -2844,7 +3224,7 @@ fn verify_into_iter<T: Elem, A: Allocator>(alloc: A, check_alloc: impl FnOnce(&A
         assert!(remaining[index].tag() == if T::IS_ZST { 0 } else { marker });
     }
     cover_vec_regimes::<T>(len, cap, small);
-    kani::cover(small && index > 4096, "deep element available in consuming iterator");
+    kani::cover(small && index > deep_min::<T>(), "deep element available in consuming iterator");
     T::when_zst(|| {
         kani::cover(
             base != NonNull::<T>::dangling().as_ptr(),
@@ -2919,17 +3299,27 @@ fn cover_range(
 }
 
 fn any_invalid_bounds(len: usize, small: bool) -> (Bound<usize>, Bound<usize>) {
-    let case = kani::any_where(|&x: &u8| x < 4);
+    let case = kani::any_where(|&x: &u8| x < 5);
     kani::cover(small && case == 0, "end exceeds vector length");
-    kani::cover(small && case == 1, "start exceeds end");
+    kani::cover(small && case == 1, "start exceeds vector length");
     kani::cover(small && case == 2, "included end would overflow");
     kani::cover(small && case == 3, "excluded start would overflow");
+    kani::cover(small && case == 4 && len >= 2, "interior start exceeds end");
     kani::cover(small && len > 4096, "invalid range on a deep vector");
     match case {
         0 => (Bound::Unbounded, Bound::Excluded(len + 1)),
         1 => (Bound::Included(len + 1), Bound::Unbounded),
         2 => (Bound::Unbounded, Bound::Included(usize::MAX)),
-        _ => (Bound::Excluded(usize::MAX), Bound::Unbounded),
+        3 => (Bound::Excluded(usize::MAX), Bound::Unbounded),
+        _ => {
+            if len >= 2 {
+                let end = any_up_to(len - 2);
+                let start = kani::any_where(|&s: &usize| end < s && s <= len);
+                (Bound::Included(start), Bound::Excluded(end))
+            } else {
+                (Bound::Included(len + 1), Bound::Unbounded)
+            }
+        }
     }
 }
 
@@ -2939,6 +3329,7 @@ fn verify_drain<T: Elem>() {
     let len = v.len();
     let cap = v.capacity();
     let small = witness_ok::<T>(cap);
+    let deep = deep_min::<T>();
     let (start, end, bounds) = any_valid_bounds(len);
     let owner = &raw mut v;
 
@@ -2955,8 +3346,8 @@ fn verify_drain<T: Elem>() {
     if start <= index && index < end {
         assert!(drained[index - start].tag() == if T::IS_ZST { 0 } else { marker });
     }
-    cover_range(len, start, end, bounds, small, 4096);
-    kani::cover(small && start <= index && index < end && index > 4096, "deep drained element");
+    cover_range(len, start, end, bounds, small, deep);
+    kani::cover(small && start <= index && index < end && index > deep, "deep drained element");
 
     // Leaking a Drain must leave only the untouched prefix accessible.
     mem::forget(drain);
@@ -2976,6 +3367,7 @@ fn verify_extract_if<T: Elem>() {
     let len = v.len();
     let cap = v.capacity();
     let small = witness_ok::<T>(cap);
+    let deep = deep_min::<T>();
     let (start, end, bounds) = any_valid_bounds(len);
     if !T::IS_ZST && T::HAS_PADDING && start < end && start != index {
         let start_tag = any_tag();
@@ -2993,7 +3385,7 @@ fn verify_extract_if<T: Elem>() {
         true
     });
     assert!(extract.size_hint() == (0, Some(end - start)));
-    cover_range(len, start, end, bounds, small, 4096);
+    cover_range(len, start, end, bounds, small, deep);
 
     if kani::any() {
         // Drop an untouched iterator. The predicate must stay lazy, and the
@@ -3005,7 +3397,7 @@ fn verify_extract_if<T: Elem>() {
         if index < len {
             assert!(v[index].tag() == if T::IS_ZST { 0 } else { marker });
         }
-        kani::cover(small && start > 4096, "drop an untouched deep extraction");
+        kani::cover(small && start > deep, "drop an untouched deep extraction");
     } else {
         // With an accepting predicate, a single next() takes at most one
         // step. This observes the starting cursor without consuming the range.
@@ -3023,7 +3415,7 @@ fn verify_extract_if<T: Elem>() {
         drop(first);
         assert!(drops() == usize::from(start < end && mem::needs_drop::<T>()));
         kani::cover(
-            small && start > 4096 && start < end,
+            small && start > deep && start < end,
             "first element extracted at a deep index",
         );
         kani::cover(small && start == end, "next on an empty extraction");
@@ -3091,6 +3483,12 @@ fn check_into_iter_drop_tracker() {
 #[kani::solver(minisat)]
 fn check_into_iter_nonzero() {
     verify_into_iter::<NonZero<u8>, _>(Global, |_| {});
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_iter_large() {
+    verify_into_iter::<LargeElem, _>(Global, |_| {});
 }
 
 fn verify_ref_into_iter<T: Elem>() {
@@ -3206,6 +3604,12 @@ fn check_drain_nonzero() {
 
 #[kani::proof]
 #[kani::solver(minisat)]
+fn check_drain_large() {
+    verify_drain::<LargeElem>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
 fn check_extract_if_u8() {
     verify_extract_if::<u8>();
 }
@@ -3232,6 +3636,12 @@ fn check_extract_if_drop_tracker() {
 #[kani::solver(minisat)]
 fn check_extract_if_nonzero() {
     verify_extract_if::<NonZero<u8>>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_extract_if_large() {
+    verify_extract_if::<LargeElem>();
 }
 
 #[kani::proof]
@@ -3294,19 +3704,29 @@ fn check_into_iter_drop_alloc() {
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_slice_range_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_drain_invalid_range() {
     let (mut v, _, _) = any_initialized_vec::<u8, _>(Global);
     let bounds = any_invalid_bounds(v.len(), witness_ok::<u8>(v.capacity()));
     mem::forget(v.drain(bounds));
+    kani::assert(false, "drain must panic on every invalid range");
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_slice_range_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_extract_if_invalid_range() {
     let (mut v, _, _) = any_initialized_vec::<u8, _>(Global);
     let bounds = any_invalid_bounds(v.len(), witness_ok::<u8>(v.capacity()));
     mem::forget(v.extract_if(bounds, |_| true));
+    kani::assert(false, "extract_if must panic on every invalid range");
 }
 
 // ============================================================================
@@ -3320,6 +3740,7 @@ fn verify_try_from<T: Elem, const N: usize>() {
     let len = v.len();
     let cap = v.capacity();
     let small = witness_ok::<T>(cap);
+    let deep = deep_min::<T>();
     if !T::IS_ZST && T::HAS_PADDING && len == N {
         let fill = any_tag();
         let mut i = 0;
@@ -3349,7 +3770,7 @@ fn verify_try_from<T: Elem, const N: usize>() {
                 "try_from Ok with exact capacity (or ZST)",
             );
             kani::cover(small && len == N && cap > N, "try_from Ok with spare capacity");
-            kani::cover(small && len == N && cap > 4096, "try_from Ok with deep spare capacity");
+            kani::cover(small && len == N && cap > deep, "try_from Ok with deep spare capacity");
             drop(array);
             assert!(drops() == if mem::needs_drop::<T>() { N } else { 0 });
         }
@@ -3369,7 +3790,7 @@ fn verify_try_from<T: Elem, const N: usize>() {
                 "try_from Err shorter than N (or full buffer for N == 0)",
             );
             kani::cover(small && len > N, "try_from Err longer than N");
-            kani::cover(small && len > 4096 && index > 4096, "try_from Err deep length > 4096");
+            kani::cover(small && len > deep && index > deep, "try_from Err deep length");
             release_vec_buffer(returned);
             assert!(alloc_drops() == 1);
         }
@@ -3408,8 +3829,32 @@ fn check_try_from_nonzero() {
 
 #[kani::proof]
 #[kani::solver(minisat)]
+fn check_try_from_large() {
+    verify_try_from::<LargeElem, 3>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
 fn check_try_from_empty_drop_tracker() {
     verify_try_from::<DropTracker, 0>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_try_from_n1_u8() {
+    verify_try_from::<u8, 1>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_try_from_large_n_u8() {
+    verify_try_from::<u8, 4097>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_try_from_large_n_zst() {
+    verify_try_from::<(), 4097>();
 }
 
 // ============================================================================
@@ -3491,6 +3936,7 @@ where
             i <= len
                 && unsafe { *len_ptr == old_len + i }
                 && (target_verified == (len > 0 && target < i))
+                && (!target_verified || unsafe { (*dst_target).tag() == expected_tag })
         )]
         #[kani::loop_modifies(&i, &accum, &target_verified, len_ptr, dst_slice)]
         while i < len {
@@ -3556,12 +4002,22 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     assert!(v.len() == old_len + count);
     assert!(v.capacity() == old_cap);
     assert!(v.as_ptr() == old_ptr);
-    T::when_needs_drop(|| {
-        assert!(unsafe { EFW_TARGET_VERIFIED });
+    if !T::IS_ZST && old_len > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(index)).tag() } == marker);
+    }
+    if !T::IS_ZST && count > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
         kani::cover(
             small && count > deep && target > deep,
             "spec_extend_from_within newly published deep slot verified",
         );
+        kani::cover(
+            small && start + target == index,
+            "spec_extend_from_within copied marker verified at target",
+        );
+    }
+    T::when_needs_drop(|| {
+        assert!(unsafe { EFW_TARGET_VERIFIED });
     });
 
     kani::cover(small && old_len == 0 && count == 0, "spec_extend_from_within empty vec");
@@ -3678,6 +4134,20 @@ fn verify_extend_from_within<T: Elem + Clone>() {
         v.capacity() > old_cap
     };
     assert!(grow_ok);
+    if !T::IS_ZST && old_len > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(index)).tag() } == marker);
+    }
+    if !T::IS_ZST && count > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
+        kani::cover(
+            small && count > deep && target > deep,
+            "extend_from_within newly published deep slot verified",
+        );
+        kani::cover(
+            small && start + target == index,
+            "extend_from_within copied marker verified at target",
+        );
+    }
 
     cover_range(old_len, start, end, bounds, small, deep);
     kani::cover(
@@ -3780,6 +4250,9 @@ fn check_extend_from_within_drop_tracker() {
     };
     assert!(grow_ok);
     assert!(unsafe { EFW_TARGET_VERIFIED });
+    if count > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
+    }
     cover_range(old_len, start, end, bounds, small, 4096);
     kani::cover(
         small && count > 4096 && target > 4096,
@@ -3811,14 +4284,23 @@ fn check_extend_from_within_nonzero() {
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic_fmt, expect_slice_range_panic)]
+#[kani::stub(core::panicking::panic, reject_unexpected_panic_str)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_extend_from_within_invalid_range() {
     let (mut v, _, _) = any_initialized_vec::<u8, _>(Global);
     let bounds = any_invalid_bounds(v.len(), witness_ok::<u8>(v.capacity()));
     v.extend_from_within(bounds);
+    kani::assert(false, "extend_from_within must panic on every invalid range");
 }
 
 #[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_extend_from_within_zst_capacity_overflow() {
     let old_len = any_up_to(usize::MAX);
     let mut v: Vec<()> = Vec::new();
@@ -3828,6 +4310,7 @@ fn check_extend_from_within_zst_capacity_overflow() {
     kani::assume(old_len.checked_add(count).is_none());
     kani::cover(old_len == usize::MAX && count == 1, "extend_from_within ZST +1 overflow");
     v.extend_from_within(bounds);
+    kani::assert(false, "extend_from_within must panic on ZST capacity overflow");
 }
 
 // ============================================================================
@@ -3855,6 +4338,8 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
     // before `extend_with` runs so spare capacity is not relied upon to be
     // pre-initialized.
     let target = any_up_to(n.saturating_sub(1));
+    let byte_off: usize =
+        if T::IS_ZST || T::HAS_PADDING { 0 } else { any_up_to(mem::size_of::<T>() - 1) };
     if !T::IS_ZST && n > 0 && old_len + target < old_cap {
         unsafe {
             v.as_mut_ptr()
@@ -3864,8 +4349,17 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
         }
     }
 
+    let val = T::from_tag(val_tag);
+    let expected_byte =
+        if !T::IS_ZST { unsafe { *((&raw const val as *const u8).add(byte_off)) } } else { 0 };
+    unsafe {
+        EW_TARGET = target;
+        EW_BYTE_OFF = byte_off;
+        EW_ACTIVE = 1;
+    }
     reset_drops();
-    v.extend_with(n, T::from_tag(val_tag));
+    v.extend_with(n, val);
+    unsafe { EW_ACTIVE = 0x5A };
 
     assert!(drops() == 0);
     assert!(v.len() == old_len + n);
@@ -3879,6 +4373,18 @@ fn verify_extend_with<T: Elem + TrivialClone>() {
     let marker_ok =
         T::IS_ZST || old_len == 0 || unsafe { (&*v.as_ptr().add(index)).tag() } == marker;
     assert!(marker_ok);
+    if !T::IS_ZST && n > 0 {
+        let written_byte =
+            unsafe { *((v.as_ptr().add(old_len + target) as *const u8).add(byte_off)) };
+        assert!(written_byte == expected_byte);
+        if byte_off == 0 {
+            assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == val_tag);
+        }
+        kani::cover(
+            small && n > deep && target > deep,
+            "extend_with newly published deep slot verified",
+        );
+    }
 
     kani::cover(small && n == 0, "extend_with n == 0");
     kani::cover(small && n == 1, "extend_with n == 1");
@@ -3944,12 +4450,30 @@ fn check_extend_with_padded_niche() {
 
 #[kani::proof]
 #[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
+fn check_extend_with_nonpow2() {
+    verify_extend_with::<NonPow2>();
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
 fn check_extend_with_aligned_zst() {
     verify_extend_with::<AlignedZst>();
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
+fn check_extend_with_large() {
+    verify_extend_with::<LargeElem>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_extend_with_zst_capacity_overflow() {
     let old_len = any_up_to(usize::MAX);
     let n: usize = kani::any();
@@ -3958,6 +4482,7 @@ fn check_extend_with_zst_capacity_overflow() {
     v.len = old_len;
     kani::cover(old_len == usize::MAX && n == 1, "extend_with ZST +1 overflow");
     v.extend_with(n, ());
+    kani::assert(false, "extend_with must panic on ZST capacity overflow");
 }
 
 // ============================================================================
@@ -4258,16 +4783,33 @@ fn check_extend_trusted_aligned_zst() {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
+#[kani::stub(SetLenOnDrop::increment_len, SetLenOnDrop::kani_trace_increment_len)]
+fn check_extend_trusted_large() {
+    verify_extend_trusted::<LargeElem>();
+}
+
+#[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_extend_trusted_none_overflow() {
     let (mut v, _, _) = any_initialized_vec::<u8, _>(Global);
     let small = witness_ok::<u8>(v.capacity());
     kani::cover(small && v.len() > 4096, "extend_trusted None upper bound panics on deep vec");
     v.extend_trusted(UnboundedNoneTrustedIter);
+    kani::assert(false, "extend_trusted must panic on None upper bound");
 }
 
 #[kani::proof]
 #[kani::should_panic]
+#[kani::stub(core::panicking::panic, expect_capacity_overflow_panic)]
+#[kani::stub(core::panicking::panic_fmt, reject_unexpected_panic_fmt)]
+#[kani::stub(core::panicking::panic_nounwind_fmt, reject_ub_precondition_panic)]
+#[kani::stub(core::panicking::panic_nounwind, reject_nounwind_str_panic)]
 fn check_extend_trusted_zst_capacity_overflow() {
     let old_len = any_up_to(usize::MAX);
     let n: usize = kani::any();
@@ -4283,4 +4825,259 @@ fn check_extend_trusted_zst_capacity_overflow() {
         _marker: core::marker::PhantomData,
     };
     v.extend_trusted(iter);
+    kani::assert(false, "extend_trusted must panic on ZST capacity overflow");
+}
+
+// ============================================================================
+// Bounded Stub-Refinement Evidence (NOT counted toward unbounded Ch. 23 proofs)
+// ============================================================================
+//
+// Each harness below compares one verification stub used above directly against
+// the real standard-library implementation on small lengths (zero `#[kani::unwind]`
+// annotations) to provide machine-checked evidence that no stub under-approximates
+// or diverges from real stdlib behavior (issue #596 / PR #741 bar).
+mod stub_refinement {
+    use super::*;
+
+    fn build_small_drop_vec(len: usize, cap: usize, tags: &[u8; 4]) -> Vec<DropTracker> {
+        let mut v = Vec::with_capacity(cap);
+        let mut i = 0;
+        while i < len {
+            v.push(DropTracker(tags[i]));
+            i += 1;
+        }
+        v
+    }
+
+    /// Validates `drop_tracker_slice_stub` against real compiler-synthesized
+    /// `ptr::drop_in_place::<[DropTracker]>` and exercises real unstubbed
+    /// `Vec::truncate`, `Vec::clear`, and `Drop::drop` on `Vec<DropTracker>`.
+    #[kani::proof]
+    fn check_stub_refinement_drop_tracker_slice() {
+        let len: usize = any_up_to(4);
+        let cap: usize = kani::any_where(|&c: &usize| len <= c && c <= 6);
+        let tags: [u8; 4] = [any_tag(), any_tag(), any_tag(), any_tag()];
+
+        // 1. Direct equivalence: real `ptr::drop_in_place::<[DropTracker]>` vs stub.
+        let mut v_real = build_small_drop_vec(len, cap, &tags);
+        let mut v_stub = build_small_drop_vec(len, cap, &tags);
+        let real_slice = ptr::slice_from_raw_parts_mut(v_real.as_mut_ptr(), len);
+        let stub_slice = ptr::slice_from_raw_parts_mut(v_stub.as_mut_ptr(), len);
+
+        reset_drop_trace();
+        unsafe { ptr::drop_in_place(real_slice) };
+        let real_drops = drops();
+        release_vec_buffer(v_real);
+
+        reset_drop_trace();
+        unsafe { drop_tracker_slice_stub(stub_slice) };
+        let stub_drops = drops();
+        let recorded_ptr = unsafe { LAST_DROP_PTR };
+        let recorded_len = unsafe { LAST_DROP_LEN };
+        let expected_stub_ptr = (stub_slice as *mut ()).addr();
+        release_vec_buffer(v_stub);
+
+        assert!(real_drops == len);
+        assert!(stub_drops == real_drops);
+        assert!(recorded_len == len);
+        assert!(recorded_ptr == expected_stub_ptr);
+
+        // 2. Real unstubbed `truncate`, `clear`, and `drop` on `Vec<DropTracker>`.
+        let new_len: usize = any_up_to(5);
+        let mut v_ops = build_small_drop_vec(len, cap, &tags);
+        reset_drops();
+        v_ops.truncate(new_len);
+        let after_trunc = len.min(new_len);
+        assert!(drops() == len - after_trunc);
+        assert!(v_ops.len() == after_trunc);
+
+        reset_drops();
+        v_ops.clear();
+        assert!(drops() == after_trunc);
+        assert!(v_ops.is_empty());
+        drop(v_ops);
+        assert!(drops() == after_trunc);
+
+        let v_full_drop = build_small_drop_vec(len, cap, &tags);
+        reset_drops();
+        drop(v_full_drop);
+        assert!(drops() == len);
+
+        kani::cover(len == 0, "drop_tracker stub refinement len == 0");
+        kani::cover(
+            len == 4 && new_len == 2,
+            "drop_tracker stub refinement len == 4 partial trunc",
+        );
+    }
+
+    /// Validates `capture_clone_zip` + `CloneZipFold::fold` against real
+    /// `iter::zip` + `Zip::fold` inside real unstubbed `spec_extend_from_within`
+    /// on `DropTracker` for lengths `0..=4`.
+    #[kani::proof]
+    #[kani::solver(minisat)]
+    fn check_stub_refinement_clone_zip_fold() {
+        let len: usize = any_up_to(4);
+        let start: usize = any_up_to(len);
+        let end: usize = kani::any_where(|&e: &usize| start <= e && e <= len);
+        let count = end - start;
+        let cap: usize = kani::any_where(|&c: &usize| len + count <= c && c <= 8);
+        let tags: [u8; 4] = [any_tag(), any_tag(), any_tag(), any_tag()];
+
+        let mut v_real = build_small_drop_vec(len, cap, &tags);
+        let mut v_stub = build_small_drop_vec(len, cap, &tags);
+
+        // Real unstubbed `spec_extend_from_within` (`iter::zip` + real `Zip::fold`).
+        reset_drops();
+        unsafe { v_real.spec_extend_from_within(start..end) };
+        let real_drops = drops();
+
+        // Direct execution of `capture_clone_zip` + `CloneZipFold::fold` with the
+        // exact same `map`/`for_each` closures as `default fn spec_extend_from_within`.
+        let target = any_up_to(count.saturating_sub(1));
+        let expected_tag = if count > 0 { tags[start + target] } else { 0 };
+        unsafe {
+            EFW_LEN_PTR = &raw mut v_stub.len;
+            EFW_TARGET = target;
+            EFW_EXPECTED_TAG = expected_tag;
+            EFW_TARGET_VERIFIED = false;
+        }
+        reset_drops();
+        {
+            let (this, spare, len_ref) = unsafe { v_stub.split_at_spare_mut_with_len() };
+            let to_clone = unsafe { this.get_unchecked(start..end) };
+            let zipped = capture_clone_zip(to_clone, spare);
+            CloneZipFold::fold(zipped, (), |(), (src, dst)| {
+                let _ = dst.write(src.clone());
+                *len_ref += 1;
+            });
+        }
+        let stub_drops = drops();
+
+        assert!(real_drops == 0);
+        assert!(stub_drops == 0);
+        assert!(v_real.len() == len + count);
+        assert!(v_stub.len() == v_real.len());
+        assert!(unsafe { EFW_TARGET_VERIFIED });
+        let mut i = 0;
+        while i < v_real.len() {
+            assert!(v_real[i].0 == v_stub[i].0);
+            i += 1;
+        }
+        kani::cover(count == 0 && len == 2, "CloneZipFold refinement empty range");
+        kani::cover(count == 4 && len == 4, "CloneZipFold refinement full 4-element copy");
+
+        release_vec_buffer(v_real);
+        release_vec_buffer(v_stub);
+    }
+
+    /// Validates `model_growing_realloc` and `model_shrinking_realloc` against
+    /// real `crate::alloc::__rust_realloc` on identical symbolic byte buffers.
+    #[kani::proof]
+    #[kani::solver(minisat)]
+    fn check_stub_refinement_realloc_models() {
+        let align_val: usize = if kani::any() { 1 } else { 16 };
+        let align = core::mem::Alignment::new(align_val).unwrap();
+        let old_size: usize = kani::any_where(|&s: &usize| 1 <= s && s <= 8);
+        let new_size: usize = kani::any_where(|&s: &usize| 1 <= s && s <= 16 && s != old_size);
+        let old_layout = Layout::from_size_align(old_size, align_val).unwrap();
+        let new_layout = Layout::from_size_align(new_size, align_val).unwrap();
+
+        let p_real = Global.allocate(old_layout).expect("alloc real").as_ptr() as *mut u8;
+        let p_model = Global.allocate(old_layout).expect("alloc model").as_ptr() as *mut u8;
+        let mut i = 0;
+        while i < old_size {
+            let b: u8 = kani::any();
+            unsafe {
+                *p_real.add(i) = b;
+                *p_model.add(i) = b;
+            }
+            i += 1;
+        }
+
+        let r_real = unsafe { crate::alloc::__rust_realloc(p_real, old_size, align, new_size) };
+        let r_model = if new_size > old_size {
+            unsafe {
+                model_growing_realloc(NonNull::new_unchecked(p_model), old_size, align, new_size)
+            }
+        } else {
+            unsafe {
+                model_shrinking_realloc(NonNull::new_unchecked(p_model), old_size, align, new_size)
+            }
+        };
+
+        assert!(!r_real.is_null() && !r_model.is_null());
+        assert!(r_real.addr().is_multiple_of(align_val));
+        assert!(r_model.addr().is_multiple_of(align_val));
+        let preserved = old_size.min(new_size);
+        let mut j = 0;
+        while j < preserved {
+            assert!(unsafe { *r_real.add(j) == *r_model.add(j) });
+            j += 1;
+        }
+        kani::cover(new_size > old_size && align_val == 16, "realloc refinement grow align 16");
+        kani::cover(new_size < old_size && align_val == 16, "realloc refinement shrink align 16");
+
+        unsafe {
+            Global.deallocate(NonNull::new_unchecked(r_real), new_layout);
+            Global.deallocate(NonNull::new_unchecked(r_model), new_layout);
+        }
+    }
+
+    /// Validates `wrapping_byte_add_zst` against real `<*mut T>::wrapping_byte_add`
+    /// for `()` and `AlignedZst` across representable CBMC pointer offsets.
+    #[kani::proof]
+    fn check_stub_refinement_wrapping_byte_add_zst() {
+        let offset = down_from(MAX_ALLOCATION_BYTES);
+        let base_unit: *mut () = if kani::any() {
+            NonNull::<()>::dangling().as_ptr()
+        } else {
+            (&raw const ZST_ANCHOR) as *mut ()
+        };
+        assert!(
+            wrapping_byte_add_zst(base_unit, offset).addr()
+                == base_unit.wrapping_byte_add(offset).addr()
+        );
+
+        let base_aligned: *mut AlignedZst = if kani::any() {
+            NonNull::<AlignedZst>::dangling().as_ptr()
+        } else {
+            (&raw const ZST_ANCHOR) as *mut AlignedZst
+        };
+        assert!(
+            wrapping_byte_add_zst(base_aligned, offset).addr()
+                == base_aligned.wrapping_byte_add(offset).addr()
+        );
+
+        kani::cover(offset == 0, "wrapping_byte_add_zst refinement offset == 0");
+        kani::cover(offset > 4096, "wrapping_byte_add_zst refinement deep offset");
+    }
+
+    /// Validates `SetLenOnDrop::kani_trace_increment_len` against real
+    /// `SetLenOnDrop::increment_len` across arbitrary symbolic lengths/increments.
+    #[kani::proof]
+    fn check_stub_refinement_set_len_on_drop_trace() {
+        let init_len: usize = kani::any();
+        let inc: usize = kani::any();
+        kani::assume(init_len.checked_add(inc).is_some());
+
+        let mut real_len = init_len;
+        {
+            let mut g = SetLenOnDrop::new(&mut real_len);
+            g.increment_len(inc);
+            assert!(g.current_len() == init_len + inc);
+        }
+
+        let mut stub_len = init_len;
+        unsafe { ET_LOCAL_LEN_PTR = ptr::null_mut() };
+        {
+            let mut g = SetLenOnDrop::new(&mut stub_len);
+            g.kani_trace_increment_len(inc);
+            assert!(g.current_len() == init_len + inc);
+            assert!(!unsafe { ET_LOCAL_LEN_PTR }.is_null());
+        }
+
+        assert!(real_len == stub_len);
+        assert!(real_len == init_len + inc);
+        kani::cover(init_len > 4096 && inc > 4096, "SetLenOnDrop trace refinement deep increment");
+    }
 }
