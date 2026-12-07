@@ -397,6 +397,30 @@ trait Elem: Sized {
     fn when_readable(f: impl FnOnce()) {
         f();
     }
+    /// Runs `f` only on zero-padding multi-byte types (`MultiByte4`) so 1-byte and
+    /// padded types do not emit unreachable multi-byte `kani::cover` properties.
+    fn when_multibyte(_f: impl FnOnce()) {}
+}
+
+trait PayloadCheckMode {
+    const FORCE_LARGE: bool;
+    fn check<T: Elem>(f: impl FnOnce());
+}
+
+struct DefaultPayloadCheck;
+impl PayloadCheckMode for DefaultPayloadCheck {
+    const FORCE_LARGE: bool = false;
+    fn check<T: Elem>(f: impl FnOnce()) {
+        T::when_readable(f);
+    }
+}
+
+struct ForcePayloadCheck;
+impl PayloadCheckMode for ForcePayloadCheck {
+    const FORCE_LARGE: bool = true;
+    fn check<T: Elem>(f: impl FnOnce()) {
+        f();
+    }
 }
 
 impl Elem for u8 {
@@ -491,6 +515,9 @@ impl Elem for MultiByte4 {
     }
     fn tag(&self) -> u8 {
         self.0[0]
+    }
+    fn when_multibyte(f: impl FnOnce()) {
+        f();
     }
 }
 
@@ -1798,7 +1825,7 @@ unsafe fn model_copy_witness<T>(src: *const T, dst: *mut T, count: usize) {
     }
 }
 
-fn verify_push_within_capacity<T: Elem, const CHECK_LARGE_PAYLOAD: bool>() {
+fn verify_push_within_capacity<T: Elem, M: PayloadCheckMode>() {
     unsafe { WRITE_BYTE_OFF = 0 };
     let fill = any_tag();
     let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
@@ -1819,7 +1846,7 @@ fn verify_push_within_capacity<T: Elem, const CHECK_LARGE_PAYLOAD: bool>() {
         Ok(r) => {
             assert!(!full);
             assert!(r as *mut T as *const T == old_ptr.wrapping_add(old_len));
-            if !T::IS_ZST && (CHECK_LARGE_PAYLOAD || mem::size_of::<T>() <= 1024) {
+            if !T::IS_ZST && (M::FORCE_LARGE || mem::size_of::<T>() <= 1024) {
                 assert!(r.tag() == new_val);
             }
             kani::cover(
@@ -1843,19 +1870,12 @@ fn verify_push_within_capacity<T: Elem, const CHECK_LARGE_PAYLOAD: bool>() {
     assert!(v.len() == old_len + usize::from(!full));
     assert!(v.capacity() == old_cap);
     assert!(v.as_ptr() == old_ptr);
-    if CHECK_LARGE_PAYLOAD {
+    M::check::<T>(|| {
         check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
         if !full && !T::IS_ZST {
             assert!(unsafe { (&*v.as_ptr().add(old_len)).tag() } == new_val);
         }
-    } else {
-        T::when_readable(|| {
-            check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
-            if !full && !T::IS_ZST {
-                assert!(unsafe { (&*v.as_ptr().add(old_len)).tag() } == new_val);
-            }
-        });
-    }
+    });
     kani::cover(small && old_len == 0 && !full, "push_within_capacity into empty vec");
     cover_vec_regimes::<T>(old_len, old_cap, small);
 
@@ -1864,41 +1884,41 @@ fn verify_push_within_capacity<T: Elem, const CHECK_LARGE_PAYLOAD: bool>() {
 
 #[kani::proof]
 fn check_push_within_capacity_u8() {
-    verify_push_within_capacity::<u8, false>();
+    verify_push_within_capacity::<u8, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 fn check_push_within_capacity_overaligned() {
-    verify_push_within_capacity::<OverAligned, false>();
+    verify_push_within_capacity::<OverAligned, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 fn check_push_within_capacity_zst() {
-    verify_push_within_capacity::<(), false>();
+    verify_push_within_capacity::<(), DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 fn check_push_within_capacity_drop_tracker() {
-    verify_push_within_capacity::<DropTracker, false>();
+    verify_push_within_capacity::<DropTracker, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 fn check_push_within_capacity_nonzero() {
-    verify_push_within_capacity::<NonZero<u8>, false>();
+    verify_push_within_capacity::<NonZero<u8>, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 fn check_push_within_capacity_large() {
-    verify_push_within_capacity::<LargeElem, false>();
+    verify_push_within_capacity::<LargeElem, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 #[kani::stub(ptr::write, model_write_witness)]
 fn check_push_within_capacity_writes_slot_large() {
-    verify_push_within_capacity::<LargeElem, true>();
+    verify_push_within_capacity::<LargeElem, ForcePayloadCheck>();
 }
 
-fn verify_sized_push<T: Elem, const UP: bool, const CHECK_LARGE_PAYLOAD: bool>() {
+fn verify_sized_push<T: Elem, const UP: bool, M: PayloadCheckMode>() {
     unsafe { WRITE_BYTE_OFF = 0 };
     let fill = any_tag();
     let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
@@ -1928,19 +1948,10 @@ fn verify_sized_push<T: Elem, const UP: bool, const CHECK_LARGE_PAYLOAD: bool>()
     kani::cover(small && grew && old_len > deep, "push grows a full buffer at a deep index");
     kani::cover(small && !grew && old_len == 0, "push into empty buffer with spare capacity");
     kani::cover(small && !grew && old_len > deep, "push at a deep index with spare capacity");
-    if CHECK_LARGE_PAYLOAD {
+    M::check::<T>(|| {
         assert!(unsafe { (&*v.as_ptr().add(old_len)).tag() } == new_val);
         check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
-    } else {
-        // Primary `check_push_large` executes unstubbed 2048-byte `ptr::write`
-        // for full memory safety, growth, and `MIN_NON_ZERO_CAP == 1`; sibling
-        // `check_push_writes_slot_large` verifies written-slot publication via
-        // refinement-checked `model_write_witness`.
-        T::when_readable(|| {
-            assert!(unsafe { (&*v.as_ptr().add(old_len)).tag() } == new_val);
-            check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
-        });
-    }
+    });
     release_vec_buffer(v);
 }
 
@@ -1970,14 +1981,14 @@ unsafe fn model_growing_realloc(
 #[kani::proof]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_u8() {
-    verify_sized_push::<u8, false, false>();
+    verify_sized_push::<u8, false, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_overaligned() {
-    verify_sized_push::<OverAligned, true, false>();
+    verify_sized_push::<OverAligned, true, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
@@ -2001,34 +2012,34 @@ fn check_push_zst() {
 #[kani::proof]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_drop_tracker() {
-    verify_sized_push::<DropTracker, false, false>();
+    verify_sized_push::<DropTracker, false, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_nonzero() {
-    verify_sized_push::<NonZero<u8>, false, false>();
+    verify_sized_push::<NonZero<u8>, false, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_padded_niche() {
-    verify_sized_push::<PaddedNiche, true, false>();
+    verify_sized_push::<PaddedNiche, true, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_nonpow2() {
-    verify_sized_push::<NonPow2, true, false>();
+    verify_sized_push::<NonPow2, true, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 fn check_push_large() {
-    verify_sized_push::<LargeElem, true, false>();
+    verify_sized_push::<LargeElem, true, DefaultPayloadCheck>();
 }
 
 #[kani::proof]
@@ -2036,7 +2047,7 @@ fn check_push_large() {
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
 #[kani::stub(ptr::write, model_write_witness)]
 fn check_push_writes_slot_large() {
-    verify_sized_push::<LargeElem, true, true>();
+    verify_sized_push::<LargeElem, true, ForcePayloadCheck>();
 }
 
 #[kani::proof]
@@ -2430,7 +2441,7 @@ fn verify_insert_writes_slots<T: Elem>() {
         small && old_len > 0 && index == old_len && old_len < old_cap,
         "insert writes_slots publishes poisoned spare slot at end",
     );
-    if !T::HAS_PADDING && mem::size_of::<T>() > 1 {
+    T::when_multibyte(|| {
         kani::cover(
             small
                 && byte_off == mem::size_of::<T>() - 1
@@ -2439,7 +2450,7 @@ fn verify_insert_writes_slots<T: Elem>() {
                 && k >= index,
             "insert writes_slots verifies last byte of multi-byte shifted payload",
         );
-    }
+    });
 
     release_vec_buffer(v);
 }
@@ -2724,12 +2735,12 @@ fn verify_remove_writes_slots<T: Elem>() {
         small && old_len > 1 && index == 0 && k == old_len - 1,
         "remove writes_slots shifts final element left from front removal",
     );
-    if !T::HAS_PADDING && mem::size_of::<T>() > 1 {
+    T::when_multibyte(|| {
         kani::cover(
             small && byte_off == mem::size_of::<T>() - 1 && k > index,
             "remove writes_slots verifies last byte of multi-byte shifted payload",
         );
-    }
+    });
 
     release_vec_buffer(v);
 }
