@@ -1,0 +1,83 @@
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -13,8 +13,44 @@
+ | SwitchExpr (_, _, _, _) -> true
+ | _ -> false
+ 
++(* rustc includes the impl parameters in the nominal path of a function-local
++   item. Only consume an intermediate <P, ...>::name segment. A terminal
++   argument list, turbofish or comparison stays with its ordinary parser. *)
++let parse_local_item_segment stream =
++  match Stream.peek stream with
++  | Some (_, Kwd "<") ->
++    let consumed = ref [] in
++    let take () = match Stream.peek stream with
++      | Some tok -> Stream.junk stream; consumed := tok :: !consumed; tok
++      | None -> raise Stream.Failure
++    in
++    let rec params acc =
++      let name = match snd (take ()) with
++        | Ident x -> x | PrimePrefixedIdent x -> "'" ^ x | _ -> raise Stream.Failure
++      in
++      match snd (take ()) with
++      | Kwd "," -> params (name :: acc)
++      | Kwd ">" -> String.concat ", " (List.rev (name :: acc))
++      | _ -> raise Stream.Failure
++    in
++    (try
++       ignore (take ());
++       let names = params [] in
++       if snd (take ()) <> Kwd "::" then raise Stream.Failure;
++       match take () with
++       | l, Ident x -> l, "<" ^ names ^ ">::" ^ x
++       | _ -> raise Stream.Failure
++     with Stream.Failure ->
++       List.iter (fun tok -> Stream.push (Some tok) stream) !consumed;
++       raise Stream.Failure)
++  | _ -> raise Stream.Failure
++
+ let rec parse_simple_path_rest l x = function%parser
+-  [ (_, Kwd "::"); (ll, Ident xx);
++  [ parse_local_item_segment as seg;
++    [%let rest = parse_simple_path_rest
++      (Lexed (Result.get_ok (LocAux.cover_loc0 (lexed_loc l) (lexed_loc (fst seg)))))
++      (x ^ snd seg)] ] -> rest
++| [ (_, Kwd "::"); (ll, Ident xx);
+   [%let l, x = parse_simple_path_rest (Lexed(Result.get_ok @@ LocAux.cover_loc0 (lexed_loc l) (lexed_loc ll))) (x ^ "::" ^ xx)] ] -> (l, x)
+ | [ ] -> (l, x)
+ 
+@@ -382,7 +418,8 @@
+       ]
+     ] -> arm::arms
+   and parse_path_rest l x = function%parser
+-    [ (_, Kwd "::");
++    [ parse_local_item_segment as seg; [%let e = parse_path_rest l (x ^ snd seg)] ] -> e
++  | [ (_, Kwd "::");
+       [%let e = function%parser
+         [ parse_type_args as targs;
+           [%let e = function%parser
+@@ -1201,6 +1238,24 @@
+       iter l (if pn = "" then mn else pn ^ "::" ^ mn) ilist' [] mds begin fun () ->
+         iter lp pn ilist [] ds cont
+       end
++    (* Inline type predicates belong to the ADT's package. A local ADT has a
++       synthetic method package, while its annotation uses the enclosing Rust
++       module's imports and can refer to that module's declarations. *)
++    | TypePredDef (l, ps, (IdentTypeExpr (_, None, name) | ConstructedTypeExpr (_, name, _) as te), pred, (Right _ as body))::ds
++      when pn <> "" && (match String.index_opt name '<', String.index_opt name ':' with
++        | Some args, Some sep -> args < sep | _ -> false) ->
++      let i = String.rindex name ':' in
++      let parent = String.sub name 0 (i - 1) in
++      let short = String.sub name (i + 1) (String.length name - i - 1) in
++      let te = match te with
++        | IdentTypeExpr (lt, m, _) -> IdentTypeExpr (lt, m, short)
++        | ConstructedTypeExpr (lt, _, args) -> ConstructedTypeExpr (lt, short, args)
++        | _ -> assert false
++      in
++      PackageDecl (lp, pn, ilist, List.rev ds0)::
++      PackageDecl (l, pn ^ "::" ^ parent, Import (l, Ghost, pn, None)::ilist,
++        [TypePredDef (l, ps, te, pred, body)])::
++      iter lp pn ilist [] ds cont
+     | d::ds ->
+       iter lp pn ilist (d::ds0) ds cont
+   in

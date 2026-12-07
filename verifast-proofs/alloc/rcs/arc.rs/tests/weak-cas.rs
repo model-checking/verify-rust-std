@@ -32,7 +32,7 @@ unsafe fn try_zero<'a>(a: &'a AtomicUsize) -> Result<usize, usize>
     } @*/
     /*@ assert std::sync::atomic::before(?thread, ?site, std::sync::atomic::CasAcquire(0, 0, true), ?out, ?post); @*/
     /*@ close exists::<bool>(false); @*/
-    /*@ close std::sync::atomic::weak_before(thread, site, 0, 0, out, post); @*/
+    /*@ close std::sync::atomic::weak_before(thread, site, 0, 0, std::sync::atomic::CasAcquire(0, 0, true), out, post); @*/
     let result = a.compare_exchange_weak(0, 0, Acquire, Relaxed);
     //@ open std::sync::atomic::after(_, _, _, ?r, _, _);
     //@ open std::sync::atomic::cas_return(_, _);

@@ -71,17 +71,19 @@ fix observed_counts(phase: arc_phase, s: usize, w: usize) -> option<pair<usize, 
     }
 }
 
-fix prepublish_flag(phase: arc_phase) -> usize { if phase == PrePublish { 0 } else { 1 } }
+fix ownership_phase_flag(phase: arc_phase) -> usize {
+    if phase == PrePublish { 0 } else if phase == TransientZero { 2 } else { 1 }
+}
 
 pred phase_cell(id: i32, phase: arc_phase, lease_id: i32, fraction: real) =
-    [_]ghost_cell(id, pair(lease_id, ?phase_id)) &*& (if phase == PrePublish { [1/2]ghost_cell(phase_id, prepublish_flag(phase)) } else { ghost_cell(phase_id, prepublish_flag(phase)) }) &*&
+    [_]ghost_cell(id, pair(lease_id, ?phase_id)) &*& (if phase == PrePublish || phase == TransientZero { [1/2]ghost_cell(phase_id, ownership_phase_flag(phase)) } else { ghost_cell(phase_id, ownership_phase_flag(phase)) }) &*&
     (phase != WeakLocked(true) && phase != WeakLocked(false) || 0 < fraction);
 
 pred lock_deposit(phase: arc_phase, lease: i32, q: real, resource: pred(i32; usize), id: i32, gen: usize) =
     if phase == WeakLocked(true) || phase == WeakLocked(false) {
         exists::<real>(?f) &*& 0 < f &*& 0 < q &*& [1/2]ghost_cell(lease, pair(f, q)) &*&
         [q]ticket(resource, id, f) &*& [q*f]resource(id, gen)
-    } else { ghost_cell(lease, pair::<real, real>(0, 0)) };
+    } else if phase == TransientZero { true } else { ghost_cell(lease, pair::<real, real>(0, 0)) };
 
 // Patch 02 names each nongeneric item by its rustc definition path. The
 // generated allocation predicate exposes that nominal type through inference.
@@ -166,12 +168,14 @@ lem borrow_atomic_tag(k: lifetime_t, p: *std::sync::atomic::AtomicUsize, q: real
 
 
 inductive payload_borrow = PayloadBorrow(data: pointer, content: pred(), converter: pred(), vacant: pred(), padding: pred(), slot: i32, ready: pred());
-inductive storage_state = Occupied | AwaitingBytes(real) | Vacant;
-pred payload_storage_slot(dk: lifetime_t, loan: payload_borrow, phase: arc_phase, wid: i32, gen: i32) =
-    [1/2]ghost_cell::<storage_state>(loan.slot, ?slot) &*& match slot {
+inductive storage_state = Occupied | Cyclic | AwaitingBytes(real) | Vacant | Restored(i32, pred());
+pred payload_storage_slot(dk: lifetime_t, loan: payload_borrow, phase: arc_phase, wid: i32, gen: i32, is_cyclic: bool) =
+    [1/2]ghost_cell::<storage_state>(loan.slot, ?slot) &*& is_cyclic == (slot == Cyclic) &*& match slot {
         Occupied => phase != PayloadExtracted,
+        Cyclic => phase == PayloadExtracted &*& lifetime_token(dk) &*& borrow_end_token(dk, loan.padding) &*& (loan.vacant)(),
         AwaitingBytes(f) => phase == PayloadExtracted &*& 0 < f &*&
             [1/2]ticket(std::sync::atomic::handle_cell, wid, f) &*& [f/2]std::sync::atomic::handle_cell(wid, gen as usize),
+        Restored(id, body) => false,
         Vacant => phase == PayloadExtracted &*& [_]lifetime_dead_token(dk) &*& (loan.vacant)() &*& (loan.padding)()
     };
 fix allocation_descriptor(p: pointer) -> pair<std::alloc::alloc_id_t, std::alloc::Layout> {
@@ -181,7 +185,7 @@ fix matching_allocator(p: pointer, aid: std::alloc::alloc_id_t) -> bool {
     p.address == usize::MAX || p.address == std::verifast::arc_static_constant().address || aid == fst(allocation_descriptor(p))
 }
 lem_type pack_header_bytes(p: pointer, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, vacant: pred(), padding: pred()) = lem();
-    req std::sync::atomic::word(sp, 0, _) &*& std::sync::atomic::word(wp, 0, nil) &*& vacant() &*& padding();
+    req std::sync::atomic::release_seq_era(sp, _, _) &*& std::sync::atomic::release_seq_era(wp, _, _) &*& std::sync::atomic::word(sp, 0, _) &*& std::sync::atomic::word(wp, 0, nil) &*& vacant() &*& padding();
     ens array_(strip_pointer_metadata(p) as *u8, snd(allocation_descriptor(p)).size(), _);
 pred_ctor heap_storage(p: pointer, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, loan: payload_borrow)() =
     std::alloc::alloc_block_in(fst(allocation_descriptor(p)), strip_pointer_metadata(p) as *u8, snd(allocation_descriptor(p))) &*&
@@ -225,12 +229,26 @@ fix registered_payload(b: arc_backing, t: thread_id_t, data: pointer, convert: f
 // The first three projected origins identify the registered fields. Keep
 // the actual data pointer as well: the converter returns bytes at that pointer.
 pred header_registration(gen: i32; fields: arc_fields_origin) =
-    [_]ghost_cell::<pair<i32, i32>>(gen, pair(?id, ?epoch)) &*& [_]ghost_cell(id, fields);
+    [_]ghost_cell::<pair<i32, i32>>(gen, pair(?id, ?epoch)) &*& [_]ghost_cell::<pair<i32,i32>>(id, pair(?info, ?weak_era)) &*& [_]ghost_cell::<arc_fields_origin>(info, fields);
+
+pred weak_registration(gen: i32; era: i32) =
+    [_]std::sync::atomic::weak_era_name(gen, era);
+
+// The word owns one half. The header lends its other half to the sole
+// strong owner for the entire zero-strong interval. With that half out,
+// no operation can start a new weak epoch.
+pred weak_epoch_slot(gen: i32; slot: i32) =
+    [_]weak_registration(gen, ?era) &*& [_]ghost_cell::<pair<i32,i32>>(era, pair(slot, ?bag));
+
+pred weak_epoch_bag(gen: i32; bag: i32) =
+    [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, bag));
 
 pred registered_fields(gen: i32, t: thread_id_t, base: pointer, sp: *std::sync::atomic::AtomicUsize,
         wp: *std::sync::atomic::AtomicUsize, b: arc_backing) =
     [_]header_registration(gen, ArcFieldsOrigin(?registered_type, t, base, ref_origin(sp) as pointer, ref_origin(wp) as pointer,
-        ?data_origin, ?data, ?convert, ?sharing, ?vacant, ?padding)) &*& registered_payload(b, t, data, convert, sharing, vacant, padding) == true;
+        ?data_origin, ?data, ?convert, ?sharing, ?vacant, ?padding)) &*&
+    [_]weak_epoch_bag(gen, _) &*&
+    registered_payload(b, t, data, convert, sharing, vacant, padding) == true;
 
 fix registered_block(p: pointer, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, b: arc_backing) -> bool {
     match b {
@@ -262,10 +280,10 @@ pred published_payload(b: arc_backing) = match b {
 
 // The heap allocation and its padding survive the payload. During shared
 // use, the invariant also retains the typed payload or its borrow-end token.
-pred backing_resources(b: arc_backing, phase: arc_phase, wid: i32, gen: i32) =
+pred backing_resources(b: arc_backing, phase: arc_phase, wid: i32, gen: i32, is_cyclic: bool) =
     match b {
-        StaticBacking => true,
-        HeapBacking(dk, loan, shared, storage) => storage() &*& payload_storage_slot(dk, loan, phase, wid, gen) &*&
+        StaticBacking => is_cyclic == false,
+        HeapBacking(dk, loan, shared, storage) => storage() &*& payload_storage_slot(dk, loan, phase, wid, gen, is_cyclic) &*&
             if phase == ActiveShared || phase == WeakLocked(false) || phase == TransientZero {
                 [_](loan.ready)() &*& borrow_end_token(dk, loan.content) &*& borrow_end_token(dk, loan.padding) &*& (loan.converter)() &*& [1/2]ghost_cell(loan.slot, Occupied)
             } else { true }
@@ -280,29 +298,396 @@ pred static_word(gen: i32, sp: *std::sync::atomic::AtomicUsize, s: usize) =
     first <= length(past) + 1 &*& (s != 1 || first == length(past) + 1) &*&
     std::sync::atomic::bounded_since(cons(std::sync::atomic::Publication(s, head), past), first, 2) == true;
 
+fix weak_epoch_active(v: usize) -> bool { 2 <= v && v != usize::MAX }
+
+// The indices count modifications from the oldest end of the physical word.
+fix weak_epoch_floor(past: list<std::sync::atomic::publication>) -> usize {
+    match past { nil => 0, cons(previous, rest) =>
+        if weak_epoch_active(std::sync::atomic::publication_value_at(previous)) { weak_epoch_floor(rest) } else { length(past) } }
+}
+
+lem weak_epoch_bounds(v: usize, head: pred(), past: list<std::sync::atomic::publication>)
+    req weak_epoch_active(v) == true;
+    ens std::sync::atomic::bounded_since(cons(std::sync::atomic::Publication(v, head), past), weak_epoch_floor(past), 2) == true;
+{
+    match past {
+        nil => {}
+        cons(previous, rest) => { match previous { Publication(n, view) => { if weak_epoch_active(n) { weak_epoch_bounds(n, view, rest); } } } }
+    }
+}
+
+fix slot_mem<t>(x: t, xs: list<t>) -> bool {
+    match xs { nil => false, cons(h, rest) => h == x || slot_mem(x, rest) }
+}
+lem slot_mem_append<t>(x: t, xs: list<t>, ys: list<t>)
+    req slot_mem(x, xs) == true;
+    ens slot_mem(x, append(xs, ys)) == true;
+{
+    match xs { nil => {} cons(h, rest) => { if h != x { slot_mem_append(x, rest, ys); } } }
+}
+lem slot_length_append<t>(xs: list<t>, ys: list<t>)
+    req true;
+    ens length(append(xs, ys)) == length(xs) + length(ys);
+{
+    match xs { nil => {} cons(h, rest) => { slot_length_append(rest, ys); } }
+}
+lem slot_mem_remove_neq<t>(x: t, y: t, xs: list<t>)
+    req slot_mem(x, xs) == true &*& x != y;
+    ens slot_mem(x, remove(y, xs)) == true;
+{
+    match xs { nil => {} cons(h, rest) => { if h != x && h != y { slot_mem_remove_neq(x, y, rest); } } }
+}
+lem slot_length_remove<t>(x: t, xs: list<t>)
+    req slot_mem(x, xs) == true;
+    ens length(remove(x, xs)) == length(xs) - 1;
+{
+    match xs { nil => {} cons(h, rest) => { if h != x { slot_length_remove(x, rest); } } }
+}
+lem slot_mem_singleton<t>(a: t, b: t, xs: list<t>)
+    req length(xs) == 1 &*& slot_mem(a, xs) == true &*& slot_mem(b, xs) == true;
+    ens a == b;
+{
+    match xs { nil => {} cons(h, rest) => { match rest { nil => {} cons(h2, r2) => {} } } }
+}
+
+pred slot_bag_core(id: i32, offset: i32, n: i32, elems: list<pair<i32, i32>>) =
+    exists::<bool>(?ended) &*&
+    if ended {
+        n == 0 &*& elems == nil &*& ghost_cell::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotEnd)
+    } else {
+        [_]ghost_cell::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotLink(?kc, ?next)) &*&
+        slot_bag_core(next, offset + 1, ?n0, ?elems0) &*& 0 <= n0 &*&
+        [1/2]std::sync::atomic::slot_liveness(kc, ?dead) &*& n == n0 + 1 &*&
+        elems == (if dead == 0 { cons(pair(offset, kc), elems0) } else { elems0 })
+    };
+pred slot_bag(id: i32, n: i32, elems: list<pair<i32, i32>>) = slot_bag_core(id, 0, n, elems);
+
+lem create_slot_bag() -> i32
+    req true;
+    ens slot_bag(result, 0, nil);
+{
+    let id = create_ghost_cell::<std::sync::atomic::slot_node>(std::sync::atomic::SlotEnd);
+    close exists::<bool>(true);
+    close slot_bag_core(id, 0, 0, nil);
+    close slot_bag(id, 0, nil);
+    return id;
+}
+
+lem lem_slot_mem_snoc<t>(xs: list<t>, x: t)
+    req true;
+    ens slot_mem(x, append(xs, cons(x, nil))) == true;
+{
+    match xs { nil => {} cons(h, rest) => { lem_slot_mem_snoc(rest, x); } }
+}
+
+lem slot_bag_add_core_with(id: i32, offset: i32, kc: i32)
+    req slot_bag_core(id, offset, ?n, ?xs) &*& std::sync::atomic::slot_liveness(kc, 0);
+    ens slot_bag_core(id, offset, n + 1, append(xs, cons(pair(offset + n, kc), nil))) &*&
+        [_]std::sync::atomic::slot_path(id, offset, offset + n, kc) &*& [1/2]std::sync::atomic::slot_liveness(kc, 0);
+{
+    open slot_bag_core(id, offset, n, xs);
+    open exists::<bool>(?ended);
+    if ended {
+        let tail = create_ghost_cell::<std::sync::atomic::slot_node>(std::sync::atomic::SlotEnd);
+        ghost_cell_mutate::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotLink(kc, tail));
+        leak ghost_cell::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotLink(kc, tail));
+        close exists::<bool>(true);
+        close slot_bag_core(tail, offset + 1, 0, nil);
+        close exists::<bool>(false);
+        close slot_bag_core(id, offset, 1, cons(pair(offset, kc), nil));
+        close std::sync::atomic::slot_path(id, offset, offset, kc);
+        leak std::sync::atomic::slot_path(id, offset, offset, kc);
+    } else {
+        assert [_]ghost_cell::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotLink(?kc0, ?next));
+        slot_bag_add_core_with(next, offset + 1, kc);
+        close exists::<bool>(false);
+        close slot_bag_core(id, offset, n + 1, append(xs, cons(pair(offset + n, kc), nil)));
+        close std::sync::atomic::slot_path(id, offset, offset + n, kc);
+        leak std::sync::atomic::slot_path(id, offset, offset + n, kc);
+    }
+}
+
+lem slot_bag_add_with(id: i32, kc: i32) -> i32
+    req slot_bag(id, ?n, ?xs) &*& std::sync::atomic::slot_liveness(kc, 0);
+    ens slot_bag(id, n + 1, append(xs, cons(pair(result, kc), nil))) &*& result == n &*&
+        length(append(xs, cons(pair(result, kc), nil))) == length(xs) + 1 &*&
+        slot_mem(pair(result, kc), append(xs, cons(pair(result, kc), nil))) == true &*&
+        [_]std::sync::atomic::slot_path(id, 0, result, kc) &*& [1/2]std::sync::atomic::slot_liveness(kc, 0);
+{
+    open slot_bag(id, n, xs);
+    slot_bag_add_core_with(id, 0, kc);
+    slot_length_append(xs, cons(pair(n, kc), nil));
+    close slot_bag(id, n + 1, append(xs, cons(pair(n, kc), nil)));
+    lem_slot_mem_snoc(xs, pair(n, kc));
+    return n;
+}
+
+lem slot_bag_add(id: i32) -> pair<i32, i32>
+    req slot_bag(id, ?n, ?xs);
+    ens slot_bag(id, n + 1, append(xs, cons(result, nil))) &*& fst(result) == n &*&
+        length(append(xs, cons(result, nil))) == length(xs) + 1 &*&
+        slot_mem(result, append(xs, cons(result, nil))) == true &*&
+        std::sync::atomic::slot_seed(snd(result)) &*& [_]std::sync::atomic::slot_path(id, 0, fst(result), snd(result)) &*& [1/2]std::sync::atomic::slot_liveness(snd(result), 0);
+{
+    let kc = std::sync::atomic::new_slot();
+    let k = slot_bag_add_with(id, kc);
+    return pair(k, kc);
+}
+
+lem slot_bag_match_core(id: i32, offset: i32, k: i32, kill: i32)
+    req slot_bag_core(id, offset, ?n, ?xs) &*& [_]std::sync::atomic::slot_path(id, offset, k, kill) &*& [?f]std::sync::atomic::slot_liveness(kill, 0) &*& 0 < f;
+    ens slot_bag_core(id, offset, n, xs) &*& [f]std::sync::atomic::slot_liveness(kill, 0) &*& slot_mem(pair(k, kill), xs) == true;
+{
+    open slot_bag_core(id, offset, n, xs);
+    open exists::<bool>(?ended);
+    open [_]std::sync::atomic::slot_path(id, offset, k, kill);
+    merge_fractions ghost_cell::<std::sync::atomic::slot_node>(id, _);
+    if ended {
+    } else {
+        assert [_]ghost_cell::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotLink(?kc, ?next));
+        if k == offset {
+            merge_fractions std::sync::atomic::slot_liveness(kc, _);
+        } else {
+            slot_bag_match_core(next, offset + 1, k, kill);
+        }
+        close exists::<bool>(false);
+        close slot_bag_core(id, offset, n, xs);
+    }
+}
+
+lem slot_bag_match(id: i32, k: i32, kill: i32)
+    req slot_bag(id, ?n, ?xs) &*& [_]std::sync::atomic::slot_path(id, 0, k, kill) &*& [?f]std::sync::atomic::slot_liveness(kill, 0) &*& 0 < f;
+    ens slot_bag(id, n, xs) &*& [f]std::sync::atomic::slot_liveness(kill, 0) &*& slot_mem(pair(k, kill), xs) == true;
+{
+    open slot_bag(id, n, xs);
+    slot_bag_match_core(id, 0, k, kill);
+    close slot_bag(id, n, xs);
+}
+
+lem slot_bag_remove_core(id: i32, offset: i32, k: i32, kill: i32)
+    req slot_bag_core(id, offset, ?n, ?xs) &*& [_]std::sync::atomic::slot_path(id, offset, k, kill) &*& [1/2]std::sync::atomic::slot_liveness(kill, 0);
+    ens slot_bag_core(id, offset, n, remove(pair(k, kill), xs)) &*& slot_mem(pair(k, kill), xs) == true;
+{
+    open slot_bag_core(id, offset, n, xs);
+    open exists::<bool>(?ended);
+    open [_]std::sync::atomic::slot_path(id, offset, k, kill);
+    merge_fractions ghost_cell::<std::sync::atomic::slot_node>(id, _);
+    if ended {
+    } else {
+        assert [_]ghost_cell::<std::sync::atomic::slot_node>(id, std::sync::atomic::SlotLink(?kc, ?next));
+        if k == offset {
+            merge_fractions std::sync::atomic::slot_liveness(kc, _);
+            open std::sync::atomic::slot_liveness(kc, 0);
+            assert [_]ghost_cell::<i32>(kc, ?cell);
+            ghost_cell_mutate::<usize>(cell, 1);
+            close std::sync::atomic::slot_liveness(kc, 1);
+            leak [1/2]std::sync::atomic::slot_liveness(kc, 1);
+            close exists::<bool>(false);
+            close slot_bag_core(id, offset, n, remove(pair(k, kill), xs));
+        } else {
+            slot_bag_remove_core(next, offset + 1, k, kill);
+            close exists::<bool>(false);
+            close slot_bag_core(id, offset, n, remove(pair(k, kill), xs));
+        }
+    }
+}
+
+lem slot_bag_remove(id: i32, k: i32, kill: i32)
+    req slot_bag(id, ?n, ?xs) &*& [_]std::sync::atomic::slot_path(id, 0, k, kill) &*& [1/2]std::sync::atomic::slot_liveness(kill, 0);
+    ens slot_bag(id, n, remove(pair(k, kill), xs)) &*& slot_mem(pair(k, kill), xs) == true &*&
+        length(remove(pair(k, kill), xs)) == length(xs) - 1;
+{
+    open slot_bag(id, n, xs);
+    slot_bag_remove_core(id, 0, k, kill);
+    slot_length_remove(pair(k, kill), xs);
+    close slot_bag(id, n, remove(pair(k, kill), xs));
+}
+
+pred weak_epoch_pin(gen: i32; index: usize) =
+    [_]weak_epoch_slot(gen, ?slot) &*& [1/2]ghost_cell::<usize>(slot, index);
+
+pred weak_epoch_event(gen: i32, wp: *std::sync::atomic::AtomicUsize, v: usize, era: i32, past: list<std::sync::atomic::publication>) =
+    [_]weak_registration(gen, era) &*& weak_epoch_pin(gen, ?latest) &*& if weak_epoch_active(v) {
+        0 < latest &*& latest == weak_epoch_floor(past) &*&
+        [_]std::sync::atomic::rmw_event(era, ?writer, ref_origin(wp), weak_epoch_floor(past), 2)
+    } else { true };
+
+pred weak_word(gen: i32, wp: *std::sync::atomic::AtomicUsize, v: usize, ms: list<pred()>) =
+    [_]weak_registration(gen, ?era) &*& std::sync::atomic::word_at_era(some(era), wp, v, ms, ?head, ?past) &*&
+    weak_epoch_event(gen, wp, v, era, past);
+
+lem start_weak_word(gen: i32, wp: *std::sync::atomic::AtomicUsize)
+    req weak_epoch_pin(gen, _) &*& [_]weak_registration(gen, ?era) &*& [3/4]ghost_cell::<pair<i32,i32>>(era, _) &*& std::sync::atomic::word(wp, 1, ?ms);
+    ens weak_word(gen, wp, 1, ms);
+{
+    open std::sync::atomic::word(wp, 1, ms);
+    open exists::<pred()>(?head);
+    open exists::<list<std::sync::atomic::publication>>(?past);
+    std::sync::atomic::register_word_era(era, wp);
+    close weak_epoch_event(gen, wp, 1, era, past);
+    close weak_word(gen, wp, 1, ms);
+}
+
+// Pin exactly the active epoch at the successful strong CAS. Clearing an
+// inactive word's obsolete index needs both halves, including the header's.
+lem pin_suspended_epoch(gen: i32, wp: *std::sync::atomic::AtomicUsize)
+    req weak_word(gen, wp, ?v, ?ms) &*& weak_epoch_pin(gen, ?before);
+    ens weak_word(gen, wp, v, ms) &*& weak_epoch_pin(gen, ?index) &*&
+        (index != 0) == weak_epoch_active(v) &*&
+        (!weak_epoch_active(v) || index == before);
+{
+    open weak_word(gen, wp, v, ms);
+    assert std::sync::atomic::word_at_era(some(?era), wp, v, ms, ?head, ?past);
+    open weak_epoch_event(gen, wp, v, era, past);
+    open weak_epoch_pin(gen, _);
+    open weak_epoch_pin(gen, _);
+    assert [_]weak_epoch_slot(gen, ?slot);
+    merge_fractions ghost_cell::<usize>(slot, _);
+    if !weak_epoch_active(v) { ghost_cell_mutate::<usize>(slot, 0); }
+    assert ghost_cell::<usize>(slot, ?index);
+    close weak_epoch_pin(gen, index);
+    close weak_epoch_pin(gen, index);
+    close weak_epoch_event(gen, wp, v, era, past);
+    close weak_word(gen, wp, v, ms);
+}
+
+lem unregister_weak_word(gen: i32, wp: *std::sync::atomic::AtomicUsize)
+    req weak_word(gen, wp, ?v, ?ms);
+    ens std::sync::atomic::word(wp, v, ms);
+{
+    open weak_word(gen, wp, v, ms);
+    assert std::sync::atomic::word_at_era(some(?era), wp, v, ms, ?head, ?past);
+    open weak_epoch_event(gen, wp, v, era, past);
+    leak weak_epoch_pin(gen, _);
+    std::sync::atomic::forget_word_era(era, wp);
+    close exists::<list<std::sync::atomic::publication>>(past);
+    close exists::<pred()>(head);
+    close std::sync::atomic::word(wp, v, ms);
+}
+
+lem open_weak_history(gen: i32, wp: *std::sync::atomic::AtomicUsize, v: usize) -> std::sync::atomic::word_history
+    req weak_word(gen, wp, v, ?ms);
+    ens std::sync::atomic::history_word(wp, v, ms, some(result)) &*& weak_epoch_event(gen, wp, v, result.gen, result.past) &*& [_]weak_registration(gen, result.gen);
+{
+    open weak_word(gen, wp, v, ms);
+    assert std::sync::atomic::word_at_era(some(?era), wp, v, ms, ?head, ?past);
+    let h = std::sync::atomic::WordHistory(era, head, past);
+    close std::sync::atomic::history_word(wp, v, ms, some(h));
+    return h;
+}
+
+lem keep_weak_history(gen: i32, wp: *std::sync::atomic::AtomicUsize, v: usize, h: std::sync::atomic::word_history)
+    req weak_epoch_event(gen, wp, v, h.gen, h.past) &*& std::sync::atomic::word_at_era(some(h.gen), wp, v, ?ms, h.head, h.past);
+    ens weak_word(gen, wp, v, ms);
+{
+    open weak_epoch_event(gen, wp, v, h.gen, h.past);
+    close weak_epoch_event(gen, wp, v, h.gen, h.past);
+    close weak_word(gen, wp, v, ms);
+}
+
+lem update_weak_history(gen: i32, wp: *std::sync::atomic::AtomicUsize, old: usize, h: std::sync::atomic::word_history, next: usize)
+    req weak_epoch_event(gen, wp, old, h.gen, h.past) &*&
+        std::sync::atomic::word_at_era(some(h.gen), wp, next, ?ms, ?head, cons(std::sync::atomic::Publication(old, h.head), h.past)) &*&
+        if weak_epoch_active(next) && !weak_epoch_active(old) {
+            weak_epoch_pin(gen, _) &*& [_]std::sync::atomic::rmw_event(h.gen, ?writer, ref_origin(wp), length(h.past) + 1, 2)
+        } else { true };
+    ens weak_word(gen, wp, next, ms) &*& if weak_epoch_active(next) && !weak_epoch_active(old) { weak_epoch_pin(gen, length(h.past) + 1) } else { true };
+{
+    open weak_epoch_event(gen, wp, old, h.gen, h.past);
+    if weak_epoch_active(next) && !weak_epoch_active(old) {
+        open weak_epoch_pin(gen, _);
+        open weak_epoch_pin(gen, _);
+        assert [_]weak_epoch_slot(gen, ?slot);
+        merge_fractions ghost_cell::<usize>(slot, _);
+        ghost_cell_mutate::<usize>(slot, length(h.past) + 1);
+        close weak_epoch_pin(gen, length(h.past) + 1);
+        close weak_epoch_pin(gen, length(h.past) + 1);
+    }
+    close weak_epoch_event(gen, wp, next, h.gen, cons(std::sync::atomic::Publication(old, h.head), h.past));
+    close weak_word(gen, wp, next, ms);
+}
+
+pred private_counter_resources(sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, s: usize) =
+    std::sync::atomic::release_seq_era(sp, _, _) &*& std::sync::atomic::release_seq_era(wp, _, _) &*&
+    std::sync::atomic::word(sp, s, ?ms) &*& (s != 0 || ms == nil) &*& std::sync::atomic::word(wp, 1, _) &*&
+    std::sync::atomic::abort_window(sp, ?ns) &*& 0 <= ns &*& s <= isize::MAX + 1 + ns &*&
+    std::sync::atomic::abort_window(wp, ?nw) &*& 0 <= nw;
+
 pred counter_resources(b: arc_backing, gen: i32, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize,
                        s: usize, w: usize) =
+    std::sync::atomic::release_seq_era(wp, _, _) &*&
     (if b == StaticBacking { static_word(gen, sp, s) } else { std::sync::atomic::word(sp, s, ?messages) &*& (s != 0 || messages == nil) }) &*& std::sync::atomic::abort_window(sp, ?pending_s) &*& 0 <= pending_s &*&
     s <= isize::MAX + 1 + pending_s &*&
     std::sync::atomic::abort_window(wp, ?pending_w) &*& 0 <= pending_w &*&
-    if w == usize::MAX { std::sync::atomic::word(wp, w, nil) }
-    else { w <= isize::MAX + 1 + pending_w &*& std::sync::atomic::word(wp, w, _) };
+    if w == usize::MAX { weak_word(gen, wp, w, nil) }
+    else { w <= isize::MAX + 1 + pending_w &*& weak_word(gen, wp, w, _) };
 
 // The last strong operation detaches the count and the borrow-end token
 // together. The remaining weak handles continue to protect the two words.
 pred registered_strong(phase: arc_phase, b: arc_backing, id: i32, s: i32, generation: usize) =
-    if phase == PayloadExtracted || phase == PrePublish { s == 0 &*& std::sync::atomic::handle_cell(id, generation) } else { counting(count_resource(b, true), id, s, generation) };
+    if phase == PayloadExtracted || phase == PrePublish || phase == TransientZero { s == 0 &*& std::sync::atomic::handle_cell(id, generation) } else { counting(count_resource(b, true), id, s, generation) };
 
 pred retired_backing(b: arc_backing) = match b {
     StaticBacking => false,
-    HeapBacking(dk, loan, share, storage) => [_]lifetime_dead_token(dk) &*& [_]ghost_cell(loan.slot, Vacant)
+    HeapBacking(dk, loan, share, storage) => [_]lifetime_dead_token(dk) &*&
+        exists::<bool>(?restoring) &*& if restoring {
+            [1/2]ghost_cell::<storage_state>(loan.slot, Restored(?id, ?body)) &*& body()
+        } else {
+            [_]ghost_cell::<storage_state>(loan.slot, ?slot) &*& (slot == Vacant || slot == Cyclic)
+        }
 };
+
+inductive weak_anchor = NoAnchor | ActiveAnchor(k: i32, kill: i32) | ReleasedAnchor(rs_era: std::sync::atomic::seq_era, rel_step: usize, kill: i32);
+
+pred weak_anchor_valid(gen: i32, wp: *std::sync::atomic::AtomicUsize, active: bool, latest: usize,
+                       live_kills: list<pair<i32, i32>>, rs_era: std::sync::atomic::seq_era, step: usize, anchor: weak_anchor) =
+    if active {
+        [_]weak_registration(gen, ?era) &*& 0 < latest &*&
+        match anchor {
+            NoAnchor => false,
+            ActiveAnchor(k, kill) =>
+                slot_mem(pair(k, kill), live_kills) == true &*&
+                [_]std::sync::atomic::handle_observes(era, ref_origin(wp), latest, kill),
+            ReleasedAnchor(r_era, rel_step, kill) =>
+                r_era == rs_era &*& rel_step < step &*&
+                [_]std::sync::atomic::in_release_seq(rs_era, rel_step, kill) &*&
+                [_]std::sync::atomic::handle_observes(era, ref_origin(wp), latest, kill)
+        }
+    } else { true };
+
+pred heap_anchor_state(b: arc_backing, phase: arc_phase, gen: i32,
+                       sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize,
+                       s: i32, wv: usize, latest: usize) =
+    match b {
+        StaticBacking => true,
+        HeapBacking(dk, loan, shared, storage) =>
+            std::sync::atomic::release_seq_era(sp, ?rs_era, ?step) &*&
+            if phase == PayloadExtracted { true } else {
+                [_]weak_epoch_bag(gen, ?bag) &*&
+                slot_bag(bag, _, ?live_kills) &*&
+                if phase == PrePublish {
+                    length(live_kills) == 1 &*&
+                    exists::<i32>(?k0_kill) &*& slot_mem(pair(0, k0_kill), live_kills) == true &*&
+                    [_]std::sync::atomic::initial_slot(gen, k0_kill) &*&
+                    exists::<weak_anchor>(?anchor) &*&
+                    (!weak_epoch_active(wv) || anchor == ActiveAnchor(0, k0_kill)) &*&
+                    weak_anchor_valid(gen, wp, weak_epoch_active(wv), latest, live_kills, rs_era, step, anchor)
+                } else if phase == TransientZero {
+                    length(live_kills) == 0
+                } else {
+                    length(live_kills) == s &*&
+                    exists::<weak_anchor>(?anchor) &*&
+                    weak_anchor_valid(gen, wp, weak_epoch_active(wv), latest, live_kills, rs_era, step, anchor)
+                }
+            }
+    };
 
 pred_ctor ArcInv(p: pointer, strong: *std::sync::atomic::AtomicUsize, weak: *std::sync::atomic::AtomicUsize,
                     state: i32, strong_id: i32, weak_id: i32,
                     generation_id: i32, owner_tid: thread_id_t, root: bool, backing: arc_backing)() =
-    [_]registered_fields(generation_id, owner_tid, p, strong, weak, backing) &*&
-    phase_cell(state, ?phase, ?lease, ?frac) &*&
+    strong as usize != 0 &*& [_]registered_fields(generation_id, owner_tid, p, strong, weak, backing) &*&
+    phase_cell(state, ?phase, ?lease, ?frac) &*& exists::<usize>(?latest) &*&
+    (if phase == TransientZero { true } else { weak_epoch_pin(generation_id, latest) }) &*&
     registered_strong(phase, backing, strong_id, ?s, ?generation) &*&
     generation == generation_id as usize &*&
     counting(std::sync::atomic::handle_cell, weak_id, ?w, generation) &*& 0 <= s &*& 0 <= w &*&
@@ -310,9 +695,11 @@ pred_ctor ArcInv(p: pointer, strong: *std::sync::atomic::AtomicUsize, weak: *std
         s >= 1 &*& exists::<real>(?base_fraction) &*& permanent_strong(strong_id, generation, base_fraction)()
     } else { true }) &*&
     lock_deposit(phase, lease, frac, count_resource(backing, true), strong_id, generation) &*&
+    (if phase == TransientZero { [1/2]ghost_cell::<pair<real, real>>(lease, pair(0, ?sole_flag)) &*& (sole_flag == 0 || sole_flag == 1 && w == 0) } else { true }) &*&
     (phase != WeakLocked(true) && phase != WeakLocked(false) || w == 0 && s > 0) &*&
     root == (backing == StaticBacking) &*&
-    (if phase == PayloadExtracted && w == 0 { retired_backing(backing) } else { backing_resources(backing, phase, weak_id, generation_id) }) &*&
+    exists::<bool>(?is_cyclic) &*&
+    (if phase == PayloadExtracted && w == 0 { is_cyclic == false &*& retired_backing(backing) } else { backing_resources(backing, phase, weak_id, generation_id, is_cyclic) }) &*&
     root == (phase == ImmortalStatic || phase == WeakLocked(true)) &*&
     phase != UninitOwned &*&
     (phase != PrePublish && phase != TransientZero || s == 0) &*&
@@ -324,7 +711,10 @@ pred_ctor ArcInv(p: pointer, strong: *std::sync::atomic::AtomicUsize, weak: *std
             0 <= snd(counts) &*& snd(counts) <= usize::MAX &*&
             (snd(counts) != usize::MAX || phase == WeakLocked(root)) &*&
             if snd(counts) == 0 { phase == PayloadExtracted && s == 0 && w == 0 }
-            else { counter_resources(backing, generation_id, strong, weak, fst(counts), snd(counts)) }
+            else {
+                counter_resources(backing, generation_id, strong, weak, fst(counts), snd(counts)) &*&
+                heap_anchor_state(backing, phase, generation_id, strong, weak, s, snd(counts), latest)
+            }
     };
 
 // Registered field addresses and the generation survive a covariance upcast.
@@ -522,6 +912,32 @@ lem ArcInner_sync<T>(t1: thread_id_t)
     leak (<ArcInner<T>>.share)(k, t1, p);
 }
 
+lem upcast_shared_padding<T0,T1>(k: lifetime_t, p0: *ArcInner<T0>, p1: *ArcInner<T1>)
+    req is_subtype_of::<T0,T1>() == true &*& p0 as pointer == p1 as pointer &*&
+        [_]frac_borrow(k, header_padding::<T0>(p0));
+    ens [_]frac_borrow(k, header_padding::<T1>(p1));
+{
+    let a = &(*p0).data;
+    let b = &(*p1).data;
+    let old = header_padding::<T0>(p0);
+    let new = header_padding::<T1>(p1);
+    produce_lem_ptr_chunk implies_frac(old, new)() {
+        assert [?f]old();
+        close arc_tail::<T0>()(p0, typeid(T0), a as pointer);
+        close arc_tail::<T1>()(p1, typeid(T1), b as pointer);
+        std::arc_tail_padding::<ArcInner<T0>, ArcInner<T1>, T0, T1>(p0, a, b, true, f);
+    } {
+        produce_lem_ptr_chunk implies_frac(new, old)() {
+            assert [?f]new();
+            close arc_tail::<T0>()(p0, typeid(T0), a as pointer);
+            close arc_tail::<T1>()(p1, typeid(T1), b as pointer);
+            std::arc_tail_padding::<ArcInner<T0>, ArcInner<T1>, T0, T1>(p0, a, b, false, f);
+        } {
+            frac_borrow_implies(k, old, new);
+        }
+    }
+}
+
 lem upcast_heap_payload_view<T0, T1>(t: thread_id_t, base: pointer, site: option<pair<lifetime_t, payload_borrow>>)
     req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*&
         [_]heap_payload_view::<T0>(t, base, site);
@@ -547,23 +963,7 @@ lem upcast_heap_payload_view<T0, T1>(t: thread_id_t, base: pointer, site: option
                 std::arc_tail_allocation_layout::<ArcInner<T0>, ArcInner<T1>, T0, T1>(p0, a, b);
             }
         }
-        let old = header_padding::<T0>(p0);
-        let new = header_padding::<T1>(p1);
-        produce_lem_ptr_chunk implies_frac(old, new)() {
-            assert [?f]old();
-            close arc_tail::<T0>()(p0, typeid(T0), a as pointer);
-            close arc_tail::<T1>()(p1, typeid(T1), b as pointer);
-            std::arc_tail_padding::<ArcInner<T0>, ArcInner<T1>, T0, T1>(p0, a, b, true, f);
-        } {
-            produce_lem_ptr_chunk implies_frac(new, old)() {
-                assert [?f]new();
-                close arc_tail::<T0>()(p0, typeid(T0), a as pointer);
-                close arc_tail::<T1>()(p1, typeid(T1), b as pointer);
-                std::arc_tail_padding::<ArcInner<T0>, ArcInner<T1>, T0, T1>(p0, a, b, false, f);
-            } {
-                frac_borrow_implies(k, old, new);
-            }
-        }
+        upcast_shared_padding::<T0,T1>(k,p0,p1);
     }
     close heap_payload_view::<T1>(t, base, site);
     leak heap_payload_view::<T1>(t, base, site);
@@ -660,6 +1060,26 @@ pred_ctor held_count(h: header_ticket, strong_handle: bool)(;) =
             ticket(count_resource(backing, strong_handle), if strong_handle { strong } else { weak }, frac) &*&
             [frac](count_resource(backing, strong_handle))(if strong_handle { strong } else { weak }, generation as usize)
     };
+pred_ctor live_slot_member(h: header_ticket, kill: i32)(;) =
+    match h {
+        NoHeader => true,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+            if root { true } else { [1/2]std::sync::atomic::slot_liveness(kill, 0) &*& std::sync::atomic::handle_slot(kill, true) }
+    };
+pred live_slot_meta(h: header_ticket, k: i32, kill: i32) =
+    match h {
+        NoHeader => true,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+            if root { true } else { [_]weak_epoch_bag(gen, ?bag) &*& [_]std::sync::atomic::slot_path(bag, 0, k, kill) }
+    };
+pred_ctor live_slot_owned(h: header_ticket)() =
+    exists::<pair<i32, i32>>(?slot) &*& [_]live_slot_meta(h, fst(slot), snd(slot)) &*& live_slot_member(h, snd(slot))();
+pred builder_slot_half(gen: i32) =
+    [_]weak_epoch_bag(gen, ?bag) &*& exists::<i32>(?kill) &*&
+    [_]std::sync::atomic::slot_path(bag, 0, 0, kill) &*&
+    [1/2]std::sync::atomic::slot_liveness(kill, 0) &*& [1/2]std::sync::atomic::handle_slot(kill, true);
+pred_ctor suspended_flag(flag: i32, dk: lifetime_t)(;) =
+    [1/2]ghost_cell::<usize>(flag, ownership_phase_flag(TransientZero)) &*& lifetime_token(dk);
 pred_ctor owner_binding(h: header_ticket, t: thread_id_t)() =
     if h == NoHeader { true } else { ghost_cell(?slot, t) };
 
@@ -996,15 +1416,33 @@ lem weak_inner_none<T: ?Sized, A>(k: lifetime_t, l: *Weak<T, A>, ptr: std::ptr::
     leak weak_sentinel_at(k, l);
 }
 
+// A constructor lends its reserved weak and its phase/slot witness. Every
+// independently owned Weak lends an explicit weak count, including all clones.
+fix weak_source(h: header_ticket, builder: bool) -> pred(;) {
+    if builder { builder_stamp(h) } else { held_count(h, false) }
+}
+pred weak_borrow(k: lifetime_t, h: header_ticket) =
+    exists::<bool>(?builder) &*& [_]frac_borrow(k, weak_source(h, builder)) &*&
+    (!builder || h != NoHeader && heap_header(h) && lifetime_inclusion(k, payload_lifetime(heap_payload_site(h))));
+
+lem counted_weak_borrow(k: lifetime_t, h: header_ticket)
+    req [_]frac_borrow(k, held_count(h, false));
+    ens [_]weak_borrow(k, h);
+{
+    close exists::<bool>(false);
+    close weak_borrow(k, h);
+    leak weak_borrow(k, h);
+}
+
 pred<T, A> <Weak<T, A>>.share(k, t, l) =
     exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr) &*& exists::<header_ticket>(?h) &*&
-    [_]header_at(ptr.as_ptr() as pointer, h) &*& [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& [_]frac_borrow(k, held_count(h, false)) &*&
+    [_]header_at(ptr.as_ptr() as pointer, h) &*& [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& [_]weak_borrow(k, h) &*&
     pointer_within_limits(&(*l).alloc) == true &*&
     [_]frac_borrow(k, weak_fields::<T, A>(l, ptr)) &*& [_]std::alloc::Allocator_share(k, t, &(*l).alloc, ?id) &*& matching_allocator(ptr.as_ptr() as pointer, id) == true;
 
 pred weak_receiver<T, A>(k: lifetime_t, t: thread_id_t, l: *Weak<T, A>, ptr: std::ptr::NonNull<ArcInner<T>>, h: header_ticket) =
     [_]header_at(ptr.as_ptr() as pointer, h) &*&
-    [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& [_]frac_borrow(k, held_count(h, false)) &*& [_]frac_borrow(k, weak_fields::<T, A>(l, ptr));
+    [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& [_]weak_borrow(k, h) &*& [_]frac_borrow(k, weak_fields::<T, A>(l, ptr));
 
 pred weak_receiver_end<T, A>(k: lifetime_t, r: *Weak<T, A>, l: *Weak<T, A>, v: Weak<T, A>, h: header_ticket) =
     borrow_end_token(k, held_count(h, false)) &*& borrow_end_token(k, scaledp(1/2, weak_fields::<T, A>(r, v.ptr))) &*&
@@ -1029,6 +1467,7 @@ lem init_owned_weak_receiver<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, r: *We
     frac_borrow_implies_scaled(k, 1/2, fields);
     borrow(k, held_count(h, false));
     full_borrow_into_frac(k, held_count(h, false));
+    counted_weak_borrow(k, h);
     close weak_receiver(k, t, r, v.ptr, h);
     leak weak_receiver(k, t, r, v.ptr, h);
     close weak_receiver_end(k, r, l, v, h);
@@ -1084,7 +1523,13 @@ lem Weak_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *Wea
     open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr);
     open [_]exists::<header_ticket>(?h);
     frac_borrow_mono(k, k1, weak_fields::<T, A>(l, ptr));
-    frac_borrow_mono(k, k1, held_count(h, false));
+    open [_]weak_borrow(k, h);
+    open [_]exists::<bool>(?builder);
+    frac_borrow_mono(k, k1, weak_source(h, builder));
+    if builder { lifetime_inclusion_trans(k1, k, payload_lifetime(heap_payload_site(h))); }
+    close exists::<bool>(builder);
+    close weak_borrow(k1, h);
+    leak weak_borrow(k1, h);
     std::alloc::Allocator_share_mono(k, k1, t, &(*l).alloc);
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(ptr);
@@ -1155,6 +1600,7 @@ lem Weak_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *Weak<T, A>)
     full_borrow_into_frac_m(k, layout);
     full_borrow_into_frac_m(k, counted);
     std::alloc::share_Allocator_full_borrow_content_m(k, t, &(*l).alloc, alloc_id);
+    counted_weak_borrow(k, h);
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(v.ptr);
     close (<Weak<T, A>>.share)(k, t, l);
@@ -1239,7 +1685,7 @@ lem init_ref_Weak<T, A>(p: *Weak<T, A>)
 
 pred strong_handle<T>(p: pointer, t: thread_id_t) =
     exists::<header_ticket>(?h) &*& h != NoHeader &*& pointer_within_limits(p as *u8) == true &*& p.address != 0 &*&
-    [_]header_at(p, h) &*& [_]heap_payload_view::<T>(t, p, heap_payload_site(h)) &*& held_count(h, true)() &*& owner_binding(h, t)() &*& static_creation(h, t);
+    [_]header_at(p, h) &*& [_]heap_payload_view::<T>(t, p, heap_payload_site(h)) &*& held_count(h, true)() &*& live_slot_owned(h)() &*& owner_binding(h, t)() &*& static_creation(h, t);
 
 lem start_strong_counter(b: arc_backing, id: i32)
     req initial_payload_lifetime(b) &*& std::sync::atomic::handle_cell(id, ?generation);
@@ -1278,19 +1724,38 @@ lem register_heap_header<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, b: arc_back
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize) -> header_ticket
     req p as usize != 0 &*& p as usize != usize::MAX &*& pointer_within_limits(p as *u8) == true &*&
         p as usize != std::verifast::arc_static_constant().address &*&
-        pointer_within_limits(sp) == true &*& pointer_within_limits(wp) == true &*&
+        sp as usize != 0 &*& pointer_within_limits(sp) == true &*& pointer_within_limits(wp) == true &*&
         ref_origin(sp) == ref_origin(&(*p).strong) &*& ref_origin(wp) == ref_origin(&(*p).weak) &*&
         ref_origin(&(*p).strong) == ref_origin(strip_pointer_metadata(p as pointer) as *std::sync::atomic::AtomicUsize) &*&
         registered_payload(b, t, &(*p).data as pointer, (select_payload_converter)(0 as *T), (select_payload_share)(0 as *T), std::cell_bytes::<T>(&(*p).data), raw_header_padding::<T>(p)) == true &*&
         registered_block(p as pointer, sp, wp, b) == true &*& b != StaticBacking &*& initial_payload_lifetime(b) &*& [_]published_payload(b) &*&
-        counter_resources(b, 0, sp, wp, 1, 1) &*& backing_resources(b, ActiveShared, 0, 0);
-    ens [_]header_at(p as pointer, result) &*& [_]concrete_header(p, result) &*& held_count(result, true)() &*& owner_binding(result, t)() &*& static_creation(result, t) &*&
+        private_counter_resources(sp, wp, 1) &*& backing_resources(b, ActiveShared, 0, 0, false);
+    ens [_]header_at(p as pointer, result) &*& [_]concrete_header(p, result) &*& held_count(result, true)() &*& live_slot_owned(result)() &*& owner_binding(result, t)() &*& static_creation(result, t) &*&
         match result { NoHeader => false, HeaderTicket(actual_sp, actual_wp, state, sid, wid, gen, origin, root, backing, f) => actual_sp == sp && actual_wp == wp && origin == t && !root && backing == b };
 {
-    let fields = create_ghost_cell(registration_at(t, p));
+    let weak_slot = create_ghost_cell::<usize>(0);
+    let bag_id = create_slot_bag();
+    let initial_slot = slot_bag_add(bag_id);
+    match initial_slot { pair(k0, kill0) => {} }
+    std::sync::atomic::create_handle_slot(snd(initial_slot));
+    let weak_era = create_ghost_cell(pair::<i32,i32>(weak_slot, 0));
+    leak [1/4]ghost_cell(weak_era, _);
+    let info = create_ghost_cell(registration_at(t, p));
+    leak ghost_cell(info, _);
+    let fields = create_ghost_cell(pair(info, weak_era));
     leak ghost_cell(fields, _);
-    let generation = create_ghost_cell(pair::<i32, i32>(fields, 0));
+    let generation = create_ghost_cell(pair::<i32, i32>(fields, bag_id));
     leak ghost_cell(generation, _);
+    close std::sync::atomic::weak_era_name(generation, weak_era);
+    leak std::sync::atomic::weak_era_name(generation, _);
+    close weak_registration(generation, weak_era);
+    leak weak_registration(generation, _);
+    close weak_epoch_slot(generation, weak_slot);
+    leak weak_epoch_slot(generation, weak_slot);
+    close weak_epoch_bag(generation, bag_id);
+    leak weak_epoch_bag(generation, bag_id);
+    close weak_epoch_pin(generation, 0);
+    close weak_epoch_pin(generation, 0);
     close header_registration(generation, registration_at(t, p));
     leak header_registration(generation, _);
     close registered_fields(generation, t, p as pointer, sp, wp, b);
@@ -1302,25 +1767,32 @@ lem register_heap_header<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, b: arc_back
     start_strong_counter(b, strong);
     start_counting(std::sync::atomic::handle_cell, weak);
     let fraction = create_ticket(count_resource(b, true), strong);
-    open backing_resources(b, ActiveShared, 0, 0);
+    open backing_resources(b, ActiveShared, 0, 0, false);
     match b {
         StaticBacking => {}
         HeapBacking(dk, loan, shared, storage) => {
-            open payload_storage_slot(dk, loan, ActiveShared, 0, 0);
+            open payload_storage_slot(dk, loan, ActiveShared, 0, 0, false);
             merge_fractions ghost_cell::<storage_state>(loan.slot, _);
-            close payload_storage_slot(dk, loan, ActiveShared, weak, generation);
+            close payload_storage_slot(dk, loan, ActiveShared, weak, generation, false);
         }
     }
-    close backing_resources(b, ActiveShared, weak, generation);
+    close backing_resources(b, ActiveShared, weak, generation, false);
     let lease = create_ghost_cell(pair::<real, real>(0, 0));
-    let phase_id = create_ghost_cell(prepublish_flag(ActiveShared));
+    let phase_id = create_ghost_cell(ownership_phase_flag(ActiveShared));
     let state = create_ghost_cell(pair(lease, phase_id));
     leak ghost_cell(state, _);
     close phase_cell(state, ActiveShared, lease, 1);
     close lock_deposit(ActiveShared, lease, 1, count_resource(b, true), strong, generation as usize);
-    open counter_resources(b, 0, sp, wp, 1, 1);
+    open private_counter_resources(sp, wp, 1);
+    start_weak_word(generation, wp);
     close counter_resources(b, generation, sp, wp, 1, 1);
+    assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+    close weak_anchor_valid(generation, wp, false, 0, cons(initial_slot, nil), rs_era, step, NoAnchor);
+    close exists::<weak_anchor>(NoAnchor);
+    close heap_anchor_state(b, ActiveShared, generation, sp, wp, 1, 1, 0);
     close registered_strong(ActiveShared, b, strong, 1, generation as usize);
+    close exists::<usize>(0);
+    close exists::<bool>(false);
     close ArcInv(p as pointer, sp, wp, state, strong, weak, generation, t, false, b)();
     create_atomic_space(MaskSingle(sp), ArcInv(p as pointer, sp, wp, state, strong, weak, generation, t, false, b));
     leak atomic_space(_, _);
@@ -1329,6 +1801,11 @@ lem register_heap_header<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, b: arc_back
     close header_at(p as pointer, h);
     leak header_at(p as pointer, h);
     close held_count(h, true)();
+    close live_slot_meta(h, fst(initial_slot), snd(initial_slot));
+    leak live_slot_meta(h, fst(initial_slot), snd(initial_slot));
+    close live_slot_member(h, snd(initial_slot))();
+    close exists::<pair<i32, i32>>(initial_slot);
+    close live_slot_owned(h)();
     create_ghost_cell(t);
     close owner_binding(h, t)();
     close static_creation(h, t);
@@ -1341,7 +1818,8 @@ pred_ctor builder_stamp(h: header_ticket)(;) =
     match h {
         NoHeader => false,
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
-            [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?phase_id)) &*& [1/2]ghost_cell(phase_id, prepublish_flag(PrePublish))
+            [_]std::sync::atomic::initial_slot(gen, ?slot) &*& [1/2]std::sync::atomic::handle_slot(slot, true) &*&
+            [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?phase_id)) &*& [1/2]ghost_cell(phase_id, ownership_phase_flag(PrePublish))
     };
 
 pred builder_details<T>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket) =
@@ -1351,6 +1829,7 @@ pred builder_details<T>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket) =
         NoHeader => false,
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
             !root &*& (t == origin || is_Send(typeid(T)) && is_Sync(typeid(T))) &*&
+            builder_slot_half(gen) &*&
             match b {
                 StaticBacking => false,
                 HeapBacking(dk, loan, shared, storage) =>
@@ -1643,58 +2122,107 @@ lem UniqueArc_send<T,A>(t1: thread_id_t)
     close <UniqueArc<T, A>>.own(t1, v);
 }
 
-lem register_builder_header<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, b: arc_backing,
+lem register_builder_header<T: ?Sized>(cyclic: bool, t: thread_id_t, p: *ArcInner<T>, b: arc_backing,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize) -> header_ticket
     req p as usize != 0 &*& p as usize != usize::MAX &*& pointer_within_limits(p as *u8) == true &*&
         p as usize != std::verifast::arc_static_constant().address &*&
-        pointer_within_limits(sp) == true &*& pointer_within_limits(wp) == true &*&
+        sp as usize != 0 &*& pointer_within_limits(sp) == true &*& pointer_within_limits(wp) == true &*&
         ref_origin(sp) == ref_origin(&(*p).strong) &*& ref_origin(wp) == ref_origin(&(*p).weak) &*&
         ref_origin(&(*p).strong) == ref_origin(strip_pointer_metadata(p as pointer) as *std::sync::atomic::AtomicUsize) &*&
         registered_payload(b, t, &(*p).data as pointer, (select_payload_converter)(0 as *T), (select_payload_share)(0 as *T), std::cell_bytes::<T>(&(*p).data), raw_header_padding::<T>(p)) == true &*&
         registered_block(p as pointer, sp, wp, b) == true &*& b != StaticBacking &*&
-        counter_resources(b, 0, sp, wp, 0, 1) &*& backing_resources(b, PrePublish, 0, 0);
-    ens [_]header_at(p as pointer, result) &*& [_]concrete_header(p, result) &*& builder_stamp(result)() &*&
-        match result { NoHeader => false, HeaderTicket(actual_sp, actual_wp, state, sid, wid, gen, origin, root, backing, f) => actual_sp == sp && actual_wp == wp && origin == t && !root && backing == b };
+        private_counter_resources(sp, wp, 0) &*& backing_resources(b, if cyclic { PayloadExtracted } else { PrePublish }, 0, 0, cyclic) &*&
+        match b { StaticBacking => false, HeapBacking(dk, loan, shared, storage) => [1/2]ghost_cell(loan.slot, if cyclic { Cyclic } else { Occupied }) };
+    ens [_]header_at(p as pointer, result) &*& [_]concrete_header(p, result) &*& (if cyclic { held_count(result, false)() } else { builder_stamp(result)() }) &*&
+        (match b { StaticBacking => false, HeapBacking(dk, loan, shared, storage) => [1/2]ghost_cell(loan.slot, if cyclic { Cyclic } else { Occupied }) }) &*&
+        match result { NoHeader => false, HeaderTicket(actual_sp, actual_wp, state, sid, wid, gen, origin, root, backing, f) =>
+            actual_sp == sp && actual_wp == wp && origin == t && !root && backing == b &*& if cyclic { true } else { builder_slot_half(gen) } };
 {
-    let fields = create_ghost_cell(registration_at(t, p));
+    let weak_slot = create_ghost_cell::<usize>(0);
+    let bag_id = create_slot_bag();
+    let initial_slot = slot_bag_add(bag_id);
+    match initial_slot { pair(k0, kill0) => {} }
+    std::sync::atomic::create_handle_slot(snd(initial_slot));
+    let weak_era = create_ghost_cell(pair::<i32,i32>(weak_slot, 0));
+    leak [1/4]ghost_cell(weak_era, _);
+    let info = create_ghost_cell(registration_at(t, p));
+    leak ghost_cell(info, _);
+    let fields = create_ghost_cell(pair(info, weak_era));
     leak ghost_cell(fields, _);
-    let generation = create_ghost_cell(pair::<i32, i32>(fields, 0));
+    let generation = create_ghost_cell(pair::<i32, i32>(fields, bag_id));
     leak ghost_cell(generation, _);
+    close std::sync::atomic::weak_era_name(generation, weak_era);
+    leak std::sync::atomic::weak_era_name(generation, _);
+    close weak_registration(generation, weak_era);
+    leak weak_registration(generation, _);
+    close weak_epoch_slot(generation, weak_slot);
+    leak weak_epoch_slot(generation, weak_slot);
+    close weak_epoch_bag(generation, bag_id);
+    leak weak_epoch_bag(generation, bag_id);
+    close weak_epoch_pin(generation, 0);
+    close weak_epoch_pin(generation, 0);
     close header_registration(generation, registration_at(t, p));
     leak header_registration(generation, _);
     close registered_fields(generation, t, p as pointer, sp, wp, b);
     leak registered_fields(generation, t, p as pointer, sp, wp, b);
+    open [_]std::sync::atomic::slot_path(bag_id, 0, 0, snd(initial_slot));
+    close std::sync::atomic::initial_slot(generation, snd(initial_slot));
+    leak std::sync::atomic::initial_slot(generation, snd(initial_slot));
     let strong = create_ghost_cell::<usize>(generation as usize);
     let weak = create_ghost_cell::<usize>(generation as usize);
     close std::sync::atomic::handle_cell(strong, generation as usize);
     close std::sync::atomic::handle_cell(weak, generation as usize);
     start_counting(std::sync::atomic::handle_cell, weak);
-    open backing_resources(b, PrePublish, 0, 0);
+    let phase = if cyclic { PayloadExtracted } else { PrePublish };
+    if cyclic { let f = create_ticket(std::sync::atomic::handle_cell, weak); close exists::<real>(f); }
+    else { close exists::<real>(1); }
+    open exists::<real>(?weight);
+    open backing_resources(b, if cyclic { PayloadExtracted } else { PrePublish }, 0, 0, cyclic);
     match b {
         StaticBacking => {}
         HeapBacking(dk, loan, shared, storage) => {
-            open payload_storage_slot(dk, loan, PrePublish, 0, 0);
-            close payload_storage_slot(dk, loan, PrePublish, weak, generation);
+            open payload_storage_slot(dk, loan, phase, 0, 0, cyclic);
+            merge_fractions ghost_cell::<storage_state>(loan.slot, _);
+            close payload_storage_slot(dk, loan, phase, weak, generation, cyclic);
         }
     }
-    close backing_resources(b, PrePublish, weak, generation);
+    close backing_resources(b, phase, weak, generation, cyclic);
     let lease = create_ghost_cell(pair::<real, real>(0, 0));
-    let phase_id = create_ghost_cell(prepublish_flag(PrePublish));
+    let phase_id = create_ghost_cell(ownership_phase_flag(phase));
     let state = create_ghost_cell(pair(lease, phase_id));
     leak ghost_cell(state, _);
-    close phase_cell(state, PrePublish, lease, 1);
-    close lock_deposit(PrePublish, lease, 1, count_resource(b, true), strong, generation as usize);
-    open counter_resources(b, 0, sp, wp, 0, 1);
+    close phase_cell(state, phase, lease, 1);
+    close lock_deposit(phase, lease, 1, count_resource(b, true), strong, generation as usize);
+    open private_counter_resources(sp, wp, 0);
+    start_weak_word(generation, wp);
     close counter_resources(b, generation, sp, wp, 0, 1);
-    close registered_strong(PrePublish, b, strong, 0, generation as usize);
+    assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+    if !cyclic {
+        close weak_anchor_valid(generation, wp, false, 0, cons(initial_slot, nil), rs_era, step, NoAnchor);
+        close exists::<weak_anchor>(NoAnchor);
+        close exists::<i32>(snd(initial_slot));
+    }
+    close heap_anchor_state(b, phase, generation, sp, wp, 0, 1, 0);
+    close registered_strong(phase, b, strong, 0, generation as usize);
+    close exists::<usize>(0);
+    close exists::<bool>(cyclic);
     close ArcInv(p as pointer, sp, wp, state, strong, weak, generation, t, false, b)();
     create_atomic_space(MaskSingle(sp), ArcInv(p as pointer, sp, wp, state, strong, weak, generation, t, false, b));
     leak atomic_space(_, _);
-    let h = HeaderTicket(sp, wp, state, strong, weak, generation, t, false, b, 1);
+    let h = HeaderTicket(sp, wp, state, strong, weak, generation, t, false, b, weight);
     weak_field_layout(p);
     close header_at(p as pointer, h);
     leak header_at(p as pointer, h);
-    close builder_stamp(h)();
+    if cyclic {
+        std::sync::atomic::retire_handle_slot(snd(initial_slot));
+        leak [1/2]std::sync::atomic::slot_liveness(snd(initial_slot), 0);
+        leak slot_bag(bag_id, _, _);
+        close held_count(h, false)();
+    } else {
+        close builder_stamp(h)();
+        close exists::<i32>(snd(initial_slot));
+        close builder_slot_half(generation);
+    }
     close concrete_header::<T>(p, h);
     leak concrete_header::<T>(p, h);
     return h;
@@ -1709,7 +2237,7 @@ pred unique_heap_header<T>(p: *ArcInner<T>, sp: *std::sync::atomic::AtomicUsize,
     [_]std::alloc::arc_layout::<ArcInner<T>>(p, snd(allocation_descriptor(p as pointer))) &*&
     std::alloc::alloc_block_in(fst(allocation_descriptor(p as pointer)), strip_pointer_metadata(p as pointer) as *u8, snd(allocation_descriptor(p as pointer))) &*&
     is_pack_header_bytes(_, p as pointer, sp, wp, std::cell_bytes::<T>(&(*p).data), raw_header_padding::<T>(p)) &*&
-    (raw_header_padding::<T>(p))() &*& std::sync::atomic::word(sp, 1, _) &*& std::sync::atomic::word(wp, 1, _) &*&
+    (raw_header_padding::<T>(p))() &*& std::sync::atomic::release_seq_era(sp, _, _) &*& std::sync::atomic::release_seq_era(wp, _, _) &*& std::sync::atomic::word(sp, 1, _) &*& std::sync::atomic::word(wp, 1, _) &*&
     std::sync::atomic::abort_window(sp, ?ps) &*& 0 <= ps &*& std::sync::atomic::abort_window(wp, ?pw) &*& 0 <= pw;
 
 pred_ctor unpublished_payload<T>(t: thread_id_t, base: pointer, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize)() =
@@ -1756,7 +2284,8 @@ pred_ctor restore_unpublished_header<T>(p: *ArcInner<T>, sp: *std::sync::atomic:
 
 lem lend_unpublished_payload<T: ?Sized>(k: lifetime_t, t: thread_id_t, p: *ArcInner<T>, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize)
     req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, unpublished_payload::<T>(t, p as pointer, sp, wp));
-    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& pointer_within_limits(&(*p).data) == true &*& full_borrow(k, (<T>.full_borrow_content)(t, &(*p).data));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& pointer_within_limits(&(*p).data) == true &*& full_borrow(k, (<T>.full_borrow_content)(t, &(*p).data)) &*&
+        [_]full_borrow(k, restore_unpublished_header::<T>(p, sp, wp));
 {
     let owner = unpublished_payload::<T>(t, p as pointer, sp, wp);
     let tail = (<T>.full_borrow_content)(t, &(*p).data);
@@ -1766,12 +2295,18 @@ lem lend_unpublished_payload<T: ?Sized>(k: lifetime_t, t: thread_id_t, p: *ArcIn
     open unique_heap_header::<T>(p, sp, wp);
     close unique_heap_header::<T>(p, sp, wp);
     close restore_unpublished_header::<T>(p, sp, wp)();
-    produce_lem_ptr_chunk restore_full_borrow_(header, tail, owner)() {
+    close True();
+    close sep(header, tail)();
+    produce_lem_ptr_chunk restore_full_borrow_(True, sep(header, tail), owner)() {
+        open True();
+        open sep(header, tail)();
         open restore_unpublished_header::<T>(p, sp, wp)();
         close unpublished_payload::<T>(t, p as pointer, sp, wp)();
     } {
         close_full_borrow_strong_m_();
     }
+    full_borrow_split_m(k, header, tail);
+    leak full_borrow(k, header);
 }
 
 pred_ctor payload_share<T>(dk: lifetime_t, t: thread_id_t, p: *T)() =
@@ -1822,15 +2357,15 @@ lem publish_unique_heap_m<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, sp: *std::
     std::conditional_share_identity::<T>(dk, t, data);
     close std::shared_at::<T>(dk, t, data)();
     leak std::shared_at::<T>(dk, t, data)();
-    close payload_storage_slot(dk, loan, ActiveShared, 0, 0);
+    close payload_storage_slot(dk, loan, ActiveShared, 0, 0, false);
     let block = heap_storage(p as pointer, sp, wp, loan);
     close heap_storage(p as pointer, sp, wp, loan)();
     let backing = HeapBacking(dk, loan, payload_share::<T>(dk, t, data), block);
     close initial_payload_lifetime(backing);
     close published_payload(backing);
     leak published_payload(backing);
-    close backing_resources(backing, ActiveShared, 0, 0);
-    close counter_resources(backing, 0, sp, wp, 1, 1);
+    close backing_resources(backing, ActiveShared, 0, 0, false);
+    close private_counter_resources(sp, wp, 1);
     let h = register_heap_header::<T>(t, p, backing, sp, wp);
     match h { NoHeader => {} HeaderTicket(registered_sp, registered_wp, state, sid, wid, gen, origin, root, b, f) => {} }
     open [_]payload_share::<T>(dk, t, data)();
@@ -1871,6 +2406,14 @@ pred owned_payload<T>(t: thread_id_t, p: *ArcInner<T>) =
         none => strong_handle::<T>(p as pointer, t),
         some(words) => unpublished_payload::<T>(t, p as pointer, words.sp, words.wp)()
     };
+
+// Select the caller's return predicate. Both alternatives below require the initialized payload.
+pred keep_private_header(p: pointer, keep: bool) = true;
+
+pred unpublished_arc<T,A>(t: thread_id_t, v: Arc<T,A>) =
+    std::alloc::Allocator(t, v.alloc, ?id) &*& matching_allocator(v.ptr.as_ptr() as pointer, id) == true &*&
+    <std::ptr::NonNull<ArcInner<T>>>.own(t, v.ptr) &*& exists::<private_header>(?words) &*&
+    unpublished_payload::<T>(t, v.ptr.as_ptr() as pointer, words.sp, words.wp)();
 
 lem published_owner<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>)
     req strong_handle::<T>(p as pointer, t);
@@ -1913,7 +2456,7 @@ pred raw_count<T>(t: thread_id_t, data: *T, strong: bool, aid: std::alloc::alloc
     matching_allocator(ptr.as_ptr() as pointer, aid) == true &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, ptr) &*&
     exists::<header_ticket>(?h) &*& [_]header_at(ptr.as_ptr() as pointer, h) &*&
     [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& held_count(h, strong)() &*& owner_binding(h, t)() &*&
-    (if strong { h != NoHeader &*& static_creation(h, t) } else { true }) &*&
+    (if strong { h != NoHeader &*& static_creation(h, t) &*& live_slot_owned(h)() } else { true }) &*&
     if h == NoHeader { ptr.as_ptr() as usize == usize::MAX } else {
         ptr.as_ptr() as usize != usize::MAX &*& pointer_within_limits(data) == true &*& data as usize != usize::MAX &*&
         [_]std::mem::raw_tail_metadata(data) &*& [_]std::arc_tail_inverse(data, raw_offset::<T>(data), ptr.as_ptr() as pointer, held_count(h, strong))
@@ -2135,17 +2678,27 @@ type_pred_def for<T, A> <Arc<T, A>>.arc_clone_post = arc_clone_post::<T, A>;
 
 pred<T, A> <Arc<T, A>>.share(k, t, l) =
     exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr) &*& exists::<header_ticket>(?h) &*&
+    exists::<pair<i32, i32>>(?slot) &*&
     h != NoHeader &*& pointer_within_limits(ptr.as_ptr()) == true &*& ptr.as_ptr() as usize != 0 &*&
-    [_]header_at(ptr.as_ptr() as pointer, h) &*& [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& [_]frac_borrow(k, held_count(h, true)) &*&
+    [_]header_at(ptr.as_ptr() as pointer, h) &*& [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*&
+    [_]frac_borrow(k, held_count(h, true)) &*&
+    [_]live_slot_meta(h, fst(slot), snd(slot)) &*& [_]frac_borrow(k, live_slot_member(h, snd(slot))) &*&
     pointer_within_limits(&(*l).alloc) == true &*&
     [_]frac_borrow(k, arc_fields::<T, A>(l, ptr)) &*& [_]std::alloc::Allocator_share(k, t, &(*l).alloc, ?id) &*& matching_allocator(ptr.as_ptr() as pointer, id) == true;
 
 // Reading the header pointer borrows the handle's fields and keeps one
-// counted strong handle live. It does not access the allocator field.
+// counted strong handle (or the sole suspended make_mut handle) live. It does
+// not access the allocator field.
 pred arc_receiver<T, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>, ptr: std::ptr::NonNull<ArcInner<T>>, h: header_ticket) =
-    h != NoHeader &*& strong_payload_live(h, k) == true &*& pointer_within_limits(ptr.as_ptr()) == true &*&
+    exists::<bool>(?suspended) &*& h != NoHeader &*& (!suspended || heap_header(h)) &*&
+    strong_payload_live(h, k) == true &*& pointer_within_limits(ptr.as_ptr()) == true &*&
     ptr.as_ptr() as usize != 0 &*& [_]header_at(ptr.as_ptr() as pointer, h) &*&
-    [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*& [_]frac_borrow(k, held_count(h, true)) &*&
+    [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*&
+    (if !suspended {
+        [_]frac_borrow(k, held_count(h, true))
+    } else {
+        [_](published_fields(heap_payload_site(h)))()
+    }) &*&
     [_]frac_borrow(k, arc_fields::<T, A>(l, ptr));
 
 pred identified_arc_receiver<T, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>, p: std::ptr::NonNull<ArcInner<T>>, h: header_ticket) =
@@ -2159,7 +2712,9 @@ lem arc_shared_receiver<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, 
     open [_](<Arc<T, A>>.share)(k, t, l);
     open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr);
     open [_]exists::<header_ticket>(?h);
+    open [_]exists::<pair<i32, i32>>(?slot);
     strong_borrow_lifetime(h, k);
+    close exists::<bool>(false);
     close arc_receiver(k, t, l, ptr, h);
     leak arc_receiver(k, t, l, ptr, h);
     close identified_arc_receiver(k, t, l, ptr, h);
@@ -2189,9 +2744,12 @@ lem Arc_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *Arc<
     open [_](<Arc<T, A>>.share)(k, t, l);
     open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr);
     open [_]exists::<header_ticket>(?h);
+    open [_]exists::<pair<i32, i32>>(?slot);
     frac_borrow_mono(k, k1, arc_fields::<T, A>(l, ptr));
     frac_borrow_mono(k, k1, held_count(h, true));
+    frac_borrow_mono(k, k1, live_slot_member(h, snd(slot)));
     std::alloc::Allocator_share_mono(k, k1, t, &(*l).alloc);
+    close exists::<pair<i32, i32>>(slot);
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(ptr);
     close (<Arc<T, A>>.share)(k1, t, l);
@@ -2208,8 +2766,10 @@ lem Arc_sync<T, A>(t1: thread_id_t)
     open [_](<Arc<T, A>>.share)(k, t, l);
     open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr);
     open [_]exists::<header_ticket>(?h);
+    open [_]exists::<pair<i32, i32>>(?slot);
     std::alloc::Allocator_sync::<A>(t1);
     sync_heap_payload_view::<T>(t1, ptr.as_ptr() as pointer, heap_payload_site(h));
+    close exists::<pair<i32, i32>>(slot);
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(ptr);
     close (<Arc<T, A>>.share)(k, t1, l);
@@ -2223,9 +2783,9 @@ pred_ctor arc_owner_context<T>(ptr: std::ptr::NonNull<ArcInner<T>>, h: header_ti
 
 pred registered_arc_owner<T, A>(t: thread_id_t, v: Arc<T, A>, h: header_ticket) =
     std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true &*&
-    arc_owner_context::<T>(v.ptr, h, t)() &*& held_count(h, true)();
+    arc_owner_context::<T>(v.ptr, h, t)() &*& held_count(h, true)() &*& live_slot_owned(h)();
 
-lem into_arc_owner<T, A>(t: thread_id_t, v: Arc<T, A>, h: header_ticket)
+lem into_arc_owner<T: ?Sized, A>(t: thread_id_t, v: Arc<T, A>, h: header_ticket)
     req registered_arc_owner(t, v, h);
     ens <Arc<T, A>>.own(t, v);
 {
@@ -2239,6 +2799,7 @@ lem into_arc_owner<T, A>(t: thread_id_t, v: Arc<T, A>, h: header_ticket)
 
 pred arc_receiver_loan_end<T, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, A>, v: Arc<T, A>, f: real, h: header_ticket) =
     arc_owner_context::<T>(v.ptr, h, t)() &*&
+    live_slot_owned(h)() &*&
     std::alloc::Allocator(t, v.alloc, ?id) &*& matching_allocator(v.ptr.as_ptr() as pointer, id) == true &*&
     borrow_end_token(k, held_count(h, true)) &*&
     borrow_end_token(k, scaledp(f, arc_fields::<T, A>(r, v.ptr))) &*& [f]((*r).alloc |-> v.alloc);
@@ -2246,7 +2807,7 @@ pred arc_receiver_loan_end<T, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, A>, v
 lem borrow_arc_receiver_fields<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, A>, h: header_ticket)
     nonghost_callers_only
     req [?f](*r |-> ?v) &*& arc_owner_context::<T>(v.ptr, h, t)() &*&
-        held_count(h, true)() &*& std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true;
+        held_count(h, true)() &*& live_slot_owned(h)() &*& std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true;
     ens [_]arc_receiver(k, t, r, v.ptr, h) &*& [_]identified_arc_receiver(k, t, r, v.ptr, h) &*& arc_receiver_loan_end(k, t, r, v, f, h);
 {
     open arc_owner_context::<T>(v.ptr, h, t)();
@@ -2261,6 +2822,7 @@ lem borrow_arc_receiver_fields<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, r: *
     borrow(k, held_count(h, true));
     full_borrow_into_frac(k, held_count(h, true));
     strong_borrow_lifetime(h, k);
+    close exists::<bool>(false);
     close arc_receiver(k, t, r, v.ptr, h);
     leak arc_receiver(k, t, r, v.ptr, h);
     close identified_arc_receiver(k, t, r, v.ptr, h);
@@ -2284,7 +2846,7 @@ lem borrow_arc_receiver<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, 
 lem restore_arc_receiver_parts<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, A>)
     nonghost_callers_only
     req [_]lifetime_dead_token(k) &*& arc_receiver_loan_end(k, t, r, ?v, ?f, ?h);
-    ens [f](*r |-> v) &*& arc_owner_context::<T>(v.ptr, h, t)() &*& held_count(h, true)() &*& std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true;
+    ens [f](*r |-> v) &*& arc_owner_context::<T>(v.ptr, h, t)() &*& held_count(h, true)() &*& live_slot_owned(h)() &*& std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true;
 {
     open arc_receiver_loan_end(k, t, r, v, f, h);
     borrow_end(k, held_count(h, true));
@@ -2336,7 +2898,7 @@ lem init_local_arc_receiver<T, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, A>) 
 lem end_local_arc_receiver<T, A>(k: lifetime_t, t: thread_id_t, r: *Arc<T, A>)
     nonghost_callers_only
     req [_]lifetime_dead_token(k) &*& ref_initialized(r) &*& local_arc_receiver_end(k, t, ?l, r, ?v, ?f, ?h);
-    ens [f](*l |-> v) &*& arc_owner_context::<T>(v.ptr, h, t)() &*& held_count(h, true)() &*& std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true;
+    ens [f](*l |-> v) &*& arc_owner_context::<T>(v.ptr, h, t)() &*& held_count(h, true)() &*& live_slot_owned(h)() &*& std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true;
 {
     open local_arc_receiver_end(k, t, l, r, v, f, h);
     restore_arc_receiver_parts(k, t, r);
@@ -2367,6 +2929,9 @@ lem end_local_arc_fields<T, A>(k: lifetime_t, r: *Arc<T, A>, l: *Arc<T, A>, v: A
     close_points_to(l, f);
 }
 
+pred_ctor arc_share_owner_context<T>(ptr: std::ptr::NonNull<ArcInner<T>>, h: header_ticket, t: thread_id_t, slot: pair<i32, i32>)() =
+    arc_owner_context::<T>(ptr, h, t)() &*& [_]live_slot_meta(h, fst(slot), snd(slot));
+
 lem Arc_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>)
     req type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(MaskTop) &*&
         full_borrow(k, Arc_full_borrow_content::<T, A>(t, l)) &*& [?q]lifetime_token(k);
@@ -2388,24 +2953,33 @@ lem Arc_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>)
     }
     open strong_handle::<T>(v.ptr.as_ptr() as pointer, t);
     open exists::<header_ticket>(?h);
+    open live_slot_owned(h)();
+    open exists::<pair<i32, i32>>(?slot);
     assert std::alloc::Allocator(t, v.alloc, ?alloc_id);
     open_points_to(l);
     let layout = arc_fields::<T, A>(l, v.ptr);
     let counted = held_count(h, true);
+    let slot_mem = live_slot_member(h, snd(slot));
     let allocator = std::alloc::Allocator_full_borrow_content_::<A>(t, &(*l).alloc, alloc_id);
     close arc_fields::<T, A>(l, v.ptr)();
     std::alloc::close_Allocator_full_borrow_content_(t, &(*l).alloc);
-    let parts = sep(allocator, sep(layout, counted));
-    close sep(layout, counted)();
-    close sep(allocator, sep(layout, counted))();
+    let parts = sep(allocator, sep(layout, sep(counted, slot_mem)));
+    close sep(counted, slot_mem)();
+    close sep(layout, sep(counted, slot_mem))();
+    close sep(allocator, sep(layout, sep(counted, slot_mem)))();
     close arc_owner_context::<T>(v.ptr, h, t)();
-    produce_lem_ptr_chunk restore_full_borrow_(arc_owner_context::<T>(v.ptr, h, t), parts, whole)() {
+    close arc_share_owner_context::<T>(v.ptr, h, t, slot)();
+    produce_lem_ptr_chunk restore_full_borrow_(arc_share_owner_context::<T>(v.ptr, h, t, slot), parts, whole)() {
+        open arc_share_owner_context::<T>(v.ptr, h, t, slot)();
         open arc_owner_context::<T>(v.ptr, h, t)();
-        open sep(allocator, sep(layout, counted))();
-        open sep(layout, counted)();
+        open sep(allocator, sep(layout, sep(counted, slot_mem)))();
+        open sep(layout, sep(counted, slot_mem))();
+        open sep(counted, slot_mem)();
         open arc_fields::<T, A>(l, v.ptr)();
         std::alloc::open_Allocator_full_borrow_content_::<A>(t, &(*l).alloc, alloc_id);
         assert (*l).alloc |-> ?new_alloc;
+        close exists::<pair<i32, i32>>(slot);
+        close live_slot_owned(h)();
         close exists::<header_ticket>(h);
         close strong_handle::<T>(v.ptr.as_ptr() as pointer, t);
         published_owner::<T>(t, v.ptr.as_ptr());
@@ -2414,11 +2988,14 @@ lem Arc_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>)
     } {
         close_full_borrow_strong_m_();
     }
-    full_borrow_split_m(k, allocator, sep(layout, counted));
-    full_borrow_split_m(k, layout, counted);
+    full_borrow_split_m(k, allocator, sep(layout, sep(counted, slot_mem)));
+    full_borrow_split_m(k, layout, sep(counted, slot_mem));
+    full_borrow_split_m(k, counted, slot_mem);
     full_borrow_into_frac_m(k, layout);
     full_borrow_into_frac_m(k, counted);
+    full_borrow_into_frac_m(k, slot_mem);
     std::alloc::share_Allocator_full_borrow_content_m(k, t, &(*l).alloc, alloc_id);
+    close exists::<pair<i32, i32>>(slot);
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(v.ptr);
     close (<Arc<T, A>>.share)(k, t, l);
@@ -2439,6 +3016,7 @@ lem init_ref_Arc<T, A>(p: *Arc<T, A>)
     open [_](<Arc<T, A>>.share)(k, t, x);
     open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr);
     open [_]exists::<header_ticket>(?h);
+    open [_]exists::<pair<i32, i32>>(?slot);
     open_ref_init_perm_Arc(p);
     ref_init_perm_inv::<A>();
     assert ref_origin(&(*p).alloc) == ref_origin(&(*x).alloc);
@@ -2495,6 +3073,7 @@ lem init_ref_Arc<T, A>(p: *Arc<T, A>)
             frac_borrow_implies(k, joined, ref_initialized_(p));
         }
     }
+    close exists::<pair<i32, i32>>(slot);
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(ptr);
     close (<Arc<T, A>>.share)(k, t, p);
@@ -2612,7 +3191,7 @@ lem take_weak_lock(id: i32, phase: arc_phase, lease: i32, resource: pred(i32; us
     open lock_deposit(phase, lease, old_part, resource, sid, gen);
     assert [_]ghost_cell(id, pair(lease, ?phase_id));
     let locked = WeakLocked(phase == ImmortalStatic);
-    ghost_cell_mutate(phase_id, prepublish_flag(locked));
+    ghost_cell_mutate(phase_id, ownership_phase_flag(locked));
     ghost_cell_mutate(lease, pair(weight, part));
     close exists::<real>(weight);
     close lock_deposit(locked, lease, part, resource, sid, gen);
@@ -2636,7 +3215,7 @@ lem release_weak_lock(id: i32, root: bool, lease: i32, resource: pred(i32; usize
     ghost_cell_mutate(lease, pair::<real, real>(0, 0));
     assert [_]ghost_cell(id, pair(lease, ?phase_id));
     let phase = if root { ImmortalStatic } else { ActiveShared };
-    ghost_cell_mutate(phase_id, prepublish_flag(phase));
+    ghost_cell_mutate(phase_id, ownership_phase_flag(phase));
     close lock_deposit(phase, lease, 1, resource, sid, gen);
     close phase_cell(id, phase, lease, 1);
 }
@@ -2732,10 +3311,12 @@ lem share_heap_header<T, A>(t: thread_id_t, r: Arc<T, A>) -> header_ticket
     open_points_to(p);
     points_to_limits(&(*p).strong);
     points_to_limits(&(*p).weak);
+    std::sync::atomic::initialize_word(&(*p).strong, create_ghost_cell(true));
     close std::sync::atomic::word_at(&(*p).strong, 1, nil, True, nil);
     close exists::<list<std::sync::atomic::publication>>(nil);
     close exists::<pred()>(True);
     close std::sync::atomic::word(&(*p).strong, 1, nil);
+    std::sync::atomic::initialize_word(&(*p).weak, create_ghost_cell(true));
     close std::sync::atomic::word_at(&(*p).weak, 1, nil, True, nil);
     close exists::<list<std::sync::atomic::publication>>(nil);
     close exists::<pred()>(True);
@@ -2777,29 +3358,43 @@ lem share_heap_header<T, A>(t: thread_id_t, r: Arc<T, A>) -> header_ticket
     return h;
 }
 
-lem initialize_unique_box<T, A>(t: thread_id_t, r: UniqueArc<T, A>)
+pred prepared_builder<T>(t: thread_id_t, p: *ArcInner<T>, b: arc_backing) =
+    p as usize != 0 &*& p as usize != usize::MAX &*& pointer_within_limits(p as *u8) == true &*&
+        p as usize != std::verifast::arc_static_constant().address &*&
+        &(*p).strong as usize != 0 &*& pointer_within_limits(&(*p).strong) == true &*& pointer_within_limits(&(*p).weak) == true &*&
+        ref_origin(&(*p).strong) == ref_origin(strip_pointer_metadata(p as pointer) as *std::sync::atomic::AtomicUsize) &*&
+        registered_payload(b, t, &(*p).data as pointer, (select_payload_converter)(0 as *T), (select_payload_share)(0 as *T), std::cell_bytes::<T>(&(*p).data), raw_header_padding::<T>(p)) == true &*&
+        registered_block(p as pointer, &(*p).strong, &(*p).weak, b) == true &*& b != StaticBacking &*&
+        pointer_within_limits(&(*p).data) == true &*& &(*p).data as usize % std::mem::align_of::<T>() == 0 &*&
+        private_counter_resources(&(*p).strong, &(*p).weak, 0) &*& backing_resources(b, PrePublish, 0, 0, false) &*&
+        match b { StaticBacking => false, HeapBacking(dk, loan, shared, storage) =>
+            loan.content == (<T>.full_borrow_content)(t, &(*p).data) &*& loan.ready == std::shared_at::<T>(dk, t, &(*p).data) &*&
+            loan.vacant == std::cell_bytes::<T>(&(*p).data) &*& loan.padding == raw_header_padding::<T>(p) &*&
+            [1/2]ghost_cell(loan.slot, Occupied) &*& (loan.converter)() &*& lifetime_token(dk) &*& borrow_end_token(dk, loan.padding) &*&
+            [_]heap_payload_view::<T>(t, p as pointer, some(pair(dk, loan))) };
+
+lem prepare_builder<T>(t: thread_id_t, p: *ArcInner<T>) -> arc_backing
     nonghost_callers_only
-    req std::alloc::Allocator(t, r.alloc, ?aid) &*& *r.ptr.as_ptr() |-> ?inner &*&
-        inner.strong.inner() == 0 &*& inner.weak.inner() == 1 &*& <T>.own(t, inner.data) &*&
-        std::alloc::alloc_block_in(aid, r.ptr.as_ptr() as *u8, std::alloc::Layout::new::<ArcInner<T>>());
-    ens <UniqueArc<T, A>>.own(t, r);
+    req p as usize != 0 &*& pointer_within_limits(p as *u8) == true &*&
+        (*p).strong |-> ?strong &*& strong.inner() == 0 &*& (*p).weak |-> ?weak &*& weak.inner() == 1 &*&
+        (*p).data |-?-> ?value &*& struct_ArcInner_padding::<T>(p) &*&
+        std::alloc::alloc_block_in(?aid, p as *u8, std::alloc::Layout::new::<ArcInner<T>>());
+    ens matching_allocator(p as pointer, aid) == true &*& prepared_builder(t, p, result) &*& (*p).data |-?-> value;
 {
-    let p = r.ptr.as_ptr();
-    std::ptr::NonNull_Sized_as_ptr(r.ptr);
-    points_to_limits(p);
-    open_points_to(p);
     points_to_limits(&(*p).strong);
     points_to_limits(&(*p).weak);
+    std::sync::atomic::initialize_word(&(*p).strong, create_ghost_cell(true));
     close std::sync::atomic::word_at(&(*p).strong, 0, nil, True, nil);
     close exists::<list<std::sync::atomic::publication>>(nil);
     close exists::<pred()>(True);
     close std::sync::atomic::word(&(*p).strong, 0, nil);
+    std::sync::atomic::initialize_word(&(*p).weak, create_ghost_cell(true));
     close std::sync::atomic::word_at(&(*p).weak, 1, nil, True, nil);
     close exists::<list<std::sync::atomic::publication>>(nil);
     close exists::<pred()>(True);
     close std::sync::atomic::word(&(*p).weak, 1, nil);
     let data = &(*p).data;
-    points_to_limits(data);
+    points_to__limits(data);
     to_u8s_::<T>(data);
     from_u8s_::<T>(data);
     std::alloc::arc_block_in_not_static(p as *u8);
@@ -2845,24 +3440,170 @@ lem initialize_unique_box<T, A>(t: thread_id_t, r: UniqueArc<T, A>)
             frac_borrow_implies(dk, raw_pad, pad);
         }
     }
+    let phase = PrePublish;
     let slot = create_ghost_cell(Occupied);
     let loan = PayloadBorrow(data as pointer, protected, payload_converter::<T>(t, data as pointer, protected),
         std::cell_bytes::<T>(data), raw_pad, slot, std::shared_at::<T>(dk, t, data));
-    close payload_storage_slot(dk, loan, PrePublish, 0, 0);
+    close payload_storage_slot(dk, loan, phase, 0, 0, false);
     let block = heap_storage(p as pointer, sp, wp, loan);
     close heap_storage(p as pointer, sp, wp, loan)();
     let b = HeapBacking(dk, loan, payload_share::<T>(dk, t, data), block);
-    close backing_resources(b, PrePublish, 0, 0);
-    close counter_resources(b, 0, sp, wp, 0, 1);
-    let h = register_builder_header::<T>(t, p, b, sp, wp);
-    match h { NoHeader => {} HeaderTicket(s1, w1, state, sid, wid, gen, origin, root, backing, f) => {} }
+    close backing_resources(b, phase, 0, 0, false);
+    close private_counter_resources(sp, wp, 0);
     std::conditional_share_identity::<T>(dk, t, data);
-    close heap_payload_view::<T>(t, p as pointer, heap_payload_site(h));
-    leak heap_payload_view::<T>(t, p as pointer, heap_payload_site(h));
-    close builder_details(t, p, h);
-    close builder_context(t, p, h);
+    close heap_payload_view::<T>(t, p as pointer, some(pair(dk, loan)));
+    leak heap_payload_view::<T>(t, p as pointer, some(pair(dk, loan)));
+    close prepared_builder(t, p, b);
+    return b;
+}
+
+// The private allocation can still pay for Weak's destructor before the
+// constructor lends its implicit weak reference to the callback.
+lem register_prepared_builder<T>(cyclic: bool, t: thread_id_t, p: *ArcInner<T>, b: arc_backing) -> header_ticket
+    req prepared_builder(t, p, b) &*& (*p).data |-?-> ?value;
+    ens [_]header_at(p as pointer, result) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(result)) &*&
+        if cyclic { held_count(result, false)() } else { builder_context(t, p, result) &*& builder_stamp(result)() &*& (*p).data |-?-> value };
+{
+    open prepared_builder(t, p, b);
+    match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
+        if cyclic {
+            open backing_resources(b, PrePublish, 0, 0, false);
+            open payload_storage_slot(dk, loan, PrePublish, 0, 0, false);
+            ghost_cell_mutate(loan.slot, Cyclic);
+            to_u8s_::<T>(&(*p).data);
+            close std::vacant_bytes(&(*p).data as pointer, std::mem::size_of_val(&(*p).data))();
+            close payload_storage_slot(dk, loan, PayloadExtracted, 0, 0, true);
+            close backing_resources(b, PayloadExtracted, 0, 0, true);
+        }
+    } }
+    let h = register_builder_header::<T>(cyclic, t, p, b, &(*p).strong, &(*p).weak);
+    match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, backing, f) => {
+        if cyclic {
+            match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
+                leak [1/2]ghost_cell(loan.slot, Cyclic);
+                leak (loan.converter)();
+            } }
+        } else {
+            close builder_details(t, p, h);
+            close builder_context(t, p, h);
+        }
+    } }
+    return h;
+}
+
+// Publication moves the constructor's reserved weak reference to the strong owners.
+pred cyclic_handoff<T,A>(t: thread_id_t, v: Weak<T,A>) =
+    strong_handle::<T>(v.ptr.as_ptr() as pointer, t) &*& pointer_within_limits(&(*v.ptr.as_ptr()).data) == true &*&
+    std::alloc::Allocator(t, v.alloc, std::alloc::standard_allocator_id::<A>()) &*&
+    matching_allocator(v.ptr.as_ptr() as pointer, std::alloc::standard_allocator_id::<A>()) == true;
+
+pred_ctor cyclic_weak_owner<T, A>(t: thread_id_t, v: Weak<T, A>, b: arc_backing, id: std::alloc::alloc_id_t)() =
+    prepared_builder(t, v.ptr.as_ptr(), b) &*& (*v.ptr.as_ptr()).data |-?-> _ &*&
+    std::alloc::Allocator(t, v.alloc, id) &*& matching_allocator(v.ptr.as_ptr() as pointer, id) == true;
+
+lem charge_cyclic_weak<T, A>(t: thread_id_t, v: Weak<T, A>, b: arc_backing)
+    nonghost_callers_only
+    req prepared_builder(t, v.ptr.as_ptr(), b) &*& (*v.ptr.as_ptr()).data |-?-> _ &*&
+        std::alloc::Allocator(t, v.alloc, ?id) &*& matching_allocator(v.ptr.as_ptr() as pointer, id) == true;
+    ens drop_perm::<Weak<T,A>>(true, cyclic_weak_owner(t, v, b, id), t, v);
+{
+    let owned = cyclic_weak_owner(t, v, b, id);
+    close cyclic_weak_owner::<T,A>(t, v, b, id)();
+    produce_lem_ptr_chunk to_own<Weak<T,A>>(owned, t, v)() {
+        open cyclic_weak_owner::<T,A>(t, v, b, id)();
+        let h = register_prepared_builder(true, t, v.ptr.as_ptr(), b);
+        std::ptr::close_NonNull_own(t, v.ptr);
+        if h != NoHeader { create_ghost_cell(t); }
+        close owner_binding(h, t)();
+        close exists::<header_ticket>(h);
+        close <Weak<T,A>>.own(t, v);
+    };
+    close drop_perm::<Weak<T,A>>(true, owned, t, v);
+}
+
+// Lend the constructor stamp and fields for the callback lifetime. Ending
+// that borrow recovers the stamp even when independently counted clones escape.
+pred cyclic_weak_loan<T, A>(k: lifetime_t, t: thread_id_t, l: *Weak<T,A>, v: Weak<T,A>, h: header_ticket, id: std::alloc::alloc_id_t) =
+    borrow_end_token(k, scaledp(1/2, weak_fields::<T,A>(l, v.ptr))) &*& borrow_end_token(k, builder_stamp(h)) &*& borrow_end_token(k, lifetime_token_(1,payload_lifetime(heap_payload_site(h)))) &*&
+    borrow_end_token(k, std::alloc::arc_allocator_field(t, &(*l).alloc, v.alloc, id, 1/2));
+
+lem lend_cyclic_weak<T, A>(k: lifetime_t, t: thread_id_t, l: *Weak<T, A>, h: header_ticket, id: std::alloc::alloc_id_t)
+    nonghost_callers_only
+    req [1/2](*l |-> ?v) &*& builder_context(t, v.ptr.as_ptr(), h) &*& builder_stamp(h)() &*&
+        std::alloc::Allocator(t,v.alloc,id) &*& matching_allocator(v.ptr.as_ptr() as pointer,id) == true &*& [?q]lifetime_token(k);
+    ens builder_details(t, v.ptr.as_ptr(), h) &*& [q]lifetime_token(k) &*& [_](<Weak<T, A>>.share)(k, t, l) &*& cyclic_weak_loan(k, t, l, v, h, id);
+{
+    open builder_context(t, v.ptr.as_ptr(), h);
+    open builder_details(t, v.ptr.as_ptr(), h);
+    match h { NoHeader => {} HeaderTicket(sp,wp,state,sid,wid,gen,origin,root,b,f) => {
+        match b { StaticBacking => {} HeapBacking(dk,loan,shared,storage) => {} }
+    } }
+    close builder_details(t, v.ptr.as_ptr(), h);
+    open_points_to(l);
+    points_to_limits(&(*l).alloc);
+    close [1/2]weak_fields::<T,A>(l, v.ptr)();
+    let fields = weak_fields::<T,A>(l, v.ptr);
+    close scaledp(1/2, fields)();
+    borrow(k, scaledp(1/2, fields));
+    full_borrow_into_frac(k, scaledp(1/2, fields));
+    frac_borrow_implies_scaled(k, 1/2, fields);
+    borrow(k, builder_stamp(h));
+    full_borrow_into_frac(k, builder_stamp(h));
+    let dk = payload_lifetime(heap_payload_site(h));
+    close lifetime_token_(1,dk)();
+    borrow(k, lifetime_token_(1,dk));
+    full_borrow_into_frac(k, lifetime_token_(1,dk));
+    frac_borrow_lft_incl(k,1,dk);
+    close exists::<bool>(true);
+    close weak_borrow(k,h);
+    leak weak_borrow(k,h);
+    let alloc = std::alloc::arc_allocator_field(t, &(*l).alloc, v.alloc, id, 1/2);
+    close std::alloc::arc_allocator_field::<A>(t, &(*l).alloc, v.alloc, id, 1/2)();
+    borrow(k, alloc);
+    std::alloc::arc_share_allocator_field(k, t, &(*l).alloc, v.alloc, id, 1/2);
     close exists::<header_ticket>(h);
-    close_full_borrow_content::<T>(t, data);
+    close exists::<std::ptr::NonNull<ArcInner<T>>>(v.ptr);
+    close (<Weak<T,A>>.share)(k, t, l);
+    leak (<Weak<T,A>>.share)(k, t, l);
+    close cyclic_weak_loan(k, t, l, v, h, id);
+}
+
+lem end_cyclic_loan<T,A>(k: lifetime_t, t: thread_id_t, l: *Weak<T,A>, v: Weak<T,A>, h: header_ticket, id: std::alloc::alloc_id_t)
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& cyclic_weak_loan(k, t, l, v, h, id);
+    ens [1/2](*l |-> v) &*& builder_stamp(h)() &*& lifetime_token(payload_lifetime(heap_payload_site(h))) &*& std::alloc::Allocator(t, v.alloc, id);
+{
+    open cyclic_weak_loan(k, t, l, v, h, id);
+    borrow_end(k, builder_stamp(h));
+    let dk = payload_lifetime(heap_payload_site(h));
+    borrow_end(k, lifetime_token_(1,dk));
+    open lifetime_token_(1,dk)();
+    let fields = weak_fields::<T,A>(l, v.ptr);
+    borrow_end(k, scaledp(1/2, fields));
+    open scaledp(1/2, fields)();
+    open [1/2]weak_fields::<T,A>(l, v.ptr)();
+    borrow_end(k, std::alloc::arc_allocator_field(t, &(*l).alloc, v.alloc, id, 1/2));
+    open std::alloc::arc_allocator_field::<A>(t, &(*l).alloc, v.alloc, id, 1/2)();
+    close_points_to(l, 1/2);
+}
+
+lem initialize_unique_box<T, A>(t: thread_id_t, r: UniqueArc<T, A>)
+    nonghost_callers_only
+    req std::alloc::Allocator(t, r.alloc, ?aid) &*& *r.ptr.as_ptr() |-> ?inner &*&
+        inner.strong.inner() == 0 &*& inner.weak.inner() == 1 &*& <T>.own(t, inner.data) &*&
+        std::alloc::alloc_block_in(aid, r.ptr.as_ptr() as *u8, std::alloc::Layout::new::<ArcInner<T>>());
+    ens <UniqueArc<T, A>>.own(t, r);
+{
+    let p = r.ptr.as_ptr();
+    std::ptr::NonNull_Sized_as_ptr(r.ptr);
+    points_to_limits(p);
+    open_points_to(p);
+    open points_to(&(*p).data, inner.data);
+    let b = prepare_builder(t, p);
+    let h = register_prepared_builder(false, t, p, b);
+    close points_to(&(*p).data, inner.data);
+    close exists::<header_ticket>(h);
+    close_full_borrow_content::<T>(t, &(*p).data);
     close <UniqueArc<T, A>>.own(t, r);
 }
 
@@ -2978,35 +3719,35 @@ lem retire_active_heap(dk: lifetime_t, end: payload_borrow, shared: pred(), stor
         registered_strong(ActiveShared, HeapBacking(dk, end, shared, storage), sid, 1, gen as usize) &*&
         ticket(std::sync::atomic::lifetime_handle(dk), sid, f) &*& [f]std::sync::atomic::lifetime_handle(dk)(sid, gen as usize) &*&
         counting(std::sync::atomic::handle_cell, wid, ?w, gen as usize) &*&
-        backing_resources(HeapBacking(dk, end, shared, storage), ActiveShared, wid, gen);
+        backing_resources(HeapBacking(dk, end, shared, storage), ActiveShared, wid, gen, ?is_cyclic);
     ens phase_cell(state, PayloadExtracted, lease, q) &*&
         registered_strong(PayloadExtracted, HeapBacking(dk, end, shared, storage), sid, 0, gen as usize) &*&
         counting(std::sync::atomic::handle_cell, wid, w + 1, gen as usize) &*&
-        backing_resources(HeapBacking(dk, end, shared, storage), PayloadExtracted, wid, gen) &*& last_heap_strong(dk, end, wid, gen)();
+        backing_resources(HeapBacking(dk, end, shared, storage), PayloadExtracted, wid, gen, false) &*& last_heap_strong(dk, end, wid, gen)();
 {
     let b = HeapBacking(dk, end, shared, storage);
     open phase_cell(state, ActiveShared, lease, q);
     assert [_]ghost_cell(state, pair(lease, ?phase_id));
-    ghost_cell_mutate(phase_id, prepublish_flag(PayloadExtracted));
+    ghost_cell_mutate(phase_id, ownership_phase_flag(PayloadExtracted));
     close phase_cell(state, PayloadExtracted, lease, q);
     open registered_strong(ActiveShared, b, sid, 1, gen as usize);
     destroy_ticket(std::sync::atomic::lifetime_handle(dk), sid);
     stop_counting(std::sync::atomic::lifetime_handle(dk), sid);
     open std::sync::atomic::lifetime_handle(dk)(sid, gen as usize);
     close registered_strong(PayloadExtracted, b, sid, 0, gen as usize);
-    open backing_resources(b, ActiveShared, wid, gen);
-    open payload_storage_slot(dk, end, ActiveShared, wid, gen);
+    open backing_resources(b, ActiveShared, wid, gen, is_cyclic);
+    open payload_storage_slot(dk, end, ActiveShared, wid, gen, is_cyclic);
     merge_fractions ghost_cell::<storage_state>(end.slot, _);
     let weak = create_ticket(std::sync::atomic::handle_cell, wid);
     ghost_cell_mutate(end.slot, AwaitingBytes(weak));
-    close payload_storage_slot(dk, end, PayloadExtracted, wid, gen);
-    close backing_resources(b, PayloadExtracted, wid, gen);
+    close payload_storage_slot(dk, end, PayloadExtracted, wid, gen, false);
+    close backing_resources(b, PayloadExtracted, wid, gen, false);
     close exists::<real>(weak);
     close last_heap_strong(dk, end, wid, gen)();
 }
 
-fix strong_retirement(cas: bool, resource: pred()) -> std::sync::atomic::change {
-    if cas { std::sync::atomic::TakeRetiring(resource) } else { std::sync::atomic::SubRetiring(True, resource) }
+fix strong_retirement(cas: bool, kill: i32, resource: pred()) -> std::sync::atomic::change {
+    if cas { std::sync::atomic::TakeRetiring(resource) } else { std::sync::atomic::SubReleaseSlot(kill, resource) }
 }
 
 // An owned strong ticket excludes every zero-strong phase, including the
@@ -3022,7 +3763,7 @@ lem heap_strong_is_live(dk: lifetime_t, end: payload_borrow, shared: pred(), sto
         open [f]std::sync::atomic::handle_cell(sid, gen);
         ghost_cell_fraction_info::<usize>(sid);
         open registered_strong(phase, HeapBacking(dk, end, shared, storage), sid, 0, gen);
-        if phase != PayloadExtracted && phase != PrePublish {
+        if phase != PayloadExtracted && phase != PrePublish && phase != TransientZero {
             stop_counting(std::sync::atomic::lifetime_handle(dk), sid);
             open std::sync::atomic::lifetime_handle(dk)(sid, gen);
         }
@@ -3034,7 +3775,7 @@ lem heap_strong_is_live(dk: lifetime_t, end: payload_borrow, shared: pred(), sto
 
 pred_ctor take_owner_read<T>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket, id: i32, restore: pred())() =
     type_interp::<T>() &*& heap_header(h) == true &*& p as usize != 0 &*& pointer_within_limits(p as *u8) == true &*&
-    [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*& held_count(h, true)() &*&
+    [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*& held_count(h, true)() &*& live_slot_owned(h)() &*&
     owner_binding(h, t)() &*& static_creation(h, t) &*& owner_query(h, t, id, restore) &*&
     std::sync::atomic::query_read(some(id), t, ref_origin(&(*p).strong), 1) &*& std::sync::atomic::unlocked_read_thread(t, id, ref_origin(&(*p).strong), ref_origin(&(*p).weak)) &*&
     [_]std::sync::atomic::read_after_cas(t, ref_origin(&(*p).weak), 1, usize::MAX, ref_origin(&(*p).strong), some(id), 1);
@@ -3059,11 +3800,17 @@ lem unpublish_owner<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket
         open owner_binding(h, t)();
         leak ghost_cell::<thread_id_t>(_, t);
         open held_count(h, true)();
+        open live_slot_owned(h)();
+        open exists::<pair<i32, i32>>(?slot_id);
         match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            open [_]live_slot_meta(h, fst(slot_id), snd(slot_id));
+            open live_slot_member(h, snd(slot_id))();
             match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
                 let space = ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b);
                 open_atomic_space(MaskSingle(sp), space);
                 open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                open exists::<usize>(?latest);
+                open exists::<bool>(?is_cyclic);
                 assert phase_cell(state, ?phase, ?lease, ?part);
                 assert registered_strong(phase, b, sid, ?s, ?generation);
                 assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
@@ -3075,18 +3822,28 @@ lem unpublish_owner<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket
                 }
                 let weak = if phase == ActiveShared { w + 1 } else { usize::MAX };
                 open counter_resources(b, gen, sp, wp, s, weak);
+                open heap_anchor_state(b, phase, gen, sp, wp, s, weak, latest);
                 open std::sync::atomic::word(sp, s, ?messages);
                 open exists::<pred()>(?head);
                 open exists::<list<std::sync::atomic::publication>>(?past);
                 close held_count(h, true)();
                 close exists::<header_ticket>(h);
                 close registered_query_count(p as pointer, true, gen, ref_origin(sp), ref_origin(wp), held_count(h, true));
+                unregister_weak_word(gen, wp);
                 std::sync::atomic::finish_owner_read(t, id, gen, sp, wp);
                 open held_count(h, true)();
                 leak std::sync::atomic::delivered(messages);
                 close exists::<list<std::sync::atomic::publication>>(past);
                 close exists::<pred()>(head);
                 close std::sync::atomic::word(sp, 1, nil);
+
+                assert [_]weak_epoch_bag(gen, ?bag);
+                merge_fractions weak_epoch_bag(gen, _);
+                slot_bag_remove(bag, fst(slot_id), snd(slot_id));
+                leak slot_bag(bag, _, _);
+                std::sync::atomic::retire_handle_slot(snd(slot_id));
+                open exists::<weak_anchor>(?anchor);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, _, _, _, anchor);
 
                 open registered_strong(ActiveShared, b, sid, 1, generation);
                 destroy_ticket(std::sync::atomic::lifetime_handle(dk), sid);
@@ -3095,17 +3852,20 @@ lem unpublish_owner<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket
                 close registered_strong(PayloadExtracted, b, sid, 0, generation);
                 open phase_cell(state, ActiveShared, lease, part);
                 assert [_]ghost_cell(state, pair(lease, ?phase_id));
-                ghost_cell_mutate(phase_id, prepublish_flag(PayloadExtracted));
+                ghost_cell_mutate(phase_id, ownership_phase_flag(PayloadExtracted));
                 close phase_cell(state, PayloadExtracted, lease, part);
                 open lock_deposit(ActiveShared, lease, part, count_resource(b, true), sid, generation);
                 close lock_deposit(PayloadExtracted, lease, part, count_resource(b, true), sid, generation);
-                open backing_resources(b, ActiveShared, wid, gen);
-                open payload_storage_slot(dk, loan, ActiveShared, wid, gen);
+                open backing_resources(b, ActiveShared, wid, gen, is_cyclic);
+                open payload_storage_slot(dk, loan, ActiveShared, wid, gen, is_cyclic);
                 merge_fractions ghost_cell::<storage_state>(loan.slot, _);
                 ghost_cell_mutate(loan.slot, Vacant);
                 leak ghost_cell(loan.slot, Vacant);
+                close exists::<bool>(false);
                 end_lifetime_m(dk);
                 close retired_backing(b);
+                close exists::<usize>(latest);
+                close exists::<bool>(false);
                 close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
                 close_atomic_space(MaskSingle(sp));
 
@@ -3132,15 +3892,29 @@ pred_ctor arc_borrow_fields<T, A>(t: thread_id_t, l: *Arc<T, A>, ptr: std::ptr::
     struct_Arc_padding::<T, A>(l) &*& (*l).alloc |-> ?a &*& std::alloc::Allocator(t, a, ?aid) &*&
     matching_allocator(ptr.as_ptr() as pointer, aid) == true &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, ptr);
 
+pred_ctor borrowed_heap_header<T>(k: lifetime_t, p: *ArcInner<T>, words: private_header)() =
+    [_]full_borrow(k, restore_unpublished_header::<T>(p, words.sp, words.wp));
+
+pred mutable_heap_origin<T>(k: lifetime_t, p: *ArcInner<T>) =
+    exists::<option<private_header>>(?source) &*& match source {
+        some(words) => [_]borrowed_heap_header::<T>(k, p, words)(),
+        none => [_]header_at(p as pointer, ?h) &*& heap_header(h) == true
+    };
+
 lem lend_arc_payload<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>, words: private_header)
     nonghost_callers_only
     req close_full_borrow_token_strong_(k, Arc_full_borrow_content::<T, A>(t, l), ?q) &*& *l |-> ?v &*&
         std::alloc::Allocator(t, v.alloc, ?aid) &*& matching_allocator(v.ptr.as_ptr() as pointer, aid) == true &*&
         <std::ptr::NonNull<ArcInner<T>>>.own(t, v.ptr) &*& unpublished_payload::<T>(t, v.ptr.as_ptr() as pointer, words.sp, words.wp)();
-    ens [q]lifetime_token(k) &*& [_]frac_borrow(k, arc_pointer::<T, A>(l, v.ptr)) &*&
+    ens [_]mutable_heap_origin::<T>(k, v.ptr.as_ptr()) &*&
+        pointer_within_limits(&(*v.ptr.as_ptr()).data) == true &*& [q]lifetime_token(k) &*& [_]frac_borrow(k, arc_pointer::<T, A>(l, v.ptr)) &*&
         full_borrow(k, (<T>.full_borrow_content)(t, &(*v.ptr.as_ptr()).data));
 {
     let p = v.ptr.as_ptr();
+    open unpublished_payload::<T>(t, p as pointer, words.sp, words.wp)();
+    open unique_heap_header::<T>(p, words.sp, words.wp);
+    close unique_heap_header::<T>(p, words.sp, words.wp);
+    close unpublished_payload::<T>(t, p as pointer, words.sp, words.wp)();
     let field = arc_pointer::<T, A>(l, v.ptr);
     let payload = unpublished_payload::<T>(t, p as pointer, words.sp, words.wp);
     let fields = arc_borrow_fields::<T, A>(t, l, v.ptr);
@@ -3163,7 +3937,9 @@ lem lend_arc_payload<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>,
     full_borrow_into_frac(k, field);
     let tail = (<T>.full_borrow_content)(t, &(*p).data);
     let pre = sep(full_borrow_(k, payload), lifetime_token_(q, k));
-    let post = sep(full_borrow_(k, tail), lifetime_token_(q, k));
+    let recovered = sep(full_borrow_(k, tail), lifetime_token_(q, k));
+    let origin = borrowed_heap_header::<T>(k, p, words);
+    let post = sep(recovered, origin);
     produce_lem_ptr_chunk atomic_block(pre, post)() {
         open sep(full_borrow_(k, payload), lifetime_token_(q, k))();
         open full_borrow_(k, payload)();
@@ -3172,16 +3948,38 @@ lem lend_arc_payload<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>,
         close lifetime_token_(q, k)();
         close full_borrow_(k, tail)();
         close sep(full_borrow_(k, tail), lifetime_token_(q, k))();
+        close borrowed_heap_header::<T>(k, p, words)();
+        close sep(recovered, origin)();
     } {
         close full_borrow_(k, payload)();
         close lifetime_token_(q, k)();
         close sep(full_borrow_(k, payload), lifetime_token_(q, k))();
         perform_atomically();
     }
+    open sep(recovered, origin)();
     open sep(full_borrow_(k, tail), lifetime_token_(q, k))();
+    leak borrowed_heap_header::<T>(k, p, words)();
+    close exists::<option<private_header>>(some(words));
+    close mutable_heap_origin::<T>(k, p);
+    leak mutable_heap_origin::<T>(k, p);
     open full_borrow_(k, tail)();
     open lifetime_token_(q, k)();
 }
+
+lem lend_unpublished_arc_payload<T: ?Sized, A>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>)
+    nonghost_callers_only
+    req close_full_borrow_token_strong_(k, Arc_full_borrow_content::<T, A>(t, l), ?q) &*& *l |-> ?v &*&
+        unpublished_arc::<T, A>(t, v);
+    ens [_]mutable_heap_origin::<T>(k, v.ptr.as_ptr()) &*&
+        pointer_within_limits(&(*v.ptr.as_ptr()).data) == true &*& [q]lifetime_token(k) &*&
+        [_]frac_borrow(k, arc_pointer::<T, A>(l, v.ptr)) &*&
+        full_borrow(k, (<T>.full_borrow_content)(t, &(*v.ptr.as_ptr()).data));
+{
+    open unpublished_arc::<T, A>(t, v);
+    open exists::<private_header>(?words);
+    lend_arc_payload(k, t, l, words);
+}
+
 lem prepare_payload_take<T>(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, data: *T)
     req std::sync::atomic::is_counter_ghop(?op, ?site, std::sync::atomic::TakeRetiring(retired_static_payload::<T>(t, data)),
             ?ns, ?space_inv, ?input, ?out, ?claim) &*& ref_origin(site) == ref_origin(tag) &*&
@@ -3204,104 +4002,234 @@ fix strong_predecessor(v: usize, ms: list<pred()>, r: std::sync::atomic::reply) 
     r == std::sync::atomic::Miss(v) || r == std::sync::atomic::Wrote(v)
 }
 
-fix downgrade_change(observe: bool, expected: usize) -> std::sync::atomic::change {
-    if observe { std::sync::atomic::Observe } else { std::sync::atomic::CasAcquire(expected, expected + 1, true) }
+fix downgrade_change(observe: bool, expected: usize, heap: bool, slot: i32, f: real) -> std::sync::atomic::change {
+    if observe { std::sync::atomic::Observe } else if heap { std::sync::atomic::CasAcquireSlot(expected, expected + 1, true, slot, f) } else { std::sync::atomic::CasAcquire(expected, expected + 1, true) }
 }
 
-fix downgrade_tickets(part: std::sync::atomic::ticket, weak: std::sync::atomic::ticket, r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> {
-    cons(part, match r { Wrote(n) => cons(weak, nil), Miss(n) => nil, Read(n) => nil })
+fix downgrade_input(part: std::sync::atomic::ticket, member: option<std::sync::atomic::ticket>) -> list<std::sync::atomic::ticket> {
+    match member { none => cons(part, nil), some(m) => cons(part, cons(m, nil)) }
+}
+
+fix downgrade_tickets(part: std::sync::atomic::ticket, member: option<std::sync::atomic::ticket>, weak: std::sync::atomic::ticket, r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> {
+    cons(part, match member {
+        none => match r { Wrote(n) => cons(weak, nil), Miss(n) => nil, Read(n) => nil },
+        some(m) => cons(m, match r { Wrote(n) => cons(weak, nil), Miss(n) => nil, Read(n) => nil })
+    })
 }
 
 lem prepare_downgrade(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
-        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, part: real, observe: bool, expected: usize)
+        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, part: real, observe: bool, expected: usize, slot_id: pair<i32, i32>) -> i32
     nonghost_callers_only
-    req ref_origin(wp) == ref_origin(tag) &*& 0 < f &*& 0 < part &*&
+    req ref_origin(wp) == ref_origin(tag) &*& 0 < f &*& 0 < part &*& part <= 1 &*&
         (observe || expected <= isize::MAX) &*& [_]atomic_space(MaskSingle(sp), ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)) &*&
-        [part]held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), true)();
-    ens std::sync::atomic::before(t, tag, downgrade_change(observe, expected),
+        [part]held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), true)() &*&
+        (if !observe && !root {
+            [_]live_slot_meta(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), fst(slot_id), snd(slot_id)) &*&
+            [part]live_slot_member(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), snd(slot_id))()
+        } else { true });
+    ens (if !observe && !root { [_]weak_epoch_bag(gen, result) } else { true }) &*&
+        std::sync::atomic::before(t, tag, downgrade_change(observe, expected, !root, snd(slot_id), part),
             (downgrade_tickets)(std::sync::atomic::CountPart(counted_lifetime(b), sid, f, gen as usize, part),
+                if !observe && !root { some(std::sync::atomic::SlotTicket(result, fst(slot_id), snd(slot_id), part)) } else { none },
                 std::sync::atomic::NewWeak(wid, gen as usize)), std::sync::atomic::bounded_observation);
 {
+    let h_ticket = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f);
     let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b);
     let strong = std::sync::atomic::CountPart(counted_lifetime(b), sid, f, gen as usize, part);
     let weak = std::sync::atomic::NewWeak(wid, gen as usize);
-    let update = downgrade_change(observe, expected);
-    let out = (downgrade_tickets)(strong, weak);
-    produce_lem_ptr_chunk std::sync::atomic::counter_ghop(wp, update, MaskSingle(sp), space, cons(strong, nil), out, std::sync::atomic::bounded_observation)() {
-        open std::sync::atomic::tickets(cons(strong, nil));
-        open_atomic_space(MaskSingle(sp), space);
-        open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
-        assert registered_strong(?phase, b, sid, ?s, ?generation);
-        assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
-        match b {
-            HeapBacking(dk, end, shared, storage) => {
-                heap_strong_is_live(dk, end, shared, storage, phase, sid, generation, part*f);
-                if phase == PayloadExtracted { open registered_strong(phase, b, sid, s, generation); }
+    let update = downgrade_change(observe, expected, !root, snd(slot_id), part);
+    if !observe && !root {
+        open [_]live_slot_meta(h_ticket, fst(slot_id), snd(slot_id));
+        open [_]weak_epoch_bag(gen, ?bag);
+        assert [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, bag));
+        let bag_ref = std::sync::atomic::LockName(gen, fields, bag);
+        let sm = std::sync::atomic::SlotTicket(bag, fst(slot_id), snd(slot_id), part);
+        let member = some(sm);
+        let input = cons(bag_ref, downgrade_input(strong, member));
+        let out = (downgrade_tickets)(strong, member, weak);
+        produce_lem_ptr_chunk std::sync::atomic::counter_ghop(wp, update, MaskSingle(sp), space, input, out, std::sync::atomic::bounded_observation)() {
+            open std::sync::atomic::tickets(input);
+            open std::sync::atomic::tickets(cons(strong, cons(sm, nil)));
+            open std::sync::atomic::tickets(cons(sm, nil));
+            open_atomic_space(MaskSingle(sp), space);
+            open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+            open exists::<usize>(?latest);
+            open exists::<bool>(?is_cyclic);
+            assert registered_strong(?phase, b, sid, ?s, ?generation);
+            assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
+            match b {
+                HeapBacking(dk, end, shared, storage) => {
+                    heap_strong_is_live(dk, end, shared, storage, phase, sid, generation, part*f);
+                    if phase == PayloadExtracted { open registered_strong(phase, b, sid, s, generation); }
+                }
+                StaticBacking => {}
             }
-            StaticBacking => {}
-        }
-        let unlocked = if root { ImmortalStatic } else { ActiveShared };
-        match phase {
-            ActiveShared => {} ImmortalStatic => {} WeakLocked(r) => {}
-            PrePublish => {} TransientZero => {} UninitOwned => {} PayloadExtracted => {} WeakSentinel => {} Reclaimed => {}
-        }
-        let old = if phase == unlocked { w + 1 } else { usize::MAX };
-        open counter_resources(b, gen, sp, wp, s, old);
-        assert std::sync::atomic::is_counter_op(?op, ?writer, wp, update, _, _);
-        if observe {} else {}
-        close std::sync::atomic::history_word(wp, _, _, none);
-        op(none);
-        open std::sync::atomic::changed(wp, update, old, _, ?r);
-        match r {
-            Wrote(n) => {
-                assert phase == unlocked;
-                let fresh = create_ticket(std::sync::atomic::handle_cell, wid);
-                close exists::<real>(fresh);
-                close std::sync::atomic::tickets(cons(weak, nil));
-                close counter_resources(b, gen, sp, wp, s, old + 1);
+            match phase {
+                ActiveShared => {} ImmortalStatic => {} WeakLocked(r) => {}
+                PrePublish => {} TransientZero => {} UninitOwned => {} PayloadExtracted => {} WeakSentinel => {} Reclaimed => {}
             }
-            Miss(n) => { close counter_resources(b, gen, sp, wp, s, old); }
-            Read(n) => { close counter_resources(b, gen, sp, wp, s, old); }
-        }
-        close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
-        close_atomic_space(MaskSingle(sp));
-        close std::sync::atomic::tickets(out(r));
-    };
-    open [part]held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), true)();
-    match b { HeapBacking(dk, end, shared, storage) => {} StaticBacking => {} }
-    close std::sync::atomic::tickets(nil);
-    close std::sync::atomic::tickets(cons(strong, nil));
-    close std::sync::atomic::before(t, tag, update, out, std::sync::atomic::bounded_observation);
-}
-
-fix downgrade_output(h: header_ticket, q: real) -> fix(std::sync::atomic::reply, list<std::sync::atomic::ticket>) {
-    match h {
-        NoHeader => std::sync::atomic::no_tickets,
-        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
-            (downgrade_tickets)(std::sync::atomic::CountPart(counted_lifetime(b), sid, f, gen as usize, q), std::sync::atomic::NewWeak(wid, gen as usize))
+            let old = if phase == ActiveShared { w + 1 } else { usize::MAX };
+            open counter_resources(b, gen, sp, wp, s, old);
+            assert std::sync::atomic::is_counter_op(?op, ?writer, wp, std::sync::atomic::counter_change(update), _, _);
+            let h = open_weak_history(gen, wp, old);
+            op(some(h));
+            open std::sync::atomic::changed_history(writer, wp, std::sync::atomic::counter_change(update), old, _, ?r, h);
+            match r {
+                Wrote(n) => {
+                    update_weak_history(gen, wp, old, h, old + 1);
+                    assert phase == ActiveShared;
+                    let fresh = create_ticket(std::sync::atomic::handle_cell, wid);
+                    close exists::<real>(fresh);
+                    close std::sync::atomic::tickets(cons(weak, nil));
+                    open heap_anchor_state(b, phase, gen, sp, wp, s, old, latest);
+                    open [_]weak_epoch_bag(gen, ?bag_inv);
+                    merge_fractions ghost_cell::<pair<i32, i32>>(gen, _);
+                    assert slot_bag(bag, _, ?live_kills);
+                    assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+                    open exists::<weak_anchor>(?anchor);
+                    if old == 1 {
+                        open weak_anchor_valid(gen, wp, false, latest, live_kills, rs_era, step, anchor);
+                        slot_bag_match(bag, fst(slot_id), snd(slot_id));
+                        std::sync::atomic::record_handle_write(h.gen, writer, ref_origin(wp), length(h.past) + 1, snd(slot_id));
+                        close weak_anchor_valid(gen, wp, true, length(h.past) + 1, live_kills, rs_era, step, ActiveAnchor(fst(slot_id), snd(slot_id)));
+                        close exists::<weak_anchor>(ActiveAnchor(fst(slot_id), snd(slot_id)));
+                        close heap_anchor_state(b, phase, gen, sp, wp, s, old + 1, length(h.past) + 1);
+                        close exists::<usize>(length(h.past) + 1);
+                    } else {
+                        close exists::<weak_anchor>(anchor);
+                        close heap_anchor_state(b, phase, gen, sp, wp, s, old + 1, latest);
+                        close exists::<usize>(latest);
+                    }
+                    close counter_resources(b, gen, sp, wp, s, old + 1);
+                }
+                Miss(n) => {
+                    keep_weak_history(gen, wp, old, h);
+                    close counter_resources(b, gen, sp, wp, s, old);
+                    close exists::<usize>(latest);
+                }
+                Read(n) => {}
+            }
+            close exists::<bool>(is_cyclic);
+            close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+            close_atomic_space(MaskSingle(sp));
+            match r {
+                Wrote(n) => { close std::sync::atomic::tickets(cons(sm, cons(weak, nil))); }
+                Miss(n) => { close std::sync::atomic::tickets(cons(sm, nil)); }
+                Read(n) => {}
+            }
+            close std::sync::atomic::tickets(out(r));
+        };
+        open [part]held_count(h_ticket, true)();
+        open [part]live_slot_member(h_ticket, snd(slot_id))();
+        match b { HeapBacking(dk, end, shared, storage) => {} StaticBacking => {} }
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::tickets(cons(sm, nil));
+        close std::sync::atomic::tickets(cons(strong, cons(sm, nil)));
+        close std::sync::atomic::tickets(input);
+        close std::sync::atomic::before(t, tag, update, out, std::sync::atomic::bounded_observation);
+        return bag;
+    } else {
+        let member = none;
+        let input = downgrade_input(strong, member);
+        let out = (downgrade_tickets)(strong, member, weak);
+        produce_lem_ptr_chunk std::sync::atomic::counter_ghop(wp, update, MaskSingle(sp), space, input, out, std::sync::atomic::bounded_observation)() {
+            open std::sync::atomic::tickets(input);
+            open_atomic_space(MaskSingle(sp), space);
+            open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+            open exists::<usize>(?latest);
+            open exists::<bool>(?is_cyclic);
+            assert registered_strong(?phase, b, sid, ?s, ?generation);
+            assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
+            match b {
+                HeapBacking(dk, end, shared, storage) => {
+                    heap_strong_is_live(dk, end, shared, storage, phase, sid, generation, part*f);
+                    if phase == PayloadExtracted { open registered_strong(phase, b, sid, s, generation); }
+                }
+                StaticBacking => {}
+            }
+            let unlocked = if root { ImmortalStatic } else { ActiveShared };
+            match phase {
+                ActiveShared => {} ImmortalStatic => {} WeakLocked(r) => {}
+                PrePublish => {} TransientZero => {} UninitOwned => {} PayloadExtracted => {} WeakSentinel => {} Reclaimed => {}
+            }
+            let old = if phase == unlocked { w + 1 } else { usize::MAX };
+            open counter_resources(b, gen, sp, wp, s, old);
+            assert std::sync::atomic::is_counter_op(?op, ?writer, wp, std::sync::atomic::counter_change(update), _, _);
+            if observe {} else {}
+            let h = open_weak_history(gen, wp, old);
+            op(some(h));
+            open std::sync::atomic::changed_history(writer, wp, std::sync::atomic::counter_change(update), old, _, ?r, h);
+            match r {
+                Wrote(n) => {
+                    update_weak_history(gen, wp, old, h, old + 1);
+                    assert phase == unlocked;
+                    let fresh = create_ticket(std::sync::atomic::handle_cell, wid);
+                    close exists::<real>(fresh);
+                    close std::sync::atomic::tickets(cons(weak, nil));
+                    open heap_anchor_state(b, phase, gen, sp, wp, s, old, latest);
+                    close heap_anchor_state(b, phase, gen, sp, wp, s, old + 1, if old == 1 { length(h.past) + 1 } else { latest });
+                    close exists::<usize>(if old == 1 { length(h.past) + 1 } else { latest });
+                    close counter_resources(b, gen, sp, wp, s, old + 1);
+                }
+                Miss(n) => {
+                    keep_weak_history(gen, wp, old, h);
+                    close counter_resources(b, gen, sp, wp, s, old);
+                    close exists::<usize>(latest);
+                }
+                Read(n) => {
+                    keep_weak_history(gen, wp, old, h);
+                    close counter_resources(b, gen, sp, wp, s, old);
+                    close exists::<usize>(latest);
+                }
+            }
+            close exists::<bool>(is_cyclic);
+            close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+            close_atomic_space(MaskSingle(sp));
+            close std::sync::atomic::tickets(out(r));
+        };
+        open [part]held_count(h_ticket, true)();
+        match b { HeapBacking(dk, end, shared, storage) => {} StaticBacking => {} }
+        close std::sync::atomic::tickets(nil);
+        close std::sync::atomic::tickets(input);
+        close std::sync::atomic::before(t, tag, update, out, std::sync::atomic::bounded_observation);
+        return 0;
     }
 }
 
-lem begin_downgrade_attempt(t: thread_id_t, p: pointer, h: header_ticket, tag: *std::sync::atomic::AtomicUsize, q: real, observe: bool, n: usize)
+fix downgrade_output(h: header_ticket, q: real, observe: bool, bag: i32, slot_id: pair<i32, i32>) -> fix(std::sync::atomic::reply, list<std::sync::atomic::ticket>) {
+    match h {
+        NoHeader => std::sync::atomic::no_tickets,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+            (downgrade_tickets)(std::sync::atomic::CountPart(counted_lifetime(b), sid, f, gen as usize, q),
+                if !observe && !root { some(std::sync::atomic::SlotTicket(bag, fst(slot_id), snd(slot_id), q)) } else { none },
+                std::sync::atomic::NewWeak(wid, gen as usize))
+    }
+}
+
+lem begin_downgrade_attempt(t: thread_id_t, p: pointer, h: header_ticket, tag: *std::sync::atomic::AtomicUsize, q: real, observe: bool, n: usize, slot_id: pair<i32, i32>) -> i32
     nonghost_callers_only
-    req [_]header_at(p, h) &*& count_site(h, false, tag) == true &*& [q]held_count(h, true)() &*& 0 < q &*& (observe || n <= isize::MAX);
-    ens std::sync::atomic::before(t, tag, downgrade_change(observe, n), downgrade_output(h, q), std::sync::atomic::bounded_observation);
+    req [_]header_at(p, h) &*& count_site(h, false, tag) == true &*& [q]held_count(h, true)() &*& 0 < q &*& q <= 1 &*& (observe || n <= isize::MAX) &*&
+        (if !observe { [_]live_slot_meta(h, fst(slot_id), snd(slot_id)) &*& [q]live_slot_member(h, snd(slot_id))() } else { true });
+    ens (if !observe { match h { NoHeader => false, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => if !root { [_]weak_epoch_bag(gen, result) } else { true } } } else { true }) &*&
+        std::sync::atomic::before(t, tag, downgrade_change(observe, n, heap_header(h), snd(slot_id), q), downgrade_output(h, q, observe, result, slot_id), std::sync::atomic::bounded_observation);
 {
     open [_]header_at(p, h);
     match h {
         NoHeader => {}
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
-            prepare_downgrade(t, tag, p, sp, wp, state, sid, wid, gen, origin, root, b, f, q, observe, n);
+            if !observe && root { open [q]live_slot_member(h, snd(slot_id))(); }
+            return prepare_downgrade(t, tag, p, sp, wp, state, sid, wid, gen, origin, root, b, f, q, observe, n, slot_id);
         }
     }
 }
 
 lem finish_downgrade_attempt(t: thread_id_t, p: pointer, h: header_ticket, tag: *std::sync::atomic::AtomicUsize, q: real,
-        observe: bool, n: usize, r: std::sync::atomic::reply)
+        observe: bool, n: usize, bag: i32, slot_id: pair<i32, i32>, r: std::sync::atomic::reply)
     req [_]header_at(p, h) &*& h != NoHeader &*&
-        std::sync::atomic::after(t, tag, downgrade_change(observe, n), r, downgrade_output(h, q), std::sync::atomic::bounded_observation);
-    ens [q]held_count(h, true)() &*& std::sync::atomic::bounded_reply(r) == true &*& match r {
+        std::sync::atomic::after(t, tag, downgrade_change(observe, n, heap_header(h), snd(slot_id), q), r, downgrade_output(h, q, observe, bag, slot_id), std::sync::atomic::bounded_observation);
+    ens [q]held_count(h, true)() &*& (if !observe { [q]live_slot_member(h, snd(slot_id))() } else { true }) &*&
+        std::sync::atomic::bounded_reply(r) == true &*& match r {
         Read(v) => true, Miss(v) => true, Wrote(v) => exists::<header_ticket>(?new_h) &*&
             heap_payload_site(new_h) == heap_payload_site(h) &*& [_]header_at(p, new_h) &*& held_count(new_h, false)() &*& owner_binding(new_h, t)()
     };
@@ -3314,12 +4242,25 @@ lem finish_downgrade_attempt(t: thread_id_t, p: pointer, h: header_ticket, tag: 
         NoHeader => {}
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
             let strong = std::sync::atomic::CountPart(counted_lifetime(b), sid, f, gen as usize, q);
+            let sm = std::sync::atomic::SlotTicket(bag, fst(slot_id), snd(slot_id), q);
+            let member = if !observe && !root { some(sm) } else { none };
             let weak = std::sync::atomic::NewWeak(wid, gen as usize);
             match r {
-                Read(v) => { open std::sync::atomic::tickets(cons(strong, nil)); }
-                Miss(v) => { open std::sync::atomic::tickets(cons(strong, nil)); }
+                Read(v) => {
+                    open std::sync::atomic::tickets(downgrade_input(strong, member));
+                    if !observe && !root { open std::sync::atomic::tickets(cons(sm, nil)); }
+                }
+                Miss(v) => {
+                    open std::sync::atomic::tickets(downgrade_input(strong, member));
+                    if !observe && !root { open std::sync::atomic::tickets(cons(sm, nil)); }
+                }
                 Wrote(v) => {
-                    open std::sync::atomic::tickets(cons(strong, cons(weak, nil)));
+                    if !observe && !root {
+                        open std::sync::atomic::tickets(cons(strong, cons(sm, cons(weak, nil))));
+                        open std::sync::atomic::tickets(cons(sm, cons(weak, nil)));
+                    } else {
+                        open std::sync::atomic::tickets(cons(strong, cons(weak, nil)));
+                    }
                     open std::sync::atomic::tickets(cons(weak, nil));
                     open exists::<real>(?fresh);
                     let new_h = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, fresh);
@@ -3336,6 +4277,7 @@ lem finish_downgrade_attempt(t: thread_id_t, p: pointer, h: header_ticket, tag: 
             open std::sync::atomic::tickets(nil);
             match b { HeapBacking(dk, end, shared, storage) => {} StaticBacking => {} }
             close [q]held_count(h, true)();
+            if !observe { close [q]live_slot_member(h, snd(slot_id))(); }
         }
     }
 }
@@ -3364,6 +4306,8 @@ lem prepare_weak_lock(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: p
         open std::sync::atomic::tickets(cons(name, nil));
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         assert registered_strong(?phase, b, sid, ?s, ?generation);
         assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
         assert phase_cell(state, phase, ?registered_lease, ?q);
@@ -3385,26 +4329,38 @@ lem prepare_weak_lock(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: p
         let weak = if phase == unlocked { w + 1 } else { usize::MAX };
         open counter_resources(b, gen, sp, wp, s, weak);
         assert std::sync::atomic::is_counter_op(?op, ?writer, wp, lock, _, _);
-        close std::sync::atomic::history_word(wp, _, _, none);
-        op(none);
-        open std::sync::atomic::changed(wp, lock, weak, _, ?r);
+        let h = open_weak_history(gen, wp, weak);
+        op(some(h));
+        open std::sync::atomic::changed_history(writer, wp, lock, weak, _, ?r, h);
         if r == std::sync::atomic::Wrote(weak) {
+            update_weak_history(gen, wp, weak, h, usize::MAX);
             take_weak_lock(state, phase, lease, count_resource(b, true), sid, generation, f, part, if root { s - 1 } else { s }, w);
             open registered_strong(phase, b, sid, s, generation);
             close registered_strong(WeakLocked(root), b, sid, s, generation);
-            open backing_resources(b, phase, wid, gen);
+            open backing_resources(b, phase, wid, gen, is_cyclic);
             match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
-                open payload_storage_slot(dk, loan, phase, wid, gen);
+                open payload_storage_slot(dk, loan, phase, wid, gen, is_cyclic);
                 merge_fractions ghost_cell::<storage_state>(loan.slot, _);
-                close payload_storage_slot(dk, loan, WeakLocked(root), wid, gen);
+                close payload_storage_slot(dk, loan, WeakLocked(root), wid, gen, false);
             } }
-            close backing_resources(b, WeakLocked(root), wid, gen);
+            close backing_resources(b, WeakLocked(root), wid, gen, false);
+            open heap_anchor_state(b, phase, gen, sp, wp, s, weak, latest);
+            if !root {
+                open exists::<weak_anchor>(?anchor);
+                open weak_anchor_valid(gen, wp, false, latest, ?live_kills, ?rs_era, ?step, anchor);
+                close weak_anchor_valid(gen, wp, false, latest, live_kills, rs_era, step, NoAnchor);
+                close exists::<weak_anchor>(NoAnchor);
+            }
+            close heap_anchor_state(b, WeakLocked(root), gen, sp, wp, s, usize::MAX, latest);
             close counter_resources(b, gen, sp, wp, s, usize::MAX);
             close std::sync::atomic::tickets(cons(receipt, nil));
         } else {
+            keep_weak_history(gen, wp, weak, h);
             close counter_resources(b, gen, sp, wp, s, weak);
             close std::sync::atomic::tickets(cons(share, nil));
         }
+        close exists::<bool>(is_cyclic);
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
         close_atomic_space(MaskSingle(sp));
     };
@@ -3419,7 +4375,9 @@ lem prepare_weak_lock(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: p
 lem identify_locked_phase(state: i32, phase: arc_phase, actual: i32, lease: i32, q: real,
         resource: pred(i32; usize), sid: i32, gen: usize, weight: real, part: real)
     req phase_cell(state, phase, actual, q) &*& [_]ghost_cell::<pair<i32, i32>>(state, pair(lease, ?phase_id)) &*&
-        lock_deposit(phase, actual, q, resource, sid, gen) &*& [1/2]ghost_cell(lease, pair(weight, part)) &*& 0 < weight;
+        lock_deposit(phase, actual, q, resource, sid, gen) &*&
+        (if phase == TransientZero { [1/2]ghost_cell::<pair<real, real>>(actual, pair(0, ?sole_flag)) } else { true }) &*&
+        [1/2]ghost_cell(lease, pair(weight, part)) &*& 0 < weight;
     ens phase_cell(state, phase, actual, q) &*& actual == lease &*&
         lock_deposit(phase, actual, q, resource, sid, gen) &*& [1/2]ghost_cell(lease, pair(weight, part)) &*&
         (phase == WeakLocked(true) || phase == WeakLocked(false));
@@ -3457,6 +4415,8 @@ lem prepare_locked_load(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p:
         open std::sync::atomic::tickets(cons(receipt, nil));
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         assert phase_cell(state, ?phase, ?actual, ?q);
         assert registered_strong(phase, b, sid, ?s, ?generation);
         identify_locked_phase(state, phase, actual, lease, q, count_resource(b, true), sid, generation, f, part);
@@ -3513,6 +4473,8 @@ lem prepare_locked_load(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p:
             close std::sync::atomic::word(sp, s, messages);
         }
         close counter_resources(b, gen, sp, wp, s, usize::MAX);
+        close exists::<bool>(is_cyclic);
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
         close_atomic_space(MaskSingle(sp));
         close std::sync::atomic::tickets(cons(receipt, nil));
@@ -3554,6 +4516,8 @@ lem prepare_weak_unlock(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p:
         open std::sync::atomic::tickets(cons(receipt, nil));
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         assert phase_cell(state, ?phase, ?actual, ?q);
         assert registered_strong(phase, b, sid, ?s, ?generation);
         identify_locked_phase(state, phase, actual, lease, q, count_resource(b, true), sid, generation, f, part);
@@ -3561,21 +4525,32 @@ lem prepare_weak_unlock(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p:
         match b { HeapBacking(dk, end, shared, storage) => {} StaticBacking => {} }
         open counter_resources(b, gen, sp, wp, s, usize::MAX);
         assert std::sync::atomic::is_counter_op(?op, ?writer, wp, unlock, _, _);
-        close std::sync::atomic::history_word(wp, _, _, none);
-        op(none);
-        open std::sync::atomic::changed(wp, unlock, _, _, _);
+        let h = open_weak_history(gen, wp, usize::MAX);
+        op(some(h));
+        open std::sync::atomic::changed_history(writer, wp, unlock, usize::MAX, _, _, h);
         release_weak_lock(state, root, lease, count_resource(b, true), sid, generation, f, part);
         let unlocked = if root { ImmortalStatic } else { ActiveShared };
         open registered_strong(phase, b, sid, s, generation);
         close registered_strong(unlocked, b, sid, s, generation);
-        open backing_resources(b, phase, wid, gen);
+        open backing_resources(b, phase, wid, gen, is_cyclic);
         match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
-            open payload_storage_slot(dk, loan, phase, wid, gen);
+            open payload_storage_slot(dk, loan, phase, wid, gen, is_cyclic);
             merge_fractions ghost_cell::<storage_state>(loan.slot, _);
-            close payload_storage_slot(dk, loan, unlocked, wid, gen);
+            close payload_storage_slot(dk, loan, unlocked, wid, gen, false);
         } }
-        close backing_resources(b, unlocked, wid, gen);
+        close backing_resources(b, unlocked, wid, gen, false);
+        open heap_anchor_state(b, phase, gen, sp, wp, s, usize::MAX, latest);
+        if !root {
+            open exists::<weak_anchor>(?anchor);
+            open weak_anchor_valid(gen, wp, false, latest, ?live_kills, ?rs_era, ?step, anchor);
+            close weak_anchor_valid(gen, wp, false, latest, live_kills, rs_era, step, NoAnchor);
+            close exists::<weak_anchor>(NoAnchor);
+        }
+        close heap_anchor_state(b, unlocked, gen, sp, wp, s, 1, latest);
+        update_weak_history(gen, wp, usize::MAX, h, 1);
         close counter_resources(b, gen, sp, wp, s, 1);
+        close exists::<bool>(false);
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
         close_atomic_space(MaskSingle(sp));
         close std::sync::atomic::tickets(cons(share, nil));
@@ -3590,23 +4565,45 @@ lem prepare_weak_unlock(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p:
 
 lem prepare_heap_retirement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
-        gen: i32, origin: thread_id_t, dk: lifetime_t, end: payload_borrow, shared: pred(), storage: pred(), f: real, cas: bool)
+        gen: i32, origin: thread_id_t, dk: lifetime_t, end: payload_borrow, shared: pred(), storage: pred(), f: real, cas: bool) -> pair<i32, pair<i32, i32>>
     nonghost_callers_only
     req ref_origin(sp) == ref_origin(tag) &*& 0 < f &*&
         [_]atomic_space(MaskSingle(sp), ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage))) &*&
-        held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), true)();
-    ens std::sync::atomic::before(t, tag, strong_retirement(cas, last_heap_strong(dk, end, wid, gen)),
-            (std::sync::atomic::keep_on_miss)(cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), nil)), strong_predecessor);
+        held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), true)() &*&
+        live_slot_owned(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f))();
+    ens (if cas {
+            [_]live_slot_meta(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), fst(snd(result)), snd(snd(result))) &*&
+            std::sync::atomic::handle_slot(snd(snd(result)), true)
+        } else { true }) &*&
+        std::sync::atomic::before(t, tag, strong_retirement(cas, snd(snd(result)), last_heap_strong(dk, end, wid, gen)),
+            (std::sync::atomic::keep_on_miss)(cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                cons(std::sync::atomic::SlotTicket(fst(result), fst(snd(result)), snd(snd(result)), 1), nil))), strong_predecessor);
 {
     let b = HeapBacking(dk, end, shared, storage);
+    let h_ticket = HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, b, f);
+    open live_slot_owned(h_ticket)();
+    open exists::<pair<i32, i32>>(?slot_id);
+    let k_slot = fst(slot_id);
+    let kill = snd(slot_id);
+    open [_]live_slot_meta(h_ticket, k_slot, kill);
+    open [_]weak_epoch_bag(gen, ?bag);
+    assert [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, bag));
+    open live_slot_member(h_ticket, kill)();
     let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b);
-    let update = strong_retirement(cas, last_heap_strong(dk, end, wid, gen));
-    let xs = cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), nil);
+    let update = strong_retirement(cas, kill, last_heap_strong(dk, end, wid, gen));
+    let st = std::sync::atomic::SlotTicket(bag, k_slot, kill, 1);
+    let bag_ref = std::sync::atomic::LockName(gen, fields, bag);
+    let keep = cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), cons(st, nil));
+    let xs = cons(bag_ref, keep);
     produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, update, MaskSingle(sp), space, xs,
-            (std::sync::atomic::keep_on_miss)(xs), strong_predecessor)() {
+            (std::sync::atomic::keep_on_miss)(keep), strong_predecessor)() {
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         open std::sync::atomic::tickets(xs);
+        open std::sync::atomic::tickets(keep);
+        open std::sync::atomic::tickets(cons(st, nil));
         assert phase_cell(state, ?phase, ?lease, ?q);
         assert registered_strong(phase, b, sid, ?s, ?generation);
         assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
@@ -3623,36 +4620,461 @@ lem prepare_heap_retirement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize
         }
         let weak = if phase == ActiveShared { w + 1 } else { usize::MAX };
         open counter_resources(b, gen, sp, wp, s, weak);
+        open heap_anchor_state(b, phase, gen, sp, wp, s, weak, latest);
+        open [_]weak_epoch_bag(gen, ?bag_inv);
+        merge_fractions ghost_cell::<pair<i32, i32>>(gen, _);
+        assert slot_bag(bag, _, ?live_kills);
+        assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+        open exists::<weak_anchor>(?anchor);
         assert std::sync::atomic::is_counter_op(?op, ?writer, sp, update, _, _);
-        if cas {} else {}
-        close std::sync::atomic::history_word(sp, _, _, none);
-        op(none);
-        open std::sync::atomic::changed(sp, update, s, _, ?r);
-        if s == 1 {
-            open lock_deposit(ActiveShared, lease, q, count_resource(b, true), sid, generation);
-            close lock_deposit(PayloadExtracted, lease, q, count_resource(b, true), sid, generation);
-            retire_active_heap(dk, end, shared, storage, state, sid, wid, gen, f);
-            close counter_resources(b, gen, sp, wp, 0, weak);
-        } else if cas {
-            close counter_resources(b, gen, sp, wp, s, weak);
-            close std::sync::atomic::tickets(xs);
+        if cas {
+            close std::sync::atomic::history_word(sp, s, _, none);
+            op(none);
+            open std::sync::atomic::changed(sp, update, s, _, ?r);
+            if s == 1 {
+                slot_bag_remove(bag, k_slot, kill);
+                leak slot_bag(bag, _, _);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, live_kills, rs_era, step, anchor);
+                open lock_deposit(ActiveShared, lease, q, count_resource(b, true), sid, generation);
+                close lock_deposit(PayloadExtracted, lease, q, count_resource(b, true), sid, generation);
+                retire_active_heap(dk, end, shared, storage, state, sid, wid, gen, f);
+                close heap_anchor_state(b, PayloadExtracted, gen, sp, wp, 0, weak, latest);
+                close counter_resources(b, gen, sp, wp, 0, weak);
+            } else {
+                close exists::<weak_anchor>(anchor);
+                close heap_anchor_state(b, phase, gen, sp, wp, s, weak, latest);
+                close counter_resources(b, gen, sp, wp, s, weak);
+                close std::sync::atomic::tickets(cons(st, nil));
+                close std::sync::atomic::tickets(keep);
+            }
         } else {
-            open registered_strong(phase, b, sid, s, generation);
-            destroy_ticket(std::sync::atomic::lifetime_handle(dk), sid);
-            close registered_strong(phase, b, sid, s - 1, generation);
-            close counter_resources(b, gen, sp, wp, s - 1, weak);
+            close std::sync::atomic::history_word(sp, s, _, none);
+            op(none);
+            open std::sync::atomic::changed(sp, update, s, _, ?r);
+            slot_bag_remove(bag, k_slot, kill);
+            if s == 1 {
+                leak slot_bag(bag, _, _);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, live_kills, rs_era, step, anchor);
+                open lock_deposit(ActiveShared, lease, q, count_resource(b, true), sid, generation);
+                close lock_deposit(PayloadExtracted, lease, q, count_resource(b, true), sid, generation);
+                retire_active_heap(dk, end, shared, storage, state, sid, wid, gen, f);
+                close heap_anchor_state(b, PayloadExtracted, gen, sp, wp, 0, weak, latest);
+                close counter_resources(b, gen, sp, wp, 0, weak);
+            } else {
+                open weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, live_kills, rs_era, step, anchor);
+                if weak_epoch_active(weak) {
+                    match anchor {
+                        NoAnchor => {}
+                        ActiveAnchor(ak, akill) => {
+                            if pair(ak, akill) == pair(k_slot, kill) {
+                                close weak_anchor_valid(gen, wp, true, latest, remove(pair(k_slot, kill), live_kills), rs_era, step + 1, ReleasedAnchor(rs_era, step, kill));
+                                close exists::<weak_anchor>(ReleasedAnchor(rs_era, step, kill));
+                            } else {
+                                slot_mem_remove_neq(pair(ak, akill), pair(k_slot, kill), live_kills);
+                                close weak_anchor_valid(gen, wp, true, latest, remove(pair(k_slot, kill), live_kills), rs_era, step + 1, ActiveAnchor(ak, akill));
+                                close exists::<weak_anchor>(ActiveAnchor(ak, akill));
+                            }
+                        }
+                        ReleasedAnchor(r_era, rel_step, dkill) => {
+                            close weak_anchor_valid(gen, wp, true, latest, remove(pair(k_slot, kill), live_kills), rs_era, step + 1, ReleasedAnchor(r_era, rel_step, dkill));
+                            close exists::<weak_anchor>(ReleasedAnchor(r_era, rel_step, dkill));
+                        }
+                    }
+                } else {
+                    close weak_anchor_valid(gen, wp, false, latest, remove(pair(k_slot, kill), live_kills), rs_era, step + 1, NoAnchor);
+                    close exists::<weak_anchor>(NoAnchor);
+                }
+                open registered_strong(phase, b, sid, s, generation);
+                destroy_ticket(std::sync::atomic::lifetime_handle(dk), sid);
+                close registered_strong(phase, b, sid, s - 1, generation);
+                close heap_anchor_state(b, phase, gen, sp, wp, s - 1, weak, latest);
+                close counter_resources(b, gen, sp, wp, s - 1, weak);
+            }
+        }
+        close exists::<bool>(if s == 1 { false } else { is_cyclic });
+        close exists::<usize>(latest);
+        close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+        close_atomic_space(MaskSingle(sp));
+    };
+    open held_count(h_ticket, true)();
+    close std::sync::atomic::tickets(nil);
+    close std::sync::atomic::tickets(cons(st, nil));
+    close std::sync::atomic::tickets(keep);
+    close std::sync::atomic::tickets(xs);
+    close std::sync::atomic::before(t, tag, update, (std::sync::atomic::keep_on_miss)(keep), strong_predecessor);
+    return pair(bag, slot_id);
+}
+
+pred_ctor suspended_phase(state: i32, dk: lifetime_t)() =
+    [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag)) &*&
+    suspended_flag(flag, dk)();
+
+pred_ctor suspended_strong(state: i32, dk: lifetime_t, gen: i32)() =
+    suspended_phase(state, dk)() &*& weak_epoch_pin(gen, _);
+
+pred_ctor suspended_reader_state(wp: *std::sync::atomic::AtomicUsize, state: i32, dk: lifetime_t, gen: i32, sole: bool)() =
+    suspended_phase(state, dk)() &*&
+    [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag)) &*&
+    [1/2]ghost_cell::<pair<real, real>>(lease, if sole { pair::<real, real>(0, 1) } else { pair::<real, real>(0, 0) }) &*&
+    weak_epoch_pin(gen, ?index) &*& [_]weak_registration(gen, ?era) &*&
+    if index == 0 { true } else { std::sync::atomic::owned_write(era, ref_origin(wp), index) };
+
+pred_ctor suspended_reader(t: thread_id_t, wp: *std::sync::atomic::AtomicUsize, state: i32, dk: lifetime_t, gen: i32)() =
+    suspended_reader_state(wp, state, dk, gen, false)();
+
+pred_ctor sole_suspended_reader(t: thread_id_t, wp: *std::sync::atomic::AtomicUsize, state: i32, dk: lifetime_t, gen: i32)() =
+    suspended_reader_state(wp, state, dk, gen, true)();
+
+pred_ctor suspended_suspension_result(t: thread_id_t, wp: *std::sync::atomic::AtomicUsize,
+                                      state: i32, dk: lifetime_t, gen: i32, kill: i32)() =
+    suspended_phase(state, dk)() &*&
+    [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag)) &*&
+    [1/2]ghost_cell::<pair<real, real>>(lease, pair(0, 0)) &*&
+    weak_epoch_pin(gen, ?index) &*& [_]weak_registration(gen, ?era) &*&
+    if index == 0 { true } else {
+        exists::<bool>(?owned_anchor) &*&
+        if owned_anchor { [_]std::sync::atomic::handle_observes(era, ref_origin(wp), index, kill) }
+        else { [_]std::sync::atomic::known_write(era, t, ref_origin(wp), index) }
+    };
+
+lem read_observed_weak_epoch(t: thread_id_t, wp: *std::sync::atomic::AtomicUsize, era: i32,
+        head: pred(), past: list<std::sync::atomic::publication>)
+    req std::sync::atomic::is_publication_op(?op, t, wp, std::sync::atomic::ObserveBounded, ?P, ?Q) &*& P() &*&
+        std::sync::atomic::word_at_era(some(era), wp, ?v, ?ms, head, past) &*& weak_epoch_active(v) == true &*&
+        [_]std::sync::atomic::known_write(era, t, ref_origin(wp), weak_epoch_floor(past));
+    ens std::sync::atomic::is_publication_op(op, t, wp, std::sync::atomic::ObserveBounded, P, Q) &*&
+        std::sync::atomic::word_at_era(some(era), wp, v, ms, head, past) &*& Q(v, nil, std::sync::atomic::Read(?n)) &*& n >= 2;
+{
+    let index = weak_epoch_floor(past);
+    let stamp = some(pair(t, index));
+    close std::sync::atomic::preceding_write(some(era), wp, stamp);
+    op(some(era), stamp);
+    open exists::<pred()>(?view);
+    assert Q(v, nil, std::sync::atomic::Read(?n));
+    weak_epoch_bounds(v, head, past);
+    visible_count_lower_bound(std::sync::atomic::Publication(n, view),
+        cons(std::sync::atomic::Publication(v, head), past), index, 2);
+}
+
+fix weak_report_is_current_at_one(actual: usize, ms: list<pred()>, r: std::sync::atomic::reply) -> bool {
+    r != std::sync::atomic::Read(1) || actual == 1
+}
+fix suspended_weak_read_out(t: thread_id_t, wp: *std::sync::atomic::AtomicUsize, state: i32, gen: i32, index: usize, r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> {
+    cons(std::sync::atomic::WeakRead(t, ref_origin(wp), state, ownership_phase_flag(TransientZero), gen, index, r == std::sync::atomic::Read(1)), nil)
+}
+pred weak_read_frame(wp: *std::sync::atomic::AtomicUsize, dk: lifetime_t, gen: i32, index: usize) =
+    lifetime_token(dk) &*& [_]weak_registration(gen, ?era) &*&
+    if index == 0 { true } else { std::sync::atomic::owned_write(era, ref_origin(wp), index) };
+
+lem prepare_suspended_weak_read(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer,
+        sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32, gen: i32,
+        origin: thread_id_t, dk: lifetime_t, loan: payload_borrow, shared: pred(), storage: pred()) -> usize
+    nonghost_callers_only
+    req thread_token(t) &*& ref_origin(tag) == ref_origin(wp) &*&
+        [_]atomic_space(MaskSingle(sp), ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, loan, shared, storage))) &*&
+        suspended_reader(t, wp, state, dk, gen)();
+    ens thread_token(t) &*& weak_read_frame(wp, dk, gen, result) &*& std::sync::atomic::before(t, tag, std::sync::atomic::ObserveBounded,
+        (suspended_weak_read_out)(t, wp, state, gen, result), weak_report_is_current_at_one);
+{
+    let b = HeapBacking(dk, loan, shared, storage);
+    let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b);
+    open suspended_reader(t, wp, state, dk, gen)();
+    open suspended_reader_state(wp, state, dk, gen, false)();
+    assert weak_epoch_pin(gen, ?index);
+    assert [_]weak_registration(gen, ?era);
+    if index != 0 { std::sync::atomic::read_owned_write(era, t, ref_origin(wp), index); }
+    open suspended_phase(state, dk)();
+    assert [_]ghost_cell::<pair<i32, i32>>(state, pair(_, ?phase_cell_id));
+    open suspended_flag(phase_cell_id, dk)();
+    close weak_read_frame(wp, dk, gen, index);
+    open weak_epoch_pin(gen, index);
+    open [_]weak_epoch_slot(gen, ?pin);
+    open [_]weak_registration(gen, era);
+    let phase_flag = ownership_phase_flag(TransientZero);
+    let input = cons(std::sync::atomic::WeakRead(t, ref_origin(wp), state, phase_flag, gen, index, false), nil);
+    let output = (suspended_weak_read_out)(t, wp, state, gen, index);
+    produce_lem_ptr_chunk std::sync::atomic::publication_ghop(t, wp, std::sync::atomic::ObserveBounded, MaskSingle(sp), space, input, output, weak_report_is_current_at_one)() {
+        open std::sync::atomic::tickets(input);
+        open std::sync::atomic::weak_read_cells(t, ref_origin(wp), state, phase_flag, gen, index, false);
+        assert [_]std::sync::atomic::weak_era_name(gen, ?read_era);
+        assert [_]ghost_cell::<pair<i32,i32>>(read_era, pair(?read_pin, _));
+        close weak_registration(gen, read_era);
+        leak weak_registration(gen, read_era);
+        close weak_epoch_slot(gen, read_pin);
+        leak weak_epoch_slot(gen, read_pin);
+        close weak_epoch_pin(gen, index);
+        open_atomic_space(MaskSingle(sp), space);
+        open ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
+        assert phase_cell(state, ?phase, ?lease, ?part);
+        open phase_cell(state, phase, lease, part);
+        assert [_]ghost_cell(state, pair(lease, ?flag));
+        merge_fractions ghost_cell::<pair<i32, i32>>(state, _);
+        merge_fractions ghost_cell::<usize>(flag, _);
+        assert phase == TransientZero;
+        merge_fractions ghost_cell::<pair<real, real>>(lease, _);
+        assert counting(std::sync::atomic::handle_cell, wid, ?w, gen as usize);
+        open counter_resources(b, gen, sp, wp, 0, w + 1);
+        open weak_word(gen, wp, w + 1, ?ms);
+        assert std::sync::atomic::word_at_era(some(?actual_era), wp, w + 1, ms, ?head, ?past);
+        merge_fractions weak_registration(gen, _);
+        merge_fractions std::sync::atomic::weak_era_name(gen, _);
+        assert std::sync::atomic::is_publication_op(?op, t, wp, _, _, ?Q);
+        if w == 0 {
+            close std::sync::atomic::preceding_write(some(read_era), wp, none);
+            op(some(read_era), none);
+            open exists::<pred()>(_);
+            assert Q(1, nil, ?r);
+            if r == std::sync::atomic::Read(1) {
+                ghost_cell_mutate(lease, pair::<real, real>(0, 1));
+            }
+            close weak_word(gen, wp, 1, ms);
+            close counter_resources(b, gen, sp, wp, 0, 1);
+            close phase_cell(state, phase, lease, part);
+            close exists::<bool>(is_cyclic);
+            close exists::<usize>(latest);
+            close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+            close_atomic_space(MaskSingle(sp));
+            open weak_epoch_pin(gen, index);
+            close std::sync::atomic::weak_read_cells(t, ref_origin(wp), state, phase_flag, gen, index, r == std::sync::atomic::Read(1));
+            close std::sync::atomic::tickets(output(r));
+        } else {
+            open weak_epoch_event(gen, wp, w + 1, read_era, past);
+            open weak_epoch_pin(gen, _);
+            open weak_epoch_pin(gen, _);
+            assert [_]weak_epoch_slot(gen, ?slot);
+            merge_fractions ghost_cell::<usize>(slot, _);
+            merge_fractions weak_registration(gen, _);
+            close weak_epoch_pin(gen, weak_epoch_floor(past));
+            close weak_epoch_pin(gen, weak_epoch_floor(past));
+            close weak_epoch_event(gen, wp, w + 1, read_era, past);
+            read_observed_weak_epoch(t, wp, read_era, head, past);
+            assert Q(w + 1, nil, ?r);
+            close weak_word(gen, wp, w + 1, ms);
+            close counter_resources(b, gen, sp, wp, 0, w + 1);
+            close phase_cell(state, phase, lease, part);
+            close exists::<bool>(is_cyclic);
+            close exists::<usize>(latest);
+            close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+            close_atomic_space(MaskSingle(sp));
+            open weak_epoch_pin(gen, index);
+            close std::sync::atomic::weak_read_cells(t, ref_origin(wp), state, phase_flag, gen, index, r == std::sync::atomic::Read(1));
+            close std::sync::atomic::tickets(output(r));
+        }
+    };
+    close std::sync::atomic::tickets(nil);
+    close std::sync::atomic::weak_read_cells(t, ref_origin(wp), state, phase_flag, gen, index, false);
+    close std::sync::atomic::tickets(input);
+    close std::sync::atomic::before(t, tag, std::sync::atomic::ObserveBounded, output, weak_report_is_current_at_one);
+    return index;
+}
+
+fix suspension_tickets(t: thread_id_t, wp: *std::sync::atomic::AtomicUsize, state: i32, dk: lifetime_t, gen: i32, kill: i32,
+                       keep: list<std::sync::atomic::ticket>, result: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> {
+    if result == std::sync::atomic::Wrote(1) {
+        cons(std::sync::atomic::Resource(suspended_suspension_result(t, wp, state, dk, gen, kill)), nil)
+    } else { keep }
+}
+
+lem prepare_heap_suspension(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer,
+        sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
+        gen: i32, origin: thread_id_t, dk: lifetime_t, end: payload_borrow, shared: pred(), storage: pred(), f: real) -> pair<i32, pair<i32, i32>>
+    nonghost_callers_only
+    req ref_origin(sp) == ref_origin(tag) &*& 0 < f &*&
+        [_]atomic_space(MaskSingle(sp), ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage))) &*&
+        held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), true)() &*&
+        live_slot_owned(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f))();
+    ens [_]live_slot_meta(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), fst(snd(result)), snd(snd(result))) &*&
+        std::sync::atomic::handle_slot(snd(snd(result)), true) &*&
+        std::sync::atomic::before(t, tag, std::sync::atomic::CasAcquireSeq(t, 1, 0),
+            (suspension_tickets)(t, wp, state, dk, gen, snd(snd(result)),
+                cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                    cons(std::sync::atomic::SlotTicket(fst(result), fst(snd(result)), snd(snd(result)), 1), nil))), strong_predecessor);
+{
+    let b = HeapBacking(dk, end, shared, storage);
+    let h_ticket = HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, b, f);
+    open live_slot_owned(h_ticket)();
+    open exists::<pair<i32, i32>>(?slot_id);
+    let k_slot = fst(slot_id);
+    let kill = snd(slot_id);
+    open [_]live_slot_meta(h_ticket, k_slot, kill);
+    open [_]weak_epoch_bag(gen, ?bag);
+    assert [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, bag));
+    open live_slot_member(h_ticket, kill)();
+    let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b);
+    let update = std::sync::atomic::CasAcquireSeq(t, 1, 0);
+    let st = std::sync::atomic::SlotTicket(bag, k_slot, kill, 1);
+    let bag_ref = std::sync::atomic::LockName(gen, fields, bag);
+    let keep = cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), cons(st, nil));
+    let input = cons(bag_ref, keep);
+    let output = (suspension_tickets)(t, wp, state, dk, gen, kill, keep);
+    produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, update, MaskSingle(sp), space, input, output, strong_predecessor)() {
+        open_atomic_space(MaskSingle(sp), space);
+        open ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
+        open std::sync::atomic::tickets(input);
+        open std::sync::atomic::tickets(keep);
+        open std::sync::atomic::tickets(cons(st, nil));
+        assert phase_cell(state, ?phase, ?lease, ?q);
+        assert registered_strong(phase, b, sid, ?s, ?generation);
+        assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
+        heap_strong_is_live(dk, end, shared, storage, phase, sid, generation, f);
+        match phase {
+            ActiveShared => {}
+            WeakLocked(root) => {
+                open registered_strong(phase, b, sid, s, generation);
+                locked_strong_has_peer(root, lease, q, b, sid, generation, f);
+                close registered_strong(phase, b, sid, s, generation);
+            }
+            PayloadExtracted => { open registered_strong(phase, b, sid, s, generation); }
+            PrePublish => {} TransientZero => {} ImmortalStatic => {} UninitOwned => {} Reclaimed => {} WeakSentinel => {}
+        }
+        let weak = if phase == ActiveShared { w + 1 } else { usize::MAX };
+        open counter_resources(b, gen, sp, wp, s, weak);
+        open heap_anchor_state(b, phase, gen, sp, wp, s, weak, latest);
+        open [_]weak_epoch_bag(gen, ?bag_inv);
+        merge_fractions ghost_cell::<pair<i32, i32>>(gen, _);
+        assert slot_bag(bag, _, ?live_kills);
+        assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+        open exists::<weak_anchor>(?anchor);
+        assert std::sync::atomic::is_counter_op(?op, ?writer, sp, update, _, _);
+        assert std::sync::atomic::word(sp, s, ?ms);
+        close std::sync::atomic::history_word(sp, s, ms, none);
+        op(none);
+        open std::sync::atomic::changed(sp, update, s, ms, ?result);
+        match result {
+            Wrote(n) => {
+                slot_bag_remove(bag, k_slot, kill);
+                open registered_strong(ActiveShared, b, sid, 1, generation);
+                destroy_ticket(std::sync::atomic::lifetime_handle(dk), sid);
+                stop_counting(std::sync::atomic::lifetime_handle(dk), sid);
+                open std::sync::atomic::lifetime_handle(dk)(sid, generation);
+                close registered_strong(TransientZero, b, sid, 0, generation);
+                open phase_cell(state, ActiveShared, lease, q);
+                assert [_]ghost_cell(state, pair(lease, ?flag));
+                ghost_cell_mutate(flag, ownership_phase_flag(TransientZero));
+                close phase_cell(state, TransientZero, lease, q);
+                close suspended_flag(flag, dk)();
+                close suspended_phase(state, dk)();
+                pin_suspended_epoch(gen, wp);
+                assert weak_epoch_pin(gen, ?index);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, live_kills, rs_era, step, anchor);
+                if index != 0 {
+                    assert [_]weak_registration(gen, ?era);
+                    match anchor {
+                        NoAnchor => {}
+                        ActiveAnchor(ak, akill) => {
+                            slot_mem_singleton(pair(ak, akill), pair(k_slot, kill), live_kills);
+                            close exists::<bool>(true);
+                        }
+                        ReleasedAnchor(r_era, rel_step, dkill) => {
+                            std::sync::atomic::observe_released_handle_write(era, t, rs_era, rel_step, step, ref_origin(wp), index, dkill);
+                            close exists::<bool>(false);
+                        }
+                    }
+                } else {
+                    open weak_word(gen, wp, weak, ?wms);
+                    close weak_word(gen, wp, weak, wms);
+                }
+                open lock_deposit(ActiveShared, lease, q, count_resource(b, true), sid, generation);
+                close lock_deposit(TransientZero, lease, q, count_resource(b, true), sid, generation);
+                close suspended_suspension_result(t, wp, state, dk, gen, kill)();
+                open backing_resources(b, ActiveShared, wid, gen, is_cyclic);
+                open payload_storage_slot(dk, end, ActiveShared, wid, gen, is_cyclic);
+                close payload_storage_slot(dk, end, TransientZero, wid, gen, false);
+                close backing_resources(b, TransientZero, wid, gen, false);
+                close heap_anchor_state(b, TransientZero, gen, sp, wp, 0, weak, index);
+                close counter_resources(b, gen, sp, wp, 0, weak);
+                close exists::<bool>(false);
+                close exists::<usize>(index);
+                close std::sync::atomic::tickets(output(result));
+            }
+            Miss(n) => {
+                close exists::<weak_anchor>(anchor);
+                close heap_anchor_state(b, phase, gen, sp, wp, s, weak, latest);
+                close counter_resources(b, gen, sp, wp, s, weak);
+                close exists::<bool>(is_cyclic);
+                close exists::<usize>(latest);
+                close std::sync::atomic::tickets(cons(st, nil));
+                close std::sync::atomic::tickets(keep);
+            }
+            Read(n) => {}
         }
         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
         close_atomic_space(MaskSingle(sp));
     };
-    open held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, b, f), true)();
+    open held_count(h_ticket, true)();
     close std::sync::atomic::tickets(nil);
-    close std::sync::atomic::tickets(xs);
-    if !cas {
-        close True();
-        close std::sync::atomic::deposit(True);
+    close std::sync::atomic::tickets(cons(st, nil));
+    close std::sync::atomic::tickets(keep);
+    close std::sync::atomic::tickets(input);
+    close std::sync::atomic::before(t, tag, update, output, strong_predecessor);
+    return pair(bag, slot_id);
+}
+
+lem finish_heap_suspension(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize,
+        sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
+        gen: i32, origin: thread_id_t, dk: lifetime_t, end: payload_borrow, shared: pred(), storage: pred(), f: real,
+        info: pair<i32, pair<i32, i32>>, value: std::result::Result<usize, usize>)
+    nonghost_callers_only
+    req thread_token(t) &*& 0 < f &*&
+        [_]live_slot_meta(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), fst(snd(info)), snd(snd(info))) &*&
+        std::sync::atomic::handle_slot(snd(snd(info)), true) &*&
+        std::sync::atomic::after(t, tag, std::sync::atomic::CasAcquireSeq(t, 1, 0), ?r,
+            (suspension_tickets)(t, wp, state, dk, gen, snd(snd(info)),
+                cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                    cons(std::sync::atomic::SlotTicket(fst(info), fst(snd(info)), snd(snd(info)), 1), nil))), strong_predecessor) &*&
+        std::sync::atomic::cas_return(value, r) &*&
+        (!std::result::update_succeeded(value) || std::result::update_observed(value) == 1);
+    ens thread_token(t) &*& std::sync::atomic::cas_return(value, r) &*&
+        if std::result::update_succeeded(value) {
+            suspended_reader(t, wp, state, dk, gen)()
+        } else {
+            held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f), true)() &*&
+            live_slot_owned(HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, HeapBacking(dk, end, shared, storage), f))()
+        };
+{
+    let b = HeapBacking(dk, end, shared, storage);
+    let h_ticket = HeaderTicket(sp, wp, state, sid, wid, gen, origin, false, b, f);
+    let bag = fst(info);
+    let slot_id = snd(info);
+    let kill = snd(slot_id);
+    let st = std::sync::atomic::SlotTicket(bag, fst(slot_id), kill, 1);
+    let input = cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), cons(st, nil));
+    open std::sync::atomic::after(_, _, _, _, _, _);
+    open exists::<usize>(?old);
+    open exists::<list<pred()>>(?ms);
+    open std::sync::atomic::cas_return(value, r);
+    close std::sync::atomic::cas_return(value, r);
+    if std::result::update_succeeded(value) {
+        leak std::sync::atomic::delivered(ms);
+        open std::sync::atomic::tickets(cons(std::sync::atomic::Resource(suspended_suspension_result(t, wp, state, dk, gen, kill)), nil));
+        open std::sync::atomic::tickets(nil);
+        open suspended_suspension_result(t, wp, state, dk, gen, kill)();
+        assert weak_epoch_pin(gen, ?index);
+        assert [_]weak_registration(gen, ?era);
+        if index != 0 {
+            open exists::<bool>(?owned_anchor);
+            if owned_anchor {
+                std::sync::atomic::observe_owned_handle_write(era, t, ref_origin(wp), index, kill);
+            } else {
+                std::sync::atomic::record_known_handle_write(era, t, ref_origin(wp), index, kill);
+            }
+            close std::sync::atomic::owned_write(era, ref_origin(wp), index);
+        } else { std::sync::atomic::retire_handle_slot(kill); }
+        close suspended_reader_state(wp, state, dk, gen, false)();
+        close suspended_reader(t, wp, state, dk, gen)();
+    } else {
+        open std::sync::atomic::tickets(input);
+        open std::sync::atomic::tickets(cons(st, nil));
+        open std::sync::atomic::tickets(nil);
+        close held_count(h_ticket, true)();
+        close live_slot_member(h_ticket, kill)();
+        close exists::<pair<i32, i32>>(slot_id);
+        close live_slot_owned(h_ticket)();
     }
-    close std::sync::atomic::before(t, tag, update, (std::sync::atomic::keep_on_miss)(xs), strong_predecessor);
 }
 
 lem prepare_static_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer,
@@ -3673,6 +5095,8 @@ lem prepare_static_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsiz
         open std::sync::atomic::tickets(end_ticket);
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, owner, true, StaticBacking)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         open exists::<real>(?base);
         assert phase_cell(state, ?phase, ?lease, ?q);
         open registered_strong(phase, StaticBacking, sid, ?s, ?generation);
@@ -3681,6 +5105,7 @@ lem prepare_static_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsiz
         let weak = if phase == ImmortalStatic { w + 1 } else { usize::MAX };
         if phase == ImmortalStatic {} else { assert phase == WeakLocked(true); }
         open counter_resources(StaticBacking, gen, sp, wp, s, weak);
+        open heap_anchor_state(StaticBacking, phase, gen, sp, wp, s, weak, latest);
         assert std::sync::atomic::is_counter_op(?op, ?writer, sp, dec, _, _);
         open static_word(gen, sp, s);
         assert std::sync::atomic::word_at_era(some(gen), sp, s, ?ms, ?head, ?past);
@@ -3702,9 +5127,12 @@ lem prepare_static_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsiz
         }
         close static_word(gen, sp, s - 1);
         destroy_ticket(std::sync::atomic::handle_cell, sid);
+        close heap_anchor_state(StaticBacking, phase, gen, sp, wp, s - 1, weak, latest);
         close counter_resources(StaticBacking, gen, sp, wp, s - 1, weak);
         close registered_strong(phase, StaticBacking, sid, s - 1, generation);
         close exists::<real>(base);
+        close exists::<bool>(is_cyclic);
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, owner, true, StaticBacking)();
         close_atomic_space(MaskSingle(sp));
     };
@@ -3733,6 +5161,8 @@ lem prepare_static_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::Atomi
         open std::sync::atomic::tickets(xs);
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, true, StaticBacking)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         assert counting(std::sync::atomic::handle_cell, wid, ?w, ?generation);
         assert registered_strong(?phase, StaticBacking, sid, ?s, generation);
         if w == 0 {
@@ -3744,12 +5174,17 @@ lem prepare_static_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::Atomi
         }
         assert phase == ImmortalStatic;
         open counter_resources(StaticBacking, gen, sp, wp, s, w + 1);
+        open heap_anchor_state(StaticBacking, phase, gen, sp, wp, s, w + 1, latest);
         assert std::sync::atomic::is_counter_op(?op, ?writer, wp, dec, _, _);
-        close std::sync::atomic::history_word(wp, _, _, none);
-        op(none);
-        open std::sync::atomic::changed(wp, dec, _, _, _);
+        let h = open_weak_history(gen, wp, w + 1);
+        op(some(h));
+        open std::sync::atomic::changed_history(writer, wp, dec, w + 1, _, _, h);
+        update_weak_history(gen, wp, w + 1, h, w);
         destroy_ticket(std::sync::atomic::handle_cell, wid);
+        close heap_anchor_state(StaticBacking, phase, gen, sp, wp, s, w, latest);
         close counter_resources(StaticBacking, gen, sp, wp, s, w);
+        close exists::<bool>(is_cyclic);
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, true, StaticBacking)();
         close_atomic_space(MaskSingle(sp));
     };
@@ -3763,7 +5198,7 @@ lem prepare_static_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::Atomi
 
 pred_ctor last_heap_weak(sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize,
                         loan: payload_borrow, storage: pred())() =
-    std::sync::atomic::word(sp, 0, _) &*& std::sync::atomic::word(wp, 0, nil) &*&
+    std::sync::atomic::release_seq_era(sp, _, _) &*& std::sync::atomic::release_seq_era(wp, _, _) &*& std::sync::atomic::word(sp, 0, _) &*& std::sync::atomic::word(wp, 0, nil) &*&
     (loan.vacant)() &*& (loan.padding)() &*& storage();
 
 lem weak_count_live(wid: i32, gen: usize, f: real)
@@ -3801,6 +5236,8 @@ lem prepare_heap_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicU
         open std::sync::atomic::tickets(xs);
         open_atomic_space(MaskSingle(sp), space);
         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         assert registered_strong(?phase, b, sid, ?s, ?generation);
         assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
         weak_count_live(wid, generation, f);
@@ -3815,15 +5252,18 @@ lem prepare_heap_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicU
         }
         let old = if phase == PayloadExtracted { w } else { w + 1 };
         open counter_resources(b, gen, sp, wp, s, old);
+        open heap_anchor_state(b, phase, gen, sp, wp, s, old, latest);
         assert std::sync::atomic::is_counter_op(?op, ?writer, wp, dec, _, _);
-        close std::sync::atomic::history_word(wp, _, _, none);
-        op(none);
-        open std::sync::atomic::changed(wp, dec, old, _, _);
+        let h = open_weak_history(gen, wp, old);
+        op(some(h));
+        open std::sync::atomic::changed_history(writer, wp, dec, old, _, _, h);
+        update_weak_history(gen, wp, old, h, old - 1);
         if old == 1 {
+            unregister_weak_word(gen, wp);
             open registered_strong(phase, b, sid, s, generation);
             close registered_strong(phase, b, sid, s, generation);
-            open backing_resources(b, phase, wid, gen);
-            open payload_storage_slot(dk, loan, phase, wid, gen);
+            open backing_resources(b, phase, wid, gen, is_cyclic);
+            open payload_storage_slot(dk, loan, phase, wid, gen, is_cyclic);
             assert [1/2]ghost_cell::<storage_state>(loan.slot, ?slot);
             match slot {
                 Occupied => {}
@@ -3834,17 +5274,36 @@ lem prepare_heap_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicU
                     merge_fractions ghost_cell::<usize>(wid, _);
                     ghost_cell_fraction_info::<usize>(wid);
                 }
-                Vacant => {
-                    leak [1/2]ghost_cell(loan.slot, Vacant);
-                    close retired_backing(b);
-                    close last_heap_weak(sp, wp, loan, storage)();
-                    leak std::sync::atomic::abort_window(sp, _);
-                    leak std::sync::atomic::abort_window(wp, _);
+                Cyclic => {
+                    end_lifetime_m(dk);
+                    borrow_end_m(dk, loan.padding);
+                }
+                Restored(id, body) => {}
+                Vacant => {}
+            }
+            leak [1/2]ghost_cell(loan.slot, slot);
+            close exists::<bool>(false);
+            close retired_backing(b);
+            close last_heap_weak(sp, wp, loan, storage)();
+            leak std::sync::atomic::abort_window(sp, _);
+            leak std::sync::atomic::abort_window(wp, _);
+            close exists::<bool>(false);
+        } else {
+            if phase != TransientZero && phase != PayloadExtracted {
+                open exists::<weak_anchor>(?anchor);
+                if old == 2 {
+                    open weak_anchor_valid(gen, wp, true, latest, ?live_kills, ?rs_era, ?step, anchor);
+                    close weak_anchor_valid(gen, wp, false, latest, live_kills, rs_era, step, NoAnchor);
+                    close exists::<weak_anchor>(NoAnchor);
+                } else {
+                    close exists::<weak_anchor>(anchor);
                 }
             }
-        } else {
+            close heap_anchor_state(b, phase, gen, sp, wp, s, old - 1, latest);
             close counter_resources(b, gen, sp, wp, s, old - 1);
+            close exists::<bool>(is_cyclic);
         }
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
         close_atomic_space(MaskSingle(sp));
     };
@@ -3867,9 +5326,9 @@ lem finish_heap_weak_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicUs
     open std::sync::atomic::tickets(nil);
 }
 
-lem finish_heap_release(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, resource: pred(), old: usize,
+lem finish_heap_release(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, kill: i32, resource: pred(), old: usize,
                         input: list<std::sync::atomic::ticket>)
-    req std::sync::atomic::after(t, tag, std::sync::atomic::SubRetiring(True, resource), std::sync::atomic::Wrote(old),
+    req std::sync::atomic::after(t, tag, std::sync::atomic::SubReleaseSlot(kill, resource), std::sync::atomic::Wrote(old),
             (std::sync::atomic::keep_on_miss)(input), strong_predecessor);
     ens if old == 1 { std::sync::atomic::pending_acquire_reclaim(t, tag, cons(resource, ?messages)) } else { true };
 {
@@ -3892,21 +5351,23 @@ lem finish_static_decrement(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize
 
 lem prepare_static_payload_take<T>(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, data: *T, p: pointer,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
-        gen: i32, owner: thread_id_t, f: real)
+        gen: i32, owner: thread_id_t, f: real, acquire: bool)
     nonghost_callers_only
     req ref_origin(sp) == ref_origin(tag) &*&
         [_]atomic_space(MaskSingle(sp), ArcInv(p, sp, wp, state, sid, wid, gen, owner, true, StaticBacking)) &*&
         held_count(HeaderTicket(sp, wp, state, sid, wid, gen, owner, true, StaticBacking, f), true)();
-    ens std::sync::atomic::before(t, tag, std::sync::atomic::TakeRetiring(retired_static_payload::<T>(t, data)),
+    ens std::sync::atomic::before(t, tag, (if acquire { std::sync::atomic::CasAcquire(1, 0, false) } else { std::sync::atomic::TakeRetiring(retired_static_payload::<T>(t, data)) }),
             (keep_tickets)(cons(std::sync::atomic::Handle(sid, f, gen as usize), nil)), static_take_misses);
 {
     let space_inv = ArcInv(p, sp, wp, state, sid, wid, gen, owner, true, StaticBacking);
     let xs = cons(std::sync::atomic::Handle(sid, f, gen as usize), nil);
-    let take = std::sync::atomic::TakeRetiring(retired_static_payload::<T>(t, data));
+    let take = (if acquire { std::sync::atomic::CasAcquire(1, 0, false) } else { std::sync::atomic::TakeRetiring(retired_static_payload::<T>(t, data)) });
     produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, take, MaskSingle(sp), space_inv, xs, (keep_tickets)(xs), static_take_misses)() {
         open std::sync::atomic::tickets(xs);
         open_atomic_space(MaskSingle(sp), space_inv);
         open ArcInv(p, sp, wp, state, sid, wid, gen, owner, true, StaticBacking)();
+        open exists::<usize>(?latest);
+        open exists::<bool>(?is_cyclic);
         open exists::<real>(?base);
         assert phase_cell(state, ?phase, ?lease, ?q);
         open registered_strong(phase, StaticBacking, sid, ?s, ?generation);
@@ -3927,6 +5388,8 @@ lem prepare_static_payload_take<T>(t: thread_id_t, tag: *std::sync::atomic::Atom
         close counter_resources(StaticBacking, gen, sp, wp, s, weak);
         close registered_strong(phase, StaticBacking, sid, s, generation);
         close exists::<real>(base);
+        close exists::<bool>(is_cyclic);
+        close exists::<usize>(latest);
         close ArcInv(p, sp, wp, state, sid, wid, gen, owner, true, StaticBacking)();
         close_atomic_space(MaskSingle(sp));
         close std::sync::atomic::tickets(xs);
@@ -3934,7 +5397,9 @@ lem prepare_static_payload_take<T>(t: thread_id_t, tag: *std::sync::atomic::Atom
     open held_count(HeaderTicket(sp, wp, state, sid, wid, gen, owner, true, StaticBacking, f), true)();
     close std::sync::atomic::tickets(nil);
     close std::sync::atomic::tickets(xs);
-    prepare_payload_take(t, tag, data);
+    if acquire {
+        close std::sync::atomic::before(t, tag, take, (keep_tickets)(xs), static_take_misses);
+    } else { prepare_payload_take(t, tag, data); }
 }
 
 lem finish_payload_take(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, resource: pred(), value: std::result::Result<usize, usize>)
@@ -4029,26 +5494,45 @@ lem retire_builder<T: ?Sized>(t: thread_id_t, ptr: std::ptr::NonNull<ArcInner<T>
                 let space = ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b);
                 open_atomic_space(MaskSingle(sp), space);
                 open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                open exists::<usize>(?latest);
+                open exists::<bool>(?is_cyclic);
                 assert phase_cell(state, ?phase, ?lease, ?q);
+                assert counting(std::sync::atomic::handle_cell, wid, ?w, gen as usize);
                 open phase_cell(state, phase, lease, q);
                 assert [_]ghost_cell(state, pair(lease, ?id));
                 if phase != PrePublish {
                     merge_fractions ghost_cell::<usize>(id, _);
                 }
                 merge_fractions ghost_cell::<usize>(id, _);
-                ghost_cell_mutate(id, prepublish_flag(PayloadExtracted));
+                ghost_cell_mutate(id, ownership_phase_flag(PayloadExtracted));
                 close phase_cell(state, PayloadExtracted, lease, q);
                 open lock_deposit(PrePublish, lease, q, count_resource(b, true), sid, gen as usize);
                 close lock_deposit(PayloadExtracted, lease, q, count_resource(b, true), sid, gen as usize);
                 open registered_strong(PrePublish, b, sid, _, gen as usize);
                 close registered_strong(PayloadExtracted, b, sid, 0, gen as usize);
-                open backing_resources(b, PrePublish, wid, gen);
-                open payload_storage_slot(dk, loan, PrePublish, wid, gen);
+                open heap_anchor_state(b, PrePublish, gen, sp, wp, 0, w + 1, latest);
+                open builder_slot_half(gen);
+                open exists::<i32>(?my_kill);
+                open exists::<i32>(?inv_kill);
+                open exists::<weak_anchor>(?anchor);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(w + 1), latest, ?live_kills, ?rs_era, ?step, anchor);
+                assert [_]weak_epoch_bag(gen, ?bag);
+                merge_fractions weak_epoch_bag(gen, _);
+                slot_bag_remove(bag, 0, my_kill);
+                slot_mem_singleton(pair(0, inv_kill), pair(0, my_kill), live_kills);
+                leak slot_bag(bag, _, _);
+                merge_fractions std::sync::atomic::handle_slot(my_kill, _);
+                std::sync::atomic::retire_handle_slot(my_kill);
+                open backing_resources(b, PrePublish, wid, gen, is_cyclic);
+                open payload_storage_slot(dk, loan, PrePublish, wid, gen, is_cyclic);
                 merge_fractions ghost_cell::<storage_state>(loan.slot, _);
                 let wf = create_ticket(std::sync::atomic::handle_cell, wid);
                 ghost_cell_mutate(loan.slot, AwaitingBytes(wf));
-                close payload_storage_slot(dk, loan, PayloadExtracted, wid, gen);
-                close backing_resources(b, PayloadExtracted, wid, gen);
+                close payload_storage_slot(dk, loan, PayloadExtracted, wid, gen, false);
+                close backing_resources(b, PayloadExtracted, wid, gen, false);
+                close heap_anchor_state(b, PayloadExtracted, gen, sp, wp, 0, w + 1, latest);
+                close exists::<bool>(false);
+                close exists::<usize>(latest);
                 close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
                 close_atomic_space(MaskSingle(sp));
                 end_lifetime_m(dk);
@@ -4220,19 +5704,23 @@ lem return_payload_storage<T: ?Sized>(t: thread_id_t, ptr: std::ptr::NonNull<Arc
                         open fill_payload_storage(dk, loan, sp, space, q)();
                         open_atomic_space(MaskSingle(sp), space);
                         open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, root, b)();
+                        open exists::<usize>(?latest);
+                        open exists::<bool>(?is_cyclic);
                         assert phase_cell(state, ?phase, _, _);
                         assert counting(std::sync::atomic::handle_cell, wid, ?w, _);
                         if phase == PayloadExtracted && w == 0 {
                             open retired_backing(b);
                         }
-                        open backing_resources(b, phase, wid, gen);
-                        open payload_storage_slot(dk, loan, phase, wid, gen);
+                        open backing_resources(b, phase, wid, gen, is_cyclic);
+                        open payload_storage_slot(dk, loan, phase, wid, gen, is_cyclic);
                         merge_fractions ghost_cell::<storage_state>(loan.slot, _);
                         ghost_cell_mutate(loan.slot, Vacant);
                         leak [1/2]ghost_cell(loan.slot, Vacant);
                         close released_implicit(wid, gen, q)();
-                        close payload_storage_slot(dk, loan, phase, wid, gen);
-                        close backing_resources(b, phase, wid, gen);
+                        close payload_storage_slot(dk, loan, phase, wid, gen, false);
+                        close backing_resources(b, phase, wid, gen, false);
+                        close exists::<bool>(false);
+                        close exists::<usize>(latest);
                         close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, root, b)();
                         close_atomic_space(MaskSingle(sp));
                     };
@@ -4243,6 +5731,334 @@ lem return_payload_storage<T: ?Sized>(t: thread_id_t, ptr: std::ptr::NonNull<Arc
                     close [1/2]held_count(weak, false)();
                     close exists::<header_ticket>(weak);
                     close implicit_weak_handle(t, ptr);
+                }
+            }
+        }
+    }
+}
+
+lem return_vacated_payload_bytes<T: ?Sized>(t: thread_id_t, ptr: std::ptr::NonNull<ArcInner<T>>, h: header_ticket)
+    nonghost_callers_only
+    req [_]header_at(ptr.as_ptr() as pointer, h) &*& [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)) &*&
+        pending_implicit(t, ptr, h) &*&
+        (strip_pointer_metadata(&(*ptr.as_ptr()).data as pointer) as *u8)[..std::mem::size_of_val(&(*ptr.as_ptr()).data)] |-?-> _ &*&
+        (raw_header_padding::<T>(ptr.as_ptr()))();
+    ens implicit_weak_handle(t, ptr);
+{
+    let p = ptr.as_ptr();
+    open pending_implicit(t, ptr, h);
+    open exists::<real>(?q);
+    open [_]header_at(p as pointer, h);
+    open [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h));
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    let space = ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, root, b);
+                    close std::vacant_bytes(&(*p).data as pointer, std::mem::size_of_val(&(*p).data))();
+                    close fill_payload_storage(dk, loan, sp, space, q)();
+                    produce_lem_ptr_chunk atomic_block(fill_payload_storage(dk, loan, sp, space, q), released_implicit(wid, gen, q))() {
+                        open fill_payload_storage(dk, loan, sp, space, q)();
+                        open_atomic_space(MaskSingle(sp), space);
+                        open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, root, b)();
+                        open exists::<usize>(?latest);
+                        open exists::<bool>(?is_cyclic);
+                        assert phase_cell(state, ?phase, _, _);
+                        assert counting(std::sync::atomic::handle_cell, wid, ?w, _);
+                        if phase == PayloadExtracted && w == 0 {
+                            open retired_backing(b);
+                        }
+                        open backing_resources(b, phase, wid, gen, is_cyclic);
+                        open payload_storage_slot(dk, loan, phase, wid, gen, is_cyclic);
+                        merge_fractions ghost_cell::<storage_state>(loan.slot, _);
+                        ghost_cell_mutate(loan.slot, Vacant);
+                        leak [1/2]ghost_cell(loan.slot, Vacant);
+                        close released_implicit(wid, gen, q)();
+                        close payload_storage_slot(dk, loan, phase, wid, gen, false);
+                        close backing_resources(b, phase, wid, gen, false);
+                        close exists::<bool>(false);
+                        close exists::<usize>(latest);
+                        close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, root, b)();
+                        close_atomic_space(MaskSingle(sp));
+                    };
+                    perform_atomically();
+                    leak is_atomic_block(_, fill_payload_storage(dk, loan, sp, space, q), released_implicit(wid, gen, q));
+                    open released_implicit(wid, gen, q)();
+                    let weak = with_fraction(h, q);
+                    close [1/2]held_count(weak, false)();
+                    close exists::<header_ticket>(weak);
+                    close implicit_weak_handle(t, ptr);
+                }
+            }
+        }
+    }
+}
+
+pred_ctor extract_move_input<T>(t: thread_id_t, old_ptr: std::ptr::NonNull<ArcInner<T>>, new_ptr: *ArcInner<T>,
+                                h: header_ticket, nid: std::alloc::alloc_id_t, nl: std::alloc::Layout)() =
+    type_interp::<T>() &*& h != NoHeader &*& heap_header(h) == true &*&
+    old_ptr.as_ptr() as usize != 0 &*& pointer_within_limits(old_ptr.as_ptr() as *u8) == true &*&
+    arc_owner_context::<T>(old_ptr, h, t)() &*&
+    std::alloc::alloc_block_in(nid, strip_pointer_metadata(new_ptr as pointer) as *u8, nl) &*&
+    [_]std::alloc::arc_layout::<ArcInner<T>>(new_ptr, nl) &*&
+    match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+            StaticBacking => false,
+            HeapBacking(dk, loan, shared, storage) => suspended_reader(t, wp, state, dk, gen)()
+        }
+    };
+
+pred_ctor extract_move_output<T>(t: thread_id_t, old_ptr: std::ptr::NonNull<ArcInner<T>>, new_ptr: *ArcInner<T>,
+                                 h: header_ticket, nid: std::alloc::alloc_id_t, nl: std::alloc::Layout)() =
+    type_interp::<T>() &*&
+    std::alloc::alloc_block_in(nid, strip_pointer_metadata(new_ptr as pointer) as *u8, nl) &*&
+    pending_implicit(t, old_ptr, h) &*&
+    ((<T>.full_borrow_content)(t, &(*old_ptr.as_ptr()).data))() &*&
+    (raw_header_padding::<T>(old_ptr.as_ptr()))() &*&
+    0 < std::mem::align_of_val(&(*old_ptr.as_ptr()).data) &*&
+    &(*old_ptr.as_ptr()).data as usize != 0 &*&
+    &(*old_ptr.as_ptr()).data as usize % std::mem::align_of_val(&(*old_ptr.as_ptr()).data) == 0 &*&
+    pointer_within_limits(&(*old_ptr.as_ptr()).data) == true &*&
+    (&(*old_ptr.as_ptr()).data as usize + std::mem::size_of_val(&(*old_ptr.as_ptr()).data) <= &(*new_ptr).data as usize ||
+        &(*new_ptr).data as usize + std::mem::size_of_val(&(*new_ptr).data) <= &(*old_ptr.as_ptr()).data as usize);
+
+lem extract_suspended_payload_for_move<T: ?Sized>(t: thread_id_t, old_ptr: std::ptr::NonNull<ArcInner<T>>, new_ptr: *ArcInner<T>,
+        h: header_ticket, nid: std::alloc::alloc_id_t, nl: std::alloc::Layout)
+    nonghost_callers_only
+    req extract_move_input::<T>(t, old_ptr, new_ptr, h, nid, nl)();
+    ens extract_move_output::<T>(t, old_ptr, new_ptr, h, nid, nl)();
+{
+    let pre = extract_move_input::<T>(t, old_ptr, new_ptr, h, nid, nl);
+    let post = extract_move_output::<T>(t, old_ptr, new_ptr, h, nid, nl);
+    let p = old_ptr.as_ptr();
+    produce_lem_ptr_chunk atomic_block(pre, post)() {
+        open extract_move_input::<T>(t, old_ptr, new_ptr, h, nid, nl)();
+        open arc_owner_context::<T>(old_ptr, h, t)();
+        open static_creation(h, t);
+        open owner_binding(h, t)();
+        leak ghost_cell::<thread_id_t>(_, t);
+        open [_]header_at(p as pointer, h);
+        match h {
+            NoHeader => {}
+            HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+                match b {
+                    StaticBacking => {}
+                    HeapBacking(dk, loan, shared, storage) => {
+                        let space = ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b);
+                        open suspended_reader(t, wp, state, dk, gen)();
+                        open suspended_reader_state(wp, state, dk, gen, false)();
+                        open suspended_phase(state, dk)();
+                        assert [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease0, ?flag0));
+                        open suspended_flag(flag0, dk)();
+                        open_atomic_space(MaskSingle(sp), space);
+                        open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                        open exists::<usize>(?latest);
+                        open exists::<bool>(?is_cyclic);
+                        assert phase_cell(state, ?phase, ?lease, ?part);
+                        open phase_cell(state, phase, lease, part);
+                        assert [_]ghost_cell(state, pair(lease, ?flag));
+                        merge_fractions ghost_cell::<pair<i32, i32>>(state, _);
+                        merge_fractions ghost_cell::<usize>(flag, _);
+                        assert phase == TransientZero;
+                        merge_fractions ghost_cell::<pair<real, real>>(lease, _);
+                        assert counting(std::sync::atomic::handle_cell, wid, ?w, gen as usize);
+                        open counter_resources(b, gen, sp, wp, 0, w + 1);
+                        open heap_anchor_state(b, TransientZero, gen, sp, wp, 0, w + 1, latest);
+                        assert [_]weak_epoch_bag(gen, ?bag);
+                        leak slot_bag(bag, _, _);
+                        assert weak_epoch_pin(gen, ?index);
+                        if index != 0 { leak std::sync::atomic::owned_write(_, _, index); }
+                        open backing_resources(b, TransientZero, wid, gen, is_cyclic);
+                        open heap_storage(p as pointer, sp, wp, loan)();
+                        open [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h));
+                        close arc_tail::<T>()(p, typeid(T), &(*p).data as pointer);
+                        std::arc_layout_tail_bounds::<ArcInner<T>, T>(p, &(*p).data);
+                        close arc_tail::<T>()(new_ptr, typeid(T), &(*new_ptr).data as pointer);
+                        std::arc_layout_tail_bounds::<ArcInner<T>, T>(new_ptr, &(*new_ptr).data);
+                        std::alloc::alloc_block_in_disjoint(strip_pointer_metadata(p as pointer) as *u8, strip_pointer_metadata(new_ptr as pointer) as *u8);
+                        close heap_storage(p as pointer, sp, wp, loan)();
+                        open payload_storage_slot(dk, loan, TransientZero, wid, gen, is_cyclic);
+                        merge_fractions ghost_cell::<storage_state>(loan.slot, _);
+                        let wf = create_ticket(std::sync::atomic::handle_cell, wid);
+                        ghost_cell_mutate(loan.slot, AwaitingBytes(wf));
+                        close payload_storage_slot(dk, loan, PayloadExtracted, wid, gen, false);
+                        close backing_resources(b, PayloadExtracted, wid, gen, false);
+                        open registered_strong(TransientZero, b, sid, 0, gen as usize);
+                        close registered_strong(PayloadExtracted, b, sid, 0, gen as usize);
+                        ghost_cell_mutate(flag, ownership_phase_flag(PayloadExtracted));
+                        close phase_cell(state, PayloadExtracted, lease, part);
+                        open lock_deposit(TransientZero, lease, part, count_resource(b, true), sid, gen as usize);
+                        close lock_deposit(PayloadExtracted, lease, part, count_resource(b, true), sid, gen as usize);
+                        close heap_anchor_state(b, PayloadExtracted, gen, sp, wp, 0, w + 1, index);
+                        close counter_resources(b, gen, sp, wp, 0, w + 1);
+                        close exists::<bool>(false);
+                        close exists::<usize>(index);
+                        close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                        close_atomic_space(MaskSingle(sp));
+
+                        end_lifetime_m(dk);
+                        borrow_end_m(dk, loan.content);
+                        borrow_end_m(dk, loan.padding);
+                        std::open_cell_box::<T>(t, t, &(*p).data);
+                        close_full_borrow_content::<T>(t, &(*p).data);
+                        leak (loan.converter)();
+                        let weak_h = with_fraction(h, wf);
+                        close header_at(p as pointer, weak_h);
+                        leak header_at(p as pointer, weak_h);
+                        create_ghost_cell(t);
+                        close owner_binding(weak_h, t)();
+                        close weak_owner_context::<T>(old_ptr, weak_h, t)();
+                        close [1/2]held_count(weak_h, false)();
+                        close exists::<real>(wf);
+                        close pending_implicit(t, old_ptr, h);
+                    }
+                }
+            }
+        }
+        close extract_move_output::<T>(t, old_ptr, new_ptr, h, nid, nl)();
+    } {
+        perform_atomically();
+    }
+}
+
+pred_ctor sole_restore_input<T>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket)() =
+    type_interp::<T>() &*& h != NoHeader &*& heap_header(h) == true &*&
+    p as usize != 0 &*& pointer_within_limits(p as *u8) == true &*&
+    [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*&
+    match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+            StaticBacking => false,
+            HeapBacking(dk, loan, shared, storage) => sole_suspended_reader(t, wp, state, dk, gen)()
+        }
+    };
+
+// Only the suspended sole owner can arm this space. Its half of the
+// completion cell distinguishes the completed store from a pending one.
+// The receipt holds the storage key. The allocation invariant owns the payload.
+pred restore_slot_key(id: i32, slot: i32, body: pred()) = [1/2]ghost_cell::<storage_state>(slot, Restored(id, body));
+pred_ctor restore_receipt(id: i32, slot: i32, body: pred())() =
+    [1/2]ghost_cell::<usize>(id, ?state) &*&
+    if state == 1 { restore_slot_key(id, slot, body) } else { true };
+pred_ctor restore_deposit<T>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket, wp: *std::sync::atomic::AtomicUsize, id: i32, slot: i32, body: pred())() =
+    sole_restore_input::<T>(t, p, h)() &*& [_]atomic_space(MaskSingle(wp), restore_receipt(id, slot, body));
+pred_ctor collect_restore(id: i32, sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, space: pred(), slot: i32, body: pred())() =
+    [1/2]ghost_cell::<usize>(id, 1) &*& [_]atomic_space(MaskSingle(wp), restore_receipt(id, slot, body)) &*&
+    [_]atomic_space(MaskSingle(sp), space);
+
+lem prepare_sole_restore<T: ?Sized>(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: *ArcInner<T>, h: header_ticket) -> i32
+    nonghost_callers_only
+    req sole_restore_input::<T>(t, p, h)() &*& count_site(h, true, tag) == true;
+    ens match h {
+            NoHeader => false,
+            HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+                (match b { StaticBacking => false, HeapBacking(dk, loan, shared, storage) =>
+                    [_]atomic_space(MaskSingle(wp), restore_receipt(result, loan.slot, unpublished_payload::<T>(t, p as pointer, sp, wp))) }) &*&
+                std::sync::atomic::before(t, tag, std::sync::atomic::StoreReleaseSeq(1, True, some(result)), std::sync::atomic::no_tickets, published_zero)
+        };
+{
+    open sole_restore_input::<T>(t, p, h)();
+    registered_counter_sites(p, h);
+    open [_]header_at(p as pointer, h);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    let space = ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b);
+                    let id = create_ghost_cell::<usize>(0);
+                    let body = unpublished_payload::<T>(t, p as pointer, sp, wp);
+                    let receipt = restore_receipt(id, loan.slot, body);
+                    close restore_receipt(id, loan.slot, body)();
+                    create_atomic_space(MaskSingle(wp), receipt);
+                    leak atomic_space(MaskSingle(wp), receipt);
+                    let restore = std::sync::atomic::StoreReleaseSeq(1, True, some(id));
+                    close sole_restore_input::<T>(t, p, h)();
+                    close restore_deposit::<T>(t, p, h, wp, id, loan.slot, body)();
+                    let input = cons(std::sync::atomic::Resource(restore_deposit::<T>(t, p, h, wp, id, loan.slot, body)), nil);
+                    let output = std::sync::atomic::no_tickets;
+                    produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, restore, MaskSingle(sp), space, input, output, published_zero)() {
+                        open std::sync::atomic::tickets(input);
+                        open restore_deposit::<T>(t, p, h, wp, id, loan.slot, body)();
+                        open sole_restore_input::<T>(t, p, h)();
+                        open [_]header_at(p as pointer, h);
+                        open sole_suspended_reader(t, wp, state, dk, gen)();
+                        open suspended_reader_state(wp, state, dk, gen, true)();
+                        open suspended_phase(state, dk)();
+                        assert [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease0, ?flag0));
+                        open suspended_flag(flag0, dk)();
+                        open_atomic_space(MaskSingle(sp), space);
+                        open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                        open exists::<usize>(?latest);
+                        open exists::<bool>(?is_cyclic);
+                        assert phase_cell(state, ?phase, ?lease, ?part);
+                        open phase_cell(state, phase, lease, part);
+                        assert [_]ghost_cell(state, pair(lease, ?flag));
+                        merge_fractions ghost_cell::<pair<i32, i32>>(state, _);
+                        merge_fractions ghost_cell::<usize>(flag, _);
+                        assert phase == TransientZero;
+                        merge_fractions ghost_cell::<pair<real, real>>(lease, _);
+                        assert counting(std::sync::atomic::handle_cell, wid, ?w, gen as usize);
+                        assert w == 0;
+                        open counter_resources(b, gen, sp, wp, 0, 1);
+                        open heap_anchor_state(b, TransientZero, gen, sp, wp, 0, 1, latest);
+                        assert [_]weak_epoch_bag(gen, ?bag);
+                        assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+                        close std::sync::atomic::history_word(sp, 0, nil, none);
+                        assert std::sync::atomic::is_counter_op(?op, ?writer, sp, restore, _, _);
+                        op(none);
+                        open std::sync::atomic::changed(sp, restore, 0, nil, ?r);
+                        leak slot_bag(bag, _, _);
+                        assert weak_epoch_pin(gen, ?index);
+                        if index != 0 { leak std::sync::atomic::owned_write(_, _, index); }
+                        unregister_weak_word(gen, wp);
+                        open registered_strong(TransientZero, b, sid, 0, gen as usize);
+                        close registered_strong(PayloadExtracted, b, sid, 0, gen as usize);
+                        ghost_cell_mutate(flag, ownership_phase_flag(PayloadExtracted));
+                        close phase_cell(state, PayloadExtracted, lease, part);
+                        open lock_deposit(TransientZero, lease, part, count_resource(b, true), sid, gen as usize);
+                        ghost_cell_mutate(lease, pair::<real, real>(0, 0));
+                        close lock_deposit(PayloadExtracted, lease, part, count_resource(b, true), sid, gen as usize);
+                        open backing_resources(b, TransientZero, wid, gen, is_cyclic);
+                        open payload_storage_slot(dk, loan, TransientZero, wid, gen, is_cyclic);
+                        merge_fractions ghost_cell::<storage_state>(loan.slot, _);
+                        ghost_cell_mutate(loan.slot, Restored(id, body));
+                        end_lifetime_m(dk);
+
+                        borrow_end_m(dk, loan.content);
+                        borrow_end_m(dk, loan.padding);
+                        open [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h));
+                        std::open_cell_box::<T>(t, t, &(*p).data);
+                        close_full_borrow_content::<T>(t, &(*p).data);
+                        leak (loan.converter)();
+                        leak type_interp::<T>();
+                        open heap_storage(p as pointer, sp, wp, loan)();
+                        close unique_heap_header::<T>(p, sp, wp);
+                        close unpublished_payload::<T>(t, p as pointer, sp, wp)();
+                        close restore_slot_key(id, loan.slot, body);
+                        close exists::<bool>(true);
+                        close retired_backing(b);
+                        close exists::<bool>(false);
+                        close exists::<usize>(index);
+                        close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                        close_atomic_space(MaskSingle(sp));
+                        open_atomic_space(MaskSingle(wp), receipt);
+                        open restore_receipt(id, loan.slot, body)();
+                        merge_fractions ghost_cell::<usize>(id, _);
+                        ghost_cell_mutate::<usize>(id, 1);
+                        close restore_receipt(id, loan.slot, body)();
+                        close_atomic_space(MaskSingle(wp));
+                    };
+                    close std::sync::atomic::tickets(nil);
+                    close std::sync::atomic::tickets(input);
+                    close True();
+                    close std::sync::atomic::deposit(True);
+                    close std::sync::atomic::before(t, tag, restore, output, published_zero);
+                    return id;
                 }
             }
         }
@@ -4265,12 +6081,13 @@ lem increment_headroom(old: usize, in_flight: usize)
     div_rem_nonneg_unique(old + 1, usize::MAX + 1, 0, old + 1);
 }
 
-fix clone_output(t: thread_id_t, h: header_ticket, strong: bool, part: real, r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> {
+fix clone_output(t: thread_id_t, h: header_ticket, strong: bool, part: real, bag: i32, r: std::sync::atomic::reply) -> list<std::sync::atomic::ticket> {
     match h {
         NoHeader => nil,
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
             cons(std::sync::atomic::CountPart(if strong { counted_lifetime(b) } else { none }, if strong { sid } else { wid }, f, gen as usize, part),
-                 cons(std::sync::atomic::NewCount(if strong { counted_lifetime(b) } else { none }, if strong { sid } else { wid }, gen as usize, if strong && root { some(pair(t, ref_origin(sp))) } else { none }), nil))
+                 cons(std::sync::atomic::NewCount(if strong { counted_lifetime(b) } else { none }, if strong { sid } else { wid }, gen as usize, if strong && root { some(pair(t, ref_origin(sp))) } else { none }),
+                      if strong && !root { cons(std::sync::atomic::NewSlot(bag), nil) } else { nil }))
     }
 }
 
@@ -4290,7 +6107,7 @@ pred count_borrow_end(k: lifetime_t, count: pred(;), part: real, q: real) =
 lem open_count_part(k: lifetime_t, count: pred(;), q: real) -> real
     nonghost_callers_only
     req [_]frac_borrow(k, count) &*& [q]lifetime_token(k);
-    ens 0 < result &*& [result]count() &*& count_borrow_end(k, count, result, q);
+    ens 0 < result &*& result <= 1 &*& [result]count() &*& count_borrow_end(k, count, result, q);
 {
     let id = create_ghost_cell(true);
     let marker = fraction_marker(id);
@@ -4345,6 +6162,8 @@ lem read_published_fields(p: pointer, h: header_ticket, part: real)
                         open [part]held_count(h, true)();
                         open_atomic_space(MaskSingle(sp), space);
                         open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+                        open exists::<usize>(?latest);
+                        open exists::<bool>(?is_cyclic);
                         assert registered_strong(?phase, b, sid, ?s, ?generation);
                         heap_strong_is_live(dk, loan, shared, storage, phase, sid, generation, part*f);
                         match phase {
@@ -4352,8 +6171,10 @@ lem read_published_fields(p: pointer, h: header_ticket, part: real)
                             TransientZero => {} UninitOwned => {} Reclaimed => {} WeakSentinel => {}
                             PayloadExtracted => { open registered_strong(phase, b, sid, s, generation); }
                         }
-                        open backing_resources(b, phase, wid, gen);
-                        close backing_resources(b, phase, wid, gen);
+                        open backing_resources(b, phase, wid, gen, is_cyclic);
+                        close backing_resources(b, phase, wid, gen, is_cyclic);
+                        close exists::<bool>(is_cyclic);
+                        close exists::<usize>(latest);
                         close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
                         close_atomic_space(MaskSingle(sp));
                         close [part]held_count(h, true)();
@@ -4373,13 +6194,80 @@ lem read_published_fields(p: pointer, h: header_ticket, part: real)
     }
 }
 
+pred_ctor suspended_pub_input(p: pointer, h: header_ticket, flag: i32, dk: lifetime_t, part: real)() =
+    [_]header_at(p, h) &*& [part]suspended_flag(flag, dk)() &*& match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+            [_]ghost_cell::<pair<i32, i32>>(state, pair(_, flag))
+    };
+
+lem read_suspended_published_fields(p: pointer, h: header_ticket, flag: i32, dk: lifetime_t, part: real)
+    nonghost_callers_only
+    req h != NoHeader &*& heap_header(h) == true &*& [_]header_at(p, h) &*& [part]suspended_flag(flag, dk)() &*& 0 < part &*&
+        match h {
+            NoHeader => false,
+            HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+                [_]ghost_cell::<pair<i32, i32>>(state, pair(_, flag)) &*&
+                match b { StaticBacking => false, HeapBacking(dk0, loan, shared, storage) => dk0 == dk }
+        };
+    ens [part]suspended_flag(flag, dk)() &*& [_](published_fields(heap_payload_site(h)))();
+{
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            open [_]header_at(p, h);
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk0, loan, shared, storage) => {
+                    let ticket = scaledp(part, suspended_flag(flag, dk));
+                    let seen = publication_seen(loan.ready);
+                    let post = sep(ticket, seen);
+                    let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b);
+                    produce_lem_ptr_chunk atomic_block(suspended_pub_input(p, h, flag, dk, part), post)() {
+                        open suspended_pub_input(p, h, flag, dk, part)();
+                        open [_]header_at(p, h);
+                        open [part]suspended_flag(flag, dk)();
+                        open_atomic_space(MaskSingle(sp), space);
+                        open ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+                        open exists::<usize>(?latest);
+                        open exists::<bool>(?is_cyclic);
+                        assert phase_cell(state, ?phase, ?lease, ?q);
+                        open phase_cell(state, phase, lease, q);
+                        merge_fractions ghost_cell::<pair<i32, i32>>(state, _);
+                        merge_fractions ghost_cell::<usize>(flag, _);
+                        assert phase == TransientZero;
+                        close phase_cell(state, phase, lease, q);
+                        open backing_resources(b, phase, wid, gen, is_cyclic);
+                        close backing_resources(b, phase, wid, gen, is_cyclic);
+                        close exists::<bool>(is_cyclic);
+                        close exists::<usize>(latest);
+                        close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+                        close_atomic_space(MaskSingle(sp));
+                        close [part]suspended_flag(flag, dk)();
+                        close scaledp(part, suspended_flag(flag, dk))();
+                        close publication_seen(loan.ready)();
+                        close sep(ticket, seen)();
+                    } {
+                        close suspended_pub_input(p, h, flag, dk, part)();
+                        perform_atomically();
+                        open sep(ticket, seen)();
+                        open scaledp(part, suspended_flag(flag, dk))();
+                        open publication_seen(loan.ready)();
+                    }
+                }
+            }
+        }
+    }
+}
+
 pred_ctor count_word_context(base: pointer, h: header_ticket, strong_field: bool, site: *std::sync::atomic::AtomicUsize)() =
     [_]header_at(base, h) &*& count_site(h, strong_field, site) == true;
 
 pred_ctor builder_publication(p: pointer, h: header_ticket)() =
-    [_]header_at(p, h) &*& builder_stamp(h)() &*& match h {
+    [_]header_at(p, h) &*& match h {
         NoHeader => false,
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => !root &*&
+            [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag)) &*& [1/2]ghost_cell(flag, ownership_phase_flag(PrePublish)) &*&
             match b { StaticBacking => false, HeapBacking(dk, loan, shared, storage) =>
                 lifetime_token(dk) &*& borrow_end_token(dk, loan.content) &*& borrow_end_token(dk, loan.padding) &*&
                 (loan.converter)() &*& [1/2]ghost_cell(loan.slot, Occupied) &*& [_](loan.ready)() }
@@ -4397,12 +6285,17 @@ fix published_zero(old: usize, messages: list<pred()>, r: std::sync::atomic::rep
     old == 0 && r == std::sync::atomic::Wrote(0)
 }
 
+fix builder_release(h: header_ticket, rmw: bool) -> std::sync::atomic::change {
+    if rmw { std::sync::atomic::AddRelease(published_fields(heap_payload_site(h))) }
+    else { std::sync::atomic::StoreRelease(1, published_fields(heap_payload_site(h))) }
+}
+
 lem prepare_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket, tag: *std::sync::atomic::AtomicUsize)
     nonghost_callers_only
-    req builder_context(t, p, h) &*& builder_stamp(h)() &*& count_site(h, true, tag) == true &*&
+    req exists::<bool>(?rmw) &*& builder_context(t, p, h) &*& builder_stamp(h)() &*& count_site(h, true, tag) == true &*&
         ((<T>.full_borrow_content)(t, &(*p).data))();
-    ens [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*&
-        std::sync::atomic::before(t, tag, std::sync::atomic::StoreRelease(1, published_fields(heap_payload_site(h))), (keep_tickets)(first_strong(h)), published_zero);
+    ens live_slot_owned(h)() &*& [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*&
+        exists::<bool>(rmw) &*& std::sync::atomic::before(t, tag, builder_release(h, rmw), (keep_tickets)(first_strong(h)), published_zero);
 {
     open builder_context(t, p, h);
     open builder_details(t, p, h);
@@ -4420,6 +6313,20 @@ lem prepare_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_
             close std::shared_at::<T>(dk, origin, data)();
             leak std::shared_at::<T>(dk, origin, data)();
             leak type_interp::<T>();
+            open builder_stamp(h)();
+            open builder_slot_half(gen);
+            open exists::<i32>(?kill);
+            open [_]weak_epoch_bag(gen, ?bag);
+            open [_]std::sync::atomic::slot_path(bag, 0, 0, kill);
+            open [_]std::sync::atomic::initial_slot(gen, ?initial);
+            merge_fractions ghost_cell::<pair<i32, i32>>(gen, _);
+            merge_fractions ghost_cell::<std::sync::atomic::slot_node>(bag, _);
+            close live_slot_meta(h, 0, kill);
+            leak live_slot_meta(h, 0, kill);
+            merge_fractions std::sync::atomic::handle_slot(kill, _);
+            close live_slot_member(h, kill)();
+            close exists::<pair<i32, i32>>(pair(0, kill));
+            close live_slot_owned(h)();
             let prepared = builder_publication(p as pointer, h);
             let box_id = create_ghost_cell::<usize>(0);
             let box_ = publication_once(box_id, prepared);
@@ -4428,7 +6335,7 @@ lem prepare_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_
             create_atomic_space(MaskSingle(wp), box_);
             leak atomic_space(MaskSingle(wp), box_);
             let key = std::sync::atomic::Ticket(box_id, 1/2, 0);
-            let change = std::sync::atomic::StoreRelease(1, loan.ready);
+            let change = builder_release(h, rmw);
             let out = (keep_tickets)(first_strong(h));
             let space = ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b);
             produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, change, MaskSingle(wp), box_, cons(key, nil), out, published_zero)() {
@@ -4441,16 +6348,17 @@ lem prepare_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_
                 close_atomic_space(MaskSingle(wp));
                 leak [1/2]ghost_cell::<usize>(box_id, 1);
                 open builder_publication(p as pointer, h)();
-                open builder_stamp(h)();
                 open [_]header_at(p as pointer, h);
                 open_atomic_space(MaskSingle(sp), space);
                 open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                open exists::<usize>(?latest);
+                open exists::<bool>(?is_cyclic);
                 assert phase_cell(state, ?phase, ?lease, ?q);
                 open phase_cell(state, phase, lease, q);
                 assert [_]ghost_cell(state, pair(lease, ?id));
                 if phase != PrePublish { merge_fractions ghost_cell::<usize>(id, _); }
                 merge_fractions ghost_cell::<usize>(id, _);
-                ghost_cell_mutate(id, prepublish_flag(ActiveShared));
+                ghost_cell_mutate(id, ownership_phase_flag(ActiveShared));
                 close phase_cell(state, ActiveShared, lease, q);
                 open lock_deposit(PrePublish, lease, q, count_resource(b, true), sid, gen as usize);
                 close lock_deposit(ActiveShared, lease, q, count_resource(b, true), sid, gen as usize);
@@ -4459,19 +6367,34 @@ lem prepare_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_
                 start_strong_counter(b, sid);
                 let weight = create_ticket(count_resource(b, true), sid);
                 close exists::<real>(weight);
+                assert counter_resources(b, gen, sp, wp, 0, ?weak);
+                open heap_anchor_state(b, PrePublish, gen, sp, wp, 0, weak, latest);
+                open exists::<i32>(?inv_kill);
+                assert [_]weak_epoch_bag(gen, ?inv_bag);
+                assert slot_bag(inv_bag, _, ?live_kills);
                 close std::sync::atomic::tickets(first_strong(h));
                 close registered_strong(ActiveShared, b, sid, 1, gen as usize);
-                open backing_resources(b, PrePublish, wid, gen);
-                open payload_storage_slot(dk, loan, PrePublish, wid, gen);
-                close payload_storage_slot(dk, loan, ActiveShared, wid, gen);
-                close backing_resources(b, ActiveShared, wid, gen);
-                assert counter_resources(b, gen, sp, wp, 0, ?weak);
+                open backing_resources(b, PrePublish, wid, gen, is_cyclic);
+                open payload_storage_slot(dk, loan, PrePublish, wid, gen, is_cyclic);
+                close payload_storage_slot(dk, loan, ActiveShared, wid, gen, false);
+                close backing_resources(b, ActiveShared, wid, gen, false);
                 open counter_resources(b, gen, sp, wp, 0, weak);
                 assert std::sync::atomic::is_counter_op(?op, ?writer, sp, change, _, _);
                 close std::sync::atomic::history_word(sp, 0, nil, none);
+                assert std::sync::atomic::release_seq_era(sp, ?prior_era, ?prior_step);
+                if rmw {} else {}
+                close std::sync::atomic::store_epoch(sp, change, if rmw { std::sync::atomic::InitialSeq(0) } else { prior_era }, if rmw { 0 } else { prior_step });
                 op(none);
+                open exists::<weak_anchor>(?anchor);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, live_kills, prior_era, prior_step, anchor);
+                assert std::sync::atomic::release_seq_era(sp, ?current_era, ?current_step);
+                close weak_anchor_valid(gen, wp, weak_epoch_active(weak), latest, live_kills, current_era, current_step, anchor);
+                close exists::<weak_anchor>(anchor);
                 open std::sync::atomic::changed(sp, change, 0, nil, _);
+                close heap_anchor_state(b, ActiveShared, gen, sp, wp, 1, weak, latest);
                 close counter_resources(b, gen, sp, wp, 1, weak);
+                close exists::<bool>(false);
+                close exists::<usize>(latest);
                 close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
                 close_atomic_space(MaskSingle(sp));
             };
@@ -4492,23 +6415,28 @@ fix builder_increment_out(h: header_ticket, id: i32, part: real) -> list<std::sy
 lem prepare_builder_increment(t: thread_id_t, p: pointer, h: header_ticket, tag: *std::sync::atomic::AtomicUsize, part: real) -> i32
     nonghost_callers_only
     req [_]header_at(p,h) &*& h != NoHeader &*& heap_header(h) == true &*& count_site(h,false,tag) == true &*& [part]builder_stamp(h)() &*& 0 < part;
-    ens (match h { NoHeader => false, HeaderTicket(sp,wp,state,sid,wid,gen,origin,root,b,f) => [_]ghost_cell::<pair<i32,i32>>(state,pair(?lease,result)) }) &*& std::sync::atomic::before(t,tag,std::sync::atomic::AddRelaxed,(keep_tickets)(builder_increment_out(h,result,part)),std::sync::atomic::observation);
+    ens exists::<i32>(?slot) &*& (match h { NoHeader => false, HeaderTicket(sp,wp,state,sid,wid,gen,origin,root,b,f) => [_]std::sync::atomic::initial_slot(gen,slot) &*& [_]ghost_cell::<pair<i32,i32>>(state,pair(?lease,result)) }) &*& std::sync::atomic::before(t,tag,std::sync::atomic::AddRelaxedSlot(slot,part/2),(keep_tickets)(builder_increment_out(h,result,part)),std::sync::atomic::observation);
 {
     open [part]builder_stamp(h)();
     open [_]header_at(p,h);
     match h { NoHeader => {} HeaderTicket(sp,wp,state,sid,wid,gen,origin,root,b,f) => {
         assert [_]ghost_cell::<pair<i32,i32>>(state,pair(?lease,?id));
         ghost_cell_fraction_info::<usize>(id);
+        assert [_]std::sync::atomic::initial_slot(gen,?slot);
         let phase_pin = std::sync::atomic::Ticket(id,part/2,0);
         let name = std::sync::atomic::LockName(state,lease,id);
-        let input = cons(name,cons(phase_pin,nil));
+        let tail = cons(name,cons(phase_pin,nil));
+        let input = cons(std::sync::atomic::SlotOrigin(gen,slot),tail);
         let space = ArcInv(p,sp,wp,state,sid,wid,gen,origin,false,b);
         let out = (keep_tickets)(builder_increment_out(h,id,part));
-        produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t,wp,MaskSingle(sp),space,input,out,std::sync::atomic::observation)() {
+        produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t,wp,some(pair(slot,part/2)),MaskSingle(sp),space,input,out,std::sync::atomic::observation)() {
             open std::sync::atomic::tickets(input);
+            open std::sync::atomic::tickets(tail);
             open std::sync::atomic::tickets(cons(phase_pin,nil));
             open_atomic_space(MaskSingle(sp),space);
             open ArcInv(p,sp,wp,state,sid,wid,gen,origin,false,b)();
+            open exists::<usize>(?latest);
+            open exists::<bool>(?is_cyclic);
             assert phase_cell(state,?phase,?actual,?q);
             open phase_cell(state,phase,actual,q);
             merge_fractions ghost_cell::<pair<i32,i32>>(state,_);
@@ -4516,33 +6444,55 @@ lem prepare_builder_increment(t: thread_id_t, p: pointer, h: header_ticket, tag:
             close phase_cell(state,PrePublish,lease,q);
             assert counting(std::sync::atomic::handle_cell,wid,?w,gen as usize);
             open counter_resources(b,gen,sp,wp,0,w+1);
+            open heap_anchor_state(b, PrePublish,gen,sp,wp,0,w+1,latest);
             assert std::sync::atomic::abort_window(wp,?pending);
-            close std::sync::atomic::history_word(wp,w+1,_,none);
+            let history = open_weak_history(gen, wp, w + 1);
             assert std::sync::atomic::is_increment_op(?op,t,wp,_,_);
-            op(none);
+            op(some(history));
             increment_headroom(w+1,pending);
+            update_weak_history(gen, wp, w + 1, history, w + 2);
             if w+1 > isize::MAX { close std::sync::atomic::abort_window(wp,pending+1); }
+            open exists::<i32>(?k0_kill);
+            open exists::<weak_anchor>(?anchor);
+            if w == 0 {
+                open weak_anchor_valid(gen, wp, false, latest, ?live_kills, ?rs_era, ?step, anchor);
+                merge_fractions std::sync::atomic::initial_slot(gen, _);
+                std::sync::atomic::record_handle_write(history.gen, t, ref_origin(wp), length(history.past) + 1, k0_kill);
+                close weak_anchor_valid(gen, wp, true, length(history.past) + 1, live_kills, rs_era, step, ActiveAnchor(0, k0_kill));
+                close exists::<weak_anchor>(ActiveAnchor(0, k0_kill));
+                close exists::<i32>(k0_kill);
+                close heap_anchor_state(b, PrePublish,gen,sp,wp,0,2,length(history.past) + 1);
+                close exists::<usize>(length(history.past) + 1);
+            } else {
+                close exists::<weak_anchor>(anchor);
+                close exists::<i32>(k0_kill);
+                close heap_anchor_state(b, PrePublish,gen,sp,wp,0,w+2,latest);
+                close exists::<usize>(latest);
+            }
             let wf = create_ticket(std::sync::atomic::handle_cell,wid);
             close exists::<real>(wf);
             close std::sync::atomic::tickets(cons(std::sync::atomic::NewWeak(wid,gen as usize),nil));
             close std::sync::atomic::tickets(builder_increment_out(h,id,part));
             close counter_resources(b,gen,sp,wp,0,w+2);
+            close exists::<bool>(is_cyclic);
             close ArcInv(p,sp,wp,state,sid,wid,gen,origin,false,b)();
             close_atomic_space(MaskSingle(sp));
         };
         close std::sync::atomic::tickets(nil);
         close std::sync::atomic::tickets(cons(phase_pin,nil));
+        close std::sync::atomic::tickets(tail);
         close std::sync::atomic::tickets(input);
-        close std::sync::atomic::before(t,tag,std::sync::atomic::AddRelaxed,out,std::sync::atomic::observation);
+        close std::sync::atomic::before(t,tag,std::sync::atomic::AddRelaxedSlot(slot,part/2),out,std::sync::atomic::observation);
+        close exists::<i32>(slot);
         return id;
     } }
 }
 
 lem finish_builder_increment(t: thread_id_t, p: pointer, h: header_ticket, tag: *std::sync::atomic::AtomicUsize, id: i32, part: real)
-    req [_]header_at(p,h) &*& h != NoHeader &*&
+    req [_]header_at(p,h) &*& h != NoHeader &*& exists::<i32>(?slot) &*&
         (match h { NoHeader => false, HeaderTicket(sp,wp,state,sid,wid,gen,origin,root,b,f) =>
-            [_]ghost_cell::<pair<i32,i32>>(state,pair(?lease,id)) }) &*&
-        std::sync::atomic::after(t,tag,std::sync::atomic::AddRelaxed,std::sync::atomic::Wrote(?old),(keep_tickets)(builder_increment_out(h,id,part)),std::sync::atomic::observation);
+            [_]std::sync::atomic::initial_slot(gen,slot) &*& [_]ghost_cell::<pair<i32,i32>>(state,pair(?lease,id)) }) &*&
+        std::sync::atomic::after(t,tag,std::sync::atomic::AddRelaxedSlot(slot,part/2),std::sync::atomic::Wrote(?old),(keep_tickets)(builder_increment_out(h,id,part)),std::sync::atomic::observation);
     ens [part]builder_stamp(h)() &*& exists::<header_ticket>(?fresh) &*& [_]header_at(p,fresh) &*&
         held_count(fresh,false)() &*& owner_binding(fresh,t)() &*& heap_payload_site(fresh) == heap_payload_site(h);
 {
@@ -4566,11 +6516,12 @@ lem finish_builder_increment(t: thread_id_t, p: pointer, h: header_ticket, tag: 
 }
 
 lem finish_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket, tag: *std::sync::atomic::AtomicUsize)
-    req p as usize != 0 &*& pointer_within_limits(p as *u8) == true &*& h != NoHeader &*& heap_header(h) == true &*&
+    req live_slot_owned(h)() &*& p as usize != 0 &*& pointer_within_limits(p as *u8) == true &*& h != NoHeader &*& heap_header(h) == true &*&
         [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*&
-        std::sync::atomic::after(t, tag, std::sync::atomic::StoreRelease(1, published_fields(heap_payload_site(h))), std::sync::atomic::Wrote(?old), (keep_tickets)(first_strong(h)), published_zero);
-    ens strong_handle::<T>(p as pointer, t);
+        exists::<bool>(?rmw) &*& std::sync::atomic::after(t, tag, builder_release(h, rmw), std::sync::atomic::Wrote(?old), (keep_tickets)(first_strong(h)), published_zero);
+    ens strong_handle::<T>(p as pointer, t) &*& old == 0;
 {
+    open exists::<bool>(rmw);
     open std::sync::atomic::after(t, tag, _, _, _, _);
     open [_]header_at(p as pointer, h);
     match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
@@ -4578,10 +6529,19 @@ lem finish_builder_store<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_t
             open std::sync::atomic::tickets(first_strong(h));
             open std::sync::atomic::tickets(nil);
             open exists::<real>(?weight);
+            open live_slot_owned(h)();
+            open exists::<pair<i32, i32>>(?slot_id);
+            open [_]live_slot_meta(h, fst(slot_id), snd(slot_id));
+            open live_slot_member(h, snd(slot_id))();
             let fresh = with_fraction(h, weight);
             close header_at(p as pointer, fresh);
             leak header_at(p as pointer, fresh);
             close held_count(fresh, true)();
+            close live_slot_meta(fresh, fst(slot_id), snd(slot_id));
+            leak live_slot_meta(fresh, fst(slot_id), snd(slot_id));
+            close live_slot_member(fresh, snd(slot_id))();
+            close exists::<pair<i32, i32>>(slot_id);
+            close live_slot_owned(fresh)();
             create_ghost_cell(t);
             close owner_binding(fresh, t)();
             close static_creation(fresh, t);
@@ -4596,7 +6556,7 @@ pred_ctor past_allocation()() = false;
 lem share_heap_word<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket, strong: bool, site: *std::sync::atomic::AtomicUsize)
     nonghost_callers_only
     req [_]header_at(p as pointer, h) &*& heap_header(h) == true &*& h != NoHeader &*& count_site(h, strong, site) == true;
-    ens [_](<std::sync::atomic::AtomicUsize>.share)(payload_lifetime(heap_payload_site(h)), t, site) &*& pointer_within_limits(site) == true;
+    ens [_](<std::sync::atomic::AtomicUsize>.share)(payload_lifetime(heap_payload_site(h)), t, site) &*& is_Sync(typeid(std::sync::atomic::AtomicUsize)) == true &*& pointer_within_limits(site) == true;
 {
     match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
         open [_]header_at(p as pointer, h);
@@ -4610,11 +6570,15 @@ lem share_heap_word<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket
                 open [_]header_at(p as pointer, h);
                 open_atomic_space(MaskSingle(sp), space);
                 open ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                open exists::<usize>(?latest);
+                open exists::<bool>(?is_cyclic);
                 assert registered_strong(?phase, b, sid, ?s, ?generation);
                 assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
                 if phase == PayloadExtracted && w == 0 {
                     open retired_backing(b);
                     close retired_backing(b);
+                    close exists::<bool>(is_cyclic);
+                    close exists::<usize>(latest);
                     close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
                     close_atomic_space(MaskSingle(sp));
                     assert [?q]lifetime_token(dk);
@@ -4624,14 +6588,20 @@ lem share_heap_word<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket
                 }
                 assert counter_resources(b, gen, sp, wp, ?sv, ?wv);
                 open counter_resources(b, gen, sp, wp, sv, wv);
-                let actual = if strong { sp } else { wp };
-                if strong {} else {}
-                assert std::sync::atomic::word(actual, ?n, ?ms);
-                close std::sync::atomic::history_word(actual, n, ms, none);
                 assert std::sync::atomic::is_inspect_live_word(?inspect, site, _, _);
-                inspect(actual, none);
-                open std::sync::atomic::history_word(actual, n, ms, none);
+                if strong {
+                    close std::sync::atomic::history_word(sp, sv, _, none);
+                    inspect(sp, none);
+                    open std::sync::atomic::history_word(sp, sv, _, none);
+                } else {
+                    let history = open_weak_history(gen, wp, wv);
+                    inspect(wp, some(history));
+                    open std::sync::atomic::history_word(wp, wv, _, some(history));
+                    keep_weak_history(gen, wp, wv, history);
+                }
                 close counter_resources(b, gen, sp, wp, sv, wv);
+                close exists::<bool>(is_cyclic);
+                close exists::<usize>(latest);
                 close ArcInv(p as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
                 close_atomic_space(MaskSingle(sp));
             };
@@ -4671,6 +6641,8 @@ lem share_count_word(k: lifetime_t, t: thread_id_t, base: pointer, h: header_tic
                 open [_]header_at(base, counted_header);
                 open_atomic_space(MaskSingle(sp), space);
                 open ArcInv(base, sp, wp, state, sid, wid, gen, origin, root, b)();
+                open exists::<usize>(?latest);
+                open exists::<bool>(?is_cyclic);
                 assert registered_strong(?phase, b, sid, ?s, ?generation);
                 assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
                 if phase == PayloadExtracted && w == 0 {
@@ -4694,15 +6666,19 @@ lem share_count_word(k: lifetime_t, t: thread_id_t, base: pointer, h: header_tic
                     inspect(sp, snapshot);
                     open std::sync::atomic::history_word(sp, sv, ms, snapshot);
                     close static_word(gen, sp, sv);
+                } else if strong_field {
+                    close std::sync::atomic::history_word(sp, sv, _, none);
+                    inspect(sp, none);
+                    open std::sync::atomic::history_word(sp, sv, _, none);
                 } else {
-                    let actual = if strong_field { sp } else { wp };
-                    if strong_field {} else {}
-                    assert std::sync::atomic::word(actual, ?n, ?ms);
-                    close std::sync::atomic::history_word(actual, n, ms, none);
-                    inspect(actual, none);
-                    open std::sync::atomic::history_word(actual, n, ms, none);
+                    let history = open_weak_history(gen, wp, wv);
+                    inspect(wp, some(history));
+                    open std::sync::atomic::history_word(wp, wv, _, some(history));
+                    keep_weak_history(gen, wp, wv, history);
                 }
                 close counter_resources(b, gen, sp, wp, sv, wv);
+                close exists::<bool>(is_cyclic);
+                close exists::<usize>(latest);
                 close ArcInv(base, sp, wp, state, sid, wid, gen, origin, root, b)();
                 close_atomic_space(MaskSingle(sp));
             };
@@ -4718,23 +6694,29 @@ lem share_count_word(k: lifetime_t, t: thread_id_t, base: pointer, h: header_tic
     }
 }
 
-fix upgrade_gain(creation: option<pair<thread_id_t, *std::sync::atomic::AtomicUsize>>, k: option<lifetime_t>, sid: i32, gen: usize, old: usize, next: usize) -> list<std::sync::atomic::ticket> {
-    cons(std::sync::atomic::NewCount(k, sid, gen, creation), nil)
+fix upgrade_gain(creation: option<pair<thread_id_t, *std::sync::atomic::AtomicUsize>>, k: option<lifetime_t>, sid: i32, gen: usize, root: bool, bag: i32, old: usize, next: usize) -> list<std::sync::atomic::ticket> {
+    cons(std::sync::atomic::NewCount(k, sid, gen, creation), if root { nil } else { cons(std::sync::atomic::NewSlot(bag), nil) })
 }
 fix upgrade_claim(old: usize, next: usize, value: usize, messages: list<pred()>, r: std::sync::atomic::reply) -> bool { true }
 
+fix upgrade_source(builder: bool, state: i32, wid: i32, gen: i32, f: real, part: real) -> std::sync::atomic::ticket {
+    if builder { std::sync::atomic::BuilderPhase(state, part/2) }
+    else { std::sync::atomic::CountPart(none, wid, f, gen as usize, part) }
+}
+
 lem prepare_upgrade_step(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
-        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, part: real, observe: bool, old: usize, next: usize)
+        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, builder: bool, part: real, bag: i32, observe: bool, old: usize, next: usize)
     req (observe || 0 < old && old <= isize::MAX && next == old + 1) &*& atomic_mask(MaskTop) &*&
+        [_]weak_epoch_bag(gen, bag) &*&
         [_]atomic_space(MaskSingle(sp), ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)) &*&
-        std::sync::atomic::tickets(cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil)) &*&
+        std::sync::atomic::tickets(cons(upgrade_source(builder, state, wid, gen, f, part), nil)) &*&
         std::sync::atomic::is_counter_op(?op, ?writer, sp, if observe { std::sync::atomic::Observe } else { std::sync::atomic::CasAcquire(old, next, true) }, ?P, ?Q) &*& (observe || writer == t) &*& P();
     ens atomic_mask(MaskTop) &*& std::sync::atomic::is_counter_op(op, writer, sp, if observe { std::sync::atomic::Observe } else { std::sync::atomic::CasAcquire(old, next, true) }, P, Q) &*&
-        Q(?v, ?ms, ?r) &*& std::sync::atomic::tickets(if observe { cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil) }
-            else { std::sync::atomic::retry_tickets(cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize), next, r) });
+        Q(?v, ?ms, ?r) &*& std::sync::atomic::tickets(if observe { cons(upgrade_source(builder, state, wid, gen, f, part), nil) }
+            else { std::sync::atomic::retry_tickets(cons(upgrade_source(builder, state, wid, gen, f, part), nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize, root, bag), next, r) });
 {
-    let held = std::sync::atomic::CountPart(none, wid, f, gen as usize, part);
+    let held = upgrade_source(builder, state, wid, gen, f, part);
     let reserve = cons(held, nil);
     let change = if observe { std::sync::atomic::Observe } else { std::sync::atomic::CasAcquire(old, next, true) };
     let k = counted_lifetime(b);
@@ -4743,9 +6725,18 @@ lem prepare_upgrade_step(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p
     open std::sync::atomic::tickets(reserve);
     open_atomic_space(MaskSingle(sp), space);
     open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+    open exists::<usize>(?latest);
+    open exists::<bool>(?is_cyclic);
     assert registered_strong(?phase, b, sid, ?s, ?generation);
     assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
-    weak_count_live(wid, generation, part*f);
+    if builder {
+        assert phase_cell(state,phase,?lease,?q);
+        open phase_cell(state,phase,lease,q);
+        merge_fractions ghost_cell::<pair<i32,i32>>(state,_);
+        assert [_]ghost_cell::<pair<i32,i32>>(state,pair(lease,?id));
+        if phase != PrePublish { merge_fractions ghost_cell::<usize>(id,_); }
+        close phase_cell(state,PrePublish,lease,q);
+    } else { weak_count_live(wid, generation, part*f); }
     match phase {
         ActiveShared => {} ImmortalStatic => {} WeakLocked(r) => {}
         PrePublish => {} TransientZero => {} UninitOwned => {} PayloadExtracted => {} WeakSentinel => {} Reclaimed => {}
@@ -4781,8 +6772,38 @@ lem prepare_upgrade_step(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p
             open registered_strong(phase, b, sid, s, generation);
             let weight = create_ticket(count_resource(b, true), sid);
             close exists::<real>(weight);
-            close std::sync::atomic::tickets(cons(fresh, nil));
-            close std::sync::atomic::tickets(cons(held, cons(fresh, nil)));
+            if !root {
+                open heap_anchor_state(b, phase, gen, sp, wp, s, wc, latest);
+                assert [_]weak_epoch_bag(gen, ?bag0);
+                merge_fractions weak_epoch_bag(gen, _);
+                assert slot_bag(bag, _, ?live_kills);
+                assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+                let new_slot = slot_bag_add(bag);
+                open exists::<weak_anchor>(?anchor);
+                open weak_anchor_valid(gen, wp, weak_epoch_active(wc), latest, live_kills, rs_era, step, anchor);
+                if weak_epoch_active(wc) {
+                    match anchor {
+                        NoAnchor => {}
+                        ActiveAnchor(ak, akill) => {
+                            slot_mem_append(pair(ak, akill), live_kills, cons(new_slot, nil));
+                        }
+                        ReleasedAnchor(r_era, rel_step, dkill) => {}
+                    }
+                }
+                close weak_anchor_valid(gen, wp, weak_epoch_active(wc), latest, append(live_kills, cons(new_slot, nil)), rs_era, step, anchor);
+                close exists::<weak_anchor>(anchor);
+                close heap_anchor_state(b, phase, gen, sp, wp, next, wc, latest);
+                close exists::<i32>(snd(new_slot));
+                close exists::<i32>(fst(new_slot));
+                close std::sync::atomic::tickets(cons(std::sync::atomic::NewSlot(bag), nil));
+                close std::sync::atomic::tickets(cons(fresh, cons(std::sync::atomic::NewSlot(bag), nil)));
+                close std::sync::atomic::tickets(cons(held, cons(fresh, cons(std::sync::atomic::NewSlot(bag), nil))));
+            } else {
+                open heap_anchor_state(b, phase, gen, sp, wp, s, wc, latest);
+                close heap_anchor_state(b, phase, gen, sp, wp, next, wc, latest);
+                close std::sync::atomic::tickets(cons(fresh, nil));
+                close std::sync::atomic::tickets(cons(held, cons(fresh, nil)));
+            }
             close registered_strong(phase, b, sid, next, generation);
             close counter_resources(b, gen, sp, wp, next, wc);
         }
@@ -4795,62 +6816,79 @@ lem prepare_upgrade_step(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p
             close counter_resources(b, gen, sp, wp, s, wc);
         }
     }
+    close exists::<bool>(is_cyclic);
+    close exists::<usize>(latest);
     close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
     close_atomic_space(MaskSingle(sp));
 }
 
-pred_ctor upgrade_guard<F>(callback: F)() = [_]std::sync::atomic::named_increment::<F>();
+pred_ctor upgrade_guard<F>(callback: F, gen: i32, bag: i32)() =
+    [_]std::sync::atomic::named_increment::<F>() &*& [_]weak_epoch_bag(gen, bag);
 
 lem prepare_upgrade<F>(t: thread_id_t, callback: F, tag: *std::sync::atomic::AtomicUsize, p: pointer,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
-        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, part: real)
+        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, builder: bool, part: real) -> i32
     nonghost_callers_only
     req [_]std::sync::atomic::named_increment::<F>() &*& 0 < part &*&
         [_]header_at(p, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f)) &*& ref_origin(tag) == ref_origin(sp) &*&
-        [part]held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), false)();
-    ens [_]std::sync::atomic::retry_session::<F>(t, tag, ?guard, cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize), upgrade_claim) &*&
-        std::sync::atomic::before(t, tag, std::sync::atomic::Observe, (std::sync::atomic::keep_reserve)(cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil)), std::sync::atomic::observation);
+        [part]weak_source(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), builder)();
+    ens (if builder { [_]std::sync::atomic::initial_slot(gen, ?kill) &*& [part/2]std::sync::atomic::handle_slot(kill, true) } else { true }) &*& [_]weak_epoch_bag(gen, result) &*&
+        [_]std::sync::atomic::retry_session::<F>(t, tag, ?guard, cons(upgrade_source(builder, state, wid, gen, f, part), nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize, root, result), upgrade_claim) &*&
+        std::sync::atomic::before(t, tag, std::sync::atomic::Observe, (std::sync::atomic::keep_reserve)(cons(upgrade_source(builder, state, wid, gen, f, part), nil)), std::sync::atomic::observation);
 {
     let h = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f);
-    let reserve = cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil);
-    let gain = (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize);
+    let reserve = cons(upgrade_source(builder, state, wid, gen, f, part), nil);
     open [_]header_at(p, h);
-    let guard = upgrade_guard::<F>(callback);
+    open [_]registered_fields(gen, origin, p, sp, wp, b);
+    assert [_]weak_epoch_bag(gen, ?bag);
+    open [_]weak_epoch_bag(gen, bag);
+    assert [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, bag));
+    let bag_ref = std::sync::atomic::LockName(gen, fields, bag);
+    let gain = (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize, root, bag);
+    let guard = upgrade_guard::<F>(callback, gen, bag);
     let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b);
     produce_lem_ptr_chunk std::sync::atomic::retry_arm(t, sp, MaskSingle(sp), space, guard, (std::sync::atomic::proposal_some)(0 as *F), reserve, gain, upgrade_claim)(old, next) {
-        open [_]upgrade_guard::<F>(callback)();
+        open [_]upgrade_guard::<F>(callback, gen, bag)();
         std::sync::atomic::named_increment_return::<F>(old, std::option::Option::Some(next));
-        prepare_upgrade_step(t, tag, p, sp, wp, state, sid, wid, gen, origin, root, b, f, part, false, old, next);
+        prepare_upgrade_step(t, tag, p, sp, wp, state, sid, wid, gen, origin, root, b, f, builder, part, bag, false, old, next);
+        assert std::sync::atomic::is_counter_op(_, t, sp, _, _, ?Q);
+        assert Q(?v, ?ms, ?r);
+        match r { Wrote(n) => { if root {} else {} } Miss(n) => {} Read(n) => {} }
     };
     leak std::sync::atomic::is_retry_arm(_, t, sp, MaskSingle(sp), space, guard, (std::sync::atomic::proposal_some)(0 as *F), reserve, gain, upgrade_claim);
-    close upgrade_guard::<F>(callback)();
-    leak upgrade_guard::<F>(callback)();
+    close upgrade_guard::<F>(callback, gen, bag)();
+    leak upgrade_guard::<F>(callback, gen, bag)();
     close std::sync::atomic::retry_session::<F>(t, tag, guard, reserve, gain, upgrade_claim);
     leak std::sync::atomic::retry_session::<F>(t, tag, guard, reserve, gain, upgrade_claim);
-    open [part]held_count(h, false)();
+    if builder { open [part]builder_stamp(h)(); } else { open [part]held_count(h, false)(); }
     close std::sync::atomic::tickets(nil);
     close std::sync::atomic::tickets(reserve);
-    produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, std::sync::atomic::Observe, MaskSingle(sp), space, reserve, (std::sync::atomic::keep_reserve)(reserve), std::sync::atomic::observation)() {
-        prepare_upgrade_step(t, tag, p, sp, wp, state, sid, wid, gen, origin, root, b, f, part, true, 0, 0);
+    close std::sync::atomic::tickets(cons(bag_ref, reserve));
+    produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, std::sync::atomic::Observe, MaskSingle(sp), space, cons(bag_ref, reserve), (std::sync::atomic::keep_reserve)(reserve), std::sync::atomic::observation)() {
+        open std::sync::atomic::tickets(cons(bag_ref, reserve));
+        close weak_epoch_bag(gen, bag);
+        leak weak_epoch_bag(gen, bag);
+        prepare_upgrade_step(t, tag, p, sp, wp, state, sid, wid, gen, origin, root, b, f, builder, part, bag, true, 0, 0);
     };
     close std::sync::atomic::before(t, tag, std::sync::atomic::Observe, (std::sync::atomic::keep_reserve)(reserve), std::sync::atomic::observation);
+    return bag;
 }
 
 lem finish_upgrade<F>(t: thread_id_t, callback: F, tag: *std::sync::atomic::AtomicUsize, p: pointer,
         sp: *std::sync::atomic::AtomicUsize, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, wid: i32,
-        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, part: real, result: std::result::Result<usize, usize>)
-    req [_]header_at(p, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f)) &*&
-        std::sync::atomic::retry_returned::<F>(t, tag, result, cons(std::sync::atomic::CountPart(none, wid, f, gen as usize, part), nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize), upgrade_claim);
-    ens [part]held_count(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), false)() &*&
+        gen: i32, origin: thread_id_t, root: bool, b: arc_backing, f: real, builder: bool, part: real, bag: i32, result: std::result::Result<usize, usize>)
+    req (if builder { [_]std::sync::atomic::initial_slot(gen, ?kill) &*& [part/2]std::sync::atomic::handle_slot(kill, true) } else { true }) &*& [_]header_at(p, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f)) &*& [_]weak_epoch_bag(gen, bag) &*&
+        std::sync::atomic::retry_returned::<F>(t, tag, result, cons(upgrade_source(builder, state, wid, gen, f, part), nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, counted_lifetime(b), sid, gen as usize, root, bag), upgrade_claim);
+    ens [part]weak_source(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f), builder)() &*&
         if std::result::update_succeeded(result) { exists::<header_ticket>(?fresh) &*& [_]header_at(p, fresh) &*&
             heap_payload_site(fresh) == heap_payload_site(HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f)) &*& fresh != NoHeader &*&
-            held_count(fresh, true)() &*& owner_binding(fresh, t)() &*& static_creation(fresh, t) } else { true };
+            held_count(fresh, true)() &*& live_slot_owned(fresh)() &*& owner_binding(fresh, t)() &*& static_creation(fresh, t) } else { true };
 {
     let h = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f);
-    let held = std::sync::atomic::CountPart(none, wid, f, gen as usize, part);
+    let held = upgrade_source(builder, state, wid, gen, f, part);
     let k = counted_lifetime(b);
     let extra = std::sync::atomic::NewCount(k, sid, gen as usize, if root { some(pair(t, ref_origin(sp))) } else { none });
-    open std::sync::atomic::retry_returned::<F>(t, tag, result, cons(held, nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, k, sid, gen as usize), upgrade_claim);
+    open std::sync::atomic::retry_returned::<F>(t, tag, result, cons(held, nil), (upgrade_gain)(if root { some(pair(t, ref_origin(sp))) } else { none }, k, sid, gen as usize, root, bag), upgrade_claim);
     if std::result::update_succeeded(result) {
         open exists::<usize>(?next);
         open std::sync::atomic::cas_return(result, ?reply);
@@ -4859,22 +6897,52 @@ lem finish_upgrade<F>(t: thread_id_t, callback: F, tag: *std::sync::atomic::Atom
         open exists::<list<pred()>>(_);
         match reply { Wrote(n) => {} Miss(n) => {} Read(n) => {} }
         if reply == std::sync::atomic::Wrote(actual) { leak std::sync::atomic::delivered(_); }
-        open std::sync::atomic::tickets(cons(held, cons(extra, nil)));
-        open std::sync::atomic::tickets(cons(extra, nil));
-        open exists::<real>(?weight);
-        let fresh = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight);
-        match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
-        open [_]header_at(p, h);
-        close header_at(p, fresh);
-        leak header_at(p, fresh);
-        close held_count(fresh, true)();
-        create_ghost_cell(t);
-        close owner_binding(fresh, t)();
-        close static_creation(fresh, t);
-        close exists::<header_ticket>(fresh);
+        if !root {
+            open std::sync::atomic::tickets(cons(held, cons(extra, cons(std::sync::atomic::NewSlot(bag), nil))));
+            open std::sync::atomic::tickets(cons(extra, cons(std::sync::atomic::NewSlot(bag), nil)));
+            open std::sync::atomic::tickets(cons(std::sync::atomic::NewSlot(bag), nil));
+            open exists::<real>(?weight);
+            open exists::<i32>(?k_new);
+            open exists::<i32>(?kill_new);
+            let fresh = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight);
+            match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
+            std::sync::atomic::create_handle_slot(kill_new);
+            close live_slot_meta(fresh, k_new, kill_new);
+            leak live_slot_meta(fresh, k_new, kill_new);
+            close live_slot_member(fresh, kill_new)();
+            close exists::<pair<i32, i32>>(pair(k_new, kill_new));
+            close live_slot_owned(fresh)();
+            open [_]header_at(p, h);
+            close header_at(p, fresh);
+            leak header_at(p, fresh);
+            close held_count(fresh, true)();
+            create_ghost_cell(t);
+            close owner_binding(fresh, t)();
+            close static_creation(fresh, t);
+            close exists::<header_ticket>(fresh);
+        } else {
+            open std::sync::atomic::tickets(cons(held, cons(extra, nil)));
+            open std::sync::atomic::tickets(cons(extra, nil));
+            open exists::<real>(?weight);
+            let fresh = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight);
+            match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
+            close live_slot_meta(fresh, 0, 0);
+            leak live_slot_meta(fresh, 0, 0);
+            close live_slot_member(fresh, 0)();
+            close exists::<pair<i32, i32>>(pair(0, 0));
+            close live_slot_owned(fresh)();
+            open [_]header_at(p, h);
+            close header_at(p, fresh);
+            leak header_at(p, fresh);
+            close held_count(fresh, true)();
+            create_ghost_cell(t);
+            close owner_binding(fresh, t)();
+            close static_creation(fresh, t);
+            close exists::<header_ticket>(fresh);
+        }
     } else { open std::sync::atomic::tickets(cons(held, nil)); }
     open std::sync::atomic::tickets(nil);
-    close [part]held_count(h, false)();
+    if builder { close [part]builder_stamp(h)(); } else { close [part]held_count(h, false)(); }
 }
 
 lem retag_count_site(h: header_ticket, strong: bool, p: *std::sync::atomic::AtomicUsize, tag: *std::sync::atomic::AtomicUsize)
@@ -4885,27 +6953,37 @@ lem retag_count_site(h: header_ticket, strong: bool, p: *std::sync::atomic::Atom
 }
 
 lem prepare_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer, h: header_ticket,
-                  strong: bool, part: real)
+                  strong: bool, part: real) -> i32
     nonghost_callers_only
     req [_]header_at(p, h) &*& count_site(h, strong, tag) == true &*& 0 < part &*& [part]held_count(h, strong)();
-    ens std::sync::atomic::before(t, tag, std::sync::atomic::AddRelaxed, (clone_output)(t, h, strong, part), std::sync::atomic::observation);
+    ens (match h { NoHeader => false, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => [_]weak_epoch_bag(gen, result) }) &*&
+        std::sync::atomic::before(t, tag, std::sync::atomic::AddRelaxed, (clone_output)(t, h, strong, part, result), std::sync::atomic::observation);
 {
     match h {
         NoHeader => {}
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
             open [_]header_at(p, h);
+            open [_]registered_fields(gen, origin, p, sp, wp, b);
+            assert [_]weak_epoch_bag(gen, ?bag);
+            open [_]weak_epoch_bag(gen, bag);
+            assert [_]ghost_cell::<pair<i32, i32>>(gen, pair(?fields, bag));
+            let bag_ref = std::sync::atomic::LockName(gen, fields, bag);
             let k = if strong { counted_lifetime(b) } else { none };
             let id = if strong { sid } else { wid };
             let site = if strong { sp } else { wp };
             let borrowed = std::sync::atomic::CountPart(k, id, f, gen as usize, part);
             let fresh = std::sync::atomic::NewCount(k, id, gen as usize, if strong && root { some(pair(t, ref_origin(sp))) } else { none });
             let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b);
-            let out = (clone_output)(t, h, strong, part);
-            produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t, site, MaskSingle(sp), space,
-                    cons(borrowed, nil), out, std::sync::atomic::observation)() {
+            let out = (clone_output)(t, h, strong, part, bag);
+            let in_tickets = cons(bag_ref, cons(borrowed, nil));
+            produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t, site, none, MaskSingle(sp), space,
+                    in_tickets, out, std::sync::atomic::observation)() {
+                open std::sync::atomic::tickets(in_tickets);
                 open std::sync::atomic::tickets(cons(borrowed, nil));
                 open_atomic_space(MaskSingle(sp), space);
                 open ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
+                open exists::<usize>(?latest);
+                open exists::<bool>(?is_cyclic);
                 assert registered_strong(?phase, b, sid, ?s, ?generation);
                 assert counting(std::sync::atomic::handle_cell, wid, ?w, generation);
                 assert count_resource(b, strong) == std::sync::atomic::counted_resource(k);
@@ -4933,6 +7011,7 @@ lem prepare_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: point
                 close [part]held_count(h, strong)();
                 let wc = if phase == WeakLocked(root) { usize::MAX } else if phase == PayloadExtracted { w } else { w + 1 };
                 open counter_resources(b, gen, sp, wp, s, wc);
+                open heap_anchor_state(b, phase, gen, sp, wp, s, wc, latest);
                 assert std::sync::atomic::is_increment_op(?op, t, site, _, _);
                 let old = if strong { s } else { wc };
                 assert std::sync::atomic::abort_window(site, ?pending);
@@ -4944,11 +7023,42 @@ lem prepare_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: point
                     op(some(snapshot));
                     increment_headroom(old, pending);
                     issue_static_interval(gen, sp, t, s, head, past);
+                    close heap_anchor_state(b, phase, gen, sp, wp, s + 1, wc, latest);
+                    close exists::<usize>(latest);
+                } else if !strong {
+                    let history = open_weak_history(gen, wp, old);
+                    op(some(history));
+                    increment_headroom(old, pending);
+                    update_weak_history(gen, wp, old, history, old + 1);
+                    close heap_anchor_state(b, phase, gen, sp, wp, s, old + 1, if old == 1 { length(history.past) + 1 } else { latest });
+                    close exists::<usize>(if old == 1 { length(history.past) + 1 } else { latest });
                 } else {
-                    if strong {} else {}
                     close std::sync::atomic::history_word(site, old, _, none);
                     op(none);
                     increment_headroom(old, pending);
+                    open [_]weak_epoch_bag(gen, ?bag0);
+                    merge_fractions ghost_cell::<pair<i32, i32>>(gen, _);
+                    assert slot_bag(bag, _, ?live_kills);
+                    assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+                    let new_slot = slot_bag_add(bag);
+                    open exists::<weak_anchor>(?anchor);
+                    open weak_anchor_valid(gen, wp, weak_epoch_active(wc), latest, live_kills, rs_era, step, anchor);
+                    if weak_epoch_active(wc) {
+                        match anchor {
+                            NoAnchor => {}
+                            ActiveAnchor(ak, akill) => {
+                                slot_mem_append(pair(ak, akill), live_kills, cons(new_slot, nil));
+                            }
+                            ReleasedAnchor(r_era, rel_step, dkill) => {}
+                        }
+                    }
+                    close weak_anchor_valid(gen, wp, weak_epoch_active(wc), latest, append(live_kills, cons(new_slot, nil)), rs_era, step, anchor);
+                    close exists::<weak_anchor>(anchor);
+                    close heap_anchor_state(b, phase, gen, sp, wp, s + 1, wc, latest);
+                    close exists::<usize>(latest);
+                    close exists::<i32>(snd(new_slot));
+                    close exists::<i32>(fst(new_slot));
+                    close std::sync::atomic::tickets(cons(std::sync::atomic::NewSlot(bag), nil));
                 }
                 if old > isize::MAX { close std::sync::atomic::abort_window(site, pending + 1); }
                 if root { close root_ticket(sid, generation); }
@@ -4956,7 +7066,11 @@ lem prepare_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: point
                     open registered_strong(phase, b, sid, s, generation);
                     let weight = create_ticket(std::sync::atomic::counted_resource(k), id);
                     close exists::<real>(weight);
-                    close std::sync::atomic::tickets(cons(fresh, nil));
+                    if !root {
+                        close std::sync::atomic::tickets(cons(fresh, cons(std::sync::atomic::NewSlot(bag), nil)));
+                    } else {
+                        close std::sync::atomic::tickets(cons(fresh, nil));
+                    }
                     close registered_strong(phase, b, sid, s + 1, generation);
                     close counter_resources(b, gen, sp, wp, s + 1, wc);
                 } else {
@@ -4966,8 +7080,9 @@ lem prepare_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: point
                     close counter_resources(b, gen, sp, wp, s, wc + 1);
                 }
                 open [part]held_count(h, strong)();
-                close std::sync::atomic::tickets(cons(borrowed, cons(fresh, nil)));
+                close std::sync::atomic::tickets(out(std::sync::atomic::Wrote(old)));
                 if root { open root_ticket(sid, generation); }
+                close exists::<bool>(is_cyclic);
                 close ArcInv(p, sp, wp, state, sid, wid, gen, origin, root, b)();
                 close_atomic_space(MaskSingle(sp));
             };
@@ -4976,16 +7091,19 @@ lem prepare_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: point
             match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
             close std::sync::atomic::tickets(nil);
             close std::sync::atomic::tickets(cons(borrowed, nil));
+            close std::sync::atomic::tickets(in_tickets);
             close std::sync::atomic::before(t, tag, std::sync::atomic::AddRelaxed, out, std::sync::atomic::observation);
+            return bag;
         }
     }
 }
 
-lem finish_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer, h: header_ticket, strong: bool, part: real, old: usize)
+lem finish_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointer, h: header_ticket, strong: bool, part: real, bag: i32, old: usize)
     req [_]header_at(p, h) &*& h != NoHeader &*&
-        std::sync::atomic::after(t, tag, std::sync::atomic::AddRelaxed, std::sync::atomic::Wrote(old), (clone_output)(t, h, strong, part), std::sync::atomic::observation);
+        (match h { NoHeader => false, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => [_]weak_epoch_bag(gen, bag) }) &*&
+        std::sync::atomic::after(t, tag, std::sync::atomic::AddRelaxed, std::sync::atomic::Wrote(old), (clone_output)(t, h, strong, part, bag), std::sync::atomic::observation);
     ens [part]held_count(h, strong)() &*& exists::<header_ticket>(?fresh) &*&
-        fresh != NoHeader &*& heap_payload_site(fresh) == heap_payload_site(h) &*& [_]header_at(p, fresh) &*& held_count(fresh, strong)() &*& owner_binding(fresh, t)() &*& if strong { static_creation(fresh, t) } else { true };
+        fresh != NoHeader &*& heap_payload_site(fresh) == heap_payload_site(h) &*& [_]header_at(p, fresh) &*& held_count(fresh, strong)() &*& owner_binding(fresh, t)() &*& if strong { static_creation(fresh, t) &*& live_slot_owned(fresh)() } else { true };
 {
     open std::sync::atomic::after(_, _, _, _, _, _);
     open exists::<usize>(_);
@@ -4996,21 +7114,56 @@ lem finish_clone(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize, p: pointe
         HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
             let k = if strong { counted_lifetime(b) } else { none };
             let id = if strong { sid } else { wid };
-            open std::sync::atomic::tickets(cons(std::sync::atomic::CountPart(k, id, f, gen as usize, part), cons(std::sync::atomic::NewCount(k, id, gen as usize, if strong && root { some(pair(t, ref_origin(sp))) } else { none }), nil)));
-            close [part]held_count(h, strong)();
-            open std::sync::atomic::tickets(cons(std::sync::atomic::NewCount(k, id, gen as usize, if strong && root { some(pair(t, ref_origin(sp))) } else { none }), nil));
-            open std::sync::atomic::tickets(nil);
-            open exists::<real>(?weight);
-            let fresh = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight);
-            if strong {} else {}
-            match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
-            close held_count(fresh, strong)();
-            close header_at(p, fresh);
-            leak header_at(p, fresh);
-            create_ghost_cell(t);
-            close owner_binding(fresh, t)();
-            if strong { close static_creation(fresh, t); }
-            close exists::<header_ticket>(fresh);
+            let borrowed = std::sync::atomic::CountPart(k, id, f, gen as usize, part);
+            let extra = std::sync::atomic::NewCount(k, id, gen as usize, if strong && root { some(pair(t, ref_origin(sp))) } else { none });
+            if strong && !root {
+                open std::sync::atomic::tickets(cons(borrowed, cons(extra, cons(std::sync::atomic::NewSlot(bag), nil))));
+                close [part]held_count(h, strong)();
+                open std::sync::atomic::tickets(cons(extra, cons(std::sync::atomic::NewSlot(bag), nil)));
+                open std::sync::atomic::tickets(cons(std::sync::atomic::NewSlot(bag), nil));
+                open std::sync::atomic::tickets(nil);
+                open exists::<real>(?weight);
+                open exists::<i32>(?k_new);
+                open exists::<i32>(?kill_new);
+                let fresh = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight);
+                match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
+                std::sync::atomic::create_handle_slot(kill_new);
+                close live_slot_meta(fresh, k_new, kill_new);
+                leak live_slot_meta(fresh, k_new, kill_new);
+                close live_slot_member(fresh, kill_new)();
+                close exists::<pair<i32, i32>>(pair(k_new, kill_new));
+                close live_slot_owned(fresh)();
+                close held_count(fresh, strong)();
+                close header_at(p, fresh);
+                leak header_at(p, fresh);
+                create_ghost_cell(t);
+                close owner_binding(fresh, t)();
+                close static_creation(fresh, t);
+                close exists::<header_ticket>(fresh);
+            } else {
+                open std::sync::atomic::tickets(cons(borrowed, cons(extra, nil)));
+                close [part]held_count(h, strong)();
+                open std::sync::atomic::tickets(cons(extra, nil));
+                open std::sync::atomic::tickets(nil);
+                open exists::<real>(?weight);
+                let fresh = HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight);
+                if strong {} else {}
+                match b { HeapBacking(dk, loan, shared, storage) => {} StaticBacking => {} }
+                if strong {
+                    close live_slot_meta(fresh, 0, 0);
+                    leak live_slot_meta(fresh, 0, 0);
+                    close live_slot_member(fresh, 0)();
+                    close exists::<pair<i32, i32>>(pair(0, 0));
+                    close live_slot_owned(fresh)();
+                }
+                close held_count(fresh, strong)();
+                close header_at(p, fresh);
+                leak header_at(p, fresh);
+                create_ghost_cell(t);
+                close owner_binding(fresh, t)();
+                if strong { close static_creation(fresh, t); }
+                close exists::<header_ticket>(fresh);
+            }
         }
     }
 }
@@ -5279,8 +7432,13 @@ impl<T: ?Sized> Arc<T> {
         unsafe { Self::from_inner_in(ptr, Global) }
     }
 
-    unsafe fn from_ptr(ptr: *mut ArcInner<T>) -> Self {
+    unsafe fn from_ptr(ptr: *mut ArcInner<T>) -> Self
+    /*@ req thread_token(?t) &*& ptr as usize != 0 &*& pointer_within_limits(ptr) == true; @*/
+    /*@ ens thread_token(t) &*& result.ptr.as_ptr() == ptr &*& result.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, result.ptr); @*/
+    /*@ on_unwind_ens false; @*/
+    {
         // SAFETY: Upheld by caller.
+        /*@ close exists::<option<pair<allocator_loan<std::alloc::Global>,i32>>>(none); @*/
         unsafe { Self::from_ptr_in(ptr, Global) }
     }
 }
@@ -5334,10 +7492,15 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
 
     #[inline]
     unsafe fn from_ptr_in(ptr: *mut ArcInner<T>, alloc: A) -> Self
-    /*@ req thread_token(?t) &*& ptr as usize != 0 &*& pointer_within_limits(ptr) == true; @*/
-    /*@ ens thread_token(t) &*& result.ptr.as_ptr() == ptr &*& result.alloc == alloc &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, result.ptr); @*/
+    /*@ req thread_token(?t) &*& ptr as usize != 0 &*& pointer_within_limits(ptr) == true &*& exists::<option<pair<allocator_loan<A>,i32>>>(?source) &*&
+            match source { none => true, some(item) => fst(item).value == alloc &*& fst(item).t == t &*&
+                std::mem::verifast::is_close_allocator_scope::<A>(_,fst(item).source,alloc,1/4,fst(item).tag,fst(item).tag_fraction,_,allocator_recovery::<A>(fst(item),snd(item))) &*&
+                allocator_recovery::<A>(fst(item),snd(item))() &*& [fst(item).tag_fraction]ref_initialized(fst(item).tag) &*& live_receiver(fst(item).k,1/4)() }; @*/
+    /*@ ens thread_token(t) &*& result.ptr == std::ptr::NonNull::new(ptr) &*& result.ptr.as_ptr() == ptr &*& result.alloc == alloc &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, result.ptr) &*& match source { none => true, some(item) => [1/4](*fst(item).source |-> alloc) &*& std::alloc::Allocator(t,alloc,fst(item).id) }; @*/
     /*@ on_unwind_ens false; @*/
     {
+        /*@ open exists::<option<pair<allocator_loan<A>,i32>>>(source); @*/
+        /*@ match source { none => {} some(item) => { finish_allocator_loan::<A>(fst(item),snd(item)); } } @*/
         // SAFETY: Upheld by caller.
         unsafe { Self::from_inner_in(NonNull::new_unchecked(ptr), alloc) }
     }
@@ -5423,14 +7586,25 @@ struct ArcInner<T: ?Sized> {
 }
 
 /// Calculate layout for `ArcInner<T>` using the inner value's layout
-fn arcinner_layout_for_value_layout(layout: Layout) -> Layout {
+fn arcinner_layout_for_value_layout(layout: Layout) -> Layout
+/*@ req thread_token(?t); @*/
+/*@ ens thread_token(t) &*& result.align() == uninit_alignment(layout) &*&
+        result.size() == padded_tail_size(uninit_offset(layout) + layout.size(), result.align()) &*&
+        std::alloc::Layout::is_valid(result) == true &*& <std::alloc::Layout>.own(t, result); @*/
+/*@ on_unwind_ens thread_token(t) &*& padded_tail_size(uninit_offset(layout) + layout.size(), uninit_alignment(layout)) > isize::MAX; @*/
+/*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); } @*/
+{
     // Calculate layout using the given value layout.
     // Previously, layout was calculated on the expression
     // `&*(ptr as *const ArcInner<T>)`, but this created a misaligned
     // reference (see #54908).
     Layout::new::<ArcInner<()>>()
         .extend(layout)
-        .unwrap_or_else(|_| panic!("capacity overflow"))
+        .unwrap_or_else(|_|
+            /*@ req thread_token(?t); @*/
+            /*@ ens false; @*/
+            /*@ on_unwind_ens thread_token(t); @*/
+            panic!("capacity overflow"))
         .0
         .pad_to_align()
 }
@@ -5535,7 +7709,12 @@ impl<T> Arc<T> {
     pub fn new_cyclic<F>(data_fn: F) -> Arc<T>
     where
         F: FnOnce(&Weak<T>) -> T,
+    /*@ req thread_token(?t) &*& <F>.own(t, data_fn); @*/
+    /*@ ens thread_token(t) &*& <Arc<T, std::alloc::Global>>.own(t, result); @*/
+    /*@ on_unwind_ens thread_token(t); @*/
     {
+        /*@ std::alloc::produce_Allocator_Global(t); @*/
+        /*@ std::alloc::Allocator_to_own(std::alloc::Global {}); @*/
         Self::new_cyclic_in(data_fn, Global)
     }
 
@@ -5559,12 +7738,34 @@ impl<T> Arc<T> {
     #[inline]
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[must_use]
-    pub fn new_uninit() -> Arc<mem::MaybeUninit<T>> {
+    pub fn new_uninit() -> Arc<mem::MaybeUninit<T>>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>>>(some(result)) &*& result.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,result.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(std::alloc::Global_alloc_id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(result.ptr.as_ptr()) &*&
+                allocation_bytes(std::alloc::Global_alloc_id, &(*result.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), false) &*&
+                allocation_gaps(std::alloc::Global_alloc_id, result.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), false) &*&
+                (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()() &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>>>(none) &*& no_allocation_state()() &*& if layout_overflows(std::alloc::Layout::new::<T>()) { no_allocation_state()() } else { exists::<option<AllocationResult>>(?o) &*& match o {
+                none => allocator_unwound()(t,0,?a), some(rr) => global_allocated(false)(t,0,?a,rr) &*& match rr {Result::Ok(p) => false, Result::Err(e) => true} }}; @*/
+    /*@ safety_proof { call(); own_global_slot::<T>(_t, false); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ setup_global::<std::mem::MaybeUninit<T>>(t, std::alloc::Layout::new::<T>(), false, pointer_metadata_none, no_allocation_state()); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::from_ptr(Arc::allocate_for_layout(
                 Layout::new::<T>(),
-                |layout| Global.allocate(layout),
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::allocator_ready(), arc::global_allocated(false), some(arc::allocator_unwound())); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& exists::<option<AllocationResult>>(some(result)) &*& match result {
+                        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+                            array_at_lft_(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), _), Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, false); } @*/
+                    Global.allocate(layout),
                 <*mut u8>::cast,
             ))
         }
@@ -5592,12 +7793,34 @@ impl<T> Arc<T> {
     #[inline]
     #[stable(feature = "new_zeroed_alloc", since = "1.92.0")]
     #[must_use]
-    pub fn new_zeroed() -> Arc<mem::MaybeUninit<T>> {
+    pub fn new_zeroed() -> Arc<mem::MaybeUninit<T>>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>>>(some(result)) &*& result.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,result.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(std::alloc::Global_alloc_id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(result.ptr.as_ptr()) &*&
+                allocation_bytes(std::alloc::Global_alloc_id, &(*result.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), true) &*&
+                allocation_gaps(std::alloc::Global_alloc_id, result.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), true) &*&
+                (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()() &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>>>(none) &*& no_allocation_state()() &*& if layout_overflows(std::alloc::Layout::new::<T>()) { no_allocation_state()() } else { exists::<option<AllocationResult>>(?o) &*& match o {
+                none => allocator_unwound()(t,0,?a), some(rr) => global_allocated(true)(t,0,?a,rr) &*& match rr {Result::Ok(p) => false, Result::Err(e) => true} }}; @*/
+    /*@ safety_proof { call(); own_global_slot::<T>(_t, true); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ setup_global::<std::mem::MaybeUninit<T>>(t, std::alloc::Layout::new::<T>(), true, pointer_metadata_none, no_allocation_state()); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::from_ptr(Arc::allocate_for_layout(
                 Layout::new::<T>(),
-                |layout| Global.allocate_zeroed(layout),
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::allocator_ready(), arc::global_allocated(true), some(arc::allocator_unwound())); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& exists::<option<AllocationResult>>(some(result)) &*& match result {
+                        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+                            array_at_lft(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true, Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, true); } @*/
+                    Global.allocate_zeroed(layout),
                 <*mut u8>::cast,
             ))
         }
@@ -5696,12 +7919,35 @@ impl<T> Arc<T> {
     /// # Ok::<(), std::alloc::AllocError>(())
     /// ```
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
-    pub fn try_new_uninit() -> Result<Arc<mem::MaybeUninit<T>>, AllocError> {
+    pub fn try_new_uninit() -> Result<Arc<mem::MaybeUninit<T>>, AllocError>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>>(some(result)) &*& match result { Result::Ok(v) => v.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,v.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(std::alloc::Global_alloc_id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(v.ptr.as_ptr()) &*&
+                allocation_bytes(std::alloc::Global_alloc_id, &(*v.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), false) &*&
+                allocation_gaps(std::alloc::Global_alloc_id, v.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), false) &*&
+                (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()() &*& no_allocation_state()(),
+                Result::Err(e) => no_allocation_state()() &*& exists::<option<AllocationResult>>(some(std::result::Result::Err(e))) &*& global_allocated(false)(t,0,?a,std::result::Result::Err(e)) }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>>(none) &*& no_allocation_state()() &*& if layout_overflows(std::alloc::Layout::new::<T>()) { no_allocation_state()() } else { exists::<option<AllocationResult>>(?o) &*& match o {
+                none => allocator_unwound()(t,0,?a), some(rr) => false }}; @*/
+    /*@ safety_proof { call(); own_global_try_slot::<T>(_t, false); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ setup_global::<std::mem::MaybeUninit<T>>(t, std::alloc::Layout::new::<T>(), false, pointer_metadata_none, no_allocation_state()); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Ok(Arc::from_ptr(Arc::try_allocate_for_layout(
                 Layout::new::<T>(),
-                |layout| Global.allocate(layout),
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::allocator_ready(), arc::global_allocated(false), some(arc::allocator_unwound())); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& exists::<option<AllocationResult>>(some(result)) &*& match result {
+                        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+                            array_at_lft_(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), _), Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, false); } @*/
+                    Global.allocate(layout),
                 <*mut u8>::cast,
             )?))
         }
@@ -5729,12 +7975,35 @@ impl<T> Arc<T> {
     ///
     /// [zeroed]: mem::MaybeUninit::zeroed
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
-    pub fn try_new_zeroed() -> Result<Arc<mem::MaybeUninit<T>>, AllocError> {
+    pub fn try_new_zeroed() -> Result<Arc<mem::MaybeUninit<T>>, AllocError>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>>(some(result)) &*& match result { Result::Ok(v) => v.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,v.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(std::alloc::Global_alloc_id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(v.ptr.as_ptr()) &*&
+                allocation_bytes(std::alloc::Global_alloc_id, &(*v.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), true) &*&
+                allocation_gaps(std::alloc::Global_alloc_id, v.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), true) &*&
+                (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()() &*& no_allocation_state()(),
+                Result::Err(e) => no_allocation_state()() &*& exists::<option<AllocationResult>>(some(std::result::Result::Err(e))) &*& global_allocated(true)(t,0,?a,std::result::Result::Err(e)) }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>>(none) &*& no_allocation_state()() &*& if layout_overflows(std::alloc::Layout::new::<T>()) { no_allocation_state()() } else { exists::<option<AllocationResult>>(?o) &*& match o {
+                none => allocator_unwound()(t,0,?a), some(rr) => false }}; @*/
+    /*@ safety_proof { call(); own_global_try_slot::<T>(_t, true); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ setup_global::<std::mem::MaybeUninit<T>>(t, std::alloc::Layout::new::<T>(), true, pointer_metadata_none, no_allocation_state()); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Ok(Arc::from_ptr(Arc::try_allocate_for_layout(
                 Layout::new::<T>(),
-                |layout| Global.allocate_zeroed(layout),
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::allocator_ready(), arc::global_allocated(true), some(arc::allocator_unwound())); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& exists::<option<AllocationResult>>(some(result)) &*& match result {
+                        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+                            array_at_lft(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true, Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, true); } @*/
+                    Global.allocate_zeroed(layout),
                 <*mut u8>::cast,
             )?))
         }
@@ -5816,13 +8085,46 @@ impl<T, A: Allocator> Arc<T, A> {
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
-    pub fn new_uninit_in(alloc: A) -> Arc<mem::MaybeUninit<T>, A> {
+    pub fn new_uninit_in(alloc: A) -> Arc<mem::MaybeUninit<T>, A>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,A>>>(some(result)) &*& result.alloc == alloc &*& std::alloc::Allocator(t,alloc,?id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,result.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(result.ptr.as_ptr()) &*&
+                allocation_bytes(id, &(*result.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), false) &*&
+                allocation_gaps(id, result.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), false) &*&
+                (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,A>>>(none) &*& no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_); @*/
+    /*@ safety_proof { call(); own_sized_in::<T,A>(_t,alloc,false); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ let h=prepare_local_allocator::<std::mem::MaybeUninit<T>,A>(t,&alloc,alloc,std::alloc::Layout::new::<T>(),false,pointer_metadata_none,layout_overflows(std::alloc::Layout::new::<T>())); @*/
+        /*@ assert exists::<init_plan<pred(*ArcInner<std::mem::MaybeUninit<T>>)>>(?plan); @*/
+        /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(some(pair(h,plan.state))); @*/
+        /*@ std::ptr::arc_ordinary_drop(); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::from_ptr_in(
                 Arc::allocate_for_layout(
                     Layout::new::<T>(),
-                    |layout| alloc.allocate(layout),
+                    |layout|
+                        /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, false), some(arc::ref_unwound::<A>(self.0))); @*/
+                        /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                        /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                                exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                    Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout) &*& array_at_lft_(id.lft, p.as_ptr() as *u8, layout.size(), _),
+                                    Result::Err(e) => true }; @*/
+                        /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                        /*@ safety_proof {
+                            leak <std::alloc::Layout>.own(_t, layout);
+                            close_ref_own::<'vf_closure_capture0,A>(self.0);
+                            std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                            assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                            std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                            call();
+                            own_allocation(_t, aid, layout, false);
+                        } @*/
+                        alloc.allocate/*@::<A,'vf_closure_capture0>@*/(layout),
                     <*mut u8>::cast,
                 ),
                 alloc,
@@ -5854,13 +8156,46 @@ impl<T, A: Allocator> Arc<T, A> {
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
-    pub fn new_zeroed_in(alloc: A) -> Arc<mem::MaybeUninit<T>, A> {
+    pub fn new_zeroed_in(alloc: A) -> Arc<mem::MaybeUninit<T>, A>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,A>>>(some(result)) &*& result.alloc == alloc &*& std::alloc::Allocator(t,alloc,?id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,result.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(result.ptr.as_ptr()) &*&
+                allocation_bytes(id, &(*result.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), true) &*&
+                allocation_gaps(id, result.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), true) &*&
+                (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<std::mem::MaybeUninit<T>,A>>>(none) &*& no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_); @*/
+    /*@ safety_proof { call(); own_sized_in::<T,A>(_t,alloc,true); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ let h=prepare_local_allocator::<std::mem::MaybeUninit<T>,A>(t,&alloc,alloc,std::alloc::Layout::new::<T>(),true,pointer_metadata_none,layout_overflows(std::alloc::Layout::new::<T>())); @*/
+        /*@ assert exists::<init_plan<pred(*ArcInner<std::mem::MaybeUninit<T>>)>>(?plan); @*/
+        /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(some(pair(h,plan.state))); @*/
+        /*@ std::ptr::arc_ordinary_drop(); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::from_ptr_in(
                 Arc::allocate_for_layout(
                     Layout::new::<T>(),
-                    |layout| alloc.allocate_zeroed(layout),
+                    |layout|
+                        /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, true), some(arc::ref_unwound::<A>(self.0))); @*/
+                        /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                        /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                                exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                    Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout) &*& array_at_lft(id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true,
+                                    Result::Err(e) => true }; @*/
+                        /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                        /*@ safety_proof {
+                            leak <std::alloc::Layout>.own(_t, layout);
+                            close_ref_own::<'vf_closure_capture0,A>(self.0);
+                            std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                            assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                            std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                            call();
+                            own_allocation(_t, aid, layout, true);
+                        } @*/
+                        alloc.allocate_zeroed/*@::<A,'vf_closure_capture0>@*/(layout),
                     <*mut u8>::cast,
                 ),
                 alloc,
@@ -5903,19 +8238,38 @@ impl<T, A: Allocator> Arc<T, A> {
     pub fn new_cyclic_in<F>(data_fn: F, alloc: A) -> Arc<T, A>
     where
         F: FnOnce(&Weak<T, A>) -> T,
+    /*@ req thread_token(?t) &*& <F>.own(t, data_fn) &*& <A>.own(t, alloc); @*/
+    /*@ ens thread_token(t) &*& <Arc<T, A>>.own(t, result); @*/
+    /*@ on_unwind_ens thread_token(t); @*/
     {
         // Construct the inner in the "uninitialized" state with a single
         // weak reference.
-        let (uninit_ptr, alloc) = Box::into_non_null_with_allocator(Box::new_in(
-            ArcInner {
-                strong: atomic::AtomicUsize::new(0),
-                weak: atomic::AtomicUsize::new(1),
-                data: mem::MaybeUninit::<T>::uninit(),
-            },
-            alloc,
-        ));
+        /*@ std::alloc::open_Allocator_own(alloc); @*/
+        /*@ std::alloc::arc_allocator_id::<A>(alloc); @*/
+        let header = ArcInner {
+            strong: atomic::AtomicUsize::new(0),
+            weak: atomic::AtomicUsize::new(1),
+            data: mem::MaybeUninit::<T>::uninit(),
+        };
+        /*@ let initial = header; @*/
+        /*@ charge_inner_allocation(t, initial); @*/
+        let (uninit_ptr, alloc) = Box::into_non_null_with_allocator(Box::new_in(header, alloc));
+        /*@ finish_inner_allocation(t, initial); @*/
+        /*@ leak <std::mem::MaybeUninit<T>>.own(t, initial.data); @*/
+        /*@ std::ptr::NonNull_Sized_as_ptr(uninit_ptr); @*/
+        /*@ assert std::alloc::Allocator::<A>(t, ?returned_alloc, _); @*/
+        /*@ std::alloc::Allocator_to_own(returned_alloc); @*/
         let init_ptr: NonNull<ArcInner<T>> = uninit_ptr.cast();
+        /*@ std::alloc::open_Allocator_own(returned_alloc); @*/
+        /*@ std::alloc::arc_allocator_id::<A>(returned_alloc); @*/
 
+        /*@ let p = init_ptr.as_ptr(); @*/
+        /*@ let raw = uninit_ptr.as_ptr(); @*/
+        /*@ points_to_limits(raw); @*/
+        /*@ open_points_to(raw); @*/
+        /*@ init_header_layout::<T>(raw, p); @*/
+        /*@ std::mem::open_MaybeUninit(&(*raw).data); @*/
+        /*@ let backing = prepare_builder(t, p); @*/
         let weak = Weak { ptr: init_ptr, alloc };
 
         // It's important we don't give up ownership of the weak pointer, or
@@ -5924,7 +8278,36 @@ impl<T, A: Allocator> Arc<T, A> {
         // weak pointer for ourselves, but this would result in additional
         // updates to the weak reference count which might not be necessary
         // otherwise.
-        let data = data_fn(&weak);
+        /*@ let k = begin_lifetime(); @*/
+        /*@ close_points_to(&weak, 1/2); @*/
+        /*@ assert [1/2](*&weak |-> ?owner); @*/
+        /*@ assert std::alloc::Allocator(t, owner.alloc, ?aid); @*/
+        /*@ charge_cyclic_weak(t, owner, backing); @*/
+        /*@ open drop_perm::<Weak<T,A>>(true, cyclic_weak_owner(t, owner, backing, aid), t, owner); @*/
+        /*@ leak is_to_own::<Weak<T,A>>(_, cyclic_weak_owner(t, owner, backing, aid), t, owner); @*/
+        /*@ open cyclic_weak_owner::<T,A>(t, owner, backing, aid)(); @*/
+        /*@ let h = register_prepared_builder(false, t, p, backing); @*/
+        /*@ lend_cyclic_weak(k, t, &weak, h, aid); @*/
+        /*@ let tag = precreate_ref(&weak); @*/
+        /*@ produce_type_interp::<Weak<T, A>>(); @*/
+        /*@ init_ref_share::<Weak<T, A>>(k, t, tag); @*/
+        /*@ leak type_interp::<Weak<T, A>>(); @*/
+        /*@ let tag_fraction = open_frac_borrow(k, ref_initialized_(tag), 1/2); @*/
+        /*@ open [tag_fraction]ref_initialized_::<Weak<T, A>>(tag)(); @*/
+        let borrowed = &weak;
+        /*@ close [tag_fraction]ref_initialized_::<Weak<T, A>>(tag)(); @*/
+        /*@ close_frac_borrow(tag_fraction, ref_initialized_(tag)); @*/
+        let data;
+        {
+            /*@ let_lft 'call = k; @*/
+            /*@ close_ref_own::<'call, Weak<T,A>>(borrowed); @*/
+            /*@ close <std_tuple_1_<&'call Weak<T,A>>>.own(t, std_tuple_1_::<&'call Weak<T,A>> { 0: borrowed }); @*/
+            //@ std::ops::ordinary_once::<std_tuple_1_<&'call Weak<T,A>>, T>();
+            data = data_fn/*@::<F, std_tuple_1_<&'call Weak<T,A>>>@*/(borrowed);
+        }
+        /*@ end_lifetime(k); @*/
+        /*@ end_cyclic_loan(k, t, &weak, owner, h, aid); @*/
+        /*@ open_points_to(&weak); @*/
 
         // Now we can properly initialize the inner value and turn our weak
         // reference into a strong reference.
@@ -5945,16 +8328,41 @@ impl<T, A: Allocator> Arc<T, A> {
             //
             // These side effects do not impact us in any way, and no other side effects are
             // possible with safe code alone.
-            let prev_value = (*inner).strong.fetch_add(1, Release);
+            /*@ close_full_borrow_content::<T>(t, &(*p).data); @*/
+            /*@ open builder_details(t, p, h); @*/
+            /*@ concrete_fields(p, h); @*/
+            /*@ match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {} } @*/
+            /*@ let dk = payload_lifetime(heap_payload_site(h)); @*/
+            /*@ share_heap_word(t, p, h, true, &(*p).strong); @*/
+            /*@ let word = begin_atomic_projection(dk, t, &(*p).strong); @*/
+            let prev_value = (*inner).strong.fetch_add(1, {
+                /*@ end_atomic_projection(word); @*/
+                /*@ close builder_details(t, p, h); @*/
+                /*@ close builder_context(t, p, h); @*/
+                /*@ retag_count_site(h, true, &(*p).strong, word); @*/
+                /*@ close exists::<bool>(true); @*/
+                /*@ prepare_builder_store(t, p, h, word); @*/
+                Release
+            });
+            /*@ finish_builder_store(t, p, h, word); @*/
             debug_assert_eq!(prev_value, 0, "No prior strong references should exist");
+            /*@ leak <&'static usize>.own(t, _); @*/
 
             // Strong references should collectively own a shared weak reference,
             // so don't run the destructor for our old weak reference.
             // Calling into_raw_with_allocator has the double effect of giving us back the allocator,
             // and forgetting the weak reference.
+            /*@ close cyclic_handoff(t, owner); @*/
+            /*@ close exists::<bool>(false); @*/
             let alloc = weak.into_raw_with_allocator().1;
 
-            Arc::from_inner_in(init_ptr, alloc)
+            let result = Arc::from_inner_in(init_ptr, alloc);
+            /*@ std::alloc::open_Allocator_own(result.alloc); @*/
+            /*@ std::alloc::arc_allocator_id::<A>(result.alloc); @*/
+            /*@ std::ptr::close_NonNull_own(t, init_ptr); @*/
+            /*@ published_owner::<T>(t, p); @*/
+            /*@ close <Arc<T,A>>.own(t, result); @*/
+            result
         }
     }
 
@@ -6066,13 +8474,46 @@ impl<T, A: Allocator> Arc<T, A> {
     /// ```
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
-    pub fn try_new_uninit_in(alloc: A) -> Result<Arc<mem::MaybeUninit<T>, A>, AllocError> {
+    pub fn try_new_uninit_in(alloc: A) -> Result<Arc<mem::MaybeUninit<T>, A>, AllocError>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc); @*/
+    /*@ ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>>(some(result)) &*& match result { Result::Ok(v) => v.alloc == alloc &*& std::alloc::Allocator(t,alloc,?id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,v.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(v.ptr.as_ptr()) &*&
+                allocation_bytes(id, &(*v.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), false) &*&
+                allocation_gaps(id, v.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), false) &*&
+                (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()(), Result::Err(e) => no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>>(none) &*& no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_); @*/
+    /*@ safety_proof { call(); own_try_sized_in::<T,A>(_t,alloc,false); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ let h=prepare_local_allocator::<std::mem::MaybeUninit<T>,A>(t,&alloc,alloc,std::alloc::Layout::new::<T>(),false,pointer_metadata_none,layout_overflows(std::alloc::Layout::new::<T>())); @*/
+        /*@ assert exists::<init_plan<pred(*ArcInner<std::mem::MaybeUninit<T>>)>>(?plan); @*/
+        /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(some(pair(h,plan.state))); @*/
+        /*@ std::ptr::arc_ordinary_drop(); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Ok(Arc::from_ptr_in(
                 Arc::try_allocate_for_layout(
                     Layout::new::<T>(),
-                    |layout| alloc.allocate(layout),
+                    |layout|
+                        /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, false), some(arc::ref_unwound::<A>(self.0))); @*/
+                        /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                        /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                                exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                    Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout) &*& array_at_lft_(id.lft, p.as_ptr() as *u8, layout.size(), _),
+                                    Result::Err(e) => true }; @*/
+                        /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                        /*@ safety_proof {
+                            leak <std::alloc::Layout>.own(_t, layout);
+                            close_ref_own::<'vf_closure_capture0,A>(self.0);
+                            std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                            assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                            std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                            call();
+                            own_allocation(_t, aid, layout, false);
+                        } @*/
+                        alloc.allocate/*@::<A,'vf_closure_capture0>@*/(layout),
                     <*mut u8>::cast,
                 )?,
                 alloc,
@@ -6105,13 +8546,46 @@ impl<T, A: Allocator> Arc<T, A> {
     /// [zeroed]: mem::MaybeUninit::zeroed
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
-    pub fn try_new_zeroed_in(alloc: A) -> Result<Arc<mem::MaybeUninit<T>, A>, AllocError> {
+    pub fn try_new_zeroed_in(alloc: A) -> Result<Arc<mem::MaybeUninit<T>, A>, AllocError>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc); @*/
+    /*@ ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>>(some(result)) &*& match result { Result::Ok(v) => v.alloc == alloc &*& std::alloc::Allocator(t,alloc,?id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,v.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(v.ptr.as_ptr()) &*&
+                allocation_bytes(id, &(*v.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), true) &*&
+                allocation_gaps(id, v.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), true) &*&
+                (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()(), Result::Err(e) => no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>>(none) &*& no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_); @*/
+    /*@ safety_proof { call(); own_try_sized_in::<T,A>(_t,alloc,true); } @*/
+    {
+        /*@ setup_sized_projection::<T>(t); @*/
+        /*@ let h=prepare_local_allocator::<std::mem::MaybeUninit<T>,A>(t,&alloc,alloc,std::alloc::Layout::new::<T>(),true,pointer_metadata_none,layout_overflows(std::alloc::Layout::new::<T>())); @*/
+        /*@ assert exists::<init_plan<pred(*ArcInner<std::mem::MaybeUninit<T>>)>>(?plan); @*/
+        /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(some(pair(h,plan.state))); @*/
+        /*@ std::ptr::arc_ordinary_drop(); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Ok(Arc::from_ptr_in(
                 Arc::try_allocate_for_layout(
                     Layout::new::<T>(),
-                    |layout| alloc.allocate_zeroed(layout),
+                    |layout|
+                        /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, true), some(arc::ref_unwound::<A>(self.0))); @*/
+                        /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                        /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                                exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                    Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout) &*& array_at_lft(id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true,
+                                    Result::Err(e) => true }; @*/
+                        /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                        /*@ safety_proof {
+                            leak <std::alloc::Layout>.own(_t, layout);
+                            close_ref_own::<'vf_closure_capture0,A>(self.0);
+                            std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                            assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                            std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                            call();
+                            own_allocation(_t, aid, layout, true);
+                        } @*/
+                        alloc.allocate_zeroed/*@::<A,'vf_closure_capture0>@*/(layout),
                     <*mut u8>::cast,
                 )?,
                 alloc,
@@ -6159,6 +8633,7 @@ impl<T, A: Allocator> Arc<T, A> {
             if result == std::result::Result::Err(this) { true } else { exists::<T>(?v) &*& result == std::result::Result::Ok(v) }; @*/
     /*@ on_unwind_ens thread_token(t); @*/
     {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
         /*@ assert [?share](*&this |-> ?owner); @*/
         /*@ let receiver = precreate_ref(&this); @*/
         /*@ let k = begin_lifetime(); @*/
@@ -6173,6 +8648,7 @@ impl<T, A: Allocator> Arc<T, A> {
             }
             /*@ let field = begin_atomic_projection(k, t, &(*inner).strong); @*/
             /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
+            /*@ let slot_id_box = create_ghost_cell::<pair<i32, pair<i32, i32>>>(pair(0, pair(0, 0))); @*/
             taken = inner.strong.compare_exchange(1, 0, {
                 /*@ end_atomic_projection(field); @*/
                 /*@ end_lifetime(k); @*/
@@ -6184,18 +8660,21 @@ impl<T, A: Allocator> Arc<T, A> {
                     HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
                         match b {
                             HeapBacking(dk, end, shared, storage) => {
-                                prepare_heap_retirement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin,
+                                let info = prepare_heap_retirement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin,
                                     dk, end, shared, storage, f, true);
+                                ghost_cell_mutate(slot_id_box, info);
                             }
                             StaticBacking => {
                                 prepare_static_payload_take(t, field, &(*owner.ptr.as_ptr()).data, owner.ptr.as_ptr() as pointer,
-                                    sp, wp, state, sid, wid, gen, origin, f);
+                                    sp, wp, state, sid, wid, gen, origin, f, false);
                             }
                         }
                     }
                 } @*/
                 Relaxed
             }, Relaxed);
+            /*@ assert ghost_cell::<pair<i32, pair<i32, i32>>>(slot_id_box, ?slot_info); @*/
+            /*@ leak ghost_cell::<pair<i32, pair<i32, i32>>>(slot_id_box, slot_info); @*/
             /*@ match h {
                 NoHeader => {}
                 HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
@@ -6203,8 +8682,15 @@ impl<T, A: Allocator> Arc<T, A> {
                         HeapBacking(dk, end, shared, storage) => {
                             finish_payload_take(t, field, last_heap_strong(dk, end, wid, gen), taken);
                             if !std::result::update_succeeded(taken) {
-                                open std::sync::atomic::tickets(cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), nil));
+                                open std::sync::atomic::tickets(cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                                    cons(std::sync::atomic::SlotTicket(fst(slot_info), fst(snd(slot_info)), snd(snd(slot_info)), 1), nil)));
+                                open std::sync::atomic::tickets(cons(std::sync::atomic::SlotTicket(fst(slot_info), fst(snd(slot_info)), snd(snd(slot_info)), 1), nil));
                                 close held_count(h, true)();
+                                close live_slot_member(h, snd(snd(slot_info)))();
+                                close exists::<pair<i32, i32>>(snd(slot_info));
+                                close live_slot_owned(h)();
+                            } else {
+                                std::sync::atomic::retire_handle_slot(snd(snd(slot_info)));
                             }
                             open std::sync::atomic::tickets(nil);
                         }
@@ -6511,6 +8997,7 @@ impl<T, A: Allocator> Arc<T, A> {
         /*@ close [tag]ref_initialized_::<Arc<T, A>>(receiver)(); @*/
         /*@ close_frac_borrow(tag, ref_initialized_(receiver)); @*/
         /*@ let field = begin_atomic_projection(k, t, &(*inner).strong); @*/
+        /*@ let slot_id_box = create_ghost_cell::<pair<i32, pair<i32, i32>>>(pair(0, pair(0, 0))); @*/
         let old = inner.strong.fetch_sub(1, {
             /*@ end_atomic_projection(field); @*/
             /*@ end_lifetime(k); @*/
@@ -6525,12 +9012,14 @@ impl<T, A: Allocator> Arc<T, A> {
                     match b {
                         StaticBacking => {
                             open static_creation(h, t);
+                            leak live_slot_owned(h)();
                             prepare_static_decrement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, f);
                         }
                         HeapBacking(dk, end, shared, storage) => {
                             open static_creation(h, t);
-                            prepare_heap_retirement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin,
+                            let info = prepare_heap_retirement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin,
                                 dk, end, shared, storage, f, false);
+                            ghost_cell_mutate(slot_id_box, info);
                         }
 
                     }
@@ -6538,14 +9027,17 @@ impl<T, A: Allocator> Arc<T, A> {
             } @*/
             Release
         });
+        /*@ assert ghost_cell::<pair<i32, pair<i32, i32>>>(slot_id_box, ?slot_info); @*/
+        /*@ leak ghost_cell::<pair<i32, pair<i32, i32>>>(slot_id_box, slot_info); @*/
         /*@ match h {
             NoHeader => {}
             HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
                 match b {
                     StaticBacking => { finish_static_decrement(t, field, old); }
                     HeapBacking(dk, end, shared, storage) => {
-                        finish_heap_release(t, field, last_heap_strong(dk, end, wid, gen), old,
-                            cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), nil));
+                        finish_heap_release(t, field, snd(snd(slot_info)), last_heap_strong(dk, end, wid, gen), old,
+                            cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                                cons(std::sync::atomic::SlotTicket(fst(slot_info), fst(snd(slot_info)), snd(snd(slot_info)), 1), nil)));
                     }
 
                 }
@@ -6595,6 +9087,9 @@ impl<T, A: Allocator> Arc<T, A> {
         /*@ close_full_borrow_content(t, data); @*/
         /*@ borrow(read_k, (<T>.full_borrow_content)(t, data)); @*/
         /*@ close exists::<std::ptr::NonNull<ArcInner<T>>>(owner.ptr); @*/
+        /*@ close exists::<option<private_header>>(none); @*/
+        /*@ close mutable_heap_origin::<T>(read_k, object); @*/
+        /*@ leak mutable_heap_origin::<T>(read_k, object); @*/
         let element_ptr: *const T = unsafe { Self::get_mut_unchecked(&mut slot) };
         /*@ end_lifetime(read_k); @*/
         /*@ borrow_end(read_k, (<T>.full_borrow_content)(t, data)); @*/
@@ -6752,7 +9247,23 @@ impl<T> Arc<[T]> {
     #[inline]
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[must_use]
-    pub fn new_uninit_slice(len: usize) -> Arc<[mem::MaybeUninit<T>]> {
+    pub fn new_uninit_slice(len: usize) -> Arc<[mem::MaybeUninit<T>]>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],std::alloc::Global>>>(some(result)) &*& result.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,result.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(std::alloc::Global_alloc_id,array_layout::<T>(len),std::ptr::slice_metadata(len))(result.ptr.as_ptr()) &*&
+        allocation_bytes(std::alloc::Global_alloc_id,&(*result.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),false) &*&
+        allocation_gaps(std::alloc::Global_alloc_id,result.ptr.as_ptr() as pointer,array_layout::<T>(len),false) &*&
+        (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()() &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],std::alloc::Global>>>(none) &*& if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+        no_allocation_state()() &*& if layout_overflows(array_layout::<T>(len)) { no_allocation_state()() }
+        else { exists::<option<AllocationResult>>(?out) &*& match out { none => allocator_unwound()(t,0,?args),
+            some(r) => global_allocated(false)(t,0,?args,r) &*& match r { Result::Ok(p) => false, Result::Err(e) => true } } }
+        } else {true}; @*/
+    /*@ safety_proof { call(); own_global_slice::<T>(_t,len,false); } @*/
+    {
+
         // ignore-tidy-undocumented-unsafe
         unsafe { Arc::from_ptr(Arc::allocate_for_slice(len)) }
     }
@@ -6779,13 +9290,58 @@ impl<T> Arc<[T]> {
     #[inline]
     #[stable(feature = "new_zeroed_alloc", since = "1.92.0")]
     #[must_use]
-    pub fn new_zeroed_slice(len: usize) -> Arc<[mem::MaybeUninit<T>]> {
+    pub fn new_zeroed_slice(len: usize) -> Arc<[mem::MaybeUninit<T>]>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],std::alloc::Global>>>(some(result)) &*& result.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,result.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(std::alloc::Global_alloc_id,array_layout::<T>(len),std::ptr::slice_metadata(len))(result.ptr.as_ptr()) &*&
+        allocation_bytes(std::alloc::Global_alloc_id,&(*result.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),true) &*&
+        allocation_gaps(std::alloc::Global_alloc_id,result.ptr.as_ptr() as pointer,array_layout::<T>(len),true) &*&
+        (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()() &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],std::alloc::Global>>>(none) &*& if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+        no_allocation_state()() &*& if layout_overflows(array_layout::<T>(len)) { no_allocation_state()() }
+        else { exists::<option<AllocationResult>>(?out) &*& match out { none => allocator_unwound()(t,0,?args),
+            some(r) => global_allocated(true)(t,0,?args,r) &*& match r { Result::Ok(p) => false, Result::Err(e) => true } } }
+        } else {true}; @*/
+    /*@ safety_proof { call(); own_global_slice::<T>(_t,len,true); } @*/
+    {
+        /*@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>()); @*/
+        /*@ std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>()); @*/
+        /*@ div_rem_nonneg(isize::MAX,std::mem::align_of::<T>()); @*/
+        /*@ if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+            assert [?f](*&len |-> ?n);
+            setup_slice_projection::<std::mem::MaybeUninit<T>>(t,&len,n,f/2);
+            setup_global::<[std::mem::MaybeUninit<T>]>(t,array_layout::<T>(n),true,std::ptr::slice_metadata(n),no_allocation_state());
+        } @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::from_ptr(Arc::allocate_for_layout(
                 Layout::array::<T>(len).unwrap(),
-                |layout| Global.allocate_zeroed(layout),
-                |mem| mem.cast::<T>().cast_slice(len) as *mut ArcInner<[mem::MaybeUninit<T>]>,
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::allocator_ready(), arc::global_allocated(true), some(arc::allocator_unwound())); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& exists::<option<AllocationResult>>(some(result)) &*& match result {
+                        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+                            array_at_lft(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true, Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, true); } @*/
+                    Global.allocate_zeroed(layout),
+                |mem|
+                    /*@ fn_once std::ops::OnceContract(arc::slice_input(self.0), arc::slice_output::<std::mem::MaybeUninit<T>>(self.0), none); @*/
+                    /*@ req thread_token(?t) &*& [?f](*self.0 |-> ?n); @*/
+                    /*@ ens thread_token(t) &*& [f](*self.0 |-> n) &*&
+                            result as pointer == pointer_ctor((mem as pointer).provenance, (mem as pointer).address, std::ptr::slice_metadata(n)) &*& ptr_len(result) == n; @*/
+                    /*@ on_unwind_ens false; @*/
+                    /*@ safety_proof {
+                        assert [?q]lifetime_token('vf_closure_capture0);
+                        let f = open_frac_borrow('vf_closure_capture0, usize_full_borrow_content(_t, self.0), q);
+                        open [f]usize_full_borrow_content(_t, self.0)();
+                        call();
+                        close [f]usize_full_borrow_content(_t, self.0)();
+                        close_frac_borrow(f, usize_full_borrow_content(_t, self.0));
+                    } @*/
+                    mem.cast::<T>().cast_slice(len) as *mut ArcInner<[mem::MaybeUninit<T>]>,
             ))
         }
     }
@@ -6820,7 +9376,25 @@ impl<T, A: Allocator> Arc<[T], A> {
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
-    pub fn new_uninit_slice_in(len: usize, alloc: A) -> Arc<[mem::MaybeUninit<T>], A> {
+    pub fn new_uninit_slice_in(len: usize, alloc: A) -> Arc<[mem::MaybeUninit<T>], A>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],A>>>(some(result)) &*& result.alloc == alloc &*& std::alloc::Allocator(t,alloc,?id) &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,result.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(id,array_layout::<T>(len),std::ptr::slice_metadata(len))(result.ptr.as_ptr()) &*&
+        allocation_bytes(id,&(*result.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),false) &*&
+        allocation_gaps(id,result.ptr.as_ptr() as pointer,array_layout::<T>(len),false) &*&
+        (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],A>>>(none) &*& if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) { no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) } else {exists::<option<pair<allocator_loan<A>,i32>>>(_) &*& exists::<init_plan<pred(*ArcInner<[std::mem::MaybeUninit<T>]>)>>(?plan) &*& allocation_receiver(t,plan)}; @*/
+    /*@ safety_proof { call(); own_new_uninit_slice_in::<T,A>(_t,alloc,len); } @*/
+    {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
+        /*@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>()); @*/
+        /*@ std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>()); @*/
+        /*@ div_rem_nonneg(isize::MAX,std::mem::align_of::<T>()); @*/
+        /*@ let h=prepare_local_allocator::<[std::mem::MaybeUninit<T>],A>(t,&alloc,alloc,array_layout::<T>(len),false,std::ptr::slice_metadata(len),!std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) || layout_overflows(array_layout::<T>(len))); @*/
+        /*@ assert exists::<init_plan<pred(*ArcInner<[std::mem::MaybeUninit<T>]>)>>(?plan); @*/
+        /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(some(pair(h,plan.state))); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe { Arc::from_ptr_in(Arc::allocate_for_slice_in(len, &alloc), alloc) }
     }
@@ -6849,14 +9423,67 @@ impl<T, A: Allocator> Arc<[T], A> {
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[inline]
-    pub fn new_zeroed_slice_in(len: usize, alloc: A) -> Arc<[mem::MaybeUninit<T>], A> {
+    pub fn new_zeroed_slice_in(len: usize, alloc: A) -> Arc<[mem::MaybeUninit<T>], A>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc); @*/
+    /*@ ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],A>>>(some(result)) &*& result.alloc == alloc &*& std::alloc::Allocator(t,alloc,?id) &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,result.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(id,array_layout::<T>(len),std::ptr::slice_metadata(len))(result.ptr.as_ptr()) &*&
+        allocation_bytes(id,&(*result.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),true) &*&
+        allocation_gaps(id,result.ptr.as_ptr() as pointer,array_layout::<T>(len),true) &*&
+        (*result.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*result.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],A>>>(none) &*& if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) { no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) } else {true}; @*/
+    /*@ safety_proof { call(); own_new_zeroed_slice_in::<T,A>(_t,alloc,len); } @*/
+    {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
+        /*@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>()); @*/
+        /*@ std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>()); @*/
+        /*@ div_rem_nonneg(isize::MAX,std::mem::align_of::<T>()); @*/
+        /*@ if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+            assert [?f](*&len |-> ?n);
+            setup_slice_projection::<std::mem::MaybeUninit<T>>(t,&len,n,f/2);
+            let h=prepare_local_allocator::<[std::mem::MaybeUninit<T>],A>(t,&alloc,alloc,array_layout::<T>(n),true,std::ptr::slice_metadata(n),layout_overflows(array_layout::<T>(n)));
+            assert exists::<init_plan<pred(*ArcInner<[std::mem::MaybeUninit<T>]>)>>(?plan);
+            close exists::<option<pair<allocator_loan<A>,i32>>>(some(pair(h,plan.state)));
+        } @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::from_ptr_in(
                 Arc::allocate_for_layout(
                     Layout::array::<T>(len).unwrap(),
-                    |layout| alloc.allocate_zeroed(layout),
-                    |mem| mem.cast::<T>().cast_slice(len) as *mut ArcInner<[mem::MaybeUninit<T>]>,
+                    |layout|
+                        /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, true), some(arc::ref_unwound::<A>(self.0))); @*/
+                        /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                        /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                                exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                    Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout) &*& array_at_lft(id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true,
+                                    Result::Err(e) => true }; @*/
+                        /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                        /*@ safety_proof {
+                            leak <std::alloc::Layout>.own(_t, layout);
+                            close_ref_own::<'vf_closure_capture0,A>(self.0);
+                            std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                            assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                            std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                            call();
+                            own_allocation(_t, aid, layout, true);
+                        } @*/
+                        alloc.allocate_zeroed/*@::<A,'vf_closure_capture0>@*/(layout),
+                    |mem|
+                        /*@ fn_once std::ops::OnceContract(arc::slice_input(self.0), arc::slice_output::<std::mem::MaybeUninit<T>>(self.0), none); @*/
+                        /*@ req thread_token(?t) &*& [?f](*self.0 |-> ?n); @*/
+                        /*@ ens thread_token(t) &*& [f](*self.0 |-> n) &*&
+                                result as pointer == pointer_ctor((mem as pointer).provenance, (mem as pointer).address, std::ptr::slice_metadata(n)) &*& ptr_len(result) == n; @*/
+                        /*@ on_unwind_ens false; @*/
+                        /*@ safety_proof {
+                            assert [?q]lifetime_token('vf_closure_capture0);
+                            let f = open_frac_borrow('vf_closure_capture0, usize_full_borrow_content(_t, self.0), q);
+                            open [f]usize_full_borrow_content(_t, self.0)();
+                            call();
+                            close [f]usize_full_borrow_content(_t, self.0)();
+                            close_frac_borrow(f, usize_full_borrow_content(_t, self.0));
+                        } @*/
+                        mem.cast::<T>().cast_slice(len) as *mut ArcInner<[mem::MaybeUninit<T>]>,
                 ),
                 alloc,
             )
@@ -7011,17 +9638,62 @@ impl<T: ?Sized + CloneToUninit, A: Allocator> Arc<T, A> {
     #[cfg(not(no_global_oom_handling))]
     #[unstable(feature = "clone_from_ref", issue = "149075")]
     //#[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
-    pub fn clone_from_ref_in(value: &T, alloc: A) -> Arc<T, A> {
+    pub fn clone_from_ref_in<'a>(value: &'a T, alloc: A) -> Arc<T, A>
+    /*@ req thread_token(?t) &*& keep_private_header(value as pointer,?keep) &*& <A>.own(t,alloc) &*& [_](<T>.share)('a,t,value) &*& [?q]lifetime_token('a); @*/
+    /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result.alloc == alloc &*& exists::<bool>(false) &*&
+            if keep { unpublished_arc::<T,A>(t,result) } else { <Arc<T,A>>.own(t,result) }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& exists::<bool>(?early) &*&
+            if early { no_allocation_state()() } else { true }; @*/
+    /*@ safety_proof {
+        close keep_private_header(value as pointer,false);
+        call(); open exists::<bool>(?early); if early { open no_allocation_state()(); }
+    } @*/
+    {
+        /*@ open keep_private_header(value as pointer,keep); @*/
+        /*@ close std::ptr::arc_drop_mode(false); @*/
+        /*@ leak std::ptr::arc_drop_mode(false); @*/
+        /*@ close std::ptr::restore_before_drop(true); @*/
+        /*@ leak std::ptr::restore_before_drop(true); @*/
         // `in_progress` drops the allocation if we panic before finishing initializing it.
-        let mut in_progress: UniqueArcUninit<T, A> = UniqueArcUninit::new(value, alloc);
+        let mut in_progress: UniqueArcUninit<T, A> = UniqueArcUninit::new/*@::<T,A,'a>@*/(value, alloc); //~ignore_ref_creation
+        /*@ assert <UniqueArcUninit<T,A>>.own(t,?saved); @*/
 
         // Initialize with clone of value.
         // ignore-tidy-undocumented-unsafe
         unsafe {
             // Clone. If the clone panics, `in_progress` will be dropped and clean up.
-            value.clone_to_uninit(in_progress.data_ptr().cast());
+            /*@ let p = saved.ptr.as_ptr(); @*/
+            /*@ let data = &(*p).data; @*/
+            value.clone_to_uninit/*@::<T,'a>@*/( //~ignore_ref_creation
+                {
+                    let dest = in_progress.data_ptr().cast();
+                    /*@ split_guard_tail(t,saved); @*/
+                    /*@ close arc_tail::<T>()(p,typeid(T),data as pointer); @*/
+                    /*@ std::arc_dst_tail_layout::<ArcInner<T>,T>(p,data,value); @*/
+                    /*@ close exists::<*T>(data); @*/
+                    /*@ produce_lem_ptr_chunk std::ptr::restore_drop_owner<UniqueArcUninit<T,A>>(t,saved,guard_header::<T,A>(t,saved),dest,std::mem::size_of_val(value))() {
+                        close_guard_after_unwind(t,saved);
+                    }; @*/
+                    /*@ leak std::ptr::is_restore_drop_owner::<UniqueArcUninit<T,A>>(_,_,_,_,_,_); @*/
+                    dest
+                }
+            );
+            /*@ open guard_header::<T,A>(t,saved)(); @*/
+            /*@ open exists::<A>(?a); @*/
+            /*@ fresh_private_header(t,p); @*/
+            /*@ close unpublished_payload::<T>(t,p as pointer,&(*p).strong,&(*p).weak)(); @*/
+            /*@ open_points_to(&in_progress); @*/
             // Cast type of pointer, now that it is initialized.
-            in_progress.into_arc()
+            /*@ let words = PrivateHeader(&(*p).strong,&(*p).weak); @*/
+            /*@ if keep { close exists::<private_header>(words); }
+                else { close exists::<option<private_header>>(some(words)); close owned_payload::<T>(t,p); } @*/
+            /*@ close keep_private_header(p as pointer,keep); @*/
+            let result = in_progress.into_arc();
+            /*@ close UniqueArcUninit_ptr::<T,A>(&in_progress,saved.ptr); @*/
+            /*@ close UniqueArcUninit_layout_for_value::<T,A>(&in_progress,saved.layout_for_value); @*/
+            /*@ close UniqueArcUninit_alloc::<T,A>(&in_progress,saved.alloc); @*/
+            /*@ leak <std::ptr::NonNull<ArcInner<T>>>.own(t,_); @*/
+            result
         }
     }
 
@@ -7104,7 +9776,7 @@ impl<T, A: Allocator> Arc<[mem::MaybeUninit<T>], A> {
             unique_heap_header::<[std::mem::MaybeUninit<T>]>(self.ptr.as_ptr(), ?sp, ?wp) &*&
             matching_allocator(self.ptr.as_ptr() as pointer, aid) == true &*&
             exists::<list<T>>(?values) &*& length(values) == (&(*self.ptr.as_ptr()).data).len() &*&
-            initialized_slots(t, strip_pointer_metadata(&(*self.ptr.as_ptr()).data as pointer) as *std::mem::MaybeUninit<T>, values); @*/
+            initialized_slots(t, strip_pointer_metadata(&(*self.ptr.as_ptr()).data as pointer) as *std::mem::MaybeUninit<T>, values) &*& exists::<option<pair<allocator_loan<A>,i32>>>(none); @*/
     /*@ ens thread_token(t) &*& <Arc<[T], A>>.own(t, result) &*& result.ptr.as_ptr() as pointer == self.ptr.as_ptr() as pointer; @*/
     /*@ on_unwind_ens false; @*/
     {
@@ -7502,22 +10174,22 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     #[must_use]
     #[stable(feature = "rc_as_ptr", since = "1.45.0")]
     #[lint::never_returns_null_ptr]
-    //| req [?f]((*this).ptr |-> ?stored) &*& pointer_within_limits(&(*stored.as_ptr()).data) == true;
-    //| ens [f]((*this).ptr |-> stored) &*& result == raw_address(stored.as_ptr(), true);
-    //| on_unwind_ens false;
-    //| safety_proof {
-    //|         open [_](<Arc<T, A>>.share)(?k, _t, this);
-    //|         open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?p);
-    //|         open [_]exists::<header_ticket>(?h);
-    //|         record_raw_tail(_t, p.as_ptr(), h, true);
-    //|         assert [?q]lifetime_token(k);
-    //|         let f = open_frac_borrow(k, arc_fields::<T, A>(this, p), q);
-    //|         open [f]arc_fields::<T, A>(this, p)();
-    //|         call();
-    //|         close [f]arc_fields::<T, A>(this, p)();
-    //|         close_frac_borrow(f, arc_fields::<T, A>(this, p));
-    //|     }
-    pub fn as_ptr(this: &Self) -> *const T {
+    pub fn as_ptr(this: &Self) -> *const T
+    /*@ req [?f]((*this).ptr |-> ?stored) &*& pointer_within_limits(&(*stored.as_ptr()).data) == true; @*/
+    /*@ ens [f]((*this).ptr |-> stored) &*& result == raw_address(stored.as_ptr(), true); @*/
+    /*@ on_unwind_ens false; @*/
+    /*@ safety_proof {
+        open [_](<Arc<T, A>>.share)(?k, _t, this);
+        open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?p);
+        open [_]exists::<header_ticket>(?h);
+        record_raw_tail(_t, p.as_ptr(), h, true);
+        assert [?q]lifetime_token(k);
+        let f = open_frac_borrow(k, arc_fields::<T, A>(this, p), q);
+        open [f]arc_fields::<T, A>(this, p)();
+        call();
+        close [f]arc_fields::<T, A>(this, p)();
+        close_frac_borrow(f, arc_fields::<T, A>(this, p));
+    } @*/ {
         let ptr: *mut ArcInner<T> = NonNull::as_ptr(this.ptr);
 
         // SAFETY: This cannot go through Deref::deref or ArcInnerPtr::inner because
@@ -7625,6 +10297,7 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
             // Reverse the offset to find the original ArcInner.
             let arc_ptr = ptr.byte_sub(offset) as *mut ArcInner<T>;
 
+            /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(none); @*/
             let result = Self::from_ptr_in(arc_ptr, alloc);
             /*@ close exists::<header_ticket>(h); @*/
             /*@ close strong_handle::<T>(base as pointer, t); @*/
@@ -7664,24 +10337,40 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     {
         /*@ let k = 'a; @*/
         /*@ open [_]identified_arc_receiver(k, t, this, stored, h); @*/
-        /*@ registered_counter_sites(stored.as_ptr(), h); @*/
-        /*@ let part = open_count_part(k, held_count(h, true), q/2); @*/
+        /*@ open [_]arc_receiver(k, t, this, stored, h); @*/
+        /*@ open [_](<Arc<T, A>>.share)(k, t, this); @*/
+        /*@ open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?share_ptr); @*/
+        /*@ open [_]exists::<header_ticket>(?h2); @*/
+        /*@ open [_]exists::<pair<i32, i32>>(?slot_id); @*/
+        /*@ if share_ptr != stored {
+            let fa = open_frac_borrow(k, arc_fields::<T, A>(this, stored), q/2);
+            let fb = open_frac_borrow(k, arc_fields::<T, A>(this, share_ptr), q/2);
+            open [fa]arc_fields::<T, A>(this, stored)();
+            open [fb]arc_fields::<T, A>(this, share_ptr)();
+        } @*/
+        /*@ registered_counter_sites(stored.as_ptr(), h2); @*/
+        /*@ let count_and_slot = sep_(held_count(h2, true), live_slot_member(h2, snd(slot_id))); @*/
+        /*@ frac_borrow_sep(k, held_count(h2, true), live_slot_member(h2, snd(slot_id))); @*/
+        /*@ let part = open_count_part(k, count_and_slot, q/2); @*/
+        /*@ open [part]sep_(held_count(h2, true), live_slot_member(h2, snd(slot_id)))(); @*/
         // This Relaxed is OK because we're checking the value in the CAS
         // below.
         let inner = this.inner(); //~ignore_ref_creation
         /*@ let initial_field = begin_atomic_projection(k, t, &(*inner).weak); @*/
-        /*@ retag_count_site(h, false, &(*inner).weak, initial_field); @*/
-        /*@ begin_downgrade_attempt(t, stored.as_ptr() as pointer, h, initial_field, part, true, 0); @*/
+        /*@ retag_count_site(h2, false, &(*stored.as_ptr()).weak, initial_field); @*/
+        /*@ let initial_bag = begin_downgrade_attempt(t, stored.as_ptr() as pointer, h2, initial_field, part, true, 0, slot_id); @*/
         let mut cur = inner.weak.load(Relaxed);
-        /*@ finish_downgrade_attempt(t, stored.as_ptr() as pointer, h, initial_field, part, true, 0, std::sync::atomic::Read(cur)); @*/
+        /*@ finish_downgrade_attempt(t, stored.as_ptr() as pointer, h2, initial_field, part, true, 0, initial_bag, slot_id, std::sync::atomic::Read(cur)); @*/
         /*@ end_atomic_projection(initial_field); @*/
 
         loop {
             /*@ inv thread_token(t) &*& [q/2]lifetime_token(k) &*& [_]arc_receiver(k, t, this, stored, h) &*&
-                    [_]identified_arc_receiver(k, t, this, stored, h) &*& [_]header_at(stored.as_ptr() as pointer, h) &*&
-                    h != NoHeader &*& count_site(h, false, &(*stored.as_ptr()).weak) == true &*&
-                    0 < part &*& [part]held_count(h, true)() &*&
-                    count_borrow_end(k, held_count(h, true), part, q/2) &*&
+                    [_]identified_arc_receiver(k, t, this, stored, h) &*& [_]header_at(stored.as_ptr() as pointer, h2) &*&
+                    [_]heap_payload_view::<T>(t, stored.as_ptr() as pointer, heap_payload_site(h2)) &*&
+                    h2 != NoHeader &*& count_site(h2, false, &(*stored.as_ptr()).weak) == true &*&
+                    [_]live_slot_meta(h2, fst(slot_id), snd(slot_id)) &*&
+                    0 < part &*& part <= 1 &*& [part]held_count(h2, true)() &*& [part]live_slot_member(h2, snd(slot_id))() &*&
+                    count_borrow_end(k, count_and_slot, part, q/2) &*&
                     [_](<Arc<T, A>>.share)(k, t, this) &*& 0 <= cur &*& cur <= usize::MAX; @*/
             // check if the weak counter is currently "locked"; if so, spin.
             if cur == usize::MAX {
@@ -7689,17 +10378,18 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
                 let inner = this.inner(); //~ignore_ref_creation
                 let observed_header = inner;
                 /*@ let polled_field = begin_atomic_projection(k, t, &(*observed_header).weak); @*/
-                /*@ retag_count_site(h, false, &(*observed_header).weak, polled_field); @*/
-                /*@ begin_downgrade_attempt(t, stored.as_ptr() as pointer, h, polled_field, part, true, 0); @*/
+                /*@ retag_count_site(h2, false, &(*stored.as_ptr()).weak, polled_field); @*/
+                /*@ let polled_bag = begin_downgrade_attempt(t, stored.as_ptr() as pointer, h2, polled_field, part, true, 0, slot_id); @*/
                 cur = observed_header.weak.load(Relaxed);
-                /*@ finish_downgrade_attempt(t, stored.as_ptr() as pointer, h, polled_field, part, true, 0, std::sync::atomic::Read(cur)); @*/
+                /*@ finish_downgrade_attempt(t, stored.as_ptr() as pointer, h2, polled_field, part, true, 0, polled_bag, slot_id, std::sync::atomic::Read(cur)); @*/
                 /*@ end_atomic_projection(polled_field); @*/
                 continue;
             }
 
             // We can't allow the refcount to increase much past `MAX_REFCOUNT`.
             if cur > MAX_REFCOUNT {
-                /*@ close_count_part(k, held_count(h, true), part); @*/
+                /*@ close [part]sep_(held_count(h2, true), live_slot_member(h2, snd(slot_id)))(); @*/
+                /*@ close_count_part(k, count_and_slot, part); @*/
                 /*@ close exists::<bool>(false); @*/
                 panic_arc_overflow();
             }
@@ -7713,25 +10403,27 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
             let inner = this.inner(); //~ignore_ref_creation
             let cas_header = inner;
             /*@ let cas_field = begin_atomic_projection(k, t, &(*cas_header).weak); @*/
-            /*@ retag_count_site(h, false, &(*cas_header).weak, cas_field); @*/
-            /*@ begin_downgrade_attempt(t, stored.as_ptr() as pointer, h, cas_field, part, false, cur); @*/
-            /*@ assert std::sync::atomic::before(t, ?cas_site, std::sync::atomic::CasAcquire(cur, cur + 1, true), ?update_out, ?update_post); @*/
+            /*@ retag_count_site(h2, false, &(*stored.as_ptr()).weak, cas_field); @*/
+            /*@ let cas_bag = begin_downgrade_attempt(t, stored.as_ptr() as pointer, h2, cas_field, part, false, cur, slot_id); @*/
+            /*@ assert std::sync::atomic::before(t, ?cas_site, ?update, ?update_out, ?update_post); @*/
             /*@ close exists::<bool>(false); @*/
-            /*@ close std::sync::atomic::weak_before(t, cas_site, cur, cur + 1, update_out, update_post); @*/
+            /*@ close std::sync::atomic::weak_before(t, cas_site, cur, cur + 1, update, update_out, update_post); @*/
+            /*@ if heap_header(h2) {} else {} @*/
             let updated = cas_header.weak.compare_exchange_weak(cur, cur + 1, Acquire, Relaxed);
             /*@ open std::sync::atomic::cas_return(updated, ?reply); @*/
-            /*@ finish_downgrade_attempt(t, stored.as_ptr() as pointer, h, cas_field, part, false, cur, reply); @*/
+            /*@ finish_downgrade_attempt(t, stored.as_ptr() as pointer, h2, cas_field, part, false, cur, cas_bag, slot_id, reply); @*/
             /*@ end_atomic_projection(cas_field); @*/
             match updated {
                 Ok(_) => {
-                    /*@ close_count_part(k, held_count(h, true), part); @*/
+                    /*@ close [part]sep_(held_count(h2, true), live_slot_member(h2, snd(slot_id)))(); @*/
+                    /*@ close_count_part(k, count_and_slot, part); @*/
                     // Make sure we do not create a dangling Weak
                     /*@ open [_]arc_receiver(k, t, this, stored, h); @*/
                     /*@ arc_shared_allocator(k, t, this, stored, q/2); @*/
                     /*@ let f = open_frac_borrow(k, arc_fields::<T, A>(this, stored), q/2); @*/
                     /*@ open [f]arc_fields::<T, A>(this, stored)(); @*/
-                    /*@ open [_]header_at(stored.as_ptr() as pointer, h); @*/
-                    /*@ match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, frac) => {} } @*/
+                    /*@ open [_]header_at(stored.as_ptr() as pointer, h2); @*/
+                    /*@ match h2 { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, frac) => {} } @*/
                     debug_assert!(!is_dangling(this.ptr.as_ptr()));
                     let ptr = this.ptr;
                     /*@ close [f]arc_fields::<T, A>(this, stored)(); @*/
@@ -7897,6 +10589,11 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
         /*@ std::alloc::arc_share_allocator_field(k, t, &(*receiver).alloc, old.alloc, aid, f); @*/
         /*@ borrow(k, held_count(h, true)); @*/
         /*@ full_borrow_into_frac(k, held_count(h, true)); @*/
+        /*@ open live_slot_owned(h)(); @*/
+        /*@ open exists::<pair<i32, i32>>(?slot_id); @*/
+        /*@ borrow(k, live_slot_member(h, snd(slot_id))); @*/
+        /*@ full_borrow_into_frac(k, live_slot_member(h, snd(slot_id))); @*/
+        /*@ close exists::<pair<i32, i32>>(slot_id); @*/
         /*@ close exists::<header_ticket>(h); @*/
         /*@ close exists::<std::ptr::NonNull<ArcInner<T>>>(old.ptr); @*/
         /*@ close (<Arc<T, A>>.share)(k, t, receiver); @*/
@@ -7918,6 +10615,9 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
             open [b]arc_fields::<T, A>(receiver, cloned.ptr)();
         } @*/
         /*@ end_lifetime(k); @*/
+        /*@ borrow_end(k, live_slot_member(h, snd(slot_id))); @*/
+        /*@ close exists::<pair<i32, i32>>(slot_id); @*/
+        /*@ close live_slot_owned(h)(); @*/
         /*@ borrow_end(k, held_count(h, true)); @*/
         /*@ borrow_end(k, allocator); @*/
         /*@ open std::alloc::arc_allocator_field::<A>(t, &(*receiver).alloc, old.alloc, aid, f)(); @*/
@@ -8004,6 +10704,7 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     fn inner<'a>(&'a self) -> &'a ArcInner<T>
     /*@ req [_]arc_receiver(?k, ?t, self, ?ptr, ?h) &*& [?q]lifetime_token(k); @*/
     /*@ ens [q]lifetime_token(k) &*& [_](<ArcInner<T>>.share)(k, t, result) &*&
+            [_]frac_borrow(k, ref_initialized_(result)) &*&
             count_site(h, true, &(*result).strong) == true &*&
             count_site(h, false, &(*result).weak) == count_site(h, false, &(*ptr.as_ptr()).weak) &*&
             ref_origin(result) == ref_origin(ptr.as_ptr()) &*&
@@ -8021,9 +10722,29 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     } @*/
     {
         /*@ open [_]arc_receiver(k, t, self, ptr, h); @*/
+        /*@ open [_]exists::<bool>(?suspended); @*/
         /*@ registered_counter_sites(ptr.as_ptr(), h); @*/
-        /*@ share_count_word(k, t, ptr.as_ptr() as pointer, h, true, true, &(*ptr.as_ptr()).strong); @*/
-        /*@ share_count_word(k, t, ptr.as_ptr() as pointer, h, true, false, &(*ptr.as_ptr()).weak); @*/
+        /*@ if !suspended {
+            share_count_word(k, t, ptr.as_ptr() as pointer, h, true, true, &(*ptr.as_ptr()).strong);
+            share_count_word(k, t, ptr.as_ptr() as pointer, h, true, false, &(*ptr.as_ptr()).weak);
+        } else {
+            match h {
+                NoHeader => {}
+                HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+                    match b {
+                        StaticBacking => {}
+                        HeapBacking(dk0, loan, sharing, storage) => {
+                            share_heap_word(t, ptr.as_ptr(), h, true, &(*ptr.as_ptr()).strong);
+                            share_heap_word(t, ptr.as_ptr(), h, false, &(*ptr.as_ptr()).weak);
+                            std::sync::atomic::usize_type_interp();
+                            share_mono::<std::sync::atomic::AtomicUsize>(dk0, k, t, &(*ptr.as_ptr()).strong);
+                            share_mono::<std::sync::atomic::AtomicUsize>(dk0, k, t, &(*ptr.as_ptr()).weak);
+                            leak type_interp::<std::sync::atomic::AtomicUsize>();
+                        }
+                    }
+                }
+            }
+        } @*/
         /*@ open [_]header_at(ptr.as_ptr() as pointer, h); @*/
         /*@ open [_]heap_payload_view::<T>(t, ptr.as_ptr() as pointer, heap_payload_site(h)); @*/
         /*@ match h {
@@ -8045,9 +10766,11 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
         } @*/
         /*@ let dk = payload_lifetime(heap_payload_site(h)); @*/
         /*@ produce_type_interp::<T>(); @*/
-        /*@ let part = open_count_part(k, held_count(h, true), q); @*/
-        /*@ read_published_fields(ptr.as_ptr() as pointer, h, part); @*/
-        /*@ close_count_part(k, held_count(h, true), part); @*/
+        /*@ if !suspended {
+            let part = open_count_part(k, held_count(h, true), q);
+            read_published_fields(ptr.as_ptr() as pointer, h, part);
+            close_count_part(k, held_count(h, true), part);
+        } @*/
         /*@ std::conditional_share_elim::<T>(published_fields(heap_payload_site(h)), dk, t, &(*ptr.as_ptr()).data); @*/
         /*@ share_mono::<T>(dk, k, t, &(*ptr.as_ptr()).data); @*/
         /*@ frac_borrow_mono(dk, k, header_padding::<T>(ptr.as_ptr())); @*/
@@ -8172,12 +10895,974 @@ unsafe fn drop_with_weak__VeriFast_wrapper<T: ?Sized, B: Allocator>(p: *mut ArcI
 /*@ ens thread_token(t); @*/
 /*@ on_unwind_ens thread_token(t); @*/
 {
+    /*@ std::ptr::arc_ordinary_drop(); @*/
     /*@ open exists::<header_ticket>(h); @*/
     unsafe { ptr::drop_in_place(&mut (*p).data) };
     /*@ assert [?arg](*&_weak |-> ?owner); @*/
     /*@ return_payload_storage(t, owner.ptr, h); @*/
     /*@ own_implicit_weak(t, owner); @*/
 }
+
+/*@
+type AllocationArgs = std_tuple_1_<std::alloc::Layout>;
+type AllocationResult = std::result::Result<std::ptr::NonNull<[u8]>, std::alloc::AllocError>;
+
+pred_ctor allocator_ready()(t: thread_id_t, state: i32, args: AllocationArgs) = true;
+
+pred_ctor global_allocated(zero: bool)(t: thread_id_t, state: i32, args: AllocationArgs, r: AllocationResult) =
+    exists::<option<AllocationResult>>(some(r)) &*& match r {
+        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, args.0) &*&
+            if zero { array_at_lft(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, args.0.size(), ?bs) &*& forall(bs, (eq)(0)) == true }
+            else { array_at_lft_(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, args.0.size(), _) },
+        Result::Err(e) => true
+    };
+
+pred_ctor allocator_unwound()(t: thread_id_t, state: i32, args: AllocationArgs) = exists::<option<AllocationResult>>(none);
+
+type AllocationCall = pair<std::alloc::alloc_id_t, pair<lifetime_t, real>>;
+
+pred_ctor ref_ready<A>(a: *A)(t: thread_id_t, state: i32, args: AllocationArgs) =
+    [_]ghost_cell::<AllocationCall>(state, ?call) &*&
+    [_]std::alloc::Allocator_share(fst(snd(call)), t, a, fst(call)) &*& [_]frac_borrow(fst(snd(call)),ref_initialized_(a)) &*& [snd(snd(call))]lifetime_token(fst(snd(call)));
+
+pred_ctor ref_allocated<A>(a: *A, zero: bool)(t: thread_id_t, state: i32, args: AllocationArgs, r: AllocationResult) =
+    [_]ghost_cell::<AllocationCall>(state, ?call) &*&
+    [_]std::alloc::Allocator_share(fst(snd(call)), t, a, fst(call)) &*& [snd(snd(call))]lifetime_token(fst(snd(call))) &*&
+    exists::<option<AllocationResult>>(some(r)) &*& match r {
+        Result::Ok(p) => std::alloc::alloc_block_in(fst(call), p.as_ptr() as *u8, args.0) &*&
+            if zero { array_at_lft(fst(call).lft, p.as_ptr() as *u8, args.0.size(), ?bs) &*& forall(bs, (eq)(0)) == true }
+            else { array_at_lft_(fst(call).lft, p.as_ptr() as *u8, args.0.size(), _) },
+        Result::Err(e) => true
+    };
+
+pred_ctor ref_unwound<A>(a: *A)(t: thread_id_t, state: i32, args: AllocationArgs) =
+    [_]ghost_cell::<AllocationCall>(state, ?call) &*&
+    [_]std::alloc::Allocator_share(fst(snd(call)), t, a, fst(call)) &*& [snd(snd(call))]lifetime_token(fst(snd(call))) &*& exists::<option<AllocationResult>>(none);
+
+lem own_allocation(t: thread_id_t, aid: std::alloc::alloc_id_t, l: std::alloc::Layout, zero: bool)
+    req exists::<option<AllocationResult>>(?o) &*& match o {
+        none => true, some(r) => match r {
+            Result::Ok(p) => std::alloc::alloc_block_in(aid, p.as_ptr() as *u8, l) &*&
+                if zero { array_at_lft(aid.lft, p.as_ptr() as *u8, l.size(), ?bs) } else { array_at_lft_(aid.lft, p.as_ptr() as *u8, l.size(), _) },
+            Result::Err(e) => true
+        }
+    };
+    ens match o { none => true, some(r) => <AllocationResult>.own(t, r) };
+{
+    open exists(o);
+    match o {
+        none => {}
+        some(r) => {
+            match r {
+                Result::Ok(p) => {
+                    leak std::alloc::alloc_block_in(_, _, _);
+                    if zero { leak array_at_lft(_, _, _, _); } else { leak array_at_lft_(_, _, _, _); }
+                    std::ptr::close_NonNull_own(t, p);
+                }
+                Result::Err(e) => { close <std::alloc::AllocError>.own(t, e); }
+            }
+            close <std::result::Result<std::ptr::NonNull<[u8]>, std::alloc::AllocError>>.own(t, r);
+        }
+    }
+}
+@*/
+
+/*@
+type PointerArgs = std_tuple_1_<*u8>;
+
+pred_ctor slice_input(len: *usize)(t: thread_id_t, state: i32, args: PointerArgs) =
+    [_]ghost_cell::<pair<real,usize>>(state, ?cap) &*& [fst(cap)](*len |-> snd(cap));
+pred_ctor slice_output<E>(len: *usize)(t: thread_id_t, state: i32, args: PointerArgs, r: *ArcInner<[E]>) =
+    [_]ghost_cell::<pair<real,usize>>(state, ?cap) &*& [fst(cap)](*len |-> snd(cap)) &*&
+    r as pointer == pointer_ctor((args.0 as pointer).provenance, (args.0 as pointer).address, std::ptr::slice_metadata(snd(cap))) &*&
+    ptr_len(r) == snd(cap);
+
+pred_ctor meta_input<T>(source: *T)(t: thread_id_t, state: i32, args: PointerArgs) = true;
+pred_ctor meta_output<T>(source: *T)(t: thread_id_t, state: i32, args: PointerArgs, r: *ArcInner<T>) =
+    r as pointer == pointer_ctor((args.0 as pointer).provenance, (args.0 as pointer).address, pointer_cast(typeid(*T), typeid(*ArcInner<T>), source as pointer).metadata);
+
+inductive init_plan<P> = InitPlan(
+    callback: std::ops::once_contract<AllocationArgs, AllocationResult>, state: i32,
+    id: std::alloc::alloc_id_t, zeroed: bool, evidence: pred(), ready: pred(), allocated: pred(), storage: P, restored: pred(), interrupted: pred(thread_id_t, i32, AllocationArgs));
+
+fix uninit_offset(tail: std::alloc::Layout) -> usize {
+    std::alloc::Layout::new::<ArcInner<()>>().size() + std::alloc::arc_padding_for(std::alloc::Layout::new::<ArcInner<()>>(), std::mem::Alignment::new(tail.align()))
+}
+fix uninit_alignment(tail: std::alloc::Layout) -> usize {
+    if tail.align() > std::alloc::Layout::new::<ArcInner<()>>().align() { tail.align() } else { std::alloc::Layout::new::<ArcInner<()>>().align() }
+}
+fix padded_tail_size(end: usize, align: usize) -> usize { end + (align - end % align) % align }
+
+fix fits_inner_layout(tail: std::alloc::Layout, layout: std::alloc::Layout) -> bool {
+    layout.align() == uninit_alignment(tail) &&
+    layout.size() == padded_tail_size(uninit_offset(tail) + tail.size(), layout.align()) &&
+    std::alloc::Layout::is_valid(layout)
+}
+
+pred allocation_bytes(id: std::alloc::alloc_id_t, p: *u8, n: usize, zero: bool) =
+    if zero { array_at_lft(id.lft, p, n, ?bs) &*& forall(bs, (eq)(0)) == true }
+    else { array_at_lft_(id.lft, p, n, _) };
+
+lem split_zeroes(bs: list<u8>, n: i32)
+    req forall(bs, (eq)(0)) == true &*& 0 <= n && n <= length(bs);
+    ens forall(take(n, bs), (eq)(0)) == true &*& forall(drop(n, bs), (eq)(0)) == true;
+{
+    match bs { nil => {} cons(b, rest) => { if n > 0 { split_zeroes(rest, n - 1); } } }
+}
+
+lem split_allocation_bytes(id: std::alloc::alloc_id_t, p: *u8, n: usize, at: usize, zero: bool)
+    req allocation_bytes(id, p, n, zero) &*& 0 <= at && at <= n;
+    ens allocation_bytes(id, p, at, zero) &*& allocation_bytes(id, p + at, n - at, zero);
+{
+    open allocation_bytes(id, p, n, zero);
+    if zero {
+        assert array_at_lft(id.lft, p, n, ?bs);
+        split_zeroes(bs, at);
+        array_at_lft_split(p, at);
+    } else {
+        array_at_lft__split(p, at);
+    }
+    close allocation_bytes(id, p, at, zero);
+    close allocation_bytes(id, p + at, n - at, zero);
+}
+
+lem allocation_tail_bounds(tail: std::alloc::Layout, layout: std::alloc::Layout)
+    req fits_inner_layout(tail, layout) == true;
+    ens std::alloc::Layout::new::<ArcInner<()>>().size() <= uninit_offset(tail) &*& 0 <= uninit_offset(tail) &*& 0 <= tail.size() &*& uninit_offset(tail) + tail.size() <= layout.size();
+{
+    let prefix = std::alloc::Layout::new::<ArcInner<()>>();
+    std::alloc::Layout_inv(tail);
+    std::alloc::Layout_inv(prefix);
+    let a = tail.align();
+    std::mem::Alignment_as_nonzero_usize_new(a);
+    div_rem_nonneg(prefix.size(), a);
+    div_rem_nonneg(a - prefix.size() % a, a);
+    let end = uninit_offset(tail) + tail.size();
+    div_rem_nonneg(end, layout.align());
+    div_rem_nonneg(layout.align() - end % layout.align(), layout.align());
+}
+
+pred allocation_tail(id: std::alloc::alloc_id_t, inner: pointer, tail: std::alloc::Layout, zero: bool) =
+    allocation_bytes(id, (strip_pointer_metadata(inner) as *u8) + uninit_offset(tail), tail.size(), zero);
+
+lem open_header_word<T: ?Sized>(id: std::alloc::alloc_id_t, p: *ArcInner<T>, weak: bool, zero: bool)
+    req id.lft == 'static &*&
+        allocation_bytes(id, strip_pointer_metadata(p as pointer) as *u8 + (if weak { std::mem::size_of::<std::sync::atomic::AtomicUsize>() } else { 0 }),
+            std::mem::size_of::<std::sync::atomic::AtomicUsize>(), zero) &*&
+        (if weak { &(*p).weak } else { &(*p).strong }) as usize == p as usize + (if weak { std::mem::size_of::<std::sync::atomic::AtomicUsize>() } else { 0 }) &*&
+        (if weak { &(*p).weak } else { &(*p).strong }) as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0;
+    ens if weak { (*p).weak |-?-> _ } else { (*p).strong |-?-> _ };
+{
+    let size = std::mem::size_of::<std::sync::atomic::AtomicUsize>();
+    let base = strip_pointer_metadata(p as pointer) as *u8 + (if weak { size } else { 0 });
+    let word = if weak { &(*p).weak } else { &(*p).strong };
+    open allocation_bytes(id, base, size, zero);
+    if zero { array_at_lft_to_array_at_lft_(base); }
+    assert array_at_lft_(id.lft, word as *u8, size, _);
+    produce_lifetime_token_static();
+    assert [?q]lifetime_token('static);
+    open_array_at_lft_(word as *u8, q);
+    from_u8s_(word);
+    leak close_array_at_lft_token(_, _, _, _, _);
+}
+
+pred allocation_gaps(id: std::alloc::alloc_id_t, p: pointer, tail: std::alloc::Layout, zero: bool) =
+    allocation_bytes(id, (strip_pointer_metadata(p) as *u8) + 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>(),
+        uninit_offset(tail) - 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>(), zero) &*&
+    allocation_bytes(id, ((strip_pointer_metadata(p) as *u8) + uninit_offset(tail)) + tail.size(),
+        padded_tail_size(uninit_offset(tail) + tail.size(), uninit_alignment(tail)) - uninit_offset(tail) - tail.size(), zero);
+
+lem open_allocation_header<T: ?Sized>(id: std::alloc::alloc_id_t, p: *ArcInner<T>, tail: std::alloc::Layout, layout: std::alloc::Layout, zero: bool)
+    req fits_inner_layout(tail, layout) == true &*& id.lft == 'static &*&
+        2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>() <= uninit_offset(tail) &*&
+        &(*p).strong as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0 &*&
+        &(*p).weak as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0 &*&
+        allocation_bytes(id, strip_pointer_metadata(p as pointer) as *u8, uninit_offset(tail), zero) &*&
+        allocation_bytes(id, ((strip_pointer_metadata(p as pointer) as *u8) + uninit_offset(tail)) + tail.size(), layout.size() - uninit_offset(tail) - tail.size(), zero);
+    ens (*p).strong |-?-> _ &*& (*p).weak |-?-> _ &*& allocation_gaps(id, p as pointer, tail, zero);
+{
+    let base = strip_pointer_metadata(p as pointer) as *u8;
+    let word = std::mem::size_of::<std::sync::atomic::AtomicUsize>();
+    close arc_weak_projection::<T>()(p, &(*p).weak);
+    std::arc_weak_field_offset::<ArcInner<T>>(p, &(*p).weak);
+    split_allocation_bytes(id, base, uninit_offset(tail), word, zero);
+    split_allocation_bytes(id, base + word, uninit_offset(tail) - word, word, zero);
+    open_header_word(id, p, false, zero);
+    open_header_word(id, p, true, zero);
+    close allocation_gaps(id, p as pointer, tail, zero);
+}
+
+lem project_allocation_tail<T: ?Sized>(inner: *ArcInner<T>, tail: std::alloc::Layout, id: std::alloc::alloc_id_t, zero: bool)
+    req allocation_tail(id, inner as pointer, tail, zero) &*& std::mem::align_of_val(&(*inner).data) == tail.align();
+    ens allocation_bytes(id, &(*inner).data as *u8, tail.size(), zero);
+{
+    let data = &(*inner).data;
+    close arc_tail::<T>()(inner, typeid(T), data as pointer);
+    close arc_prefix_layout::<T>()(std::alloc::Layout::new::<ArcInner<()>>());
+    std::arc_offset_tail_cast::<ArcInner<T>, T>(inner, data, std::alloc::Layout::new::<ArcInner<()>>(), uninit_offset(tail));
+    open allocation_tail(id, inner as pointer, tail, zero);
+    open allocation_bytes(id, strip_pointer_metadata(inner as pointer) as *u8 + uninit_offset(tail), tail.size(), zero);
+    close allocation_bytes(id, data as *u8, tail.size(), zero);
+}
+
+lem split_allocation_tail(id: std::alloc::alloc_id_t, base: *u8, tail: std::alloc::Layout, layout: std::alloc::Layout, zero: bool)
+    req fits_inner_layout(tail, layout) == true &*& allocation_bytes(id, base, layout.size(), zero);
+    ens allocation_bytes(id, base, uninit_offset(tail), zero) &*& allocation_bytes(id, base + uninit_offset(tail), tail.size(), zero) &*&
+        allocation_bytes(id, (base + uninit_offset(tail)) + tail.size(), layout.size() - uninit_offset(tail) - tail.size(), zero);
+{
+    allocation_tail_bounds(tail, layout);
+    let offset = uninit_offset(tail);
+    split_allocation_bytes(id, base, layout.size(), offset, zero);
+    split_allocation_bytes(id, base + offset, layout.size() - offset, tail.size(), zero);
+}
+
+lem_type receive_allocation<T: ?Sized>(t: thread_id_t, plan: init_plan<pred(*ArcInner<T>)>) =
+    lem(layout: std::alloc::Layout, p: std::ptr::NonNull<[u8]>);
+    req [_](plan.evidence)() &*& (plan.callback.after)(t, plan.state, std_tuple_1_::<std::alloc::Layout>{0:layout}, std::result::Result::Ok(p));
+    ens (plan.allocated)() &*& std::alloc::alloc_block_in(plan.id, p.as_ptr() as *u8, layout) &*&
+        allocation_bytes(plan.id, p.as_ptr() as *u8, layout.size(), plan.zeroed);
+
+lem_type begin_allocation<T: ?Sized>(t: thread_id_t, tail: std::alloc::Layout, plan: init_plan<pred(*ArcInner<T>)>) = lem(layout: std::alloc::Layout);
+    req (plan.ready)() &*& fits_inner_layout(tail, layout) == true;
+    ens (plan.callback.before)(t, plan.state, std_tuple_1_::<std::alloc::Layout>{0:layout});
+
+pred_ctor allocation_evidence()() = true;
+pred_ctor no_allocation_state()() = true;
+
+fix is_global_allocation<T>(plan: init_plan<pred(*ArcInner<T>)>) -> bool {
+    plan.id == std::alloc::Global_alloc_id && plan.callback.after == global_allocated(plan.zeroed) && plan.allocated == no_allocation_state()
+}
+
+pred allocation_receiver<T>(t: thread_id_t, plan: init_plan<pred(*ArcInner<T>)>) =
+    if is_global_allocation(plan) { true } else { [_]is_receive_allocation::<T>(_, t, plan) };
+
+lem install_allocation_receiver<T: ?Sized>(t: thread_id_t, plan: init_plan<pred(*ArcInner<T>)>)
+    nonghost_callers_only
+    req allocation_receiver(t, plan);
+    ens [_]is_receive_allocation::<T>(_, t, plan);
+{
+    open allocation_receiver(t, plan);
+    if is_global_allocation(plan) {
+        produce_lem_ptr_chunk receive_allocation<T>(t, plan)(layout, p) {
+            open global_allocated(plan.zeroed)(t, plan.state, std_tuple_1_::<std::alloc::Layout>{0:layout}, std::result::Result::Ok(p));
+            open exists::<option<AllocationResult>>(some(std::result::Result::Ok(p)));
+            close allocation_bytes(plan.id, p.as_ptr() as *u8, layout.size(), plan.zeroed);
+            close no_allocation_state()();
+        };
+        leak is_receive_allocation::<T>(_, t, plan);
+    }
+}
+
+type CastCallback<T> = std::ops::once_contract<PointerArgs, *ArcInner<T>>;
+fix callable_signature<F>(f: F) -> pred(*_, *_, i32) { (<F>.verifast_fn_once)(f) }
+
+inductive length_loan = LengthLoan(addr:*usize,fraction:real,count:usize);
+inductive projection<C> = Projection(cast: C, state: i32, metadata: pointer_metadata, captured: pred(), evidence: pred(), length_loan: option<length_loan>);
+fix with_metadata(base: *u8, m: pointer_metadata) -> pointer {
+    pointer_ctor((base as pointer).provenance, (base as pointer).address, m)
+}
+lem_type start_projection<T: ?Sized>(t: thread_id_t, tail: std::alloc::Layout, proj: projection<CastCallback<T>>) =
+    lem(base: *u8, p: *ArcInner<T>);
+    req p as pointer == with_metadata(base, proj.metadata) &*& [_](proj.evidence)() &*& (proj.captured)() &*& match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) };
+    ens [_](proj.evidence)() &*& (proj.cast.before)(t, proj.state, std_tuple_1_::<*u8>{0:base}) &*&
+        std::mem::size_of_val(&(*p).data) == tail.size() &*& std::mem::align_of_val(&(*p).data) == tail.align();
+lem_type end_projection<T: ?Sized>(t: thread_id_t, proj: projection<CastCallback<T>>, restored: pred()) = lem(base: *u8, p: *ArcInner<T>);
+    req [_](proj.evidence)() &*& (proj.cast.after)(t, proj.state, std_tuple_1_::<*u8>{0:base}, p);
+    ens p as pointer == with_metadata(base, proj.metadata) &*& restored() &*& match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) };
+
+pred cast_argument<F,T>(t: thread_id_t, f: F, base: *u8, expected: *ArcInner<T>, restored: pred(), proj: projection<CastCallback<T>>) =
+    callable_signature(f) == std::ops::once_signature::<PointerArgs, *ArcInner<T>>(proj.cast) &*& proj.cast.unwound == none &*&
+    (proj.cast.before)(t, proj.state, std_tuple_1_::<*u8>{0:base}) &*&
+    [_](proj.evidence)() &*& expected as pointer == with_metadata(base, proj.metadata) &*& [_]is_end_projection::<T>(_, t, proj, restored);
+
+pred_ctor allocated_header<T>(id: std::alloc::alloc_id_t, tail: std::alloc::Layout, m: pointer_metadata)(p: *ArcInner<T>) =
+    std::alloc::alloc_block_in(id, strip_pointer_metadata(p as pointer) as *u8, ?layout) &*& 0 < layout.size() &*& fits_inner_layout(tail, layout) == true &*&
+    [_]std::alloc::arc_layout(p, layout) &*& p as usize != 0 &*& pointer_within_limits(p) == true &*& pointer_within_limits(&(*p).data) == true &*&
+    (p as pointer).metadata == m &*& std::mem::size_of_val(p) == layout.size() &*&
+    &(*p).data as usize == p as usize + uninit_offset(tail) &*& &(*p).data as usize % tail.align() == 0;
+
+lem prepare_header_projection<T: ?Sized, G>(t: thread_id_t, g: G, tail: std::alloc::Layout, layout: std::alloc::Layout,
+        ptr: std::ptr::NonNull<[u8]>, proj: projection<CastCallback<T>>, plan: init_plan<pred(*ArcInner<T>)>)
+    nonghost_callers_only
+    req fits_inner_layout(tail, layout) == true &*& std::alloc::alloc_block_in(plan.id, ptr.as_ptr() as *u8, layout) &*&
+        callable_signature(g) == std::ops::once_signature::<PointerArgs, *ArcInner<T>>(proj.cast) &*& proj.cast.unwound == none &*&
+        plan.storage == allocated_header::<T>(plan.id, tail, proj.metadata) &*&
+        [_](proj.evidence)() &*& (proj.cast.before)(t, proj.state, std_tuple_1_::<*u8>{0:ptr.as_non_null_ptr().as_ptr()}) &*&
+        std::mem::size_of_val(&(*(with_metadata(ptr.as_non_null_ptr().as_ptr(), proj.metadata) as *ArcInner<T>)).data) == tail.size() &*&
+        std::mem::align_of_val(&(*(with_metadata(ptr.as_non_null_ptr().as_ptr(), proj.metadata) as *ArcInner<T>)).data) == tail.align() &*& [_]is_end_projection::<T>(?end, t, proj, plan.restored);
+    ens exists::<*ArcInner<T>>(?p) &*& strip_pointer_metadata(p as pointer) as *u8 == ptr.as_ptr() as *u8 &*&
+        std::mem::align_of_val(&(*p).data) == tail.align() &*& std::mem::size_of_val(&(*p).data) == tail.size() &*&
+        (plan.storage)(p) &*& (p as pointer).metadata == proj.metadata &*& p as usize != 0 &*& pointer_within_limits(p) == true &*&
+        cast_argument(t, g, ptr.as_non_null_ptr().as_ptr(), p, plan.restored, proj) &*&
+        pointer_within_limits(&(*p).strong) == true &*& pointer_within_limits(&(*p).weak) == true &*&
+        2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>() <= uninit_offset(tail) &*&
+        &(*p).strong as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0 &*&
+        &(*p).weak as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0 &*& [_]std::alloc::arc_layout(p, layout);
+{
+    let base = ptr.as_non_null_ptr().as_ptr();
+    let p = with_metadata(base, proj.metadata) as *ArcInner<T>;
+    let data = &(*p).data;
+    let prefix = std::alloc::Layout::new::<ArcInner<()>>();
+    close arc_prefix_layout::<T>()(prefix);
+    std::arc_prefix_extent::<ArcInner<T>>(prefix);
+    allocation_tail_bounds(tail, layout);
+    close arc_prefix_layout::<T>()(prefix);
+    close arc_words::<T>()(p, &(*p).strong, &(*p).weak);
+    close arc_tail::<T>()(p, typeid(T), data as pointer);
+    std::arc_allocated_geometry::<ArcInner<T>, T>(p, data, prefix, tail, &(*p).strong, &(*p).weak);
+    close allocated_header::<T>(plan.id, tail, proj.metadata)(p);
+    close cast_argument(t, g, base, p, plan.restored, proj);
+    close exists(p);
+}
+
+fix global_plan<T>(tail: std::alloc::Layout, zero: bool, m: pointer_metadata, restored: pred()) -> init_plan<pred(*ArcInner<T>)> {
+    InitPlan(std::ops::OnceContract(allocator_ready(), global_allocated(zero), some(allocator_unwound())), 0,
+        std::alloc::Global_alloc_id, zero, allocation_evidence(), no_allocation_state(), no_allocation_state(), allocated_header::<T>(std::alloc::Global_alloc_id, tail, m),
+        restored, allocator_unwound())
+}
+
+lem setup_global<T: ?Sized>(t: thread_id_t, tail: std::alloc::Layout, zero: bool, m: pointer_metadata, restored: pred())
+    nonghost_callers_only
+    req true;
+    ens exists::<init_plan<pred(*ArcInner<T>)>>(global_plan::<T>(tail, zero, m, restored)) &*&
+        [_]allocation_evidence()() &*& allocation_receiver(t, global_plan::<T>(tail, zero, m, restored)) &*& no_allocation_state()() &*&
+        [_]is_begin_allocation::<T>(_, t, tail, global_plan::<T>(tail, zero, m, restored)) &*& std::alloc::Global_alloc_id.lft == 'static;
+{
+    close allocation_evidence()();
+    leak allocation_evidence()();
+    let plan = global_plan::<T>(tail, zero, m, restored);
+    std::alloc::produce_Allocator_Global(t);
+    std::alloc::Allocator_inv::<std::alloc::Global>();
+    leak std::alloc::Allocator::<std::alloc::Global>(_, _, _);
+    produce_lem_ptr_chunk begin_allocation<T>(t, tail, plan)(layout) {
+        open no_allocation_state()();
+        close allocator_ready()(t, 0, std_tuple_1_::<std::alloc::Layout>{0:layout});
+    };
+    leak is_begin_allocation::<T>(_, t, tail, plan);
+    close no_allocation_state()();
+    close allocation_receiver(t, plan);
+    close exists(plan);
+}
+
+
+pred_ctor ref_evidence<A>(t:thread_id_t,p:*A,id:std::alloc::alloc_id_t,k:lifetime_t,q:real,state:i32)() =
+    [_]ghost_cell::<AllocationCall>(state,pair(id,pair(k,q))) &*& [_]std::alloc::Allocator_share(k,t,p,id) &*& [_]frac_borrow(k,ref_initialized_(p));
+pred_ctor live_ref<A>(t:thread_id_t,p:*A,id:std::alloc::alloc_id_t,k:lifetime_t,q:real,state:i32)() =
+    [_]ref_evidence::<A>(t,p,id,k,q,state)() &*& [q]lifetime_token(k);
+pred_ctor live_receiver(k:lifetime_t,q:real)() = [q]lifetime_token(k);
+fix ref_plan<T,A>(t:thread_id_t,p:*A,id:std::alloc::alloc_id_t,k:lifetime_t,q:real,state:i32,tail:std::alloc::Layout,zero:bool,m:pointer_metadata) -> init_plan<pred(*ArcInner<T>)> {
+    InitPlan(std::ops::OnceContract(ref_ready::<A>(p),ref_allocated::<A>(p,zero),some(ref_unwound::<A>(p))),state,id,zero,ref_evidence::<A>(t,p,id,k,q,state),
+        live_ref::<A>(t,p,id,k,q,state),live_receiver(k,q),allocated_header::<T>(id,tail,m),no_allocation_state(),ref_unwound::<A>(p))
+}
+lem setup_receiver<T:?Sized,A>(t:thread_id_t,p:*A,id:std::alloc::alloc_id_t,k:lifetime_t,q:real,tail:std::alloc::Layout,zero:bool,m:pointer_metadata)
+    nonghost_callers_only
+    req [_]std::alloc::Allocator_share(k,t,p,id) &*& [_]frac_borrow(k,ref_initialized_(p)) &*& [q]lifetime_token(k) &*& id.lft == 'static;
+    ens exists::<init_plan<pred(*ArcInner<T>)>>(?plan) &*& plan == ref_plan::<T,A>(t,p,id,k,q,plan.state,tail,zero,m) &*&
+        [_]ghost_cell::<AllocationCall>(plan.state,pair(id,pair(k,q))) &*& [_](plan.evidence)() &*& (plan.ready)() &*& allocation_receiver(t,plan) &*&
+        [_]is_begin_allocation::<T>(_,t,tail,plan);
+{
+    let state = create_ghost_cell(pair(id,pair(k,q)));
+    leak ghost_cell::<AllocationCall>(state,pair(id,pair(k,q)));
+    let plan = ref_plan::<T,A>(t,p,id,k,q,state,tail,zero,m);
+    close ref_evidence::<A>(t,p,id,k,q,state)();
+    leak ref_evidence::<A>(t,p,id,k,q,state)();
+    produce_lem_ptr_chunk begin_allocation<T>(t,tail,plan)(l) {
+        open live_ref::<A>(t,p,id,k,q,state)();
+        open [_]ref_evidence::<A>(t,p,id,k,q,state)();
+        close ref_ready::<A>(p)(t,state,std_tuple_1_::<std::alloc::Layout>{0:l});
+    };
+    leak is_begin_allocation::<T>(_,t,tail,plan);
+    if !is_global_allocation(plan) {
+        produce_lem_ptr_chunk receive_allocation<T>(t,plan)(l,r) {
+            open [_]ref_evidence::<A>(t,p,id,k,q,state)();
+            open ref_allocated::<A>(p,zero)(t,state,std_tuple_1_::<std::alloc::Layout>{0:l},std::result::Result::Ok(r));
+            open exists::<option<AllocationResult>>(some(std::result::Result::Ok(r)));
+            close allocation_bytes(id,r.as_ptr() as *u8,l.size(),zero);
+            close live_receiver(k,q)();
+        };
+        leak is_receive_allocation::<T>(_,t,plan);
+    }
+    close allocation_receiver(t,plan);
+    close live_ref::<A>(t,p,id,k,q,state)();
+    close exists(plan);
+}
+
+
+inductive allocator_loan<A> = AllocatorLoan(t:thread_id_t,source:*A,tag:*A,value:A,id:std::alloc::alloc_id_t,k:lifetime_t,tag_fraction:real);
+pred_ctor allocator_recovery<A>(h:allocator_loan<A>,state:i32)() = [_]ghost_cell::<AllocationCall>(state,pair(h.id,pair(h.k,1/4))) &*& allocator_frame::<A>(h)();
+pred_ctor allocator_frame<A>(h:allocator_loan<A>)() =
+    borrow_end_token(h.k,std::alloc::arc_allocator_field::<A>(h.t,h.source,h.value,h.id,1/4)) &*&
+    close_frac_borrow_token(h.tag_fraction,ref_initialized_(h.tag),1/2,h.k) &*& [1/4]lifetime_token(h.k);
+lem close_allocator_loan<A>(h:allocator_loan<A>)
+    req atomic_mask(MaskTop) &*& allocator_frame::<A>(h)() &*& [h.tag_fraction]ref_initialized(h.tag) &*& [1/4]lifetime_token(h.k);
+    ens atomic_mask(MaskTop) &*& [1/4](*h.source |-> h.value) &*& std::alloc::Allocator(h.t,h.value,h.id);
+{
+    open allocator_frame::<A>(h)();
+    close [h.tag_fraction]ref_initialized_::<A>(h.tag)();
+    close_frac_borrow_m(h.tag_fraction,ref_initialized_(h.tag));
+    end_lifetime_m(h.k);
+    borrow_end_m(h.k,std::alloc::arc_allocator_field::<A>(h.t,h.source,h.value,h.id,1/4));
+    open std::alloc::arc_allocator_field::<A>(h.t,h.source,h.value,h.id,1/4)();
+}
+
+lem arm_allocator_loan<T:?Sized,A>(h:allocator_loan<A>,overflow:bool,zero:bool,state:i32)
+    nonghost_callers_only
+    req [_]ghost_cell::<AllocationCall>(state,pair(h.id,pair(h.k,1/4)));
+    ens std::mem::verifast::is_close_allocator_scope::<A>(_,h.source,h.value,1/4,h.tag,h.tag_fraction,
+            std::mem::verifast::AllocationCleanup(h.t,state,overflow,live_ref::<A>(h.t,h.tag,h.id,h.k,1/4,state),
+                ref_unwound::<A>(h.tag),ref_allocated::<A>(h.tag,zero)),allocator_recovery::<A>(h,state));
+{
+    let c=std::mem::verifast::AllocationCleanup(h.t,state,overflow,live_ref::<A>(h.t,h.tag,h.id,h.k,1/4,state),
+                ref_unwound::<A>(h.tag),ref_allocated::<A>(h.tag,zero));
+    produce_lem_ptr_chunk std::mem::verifast::close_allocator_scope<A>(h.source,h.value,1/4,h.tag,h.tag_fraction,c,allocator_recovery::<A>(h,state))() {
+        open allocator_recovery::<A>(h,state)();
+        if c.overflow { open live_ref::<A>(h.t,h.tag,h.id,h.k,1/4,state)(); }
+        else {
+            open exists::<option<AllocationResult>>(?out);
+            match out {
+                none => {open ref_unwound::<A>(h.tag)(h.t,state,?args); open exists::<option<AllocationResult>>(none);}
+                some(r) => {
+                    open ref_allocated::<A>(h.tag,zero)(h.t,state,?args,r);
+                    open exists::<option<AllocationResult>>(some(r));
+                }
+            }
+        }
+        close_allocator_loan::<A>(h);
+        std::alloc::Allocator_to_own::<A>(h.value);
+    };
+}
+
+lem prepare_local_allocator<T:?Sized,A>(t:thread_id_t,source:*A,v:A,tail:std::alloc::Layout,zero:bool,m:pointer_metadata,overflow:bool) -> allocator_loan<A>
+    nonghost_callers_only
+    req [1/2](*source |-> v) &*& <A>.own(t,v);
+    ens result.t == t &*& result.source == source &*& result.value == v &*& [1/4](*source |-> v) &*& result.id.lft == 'static &*&
+        ref_precreated_token(source,result.tag) &*& [result.tag_fraction]ref_initialized(result.tag) &*&
+        exists::<init_plan<pred(*ArcInner<T>)>>(?plan) &*& plan == ref_plan::<T,A>(t,result.tag,result.id,result.k,1/4,plan.state,tail,zero,m) &*&
+        [_]ghost_cell::<AllocationCall>(plan.state,pair(result.id,pair(result.k,1/4))) &*& [_](plan.evidence)() &*& (plan.ready)() &*&
+        allocation_receiver(t,plan) &*& [_]is_begin_allocation::<T>(_,t,tail,plan) &*& allocator_recovery::<A>(result,plan.state)() &*&
+        std::mem::verifast::is_close_allocator_scope::<A>(_,source,v,1/4,result.tag,result.tag_fraction,
+            std::mem::verifast::AllocationCleanup(t,plan.state,overflow,plan.ready,plan.interrupted,plan.callback.after),allocator_recovery::<A>(result,plan.state));
+{
+    std::alloc::open_Allocator_own::<A>(v);
+    assert [?f](*source |-> ?a);
+    assert std::alloc::Allocator::<A>(t,a,?id);
+    std::alloc::Allocator_inv::<A>();
+    let k = begin_lifetime();
+    close std::alloc::arc_allocator_field::<A>(t,source,a,id,f/2)();
+    borrow(k,std::alloc::arc_allocator_field::<A>(t,source,a,id,f/2));
+    std::alloc::arc_share_allocator_field(k,t,source,a,id,f/2);
+    let tag=precreate_ref(source);
+    std::alloc::init_ref_Allocator_share(k,t,tag);
+    let q0=open_frac_borrow(k,ref_initialized_(tag),1/2);
+    open [q0]ref_initialized_::<A>(tag)();
+    setup_receiver::<T,A>(t,tag,id,k,1/4,tail,zero,m);
+    let h=AllocatorLoan(t,source,tag,a,id,k,q0);
+    close allocator_frame::<A>(h)();
+    assert [_]ghost_cell::<AllocationCall>(?state,pair(id,pair(k,1/4)));
+    close allocator_recovery::<A>(h,state)();
+    arm_allocator_loan::<T,A>(h,overflow,zero,state);
+    return h;
+}
+
+pred_ctor close_loan_input<A>(h:allocator_loan<A>,state:i32)() =
+    allocator_recovery::<A>(h,state)() &*& [h.tag_fraction]ref_initialized(h.tag) &*& live_receiver(h.k,1/4)();
+pred_ctor closed_loan<A>(h:allocator_loan<A>)() =
+    [1/4](*h.source |-> h.value) &*& std::alloc::Allocator(h.t,h.value,h.id);
+lem finish_allocator_loan<A>(h:allocator_loan<A>,state:i32)
+    nonghost_callers_only
+    req std::mem::verifast::is_close_allocator_scope::<A>(_,h.source,h.value,1/4,h.tag,h.tag_fraction,_,allocator_recovery::<A>(h,state)) &*&
+        allocator_recovery::<A>(h,state)() &*& [h.tag_fraction]ref_initialized(h.tag) &*& live_receiver(h.k,1/4)();
+    ens [1/4](*h.source |-> h.value) &*& std::alloc::Allocator(h.t,h.value,h.id);
+{
+    leak std::mem::verifast::is_close_allocator_scope::<A>(_,h.source,h.value,1/4,h.tag,h.tag_fraction,_,allocator_recovery::<A>(h,state));
+    let pre=close_loan_input::<A>(h,state);
+    let post=closed_loan::<A>(h);
+    produce_lem_ptr_chunk atomic_block(pre,post)() {
+        open close_loan_input::<A>(h,state)();
+        open allocator_recovery::<A>(h,state)();
+        open live_receiver(h.k,1/4)();
+        close_allocator_loan::<A>(h);
+        close closed_loan::<A>(h)();
+    } {
+        close close_loan_input::<A>(h,state)();
+        perform_atomically();
+        open closed_loan::<A>(h)();
+    }
+}
+
+pred_ctor sized_evidence()() = true;
+fix sized_projection<E>() -> projection<CastCallback<std::mem::MaybeUninit<E>>> {
+    Projection(std::ops::cast_contract::<u8,ArcInner<std::mem::MaybeUninit<E>>>(), 0, pointer_metadata_none, no_allocation_state(), sized_evidence(), none)
+}
+
+
+fix source_metadata<T>(source:*T) -> pointer_metadata { pointer_cast(typeid(*T),typeid(*ArcInner<T>),source as pointer).metadata }
+pred_ctor source_evidence<T>(t:thread_id_t,p:*T,k:lifetime_t)() =
+    [_](<T>.share)(k,t,p) &*&
+    std::alloc::Layout::for_value(p).size() == std::mem::size_of_val(p) &*& std::alloc::Layout::for_value(p).align() == std::mem::align_of_val(p);
+lem setup_dst_projection<T:?Sized>(t:thread_id_t,source:*T,k:lifetime_t)
+    nonghost_callers_only
+    req [_](<T>.share)(k,t,source) &*&
+        std::alloc::Layout::for_value(source).size() == std::mem::size_of_val(source) &*& std::alloc::Layout::for_value(source).align() == std::mem::align_of_val(source);
+    ens exists::<projection<CastCallback<T>>>(?proj) &*& proj.cast == std::ops::OnceContract(meta_input::<T>(source),meta_output::<T>(source),none) &*&
+        proj.metadata == source_metadata::<T>(source) &*& proj.length_loan == none &*& proj.captured == no_allocation_state() &*&
+        [_](proj.evidence)() &*& (proj.captured)() &*& [_]is_start_projection::<T>(_,t,std::alloc::Layout::for_value(source),proj) &*& [_]is_end_projection::<T>(_,t,proj,no_allocation_state());
+{
+    let state=0;
+    let proj=Projection(std::ops::OnceContract(meta_input::<T>(source),meta_output::<T>(source),none),state,source_metadata::<T>(source),no_allocation_state(),source_evidence::<T>(t,source,k),none);
+    produce_lem_ptr_chunk start_projection<T>(t,std::alloc::Layout::for_value(source),proj)(base,p) {
+        open [_]source_evidence::<T>(t,source,k)();
+        open no_allocation_state()();
+        close meta_input::<T>(source)(t,state,std_tuple_1_::<*u8>{0:base});
+        close arc_tail::<T>()(p,typeid(T),&(*p).data as pointer);
+        std::arc_dst_tail_layout::<ArcInner<T>,T>(p,&(*p).data,source);
+    };
+    leak is_start_projection::<T>(_,t,std::alloc::Layout::for_value(source),proj);
+    produce_lem_ptr_chunk end_projection<T>(t,proj,no_allocation_state())(base,p) {
+        open [_]source_evidence::<T>(t,source,k)();
+        open meta_output::<T>(source)(t,state,std_tuple_1_::<*u8>{0:base},p);
+        close no_allocation_state()();
+    };
+    leak is_end_projection::<T>(_,t,proj,no_allocation_state());
+    close source_evidence::<T>(t,source,k)();
+    leak source_evidence::<T>(t,source,k)();
+    close no_allocation_state()();
+    close exists(proj);
+}
+
+lem setup_sized_projection<E>(t: thread_id_t)
+    nonghost_callers_only
+    req true;
+    ens exists::<projection<CastCallback<std::mem::MaybeUninit<E>>>>(sized_projection::<E>()) &*& [_]sized_evidence()() &*& no_allocation_state()() &*&
+        [_]is_start_projection::<std::mem::MaybeUninit<E>>(_, t, std::alloc::Layout::new::<E>(), sized_projection::<E>()) &*&
+        [_]is_end_projection::<std::mem::MaybeUninit<E>>(_, t, sized_projection::<E>(), no_allocation_state());
+{
+    let proj = sized_projection::<E>();
+    let tail = std::alloc::Layout::new::<E>();
+    produce_lem_ptr_chunk start_projection<std::mem::MaybeUninit<E>>(t, tail, proj)(base, p) {
+        open no_allocation_state()();
+        close arc_tail::<std::mem::MaybeUninit<E>>()(p, typeid(std::mem::MaybeUninit<E>), &(*p).data as pointer);
+        close arc_prefix_layout::<std::mem::MaybeUninit<E>>()(std::alloc::Layout::new::<ArcInner<()>>());
+        std::arc_sized_slot_layout::<ArcInner<std::mem::MaybeUninit<E>>,E>(p, &(*p).data, std::alloc::Layout::new::<ArcInner<()>>());
+        close std::ops::cast_input::<u8,ArcInner<std::mem::MaybeUninit<E>>>()(t, 0, std_tuple_1_::<*u8>{0:base});
+    };
+    leak is_start_projection::<std::mem::MaybeUninit<E>>(_, t, tail, proj);
+    produce_lem_ptr_chunk end_projection<std::mem::MaybeUninit<E>>(t, proj, no_allocation_state())(base, p) {
+        open std::ops::cast_output::<u8,ArcInner<std::mem::MaybeUninit<E>>>()(t, 0, std_tuple_1_::<*u8>{0:base}, p);
+        close no_allocation_state()();
+    };
+    leak is_end_projection::<std::mem::MaybeUninit<E>>(_, t, proj, no_allocation_state());
+    close sized_evidence()();
+    leak sized_evidence()();
+    close exists(proj);
+    close no_allocation_state()();
+}
+
+lem open_byte_storage(id: std::alloc::alloc_id_t, p: *u8, n: usize, zero: bool)
+    req id.lft == 'static &*& allocation_bytes(id, p, n, zero);
+    ens p[..n] |-?-> _;
+{
+    open allocation_bytes(id,p,n,zero);
+    if zero { array_at_lft_to_array_at_lft_(p); }
+    produce_lifetime_token_static();
+    assert [?q]lifetime_token('static);
+    open_array_at_lft_(p,q);
+    leak close_array_at_lft_token(_,_,_,_,_);
+}
+
+lem assemble_padding<T: ?Sized>(id: std::alloc::alloc_id_t, p: *ArcInner<T>, tail: std::alloc::Layout, zero: bool)
+    req id.lft == 'static &*& allocation_gaps(id, p as pointer, tail, zero) &*&
+        &(*p).data as usize == p as usize + uninit_offset(tail) &*&
+        std::mem::size_of_val(&(*p).data) == tail.size() &*& std::mem::size_of_val(p) == padded_tail_size(uninit_offset(tail) + tail.size(), uninit_alignment(tail));
+    ens struct_ArcInner_padding::<T>(p);
+{
+    open allocation_gaps(id, p as pointer, tail, zero);
+    let base = strip_pointer_metadata(p as pointer) as *u8;
+    let prefix = 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>();
+    let offset = uninit_offset(tail);
+    open_byte_storage(id, base + prefix, offset - prefix, zero);
+    open_byte_storage(id, (base + offset) + tail.size(), std::mem::size_of_val(p) - offset - tail.size(), zero);
+    let data = &(*p).data;
+    close arc_tail::<T>()(p, typeid(T), data as pointer);
+    std::arc_allocated_padding::<ArcInner<T>,T>(p, data, offset);
+    open header_padding::<T>(p)();
+}
+
+lem publish_slot<E,A>(t: thread_id_t, r: Arc<std::mem::MaybeUninit<E>,A>, id: std::alloc::alloc_id_t, zero: bool)
+    nonghost_callers_only
+    req std::alloc::Allocator(t, r.alloc, id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<E>>>>.own(t,r.ptr) &*&
+        allocated_header::<std::mem::MaybeUninit<E>>(id, std::alloc::Layout::new::<E>(), pointer_metadata_none)(r.ptr.as_ptr()) &*&
+        allocation_bytes(id, &(*r.ptr.as_ptr()).data as *u8, std::mem::size_of::<E>(), zero) &*&
+        allocation_gaps(id, r.ptr.as_ptr() as pointer, std::alloc::Layout::new::<E>(), zero) &*&
+        (*r.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*r.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w);
+    ens <Arc<std::mem::MaybeUninit<E>,A>>.own(t,r);
+{
+    let p = r.ptr.as_ptr();
+    let data = &(*p).data;
+    let tail = std::alloc::Layout::new::<E>();
+    open allocated_header::<std::mem::MaybeUninit<E>>(id, tail, pointer_metadata_none)(p);
+    assert std::alloc::alloc_block_in(id, strip_pointer_metadata(p as pointer) as *u8, ?layout);
+    std::alloc::Layout_from_size_align_Layout_size_Layout_align(layout);
+    assert layout == std::alloc::arc_record_layout(std::alloc::Layout::new::<ArcInner<()>>(),tail);
+    std::ptr::NonNull_Sized_as_ptr(r.ptr);
+    std::alloc::Allocator_inv::<A>();
+    close arc_tail::<std::mem::MaybeUninit<E>>()(p, typeid(std::mem::MaybeUninit<E>), data as pointer);
+    close arc_prefix_layout::<std::mem::MaybeUninit<E>>()(std::alloc::Layout::new::<ArcInner<()>>());
+    std::arc_sized_slot_layout::<ArcInner<std::mem::MaybeUninit<E>>,E>(p, data, std::alloc::Layout::new::<ArcInner<()>>());
+    assemble_padding(id,p,tail,zero);
+    open_byte_storage(id,data as *u8,tail.size(),zero);
+    from_u8s_::<E>(data as *E);
+    std::mem::close_MaybeUninit_::<E>(data);
+    std::mem::arc_own_slot(t, data);
+    close_points_to(p);
+    leak <std::sync::atomic::AtomicUsize>.own(t, s);
+    leak <std::sync::atomic::AtomicUsize>.own(t, w);
+    leak <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<E>>>>.own(t,r.ptr);
+    let h = publish_heap_box_in(t,r,id);
+    into_arc_owner(t,r,h);
+}
+
+lem own_slot_array<E>(t: thread_id_t, p: *std::mem::MaybeUninit<E>, vs: list<std::mem::MaybeUninit<E>>)
+    req p[..length(vs)] |-> vs;
+    ens p[..length(vs)] |-> vs &*& foreach(vs, own::<std::mem::MaybeUninit<E>>(t));
+{
+    open array(p,length(vs),vs);
+    match vs {
+        nil => {}
+        cons(x,xs) => {
+            std::mem::arc_own_slot(t,p);
+            own_slot_array(t,p+1,xs);
+            close own::<std::mem::MaybeUninit<E>>(t)(x);
+        }
+    }
+    close foreach(vs,own::<std::mem::MaybeUninit<E>>(t));
+    close array(p,length(vs),vs);
+}
+
+lem fresh_private_header<T: ?Sized>(t: thread_id_t, p: *ArcInner<T>)
+    nonghost_callers_only
+    req std::alloc::alloc_block_in(?id, strip_pointer_metadata(p as pointer) as *u8, ?layout) &*&
+        std::mem::size_of_val(p) == layout.size() &*& 0 < layout.size() &*& [_]std::alloc::arc_layout(p,layout) &*& p as usize != 0 &*& pointer_within_limits(p) == true &*&
+        pointer_within_limits(&(*p).data) == true &*& struct_ArcInner_padding::<T>(p) &*&
+        (*p).strong |-> ?strong &*& strong.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,strong) &*&
+        (*p).weak |-> ?weak &*& weak.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,weak);
+    ens unique_heap_header::<T>(p, &(*p).strong, &(*p).weak) &*& allocation_descriptor(p as pointer) == pair(id,layout);
+{
+    let sp = &(*p).strong;
+    let wp = &(*p).weak;
+    let data = &(*p).data;
+    leak <std::sync::atomic::AtomicUsize>.own(t,strong);
+    leak <std::sync::atomic::AtomicUsize>.own(t,weak);
+    points_to_limits(sp);
+    points_to_limits(wp);
+    std::sync::atomic::initialize_word(sp, create_ghost_cell(true));
+    close std::sync::atomic::word_at(sp,1,nil,True,nil);
+    close exists::<list<std::sync::atomic::publication>>(nil);
+    close exists::<pred()>(True);
+    close std::sync::atomic::word(sp,1,nil);
+    std::sync::atomic::initialize_word(wp, create_ghost_cell(true));
+    close std::sync::atomic::word_at(wp,1,nil,True,nil);
+    close exists::<list<std::sync::atomic::publication>>(nil);
+    close exists::<pred()>(True);
+    close std::sync::atomic::word(wp,1,nil);
+    std::alloc::arc_block_in_not_static(strip_pointer_metadata(p as pointer) as *u8);
+    let pad = raw_header_padding::<T>(p);
+    close header_padding::<T>(p)();
+    close arc_tail::<T>()(p,typeid(T),data as pointer);
+    std::arc_padding_bytes::<ArcInner<T>,T>(p,data,true,1);
+    produce_lem_ptr_chunk pack_header_bytes(p as pointer,sp,wp,std::cell_bytes::<T>(data),pad)() {
+        std::sync::atomic::retire_word(sp);
+        std::sync::atomic::retire_word(wp);
+        open std::vacant_bytes(data as pointer,std::mem::size_of_val(data))();
+        close arc_tail::<T>()(p,typeid(T),data as pointer);
+        close arc_words::<T>()(p,sp,wp);
+        std::arc_join_fields::<ArcInner<T>,T>(p,data,strip_pointer_metadata(data as pointer) as *u8,sp,wp);
+    };
+    weak_field_layout(p);
+    close std::sync::atomic::abort_window(sp,0);
+    close std::sync::atomic::abort_window(wp,0);
+    close unique_heap_header::<T>(p,sp,wp);
+}
+
+lem publish_slice<E,A>(t: thread_id_t, r: Arc<[std::mem::MaybeUninit<E>],A>, id: std::alloc::alloc_id_t, n: usize, zero: bool)
+    nonghost_callers_only
+    req std::alloc::Allocator(t,r.alloc,id) &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<E>]>>>.own(t,r.ptr) &*&
+        0 <= n &*& n <= usize::MAX &*& std::alloc::is_valid_layout(n * std::mem::size_of::<E>(),std::mem::align_of::<E>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<E>]>(id,array_layout::<E>(n),std::ptr::slice_metadata(n))(r.ptr.as_ptr()) &*&
+        allocation_bytes(id,&(*r.ptr.as_ptr()).data as *u8,n * std::mem::size_of::<E>(),zero) &*&
+        allocation_gaps(id,r.ptr.as_ptr() as pointer,array_layout::<E>(n),zero) &*&
+        (*r.ptr.as_ptr()).strong |-> ?strong &*& strong.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,strong) &*&
+        (*r.ptr.as_ptr()).weak |-> ?weak &*& weak.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,weak);
+    ens <Arc<[std::mem::MaybeUninit<E>],A>>.own(t,r);
+{
+    let p = r.ptr.as_ptr();
+    let data = &(*p).data;
+    let sp = &(*p).strong;
+    let wp = &(*p).weak;
+    let tail = array_layout::<E>(n);
+    open allocated_header::<[std::mem::MaybeUninit<E>]>(id,tail,std::ptr::slice_metadata(n))(p);
+    std::alloc::Allocator_inv::<A>();
+    close arc_tail::<[std::mem::MaybeUninit<E>]>()(p,typeid([std::mem::MaybeUninit<E>]),data as pointer);
+    std::arc_slice_tail_layout::<ArcInner<[std::mem::MaybeUninit<E>]>,std::mem::MaybeUninit<E>>(p,data,n);
+    assemble_padding(id,p,tail,zero);
+    let raw = strip_pointer_metadata(data as pointer) as *E;
+    open allocation_bytes(id,data as *u8,n * std::mem::size_of::<E>(),zero);
+    if zero { array_at_lft_to_array_at_lft_(raw as *u8); }
+    u8s_at_lft__to_array_at_lft_::<E>(raw,n);
+    std::mem::array_at_lft__to_array_at_lft_MaybeUninit::<E>(raw);
+    produce_lifetime_token_static();
+    assert [?q]lifetime_token('static);
+    let slots = strip_pointer_metadata(data as pointer) as *std::mem::MaybeUninit<E>;
+    open_array_at_lft(slots,q);
+    leak close_array_at_lft_token(_,_,_,_,_);
+    assert slots[..n] |-> ?vs;
+    own_slot_array(t,slots,vs);
+    close slice_full_borrow_content::<std::mem::MaybeUninit<E>>(t,data)();
+    fresh_private_header::<[std::mem::MaybeUninit<E>]>(t,p);
+    close unpublished_payload::<[std::mem::MaybeUninit<E>]>(t,p as pointer,sp,wp)();
+    publish_unique_heap::<[std::mem::MaybeUninit<E>]>(t,p,sp,wp);
+    open strong_handle::<[std::mem::MaybeUninit<E>]>(p as pointer,t);
+    open exists::<header_ticket>(?h);
+    close arc_owner_context::<[std::mem::MaybeUninit<E>]>(r.ptr,h,t)();
+    close registered_arc_owner(t,r,h);
+    into_arc_owner(t,r,h);
+}
+
+fix layout_overflows(tail: std::alloc::Layout) -> bool {
+    padded_tail_size(uninit_offset(tail) + tail.size(), uninit_alignment(tail)) > isize::MAX
+}
+
+lem discard_global_failure(t: thread_id_t, tail: std::alloc::Layout, zero: bool, fallible: bool)
+    req no_allocation_state()() &*& if layout_overflows(tail) { no_allocation_state()() } else {
+        exists::<option<AllocationResult>>(?o) &*& match o {
+            none => allocator_unwound()(t,0,?a),
+            some(r) => fallible == false &*& global_allocated(zero)(t,0,?a,r) &*& match r {Result::Ok(p) => false, Result::Err(e) => true}
+        }};
+    ens true;
+{
+    open no_allocation_state()();
+    if layout_overflows(tail) { open no_allocation_state()(); } else {
+        open exists::<option<AllocationResult>>(?o);
+        match o {
+            none => {open allocator_unwound()(t,0,?a); open exists::<option<AllocationResult>>(none);}
+            some(r) => {open global_allocated(zero)(t,0,?a,r); open exists::<option<AllocationResult>>(some(r));}
+        }
+    }
+}
+
+
+lem own_new_uninit_slice_in<T,A>(t:thread_id_t,a:A,len:usize)
+    nonghost_callers_only
+    req 0 <= len &*& len <= usize::MAX &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],A>>>(?out) &*& match out {none => if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) { no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) } else {exists::<option<pair<allocator_loan<A>,i32>>>(_) &*& exists::<init_plan<pred(*ArcInner<[std::mem::MaybeUninit<T>]>)>>(?plan) &*& allocation_receiver(t,plan)}, some(v) => v.alloc == a &*& std::alloc::Allocator(t,a,?id) &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,v.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(id,array_layout::<T>(len),std::ptr::slice_metadata(len))(v.ptr.as_ptr()) &*&
+        allocation_bytes(id,&(*v.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),false) &*&
+        allocation_gaps(id,v.ptr.as_ptr() as pointer,array_layout::<T>(len),false) &*&
+        (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()()};
+    ens match out {none => true, some(v) => <Arc<[std::mem::MaybeUninit<T>],A>>.own(t,v)};
+{
+    open exists(out);
+    match out {
+        none => {if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {open no_allocation_state()(); open exists::<option<pair<allocator_loan<A>,i32>>>(_);} else {open exists::<option<pair<allocator_loan<A>,i32>>>(_); open exists::<init_plan<pred(*ArcInner<[std::mem::MaybeUninit<T>]>)>>(?plan); open allocation_receiver(t,plan);}}
+        some(v) => {open no_allocation_state()(); assert std::alloc::Allocator(t,a,?id); publish_slice::<T,A>(t,v,id,len,false);}
+    }
+}
+
+lem own_new_zeroed_slice_in<T,A>(t:thread_id_t,a:A,len:usize)
+    nonghost_callers_only
+    req 0 <= len &*& len <= usize::MAX &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],A>>>(?out) &*& match out {none => if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) { no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) } else {true}, some(v) => v.alloc == a &*& std::alloc::Allocator(t,a,?id) &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,v.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(id,array_layout::<T>(len),std::ptr::slice_metadata(len))(v.ptr.as_ptr()) &*&
+        allocation_bytes(id,&(*v.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),true) &*&
+        allocation_gaps(id,v.ptr.as_ptr() as pointer,array_layout::<T>(len),true) &*&
+        (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()()};
+    ens match out {none => true, some(v) => <Arc<[std::mem::MaybeUninit<T>],A>>.own(t,v)};
+{
+    open exists(out);
+    match out {
+        none => {if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {open no_allocation_state()(); open exists::<option<pair<allocator_loan<A>,i32>>>(_);} }
+        some(v) => {open no_allocation_state()(); assert std::alloc::Allocator(t,a,?id); publish_slice::<T,A>(t,v,id,len,true);}
+    }
+}
+
+lem own_global_slice<T>(t: thread_id_t, len: usize, zero: bool)
+    nonghost_callers_only
+    req 0 <= len &*& len <= usize::MAX &*& exists::<option<Arc<[std::mem::MaybeUninit<T>],std::alloc::Global>>>(?outcome) &*& match outcome { none => if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+        no_allocation_state()() &*& if layout_overflows(array_layout::<T>(len)) { no_allocation_state()() }
+        else { exists::<option<AllocationResult>>(?out) &*& match out { none => allocator_unwound()(t,0,?args),
+            some(r) => global_allocated(zero)(t,0,?args,r) &*& match r { Result::Ok(p) => false, Result::Err(e) => true } } }
+        } else {true}, some(v) => v.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<[std::mem::MaybeUninit<T>]>>>.own(t,v.ptr) &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*&
+        allocated_header::<[std::mem::MaybeUninit<T>]>(std::alloc::Global_alloc_id,array_layout::<T>(len),std::ptr::slice_metadata(len))(v.ptr.as_ptr()) &*&
+        allocation_bytes(std::alloc::Global_alloc_id,&(*v.ptr.as_ptr()).data as *u8,len * std::mem::size_of::<T>(),zero) &*&
+        allocation_gaps(std::alloc::Global_alloc_id,v.ptr.as_ptr() as pointer,array_layout::<T>(len),zero) &*&
+        (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()() &*& no_allocation_state()() };
+    ens match outcome { none => true, some(v) => <Arc<[std::mem::MaybeUninit<T>],std::alloc::Global>>.own(t,v) };
+{
+    open exists(outcome);
+    match outcome {
+        none => {
+            if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+                discard_global_failure(t,array_layout::<T>(len),zero,false);
+            }
+        }
+        some(v) => {
+            open no_allocation_state()();
+            open no_allocation_state()();
+            std::alloc::produce_Allocator_Global(t);
+            publish_slice::<T,std::alloc::Global>(t,v,std::alloc::Global_alloc_id,len,zero);
+        }
+    }
+}
+
+lem own_sized_in<T,A>(t: thread_id_t, a:A, zero: bool)
+    nonghost_callers_only
+    req exists::<option<Arc<std::mem::MaybeUninit<T>,A>>>(?out) &*& match out { none => no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_), some(r) => r.alloc == a &*& std::alloc::Allocator(t,a,?id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,r.ptr) &*&
+            allocated_header::<std::mem::MaybeUninit<T>>(id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(r.ptr.as_ptr()) &*&
+            allocation_bytes(id, &(*r.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), zero) &*&
+            allocation_gaps(id, r.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), zero) &*&
+            (*r.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+            (*r.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+            no_allocation_state()() };
+    ens match out {none => true, some(r) => <Arc<std::mem::MaybeUninit<T>,A>>.own(t,r)};
+{
+    open exists(out);
+    match out {
+        none => { open no_allocation_state()(); open exists::<option<pair<allocator_loan<A>,i32>>>(_); }
+        some(r) => {
+            let v = r;
+            open no_allocation_state()();
+
+            assert std::alloc::Allocator(t,a,?id); publish_slot::<T,A>(t,v,id,zero);
+
+        }
+    }
+}
+
+lem own_try_sized_in<T,A>(t:thread_id_t,a:A,zero:bool)
+    nonghost_callers_only
+    req exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>>(?out) &*& match out { none => no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_), some(r) => match r { Result::Ok(v) => v.alloc == a &*& std::alloc::Allocator(t,a,?id) &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,v.ptr) &*&
+                allocated_header::<std::mem::MaybeUninit<T>>(id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(v.ptr.as_ptr()) &*&
+                allocation_bytes(id, &(*v.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), zero) &*&
+                allocation_gaps(id, v.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), zero) &*&
+                (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+                (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+                no_allocation_state()(), Result::Err(e) => no_allocation_state()() &*& exists::<option<pair<allocator_loan<A>,i32>>>(_) } };
+    ens match out { none => true, some(r) => <std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>.own(t,r) };
+{
+    open exists(out);
+    match out {
+        none => { open no_allocation_state()(); open exists::<option<pair<allocator_loan<A>,i32>>>(_); }
+        some(r) => {
+            match r {
+                Result::Ok(v) => { open no_allocation_state()(); assert std::alloc::Allocator(t,a,?id); publish_slot::<T,A>(t,v,id,zero); }
+                Result::Err(e) => { open no_allocation_state()(); open exists::<option<pair<allocator_loan<A>,i32>>>(_); close <std::alloc::AllocError>.own(t,e); }
+            }
+            close <std::result::Result<Arc<std::mem::MaybeUninit<T>,A>,std::alloc::AllocError>>.own(t,r);
+        }
+    }
+}
+
+lem own_global_slot<T>(t: thread_id_t, zero: bool)
+    nonghost_callers_only
+    req exists::<option<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>>>(?out) &*& match out { none => no_allocation_state()() &*& if layout_overflows(std::alloc::Layout::new::<T>()) { no_allocation_state()() } else { exists::<option<AllocationResult>>(?o) &*& match o {
+            none => allocator_unwound()(t,0,?a), some(rr) => global_allocated(zero)(t,0,?a,rr) &*& match rr {Result::Ok(p) => false, Result::Err(e) => true} }}, some(r) => r.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,r.ptr) &*&
+            allocated_header::<std::mem::MaybeUninit<T>>(std::alloc::Global_alloc_id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(r.ptr.as_ptr()) &*&
+            allocation_bytes(std::alloc::Global_alloc_id, &(*r.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), zero) &*&
+            allocation_gaps(std::alloc::Global_alloc_id, r.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), zero) &*&
+            (*r.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+            (*r.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+            no_allocation_state()() &*& no_allocation_state()() };
+    ens match out {none => true, some(r) => <Arc<std::mem::MaybeUninit<T>,std::alloc::Global>>.own(t,r)};
+{
+    open exists(out);
+    match out {
+        none => { discard_global_failure(t, std::alloc::Layout::new::<T>(), zero, false); }
+        some(r) => {
+            let v = r;
+            open no_allocation_state()();
+            open no_allocation_state()();
+            std::alloc::produce_Allocator_Global(t);
+            publish_slot::<T,std::alloc::Global>(t,v,std::alloc::Global_alloc_id,zero);
+
+        }
+    }
+}
+
+lem own_global_try_slot<T>(t: thread_id_t, zero: bool)
+    nonghost_callers_only
+    req exists::<option<std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>>(?out) &*& match out { none => no_allocation_state()() &*& if layout_overflows(std::alloc::Layout::new::<T>()) { no_allocation_state()() } else { exists::<option<AllocationResult>>(?o) &*& match o {
+            none => allocator_unwound()(t,0,?a), some(rr) => false }}, some(r) => match r { Result::Ok(v) => v.alloc == std::alloc::Global {} &*& <std::ptr::NonNull<ArcInner<std::mem::MaybeUninit<T>>>>.own(t,v.ptr) &*&
+            allocated_header::<std::mem::MaybeUninit<T>>(std::alloc::Global_alloc_id, std::alloc::Layout::new::<T>(), pointer_metadata_none)(v.ptr.as_ptr()) &*&
+            allocation_bytes(std::alloc::Global_alloc_id, &(*v.ptr.as_ptr()).data as *u8, std::mem::size_of::<T>(), zero) &*&
+            allocation_gaps(std::alloc::Global_alloc_id, v.ptr.as_ptr() as pointer, std::alloc::Layout::new::<T>(), zero) &*&
+            (*v.ptr.as_ptr()).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+            (*v.ptr.as_ptr()).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*&
+            no_allocation_state()() &*& no_allocation_state()(),
+            Result::Err(e) => no_allocation_state()() &*& exists::<option<AllocationResult>>(some(std::result::Result::Err(e))) &*& global_allocated(zero)(t,0,?a,std::result::Result::Err(e)) } };
+    ens match out {none => true, some(r) => <std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>.own(t,r)};
+{
+    open exists(out);
+    match out {
+        none => { discard_global_failure(t, std::alloc::Layout::new::<T>(), zero, true); }
+        some(r) => {
+            match r { Result::Ok(v) => {
+            open no_allocation_state()();
+            open no_allocation_state()();
+            std::alloc::produce_Allocator_Global(t);
+            publish_slot::<T,std::alloc::Global>(t,v,std::alloc::Global_alloc_id,zero);
+            } Result::Err(e) => {open no_allocation_state()(); open exists::<option<AllocationResult>>(some(std::result::Result::Err(e))); open global_allocated(zero)(t,0,?a,std::result::Result::Err(e)); open exists::<option<AllocationResult>>(some(std::result::Result::Err(e))); close <std::alloc::AllocError>.own(t,e);} }
+            close <std::result::Result<Arc<std::mem::MaybeUninit<T>,std::alloc::Global>,std::alloc::AllocError>>.own(t,r);
+        }
+    }
+}
+
+fix array_layout<E>(n: usize) -> std::alloc::Layout {
+    std::alloc::Layout::from_size_align(n * std::mem::size_of::<E>(), std::mem::align_of::<E>())
+}
+pred_ctor length_evidence<E>(f: real, n: usize, state: i32)() =
+    [_]ghost_cell::<pair<real,usize>>(state,pair(f,n)) &*& 0 <= n &*& n <= usize::MAX &*&
+    std::alloc::is_valid_layout(n * std::mem::size_of::<E>(), std::mem::align_of::<E>()) == true;
+fix slice_projection<E>(addr: *usize, n: usize, f: real, state: i32) -> projection<CastCallback<[E]>> {
+    Projection(std::ops::OnceContract(slice_input(addr), slice_output::<E>(addr), none), state, std::ptr::slice_metadata(n), no_allocation_state(), length_evidence::<E>(f,n,state), some(LengthLoan(addr,f,n)))
+}
+lem setup_slice_projection<E>(t: thread_id_t, addr: *usize, n: usize, f: real)
+    nonghost_callers_only
+    req 0 <= n &*& n <= usize::MAX &*& std::alloc::is_valid_layout(n * std::mem::size_of::<E>(), std::mem::align_of::<E>()) == true;
+    ens exists::<projection<CastCallback<[E]>>>(?proj) &*& proj.cast == std::ops::OnceContract(slice_input(addr), slice_output::<E>(addr), none) &*&
+        proj.metadata == std::ptr::slice_metadata(n) &*& proj.length_loan == some(LengthLoan(addr,f,n)) &*& proj.captured == no_allocation_state() &*& (proj.captured)() &*& [_](proj.evidence)() &*&
+        [_]is_start_projection::<[E]>(_,t,array_layout::<E>(n),proj) &*& [_]is_end_projection::<[E]>(_,t,proj,no_allocation_state());
+{
+    let state = create_ghost_cell(pair(f,n));
+    leak ghost_cell(state, pair(f,n));
+    let proj = slice_projection::<E>(addr,n,f,state);
+    let tail = array_layout::<E>(n);
+    produce_lem_ptr_chunk start_projection<[E]>(t,tail,proj)(base,p) {
+        open [_]length_evidence::<E>(f,n,state)();
+        close slice_input(addr)(t,state,std_tuple_1_::<*u8>{0:base});
+        open no_allocation_state()();
+        close arc_tail::<[E]>()(p,typeid([E]),&(*p).data as pointer);
+        std::arc_slice_tail_layout::<ArcInner<[E]>,E>(p,&(*p).data,n);
+    };
+    leak is_start_projection::<[E]>(_,t,tail,proj);
+    produce_lem_ptr_chunk end_projection<[E]>(t,proj,no_allocation_state())(base,p) {
+        open [_]length_evidence::<E>(f,n,state)();
+        open slice_output::<E>(addr)(t,state,std_tuple_1_::<*u8>{0:base},p);
+        close no_allocation_state()();
+    };
+    leak is_end_projection::<[E]>(_,t,proj,no_allocation_state());
+    close length_evidence::<E>(f,n,state)();
+    leak length_evidence::<E>(f,n,state)();
+    close no_allocation_state()();
+    close exists(proj);
+}
+
+
+@*/
 
 impl<T: ?Sized> Arc<T> {
     /// Allocates an `ArcInner<T>` with sufficient space for
@@ -8190,10 +11875,75 @@ impl<T: ?Sized> Arc<T> {
         value_layout: Layout,
         allocate: impl FnOnce(Layout) -> Result<NonNull<[u8]>, AllocError>,
         mem_to_arcinner: impl FnOnce(*mut u8) -> *mut ArcInner<T>,
-    ) -> *mut ArcInner<T> {
+    ) -> *mut ArcInner<T>
+    /*@ req thread_token(?t) &*& exists::<init_plan<pred(*ArcInner<T>)>>(?plan) &*& exists::<projection<CastCallback<T>>>(?proj) &*&
+            callable_signature(allocate) == std::ops::once_signature::<AllocationArgs, AllocationResult>(plan.callback) &*&
+            callable_signature(mem_to_arcinner) == std::ops::once_signature::<PointerArgs, *ArcInner<T>>(proj.cast) &*&
+            plan.callback.unwound == some(plan.interrupted) &*& [_](plan.evidence)() &*& (plan.ready)() &*& allocation_receiver(t, plan) &*&
+            [_]is_begin_allocation::<T>(_, t, value_layout, plan) &*& plan.id.lft == 'static &*& proj.cast.unwound == none &*&
+            plan.storage == allocated_header::<T>(plan.id, value_layout, proj.metadata) &*& [_](proj.evidence)() &*& (proj.captured)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*&
+            [_]is_start_projection::<T>(_, t, value_layout, proj) &*& [_]is_end_projection::<T>(_, t, proj, plan.restored); @*/
+    /*@ ens thread_token(t) &*& allocation_bytes(plan.id, &(*result).data as *u8, value_layout.size(), plan.zeroed) &*&
+            allocation_gaps(plan.id, result as pointer, value_layout, plan.zeroed) &*&
+            std::mem::align_of_val(&(*result).data) == value_layout.align() &*& std::mem::size_of_val(&(*result).data) == value_layout.size() &*& (result as pointer).metadata == proj.metadata &*& result as usize != 0 &*& pointer_within_limits(result) == true &*& (plan.storage)(result) &*& (plan.restored)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*& (plan.allocated)() &*&
+            (*result).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t, s) &*&
+            (*result).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t, w); @*/
+    /*@ on_unwind_ens thread_token(t) &*& (proj.captured)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*& if padded_tail_size(uninit_offset(value_layout) + value_layout.size(), uninit_alignment(value_layout)) > isize::MAX {
+        (plan.ready)()
+    } else {
+        exists::<option<AllocationResult>>(?out) &*& match out {
+            none => (plan.interrupted)(t, plan.state, ?args),
+            some(r) => (plan.callback.after)(t, plan.state, ?args, r) &*& match r { Result::Ok(p) => false, Result::Err(e) => true }
+        }
+    }; @*/
+    {
+        /*@ open exists::<init_plan<pred(*ArcInner<T>)>>(plan); @*/
+        /*@ open exists::<projection<CastCallback<T>>>(proj); @*/
+        /*@ let tail = value_layout; @*/
+        /*@ let alloc_fn = allocate; @*/
+        /*@ let cast_fn = mem_to_arcinner; @*/
+        /*@ close std::ptr::arc_drop_mode(false); @*/
+        /*@ leak std::ptr::arc_drop_mode(false); @*/
+        /*@ close std::ptr::restore_before_drop(false); @*/
+        /*@ leak std::ptr::restore_before_drop(false); @*/
+        /*@ std::ptr::arc_checked_callable_drop(allocate, plan.callback); @*/
+        /*@ std::ptr::arc_checked_callable_drop(mem_to_arcinner, proj.cast); @*/
+        /*@ assert [_]is_begin_allocation::<T>(?begin, t, tail, plan); @*/
+        /*@ install_allocation_receiver::<T>(t, plan); @*/
+        /*@ assert [_]is_receive_allocation::<T>(?receive, t, plan); @*/
         let layout = arcinner_layout_for_value_layout(value_layout);
 
-        let ptr = allocate(layout).unwrap_or_else(|_| handle_alloc_error(layout));
+        /*@ assert <std::alloc::Layout>.own(t, ?l); @*/
+        /*@ leak <std::alloc::Layout>.own(t, l); @*/
+        /*@ div_rem_nonneg(isize::MAX, l.align()); @*/
+        /*@ begin(l); @*/
+        /*@ std::ops::begin_once(alloc_fn, plan.state, plan.callback); @*/
+        let ptr = allocate(layout).unwrap_or_else(|_|
+            /*@ req thread_token(?t) &*& [?f](*self.0 |-> ?l); @*/
+            /*@ ens false; @*/
+            /*@ on_unwind_ens thread_token(t) &*& [f](*self.0 |-> l); @*/
+            /*@ safety_proof {
+                leak <std::alloc::AllocError>.own(_t, _);
+                open [_]std::alloc::Layout_share(?k, _t, self.0);
+                assert [?q]lifetime_token(k);
+                let f = open_frac_borrow(k, std::alloc::arc_layout_value(self.0), q);
+                open [f]std::alloc::arc_layout_value(self.0)();
+                call();
+                close [f]std::alloc::arc_layout_value(self.0)();
+                close_frac_borrow(f, std::alloc::arc_layout_value(self.0));
+            } @*/
+            handle_alloc_error(layout));
+        /*@ open exists::<option<AllocationResult>>(some(std::result::Result::Ok(ptr))); @*/
+        /*@ receive(l, ptr); @*/
+        /*@ split_allocation_tail(plan.id, ptr.as_ptr() as *u8, tail, l, plan.zeroed); @*/
+        /*@ let base = ptr.as_non_null_ptr().as_ptr(); @*/
+        /*@ assert [_]is_start_projection::<T>(?start, t, tail, proj); @*/
+        /*@ start(base, with_metadata(base, proj.metadata) as *ArcInner<T>); @*/
+        /*@ prepare_header_projection(t, cast_fn, tail, l, ptr, proj, plan); @*/
+        /*@ assert exists::<*ArcInner<T>>(?expected); @*/
+        /*@ open_allocation_header(plan.id, expected, tail, l, plan.zeroed); @*/
+        /*@ close allocation_tail(plan.id, expected as pointer, tail, plan.zeroed); @*/
+        /*@ project_allocation_tail(expected, tail, plan.id, plan.zeroed); @*/
 
         // ignore-tidy-undocumented-unsafe
         unsafe { Self::initialize_arcinner(ptr, layout, mem_to_arcinner) }
@@ -8209,10 +11959,57 @@ impl<T: ?Sized> Arc<T> {
         value_layout: Layout,
         allocate: impl FnOnce(Layout) -> Result<NonNull<[u8]>, AllocError>,
         mem_to_arcinner: impl FnOnce(*mut u8) -> *mut ArcInner<T>,
-    ) -> Result<*mut ArcInner<T>, AllocError> {
+    ) -> Result<*mut ArcInner<T>, AllocError>
+    /*@ req thread_token(?t) &*& exists::<init_plan<pred(*ArcInner<T>)>>(?plan) &*& exists::<projection<CastCallback<T>>>(?proj) &*&
+            callable_signature(allocate) == std::ops::once_signature::<AllocationArgs, AllocationResult>(plan.callback) &*&
+            callable_signature(mem_to_arcinner) == std::ops::once_signature::<PointerArgs, *ArcInner<T>>(proj.cast) &*&
+            plan.callback.unwound == some(plan.interrupted) &*& [_](plan.evidence)() &*& (plan.ready)() &*& allocation_receiver(t, plan) &*&
+            [_]is_begin_allocation::<T>(_, t, value_layout, plan) &*& plan.id.lft == 'static &*& proj.cast.unwound == none &*&
+            plan.storage == allocated_header::<T>(plan.id, value_layout, proj.metadata) &*& [_](proj.evidence)() &*& (proj.captured)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*&
+            [_]is_start_projection::<T>(_, t, value_layout, proj) &*& [_]is_end_projection::<T>(_, t, proj, plan.restored); @*/
+    /*@ ens thread_token(t) &*& match result {
+        Result::Ok(p) => allocation_bytes(plan.id, &(*p).data as *u8, value_layout.size(), plan.zeroed) &*&
+            allocation_gaps(plan.id, p as pointer, value_layout, plan.zeroed) &*&
+            std::mem::align_of_val(&(*p).data) == value_layout.align() &*& std::mem::size_of_val(&(*p).data) == value_layout.size() &*& (p as pointer).metadata == proj.metadata &*& p as usize != 0 &*& pointer_within_limits(p) == true &*& (plan.storage)(p) &*& (plan.restored)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*& (plan.allocated)() &*& (*p).strong |-> ?s &*& s.inner() == 1 &*&
+            <std::sync::atomic::AtomicUsize>.own(t, s) &*& (*p).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t, w),
+        Result::Err(e) => (proj.captured)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*& exists::<option<AllocationResult>>(some(std::result::Result::Err(e))) &*& (plan.callback.after)(t, plan.state, ?args, std::result::Result::Err(e)) &*& fits_inner_layout(value_layout, args.0) == true &*& layout_overflows(value_layout) == false
+    }; @*/
+    /*@ on_unwind_ens thread_token(t) &*& (proj.captured)() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*& if padded_tail_size(uninit_offset(value_layout) + value_layout.size(), uninit_alignment(value_layout)) > isize::MAX {
+        (plan.ready)()
+    } else { exists::<option<AllocationResult>>(none) &*& (plan.interrupted)(t, plan.state, ?args) }; @*/
+    {
+        /*@ open exists::<init_plan<pred(*ArcInner<T>)>>(plan); @*/
+        /*@ open exists::<projection<CastCallback<T>>>(proj); @*/
+        /*@ let tail = value_layout; @*/
+        /*@ let alloc_fn = allocate; @*/
+        /*@ let cast_fn = mem_to_arcinner; @*/
+        /*@ close std::ptr::arc_drop_mode(false); @*/
+        /*@ leak std::ptr::arc_drop_mode(false); @*/
+        /*@ close std::ptr::restore_before_drop(false); @*/
+        /*@ leak std::ptr::restore_before_drop(false); @*/
+        /*@ std::ptr::arc_checked_callable_drop(allocate, plan.callback); @*/
+        /*@ std::ptr::arc_checked_callable_drop(mem_to_arcinner, proj.cast); @*/
+        /*@ assert [_]is_begin_allocation::<T>(?begin, t, tail, plan); @*/
+        /*@ install_allocation_receiver::<T>(t, plan); @*/
+        /*@ assert [_]is_receive_allocation::<T>(?receive, t, plan); @*/
         let layout = arcinner_layout_for_value_layout(value_layout);
 
+        /*@ leak <std::alloc::Layout>.own(t, layout); @*/
+        /*@ div_rem_nonneg(isize::MAX, layout.align()); @*/
+        /*@ begin(layout); @*/
+        /*@ std::ops::begin_once(alloc_fn, plan.state, plan.callback); @*/
         let ptr = allocate(layout)?;
+        /*@ open exists::<option<AllocationResult>>(some(std::result::Result::Ok(ptr))); @*/
+        /*@ receive(layout, ptr); @*/
+        /*@ split_allocation_tail(plan.id, ptr.as_ptr() as *u8, tail, layout, plan.zeroed); @*/
+        /*@ let base = ptr.as_non_null_ptr().as_ptr(); @*/
+        /*@ assert [_]is_start_projection::<T>(?start, t, tail, proj); @*/
+        /*@ start(base, with_metadata(base, proj.metadata) as *ArcInner<T>); @*/
+        /*@ prepare_header_projection(t, cast_fn, tail, layout, ptr, proj, plan); @*/
+        /*@ assert exists::<*ArcInner<T>>(?expected); @*/
+        /*@ open_allocation_header(plan.id, expected, tail, layout, plan.zeroed); @*/
+        /*@ close allocation_tail(plan.id, expected as pointer, tail, plan.zeroed); @*/
+        /*@ project_allocation_tail(expected, tail, plan.id, plan.zeroed); @*/
 
         // ignore-tidy-undocumented-unsafe
         let inner = unsafe { Self::initialize_arcinner(ptr, layout, mem_to_arcinner) };
@@ -8224,8 +12021,24 @@ impl<T: ?Sized> Arc<T> {
         ptr: NonNull<[u8]>,
         layout: Layout,
         mem_to_arcinner: impl FnOnce(*mut u8) -> *mut ArcInner<T>,
-    ) -> *mut ArcInner<T> {
+    ) -> *mut ArcInner<T>
+    /*@ req thread_token(?t) &*& exists::<*ArcInner<T>>(?expected) &*&
+            cast_argument(t, mem_to_arcinner, ptr.as_non_null_ptr().as_ptr(), expected, ?restored, ?proj) &*&
+            pointer_within_limits(&(*expected).strong) == true &*& pointer_within_limits(&(*expected).weak) == true &*&
+            (*expected).strong |-?-> _ &*& (*expected).weak |-?-> _ &*& [_]std::alloc::arc_layout(expected, layout); @*/
+    /*@ ens thread_token(t) &*& result == expected &*& restored() &*& (match proj.length_loan { none => true, some(h) => [h.fraction](*h.addr |-> h.count) }) &*&
+            (*result).strong |-> ?strong &*& strong.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t, strong) &*&
+            (*result).weak |-> ?weak &*& weak.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t, weak); @*/
+    /*@ on_unwind_ens false; @*/
+    {
+        /*@ open exists::<*ArcInner<T>>(expected); @*/
+        /*@ let base = ptr.as_non_null_ptr().as_ptr(); @*/
+        /*@ open cast_argument(t, ?callback, base, expected, restored, proj); @*/
+        /*@ assert [_]is_end_projection::<T>(?finish, t, proj, restored); @*/
+        /*@ std::ops::begin_once(callback, proj.state, proj.cast); @*/
         let inner = mem_to_arcinner(ptr.as_non_null_ptr().as_ptr());
+        /*@ open exists::<option<*ArcInner<T>>>(some(inner)); @*/
+        /*@ finish(base, inner); @*/
         // SAFETY: Upheld by caller.
         debug_assert_eq!(unsafe { Layout::for_value_raw(inner) }, layout);
 
@@ -8282,13 +12095,57 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
 impl<T> Arc<[T]> {
     /// Allocates an `ArcInner<[T]>` with the given length.
     #[cfg(not(no_global_oom_handling))]
-    unsafe fn allocate_for_slice(len: usize) -> *mut ArcInner<[T]> {
+    unsafe fn allocate_for_slice(len: usize) -> *mut ArcInner<[T]>
+    /*@ req thread_token(?t); @*/
+    /*@ ens thread_token(t) &*& result as usize != 0 &*& pointer_within_limits(result) == true &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*& (result as pointer).metadata == std::ptr::slice_metadata(len) &*&
+        allocated_header::<[T]>(std::alloc::Global_alloc_id,array_layout::<T>(len),std::ptr::slice_metadata(len))(result) &*&
+        allocation_bytes(std::alloc::Global_alloc_id,&(*result).data as *u8,len * std::mem::size_of::<T>(),false) &*&
+        allocation_gaps(std::alloc::Global_alloc_id,result as pointer,array_layout::<T>(len),false) &*&
+        (*result).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*result).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()() &*& no_allocation_state()(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+        no_allocation_state()() &*& if layout_overflows(array_layout::<T>(len)) { no_allocation_state()() }
+        else { exists::<option<AllocationResult>>(?out) &*& match out { none => allocator_unwound()(t,0,?args),
+            some(r) => global_allocated(false)(t,0,?args,r) &*& match r { Result::Ok(p) => false, Result::Err(e) => true } } }
+    } else {true}; @*/
+    {
+        /*@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>()); @*/
+        /*@ std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>()); @*/
+        /*@ div_rem_nonneg(isize::MAX, std::mem::align_of::<T>()); @*/
+        /*@ if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(), std::mem::align_of::<T>()) {
+            assert [?f](*&len |-> ?n);
+            setup_slice_projection::<T>(t,&len,n,f/2);
+            setup_global::<[T]>(t,array_layout::<T>(n),false,std::ptr::slice_metadata(n),no_allocation_state());
+        } @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Self::allocate_for_layout(
                 Layout::array::<T>(len).unwrap(),
-                |layout| Global.allocate(layout),
-                |mem| mem.cast::<T>().cast_slice(len) as *mut ArcInner<[T]>,
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::allocator_ready(), arc::global_allocated(false), some(arc::allocator_unwound())); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& exists::<option<AllocationResult>>(some(result)) &*& match result {
+                        Result::Ok(p) => std::alloc::alloc_block_in(std::alloc::Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+                            array_at_lft_(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), _), Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, false); } @*/
+                    Global.allocate(layout),
+                |mem|
+                    /*@ fn_once std::ops::OnceContract(arc::slice_input(self.0), arc::slice_output::<T>(self.0), none); @*/
+                    /*@ req thread_token(?t) &*& [?f](*self.0 |-> ?n); @*/
+                    /*@ ens thread_token(t) &*& [f](*self.0 |-> n) &*&
+                            result as pointer == pointer_ctor((mem as pointer).provenance, (mem as pointer).address, std::ptr::slice_metadata(n)) &*& ptr_len(result) == n; @*/
+                    /*@ on_unwind_ens false; @*/
+                    /*@ safety_proof {
+                        assert [?q]lifetime_token('vf_closure_capture0);
+                        let f = open_frac_borrow('vf_closure_capture0, usize_full_borrow_content(_t, self.0), q);
+                        open [f]usize_full_borrow_content(_t, self.0)();
+                        call();
+                        close [f]usize_full_borrow_content(_t, self.0)();
+                        close_frac_borrow(f, usize_full_borrow_content(_t, self.0));
+                    } @*/
+                    mem.cast::<T>().cast_slice(len) as *mut ArcInner<[T]>,
             )
         }
     }
@@ -8365,13 +12222,67 @@ impl<T, A: Allocator> Arc<[T], A> {
     /// Allocates an `ArcInner<[T]>` with the given length.
     #[inline]
     #[cfg(not(no_global_oom_handling))]
-    unsafe fn allocate_for_slice_in(len: usize, alloc: &A) -> *mut ArcInner<[T]> {
+    unsafe fn allocate_for_slice_in(len: usize, alloc: &A) -> *mut ArcInner<[T]>
+    /*@ req thread_token(?t) &*& [?g]ref_initialized(alloc) &*& exists::<init_plan<pred(*ArcInner<[T]>)>>(?plan) &*&
+        [_]ghost_cell::<AllocationCall>(plan.state,?spec) &*& plan == ref_plan::<[T],A>(t,alloc,fst(spec),fst(snd(spec)),snd(snd(spec)),plan.state,array_layout::<T>(len),false,std::ptr::slice_metadata(len)) &*&
+        plan.id.lft == 'static &*& [_](plan.evidence)() &*& (plan.ready)() &*& allocation_receiver(t,plan) &*& [_]is_begin_allocation::<[T]>(_,t,array_layout::<T>(len),plan); @*/
+    /*@ ens thread_token(t) &*& [g]ref_initialized(alloc) &*& result as usize != 0 &*& pointer_within_limits(result) == true &*&
+        std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) == true &*& (result as pointer).metadata == std::ptr::slice_metadata(len) &*&
+        allocated_header::<[T]>(plan.id,array_layout::<T>(len),std::ptr::slice_metadata(len))(result) &*&
+        allocation_bytes(plan.id,&(*result).data as *u8,len * std::mem::size_of::<T>(),false) &*&
+        allocation_gaps(plan.id,result as pointer,array_layout::<T>(len),false) &*&
+        (*result).strong |-> ?s &*& s.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,s) &*&
+        (*result).weak |-> ?w &*& w.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,w) &*& no_allocation_state()() &*& (plan.allocated)(); @*/
+    /*@ on_unwind_ens thread_token(t) &*& [g]ref_initialized(alloc) &*& if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(),std::mem::align_of::<T>()) {
+        no_allocation_state()() &*& if layout_overflows(array_layout::<T>(len)) { (plan.ready)() }
+        else { exists::<option<AllocationResult>>(?out) &*& match out { none => ref_unwound::<A>(alloc)(t,plan.state,?args),
+            some(r) => ref_allocated::<A>(alloc,false)(t,plan.state,?args,r) &*& match r { Result::Ok(p) => false, Result::Err(e) => true } } }
+    } else {exists::<init_plan<pred(*ArcInner<[T]>)>>(plan) &*& (plan.ready)() &*& allocation_receiver(t,plan)}; @*/
+    {
+        /*@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>()); @*/
+        /*@ std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>()); @*/
+        /*@ div_rem_nonneg(isize::MAX, std::mem::align_of::<T>()); @*/
+        /*@ if std::alloc::is_valid_layout(len * std::mem::size_of::<T>(), std::mem::align_of::<T>()) {
+            assert [?f](*&len |-> ?n);
+            setup_slice_projection::<T>(t,&len,n,f/2);
+        } @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             Arc::allocate_for_layout(
                 Layout::array::<T>(len).unwrap(),
-                |layout| alloc.allocate(layout),
-                |mem| mem.cast::<T>().cast_slice(len) as *mut ArcInner<[T]>,
+                |layout|
+                    /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, false), some(arc::ref_unwound::<A>(self.0))); @*/
+                    /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                    /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                            exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout) &*& array_at_lft_(id.lft, p.as_ptr() as *u8, layout.size(), _),
+                                Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof {
+                        leak <std::alloc::Layout>.own(_t, layout);
+                        close_ref_own::<'vf_closure_capture0,A>(self.0);
+                        std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                        assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                        std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                        call();
+                        own_allocation(_t, aid, layout, false);
+                    } @*/
+                    alloc.allocate/*@::<A,'vf_closure_capture0>@*/(layout),
+                |mem|
+                    /*@ fn_once std::ops::OnceContract(arc::slice_input(self.0), arc::slice_output::<T>(self.0), none); @*/
+                    /*@ req thread_token(?t) &*& [?f](*self.0 |-> ?n); @*/
+                    /*@ ens thread_token(t) &*& [f](*self.0 |-> n) &*&
+                            result as pointer == pointer_ctor((mem as pointer).provenance, (mem as pointer).address, std::ptr::slice_metadata(n)) &*& ptr_len(result) == n; @*/
+                    /*@ on_unwind_ens false; @*/
+                    /*@ safety_proof {
+                        assert [?q]lifetime_token('vf_closure_capture0);
+                        let f = open_frac_borrow('vf_closure_capture0, usize_full_borrow_content(_t, self.0), q);
+                        open [f]usize_full_borrow_content(_t, self.0)();
+                        call();
+                        close [f]usize_full_borrow_content(_t, self.0)();
+                        close_frac_borrow(f, usize_full_borrow_content(_t, self.0));
+                    } @*/
+                    mem.cast::<T>().cast_slice(len) as *mut ArcInner<[T]>,
             )
         }
     }
@@ -8448,9 +12359,9 @@ impl<T: ?Sized, A: AllocatorClone> Clone for Arc<T, A> {
         /*@ open [_]header_at(stored.as_ptr() as pointer, h); @*/
         /*@ match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {} } @*/
         /*@ let part = open_count_part(k, held_count(h, true), q/4); @*/
-        /*@ prepare_clone(t, field, stored.as_ptr() as pointer, h, true, part); @*/
+        /*@ let bag = prepare_clone(t, field, stored.as_ptr() as pointer, h, true, part); @*/
         let old_size = inner.strong.fetch_add(1, Relaxed);
-        /*@ finish_clone(t, field, stored.as_ptr() as pointer, h, true, part, old_size); @*/
+        /*@ finish_clone(t, field, stored.as_ptr() as pointer, h, true, part, bag, old_size); @*/
         /*@ close_count_part(k, held_count(h, true), part); @*/
         /*@ end_atomic_projection(field); @*/
 
@@ -8518,11 +12429,14 @@ impl<T: ?Sized, A: Allocator> Deref for Arc<T, A> {
 
     #[inline]
     fn deref<'a>(&'a self) -> &'a T
-    /*@ req thread_token(?t) &*& [_]arc_receiver(?k, t, self, ?ptr, ?h) &*& [?q]lifetime_token(k); @*/
+    /*@ req thread_token(?t) &*& exists::<lifetime_t>(?k) &*& [_]arc_receiver(k, t, self, ?ptr, ?h) &*& [?q]lifetime_token(k); @*/
     /*@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, result) &*&
-            (result as pointer).metadata == (ptr.as_ptr() as pointer).metadata; @*/
+            ref_origin(result) == ref_origin(&(*ptr.as_ptr()).data) &*&
+            (result as pointer).metadata == (ptr.as_ptr() as pointer).metadata &*&
+            std::mem::size_of_val(result) == std::mem::size_of_val(&(*ptr.as_ptr()).data) &*&
+            std::mem::align_of_val(result) == std::mem::align_of_val(&(*ptr.as_ptr()).data); @*/
     /*@ on_unwind_ens false; @*/
-    /*@ safety_proof { arc_shared_receiver('a, _t, self); call(); } @*/
+    /*@ safety_proof { arc_shared_receiver('a, _t, self); close exists::<lifetime_t>('a); call(); } @*/
     {
         let inner = self.inner(); //~ignore_ref_creation
         /*@ let tag = precreate_ref(&(*inner).data); @*/
@@ -8531,6 +12445,7 @@ impl<T: ?Sized, A: Allocator> Deref for Arc<T, A> {
         /*@ let f = open_frac_borrow(k, ref_initialized_(tag), q/2); @*/
         /*@ open [f]ref_initialized_::<T>(tag)(); @*/
         let data = &inner.data;
+        /*@ std::mem::arc_val_layout_eq::<T>(data, &(*ptr.as_ptr()).data); @*/
         /*@ close [f]ref_initialized_::<T>(tag)(); @*/
         /*@ close_frac_borrow(f, ref_initialized_(tag)); @*/
         /*@ leak type_interp::<T>(); @*/
@@ -8556,6 +12471,752 @@ unsafe impl<T: ?Sized, A: Allocator> DerefPure for Arc<T, A> {}
 impl<T: ?Sized> LegacyReceiver for Arc<T> {}
 
 #[cfg(not(no_global_oom_handling))]
+/*@
+// The holder supplies the checked destination of the strong handle. It may
+// close the outstanding borrow of the Arc which was temporarily suspended.
+lem_type receive_republished(dk: lifetime_t, sid: i32, gen: i32, frame: pred()) = lem(f: real, bag: i32, k_new: i32, kill_new: i32);
+    req atomic_mask(MaskTop) &*& frame() &*& 0 < f &*& ticket(std::sync::atomic::lifetime_handle(dk), sid, f) &*&
+        [f]std::sync::atomic::lifetime_handle(dk)(sid, gen as usize) &*&
+        [_]weak_epoch_bag(gen, bag) &*& [_]std::sync::atomic::slot_path(bag, 0, k_new, kill_new) &*&
+        [1/2]std::sync::atomic::slot_liveness(kill_new, 0) &*& std::sync::atomic::handle_slot(kill_new, true);
+    ens atomic_mask(MaskTop);
+
+pred_ctor rollback_input(t: thread_id_t, dk: lifetime_t, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, gen: i32, frame: pred())() =
+    suspended_reader(t, wp, state, dk, gen)() &*& ghost_cell::<thread_id_t>(?binding, t) &*&
+    is_receive_republished(_, dk, sid, gen, frame) &*& frame();
+
+pred_ctor rollback_prepared(dk: lifetime_t, wp: *std::sync::atomic::AtomicUsize, state: i32, sid: i32, gen: i32, frame: pred(),
+                            index: usize, era: i32, kill_new: i32)() =
+    suspended_phase(state, dk)() &*&
+    [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag)) &*&
+    [1/2]ghost_cell::<pair<real, real>>(lease, pair(0, 0)) &*&
+    weak_epoch_pin(gen, index) &*& [_]weak_registration(gen, era) &*&
+    std::sync::atomic::slot_liveness(kill_new, 0) &*& std::sync::atomic::handle_slot(kill_new, true) &*&
+    (if index == 0 { true } else { [_]std::sync::atomic::handle_observes(era, ref_origin(wp), index, kill_new) }) &*&
+    is_receive_republished(_, dk, sid, gen, frame) &*& frame();
+
+// A guard owns this allocation's suspended strong slot and its return continuation.
+pred rollback_at(t: thread_id_t, site: *std::sync::atomic::AtomicUsize) =
+    exists::<header_ticket>(?h) &*& exists::<pointer>(?base) &*& exists::<pred()>(?frame) &*&
+    [_]header_at(base, h) &*& match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, backing, f) =>
+            site == ref_origin(sp) &*& match backing {
+                StaticBacking => false,
+                HeapBacking(dk, loan, shared, storage) => rollback_input(t, dk, wp, state, sid, gen, frame)()
+            }
+    };
+
+lem_type receive_arc_owner<T: ?Sized, A>(t: thread_id_t, owner: Arc<T, A>, frame: pred()) = lem();
+    req atomic_mask(MaskTop) &*& frame() &*& <Arc<T, A>>.own(t, owner);
+    ens atomic_mask(MaskTop);
+
+pred_ctor suspended_arc_owner<T, A>(t: thread_id_t, owner: Arc<T, A>, h: header_ticket, frame: pred())() =
+    arc_owner_context::<T>(owner.ptr, h, t)() &*& std::alloc::Allocator(t, owner.alloc, ?id) &*&
+    matching_allocator(owner.ptr.as_ptr() as pointer, id) == true &*&
+    is_receive_arc_owner::<T, A>(_, t, owner, frame) &*& frame();
+
+lem arm_make_mut_guard<T: ?Sized, A>(t: thread_id_t, owner: Arc<T, A>, h: header_ticket, frame: pred(), site: *std::sync::atomic::AtomicUsize)
+    nonghost_callers_only
+    req h != NoHeader &*& heap_header(h) == true &*& count_site(h, true, site) == true &*&
+        suspended_arc_owner::<T, A>(t, owner, h, frame)() &*& match h {
+            NoHeader => false, HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+                StaticBacking => false, HeapBacking(dk, loan, shared, storage) => suspended_reader(t, wp, state, dk, gen)()
+            }
+        };
+    ens rollback_at(t, ref_origin(site));
+{
+    let base = owner.ptr.as_ptr() as pointer;
+    let ctx = suspended_arc_owner::<T, A>(t, owner, h, frame);
+    open suspended_arc_owner::<T, A>(t, owner, h, frame)();
+    open arc_owner_context::<T>(owner.ptr, h, t)();
+    close arc_owner_context::<T>(owner.ptr, h, t)();
+    close suspended_arc_owner::<T, A>(t, owner, h, frame)();
+    match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight) => {
+        match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
+            produce_lem_ptr_chunk receive_republished(dk, sid, gen, ctx)(f, bag, k_new, kill_new) {
+                open suspended_arc_owner::<T, A>(t, owner, h, frame)();
+                open arc_owner_context::<T>(owner.ptr, h, t)();
+                open [_]header_at(base, h);
+                open owner_binding(h, t)();
+                open static_creation(h, t);
+                let fresh = with_fraction(h, f);
+                close header_at(base, fresh);
+                leak header_at(base, fresh);
+                close held_count(fresh, true)();
+                close live_slot_meta(fresh, k_new, kill_new);
+                leak live_slot_meta(fresh, k_new, kill_new);
+                close live_slot_member(fresh, kill_new)();
+                close exists::<pair<i32, i32>>(pair(k_new, kill_new));
+                close live_slot_owned(fresh)();
+                close owner_binding(fresh, t)();
+                close static_creation(fresh, t);
+                close arc_owner_context::<T>(owner.ptr, fresh, t)();
+                close registered_arc_owner::<T, A>(t, owner, fresh);
+                into_arc_owner(t, owner, fresh);
+                assert is_receive_arc_owner::<T, A>(?receive, t, owner, frame);
+                receive();
+                leak is_receive_arc_owner::<T, A>(receive, t, owner, frame);
+            };
+            create_ghost_cell::<thread_id_t>(t);
+            close rollback_input(t, dk, wp, state, sid, gen, ctx)();
+            close exists::<pred()>(ctx);
+            close exists::<pointer>(base);
+            close exists::<header_ticket>(h);
+            close rollback_at(t, ref_origin(site));
+        } }
+    } }
+}
+
+lem prepare_guard_rollback(t: thread_id_t, tag: *std::sync::atomic::AtomicUsize)
+    nonghost_callers_only
+    req thread_token(t) &*& rollback_at(t, ref_origin(tag));
+    ens thread_token(t) &*& std::sync::atomic::before(t, tag, std::sync::atomic::StoreReleaseSeq(1, True, none), std::sync::atomic::no_tickets, published_zero);
+{
+    open rollback_at(t, ref_origin(tag));
+    open exists::<header_ticket>(?h);
+    open exists::<pointer>(?p);
+    open exists::<pred()>(?frame);
+    open [_]header_at(p, h);
+    match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, backing, weight) => {
+        match backing { StaticBacking => {} HeapBacking(dk, end, shared, storage) => {
+            let b = HeapBacking(dk, end, shared, storage);
+            let space = ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b);
+            let restore = std::sync::atomic::StoreReleaseSeq(1, True, none);
+            open rollback_input(t, dk, wp, state, sid, gen, frame)();
+            leak ghost_cell::<thread_id_t>(_, t);
+            open suspended_reader(t, wp, state, dk, gen)();
+            open suspended_reader_state(wp, state, dk, gen, false)();
+            assert weak_epoch_pin(gen, ?index);
+            assert [_]weak_registration(gen, ?era);
+            let kill_new = std::sync::atomic::new_slot();
+            std::sync::atomic::create_handle_slot(kill_new);
+            if index != 0 {
+                std::sync::atomic::read_owned_write(era, t, ref_origin(wp), index);
+                std::sync::atomic::record_known_handle_write(era, t, ref_origin(wp), index, kill_new);
+                leak std::sync::atomic::owned_write(era, ref_origin(wp), index);
+            }
+            let job = rollback_prepared(dk, wp, state, sid, gen, frame, index, era, kill_new);
+            close rollback_prepared(dk, wp, state, sid, gen, frame, index, era, kill_new)();
+            let input = cons(std::sync::atomic::Resource(job), nil);
+            produce_lem_ptr_chunk std::sync::atomic::counter_ghop(sp, restore, MaskSingle(sp), space, input, std::sync::atomic::no_tickets, published_zero)() {
+                open std::sync::atomic::tickets(input);
+                open rollback_prepared(dk, wp, state, sid, gen, frame, index, era, kill_new)();
+                open suspended_phase(state, dk)();
+                assert [_]ghost_cell::<pair<i32, i32>>(state, pair(_, ?flag0));
+                open suspended_flag(flag0, dk)();
+                open_atomic_space(MaskSingle(sp), space);
+                open ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+                open exists::<usize>(?old_latest);
+                open exists::<bool>(?is_cyclic);
+                assert phase_cell(state, ?phase, ?lease, ?q);
+                open phase_cell(state, phase, lease, q);
+                assert [_]ghost_cell(state, pair(lease, ?flag));
+                merge_fractions ghost_cell::<pair<i32, i32>>(state, _);
+                merge_fractions ghost_cell::<usize>(flag, _);
+                assert phase == TransientZero;
+                merge_fractions ghost_cell::<pair<real, real>>(lease, _);
+                assert counting(std::sync::atomic::handle_cell, wid, ?w, gen as usize);
+                open counter_resources(b, gen, sp, wp, 0, w + 1);
+                open heap_anchor_state(b, TransientZero, gen, sp, wp, 0, w + 1, old_latest);
+                assert [_]weak_epoch_bag(gen, ?bag);
+                assert std::sync::atomic::release_seq_era(sp, ?rs_era, ?step);
+                close std::sync::atomic::history_word(sp, 0, nil, none);
+                assert std::sync::atomic::is_counter_op(?op, ?writer, sp, restore, _, _);
+                op(none);
+                open std::sync::atomic::changed(sp, restore, 0, nil, ?r);
+                assert std::sync::atomic::release_seq_era(sp, ?rs_era_new, ?step_new);
+                assert slot_bag(bag, _, ?live_kills);
+                match live_kills { nil => {} cons(hd, tl) => {} }
+                let k_new = slot_bag_add_with(bag, kill_new);
+                if w > 0 {
+                    open weak_word(gen, wp, w + 1, ?wms);
+                    assert std::sync::atomic::word_at_era(some(?era2), wp, w + 1, wms, ?whead, ?wpast);
+                    open weak_epoch_event(gen, wp, w + 1, era2, wpast);
+                    open weak_epoch_pin(gen, _);
+                    open weak_epoch_pin(gen, _);
+                    assert [_]weak_epoch_slot(gen, ?slot);
+                    merge_fractions ghost_cell::<usize>(slot, _);
+                    merge_fractions weak_registration(gen, _);
+                    close weak_epoch_pin(gen, index);
+                    close weak_epoch_pin(gen, index);
+                    close weak_epoch_event(gen, wp, w + 1, era, wpast);
+                    close weak_word(gen, wp, w + 1, wms);
+                    close weak_anchor_valid(gen, wp, true, index, cons(pair(k_new, kill_new), nil), rs_era_new, step_new, ActiveAnchor(k_new, kill_new));
+                    close exists::<weak_anchor>(ActiveAnchor(k_new, kill_new));
+                } else {
+                    close weak_anchor_valid(gen, wp, false, index, cons(pair(k_new, kill_new), nil), rs_era_new, step_new, NoAnchor);
+                    close exists::<weak_anchor>(NoAnchor);
+                }
+                close heap_anchor_state(b, ActiveShared, gen, sp, wp, 1, w + 1, index);
+                close counter_resources(b, gen, sp, wp, 1, w + 1);
+                open registered_strong(TransientZero, b, sid, 0, gen as usize);
+                close std::sync::atomic::lifetime_handle(dk)(sid, gen as usize);
+                start_counting(std::sync::atomic::lifetime_handle(dk), sid);
+                let f = create_ticket(std::sync::atomic::lifetime_handle(dk), sid);
+                close registered_strong(ActiveShared, b, sid, 1, gen as usize);
+                ghost_cell_mutate(flag, ownership_phase_flag(ActiveShared));
+                close phase_cell(state, ActiveShared, lease, q);
+                open lock_deposit(TransientZero, lease, q, count_resource(b, true), sid, gen as usize);
+                close lock_deposit(ActiveShared, lease, q, count_resource(b, true), sid, gen as usize);
+                open backing_resources(b, TransientZero, wid, gen, is_cyclic);
+                open payload_storage_slot(dk, end, TransientZero, wid, gen, is_cyclic);
+                close payload_storage_slot(dk, end, ActiveShared, wid, gen, false);
+                close backing_resources(b, ActiveShared, wid, gen, false);
+                close exists::<bool>(false);
+                close exists::<usize>(index);
+                close ArcInv(p, sp, wp, state, sid, wid, gen, origin, false, b)();
+                close_atomic_space(MaskSingle(sp));
+                assert is_receive_republished(?receive, dk, sid, gen, frame);
+                receive(f, bag, k_new, kill_new);
+                leak is_receive_republished(receive, dk, sid, gen, frame);
+            };
+            close std::sync::atomic::tickets(nil);
+            close std::sync::atomic::tickets(input);
+            close True();
+            close std::sync::atomic::deposit(True);
+            close std::sync::atomic::before(t, tag, restore, std::sync::atomic::no_tickets, published_zero);
+        } }
+    } }
+}
+
+pred<'a,T> <Arc<T, A>::make_mut::Guard<'a,T>>.own(t, g) =
+    [_](<ArcInner<T>>.share)('a, t, g.inner) &*& rollback_at(t, ref_origin(&(*g.inner).strong));
+
+lem Arc<T, A>::make_mut::Guard_own_mono<'a0,'a1,T0,T1>()
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& <Arc<T, A>::make_mut::Guard<'a0,T0>>.own(?t, ?g) &*&
+        lifetime_inclusion('a1, 'a0) == true &*& is_subtype_of::<T0,T1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*&
+        <Arc<T, A>::make_mut::Guard<'a1,T1>>.own(t, Arc<T, A>::make_mut::Guard::<'a1,T1>{inner: g.inner as *_});
+{
+    open <Arc<T, A>::make_mut::Guard<'a0,T0>>.own(t, g);
+    let p0 = g.inner as *ArcInner<T0>;
+    let p1 = p0 as *ArcInner<T1>;
+    let a = &(*p0).data;
+    let b = &(*p1).data;
+    let k = 'a0;
+    open [_](<ArcInner<T0>>.share)(k, t, p0);
+    close arc_tail::<T0>()(p0, typeid(T0), a as pointer);
+    close arc_tail::<T1>()(p1, typeid(T1), b as pointer);
+    std::arc_tail_layout::<ArcInner<T0>, ArcInner<T1>, T0, T1>(p0, a, b);
+    std::share_upcast::<T0,T1>(k, t, a);
+    upcast_shared_padding::<T0,T1>(k,p0,p1);
+    close arc_tail::<T0>()(p0, typeid(T0), a as pointer);
+    close arc_tail::<T1>()(p1, typeid(T1), b as pointer);
+    close arc_words::<T0>()(p0, &(*p0).strong, &(*p0).weak);
+    close arc_words::<T1>()(p1, &(*p1).strong, &(*p1).weak);
+    std::arc_upcast_words::<ArcInner<T0>,ArcInner<T1>,T0,T1>(p0, p1, &(*p0).strong, &(*p0).weak, &(*p1).strong, &(*p1).weak);
+    close (<ArcInner<T1>>.share)(k, t, p1);
+    leak (<ArcInner<T1>>.share)(k, t, p1);
+    ArcInner_share_mono::<T1>(k, 'a1, t, p1);
+    close <Arc<T, A>::make_mut::Guard<'a1,T1>>.own(t, Arc<T, A>::make_mut::Guard::<'a1,T1>{inner: g.inner as *_});
+}
+lem Arc<T, A>::make_mut::Guard_send<'a,T>(t1: thread_id_t)
+    req type_interp::<T>() &*& is_Send(typeid(Arc<T, A>::make_mut::Guard<'a,T>)) == true &*&
+        <Arc<T, A>::make_mut::Guard<'a,T>>.own(?t, ?g);
+    ens type_interp::<T>() &*& <Arc<T, A>::make_mut::Guard<'a,T>>.own(t1, g);
+{
+    open <Arc<T, A>::make_mut::Guard<'a,T>>.own(t, g);
+    std::shared_ref_send_sync::<'a,ArcInner<T>>();
+    ArcInner_sync::<T>(t1);
+    open rollback_at(t, ref_origin(&(*g.inner).strong));
+    open exists::<header_ticket>(?h);
+    open exists::<pointer>(?base);
+    open exists::<pred()>(?frame);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, backing, f) => {
+            match backing {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    open rollback_input(t, dk, wp, state, sid, gen, frame)();
+                    assert ghost_cell::<thread_id_t>(?binding, t);
+                    open suspended_reader(t, wp, state, dk, gen)();
+                    ghost_cell_mutate(binding, t1);
+                    close suspended_reader(t1, wp, state, dk, gen)();
+                    close rollback_input(t1, dk, wp, state, sid, gen, frame)();
+                }
+            }
+        }
+    }
+    close exists::<pred()>(frame);
+    close exists::<pointer>(base);
+    close exists::<header_ticket>(h);
+    close rollback_at(t1, ref_origin(&(*g.inner).strong));
+    close <Arc<T, A>::make_mut::Guard<'a,T>>.own(t1, g);
+}
+
+pred suspended_handle(t: thread_id_t, h: header_ticket, sole: bool) =
+    h != NoHeader &*& heap_header(h) == true &*& match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+            StaticBacking => false,
+            HeapBacking(dk, loan, shared, storage) => suspended_reader_state(wp, state, dk, gen, sole)()
+        }
+    };
+
+pred suspended_borrow_end<T, A>(k_loc: lifetime_t, k_view: lifetime_t, t: thread_id_t,
+                                r: *Arc<T, A>, value: Arc<T, A>, f: real, h: header_ticket, sole: bool) =
+    h != NoHeader &*& heap_header(h) == true &*&
+    match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight) => match b {
+            StaticBacking => false,
+            HeapBacking(dk, loan, shared, storage) =>
+                k_view == lifetime_intersection(dk, k_loc) &*&
+                [1/2]lifetime_token(dk) &*& [1/2]lifetime_token(k_loc) &*&
+                [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag)) &*&
+                [1/2]ghost_cell::<usize>(flag, ownership_phase_flag(TransientZero)) &*&
+                [1/2]ghost_cell::<pair<real, real>>(lease, if sole { pair::<real, real>(0, 1) } else { pair::<real, real>(0, 0) }) &*&
+                weak_epoch_pin(gen, ?index) &*& [_]weak_registration(gen, ?era) &*&
+                (if index == 0 { true } else { std::sync::atomic::owned_write(era, ref_origin(wp), index) }) &*&
+                borrow_end_token(k_view, scaledp(f, arc_fields::<T, A>(r, value.ptr)))
+        }
+    };
+
+pred make_mut_cas_pending<T>(t: thread_id_t, field: *std::sync::atomic::AtomicUsize,
+        p: std::ptr::NonNull<ArcInner<T>>, h: header_ticket,
+        c: std::sync::atomic::change,
+        out: fix(std::sync::atomic::reply, list<std::sync::atomic::ticket>),
+        claim: fix(usize, list<pred()>, std::sync::atomic::reply, bool)) =
+    h != NoHeader &*& [_]header_at(p.as_ptr() as pointer, h) &*&
+    match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+            StaticBacking =>
+                c == std::sync::atomic::CasAcquire(1, 0, false) &*&
+                out == (keep_tickets)(cons(std::sync::atomic::Handle(sid, f, gen as usize), nil)) &*&
+                claim == static_take_misses &*&
+                live_slot_owned(h)(),
+            HeapBacking(dk, end, shared, storage) =>
+                0 < f &*& root == false &*&
+                p.as_ptr() as usize != usize::MAX &*&
+                p.as_ptr() as usize != std::verifast::arc_static_constant().address &*&
+                exists::<pair<i32, pair<i32, i32>>>(?info) &*&
+                [_]live_slot_meta(h, fst(snd(info)), snd(snd(info))) &*&
+                std::sync::atomic::handle_slot(snd(snd(info)), true) &*&
+                c == std::sync::atomic::CasAcquireSeq(t, 1, 0) &*&
+                out == (suspension_tickets)(t, wp, state, dk, gen, snd(snd(info)),
+                    cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                        cons(std::sync::atomic::SlotTicket(fst(info), fst(snd(info)), snd(snd(info)), 1), nil))) &*&
+                claim == strong_predecessor
+        }
+    };
+
+lem prepare_make_mut_cas<T: ?Sized>(t: thread_id_t, field: *std::sync::atomic::AtomicUsize,
+        p: std::ptr::NonNull<ArcInner<T>>, h: header_ticket)
+    nonghost_callers_only
+    req h != NoHeader &*&
+        arc_owner_context::<T>(p, h, t)() &*& held_count(h, true)() &*& live_slot_owned(h)() &*&
+        pointer_within_limits(p.as_ptr()) == true &*& p.as_ptr() as usize != 0 &*&
+        ref_origin(field) == ref_origin(&(*p.as_ptr()).strong);
+    ens arc_owner_context::<T>(p, h, t)() &*&
+        std::sync::atomic::before(t, field, ?c, ?out, ?claim) &*&
+        c == (if heap_header(h) { std::sync::atomic::CasAcquireSeq(t, 1, 0) } else { std::sync::atomic::CasAcquire(1, 0, false) }) &*&
+        make_mut_cas_pending::<T>(t, field, p, h, c, out, claim);
+{
+    open arc_owner_context::<T>(p, h, t)();
+    registered_counter_sites(p.as_ptr(), h);
+    retag_count_site(h, true, &(*p.as_ptr()).strong, field);
+    open [_]header_at(p.as_ptr() as pointer, h);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                HeapBacking(dk, end, shared, storage) => {
+                    let info = prepare_heap_suspension(t, field, p.as_ptr() as pointer,
+                        sp, wp, state, sid, wid, gen, origin, dk, end, shared, storage, f);
+                    close exists::<pair<i32, pair<i32, i32>>>(info);
+                    close make_mut_cas_pending::<T>(t, field, p, h, std::sync::atomic::CasAcquireSeq(t, 1, 0), _, strong_predecessor);
+                }
+                StaticBacking => {
+                    prepare_static_payload_take::<usize>(t, field, 0 as *usize,
+                        p.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, f, true);
+                    close make_mut_cas_pending::<T>(t, field, p, h, std::sync::atomic::CasAcquire(1, 0, false), _, static_take_misses);
+                }
+            }
+        }
+    }
+    close arc_owner_context::<T>(p, h, t)();
+}
+
+lem finish_heap_suspension_handle<T: ?Sized>(t: thread_id_t, field: *std::sync::atomic::AtomicUsize,
+        p: *ArcInner<T>, h: header_ticket, info: pair<i32, pair<i32, i32>>, taken: std::result::Result<usize, usize>)
+    nonghost_callers_only
+    req thread_token(t) &*& h != NoHeader &*& heap_header(h) == true &*& [_]header_at(p as pointer, h) &*&
+        [_]live_slot_meta(h, fst(snd(info)), snd(snd(info))) &*&
+        std::sync::atomic::handle_slot(snd(snd(info)), true) &*&
+        std::sync::atomic::cas_return(taken, ?r) &*&
+        (!std::result::update_succeeded(taken) || std::result::update_observed(taken) == 1) &*&
+        match h {
+            NoHeader => false,
+            HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+                StaticBacking => false,
+                HeapBacking(dk, end, shared, storage) =>
+                    0 < f &*&
+                    std::sync::atomic::after(t, field, std::sync::atomic::CasAcquireSeq(t, 1, 0), r,
+                        (suspension_tickets)(t, wp, state, dk, gen, snd(snd(info)),
+                            cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                                cons(std::sync::atomic::SlotTicket(fst(info), fst(snd(info)), snd(snd(info)), 1), nil))), strong_predecessor)
+            }
+        };
+    ens thread_token(t) &*&
+        if std::result::update_succeeded(taken) {
+            suspended_handle(t, h, false) &*& [_](published_fields(heap_payload_site(h)))()
+        } else {
+            held_count(h, true)() &*& live_slot_owned(h)()
+        };
+{
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, end, shared, storage) => {
+                    finish_heap_suspension(t, field, sp, wp, state, sid, wid, gen, origin,
+                        dk, end, shared, storage, f, info, taken);
+                    open std::sync::atomic::cas_return(taken, _);
+                    if std::result::update_succeeded(taken) {
+                        open suspended_reader(t, wp, state, dk, gen)();
+                        open suspended_reader_state(wp, state, dk, gen, false)();
+                        open suspended_phase(state, dk)();
+                        assert [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag));
+                        read_suspended_published_fields(p as pointer, h, flag, dk, 1);
+                        close suspended_phase(state, dk)();
+                        close suspended_reader_state(wp, state, dk, gen, false)();
+                        close suspended_handle(t, h, false);
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem finish_make_mut_cas<T: ?Sized>(t: thread_id_t, field: *std::sync::atomic::AtomicUsize,
+        p: std::ptr::NonNull<ArcInner<T>>, h: header_ticket, taken: std::result::Result<usize, usize>)
+    nonghost_callers_only
+    req thread_token(t) &*&
+        make_mut_cas_pending::<T>(t, field, p, h, ?c, ?out, ?claim) &*&
+        std::sync::atomic::after(t, field, c, ?r, out, claim) &*&
+        std::sync::atomic::cas_return(taken, r) &*&
+        (!std::result::update_succeeded(taken) || std::result::update_observed(taken) == 1);
+    ens thread_token(t) &*&
+        if std::result::update_succeeded(taken) {
+            suspended_handle(t, h, false) &*& [_](published_fields(heap_payload_site(h)))() &*&
+            h != NoHeader &*& heap_header(h) == true &*&
+            p.as_ptr() as usize != usize::MAX &*&
+            p.as_ptr() as usize != std::verifast::arc_static_constant().address
+        } else {
+            held_count(h, true)() &*& live_slot_owned(h)()
+        };
+{
+    open make_mut_cas_pending::<T>(t, field, p, h, c, out, claim);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                HeapBacking(dk, end, shared, storage) => {
+                    open exists::<pair<i32, pair<i32, i32>>>(?info);
+                    finish_heap_suspension_handle::<T>(t, field, p.as_ptr(), h, info, taken);
+                }
+                StaticBacking => {
+                    open std::sync::atomic::after(t, field, c, r, out, claim);
+                    open exists::<usize>(?old);
+                    open exists::<list<pred()>>(?ms);
+                    open std::sync::atomic::cas_return(taken, r);
+                    open std::sync::atomic::tickets(cons(std::sync::atomic::Handle(sid, f, gen as usize), nil));
+                    open std::sync::atomic::tickets(nil);
+                    close held_count(h, true)();
+                }
+            }
+        }
+    }
+}
+
+lem begin_suspended_borrow<T: ?Sized, A>(t: thread_id_t, r: *Arc<T, A>, h: header_ticket, sole: bool) -> pair<lifetime_t, lifetime_t>
+    nonghost_callers_only
+    req [?f](*r |-> ?value) &*& suspended_handle(t, h, sole) &*&
+        pointer_within_limits(value.ptr.as_ptr()) == true &*& value.ptr.as_ptr() as usize != 0 &*&
+        [_]header_at(value.ptr.as_ptr() as pointer, h) &*&
+        [_]heap_payload_view::<T>(t, value.ptr.as_ptr() as pointer, heap_payload_site(h)) &*&
+        [_](published_fields(heap_payload_site(h)))();
+    ens [1/2]lifetime_token(snd(result)) &*&
+        [_]arc_receiver(snd(result), t, r, value.ptr, h) &*&
+        [f]((*r).alloc |-> value.alloc) &*&
+        suspended_borrow_end(fst(result), snd(result), t, r, value, f, h, sole);
+{
+    open suspended_handle(t, h, sole);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    let k_loc = begin_lifetime();
+                    let k_view = lifetime_intersection(dk, k_loc);
+                    open suspended_reader_state(wp, state, dk, gen, sole)();
+                    open suspended_phase(state, dk)();
+                    assert [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag));
+                    open suspended_flag(flag, dk)();
+                    close_lifetime_intersection_token(1/2, dk, k_loc);
+                    open_points_to(r);
+                    close [f]arc_fields::<T, A>(r, value.ptr)();
+                    close scaledp(f, arc_fields::<T, A>(r, value.ptr))();
+                    borrow(k_view, scaledp(f, arc_fields::<T, A>(r, value.ptr)));
+                    full_borrow_into_frac(k_view, scaledp(f, arc_fields::<T, A>(r, value.ptr)));
+                    frac_borrow_implies_scaled(k_view, f, arc_fields::<T, A>(r, value.ptr));
+                    close exists::<bool>(true);
+                    close arc_receiver(k_view, t, r, value.ptr, h);
+                    leak arc_receiver(k_view, t, r, value.ptr, h);
+                    close suspended_borrow_end(k_loc, k_view, t, r, value, f, h, sole);
+                    return pair(k_loc, k_view);
+                }
+            }
+        }
+    }
+}
+
+lem end_suspended_borrow<T: ?Sized, A>(k_loc: lifetime_t, k_view: lifetime_t, t: thread_id_t, r: *Arc<T, A>, h: header_ticket, sole: bool)
+    nonghost_callers_only
+    req [1/2]lifetime_token(k_view) &*& suspended_borrow_end(k_loc, k_view, t, r, ?value, ?f, h, sole) &*&
+        [f]((*r).alloc |-> value.alloc);
+    ens [f](*r |-> value) &*& suspended_handle(t, h, sole);
+{
+    open suspended_borrow_end(k_loc, k_view, t, r, value, f, h, sole);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, weight) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    open_lifetime_intersection_token(1/2, dk, k_loc);
+                    end_lifetime(k_loc);
+                    lifetime_intersection_symm(dk, k_loc);
+                    close_lifetime_intersection_dead_token(k_loc, dk);
+                    borrow_end(k_view, scaledp(f, arc_fields::<T, A>(r, value.ptr)));
+                    open scaledp(f, arc_fields::<T, A>(r, value.ptr))();
+                    open [f]arc_fields::<T, A>(r, value.ptr)();
+                    close_points_to(r, f);
+                    assert [_]ghost_cell::<pair<i32, i32>>(state, pair(?lease, ?flag));
+                    close suspended_flag(flag, dk)();
+                    close suspended_phase(state, dk)();
+                    close suspended_reader_state(wp, state, dk, gen, sole)();
+                    close suspended_handle(t, h, sole);
+                }
+            }
+        }
+    }
+}
+
+pred make_mut_weak_pending(t: thread_id_t, h: header_ticket, out: fix(std::sync::atomic::reply, list<std::sync::atomic::ticket>)) =
+    h != NoHeader &*& heap_header(h) == true &*& match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+            StaticBacking => false,
+            HeapBacking(dk, loan, shared, storage) =>
+                exists::<usize>(?index) &*& weak_read_frame(wp, dk, gen, index) &*& out == (suspended_weak_read_out)(t, wp, state, gen, index)
+        }
+    };
+
+lem prepare_make_mut_weak_read<T: ?Sized>(t: thread_id_t, w_field: *std::sync::atomic::AtomicUsize, p: *ArcInner<T>, h: header_ticket)
+    nonghost_callers_only
+    req thread_token(t) &*& [_]header_at(p as pointer, h) &*& ref_origin(w_field) == ref_origin(&(*p).weak) &*& suspended_handle(t, h, false);
+    ens thread_token(t) &*& std::sync::atomic::before(t, w_field, std::sync::atomic::ObserveBounded, ?out, weak_report_is_current_at_one) &*&
+        make_mut_weak_pending(t, h, out);
+{
+    open suspended_handle(t, h, false);
+    registered_counter_sites(p, h);
+    retag_count_site(h, false, &(*p).weak, w_field);
+    open [_]header_at(p as pointer, h);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    close suspended_reader(t, wp, state, dk, gen)();
+                    let index = prepare_suspended_weak_read(t, w_field, p as pointer,
+                        sp, wp, state, sid, wid, gen, origin, dk, loan, shared, storage);
+                    close exists::<usize>(index);
+                    close make_mut_weak_pending(t, h, (suspended_weak_read_out)(t, wp, state, gen, index));
+                }
+            }
+        }
+    }
+}
+
+lem finish_make_mut_weak_read(t: thread_id_t, w_field: *std::sync::atomic::AtomicUsize, h: header_ticket, weak_count: usize)
+    req make_mut_weak_pending(t, h, ?out) &*&
+        std::sync::atomic::after(t, w_field, std::sync::atomic::ObserveBounded, std::sync::atomic::Read(weak_count),
+            out, weak_report_is_current_at_one);
+    ens suspended_handle(t, h, weak_count == 1);
+{
+    open make_mut_weak_pending(t, h, out);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    open exists::<usize>(?index);
+                    open std::sync::atomic::after(t, w_field, std::sync::atomic::ObserveBounded, std::sync::atomic::Read(weak_count), _, _);
+                    open exists::<usize>(?actual_weak);
+                    open exists::<list<pred()>>(?wms);
+                    open weak_read_frame(wp, dk, gen, index);
+                    open std::sync::atomic::tickets(suspended_weak_read_out(t, wp, state, gen, index, std::sync::atomic::Read(weak_count)));
+                    open std::sync::atomic::tickets(nil);
+                    assert (std::sync::atomic::Read(weak_count) == std::sync::atomic::Read(1)) == (weak_count == 1);
+                    open std::sync::atomic::weak_read_cells(t, ref_origin(wp), state, ownership_phase_flag(TransientZero), gen, index, std::sync::atomic::Read(weak_count) == std::sync::atomic::Read(1));
+                    assert [_]ghost_cell::<pair<i32,i32>>(state, pair(_, ?flag));
+                    close suspended_flag(flag, dk)();
+                    close suspended_phase(state, dk)();
+                    assert [_]weak_registration(gen, ?era);
+                    open [_]weak_registration(gen, era);
+                    merge_fractions std::sync::atomic::weak_era_name(gen, _);
+                    assert [_]ghost_cell::<pair<i32,i32>>(era, pair(?slot, _));
+                    close weak_epoch_slot(gen, slot);
+                    leak weak_epoch_slot(gen, slot);
+                    close weak_epoch_pin(gen, index);
+                    close suspended_reader_state(wp, state, dk, gen, weak_count == 1)();
+                    close suspended_handle(t, h, weak_count == 1);
+                }
+            }
+        }
+    }
+}
+
+lem open_suspended_handle_for_move(t: thread_id_t, h: header_ticket)
+    req suspended_handle(t, h, false);
+    ens h != NoHeader &*& heap_header(h) == true &*& match h {
+            NoHeader => false,
+            HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => match b {
+                StaticBacking => false,
+                HeapBacking(dk, loan, shared, storage) => suspended_reader(t, wp, state, dk, gen)()
+            }
+        };
+{
+    open suspended_handle(t, h, false);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    close suspended_reader(t, wp, state, dk, gen)();
+                }
+            }
+        }
+    }
+}
+
+pred make_mut_restore_pending<T>(t: thread_id_t, p: *ArcInner<T>, h: header_ticket,
+        id: i32) =
+    h != NoHeader &*& heap_header(h) == true &*& match h {
+        NoHeader => false,
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) =>
+            match b { StaticBacking => false, HeapBacking(dk, loan, shared, storage) =>
+                [_]atomic_space(MaskSingle(wp), restore_receipt(id, loan.slot, unpublished_payload::<T>(t, p as pointer, sp, wp))) }
+    };
+
+lem prepare_make_mut_sole_restore<T: ?Sized>(t: thread_id_t, s_field: *std::sync::atomic::AtomicUsize, p: *ArcInner<T>, h: header_ticket)
+    nonghost_callers_only
+    req p as usize != 0 &*& pointer_within_limits(p as *u8) == true &*&
+        [_]header_at(p as pointer, h) &*& [_]heap_payload_view::<T>(t, p as pointer, heap_payload_site(h)) &*&
+        ref_origin(s_field) == ref_origin(&(*p).strong) &*& suspended_handle(t, h, true);
+    ens make_mut_restore_pending::<T>(t, p, h, ?id) &*& std::sync::atomic::before(t, s_field, std::sync::atomic::StoreReleaseSeq(1, True, some(id)), std::sync::atomic::no_tickets, published_zero);
+{
+    open suspended_handle(t, h, true);
+    registered_counter_sites(p, h);
+    retag_count_site(h, true, &(*p).strong, s_field);
+    produce_type_interp::<T>();
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            match b {
+                StaticBacking => {}
+                HeapBacking(dk, loan, shared, storage) => {
+                    close sole_suspended_reader(t, wp, state, dk, gen)();
+                    close sole_restore_input::<T>(t, p, h)();
+                    let id = prepare_sole_restore::<T>(t, s_field, p, h);
+                    close make_mut_restore_pending::<T>(t, p, h, id);
+                }
+            }
+        }
+    }
+}
+
+lem finish_make_mut_sole_restore<T: ?Sized, A>(t: thread_id_t, s_field: *std::sync::atomic::AtomicUsize,
+        value: Arc<T, A>, h: header_ticket, old_s: usize)
+    nonghost_callers_only
+    req make_mut_restore_pending::<T>(t, value.ptr.as_ptr(), h, ?id) &*&
+        arc_owner_context::<T>(value.ptr, h, t)() &*&
+        std::alloc::Allocator(t, value.alloc, ?aid) &*& matching_allocator(value.ptr.as_ptr() as pointer, aid) == true &*&
+        std::sync::atomic::after(t, s_field, std::sync::atomic::StoreReleaseSeq(1, True, some(id)), std::sync::atomic::Wrote(old_s),
+            std::sync::atomic::no_tickets, published_zero);
+    ens unpublished_arc::<T, A>(t, value);
+{
+    open make_mut_restore_pending::<T>(t, value.ptr.as_ptr(), h, id);
+    open arc_owner_context::<T>(value.ptr, h, t)();
+    open owner_binding(h, t)();
+    leak ghost_cell::<thread_id_t>(_, t);
+    open static_creation(h, t);
+    match h {
+        NoHeader => {}
+        HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
+            open std::sync::atomic::after(t, s_field, std::sync::atomic::StoreReleaseSeq(1, True, some(id)), std::sync::atomic::Wrote(old_s), _, published_zero);
+            open exists::<usize>(_);
+            open exists::<list<pred()>>(_);
+            open std::sync::atomic::tickets(nil);
+            let body = unpublished_payload::<T>(t, value.ptr.as_ptr() as pointer, sp, wp);
+            open [_]header_at(value.ptr.as_ptr() as pointer, h);
+            match b { StaticBacking => {} HeapBacking(dk, loan, shared, storage) => {
+                let space = ArcInv(value.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, false, b);
+                let receipt = restore_receipt(id, loan.slot, body);
+                let pre = collect_restore(id, sp, wp, space, loan.slot, body);
+                close collect_restore(id, sp, wp, space, loan.slot, body)();
+                produce_lem_ptr_chunk atomic_block(pre, body)() {
+                    open collect_restore(id, sp, wp, space, loan.slot, body)();
+                    open_atomic_space(MaskSingle(wp), receipt);
+                    open restore_receipt(id, loan.slot, body)();
+                    merge_fractions ghost_cell::<usize>(id, _);
+                    ghost_cell_mutate::<usize>(id, 2);
+                    close restore_receipt(id, loan.slot, body)();
+                    close_atomic_space(MaskSingle(wp));
+                    leak [1/2]ghost_cell::<usize>(id, 2);
+                    open restore_slot_key(id, loan.slot, body);
+                    open_atomic_space(MaskSingle(sp), space);
+                    open ArcInv(value.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                    open exists::<usize>(?latest);
+                    open exists::<bool>(?cyclic);
+                    assert phase_cell(state, ?phase, _, _);
+                    assert counting(std::sync::atomic::handle_cell, wid, ?w, _);
+                    if phase != PayloadExtracted || w != 0 {
+                        open backing_resources(b, phase, wid, gen, cyclic);
+                        // The live backing excludes the receipt's Restored state.
+                        open payload_storage_slot(dk, loan, phase, wid, gen, cyclic);
+                    }
+                    open retired_backing(b);
+                    open exists::<bool>(_);
+                    merge_fractions ghost_cell::<storage_state>(loan.slot, _);
+                    ghost_cell_mutate(loan.slot, Vacant);
+                    leak ghost_cell(loan.slot, Vacant);
+                    close exists::<bool>(false);
+                    close retired_backing(b);
+                    close exists::<bool>(false);
+                    close exists::<usize>(latest);
+                    close ArcInv(value.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, false, b)();
+                    close_atomic_space(MaskSingle(sp));
+                } {
+                    perform_atomically();
+                }
+            } }
+            close exists::<private_header>(PrivateHeader(sp, wp));
+            close unpublished_arc::<T, A>(t, value);
+        }
+    }
+}
+@*/
+
 impl<T: ?Sized + CloneToUninit, A: AllocatorClone> Arc<T, A> {
     /// Makes a mutable reference into the given `Arc`.
     ///
@@ -8609,8 +13270,29 @@ impl<T: ?Sized + CloneToUninit, A: AllocatorClone> Arc<T, A> {
     /// ```
     #[inline]
     #[stable(feature = "arc_unique", since = "1.4.0")]
-    pub fn make_mut(this: &mut Self) -> &mut T {
-        let size_of_val = size_of_val::<T>(&**this);
+    pub fn make_mut<'a>(this: &'a mut Self) -> &'a mut T
+    /*@ req thread_token(?t) &*& full_borrow('a, Arc_full_borrow_content::<T, A>(t, this)) &*& [?q]lifetime_token('a); @*/
+    /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& full_borrow('a, (<T>.full_borrow_content)(t, result)); @*/
+    /*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a); @*/
+    {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
+        /*@ let k = 'a; @*/
+        /*@ open_full_borrow_strong_(k, Arc_full_borrow_content::<T, A>(t, this)); @*/
+        /*@ open Arc_full_borrow_content::<T, A>(t, this)(); @*/
+        /*@ assert *this |-> ?value; @*/
+        /*@ let k0 = begin_lifetime(); @*/
+        /*@ borrow_arc_receiver(k0, t, this); @*/
+        /*@ assert arc_receiver_loan_end(k0, t, this, value, 1, ?h0); @*/
+        /*@ close exists::<lifetime_t>(k0); @*/
+        let size_of_val;
+        {
+            /*@ let_lft 'size = k0; @*/
+            size_of_val = core::mem::size_of_val/*@::<T, 'size>@*/(&**this); //~ignore_ref_creation
+        }
+        /*@ end_lifetime(k0); @*/
+        /*@ leak [_]arc_receiver(k0, t, this, value.ptr, h0); @*/
+        /*@ leak [_]identified_arc_receiver(k0, t, this, value.ptr, h0); @*/
+        /*@ restore_arc_receiver(k0, t, this); @*/
 
         // Note that we hold both a strong reference and a weak reference.
         // Thus, releasing our strong reference only will not, by itself, cause
@@ -8620,10 +13302,98 @@ impl<T: ?Sized + CloneToUninit, A: AllocatorClone> Arc<T, A> {
         // before release writes (i.e., decrements) to `strong`. Since we hold a
         // weak count, there's no chance the ArcInner itself could be
         // deallocated.
-        if this.inner().strong.compare_exchange(1, 0, Acquire, Relaxed).is_err() {
+        /*@ let k1 = begin_lifetime(); @*/
+        /*@ let tag1 = precreate_ref(this); @*/
+        /*@ init_ref_readonly(tag1, 1/2); @*/
+        /*@ borrow_arc_receiver(k1, t, tag1); @*/
+        /*@ assert arc_receiver_loan_end(k1, t, tag1, value, 1/2, ?h); @*/
+        let taken;
+        {
+            let inner1;
+            {
+                /*@ let_lft 'v1 = k1; @*/
+                inner1 = this.inner/*@::<T, A, 'v1>@*/();
+            }
+            /*@ let field1 = begin_atomic_projection(k1, t, &(*inner1).strong); @*/
+            /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
+            taken = inner1.strong.compare_exchange(1, 0, {
+                /*@ end_atomic_projection(field1); @*/
+                /*@ end_lifetime(k1); @*/
+                /*@ leak [_]arc_receiver(k1, t, tag1, value.ptr, h); @*/
+                /*@ leak [_]identified_arc_receiver(k1, t, tag1, value.ptr, h); @*/
+                /*@ restore_arc_receiver_parts(k1, t, tag1); @*/
+                /*@ end_ref_readonly(tag1); @*/
+                /*@ prepare_make_mut_cas::<T>(t, field1, value.ptr, h); @*/
+                Acquire
+            }, Relaxed);
+            /*@ finish_make_mut_cas::<T>(t, field1, value.ptr, h, taken); @*/
+        }
+        /*@ match taken { Result::Ok(v) => {} Result::Err(e) => {} } @*/
+        if taken.is_err() {
             // Another strong pointer exists, so we must clone.
-            *this = Arc::clone_from_ref_in(&**this, this.alloc.clone());
-        } else if this.inner().weak.load(Relaxed) != 1 {
+            /*@ let k_c = begin_lifetime(); @*/
+            /*@ borrow_arc_receiver_fields(k_c, t, this, h); @*/
+            /*@ open arc_receiver_loan_end(k_c, t, this, value, 1, h); @*/
+            /*@ assert std::alloc::Allocator(t, value.alloc, ?aid); @*/
+            /*@ let k_a = begin_lifetime(); @*/
+            /*@ let a_tag = precreate_ref(&(*this).alloc); @*/
+            /*@ init_ref_readonly(a_tag, 1/2); @*/
+            /*@ close std::alloc::arc_allocator_field::<A>(t, a_tag, value.alloc, aid, 1/2)(); @*/
+            /*@ borrow(k_a, std::alloc::arc_allocator_field::<A>(t, a_tag, value.alloc, aid, 1/2)); @*/
+            /*@ std::alloc::arc_share_allocator_field::<A>(k_a, t, a_tag, value.alloc, aid, 1/2); @*/
+            /*@ std::alloc::close_Allocator_share(k_a, t, a_tag); @*/
+            let cloned;
+            {
+                /*@ let_lft 'vc = k_c; @*/
+                /*@ close exists::<lifetime_t>(k_c); @*/
+                cloned = Arc::clone_from_ref_in/*@::<T, A, 'vc>@*/(
+                    &**this, //~ignore_ref_creation
+                    {
+                        /*@ assert [_](<T>.share)(k_c, t, ?data_c_ptr); @*/
+                        /*@ close keep_private_header(data_c_ptr as pointer, true); @*/
+                        let alloc_c;
+                        {
+                            /*@ let_lft 'va = k_a; @*/
+                            alloc_c = this.alloc.clone/*@::<A, 'va>@*/();
+                        }
+                        alloc_c
+                    },
+                );
+            }
+            /*@ open exists::<bool>(false); @*/
+            /*@ end_lifetime(k_a); @*/
+            /*@ borrow_end(k_a, std::alloc::arc_allocator_field::<A>(t, a_tag, value.alloc, aid, 1/2)); @*/
+            /*@ open std::alloc::arc_allocator_field::<A>(t, a_tag, value.alloc, aid, 1/2)(); @*/
+            /*@ end_ref_readonly(a_tag); @*/
+            /*@ close arc_receiver_loan_end(k_c, t, this, value, 1, h); @*/
+            /*@ end_lifetime(k_c); @*/
+            /*@ restore_arc_receiver(k_c, t, this); @*/
+            *this = cloned;
+        } else {
+            /*@ open arc_owner_context::<T>(value.ptr, h, t)(); @*/
+            /*@ let tag_w = precreate_ref(this); @*/
+            /*@ init_ref_readonly(tag_w, 1/2); @*/
+            /*@ let kw_pair = begin_suspended_borrow(t, tag_w, h, false); @*/
+            /*@ let k_w_loc = fst(kw_pair); @*/
+            /*@ let k_w = snd(kw_pair); @*/
+            let weak_count;
+            {
+                let inner_w;
+                {
+                    /*@ let_lft 'vw = k_w; @*/
+                    inner_w = this.inner/*@::<T, A, 'vw>@*/();
+                }
+                /*@ let w_field = begin_atomic_projection(k_w, t, &(*inner_w).weak); @*/
+                weak_count = inner_w.weak.load({
+                    /*@ end_atomic_projection(w_field); @*/
+                    /*@ end_suspended_borrow(k_w_loc, k_w, t, tag_w, h, false); @*/
+                    /*@ end_ref_readonly(tag_w); @*/
+                    /*@ prepare_make_mut_weak_read::<T>(t, w_field, value.ptr.as_ptr(), h); @*/
+                    Relaxed
+                });
+                /*@ finish_make_mut_weak_read(t, w_field, h, weak_count); @*/
+            }
+            if weak_count != 1 {
             // Relaxed suffices in the above because this is fundamentally an
             // optimization: we are always racing with weak pointers being
             // dropped. Worst case, we end up allocated a new Arc unnecessarily.
@@ -8644,29 +13414,111 @@ impl<T: ?Sized + CloneToUninit, A: AllocatorClone> Arc<T, A> {
                 inner: &'a ArcInner<T>,
             }
             impl<'a, T: ?Sized> Drop for Guard<'a, T> {
-                fn drop(&mut self) {
+                fn drop(&mut self)
+                /*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*&
+                        Arc<T, A>::make_mut::Guard_full_borrow_content::<'a,T>(t, self)(); @*/
+                /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& (*self).inner |-> ?inner &*&
+                        [_](<ArcInner<T>>.share)('a, t, inner) &*& Arc<T, A>::make_mut::struct_Guard_padding::<'a,T>(self); @*/
+                /*@ on_unwind_ens false; @*/
+                /*@ safety_proof { call(); } @*/
+                {
+                    /*@ open Arc<T, A>::make_mut::Guard_full_borrow_content::<'a,T>(t, self)(); @*/
+                    /*@ assert *self |-> ?g; @*/
+                    /*@ open <Arc<T, A>::make_mut::Guard<'a,T>>.own(t, g); @*/
+                    /*@ open_points_to(self); @*/
+                    /*@ open [_](<ArcInner<T>>.share)('a, t, g.inner); @*/
+                    /*@ let tag = begin_atomic_projection('a, t, &(*g.inner).strong); @*/
+                    /*@ prepare_guard_rollback(t, tag); @*/
+                    /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
+                    /*@ close std::sync::atomic::store_thread(t,tag,1,none); @*/
                     self.inner.strong.store(1, Release);
+                    /*@ end_atomic_projection(tag); @*/
+                    /*@ open std::sync::atomic::stored_thread(t,tag,?old,none); @*/
+                    /*@ open std::sync::atomic::after(t,tag,std::sync::atomic::StoreReleaseSeq(1,True,none),std::sync::atomic::Wrote(old), std::sync::atomic::no_tickets, published_zero); @*/
+                    /*@ open exists::<usize>(?v); @*/
+                    /*@ open exists::<list<pred()>>(?messages); @*/
+                    /*@ open std::sync::atomic::tickets(nil); @*/
                 }
             }
-            let guard = Guard { inner: this.inner() };
+            /*@ let kg_pair = begin_suspended_borrow(t, this, h, false); @*/
+            /*@ let k_g_loc = fst(kg_pair); @*/
+            /*@ let k_g = snd(kg_pair); @*/
+            let guard_inner;
+            {
+                /*@ let_lft 'vg = k_g; @*/
+                guard_inner = this.inner/*@::<T, A, 'vg>@*/(); //~ignore_ref_creation
+            }
+            let guard = Guard { inner: guard_inner };
 
             // Can just steal the data, all that's left is Weaks
             // Note that this can panic in two ways:
             // - The allocation can fail
             // - The allocator clone can fail
-            let mut in_progress: UniqueArcUninit<T, A> =
-                UniqueArcUninit::new(&**this, this.alloc.clone());
+            /*@ assert std::alloc::Allocator(t, value.alloc, ?aid); @*/
+            /*@ let k_a2 = begin_lifetime(); @*/
+            /*@ let a_tag2 = precreate_ref(&(*this).alloc); @*/
+            /*@ init_ref_readonly(a_tag2, 1/2); @*/
+            /*@ close std::alloc::arc_allocator_field::<A>(t, a_tag2, value.alloc, aid, 1/2)(); @*/
+            /*@ borrow(k_a2, std::alloc::arc_allocator_field::<A>(t, a_tag2, value.alloc, aid, 1/2)); @*/
+            /*@ std::alloc::arc_share_allocator_field::<A>(k_a2, t, a_tag2, value.alloc, aid, 1/2); @*/
+            /*@ std::alloc::close_Allocator_share(k_a2, t, a_tag2); @*/
+            /*@ close exists::<lifetime_t>(k_g); @*/
+            let mut in_progress: UniqueArcUninit<T, A>;
+            {
+                /*@ let_lft 'vu = k_g; @*/
+                in_progress = UniqueArcUninit::new/*@::<T, A, 'vu>@*/(
+                    &**this, //~ignore_ref_creation
+                    {
+                        let alloc_u;
+                        {
+                            /*@ let_lft 'va2 = k_a2; @*/
+                            alloc_u = this.alloc.clone/*@::<A, 'va2>@*/();
+                        }
+                        alloc_u
+                    },
+                );
+            }
+            /*@ open exists::<bool>(false); @*/
+            /*@ end_lifetime(k_a2); @*/
+            /*@ borrow_end(k_a2, std::alloc::arc_allocator_field::<A>(t, a_tag2, value.alloc, aid, 1/2)); @*/
+            /*@ open std::alloc::arc_allocator_field::<A>(t, a_tag2, value.alloc, aid, 1/2)(); @*/
+            /*@ end_ref_readonly(a_tag2); @*/
+            /*@ assert <UniqueArcUninit<T, A>>.own(t, ?saved); @*/
+            /*@ let new_nn = saved.ptr; @*/
+            /*@ let new_layout = saved.layout_for_value; @*/
+            /*@ let new_opt_alloc = saved.alloc; @*/
+            /*@ let new_ptr = new_nn.as_ptr(); @*/
+            /*@ let old_ptr = value.ptr.as_ptr(); @*/
 
             // ignore-tidy-undocumented-unsafe
             unsafe {
                 // Initialize `in_progress` with move of **this.
                 // We have to express this in terms of bytes because `T: ?Sized`; there is no
                 // operation that just copies a value based on its `size_of_val()`.
+                let copy_src;
+                {
+                    /*@ let_lft 'vs = k_g; @*/
+                    /*@ close exists::<lifetime_t>(k_g); @*/
+                    copy_src = ptr::from_ref/*@::<'vs, T>@*/(&**this).cast::<u8>(); //~ignore_ref_creation
+                }
                 ptr::copy_nonoverlapping(
-                    ptr::from_ref(&**this).cast::<u8>(),
-                    in_progress.data_ptr().cast::<u8>(),
-                    size_of_val,
+                    copy_src,
+                    {
+                        let dst = in_progress.data_ptr().cast::<u8>();
+                        /*@ collapse_guard_open::<T, A>(&in_progress, new_nn, new_layout, new_opt_alloc); @*/
+                        dst
+                    },
+                    {
+                        /*@ end_suspended_borrow(k_g_loc, k_g, t, this, h, false); @*/
+                        /*@ assert [_](<T>.share)(k_g, t, ?data_u_ref); @*/
+                        /*@ close arc_owner_context::<T>(value.ptr, h, t)(); @*/
+                        /*@ prepare_make_mut_dst_move::<T, A>(t, value.ptr, h, saved, k_g, data_u_ref); @*/
+                        /*@ close exists::<std::ptr::copy_job<u8>>(std::ptr::MoveTail(std::ptr::moved_tail::<T>(t, &(*old_ptr).data, &(*new_ptr).data))); @*/
+                        size_of_val
+                    },
                 );
+                /*@ open std::ptr::moved_tail::<T>(t, &(*old_ptr).data, &(*new_ptr).data)(); @*/
+                /*@ return_vacated_payload_bytes::<T>(t, value.ptr, h); @*/
 
                 // We are now safe from panics.
                 mem::forget(guard);
@@ -8675,18 +13527,55 @@ impl<T: ?Sized + CloneToUninit, A: AllocatorClone> Arc<T, A> {
                 // up the ArcInner as needed.
                 // Make sure the allocator is not leaked when the Arc is overwritten.
                 // Only drop at the end of the scope to avoid panics.
+                /*@ open_points_to(this); @*/
+                /*@ let alloc_r = precreate_ref(&(*this).alloc); @*/
+                /*@ init_ref_readonly(alloc_r, 1/2); @*/
                 let _weak = Weak { ptr: this.ptr, alloc: ptr::read(&this.alloc) };
+                /*@ end_ref_readonly(alloc_r); @*/
+                /*@ own_implicit_weak::<T, A>(t, _weak); @*/
 
+                /*@ finish_guard_for_into_arc::<T, A>(t, saved); @*/
+                /*@ open points_to(&(*this).ptr, _); @*/
+                /*@ open points_to(&(*this).alloc, _); @*/
+                /*@ close Arc_alloc_::<T, A>(this, _); @*/
                 ptr::write(this, in_progress.into_arc());
+                /*@ close_points_to(this); @*/
+                /*@ leak <std::ptr::NonNull<ArcInner<T>>>.own(t, _); @*/
             }
-        } else {
+            } else {
             // We were the sole reference of either kind; bump back up the
             // strong ref count.
-            this.inner().strong.store(1, Release);
+            /*@ let tag_s = precreate_ref(this); @*/
+            /*@ init_ref_readonly(tag_s, 1/2); @*/
+            /*@ let ks_pair = begin_suspended_borrow(t, tag_s, h, true); @*/
+            /*@ let k_s_loc = fst(ks_pair); @*/
+            /*@ let k_s = snd(ks_pair); @*/
+            let inner_s;
+            {
+                /*@ let_lft 'vs2 = k_s; @*/
+                inner_s = this.inner/*@::<T, A, 'vs2>@*/();
+            }
+            /*@ let s_field = begin_atomic_projection(k_s, t, &(*inner_s).strong); @*/
+            /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
+            /*@ close std::sync::atomic::store_thread(t, s_field, 1, none); @*/
+            inner_s.strong.store(1, {
+                /*@ end_atomic_projection(s_field); @*/
+                /*@ end_suspended_borrow(k_s_loc, k_s, t, tag_s, h, true); @*/
+                /*@ end_ref_readonly(tag_s); @*/
+                /*@ prepare_make_mut_sole_restore::<T>(t, s_field, value.ptr.as_ptr(), h); @*/
+                Release
+            });
+            /*@ open std::sync::atomic::stored_thread(t, s_field, ?old_s, none); @*/
+            /*@ close arc_owner_context::<T>(value.ptr, h, t)(); @*/
+            /*@ finish_make_mut_sole_restore::<T, A>(t, s_field, value, h, old_s); @*/
+            }
         }
 
         // SAFETY: As with `get_mut()`, our reference was
         // either unique to begin with, or became one upon cloning the contents.
+        /*@ assert *this |-> ?final_arc; @*/
+        /*@ lend_unpublished_arc_payload(k, t, this); @*/
+        /*@ close exists::<std::ptr::NonNull<ArcInner<T>>>(final_arc.ptr); @*/
         unsafe { Self::get_mut_unchecked(this) }
     }
 }
@@ -8915,7 +13804,7 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     pub unsafe fn get_mut_unchecked(this: &mut Self) -> &mut T
     /*@ req thread_token(?t) &*& exists::<std::ptr::NonNull<ArcInner<T>>>(?ptr) &*&
             [_]frac_borrow(?k, arc_pointer::<T, A>(this, ptr)) &*& [?q]lifetime_token(k) &*&
-            [_]header_at(ptr.as_ptr() as pointer, ?h) &*& heap_header(h) == true &*&
+            [_]mutable_heap_origin::<T>(k, ptr.as_ptr()) &*&
             pointer_within_limits(&(*ptr.as_ptr()).data) == true &*&
             full_borrow(k, (<T>.full_borrow_content)(t, &(*ptr.as_ptr()).data)); @*/
     /*@ ens thread_token(t) &*& [q]lifetime_token(k) &*& full_borrow(k, (<T>.full_borrow_content)(t, result)) &*&
@@ -9191,6 +14080,7 @@ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Arc<T, A> {
         // same logic applies to the below `fetch_sub` to the `weak` count.
         let inner = self.inner();
         /*@ let field = begin_atomic_projection(k, t, &(*inner).strong); @*/
+        /*@ let slot_id_box = create_ghost_cell::<pair<i32, pair<i32, i32>>>(pair(0, pair(0, 0))); @*/
         let old = inner.strong.fetch_sub(1, {
             /*@ end_atomic_projection(field); @*/
             /*@ end_lifetime(k); @*/
@@ -9207,12 +14097,14 @@ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Arc<T, A> {
                     match b {
                         StaticBacking => {
                             open static_creation(h, t);
+                            leak live_slot_owned(h)();
                             prepare_static_decrement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, f);
                         }
                         HeapBacking(dk, end, shared, storage) => {
                             open static_creation(h, t);
-                            prepare_heap_retirement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin,
+                            let info = prepare_heap_retirement(t, field, owner.ptr.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin,
                                 dk, end, shared, storage, f, false);
+                            ghost_cell_mutate(slot_id_box, info);
                         }
 
                     }
@@ -9220,14 +14112,17 @@ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Arc<T, A> {
             } @*/
             Release
         });
+        /*@ assert ghost_cell::<pair<i32, pair<i32, i32>>>(slot_id_box, ?slot_info); @*/
+        /*@ leak ghost_cell::<pair<i32, pair<i32, i32>>>(slot_id_box, slot_info); @*/
         /*@ match h {
             NoHeader => {}
             HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
                 match b {
                     StaticBacking => { finish_static_decrement(t, field, old); }
                     HeapBacking(dk, end, shared, storage) => {
-                        finish_heap_release(t, field, last_heap_strong(dk, end, wid, gen), old,
-                            cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1), nil));
+                        finish_heap_release(t, field, snd(snd(slot_info)), last_heap_strong(dk, end, wid, gen), old,
+                            cons(std::sync::atomic::CountPart(some(dk), sid, f, gen as usize, 1),
+                                cons(std::sync::atomic::SlotTicket(fst(slot_info), fst(snd(slot_info)), snd(snd(slot_info)), 1), nil)));
                     }
 
                 }
@@ -9665,22 +14560,22 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
     /// [`null`]: core::ptr::null "ptr::null"
     #[must_use]
     #[stable(feature = "weak_into_raw", since = "1.45.0")]
-    //| req [?f]((*self).ptr |-> ?stored) &*& (stored.as_ptr() as usize == usize::MAX || pointer_within_limits(&(*stored.as_ptr()).data));
-    //| ens [f]((*self).ptr |-> stored) &*& result == raw_address(stored.as_ptr(), false);
-    //| on_unwind_ens false;
-    //| safety_proof {
-    //|         open [_](<Weak<T, A>>.share)(?k, _t, self);
-    //|         open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?p);
-    //|         open [_]exists::<header_ticket>(?h);
-    //|         record_raw_tail(_t, p.as_ptr(), h, false);
-    //|         assert [?q]lifetime_token(k);
-    //|         let f = open_frac_borrow(k, weak_fields::<T, A>(self, p), q);
-    //|         open [f]weak_fields::<T, A>(self, p)();
-    //|         call();
-    //|         close [f]weak_fields::<T, A>(self, p)();
-    //|         close_frac_borrow(f, weak_fields::<T, A>(self, p));
-    //|     }
-    pub fn as_ptr(&self) -> *const T {
+    pub fn as_ptr(&self) -> *const T
+    /*@ req [?f]((*self).ptr |-> ?stored) &*& (stored.as_ptr() as usize == usize::MAX || pointer_within_limits(&(*stored.as_ptr()).data)); @*/
+    /*@ ens [f]((*self).ptr |-> stored) &*& result == raw_address(stored.as_ptr(), false); @*/
+    /*@ on_unwind_ens false; @*/
+    /*@ safety_proof {
+        open [_](<Weak<T, A>>.share)(?k, _t, self);
+        open [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?p);
+        open [_]exists::<header_ticket>(?h);
+        record_raw_tail(_t, p.as_ptr(), h, false);
+        assert [?q]lifetime_token(k);
+        let f = open_frac_borrow(k, weak_fields::<T, A>(self, p), q);
+        open [f]weak_fields::<T, A>(self, p)();
+        call();
+        close [f]weak_fields::<T, A>(self, p)();
+        close_frac_borrow(f, weak_fields::<T, A>(self, p));
+    } @*/ {
         let ptr: *mut ArcInner<T> = NonNull::as_ptr(self.ptr);
 
         if is_dangling(ptr) {
@@ -9727,11 +14622,14 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
     #[must_use = "losing the pointer will leak memory"]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     pub fn into_raw_with_allocator(self) -> (*const T, A)
-    /*@ req thread_token(?t) &*& <Weak<T, A>>.own(t, self); @*/
-    /*@ ens thread_token(t) &*& raw_count::<T>(t, result.0, false, std::alloc::standard_allocator_id::<A>()) &*&
-            result.0 == raw_address(self.ptr.as_ptr(), false) &*& result.1 == self.alloc &*& <A>.own(t, result.1); @*/
+    /*@ req thread_token(?t) &*& exists::<bool>(?ordinary) &*& if ordinary { <Weak<T, A>>.own(t, self) }
+            else { cyclic_handoff(t, self) }; @*/
+    /*@ ens thread_token(t) &*& result.0 == raw_address(self.ptr.as_ptr(), false) &*& result.1 == self.alloc &*& <A>.own(t, result.1) &*&
+            if ordinary { raw_count::<T>(t, result.0, false, std::alloc::standard_allocator_id::<A>()) }
+            else { strong_handle::<T>(self.ptr.as_ptr() as pointer, t) &*& matching_allocator(self.ptr.as_ptr() as pointer, std::alloc::standard_allocator_id::<A>()) == true }; @*/
     /*@ on_unwind_ens false; @*/
     /*@ safety_proof {
+        close exists::<bool>(true);
         let r = call();
         close raw_ptr_own::<T>()(_t, r.0);
         close <(*const T, A)>.own(_t, r);
@@ -9739,7 +14637,7 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
     } @*/
     {
         /*@ assert [?f](*&self |-> ?v); @*/
-        /*@ detach_raw_weak(t, v); @*/
+        /*@ if ordinary { detach_raw_weak(t, v); } else { open cyclic_handoff(t, v); } @*/
         /*@ std::alloc::Allocator_to_own(v.alloc); @*/
         /*@ open_points_to(&self); @*/
         let packed = mem::ManuallyDrop::new(self);
@@ -9933,23 +14831,29 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
         /*@ borrow_atomic_tag('a, fields.strong, q/2); @*/
         let increment = checked_increment;
         /*@ register_increment(increment, t); @*/
-        /*@ let part = open_count_part('a, held_count(h, false), q/4); @*/
+        /*@ open [_]weak_borrow('a,h); @*/
+        /*@ open [_]exists::<bool>(?builder); @*/
+        /*@ let part = open_count_part('a, weak_source(h,builder), q/4); @*/
+        /*@ let bag_box = create_ghost_cell::<i32>(0); @*/
         /*@ match h {
             NoHeader => {}
             HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
-                prepare_upgrade(t, increment, fields.strong, stored.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, root, b, f, part);
+                let bag = prepare_upgrade(t, increment, fields.strong, stored.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, root, b, f, builder, part);
+                ghost_cell_mutate(bag_box, bag);
             }
         } @*/
         let update = fields.strong.try_update(Acquire, Relaxed, checked_increment);
         let upgraded = update.is_ok();
         /*@ assert upgraded == std::result::update_succeeded(update); @*/
+        /*@ assert ghost_cell::<i32>(bag_box, ?bag); @*/
+        /*@ leak ghost_cell::<i32>(bag_box, bag); @*/
         /*@ match h {
             NoHeader => {}
             HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {
-                finish_upgrade(t, increment, fields.strong, stored.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, root, b, f, part, update);
+                finish_upgrade(t, increment, fields.strong, stored.as_ptr() as pointer, sp, wp, state, sid, wid, gen, origin, root, b, f, builder, part, bag, update);
             }
         } @*/
-        /*@ close_count_part('a, held_count(h, false), part); @*/
+        /*@ close_count_part('a, weak_source(h,builder), part); @*/
         /*@ end_atomic_projection(fields.strong); @*/
         if upgraded {
             /*@ let f = open_frac_borrow('a, weak_fields::<T, A>(self, stored), q/2); @*/
@@ -10064,8 +14968,20 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
             // ignore-tidy-undocumented-unsafe
             /*@ open [_]header_at(ptr as pointer, h); @*/
             /*@ match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f0) => {} } @*/
-            /*@ share_count_word(k, t, ptr as pointer, h, false, true, &(*ptr).strong); @*/
-            /*@ share_count_word(k, t, ptr as pointer, h, false, false, &(*ptr).weak); @*/
+            /*@ open [_]weak_borrow(k,h); @*/
+            /*@ open [_]exists::<bool>(?builder); @*/
+            /*@ if builder {
+                    let dk = payload_lifetime(heap_payload_site(h));
+                    share_heap_word(t,ptr,h,true,&(*ptr).strong);
+                    share_heap_word(t,ptr,h,false,&(*ptr).weak);
+                    produce_type_interp::<std::sync::atomic::AtomicUsize>();
+                    share_mono::<std::sync::atomic::AtomicUsize>(dk,k,t,&(*ptr).strong);
+                    share_mono::<std::sync::atomic::AtomicUsize>(dk,k,t,&(*ptr).weak);
+                    leak type_interp::<std::sync::atomic::AtomicUsize>();
+                } else {
+                    share_count_word(k,t,ptr as pointer,h,false,true,&(*ptr).strong);
+                    share_count_word(k,t,ptr as pointer,h,false,false,&(*ptr).weak);
+                } @*/
             /*@ let strong_tag = begin_atomic_projection(k, t, &(*ptr).strong); @*/
             /*@ let weak_tag = begin_atomic_projection(k, t, &(*ptr).weak); @*/
             let fields = unsafe { WeakInner { strong: &(*ptr).strong, weak: &(*ptr).weak } };
@@ -10163,12 +15079,16 @@ impl<T: ?Sized, A: AllocatorClone> Clone for Weak<T, A> {
             // fetch_add (ignoring the lock) because the weak count is only locked
             // where are *no other* weak pointers in existence. (So we can't be
             // running this code in that case).
-            /*@ let part = open_count_part('a, held_count(h, false), q/4); @*/
-            /*@ prepare_clone(t, fields.weak, stored.as_ptr() as pointer, h, false, part); @*/
+            /*@ open [_]weak_borrow('a,h); @*/
+            /*@ open [_]exists::<bool>(?builder); @*/
+            /*@ let part = open_count_part('a, weak_source(h,builder), q/4); @*/
+            /*@ let increment_id = if builder { prepare_builder_increment(t, stored.as_ptr() as pointer, h, fields.weak, part) }
+                          else { prepare_clone(t, fields.weak, stored.as_ptr() as pointer, h, false, part) }; @*/
             let old_size = fields.weak.fetch_add(1, Relaxed);
             /*@ match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, root, b, f) => {} } @*/
-            /*@ finish_clone(t, fields.weak, stored.as_ptr() as pointer, h, false, part, old_size); @*/
-            /*@ close_count_part('a, held_count(h, false), part); @*/
+            /*@ if builder { finish_builder_increment(t, stored.as_ptr() as pointer, h, fields.weak, increment_id, part); }
+                else { finish_clone(t, fields.weak, stored.as_ptr() as pointer, h, false, part, increment_id, old_size); } @*/
+            /*@ close_count_part('a, weak_source(h,builder), part); @*/
             /*@ end_atomic_projection(fields.weak); @*/
 
             // See comments in Arc::clone() for why we do this (for mem::forget).
@@ -10376,6 +15296,7 @@ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
                     /*@ let_lft 'cleanup_ref = cleanup; @*/
                     /*@ let tag = precreate_ref(&(*self).alloc); @*/
                     /*@ std::alloc::init_ref_Allocator_at_lifetime::<'cleanup_ref, A>(tag); @*/
+                    /*@ close exists::<option<A>>(none); @*/
                     result = self.alloc.deallocate/*@::<A, 'cleanup_ref>@*/(self.ptr.cast(), Layout::for_value_raw(self.ptr.as_ptr()));
                 }
                 /*@ end_lifetime(cleanup); @*/
@@ -10623,6 +15544,7 @@ impl<T: Default> Default for Arc<T> {
     /*@ ens thread_token(t) &*& <Arc<T, std::alloc::Global>>.own(t, result); @*/
     /*@ on_unwind_ens thread_token(t); @*/
     {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
         // ignore-tidy-undocumented-unsafe
         unsafe {
             let boxed = Box::new_uninit();
@@ -10679,6 +15601,7 @@ lem register_static_slice(p: *SliceArcInnerForStatic, origin: thread_id_t)
     open static_initial_counts(p);
     points_to_limits(&(*p).inner.strong);
     points_to_limits(&(*p).inner.weak);
+    std::sync::atomic::initialize_word(&(*p).inner.weak, create_ghost_cell(true));
     close std::sync::atomic::word_at(&(*p).inner.weak, 1, nil, True, nil);
     close exists::<list<std::sync::atomic::publication>>(nil);
     close exists::<pred()>(True);
@@ -10688,11 +15611,28 @@ lem register_static_slice(p: *SliceArcInnerForStatic, origin: thread_id_t)
     let epoch = create_ghost_cell::<usize>(1);
     close std::sync::atomic::epoch_floor(epoch, 1);
     start_counting(std::sync::atomic::epoch_floor, epoch);
-    let fields = create_ghost_cell(registration_at(origin, &(*p).inner));
+    let weak_slot = create_ghost_cell::<usize>(0);
+    let weak_era = create_ghost_cell(pair::<i32,i32>(weak_slot, 0));
+    leak [1/4]ghost_cell(weak_era, _);
+    let info = create_ghost_cell(registration_at(origin, &(*p).inner));
+    leak ghost_cell(info, _);
+    let fields = create_ghost_cell(pair(info, weak_era));
     leak ghost_cell(fields, _);
     let generation = create_ghost_cell(pair::<i32, i32>(fields, epoch));
     leak [1/4]ghost_cell(generation, _);
+    std::sync::atomic::initialize_word(sp, create_ghost_cell(true));
+    leak std::sync::atomic::release_seq_era(sp, _, _);
     close std::sync::atomic::word_at_era(some(generation), sp, 1, nil, True, nil);
+    close std::sync::atomic::weak_era_name(generation, weak_era);
+    leak std::sync::atomic::weak_era_name(generation, _);
+    close weak_registration(generation, weak_era);
+    leak weak_registration(generation, _);
+    close weak_epoch_slot(generation, weak_slot);
+    leak weak_epoch_slot(generation, weak_slot);
+    close weak_epoch_bag(generation, epoch);
+    leak weak_epoch_bag(generation, epoch);
+    close weak_epoch_pin(generation, 0);
+    close weak_epoch_pin(generation, 0);
     close header_registration(generation, registration_at(origin, &(*p).inner));
     leak header_registration(generation, _);
     close registered_fields(generation, origin, &(*p).inner as pointer, sp, wp, StaticBacking);
@@ -10707,7 +15647,7 @@ lem register_static_slice(p: *SliceArcInnerForStatic, origin: thread_id_t)
     close permanent_strong(strong_id, generation as usize, base)();
     close exists::<real>(base);
     let lease = create_ghost_cell(pair::<real, real>(0, 0));
-    let phase_id = create_ghost_cell(prepublish_flag(ImmortalStatic));
+    let phase_id = create_ghost_cell(ownership_phase_flag(ImmortalStatic));
     let state = create_ghost_cell(pair(lease, phase_id));
     leak ghost_cell(state, _);
     let root = HeaderTicket(&(*p).inner.strong, &(*p).inner.weak, state, strong_id, weak_id, generation, origin, true, StaticBacking, base);
@@ -10716,11 +15656,15 @@ lem register_static_slice(p: *SliceArcInnerForStatic, origin: thread_id_t)
     close phase_cell(state, ImmortalStatic, lease, 1);
     close lock_deposit(ImmortalStatic, lease, 1, std::sync::atomic::handle_cell, strong_id, generation as usize);
     close registered_strong(ImmortalStatic, StaticBacking, strong_id, 1, generation as usize);
-    close backing_resources(StaticBacking, ImmortalStatic, weak_id, generation);
+    close backing_resources(StaticBacking, ImmortalStatic, weak_id, generation, false);
     close std::sync::atomic::abort_window(&(*p).inner.strong, 0);
     close std::sync::atomic::abort_window(&(*p).inner.weak, 0);
     close static_word(generation, sp, 1);
+    start_weak_word(generation, wp);
     close counter_resources(StaticBacking, generation, &(*p).inner.strong, &(*p).inner.weak, 1, 1);
+    close heap_anchor_state(StaticBacking, ImmortalStatic, generation, sp, wp, 1, 1, 0);
+    close exists::<bool>(false);
+    close exists::<usize>(0);
     close ArcInv(&(*p).inner as pointer, &(*p).inner.strong, &(*p).inner.weak,
                  state, strong_id, weak_id, generation, origin, true, StaticBacking)();
     create_atomic_space(MaskSingle(&(*p).inner.strong), ArcInv(&(*p).inner as pointer, &(*p).inner.strong, &(*p).inner.weak,
@@ -10772,6 +15716,15 @@ lem borrow_static_arc<T, A, E>(k: lifetime_t, t: thread_id_t, l: *Arc<T, A>, ptr
     std::alloc::close_Allocator_full_borrow_content_(t, &(*l).alloc);
     borrow(k, std::alloc::Allocator_full_borrow_content_::<A>(t, &(*l).alloc, std::alloc::Global_alloc_id));
     std::alloc::share_Allocator_full_borrow_content_(k, t, &(*l).alloc, std::alloc::Global_alloc_id);
+    open [_]header_at(ptr.as_ptr() as pointer, h);
+    match h { NoHeader => {} HeaderTicket(sp, wp, state, sid, wid, gen, origin, is_root, b, wf) => {} }
+    close live_slot_meta(h, 0, 0);
+    leak live_slot_meta(h, 0, 0);
+    close live_slot_member(h, 0)();
+    borrow(k, live_slot_member(h, 0));
+    leak borrow_end_token(k, live_slot_member(h, 0));
+    full_borrow_into_frac(k, live_slot_member(h, 0));
+    close exists::<pair<i32, i32>>(pair(0, 0));
     close exists::<header_ticket>(h);
     close exists::<std::ptr::NonNull<ArcInner<T>>>(ptr);
     close (<Arc<T, A>>.share)(k, t, l);
@@ -11366,17 +16319,17 @@ struct UniqueArcUninit<T: ?Sized, A: Allocator> {
 pred_ctor arc_prefix_layout<T>()(l: std::alloc::Layout) = l == std::alloc::Layout::new::<ArcInner<()>>();
 type_pred_def for<T> <ArcInner<T>>.arc_prefix_layout = arc_prefix_layout::<T>;
 
-fix uninit_offset(tail: std::alloc::Layout) -> usize {
-    std::alloc::Layout::new::<ArcInner<()>>().size() + std::alloc::arc_padding_for(std::alloc::Layout::new::<ArcInner<()>>(), std::mem::Alignment::new(tail.align()))
-}
-fix uninit_alignment(tail: std::alloc::Layout) -> usize {
-    if tail.align() > std::alloc::Layout::new::<ArcInner<()>>().align() { tail.align() } else { std::alloc::Layout::new::<ArcInner<()>>().align() }
-}
-fix padded_tail_size(end: usize, align: usize) -> usize { end + (align - end % align) % align }
+pred guard_words(t:thread_id_t, bytes:list<option<u8>>) =
+    exists::<pair<std::sync::atomic::AtomicUsize,std::sync::atomic::AtomicUsize>>(?words) &*&
+    of_u8s_::<std::sync::atomic::AtomicUsize>(take(std::mem::size_of::<std::sync::atomic::AtomicUsize>(),bytes)) == some(fst(words)) &*&
+    of_u8s_::<std::sync::atomic::AtomicUsize>(take(std::mem::size_of::<std::sync::atomic::AtomicUsize>(),drop(std::mem::size_of::<std::sync::atomic::AtomicUsize>(),bytes))) == some(snd(words)) &*&
+    fst(words).inner() == 1 &*& snd(words).inner() == 1 &*&
+    <std::sync::atomic::AtomicUsize>.own(t,fst(words)) &*& <std::sync::atomic::AtomicUsize>.own(t,snd(words));
 
-pred uninit_block(base: pointer, tail: std::alloc::Layout, aid: std::alloc::alloc_id_t) =
+pred uninit_block(t:thread_id_t,base: pointer, tail: std::alloc::Layout, aid: std::alloc::alloc_id_t) =
     std::alloc::alloc_block_in(aid, strip_pointer_metadata(base) as *u8, ?layout) &*&
-    (strip_pointer_metadata(base) as *u8)[..layout.size()] |-?-> _ &*&
+    (strip_pointer_metadata(base) as *u8)[..layout.size()] |-?-> ?bytes &*& guard_words(t,bytes) &*&
+    allocation_descriptor(base) == pair(aid,layout) &*& pointer_within_limits(base as *u8) == true &*&
     uninit_offset(tail) + tail.size() <= layout.size() &*& layout.size() <= isize::MAX &*&
     layout.align() == uninit_alignment(tail) &*& layout.align() >= tail.align() &*&
     layout.size() == padded_tail_size(uninit_offset(tail) + tail.size(), layout.align()) &*& base.address != 0;
@@ -11384,7 +16337,187 @@ pred uninit_block(base: pointer, tail: std::alloc::Layout, aid: std::alloc::allo
 pred<T, A> <UniqueArcUninit<T, A>>.own(t, v) =
     exists::<A>(?alloc) &*& v.alloc == std::option::Option::Some(alloc) &*& std::alloc::Allocator(t, alloc, ?aid) &*&
     std::alloc::is_valid_layout(std::mem::size_of_val(&(*v.ptr.as_ptr()).data), std::mem::align_of_val(&(*v.ptr.as_ptr()).data)) == true &*&
-    v.layout_for_value == std::alloc::Layout::for_value(&(*v.ptr.as_ptr()).data) &*& uninit_block(v.ptr.as_ptr() as pointer, v.layout_for_value, aid);
+    v.layout_for_value == std::alloc::Layout::for_value(&(*v.ptr.as_ptr()).data) &*& uninit_block(t,v.ptr.as_ptr() as pointer, v.layout_for_value, aid);
+
+// Split the guard into its initialized header and writable DST tail. Once
+// the caller establishes the tail's full-borrow content these form the
+// unpublished payload consumed by into_arc.
+pred_ctor guard_header<T,A>(t: thread_id_t, g: UniqueArcUninit<T,A>)() =
+    exists::<A>(?a) &*& g.alloc == std::option::Option::Some(a) &*& std::alloc::Allocator(t,a,?aid) &*&
+    std::alloc::alloc_block_in(aid,strip_pointer_metadata(g.ptr.as_ptr() as pointer) as *u8,?l) &*&
+    allocation_descriptor(g.ptr.as_ptr() as pointer) == pair(aid,l) &*&
+    g.layout_for_value == std::alloc::Layout::for_value(&(*g.ptr.as_ptr()).data) &*&
+    g.layout_for_value.size() == std::mem::size_of_val(&(*g.ptr.as_ptr()).data) &*&
+    g.layout_for_value.align() == std::mem::align_of_val(&(*g.ptr.as_ptr()).data) &*&
+    std::alloc::is_valid_layout(g.layout_for_value.size(),g.layout_for_value.align()) == true &*&
+    std::mem::size_of_val(g.ptr.as_ptr()) == l.size() &*& l.size() > 0 &*& l.size() <= isize::MAX &*&
+    uninit_offset(g.layout_for_value) + g.layout_for_value.size() <= l.size() &*&
+    l.align() == uninit_alignment(g.layout_for_value) &*& l.align() >= g.layout_for_value.align() &*&
+    l.size() == padded_tail_size(uninit_offset(g.layout_for_value) + g.layout_for_value.size(), l.align()) &*&
+    g.ptr.as_ptr() as usize != 0 &*& pointer_within_limits(g.ptr.as_ptr()) == true &*& pointer_within_limits(&(*g.ptr.as_ptr()).data) == true &*&
+    [_]std::alloc::arc_layout(g.ptr.as_ptr(),l) &*& struct_ArcInner_padding::<T>(g.ptr.as_ptr()) &*&
+    (*g.ptr.as_ptr()).strong |-> ?strong &*& strong.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,strong) &*&
+    (*g.ptr.as_ptr()).weak |-> ?weak &*& weak.inner() == 1 &*& <std::sync::atomic::AtomicUsize>.own(t,weak);
+
+lem split_guard_tail<T: ?Sized,A>(t: thread_id_t, guard: UniqueArcUninit<T,A>)
+    nonghost_callers_only
+    req <UniqueArcUninit<T,A>>.own(t,guard);
+    ens guard_header::<T,A>(t,guard)() &*&
+        &(*guard.ptr.as_ptr()).data as usize != 0 &*& pointer_within_limits(&(*guard.ptr.as_ptr()).data) == true &*&
+        (strip_pointer_metadata(&(*guard.ptr.as_ptr()).data as pointer) as *u8)[..guard.layout_for_value.size()] |-?-> _ &*&
+        &(*guard.ptr.as_ptr()).data as usize % std::mem::align_of_val(&(*guard.ptr.as_ptr()).data) == 0 &*&
+        guard.layout_for_value.size() == std::mem::size_of_val(&(*guard.ptr.as_ptr()).data);
+{
+    open <UniqueArcUninit<T,A>>.own(t,guard);
+    open exists::<A>(?alloc);
+    let p = guard.ptr.as_ptr();
+    let data = &(*p).data;
+    let tail = guard.layout_for_value;
+    let offset = uninit_offset(tail);
+    let base = strip_pointer_metadata(p as pointer) as *u8;
+    let word = std::mem::size_of::<std::sync::atomic::AtomicUsize>();
+    let prefix = std::alloc::Layout::new::<ArcInner<()>>();
+    open uninit_block(t,p as pointer,tail,?id);
+    assert std::alloc::alloc_block_in(id,base,?layout);
+    assert base[..layout.size()] |-?-> ?bytes;
+    std::alloc::Layout_inv(layout);
+    std::alloc::Layout_inv(tail);
+    close arc_prefix_layout::<T>()(prefix);
+    std::arc_prefix_extent::<ArcInner<T>>(prefix);
+    allocation_tail_bounds(tail,layout);
+    close arc_prefix_layout::<T>()(prefix);
+    close arc_tail::<T>()(p,typeid(T),data as pointer);
+    close arc_words::<T>()(p,&(*p).strong,&(*p).weak);
+    std::arc_allocated_geometry::<ArcInner<T>,T>(p,data,prefix,tail,&(*p).strong,&(*p).weak);
+    close arc_tail::<T>()(p,typeid(T),data as pointer);
+    close arc_prefix_layout::<T>()(prefix);
+    std::arc_offset_tail_cast::<ArcInner<T>,T>(p,data,prefix,offset);
+    close arc_weak_projection::<T>()(p,&(*p).weak);
+    std::arc_weak_field_offset::<ArcInner<T>>(p,&(*p).weak);
+    open guard_words(t,bytes);
+    open exists::<pair<std::sync::atomic::AtomicUsize,std::sync::atomic::AtomicUsize>>(?words);
+    array__split(base,word);
+    array__split(base+word,word);
+    array__split(base+2*word,offset-2*word);
+    array__split(base+offset,tail.size());
+    from_u8s_(&(*p).strong);
+    from_u8s_(&(*p).weak);
+    close arc_tail::<T>()(p,typeid(T),data as pointer);
+    std::arc_allocated_padding::<ArcInner<T>,T>(p,data,offset);
+    open header_padding::<T>(p)();
+    close exists::<A>(alloc);
+    close guard_header::<T,A>(t,guard)();
+}
+
+lem close_guard_after_unwind<T: ?Sized,A>(t: thread_id_t, g: UniqueArcUninit<T,A>)
+    req guard_header::<T,A>(t,g)() &*& (strip_pointer_metadata(&(*g.ptr.as_ptr()).data as pointer) as *u8)[..g.layout_for_value.size()] |-?-> _;
+    ens <UniqueArcUninit<T,A>>.own(t,g);
+{
+    open guard_header::<T,A>(t,g)();
+    open exists::<A>(?a);
+    let p = g.ptr.as_ptr();
+    let data = &(*p).data;
+    let base = strip_pointer_metadata(p as pointer) as *u8;
+    assert std::alloc::alloc_block_in(?id,base,?l);
+    assert (*p).strong |-> ?strong;
+    assert (*p).weak |-> ?weak;
+    close header_padding::<T>(p)();
+    close arc_tail::<T>()(p,typeid(T),data as pointer);
+    std::arc_padding_bytes::<ArcInner<T>,T>(p,data,true,1);
+    close arc_tail::<T>()(p,typeid(T),data as pointer);
+    close arc_words::<T>()(p,&(*p).strong,&(*p).weak);
+    std::arc_join_fields::<ArcInner<T>,T>(p,data,strip_pointer_metadata(data as pointer) as *u8,&(*p).strong,&(*p).weak);
+    assert base[..l.size()] |-?-> ?bytes;
+    close exists::<pair<std::sync::atomic::AtomicUsize,std::sync::atomic::AtomicUsize>>(pair(strong,weak));
+    close guard_words(t,bytes);
+    close uninit_block(t,p as pointer,g.layout_for_value,id);
+    close exists::<A>(a);
+    close <UniqueArcUninit<T,A>>.own(t,g);
+}
+
+lem prepare_make_mut_dst_move<T: ?Sized, A>(t: thread_id_t, old_ptr: std::ptr::NonNull<ArcInner<T>>,
+        h: header_ticket, saved: UniqueArcUninit<T, A>, k_g: lifetime_t, data_u_ref: *T)
+    nonghost_callers_only
+    req h != NoHeader &*& heap_header(h) == true &*&
+        old_ptr.as_ptr() as usize != 0 &*& pointer_within_limits(old_ptr.as_ptr() as *u8) == true &*&
+        arc_owner_context::<T>(old_ptr, h, t)() &*&
+        suspended_handle(t, h, false) &*&
+        <UniqueArcUninit<T, A>>.own(t, saved) &*&
+        [_](<T>.share)(k_g, t, data_u_ref) &*&
+        (data_u_ref as pointer).metadata == (&(*old_ptr.as_ptr()).data as pointer).metadata &*&
+        (saved.ptr.as_ptr() as pointer).metadata == source_metadata::<T>(data_u_ref);
+    ens guard_header::<T, A>(t, saved)() &*&
+        pending_implicit(t, old_ptr, h) &*&
+        (raw_header_padding::<T>(old_ptr.as_ptr()))() &*&
+        std::ptr::dst_move(
+            ref_origin(strip_pointer_metadata(&(*old_ptr.as_ptr()).data as pointer) as *u8),
+            strip_pointer_metadata(&(*saved.ptr.as_ptr()).data as pointer) as *u8,
+            std::mem::size_of_val(&(*old_ptr.as_ptr()).data),
+            std::ptr::moved_tail::<T>(t, &(*old_ptr.as_ptr()).data, &(*saved.ptr.as_ptr()).data));
+{
+    let old_p = old_ptr.as_ptr();
+    let new_p = saved.ptr.as_ptr();
+    open_suspended_handle_for_move(t, h);
+    split_guard_tail(t, saved);
+    open guard_header::<T, A>(t, saved)();
+    open exists::<A>(?a2);
+    assert std::alloc::alloc_block_in(?nid, strip_pointer_metadata(new_p as pointer) as *u8, ?nl);
+    produce_type_interp::<T>();
+    close extract_move_input::<T>(t, old_ptr, new_p, h, nid, nl)();
+    extract_suspended_payload_for_move::<T>(t, old_ptr, new_p, h, nid, nl);
+    open extract_move_output::<T>(t, old_ptr, new_p, h, nid, nl)();
+    leak type_interp::<T>();
+    close exists::<A>(a2);
+    close guard_header::<T, A>(t, saved)();
+    close arc_tail::<T>()(new_p, typeid(T), &(*new_p).data as pointer);
+    std::arc_dst_tail_layout::<ArcInner<T>, T>(new_p, &(*new_p).data, data_u_ref);
+    std::mem::arc_val_layout_eq::<T>(&(*old_p).data, &(*new_p).data);
+    std::ptr::prepare_dst_move::<T>(t, &(*old_p).data, &(*new_p).data);
+}
+
+lem finish_guard_for_into_arc<T: ?Sized, A>(t: thread_id_t, saved: UniqueArcUninit<T, A>)
+    nonghost_callers_only
+    req guard_header::<T, A>(t, saved)() &*& ((<T>.full_borrow_content)(t, &(*saved.ptr.as_ptr()).data))();
+    ens saved.alloc == std::option::Option::Some(?a) &*&
+        saved.ptr.as_ptr() as usize != 0 &*& pointer_within_limits(saved.ptr.as_ptr()) == true &*&
+        std::alloc::Allocator(t, a, ?aid) &*& aid == fst(allocation_descriptor(saved.ptr.as_ptr() as pointer)) &*&
+        keep_private_header(saved.ptr.as_ptr() as pointer, true) &*&
+        exists::<private_header>(PrivateHeader(&(*saved.ptr.as_ptr()).strong, &(*saved.ptr.as_ptr()).weak)) &*&
+        unpublished_payload::<T>(t, saved.ptr.as_ptr() as pointer, &(*saved.ptr.as_ptr()).strong, &(*saved.ptr.as_ptr()).weak)();
+{
+    open guard_header::<T, A>(t, saved)();
+    open exists::<A>(?a);
+    let new_p = saved.ptr.as_ptr();
+    fresh_private_header(t, new_p);
+    close unpublished_payload::<T>(t, new_p as pointer, &(*new_p).strong, &(*new_p).weak)();
+    close exists::<private_header>(PrivateHeader(&(*new_p).strong, &(*new_p).weak));
+    close keep_private_header(new_p as pointer, true);
+}
+
+lem collapse_guard_open<T: ?Sized, A>(p: *UniqueArcUninit<T, A>, ptr: std::ptr::NonNull<ArcInner<T>>, layout: std::alloc::Layout, alloc: std::option::Option<A>)
+    req *p |-> ?cur &*& cur.ptr == ptr &*& cur.layout_for_value == layout &*& cur.alloc == alloc;
+    ens struct_UniqueArcUninit_padding::<T, A>(p) &*& (*p).ptr |-> ptr &*& (*p).layout_for_value |-> layout &*& UniqueArcUninit_alloc::<T, A>(p, alloc);
+{
+    open_points_to(p);
+}
+
+lem open_guard_for_init<T: ?Sized,A>(t: thread_id_t, guard: UniqueArcUninit<T,A>)
+    nonghost_callers_only
+    req <UniqueArcUninit<T,A>>.own(t,guard);
+    ens keep_private_header(guard.ptr.as_ptr() as pointer, false) &*& guard.alloc == std::option::Option::Some(?alloc) &*& std::alloc::Allocator(t,alloc,?id) &*&
+        id == fst(allocation_descriptor(guard.ptr.as_ptr() as pointer)) &*& guard.ptr.as_ptr() as usize != 0 &*&
+        pointer_within_limits(guard.ptr.as_ptr()) == true &*&
+        unique_heap_header::<T>(guard.ptr.as_ptr(),&(*guard.ptr.as_ptr()).strong,&(*guard.ptr.as_ptr()).weak) &*&
+        (strip_pointer_metadata(&(*guard.ptr.as_ptr()).data as pointer) as *u8)[..guard.layout_for_value.size()] |-?-> _ &*&
+        &(*guard.ptr.as_ptr()).data as usize % std::mem::align_of_val(&(*guard.ptr.as_ptr()).data) == 0 &*&
+        guard.layout_for_value.size() == std::mem::size_of_val(&(*guard.ptr.as_ptr()).data);
+{
+    split_guard_tail(t,guard);
+    open guard_header::<T,A>(t,guard)();
+    open exists::<A>(?a);
+    fresh_private_header(t,guard.ptr.as_ptr());
+    close keep_private_header(guard.ptr.as_ptr() as pointer, false);
+}
 
 lem UniqueArcUninit_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
@@ -11411,16 +16544,79 @@ lem UniqueArcUninit_own_mono<T0, T1, A0, A1>()
 impl<T: ?Sized, A: Allocator> UniqueArcUninit<T, A> {
     /// Allocates an ArcInner with layout suitable to contain `for_value` or a clone of it.
     #[cfg(not(no_global_oom_handling))]
-    fn new(for_value: &T, alloc: A) -> UniqueArcUninit<T, A> {
-        let layout = Layout::for_value(for_value);
+    fn new<'a>(for_value: &'a T, alloc: A) -> UniqueArcUninit<T, A>
+    /*@ req thread_token(?t) &*& <A>.own(t,alloc) &*& [_](<T>.share)('a,t,for_value) &*&
+        [?q]lifetime_token('a); @*/
+    /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*&
+        exists::<bool>(false) &*& <UniqueArcUninit<T,A>>.own(t,result) &*& result.alloc == std::option::Option::Some(alloc) &*&
+        result.layout_for_value == std::alloc::Layout::for_value(for_value) &*& (result.ptr.as_ptr() as pointer).metadata == source_metadata::<T>(for_value); @*/
+    /*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& exists::<bool>(true) &*& no_allocation_state()(); @*/
+    /*@ safety_proof {
+        call(); open exists::<bool>(?failed); if failed {open no_allocation_state()();}
+    } @*/
+    {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
+        let layout = Layout::for_value/*@::<'a,T>@*/(for_value); //~ignore_ref_creation
+        /*@ leak <std::alloc::Layout>.own(t,layout); @*/
+        /*@ let h=prepare_local_allocator::<T,A>(t,&alloc,alloc,layout,false,source_metadata::<T>(for_value),layout_overflows(layout)); @*/
+        /*@ assert exists::<init_plan<pred(*ArcInner<T>)>>(?plan); @*/
+        /*@ setup_dst_projection::<T>(t,for_value,'a); @*/
         // ignore-tidy-undocumented-unsafe
         let ptr = unsafe {
             Arc::allocate_for_layout(
                 layout,
-                |layout_for_arcinner| alloc.allocate(layout_for_arcinner),
-                |mem| mem.with_metadata_of(ptr::from_ref(for_value) as *const ArcInner<T>),
+                |layout_for_arcinner|
+                    /*@ fn_once std::ops::OnceContract(arc::ref_ready::<A>(self.0), arc::ref_allocated::<A>(self.0, false), some(arc::ref_unwound::<A>(self.0))); @*/
+                    /*@ req thread_token(?t) &*& [_]std::alloc::Allocator_share(?k,t,self.0,?id) &*& [_]frac_borrow(k, ref_initialized_(self.0)) &*& [?q]lifetime_token(k); @*/
+                    /*@ ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*&
+                            exists::<option<AllocationResult>>(some(result)) &*& match result {
+                                Result::Ok(p) => std::alloc::alloc_block_in(id, p.as_ptr() as *u8, layout_for_arcinner) &*& array_at_lft_(id.lft, p.as_ptr() as *u8, layout_for_arcinner.size(), _),
+                                Result::Err(e) => true }; @*/
+                    /*@ on_unwind_ens thread_token(t) &*& [_]std::alloc::Allocator_share(k,t,self.0,id) &*& [q]lifetime_token(k) &*& exists::<option<AllocationResult>>(none); @*/
+                    /*@ safety_proof {
+                        leak <std::alloc::Layout>.own(_t, layout_for_arcinner);
+                        close_ref_own::<'vf_closure_capture0,A>(self.0);
+                        std::alloc::open_Allocator_own::<&'vf_closure_capture0 A>(self.0);
+                        assert std::alloc::Allocator::<&'vf_closure_capture0 A>(_t,self.0,?aid);
+                        std::alloc::arc_ref_share::<'vf_closure_capture0,A>(self.0);
+                        call();
+                        own_allocation(_t, aid, layout_for_arcinner, false);
+                    } @*/
+                    alloc.allocate/*@::<A,'vf_closure_capture0>@*/(layout_for_arcinner),
+                |mem| //~ignore_ref_creation
+                    /*@ fn_once std::ops::OnceContract(arc::meta_input::<T>(self.0), arc::meta_output::<T>(self.0), none); @*/
+                    /*@ req thread_token(?t); @*/
+                    /*@ ens thread_token(t) &*& result as pointer ==
+                            pointer_ctor((mem as pointer).provenance, (mem as pointer).address, pointer_cast(typeid(*T), typeid(*ArcInner<T>), self.0 as pointer).metadata); @*/
+                    /*@ on_unwind_ens false; @*/
+                    /*@ safety_proof { call(); } @*/
+                    mem.with_metadata_of(ptr::from_ref/*@::<'vf_closure_capture0,T>@*/(for_value) as *const ArcInner<T>), //~ignore_ref_creation
             )
         };
+        /*@ finish_allocator_loan::<A>(h,plan.state); @*/
+        /*@ open no_allocation_state()(); @*/
+        /*@ open allocated_header::<T>(h.id,layout,source_metadata::<T>(for_value))(ptr); @*/
+        /*@ assert std::alloc::alloc_block_in(h.id,_,?whole); @*/
+        /*@ allocation_tail_bounds(layout,whole); @*/
+        /*@ div_rem_nonneg(isize::MAX,whole.align()); @*/
+        /*@ assemble_padding(h.id,ptr,layout,false); @*/
+        /*@ let data = &(*ptr).data; @*/
+        /*@ close header_padding::<T>(ptr)(); @*/
+        /*@ close arc_tail::<T>()(ptr,typeid(T),data as pointer); @*/
+        /*@ std::arc_padding_bytes::<ArcInner<T>,T>(ptr,data,true,1); @*/
+        /*@ open_byte_storage(h.id,data as *u8,layout.size(),false); @*/
+        /*@ close arc_tail::<T>()(ptr,typeid(T),data as pointer); @*/
+        /*@ close arc_words::<T>()(ptr,&(*ptr).strong,&(*ptr).weak); @*/
+        /*@ assert (*ptr).strong |-> ?strong; @*/
+        /*@ assert (*ptr).weak |-> ?weak; @*/
+        /*@ std::arc_join_fields::<ArcInner<T>,T>(ptr,data,data as *u8,&(*ptr).strong,&(*ptr).weak); @*/
+        /*@ assert (strip_pointer_metadata(ptr as pointer) as *u8)[..whole.size()] |-?-> ?bytes; @*/
+        /*@ close exists::<pair<std::sync::atomic::AtomicUsize,std::sync::atomic::AtomicUsize>>(pair(strong,weak)); @*/
+        /*@ close guard_words(t,bytes); @*/
+        /*@ std::alloc::arc_block_in_not_static(strip_pointer_metadata(ptr as pointer) as *u8); @*/
+        /*@ close uninit_block(t,ptr as pointer,layout,h.id); @*/
+        /*@ close exists::<A>(alloc); @*/
+        /*@ close <UniqueArcUninit<T,A>>.own(t,UniqueArcUninit::<T,A>{ptr:std::ptr::NonNull::new(ptr),layout_for_value:layout,alloc:std::option::Option::Some(alloc)}); @*/
         Self { ptr: NonNull::new(ptr).unwrap(), layout_for_value: layout, alloc: Some(alloc) }
     }
 
@@ -11443,11 +16639,12 @@ impl<T: ?Sized, A: Allocator> UniqueArcUninit<T, A> {
     fn data_ptr(&mut self) -> *mut T
     /*@ req thread_token(?t) &*& *self |-> ?guard &*& <UniqueArcUninit<T, A>>.own(t, guard); @*/
     /*@ ens thread_token(t) &*& *self |-> guard &*& <UniqueArcUninit<T, A>>.own(t, guard) &*&
-            result as pointer == ptr_add(guard.ptr.as_ptr() as pointer, uninit_offset(guard.layout_for_value)) &*& result as usize == &(*guard.ptr.as_ptr()).data as usize; @*/
+            result as pointer == ptr_add(guard.ptr.as_ptr() as pointer, &(*guard.ptr.as_ptr()).data as usize - guard.ptr.as_ptr() as usize) &*&
+            result as usize == &(*guard.ptr.as_ptr()).data as usize; @*/
     /*@ on_unwind_ens false; @*/
     {
         /*@ open <UniqueArcUninit<T, A>>.own(t, guard); @*/
-        /*@ open uninit_block(guard.ptr.as_ptr() as pointer, guard.layout_for_value, ?aid); @*/
+        /*@ open uninit_block(t,guard.ptr.as_ptr() as pointer, guard.layout_for_value, ?aid); @*/
         /*@ open_points_to(self); @*/
         /*@ let tag = precreate_ref(&(*self).layout_for_value); @*/
         /*@ init_ref_readonly(tag, 1/2); @*/
@@ -11459,7 +16656,7 @@ impl<T: ?Sized, A: Allocator> UniqueArcUninit<T, A> {
         /*@ close arc_tail::<T>()(guard.ptr.as_ptr(), typeid(T), &(*guard.ptr.as_ptr()).data as pointer); @*/
         /*@ close arc_prefix_layout::<T>()(std::alloc::Layout::new::<ArcInner<()>>()); @*/
         /*@ std::arc_offset_tail_cast::<ArcInner<T>, T>(guard.ptr.as_ptr(), &(*guard.ptr.as_ptr()).data, std::alloc::Layout::new::<ArcInner<()>>(), offset); @*/
-        /*@ close uninit_block(guard.ptr.as_ptr() as pointer, guard.layout_for_value, aid); @*/
+        /*@ close uninit_block(t,guard.ptr.as_ptr() as pointer, guard.layout_for_value, aid); @*/
         /*@ close <UniqueArcUninit<T, A>>.own(t, guard); @*/
         /*@ close_points_to(self); @*/
         tail
@@ -11470,24 +16667,75 @@ impl<T: ?Sized, A: Allocator> UniqueArcUninit<T, A> {
     /// # Safety
     ///
     /// The data must have been initialized (by writing to [`Self::data_ptr()`]).
-    unsafe fn into_arc(self) -> Arc<T, A> {
+    unsafe fn into_arc(self) -> Arc<T, A>
+    /*@ req thread_token(?t) &*& self.alloc == std::option::Option::Some(?a) &*&
+            self.ptr.as_ptr() as usize != 0 &*& pointer_within_limits(self.ptr.as_ptr()) == true &*&
+            std::alloc::Allocator(t, a, ?aid) &*& aid == fst(allocation_descriptor(self.ptr.as_ptr() as pointer)) &*&
+            keep_private_header(self.ptr.as_ptr() as pointer, ?keep) &*& if keep {
+                exists::<private_header>(?header) &*& unpublished_payload::<T>(t,self.ptr.as_ptr() as pointer,header.sp,header.wp)()
+            } else { owned_payload::<T>(t,self.ptr.as_ptr()) }; @*/
+    /*@ ens thread_token(t) &*& result.ptr.as_ptr() == self.ptr.as_ptr() &*& result.alloc == a &*& <std::ptr::NonNull<ArcInner<T>>>.own(t, result.ptr) &*&
+            if keep { unpublished_arc::<T,A>(t,result) } else { <Arc<T,A>>.own(t,result) }; @*/
+    /*@ on_unwind_ens false; @*/
+    {
         let mut this = ManuallyDrop::new(self);
+        /*@ close_points_to(&this, 1); @*/
+        /*@ let view = precreate_ref(&this); @*/
+        /*@ init_ref_readonly(view, 1/2); @*/
+        /*@ open_points_to(view); @*/
         let ptr = this.ptr.as_ptr();
+        /*@ close_points_to(view, 1/2); @*/
+        /*@ end_ref_readonly(view); @*/
+        /*@ open_points_to(&this); @*/
         let alloc = this.alloc.take().unwrap();
+        /*@ close UniqueArcUninit_alloc::<T, A>(&this, std::option::Option::None); @*/
+
+        /*@ open keep_private_header(self.ptr.as_ptr() as pointer, keep); @*/
+        /*@ let nn = std::ptr::NonNull::new(ptr); @*/
+        /*@ std::ptr::close_NonNull_own(t, nn); @*/
+        /*@ if keep { close unpublished_arc::<T,A>(t,Arc::<T,A>{ptr:nn,alloc:a}); }
+            else { close <Arc<T,A>>.own(t,Arc::<T,A>{ptr:nn,alloc:a}); } @*/
 
         // SAFETY: The pointer is valid as per `UniqueArcUninit::new`, and the caller is responsible
         // for having initialized the data.
+        /*@ close exists::<option<pair<allocator_loan<A>,i32>>>(none); @*/
         unsafe { Arc::from_ptr_in(ptr, alloc) }
     }
 }
 
 impl<T: ?Sized, A: Allocator> Drop for UniqueArcUninit<T, A> {
-    fn drop(&mut self) {
+    fn drop(&mut self)
+    /*@ req thread_token(?t) &*& UniqueArcUninit_full_borrow_content::<T,A>(t, self)(); @*/
+    /*@ ens thread_token(t) &*& (*self).ptr |-> ?p &*& (*self).layout_for_value |-> ?l &*&
+            (*self).alloc |-> std::option::Option::None &*& struct_UniqueArcUninit_padding::<T,A>(self); @*/
+    /*@ on_unwind_ens thread_token(t) &*& (*self).ptr |-> ?p &*& (*self).layout_for_value |-> ?l &*&
+            (*self).alloc |-> std::option::Option::None &*& struct_UniqueArcUninit_padding::<T,A>(self); @*/
+    /*@ safety_proof {
+        call();
+        assert (*self).ptr |-> ?p;
+        assert (*self).layout_for_value |-> ?l;
+        std::ptr::close_NonNull_own(_t, p);
+        std::alloc::close_Layout_own(_t, l);
+        close <std::option::Option<A>>.own(_t, std::option::Option::None);
+    } @*/
+    {
+        /*@ std::ptr::arc_ordinary_drop(); @*/
+        /*@ open UniqueArcUninit_full_borrow_content::<T,A>(t, self)(); @*/
+        /*@ assert *self |-> ?guard; @*/
+        /*@ open <UniqueArcUninit<T,A>>.own(t, guard); @*/
+        /*@ open exists::<A>(?a); @*/
+        /*@ open uninit_block(t,guard.ptr.as_ptr() as pointer, guard.layout_for_value, ?aid); @*/
+        /*@ open guard_words(t,?bytes); @*/
+        /*@ open exists::<pair<std::sync::atomic::AtomicUsize,std::sync::atomic::AtomicUsize>>(?words); @*/
+        /*@ leak <std::sync::atomic::AtomicUsize>.own(t,fst(words)); @*/
+        /*@ leak <std::sync::atomic::AtomicUsize>.own(t,snd(words)); @*/
+        /*@ open_points_to(self); @*/
+        /*@ close exists::<option<A>>(some(a)); @*/
         // SAFETY:
         // * new() produced a pointer safe to deallocate.
         // * We own the pointer unless into_arc() was called, which forgets us.
         unsafe {
-            self.alloc.take().unwrap().deallocate(
+            self.alloc.take().unwrap().deallocate( //~ignore_ref_creation
                 self.ptr.cast(),
                 arcinner_layout_for_value_layout(self.layout_for_value),
             );
@@ -12069,6 +17317,7 @@ impl<T: ?Sized, A: Allocator> UniqueArc<T, A> {
             /*@ close builder_details(t, p, h); @*/
             /*@ close builder_context(t, p, h); @*/
             /*@ retag_count_site(h, true, &(*p).strong, tag); @*/
+            /*@ close exists::<bool>(false); @*/
             /*@ prepare_builder_store(t, p, h, tag); @*/
             /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
             /*@ close std::sync::atomic::store_thread(t, tag, 1, none); @*/

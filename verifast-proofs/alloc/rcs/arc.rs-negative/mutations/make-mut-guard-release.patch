@@ -1,0 +1,11 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -13431,7 +13431,7 @@
+                     /*@ prepare_guard_rollback(t, tag); @*/
+                     /*@ close exists::<option<std::sync::atomic::unlock_read>>(none); @*/
+                     /*@ close std::sync::atomic::store_thread(t,tag,1,none); @*/
+-                    self.inner.strong.store(1, Release);
++                    self.inner.strong.store(1, Relaxed);
+                     /*@ end_atomic_projection(tag); @*/
+                     /*@ open std::sync::atomic::stored_thread(t,tag,?old,none); @*/
+                     /*@ open std::sync::atomic::after(t,tag,std::sync::atomic::StoreReleaseSeq(1,True,none),std::sync::atomic::Wrote(old), std::sync::atomic::no_tickets, published_zero); @*/

@@ -1,6 +1,6 @@
 --- a/arc.rs
 +++ b/arc.rs
-@@ -7110,6 +7110,16 @@
+@@ -9782,6 +9782,16 @@
      {
          let (ptr, alloc) = Arc::into_inner_with_allocator(self);
          /*@ let p = ptr.as_ptr(); @*/

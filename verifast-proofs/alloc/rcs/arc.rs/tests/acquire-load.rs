@@ -10,6 +10,7 @@ fix message(x: transfer, p: *u8) -> pred() {
 fix release_head(x: transfer, p: *u8) -> pred() { std::sync::atomic::published_by(x.sender, message(x, p)) }
 pred_ctor latch(a: *std::sync::atomic::AtomicUsize, p: *u8, id: i32, x: transfer)() =
     [1/2]ghost_cell::<usize>(id, ?v) &*&
+    std::sync::atomic::release_seq_era(a, _, _) &*&
     if v == 0 { std::sync::atomic::word_at(a, 0, nil, True, nil) } else {
         v == 1 &*& std::sync::atomic::word_at(a, 1, cons(True, nil), release_head(x, p),
                                                cons(std::sync::atomic::Publication(0, True), nil))
@@ -42,6 +43,7 @@ lem start(a: *std::sync::atomic::AtomicUsize, p: *u8, x: transfer) -> i32
     ens [_]atomic_space(MaskTop, latch(a, p, result, x)) &*& [1/2]ghost_cell::<usize>(result, 0);
 {
     let id = create_ghost_cell::<usize>(0);
+    std::sync::atomic::initialize_word(a, create_ghost_cell(true));
     close std::sync::atomic::word_at(a, 0, nil, True, nil);
     close latch(a, p, id, x)();
     create_atomic_space(MaskTop, latch(a, p, id, x));

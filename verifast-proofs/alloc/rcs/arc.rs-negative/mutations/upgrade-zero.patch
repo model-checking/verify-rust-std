@@ -1,6 +1,6 @@
 --- a/arc.rs
 +++ b/arc.rs
-@@ -9903,10 +9903,6 @@
+@@ -14801,10 +14801,6 @@
          /*@ on_unwind_ens thread_token(t) &*& n > isize::MAX as usize; @*/
          {
              // Any write of 0 we can observe leaves the field in permanently zero state.

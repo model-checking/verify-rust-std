@@ -24,6 +24,8 @@ mod verifast {
 
 mod alloc {
     /*@
+    // AllocError is a Copy unit struct with no fields or drop glue.
+    pred_fam_inst AllocError_own()(t: thread_id_t, e: AllocError) = true;
     // The provenance of a nonempty allocation identifies the allocator and
     // requested layout. Clones of a standard allocator use its same ID.
     fix arc_block_descriptor(base: *u8) -> pair<alloc_id_t, Layout>;
@@ -49,6 +51,11 @@ mod alloc {
         req [?f]alloc_block_in(?aid, p, ?layout) &*& 0 < layout.size();
         ens [f]alloc_block_in(aid, p, layout) &*& p as usize != std::verifast::arc_static_constant().address &*&
             arc_block_descriptor(p) == pair(aid, layout);
+    lem alloc_block_in_disjoint(p1: *u8, p2: *u8);
+        req [?f1]alloc_block_in(?id1, p1, ?l1) &*& [?f2]alloc_block_in(?id2, p2, ?l2) &*&
+            0 < l1.size() &*& 0 < l2.size() &*& f1 + f2 > 1;
+        ens [f1]alloc_block_in(id1, p1, l1) &*& [f2]alloc_block_in(id2, p2, l2) &*&
+            (p1 as usize + l1.size() <= p2 as usize || p2 as usize + l2.size() <= p1 as usize);
     @*/
     impl Layout {
         unsafe fn for_value_raw<T: ?Sized>(p: *const T) -> Layout;
@@ -137,6 +144,18 @@ mod alloc {
 // this repr(C) header changes only the type of the final slot.
 /*@
 type_pred_decl <Self>.arc_words : pred(*Self, *std::sync::atomic::AtomicUsize, *std::sync::atomic::AtomicUsize);
+// Shared references implement Send precisely when their pointee is Sync.
+lem shared_ref_send_sync<'a,T: ?Sized>();
+    req is_Send(typeid(&'a T)) == true;
+    ens is_Sync(typeid(T)) == true;
+
+// Lifetime subtyping leaves both fixed fields of repr(C) ArcInner at the
+// same projected pointers, just as arc_tail_layout preserves the tail.
+lem arc_upcast_words<H0: ?Sized, H1: ?Sized,T0: ?Sized,T1: ?Sized>(p: *H0, q: *H1, s: *std::sync::atomic::AtomicUsize, w: *std::sync::atomic::AtomicUsize,
+        s1: *std::sync::atomic::AtomicUsize, w1: *std::sync::atomic::AtomicUsize);
+    req p as pointer == q as pointer &*& is_subtype_of::<T0,T1>() == true &*& (<H0>.arc_tail)(p,typeid(T0),_) &*& (<H1>.arc_tail)(q,typeid(T1),_) &*&
+        (<H0>.arc_words)(p,s,w) &*& (<H1>.arc_words)(q,s1,w1);
+    ens s == s1 &*& w == w1;
 lem arc_init_layout<U, H, T>(p: *U, q: *H, a: *std::mem::MaybeUninit<T>, b: *T,
         s: *std::sync::atomic::AtomicUsize, w: *std::sync::atomic::AtomicUsize,
         s1: *std::sync::atomic::AtomicUsize, w1: *std::sync::atomic::AtomicUsize);
@@ -149,8 +168,8 @@ lem arc_init_layout<U, H, T>(p: *U, q: *H, a: *std::mem::MaybeUninit<T>, b: *T,
 mod mem {
     impl<T> MaybeUninit<T> {
         fn uninit() -> MaybeUninit<T>;
-        //@ req true;
-        //@ ens result == MaybeUninit::uninit::<T>() &*& result.inner() == none;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <MaybeUninit<T>>.own(t, result) &*& result == MaybeUninit::uninit::<T>() &*& result.inner() == none;
         //@ on_unwind_ens false;
     }
     //@ pred raw_tail_metadata<T>(p: *T);
@@ -223,3 +242,321 @@ lem arc_offset_tail_cast<H: ?Sized, T: ?Sized>(p: *H, data: *T, prefix: std::all
     ens pointer_cast(typeid(*H), typeid(*T), ptr_add(p as pointer, n)) == ptr_add(p as pointer, n) &*&
         data as usize == p as usize + prefix.size() + alloc::arc_padding_for(prefix, mem::Alignment::new(mem::align_of_val(data)));
 @*/
+
+mod alloc {
+    //@ fix arc_padded_size(n: usize, a: usize) -> usize { n + (a - n % a) % a }
+    //@ fix arc_extended_align(l: Layout, r: Layout) -> usize { if l.align() < r.align() { r.align() } else { l.align() } }
+    impl Layout {
+        fn for_value<'a, T: ?Sized>(value: &'a T) -> Layout;
+        /*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<T>.share)('a, t, value); @*/
+        /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result == Layout::for_value(value) &*& result.size() == std::mem::size_of_val(value) &*& result.align() == std::mem::align_of_val(value) &*&
+                Layout::is_valid(result) == true &*& <Layout>.own(t, result); @*/
+        //@ on_unwind_ens false;
+
+        fn array<T>(n: usize) -> std::result::Result<Layout, LayoutError>;
+        //@ req thread_token(?t);
+        /*@ ens thread_token(t) &*& match result {
+                Result::Ok(l) => l.size() == n * std::mem::size_of::<T>() &*& l.size() <= isize::MAX &*& l.align() == std::mem::align_of::<T>() &*& Layout::is_valid(l) == true,
+                Result::Err(e) => n * std::mem::size_of::<T>() > isize::MAX &*& <LayoutError>.own(t,e)
+            }; @*/
+        //@ on_unwind_ens false;
+
+        fn extend<'a>(self: &'a Layout, next: Layout) -> std::result::Result<(Layout, usize), LayoutError>;
+        /*@ req [?f](*self |-> ?prefix); @*/
+        /*@ ens [f](*self |-> prefix) &*&
+                match result {
+                    Result::Ok(pair) =>
+                        pair.1 == prefix.size() + arc_padding_for(prefix, std::mem::Alignment::new(next.align())) &*&
+                        pair.0.size() == pair.1 + next.size() &*&
+                        pair.0.align() == arc_extended_align(prefix, next),
+                    Result::Err(e) => arc_padded_size(prefix.size() + arc_padding_for(prefix, std::mem::Alignment::new(next.align())) + next.size(), arc_extended_align(prefix, next)) > isize::MAX
+                }; @*/
+        //@ on_unwind_ens false;
+    }
+}
+
+mod alloc {
+    impl std::alloc::Allocator for std::alloc::Global {
+        fn allocate<'a>(self: &'a Global, layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
+        //@ req thread_token(?t) &*& <&'a Global>.own(t, self);
+        /*@ ens thread_token(t) &*& exists::<option<std::result::Result<std::ptr::NonNull<[u8]>, AllocError>>>(some(result)) &*& match result { Result::Ok(p) =>
+            alloc_block_in(Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+            array_at_lft_(Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), _) &*&
+            layout.size() <= p.len() &*& is_valid_layout(p.len(), layout.align()) == true,
+            Result::Err(e) => true }; @*/
+        //@ on_unwind_ens thread_token(t) &*& exists::<option<std::result::Result<std::ptr::NonNull<[u8]>, AllocError>>>(none);
+        fn allocate_zeroed<'a>(self: &'a Global, layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
+        //@ req thread_token(?t) &*& <&'a Global>.own(t, self);
+        /*@ ens thread_token(t) &*& exists::<option<std::result::Result<std::ptr::NonNull<[u8]>, AllocError>>>(some(result)) &*& match result { Result::Ok(p) =>
+            alloc_block_in(Global_alloc_id, p.as_ptr() as *u8, layout) &*&
+            array_at_lft(Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), ?bytes) &*& forall(bytes, (eq)(0)) == true &*&
+            layout.size() <= p.len() &*& is_valid_layout(p.len(), layout.align()) == true,
+            Result::Err(e) => true }; @*/
+        //@ on_unwind_ens thread_token(t) &*& exists::<option<std::result::Result<std::ptr::NonNull<[u8]>, AllocError>>>(none);
+    }
+    impl std::cmp::PartialEq<std::alloc::Layout> for std::alloc::Layout {
+        fn eq<'a, 'b>(self: &'a Layout, other: &'b Layout) -> bool;
+        //@ req [?f](*self |-> ?l) &*& [?g](*other |-> ?r);
+        //@ ens [f](*self |-> l) &*& [g](*other |-> r) &*& result == (l == r);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod verifast {
+    impl<T> for T = std::alloc::Layout {
+        fn reborrow_ref<T>(x: *std::alloc::Layout) -> *std::alloc::Layout;
+        //@ req [?f](*x |-> ?v);
+        //@ ens [f](*x |-> v) &*& result == x;
+        //@ on_unwind_ens false;
+    }
+}
+mod result {
+    // AllocError's reflexive From implementation returns the same unit error.
+    impl<T> std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::alloc::AllocError>> for std::result::Result<T, std::alloc::AllocError> {
+        fn from_residual(residual: Result<std::convert::Infallible, std::alloc::AllocError>) -> Result<T, std::alloc::AllocError>;
+        //@ req residual == Result::Err(?e);
+        //@ ens result == Result::Err(e);
+        //@ on_unwind_ens false;
+    }
+}
+mod alloc { /*@
+    pred_ctor arc_layout_value(p: *Layout)(;) = *p |-> ?l;
+    pred Layout_share(k: lifetime_t, t: thread_id_t, p: *Layout) =
+        [_]frac_borrow(k, arc_layout_value(p));
+    type_pred_def <Layout>.share = Layout_share;
+@*/ }
+mod ptr {
+    fn from_ref<'a, T: ?Sized>(r: &'a T) -> *const T;
+    //@ req true;
+    //@ ens result == r;
+    //@ on_unwind_ens false;
+}
+
+// In this crate the three projections below select the two atomic words and
+// the last field of the repr(C, align(2)) declaration checked by verify.sh.
+mod alloc {
+    /*@
+    fix arc_tail_offset(prefix: Layout, tail: Layout) -> usize {
+        prefix.size() + arc_padding_for(prefix, std::mem::Alignment::new(tail.align()))
+    }
+    fix arc_record_layout(prefix: Layout, tail: Layout) -> Layout {
+        Layout::from_size_align(arc_padded_size(arc_tail_offset(prefix, tail) + tail.size(),
+            arc_extended_align(prefix, tail)), arc_extended_align(prefix, tail))
+    }
+    @*/
+}
+/*@
+lem arc_sized_slot_layout<H, E>(p: *H, a: *std::mem::MaybeUninit<E>, prefix: std::alloc::Layout);
+    req (<H>.arc_tail)(p, typeid(std::mem::MaybeUninit<E>), a as pointer) &*& (<H>.arc_prefix_layout)(prefix);
+    ens std::alloc::Layout::new::<H>() == alloc::arc_record_layout(prefix, std::alloc::Layout::new::<E>()) &*&
+        std::mem::size_of_val(a) == std::mem::size_of::<E>() &*& std::mem::align_of_val(a) == std::mem::align_of::<E>();
+lem arc_slice_tail_layout<H: ?Sized, E>(p: *H, a: *[E], n: usize);
+    req (<H>.arc_tail)(p, typeid([E]), a as pointer) &*& (p as pointer).metadata == std::ptr::slice_metadata(n) &*&
+        0 <= n &*& n <= usize::MAX &*& std::alloc::is_valid_layout(n * std::mem::size_of::<E>(), std::mem::align_of::<E>()) == true;
+    ens a.len() == n &*& std::mem::size_of_val(a) == n * std::mem::size_of::<E>() &*& std::mem::align_of_val(a) == std::mem::align_of::<E>();
+lem arc_dst_tail_layout<H: ?Sized, T: ?Sized>(p: *H, a: *T, source: *T);
+    req (<H>.arc_tail)(p, typeid(T), a as pointer) &*& [_](<T>.share)(?k, ?t, source) &*&
+        (p as pointer).metadata == pointer_cast(typeid(*T), typeid(*H), source as pointer).metadata;
+    ens (a as pointer).metadata == (source as pointer).metadata &*&
+        std::mem::size_of_val(a) == std::mem::size_of_val(source) &*& std::mem::align_of_val(a) == std::mem::align_of_val(source);
+lem arc_allocated_geometry<H: ?Sized, T: ?Sized>(p: *H, a: *T, prefix: std::alloc::Layout, tail: std::alloc::Layout,
+        s: *std::sync::atomic::AtomicUsize, w: *std::sync::atomic::AtomicUsize);
+    req (<H>.arc_tail)(p, typeid(T), a as pointer) &*& (<H>.arc_prefix_layout)(prefix) &*& (<H>.arc_words)(p, s, w) &*&
+        tail == std::alloc::Layout::for_value(a) &*& [?f]std::alloc::alloc_block_in(?id, strip_pointer_metadata(p as pointer) as *u8, ?layout) &*&
+        layout.size() == alloc::arc_padded_size(alloc::arc_tail_offset(prefix, tail) + tail.size(), alloc::arc_extended_align(prefix, tail)) &*&
+        layout.align() == alloc::arc_extended_align(prefix, tail) &*& layout.size() > 0;
+    ens [f]std::alloc::alloc_block_in(id, strip_pointer_metadata(p as pointer) as *u8, layout) &*&
+        [_]std::alloc::arc_layout(p, layout) &*& std::mem::size_of_val(p) == layout.size() &*&
+        std::mem::align_of_val(p) == layout.align() &*& p as usize != 0 &*& pointer_within_limits(p) == true &*&
+        pointer_within_limits(a) == true &*& pointer_within_limits(s) == true &*& pointer_within_limits(w) == true &*&
+        a as usize == p as usize + alloc::arc_tail_offset(prefix, tail) &*& a as usize % tail.align() == 0 &*&
+        s as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0 &*& w as usize % std::mem::align_of::<std::sync::atomic::AtomicUsize>() == 0;
+lem arc_layout_tail_bounds<H: ?Sized, T: ?Sized>(p: *H, a: *T);
+    req (<H>.arc_tail)(p, typeid(T), a as pointer) &*&
+        [_]std::alloc::arc_layout::<H>(p, ?layout) &*&
+        [?f]std::alloc::alloc_block_in(?id, strip_pointer_metadata(p as pointer) as *u8, layout);
+    ens [f]std::alloc::alloc_block_in(id, strip_pointer_metadata(p as pointer) as *u8, layout) &*&
+        0 < layout.size() &*& 0 < std::mem::align_of_val(a) &*&
+        p as usize <= a as usize &*& a as usize + std::mem::size_of_val(a) <= p as usize + layout.size() &*&
+        a as usize != 0 &*& a as usize % std::mem::align_of_val(a) == 0 &*& pointer_within_limits(a) == true;
+lem arc_prefix_extent<H: ?Sized>(prefix: std::alloc::Layout);
+    req (<H>.arc_prefix_layout)(prefix);
+    ens 0 < std::mem::size_of::<std::sync::atomic::AtomicUsize>() &*& prefix.size() >= 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>();
+@*/
+
+/*@
+lem arc_allocated_padding<H: ?Sized, T: ?Sized>(p: *H, a: *T, offset: usize);
+    req (<H>.arc_tail)(p, typeid(T), a as pointer) &*& a as usize == p as usize + offset &*&
+        (strip_pointer_metadata(p as pointer) as *u8 + 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>())
+            [..offset - 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>()] |-?-> _ &*&
+        ((strip_pointer_metadata(p as pointer) as *u8 + offset) + std::mem::size_of_val(a))
+            [..std::mem::size_of_val(p) - offset - std::mem::size_of_val(a)] |-?-> _;
+    ens ((<H>.arc_padding)(p))();
+@*/
+mod mem {
+    // MaybeUninit accepts every byte pattern and has no drop glue.
+    // Owning the wrapper supplies no ownership of its possible inner value.
+    /*@ lem arc_own_slot<T>(t: thread_id_t, p: *MaybeUninit<T>);
+        req *p |-> ?slot;
+        ens *p |-> slot &*& <MaybeUninit<T>>.own(t, slot);
+    @*/
+    /*@
+    lem arc_val_layout_eq<T: ?Sized>(a: *T, b: *T);
+        req (a as pointer).metadata == (b as pointer).metadata;
+        ens std::mem::size_of_val(a) == std::mem::size_of_val(b) &*& std::mem::align_of_val(a) == std::mem::align_of_val(b);
+    @*/
+    fn size_of_val<T: ?Sized, 'a>(val: &'a T) -> usize;
+    /*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<T>.share)('a, t, val); @*/
+    /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result == std::mem::size_of_val(val); @*/
+    //@ on_unwind_ens false;
+}
+
+mod ptr {
+    /*@
+    pred arc_drop_mode(ordinary: bool;) = true;
+    pred arc_trivial_drop(ty: *_);
+    // On a clone panic the caller still owns the header and writable tail.
+    // The continuation must construct the same value's ordinary Drop ownership.
+    pred restore_before_drop(restore: bool;) = true;
+    lem_type restore_drop_owner<G>(t: thread_id_t, g: G, frame: pred(), dest: *u8, n: usize) = lem();
+        req frame() &*& dest[..n] |-?-> _;
+        ens <G>.own(t,g);
+    lem arc_ordinary_drop()
+        req true;
+        ens [_]arc_drop_mode(true);
+    { close arc_drop_mode(true); leak arc_drop_mode(true); }
+
+    // Patch 11 seals this descriptor to function items and compiler closures
+    // whose captures are scalars, raw pointers or shared references. Rust drops
+    // no fields for those values. The ABI control also checks Copy at each use.
+    lem arc_checked_callable_drop<F,I,R>(f: F, c: std::ops::once_contract<I,R>);
+        req (<F>.verifast_fn_once)(f) == std::ops::once_signature::<I,R>(c);
+        ens [_]arc_trivial_drop(typeid(F));
+    @*/
+    unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
+    /*@ req thread_token(?t) &*& *to_drop |-> ?v &*& [_]arc_drop_mode(?ordinary) &*&
+            if ordinary { <T>.own(t, v) } else { [_]restore_before_drop(?restore) &*& if restore {
+                [_]is_restore_drop_owner::<T>(_,t,v,?frame,?dest,?n) &*& frame() &*& dest[..n] |-?-> _
+            } else { [_]arc_trivial_drop(typeid(T)) } }; @*/
+    //@ ens thread_token(t) &*& *to_drop |-> _;
+    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
+}
+
+mod result {
+    impl<T, E> Result<T, E> {
+        fn unwrap(self: Result<T, E>) -> T;
+        /*@ req thread_token(?t) &*& match self {Result::Ok(v) => true, Result::Err(e) => <E>.own(t,e)}; @*/
+        //@ ens thread_token(t) &*& self == Result::Ok(result);
+        /*@ on_unwind_ens thread_token(t) &*& match self {Result::Err(e) => true, Result::Ok(v) => false}; @*/
+    }
+}
+
+/*@
+lem arc_join_fields<H: ?Sized, T: ?Sized>(p: *H, a: *T, bytes: *u8, s: *std::sync::atomic::AtomicUsize, w: *std::sync::atomic::AtomicUsize);
+    req (<H>.arc_tail)(p,typeid(T),a as pointer) &*& (<H>.arc_words)(p,s,w) &*&
+        *s |-?-> ?strong &*& *w |-?-> ?weak &*&
+        arc_gap_bytes(p as pointer, a as pointer, std::mem::size_of_val(a), std::mem::size_of_val(p))() &*&
+        strip_pointer_metadata(bytes as pointer) == strip_pointer_metadata(a as pointer) &*& bytes[..std::mem::size_of_val(a)] |-?-> _;
+    ens (strip_pointer_metadata(p as pointer) as *u8)[..std::mem::size_of_val(p)] |-?-> ?representation &*&
+        of_u8s_::<std::sync::atomic::AtomicUsize>(take(std::mem::size_of::<std::sync::atomic::AtomicUsize>(),representation)) == strong &*&
+        of_u8s_::<std::sync::atomic::AtomicUsize>(take(std::mem::size_of::<std::sync::atomic::AtomicUsize>(),drop(std::mem::size_of::<std::sync::atomic::AtomicUsize>(),representation))) == weak;
+@*/
+
+mod alloc {
+    // A shared reference to an allocator carries the shared interpretation
+    // of its referent for the reference lifetime (the inverse of close_Allocator_ref).
+    /*@
+    lem arc_ref_share<'a,A>(p:*A);
+        req Allocator::<&'a A>(?t,p,?id);
+        ens [_]Allocator_share('a,t,p,id);
+    @*/
+}
+
+// An allocator borrow can still own part of a frozen stack slot during MIR
+// cleanup. Its checked continuation must return the missing fraction at the
+// same address and the ability to drop the same allocator value.
+mod mem { mod verifast {
+    /*@
+    type CallArgs = std_tuple_1_<std::alloc::Layout>;
+    type CallResult = std::result::Result<std::ptr::NonNull<[u8]>,std::alloc::AllocError>;
+    inductive allocation_cleanup = AllocationCleanup(thread:thread_id_t, state:i32, overflow:bool,
+        ready:pred(), interrupted:pred(thread_id_t,i32,CallArgs), after:pred(thread_id_t,i32,CallArgs,CallResult));
+    lem_type close_allocator_scope<A>(p:*A,a:A,f:real,tag:*A,tag_fraction:real,c:allocation_cleanup,frame:pred()) = lem();
+        req atomic_mask(MaskTop) &*& frame() &*& [tag_fraction]ref_initialized(tag) &*& if c.overflow { (c.ready)() } else {
+            exists::<option<CallResult>>(?out) &*& match out {
+                none => (c.interrupted)(c.thread,c.state,?args),
+                some(r) => (c.after)(c.thread,c.state,?args,r) &*& match r { Result::Ok(v) => false, Result::Err(e) => true }
+            }};
+        ens atomic_mask(MaskTop) &*& [1/2-f](*p |-> a) &*& <A>.own(c.thread,a);
+    @*/
+    fn unfreeze<A>(ptr:*A);
+    /*@ req thread_token(?t) &*& [?f](*ptr |-> ?a) &*& if f >= 1/2 { true } else {
+        is_close_allocator_scope::<A>(_,ptr,a,f,?tag,?q,?c,?frame) &*& c.thread == t &*& frame() &*& [q]ref_initialized(tag) &*& if c.overflow { (c.ready)() } else {
+            exists::<option<CallResult>>(?out) &*& match out {
+                none => (c.interrupted)(c.thread,c.state,?args),
+                some(r) => (c.after)(c.thread,c.state,?args,r) &*& match r {Result::Ok(v) => false, Result::Err(e) => true}
+            }}}; @*/
+    /*@ ens thread_token(t) &*& if f >= 1/2 { [f + 1/2](*ptr |-> a) } else { *ptr |-> a &*& <A>.own(t,a) }; @*/
+    //@ on_unwind_ens false;
+} }
+
+mod ptr { impl<T:?Sized> NonNull<T> {
+    fn new(ptr:*mut T) -> std::option::Option<NonNull<T>>;
+    //@ req true;
+    //@ ens result == if ptr as usize == 0 { std::option::Option::None } else { std::option::Option::Some(NonNull::new(ptr)) };
+    //@ on_unwind_ens false;
+} }
+
+// The byte pointer has no DST metadata. The caller supplies the typed
+// destination with the source metadata and retains the allocation on unwind.
+mod clone {
+    trait CloneToUninit {
+        unsafe fn clone_to_uninit<'a>(self: &'a Self, dest: *mut u8);
+        /*@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<Self>.share)('a,t,self) &*&
+                exists::<*Self>(?typed) &*& strip_pointer_metadata(typed as pointer) == dest as pointer &*&
+                (typed as pointer).metadata == (self as pointer).metadata &*&
+                typed as usize != 0 &*& pointer_within_limits(typed) == true &*&
+                std::mem::size_of_val(typed) == std::mem::size_of_val(self) &*&
+                std::mem::align_of_val(typed) == std::mem::align_of_val(self) &*&
+                dest as usize % std::mem::align_of_val(self) == 0 &*& dest[..std::mem::size_of_val(self)] |-?-> _; @*/
+        /*@ ens thread_token(t) &*& [q]lifetime_token('a) &*& ((<Self>.full_borrow_content)(t,typed))(); @*/
+        /*@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& dest[..std::mem::size_of_val(self)] |-?-> _; @*/
+    }
+}
+
+mod ptr {
+    /*@
+    inductive copy_job<T> = CopyElements(real, list<T>) | MoveTail(pred());
+    pred dst_move(source: *u8, destination: *u8, n: usize, post: pred());
+    pred_ctor moved_tail<T>(t: thread_id_t, source: *T, destination: *T)() =
+        (strip_pointer_metadata(source as pointer) as *u8)[..std::mem::size_of_val(source)] |-?-> _ &*&
+        ((<T>.full_borrow_content)(t, destination))();
+
+    // The linear input binds ownership and layout to both actual byte pointers.
+    // Only copying this entire representation releases the destination payload.
+    lem prepare_dst_move<T: ?Sized>(t: thread_id_t, source: *T, destination: *T);
+        req ((<T>.full_borrow_content)(t, source))() &*&
+            (strip_pointer_metadata(destination as pointer) as *u8)[..std::mem::size_of_val(source)] |-?-> _ &*&
+            (source as pointer).metadata == (destination as pointer).metadata &*&
+            0 < std::mem::align_of_val(source) &*& std::mem::align_of_val(source) == std::mem::align_of_val(destination) &*&
+            std::mem::size_of_val(source) == std::mem::size_of_val(destination) &*&
+            source as usize != 0 &*& destination as usize != 0 &*&
+            source as usize % std::mem::align_of_val(source) == 0 &*& destination as usize % std::mem::align_of_val(source) == 0 &*&
+            pointer_within_limits(source) == true &*& pointer_within_limits(destination) == true &*&
+            (std::mem::size_of_val(source) == 0 || source as usize + std::mem::size_of_val(source) <= destination as usize ||
+                destination as usize + std::mem::size_of_val(source) <= source as usize);
+        ens dst_move(ref_origin(strip_pointer_metadata(source as pointer) as *u8), strip_pointer_metadata(destination as pointer) as *u8,
+                std::mem::size_of_val(source), moved_tail::<T>(t, source, destination));
+    @*/
+    unsafe fn copy_nonoverlapping<T>(src: *mut T, dst: *mut T, count: usize);
+    /*@ req exists::<copy_job<T>>(?job) &*& match job {
+            CopyElements(f, vs) => [f]src[..count] |-> vs &*& dst[..count] |-> _,
+            MoveTail(post) => typeid(T) == typeid(u8) &*& dst_move(ref_origin(src as *u8), dst as *u8, count, post)
+        }; @*/
+    /*@ ens match job {
+            CopyElements(f, vs) => [f]src[..count] |-> vs &*& dst[..count] |-> vs,
+            MoveTail(post) => post()
+        }; @*/
+    //@ on_unwind_ens false;
+    //@ terminates;
+}

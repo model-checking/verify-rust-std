@@ -1,0 +1,258 @@
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -192,3 +192,3 @@
+   sized: bool; (* Is this type parameter constrained to be Sized? *)
+-  eqs: ((string * type_ list * string) * type_) list; (* type projection equalities: TraitName<TraitArgs>::AssocTypeName == T *)
++  eqs: (string list * (string * type_ list * string) * type_) list; (* type projection equalities: TraitName<TraitArgs>::AssocTypeName == T *)
+ }
+@@ -272,3 +272,3 @@
+ | AbstractType _ | StaticLifetime -> state
+-| BoundedGhostTypeParam (tp, {eqs}) -> List.fold_left (fun state (_, tp) -> f state tp) state eqs
++| BoundedGhostTypeParam (tp, {eqs}) -> List.fold_left (fun state (_, _, tp) -> f state tp) state eqs
+ | ProjectionType (tp, _, targs, _) -> List.fold_left f (f state tp) targs
+--- a/src/frontend/ocaml_expr_of_ast.ml
++++ b/src/frontend/ocaml_expr_of_ast.ml
+@@ -70,3 +70,3 @@
+     B sized;
+-    of_list (fun ((traitName, traitArgs, assocTypeName), tp) -> T [T [S traitName; of_list of_type traitArgs; S assocTypeName]; of_type tp]) eqs
++    of_list (fun (regions, (traitName, traitArgs, assocTypeName), tp) -> T [of_list (fun r -> S r) regions; T [S traitName; of_list of_type traitArgs; S assocTypeName]; of_type tp]) eqs
+   ])
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -474,2 +474,4 @@
+     bytes @0: Data;
++    hasTargetUsize @1: Bool;
++    targetUsize @2: UInt64;
+ }
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -2854,2 +2854,12 @@
+                     allocation_cpn.set_bytes(alloc_bytes);
++                    let size = tcx.data_layout.pointer_size();
++                    if allocation.inner().size() == size {
++                        let range = AllocRange { start: rustc_abi::Size::ZERO, size };
++                        if let Ok(rustc_middle::mir::interpret::Scalar::Int(n)) = allocation.inner().read_scalar(&tcx, range, false) {
++                            if let Ok(n) = u64::try_from(n.to_bits(size)) {
++                                allocation_cpn.set_has_target_usize(true);
++                                allocation_cpn.set_target_usize(n);
++                            }
++                        }
++                    }
+                 }
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -2150,9 +2150,13 @@
+           | Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) ->
+-            let fn, args = match provenance.alloc with
+-              | Static path when offset = Stdint.Uint64.zero && provenance.local_static_key <> Stdint.Uint64.zero ->
++            let fn, types, args = match provenance.alloc, pointee_ty with
++              | Memory {has_target_usize=true; target_usize=n; _}, Ast.ManifestTypeExpr (_, Int (Unsigned, PtrRank))
++                when offset = Stdint.Uint64.zero && provenance.immutable && provenance.shared_ref ->
++                  let n = Big_int.big_int_of_string (Stdint.Uint64.to_string n) in
++                  "std::verifast::produce_const_usize_ref", [], [Ast.LitPat (Ast.IntLit (loc, n, true, true, Ast.LLSuffix))]
++              | Static path, _ when offset = Stdint.Uint64.zero && provenance.local_static_key <> Stdint.Uint64.zero ->
+                   let key = Big_int.big_int_of_string (Stdint.Uint64.to_string provenance.local_static_key) in
+-                  "std::verifast::produce_local_static_ref",
++                  "std::verifast::produce_local_static_ref", [pointee_ty],
+                   [Ast.LitPat (Ast.StringLit (loc, path)); Ast.LitPat (Ast.IntLit (loc, key, true, true, Ast.LLSuffix))]
+-              | _ -> "std::verifast::produce_const_ref", [] in
+-            let expr = Ast.CallExpr (loc, fn, [pointee_ty], [], args, Static) in
++              | _ -> "std::verifast::produce_const_ref", [pointee_ty], [] in
++            let expr = Ast.CallExpr (loc, fn, types, [], args, Static) in
+             let expr = result_of_outcome loc expr in
+@@ -4887,3 +4891,3 @@
+                match arg with
+-               | Mir.GenArgLifetime _ -> assert false
++               | Mir.GenArgLifetime r -> Ok (vf_ty_arg_of_region loc r)
+                | Mir.GenArgType ty -> Ok ty.vf_ty
+@@ -4913,6 +4917,6 @@
+               [
+-                ProjectionTypeExpr
++                Ast.ProjectionTypeExpr
+                   (loc, tparam, trait_name, trait_args, assoc_type_name);
+                 rhs;
+-              ],
++              ] @ List.map (fun r -> Ast.IdentTypeExpr (loc, None, r)) proj_clause_cpn.bound_regions,
+               [],
+@@ -5035,3 +5039,3 @@
+           |> Util.flatmap (function
+-               | `Projection proj_clause_cpn when proj_clause_cpn.D.bound_regions = [] -> [ proj_clause_cpn ]
++               | `Projection proj_clause_cpn -> [ proj_clause_cpn ]
+                | _ -> [])
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -1993,2 +1993,45 @@
+ 
++  let projection_regions l tparams names =
++    let names = List.map (function IdentTypeExpr (_, None, r) -> r | _ -> assert false) names in
++    if List.exists (fun r -> List.mem r tparams) names || List.sort_uniq compare names <> List.sort compare names then
++      static_error l "Projection lifetimes must have distinct names in this scope" None;
++    names
++
++  (* Projection binders range over lifetimes. All enclosing type parameters are rigid. *)
++  let rec subst_type env t =
++    let sub = subst_type env in
++    match t with
++    | GhostTypeParam x -> Option.value (List.assoc_opt x env) ~default:t
++    | RustRefType (r, k, t) -> RustRefType (sub r, k, sub t)
++    | StructType (n, ts) -> StructType (n, List.map sub ts)
++    | InductiveType (n, ts) -> InductiveType (n, List.map sub ts)
++    | ProjectionType (t, n, ts, a) -> ProjectionType (sub t, n, List.map sub ts, a)
++    | PtrType t -> PtrType (sub t)
++    | InlineFuncType t -> InlineFuncType (sub t)
++    | Slice t -> Slice (sub t)
++    | ArrayType t -> ArrayType (sub t)
++    | StaticArrayType (t, n) -> StaticArrayType (sub t, sub n)
++    | t -> t
++
++  let resolve_tparam_projection t trait args assoc =
++    let resolve (regions, (name, patterns, field), rhs) =
++      let rec match_arg env pattern arg =
++        match unfold_inferred_type pattern, unfold_inferred_type arg with
++        | GhostTypeParam r, v when List.mem r regions ->
++          (match List.assoc_opt r env with None -> Some ((r, v)::env) | Some w when v = w -> Some env | _ -> None)
++        | (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) when x = y -> Some env
++        | RustRefType (r, k, p), RustRefType (s, j, q) when k = j -> match_args env [r; p] [s; q]
++        | StructType (n, ps), StructType (m, qs) | InductiveType (n, ps), InductiveType (m, qs) when n = m -> match_args env ps qs
++        | ProjectionType (p, n, ps, a), ProjectionType (q, m, qs, b) when n = m && a = b -> match_args env (p::ps) (q::qs)
++        | PtrType p, PtrType q | InlineFuncType p, InlineFuncType q | Slice p, Slice q | ArrayType p, ArrayType q -> match_arg env p q
++        | StaticArrayType (p, n), StaticArrayType (q, m) -> match_args env [p; n] [q; m]
++        | p, q when p = q -> Some env
++        | _ -> None
++      and match_args env ps qs = Ocaml_aux.ListAux.fold_left2_opt match_arg env ps qs in
++      if trait <> name || assoc <> field then None
++      else if regions = [] then (if patterns = args then Some rhs else None)
++      else Option.map (fun env -> subst_type env rhs) (match_args [] patterns args)
++    in
++    match t with BoundedGhostTypeParam (_, {eqs}) -> List.find_map resolve eqs | _ -> None
++
+   let rec instantiate_type tpenv t =
+@@ -2015,10 +2058,4 @@
+       let traitArgs = List.map (instantiate_type tpenv) traitArgs in
+-      begin match t with
+-        BoundedGhostTypeParam (x, {eqs}) ->
+-        begin match try_assoc (traitName, traitArgs, assocTypeName) eqs with
+-          Some t -> t
+-        | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+-        end
+-      | _ -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+-      end
++      Option.value (resolve_tparam_projection t traitName traitArgs assocTypeName)
++        ~default:(ProjectionType (t, traitName, traitArgs, assocTypeName))
+     | Slice t -> Slice (instantiate_type tpenv t)
+@@ -2240,3 +2277,4 @@
+       let traitArgs = List.map check traitArgs in
+-      ProjectionType (t, traitName, traitArgs, assocTypeName)
++      Option.value (resolve_tparam_projection t traitName traitArgs assocTypeName)
++        ~default:(ProjectionType (t, traitName, traitArgs, assocTypeName))
+     | InferredTypeExpr l ->
+@@ -6452,3 +6490,5 @@
+   | ProjectionType (t0, traitName, traitArgs, assocTypeName) ->
+-    typeid_of_type_projection traitName (List.map (typeid_of_core_core l msg env) traitArgs) assocTypeName (typeid_of_core_core l msg env t0)
++    (match resolve_tparam_projection t0 traitName traitArgs assocTypeName with
++     | Some rhs -> typeid_of_core_core l msg env rhs
++     | None -> typeid_of_type_projection traitName (List.map (typeid_of_core_core l msg env) traitArgs) assocTypeName (typeid_of_core_core l msg env t0))
+   | InferredType (obj, _) ->
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -564,7 +564,10 @@
+       cont h env
+-    | ExprStmt (CallExpr (l, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
++    | ExprStmt (CallExpr (l, "#register_type_projection_equality", ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName) :: tp :: regions, [], [], Static)) when dialect = Some Rust ->
++      let regions = projection_regions l tparams regions in
++      let tparams = regions @ tparams in
+       let tp = check_pure_type (pn,ilist) tparams Real tp in
+       let traitArgs = List.map (check_pure_type (pn,ilist) tparams Real) traitArgs in
+-      ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
+-      register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
++      if regions = [] then
++        ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
++      register_tparam_eq x (regions, (traitName, traitArgs, assocTypeName), tp);
+       cont h env
+--- a/src/verify_expr.ml
++++ b/src/verify_expr.ml
+@@ -331,6 +331,8 @@
+       let rec iter = function
+-        ExprStmt (CallExpr (_, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
++        ExprStmt (CallExpr (l, "#register_type_projection_equality", ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName) :: rhs :: regions, _, _, _))::ss ->
++        let regions = projection_regions l tparams1 regions in
++        let tparams1 = regions @ tparams1 in
+         let traitArgs = List.map (check_pure_type (pn,ilist) tparams1 Ghost) traitArgs in
+         let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
+-        register_tparam_eq x ((traitName, traitArgs, assocTypeName), rhs);
++        register_tparam_eq x (regions, (traitName, traitArgs, assocTypeName), rhs);
+         iter ss
+--- a/src/assertions.ml
++++ b/src/assertions.ml
+@@ -385,2 +385,9 @@
+ 
++  (* A polymorphic contract may select a type predicate on an associated type.
++     Resolve it with the caller's Rust bounds before erasing types to SMT terms. *)
++  let eval_pred_expr typeid_env tpenv env = function
++    | WTypePredExpr (l, (ProjectionType _ as t), name) when tpenv <> [] ->
++      eval None typeid_env (WTypePredExpr (l, instantiate_type tpenv t, name))
++    | e -> eval None env e
++
+   let rec produce_asn_core_with_post typeid_env tpenv h ghostenv env p coef size_first size_all (assuming: bool) cont_with_post: symexec_result =
+@@ -617,3 +624,3 @@
+     | WPredExprAsn (l, e, pts, inputParamCount, pats) ->
+-      let symb = eval None env e in
++      let symb = eval_pred_expr typeid_env tpenv env e in
+       let pts' = instantiate_types tpenv pts in
+@@ -1414,3 +1421,3 @@
+     let pred_expr_asn l coefpat e pts inputParamCount pats =
+-      let g_symb = (ev e, false) in
++      let g_symb = (eval_pred_expr typeid_env tpenv env e, false) in
+       let pts' = instantiate_types tpenv pts in
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -1947,2 +1947,3 @@
+ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
++  let fields_equal xs ys = List.length xs = List.length ys && List.for_all2 (values_equal env0 env1) xs ys in
+   match v0, v1 with
+@@ -1955,2 +1956,5 @@
+       end
++  | Tuple xs, Tuple ys | StructValue xs, StructValue ys | Closure xs, Closure ys
++      -> fields_equal xs ys
++  | EnumValue (a, xs), EnumValue (b, ys) -> a = b && fields_equal xs ys
+   | _, _ -> v0 = v1
+@@ -2084,14 +2088,7 @@
+   failwith "Rvalue::Repeat not supported"
+-| Ref ref_data_cpn0, Ref ref_data_cpn1 ->
+-  (* We ignore the region because it does not affect the run-time behavior *)
+-  let borKind0 = ref_data_cpn0.bor_kind in
+-  let borKind1 = ref_data_cpn1.bor_kind in
+-  begin match borKind0, borKind1 with
+-    | Shared, Shared -> ()
+-    | Mut, Mut -> ()
+-    | _ -> failwith "Rvalue::Ref: borrow kinds do not match"
+-  end;
+-  let placeExpr0 = ref_data_cpn0.place in
+-  let placeExpr1 = ref_data_cpn1.place in
+-  begin match check_place_refines_place env0 caller0 placeExpr0 env1 caller1 placeExpr1 with
++| RawPtr a, RawPtr b when a.mutability <> b.mutability -> failwith "RawPtr: mutability does not match"
++| Ref {bor_kind=Shared; place=p0}, Ref {bor_kind=Shared; place=p1}
++| Ref {bor_kind=Mut; place=p0}, Ref {bor_kind=Mut; place=p1}
++| RawPtr {place=p0}, RawPtr {place=p1} ->
++  begin match check_place_refines_place env0 caller0 p0 env1 caller1 p1 with
+     (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) -> local_address_taken x0 x1
+@@ -2099,4 +2096,4 @@
+   end
++| Ref _, Ref _ -> failwith "Rvalue::Ref: borrow kinds do not match"
+ | ThreadLocalRef, ThreadLocalRef -> failwith "Rvalue::ThreadLocalRef not supported"
+-| RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> failwith "Rvalue::RawPtr not supported"
+ | Cast cast_data_cpn0, Cast cast_data_cpn1 ->
+@@ -2651,5 +2648,6 @@
+             cont env0 (v0::opnds0) env1 (v1::opnds1)
+-        | Ref ref0, Ref ref1 ->
+-            if ref0.bor_kind <> ref1.bor_kind then failwith "Ref: The bor_kinds do not match";
+-            begin match check_place_refines_place env0 caller0 ref0.place env1 caller1 ref1.place with
++        | Ref a, Ref b when a.bor_kind <> b.bor_kind -> failwith "Ref: The bor_kinds do not match"
++        | RawPtr a, RawPtr b when a.mutability <> b.mutability -> error "RawPtr: mutability does not match"
++        | Ref {place=p0}, Ref {place=p1} | RawPtr {place=p0}, RawPtr {place=p1} ->
++            begin match check_place_refines_place env0 caller0 p0 env1 caller1 p1 with
+               (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) -> local_address_taken x0 x1
+@@ -2659,3 +2657,2 @@
+             end
+-        | RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> error "RawPtr: not yet supported"
+         | Cast ty0, Cast ty1 ->

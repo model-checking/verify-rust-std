@@ -5,9 +5,9 @@ pred_ctor payload(p: *u8)() = *p |-> 17;
 pred_ctor mailbox(a: *std::sync::atomic::AtomicUsize, p: *u8, id: i32)() =
     exists::<usize>(?v) &*& (v == 0 || v == 1) &*&
     [1/2]ghost_cell::<usize>(id, ?used) &*& (used == 1 || used == 0 && v == 0) &*&
-    std::sync::atomic::word(a, v, if v == 1 { cons(payload(p), nil) } else { nil });
+    std::sync::atomic::release_seq_era(a, _, _) &*& std::sync::atomic::word(a, v, if v == 1 { cons(payload(p), nil) } else { nil });
 lem start(a: *std::sync::atomic::AtomicUsize, p: *u8) -> i32
-    req std::sync::atomic::word(a, 0, nil);
+    req std::sync::atomic::word(a, 0, nil) &*& std::sync::atomic::release_seq_era(a, _, _);
     ens [_]atomic_space(MaskTop, mailbox(a, p, result)) &*& [1/2]ghost_cell::<usize>(result, 0);
 {
     let id = create_ghost_cell::<usize>(0);

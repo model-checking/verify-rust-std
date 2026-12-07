@@ -1,0 +1,11 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -7820,7 +7820,7 @@
+                             array_at_lft(std::alloc::Global_alloc_id.lft, p.as_ptr() as *u8, layout.size(), ?bs) &*& forall(bs, (eq)(0)) == true, Result::Err(e) => true }; @*/
+                     /*@ on_unwind_ens thread_token(t) &*& exists::<option<AllocationResult>>(none); @*/
+                     /*@ safety_proof { leak <std::alloc::Layout>.own(_t, layout); call(); own_allocation(_t, std::alloc::Global_alloc_id, layout, true); } @*/
+-                    Global.allocate_zeroed(layout),
++                    Global.allocate(layout),
+                 <*mut u8>::cast,
+             ))
+         }

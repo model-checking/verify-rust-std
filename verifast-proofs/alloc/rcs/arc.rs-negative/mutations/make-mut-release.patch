@@ -1,0 +1,11 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -13563,7 +13563,7 @@
+                 /*@ end_suspended_borrow(k_s_loc, k_s, t, tag_s, h, true); @*/
+                 /*@ end_ref_readonly(tag_s); @*/
+                 /*@ prepare_make_mut_sole_restore::<T>(t, s_field, value.ptr.as_ptr(), h); @*/
+-                Release
++                Relaxed
+             });
+             /*@ open std::sync::atomic::stored_thread(t, s_field, ?old_s, none); @*/
+             /*@ close arc_owner_context::<T>(value.ptr, h, t)(); @*/

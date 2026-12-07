@@ -21,11 +21,11 @@ lem arm_proposal<F>(t: thread_id_t, a: *std::sync::atomic::AtomicUsize, guard: p
                     claim: fix(usize, usize, usize, list<pred()>, std::sync::atomic::reply, bool), old: usize, next: usize)
     req [_]std::sync::atomic::retry_session::<F>(t, a, guard, reserve, gain, claim) &*& std::sync::atomic::tickets(reserve) &*&
         std::sync::atomic::proposed::<F>(old, std::option::Option::Some(next)) == true;
-    ens std::sync::atomic::weak_before(t, a, old, next, (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(old, next));
+    ens std::sync::atomic::weak_before(t, a, old, next, std::sync::atomic::CasAcquire(old, next, true), (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(old, next));
 {
     open [_]std::sync::atomic::retry_session::<F>(t, a, guard, reserve, gain, claim);
     close exists::<bool>(true);
-    close std::sync::atomic::weak_before(t, a, old, next, (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(old, next));
+    close std::sync::atomic::weak_before(t, a, old, next, std::sync::atomic::CasAcquire(old, next, true), (std::sync::atomic::retry_tickets)(reserve, gain, next), (claim)(old, next));
 }
 
 lem fold_retry_result<F>(t: thread_id_t, a: *std::sync::atomic::AtomicUsize, r: std::result::Result<usize, usize>,
@@ -69,6 +69,7 @@ impl Retry for AtomicUsize {
                     std::sync::atomic::cas_return(std::result::Result::Ok(fst(proposal)), r)
             }; @*/
     {
+                /*@ std::ptr::arc_ordinary_drop(); @*/
                 /*@ open std::sync::atomic::update_callback(t, f); @*/
                 /*@ open exists::<bool>(?named); @*/
                 /*@ if named { std::sync::atomic::named_increment_own::<F>(f, t); } @*/
@@ -99,7 +100,7 @@ impl Retry for AtomicUsize {
                     /*@ open exists::<list<pred()>>(_); @*/
                     /*@ close usize_own(t, prev); @*/
                     /*@ close <std_tuple_1_<usize>>.own(t, std_tuple_1_::<usize> { 0: prev }); @*/
-                    /*@ inv thread_token(t) &*& [q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(self)) &*&
+                    /*@ inv [_]std::ptr::arc_drop_mode(true) &*& thread_token(t) &*& [q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(self)) &*&
                             [_]std::sync::atomic::retry_session::<F>(t, self, guard, reserve, gain, claim) &*&
                             std::sync::atomic::tickets(reserve) &*& exists::<option<pair<usize, usize>>>(none) &*& lifetime_token(func_lft) &*& std_tuple_1__0::<usize>(argument_slot, _) &*&
                             <std_tuple_1_<usize>>.own(t, std_tuple_1_::<usize> { 0: prev }) &*&

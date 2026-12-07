@@ -19,7 +19,7 @@ unsafe fn increment<'a>(a: &'a AtomicUsize) -> usize
 /*@ on_unwind_ens false; @*/
 {
     /*@ {
-        produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t, a,
+        produce_lem_ptr_chunk std::sync::atomic::increment_ghop(t, a, none,
                 MaskTop, counted(a, id), cons(std::sync::atomic::Ticket(id, 1/2, n), nil),
                 empty_out, (incremented)(n))() {
             open std::sync::atomic::tickets(_);

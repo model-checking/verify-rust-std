@@ -1,0 +1,10 @@
+--- a/arc.rs
++++ b/arc.rs
+@@ -7606,7 +7606,6 @@
+             /*@ on_unwind_ens thread_token(t); @*/
+             panic!("capacity overflow"))
+         .0
+-        .pad_to_align()
+ }
+ 
+ unsafe impl<T: ?Sized + Sync + Send> Send for ArcInner<T> {}

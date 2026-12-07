@@ -1,38 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 26.10 cannot compare MIR RawPtr field projections. Keep both as_ptr
-# definitions verbatim for native refinement. For VeriFast, move only the
-# adjacent contract comments inside their signatures. Every Rust token is
-# taken from the input, including when the negative gate supplies a mutation.
-if [[ ${1:-} == --proof-source ]]; then
-    awk '
-        /^    \/\/\| / {
-            if (index($0, "/*") || index($0, "*/")) exit 1
-            line = substr($0, 9)
-            if (in_proof) {
-                if (line ~ /^[[:space:]]*}$/) { line = "    } @*/"; in_proof = 0 }
-            } else if (line == "safety_proof {") { line = "    /*@ " line; in_proof = 1 }
-            else if (line ~ /^(req|ens|on_unwind_ens) /) line = "    /*@ " line " @*/"
-            else exit 1
-            contract = contract line "\n"
-            next
-        }
-        contract != "" {
-            if ($0 != "    pub fn as_ptr(this: &Self) -> *const T {" &&
-                $0 != "    pub fn as_ptr(&self) -> *const T {") exit 1
-            if (in_proof || ++seen[$0] != 1) exit 1
-            sub(/ \{$/, ""); print
-            sub(/\n$/, "", contract)
-            print contract " {"
-            contract = ""; next
-        }
-        { print }
-        END { if (length(seen) != 2 || contract != "") exit 1 }
-    ' "$2"
-    exit
-fi
-
 # Assemble the private verifier used by both the whole-crate run and controls.
 proof_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 cd -- "$1"
@@ -104,9 +72,40 @@ for spec in aliasing.rsspec rust_belt/aliasing.rsspec rust_belt/general.rsspec; 
     ' "$stock/rust/$spec" > "bin/rust/$spec"
 done
 awk '
+    /^    unsafe fn copy_nonoverlapping<T>\(src: \*mut T, dst: \*mut T, count: usize\);$/ {
+        if (getline != 1 || $0 != "    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;") exit 1
+        if (getline != 1 || $0 != "    //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;") exit 1
+        if (getline != 1 || $0 != "    //@ on_unwind_ens false;") exit 1
+        if (getline != 1 || $0 != "    //@ terminates;") exit 1
+        copies++; next
+    }
+    /^    fn forget<T>\(value: T\);$/ {
+        print
+        if (getline != 1 || $0 != "    //@ req thread_token(?t) &*& <T>.own(t, value);") exit 1
+        print "    //@ req thread_token(?t);"
+        forgets++; next
+    }
+    /^    fn produce_const_ref<T>\(/ { const_ref = 1 }
+    const_ref && /^    \/\/@ ens / {
+        if ($0 !~ /\[_\]ref_initialized\(result\);$/) exit 1
+        $0 = substr($0, 1, length($0) - 1) " &*& [_]frac_borrow(\047static, ref_initialized_(result)) &*& [_]lifetime_token(\047static);"
+        const_ref = 0; promoted++
+    }
     /^    lem close_NonNull_own<T>\(t: thread_id_t, v: NonNull<T>\);$/ {
         sub(/<T>/, "<T: ?Sized>"); close_nonnull++
     }
+    /^        fn unfreeze<T>\(ptr: \*T\);$/ {
+        if (getline != 1 || $0 != "        //@ req [1/2](*ptr |-> ?v);") exit 1
+        if (getline != 1 || $0 != "        //@ ens *ptr |-> v;") exit 1
+        if (getline != 1 || $0 != "        //@ on_unwind_ens false;") exit 1
+        unfreezes++; next
+    }
+    /^        fn unwrap\(self: Result<T, E>\) -> T;$/ { result_unwrap = 1; next }
+    result_unwrap && /^        \/\/@ on_unwind_ens thread_token\(t\);$/ { result_unwrap = 0; result_unwraps++; next }
+    result_unwrap { if ($0 !~ /^        (\/\/@|\/\*@|req |    |@\*\/)/) exit 1; next }
+    /^    unsafe fn drop_in_place<T: \?Sized>\(to_drop: \*mut T\);$/ { drop_in_place = 1; next }
+    drop_in_place && /^    \/\/@ on_unwind_ens thread_token\(t\) &\*& \*to_drop \|-> _;$/ { drop_in_place = 0; drops++; next }
+    drop_in_place { if ($0 !~ /^    \/\/@ (req|ens) /) exit 1; next }
     /^    mod atomic \{$/ { count++; skip = 1; next }
     skip && /^    }$/ { skip = 0; next }
     /^        fn without_provenance\(addr: std::num::NonZero<usize>\) -> NonNull<T>;$/ ||
@@ -129,9 +128,98 @@ awk '
     /alloc_block_in\(alloc_id, ptr.as_ptr\(\), layout\) &\*& array_at_lft_\(alloc_id.lft, ptr.as_ptr\(\), layout.size\(\), _\);$/ {
         sub(/array_at_lft_\(alloc_id.lft, /, "array_("); heap_deallocate++
     }
+    # NonNull::cast drops wide metadata and cannot unwind.
+    /^        \/\/@ ens result == NonNull::new\(self.as_ptr\(\) as \*U\);$/ {
+        print; print "        //@ on_unwind_ens false;"; ptr_cast++; next
+    }
+    # Keep an outcome witness so the ordinary callback safety proof can
+    # dispose of its returned allocation only on the success branch.
+    /^        fn allocate(_zeroed)?<.*self: .*Self, layout: Layout\)/ { allocating = 1 }
+    allocating && /^        \/\/@ req thread_token/ {
+        if ($0 !~ /Allocator::<&\047a Self>\(t, self, \?alloc_id\);$/) exit 1
+        $0 = "        //@ req thread_token(?t) &*& [_]Allocator_share(?k, t, self, ?alloc_id) &*& [?q]lifetime_token(k);"
+        alloc_inputs++
+    }
+    allocating && /^        ens thread_token\(t\) &\*& Allocator/ {
+        $0 = "        ens thread_token(t) &*& [q]lifetime_token(k) &*&"
+        alloc_outputs++
+    }
+    allocating && /^            match result {$/ {
+        $0 = "            exists::<option<std::result::Result<std::ptr::NonNull<[u8]>, AllocError>>>(some(result)) &*& " substr($0, 13)
+        alloc_returns++
+    }
+    allocating && /^        \/\/@ on_unwind_ens / {
+        if ($0 !~ /Allocator::<.*Self>\(t, self, alloc_id\);$/) exit 1
+        $0 = "        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k) &*& exists::<option<std::result::Result<std::ptr::NonNull<[u8]>, AllocError>>>(none);"
+        allocating = 0; alloc_unwinds++
+    }
+    /^    fn slice_from_raw_parts_mut<T>\(data: \*T, len: usize\) -> \*\[T\];$/ {
+        print "    //@ fix slice_metadata(len: usize) -> pointer_metadata;"
+        slice_ptr = 1
+    }
+    slice_ptr && /^    \/\/@ ens / {
+        if ($0 != "    //@ ens result as *T == data &*& result.len() == len;") exit 1
+        $0 = substr($0, 1, length($0) - 1) " &*& (result as pointer).metadata == slice_metadata(len);"
+        slice_ptr = 0; slice_post++
+    }
+    # The owned receiver is the temporary from Option::take().unwrap().
+    # It retains a read fraction and exclusive ownership of the allocator.
+    # The none witness uses the stock shared-allocator contract.
+    /^        unsafe fn deallocate<.*ptr: std::ptr::NonNull<u8>, layout: Layout\);$/ {
+        print; dealloc_spec = 1; next
+    }
+    dealloc_spec && /^        \/\/@ on_unwind_ens / {
+        print "        /*@ req thread_token(?t) &*& exists::<option<Self>>(?owned) &*& alloc_block_in(?id, ptr.as_ptr(), layout) &*&"
+        print "                match owned {"
+        print "                    none => Allocator::<&\047a Self>(t, self, id),"
+        print "                    some(a) => [1/2](*self |-> a) &*& Allocator(t, a, id)"
+        print "                } &*& array_(ptr.as_ptr(), layout.size(), _) &*&"
+        print "                match owned { none => true, some(a) => <Layout>.own(t, layout) }; @*/"
+        print "        /*@ ens thread_token(t) &*& match owned {"
+        print "                none => Allocator::<&\047a Self>(t, self, id),"
+        print "                some(a) => [1/2](*self |-> a) &*& <Self>.own(t, a)"
+        print "            }; @*/"
+        print "        /*@ on_unwind_ens thread_token(t) &*& match owned {"
+        print "                none => Allocator::<&\047a Self>(t, self, id),"
+        print "                some(a) => [1/2](*self |-> a) &*& <Self>.own(t, a)"
+        print "            }; @*/"
+        dealloc_spec = 0; receiver_contract++; next
+    }
+    dealloc_spec && /^        \/\/@ (req|ens) / { next }
+    # Layout::pad_to_align rounds the size up to its existing alignment.
+    /^        fn pad_to_align</ { pad = 1 }
+    pad && /req \[\?f\]/ { $0 = "        //@ req thread_token(?t) &*& " substr($0, index($0, "[?f]")) }
+    pad && /ens \[f\]/ { $0 = "        ens thread_token(t) &*& <Layout>.own(t, result) &*& " substr($0, index($0, "[f]")) }
+    pad && /if l.size\(\) % l.align\(\) == 0/ {
+        print "            result.size() == l.size() + (l.align() - l.size() % l.align()) % l.align() &*& Layout::is_valid(result) == true;"
+        pad = 0; padded++; next
+    }
     # Layout::alignment copies its Alignment field on both pinned rustc versions.
     /result == std::mem::Alignment::new\(l.align\(\)\) &\*& result.as_nonzero_usize\(\).get\(\) == l.align\(\);$/ {
         print; print "        //@ on_unwind_ens false;"; alignment++; next
+    }
+    /^        fn call_once\(/ { once_call = 1 }
+    once_call && /^        \/\/@ req / {
+        if ($0 !~ /<Self>.own\(t, self\) &\*& <Args>.own\(t, args\);$/) exit 1
+        print "        /*@ req thread_token(?t) &*& exists::<std::ops::once_mode<Args, <Self as std::ops::FnOnce<Args>>::Output>>(?mode) &*& match mode {"
+        print "            none => <Self>.own(t, self) &*& <Args>.own(t, args),"
+        print "            some(p) => (<Self>.verifast_fn_once)(self) == std::ops::once_signature::<Args, <Self as std::ops::FnOnce<Args>>::Output>(snd(p)) &*& (snd(p).before)(t, fst(p), args)"
+        print "        }; @*/"; next
+    }
+    once_call && /^        \/\/@ ens / {
+        if ($0 !~ /\.own\(t, result\);$/) exit 1
+        print "        /*@ ens thread_token(t) &*& std::ops::once_returned::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(self, args, result) == true &*& match mode {"
+        print "            none => < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result),"
+        print "            some(p) => exists::<option< <Self as std::ops::FnOnce<Args>>::Output>>(some(result)) &*& (snd(p).after)(t, fst(p), args, result)"
+        print "        }; @*/"; next
+    }
+    once_call && /^        \/\/@ on_unwind_ens / {
+        if ($0 !~ /thread_token\(t\);$/) exit 1
+        print "        /*@ on_unwind_ens thread_token(t) &*& match mode {"
+        print "            none => true,"
+        print "            some(p) => exists::<option< <Self as std::ops::FnOnce<Args>>::Output>>(none) &*& match snd(p).unwound { none => false, some(on_unwind) => on_unwind(t, fst(p), args) }"
+        print "        }; @*/"
+        once_call = 0; once_receipts++; next
     }
     /^        fn call_mut</ { mut_call = 1 }
     mut_call && /^        \/\/@ ens / {
@@ -140,12 +228,21 @@ awk '
         mut_call = 0; receipts++
     }
     !skip { print }
-    END { if (alignment != 1 || count != 1 || skip || receipts != 1 || mut_call || close_nonnull != 1 || nonnull_methods != 4 || nonnull || heap_lifetime != 1 || heap_box != 1 || heap_deallocate != 1) exit 1 }
+    END { if (copies != 1 || forgets != 1 || unfreezes != 1 || result_unwrap || result_unwraps != 1 || drops != 1 || drop_in_place || slice_ptr || slice_post != 1 || allocating || alloc_inputs != 2 || alloc_outputs != 2 || alloc_returns != 2 || alloc_unwinds != 2 || const_ref || promoted != 1 || once_call || once_receipts != 1 || pad || ptr_cast != 1 || receiver_contract != 1 || dealloc_spec || padded != 1 || alignment != 1 || count != 1 || skip || receipts != 1 || mut_call || close_nonnull != 1 || nonnull_methods != 4 || nonnull || heap_lifetime != 1 || heap_box != 1 || heap_deallocate != 1) exit 1 }
 ' "$stock/rust/std/lib.rsspec" > bin/rust/std/lib.rsspec
 cat "$proof_dir/arc_atomics.rsspec" "$proof_dir/arc_static.rsspec" >> bin/rust/std/lib.rsspec
 # Bind the stock pointer primitive by its MIR definition path. The 26.10
 # .rsspec parser cannot spell a generic mutable-pointer impl as a module.
 cat > mut-byte-add.rsspec <<'SPEC'
+fn cast<T: ?Sized, U>(self: *mut T) -> *mut U;
+/*@ fn_once std::ops::OnceContract(std::ops::cast_input::<T,U>(), std::ops::cast_output::<T,U>(), none); @*/
+//@ req true;
+//@ ens result as pointer == strip_pointer_metadata(self as pointer);
+//@ on_unwind_ens false;
+fn with_metadata_of<T: ?Sized, U: ?Sized>(self: *mut T, meta: *const U) -> *mut U;
+//@ req true;
+//@ ens result as pointer == pointer_ctor((self as pointer).provenance, (self as pointer).address, (meta as pointer).metadata);
+//@ on_unwind_ens false;
 unsafe fn byte_add<T: ?Sized>(self: *mut T, count: usize) -> *mut T;
 /*@ req [?f]array_(strip_pointer_metadata(self as pointer) as *u8, ?n, ?bytes) &*& count <= n &*& n <= isize::MAX; @*/
 /*@ ens [f]array_(strip_pointer_metadata(self as pointer) as *u8, n, bytes) &*& result as pointer == ptr_add(self as pointer, count); @*/

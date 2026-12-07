@@ -1,6 +1,6 @@
 --- a/arc.rs
 +++ b/arc.rs
-@@ -6948,6 +6948,7 @@
+@@ -9575,6 +9575,7 @@
          /*@ std::ptr::NonNull_Sized_as_ptr(ptr); @*/
          /*@ let p = ptr.as_ptr(); @*/
          /*@ open_points_to(p); @*/
