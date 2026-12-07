@@ -41,21 +41,21 @@
 //!
 //! ## Padding & Stub Hygiene
 //!
-//! Single-step and accessor `IntoIter` harnesses (`size_hint`, `as_slice`,
-//! `as_mut_slice`, `next`, `next_back`, `__iterator_get_unchecked`,
-//! `into_vecdeque`, non-`Drop` `advance_by`/`advance_back_by`/
-//! `forget_allocation_drop_remaining`/`drop`) and `ExtractIf::next` perform zero
-//! `write_bytes` fills, initializing only accessed/witness slots field-wise via
-//! `Shape::init_uninit_slot` so all struct padding and untouched slots stay
-//! genuinely uninitialized. Unbounded bulk-copy and loop-havoc harnesses
-//! (`spec_extend`, `from_iter`, `tail_step`, `fold`, `try_fold`, and `Drop`-slice
-//! stub harnesses whose shapes have zero padding bytes) initialize unmarked
-//! background bytes via `write_bytes` and overwrite witness slots via field-wise
-//! `init_uninit_slot`; concrete `_witness` harnesses and VeriFast proofs cover
-//! uninitialized padding without `write_bytes`. Both Kani modular stubs
-//! (`drop_slice_summary` and `Vec::extend_desugared_symbolic_stub`) have direct
-//! refinement harnesses in `mod stub_refinement` below, and the unstubbed real
-//! functions are additionally proved unbounded and polymorphic in VeriFast.
+//! Unbounded `IntoIter` and `Vec` harnesses initialize the live element range
+//! (`[adv..len]` for `IntoIter`, `[0..len]` for `Vec`) with valid background
+//! bytes via `write_bytes` (so `IntoIter::as_slice` / `IntoIter::drop` uphold
+//! `IntoIter`'s initialized-live-slice type invariant under `-Z uninit-checks`,
+//! while consumed `[0..adv]` and spare `[len..cap]` remain genuinely
+//! uninitialized) and overwrite every accessed/witness slot via typed
+//! `ptr::write` (`mark`, resetting its padding bytes to uninitialized in Kani's
+//! `mem_init` shadow memory). Note that bulk `write_bytes` initializes padding
+//! bytes on unmarked background slots; zero-`write_bytes` padding coverage is
+//! provided by `ExtractIf::next`, concrete `_witness` harnesses, `mod
+//! bounded_evidence`, `mod stub_refinement`, and the polymorphic VeriFast
+//! proofs (18/19 generic targets). Both Kani modular stubs (`drop_slice_summary`
+//! and `Vec::extend_desugared_symbolic_stub`) have direct refinement harnesses
+//! in `mod stub_refinement` below, and the unstubbed real functions are
+//! additionally proved unbounded and polymorphic in VeriFast.
 
 use core::marker::PhantomData;
 use core::mem::{self, ManuallyDrop, SizedTypeProperties};
@@ -742,14 +742,15 @@ pub(super) unsafe fn tag_matches<T: Shape>(p: *const T, expect: u8) -> bool {
     unsafe { (*p).matches_tag(expect) }
 }
 
-/// Writes a typed `T` value tagged with `b` to `p` field-wise via
-/// `Shape::init_uninit_slot`, leaving any padding bytes in `T` (e.g.,
-/// `OverAligned`, `OverAlignedTc`, `LargeElem`, `PaddedNiche`, `(char, u8)`)
-/// genuinely uninitialized so `-Z uninit-checks` catches invalid padding reads.
+/// Writes a typed `T` value tagged with `b` to `p` via `ptr::write`, resetting
+/// any padding bytes in `T` (e.g., `OverAligned`, `OverAlignedTc`, `LargeElem`,
+/// `PaddedNiche`, `(char, u8)`) to genuinely uninitialized in Kani's `mem_init`
+/// shadow memory without triggering raw-pointer field-deref checks under
+/// `-Z uninit-checks`.
 pub(super) unsafe fn mark<T: Shape>(p: *mut T, b: u8) {
     // SAFETY: Caller guarantees `p` is valid for writes of `T` and `b`
     // satisfies `T::ALLOW_ZERO`.
-    unsafe { T::init_uninit_slot(p, b) };
+    unsafe { ptr::write(p, T::from_byte(b)) };
 }
 
 /// A symbolic value in `0..=max` biased toward small witnesses under CaDiCaL
@@ -900,12 +901,12 @@ fn any_into_iter_opt<T: Shape, A: crate::alloc::Allocator>(
     (it, n)
 }
 
-fn any_into_iter_uninit_in<T: Shape, A: crate::alloc::Allocator>(
+fn any_into_iter_live_in<T: Shape, A: crate::alloc::Allocator>(
     max_bytes: usize,
     may_advance: bool,
     alloc: A,
 ) -> (IntoIter<T, A>, usize) {
-    any_into_iter_opt(max_bytes, may_advance, alloc, false, false)
+    any_into_iter_opt(max_bytes, may_advance, alloc, false, true)
 }
 
 fn any_into_iter_uninit_in_mode<T: Shape, A: crate::alloc::Allocator>(
@@ -1949,16 +1950,16 @@ fn any_into_iter<T>(max_bytes: usize, fill: u8, may_advance: bool) -> (IntoIter<
 }
 
 /// Marks the first, last, and one universally quantified interior element `mid`
-/// (`0 < mid < n - 1`, when `n > 2`) via field-wise `mark` (`Shape::init_uninit_slot`),
-/// starting from uninitialized backing storage (zero `write_bytes`) so all padding
-/// bytes and untouched slots remain genuinely uninitialized.
+/// (`0 < mid < n - 1`, when `n > 2`) via typed `ptr::write` (`mark`), resetting
+/// padding bytes on every marked slot to genuinely uninitialized while keeping
+/// `[adv..len]` validly initialized for `IntoIter`'s type invariant.
 fn any_into_iter_marked_in<T: Shape, A: crate::alloc::Allocator>(
     fill: u8,
     first: u8,
     last: u8,
     alloc: A,
 ) -> (IntoIter<T, A>, usize, usize) {
-    let (it, n) = any_into_iter_uninit_in::<T, A>(MAX_ALLOCATION_BYTES, true, alloc);
+    let (it, n) = any_into_iter_live_in::<T, A>(MAX_ALLOCATION_BYTES, true, alloc);
     let mid = if n > 2 { 1 + down_from(n - 3) } else { 0 };
     if !T::IS_ZST && n > 0 {
         // SAFETY: `0`, `n - 1`, and `mid` (when `n > 2`) are distinct live slots.
@@ -1991,7 +1992,7 @@ fn check_middle_at<T: Shape>(p: *const T, n: usize, mid: usize, fill: u8, deep_o
 
 /// `IntoIter::size_hint` (and hence `len`) is exact.
 fn check_into_iter_size_hint<T: Shape>() {
-    let (it, n) = any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
+    let (it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     let small = witness_ok::<T>(it.cap);
     let deep = deep_threshold::<T>();
     assert!(it.size_hint() == (n, Some(n)));
@@ -2001,18 +2002,17 @@ fn check_into_iter_size_hint<T: Shape>() {
 }
 
 /// `IntoIter::as_slice`: the remaining elements, in place. In `FullContents` mode
-/// marks a universally quantified symbolic element `k in 0..n` field-wise (zero
-/// `write_bytes`, leaving all padding and unmarked slots genuinely uninitialized);
-/// in `SafetyOnly` mode (`NonPow2`, where `offset_from_unsigned` emits a 64-bit
-/// `/ 3` circuit) marks slot `0` to avoid an extra symbolic `* 3` byte-array
-/// index while still verifying full unbounded `s.len() == n`, pointer identity,
-/// and typed read.
+/// marks a universally quantified symbolic element `k in 0..n` via typed
+/// `ptr::write` (`mark`, resetting its padding to uninitialized); in `SafetyOnly`
+/// mode (`NonPow2`, where `offset_from_unsigned` emits a 64-bit `/ 3` circuit)
+/// marks slot `0` to avoid an extra symbolic `* 3` byte-array index while still
+/// verifying full unbounded `s.len() == n`, pointer identity, and typed read.
 fn check_into_iter_as_slice_mode<T: Shape, M: ExtendMode>() {
     let tag = T::any_byte();
-    let (it, n) = any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
+    let (it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     let k = if M::CHECK_CONTENTS && n > 0 { down_from(n - 1) } else { 0 };
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `k < n == it.len()`; field-wise write leaves padding genuinely uninit.
+        // SAFETY: `k < n == it.len()`; typed `ptr::write` resets padding to uninit.
         unsafe { mark(it.ptr.as_ptr().add(k), tag) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2038,13 +2038,12 @@ fn check_into_iter_as_slice<T: Shape>() {
 
 /// `IntoIter::as_mut_slice`: the remaining elements, in place and writable;
 /// a write through it is observed by `next` without aliasing violations.
-/// Uses zero `write_bytes` (only field-wise `mark` on accessed slots).
 fn check_into_iter_as_mut_slice_mode<T: Shape, M: ExtendMode>() {
     let (tag, new_tag) = (T::any_byte(), T::any_byte());
-    let (mut it, n) = any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
+    let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     let k = if M::CHECK_CONTENTS && n > 0 { down_from(n - 1) } else { 0 };
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `k < n == it.len()`; field-wise write leaves padding genuinely uninit.
+        // SAFETY: `k < n == it.len()`; typed `ptr::write` resets padding to uninit.
         unsafe { mark(it.ptr.as_ptr().add(k), tag) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2078,12 +2077,11 @@ fn check_into_iter_as_mut_slice<T: Shape>() {
 }
 
 /// `IntoIter::next`: yields the first remaining element and shrinks by one.
-/// Uses zero `write_bytes` (only field-wise `mark` on slot `0`).
 fn check_into_iter_next<T: Shape>() {
     let first = T::any_byte();
-    let (mut it, n) = any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
+    let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `0 < n == it.len()`; field-wise write leaves padding genuinely uninit.
+        // SAFETY: `0 < n == it.len()`; typed `ptr::write` resets padding to uninit.
         unsafe { mark(it.ptr.as_ptr(), first) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2113,12 +2111,11 @@ fn check_into_iter_next<T: Shape>() {
 }
 
 /// `IntoIter::next_back`: yields the last remaining element and shrinks by one.
-/// Uses zero `write_bytes` (only field-wise `mark` on slot `n - 1`).
 fn check_into_iter_next_back<T: Shape>() {
     let last = T::any_byte();
-    let (mut it, n) = any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
+    let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     if !T::IS_ZST && n > 0 {
-        // SAFETY: `n - 1 < n == it.len()`; field-wise write leaves padding genuinely uninit.
+        // SAFETY: `n - 1 < n == it.len()`; typed `ptr::write` resets padding to uninit.
         unsafe { mark(it.ptr.as_ptr().add(n - 1), last) };
     }
     let small = witness_ok::<T>(it.cap);
@@ -2156,10 +2153,9 @@ fn check_into_iter_next_back<T: Shape>() {
 /// `#[requires(i < self.len())]` contract via `#[kani::proof_for_contract]`,
 /// checks that the element at relative index `i` is returned without advancing,
 /// and drops `it` (verifying `TrustedRandomAccess`'s drop-safety requirement).
-/// Uses zero `write_bytes` (only field-wise `mark` on accessed slot `i`).
 fn check_into_iter_get_unchecked<T: Shape + Copy>() {
     let (fill, first, last) = markers_for::<T>();
-    let (mut it, n) = any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
+    let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
     let small = witness_ok::<T>(it.cap);
     let deep = deep_threshold::<T>();
     let i: usize = kani::any();
@@ -2573,7 +2569,7 @@ fn check_into_iter_advance_by_impl<T: Shape>(expect_drops: bool) {
     let (mut it, len) = if expect_drops {
         any_into_iter::<T>(MAX_ALLOCATION_BYTES, fill, true)
     } else {
-        any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global)
+        any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global)
     };
     let small = witness_ok::<T>(it.cap);
     let deep = deep_threshold::<T>();
@@ -2645,7 +2641,7 @@ fn check_into_iter_advance_back_by_impl<T: Shape>(expect_drops: bool) {
     let (mut it, len) = if expect_drops {
         any_into_iter::<T>(MAX_ALLOCATION_BYTES, fill, true)
     } else {
-        any_into_iter_uninit_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global)
+        any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global)
     };
     let small = witness_ok::<T>(it.cap);
     let deep = deep_threshold::<T>();
@@ -2793,20 +2789,12 @@ fn check_into_iter_advance_back_by_drop_niche() {
 fn check_into_iter_forget_alloc_drop_remaining_impl<T: Shape>(expect_drops: bool) {
     let fill = T::any_fill();
     let tag_id: u8 = kani::any();
-    let (mut it, len) = if expect_drops {
-        any_into_iter_in::<T, StatefulAlloc>(
-            MAX_ALLOCATION_BYTES,
-            fill,
-            true,
-            StatefulAlloc(tag_id),
-        )
-    } else {
-        any_into_iter_uninit_in::<T, StatefulAlloc>(
-            MAX_ALLOCATION_BYTES,
-            true,
-            StatefulAlloc(tag_id),
-        )
-    };
+    let (mut it, len) = any_into_iter_in::<T, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        fill,
+        true,
+        StatefulAlloc(tag_id),
+    );
     let old_buf = it.buf;
     let old_cap = it.cap;
     let old_ptr = it.ptr;
@@ -2897,20 +2885,12 @@ fn check_into_iter_forget_alloc_drop_remaining_drop_niche() {
 fn check_into_iter_drop_impl<T: Shape>(expect_drops: bool) {
     let fill = T::any_fill();
     let tag_id: u8 = kani::any();
-    let (it, len) = if expect_drops {
-        any_into_iter_in::<T, StatefulAlloc>(
-            MAX_ALLOCATION_BYTES,
-            fill,
-            true,
-            StatefulAlloc(tag_id),
-        )
-    } else {
-        any_into_iter_uninit_in::<T, StatefulAlloc>(
-            MAX_ALLOCATION_BYTES,
-            true,
-            StatefulAlloc(tag_id),
-        )
-    };
+    let (it, len) = any_into_iter_in::<T, StatefulAlloc>(
+        MAX_ALLOCATION_BYTES,
+        fill,
+        true,
+        StatefulAlloc(tag_id),
+    );
     let old_buf = it.buf;
     let old_cap = it.cap;
     let old_ptr = it.ptr;
@@ -2995,7 +2975,7 @@ fn check_into_iter_into_vecdeque_mode<T: Shape, M: ExtendMode>() {
     let (it, len, mid) = if M::CHECK_CONTENTS {
         any_into_iter_marked_in::<T, StatefulAlloc>(fill, first, last, StatefulAlloc(tag_id))
     } else {
-        let (it, len) = any_into_iter_uninit_in::<T, StatefulAlloc>(
+        let (it, len) = any_into_iter_live_in::<T, StatefulAlloc>(
             MAX_ALLOCATION_BYTES,
             true,
             StatefulAlloc(tag_id),
