@@ -284,7 +284,9 @@ lem mem_list_exists_nth<T>(x: T, xs: list<T>) -> i32
     ens 0 <= result &*& result < length(xs) &*& nth(result, xs) == x;
 {
     match xs {
-        nil => { return 0; }
+        nil => {
+            assert false;
+        }
         cons(h, t) => {
             if h == x {
                 return 0;
@@ -890,609 +892,483 @@ lem zst_list_sorted_and_perm<T>(lt: rel_t, xs: list<T>, ys: list<T>, v0: T)
 // 6. Compare-Exchange & 0-1 Sorting Network Theory (`sort9_optimal`, `sort13_optimal`)
 // ============================================================================
 
-fix ce<T>(lt: rel_t, xs: list<T>, a: i32, b: i32) -> list<T> {
-    if lt_of(lt, nth(b, xs), nth(a, xs)) {
-        set_nth(b, nth(a, xs), set_nth(a, nth(b, xs), xs))
+fix min2<T>(lt: rel_t, a: T, b: T) -> T { if lt_of(lt, b, a) { b } else { a } }
+fix max2<T>(lt: rel_t, a: T, b: T) -> T { if lt_of(lt, b, a) { a } else { b } }
+fix ble(a: bool, b: bool) -> bool { !a || b }
+
+pred ce_rel<T>(lt: rel_t, a: T, b: T; lo: T, hi: T) =
+    lo == min2(lt, a, b) &*& hi == max2(lt, a, b);
+
+lem ce_rel_gt<T>(lt: rel_t, c: T, a: T, b: T, lo: T, hi: T)
+    req is_swo::<T>(lt) == true &*& [_]ce_rel(lt, a, b, lo, hi);
+    ens lt_of(lt, c, lo) == (lt_of(lt, c, a) && lt_of(lt, c, b)) &*&
+        lt_of(lt, c, hi) == (lt_of(lt, c, a) || lt_of(lt, c, b));
+{
+    open ce_rel(lt, a, b, lo, hi);
+    if lt_of(lt, b, a) {
+        if lt_of(lt, c, b) { swo_trans(lt, c, b, a); }
     } else {
-        xs
+        if lt_of(lt, c, a) {
+            if !lt_of(lt, c, b) { swo_neg_trans(lt, c, b, a); }
+        }
     }
 }
 
-lem ce_length<T>(lt: rel_t, xs: list<T>, a: i32, b: i32)
-    req true;
-    ens length(ce(lt, xs, a, b)) == length(xs);
+lem ce_rel_step<T>(lt: rel_t, c: T, a: T, b: T, lo: T, hi: T, ba: bool, bb: bool) -> pair<bool, bool>
+    req is_swo::<T>(lt) == true &*& [_]ce_rel(lt, a, b, lo, hi) &*&
+        ba == lt_of(lt, c, a) &*& bb == lt_of(lt, c, b);
+    ens fst(result) == lt_of(lt, c, lo) &*& snd(result) == lt_of(lt, c, hi) &*&
+        fst(result) == (ba && bb) &*& snd(result) == (ba || bb);
 {
-    if lt_of(lt, nth(b, xs), nth(a, xs)) {
-        length_set_nth(xs, a, nth(b, xs));
-        length_set_nth(set_nth(a, nth(b, xs), xs), b, nth(a, xs));
-    }
+    ce_rel_gt(lt, c, a, b, lo, hi);
+    return pair(ba && bb, ba || bb);
 }
 
-lem ce_is_perm<T>(lt: rel_t, xs: list<T>, a: i32, b: i32)
-    req 0 <= a &*& a < length(xs) &*& 0 <= b &*& b < length(xs);
-    ens is_perm(ce(lt, xs, a, b), xs) == true;
+lem ce_rel_ble<T>(lt: rel_t, c: T, a: T, b: T, lo: T, hi: T)
+    req is_swo::<T>(lt) == true &*& [_]ce_rel(lt, a, b, lo, hi);
+    ens ble(lt_of(lt, c, lo), lt_of(lt, c, hi)) == true &*&
+        ble(lt_of(lt, c, lo), lt_of(lt, c, a)) == true &*&
+        ble(lt_of(lt, c, lo), lt_of(lt, c, b)) == true &*&
+        ble(lt_of(lt, c, a), lt_of(lt, c, hi)) == true &*&
+        ble(lt_of(lt, c, b), lt_of(lt, c, hi)) == true;
 {
+    ce_rel_gt(lt, c, a, b, lo, hi);
+}
+
+lem ce_rel_mono<T>(lt: rel_t, c: T, a1: T, b1: T, lo1: T, hi1: T, a2: T, b2: T, lo2: T, hi2: T)
+    req is_swo::<T>(lt) == true &*&
+        [_]ce_rel(lt, a1, b1, lo1, hi1) &*& [_]ce_rel(lt, a2, b2, lo2, hi2) &*&
+        ble(lt_of(lt, c, a1), lt_of(lt, c, a2)) == true &*&
+        ble(lt_of(lt, c, b1), lt_of(lt, c, b2)) == true;
+    ens ble(lt_of(lt, c, lo1), lt_of(lt, c, lo2)) == true &*&
+        ble(lt_of(lt, c, hi1), lt_of(lt, c, hi2)) == true;
+{
+    ce_rel_gt(lt, c, a1, b1, lo1, hi1);
+    ce_rel_gt(lt, c, a2, b2, lo2, hi2);
+}
+
+lem ce_rel_mono_swap<T>(lt: rel_t, c: T, a1: T, b1: T, lo1: T, hi1: T, a2: T, b2: T, lo2: T, hi2: T)
+    req is_swo::<T>(lt) == true &*&
+        [_]ce_rel(lt, a1, b1, lo1, hi1) &*& [_]ce_rel(lt, a2, b2, lo2, hi2) &*&
+        ble(lt_of(lt, c, b1), lt_of(lt, c, a2)) == true &*&
+        ble(lt_of(lt, c, a1), lt_of(lt, c, b2)) == true;
+    ens ble(lt_of(lt, c, lo1), lt_of(lt, c, lo2)) == true &*&
+        ble(lt_of(lt, c, hi1), lt_of(lt, c, hi2)) == true;
+{
+    ce_rel_gt(lt, c, a1, b1, lo1, hi1);
+    ce_rel_gt(lt, c, a2, b2, lo2, hi2);
+}
+
+lem ble_trans(a: bool, b: bool, c: bool)
+    req ble(a, b) == true &*& ble(b, c) == true;
+    ens ble(a, c) == true;
+{}
+
+lem ce_rel_is_perm_set<T>(lt: rel_t, xs: list<T>, a: i32, b: i32, lo: T, hi: T)
+    req 0 <= a &*& a < length(xs) &*& 0 <= b &*& b < length(xs) &*& a != b &*&
+        [_]ce_rel(lt, nth(a, xs), nth(b, xs), lo, hi);
+    ens is_perm(set_nth(b, hi, set_nth(a, lo, xs)), xs) == true;
+{
+    open ce_rel(lt, nth(a, xs), nth(b, xs), lo, hi);
     if lt_of(lt, nth(b, xs), nth(a, xs)) {
         is_perm_swap_idx(xs, a, b);
     } else {
+        set_nth_same(xs, a);
+        set_nth_same(xs, b);
         is_perm_refl(xs);
     }
 }
 
-fix set_nth_bool(i: i32, v: bool, bs: list<bool>) -> list<bool> {
-    match bs {
-        nil => nil,
-        cons(h, t) => if i == 0 { cons(v, t) } else { cons(h, set_nth_bool(i - 1, v, t)) }
-    }
+fix is_sorted9(a0: bool, a1: bool, a2: bool, a3: bool, a4: bool, a5: bool, a6: bool, a7: bool, a8: bool) -> bool {
+    ble(a0, a1) && ble(a1, a2) && ble(a2, a3) && ble(a3, a4) &&
+    ble(a4, a5) && ble(a5, a6) && ble(a6, a7) && ble(a7, a8)
 }
 
-lem set_nth_bool_same(i: i32, bs: list<bool>)
-    req 0 <= i &*& i < length(bs);
-    ens set_nth_bool(i, nth(i, bs), bs) == bs;
+lem net9_l0_to_end<T>(
+    lt: rel_t, c: T,
+    a0: T, a1: T, a2: T, a3: T, a4: T, a5: T, x6: T, a7: T, a8: T,
+    b0: T, b7: T, b2: T, b4: T, b3: T, b8: T, b5: T, b6: T,
+    c0: T, c2: T, c1: T, c3: T, c4: T, c5: T, c7: T, c8: T,
+    d1: T, d4: T, d3: T, d6: T, d5: T, d7: T,
+    e0: T, e1: T, e2: T, e4: T, e3: T, e5: T, e6: T, e8: T,
+    f2: T, f3: T, f4: T, f5: T, f6: T, f7: T,
+    g1: T, g2: T, g3: T, g4: T, g5: T, g6: T
+)
+    req is_swo::<T>(lt) == true &*&
+        ble(lt_of(lt, c, a0), lt_of(lt, c, a3)) == true &*&
+        ble(lt_of(lt, c, a1), lt_of(lt, c, a7)) == true &*&
+        ble(lt_of(lt, c, a2), lt_of(lt, c, a5)) == true &*&
+        ble(lt_of(lt, c, a4), lt_of(lt, c, a8)) == true &*&
+        [_]ce_rel(lt, a0, a7, b0, b7) &*& [_]ce_rel(lt, a2, a4, b2, b4) &*&
+        [_]ce_rel(lt, a3, a8, b3, b8) &*& [_]ce_rel(lt, a5, x6, b5, b6) &*&
+        [_]ce_rel(lt, b0, b2, c0, c2) &*& [_]ce_rel(lt, a1, b3, c1, c3) &*&
+        [_]ce_rel(lt, b4, b5, c4, c5) &*& [_]ce_rel(lt, b7, b8, c7, c8) &*&
+        [_]ce_rel(lt, c1, c4, d1, d4) &*& [_]ce_rel(lt, c3, b6, d3, d6) &*&
+        [_]ce_rel(lt, c5, c7, d5, d7) &*&
+        [_]ce_rel(lt, c0, d1, e0, e1) &*& [_]ce_rel(lt, c2, d4, e2, e4) &*&
+        [_]ce_rel(lt, d3, d5, e3, e5) &*& [_]ce_rel(lt, d6, c8, e6, e8) &*&
+        [_]ce_rel(lt, e2, e3, f2, f3) &*& [_]ce_rel(lt, e4, e5, f4, f5) &*&
+        [_]ce_rel(lt, e6, d7, f6, f7) &*&
+        [_]ce_rel(lt, e1, f2, g1, g2) &*& [_]ce_rel(lt, f3, f4, g3, g4) &*&
+        [_]ce_rel(lt, f5, f6, g5, g6);
+    ens is_sorted9(
+        lt_of(lt, c, e0), lt_of(lt, c, g1), lt_of(lt, c, g2),
+        lt_of(lt, c, g3), lt_of(lt, c, g4), lt_of(lt, c, g5),
+        lt_of(lt, c, g6), lt_of(lt, c, f7), lt_of(lt, c, e8)
+    ) == true;
 {
-    match bs {
-        nil => {}
-        cons(h, t) => {
-            if i != 0 {
-                set_nth_bool_same(i - 1, t);
-            }
-        }
-    }
+    let ka0 = lt_of(lt, c, a0); let ka1 = lt_of(lt, c, a1); let ka2 = lt_of(lt, c, a2);
+    let ka3 = lt_of(lt, c, a3); let ka4 = lt_of(lt, c, a4); let ka5 = lt_of(lt, c, a5);
+    let kx6 = lt_of(lt, c, x6); let ka7 = lt_of(lt, c, a7); let ka8 = lt_of(lt, c, a8);
+    if ka0 {} if ka3 {} if ka1 {} if ka7 {} if ka2 {} if ka5 {} if ka4 {} if ka8 {} if kx6 {}
+    let pb07 = ce_rel_step(lt, c, a0, a7, b0, b7, ka0, ka7); let kb0 = fst(pb07); let kb7 = snd(pb07);
+    let pb24 = ce_rel_step(lt, c, a2, a4, b2, b4, ka2, ka4); let kb2 = fst(pb24); let kb4 = snd(pb24);
+    let pb38 = ce_rel_step(lt, c, a3, a8, b3, b8, ka3, ka8); let kb3 = fst(pb38); let kb8 = snd(pb38);
+    let pb56 = ce_rel_step(lt, c, a5, x6, b5, b6, ka5, kx6); let kb5 = fst(pb56); let kb6 = snd(pb56);
+    let pc02 = ce_rel_step(lt, c, b0, b2, c0, c2, kb0, kb2); let kc0 = fst(pc02); let kc2 = snd(pc02);
+    let pc13 = ce_rel_step(lt, c, a1, b3, c1, c3, ka1, kb3); let kc1 = fst(pc13); let kc3 = snd(pc13);
+    let pc45 = ce_rel_step(lt, c, b4, b5, c4, c5, kb4, kb5); let kc4 = fst(pc45); let kc5 = snd(pc45);
+    let pc78 = ce_rel_step(lt, c, b7, b8, c7, c8, kb7, kb8); let kc7 = fst(pc78); let kc8 = snd(pc78);
+    let pd14 = ce_rel_step(lt, c, c1, c4, d1, d4, kc1, kc4); let kd1 = fst(pd14); let kd4 = snd(pd14);
+    let pd36 = ce_rel_step(lt, c, c3, b6, d3, d6, kc3, kb6); let kd3 = fst(pd36); let kd6 = snd(pd36);
+    let pd57 = ce_rel_step(lt, c, c5, c7, d5, d7, kc5, kc7); let kd5 = fst(pd57); let kd7 = snd(pd57);
+    let pe01 = ce_rel_step(lt, c, c0, d1, e0, e1, kc0, kd1); let ke0 = fst(pe01); let ke1 = snd(pe01);
+    let pe24 = ce_rel_step(lt, c, c2, d4, e2, e4, kc2, kd4); let ke2 = fst(pe24); let ke4 = snd(pe24);
+    let pe35 = ce_rel_step(lt, c, d3, d5, e3, e5, kd3, kd5); let ke3 = fst(pe35); let ke5 = snd(pe35);
+    let pe68 = ce_rel_step(lt, c, d6, c8, e6, e8, kd6, kc8); let ke6 = fst(pe68); let ke8 = snd(pe68);
+    let pf23 = ce_rel_step(lt, c, e2, e3, f2, f3, ke2, ke3); let kf2 = fst(pf23); let kf3 = snd(pf23);
+    let pf45 = ce_rel_step(lt, c, e4, e5, f4, f5, ke4, ke5); let kf4 = fst(pf45); let kf5 = snd(pf45);
+    let pf67 = ce_rel_step(lt, c, e6, d7, f6, f7, ke6, kd7); let kf6 = fst(pf67); let kf7 = snd(pf67);
+    let pg12 = ce_rel_step(lt, c, e1, f2, g1, g2, ke1, kf2); let kg1 = fst(pg12); let kg2 = snd(pg12);
+    let pg34 = ce_rel_step(lt, c, f3, f4, g3, g4, kf3, kf4); let kg3 = fst(pg34); let kg4 = snd(pg34);
+    let pg56 = ce_rel_step(lt, c, f5, f6, g5, g6, kf5, kf6); let kg5 = fst(pg56); let kg6 = snd(pg56);
+    assert is_sorted9(ke0, kg1, kg2, kg3, kg4, kg5, kg6, kf7, ke8) == true;
 }
 
-fix ce_bool(bs: list<bool>, a: i32, b: i32) -> list<bool> {
-    set_nth_bool(b, nth(a, bs) || nth(b, bs), set_nth_bool(a, nth(a, bs) && nth(b, bs), bs))
-}
-
-fix is_sorted_bool_from(prev: bool, bs: list<bool>) -> bool {
-    match bs {
-        nil => true,
-        cons(x, rest) => (!prev || x) && is_sorted_bool_from(x, rest)
-    }
-}
-
-fix is_sorted_bool(bs: list<bool>) -> bool {
-    match bs {
-        nil => true,
-        cons(x, rest) => is_sorted_bool_from(x, rest)
-    }
-}
-
-fix map_gt<T>(lt: rel_t, c: T, xs: list<T>) -> list<bool> {
-    match xs {
-        nil => nil,
-        cons(h, t) => cons(lt_of(lt, c, h), map_gt(lt, c, t))
-    }
-}
-
-lem length_map_gt<T>(lt: rel_t, c: T, xs: list<T>)
-    req true;
-    ens length(map_gt(lt, c, xs)) == length(xs);
+lem net9_rel_threshold<T>(
+    lt: rel_t, c: T,
+    x0: T, x1: T, x2: T, x3: T, x4: T, x5: T, x6: T, x7: T, x8: T,
+    a0: T, a3: T, a1: T, a7: T, a2: T, a5: T, a4: T, a8: T,
+    b0: T, b7: T, b2: T, b4: T, b3: T, b8: T, b5: T, b6: T,
+    c0: T, c2: T, c1: T, c3: T, c4: T, c5: T, c7: T, c8: T,
+    d1: T, d4: T, d3: T, d6: T, d5: T, d7: T,
+    e0: T, e1: T, e2: T, e4: T, e3: T, e5: T, e6: T, e8: T,
+    f2: T, f3: T, f4: T, f5: T, f6: T, f7: T,
+    g1: T, g2: T, g3: T, g4: T, g5: T, g6: T
+)
+    req is_swo::<T>(lt) == true &*&
+        [_]ce_rel(lt, x0, x3, a0, a3) &*& [_]ce_rel(lt, x1, x7, a1, a7) &*&
+        [_]ce_rel(lt, x2, x5, a2, a5) &*& [_]ce_rel(lt, x4, x8, a4, a8) &*&
+        [_]ce_rel(lt, a0, a7, b0, b7) &*& [_]ce_rel(lt, a2, a4, b2, b4) &*&
+        [_]ce_rel(lt, a3, a8, b3, b8) &*& [_]ce_rel(lt, a5, x6, b5, b6) &*&
+        [_]ce_rel(lt, b0, b2, c0, c2) &*& [_]ce_rel(lt, a1, b3, c1, c3) &*&
+        [_]ce_rel(lt, b4, b5, c4, c5) &*& [_]ce_rel(lt, b7, b8, c7, c8) &*&
+        [_]ce_rel(lt, c1, c4, d1, d4) &*& [_]ce_rel(lt, c3, b6, d3, d6) &*&
+        [_]ce_rel(lt, c5, c7, d5, d7) &*&
+        [_]ce_rel(lt, c0, d1, e0, e1) &*& [_]ce_rel(lt, c2, d4, e2, e4) &*&
+        [_]ce_rel(lt, d3, d5, e3, e5) &*& [_]ce_rel(lt, d6, c8, e6, e8) &*&
+        [_]ce_rel(lt, e2, e3, f2, f3) &*& [_]ce_rel(lt, e4, e5, f4, f5) &*&
+        [_]ce_rel(lt, e6, d7, f6, f7) &*&
+        [_]ce_rel(lt, e1, f2, g1, g2) &*& [_]ce_rel(lt, f3, f4, g3, g4) &*&
+        [_]ce_rel(lt, f5, f6, g5, g6);
+    ens is_sorted9(
+        lt_of(lt, c, e0), lt_of(lt, c, g1), lt_of(lt, c, g2),
+        lt_of(lt, c, g3), lt_of(lt, c, g4), lt_of(lt, c, g5),
+        lt_of(lt, c, g6), lt_of(lt, c, f7), lt_of(lt, c, e8)
+    ) == true;
 {
-    match xs {
-        nil => {}
-        cons(h, t) => { length_map_gt(lt, c, t); }
-    }
+    ce_rel_ble(lt, c, x0, x3, a0, a3);
+    ce_rel_ble(lt, c, x1, x7, a1, a7);
+    ce_rel_ble(lt, c, x2, x5, a2, a5);
+    ce_rel_ble(lt, c, x4, x8, a4, a8);
+    net9_l0_to_end(
+        lt, c, a0, a1, a2, a3, a4, a5, x6, a7, a8,
+        b0, b7, b2, b4, b3, b8, b5, b6,
+        c0, c2, c1, c3, c4, c5, c7, c8,
+        d1, d4, d3, d6, d5, d7,
+        e0, e1, e2, e4, e3, e5, e6, e8,
+        f2, f3, f4, f5, f6, f7,
+        g1, g2, g3, g4, g5, g6
+    );
 }
 
-lem nth_map_gt<T>(lt: rel_t, c: T, xs: list<T>, i: i32)
-    req 0 <= i &*& i < length(xs);
-    ens nth(i, map_gt(lt, c, xs)) == lt_of(lt, c, nth(i, xs));
+lem net9_rel_sorted<T>(
+    lt: rel_t,
+    x0: T, x1: T, x2: T, x3: T, x4: T, x5: T, x6: T, x7: T, x8: T,
+    a0: T, a3: T, a1: T, a7: T, a2: T, a5: T, a4: T, a8: T,
+    b0: T, b7: T, b2: T, b4: T, b3: T, b8: T, b5: T, b6: T,
+    c0: T, c2: T, c1: T, c3: T, c4: T, c5: T, c7: T, c8: T,
+    d1: T, d4: T, d3: T, d6: T, d5: T, d7: T,
+    e0: T, e1: T, e2: T, e4: T, e3: T, e5: T, e6: T, e8: T,
+    f2: T, f3: T, f4: T, f5: T, f6: T, f7: T,
+    g1: T, g2: T, g3: T, g4: T, g5: T, g6: T
+)
+    req is_swo::<T>(lt) == true &*&
+        [_]ce_rel(lt, x0, x3, a0, a3) &*& [_]ce_rel(lt, x1, x7, a1, a7) &*&
+        [_]ce_rel(lt, x2, x5, a2, a5) &*& [_]ce_rel(lt, x4, x8, a4, a8) &*&
+        [_]ce_rel(lt, a0, a7, b0, b7) &*& [_]ce_rel(lt, a2, a4, b2, b4) &*&
+        [_]ce_rel(lt, a3, a8, b3, b8) &*& [_]ce_rel(lt, a5, x6, b5, b6) &*&
+        [_]ce_rel(lt, b0, b2, c0, c2) &*& [_]ce_rel(lt, a1, b3, c1, c3) &*&
+        [_]ce_rel(lt, b4, b5, c4, c5) &*& [_]ce_rel(lt, b7, b8, c7, c8) &*&
+        [_]ce_rel(lt, c1, c4, d1, d4) &*& [_]ce_rel(lt, c3, b6, d3, d6) &*&
+        [_]ce_rel(lt, c5, c7, d5, d7) &*&
+        [_]ce_rel(lt, c0, d1, e0, e1) &*& [_]ce_rel(lt, c2, d4, e2, e4) &*&
+        [_]ce_rel(lt, d3, d5, e3, e5) &*& [_]ce_rel(lt, d6, c8, e6, e8) &*&
+        [_]ce_rel(lt, e2, e3, f2, f3) &*& [_]ce_rel(lt, e4, e5, f4, f5) &*&
+        [_]ce_rel(lt, e6, d7, f6, f7) &*&
+        [_]ce_rel(lt, e1, f2, g1, g2) &*& [_]ce_rel(lt, f3, f4, g3, g4) &*&
+        [_]ce_rel(lt, f5, f6, g5, g6);
+    ens is_sorted(lt, [e0, g1, g2, g3, g4, g5, g6, f7, e8]) == true;
 {
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            if i != 0 {
-                nth_map_gt(lt, c, t, i - 1);
-            }
-        }
-    }
+    net9_rel_threshold(lt, g1, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, g1);
+    net9_rel_threshold(lt, g2, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, g2);
+    net9_rel_threshold(lt, g3, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, g3);
+    net9_rel_threshold(lt, g4, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, g4);
+    net9_rel_threshold(lt, g5, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, g5);
+    net9_rel_threshold(lt, g6, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, g6);
+    net9_rel_threshold(lt, f7, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, f7);
+    net9_rel_threshold(lt, e8, x0, x1, x2, x3, x4, x5, x6, x7, x8, a0, a3, a1, a7, a2, a5, a4, a8, b0, b7, b2, b4, b3, b8, b5, b6, c0, c2, c1, c3, c4, c5, c7, c8, d1, d4, d3, d6, d5, d7, e0, e1, e2, e4, e3, e5, e6, e8, f2, f3, f4, f5, f6, f7, g1, g2, g3, g4, g5, g6); swo_irrefl(lt, e8);
 }
 
-lem map_gt_set_nth<T>(lt: rel_t, c: T, xs: list<T>, i: i32, v: T)
-    req 0 <= i &*& i < length(xs);
-    ens map_gt(lt, c, set_nth(i, v, xs)) == set_nth_bool(i, lt_of(lt, c, v), map_gt(lt, c, xs));
+fix is_sorted13(
+    a0: bool, a1: bool, a2: bool, a3: bool, a4: bool, a5: bool, a6: bool,
+    a7: bool, a8: bool, a9: bool, a10: bool, a11: bool, a12: bool
+) -> bool {
+    ble(a0, a1) && ble(a1, a2) && ble(a2, a3) && ble(a3, a4) &&
+    ble(a4, a5) && ble(a5, a6) && ble(a6, a7) && ble(a7, a8) &&
+    ble(a8, a9) && ble(a9, a10) && ble(a10, a11) && ble(a11, a12)
+}
+
+lem net13_l2_to_end<T>(
+    lt: rel_t, c: T,
+    b0: T, b1: T, b2: T, b3: T, b4: T, y5: T, b6: T, b7: T, b8: T, b9: T, b10: T, b11: T, b12: T,
+    c4: T, c6: T, c5: T, c9: T, c8: T, c11: T, c10: T, c12: T,
+    d0: T, d5: T, d3: T, d8: T, d4: T, d7: T, d6: T, d11: T, d9: T, d10: T,
+    e0: T, e1: T, e2: T, e5: T, e6: T, e9: T, e7: T, e8: T, e10: T, e11: T,
+    f1: T, f3: T, f2: T, f4: T, f5: T, f6: T, f9: T, f10: T,
+    g1: T, g2: T, g3: T, g4: T, g5: T, g7: T, g6: T, g8: T,
+    h2: T, h3: T, h4: T, h5: T, h6: T, h7: T, h8: T, h9: T,
+    i3: T, i4: T, i5: T, i6: T
+)
+    req is_swo::<T>(lt) == true &*&
+        ble(lt_of(lt, c, b0), lt_of(lt, c, b4)) == true &*&
+        ble(lt_of(lt, c, b0), lt_of(lt, c, b11)) == true &*&
+        ble(lt_of(lt, c, b1), lt_of(lt, c, b2)) == true &*&
+        ble(lt_of(lt, c, b1), lt_of(lt, c, b3)) == true &*&
+        ble(lt_of(lt, c, b1), lt_of(lt, c, b7)) == true &*&
+        ble(lt_of(lt, c, b2), lt_of(lt, c, b6)) == true &*&
+        ble(lt_of(lt, c, b2), lt_of(lt, c, b8)) == true &*&
+        ble(lt_of(lt, c, b3), lt_of(lt, c, b6)) == true &*&
+        ble(lt_of(lt, c, b3), lt_of(lt, c, b9)) == true &*&
+        ble(lt_of(lt, c, b4), lt_of(lt, c, b12)) == true &*&
+        ble(lt_of(lt, c, y5), lt_of(lt, c, b12)) == true &*&
+        ble(lt_of(lt, c, b6), lt_of(lt, c, b10)) == true &*&
+        ble(lt_of(lt, c, b7), lt_of(lt, c, b8)) == true &*&
+        ble(lt_of(lt, c, b7), lt_of(lt, c, b9)) == true &*&
+        ble(lt_of(lt, c, b8), lt_of(lt, c, b10)) == true &*&
+        ble(lt_of(lt, c, b9), lt_of(lt, c, b10)) == true &*&
+        ble(lt_of(lt, c, b11), lt_of(lt, c, b12)) == true &*&
+        [_]ce_rel(lt, b4, b6, c4, c6) &*& [_]ce_rel(lt, y5, b9, c5, c9) &*&
+        [_]ce_rel(lt, b8, b11, c8, c11) &*& [_]ce_rel(lt, b10, b12, c10, c12) &*&
+        [_]ce_rel(lt, b0, c5, d0, d5) &*& [_]ce_rel(lt, b3, c8, d3, d8) &*&
+        [_]ce_rel(lt, c4, b7, d4, d7) &*& [_]ce_rel(lt, c6, c11, d6, d11) &*&
+        [_]ce_rel(lt, c9, c10, d9, d10) &*&
+        [_]ce_rel(lt, d0, b1, e0, e1) &*& [_]ce_rel(lt, b2, d5, e2, e5) &*&
+        [_]ce_rel(lt, d6, d9, e6, e9) &*& [_]ce_rel(lt, d7, d8, e7, e8) &*&
+        [_]ce_rel(lt, d10, d11, e10, e11) &*&
+        [_]ce_rel(lt, e1, d3, f1, f3) &*& [_]ce_rel(lt, e2, d4, f2, f4) &*&
+        [_]ce_rel(lt, e5, e6, f5, f6) &*& [_]ce_rel(lt, e9, e10, f9, f10) &*&
+        [_]ce_rel(lt, f1, f2, g1, g2) &*& [_]ce_rel(lt, f3, f4, g3, g4) &*&
+        [_]ce_rel(lt, f5, e7, g5, g7) &*& [_]ce_rel(lt, f6, e8, g6, g8) &*&
+        [_]ce_rel(lt, g2, g3, h2, h3) &*& [_]ce_rel(lt, g4, g5, h4, h5) &*&
+        [_]ce_rel(lt, g6, g7, h6, h7) &*& [_]ce_rel(lt, g8, f9, h8, h9) &*&
+        [_]ce_rel(lt, h3, h4, i3, i4) &*& [_]ce_rel(lt, h5, h6, i5, i6);
+    ens is_sorted13(
+        lt_of(lt, c, e0), lt_of(lt, c, g1), lt_of(lt, c, h2),
+        lt_of(lt, c, i3), lt_of(lt, c, i4), lt_of(lt, c, i5), lt_of(lt, c, i6),
+        lt_of(lt, c, h7), lt_of(lt, c, h8), lt_of(lt, c, h9),
+        lt_of(lt, c, f10), lt_of(lt, c, e11), lt_of(lt, c, c12)
+    ) == true;
 {
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            if i == 0 {
-            } else {
-                map_gt_set_nth(lt, c, t, i - 1, v);
-            }
-        }
-    }
+    let kb0 = lt_of(lt, c, b0); let kb1 = lt_of(lt, c, b1); let kb2 = lt_of(lt, c, b2);
+    let kb3 = lt_of(lt, c, b3); let kb4 = lt_of(lt, c, b4); let ky5 = lt_of(lt, c, y5);
+    let kb6 = lt_of(lt, c, b6); let kb7 = lt_of(lt, c, b7); let kb8 = lt_of(lt, c, b8);
+    let kb9 = lt_of(lt, c, b9); let kb10 = lt_of(lt, c, b10); let kb11 = lt_of(lt, c, b11);
+    let kb12 = lt_of(lt, c, b12);
+    if kb1 {} if kb2 {} if kb3 {} if kb6 {} if kb7 {} if kb8 {} if kb9 {} if kb10 {}
+    if kb0 {} if kb4 {} if kb11 {} if kb12 {} if ky5 {}
+    let pc46 = ce_rel_step(lt, c, b4, b6, c4, c6, kb4, kb6); let kc4 = fst(pc46); let kc6 = snd(pc46);
+    let pc59 = ce_rel_step(lt, c, y5, b9, c5, c9, ky5, kb9); let kc5 = fst(pc59); let kc9 = snd(pc59);
+    let pc811 = ce_rel_step(lt, c, b8, b11, c8, c11, kb8, kb11); let kc8 = fst(pc811); let kc11 = snd(pc811);
+    let pc1012 = ce_rel_step(lt, c, b10, b12, c10, c12, kb10, kb12); let kc10 = fst(pc1012); let kc12 = snd(pc1012);
+    let pd05 = ce_rel_step(lt, c, b0, c5, d0, d5, kb0, kc5); let kd0 = fst(pd05); let kd5 = snd(pd05);
+    let pd38 = ce_rel_step(lt, c, b3, c8, d3, d8, kb3, kc8); let kd3 = fst(pd38); let kd8 = snd(pd38);
+    let pd47 = ce_rel_step(lt, c, c4, b7, d4, d7, kc4, kb7); let kd4 = fst(pd47); let kd7 = snd(pd47);
+    let pd611 = ce_rel_step(lt, c, c6, c11, d6, d11, kc6, kc11); let kd6 = fst(pd611); let kd11 = snd(pd611);
+    let pd910 = ce_rel_step(lt, c, c9, c10, d9, d10, kc9, kc10); let kd9 = fst(pd910); let kd10 = snd(pd910);
+    let pe01 = ce_rel_step(lt, c, d0, b1, e0, e1, kd0, kb1); let ke0 = fst(pe01); let ke1 = snd(pe01);
+    let pe25 = ce_rel_step(lt, c, b2, d5, e2, e5, kb2, kd5); let ke2 = fst(pe25); let ke5 = snd(pe25);
+    let pe69 = ce_rel_step(lt, c, d6, d9, e6, e9, kd6, kd9); let ke6 = fst(pe69); let ke9 = snd(pe69);
+    let pe78 = ce_rel_step(lt, c, d7, d8, e7, e8, kd7, kd8); let ke7 = fst(pe78); let ke8 = snd(pe78);
+    let pe1011 = ce_rel_step(lt, c, d10, d11, e10, e11, kd10, kd11); let ke10 = fst(pe1011); let ke11 = snd(pe1011);
+    let pf13 = ce_rel_step(lt, c, e1, d3, f1, f3, ke1, kd3); let kf1 = fst(pf13); let kf3 = snd(pf13);
+    let pf24 = ce_rel_step(lt, c, e2, d4, f2, f4, ke2, kd4); let kf2 = fst(pf24); let kf4 = snd(pf24);
+    let pf56 = ce_rel_step(lt, c, e5, e6, f5, f6, ke5, ke6); let kf5 = fst(pf56); let kf6 = snd(pf56);
+    let pf910 = ce_rel_step(lt, c, e9, e10, f9, f10, ke9, ke10); let kf9 = fst(pf910); let kf10 = snd(pf910);
+    let pg12 = ce_rel_step(lt, c, f1, f2, g1, g2, kf1, kf2); let kg1 = fst(pg12); let kg2 = snd(pg12);
+    let pg34 = ce_rel_step(lt, c, f3, f4, g3, g4, kf3, kf4); let kg3 = fst(pg34); let kg4 = snd(pg34);
+    let pg57 = ce_rel_step(lt, c, f5, e7, g5, g7, kf5, ke7); let kg5 = fst(pg57); let kg7 = snd(pg57);
+    let pg68 = ce_rel_step(lt, c, f6, e8, g6, g8, kf6, ke8); let kg6 = fst(pg68); let kg8 = snd(pg68);
+    let ph23 = ce_rel_step(lt, c, g2, g3, h2, h3, kg2, kg3); let kh2 = fst(ph23); let kh3 = snd(ph23);
+    let ph45 = ce_rel_step(lt, c, g4, g5, h4, h5, kg4, kg5); let kh4 = fst(ph45); let kh5 = snd(ph45);
+    let ph67 = ce_rel_step(lt, c, g6, g7, h6, h7, kg6, kg7); let kh6 = fst(ph67); let kh7 = snd(ph67);
+    let ph89 = ce_rel_step(lt, c, g8, f9, h8, h9, kg8, kf9); let kh8 = fst(ph89); let kh9 = snd(ph89);
+    let pi34 = ce_rel_step(lt, c, h3, h4, i3, i4, kh3, kh4); let ki3 = fst(pi34); let ki4 = snd(pi34);
+    let pi56 = ce_rel_step(lt, c, h5, h6, i5, i6, kh5, kh6); let ki5 = fst(pi56); let ki6 = snd(pi56);
+    assert is_sorted13(ke0, kg1, kh2, ki3, ki4, ki5, ki6, kh7, kh8, kh9, kf10, ke11, kc12) == true;
 }
 
-lem ce_threshold_map<T>(lt: rel_t, c: T, xs: list<T>, a: i32, b: i32)
-    req is_swo::<T>(lt) == true &*& 0 <= a &*& a < length(xs) &*& 0 <= b &*& b < length(xs) &*& a != b;
-    ens map_gt(lt, c, ce(lt, xs, a, b)) == ce_bool(map_gt(lt, c, xs), a, b);
+lem net13_rel_threshold<T>(
+    lt: rel_t, c: T,
+    x0: T, x1: T, x2: T, x3: T, x4: T, x5: T, x6: T, x7: T, x8: T, x9: T, x10: T, x11: T, x12: T,
+    y0: T, y12: T, y1: T, y10: T, y2: T, y9: T, y3: T, y7: T, y5: T, y11: T, y6: T, y8: T,
+    a1: T, a6: T, a2: T, a3: T, a4: T, a11: T, a7: T, a9: T, a8: T, a10: T,
+    b0: T, b4: T, b1: T, b2: T, b3: T, b6: T, b7: T, b8: T, b9: T, b10: T, b11: T, b12: T,
+    c4: T, c6: T, c5: T, c9: T, c8: T, c11: T, c10: T, c12: T,
+    d0: T, d5: T, d3: T, d8: T, d4: T, d7: T, d6: T, d11: T, d9: T, d10: T,
+    e0: T, e1: T, e2: T, e5: T, e6: T, e9: T, e7: T, e8: T, e10: T, e11: T,
+    f1: T, f3: T, f2: T, f4: T, f5: T, f6: T, f9: T, f10: T,
+    g1: T, g2: T, g3: T, g4: T, g5: T, g7: T, g6: T, g8: T,
+    h2: T, h3: T, h4: T, h5: T, h6: T, h7: T, h8: T, h9: T,
+    i3: T, i4: T, i5: T, i6: T
+)
+    req is_swo::<T>(lt) == true &*&
+        [_]ce_rel(lt, x0, x12, y0, y12) &*& [_]ce_rel(lt, x1, x10, y1, y10) &*&
+        [_]ce_rel(lt, x2, x9, y2, y9) &*& [_]ce_rel(lt, x3, x7, y3, y7) &*&
+        [_]ce_rel(lt, x5, x11, y5, y11) &*& [_]ce_rel(lt, x6, x8, y6, y8) &*&
+        [_]ce_rel(lt, y1, y6, a1, a6) &*& [_]ce_rel(lt, y2, y3, a2, a3) &*&
+        [_]ce_rel(lt, x4, y11, a4, a11) &*& [_]ce_rel(lt, y7, y9, a7, a9) &*&
+        [_]ce_rel(lt, y8, y10, a8, a10) &*&
+        [_]ce_rel(lt, y0, a4, b0, b4) &*& [_]ce_rel(lt, a1, a2, b1, b2) &*&
+        [_]ce_rel(lt, a3, a6, b3, b6) &*& [_]ce_rel(lt, a7, a8, b7, b8) &*&
+        [_]ce_rel(lt, a9, a10, b9, b10) &*& [_]ce_rel(lt, a11, y12, b11, b12) &*&
+        [_]ce_rel(lt, b4, b6, c4, c6) &*& [_]ce_rel(lt, y5, b9, c5, c9) &*&
+        [_]ce_rel(lt, b8, b11, c8, c11) &*& [_]ce_rel(lt, b10, b12, c10, c12) &*&
+        [_]ce_rel(lt, b0, c5, d0, d5) &*& [_]ce_rel(lt, b3, c8, d3, d8) &*&
+        [_]ce_rel(lt, c4, b7, d4, d7) &*& [_]ce_rel(lt, c6, c11, d6, d11) &*&
+        [_]ce_rel(lt, c9, c10, d9, d10) &*&
+        [_]ce_rel(lt, d0, b1, e0, e1) &*& [_]ce_rel(lt, b2, d5, e2, e5) &*&
+        [_]ce_rel(lt, d6, d9, e6, e9) &*& [_]ce_rel(lt, d7, d8, e7, e8) &*&
+        [_]ce_rel(lt, d10, d11, e10, e11) &*&
+        [_]ce_rel(lt, e1, d3, f1, f3) &*& [_]ce_rel(lt, e2, d4, f2, f4) &*&
+        [_]ce_rel(lt, e5, e6, f5, f6) &*& [_]ce_rel(lt, e9, e10, f9, f10) &*&
+        [_]ce_rel(lt, f1, f2, g1, g2) &*& [_]ce_rel(lt, f3, f4, g3, g4) &*&
+        [_]ce_rel(lt, f5, e7, g5, g7) &*& [_]ce_rel(lt, f6, e8, g6, g8) &*&
+        [_]ce_rel(lt, g2, g3, h2, h3) &*& [_]ce_rel(lt, g4, g5, h4, h5) &*&
+        [_]ce_rel(lt, g6, g7, h6, h7) &*& [_]ce_rel(lt, g8, f9, h8, h9) &*&
+        [_]ce_rel(lt, h3, h4, i3, i4) &*& [_]ce_rel(lt, h5, h6, i5, i6);
+    ens is_sorted13(
+        lt_of(lt, c, e0), lt_of(lt, c, g1), lt_of(lt, c, h2),
+        lt_of(lt, c, i3), lt_of(lt, c, i4), lt_of(lt, c, i5), lt_of(lt, c, i6),
+        lt_of(lt, c, h7), lt_of(lt, c, h8), lt_of(lt, c, h9),
+        lt_of(lt, c, f10), lt_of(lt, c, e11), lt_of(lt, c, c12)
+    ) == true;
 {
-    let va = nth(a, xs);
-    let vb = nth(b, xs);
-    let bs = map_gt(lt, c, xs);
-    length_map_gt(lt, c, xs);
-    nth_map_gt(lt, c, xs, a);
-    nth_map_gt(lt, c, xs, b);
-    swo_threshold_ce(lt, c, va, vb);
-    if lt_of(lt, vb, va) {
-        let xs1 = set_nth(a, vb, xs);
-        length_set_nth(xs, a, vb);
-        map_gt_set_nth(lt, c, xs, a, vb);
-        map_gt_set_nth(lt, c, xs1, b, va);
-    } else {
-        set_nth_bool_same(a, bs);
-        set_nth_bool_same(b, bs);
-    }
+    // L0 Hasse facts
+    ce_rel_ble(lt, c, x0, x12, y0, y12);
+    ce_rel_ble(lt, c, x1, x10, y1, y10);
+    ce_rel_ble(lt, c, x2, x9, y2, y9);
+    ce_rel_ble(lt, c, x3, x7, y3, y7);
+    ce_rel_ble(lt, c, x5, x11, y5, y11);
+    ce_rel_ble(lt, c, x6, x8, y6, y8);
+    // L1 Hasse facts: (0,12), (1,6), (1,8), (2,3), (2,7), (3,9), (4,11), (5,11), (6,10), (7,9), (8,10)
+    ce_rel_ble(lt, c, y1, y6, a1, a6);
+    ce_rel_ble(lt, c, y2, y3, a2, a3);
+    ce_rel_ble(lt, c, x4, y11, a4, a11);
+    ce_rel_ble(lt, c, y7, y9, a7, a9);
+    ce_rel_ble(lt, c, y8, y10, a8, a10);
+    // Cross-gate monotonicity for L1: (y1<=y10, y6<=y8) => a1<=a8, a6<=a10; (y2<=y9, y3<=y7) => a2<=a7, a3<=a9
+    ce_rel_mono_swap(lt, c, y1, y6, a1, a6, y8, y10, a8, a10);
+    ce_rel_mono_swap(lt, c, y2, y3, a2, a3, y7, y9, a7, a9);
+    ble_trans(lt_of(lt, c, y5), lt_of(lt, c, y11), lt_of(lt, c, a11));
+    // L2 Hasse facts: (0,4),(0,11),(1,2),(1,3),(1,7),(2,6),(2,8),(3,6),(3,9),(4,12),(5,12),(6,10),(7,8),(7,9),(8,10),(9,10),(11,12)
+    ce_rel_ble(lt, c, y0, a4, b0, b4);
+    ce_rel_ble(lt, c, a1, a2, b1, b2);
+    ce_rel_ble(lt, c, a3, a6, b3, b6);
+    ce_rel_ble(lt, c, a7, a8, b7, b8);
+    ce_rel_ble(lt, c, a9, a10, b9, b10);
+    ce_rel_ble(lt, c, a11, y12, b11, b12);
+    ce_rel_mono_swap(lt, c, y0, a4, b0, b4, a11, y12, b11, b12);
+    ce_rel_mono_swap(lt, c, a1, a2, b1, b2, a3, a6, b3, b6);
+    ce_rel_mono_swap(lt, c, a1, a2, b1, b2, a7, a8, b7, b8);
+    ce_rel_mono(lt, c, a3, a6, b3, b6, a9, a10, b9, b10);
+    ce_rel_mono(lt, c, a7, a8, b7, b8, a9, a10, b9, b10);
+    ble_trans(lt_of(lt, c, y5), lt_of(lt, c, a11), lt_of(lt, c, b12));
+    net13_l2_to_end(
+        lt, c, b0, b1, b2, b3, b4, y5, b6, b7, b8, b9, b10, b11, b12,
+        c4, c6, c5, c9, c8, c11, c10, c12,
+        d0, d5, d3, d8, d4, d7, d6, d11, d9, d10,
+        e0, e1, e2, e5, e6, e9, e7, e8, e10, e11,
+        f1, f3, f2, f4, f5, f6, f9, f10,
+        g1, g2, g3, g4, g5, g7, g6, g8,
+        h2, h3, h4, h5, h6, h7, h8, h9,
+        i3, i4, i5, i6
+    );
 }
 
-fix gates_valid(n: i32, gates: list<pair<i32, i32>>) -> bool {
-    match gates {
-        nil => true,
-        cons(g, rest) => 0 <= fst(g) && fst(g) < n && 0 <= snd(g) && snd(g) < n && fst(g) != snd(g) && gates_valid(n, rest)
-    }
-}
-
-fix run_net<T>(lt: rel_t, xs: list<T>, gates: list<pair<i32, i32>>) -> list<T> {
-    match gates {
-        nil => xs,
-        cons(g, rest) => run_net(lt, ce(lt, xs, fst(g), snd(g)), rest)
-    }
-}
-
-fix run_net_bool(bs: list<bool>, gates: list<pair<i32, i32>>) -> list<bool> {
-    match gates {
-        nil => bs,
-        cons(g, rest) => run_net_bool(ce_bool(bs, fst(g), snd(g)), rest)
-    }
-}
-
-lem run_net_length<T>(lt: rel_t, xs: list<T>, gates: list<pair<i32, i32>>)
-    req true;
-    ens length(run_net(lt, xs, gates)) == length(xs);
+lem net13_rel_sorted<T>(
+    lt: rel_t,
+    x0: T, x1: T, x2: T, x3: T, x4: T, x5: T, x6: T, x7: T, x8: T, x9: T, x10: T, x11: T, x12: T,
+    y0: T, y12: T, y1: T, y10: T, y2: T, y9: T, y3: T, y7: T, y5: T, y11: T, y6: T, y8: T,
+    a1: T, a6: T, a2: T, a3: T, a4: T, a11: T, a7: T, a9: T, a8: T, a10: T,
+    b0: T, b4: T, b1: T, b2: T, b3: T, b6: T, b7: T, b8: T, b9: T, b10: T, b11: T, b12: T,
+    c4: T, c6: T, c5: T, c9: T, c8: T, c11: T, c10: T, c12: T,
+    d0: T, d5: T, d3: T, d8: T, d4: T, d7: T, d6: T, d11: T, d9: T, d10: T,
+    e0: T, e1: T, e2: T, e5: T, e6: T, e9: T, e7: T, e8: T, e10: T, e11: T,
+    f1: T, f3: T, f2: T, f4: T, f5: T, f6: T, f9: T, f10: T,
+    g1: T, g2: T, g3: T, g4: T, g5: T, g7: T, g6: T, g8: T,
+    h2: T, h3: T, h4: T, h5: T, h6: T, h7: T, h8: T, h9: T,
+    i3: T, i4: T, i5: T, i6: T
+)
+    req is_swo::<T>(lt) == true &*&
+        [_]ce_rel(lt, x0, x12, y0, y12) &*& [_]ce_rel(lt, x1, x10, y1, y10) &*&
+        [_]ce_rel(lt, x2, x9, y2, y9) &*& [_]ce_rel(lt, x3, x7, y3, y7) &*&
+        [_]ce_rel(lt, x5, x11, y5, y11) &*& [_]ce_rel(lt, x6, x8, y6, y8) &*&
+        [_]ce_rel(lt, y1, y6, a1, a6) &*& [_]ce_rel(lt, y2, y3, a2, a3) &*&
+        [_]ce_rel(lt, x4, y11, a4, a11) &*& [_]ce_rel(lt, y7, y9, a7, a9) &*&
+        [_]ce_rel(lt, y8, y10, a8, a10) &*&
+        [_]ce_rel(lt, y0, a4, b0, b4) &*& [_]ce_rel(lt, a1, a2, b1, b2) &*&
+        [_]ce_rel(lt, a3, a6, b3, b6) &*& [_]ce_rel(lt, a7, a8, b7, b8) &*&
+        [_]ce_rel(lt, a9, a10, b9, b10) &*& [_]ce_rel(lt, a11, y12, b11, b12) &*&
+        [_]ce_rel(lt, b4, b6, c4, c6) &*& [_]ce_rel(lt, y5, b9, c5, c9) &*&
+        [_]ce_rel(lt, b8, b11, c8, c11) &*& [_]ce_rel(lt, b10, b12, c10, c12) &*&
+        [_]ce_rel(lt, b0, c5, d0, d5) &*& [_]ce_rel(lt, b3, c8, d3, d8) &*&
+        [_]ce_rel(lt, c4, b7, d4, d7) &*& [_]ce_rel(lt, c6, c11, d6, d11) &*&
+        [_]ce_rel(lt, c9, c10, d9, d10) &*&
+        [_]ce_rel(lt, d0, b1, e0, e1) &*& [_]ce_rel(lt, b2, d5, e2, e5) &*&
+        [_]ce_rel(lt, d6, d9, e6, e9) &*& [_]ce_rel(lt, d7, d8, e7, e8) &*&
+        [_]ce_rel(lt, d10, d11, e10, e11) &*&
+        [_]ce_rel(lt, e1, d3, f1, f3) &*& [_]ce_rel(lt, e2, d4, f2, f4) &*&
+        [_]ce_rel(lt, e5, e6, f5, f6) &*& [_]ce_rel(lt, e9, e10, f9, f10) &*&
+        [_]ce_rel(lt, f1, f2, g1, g2) &*& [_]ce_rel(lt, f3, f4, g3, g4) &*&
+        [_]ce_rel(lt, f5, e7, g5, g7) &*& [_]ce_rel(lt, f6, e8, g6, g8) &*&
+        [_]ce_rel(lt, g2, g3, h2, h3) &*& [_]ce_rel(lt, g4, g5, h4, h5) &*&
+        [_]ce_rel(lt, g6, g7, h6, h7) &*& [_]ce_rel(lt, g8, f9, h8, h9) &*&
+        [_]ce_rel(lt, h3, h4, i3, i4) &*& [_]ce_rel(lt, h5, h6, i5, i6);
+    ens is_sorted(lt, [e0, g1, h2, i3, i4, i5, i6, h7, h8, h9, f10, e11, c12]) == true;
 {
-    match gates {
-        nil => {}
-        cons(g, rest) => {
-            ce_length(lt, xs, fst(g), snd(g));
-            run_net_length(lt, ce(lt, xs, fst(g), snd(g)), rest);
-        }
-    }
-}
-
-lem run_net_perm<T>(lt: rel_t, xs: list<T>, gates: list<pair<i32, i32>>)
-    req gates_valid(length(xs), gates) == true;
-    ens is_perm(run_net(lt, xs, gates), xs) == true;
-{
-    match gates {
-        nil => { is_perm_refl(xs); }
-        cons(g, rest) => {
-            ce_length(lt, xs, fst(g), snd(g));
-            ce_is_perm(lt, xs, fst(g), snd(g));
-            run_net_perm(lt, ce(lt, xs, fst(g), snd(g)), rest);
-            is_perm_trans(run_net(lt, ce(lt, xs, fst(g), snd(g)), rest), ce(lt, xs, fst(g), snd(g)), xs);
-        }
-    }
-}
-
-lem run_net_threshold<T>(lt: rel_t, c: T, xs: list<T>, gates: list<pair<i32, i32>>)
-    req is_swo::<T>(lt) == true &*& gates_valid(length(xs), gates) == true;
-    ens map_gt(lt, c, run_net(lt, xs, gates)) == run_net_bool(map_gt(lt, c, xs), gates);
-{
-    match gates {
-        nil => {}
-        cons(g, rest) => {
-            ce_length(lt, xs, fst(g), snd(g));
-            ce_threshold_map(lt, c, xs, fst(g), snd(g));
-            run_net_threshold(lt, c, ce(lt, xs, fst(g), snd(g)), rest);
-        }
-    }
-}
-
-lem sorted_bool_nth_adj(bs: list<bool>, i: i32)
-    req is_sorted_bool(bs) == true &*& 0 <= i &*& i + 1 < length(bs);
-    ens (!nth(i, bs) || nth(i + 1, bs)) == true;
-{
-    match bs {
-        nil => {}
-        cons(x, rest) => {
-            match rest {
-                nil => {}
-                cons(y, r2) => {
-                    if i != 0 {
-                        sorted_bool_nth_adj(rest, i - 1);
-                    }
-                }
-            }
-        }
-    }
-}
-
-lem is_sorted_from_adj<T>(lt: rel_t, xs: list<T>, k: i32)
-    req 0 <= k &*& k <= length(xs) &*&
-        is_sorted(lt, drop(k, xs)) == true;
-    ens is_sorted(lt, drop(k, xs)) == true;
-{}
-
-fix net9_gates() -> list<pair<i32, i32>> {
-    [
-        pair(0, 3), pair(1, 7), pair(2, 5), pair(4, 8),
-        pair(0, 7), pair(2, 4), pair(3, 8), pair(5, 6),
-        pair(0, 2), pair(1, 3), pair(4, 5), pair(7, 8),
-        pair(1, 4), pair(3, 6), pair(5, 7), pair(0, 1),
-        pair(2, 4), pair(3, 5), pair(6, 8), pair(2, 3),
-        pair(4, 5), pair(6, 7), pair(1, 2), pair(3, 4),
-        pair(5, 6)
-    ]
-}
-
-fix net13_gates() -> list<pair<i32, i32>> {
-    [
-        pair(0, 12), pair(1, 10), pair(2, 9), pair(3, 7), pair(5, 11),
-        pair(6, 8), pair(1, 6), pair(2, 3), pair(4, 11), pair(7, 9),
-        pair(8, 10), pair(0, 4), pair(1, 2), pair(3, 6), pair(7, 8),
-        pair(9, 10), pair(11, 12), pair(4, 6), pair(5, 9), pair(8, 11),
-        pair(10, 12), pair(0, 5), pair(3, 8), pair(4, 7), pair(6, 11),
-        pair(9, 10), pair(0, 1), pair(2, 5), pair(6, 9), pair(7, 8),
-        pair(10, 11), pair(1, 3), pair(2, 4), pair(5, 6), pair(9, 10),
-        pair(1, 2), pair(3, 4), pair(5, 7), pair(6, 8), pair(2, 3),
-        pair(4, 5), pair(6, 7), pair(8, 9), pair(3, 4), pair(5, 6)
-    ]
-}
-
-lem net9_bool_sorts_list(bs: list<bool>)
-    req length(bs) == 9;
-    ens is_sorted_bool(run_net_bool(bs, net9_gates())) == true;
-{
-    match bs { nil => {} cons(x0, r1) => {
-    match r1 { nil => {} cons(x1, r2) => {
-    match r2 { nil => {} cons(x2, r3) => {
-    match r3 { nil => {} cons(x3, r4) => {
-    match r4 { nil => {} cons(x4, r5) => {
-    match r5 { nil => {} cons(x5, r6) => {
-    match r6 { nil => {} cons(x6, r7) => {
-    match r7 { nil => {} cons(x7, r8) => {
-    match r8 { nil => {} cons(x8, r9) => {
-        match r9 { cons(u, v) => {} nil => {
-            let a0 = x0 && x3; let a3 = x0 || x3;
-            let s1 = ce_bool(bs, 0, 3);
-            assert s1 == [a0, x1, x2, a3, x4, x5, x6, x7, x8];
-            let a1 = x1 && x7; let a7 = x1 || x7;
-            let s2 = ce_bool(s1, 1, 7);
-            assert s2 == [a0, a1, x2, a3, x4, x5, x6, a7, x8];
-            let a2 = x2 && x5; let a5 = x2 || x5;
-            let s3 = ce_bool(s2, 2, 5);
-            assert s3 == [a0, a1, a2, a3, x4, a5, x6, a7, x8];
-            let a4 = x4 && x8; let a8 = x4 || x8;
-            let s4 = ce_bool(s3, 4, 8);
-            assert s4 == [a0, a1, a2, a3, a4, a5, x6, a7, a8];
-            let b0 = a0 && a7; let b7 = a0 || a7;
-            let s5 = ce_bool(s4, 0, 7);
-            assert s5 == [b0, a1, a2, a3, a4, a5, x6, b7, a8];
-            let b2 = a2 && a4; let b4 = a2 || a4;
-            let s6 = ce_bool(s5, 2, 4);
-            assert s6 == [b0, a1, b2, a3, b4, a5, x6, b7, a8];
-            let b3 = a3 && a8; let b8 = a3 || a8;
-            let s7 = ce_bool(s6, 3, 8);
-            assert s7 == [b0, a1, b2, b3, b4, a5, x6, b7, b8];
-            let b5 = a5 && x6; let b6 = a5 || x6;
-            let s8 = ce_bool(s7, 5, 6);
-            assert s8 == [b0, a1, b2, b3, b4, b5, b6, b7, b8];
-            let c0 = b0 && b2; let c2 = b0 || b2;
-            let s9 = ce_bool(s8, 0, 2);
-            assert s9 == [c0, a1, c2, b3, b4, b5, b6, b7, b8];
-            let c1 = a1 && b3; let c3 = a1 || b3;
-            let s10 = ce_bool(s9, 1, 3);
-            assert s10 == [c0, c1, c2, c3, b4, b5, b6, b7, b8];
-            let c4 = b4 && b5; let c5 = b4 || b5;
-            let s11 = ce_bool(s10, 4, 5);
-            assert s11 == [c0, c1, c2, c3, c4, c5, b6, b7, b8];
-            let c7 = b7 && b8; let c8 = b7 || b8;
-            let s12 = ce_bool(s11, 7, 8);
-            assert s12 == [c0, c1, c2, c3, c4, c5, b6, c7, c8];
-            let d1 = c1 && c4; let d4 = c1 || c4;
-            let s13 = ce_bool(s12, 1, 4);
-            assert s13 == [c0, d1, c2, c3, d4, c5, b6, c7, c8];
-            let d3 = c3 && b6; let d6 = c3 || b6;
-            let s14 = ce_bool(s13, 3, 6);
-            assert s14 == [c0, d1, c2, d3, d4, c5, d6, c7, c8];
-            let d5 = c5 && c7; let d7 = c5 || c7;
-            let s15 = ce_bool(s14, 5, 7);
-            assert s15 == [c0, d1, c2, d3, d4, d5, d6, d7, c8];
-            let e0 = c0 && d1; let e1 = c0 || d1;
-            let s16 = ce_bool(s15, 0, 1);
-            assert s16 == [e0, e1, c2, d3, d4, d5, d6, d7, c8];
-            let e2 = c2 && d4; let e4 = c2 || d4;
-            let s17 = ce_bool(s16, 2, 4);
-            assert s17 == [e0, e1, e2, d3, e4, d5, d6, d7, c8];
-            let e3 = d3 && d5; let e5 = d3 || d5;
-            let s18 = ce_bool(s17, 3, 5);
-            assert s18 == [e0, e1, e2, e3, e4, e5, d6, d7, c8];
-            let e6 = d6 && c8; let e8 = d6 || c8;
-            let s19 = ce_bool(s18, 6, 8);
-            assert s19 == [e0, e1, e2, e3, e4, e5, e6, d7, e8];
-            let f2 = e2 && e3; let f3 = e2 || e3;
-            let s20 = ce_bool(s19, 2, 3);
-            assert s20 == [e0, e1, f2, f3, e4, e5, e6, d7, e8];
-            let f4 = e4 && e5; let f5 = e4 || e5;
-            let s21 = ce_bool(s20, 4, 5);
-            assert s21 == [e0, e1, f2, f3, f4, f5, e6, d7, e8];
-            let f6 = e6 && d7; let f7 = e6 || d7;
-            let s22 = ce_bool(s21, 6, 7);
-            assert s22 == [e0, e1, f2, f3, f4, f5, f6, f7, e8];
-            let g1 = e1 && f2; let g2 = e1 || f2;
-            let s23 = ce_bool(s22, 1, 2);
-            assert s23 == [e0, g1, g2, f3, f4, f5, f6, f7, e8];
-            let g3 = f3 && f4; let g4 = f3 || f4;
-            let s24 = ce_bool(s23, 3, 4);
-            assert s24 == [e0, g1, g2, g3, g4, f5, f6, f7, e8];
-            let g5 = f5 && f6; let g6 = f5 || f6;
-            let s25 = ce_bool(s24, 5, 6);
-            assert s25 == [e0, g1, g2, g3, g4, g5, g6, f7, e8];
-            assert (!e0 || g1) && (!g1 || g2) && (!g2 || g3) && (!g3 || g4) &&
-                   (!g4 || g5) && (!g5 || g6) && (!g6 || f7) && (!f7 || e8);
-        }}
-    }} }} }} }} }} }} }} }} }}
-}
-
-lem net13_bool_sorts_list(bs: list<bool>)
-    req length(bs) == 13;
-    ens is_sorted_bool(run_net_bool(bs, net13_gates())) == true;
-{
-    match bs { nil => {} cons(x0, r1) => {
-    match r1 { nil => {} cons(x1, r2) => {
-    match r2 { nil => {} cons(x2, r3) => {
-    match r3 { nil => {} cons(x3, r4) => {
-    match r4 { nil => {} cons(x4, r5) => {
-    match r5 { nil => {} cons(x5, r6) => {
-    match r6 { nil => {} cons(x6, r7) => {
-    match r7 { nil => {} cons(x7, r8) => {
-    match r8 { nil => {} cons(x8, r9) => {
-    match r9 { nil => {} cons(x9, r10) => {
-    match r10 { nil => {} cons(x10, r11) => {
-    match r11 { nil => {} cons(x11, r12) => {
-    match r12 { nil => {} cons(x12, r13) => {
-        match r13 { cons(u, v) => {} nil => {
-            let y0 = x0 && x12; let y12 = x0 || x12;
-            let s1 = ce_bool(bs, 0, 12);
-            assert s1 == [y0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, y12];
-            let y1 = x1 && x10; let y10 = x1 || x10;
-            let s2 = ce_bool(s1, 1, 10);
-            assert s2 == [y0, y1, x2, x3, x4, x5, x6, x7, x8, x9, y10, x11, y12];
-            let y2 = x2 && x9; let y9 = x2 || x9;
-            let s3 = ce_bool(s2, 2, 9);
-            assert s3 == [y0, y1, y2, x3, x4, x5, x6, x7, x8, y9, y10, x11, y12];
-            let y3 = x3 && x7; let y7 = x3 || x7;
-            let s4 = ce_bool(s3, 3, 7);
-            assert s4 == [y0, y1, y2, y3, x4, x5, x6, y7, x8, y9, y10, x11, y12];
-            let y5 = x5 && x11; let y11 = x5 || x11;
-            let s5 = ce_bool(s4, 5, 11);
-            assert s5 == [y0, y1, y2, y3, x4, y5, x6, y7, x8, y9, y10, y11, y12];
-            let y6 = x6 && x8; let y8 = x6 || x8;
-            let s6 = ce_bool(s5, 6, 8);
-            assert s6 == [y0, y1, y2, y3, x4, y5, y6, y7, y8, y9, y10, y11, y12];
-            let a1 = y1 && y6; let a6 = y1 || y6;
-            let s7 = ce_bool(s6, 1, 6);
-            assert s7 == [y0, a1, y2, y3, x4, y5, a6, y7, y8, y9, y10, y11, y12];
-            let a2 = y2 && y3; let a3 = y2 || y3;
-            let s8 = ce_bool(s7, 2, 3);
-            assert s8 == [y0, a1, a2, a3, x4, y5, a6, y7, y8, y9, y10, y11, y12];
-            let a4 = x4 && y11; let a11 = x4 || y11;
-            let s9 = ce_bool(s8, 4, 11);
-            assert s9 == [y0, a1, a2, a3, a4, y5, a6, y7, y8, y9, y10, a11, y12];
-            let a7 = y7 && y9; let a9 = y7 || y9;
-            let s10 = ce_bool(s9, 7, 9);
-            assert s10 == [y0, a1, a2, a3, a4, y5, a6, a7, y8, a9, y10, a11, y12];
-            let a8 = y8 && y10; let a10 = y8 || y10;
-            let s11 = ce_bool(s10, 8, 10);
-            assert s11 == [y0, a1, a2, a3, a4, y5, a6, a7, a8, a9, a10, a11, y12];
-            let b0 = y0 && a4; let b4 = y0 || a4;
-            let s12 = ce_bool(s11, 0, 4);
-            assert s12 == [b0, a1, a2, a3, b4, y5, a6, a7, a8, a9, a10, a11, y12];
-            let b1 = a1 && a2; let b2 = a1 || a2;
-            let s13 = ce_bool(s12, 1, 2);
-            assert s13 == [b0, b1, b2, a3, b4, y5, a6, a7, a8, a9, a10, a11, y12];
-            let b3 = a3 && a6; let b6 = a3 || a6;
-            let s14 = ce_bool(s13, 3, 6);
-            assert s14 == [b0, b1, b2, b3, b4, y5, b6, a7, a8, a9, a10, a11, y12];
-            let b7 = a7 && a8; let b8 = a7 || a8;
-            let s15 = ce_bool(s14, 7, 8);
-            assert s15 == [b0, b1, b2, b3, b4, y5, b6, b7, b8, a9, a10, a11, y12];
-            let b9 = a9 && a10; let b10 = a9 || a10;
-            let s16 = ce_bool(s15, 9, 10);
-            assert s16 == [b0, b1, b2, b3, b4, y5, b6, b7, b8, b9, b10, a11, y12];
-            let b11 = a11 && y12; let b12 = a11 || y12;
-            let s17 = ce_bool(s16, 11, 12);
-            assert s17 == [b0, b1, b2, b3, b4, y5, b6, b7, b8, b9, b10, b11, b12];
-            let c4 = b4 && b6; let c6 = b4 || b6;
-            let s18 = ce_bool(s17, 4, 6);
-            assert s18 == [b0, b1, b2, b3, c4, y5, c6, b7, b8, b9, b10, b11, b12];
-            let c5 = y5 && b9; let c9 = y5 || b9;
-            let s19 = ce_bool(s18, 5, 9);
-            assert s19 == [b0, b1, b2, b3, c4, c5, c6, b7, b8, c9, b10, b11, b12];
-            let c8 = b8 && b11; let c11 = b8 || b11;
-            let s20 = ce_bool(s19, 8, 11);
-            assert s20 == [b0, b1, b2, b3, c4, c5, c6, b7, c8, c9, b10, c11, b12];
-            let c10 = b10 && b12; let c12 = b10 || b12;
-            let s21 = ce_bool(s20, 10, 12);
-            assert s21 == [b0, b1, b2, b3, c4, c5, c6, b7, c8, c9, c10, c11, c12];
-            let d0 = b0 && c5; let d5 = b0 || c5;
-            let s22 = ce_bool(s21, 0, 5);
-            assert s22 == [d0, b1, b2, b3, c4, d5, c6, b7, c8, c9, c10, c11, c12];
-            let d3 = b3 && c8; let d8 = b3 || c8;
-            let s23 = ce_bool(s22, 3, 8);
-            assert s23 == [d0, b1, b2, d3, c4, d5, c6, b7, d8, c9, c10, c11, c12];
-            let d4 = c4 && b7; let d7 = c4 || b7;
-            let s24 = ce_bool(s23, 4, 7);
-            assert s24 == [d0, b1, b2, d3, d4, d5, c6, d7, d8, c9, c10, c11, c12];
-            let d6 = c6 && c11; let d11 = c6 || c11;
-            let s25 = ce_bool(s24, 6, 11);
-            assert s25 == [d0, b1, b2, d3, d4, d5, d6, d7, d8, c9, c10, d11, c12];
-            let d9 = c9 && c10; let d10 = c9 || c10;
-            let s26 = ce_bool(s25, 9, 10);
-            assert s26 == [d0, b1, b2, d3, d4, d5, d6, d7, d8, d9, d10, d11, c12];
-            let e0 = d0 && b1; let e1 = d0 || b1;
-            let s27 = ce_bool(s26, 0, 1);
-            assert s27 == [e0, e1, b2, d3, d4, d5, d6, d7, d8, d9, d10, d11, c12];
-            let e2 = b2 && d5; let e5 = b2 || d5;
-            let s28 = ce_bool(s27, 2, 5);
-            assert s28 == [e0, e1, e2, d3, d4, e5, d6, d7, d8, d9, d10, d11, c12];
-            let e6 = d6 && d9; let e9 = d6 || d9;
-            let s29 = ce_bool(s28, 6, 9);
-            assert s29 == [e0, e1, e2, d3, d4, e5, e6, d7, d8, e9, d10, d11, c12];
-            let e7 = d7 && d8; let e8 = d7 || d8;
-            let s30 = ce_bool(s29, 7, 8);
-            assert s30 == [e0, e1, e2, d3, d4, e5, e6, e7, e8, e9, d10, d11, c12];
-            let e10 = d10 && d11; let e11 = d10 || d11;
-            let s31 = ce_bool(s30, 10, 11);
-            assert s31 == [e0, e1, e2, d3, d4, e5, e6, e7, e8, e9, e10, e11, c12];
-            let f1 = e1 && d3; let f3 = e1 || d3;
-            let s32 = ce_bool(s31, 1, 3);
-            assert s32 == [e0, f1, e2, f3, d4, e5, e6, e7, e8, e9, e10, e11, c12];
-            let f2 = e2 && d4; let f4 = e2 || d4;
-            let s33 = ce_bool(s32, 2, 4);
-            assert s33 == [e0, f1, f2, f3, f4, e5, e6, e7, e8, e9, e10, e11, c12];
-            let f5 = e5 && e6; let f6 = e5 || e6;
-            let s34 = ce_bool(s33, 5, 6);
-            assert s34 == [e0, f1, f2, f3, f4, f5, f6, e7, e8, e9, e10, e11, c12];
-            let f9 = e9 && e10; let f10 = e9 || e10;
-            let s35 = ce_bool(s34, 9, 10);
-            assert s35 == [e0, f1, f2, f3, f4, f5, f6, e7, e8, f9, f10, e11, c12];
-            let g1 = f1 && f2; let g2 = f1 || f2;
-            let s36 = ce_bool(s35, 1, 2);
-            assert s36 == [e0, g1, g2, f3, f4, f5, f6, e7, e8, f9, f10, e11, c12];
-            let g3 = f3 && f4; let g4 = f3 || f4;
-            let s37 = ce_bool(s36, 3, 4);
-            assert s37 == [e0, g1, g2, g3, g4, f5, f6, e7, e8, f9, f10, e11, c12];
-            let g5 = f5 && e7; let g7 = f5 || e7;
-            let s38 = ce_bool(s37, 5, 7);
-            assert s38 == [e0, g1, g2, g3, g4, g5, f6, g7, e8, f9, f10, e11, c12];
-            let g6 = f6 && e8; let g8 = f6 || e8;
-            let s39 = ce_bool(s38, 6, 8);
-            assert s39 == [e0, g1, g2, g3, g4, g5, g6, g7, g8, f9, f10, e11, c12];
-            let h2 = g2 && g3; let h3 = g2 || g3;
-            let s40 = ce_bool(s39, 2, 3);
-            assert s40 == [e0, g1, h2, h3, g4, g5, g6, g7, g8, f9, f10, e11, c12];
-            let h4 = g4 && g5; let h5 = g4 || g5;
-            let s41 = ce_bool(s40, 4, 5);
-            assert s41 == [e0, g1, h2, h3, h4, h5, g6, g7, g8, f9, f10, e11, c12];
-            let h6 = g6 && g7; let h7 = g6 || g7;
-            let s42 = ce_bool(s41, 6, 7);
-            assert s42 == [e0, g1, h2, h3, h4, h5, h6, h7, g8, f9, f10, e11, c12];
-            let h8 = g8 && f9; let h9 = g8 || f9;
-            let s43 = ce_bool(s42, 8, 9);
-            assert s43 == [e0, g1, h2, h3, h4, h5, h6, h7, h8, h9, f10, e11, c12];
-            let i3 = h3 && h4; let i4 = h3 || h4;
-            let s44 = ce_bool(s43, 3, 4);
-            assert s44 == [e0, g1, h2, i3, i4, h5, h6, h7, h8, h9, f10, e11, c12];
-            let i5 = h5 && h6; let i6 = h5 || h6;
-            let s45 = ce_bool(s44, 5, 6);
-            assert s45 == [e0, g1, h2, i3, i4, i5, i6, h7, h8, h9, f10, e11, c12];
-            assert (!e0 || g1) && (!g1 || h2) && (!h2 || i3) && (!i3 || i4) &&
-                   (!i4 || i5) && (!i5 || i6) && (!i6 || h7) && (!h7 || h8) &&
-                   (!h8 || h9) && (!h9 || f10) && (!f10 || e11) && (!e11 || c12);
-        }}
-    }} }} }} }} }} }} }} }} }} }} }} }} }}
-}
-
-lem net9_pair_ordered<T>(lt: rel_t, xs: list<T>, i: i32)
-    req is_swo::<T>(lt) == true &*& length(xs) == 9 &*& 0 <= i &*& i < 8;
-    ens lt_of(lt, nth(i + 1, run_net(lt, xs, net9_gates())), nth(i, run_net(lt, xs, net9_gates()))) == false;
-{
-    let ys = run_net(lt, xs, net9_gates());
-    run_net_length(lt, xs, net9_gates());
-    let c = nth(i + 1, ys);
-    length_map_gt(lt, c, xs);
-    run_net_threshold(lt, c, xs, net9_gates());
-    net9_bool_sorts_list(map_gt(lt, c, xs));
-    let bs = map_gt(lt, c, ys);
-    length_map_gt(lt, c, ys);
-    sorted_bool_nth_adj(bs, i);
-    nth_map_gt(lt, c, ys, i);
-    nth_map_gt(lt, c, ys, i + 1);
-    swo_irrefl(lt, c);
-}
-
-lem net9_sorts<T>(lt: rel_t, xs: list<T>)
-    req is_swo::<T>(lt) == true &*& length(xs) == 9;
-    ens is_perm(run_net(lt, xs, net9_gates()), xs) == true &*&
-        is_sorted(lt, run_net(lt, xs, net9_gates())) == true;
-{
-    run_net_perm(lt, xs, net9_gates());
-    let ys = run_net(lt, xs, net9_gates());
-    run_net_length(lt, xs, net9_gates());
-    net9_pair_ordered(lt, xs, 0);
-    net9_pair_ordered(lt, xs, 1);
-    net9_pair_ordered(lt, xs, 2);
-    net9_pair_ordered(lt, xs, 3);
-    net9_pair_ordered(lt, xs, 4);
-    net9_pair_ordered(lt, xs, 5);
-    net9_pair_ordered(lt, xs, 6);
-    net9_pair_ordered(lt, xs, 7);
-    match ys { nil => {} cons(y0, s1) => {
-    match s1 { nil => {} cons(y1, s2) => {
-    match s2 { nil => {} cons(y2, s3) => {
-    match s3 { nil => {} cons(y3, s4) => {
-    match s4 { nil => {} cons(y4, s5) => {
-    match s5 { nil => {} cons(y5, s6) => {
-    match s6 { nil => {} cons(y6, s7) => {
-    match s7 { nil => {} cons(y7, s8) => {
-    match s8 { nil => {} cons(y8, s9) => {
-    }} }} }} }} }} }} }} }} }}
-}
-
-lem net13_pair_ordered<T>(lt: rel_t, xs: list<T>, i: i32)
-    req is_swo::<T>(lt) == true &*& length(xs) == 13 &*& 0 <= i &*& i < 12;
-    ens lt_of(lt, nth(i + 1, run_net(lt, xs, net13_gates())), nth(i, run_net(lt, xs, net13_gates()))) == false;
-{
-    let ys = run_net(lt, xs, net13_gates());
-    run_net_length(lt, xs, net13_gates());
-    let c = nth(i + 1, ys);
-    length_map_gt(lt, c, xs);
-    run_net_threshold(lt, c, xs, net13_gates());
-    net13_bool_sorts_list(map_gt(lt, c, xs));
-    let bs = map_gt(lt, c, ys);
-    length_map_gt(lt, c, ys);
-    sorted_bool_nth_adj(bs, i);
-    nth_map_gt(lt, c, ys, i);
-    nth_map_gt(lt, c, ys, i + 1);
-    swo_irrefl(lt, c);
-}
-
-lem net13_sorts<T>(lt: rel_t, xs: list<T>)
-    req is_swo::<T>(lt) == true &*& length(xs) == 13;
-    ens is_perm(run_net(lt, xs, net13_gates()), xs) == true &*&
-        is_sorted(lt, run_net(lt, xs, net13_gates())) == true;
-{
-    run_net_perm(lt, xs, net13_gates());
-    let ys = run_net(lt, xs, net13_gates());
-    run_net_length(lt, xs, net13_gates());
-    net13_pair_ordered(lt, xs, 0);
-    net13_pair_ordered(lt, xs, 1);
-    net13_pair_ordered(lt, xs, 2);
-    net13_pair_ordered(lt, xs, 3);
-    net13_pair_ordered(lt, xs, 4);
-    net13_pair_ordered(lt, xs, 5);
-    net13_pair_ordered(lt, xs, 6);
-    net13_pair_ordered(lt, xs, 7);
-    net13_pair_ordered(lt, xs, 8);
-    net13_pair_ordered(lt, xs, 9);
-    net13_pair_ordered(lt, xs, 10);
-    net13_pair_ordered(lt, xs, 11);
-    match ys { nil => {} cons(y0, s1) => {
-    match s1 { nil => {} cons(y1, s2) => {
-    match s2 { nil => {} cons(y2, s3) => {
-    match s3 { nil => {} cons(y3, s4) => {
-    match s4 { nil => {} cons(y4, s5) => {
-    match s5 { nil => {} cons(y5, s6) => {
-    match s6 { nil => {} cons(y6, s7) => {
-    match s7 { nil => {} cons(y7, s8) => {
-    match s8 { nil => {} cons(y8, s9) => {
-    match s9 { nil => {} cons(y9, s10) => {
-    match s10 { nil => {} cons(y10, s11) => {
-    match s11 { nil => {} cons(y11, s12) => {
-    match s12 { nil => {} cons(y12, s13) => {
-    }} }} }} }} }} }} }} }} }} }} }} }} }}
+    net13_rel_threshold(lt, g1, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, g1);
+    net13_rel_threshold(lt, h2, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, h2);
+    net13_rel_threshold(lt, i3, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, i3);
+    net13_rel_threshold(lt, i4, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, i4);
+    net13_rel_threshold(lt, i5, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, i5);
+    net13_rel_threshold(lt, i6, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, i6);
+    net13_rel_threshold(lt, h7, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, h7);
+    net13_rel_threshold(lt, h8, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, h8);
+    net13_rel_threshold(lt, h9, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, h9);
+    net13_rel_threshold(lt, f10, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, f10);
+    net13_rel_threshold(lt, e11, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, e11);
+    net13_rel_threshold(lt, c12, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, y0, y12, y1, y10, y2, y9, y3, y7, y5, y11, y6, y8, a1, a6, a2, a3, a4, a11, a7, a9, a8, a10, b0, b4, b1, b2, b3, b6, b7, b8, b9, b10, b11, b12, c4, c6, c5, c9, c8, c11, c10, c12, d0, d5, d3, d8, d4, d7, d6, d11, d9, d10, e0, e1, e2, e5, e6, e9, e7, e8, e10, e11, f1, f3, f2, f4, f5, f6, f9, f10, g1, g2, g3, g4, g5, g7, g6, g8, h2, h3, h4, h5, h6, h7, h8, h9, i3, i4, i5, i6); swo_irrefl(lt, c12);
 }
 
 // ============================================================================
@@ -1517,6 +1393,471 @@ lem array_put_elem<T>(p: *T, n: usize, i: usize, v: T)
 {
     close [f]array(p + i, n - i, cons(v, suf));
     array_join(p);
+}
+
+lem array_valid_ptr<T>(p: *T)
+    req [?f]p[..?n] |-> ?vs &*& n >= 1;
+    ens [f]p[..n] |-> vs &*& p != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*&
+        n * std::mem::size_of::<T>() <= isize::MAX;
+{
+    open array(p, n, vs);
+    points_to_limits(p);
+    open points_to(p, ?v0);
+    to_u8s_(p);
+    from_u8s_(p);
+    close [f]points_to(p, v0);
+    close [f]array(p, n, vs);
+}
+
+lem array__valid_ptr<T>(p: *T)
+    req [?f]array_(p, ?n, ?vs) &*& n >= 1;
+    ens [f]array_(p, n, vs) &*& p != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*&
+        n * std::mem::size_of::<T>() <= isize::MAX;
+{
+    open array_(p, n, vs);
+    points_to__limits(p);
+    to_u8s_(p);
+    from_u8s_(p);
+    close [f]array_(p, n, vs);
+}
+
+lem points_to_to_array1<T>(p: *T)
+    req [?f](*p |-> ?v);
+    ens [f]array(p, 1, [v]);
+{
+    points_to_limits(p);
+    close [f]array(p + 1, 0, nil);
+    close [f]array(p, 1, [v]);
+}
+
+lem array1_to_points_to<T>(p: *T)
+    req [?f]array(p, 1, cons(?v, nil));
+    ens [f](*p |-> v);
+{
+    open [f]array(p, 1, cons(v, nil));
+    open [f]array(p + 1, 0, _);
+}
+
+lem points_to__to_array_1<T>(p: *T)
+    req [?f]points_to_(p, ?v);
+    ens [f]array_(p, 1, [v]);
+{
+    points_to__limits(p);
+    close [f]array_(p + 1, 0, nil);
+    close [f]array_(p, 1, [v]);
+}
+
+lem array_1_to_points_to_<T>(p: *T)
+    req [?f]array_(p, 1, cons(?v, nil));
+    ens [f]points_to_(p, v);
+{
+    open [f]array_(p, 1, cons(v, nil));
+    open [f]array_(p + 1, 0, _);
+}
+
+lem foreach_own_split<T>(t: thread_id_t, xs: list<T>, k: i32)
+    req foreach(xs, own::<T>(t)) &*& 0 <= k &*& k <= length(xs);
+    ens foreach(take(k, xs), own::<T>(t)) &*& foreach(drop(k, xs), own::<T>(t));
+{
+    match xs {
+        nil => { close foreach(nil, own::<T>(t)); }
+        cons(h, tl) => {
+            if k == 0 {
+                close foreach(nil, own::<T>(t));
+            } else {
+                open foreach(xs, own::<T>(t));
+                foreach_own_split(t, tl, k - 1);
+                close foreach(cons(h, take(k - 1, tl)), own::<T>(t));
+            }
+        }
+    }
+}
+
+lem foreach_own_join<T>(t: thread_id_t, xs: list<T>, ys: list<T>)
+    req foreach(xs, own::<T>(t)) &*& foreach(ys, own::<T>(t));
+    ens foreach(append(xs, ys), own::<T>(t));
+{
+    match xs {
+        nil => { open foreach(nil, own::<T>(t)); }
+        cons(h, tl) => {
+            open foreach(xs, own::<T>(t));
+            foreach_own_join(t, tl, ys);
+            close foreach(cons(h, append(tl, ys)), own::<T>(t));
+        }
+    }
+}
+
+lem foreach_own_get_elem<T>(t: thread_id_t, xs: list<T>, i: i32)
+    req foreach(xs, own::<T>(t)) &*& 0 <= i &*& i < length(xs);
+    ens foreach(take(i, xs), own::<T>(t)) &*& <T>.own(t, nth(i, xs)) &*& foreach(drop(i + 1, xs), own::<T>(t));
+{
+    foreach_own_split(t, xs, i);
+    drop_n_plus_one(i, xs);
+    open foreach(drop(i, xs), own::<T>(t));
+    open own::<T>(t)(nth(i, xs));
+}
+
+lem foreach_own_put_elem<T>(t: thread_id_t, pre: list<T>, v: T, suf: list<T>)
+    req foreach(pre, own::<T>(t)) &*& <T>.own(t, v) &*& foreach(suf, own::<T>(t));
+    ens foreach(append(pre, cons(v, suf)), own::<T>(t));
+{
+    close own::<T>(t)(v);
+    close foreach(cons(v, suf), own::<T>(t));
+    foreach_own_join(t, pre, cons(v, suf));
+}
+
+lem foreach_own_remove<T>(t: thread_id_t, xs: list<T>, x: T)
+    req foreach(xs, own::<T>(t)) &*& mem_list(x, xs) == true;
+    ens <T>.own(t, x) &*& foreach(remove(x, xs), own::<T>(t));
+{
+    match xs {
+        nil => {}
+        cons(h, tl) => {
+            open foreach(xs, own::<T>(t));
+            if h == x {
+                open own::<T>(t)(h);
+            } else {
+                foreach_own_remove(t, tl, x);
+                close foreach(cons(h, remove(x, tl)), own::<T>(t));
+            }
+        }
+    }
+}
+
+lem is_perm_foreach_own<T>(t: thread_id_t, ys: list<T>, xs: list<T>)
+    req is_perm(ys, xs) == true &*& foreach(xs, own::<T>(t));
+    ens foreach(ys, own::<T>(t));
+{
+    match ys {
+        nil => {
+            is_perm_length(ys, xs);
+            match xs { nil => {} cons(h, tl) => {} }
+        }
+        cons(h, tl) => {
+            foreach_own_remove(t, xs, h);
+            is_perm_foreach_own(t, tl, remove(h, xs));
+            close own::<T>(t)(h);
+            close foreach(ys, own::<T>(t));
+        }
+    }
+}
+
+// ============================================================================
+// 8. Algorithm-Specific Correctness Lemmas (`sort4_stable`, `bidirectional_merge`)
+// ============================================================================
+
+fix sort4_stage3<T>(lt: rel_t, mn: T, ul: T, ur: T, mx: T) -> list<T> {
+    if lt_of(lt, ur, ul) { [mn, ur, ul, mx] } else { [mn, ul, ur, mx] }
+}
+fix sort4_stage2<T>(lt: rel_t, a: T, b: T, c: T, d: T) -> list<T> {
+    sort4_stage3(
+        lt,
+        if lt_of(lt, c, a) { c } else { a },
+        if lt_of(lt, c, a) { a } else { if lt_of(lt, d, b) { c } else { b } },
+        if lt_of(lt, d, b) { d } else { if lt_of(lt, c, a) { b } else { c } },
+        if lt_of(lt, d, b) { b } else { d }
+    )
+}
+fix sort4_out<T>(lt: rel_t, x0: T, x1: T, x2: T, x3: T) -> list<T> {
+    sort4_stage2(
+        lt,
+        if lt_of(lt, x1, x0) { x1 } else { x0 },
+        if lt_of(lt, x1, x0) { x0 } else { x1 },
+        if lt_of(lt, x3, x2) { x3 } else { x2 },
+        if lt_of(lt, x3, x2) { x2 } else { x3 }
+    )
+}
+
+lem sort4_correct<T>(lt: rel_t, x0: T, x1: T, x2: T, x3: T)
+    req is_swo::<T>(lt) == true;
+    ens is_perm(sort4_out(lt, x0, x1, x2, x3), [x0, x1, x2, x3]) == true &*&
+        is_sorted(lt, sort4_out(lt, x0, x1, x2, x3)) == true;
+{
+    let c1 = lt_of(lt, x1, x0);
+    let c2 = lt_of(lt, x3, x2);
+    let a = if c1 { x1 } else { x0 };
+    let b = if c1 { x0 } else { x1 };
+    let c = if c2 { x3 } else { x2 };
+    let d = if c2 { x2 } else { x3 };
+    if c1 { swo_asym(lt, x1, x0); }
+    if c2 { swo_asym(lt, x3, x2); }
+    // Now !lt(b, a) and !lt(d, c), and [a, b] ~ [x0, x1], [c, d] ~ [x2, x3].
+    if c1 { is_perm_swap_head(x1, x0, nil); } else { is_perm_refl([x0, x1]); }
+    if c2 { is_perm_swap_head(x3, x2, nil); } else { is_perm_refl([x2, x3]); }
+    is_perm_append([a, b], [x0, x1], [c, d], [x2, x3]);
+    let c3 = lt_of(lt, c, a);
+    let c4 = lt_of(lt, d, b);
+    let mn = if c3 { c } else { a };
+    let mx = if c4 { b } else { d };
+    let ul = if c3 { a } else { if c4 { c } else { b } };
+    let ur = if c4 { d } else { if c3 { b } else { c } };
+    let c5 = lt_of(lt, ur, ul);
+    let lo = if c5 { ur } else { ul };
+    let hi = if c5 { ul } else { ur };
+    if c5 { swo_asym(lt, ur, ul); }
+    // Permutation: [mn, ul, ur, mx] is a permutation of [a, b, c, d].
+    if !c3 && !c4 {
+        // mn=a, ul=b, ur=c, mx=d -> [a, b, c, d]
+        is_perm_refl([a, b, c, d]);
+        // Order: !lt(b, a), !lt(c, a), !lt(d, b), !lt(d, c)
+    } else if !c3 && c4 {
+        // mn=a, ul=c, ur=d, mx=b -> [a, c, d, b] ~ [a, b, c, d]
+        swo_asym(lt, d, b);
+        swo_neg_trans(lt, d, c, a);
+        is_perm_cons_mid([c, d], b, nil);
+        is_perm_symm([b, c, d], [c, d, b]);
+        is_perm_refl([a]);
+        is_perm_append([a], [a], [c, d, b], [b, c, d]);
+    } else if c3 && !c4 {
+        // mn=c, ul=a, ur=b, mx=d -> [c, a, b, d] ~ [a, b, c, d]
+        swo_asym(lt, c, a);
+        swo_neg_trans(lt, b, a, c);
+        swo_neg_trans(lt, d, b, a);
+        is_perm_cons_mid([a, b], c, [d]);
+    } else {
+        // c3 && c4: mn=c, ul=a, ur=d, mx=b -> [c, a, d, b] ~ [a, b, c, d]
+        swo_asym(lt, c, a);
+        swo_asym(lt, d, b);
+        swo_neg_trans(lt, b, d, c);
+        is_perm_swap_head(d, b, nil);
+        is_perm_refl([a]);
+        is_perm_append([a], [a], [d, b], [b, d]);
+        is_perm_cons_mid([a, b], c, [d]);
+        is_perm_refl([c]);
+        is_perm_append([c], [c], [a, d, b], [a, b, d]);
+        is_perm_trans([c, a, d, b], [c, a, b, d], [a, b, c, d]);
+    }
+    if c5 {
+        is_perm_swap_head(ur, ul, [mx]);
+        is_perm_refl([mn]);
+        is_perm_append([mn], [mn], [ur, ul, mx], [ul, ur, mx]);
+        is_perm_trans([mn, lo, hi, mx], [mn, ul, ur, mx], [a, b, c, d]);
+    }
+    is_perm_trans([mn, lo, hi, mx], [a, b, c, d], [x0, x1, x2, x3]);
+}
+
+lem bimerge_finish_even<T>(
+    lt: rel_t, l_xs: list<T>, r_xs: list<T>,
+    up_out: list<T>, dn_out: list<T>,
+    l: i32, r: i32, lr: i32, rr: i32
+)
+    req is_swo::<T>(lt) == true &*&
+        is_sorted(lt, l_xs) == true &*& is_sorted(lt, r_xs) == true &*&
+        length(l_xs) == length(r_xs) &*& length(l_xs) >= 1 &*&
+        0 <= l &*& l <= length(l_xs) &*& 0 <= r &*& r <= length(r_xs) &*& l + r == length(l_xs) &*&
+        0 <= lr &*& lr <= length(l_xs) &*& 0 <= rr &*& rr <= length(r_xs) &*& lr + rr == length(l_xs) &*&
+        is_perm(up_out, append(take(l, l_xs), take(r, r_xs))) == true &*&
+        is_perm(dn_out, append(drop(length(l_xs) - lr, l_xs), drop(length(r_xs) - rr, r_xs))) == true &*&
+        is_sorted(lt, up_out) == true &*& is_sorted(lt, dn_out) == true &*&
+        (up_out == nil || l == length(l_xs) || lt_of(lt, nth(l, l_xs), nth(length(up_out) - 1, up_out)) == false) &*&
+        (up_out == nil || r == length(r_xs) || lt_of(lt, nth(r, r_xs), nth(length(up_out) - 1, up_out)) == false) &*&
+        (dn_out == nil || lr == length(l_xs) || lt_of(lt, head(dn_out), nth(length(l_xs) - 1 - lr, l_xs)) == false) &*&
+        (dn_out == nil || rr == length(r_xs) || lt_of(lt, head(dn_out), nth(length(r_xs) - 1 - rr, r_xs)) == false) &*&
+        (l == 0 || r == length(r_xs) || lt_of(lt, nth(r, r_xs), nth(l - 1, l_xs)) == false) &*&
+        (r == 0 || l == length(l_xs) || lt_of(lt, nth(r - 1, r_xs), nth(l, l_xs)) == true) &*&
+        (lr == 0 || rr == length(r_xs) || lt_of(lt, nth(length(r_xs) - 1 - rr, r_xs), nth(length(l_xs) - lr, l_xs)) == true) &*&
+        (rr == 0 || lr == length(l_xs) || lt_of(lt, nth(length(r_xs) - rr, r_xs), nth(length(l_xs) - 1 - lr, l_xs)) == false);
+    ens l + lr == length(l_xs) &*& r + rr == length(r_xs) &*&
+        is_perm(append(up_out, dn_out), append(l_xs, r_xs)) == true &*&
+        is_sorted(lt, append(up_out, dn_out)) == true;
+{
+    let m = length(l_xs);
+    if l + lr > m {
+        // m - lr <= l - 1 and r <= m - 1 - rr
+        is_sorted_nth_le(lt, l_xs, m - lr, l - 1);
+        is_sorted_nth_le(lt, r_xs, r, m - 1 - rr);
+        swo_neg_trans(lt, nth(r, r_xs), nth(l - 1, l_xs), nth(m - lr, l_xs));
+        swo_neg_trans(lt, nth(m - 1 - rr, r_xs), nth(r, r_xs), nth(m - lr, l_xs));
+        assert false;
+    }
+    if r + rr > m {
+        // m - rr <= r - 1 and l <= m - 1 - lr
+        is_sorted_nth_le(lt, l_xs, l, m - 1 - lr);
+        is_sorted_nth_le(lt, r_xs, m - rr, r - 1);
+        swo_neg_trans(lt, nth(m - rr, r_xs), nth(m - 1 - lr, l_xs), nth(l, l_xs));
+        swo_neg_trans(lt, nth(r - 1, r_xs), nth(m - rr, r_xs), nth(l, l_xs));
+        assert false;
+    }
+    // Now l + lr == m and r + rr == m!
+    is_perm_length(up_out, append(take(l, l_xs), take(r, r_xs)));
+    is_perm_length(dn_out, append(drop(l, l_xs), drop(r, r_xs)));
+    // Show perm(up_out ++ dn_out, l_xs ++ r_xs)
+    is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), dn_out, append(drop(l, l_xs), drop(r, r_xs)));
+    is_perm_append_comm(take(r, r_xs), drop(l, l_xs));
+    is_perm_refl(take(l, l_xs));
+    is_perm_refl(drop(r, r_xs));
+    append_assoc(take(l, l_xs), take(r, r_xs), append(drop(l, l_xs), drop(r, r_xs)));
+    append_assoc(take(r, r_xs), drop(l, l_xs), drop(r, r_xs));
+    append_assoc(drop(l, l_xs), take(r, r_xs), drop(r, r_xs));
+    append_assoc(take(l, l_xs), drop(l, l_xs), append(take(r, r_xs), drop(r, r_xs)));
+    is_perm_append(append(take(r, r_xs), drop(l, l_xs)), append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs), drop(r, r_xs));
+    is_perm_append(take(l, l_xs), take(l, l_xs), append(append(take(r, r_xs), drop(l, l_xs)), drop(r, r_xs)), append(append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs)));
+    append_take_drop_n(l_xs, l);
+    append_take_drop_n(r_xs, r);
+    is_perm_trans(
+        append(up_out, dn_out),
+        append(append(take(l, l_xs), take(r, r_xs)), append(drop(l, l_xs), drop(r, r_xs))),
+        append(l_xs, r_xs)
+    );
+    // Show sorted(up_out ++ dn_out): head(dn_out) is in drop(l, l_xs) ++ drop(r, r_xs)
+    match dn_out {
+        nil => {}
+        cons(dh, dt) => {
+            is_perm_mem(dn_out, append(drop(l, l_xs), drop(r, r_xs)), dh);
+            mem_list_append(dh, drop(l, l_xs), drop(r, r_xs));
+            if mem_list(dh, drop(l, l_xs)) {
+                let k = mem_list_exists_nth(dh, drop(l, l_xs));
+                nth_drop(k, l, l_xs);
+                assert dh == nth(l + k, l_xs);
+                is_sorted_nth_le(lt, l_xs, l, l + k);
+                swo_neg_trans(lt, dh, nth(l, l_xs), nth(length(up_out) - 1, up_out));
+            } else {
+                let k = mem_list_exists_nth(dh, drop(r, r_xs));
+                nth_drop(k, r, r_xs);
+                assert dh == nth(r + k, r_xs);
+                is_sorted_nth_le(lt, r_xs, r, r + k);
+                swo_neg_trans(lt, dh, nth(r, r_xs), nth(length(up_out) - 1, up_out));
+            }
+            is_sorted_append(lt, up_out, dn_out);
+        }
+    }
+}
+
+lem bimerge_finish_odd<T>(
+    lt: rel_t, l_xs: list<T>, r_xs: list<T>,
+    up_out: list<T>, dn_out: list<T>,
+    l: i32, r: i32, lr: i32, rr: i32
+)
+    req is_swo::<T>(lt) == true &*&
+        is_sorted(lt, l_xs) == true &*& is_sorted(lt, r_xs) == true &*&
+        length(l_xs) >= 1 &*& length(r_xs) == length(l_xs) + 1 &*&
+        0 <= l &*& l <= length(l_xs) &*& 0 <= r &*& r <= length(l_xs) &*& l + r == length(l_xs) &*&
+        0 <= lr &*& lr <= length(l_xs) &*& 0 <= rr &*& rr <= length(l_xs) &*& lr + rr == length(l_xs) &*&
+        is_perm(up_out, append(take(l, l_xs), take(r, r_xs))) == true &*&
+        is_perm(dn_out, append(drop(length(l_xs) - lr, l_xs), drop(length(r_xs) - rr, r_xs))) == true &*&
+        is_sorted(lt, up_out) == true &*& is_sorted(lt, dn_out) == true &*&
+        (up_out == nil || l == length(l_xs) || lt_of(lt, nth(l, l_xs), nth(length(up_out) - 1, up_out)) == false) &*&
+        (up_out == nil || r == length(r_xs) || lt_of(lt, nth(r, r_xs), nth(length(up_out) - 1, up_out)) == false) &*&
+        (dn_out == nil || lr == length(l_xs) || lt_of(lt, head(dn_out), nth(length(l_xs) - 1 - lr, l_xs)) == false) &*&
+        (dn_out == nil || rr == length(r_xs) || lt_of(lt, head(dn_out), nth(length(r_xs) - 1 - rr, r_xs)) == false) &*&
+        (l == 0 || r == length(r_xs) || lt_of(lt, nth(r, r_xs), nth(l - 1, l_xs)) == false) &*&
+        (r == 0 || l == length(l_xs) || lt_of(lt, nth(r - 1, r_xs), nth(l, l_xs)) == true) &*&
+        (lr == 0 || rr == length(r_xs) || lt_of(lt, nth(length(r_xs) - 1 - rr, r_xs), nth(length(l_xs) - lr, l_xs)) == true) &*&
+        (rr == 0 || lr == length(l_xs) || lt_of(lt, nth(length(r_xs) - rr, r_xs), nth(length(l_xs) - 1 - lr, l_xs)) == false);
+    ens ((l + lr == length(l_xs) - 1 && r + rr == length(r_xs)) || (l + lr == length(l_xs) && r + rr == length(r_xs) - 1)) &*&
+        is_perm(
+            append(up_out, cons(if l < length(l_xs) - lr { nth(l, l_xs) } else { nth(r, r_xs) }, dn_out)),
+            append(l_xs, r_xs)
+        ) == true &*&
+        is_sorted(
+            lt,
+            append(up_out, cons(if l < length(l_xs) - lr { nth(l, l_xs) } else { nth(r, r_xs) }, dn_out))
+        ) == true;
+{
+    let m = length(l_xs);
+    let rlen = m + 1;
+    if l + lr > m {
+        is_sorted_nth_le(lt, l_xs, m - lr, l - 1);
+        is_sorted_nth_le(lt, r_xs, r, rlen - 1 - rr);
+        swo_neg_trans(lt, nth(r, r_xs), nth(l - 1, l_xs), nth(m - lr, l_xs));
+        swo_neg_trans(lt, nth(rlen - 1 - rr, r_xs), nth(r, r_xs), nth(m - lr, l_xs));
+        assert false;
+    }
+    if r + rr > rlen {
+        is_sorted_nth_le(lt, l_xs, l, m - 1 - lr);
+        is_sorted_nth_le(lt, r_xs, rlen - rr, r - 1);
+        swo_neg_trans(lt, nth(rlen - rr, r_xs), nth(m - 1 - lr, l_xs), nth(l, l_xs));
+        swo_neg_trans(lt, nth(r - 1, r_xs), nth(rlen - rr, r_xs), nth(l, l_xs));
+        assert false;
+    }
+    is_perm_length(up_out, append(take(l, l_xs), take(r, r_xs)));
+    is_perm_length(dn_out, append(drop(m - lr, l_xs), drop(rlen - rr, r_xs)));
+    if l < m - lr {
+        // Case 1: l + lr == m - 1, r + rr == rlen; mid = nth(l, l_xs)
+        let mid = nth(l, l_xs);
+        // Sorted: up_out <= mid <= dn_out
+        is_sorted_cons(lt, mid, dn_out);
+        is_sorted_append(lt, up_out, cons(mid, dn_out));
+        // Perm: up_out ++ [mid] ++ dn_out ~ (take(l,L) ++ take(r,R)) ++ [mid] ++ (drop(l+1,L) ++ drop(r,R))
+        drop_n_plus_one(l, l_xs);
+        // Cons mid into drop(l+1, L) ++ drop(r, R) -> drop(l, L) ++ drop(r, R)
+        is_perm_refl([mid]);
+        is_perm_append([mid], [mid], dn_out, append(drop(l + 1, l_xs), drop(r, r_xs)));
+        is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), cons(mid, dn_out), append(drop(l, l_xs), drop(r, r_xs)));
+        is_perm_append_comm(take(r, r_xs), drop(l, l_xs));
+        is_perm_refl(take(l, l_xs));
+        is_perm_refl(drop(r, r_xs));
+        append_assoc(take(l, l_xs), take(r, r_xs), append(drop(l, l_xs), drop(r, r_xs)));
+        append_assoc(take(r, r_xs), drop(l, l_xs), drop(r, r_xs));
+        append_assoc(drop(l, l_xs), take(r, r_xs), drop(r, r_xs));
+        append_assoc(take(l, l_xs), drop(l, l_xs), append(take(r, r_xs), drop(r, r_xs)));
+        is_perm_append(append(take(r, r_xs), drop(l, l_xs)), append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs), drop(r, r_xs));
+        is_perm_append(take(l, l_xs), take(l, l_xs), append(append(take(r, r_xs), drop(l, l_xs)), drop(r, r_xs)), append(append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs)));
+        append_take_drop_n(l_xs, l);
+        append_take_drop_n(r_xs, r);
+        is_perm_trans(
+            append(up_out, cons(mid, dn_out)),
+            append(append(take(l, l_xs), take(r, r_xs)), append(drop(l, l_xs), drop(r, r_xs))),
+            append(l_xs, r_xs)
+        );
+    } else {
+        // Case 2: l + lr == m, r + rr == rlen - 1; mid = nth(r, r_xs)
+        let mid = nth(r, r_xs);
+        is_sorted_cons(lt, mid, dn_out);
+        is_sorted_append(lt, up_out, cons(mid, dn_out));
+        drop_n_plus_one(r, r_xs);
+        is_perm_cons_mid(drop(l, l_xs), mid, drop(r + 1, r_xs));
+        is_perm_refl([mid]);
+        is_perm_append([mid], [mid], dn_out, append(drop(l, l_xs), drop(r + 1, r_xs)));
+        is_perm_trans(cons(mid, dn_out), cons(mid, append(drop(l, l_xs), drop(r + 1, r_xs))), append(drop(l, l_xs), drop(r, r_xs)));
+        is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), cons(mid, dn_out), append(drop(l, l_xs), drop(r, r_xs)));
+        is_perm_append_comm(take(r, r_xs), drop(l, l_xs));
+        is_perm_refl(take(l, l_xs));
+        is_perm_refl(drop(r, r_xs));
+        append_assoc(take(l, l_xs), take(r, r_xs), append(drop(l, l_xs), drop(r, r_xs)));
+        append_assoc(take(r, r_xs), drop(l, l_xs), drop(r, r_xs));
+        append_assoc(drop(l, l_xs), take(r, r_xs), drop(r, r_xs));
+        append_assoc(take(l, l_xs), drop(l, l_xs), append(take(r, r_xs), drop(r, r_xs)));
+        is_perm_append(append(take(r, r_xs), drop(l, l_xs)), append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs), drop(r, r_xs));
+        is_perm_append(take(l, l_xs), take(l, l_xs), append(append(take(r, r_xs), drop(l, l_xs)), drop(r, r_xs)), append(append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs)));
+        append_take_drop_n(l_xs, l);
+        append_take_drop_n(r_xs, r);
+        is_perm_trans(
+            append(up_out, cons(mid, dn_out)),
+            append(append(take(l, l_xs), take(r, r_xs)), append(drop(l, l_xs), drop(r, r_xs))),
+            append(l_xs, r_xs)
+        );
+    }
+}
+
+lem bimerge_perm_only<T>(
+    l_xs: list<T>, r_xs: list<T>, up_out: list<T>, dn_out: list<T>,
+    l: i32, r: i32, lr: i32, rr: i32
+)
+    req 0 <= l &*& l <= length(l_xs) &*& 0 <= r &*& r <= length(r_xs) &*&
+        0 <= lr &*& lr <= length(l_xs) &*& 0 <= rr &*& rr <= length(r_xs) &*&
+        l + lr == length(l_xs) &*& r + rr == length(r_xs) &*&
+        is_perm(up_out, append(take(l, l_xs), take(r, r_xs))) == true &*&
+        is_perm(dn_out, append(drop(length(l_xs) - lr, l_xs), drop(length(r_xs) - rr, r_xs))) == true;
+    ens is_perm(append(up_out, dn_out), append(l_xs, r_xs)) == true;
+{
+    is_perm_append(up_out, append(take(l, l_xs), take(r, r_xs)), dn_out, append(drop(l, l_xs), drop(r, r_xs)));
+    is_perm_append_comm(take(r, r_xs), drop(l, l_xs));
+    is_perm_refl(take(l, l_xs));
+    is_perm_refl(drop(r, r_xs));
+    append_assoc(take(l, l_xs), take(r, r_xs), append(drop(l, l_xs), drop(r, r_xs)));
+    append_assoc(take(r, r_xs), drop(l, l_xs), drop(r, r_xs));
+    append_assoc(drop(l, l_xs), take(r, r_xs), drop(r, r_xs));
+    append_assoc(take(l, l_xs), drop(l, l_xs), append(take(r, r_xs), drop(r, r_xs)));
+    is_perm_append(append(take(r, r_xs), drop(l, l_xs)), append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs), drop(r, r_xs));
+    is_perm_append(take(l, l_xs), take(l, l_xs), append(append(take(r, r_xs), drop(l, l_xs)), drop(r, r_xs)), append(append(drop(l, l_xs), take(r, r_xs)), drop(r, r_xs)));
+    append_take_drop_n(l_xs, l);
+    append_take_drop_n(r_xs, r);
+    is_perm_trans(
+        append(up_out, dn_out),
+        append(append(take(l, l_xs), take(r, r_xs)), append(drop(l, l_xs), drop(r, r_xs))),
+        append(l_xs, r_xs)
+    );
 }
 
 @*/

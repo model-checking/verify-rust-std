@@ -4,6 +4,268 @@ use crate::mem::{self, ManuallyDrop, MaybeUninit};
 use crate::slice::sort::shared::FreezeMarker;
 use crate::{hint, intrinsics, ptr, slice};
 
+//@ use sort_theory::*;
+//@ use std::option::Option;
+/*@
+
+// ----------------------------------------------------------------------------
+// Ghost predicates and sound RustBelt reference-borrowing helpers
+// (Zero `-ignore_ref_creation`!)
+// ----------------------------------------------------------------------------
+
+pred is_less_args<T, F>(k: lifetime_t, t: thread_id_t, f0: F, a: *T, b: *T, va: T, vb: T, fa: real, fb: real, q: real) =
+    if is_sw_order::<T, F>(f0) {
+        [fa](*a |-> va) &*& [fb](*b |-> vb)
+    } else {
+        [q]lifetime_token(k) &*& [_](<T>.share)(k, t, a) &*& [_](<T>.share)(k, t, b)
+    };
+
+pred is_less_post<T, F>(k: lifetime_t, t: thread_id_t, f0: F, f1: F, a: *T, b: *T, va: T, vb: T, fa: real, fb: real, q: real, res: bool) =
+    if is_sw_order::<T, F>(f0) {
+        [fa](*a |-> va) &*& [fb](*b |-> vb) &*&
+        is_sw_order::<T, F>(f1) == true &*&
+        sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &*&
+        res == lt_of(sw_lt::<T, F>(f0), va, vb)
+    } else {
+        [q]lifetime_token(k)
+    };
+
+lem borrow_t_share<T>(k: lifetime_t, t: thread_id_t, p: *T)
+    nonghost_callers_only
+    req type_interp::<T>() &*& [?q]lifetime_token(k) &*& *p |-> ?v &*& <T>.own(t, v);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
+        borrow_end_token(k, <T>.full_borrow_content(t, p)) &*&
+        [_](<T>.share)(k, t, p);
+{
+    close_full_borrow_content::<T>(t, p);
+    borrow(k, <T>.full_borrow_content(t, p));
+    share_full_borrow::<T>(k, t, p);
+}
+
+lem init_ref_from_share<T>(k: lifetime_t, t: thread_id_t, rp: *T)
+    nonghost_callers_only
+    req type_interp::<T>() &*& [?q]lifetime_token(k) &*&
+        ref_init_perm(rp, ?p) &*& [_](<T>.share)(k, t, p);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
+        [_](<T>.share)(k, t, rp) &*& [_]frac_borrow(k, ref_initialized_(rp));
+{
+    init_ref_share::<T>(k, t, rp);
+}
+
+// Pure wrapping pointer arithmetic model for `*const T::{wrapping_sub, wrapping_add}`.
+fix ptr_wrap_sub_1<T>(p: *T) -> *T;
+
+// Reusable 4-step protocol for comparing two distinct owned elements `*p1`, `*p2`
+// under either SWO (`is_sw_order(f0) == true`) or arbitrary `!Freeze` (`false`).
+pred cmp_distinct_tok<T, F>(k: lifetime_t, t: thread_id_t, f0: F, p1: *T, p2: *T, r1: *T, r2: *T, v1: T, v2: T, fra: real, frb: real) =
+    if is_sw_order::<T, F>(f0) {
+        fra == 1 &*& frb == 1 &*&
+        ref_readonly_end_token(r1, p1, 1/2) &*&
+        ref_readonly_end_token(r2, p2, 1/2) &*&
+        [1/2](*p1 |-> v1) &*& [1/2](*p2 |-> v2) &*&
+        <T>.own(t, v1) &*& <T>.own(t, v2) &*&
+        lifetime_token(k)
+    } else {
+        borrow_end_token(k, <T>.full_borrow_content(t, p1)) &*&
+        borrow_end_token(k, <T>.full_borrow_content(t, p2)) &*&
+        close_frac_borrow_token(fra, ref_initialized_(r1), 1/4, k) &*&
+        close_frac_borrow_token(frb, ref_initialized_(r2), 1/4, k)
+    };
+
+lem prep_cmp_distinct<T, F>(t: thread_id_t, f0: F, p1: *T, p2: *T, r1: *T, r2: *T) -> lifetime_t
+    nonghost_callers_only
+    req type_interp::<T>() &*&
+        *p1 |-> ?v1 &*& <T>.own(t, v1) &*&
+        *p2 |-> ?v2 &*& <T>.own(t, v2) &*&
+        ref_init_perm(r1, p1) &*& ref_init_perm(r2, p2);
+    ens type_interp::<T>() &*&
+        cmp_distinct_tok::<T, F>(result, t, f0, p1, p2, r1, r2, v1, v2, ?fra, ?frb) &*&
+        [fra]ref_initialized(r1) &*& [frb]ref_initialized(r2) &*&
+        is_less_args::<T, F>(result, t, f0, r1, r2, v1, v2, 1/2, 1/2, 1/2);
+{
+    let k = begin_lifetime();
+    if is_sw_order::<T, F>(f0) {
+        init_ref_readonly(r1, 1/2);
+        init_ref_readonly(r2, 1/2);
+        close cmp_distinct_tok::<T, F>(k, t, f0, p1, p2, r1, r2, v1, v2, 1, 1);
+        close is_less_args::<T, F>(k, t, f0, r1, r2, v1, v2, 1/2, 1/2, 1/2);
+    } else {
+        borrow_t_share(k, t, p1);
+        borrow_t_share(k, t, p2);
+        init_ref_from_share(k, t, r1);
+        init_ref_from_share(k, t, r2);
+        let fra = open_frac_borrow(k, ref_initialized_(r1), 1/4);
+        open [fra]ref_initialized_::<T>(r1)();
+        let frb = open_frac_borrow(k, ref_initialized_(r2), 1/4);
+        open [frb]ref_initialized_::<T>(r2)();
+        close cmp_distinct_tok::<T, F>(k, t, f0, p1, p2, r1, r2, v1, v2, fra, frb);
+        close is_less_args::<T, F>(k, t, f0, r1, r2, v1, v2, 1/2, 1/2, 1/2);
+    }
+    return k;
+}
+
+lem finish_cmp_distinct<T, F>(k: lifetime_t, t: thread_id_t, f0: F, p1: *T, p2: *T, r1: *T, r2: *T, res: bool)
+    nonghost_callers_only
+    req cmp_distinct_tok::<T, F>(k, t, f0, p1, p2, r1, r2, ?v1, ?v2, ?fra, ?frb) &*&
+        [fra]ref_initialized(r1) &*& [frb]ref_initialized(r2) &*&
+        is_less_post::<T, F>(k, t, f0, ?f1, r1, r2, v1, v2, 1/2, 1/2, 1/2, res);
+    ens *p1 |-> ?v1_ &*& <T>.own(t, v1_) &*&
+        *p2 |-> ?v2_ &*& <T>.own(t, v2_) &*&
+        (!is_sw_order::<T, F>(f0) || (
+            v1_ == v1 && v2_ == v2 &&
+            is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+            res == lt_of(sw_lt::<T, F>(f0), v1, v2)
+        ));
+{
+    open cmp_distinct_tok::<T, F>(k, t, f0, p1, p2, r1, r2, v1, v2, fra, frb);
+    open is_less_post::<T, F>(k, t, f0, f1, r1, r2, v1, v2, 1/2, 1/2, 1/2, res);
+    if is_sw_order::<T, F>(f0) {
+        end_ref_readonly(r1);
+        end_ref_readonly(r2);
+        end_lifetime(k);
+    } else {
+        close [fra]ref_initialized_::<T>(r1)();
+        close_frac_borrow(fra, ref_initialized_(r1));
+        close [frb]ref_initialized_::<T>(r2)();
+        close_frac_borrow(frb, ref_initialized_(r2));
+        end_lifetime(k);
+        borrow_end(k, <T>.full_borrow_content(t, p1));
+        open_full_borrow_content::<T>(t, p1);
+        borrow_end(k, <T>.full_borrow_content(t, p2));
+        open_full_borrow_content::<T>(t, p2);
+    }
+}
+
+lem peek_second<T>(t: thread_id_t, a_pos: usize, b_pos: usize, va: T, v_b: *T, is_swo: bool, vb0: T) -> T
+    req if a_pos == b_pos { true } else { *v_b |-> ?vb &*& <T>.own(t, vb) &*& (!is_swo || vb == vb0) };
+    ens if a_pos == b_pos { result == va } else { *v_b |-> result &*& <T>.own(t, result) &*& (!is_swo || result == vb0) };
+{
+    if a_pos == b_pos {
+        return va;
+    } else {
+        assert *v_b |-> ?vb;
+        return vb;
+    }
+}
+@*/
+
+unsafe fn call_is_less__VeriFast_wrapper<T, F: FnMut(&T, &T) -> bool>(
+    is_less: &mut F,
+    a: &T,
+    b: &T,
+) -> bool
+/*@
+req thread_token(?t) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    [?fra]ref_initialized(a) &*& [?frb]ref_initialized(b) &*&
+    is_less_args::<T, F>(?k, t, f0, a, b, ?va, ?vb, ?fa, ?fb, ?q);
+@*/
+/*@
+ens thread_token(t) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    [fra]ref_initialized(a) &*& [frb]ref_initialized(b) &*&
+    is_less_post::<T, F>(k, t, f0, f1, a, b, va, vb, fa, fb, q, result);
+@*/
+//@ assume_correct
+{
+    is_less(a, b)
+}
+
+unsafe fn call_is_less_freeze__VeriFast_wrapper<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
+    is_less: &mut F,
+    a: &T,
+    b: &T,
+) -> bool
+/*@
+req thread_token(?t) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    [?fra]ref_initialized(a) &*& [?frb]ref_initialized(b) &*&
+    [?fa](*a |-> ?va) &*& [?fb](*b |-> ?vb);
+@*/
+/*@
+ens thread_token(t) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    [fra]ref_initialized(a) &*& [frb]ref_initialized(b) &*&
+    [fa](*a |-> va) &*& [fb](*b |-> vb) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) &&
+        sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        result == lt_of(sw_lt::<T, F>(f0), va, vb)
+    ));
+@*/
+//@ assume_correct
+{
+    is_less(a, b)
+}
+
+unsafe fn forget_copy_on_drop__VeriFast_wrapper<T>(g: CopyOnDrop<T>)
+//@ req true;
+//@ ens true;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    mem::forget(g);
+}
+
+/*@
+pred iter_2_state(it: std::array::IntoIter<usize, 2>, v0: usize, v1: usize, step: i32);
+@*/
+
+unsafe fn into_iter_2__VeriFast_wrapper(arr: [usize; 2]) -> core::array::IntoIter<usize, 2>
+//@ req true;
+//@ ens iter_2_state(result, nth(0, Array_elems(arr)), nth(1, Array_elems(arr)), 0);
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    IntoIterator::into_iter(arr)
+}
+
+unsafe fn next_2__VeriFast_wrapper(it: &mut core::array::IntoIter<usize, 2>) -> Option<usize>
+//@ req *it |-> ?s0 &*& iter_2_state(s0, ?v0, ?v1, ?step) &*& 0 <= step &*& step <= 2;
+/*@
+ens *it |-> ?s1 &*&
+    if step == 0 {
+        result == Option::Some(v0) &*& iter_2_state(s1, v0, v1, 1)
+    } else if step == 1 {
+        result == Option::Some(v1) &*& iter_2_state(s1, v0, v1, 2)
+    } else {
+        result == Option::None &*& iter_2_state(s1, v0, v1, 2)
+    };
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    Iterator::next(it)
+}
+
+unsafe fn const_ptr_wrapping_sub__VeriFast_wrapper<T>(p: *const T, count: usize) -> *const T
+//@ req count == 0 || count == 1;
+/*@
+ens if count == 0 {
+        result == p
+    } else {
+        result == ptr_wrap_sub_1(p) &*&
+        (!pointer_within_limits(p - 1) || result == p - 1)
+    };
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    p.wrapping_sub(count)
+}
+
+unsafe fn const_ptr_wrapping_add_1__VeriFast_wrapper<T>(p: *const T) -> *const T
+//@ req exists::<*T>(?base);
+/*@
+ens (p != ptr_wrap_sub_1(base) || result == base) &*&
+    (!(pointer_within_limits(p) && pointer_within_limits(p + 1)) || result == p + 1);
+@*/
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    p.wrapping_add(1)
+}
+
 // It's important to differentiate between SMALL_SORT_THRESHOLD performance for
 // small slices and small-sort performance sorting small sub-slices as part of
 // the main quicksort loop. For the former, testing showed that the
@@ -298,8 +560,34 @@ struct CopyOnDrop<T> {
     len: usize,
 }
 
+/*@
+pred<T> <CopyOnDrop<T>>.own(t, self_) =
+    [?f]self_.src[..self_.len] |-> ?vs &*&
+    self_.dst[..self_.len] |-> _;
+@*/
+
 impl<T> Drop for CopyOnDrop<T> {
-    fn drop(&mut self) {
+    fn drop(&mut self)
+    /*@
+    req (*self).src |-> ?s &*& (*self).dst |-> ?d &*& (*self).len |-> ?n &*&
+        [?f]s[..n] |-> ?vs &*& d[..n] |-> _;
+    @*/
+    /*@
+    ens (*self).src |-> s &*& (*self).dst |-> d &*& (*self).len |-> n &*&
+        [f]s[..n] |-> vs &*& d[..n] |-> vs;
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        open <CopyOnDrop<T>>.full_borrow_content(_t, self)();
+        assert (*self).src |-> ?s &*& (*self).dst |-> ?d &*& (*self).len |-> ?n;
+        open <CopyOnDrop<T>>.own(_t, *self);
+        call();
+        leak [?f1]array(s, n, _);
+        leak array(d, n, _);
+    }
+    @*/
+    {
         // SAFETY: `src` must contain `len` initialized elements, and dst must
         // be valid to write `len` elements.
         unsafe {
@@ -377,13 +665,172 @@ where
 /// types. `is_less` could be a huge function and we want to give the compiler an option to
 /// not inline this function. For the same reasons that this function is very perf critical
 /// it should be in the same module as the functions that use it.
+/*@
+pred two_elem_ctx<T>(t: thread_id_t, v_base: *T, n: usize, a_pos: usize, b_pos: usize, vs: list<T>) =
+    0 <= a_pos &*& a_pos < n &*& 0 <= b_pos &*& b_pos < n &*& length(vs) == n &*&
+    if a_pos == b_pos {
+        v_base[..a_pos] |-> take(a_pos, vs) &*&
+        (v_base + a_pos + 1)[..n - a_pos - 1] |-> drop(a_pos + 1, vs) &*&
+        foreach(take(a_pos, vs), own::<T>(t)) &*&
+        foreach(drop(a_pos + 1, vs), own::<T>(t))
+    } else if a_pos < b_pos {
+        v_base[..a_pos] |-> take(a_pos, vs) &*&
+        (v_base + a_pos + 1)[..b_pos - a_pos - 1] |-> take(b_pos - a_pos - 1, drop(a_pos + 1, vs)) &*&
+        (v_base + b_pos + 1)[..n - b_pos - 1] |-> drop(b_pos + 1, vs) &*&
+        foreach(take(a_pos, vs), own::<T>(t)) &*&
+        foreach(take(b_pos - a_pos - 1, drop(a_pos + 1, vs)), own::<T>(t)) &*&
+        foreach(drop(b_pos + 1, vs), own::<T>(t))
+    } else {
+        v_base[..b_pos] |-> take(b_pos, vs) &*&
+        (v_base + b_pos + 1)[..a_pos - b_pos - 1] |-> take(a_pos - b_pos - 1, drop(b_pos + 1, vs)) &*&
+        (v_base + a_pos + 1)[..n - a_pos - 1] |-> drop(a_pos + 1, vs) &*&
+        foreach(take(b_pos, vs), own::<T>(t)) &*&
+        foreach(take(a_pos - b_pos - 1, drop(b_pos + 1, vs)), own::<T>(t)) &*&
+        foreach(drop(a_pos + 1, vs), own::<T>(t))
+    };
+
+lem extract_two<T>(t: thread_id_t, v_base: *T, n: usize, a_pos: usize, b_pos: usize)
+    req v_base[..n] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+        0 <= a_pos &*& a_pos < n &*& 0 <= b_pos &*& b_pos < n;
+    ens two_elem_ctx(t, v_base, n, a_pos, b_pos, vs) &*&
+        *(v_base + a_pos) |-> nth(a_pos, vs) &*& <T>.own(t, nth(a_pos, vs)) &*&
+        pointer_within_limits(v_base) == true &*&
+        pointer_within_limits(v_base + a_pos) == true &*&
+        pointer_within_limits(v_base + a_pos + 1) == true &*&
+        pointer_within_limits(v_base + b_pos) == true &*&
+        pointer_within_limits(v_base + b_pos + 1) == true &*&
+        a_pos * std::mem::size_of::<T>() <= isize::MAX &*&
+        b_pos * std::mem::size_of::<T>() <= isize::MAX &*&
+        if a_pos == b_pos {
+            true
+        } else {
+            *(v_base + b_pos) |-> nth(b_pos, vs) &*& <T>.own(t, nth(b_pos, vs))
+        };
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(a_pos, n, std::mem::size_of::<T>());
+    mul_mono_l(b_pos, n, std::mem::size_of::<T>());
+    if a_pos == b_pos {
+        array_get_elem(v_base, n, a_pos);
+        points_to_limits(v_base + a_pos);
+        foreach_own_get_elem(t, vs, a_pos);
+        close two_elem_ctx(t, v_base, n, a_pos, b_pos, vs);
+    } else if a_pos < b_pos {
+        array_get_elem(v_base, n, a_pos);
+        points_to_limits(v_base + a_pos);
+        foreach_own_get_elem(t, vs, a_pos);
+        let d = drop(a_pos + 1, vs);
+        array_get_elem(v_base + a_pos + 1, n - a_pos - 1, b_pos - a_pos - 1);
+        points_to_limits(v_base + b_pos);
+        foreach_own_get_elem(t, d, b_pos - a_pos - 1);
+        nth_drop(b_pos - a_pos - 1, a_pos + 1, vs);
+        drop_drop(b_pos - a_pos, a_pos + 1, vs);
+        close two_elem_ctx(t, v_base, n, a_pos, b_pos, vs);
+    } else {
+        array_get_elem(v_base, n, b_pos);
+        points_to_limits(v_base + b_pos);
+        foreach_own_get_elem(t, vs, b_pos);
+        let d = drop(b_pos + 1, vs);
+        array_get_elem(v_base + b_pos + 1, n - b_pos - 1, a_pos - b_pos - 1);
+        points_to_limits(v_base + a_pos);
+        foreach_own_get_elem(t, d, a_pos - b_pos - 1);
+        nth_drop(a_pos - b_pos - 1, b_pos + 1, vs);
+        drop_drop(a_pos - b_pos, b_pos + 1, vs);
+        close two_elem_ctx(t, v_base, n, a_pos, b_pos, vs);
+    }
+}
+
+lem restore_two<T>(t: thread_id_t, v_base: *T, n: usize, a_pos: usize, b_pos: usize, vs: list<T>, va1: T, vb1: T) -> list<T>
+    req two_elem_ctx(t, v_base, n, a_pos, b_pos, vs) &*&
+        *(v_base + a_pos) |-> va1 &*& <T>.own(t, va1) &*&
+        if a_pos == b_pos {
+            vb1 == va1
+        } else {
+            *(v_base + b_pos) |-> vb1 &*& <T>.own(t, vb1)
+        };
+    ens v_base[..n] |-> result &*& foreach(result, own::<T>(t)) &*&
+        if a_pos == b_pos {
+            result == set_nth(a_pos, va1, vs)
+        } else {
+            result == set_nth(b_pos, vb1, set_nth(a_pos, va1, vs))
+        };
+{
+    open two_elem_ctx(t, v_base, n, a_pos, b_pos, vs);
+    if a_pos == b_pos {
+        array_put_elem(v_base, n, a_pos, va1);
+        foreach_own_put_elem(t, take(a_pos, vs), va1, drop(a_pos + 1, vs));
+        set_nth_split(vs, a_pos, va1);
+        return set_nth(a_pos, va1, vs);
+    } else if a_pos < b_pos {
+        let mid = take(b_pos - a_pos - 1, drop(a_pos + 1, vs));
+        let suf = drop(b_pos + 1, vs);
+        array_put_elem(v_base + a_pos + 1, n - a_pos - 1, b_pos - a_pos - 1, vb1);
+        foreach_own_put_elem(t, mid, vb1, suf);
+        let right1 = append(mid, cons(vb1, suf));
+        array_put_elem(v_base, n, a_pos, va1);
+        foreach_own_put_elem(t, take(a_pos, vs), va1, right1);
+        let res = append(take(a_pos, vs), cons(va1, right1));
+        set_nth_split(vs, a_pos, va1);
+        let vs_a = set_nth(a_pos, va1, vs);
+        length_set_nth(vs, a_pos, va1);
+        set_nth_split(vs_a, b_pos, vb1);
+        take_append(b_pos, take(a_pos, vs), cons(va1, drop(a_pos + 1, vs)));
+        drop_append(b_pos + 1, take(a_pos, vs), cons(va1, drop(a_pos + 1, vs)));
+        drop_drop(b_pos - a_pos, a_pos + 1, vs);
+        append_assoc(take(a_pos, vs), cons(va1, mid), cons(vb1, suf));
+        return res;
+    } else {
+        let mid = take(a_pos - b_pos - 1, drop(b_pos + 1, vs));
+        let suf = drop(a_pos + 1, vs);
+        array_put_elem(v_base + b_pos + 1, n - b_pos - 1, a_pos - b_pos - 1, va1);
+        foreach_own_put_elem(t, mid, va1, suf);
+        let right1 = append(mid, cons(va1, suf));
+        array_put_elem(v_base, n, b_pos, vb1);
+        foreach_own_put_elem(t, take(b_pos, vs), vb1, right1);
+        let res = append(take(b_pos, vs), cons(vb1, right1));
+        set_nth_split(vs, b_pos, vb1);
+        let vs_b = set_nth(b_pos, vb1, vs);
+        length_set_nth(vs, b_pos, vb1);
+        set_nth_split(vs_b, a_pos, va1);
+        take_append(a_pos, take(b_pos, vs), cons(vb1, drop(b_pos + 1, vs)));
+        drop_append(a_pos + 1, take(b_pos, vs), cons(vb1, drop(b_pos + 1, vs)));
+        drop_drop(a_pos - b_pos, b_pos + 1, vs);
+        append_assoc(take(b_pos, vs), cons(vb1, mid), cons(va1, suf));
+        set_nth_comm(vs, a_pos, b_pos, va1, vb1);
+        return res;
+    }
+}
+@*/
+
 unsafe fn swap_if_less<T, F>(v_base: *mut T, a_pos: usize, b_pos: usize, is_less: &mut F)
 where
     F: FnMut(&T, &T) -> bool,
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    v_base[..?n] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    0 <= a_pos &*& a_pos < n &*& 0 <= b_pos &*& b_pos < n &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    v_base[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        is_perm(vs1, vs) &&
+        if a_pos == b_pos {
+            vs1 == vs
+        } else {
+            vs1 == set_nth(b_pos, max2(sw_lt::<T, F>(f0), nth(a_pos, vs), nth(b_pos, vs)),
+                   set_nth(a_pos, min2(sw_lt::<T, F>(f0), nth(a_pos, vs), nth(b_pos, vs)), vs))
+        }
+    ));
+@*/
 {
     // SAFETY: the caller must guarantee that `a_pos` and `b_pos` each added to `v_base` yield valid
     // pointers into `v_base`, and are properly aligned, and part of the same allocation.
     unsafe {
+        //@ extract_two(t, v_base, n, a_pos, b_pos);
         let v_a = v_base.add(a_pos);
         let v_b = v_base.add(b_pos);
 
@@ -392,7 +839,63 @@ where
 
         // Important to only swap if it is more and not if it is equal. is_less should return false for
         // equal, so we don't swap.
-        let should_swap = is_less(&*v_b, &*v_a);
+        //@ let rb = precreate_ref(v_b);
+        //@ let ra = precreate_ref(v_a);
+        //@ let k = begin_lifetime();
+        //@ let va0 = nth(a_pos, vs);
+        //@ let vb0 = nth(b_pos, vs);
+        /*@
+        if is_sw_order::<T, F>(f0) {
+            init_ref_readonly(rb, 1/2);
+            init_ref_readonly(ra, 1/2);
+            if a_pos == b_pos {
+                close is_less_args::<T, F>(k, t, f0, rb, ra, vb0, va0, 1/2, 1/4, 0);
+            } else {
+                close is_less_args::<T, F>(k, t, f0, rb, ra, vb0, va0, 1/2, 1/2, 0);
+            }
+        } else {
+            produce_type_interp::<T>();
+            if a_pos == b_pos {
+                borrow_t_share(k, t, v_a);
+            } else {
+                borrow_t_share(k, t, v_a);
+                borrow_t_share(k, t, v_b);
+            }
+            init_ref_from_share(k, t, rb);
+            init_ref_from_share(k, t, ra);
+            leak type_interp::<T>();
+            open_frac_borrow(k, ref_initialized_(rb), 1/4);
+            open [?frb_]ref_initialized_::<T>(rb)();
+            open_frac_borrow(k, ref_initialized_(ra), 1/4);
+            open [?fra_]ref_initialized_::<T>(ra)();
+            close is_less_args::<T, F>(k, t, f0, rb, ra, vb0, va0, 0, 0, 1/2);
+        }
+        @*/
+        let should_swap = call_is_less__VeriFast_wrapper(is_less, &*v_b, &*v_a);
+        //@ open is_less_post::<T, F>(k, t, f0, ?f1_, rb, ra, vb0, va0, _, _, _, should_swap);
+        /*@
+        if is_sw_order::<T, F>(f0) {
+            end_ref_readonly(ra);
+            end_ref_readonly(rb);
+            end_lifetime(k);
+        } else {
+            assert [?fra_]ref_initialized(ra) &*& [?frb_]ref_initialized(rb);
+            close [fra_]ref_initialized_::<T>(ra)();
+            close_frac_borrow(fra_, ref_initialized_(ra));
+            close [frb_]ref_initialized_::<T>(rb)();
+            close_frac_borrow(frb_, ref_initialized_(rb));
+            end_lifetime(k);
+            if a_pos == b_pos {
+                borrow_end(k, <T>.full_borrow_content(t, v_a));
+                open_full_borrow_content::<T>(t, v_a);
+            } else {
+                borrow_end(k, <T>.full_borrow_content(t, v_a));
+                open_full_borrow_content::<T>(t, v_a);
+                borrow_end(k, <T>.full_borrow_content(t, v_b));
+                open_full_borrow_content::<T>(t, v_b);
+            }
+        }
+        @*/
 
         // This is a branchless version of swap if.
         // The equivalent code with a branch would be:
@@ -404,10 +907,71 @@ where
         // The goal is to generate cmov instructions here.
         let v_a_swap = hint::select_unpredictable(should_swap, v_b, v_a);
         let v_b_swap = hint::select_unpredictable(should_swap, v_a, v_b);
+        //@ std::hint::select_val_elim(should_swap, v_b, v_a);
+        //@ std::hint::select_val_elim(should_swap, v_a, v_b);
 
-        let v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
+        //@ assert *v_a |-> ?va_cur;
+        //@ let vb_cur = peek_second(t, a_pos, b_pos, va_cur, v_b, is_sw_order::<T, F>(f0), vb0);
+        /*@ if should_swap {} else {} @*/
+        let /*@~mut@*/ v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
+        /*@
+        if a_pos == b_pos {
+            // v_b_swap == v_a was just read into v_b_swap_tmp, so *v_a is points_to_(v_a, _)
+            to_u8s_(v_a);
+            close exists::<option<isize>>(some(0));
+        } else if !should_swap {
+            // v_a_swap == v_a, v_b_swap == v_b (read into v_b_swap_tmp)
+            open points_to(v_a, _);
+            to_u8s_(v_a);
+            close exists::<option<isize>>(some(0));
+        } else {
+            // v_a_swap == v_b != v_a, v_b_swap == v_a (read into v_b_swap_tmp)
+            open points_to(v_b, _);
+            to_u8s_(v_b);
+            to_u8s_(v_a);
+            close exists::<option<isize>>(none);
+        }
+        @*/
         ptr::copy(v_a_swap, v_a, 1);
+        /*@
+        if a_pos == b_pos {
+            from_u8s_(v_a);
+        } else if !should_swap {
+            from_u8s_(v_a);
+            close points_to(v_a, va_cur);
+        } else {
+            from_u8s_(v_b);
+            from_u8s_(v_a);
+            close points_to(v_a, vb_cur);
+        }
+        @*/
+        //@ let rtmp = precreate_ref(&v_b_swap_tmp);
+        //@ init_ref_readonly(rtmp, 1/2);
+        //@ points_to_to_array1(rtmp);
+        //@ points_to__to_array_1(v_b);
         ptr::copy_nonoverlapping(&*v_b_swap_tmp, v_b, 1);
+        //@ array1_to_points_to(rtmp);
+        //@ end_ref_readonly(rtmp);
+        //@ array1_to_points_to(v_b);
+        //@ let va1 = if should_swap && a_pos != b_pos { vb_cur } else { va_cur };
+        //@ let vb1 = if should_swap && a_pos != b_pos { va_cur } else { vb_cur };
+        //@ let res = restore_two(t, v_base, n, a_pos, b_pos, vs, va1, vb1);
+        /*@
+        if is_sw_order::<T, F>(f0) {
+            if a_pos == b_pos {
+                set_nth_same(vs, a_pos);
+                is_perm_refl(vs);
+            } else {
+                if should_swap {
+                    is_perm_swap_idx(vs, a_pos, b_pos);
+                } else {
+                    set_nth_same(vs, a_pos);
+                    set_nth_same(vs, b_pos);
+                    is_perm_refl(vs);
+                }
+            }
+        }
+        @*/
     }
 }
 
@@ -547,7 +1111,7 @@ unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, 
         // effectively a move, not a copy. Should a panic occur, or we have found
         // the correct insertion position, gap_guard ensures the element is moved
         // back into the array.
-        let tmp = ManuallyDrop::new(tail.read());
+        let /*@~mut@*/ tmp = ManuallyDrop::new(tail.read());
         let mut gap_guard = CopyOnDrop { src: &*tmp, dst: tail, len: 1 };
 
         loop {
@@ -601,13 +1165,204 @@ pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
     }
 }
 
+/*@
+lem lem_ptr_add_bool<T>(p: *T, c: bool)
+    req true;
+    ens p + (if c { 1 } else { 0 }) == std::hint::select_val(c, p + 1, p) &*&
+        p + (if !c { 1 } else { 0 }) == std::hint::select_val(c, p, p + 1);
+{
+    std::hint::select_val_elim(c, p + 1, p);
+    std::hint::select_val_elim(c, p, p + 1);
+    if c {} else {}
+}
+
+lem select_pair_own<T>(t: thread_id_t, c: bool, p0: *T, p1: *T)
+    req *p0 |-> ?v0 &*& <T>.own(t, v0) &*& *p1 |-> ?v1 &*& <T>.own(t, v1);
+    ens *(std::hint::select_val(c, p1, p0)) |-> std::hint::select_val(c, v1, v0) &*&
+        <T>.own(t, std::hint::select_val(c, v1, v0)) &*&
+        *(std::hint::select_val(c, p0, p1)) |-> std::hint::select_val(c, v0, v1) &*&
+        <T>.own(t, std::hint::select_val(c, v0, v1));
+{
+    std::hint::select_val_elim(c, p1, p0);
+    std::hint::select_val_elim(c, p0, p1);
+    std::hint::select_val_elim(c, v1, v0);
+    std::hint::select_val_elim(c, v0, v1);
+    if c {} else {}
+}
+
+lem select_pair_raw<T>(c: bool, p0: *T, p1: *T, v0: T, v1: T)
+    req *(std::hint::select_val(c, p1, p0)) |-> ?va &*& *(std::hint::select_val(c, p0, p1)) |-> ?vb &*&
+        (va != std::hint::select_val(c, v1, v0) || vb != std::hint::select_val(c, v0, v1) || true);
+    ens *p0 |-> ?r0 &*& *p1 |-> ?r1 &*&
+        (!(va == std::hint::select_val(c, v1, v0) && vb == std::hint::select_val(c, v0, v1)) || (r0 == v0 && r1 == v1));
+{
+    std::hint::select_val_elim(c, p1, p0);
+    std::hint::select_val_elim(c, p0, p1);
+    std::hint::select_val_elim(c, v1, v0);
+    std::hint::select_val_elim(c, v0, v1);
+    if c {} else {}
+}
+
+lem reorder4_own<T>(t: thread_id_t, c3: bool, c4: bool, a: *T, b: *T, c: *T, d: *T)
+    req *a |-> ?va &*& <T>.own(t, va) &*& *b |-> ?vb &*& <T>.own(t, vb) &*&
+        *c |-> ?vc &*& <T>.own(t, vc) &*& *d |-> ?vd &*& <T>.own(t, vd);
+    ens *(std::hint::select_val(c3, c, a)) |-> std::hint::select_val(c3, vc, va) &*&
+        <T>.own(t, std::hint::select_val(c3, vc, va)) &*&
+        *(std::hint::select_val(c4, b, d)) |-> std::hint::select_val(c4, vb, vd) &*&
+        <T>.own(t, std::hint::select_val(c4, vb, vd)) &*&
+        *(std::hint::select_val(c3, a, std::hint::select_val(c4, c, b))) |-> std::hint::select_val(c3, va, std::hint::select_val(c4, vc, vb)) &*&
+        <T>.own(t, std::hint::select_val(c3, va, std::hint::select_val(c4, vc, vb))) &*&
+        *(std::hint::select_val(c4, d, std::hint::select_val(c3, b, c))) |-> std::hint::select_val(c4, vd, std::hint::select_val(c3, vb, vc)) &*&
+        <T>.own(t, std::hint::select_val(c4, vd, std::hint::select_val(c3, vb, vc)));
+{
+    std::hint::select_val_elim(c3, c, a);
+    std::hint::select_val_elim(c3, vc, va);
+    std::hint::select_val_elim(c4, b, d);
+    std::hint::select_val_elim(c4, vb, vd);
+    std::hint::select_val_elim(c4, c, b);
+    std::hint::select_val_elim(c3, a, std::hint::select_val(c4, c, b));
+    std::hint::select_val_elim(c4, vc, vb);
+    std::hint::select_val_elim(c3, va, std::hint::select_val(c4, vc, vb));
+    std::hint::select_val_elim(c3, b, c);
+    std::hint::select_val_elim(c4, d, std::hint::select_val(c3, b, c));
+    std::hint::select_val_elim(c3, vb, vc);
+    std::hint::select_val_elim(c4, vd, std::hint::select_val(c3, vb, vc));
+    if c3 { if c4 {} else {} } else { if c4 {} else {} }
+}
+
+lem unreorder4_raw<T>(c3: bool, c4: bool, a: *T, b: *T, c: *T, d: *T, va: T, vb: T, vc: T, vd: T)
+    req *(std::hint::select_val(c3, c, a)) |-> ?v_min &*&
+        *(std::hint::select_val(c4, b, d)) |-> ?v_max &*&
+        *(std::hint::select_val(c3, a, std::hint::select_val(c4, c, b))) |-> ?v_ul &*&
+        *(std::hint::select_val(c4, d, std::hint::select_val(c3, b, c))) |-> ?v_ur;
+    ens *a |-> ?ra &*& *b |-> ?rb &*& *c |-> ?rc &*& *d |-> ?rd &*&
+        (!(v_min == std::hint::select_val(c3, vc, va) &&
+           v_max == std::hint::select_val(c4, vb, vd) &&
+           v_ul == std::hint::select_val(c3, va, std::hint::select_val(c4, vc, vb)) &&
+           v_ur == std::hint::select_val(c4, vd, std::hint::select_val(c3, vb, vc)))
+         || (ra == va && rb == vb && rc == vc && rd == vd));
+{
+    std::hint::select_val_elim(c3, c, a);
+    std::hint::select_val_elim(c4, b, d);
+    std::hint::select_val_elim(c4, c, b);
+    std::hint::select_val_elim(c3, a, std::hint::select_val(c4, c, b));
+    std::hint::select_val_elim(c3, b, c);
+    std::hint::select_val_elim(c4, d, std::hint::select_val(c3, b, c));
+    std::hint::select_val_elim(c3, vc, va);
+    std::hint::select_val_elim(c4, vb, vd);
+    std::hint::select_val_elim(c4, vc, vb);
+    std::hint::select_val_elim(c3, va, std::hint::select_val(c4, vc, vb));
+    std::hint::select_val_elim(c3, vb, vc);
+    std::hint::select_val_elim(c4, vd, std::hint::select_val(c3, vb, vc));
+    if c3 { if c4 {} else {} } else { if c4 {} else {} }
+}
+
+lem sort4_select_eq_out<T>(lt: rel_t, x0: T, x1: T, x2: T, x3: T)
+    req true;
+    ens [
+        std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+            std::hint::select_val(lt_of(lt, x3, x2), x3, x2),
+            std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+        std::hint::select_val(
+            lt_of(lt,
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                    std::hint::select_val(lt_of(lt, x3, x2), x2, x3),
+                    std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                        std::hint::select_val(lt_of(lt, x1, x0), x0, x1),
+                        std::hint::select_val(lt_of(lt, x3, x2), x3, x2))),
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                    std::hint::select_val(lt_of(lt, x1, x0), x1, x0),
+                    std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                        std::hint::select_val(lt_of(lt, x3, x2), x3, x2),
+                        std::hint::select_val(lt_of(lt, x1, x0), x0, x1)))),
+            std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                std::hint::select_val(lt_of(lt, x3, x2), x2, x3),
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                    std::hint::select_val(lt_of(lt, x1, x0), x0, x1),
+                    std::hint::select_val(lt_of(lt, x3, x2), x3, x2))),
+            std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                std::hint::select_val(lt_of(lt, x1, x0), x1, x0),
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                    std::hint::select_val(lt_of(lt, x3, x2), x3, x2),
+                    std::hint::select_val(lt_of(lt, x1, x0), x0, x1)))),
+        std::hint::select_val(
+            lt_of(lt,
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                    std::hint::select_val(lt_of(lt, x3, x2), x2, x3),
+                    std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                        std::hint::select_val(lt_of(lt, x1, x0), x0, x1),
+                        std::hint::select_val(lt_of(lt, x3, x2), x3, x2))),
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                    std::hint::select_val(lt_of(lt, x1, x0), x1, x0),
+                    std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                        std::hint::select_val(lt_of(lt, x3, x2), x3, x2),
+                        std::hint::select_val(lt_of(lt, x1, x0), x0, x1)))),
+            std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                std::hint::select_val(lt_of(lt, x1, x0), x1, x0),
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                    std::hint::select_val(lt_of(lt, x3, x2), x3, x2),
+                    std::hint::select_val(lt_of(lt, x1, x0), x0, x1))),
+            std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+                std::hint::select_val(lt_of(lt, x3, x2), x2, x3),
+                std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x3, x2), std::hint::select_val(lt_of(lt, x1, x0), x1, x0)),
+                    std::hint::select_val(lt_of(lt, x1, x0), x0, x1),
+                    std::hint::select_val(lt_of(lt, x3, x2), x3, x2)))),
+        std::hint::select_val(lt_of(lt, std::hint::select_val(lt_of(lt, x3, x2), x2, x3), std::hint::select_val(lt_of(lt, x1, x0), x0, x1)),
+            std::hint::select_val(lt_of(lt, x1, x0), x0, x1),
+            std::hint::select_val(lt_of(lt, x3, x2), x2, x3))
+    ] == sort4_out(lt, x0, x1, x2, x3);
+{
+    let c1 = lt_of(lt, x1, x0);
+    let c2 = lt_of(lt, x3, x2);
+    std::hint::select_val_elim(c1, x1, x0);
+    std::hint::select_val_elim(c1, x0, x1);
+    std::hint::select_val_elim(c2, x3, x2);
+    std::hint::select_val_elim(c2, x2, x3);
+    let a = std::hint::select_val(c1, x1, x0);
+    let b = std::hint::select_val(c1, x0, x1);
+    let c = std::hint::select_val(c2, x3, x2);
+    let d = std::hint::select_val(c2, x2, x3);
+    let c3 = lt_of(lt, c, a);
+    let c4 = lt_of(lt, d, b);
+    std::hint::select_val_elim(c3, c, a);
+    std::hint::select_val_elim(c4, b, d);
+    std::hint::select_val_elim(c4, c, b);
+    std::hint::select_val_elim(c3, a, std::hint::select_val(c4, c, b));
+    std::hint::select_val_elim(c3, b, c);
+    std::hint::select_val_elim(c4, d, std::hint::select_val(c3, b, c));
+    let ul = std::hint::select_val(c3, a, std::hint::select_val(c4, c, b));
+    let ur = std::hint::select_val(c4, d, std::hint::select_val(c3, b, c));
+    let c5 = lt_of(lt, ur, ul);
+    std::hint::select_val_elim(c5, ur, ul);
+    std::hint::select_val_elim(c5, ul, ur);
+}
+@*/
+
 /// SAFETY: The caller MUST guarantee that `v_base` is valid for 4 reads and
 /// `dst` is valid for 4 writes. The result will be stored in `dst[0..4]`.
 pub unsafe fn sort4_stable<T, F: FnMut(&T, &T) -> bool>(
     v_base: *const T,
     dst: *mut T,
     is_less: &mut F,
-) {
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    v_base[..4] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    dst[..4] |-> _ &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    v_base[..4] |-> ?vs_src &*&
+    dst[..4] |-> ?vs_dst &*& foreach(vs_dst, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    (!is_sw_order::<T, F>(f0) || (
+        is_sw_order::<T, F>(f1) && sw_lt::<T, F>(f1) == sw_lt::<T, F>(f0) &&
+        vs_src == vs &&
+        is_perm(vs_dst, vs) && is_sorted(sw_lt::<T, F>(f0), vs_dst)
+    ));
+@*/
+{
     // By limiting select to picking pointers, we are guaranteed good cmov code-gen
     // regardless of type T's size. Further this only does 5 instead of 6
     // comparisons compared to a stable transposition 4 element sorting-network,
@@ -616,13 +1371,51 @@ pub unsafe fn sort4_stable<T, F: FnMut(&T, &T) -> bool>(
     // SAFETY: all pointers have offset at most 3 from v_base and dst, and are
     // thus in-bounds by the precondition.
     unsafe {
+        /*@ {
+        produce_type_interp::<T>();
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        mul_mono_l(1, 4, std::mem::size_of::<T>());
+        mul_mono_l(2, 4, std::mem::size_of::<T>());
+        mul_mono_l(3, 4, std::mem::size_of::<T>());
+        open array(v_base, 4, vs);
+        open array(v_base + 1, 3, _);
+        open array(v_base + 2, 2, _);
+        open array(v_base + 3, 1, _);
+        open array(v_base + 4, 0, _);
+        open foreach(vs, own::<T>(t));
+        open foreach(_, own::<T>(t));
+        open foreach(_, own::<T>(t));
+        open foreach(_, own::<T>(t));
+        open foreach(_, own::<T>(t));
+        assert *v_base |-> ?x0 &*& *(v_base + 1) |-> ?x1 &*& *(v_base + 2) |-> ?x2 &*& *(v_base + 3) |-> ?x3;
+        open own::<T>(t)(x0);
+        open own::<T>(t)(x1);
+        open own::<T>(t)(x2);
+        open own::<T>(t)(x3);
+        } @*/
         // Stably create two pairs a <= b and c <= d.
-        let c1 = is_less(&*v_base.add(1), &*v_base);
-        let c2 = is_less(&*v_base.add(3), &*v_base.add(2));
+        //@ let r1_1 = precreate_ref(v_base + 1);
+        //@ let r1_0 = precreate_ref(v_base);
+        //@ let k1 = prep_cmp_distinct::<T, F>(t, f0, v_base + 1, v_base, r1_1, r1_0);
+        let c1 = call_is_less__VeriFast_wrapper(is_less, &*v_base.add(1), &*v_base);
+        //@ finish_cmp_distinct::<T, F>(k1, t, f0, v_base + 1, v_base, r1_1, r1_0, c1);
+        //@ assert *is_less |-> ?f_1;
+
+        //@ let r2_3 = precreate_ref(v_base + 3);
+        //@ let r2_2 = precreate_ref(v_base + 2);
+        //@ let k2 = prep_cmp_distinct::<T, F>(t, f_1, v_base + 3, v_base + 2, r2_3, r2_2);
+        let c2 = call_is_less__VeriFast_wrapper(is_less, &*v_base.add(3), &*v_base.add(2));
+        //@ finish_cmp_distinct::<T, F>(k2, t, f_1, v_base + 3, v_base + 2, r2_3, r2_2, c2);
+        //@ assert *is_less |-> ?f_2;
+
         let a = v_base.add(c1 as usize);
         let b = v_base.add(!c1 as usize);
         let c = v_base.add(2 + c2 as usize);
         let d = v_base.add(2 + (!c2 as usize));
+        //@ lem_ptr_add_bool(v_base, c1);
+        //@ lem_ptr_add_bool(v_base + 2, c2);
+        //@ select_pair_own(t, c1, v_base, v_base + 1);
+        //@ select_pair_own(t, c2, v_base + 2, v_base + 3);
 
         // Compare (a, c) and (b, d) to identify max/min. We're left with two
         // unknown elements, but because we are a stable sort we must know which
@@ -632,22 +1425,108 @@ pub unsafe fn sort4_stable<T, F: FnMut(&T, &T) -> bool>(
         //  0,  1 |  a   b    c         d
         //  1,  0 |  c   d    a         b
         //  1,  1 |  c   b    a         d
-        let c3 = is_less(&*c, &*a);
-        let c4 = is_less(&*d, &*b);
+        //@ let r3_c = precreate_ref(c);
+        //@ let r3_a = precreate_ref(a);
+        //@ let k3 = prep_cmp_distinct::<T, F>(t, f_2, c, a, r3_c, r3_a);
+        let c3 = call_is_less__VeriFast_wrapper(is_less, &*c, &*a);
+        //@ finish_cmp_distinct::<T, F>(k3, t, f_2, c, a, r3_c, r3_a, c3);
+        //@ assert *is_less |-> ?f_3;
+
+        //@ let r4_d = precreate_ref(d);
+        //@ let r4_b = precreate_ref(b);
+        //@ let k4 = prep_cmp_distinct::<T, F>(t, f_3, d, b, r4_d, r4_b);
+        let c4 = call_is_less__VeriFast_wrapper(is_less, &*d, &*b);
+        //@ finish_cmp_distinct::<T, F>(k4, t, f_3, d, b, r4_d, r4_b, c4);
+        //@ assert *is_less |-> ?f_4;
+
         let min = hint::select_unpredictable(c3, c, a);
         let max = hint::select_unpredictable(c4, b, d);
         let unknown_left = hint::select_unpredictable(c3, a, hint::select_unpredictable(c4, c, b));
         let unknown_right = hint::select_unpredictable(c4, d, hint::select_unpredictable(c3, b, c));
+        //@ reorder4_own(t, c3, c4, a, b, c, d);
 
         // Sort the last two unknown elements.
-        let c5 = is_less(&*unknown_right, &*unknown_left);
+        //@ let r5_ur = precreate_ref(unknown_right);
+        //@ let r5_ul = precreate_ref(unknown_left);
+        //@ let k5 = prep_cmp_distinct::<T, F>(t, f_4, unknown_right, unknown_left, r5_ur, r5_ul);
+        let c5 = call_is_less__VeriFast_wrapper(is_less, &*unknown_right, &*unknown_left);
+        //@ finish_cmp_distinct::<T, F>(k5, t, f_4, unknown_right, unknown_left, r5_ur, r5_ul, c5);
+
         let lo = hint::select_unpredictable(c5, unknown_right, unknown_left);
         let hi = hint::select_unpredictable(c5, unknown_left, unknown_right);
+        //@ select_pair_own(t, c5, unknown_left, unknown_right);
 
+        /*@ {
+        open array_(dst, 4, _);
+        open array_(dst + 1, 3, _);
+        open array_(dst + 2, 2, _);
+        open array_(dst + 3, 1, _);
+        open array_(dst + 4, 0, _);
+        points_to_to_array1(min);
+        points_to__to_array_1(dst);
+        } @*/
         ptr::copy_nonoverlapping(min, dst, 1);
+        /*@ {
+        array1_to_points_to(min);
+        array1_to_points_to(dst);
+        points_to_to_array1(lo);
+        points_to__to_array_1(dst + 1);
+        } @*/
         ptr::copy_nonoverlapping(lo, dst.add(1), 1);
+        /*@ {
+        array1_to_points_to(lo);
+        array1_to_points_to(dst + 1);
+        points_to_to_array1(hi);
+        points_to__to_array_1(dst + 2);
+        } @*/
         ptr::copy_nonoverlapping(hi, dst.add(2), 1);
+        /*@ {
+        array1_to_points_to(hi);
+        array1_to_points_to(dst + 2);
+        points_to_to_array1(max);
+        points_to__to_array_1(dst + 3);
+        } @*/
         ptr::copy_nonoverlapping(max, dst.add(3), 1);
+        /*@ {
+        array1_to_points_to(max);
+        array1_to_points_to(dst + 3);
+        assert *dst |-> ?v_min &*& *(dst + 1) |-> ?v_lo &*& *(dst + 2) |-> ?v_hi &*& *(dst + 3) |-> ?v_max;
+        close array(dst + 4, 0, nil);
+        close array(dst + 3, 1, [v_max]);
+        close array(dst + 2, 2, [v_hi, v_max]);
+        close array(dst + 1, 3, [v_lo, v_hi, v_max]);
+        close array(dst, 4, [v_min, v_lo, v_hi, v_max]);
+        close own::<T>(t)(v_max);
+        close own::<T>(t)(v_hi);
+        close own::<T>(t)(v_lo);
+        close own::<T>(t)(v_min);
+        close foreach(nil, own::<T>(t));
+        close foreach([v_max], own::<T>(t));
+        close foreach([v_hi, v_max], own::<T>(t));
+        close foreach([v_lo, v_hi, v_max], own::<T>(t));
+        close foreach([v_min, v_lo, v_hi, v_max], own::<T>(t));
+        let va_ = std::hint::select_val(c1, nth(1, vs), nth(0, vs));
+        let vb_ = std::hint::select_val(c1, nth(0, vs), nth(1, vs));
+        let vc_ = std::hint::select_val(c2, nth(3, vs), nth(2, vs));
+        let vd_ = std::hint::select_val(c2, nth(2, vs), nth(3, vs));
+        let vul_ = std::hint::select_val(c3, va_, std::hint::select_val(c4, vc_, vb_));
+        let vur_ = std::hint::select_val(c4, vd_, std::hint::select_val(c3, vb_, vc_));
+        select_pair_raw(c5, unknown_left, unknown_right, vul_, vur_);
+        unreorder4_raw(c3, c4, a, b, c, d, va_, vb_, vc_, vd_);
+        select_pair_raw(c1, v_base, v_base + 1, nth(0, vs), nth(1, vs));
+        select_pair_raw(c2, v_base + 2, v_base + 3, nth(2, vs), nth(3, vs));
+        close array(v_base + 4, 0, nil);
+        close array(v_base + 3, 1, _);
+        close array(v_base + 2, 2, _);
+        close array(v_base + 1, 3, _);
+        close array(v_base, 4, _);
+        if is_sw_order::<T, F>(f0) {
+            is_sw_order_implies_swo::<T, F>(f0);
+            sort4_select_eq_out(sw_lt::<T, F>(f0), nth(0, vs), nth(1, vs), nth(2, vs), nth(3, vs));
+            sort4_correct(sw_lt::<T, F>(f0), nth(0, vs), nth(1, vs), nth(2, vs), nth(3, vs));
+        }
+        leak type_interp::<T>();
+        } @*/
     }
 }
 
@@ -855,7 +1734,11 @@ fn panic_on_ord_violation() -> ! {
 }
 
 #[must_use]
-pub(crate) const fn has_efficient_in_place_swap<T>() -> bool {
+pub(crate) const fn has_efficient_in_place_swap<T>() -> bool
+//@ req true;
+//@ ens result == (std::mem::size_of::<T>() <= 8);
+//@ on_unwind_ens false;
+{
     // Heuristic that holds true on all tested 64-bit capable architectures.
     size_of::<T>() <= 8 // size_of::<u64>()
 }
