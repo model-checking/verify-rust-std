@@ -24,6 +24,18 @@
 //! waits until the process terminates, while [`spawn`] will return a [`Child`]
 //! that represents the spawned child process.
 //!
+//! Spawning a command may return an error if:
+//! - The command does not exist, or is not in the platform-specific PATH search list.
+//! - A platform-specific limit on memory, number of processes, or number of threads is reached.
+//! - The current process doesn't have enough permissions to spawn the command.
+//! - A dynamic library required by the command could not be found.
+//!
+//! This list is not exhaustive. Other errors may occur depending on the platform.
+//!
+//! Note that the function will error only while attempting to spawn the child. If the child is
+//! successfully spawned, any error that happens afterwards will be reported through
+//! its [`ExitStatus`].
+//!
 //! # Handling I/O
 //!
 //! The [`stdout`], [`stdin`], and [`stderr`] of a child process can be
@@ -161,6 +173,8 @@
     ))
 ))]
 mod tests;
+
+use core::intrinsics;
 
 use crate::ffi::OsStr;
 use crate::io::prelude::*;
@@ -2630,11 +2644,15 @@ pub fn exit(code: i32) -> ! {
 ///
 /// [panic hook]: crate::panic::set_hook
 #[stable(feature = "process_abort", since = "1.17.0")]
+#[rustc_const_unstable(feature = "const_abort", issue = "166193")]
 #[cold]
 #[cfg_attr(not(test), rustc_diagnostic_item = "process_abort")]
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
-pub fn abort() -> ! {
-    crate::sys::abort_internal();
+pub const fn abort() -> ! {
+    // Some code uses `abort` as a non-unwinding alternative to `panic`. That
+    // should work in const, but `sys` code invokes native host functions. So we
+    // invoke `intrinsics::crash` instead to safely hard-abort execution.
+    intrinsics::const_eval_select((), crash, crate::sys::abort_internal)
 }
 
 #[doc(inline)]
