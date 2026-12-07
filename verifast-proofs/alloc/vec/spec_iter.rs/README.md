@@ -35,11 +35,14 @@ allocators `A, A1, A2: Allocator`**:
 
 - **Zero duplicated upstream modules & verbatim pinning:** `original/{spec_extend,spec_from_iter,spec_from_iter_nested}.rs`
   are byte-for-byte identical to `library/alloc/src/vec/{spec_extend,spec_from_iter,spec_from_iter_nested}.rs`
-  (enforced by `diff` in `verify.sh`), and `original/lib.rs`'s `Vec::{append_elements,
-  append_elements_unreserved, extend_desugared}` are mechanically pinned verbatim via
-  `diff -u` against `library/alloc/src/vec/mod.rs` in `verify.sh`. `into_iter.rs` and
-  `raw_vec.rs` are staged at verification time from `../into_iter.rs/` and accepted Ch. 19
-  `../../raw_vec/mod.rs/` using zero-fuzz (`patch -F 0`) patches.
+  (enforced by `diff` in `verify.sh`), and 8 of the 14 non-stub `Vec` methods in `original/lib.rs`
+  (`new`, `new_in`, `with_capacity_in`, `capacity`, `reserve`, `append_elements`,
+  `append_elements_unreserved`, `extend_desugared`) are mechanically pinned verbatim via
+  `diff -u` against `library/alloc/src/vec/mod.rs` in `verify.sh` (the remaining 6 tiny
+  accessors `with_capacity`, `from_parts`, `from_parts_in`, `as_mut_ptr`, `set_len`, `len`
+  differ only by omitting `ub_checks::assert_unsafe_precondition!` or comments/constness). `into_iter.rs`
+  and `raw_vec.rs` are staged at verification time from `../into_iter.rs/` and accepted
+  Ch. 19 `../../raw_vec/mod.rs/` using zero-fuzz (`patch -F 0`) patches.
 - **Byte-preserving `RawVec::reserve` (`raw_vec_reserve.patch` + `raw_vec_with_directives.patch`):**
   Extends accepted Ch. 19 `raw_vec.rs` with verified specs for `RawVec::reserve` ->
   `RawVecInner::reserve` -> `do_reserve_and_handle` -> `grow_amortized` -> `finish_grow`
@@ -77,17 +80,18 @@ allocators `A, A1, A2: Allocator`**:
 |---|---|---|
 | `Allocator::grow` prefix-byte preservation (`assume(take(capacity0 * elem_layout.size(), new_bs) == bs0)`) | `raw_vec_reserve.patch` (`finish_grow`) | Documented postcondition of `core::alloc::Allocator::grow` (`library/core/src/alloc/mod.rs`: old bytes `[0..min(old, new))` are preserved); absent from VeriFast 26.10's `std/lib.rsspec` `Allocator::grow` spec |
 | `std_ext.rsspec`: `usize::saturating_add`, `core::intrinsics::assume` | `std_ext.rsspec` | Standard library items absent from VeriFast 26.10's `std/lib.rsspec` (exact equivalents of `checked_add` and `core::hint::assert_unchecked`) |
-| `trivial_clone_ext.rsspec`: `trivial_clone_slice_open` / `trivial_clone_slice_close` | `trivial_clone_ext.rsspec` | RustBelt semantic witness for `unsafe trait core::clone::TrivialClone` (`library/core/src/clone.rs:269-271`: bitwise copying a `&'a T` yields an owned `T`), analogous to VeriFast's built-in `Send::send` / `Sync::sync` axioms |
+| `trivial_clone_ext.rsspec`: `trivial_clone_slice_open` / `trivial_clone_slice_close` | `trivial_clone_ext.rsspec` | RustBelt semantic witness for `unsafe trait core::clone::TrivialClone` (`library/core/src/clone.rs:269-271`: bitwise copying a `&'a T` yields an owned `T`), analogous to VeriFast's built-in `Send::send` / `Sync::sync` axioms; note the lemma itself does not carry a `T: TrivialClone` trait predicate (VeriFast 26.10 lacks trait-bound predicates in `.rsspec`) and is invoked exclusively inside `impl<'a, T: 'a + TrivialClone, A: Allocator> SpecExtend<&'a T, slice::Iter<'a, T>>` (`verified/spec_extend.rs`) |
 | `assume(lft_of_type::<Global>() == 'static)` | `verified/spec_from_iter.rs`, `verified/spec_from_iter_nested.rs` | `Global` is a zero-sized `'static` struct (no lifetime parameters) |
 | `Vec_send`, `Vec_sync`, `Vec_own_mono` (`is_Send`/`is_Sync`/subtype layout) & `Vec_share_full` (`lifetime_inclusion(k, lft_of_type::<A>())`) | `verified/lib.rs` | Standard VeriFast RustBelt container type obligations (matching upstream VeriFast `Vec` proof and `into_iter.rs`) |
-| 1-line `*_VeriFast_wrapper` helpers (inlined by `refinement-checker`): `iter_size_hint_lower`, `spec_extend_call`, `spec_from_iter_nested_call`, `nonnull_ne`, `into_iter_len`, `into_iter_len_md`, `vec_spec_extend_into_iter`, `slice_iter_as_slice`, `into_iter_as_slice_raw` | `verified/{lib,spec_extend,spec_from_iter}.rs` | Bridge `core` primitives absent from `std/lib.rsspec` or `fn_specializer` trait dispatch on specless local specialization traits; note `iter_next__VeriFast_wrapper` and `into_iter_md_{ptr,buf,cap}__VeriFast_wrapper` are fully verified without `assume_correct` |
+| 1-line `*_VeriFast_wrapper` helpers (inlined by `refinement-checker`): `iter_size_hint_lower`, `spec_extend_call`, `spec_from_iter_nested_call`, `nonnull_ne`, `into_iter_len`, `into_iter_len_md` (precondition constrains `len` uniquely from `md.ptr`/`md.end`), `vec_spec_extend_into_iter`, `slice_iter_as_slice`, `into_iter_as_slice_raw` | `verified/{lib,spec_extend,spec_from_iter}.rs` | Bridge `core` primitives absent from `std/lib.rsspec` or `fn_specializer` trait dispatch on specless local specialization traits; note `iter_next__VeriFast_wrapper` and `into_iter_md_{ptr,buf,cap}__VeriFast_wrapper` are fully verified without `assume_correct` |
 
 ## Caveats
 
 1. **VeriFast flags:** Verified with `-skip_specless_fns -ignore_unwind_paths -allow_assume`.
    Non-target methods (`TrustedLen` specializations, `SpecExtend<&'a T, I>` default) and
-   unwind paths are skipped in VeriFast; `TrustedLen` is outside Challenge 24's target list
-   and unwind safety is covered in the companion Kani suite (`verify_iter_spec.rs`).
+   unwind paths are skipped in VeriFast; `TrustedLen` is outside Challenge 24's target list,
+   and neither VeriFast (`-ignore_unwind_paths`) nor Kani (`-C panic=abort`) verifies
+   panic/unwind safety.
 2. **Debug-only `ub_checks::assert_unsafe_precondition!`:** Omitted from harness
    `Vec::{from_parts_in, set_len}` in `lib.rs` (matching `extract_if.rs/verified/lib.rs:463-468`),
    since VeriFast 26.10's `ub_checks() == false` axiom triggers dead-code errors inside

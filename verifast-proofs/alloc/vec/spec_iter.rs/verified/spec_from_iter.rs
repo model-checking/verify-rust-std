@@ -263,7 +263,16 @@ unsafe fn into_iter_len__VeriFast_wrapper<T>(it: &IntoIter<T>) -> usize
 }
 
 unsafe fn into_iter_len_md__VeriFast_wrapper<T>(it: &ManuallyDrop<IntoIter<T>>) -> usize
-//@ req [?f](*it |-> ?md) &*& exists::<usize>(?len);
+/*@
+req [?f](*it |-> ?md) &*& exists::<usize>(?len) &*&
+    if std::mem::size_of::<T>() == 0 {
+        len == std::num::wrapping_sub_usize(md.end as usize, md.ptr.as_ptr() as usize)
+    } else {
+        md.ptr.as_ptr() + len == md.end &*&
+        pointer_within_limits(md.end) == true &*&
+        len * std::mem::size_of::<T>() <= isize::MAX
+    };
+@*/
 //@ ens [f](*it |-> md) &*& result == len;
 //@ assume_correct
 {

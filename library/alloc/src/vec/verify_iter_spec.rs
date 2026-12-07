@@ -931,15 +931,6 @@ fn any_into_iter_live_in<T: Shape, A: crate::alloc::Allocator>(
     any_into_iter_opt(max_bytes, may_advance, alloc, false, true)
 }
 
-fn any_into_iter_uninit_in_mode<T: Shape, A: crate::alloc::Allocator>(
-    max_bytes: usize,
-    may_advance: bool,
-    alloc: A,
-    use_up_to: bool,
-) -> (IntoIter<T, A>, usize) {
-    any_into_iter_opt(max_bytes, may_advance, alloc, use_up_to, false)
-}
-
 /// `SpecExtend<T, IntoIter<T, A2>>::spec_extend`: appends all remaining elements
 /// in order across distinct allocators (`Vec<T, Global>` extended from
 /// `IntoIter<T, TrackAlloc>`), keeps `len <= capacity`, verifies exact source
@@ -968,7 +959,7 @@ fn spec_extend_into_iter<T: Shape, M: ExtendMode>(budget: usize) {
     if M::CHECK_CONTENTS && !T::IS_ZST {
         if check_dst {
             if old_len > 0 {
-                // SAFETY: `i < old_len <= old_cap`; typed write leaves padding uninit.
+                // SAFETY: `i < old_len <= old_cap`; `mark` writes non-padding fields of slot `i`.
                 unsafe { mark(dst.as_mut_ptr().add(i), tag) };
             }
         } else if count > 0 {
@@ -1348,12 +1339,12 @@ fn reset_extend_trace() {
     }
 }
 
-/// Modular verification stub for `Vec::extend_desugared` (a Challenge 23
-/// function outside Ch. 24's 22-function scope). Verifies every handoff
-/// precondition established by `SpecFromIterNested::from_iter` (`self.len() == 1`,
-/// `self.capacity() >= 1`) so `SpecFromIterNested::from_iter` itself is verified
-/// completely unbounded for arbitrary remaining iterator counts (`0..=usize::MAX`)
-/// and arbitrary `size_hint` lower bounds (`0..=usize::MAX`).
+/// Precondition-checking no-op harness stub for `Vec::extend_desugared` (NOT an
+/// output-matching refinement). Checks the handoff preconditions established by
+/// `SpecFromIterNested::from_iter` (`self.len() == 1`, `self.capacity() >= 1`)
+/// for symbolic remaining iterator counts (`0..=usize::MAX`) and `size_hint`
+/// lower bounds (`0..=usize::MAX`). Unbounded verification of the real
+/// `Vec::extend_desugared` loop relies on VeriFast (`verifast-proofs/alloc/vec/spec_iter.rs/`).
 impl<T, A: crate::alloc::Allocator> Vec<T, A> {
     fn extend_desugared_symbolic_stub<I: Iterator<Item = T>>(&mut self, iterator: I) {
         assert!(self.len() == 1);
@@ -1394,13 +1385,13 @@ impl<T: Shape> Iterator for SymbolicIter<T> {
     }
 }
 
-/// Unbounded modular verification of `SpecFromIterNested::from_iter` (default
-/// impl) for arbitrary remaining count `rem: 0..=usize::MAX` and arbitrary
-/// `size_hint` lower bound up to CBMC's object bound (`MAX_ALLOCATION_BYTES`
-/// for non-ZST, `usize::MAX` for ZST). Stubs only `Vec::extend_desugared`
-/// (Challenge 23), while verifying 100% of `SpecFromIterNested::from_iter`
-/// including `ptr::write`, `set_len(1)`, capacity computation, and
-/// `SpecExtend::spec_extend` dispatch.
+/// Symbolic-length Kani verification of `SpecFromIterNested::from_iter` (default
+/// impl) modulo the no-op `Vec::extend_desugared_symbolic_stub`: verifies the
+/// unrolled first iteration (`with_capacity`, `ptr::write`, `set_len(1)`) and
+/// `SpecExtend::spec_extend` handoff for symbolic `rem: 0..=usize::MAX` and
+/// `size_hint` lower bound up to CBMC's object bound (`MAX_ALLOCATION_BYTES` for
+/// non-ZST, `usize::MAX` for ZST). Unbounded verification of the real
+/// `Vec::extend_desugared` loop itself is provided by VeriFast (`spec_iter.rs`).
 fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>() {
     let tag1 = T::any_byte();
     let rem: usize = kani::any();
@@ -1495,11 +1486,12 @@ gen_harnesses! { check_from_iter_nested_unbounded_safety:
     check_from_iter_nested_unbounded_large => LargeElem,
 }
 
-/// Unbounded verification of the default `<Vec<T> as SpecFromIter<T, I>>::from_iter`
-/// impl (`spec_from_iter.rs:28-35`, delegating to `SpecFromIterNested::from_iter`)
-/// across all five Issue #734 Option A axes. The unstubbed real `extend_desugared`
-/// loop is additionally verified unbounded and polymorphic in
-/// `verifast-proofs/alloc/vec/spec_iter.rs/`.
+/// Symbolic-length Kani verification of the default
+/// `<Vec<T> as SpecFromIter<T, I>>::from_iter` impl (`spec_from_iter.rs:28-35`,
+/// delegating to `SpecFromIterNested::from_iter`) modulo the no-op
+/// `Vec::extend_desugared_symbolic_stub` across all five Issue #734 Option A
+/// axes. Unbounded verification of the unstubbed real `extend_desugared` loop
+/// relies on VeriFast (`verifast-proofs/alloc/vec/spec_iter.rs/`).
 fn check_from_iter_default_unbounded_mode<T: Shape, M: ExtendMode>() {
     let tag1 = T::any_byte();
     let rem: usize = kani::any();
@@ -1792,7 +1784,7 @@ fn check_from_iter_nested_tail_step_mode<T: Shape, M: ExtendMode>(budget: usize,
     let (len, cap) = (v.len(), v.capacity());
     let j = if len > 0 { pick(len - 1) } else { 0 };
     if M::CHECK_CONTENTS && !T::IS_ZST && len > 0 {
-        // SAFETY: `j < len <= cap`; typed `mark` resets padding bytes to genuinely uninit.
+        // SAFETY: `j < len <= cap`; `mark` writes non-padding fields of slot `j`.
         unsafe { mark(v.as_mut_ptr().add(j), prefix_fill) };
     }
     let lower: usize = pick(usize::MAX);
@@ -2390,7 +2382,7 @@ fn spec_extend_slice_iter<T: Shape + core::clone::TrivialClone, M: ExtendMode>(b
     if M::CHECK_CONTENTS && !T::IS_ZST {
         if check_dst {
             if old_len > 0 {
-                // SAFETY: `i < old_len <= old_cap`; typed write leaves padding uninit.
+                // SAFETY: `i < old_len <= old_cap`; `mark` writes non-padding fields of slot `i`.
                 unsafe { mark(dst.as_mut_ptr().add(i), tag) };
             }
         } else if count > 0 {
@@ -2507,23 +2499,25 @@ fn reset_drop_trace() {
     }
 }
 
-/// Modular verification summary for `core::ptr::drop_in_place::<[E]>`.
+/// Modular Kani stub for `core::ptr::drop_in_place::<[E]>`.
 ///
 /// The compiler synthesizes an unannotatable loop inside the drop glue for `[E]`
-/// (`kani#5174`). Because `DropTracker`, `DropTracker8`, `DropZst`, and
-/// `DropNiche` only increment `DROPS` without mutating `self` or panicking,
-/// checking slice metadata (`ptr::metadata` — zero `transmute_unchecked`), full
-/// slice read/write validity, element alignment, exact byte length, and a typed
-/// symbolic element validity check plus `DROPS += count` is an exact sound
-/// summary for arbitrary slice lengths.
+/// (`kani#5174`). This stub checks slice metadata (`ptr::metadata`), slice
+/// read/write validity, element alignment, exact byte length, and a symbolic
+/// element validity check, then records `DROPS += count`. Note that for
+/// `ConsumingDrop` (whose real `Drop::drop` mutates `self.0` locally without
+/// incrementing `DROPS`), `DROPS += count` tracks the dropped slice count rather
+/// than replicating `self.0.wrapping_add(1)`.
 ///
 /// If a non-slice thin pointer (e.g., `ManuallyDrop::drop(&mut self.alloc)` on
-/// a non-`Drop` allocator) ever hits this stub, it is verified writable and
-/// asserted `!mem::needs_drop::<T>()` without touching slice metadata; any
+/// a non-`Drop` allocator) hits this stub, it asserts `can_write(to_drop)` and
+/// `!mem::needs_drop::<T>()` and returns without invoking drop glue; any
 /// unexpected `Drop` thin pointer fails verification immediately.
 ///
-/// See `mod bounded_evidence` below for unstubbed verification against the real
-/// compiler-synthesized drop glue on bounded lengths.
+/// Kani compares this stub against real compiler-synthesized `drop_in_place`
+/// only for `LEN <= 4` (`mod stub_checks` and `mod bounded_evidence`);
+/// unbounded `Drop`-type element drops rely on VeriFast
+/// (`verifast-proofs/alloc/vec/into_iter.rs/`).
 unsafe fn drop_slice_summary<E: Shape, T: ?Sized>(to_drop: *mut T) {
     if mem::size_of::<<T as ptr::Pointee>::Metadata>() == 0 {
         // Thin pointer (e.g. `ManuallyDrop::drop(&mut self.alloc)` on a non-`Drop`
@@ -3104,10 +3098,11 @@ fn check_into_iter_fold<T: Shape>() {
         // `CAR size` failure; `check_into_iter_fold_consuming_drop` below runs a
         // consuming `drop(x)` callback with a non-static `Drop` type (`ConsumingDrop`).
         // Note: CBMC's loop-contract havoc does not preserve pre-loop symbolic
-        // `write_bytes` contents through `arith_offset` reads (and contracted
+        // `write_bytes` byte values across `arith_offset` reads (causing
+        // `-Z valid-value-checks` false positives on niche types inside contracted
+        // loops; triaged separately without loop contracts) and contracted
         // non-ZST loops currently hit Kani's `mem_init` ghost-tracker limit under
-        // `-Z uninit-checks`); live-only `[adv..len]` initialization preserves
-        // valid element values for `-Z valid-value-checks`.
+        // `-Z uninit-checks`.
         mem::forget(x);
         acc.wrapping_add(1)
     });
@@ -3230,7 +3225,8 @@ fn check_into_iter_try_fold<T: Shape>() {
 }
 
 /// `IntoIter::try_fold` for `Drop` shapes (`DropTracker`, `DropNiche`) paired
-/// with the exact slice drop summary stub: calls real `drop(it)` on BOTH
+/// with the `drop_slice_summary` stub (checked against real `drop_in_place`
+/// only for `LEN <= 4` in `mod stub_checks`): calls real `drop(it)` on BOTH
 /// `Continue` (0 remaining drops) and `Break` (`rem` remaining drops at exact
 /// `(rem_ptr, rem)`), plus `StatefulAlloc` deallocation + tag verification.
 fn check_into_iter_try_fold_drop_stubbed<T: Shape>() {
@@ -3360,8 +3356,10 @@ impl Shape for ConsumingDrop {
 }
 
 unsafe fn drop_consuming_slice_stub<T: ?Sized>(to_drop: *mut T) {
-    // SAFETY: Exact sound summary for `drop_in_place::<[ConsumingDrop]>` (mirrors
-    // `drop_tracker_slice_stub`; thin-pointer targets dispatch to real drop glue).
+    // SAFETY: Delegates to `drop_slice_summary::<ConsumingDrop, T>` (asserts
+    // `!needs_drop` for thin pointers and checks slice validity + increments
+    // `DROPS` for `*mut [ConsumingDrop]`; real `drop_in_place` is checked in
+    // `mod stub_checks` only for `LEN <= 4`).
     unsafe { drop_slice_summary::<ConsumingDrop, T>(to_drop) };
 }
 
@@ -3533,13 +3531,16 @@ impl ChunkSpec for ChunkZero {
 ///
 /// Instantiated across `N in {0, 1, 2, 3, 4, 5, 8, 16}` (zero-size, singleton,
 /// smallest multi-element power-of-two, odd non-power-of-two, and multi-word
-/// power-of-two chunks) and all five Issue #734 Option A axes (including
-/// `LargeElem > 1 KiB`). Uses zero `write_bytes`: in `FullContents` mode only
-/// touched slots `0..min(len, N + 1)` are initialized field-wise via
-/// `Shape::init_uninit_slot`; in `SafetyOnly` mode (`LargeElem` `N >= 1` and
-/// large-chunk `OverAligned` `N >= 5`) full memory safety, bounds, alignment,
-/// pointer advancement, length, and drop behavior are verified without
-/// bit-blasting multi-kilobyte symbolic-offset array readbacks in SAT.
+/// power-of-two chunks) and all five Issue #734 Option A axes (`LargeElem`
+/// instantiated at `N = 0` only due to CBMC `[MaybeUninit<T>; N]` stack-array
+/// byte-width scaling). Every slot touched by `next_chunk` is validly
+/// initialized before calling `next_chunk::<N>()` (in `FullContents`, field-wise
+/// `Shape::init_uninit_slot` over `0..min(len, N + 1)` with zero `write_bytes`;
+/// in `SafetyOnly`, `write_bytes` over the exact touched prefix
+/// `0..min(len, N)` — at most `N * size_of::<T>()` bytes — avoiding both
+/// symbolic-length `memset` blowup and chained symbolic-offset array updates),
+/// so `copy_nonoverlapping`, `raw_ary.transpose().assume_init()`, and
+/// `Drop::drop` never read uninitialized memory.
 ///
 /// For `size_of::<T>() > 1`, `Err(rem)` checks memory safety, length, and drop
 /// count but skips reading back copied bytes from `rem`: CBMC's `memcpy` model
@@ -3550,19 +3551,42 @@ fn check_into_iter_next_chunk_n<T: Shape, C: ChunkSpec, M: ExtendMode, const N: 
     use_up_to: bool,
 ) {
     let (fill, first, last) = markers_for::<T>();
+    // Allocate uninitialized backing storage (zero symbolic-length `write_bytes`)
+    // and initialize every slot accessed by `next_chunk` (`0..min(len, N)` via
+    // bounded `write_bytes` in `SafetyOnly`; `0..min(len, N + 1)` field-wise via
+    // `Shape::init_uninit_slot` in `FullContents`).
     let (mut it, len) =
-        any_into_iter_uninit_in_mode::<T, Global>(MAX_ALLOCATION_BYTES, true, Global, use_up_to);
+        any_into_iter_opt::<T, Global>(MAX_ALLOCATION_BYTES, true, Global, use_up_to, false);
     let k_ok: usize =
         if M::CHECK_CONTENTS && N > 0 { kani::any_where(|&k: &usize| k < N) } else { 0 };
     let use_simple_tags = mem::size_of::<T>() > 8 || N > 4;
-    if M::CHECK_CONTENTS && !T::IS_ZST && len > 0 {
+    if !M::CHECK_CONTENTS && !T::IS_ZST && N > 0 && len > 0 {
+        let init_count = cmp::min(len, N);
+        let fill_byte = if let Some(b) = T::FIXED_FILL {
+            b
+        } else if T::ALLOW_ZERO {
+            0u8
+        } else {
+            1u8
+        };
+        // SAFETY: `init_count <= len == it.len()` and `init_count <= N`, so
+        // `init_count * size_of::<T>()` bytes starting at `it.ptr` lie inside
+        // the live allocation and `fill_byte` is a valid bit pattern for `T`.
+        unsafe {
+            core::intrinsics::write_bytes(
+                it.ptr.as_ptr().cast::<u8>(),
+                fill_byte,
+                init_count * mem::size_of::<T>(),
+            );
+        }
+    } else if M::CHECK_CONTENTS && !T::IS_ZST && len > 0 {
         // Initialize every slot touched by `next_chunk` (`0..min(len, N + 1)`, at most `N + 1`
         // constant iterations) field-wise via `Shape::init_uninit_slot` so
-        // `raw_ary.transpose().assume_init()` and `Err(rem)` element drops never
-        // materialize uninitialized niche/padded values while keeping all padding bytes
-        // and untouched tail slots genuinely uninitialized (zero `write_bytes`).
-        // For `size_of > 8` or `N > 4`, use a single symbolic `fill` across all
-        // `0..min(len, N + 1)` slots (zero per-slot symbolic ITEs).
+        // `copy_nonoverlapping`, `raw_ary.transpose().assume_init()`, and
+        // `Drop::drop` never read or materialize uninitialized memory while keeping
+        // all padding bytes and untouched tail slots genuinely uninitialized (zero
+        // `write_bytes`). For `size_of > 8` or `N > 4`, use a single symbolic
+        // `fill` (zero per-slot symbolic ITEs).
         let mut init_i = 0;
         while init_i <= N && init_i < len {
             let tag = if use_simple_tags {
@@ -4230,9 +4254,10 @@ mod stub_checks {
         // exact handoff preconditions (`len == 1`, `cap >= 1`, valid element at slot 0).
         let make_vec = || {
             let mut v = Vec::<T>::with_capacity(if T::IS_ZST { 0 } else { cap });
-            // SAFETY: `v.capacity() >= 1`.
+            // SAFETY: `v.capacity() >= 1`; always initialize slot 0 before `set_len(1)`
+            // so even `SafetyOnly` (`LargeElem`) never exposes uninitialized memory.
             unsafe {
-                if M::CHECK_CONTENTS {
+                if !T::IS_ZST {
                     mark(v.as_mut_ptr(), tag0);
                 }
                 v.set_len(1);

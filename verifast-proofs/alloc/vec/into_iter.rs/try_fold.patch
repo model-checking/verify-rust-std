@@ -50,7 +50,7 @@
  fn const_ptr_addr__VeriFast_wrapper<T>(p: *const T) -> usize
  //@ req true;
  //@ ens result == p as usize;
-@@ -2671,7 +2714,10 @@
+@@ -2677,7 +2720,10 @@
          Self: Sized,
          F: FnMut(B, T) -> R,
          R: core::ops::Try<Output = B>,
@@ -59,12 +59,12 @@
      {
 +        //@ assert lifetime_token(?flft);
          if T::IS_ZST {
-             #[loop_invariant(super::verify_iter_spec::kani_into_iter_zst_inv(
-                 self.ptr,
-@@ -2683,12 +2729,47 @@
-                 on_entry(self.cap),
-                 on_entry(self.end),
-             ))]
+             #[cfg_attr(
+                 all(kani, not(no_global_oom_handling)),
+@@ -2692,12 +2738,47 @@
+                     on_entry(self.end),
+                 ))
+             )]
 -            while self.ptr.as_ptr() != self.end.cast_mut() {
 +            while {
 +                /*@ inv thread_token(t) &*& lifetime_token(flft) &*&
@@ -113,10 +113,10 @@
              }
          } else {
              // SAFETY: `self.end` can only be null if `T` is a ZST.
-@@ -2702,16 +2783,68 @@
-                 on_entry(self.cap),
-                 on_entry(self.end),
-             ))]
+@@ -2714,16 +2795,68 @@
+                     on_entry(self.end),
+                 ))
+             )]
 -            while self.ptr != non_null!(self.end, T) {
 +            while {
 +                /*@ inv thread_token(t) &*& lifetime_token(flft) &*&

@@ -38,8 +38,8 @@
 +        F: FnMut(B, T) -> B,
      {
          if T::IS_ZST {
-             #[loop_invariant(super::verify_iter_spec::kani_into_iter_zst_inv(
-@@ -425,7 +428,7 @@
+             #[cfg_attr(
+@@ -431,7 +434,7 @@
      fn try_fold<B, F, R>(&mut self, mut accum: B, mut f: F) -> R
      where
          Self: Sized,
@@ -48,7 +48,7 @@
          R: core::ops::Try<Output = B>,
      {
          if T::IS_ZST {
-@@ -472,7 +475,7 @@
+@@ -484,7 +487,7 @@
  
      #[requires(i < self.len())]
      #[cfg_attr(kani, kani::modifies(self))]
@@ -57,7 +57,7 @@
      where
          Self: TrustedRandomAccessNoCoerce,
      {
-@@ -557,7 +560,7 @@
+@@ -569,7 +572,7 @@
      }
  
      #[inline]

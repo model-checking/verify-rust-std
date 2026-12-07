@@ -90,6 +90,11 @@ extract_vec_method() {
   ' "$file"
 }
 for sig in \
+  "    pub const fn new() -> Self {" \
+  "    pub const fn new_in(alloc: A) -> Self {" \
+  "    pub fn with_capacity_in(capacity: usize, alloc: A) -> Self {" \
+  "    pub const fn capacity(&self) -> usize {" \
+  "    pub fn reserve(&mut self, additional: usize) {" \
   "    unsafe fn append_elements(&mut self, other: *const [T]) {" \
   "    unsafe fn append_elements_unreserved(&mut self, other: *const [T]) {" \
   "    fn extend_desugared<I: Iterator<Item = T>>(&mut self, mut iterator: I) {"; do

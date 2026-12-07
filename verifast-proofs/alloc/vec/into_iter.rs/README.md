@@ -15,9 +15,10 @@ non-`'static` allocators), for any iterator satisfying `<IntoIter<T, A>>.own`.
 
 The remaining **3 of 14** `IntoIter` targets have documented VeriFast 26.10 limitations
 (and are verified in the companion Kani suite `library/alloc/src/vec/verify_iter_spec.rs`):
-1. `Iterator::try_fold<B, F, R>` — verified by VeriFast only on a hand-desugared copy
-   (`try_fold.patch`, **not** checked by `refinement-checker` because `refinement-checker`
-   hits `Failure("TODO: Alias")` on `R::Residual`).
+1. `Iterator::try_fold<B, F, R>` — **only Kani checks the upstream `try_fold` body**;
+   the VeriFast proof runs on a hand-desugared copy (`try_fold.patch`) and is extra
+   evidence **not** tied to upstream code via `refinement-checker` (which hits
+   `Failure("TODO: Alias")` on `R::Residual`).
 2. `Drop::drop` (and nested `DropGuard::drop`) — **skipped by `-skip_specless_fns`**
    (no `//@ req`/`//@ ens` on `<IntoIter as Drop>::drop` or `<DropGuard as Drop>::drop`
    due to VeriFast 26.10 parser/prototype limits detailed in Section "Scope & Correspondence"
@@ -202,13 +203,16 @@ Verified cleanly with **`0 errors found (3450 statements verified)`** in `verifi
 
 1. **VeriFast flags:** Verified with `-skip_specless_fns -ignore_unwind_paths -allow_assume`:
    - `-skip_specless_fns`: Unspecified helper/non-target methods (such as `Clone`, `Debug`,
-     `Default`, `next_chunk`, and the outer `Drop::drop` shell calling nested `DropGuard`)
-     are skipped by VeriFast; `next_chunk` and unwind-safety of `Drop` / `DropGuard` are
-     verified by Kani in `library/alloc/src/vec/verify_iter_spec.rs`.
-   - `-ignore_unwind_paths`: Panic/unwind paths are not verified by VeriFast (normal-path
-     ownership and memory safety only).
+     `Default`, `next_chunk`, and `<IntoIter as Drop>::drop` / nested `<DropGuard as Drop>::drop`)
+     are skipped by VeriFast; `next_chunk` is tested in Kani (`library/alloc/src/vec/verify_iter_spec.rs`,
+     concrete `N in {0, 1, 2, 3, 4, 5, 8, 16}`).
+   - `-ignore_unwind_paths`: Panic/unwind paths are **not** verified by VeriFast (normal-path
+     ownership and memory safety only). Note that Kani runs with `-C panic=abort` and does not
+     model unwinding either, so neither tool verifies panic/unwind safety (including `DropGuard`
+     unwind execution).
 2. **Zero-dependency `safety_stub.rs`:** `library/alloc/src/vec/into_iter.rs` imports
-   `safety::{loop_invariant, requires}` for Kani loop invariants; `verify.sh` compiles the
-   12-line pass-through `safety_stub.rs` proc-macro into `$STUB_DIR`.
+   `safety::requires` and uses `#[cfg_attr(all(kani, not(no_global_oom_handling)),
+   safety::loop_invariant(...))]`; `verify.sh` compiles the 12-line pass-through
+   `safety_stub.rs` proc-macro into `$STUB_DIR`.
 3. **Target & tool soundness:** VeriFast verifies against the `rustc` target architecture
    and relies on VeriFast 26.10's symbolic execution engine and prelude specs.
