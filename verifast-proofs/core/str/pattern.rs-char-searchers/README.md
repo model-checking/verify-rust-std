@@ -10,7 +10,8 @@ of Challenge 21, whose proof is separate.
 Put the `bin` directory of the VeriFast named under "Dependencies" on the `PATH`, then `bash verify.sh`. The
 proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. On another host:
 `VFTARGET=aarch64-unknown-linux-gnu bash verify.sh`, after `rustup target add aarch64-unknown-linux-gnu` for the
-Rust toolchain that VeriFast uses. Expected: 0 errors, 2289 statements verified, no refinement errors.
+Rust toolchain that VeriFast uses. Expected: 0 errors, 2289 statements verified, no refinement errors. With debug
+assertions off (`-C debug-assertions=off`), it passes as well, with 2285 statements; `verify.sh` does not run that.
 
 ## What is proved
 
@@ -95,14 +96,17 @@ differs from `library/`.
   - Beyond the challenge's own list of assumptions: `next`, `next_back` and `as_str` of `Chars` and `CharIndices`, and
     `CharIndices::offset` (`str/iter.rs`); `str::get_unchecked`, `chars`, `char_indices`, `as_bytes`, `len`;
     `char::encode_utf8` and `len_utf8`, including that the encoding is one UTF-8 sequence; the `usize` to `u8` and
-    `u8` to `usize` conversions; `Result::expect`.
-- **Lemmas of VeriFast's library without a proof** (T2 is the `init_ref` pair, T3 is `frac_borrow_sep`).
+    `u8` to `usize` conversions; `Result::expect`; the `?` operator on `Option`.
+- **Lemmas of VeriFast's library without a proof.** Like every VeriFast proof for Rust, this one uses the basic rules
+  for lifetimes, references, arrays and lists. Beyond those (T2 is the `init_ref` pair, T3 is `frac_borrow_sep`):
   - `frac_borrow_sep`, `open_frac_borrow_for_init_ref_lemma` and `close_frac_borrow_for_init_ref_lemma` are marked
     "Not in RustBelt; TODO: check soundness!" in VeriFast. The first is used to get the bytes of a shared `&str`
     when a searcher is created; the other two are used for shared references to a `CharSearcher`
     (`self.utf8_size()`). We have an informal argument for them, and no machine-checked proof.
-  - `CharIndices_upcast` and the `upcast` lemmas for `usize`, `u8`, `char` and `[u8; N]`: changing a lifetime
-    parameter does not change the value.
+  - Our VeriFast changes add these. `CharIndices_upcast` and the `upcast` lemmas for `usize`, `u8`, `char` and
+    `[u8; N]`: changing a lifetime parameter does not change the value. `points_to_upcast` and `points_to_downcast`:
+    memory that holds a value of a type also holds it as a value of a supertype, and back (used for a shared
+    `CharSearcher`). `close_tuple_2_own`: a pair is owned if both of its parts are (used for `(usize, usize)`).
 - **The contract of the unsafe traits `Searcher` and `ReverseSearcher`.** Their methods are safe functions, but the
   traits' documentation promises char boundaries. We state that promise as the methods' contract. Implementations
   in this file that have a contract are checked against it; implementations in other crates are trusted to keep
@@ -111,12 +115,20 @@ differs from `library/`.
   (A3, the lemma `StrSearcherImpl_upcast_id`: the upcast of `StrSearcherImpl`, which has no parameters, to itself is
   the identity) and one `assume_correct` (T1, the body of `TwoWaySearcher::byteset_create`). Both belong to `StrSearcher`.
   `verify.sh` checks that there are no others.
-- **VeriFast itself.** The VeriFast version used here has known soundness bugs that are not yet fixed. We checked this
-  proof against each one known to us on 2026-12-07, by re-running it with fixes where we had them and otherwise by
-  inspection. One of them concerns this proof: VeriFast did not check that the length of an array in ghost code is not
-  negative, and six functions (those of `CharArraySearcher`) use such a step. With our fix (tonygair/verifast, commit
-  `cbda2576`), the proof passes unchanged. We found no other that it relies on. This does not rule out bugs not yet
-  found.
+- **VeriFast itself.** The VeriFast version used here has known soundness bugs. We checked this proof against each one
+  known to us on 2026-12-07 and found none that it relies on. This does not rule out bugs not yet found.
+  - One is repaired in a later version of ours, and the proof passes there unchanged.
+  - One bug is that the contracts of some `str`, slice and iterator functions do not ask that the memory is still there.
+    The proof has not been changed for this, but a test copy passes with stricter contracts for the functions that it
+    calls. The copy has more annotations and a few small changes to the code.
+  - The rest we checked by inspection, also of the MIR. Most need something that this code does not have: raw pointers,
+    `UnsafeCell`, transmutes, function pointers, statics. Some let a proof use a reference whose memory is gone, and
+    have no finished repair yet. The code has no raw pointers, and the only unsafe library functions that the verified
+    functions call are `get_unchecked` on slices and on `str`, so the compiler's borrow checker excludes such references
+    here.
+  - An earlier version of this README named commit `0ad87bab`. That version did not check that the length of an array in
+    ghost code is not negative, and the six functions of `CharArraySearcher` use such a step. The version named below
+    checks it.
 
 ## Flags
 
@@ -133,5 +145,7 @@ differs from `library/`.
 
 The proof needs changes to VeriFast that are not yet released: branch
 `integration/pattern-unsafe-trait-promises` of https://github.com/tonygair/verifast, commit
-`0ad87bab4b1d31c8cfb05fac6320c6971bbd284d`. To build it, follow that repository's `README.Linux.md` or
-`README.MacOS.md`. The proof is therefore not yet called from `check-verifast-proofs.sh`.
+`bce5ba5c5319dce2664406b6dce8f31c27fbe6c2`. To build it, follow that repository's `README.Linux.md` or
+`README.MacOS.md`. We ran `verify.sh` with this commit on Linux (arm64), and with slightly older commits of the same
+branch on macOS (arm64, `a5bf94d8`) and on Linux (x86_64, with `VFTARGET` as above, `64800786`). The proof is not yet
+called from `check-verifast-proofs.sh`.
