@@ -200,3 +200,88 @@ impl<'a> Drop for SetLenOnDropTrait<'a> {
         //@ leak full_borrow('a, SetLenOnDrop_fbc(s0.len, bound));
     }
 }
+
+// Non-vacuity client proof for real `impl<'a> Drop for SetLenOnDropTrait<'a>`
+// (zero `assume`, zero custom precondition predicates: safe Rust `pub fn`
+// taking an ordinary `&'static mut usize`!).
+pub fn verifast_non_vacuity_client_set_len_on_drop_trait(len: &'static mut usize)
+{
+    //@ produce_lifetime_token_static();
+    //@ assert [?q_s]lifetime_token('static);
+    //@ assert full_borrow('static, usize_full_borrow_content(_t, len));
+    //@ let klong = open_full_borrow_strong('static, usize_full_borrow_content(_t, len), q_s);
+    //@ open usize_full_borrow_content(_t, len)();
+    *len = 0;
+    /*@
+    {
+        pred Ctx() = true;
+        produce_lem_ptr_chunk full_borrow_convert_strong(
+            Ctx,
+            SetLenOnDrop_fbc(len, 10),
+            klong,
+            usize_full_borrow_content(_t, len)
+        )() {
+            open Ctx();
+            open SetLenOnDrop_fbc(len, 10)();
+            close usize_full_borrow_content(_t, len)();
+        } {
+            close Ctx();
+            close SetLenOnDrop_fbc(len, 10)();
+            close_full_borrow_strong(klong, usize_full_borrow_content(_t, len), SetLenOnDrop_fbc(len, 10));
+            full_borrow_mono(klong, 'static, SetLenOnDrop_fbc(len, 10));
+        }
+    }
+    @*/
+    //@ close exists::<usize>(10);
+    let mut g3: SetLenOnDropTrait<'static> = unsafe { SetLenOnDropTrait::<'static>::new(len) };
+    //@ assert g3 |-> ?g3_0;
+    //@ open <SetLenOnDropTrait<'static>>.own(_t, g3_0);
+    unsafe { g3.increment_len(0) };
+    //@ assert g3 |-> ?g3_1;
+    //@ close <SetLenOnDropTrait<'static>>.own(_t, g3_1);
+    // Natural scope exit invokes `SetLenOnDropTrait::drop`.
+}
+
+// Non-vacuity client proof (zero `assume` statements, zero custom precondition
+// predicates): starts from an ordinary local `let mut len: usize = 0;` and
+// establishes the preconditions of EVERY verified method on `SetLenOnDrop`,
+// proving that redefining `SetLenOnDrop_fbc` or `SetLenOnDrop_guarded` as
+// `false` breaks verification.
+pub fn verifast_non_vacuity_client_set_len_on_drop() -> usize
+//@ req thread_token(?t) &*& t == currentThread;
+//@ ens thread_token(t) &*& result == 1;
+{
+    let mut len: usize = 0;
+
+    // 1. Exact path: `new_checked` -> `increment_len_checked` -> `drop_writeback_exact`.
+    unsafe {
+        let mut g1 = SetLenOnDrop::new_checked(&mut len);
+        g1.increment_len_checked(1);
+        g1.drop_writeback_exact();
+    }
+
+    // 2. Bounded `SetLenOnDrop_guarded` path: `new_checked` -> `increment_len_preserves_bound`
+    //    -> `drop_writeback_preserves_fbc`.
+    unsafe {
+        //@ let k2 = begin_lifetime();
+        let mut g2 = SetLenOnDrop::new_checked(&mut len);
+        //@ close SetLenOnDrop_fbc(&len, 10)();
+        //@ borrow(k2, SetLenOnDrop_fbc(&len, 10));
+        //@ close SetLenOnDrop_guarded::<'static>(g2, k2, 10);
+        g2.increment_len_preserves_bound(1);
+        g2.drop_writeback_preserves_fbc();
+        //@ leak full_borrow(k2, SetLenOnDrop_fbc(&len, 10));
+        //@ end_lifetime(k2);
+        //@ borrow_end(k2, SetLenOnDrop_fbc(&len, 10));
+        //@ open SetLenOnDrop_fbc(&len, 10)();
+    }
+
+    // Reset and verify exact final value == 1 via `drop_writeback_exact`.
+    len = 0;
+    unsafe {
+        let mut g4 = SetLenOnDrop::new_checked(&mut len);
+        g4.increment_len_checked(1);
+        g4.drop_writeback_exact();
+    }
+    len
+}

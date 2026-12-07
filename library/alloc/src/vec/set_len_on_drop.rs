@@ -23,18 +23,6 @@ impl<'a> SetLenOnDrop<'a> {
     pub(super) fn current_len(&self) -> usize {
         self.local_len
     }
-
-    #[cfg(all(kani, not(no_global_oom_handling)))]
-    pub(super) fn kani_trace_increment_len(&mut self, increment: usize) {
-        self.local_len += increment;
-        // SAFETY: Kani verification harnesses are single-threaded; record the
-        // stack address of `self.local_len` once on the peeled iteration so
-        // `extend_trusted`'s loop invariant can observe the closure's exact
-        // `SetLenOnDrop` counter without modifying shipped code.
-        unsafe {
-            crate::vec::verify_ch23::record_extend_trusted_len_ptr(&raw mut self.local_len);
-        }
-    }
 }
 
 impl Drop for SetLenOnDrop<'_> {

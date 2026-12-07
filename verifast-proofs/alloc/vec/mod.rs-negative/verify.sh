@@ -63,13 +63,45 @@ cp ../mod.rs/verified/set_len_on_drop.rs "$STAGE/verified_base/vec/set_len_on_dr
 
 RUSTC_ARGS="--crate-name alloc --edition 2024 --extern safety=$STAGE/libsafety.$SO_EXT"
 
-# ---- Positive Control: Unmutated staged crate & companion MUST PASS ----
+# ---- Positive Control: Unmutated staged crate, non-vacuity client & companion MUST PASS ----
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_base/lib.rs" > "$STAGE/vf_ctrl.log" 2>&1
 grep -q "0 errors found" "$STAGE/vf_ctrl.log"
 refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_base/lib.rs" > "$STAGE/rc_ctrl.log" 2>&1
+
+cp -a "$STAGE/verified_base" "$STAGE/client_base"
+cp ../mod.rs/non_vacuity_client.rs "$STAGE/client_base/vec/non_vacuity_client.rs"
+python3 - "$STAGE/client_base/vec/mod.rs" "$STAGE/client_base/vec/spec_extend_with.rs" ../mod.rs/non_vacuity_client_spec_extend_with.rs << 'PY'
+import sys
+vec_mod, spec_ew, client_sew = sys.argv[1:4]
+with open(vec_mod, "a") as f:
+    f.write("\nmod non_vacuity_client;\n")
+txt = open(spec_ew).read()
+marker = "\nimpl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {"
+assert marker in txt
+open(spec_ew, "w").write(txt[: txt.index(marker)] + "\n" + open(client_sew).read())
+PY
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_base/lib.rs" > "$STAGE/vf_ctrl_client.log" 2>&1
+grep -q "0 errors found" "$STAGE/vf_ctrl_client.log"
+
+cp -a "$STAGE/verified_base" "$STAGE/verified_trivial_base"
+cp ../mod.rs/verified/spec_extend_with_trivial.rs "$STAGE/verified_trivial_base/vec/spec_extend_with.rs"
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial_base/lib.rs" > "$STAGE/vf_ctrl_triv.log" 2>&1
+grep -q "0 errors found" "$STAGE/vf_ctrl_triv.log"
+refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_trivial_base/lib.rs" > "$STAGE/rc_ctrl_triv.log" 2>&1
+
+cp -a "$STAGE/verified_trivial_base" "$STAGE/client_trivial_base"
+python3 - "$STAGE/client_trivial_base/vec/spec_extend_with.rs" ../mod.rs/non_vacuity_client_trivial_spec_extend_with.rs << 'PY'
+import sys
+spec_ew, client_triv = sys.argv[1:3]
+with open(spec_ew, "a") as f:
+    f.write("\n" + open(client_triv).read())
+PY
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial_base/lib.rs" > "$STAGE/vf_ctrl_client_triv.log" 2>&1
+grep -q "0 errors found" "$STAGE/vf_ctrl_client_triv.log"
+
 verifast -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs > "$STAGE/vf_ctrl_slod.log" 2>&1
 grep -q "0 errors found" "$STAGE/vf_ctrl_slod.log"
-echo "POSITIVE CONTROL (unmutated staged crate + companion): OK"
+echo "POSITIVE CONTROL (unmutated staged crate + non-vacuity client + companion): OK"
 
 # ---- Negative Test 1: 1-line OOB UB mutant in Vec::extend_desugared ----
 cp -a "$STAGE/verified_base" "$STAGE/mut_extend_desugared"
@@ -137,6 +169,39 @@ fi
 cat "$STAGE/rc2.log"
 if grep -q "Fatal error" "$STAGE/rc2.log" || ! grep -qE "^ERROR: In function <vec::Vec<T, A> as vec::spec_extend_with::SpecExtendWith<T>>::spec_extend_with" "$STAGE/rc2.log"; then
   echo "ERROR: spec_extend_with refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 2b: 1-line write-omission UB mutant in TrivialClone SpecExtendWith::spec_extend_with ----
+cp -a "$STAGE/verified_trivial_base" "$STAGE/mut_trivial_spec_extend_with"
+python3 - "$STAGE/mut_trivial_spec_extend_with/vec/spec_extend_with.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = "unsafe { copy_from_nonoverlapping_trivial__VeriFast_wrapper(ptr.add(i), &value) };"
+new = "// MUTANT: copy_from_nonoverlapping deleted"
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_trivial_spec_extend_with/lib.rs" > "$STAGE/vf2b.log" 2>&1; then
+  cat "$STAGE/vf2b.log"
+  echo "ERROR: TrivialClone spec_extend_with copy-deletion UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf2b.log"
+if ! grep -qE "Cannot prove that 'v' is not an instance of constructor 'none'" "$STAGE/vf2b.log"; then
+  echo "ERROR: TrivialClone spec_extend_with copy-deletion mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_trivial_spec_extend_with/lib.rs" > "$STAGE/rc2b.log" 2>&1; then
+  cat "$STAGE/rc2b.log"
+  echo "ERROR: TrivialClone spec_extend_with copy-deletion mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc2b.log"
+if grep -q "Fatal error" "$STAGE/rc2b.log" || ! grep -qE "^ERROR: In function <vec::Vec<T, A> as vec::spec_extend_with::SpecExtendWith<T>>::spec_extend_with" "$STAGE/rc2b.log"; then
+  echo "ERROR: TrivialClone spec_extend_with refinement-checker failed for an unexpected reason!"
   exit 1
 fi
 
@@ -264,6 +329,229 @@ if ! grep -qE "Cannot prove .* == get_SetLenOnDrop_local_len\(s0\)" "$STAGE/vf5b
   exit 1
 fi
 
+# ---- Non-Vacuity Negative Tests (V1..V5c): redefining key predicates or target preconditions as false MUST fail ----
+# Every vacuity mutant runs against the positive client proof (`client_base` or `set_len_on_drop_proof.rs`)
+# and MUST fail VeriFast with a genuine semantic verification error (never a syntax/parse error).
+
+run_client_vacuity_mutant() {
+  local name="$1"
+  local relfile="$2"
+  local py_script="$3"
+  local expect_re="$4"
+  local dir="$STAGE/mut_vac_${name}"
+  cp -a "$STAGE/client_base" "$dir"
+  python3 - "$dir/$relfile" << PY
+$py_script
+PY
+  if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$dir/lib.rs" > "$STAGE/vf_vac_${name}.log" 2>&1; then
+    cat "$STAGE/vf_vac_${name}.log"
+    echo "ERROR: vacuity mutant $name unexpectedly PASSED VeriFast!"
+    exit 1
+  fi
+  cat "$STAGE/vf_vac_${name}.log"
+  if ! grep -qE "$expect_re" "$STAGE/vf_vac_${name}.log"; then
+    echo "ERROR: vacuity mutant $name failed VeriFast for an unexpected reason (expected /$expect_re/)!"
+    exit 1
+  fi
+  echo "VACUITY MUTANT $name: REJECTED (OK)"
+}
+
+# V1: redefine `pred Vec<T, A>` := false
+run_client_vacuity_mutant "V1_pred_Vec_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = """pred Vec<T, A>(t: thread_id_t, self: Vec<T, A>, alloc_id: alloc_id_t, ptr: *T, capacity: usize, length: usize) =
+    RawVec(t, self.buf, alloc_id, ptr, capacity) &*& length == self.len &*& 0 <= length &*& length <= capacity;"""
+new = """pred Vec<T, A>(t: thread_id_t, self: Vec<T, A>, alloc_id: alloc_id_t, ptr: *T, capacity: usize, length: usize) =
+    false;"""
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+' "Cannot prove false|Assertion does not hold"
+
+# V2: redefine `pred<T, A> <Vec<T, A>>.own` := false
+run_client_vacuity_mutant "V2_pred_Vec_own_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = """pred<T, A> <Vec<T, A>>.own(t, v) =
+    Vec(t, v, ?alloc_id, ?ptr, ?capacity, ?len) &*&
+    array_at_lft(alloc_id.lft, ptr, len, ?elems) &*& foreach(elems, own(t)) &*&
+    array_at_lft_(alloc_id.lft, ptr + len, capacity - len, _);"""
+new = """pred<T, A> <Vec<T, A>>.own(t, v) =
+    false;"""
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+' "Cannot prove false|Assertion does not hold"
+
+# V3: redefine `pred RawVec<T, A>` := false
+run_client_vacuity_mutant "V3_pred_RawVec_false" "raw_vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = """pred RawVec<T, A>(t: thread_id_t, self: RawVec<T, A>, alloc_id: alloc_id_t, ptr: *T, capacity: usize) =
+    RawVecInner(t, self.inner, Layout::new::<T>, alloc_id, ?ptr_, capacity) &*& ptr == ptr_ as *T;"""
+new = """pred RawVec<T, A>(t: thread_id_t, self: RawVec<T, A>, alloc_id: alloc_id_t, ptr: *T, capacity: usize) =
+    false;"""
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+' "Cannot prove false|Assertion does not hold"
+
+# V4a: require `false` in `default SpecExtendWith::spec_extend_with`
+run_client_vacuity_mutant "V4a_req_spec_extend_with_false" "vec/spec_extend_with.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "default fn spec_extend_with"
+old = "//@ req thread_token(?t)"
+new = "//@ req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "spec_extend_with\.rs\(.*Cannot prove false"
+
+# V4b: require `false` in `Vec::extend_desugared`
+run_client_vacuity_mutant "V4b_req_extend_desugared_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "fn extend_desugared<I: Iterator<Item = T>>"
+old = "//@ req thread_token(?t)"
+new = "//@ req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
+# V4c: require `false` in `Vec::retain_mut`
+run_client_vacuity_mutant "V4c_req_retain_mut_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn retain_mut<F>"
+old = "req thread_token(?t)"
+new = "req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
+# V4d: require `false` in `Vec::dedup_by`
+run_client_vacuity_mutant "V4d_req_dedup_by_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn dedup_by<F>"
+old = "req thread_token(?t)"
+new = "req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
+# V4e: require `false` in `Vec::dedup_tail`
+run_client_vacuity_mutant "V4e_req_dedup_tail_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "unsafe fn dedup_tail<F>"
+old = "req thread_token(?t)"
+new = "req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
+# V4f: require `false` in `TrivialClone SpecExtendWith::spec_extend_with`
+cp -a "$STAGE/client_trivial_base" "$STAGE/mut_vac_V4f_req_trivial_spec_extend_with_false"
+python3 - "$STAGE/mut_vac_V4f_req_trivial_spec_extend_with_false/vec/spec_extend_with.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A>"
+old = "//@ req thread_token(?t)"
+new = "//@ req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+PY
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_vac_V4f_req_trivial_spec_extend_with_false/lib.rs" > "$STAGE/vf_vac_V4f.log" 2>&1; then
+  cat "$STAGE/vf_vac_V4f.log"
+  echo "ERROR: vacuity mutant V4f_req_trivial_spec_extend_with_false unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf_vac_V4f.log"
+if ! grep -qE "spec_extend_with\.rs\(.*Cannot prove false" "$STAGE/vf_vac_V4f.log"; then
+  echo "ERROR: vacuity mutant V4f failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+echo "VACUITY MUTANT V4f_req_trivial_spec_extend_with_false: REJECTED (OK)"
+
+run_slod_vacuity_mutant() {
+  local name="$1"
+  local py_script="$2"
+  local out="$STAGE/mut_vac_${name}.rs"
+  cp ../mod.rs/set_len_on_drop_proof.rs "$out"
+  python3 - "$out" << PY
+$py_script
+PY
+  if verifast -rustc_args "--edition 2024" -ignore_unwind_paths "$out" > "$STAGE/vf_vac_${name}.log" 2>&1; then
+    cat "$STAGE/vf_vac_${name}.log"
+    echo "ERROR: companion vacuity mutant $name unexpectedly PASSED VeriFast!"
+    exit 1
+  fi
+  cat "$STAGE/vf_vac_${name}.log"
+  if ! grep -qE "Cannot prove false|Assertion does not hold" "$STAGE/vf_vac_${name}.log"; then
+    echo "ERROR: companion vacuity mutant $name failed VeriFast for an unexpected reason!"
+    exit 1
+  fi
+  echo "COMPANION VACUITY MUTANT $name: REJECTED (OK)"
+}
+
+# V5a: redefine `SetLenOnDrop_fbc` := false
+run_slod_vacuity_mutant "V5a_slod_fbc_false" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = """pred_ctor SetLenOnDrop_fbc(p: *usize, bound: usize)() =
+    *p |-> ?actual &*& actual <= bound;"""
+new = """pred_ctor SetLenOnDrop_fbc(p: *usize, bound: usize)() =
+    false;"""
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+'
+
+# V5b: redefine `SetLenOnDrop_guarded` := false
+run_slod_vacuity_mutant "V5b_slod_guarded_false" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = """pred SetLenOnDrop_guarded<\x27a>(s: SetLenOnDrop<\x27a>, k: lifetime_t, bound: usize) =
+    0 <= bound &*& bound <= usize::MAX &*&
+    s.local_len <= bound &*&
+    full_borrow(k, SetLenOnDrop_fbc(s.len, bound));"""
+new = """pred SetLenOnDrop_guarded<\x27a>(s: SetLenOnDrop<\x27a>, k: lifetime_t, bound: usize) =
+    false;"""
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+'
+
+# V5c: redefine `<SetLenOnDropTrait>.own` := false
+run_slod_vacuity_mutant "V5c_slod_trait_own_false" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = """pred<\x27a> <SetLenOnDropTrait<\x27a>>.own(t, s) =
+    exists::<usize>(?bound) &*&
+    0 <= bound &*& bound <= usize::MAX &*&
+    s.local_len <= bound &*&
+    full_borrow(\x27a, SetLenOnDrop_fbc(s.len, bound));"""
+new = """pred<\x27a> <SetLenOnDropTrait<\x27a>>.own(t, s) =
+    false;"""
+assert txt.count(old) == 1
+open(p, "w").write(txt.replace(old, new, 1))
+'
+
 for pair in "vec_mod.rs:vec/mod.rs" "spec_extend_with.rs:vec/spec_extend_with.rs" "set_len_on_drop.rs:vec/set_len_on_drop.rs"; do
   orig="${pair%%:*}"
   src="${pair##*:}"
@@ -272,4 +560,4 @@ for pair in "vec_mod.rs:vec/mod.rs" "spec_extend_with.rs:vec/spec_extend_with.rs
     false
   fi
 done
-echo "CH23 VERIFAST NEGATIVE SUITE (4 staged-crate + 2 companion mutants = 6/6 rejected): OK"
+echo "CH23 VERIFAST NEGATIVE SUITE (5 staged-crate UB + 2 companion UB + 12 non-vacuity = 19/19 rejected): OK"

@@ -179,7 +179,7 @@ impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
 }
 
 impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
-    fn spec_extend_with(&mut self, n: usize, value: T) {
+    fn spec_extend_with(&mut self, n: usize, /*@~mut@*/ value: T) {
         // The `n == 0` check is already being inserted by the loop canonicalization pass,
         // so this costs nothing.
         // https://llvm.org/docs/LoopTerminology.html#more-canonical-loops

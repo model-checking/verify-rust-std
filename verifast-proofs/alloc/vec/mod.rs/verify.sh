@@ -66,6 +66,46 @@ cp verified/set_len_on_drop.rs "$STAGE/verified/vec/set_len_on_drop.rs"
 RUSTC_ARGS="--crate-name alloc --edition 2024 --extern safety=$STAGE/libsafety.$SO_EXT"
 
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified/lib.rs"
+
+# Verify the `T: TrivialClone` specialization of `SpecExtendWith::spec_extend_with`
+# separately (VeriFast 26.10 maps both Rust specializations to the same symbol name,
+# so annotating both in one crate triggers "Duplicate function prototype").
+cp -a "$STAGE/verified" "$STAGE/verified_trivial"
+cp verified/spec_extend_with_trivial.rs "$STAGE/verified_trivial/vec/spec_extend_with.rs"
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial/lib.rs"
+
+# Non-vacuity client proofs: verify that an ordinary safe-Rust caller starting
+# from `Vec::new_in(alloc)` (with only `thread_token(currentThread)` and `<A>.own`)
+# establishes the exact precondition of ALL 6 verified unified-crate targets:
+# `default SpecExtendWith::spec_extend_with`, `TrivialClone SpecExtendWith::spec_extend_with`,
+# `Vec::extend_desugared`, `Vec::retain_mut`, `Vec::dedup_by`, and `Vec::dedup_tail`.
+cp -a "$STAGE/verified" "$STAGE/client"
+cp non_vacuity_client.rs "$STAGE/client/vec/non_vacuity_client.rs"
+python3 - "$STAGE/client/vec/mod.rs" "$STAGE/client/vec/spec_extend_with.rs" non_vacuity_client.rs non_vacuity_client_spec_extend_with.rs << 'PY'
+import sys
+vec_mod, spec_ew, client_rs, client_sew = sys.argv[1:5]
+assert "assume(" not in open(client_rs).read(), "non_vacuity_client.rs must contain zero assume() statements"
+assert "assume(" not in open(client_sew).read(), "non_vacuity_client_spec_extend_with.rs must contain zero assume() statements"
+with open(vec_mod, "a") as f:
+    f.write("\nmod non_vacuity_client;\n")
+txt = open(spec_ew).read()
+marker = "\nimpl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {"
+assert marker in txt, "Expected TrivialClone impl in spec_extend_with.rs"
+txt = txt[: txt.index(marker)] + "\n" + open(client_sew).read()
+open(spec_ew, "w").write(txt)
+PY
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client/lib.rs"
+
+cp -a "$STAGE/verified_trivial" "$STAGE/client_trivial"
+python3 - "$STAGE/client_trivial/vec/spec_extend_with.rs" non_vacuity_client_trivial_spec_extend_with.rs << 'PY'
+import sys
+spec_ew, client_triv = sys.argv[1:3]
+assert "assume(" not in open(client_triv).read(), "non_vacuity_client_trivial_spec_extend_with.rs must contain zero assume() statements"
+with open(spec_ew, "a") as f:
+    f.write("\n" + open(client_triv).read())
+PY
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial/lib.rs"
+
 # Companion zero-`assume` proof of `SetLenOnDrop::{new, increment_len, drop}` (no `-allow_assume`!):
 verifast -rustc_args "--edition 2024" -ignore_unwind_paths set_len_on_drop_proof.rs
 python3 - "$ALLOC_SRC/vec/set_len_on_drop.rs" set_len_on_drop_proof.rs << 'PY'
@@ -143,6 +183,7 @@ print(f"set_len_on_drop_proof.rs scoped method-body sync check ({len(checks) + 1
 PY
 refinement-checker --ignore-directives --rustc-args "$RUSTC_ARGS" "$STAGE/original/lib.rs" "$STAGE/with-directives/lib.rs" > /dev/null
 refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified/lib.rs" > /dev/null
+refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_trivial/lib.rs" > /dev/null
 
 if ! diff original/vec_mod.rs "$ALLOC_SRC/vec/mod.rs"; then
   echo "::error title=VeriFast proof out of date::original/vec_mod.rs differs from library/alloc/src/vec/mod.rs"

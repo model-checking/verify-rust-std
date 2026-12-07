@@ -182,14 +182,14 @@ mod verify_ch23;
 /// `Layout::array::<T>(capacity)` fitting within `isize::MAX` bytes,
 /// `ub_checks::can_write` across `0..capacity`, `ub_checks::can_dereference`
 /// across `0..length` (pointer validity, alignment, and in-bounds readability only;
-/// does not prove initialization or value validity), base-offset-0 (rejecting
-/// interior pointers via `!same_allocation(ptr, ptr - 1)`), and in-bounds byte
-/// extent of at least `capacity * size_of::<T>()` (permitting legal over-allocated
-/// custom-allocator blocks). Remaining caller safety obligations NOT checked by
-/// this predicate remain documented caller obligations: (1) the first `length`
-/// elements are initialized to valid values of `T`, (2) `ptr` was allocated via
-/// the matching `Allocator` instance, and (3) `ptr` was allocated with `T`'s exact
-/// alignment and a fitting layout (`requested_size <= capacity * size_of::<T>() <= actual_size`).
+/// does not prove initialization or value validity), and in-bounds byte extent of
+/// at least `capacity * size_of::<T>()` (permitting legal over-allocated and
+/// non-zero-offset arena custom-allocator blocks). Remaining caller safety
+/// obligations NOT checked by this predicate remain documented caller obligations:
+/// (1) the first `length` elements are initialized to valid values of `T`,
+/// (2) `ptr` was allocated via the matching `Allocator` instance, and (3) `ptr`
+/// was allocated with `T`'s exact alignment and a fitting layout
+/// (`requested_size <= capacity * size_of::<T>() <= actual_size`).
 #[cfg(kani)]
 fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
     length <= capacity
@@ -200,12 +200,9 @@ fn vec_parts_valid<T>(ptr: *mut T, length: usize, capacity: usize) -> bool {
         && ub_checks::can_dereference(ptr::slice_from_raw_parts(ptr as *const T, length))
         && (T::IS_ZST
             || capacity == 0
-            || (kani::mem::is_inbounds(ptr::slice_from_raw_parts(
+            || kani::mem::is_inbounds(ptr::slice_from_raw_parts(
                 ptr as *const u8,
                 capacity * mem::size_of::<T>(),
-            )) && !kani::mem::same_allocation(
-                ptr as *const u8,
-                (ptr as *const u8).wrapping_byte_sub(1),
             )))
 }
 
@@ -1725,8 +1722,24 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "allocator_ext", issue = "163177")]
-    pub const fn new_in(alloc: A) -> Self {
-        Vec { buf: RawVec::new_in(alloc), len: 0 }
+    pub const fn new_in(alloc: A) -> Self
+    //@ req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id);
+    //@ ens thread_token(t) &*& Vec(t, result, alloc_id, ?ptr, ?cap, 0) &*& array_at_lft_(alloc_id.lft, ptr, cap, _);
+    /*@
+    safety_proof {
+        std::alloc::open_Allocator_own(alloc);
+        let r = call();
+        assert Vec(_t, r, ?alloc_id, ?ptr, ?cap, 0);
+        close array_at_lft::<T>(alloc_id.lft, ptr, 0, []);
+        close foreach::<T>([], own::<T>(_t));
+        close <Vec<T, A>>.own(_t, r);
+    }
+    @*/
+    {
+        let r = Vec { buf: RawVec::new_in(alloc), len: 0 };
+        //@ assert RawVec::<T, A>(t, ?buf, alloc_id, ?ptr, ?cap);
+        //@ close Vec(t, r, alloc_id, ptr, cap, 0);
+        r
     }
 
     /// Constructs a new, empty `Vec<T, A>` with at least the specified capacity
