@@ -1,4 +1,6 @@
 use core::clone::TrivialClone;
+#[cfg(kani)]
+use core::kani;
 use core::{mem, ptr};
 
 use crate::alloc::Allocator;
@@ -83,6 +85,8 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // We use an incrementing index here instead of incrementing pointer because the former
         // has been observed to have less register pressure in the loop initialization.
         // https://llvm.org/docs/Vectorizers.html#inductions
+        #[cfg_attr(kani, safety::loop_invariant(i <= n))]
+        #[cfg_attr(kani, kani::loop_modifies(&i, ptr::slice_from_raw_parts_mut(ptr, n)))]
         while i < n {
             // SAFETY: `TrivialClone` indicates that copying `value` is equivalent to
             // calling `Clone::clone` for `T`. As per the safety comment for `ptr`, this pointer
