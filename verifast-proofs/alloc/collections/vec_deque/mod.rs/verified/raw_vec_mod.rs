@@ -253,6 +253,120 @@ pred_ctor RawVecInner_frac_borrow_content<A>(l: *RawVecInner<A>, elemLayout: Lay
     pointer_within_limits(ptr) == true &*&
     elemLayout.repeat(capacity) == some(pair(?allocLayout, ?stride));
 
+// Metadata-only shared borrow of RawVecInner/RawVec (without Allocator_share),
+// used by VecDeque::Drain so Drain can remain covariant in both T and A while
+// keeping the original RawVec<T0, A0> allocator ownership intact across the drain.
+pred_ctor RawVecInner_alloc_fbc<A>(l: *RawVecInner<A>, a: A)(;) =
+    (*l).alloc |-> a;
+
+pred RawVecInner_meta_share_<A>(k: lifetime_t, l: *RawVecInner<A>, elemLayout: Layout, ptr: *u8, capacity: usize) =
+    elemLayout.repeat(capacity) != none &*& capacity <= usize::MAX &*&
+    [_]frac_borrow(k, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)) &*& ptr != 0 &*&
+    [_]exists::<bool>(?has_alloc) &*&
+    if has_alloc {
+        pointer_within_limits(&(*l).alloc) == true &*&
+        [_]std::alloc::Allocator_share(k, ?t, &(*l).alloc, ?alloc_id)
+    } else {
+        [_]exists::<A>(?a_val) &*&
+        [_]frac_borrow(k, RawVecInner_alloc_fbc(l, a_val))
+    };
+
+lem RawVecInner_meta_share__inv<A>()
+    req [_]RawVecInner_meta_share_::<A>(?k, ?l, ?elemLayout, ?ptr, ?capacity);
+    ens ptr != 0 &*& elemLayout.repeat(capacity) != none &*& capacity <= usize::MAX;
+{
+    open RawVecInner_meta_share_(k, l, elemLayout, ptr, capacity);
+}
+
+lem RawVecInner_share__to_meta_share_<A>(k: lifetime_t, l: *RawVecInner<A>)
+    req [_]RawVecInner_share_::<A>(k, ?t, l, ?elemLayout, ?alloc_id, ?ptr, ?capacity);
+    ens [_]RawVecInner_meta_share_::<A>(k, l, elemLayout, ptr, capacity);
+{
+    open RawVecInner_share_(k, t, l, elemLayout, alloc_id, ptr, capacity);
+    close exists::<bool>(true);
+    leak exists::<bool>(true);
+    close RawVecInner_meta_share_::<A>(k, l, elemLayout, ptr, capacity);
+    leak RawVecInner_meta_share_::<A>(k, l, elemLayout, ptr, capacity);
+}
+
+lem RawVecInner_meta_share__mono<A>(k: lifetime_t, k1: lifetime_t, l: *RawVecInner<A>)
+    req type_interp::<A>() &*& lifetime_inclusion(k1, k) == true &*& [_]RawVecInner_meta_share_::<A>(k, l, ?elemLayout, ?ptr, ?capacity);
+    ens type_interp::<A>() &*& [_]RawVecInner_meta_share_::<A>(k1, l, elemLayout, ptr, capacity);
+{
+    open [_]RawVecInner_meta_share_(k, l, elemLayout, ptr, capacity);
+    assert [_]exists::<bool>(?has_alloc);
+    frac_borrow_mono(k, k1, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity));
+    if has_alloc {
+        assert [_]std::alloc::Allocator_share(k, ?t, &(*l).alloc, ?alloc_id);
+        std::alloc::Allocator_share_mono::<A>(k, k1, t, &(*l).alloc);
+    } else {
+        assert [_]exists::<A>(?a_val);
+        frac_borrow_mono(k, k1, RawVecInner_alloc_fbc(l, a_val));
+    }
+    close RawVecInner_meta_share_::<A>(k1, l, elemLayout, ptr, capacity);
+    leak RawVecInner_meta_share_::<A>(k1, l, elemLayout, ptr, capacity);
+}
+
+pred RawVecInner_meta_share_end_token<A>(k: lifetime_t, l: *RawVecInner<A>, elemLayout: Layout, ptr: *u8, capacity: usize, self0: RawVecInner<A>) =
+    [1/2](*l).ptr |-> self0.ptr &*&
+    [1/2](*l).cap |-> self0.cap &*&
+    [1/2]struct_RawVecInner_padding(l) &*&
+    borrow_end_token(k, scaledp(1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity))) &*&
+    borrow_end_token(k, RawVecInner_alloc_fbc(l, self0.alloc));
+
+lem share_RawVecInner_meta<A>(k: lifetime_t, l: *RawVecInner<A>, elemLayout: Layout, ptr: *u8, capacity: usize)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*&
+        *l |-> ?self_ &*&
+        capacity == logical_capacity(self_.cap, elemLayout.size()) &*&
+        ptr == self_.ptr.as_ptr() &*&
+        ptr != 0 &*&
+        ptr as usize % elemLayout.align() == 0 &*&
+        pointer_within_limits(ptr) == true &*&
+        elemLayout.repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
+        capacity <= usize::MAX;
+    ens [q]lifetime_token(k) &*&
+        [_]RawVecInner_meta_share_(k, l, elemLayout, ptr, capacity) &*&
+        RawVecInner_meta_share_end_token(k, l, elemLayout, ptr, capacity, self_);
+{
+    open_points_to(l);
+    let a_val = (*l).alloc;
+    close [1/2]RawVecInner_frac_borrow_content::<A>(l, elemLayout, ptr, capacity)();
+    close scaledp(1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity))();
+    borrow(k, scaledp(1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)));
+    full_borrow_into_frac(k, scaledp(1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)));
+    frac_borrow_implies_scaled(k, 1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity));
+    close RawVecInner_alloc_fbc::<A>(l, a_val)();
+    borrow(k, RawVecInner_alloc_fbc(l, a_val));
+    full_borrow_into_frac(k, RawVecInner_alloc_fbc(l, a_val));
+    close exists::<A>(a_val);
+    leak exists::<A>(a_val);
+    close exists::<bool>(false);
+    leak exists::<bool>(false);
+    close RawVecInner_meta_share_::<A>(k, l, elemLayout, ptr, capacity);
+    leak RawVecInner_meta_share_::<A>(k, l, elemLayout, ptr, capacity);
+    close RawVecInner_meta_share_end_token::<A>(k, l, elemLayout, ptr, capacity, self_);
+}
+
+lem end_share_RawVecInner_meta<A>(l: *RawVecInner<A>)
+    nonghost_callers_only
+    req RawVecInner_meta_share_end_token(?k, l, ?elemLayout, ?ptr, ?capacity, ?self0) &*& [_]lifetime_dead_token(k);
+    ens *l |-> self0 &*&
+        capacity == logical_capacity(self0.cap, elemLayout.size()) &*&
+        ptr == self0.ptr.as_ptr() &*&
+        ptr as usize % elemLayout.align() == 0 &*&
+        pointer_within_limits(ptr) == true &*&
+        elemLayout.repeat(capacity) != none;
+{
+    open RawVecInner_meta_share_end_token(k, l, elemLayout, ptr, capacity, self0);
+    borrow_end(k, RawVecInner_alloc_fbc(l, self0.alloc));
+    open RawVecInner_alloc_fbc::<A>(l, self0.alloc)();
+    borrow_end(k, scaledp(1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)));
+    open scaledp(1/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity))();
+    open [1/2]RawVecInner_frac_borrow_content::<A>(l, elemLayout, ptr, capacity)();
+    close_points_to(l);
+}
+
 pred RawVecInner_share_<A>(k: lifetime_t, t: thread_id_t, l: *RawVecInner<A>, elemLayout: Layout, alloc_id: alloc_id_t, ptr: *u8, capacity: usize) =
     pointer_within_limits(&(*l).alloc) == true &*&
     [_]std::alloc::Allocator_share(k, t, &(*l).alloc, alloc_id) &*&
@@ -509,6 +623,99 @@ lem init_ref_RawVecInner_<A>(l: *RawVecInner<A>)
     close RawVecInner_share_(k, t, l, elemLayout, alloc_id, ptr, capacity);
     leak RawVecInner_share_(k, t, l, elemLayout, alloc_id, ptr, capacity);
 }
+
+lem init_ref_RawVecInner_meta_<A>(l: *RawVecInner<A>)
+    nonghost_callers_only
+    req ref_init_perm(l, ?l0) &*&
+        [_]RawVecInner_meta_share_(?k, l0, ?elemLayout, ?ptr, ?capacity) &*&
+        [?q]lifetime_token(k);
+    ens [q]lifetime_token(k) &*&
+        [_]RawVecInner_meta_share_(k, l, elemLayout, ptr, capacity) &*&
+        [_]frac_borrow(k, ref_initialized_(l));
+{
+    open RawVecInner_meta_share_(k, l0, elemLayout, ptr, capacity);
+    assert [_]exists::<bool>(?has_alloc);
+    if has_alloc {
+        assert [_]std::alloc::Allocator_share(k, ?t, &(*l0).alloc, ?alloc_id);
+        close RawVecInner_share_(k, t, l0, elemLayout, alloc_id, ptr, capacity);
+        leak RawVecInner_share_(k, t, l0, elemLayout, alloc_id, ptr, capacity);
+        init_ref_RawVecInner_(l);
+        RawVecInner_share__to_meta_share_(k, l);
+    } else {
+        assert [_]exists::<A>(?a_val);
+        open_ref_init_perm_RawVecInner(l);
+        frac_borrow_sep(k, RawVecInner_frac_borrow_content(l0, elemLayout, ptr, capacity), RawVecInner_alloc_fbc(l0, a_val));
+        open_frac_borrow_strong_(
+            k,
+            sep_(RawVecInner_frac_borrow_content(l0, elemLayout, ptr, capacity), RawVecInner_alloc_fbc(l0, a_val)),
+            q);
+        open [?f]sep_(RawVecInner_frac_borrow_content(l0, elemLayout, ptr, capacity), RawVecInner_alloc_fbc(l0, a_val))();
+        open [f]RawVecInner_frac_borrow_content::<A>(l0, elemLayout, ptr, capacity)();
+        open [f]RawVecInner_alloc_fbc::<A>(l0, a_val)();
+        let ptr_ = (*l0).ptr;
+        let cap_ = (*l0).cap;
+        init_ref_readonly(&(*l).ptr, 1/2);
+        init_ref_readonly(&(*l).cap, 1/2);
+        init_ref_readonly(&(*l).alloc, 1/2);
+        init_ref_padding_RawVecInner(l, 1/2);
+        {
+            pred P() = ref_padding_initialized(l);
+            close [1 - f]P();
+            close_ref_initialized_RawVecInner(l);
+            open P();
+        }
+        close [f/2]RawVecInner_frac_borrow_content::<A>(l, elemLayout, ptr, capacity)();
+        close scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity))();
+        close [f/2]RawVecInner_alloc_fbc::<A>(l, a_val)();
+        close scaledp(f/2, RawVecInner_alloc_fbc(l, a_val))();
+        close [f]ref_initialized_::<RawVecInner<A>>(l)();
+        close scaledp(f, ref_initialized_(l))();
+        close sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l)))();
+        close sep_(scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)), sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l))))();
+        {
+            pred Ctx() =
+                ref_padding_end_token(l, l0, f/2) &*& [f/2]struct_RawVecInner_padding(l0) &*& [1 - f]ref_padding_initialized(l) &*&
+                ref_readonly_end_token(&(*l).ptr, &(*l0).ptr, f/2) &*& [f/2](*l0).ptr |-> ptr_ &*& [1 - f]ref_initialized(&(*l).ptr) &*&
+                ref_readonly_end_token(&(*l).cap, &(*l0).cap, f/2) &*& [f/2](*l0).cap |-> cap_ &*& [1 - f]ref_initialized(&(*l).cap) &*&
+                ref_readonly_end_token(&(*l).alloc, &(*l0).alloc, f/2) &*& [f/2](*l0).alloc |-> a_val &*& [1 - f]ref_initialized(&(*l).alloc);
+            close Ctx();
+            produce_lem_ptr_chunk restore_frac_borrow(
+                    Ctx,
+                    sep_(scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)), sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l)))),
+                    f,
+                    sep_(RawVecInner_frac_borrow_content(l0, elemLayout, ptr, capacity), RawVecInner_alloc_fbc(l0, a_val)))() {
+                open sep_(scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)), sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l))))();
+                open scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity))();
+                open RawVecInner_frac_borrow_content::<A>(l, elemLayout, ptr, capacity)();
+                open sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l)))();
+                open scaledp(f/2, RawVecInner_alloc_fbc(l, a_val))();
+                open RawVecInner_alloc_fbc::<A>(l, a_val)();
+                open scaledp(f, ref_initialized_(l))();
+                open ref_initialized_::<RawVecInner<A>>(l)();
+                open Ctx();
+                open_ref_initialized_RawVecInner(l);
+                end_ref_readonly(&(*l).ptr);
+                end_ref_readonly(&(*l).cap);
+                end_ref_readonly(&(*l).alloc);
+                end_ref_padding_RawVecInner(l);
+                close [f]RawVecInner_frac_borrow_content::<A>(l0, elemLayout, ptr, capacity)();
+                close [f]RawVecInner_alloc_fbc::<A>(l0, a_val)();
+                close [f]sep_(RawVecInner_frac_borrow_content(l0, elemLayout, ptr, capacity), RawVecInner_alloc_fbc(l0, a_val))();
+            } {
+                close_frac_borrow_strong_();
+            }
+        }
+        full_borrow_into_frac(k, sep_(scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)), sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l)))));
+        frac_borrow_split(k, scaledp(f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity)), sep_(scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l))));
+        frac_borrow_split(k, scaledp(f/2, RawVecInner_alloc_fbc(l, a_val)), scaledp(f, ref_initialized_(l)));
+        frac_borrow_implies_scaled(k, f/2, RawVecInner_frac_borrow_content(l, elemLayout, ptr, capacity));
+        frac_borrow_implies_scaled(k, f/2, RawVecInner_alloc_fbc(l, a_val));
+        frac_borrow_implies_scaled(k, f, ref_initialized_(l));
+        close RawVecInner_meta_share_(k, l, elemLayout, ptr, capacity);
+        leak RawVecInner_meta_share_(k, l, elemLayout, ptr, capacity);
+    }
+}
+
 
 lem init_ref_RawVecInner_m<A>(l: *RawVecInner<A>)
     req type_interp::<A>() &*& atomic_mask(Nlft) &*& ref_init_perm(l, ?l0) &*& [_]RawVecInner_share_(?k, ?t, l0, ?elemLayout, ?alloc_id, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
@@ -838,6 +1045,107 @@ lem open_RawVec_own<T, A>(self_: RawVec<T, A>)
     ens RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
 {
     open <RawVec<T, A>>.own(t, self_);
+}
+
+pred RawVec_meta_share_<T, A>(k: lifetime_t, l: *RawVec<T, A>, ptr: *T, capacity: usize) =
+    [_]RawVecInner_meta_share_(k, &(*l).inner, Layout::new::<T>(), ptr as *u8, capacity);
+
+lem RawVec_meta_share__inv<T, A>()
+    req [_]RawVec_meta_share_::<T, A>(?k, ?l, ?ptr, ?capacity);
+    ens ptr != 0 &*& Layout::new::<T>().repeat(capacity) != none &*& capacity <= usize::MAX;
+{
+    open RawVec_meta_share_(k, l, ptr, capacity);
+    RawVecInner_meta_share__inv();
+}
+
+lem RawVec_share__to_meta_share_<T, A>(k: lifetime_t, l: *RawVec<T, A>)
+    req [_]RawVec_share_::<T, A>(k, ?t, l, ?alloc_id, ?ptr, ?capacity);
+    ens [_]RawVec_meta_share_::<T, A>(k, l, ptr, capacity);
+{
+    open RawVec_share_(k, t, l, alloc_id, ptr, capacity);
+    RawVecInner_share__to_meta_share_(k, &(*l).inner);
+    close RawVec_meta_share_::<T, A>(k, l, ptr, capacity);
+    leak RawVec_meta_share_::<T, A>(k, l, ptr, capacity);
+}
+
+lem RawVec_meta_share__mono<T, A>(k: lifetime_t, k1: lifetime_t, l: *RawVec<T, A>)
+    req type_interp::<T>() &*& type_interp::<A>() &*& lifetime_inclusion(k1, k) == true &*& [_]RawVec_meta_share_::<T, A>(k, l, ?ptr, ?capacity);
+    ens type_interp::<T>() &*& type_interp::<A>() &*& [_]RawVec_meta_share_::<T, A>(k1, l, ptr, capacity);
+{
+    open RawVec_meta_share_(k, l, ptr, capacity);
+    RawVecInner_meta_share__mono(k, k1, &(*l).inner);
+    close RawVec_meta_share_(k1, l, ptr, capacity);
+    leak RawVec_meta_share_(k1, l, ptr, capacity);
+}
+
+pred RawVec_meta_share_end_token<T, A>(k: lifetime_t, l: *RawVec<T, A>, ptr: *T, capacity: usize, self0: RawVec<T, A>) =
+    RawVecInner_meta_share_end_token(k, &(*l).inner, Layout::new::<T>(), ptr as *u8, capacity, self0.inner);
+
+lem share_RawVec_meta<T, A>(k: lifetime_t, l: *RawVec<T, A>, ptr: *T, capacity: usize)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*&
+        *l |-> ?self_ &*&
+        capacity == logical_capacity(self_.inner.cap, std::mem::size_of::<T>()) &*&
+        ptr as *u8 == self_.inner.ptr.as_ptr() &*&
+        ptr != 0 &*&
+        ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(ptr as *u8) == true &*&
+        Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
+        capacity <= usize::MAX;
+    ens [q]lifetime_token(k) &*&
+        [_]RawVec_meta_share_(k, l, ptr, capacity) &*&
+        RawVec_meta_share_end_token(k, l, ptr, capacity, self_);
+{
+    open_points_to(l);
+    share_RawVecInner_meta(k, &(*l).inner, Layout::new::<T>(), ptr as *u8, capacity);
+    close RawVec_meta_share_(k, l, ptr, capacity);
+    leak RawVec_meta_share_(k, l, ptr, capacity);
+    close RawVec_meta_share_end_token(k, l, ptr, capacity, self_);
+}
+
+lem end_share_RawVec_meta<T, A>(l: *RawVec<T, A>)
+    nonghost_callers_only
+    req RawVec_meta_share_end_token(?k, l, ?ptr, ?capacity, ?self0) &*& [_]lifetime_dead_token(k);
+    ens *l |-> self0 &*&
+        capacity == logical_capacity(self0.inner.cap, std::mem::size_of::<T>()) &*&
+        ptr as *u8 == self0.inner.ptr.as_ptr();
+{
+    open RawVec_meta_share_end_token(k, l, ptr, capacity, self0);
+    end_share_RawVecInner_meta(&(*l).inner);
+    close_points_to(l);
+}
+
+lem init_ref_RawVec_meta_<T, A>(l: *RawVec<T, A>)
+    nonghost_callers_only
+    req ref_init_perm(l, ?l0) &*& [_]RawVec_meta_share_(?k, l0, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
+    ens [q]lifetime_token(k) &*& [_]RawVec_meta_share_(k, l, ptr, capacity) &*& [_]frac_borrow(k, ref_initialized_(l));
+{
+    open RawVec_meta_share_(k, l0, ptr, capacity);
+    open_ref_init_perm_RawVec(l);
+    init_ref_RawVecInner_meta_(&(*l).inner);
+    close RawVec_meta_share_(k, l, ptr, capacity);
+    leak RawVec_meta_share_(k, l, ptr, capacity);
+    let klong = open_frac_borrow_strong(k, ref_initialized_(&(*l).inner), q);
+    open [?f]ref_initialized_::<RawVecInner<A>>(&(*l).inner)();
+    close_ref_initialized_RawVec(l, f);
+    close [f]ref_initialized_::<RawVec<T, A>>(l)();
+    {
+        pred Ctx() = true;
+        produce_lem_ptr_chunk frac_borrow_convert_strong(Ctx, scaledp(f, ref_initialized_(l)), klong, f, ref_initialized_(&(*l).inner))() {
+            open Ctx();
+            open scaledp(f, ref_initialized_(l))();
+            open ref_initialized_::<RawVec<T, A>>(l)();
+            open_ref_initialized_RawVec(l);
+            close [f]ref_initialized_::<RawVecInner<A>>(&(*l).inner)();
+        } {
+            close Ctx();
+            close scaledp(f, ref_initialized_(l))();
+            close_frac_borrow_strong(klong, ref_initialized_(&(*l).inner), scaledp(f, ref_initialized_(l)));
+            full_borrow_mono(klong, k, scaledp(f, ref_initialized_(l)));
+            full_borrow_into_frac(k, scaledp(f, ref_initialized_(l)));
+            frac_borrow_implies_scaled(k, f, ref_initialized_(l));
+        }
+    }
 }
 
 pred RawVec_share_<T, A>(k: lifetime_t, t: thread_id_t, l: *RawVec<T, A>, alloc_id: alloc_id_t, ptr: *T, capacity: usize) =
@@ -1332,6 +1640,7 @@ impl<T, A: Allocator> RawVec<T, A> {
             //@ share_RawVec(k, &self);
             //@ let self_ref = precreate_ref(&self);
             //@ init_ref_RawVec_(self_ref);
+            //@ RawVec_share__to_meta_share_(k, self_ref);
             //@ open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
             //@ open [?f]ref_initialized_::<RawVec<T, A>>(self_ref)();
             let capacity = self.capacity();
@@ -1354,6 +1663,7 @@ impl<T, A: Allocator> RawVec<T, A> {
             //@ share_RawVec(k0, &me);
             //@ let me_ref0 = precreate_ref(&me);
             //@ init_ref_RawVec_(me_ref0);
+            //@ RawVec_share__to_meta_share_(k0, me_ref0);
             //@ open_frac_borrow(k0, ref_initialized_(me_ref0), 1/2);
             //@ open [?f0]ref_initialized_::<RawVec<T, A>>(me_ref0)();
             let me_ref = <ManuallyDrop<RawVec<T, A>> as core::ops::Deref>::deref(&me);
@@ -1487,18 +1797,19 @@ impl<T, A: Allocator> RawVec<T, A> {
     /// be careful.
     #[inline]
     pub(crate) const fn ptr(&self) -> *mut T
-    //@ req [_]RawVec_share_(?k, ?t, self, ?alloc_id, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
+    //@ req [_]RawVec_meta_share_(?k, self, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
     //@ ens [q]lifetime_token(k) &*& result == ptr;
     /*@
     safety_proof {
         open <RawVec<T, A>>.share(?k, _t, self);
+        RawVec_share__to_meta_share_(k, self);
         call();
     }
     @*/
     {
-        //@ open RawVec_share_(k, t, self, alloc_id, ptr, capacity);
+        //@ open RawVec_meta_share_(k, self, ptr, capacity);
         //@ let inner_ref = precreate_ref(&(*self).inner);
-        //@ init_ref_RawVecInner_(inner_ref);
+        //@ init_ref_RawVecInner_meta_(inner_ref);
         //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
         //@ open [?f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
         let r = self.inner.ptr();
@@ -1517,18 +1828,19 @@ impl<T, A: Allocator> RawVec<T, A> {
     /// This will always be `usize::MAX` if `T` is zero-sized.
     #[inline]
     pub(crate) const fn capacity(&self) -> usize
-    //@ req [_]RawVec_share_(?k, ?t, self, ?alloc_id, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
+    //@ req [_]RawVec_meta_share_(?k, self, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
     //@ ens [q]lifetime_token(k) &*& result == capacity;
     /*@
     safety_proof {
         open <RawVec<T, A>>.share(?k, _t, self);
+        RawVec_share__to_meta_share_(k, self);
         call();
     }
     @*/
     {
-        //@ open RawVec_share_(k, t, self, alloc_id, ptr, capacity);
+        //@ open RawVec_meta_share_(k, self, ptr, capacity);
         //@ let inner_ref = precreate_ref(&(*self).inner);
-        //@ init_ref_RawVecInner_(inner_ref);
+        //@ init_ref_RawVecInner_meta_(inner_ref);
         //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
         //@ open [?f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
         let r = self.inner.capacity(size_of::<T>());
@@ -2626,20 +2938,21 @@ impl<A: Allocator> RawVecInner<A> {
     #[inline]
     const fn ptr<T>(&self) -> *mut T
     /*@
-    req [_]RawVecInner_share_(?k, ?t, self, ?elem_layout, ?alloc_id, ?ptr, ?capacity) &*&
+    req [_]RawVecInner_meta_share_(?k, self, ?elem_layout, ?ptr, ?capacity) &*&
         [?q]lifetime_token(k);
     @*/
     //@ ens [q]lifetime_token(k) &*& result == ptr as *T;
     /*@
     safety_proof {
         open <RawVecInner<A>>.share(?k, _t, self);
+        RawVecInner_share__to_meta_share_(k, self);
         call();
     }
     @*/
     {
-        //@ RawVecInner_share__inv::<A>();
+        //@ RawVecInner_meta_share__inv::<A>();
         //@ let self_ref = precreate_ref(self);
-        //@ init_ref_RawVecInner_(self_ref);
+        //@ init_ref_RawVecInner_meta_(self_ref);
         //@ open_frac_borrow(k, ref_initialized_(self_ref), q/2);
         //@ open [?f]ref_initialized_::<RawVecInner<A>>(self_ref)();
         let r = unsafe { &*(self as *const RawVecInner<A>) }.non_null::<T>();
@@ -2650,17 +2963,18 @@ impl<A: Allocator> RawVecInner<A> {
 
     #[inline]
     const fn non_null<T>(&self) -> NonNull<T>
-    //@ req [_]RawVecInner_share_(?k, ?t, self, ?elem_layout, ?alloc_id, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
+    //@ req [_]RawVecInner_meta_share_(?k, self, ?elem_layout, ?ptr, ?capacity) &*& [?q]lifetime_token(k);
     //@ ens [q]lifetime_token(k) &*& result.as_ptr() == ptr as *T;
     /*@
     safety_proof {
         open <RawVecInner<A>>.share(?k, _t, self);
+        RawVecInner_share__to_meta_share_(k, self);
         let result = call();
         std::ptr::close_NonNull_own::<T>(_t, result);
     }
     @*/
     {
-        //@ open RawVecInner_share_(k, t, self, elem_layout, alloc_id, ptr, capacity);
+        //@ open RawVecInner_meta_share_(k, self, elem_layout, ptr, capacity);
         //@ open_frac_borrow(k, RawVecInner_frac_borrow_content(self, elem_layout, ptr, capacity), q);
         //@ open [?f]RawVecInner_frac_borrow_content::<A>(self, elem_layout, ptr, capacity)();
         let r = self.ptr.cast();
@@ -2672,18 +2986,19 @@ impl<A: Allocator> RawVecInner<A> {
     #[inline]
     const fn capacity(&self, elem_size: usize) -> usize
     /*@
-    req [_]RawVecInner_share_(?k, ?t, self, ?elem_layout, ?alloc_id, ?ptr, ?capacity) &*&
+    req [_]RawVecInner_meta_share_(?k, self, ?elem_layout, ?ptr, ?capacity) &*&
         [?q]lifetime_token(k);
     @*/
     //@ ens [q]lifetime_token(k) &*& elem_size != elem_layout.size() || result == capacity;
     /*@
     safety_proof {
         open <RawVecInner<A>>.share(?k, _t, self);
+        RawVecInner_share__to_meta_share_(k, self);
         call();
     }
     @*/
     {
-        //@ open RawVecInner_share_(k, t, self, elem_layout, alloc_id, ptr, capacity);
+        //@ open RawVecInner_meta_share_(k, self, elem_layout, ptr, capacity);
         //@ open_frac_borrow(k, RawVecInner_frac_borrow_content(self, elem_layout, ptr, capacity), q);
         //@ open [?f]RawVecInner_frac_borrow_content::<A>(self, elem_layout, ptr, capacity)();
         let r =
@@ -3106,6 +3421,7 @@ impl<A: Allocator> RawVecInner<A> {
     {
         //@ let self_ref = precreate_ref(self);
         //@ init_ref_RawVecInner_(self_ref);
+        //@ RawVecInner_share__to_meta_share_(k, self_ref);
         //@ open_frac_borrow(k, ref_initialized_(self_ref), qa/2);
         //@ open [?f]ref_initialized_::<RawVecInner<A>>(self_ref)();
         let r = additional > unsafe { &*(self as *const RawVecInner<A>) }.capacity(elem_layout.size()).wrapping_sub(len);
@@ -3274,6 +3590,7 @@ impl<A: Allocator> RawVecInner<A> {
         //@ share_RawVecInner(k, self);
         //@ let self_ref = precreate_ref(self);
         //@ init_ref_RawVecInner_(self_ref);
+        //@ RawVecInner_share__to_meta_share_(k, self_ref);
         //@ open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
         //@ open [?f]ref_initialized_::<RawVecInner<A>>(self_ref)();
         let capacity = self.capacity(elem_layout.size());
