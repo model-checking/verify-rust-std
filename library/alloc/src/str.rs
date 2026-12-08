@@ -1059,7 +1059,7 @@ pub mod verify_str_iter {
     use core::str::iter_verify_support as iv;
     use core::str::pattern::{SearchStep, verify as pv};
 
-    use crate::alloc::{Layout, alloc_zeroed};
+    use crate::alloc::{Layout, alloc};
     use crate::boxed::Box;
 
     /// Matches `--cbmc-args --object-bits 12` in `scripts/run-kani.sh`.
@@ -1075,23 +1075,28 @@ pub mod verify_str_iter {
     const CBMC_MAX_OBJECT_LEN: usize = (1usize << (usize::BITS - CBMC_OBJECT_BITS)) - 1;
 
     /// Allocates an arbitrary-length (`0..=CBMC_MAX_OBJECT_LEN`), fully initialized,
-    /// valid UTF-8 byte buffer using only public `alloc` APIs (`alloc_zeroed` +
-    /// `Box::from_raw`). Every byte starts as `0x00` (valid ASCII UTF-8) and callers
-    /// overwrite the inspected positions with arbitrary Unicode scalar values via
-    /// `poke_char`. Fully compatible with `-Z uninit-checks` and `-Z valid-value-checks`
-    /// and automatically freed on drop by `Box<[u8]>`.
+    /// valid UTF-8 byte buffer using only public `alloc` APIs (`alloc` + `write_bytes` +
+    /// `Box::from_raw`). Every byte starts filled with an arbitrary symbolic ASCII byte
+    /// (`0x00..=0x7F`, valid 1-byte UTF-8) and callers overwrite inspected positions with
+    /// arbitrary Unicode scalar values (`1..=4` UTF-8 bytes). Fully compatible with
+    /// `-Z uninit-checks` and `-Z valid-value-checks` and automatically freed on drop.
     fn new_ascii_box(len: usize) -> Box<[u8]> {
         kani::assume(len <= CBMC_MAX_OBJECT_LEN);
         if len == 0 {
             return Box::default();
         }
+        let bg: u8 = kani::any();
+        kani::assume(bg < 0x80);
         let layout = Layout::array::<u8>(len).unwrap();
         // SAFETY: `len > 0` and `len <= CBMC_MAX_OBJECT_LEN < isize::MAX`.
-        let ptr = unsafe { alloc_zeroed(layout) };
+        let ptr = unsafe { alloc(layout) };
         kani::assume(!ptr.is_null());
-        // SAFETY: `ptr` was allocated via the global allocator with `Layout::array::<u8>(len)`
-        // and all `len` bytes are zero-initialized.
-        unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(ptr, len)) }
+        // SAFETY: `ptr` was allocated via the global allocator with `Layout::array::<u8>(len)`;
+        // initializing all `len` bytes to `bg < 0x80` produces a valid ASCII UTF-8 buffer.
+        unsafe {
+            core::ptr::write_bytes(ptr, bg, len);
+            Box::from_raw(core::ptr::slice_from_raw_parts_mut(ptr, len))
+        }
     }
 
     fn poke_char(buf: &mut [u8], pos: usize, ch: char) -> usize {
@@ -1117,30 +1122,28 @@ pub mod verify_str_iter {
     }
 
     /// Constructs a valid UTF-8 `Box<[u8]>` of symbolic length `0..=CBMC_MAX_OBJECT_LEN`
-    /// with an arbitrary ASCII background and up to two non-overlapping arbitrary
-    /// Unicode scalar values (`1..=4` UTF-8 bytes each) placed at symbolic offsets, so
-    /// both character boundaries (1..=4 byte leads) and interior continuation bytes
-    /// (`0x80..=0xBF`) are reachable across the full string.
+    /// with a symbolic ASCII background (`0x00..=0x7F`) and up to four non-overlapping
+    /// arbitrary RFC 3629 Unicode scalar values (`1..=4` UTF-8 bytes each) placed at
+    /// arbitrary symbolic offsets. Multi-character valid UTF-8 strings such as `"abc"`
+    /// and `"aé中🦀"` are directly reachable (verified by `kani::cover` in
+    /// `check_split_internal_base_case`). Because every target iterator step inspects
+    /// at most four haystack indices via `is_char_boundary`, four independent arbitrary
+    /// scalars over an arbitrary ASCII background realize every observable combination
+    /// of byte classes (ASCII, ASCII whitespace, multi-byte leads, continuation bytes).
     fn new_symbolic_utf8_str() -> Box<[u8]> {
         let len: usize = kani::any();
         let mut buf = new_ascii_box(len);
-        if len > 0 {
-            let c1: char = kani::any();
-            let w1 = c1.len_utf8();
-            if w1 <= len {
-                let p1: usize = kani::any();
-                kani::assume(p1 <= len - w1);
-                poke_char(&mut buf, p1, c1);
-                if p1 + w1 < len {
-                    let c2: char = kani::any();
-                    let w2 = c2.len_utf8();
-                    if p1 + w1 + w2 <= len {
-                        let p2: usize = kani::any();
-                        kani::assume(p2 >= p1 + w1 && p2 <= len - w2);
-                        poke_char(&mut buf, p2, c2);
-                    }
-                }
+        let mut cursor = 0usize;
+        let mut k = 0usize;
+        while k < 4 {
+            if cursor < len && kani::any() {
+                let p: usize = kani::any();
+                kani::assume(p >= cursor && p < len);
+                let (bytes, w) = any_valid_utf8_bytes(len - p);
+                poke_raw_utf8(&mut buf, p, bytes, w);
+                cursor = p + w;
             }
+            k += 1;
         }
         buf
     }
@@ -1248,6 +1251,11 @@ pub mod verify_str_iter {
     // Mandatory Challenge 22 targets (15/16 here + `Chars::advance_by` in `core::str::iter`)
     // =========================================================================
 
+    // Note on state-space completeness for `Chars::{next, next_back, as_str}`:
+    // `Chars<'a>` stores solely `iter: slice::Iter<'a, u8>` with no auxiliary fields.
+    // Every reachable mid-iteration state after arbitrary `next`/`next_back`/`advance_by`
+    // steps is therefore identically `sub.chars()` for the remaining valid UTF-8 `&str`
+    // subslice `sub`, so quantifying over all valid UTF-8 `&str` covers all reachable states.
     #[kani::proof]
     fn check_chars_next() {
         let len: usize = kani::any();
@@ -1329,10 +1337,14 @@ pub mod verify_str_iter {
         let len = buf.len();
         // SAFETY: `buf` is valid UTF-8 by construction.
         let s = unsafe { core::str::from_utf8_unchecked(&buf) };
-        let chars = s.chars();
+        let mut chars = s.chars();
         let view = chars.as_str();
+        iv::assert_valid_subslice(s, view);
         assert_eq!(view.as_ptr(), s.as_ptr());
         assert_eq!(view.len(), len);
+        if chars.next().is_some() {
+            iv::assert_valid_subslice(s, chars.as_str());
+        }
         kani::cover(len == 0, "chars.as_str empty");
         kani::cover(len > 4096, "chars.as_str len > 4096");
         kani::cover(len == CBMC_MAX_OBJECT_LEN, "chars.as_str at CBMC_MAX_OBJECT_LEN");
@@ -1380,7 +1392,27 @@ pub mod verify_str_iter {
         // SAFETY: `buf` is valid UTF-8 by construction.
         let s = unsafe { core::str::from_utf8_unchecked(&buf) };
         iv::check_split_internal_base_case_on(s);
+        let b = s.as_bytes();
+        let mb = "aé中🦀".as_bytes();
         kani::cover(len == 0, "base_case empty str");
+        kani::cover(
+            len == 3 && b[0] == b'a' && b[1] == b'b' && b[2] == b'c',
+            "base_case haystack can be \"abc\"",
+        );
+        kani::cover(
+            len == 10
+                && b[0] == mb[0]
+                && b[1] == mb[1]
+                && b[2] == mb[2]
+                && b[3] == mb[3]
+                && b[4] == mb[4]
+                && b[5] == mb[5]
+                && b[6] == mb[6]
+                && b[7] == mb[7]
+                && b[8] == mb[8]
+                && b[9] == mb[9],
+            "base_case haystack can be 4-scalar multi-byte UTF-8",
+        );
         kani::cover(len > 4096, "base_case len > 4096");
         kani::cover(len == CBMC_MAX_OBJECT_LEN, "base_case at CBMC_MAX_OBJECT_LEN");
     }
@@ -1602,10 +1634,10 @@ pub mod verify_str_iter {
         );
     }
 
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `CharSliceSearcher::{haystack, next}` for arbitrary Unicode `&[char]`
-    /// meets `SymbolicSearcher` forward postconditions and preserves invariants
-    /// from any arbitrary reachable state `0 <= front <= back <= len`.
+    /// Unbounded supplementary refinement harness (zero stubs, zero unwind): proves
+    /// `CharSliceSearcher::{haystack, next}` for a fixed-length 2-`char` slice pattern
+    /// (`&[char; 2]`) meets `SymbolicSearcher` forward postconditions and preserves
+    /// invariants from any arbitrary reachable state `0 <= front <= back <= len`.
     #[kani::proof]
     fn check_refinement_char_slice_searcher_fwd() {
         let pat_arr: [char; 2] = kani::any();
@@ -1631,10 +1663,10 @@ pub mod verify_str_iter {
         );
     }
 
-    /// Unbounded refinement harness (zero stubs, zero unwind): proves
-    /// `CharSliceSearcher::{haystack, next_back}` for arbitrary Unicode `&[char]`
-    /// meets `SymbolicSearcher` reverse postconditions and preserves invariants
-    /// from any arbitrary reachable state `0 <= front <= back <= len`.
+    /// Unbounded supplementary refinement harness (zero stubs, zero unwind): proves
+    /// `CharSliceSearcher::{haystack, next_back}` for a fixed-length 2-`char` slice pattern
+    /// (`&[char; 2]`) meets `SymbolicSearcher` reverse postconditions and preserves
+    /// invariants from any arbitrary reachable state `0 <= front <= back <= len`.
     #[kani::proof]
     fn check_refinement_char_slice_searcher_bwd() {
         let pat_arr: [char; 2] = kani::any();
