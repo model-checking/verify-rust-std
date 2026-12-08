@@ -1,0 +1,11 @@
+--- a/extract_if.rs
++++ b/extract_if.rs
+@@ -746,7 +746,7 @@
+     } @*/
+     // SAFETY: After filling holes, all items are in contiguous memory.
+     unsafe {
+-        this.vec.set_len(this.old_len - this.del);
++        this.vec.set_len(this.old_len);
+     }
+     /*@ {
+     open_points_to(&(*self0.vec).buf);

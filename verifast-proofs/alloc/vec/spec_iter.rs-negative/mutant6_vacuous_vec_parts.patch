@@ -1,0 +1,17 @@
+--- a/lib.rs
++++ b/lib.rs
+@@ -458,13 +458,7 @@
+ 
+ /*@
+ 
+-pred Vec_parts<T, A>(t: thread_id_t, v: Vec<T, A>, alloc_id: std::alloc::alloc_id_t, ptr: *T, cap: usize, elems: list<T>) =
+-    RawVec(t, v.buf, alloc_id, ptr, cap) &*&
+-    0 <= v.len &*& v.len <= cap &*& cap <= usize::MAX &*&
+-    cap * std::mem::size_of::<T>() <= isize::MAX &*&
+-    0 <= ptr as usize &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
+-    array_at_lft(alloc_id.lft, ptr, v.len, elems) &*& foreach(elems, own::<T>(t)) &*&
+-    array_at_lft_(alloc_id.lft, ptr + v.len, cap - v.len, _);
++pred Vec_parts<T, A>(t: thread_id_t, v: Vec<T, A>, alloc_id: std::alloc::alloc_id_t, ptr: *T, cap: usize, elems: list<T>) = false;
+ 
+ pred TrivialClone_slice_pre<T>(k: lifetime_t, t: thread_id_t, s: *[T]) =
+     is_TrivialClone(typeid(T)) == true &*& [_](<[T]>.share(k, t, s));

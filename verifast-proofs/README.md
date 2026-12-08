@@ -6,6 +6,9 @@ Specifically, it currently contains the following proofs:
 
 - Partial proof of [LinkedList](alloc/collections/linked_list.rs/)
 - Partial proof of [RawVec](alloc/raw_vec/mod.rs/)
+- Partial proof of [Vec::ExtractIf](alloc/vec/extract_if.rs/)
+- Partial proof of [Vec::IntoIter](alloc/vec/into_iter.rs/)
+- Proof of [Vec iterator specializations (`spec_from_iter_nested.rs`, `spec_from_iter.rs`, `spec_extend.rs`)](alloc/vec/spec_iter.rs/)
 
 See each proof's accompanying README for a tour of the proof and applicable caveats.
 

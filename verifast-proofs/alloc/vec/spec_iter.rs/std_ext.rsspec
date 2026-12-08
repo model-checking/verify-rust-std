@@ -1,0 +1,22 @@
+// Minimal external-spec extensions to VeriFast 26.10's built-in `std/lib.rsspec`
+// for standard-library items used by `library/alloc/src/vec/{mod.rs,spec_*.rs}`:
+// - `usize::saturating_add` (built-in `std/lib.rsspec:185` defines `saturating_sub`
+//   and `checked_add`, omitting `saturating_add`).
+// - `core::intrinsics::assume` (exact same contract as `core::hint::assert_unchecked`
+//   in `std/lib.rsspec:24`).
+
+mod num {
+    impl usize {
+        fn saturating_add(self: usize, rhs: usize) -> usize;
+        //@ req true;
+        //@ ens result == (if self + rhs > usize::MAX { usize::MAX } else { self + rhs });
+        //@ on_unwind_ens false;
+    }
+}
+
+mod intrinsics {
+    unsafe fn assume(b: bool);
+    //@ req b;
+    //@ ens true;
+    //@ on_unwind_ens false;
+}

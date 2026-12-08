@@ -11,4 +11,15 @@ cd alloc
       bash verify.sh
     cd ..
   cd ..
+  cd vec
+    cd extract_if.rs-negative
+      bash verify.sh
+    cd ..
+    cd into_iter.rs-negative
+      bash verify.sh
+    cd ..
+    cd spec_iter.rs-negative
+      bash verify.sh
+    cd ..
+  cd ..
 cd ..

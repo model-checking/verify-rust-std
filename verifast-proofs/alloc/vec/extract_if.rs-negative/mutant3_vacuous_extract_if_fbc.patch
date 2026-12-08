@@ -1,0 +1,32 @@
+--- a/extract_if.rs
++++ b/extract_if.rs
+@@ -49,28 +49,7 @@
+     ghost_cell_id: i32,
+     end: usize,
+     old_len: usize
+-)() =
+-    type_interp::<T>() &*&
+-    type_interp::<A>() &*&
+-    type_interp::<Vec<T, A>>() &*&
+-    [1/2]ghost_cell::<option<pair<usize, usize>>>(ghost_cell_id, ?state) &*&
+-    match state {
+-        none =>
+-            *vec |-> ?v &*&
+-            <Vec<T, A>>.own(t, v),
+-        some(p) =>
+-            struct_Vec_padding::<T, A>(vec) &*&
+-            (*vec).buf |-> ?rv &*&
+-            (*vec).len |-> 0 &*&
+-            RawVec(t, rv, ?alloc_id, ?buf, ?cap) &*&
+-            0 <= snd(p) &*& snd(p) <= fst(p) &*& fst(p) <= end &*& end <= old_len &*& old_len <= cap &*&
+-            cap * std::mem::size_of::<T>() <= isize::MAX &*&
+-            0 <= buf as usize &*& buf as usize % std::mem::align_of::<T>() == 0 &*&
+-            array_at_lft(alloc_id.lft, buf, fst(p) - snd(p), ?retained) &*& foreach(retained, own::<T>(t)) &*&
+-            array_at_lft_(alloc_id.lft, buf + (fst(p) - snd(p)), snd(p), _) &*&
+-            array_at_lft(alloc_id.lft, buf + fst(p), old_len - fst(p), ?tail) &*& foreach(tail, own::<T>(t)) &*&
+-            array_at_lft_(alloc_id.lft, buf + old_len, cap - old_len, _)
+-    };
++)() = false;
+ 
+ pred<'a, T, F, A> <ExtractIf<'a, T, F, A>>.own(t, ex) =
+     <F>.own(t, ex.`pred`) &*&
