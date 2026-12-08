@@ -1986,6 +1986,8 @@ fn check_forwarding_body(sig: &str, body: &str, method: &str, ty: &str) {
     if ty == "*mut T" {
         let operand = if method == "from_ptr" {
             "ptr".to_string()
+        } else if method == "load" {
+            format!("{} as *const AtomicPtr<T> as *mut *mut T", args[0])
         } else {
             format!("{} as *mut *mut T", args[1])
         };
@@ -3318,7 +3320,8 @@ fn verify_ro_helper_mir(
 
     // Straight-line helper wrapper tracer for:
     // - Atomic<bool>::store / ro_bool_store
-    // - Atomic<u32>::{store, compare_exchange, compare_exchange_weak} / ro_u32_*
+    // - Atomic<integer>::{store, compare_exchange, compare_exchange_weak} / ro_<int>_*
+    // - Atomic<*mut T>::{store, compare_exchange, compare_exchange_weak} / ro_ptr_*
     let mut values: HashMap<String, &str> = HashMap::from([("_1".into(), "receiver")]);
     if method == "store" {
         values.insert("_2".into(), "val");
@@ -3366,6 +3369,17 @@ fn verify_ro_helper_mir(
                             format!("{fn_name}: unexpected bool->u8 cast of {src}"),
                         );
                         values.insert(dst.into(), "val-byte");
+                    } else if let Some(src) = rhs
+                        .strip_suffix(" as *mut *mut T (PtrToPtr)")
+                        .and_then(strip_move_or_copy)
+                        .filter(|s| is_local(s))
+                    {
+                        let expected_src = if method == "store" { "val" } else { "current" };
+                        require(
+                            ty == "*mut T" && !is_prod && values.get(src) == Some(&expected_src),
+                            format!("{fn_name}: unexpected pointer shape cast of {src}"),
+                        );
+                        values.insert(dst.into(), "shape-arg");
                     } else if let Some((call_part, term_part)) = rhs.split_once(") -> [return: ") {
                         let (normal, unwind) = term_part
                             .strip_suffix(']')
@@ -3376,18 +3390,17 @@ fn verify_ro_helper_mir(
                             last && blocks.get(unwind).is_some_and(|b| b.as_slice() == ["resume;"]),
                             format!("{fn_name}: extra cleanup access"),
                         );
-                        let (callee, operands) = call_part
-                            .split_once('(')
+                        let (callee, operands) = split_call_callee_operands(call_part)
                             .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad call {line}")));
                         let mut args: Vec<&str> = Vec::new();
                         for operand in operands.split(", ") {
-                            let loc = operand
-                                .strip_prefix("move ")
+                            let loc = strip_move_or_copy(operand)
                                 .filter(|s| is_local(s))
                                 .unwrap_or_else(|| fail(format!("{fn_name}: unexpected {callee} arg {operand}")));
                             args.push(*values.get(loc).unwrap_or_else(|| fail(format!("{fn_name}: missing {loc}"))));
                         }
                         let norm_callee = callee.strip_prefix("atomic::").unwrap_or(callee);
+                        let expected_as_ptr = format!("Atomic::<{ty}>::as_ptr");
                         if ty == "bool" && is_prod && callee == "UnsafeCell::<Align1<u8>>::get" {
                             require(args == ["receiver-cell"], format!("{fn_name}: wrong cell receiver"));
                             values.insert(dst.into(), "raw-receiver");
@@ -3400,14 +3413,23 @@ fn verify_ro_helper_mir(
                         } else if ty == "bool" && !is_prod && callee == "ptr::mut_ptr::<impl *mut bool>::cast::<u8>" {
                             require(args == ["raw-receiver"], format!("{fn_name}: cast changed slot"));
                             values.insert(dst.into(), "slot");
-                        } else if ty == "u32" && callee == "Atomic::<u32>::as_ptr" {
+                        } else if ty == "*mut T"
+                            && !is_prod
+                            && norm_callee.ends_with("ch7_pointer_shape::<T, *mut T, ()>")
+                        {
+                            require(args == ["shape-arg"], format!("{fn_name}: wrong ch7_pointer_shape arg"));
+                            values.insert(dst.into(), "shape-unit");
+                            calls.push("ch7_pointer_shape::<T, *mut T, ()>".to_string());
+                            next_block = Some(normal.to_string());
+                            break;
+                        } else if ty != "bool" && callee == expected_as_ptr {
                             require(args == ["receiver"], format!("{fn_name}: wrong as_ptr receiver"));
                             values.insert(dst.into(), "slot");
                         } else if method == "store" {
                             let exp_callee = if ty == "bool" {
-                                "atomic_store::<u8, false>"
+                                "atomic_store::<u8, false>".to_string()
                             } else {
-                                "atomic_store::<u32, false>"
+                                format!("atomic_store::<{ty}, false>")
                             };
                             let exp_args = if ty == "bool" {
                                 vec!["slot", "val-byte", "order"]
@@ -3420,7 +3442,7 @@ fn verify_ro_helper_mir(
                             );
                             values.insert(dst.into(), "helper-unit");
                         } else {
-                            let exp_callee = format!("atomic_{method}::<u32>");
+                            let exp_callee = format!("atomic_{method}::<{ty}>");
                             let exp_args = vec!["slot", "current", "new", "success", "failure"];
                             require(
                                 norm_callee == exp_callee && args == exp_args,
@@ -3451,15 +3473,24 @@ fn verify_ro_helper_mir(
                         "ptr::mut_ptr::<impl *mut bool>::cast::<u8>".into(),
                         "atomic_store::<u8, false>".into(),
                     ],
-                    ("u32", _, "store") => vec![
-                        "Atomic::<u32>::as_ptr".into(),
-                        "atomic_store::<u32, false>".into(),
+                    ("*mut T", false, "store") => vec![
+                        "ch7_pointer_shape::<T, *mut T, ()>".into(),
+                        "Atomic::<*mut T>::as_ptr".into(),
+                        "atomic_store::<*mut T, false>".into(),
                     ],
-                    ("u32", _, m) => vec![
-                        "Atomic::<u32>::as_ptr".into(),
-                        format!("atomic_{m}::<u32>"),
+                    ("*mut T", false, m) => vec![
+                        "ch7_pointer_shape::<T, *mut T, ()>".into(),
+                        "Atomic::<*mut T>::as_ptr".into(),
+                        format!("atomic_{m}::<*mut T>"),
                     ],
-                    _ => unreachable!(),
+                    (t, _, "store") => vec![
+                        format!("Atomic::<{t}>::as_ptr"),
+                        format!("atomic_store::<{t}, false>"),
+                    ],
+                    (t, _, m) => vec![
+                        format!("Atomic::<{t}>::as_ptr"),
+                        format!("atomic_{m}::<{t}>"),
+                    ],
                 };
                 require(calls == expected_calls, format!("{fn_name}: wrong call sequence {:?}", calls));
                 if method == "store" {
@@ -3491,11 +3522,29 @@ fn check_ro_helper_source_body(ty: &str, method: &str, body: &str) {
         ("bool", "compare_exchange_weak") => {
             "let raw = unsafe { atomic_compare_exchange_weak(receiver.as_ptr().cast::<u8>(), current as u8, new as u8, success, failure) }; match raw { Ok(x) => Ok(x != 0), Err(x) => Err(x != 0), }"
         }
-        ("u32", "store") => "unsafe { atomic_store::<_, false>(receiver.as_ptr(), val, order); }",
-        ("u32", "compare_exchange") => {
+        ("*mut T", "store") => {
+            "unsafe { crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>(val as *mut *mut T) }; unsafe { atomic_store::<_, false>(receiver.as_ptr(), val, order); }"
+        }
+        ("*mut T", "compare_exchange") => {
+            "unsafe { crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>(current as *mut *mut T) }; let out = unsafe { atomic_compare_exchange(receiver.as_ptr(), current, new, success, failure) }; out"
+        }
+        ("*mut T", "compare_exchange_weak") => {
+            "unsafe { crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>(current as *mut *mut T) }; let out = unsafe { atomic_compare_exchange_weak(receiver.as_ptr(), current, new, success, failure) }; out"
+        }
+        (
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize" | "i128" | "u128",
+            "store",
+        ) => "unsafe { atomic_store::<_, false>(receiver.as_ptr(), val, order); }",
+        (
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize" | "i128" | "u128",
+            "compare_exchange",
+        ) => {
             "let out = unsafe { atomic_compare_exchange(receiver.as_ptr(), current, new, success, failure) }; out"
         }
-        ("u32", "compare_exchange_weak") => {
+        (
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize" | "i128" | "u128",
+            "compare_exchange_weak",
+        ) => {
             "let out = unsafe { atomic_compare_exchange_weak(receiver.as_ptr(), current, new, success, failure) }; out"
         }
         _ => fail(format!("unsupported readonly helper bridge ({ty}, {method})")),
@@ -3554,6 +3603,7 @@ fn cmd_thread_spec(
             declarations.extend(["accepts_pointer", "thread_pointer_content"]);
         }
         "readonly" => {
+            verify_pointer_shape_empty(pointer_shape, witness_mir_dir);
             let pmir = prod_mir_dir.unwrap_or_else(|| fail("thread-spec readonly requires <prod-mir-dir>"));
             // Verify EMULATE_ATOMIC_BOOL == false directly on host production MIR.
             let emulate = mir_blocks(&pmir.join("core.sync-atomic-EMULATE_ATOMIC_BOOL.built.after.mir"));
@@ -3562,25 +3612,47 @@ fn cmd_thread_spec(
                 vec!["_0 = const false;".to_string(), "return;".to_string()],
             )]);
             require(emulate == expected_emulate, "readonly bridge requires EMULATE_ATOMIC_BOOL == false");
-            for ty in ["bool", "u32"] {
+            for (ty, prefix) in [("bool", "bool"), ("u32", "u32"), ("i64", "i64"), ("*mut T", "ptr")] {
                 for m in ["from_ptr", "load"] {
-                    functions.push((ty, "sync::atomic::ch7_readonly", format!("ro_{ty}_{m}"), m.into(), true));
+                    functions.push((ty, "sync::atomic::ch7_readonly", format!("ro_{prefix}_{m}"), m.into(), true));
                 }
                 for m in ["store", "compare_exchange", "compare_exchange_weak"] {
-                    functions.push((ty, "sync::atomic::ch7_readonly", format!("ro_{ty}_{m}"), m.into(), false));
+                    functions.push((ty, "sync::atomic::ch7_readonly", format!("ro_{prefix}_{m}"), m.into(), false));
+                }
+            }
+            // Also verify production store/CAS helper wrapper MIR for every remaining atomic integer type on this target.
+            for (ty_key, owner) in &owners {
+                if matches!(ty_key.as_str(), "bool" | "u32" | "i64" | "*mut T") {
+                    continue;
+                }
+                for m in ["store", "compare_exchange", "compare_exchange_weak"] {
+                    let pmir_path = pmir.join(format!("core.sync-atomic-{owner}-{m}.built.after.mir"));
+                    verify_ro_helper_mir(
+                        &pmir_path,
+                        &format!("// MIR for `sync::atomic::<impl Atomic<{ty_key}>>::{m}` after built"),
+                        &format!("Atomic::<{ty_key}>::{m}"),
+                        ty_key,
+                        m,
+                        true,
+                    );
                 }
             }
             declarations.extend([
                 "valid_bool_byte",
                 "is_bool_byte",
-                "is_u32_val",
-                "accepts_word",
+                "is_int_val",
+                "accepts_int",
+                "is_ptr_addr",
+                "accepts_pointer",
                 "ro_bool_content",
-                "ro_u32_content",
+                "ro_int_content",
                 "ro_bool_borrow",
-                "ro_u32_borrow",
+                "ro_int_borrow",
                 "rw_bool_content",
-                "rw_u32_content",
+                "rw_int_content",
+                "ro_ptr_thread_content",
+                "ro_ptr_thread_borrow",
+                "rw_ptr_thread_content",
             ]);
         }
         _ => return,
@@ -3591,11 +3663,20 @@ fn cmd_thread_spec(
     for decl in declarations {
         let source = if decl == "thread_pointer_content" {
             read_text(&src_dir.join("ch7_pointer.rs"))
+        } else if matches!(
+            decl,
+            "ro_ptr_thread_content" | "ro_ptr_thread_borrow" | "rw_ptr_thread_content"
+        ) {
+            read_text(&src_dir.join("sync/atomic/ch7_readonly.rs"))
         } else {
             atomic.clone()
         };
         let extracted = extract_ghost_decl(&source, decl);
-        out.push(extracted.replace("sync::atomic::accepts_pointer", "accepts_pointer"));
+        out.push(
+            extracted
+                .replace("sync::atomic::accepts_pointer", "accepts_pointer")
+                .replace("sync::atomic::is_ptr_addr", "is_ptr_addr"),
+        );
     }
     out.push("@*/".into());
 
@@ -3671,6 +3752,8 @@ fn cmd_thread_spec(
             actual_edges.sort();
             let mut expected_edges: Vec<&str> = if ty == "bool" {
                 vec![as_ptr.as_str(), "ptr::mut_ptr::{impl#0}::cast", helper.as_str()]
+            } else if ty == "*mut T" {
+                vec!["intrinsics::ch7_pointer_shape", as_ptr.as_str(), helper.as_str()]
             } else {
                 vec![as_ptr.as_str(), helper.as_str()]
             };
@@ -3693,7 +3776,22 @@ fn cmd_thread_spec(
             .replace("crate::result::Result", "std::result::Result")
             .replace("std::result::Result<", "Result<")
             .replace("Result<", "std::result::Result<");
-        for alias in ["AtomicU8", "AtomicU16", "AtomicU32", "AtomicBool", "AtomicPtr<T>"] {
+        for alias in [
+            "AtomicI8",
+            "AtomicU8",
+            "AtomicI16",
+            "AtomicU16",
+            "AtomicI32",
+            "AtomicU32",
+            "AtomicI64",
+            "AtomicU64",
+            "AtomicIsize",
+            "AtomicUsize",
+            "AtomicI128",
+            "AtomicU128",
+            "AtomicBool",
+            "AtomicPtr<T>",
+        ] {
             sig = sig.replace(alias, &receiver);
         }
         sig = sig.replace("( ", "(");
@@ -3716,7 +3814,10 @@ fn cmd_thread_spec(
         clauses = replace_ident_whole(&clauses, "receiver", "self")
             .replace("sync::atomic::", "std::sync::atomic::")
             .replace("result::Result_own", "std::result::Result_own")
-            .replace("thread_pointer_content", "std::sync::atomic::thread_pointer_content");
+            .replace("thread_pointer_content", "std::sync::atomic::thread_pointer_content")
+            .replace("ro_ptr_thread_content", "std::sync::atomic::ro_ptr_thread_content")
+            .replace("ro_ptr_thread_borrow", "std::sync::atomic::ro_ptr_thread_borrow")
+            .replace("rw_ptr_thread_content", "std::sync::atomic::rw_ptr_thread_content");
         let impl_hdr = if ty == "*mut T" { "impl<T>" } else { "impl" };
         out.push(format!("{impl_hdr} {receiver} {{"));
         out.push(format!("{signature};"));

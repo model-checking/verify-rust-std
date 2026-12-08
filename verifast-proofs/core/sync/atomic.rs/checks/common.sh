@@ -47,11 +47,10 @@ init_env() {
 
     unpack_bundle "$CHECKS_SRC/tool_tests.rs" "$TOOL_TESTS"
     local b
-    for b in bool integer pointer u32 storage; do
+    for b in bool integer pointer u32 storage readonly; do
         unpack_bundle "$CHECKS_SRC/${b}.rs" "$CHECKS"
     done
     unpack_bundle "$CHECKS_SRC/threads.rs" "$CHECKS/threads"
-    cp "$CHECKS_SRC/readonly.rs" "$CHECKS/readonly.rs"
 
     SYSROOT=$(rustc "$TC" --print sysroot)
     TOKEN_LD="$SYSROOT/lib:$SYSROOT/lib/rustlib/$HOST/lib"
@@ -203,7 +202,7 @@ setup_crate() {
     cp -a "$CORE" "$CRATE_SRC"
 
     GIT_CEILING_DIRECTORIES="$WORK" git -C "$CRATE_SRC" apply --whitespace=nowarn "$PROOF/specs/${family}.diff"
-    if [[ $target == "$ARM" && ( $family == access || $family == rmw ) ]]; then
+    if [[ $target == "$ARM" && ( $family == access || $family == rmw || $family == readonly ) ]]; then
         replace_one "$CRATE_ATOMIC" \
             "t == typeid(i8) || t == typeid(i16) || t == typeid(i32) || t == typeid(i64) || t == typeid(isize)" \
             "t == typeid(i8) || t == typeid(i16) || t == typeid(i32) || t == typeid(i64) || t == typeid(isize) || t == typeid(i128)"
@@ -249,7 +248,10 @@ setup_crate() {
         add_methods u32 from_ptr as_ptr "${ACCESS_METHODS[@]}" swap fetch_add fetch_sub
     elif [[ $family == readonly ]]; then
         add_methods bool from_ptr as_ptr load
-        add_methods u32 from_ptr as_ptr load
+        while IFS= read -r scalar; do
+            add_methods "$scalar" from_ptr as_ptr load
+        done < <(scalar_types_for "$target")
+        add_methods "*mut T" from_ptr as_ptr load
         CRATE_PROD_ROOTS+=("${ATOMIC}atomic_store" "${ATOMIC}atomic_compare_exchange" "${ATOMIC}atomic_compare_exchange_weak")
         CRATE_WANTED+=("${ATOMIC}atomic_store" "${ATOMIC}atomic_compare_exchange" "${ATOMIC}atomic_compare_exchange_weak")
     else
@@ -329,10 +331,21 @@ attach_clients() {
             borrowed_from_ptr borrowed_load borrowed_store borrowed_compare_exchange borrowed_compare_exchange_weak \
             borrowed_swap borrowed_fetch_add borrowed_fetch_sub
     elif [[ $family == readonly ]]; then
-        add_module ch7_readonly "$CRATE_ATOMIC" "readonly.rs" \
-            ro_bool_from_ptr ro_bool_load ro_bool_store ro_bool_compare_exchange ro_bool_compare_exchange_weak \
-            ro_u32_from_ptr ro_u32_load ro_u32_store ro_u32_compare_exchange ro_u32_compare_exchange_weak \
-            ro_bool_local_round_trip ro_u32_local_round_trip
+        cat "$CHECKS/pointer-shape.rs" >> "$CRATE_INTR"
+        CRATE_CLIENT_ROOTS+=("intrinsics::ch7_pointer_shape")
+        local ro_fns=(
+            ro_bool_from_ptr ro_bool_load ro_bool_store ro_bool_compare_exchange ro_bool_compare_exchange_weak
+            ro_u32_from_ptr ro_u32_load ro_u32_store ro_u32_compare_exchange ro_u32_compare_exchange_weak
+            ro_i64_from_ptr ro_i64_load ro_i64_store ro_i64_compare_exchange ro_i64_compare_exchange_weak
+            ro_ptr_from_ptr ro_ptr_load ro_ptr_store ro_ptr_compare_exchange ro_ptr_compare_exchange_weak
+            ro_int_store ro_int_compare_exchange ro_int_compare_exchange_weak
+            ro_bool_local_round_trip ro_ptr_local_round_trip
+            ro_ptr_zero ro_ptr_one ro_ptr_two ro_ptr_three ro_ptr_four
+        )
+        for t in "${types[@]}"; do ro_fns+=("ro_${t}_local_round_trip"); done
+        local ro_files="readonly-base.rs"
+        if [[ $target == "$ARM" ]]; then ro_files="readonly-base.rs,readonly-128.rs"; fi
+        add_module ch7_readonly "$CRATE_ATOMIC" "$ro_files" "${ro_fns[@]}"
     else
         cat "$CHECKS/pointer-shape.rs" >> "$CRATE_INTR"
         CRATE_CLIENT_ROOTS+=("intrinsics::ch7_pointer_shape")

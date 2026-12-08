@@ -904,13 +904,69 @@ MIR
             $'        // CH7_RO_U32_LIVE\n        unsafe { ro_u32_store(view, next, Ordering::Relaxed) };' \
             "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_u32_local_round_trip'" "No matching heap chunks:"
 
-        # [R14-01] Fractional read-only ordinary share (e.g. &'static u32 in PROT_READ .rodata) without full [1] writable backing cannot construct ro_u32_content.
+        # [R14-01] Fractional read-only ordinary share (e.g. &'static u32 in PROT_READ .rodata) without full [1] writable backing cannot construct ro_int_content.
         mutate_reject vf "readonly u32 fractional read share without writable backing rejected" "$roclient" \
             "pred_ctor writable_u32_slot(slot: *u32, value: u32)(;) ="$'\n'"    *slot |-> value;" \
             "pred_ctor writable_u32_slot(slot: *u32, value: u32)(;) ="$'\n'"    [1/2](*slot |-> value);" \
             "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::prepare_u32_readonly'" "No matching heap chunks:"
 
-        # Altered readonly helper witness body must fail thread-spec readonly bridge check.
+        # Generalized signed integer controls (i8, i64).
+        mutate_reject vf "readonly i8 strong CAS matching actual value rejected" "$roclient" \
+            "        //@ leak sync::atomic::i8_cas_eq_model(sync::atomic::int_cas_eq);"$'\n'"        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "        //@ leak sync::atomic::i8_cas_eq_model(sync::atomic::int_cas_eq);"$'\n'"        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), initial, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_i8_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly i8 same-value strong CAS rejected" "$roclient" \
+            "        //@ leak sync::atomic::i8_cas_eq_model(sync::atomic::int_cas_eq);"$'\n'"        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "        //@ leak sync::atomic::i8_cas_eq_model(sync::atomic::int_cas_eq);"$'\n'"        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), initial, initial, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_i8_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly i8 concurrent ordinary write rejected" "$roclient" \
+            "        // CH7_RO_I8_LIVE" \
+            $'        // CH7_RO_I8_LIVE\n        unsafe { *p = after };' \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_i8_local_round_trip'" "No matching heap chunks:"
+        mutate_reject vf "readonly i64 strong CAS matching actual value rejected" "$roclient" \
+            "let strong = unsafe { ro_i64_compare_exchange(view, mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "let strong = unsafe { ro_i64_compare_exchange(view, initial, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_i64_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly i64 atomic_store on fractional share rejected" "$roclient" \
+            "        // CH7_RO_I64_LIVE" \
+            $'        // CH7_RO_I64_LIVE\n        unsafe { ro_i64_store(view, next, Ordering::Relaxed) };' \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_i64_local_round_trip'" "No matching heap chunks:"
+
+        # Generalized AtomicPtr<T> controls, including same-address different-provenance CAS rejection.
+        mutate_reject vf "readonly ptr strong CAS matching actual value rejected" "$roclient" \
+            "let strong = unsafe { ro_ptr_compare_exchange(view, mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "let strong = unsafe { ro_ptr_compare_exchange(view, initial, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_ptr_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly ptr same-value strong CAS rejected" "$roclient" \
+            "let strong = unsafe { ro_ptr_compare_exchange(view, mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "let strong = unsafe { ro_ptr_compare_exchange(view, initial, initial, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_ptr_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly ptr weak CAS matching actual value rejected" "$roclient" \
+            "let weak = unsafe { ro_ptr_compare_exchange_weak(view, mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "let weak = unsafe { ro_ptr_compare_exchange_weak(view, initial, next, Ordering::Relaxed, Ordering::Relaxed) };" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_ptr_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly ptr same-address different-provenance CAS rejected" "$roclient" \
+            "//@ req std::intrinsics::atomic_align_of::<*T>() == std::mem::align_of::<*T>() &*& mismatch as usize != initial as usize;" \
+            "//@ req std::intrinsics::atomic_align_of::<*T>() == std::mem::align_of::<*T>() &*& mismatch != initial;" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_ptr_local_round_trip'" "error: Cannot prove"
+        mutate_reject vf "readonly ptr provenance-sensitive intrinsic invariant rejected" "$roclient" \
+            "lem make_ptr_cas_guard<P: ?Sized>(af: real, actual: *P, old: *P, new: *P)"$'\n'"    nonghost_callers_only"$'\n'"    req if af == 1 { new as usize == actual as usize || old as usize != actual as usize } else { old as usize != actual as usize };"$'\n'"    ens sync::atomic::cas_write_guard::<*P>(true, sync::atomic::ptr_cas_eq, af, (sync::atomic::is_ptr_addr)(actual), old, new);"$'\n'"{"$'\n'"    close sync::atomic::ptr_cas_eq_model::<P>()(sync::atomic::ptr_cas_eq);"$'\n'"    leak sync::atomic::ptr_cas_eq_model::<P>()(sync::atomic::ptr_cas_eq);"$'\n'"    if af != 1 || new as usize != actual as usize {"$'\n'"        produce_lem_ptr_chunk sync::atomic::cas_implies("$'\n'"            sync::atomic::cas_hit::<*P>(sync::atomic::ptr_cas_eq, (sync::atomic::is_ptr_addr)(actual), old),"$'\n'"            sync::atomic::cas_never()"$'\n'"        )() {"$'\n'"            open sync::atomic::cas_hit::<*P>(sync::atomic::ptr_cas_eq, (sync::atomic::is_ptr_addr)(actual), old)();"$'\n'"        };"$'\n'"    }"$'\n'"    close sync::atomic::cas_write_guard::<*P>(true, sync::atomic::ptr_cas_eq, af, (sync::atomic::is_ptr_addr)(actual), old, new);"$'\n'"}" \
+            "lem make_ptr_cas_guard<P: ?Sized>(af: real, actual: *P, old: *P, new: *P)"$'\n'"    nonghost_callers_only"$'\n'"    req if af == 1 { new == actual || old != actual } else { old != actual };"$'\n'"    ens sync::atomic::cas_write_guard::<*P>(true, sync::atomic::ptr_cas_eq, af, (sync::atomic::is_int_val)(actual), old, new);"$'\n'"{"$'\n'"    close sync::atomic::ptr_cas_eq_model::<P>()(sync::atomic::ptr_cas_eq);"$'\n'"    leak sync::atomic::ptr_cas_eq_model::<P>()(sync::atomic::ptr_cas_eq);"$'\n'"    if af != 1 || new != actual {"$'\n'"        produce_lem_ptr_chunk sync::atomic::cas_implies("$'\n'"            sync::atomic::cas_hit::<*P>(sync::atomic::ptr_cas_eq, (sync::atomic::is_int_val)(actual), old),"$'\n'"            sync::atomic::cas_never()"$'\n'"        )() {"$'\n'"            open sync::atomic::cas_hit::<*P>(sync::atomic::ptr_cas_eq, (sync::atomic::is_int_val)(actual), old)();"$'\n'"        };"$'\n'"    }"$'\n'"    close sync::atomic::cas_write_guard::<*P>(true, sync::atomic::ptr_cas_eq, af, (sync::atomic::is_int_val)(actual), old, new);"$'\n'"}" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::make_ptr_cas_guard'" "No matching heap chunks:"
+        mutate_reject vf "readonly ptr concurrent ordinary write rejected" "$roclient" \
+            "        // CH7_RO_PTR_LIVE" \
+            $'        // CH7_RO_PTR_LIVE\n        unsafe { *p = after };' \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_ptr_local_round_trip'" "No matching heap chunks:"
+        mutate_reject vf "readonly ptr atomic_store on fractional share rejected" "$roclient" \
+            "        // CH7_RO_PTR_LIVE" \
+            $'        // CH7_RO_PTR_LIVE\n        unsafe { ro_ptr_store(view, next, Ordering::Relaxed) };' \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_ptr_local_round_trip'" "No matching heap chunks:"
+        mutate_reject vf "readonly ptr fractional read share without writable backing rejected" "$roclient" \
+            "pred_ctor writable_ptr_slot<T>(slot: **T, value: *T)(;) ="$'\n'"    *slot |-> value;" \
+            "pred_ctor writable_ptr_slot<T>(slot: **T, value: *T)(;) ="$'\n'"    [1/2](*slot |-> value);" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::prepare_ptr_readonly'" "No matching heap chunks:"
+
+        # Altered readonly helper witness bodies (bool & *mut T) must fail thread-spec readonly bridge check.
         dump_witness_mir
         cp "$roclient" "$WORK/roclient.orig"
         replace_one "$roclient" \
@@ -918,6 +974,14 @@ MIR
             "        atomic_compare_exchange(receiver.as_ptr().cast::<u8>(), new as u8, current as u8, success, failure)"
         run_expect "altered readonly bool CAS witness body rejected" 1 1 \
             "readonly helper witness body (bool::compare_exchange) changed" -- \
+            "$CHECK_MIR" thread-spec readonly "$CRATE_SRC" "$WORK/owners-${HOST}.tsv" \
+            "$WORK/baseline-report.tsv" "$CHECKS/pointer-shape.rs" "$CRATE_WITNESS_MIR" "$WORK/${HOST}-mir"
+        cp "$WORK/roclient.orig" "$roclient"
+        replace_one "$roclient" \
+            "    //@ make_ptr_cas_guard::<T>(af, actual, current, new);"$'\n'"    let out = unsafe {"$'\n'"        atomic_compare_exchange(receiver.as_ptr(), current, new, success, failure)" \
+            "    //@ make_ptr_cas_guard::<T>(af, actual, current, new);"$'\n'"    let out = unsafe {"$'\n'"        atomic_compare_exchange(receiver.as_ptr(), new, current, success, failure)"
+        run_expect "altered readonly ptr CAS witness body rejected" 1 1 \
+            "readonly helper witness body (*mut T::compare_exchange) changed" -- \
             "$CHECK_MIR" thread-spec readonly "$CRATE_SRC" "$WORK/owners-${HOST}.tsv" \
             "$WORK/baseline-report.tsv" "$CHECKS/pointer-shape.rs" "$CRATE_WITNESS_MIR" "$WORK/${HOST}-mir"
         mv "$WORK/roclient.orig" "$roclient"
@@ -1301,11 +1365,12 @@ run_thread_controls() {
 
 run_readonly_thread_controls() {
     local fixture="$CHECKS/threads/readonly.rs"
-    run_expect "readonly two-worker proof" 0 3 \
-        "0 errors found" "Verifying function 'bool_readonly_pair'" "Verifying function 'u32_readonly_pair'" -- \
+    run_expect "readonly two-worker proof" 0 5 \
+        "0 errors found" "Verifying function 'bool_readonly_pair'" "Verifying function 'u32_readonly_pair'" \
+        "Verifying function 'i64_readonly_pair'" "Verifying function 'ptr_readonly_pair'" -- \
         "${RO_THREAD_VF[@]}" "$fixture"
 
-    # [R13-01] Two-worker concurrent read/CAS negative controls for BOTH AtomicBool and AtomicU32.
+    # [R13-01] Two-worker concurrent read/CAS negative controls for AtomicBool, AtomicU32, AtomicI64, and AtomicPtr<u8>.
     local ro_case
     for ro_case in \
         "bool_strong_cas_write|let strong = slot.compare_exchange(false, false, Ordering::Relaxed, Ordering::Relaxed);|let strong = slot.compare_exchange(true, false, Ordering::Relaxed, Ordering::Relaxed);|ro_bool_worker_true|error: Cannot prove" \
@@ -1321,7 +1386,21 @@ run_readonly_thread_controls() {
         "u32_atomic_store|// CH7_RO_U32_WORKER_A|slot.store(2, Ordering::Relaxed);|ro_u32_worker_zero|No matching heap chunks:" \
         "u32_ordinary_write|// CH7_RO_U32_WORKER_B|unsafe { *(ptr as *mut u32) = 1u32; };|ro_plain_u32_worker|No matching heap chunks:" \
         "u32_parent_write_live|// CH7_RO_U32_A_OUTSTANDING|unsafe { *p = 99 };|u32_readonly_pair|No matching heap chunks:" \
-        "u32_early_end_live|// CH7_RO_U32_A_OUTSTANDING|//@ end_lifetime(k);|u32_readonly_pair|No matching heap chunks: lifetime_token(k)"; do
+        "u32_early_end_live|// CH7_RO_U32_A_OUTSTANDING|//@ end_lifetime(k);|u32_readonly_pair|No matching heap chunks: lifetime_token(k)" \
+        "i64_strong_cas_write|let strong = slot.compare_exchange(-1, 0, Ordering::Relaxed, Ordering::Relaxed);|let strong = slot.compare_exchange(0, -2, Ordering::Relaxed, Ordering::Relaxed);|ro_i64_worker_zero|error: Cannot prove" \
+        "i64_strong_cas_same_val|let strong = slot.compare_exchange(-1, 0, Ordering::Relaxed, Ordering::Relaxed);|let strong = slot.compare_exchange(0, 0, Ordering::Relaxed, Ordering::Relaxed);|ro_i64_worker_zero|error: Cannot prove" \
+        "i64_weak_cas_write|let weak = slot.compare_exchange_weak(-1, -2, Ordering::Relaxed, Ordering::Relaxed);|let weak = slot.compare_exchange_weak(0, -2, Ordering::Relaxed, Ordering::Relaxed);|ro_i64_worker_zero|error: Cannot prove" \
+        "i64_atomic_store|// CH7_RO_I64_WORKER_A|slot.store(-2, Ordering::Relaxed);|ro_i64_worker_zero|No matching heap chunks:" \
+        "i64_ordinary_write|// CH7_RO_I64_WORKER_B|unsafe { *(ptr as *mut i64) = 1i64; };|ro_plain_i64_worker|No matching heap chunks:" \
+        "i64_parent_write_live|// CH7_RO_I64_A_OUTSTANDING|unsafe { *p = -99 };|i64_readonly_pair|No matching heap chunks:" \
+        "i64_early_end_live|// CH7_RO_I64_A_OUTSTANDING|//@ end_lifetime(k);|i64_readonly_pair|No matching heap chunks: lifetime_token(k)" \
+        "ptr_strong_cas_write|let strong = slot.compare_exchange(nonzero, 0 as *mut u8, Ordering::Relaxed, Ordering::Relaxed);|let strong = slot.compare_exchange(0 as *mut u8, nonzero, Ordering::Relaxed, Ordering::Relaxed);|ro_ptr_worker_null|error: Cannot prove" \
+        "ptr_strong_cas_same_val|let strong = slot.compare_exchange(nonzero, 0 as *mut u8, Ordering::Relaxed, Ordering::Relaxed);|let strong = slot.compare_exchange(0 as *mut u8, 0 as *mut u8, Ordering::Relaxed, Ordering::Relaxed);|ro_ptr_worker_null|error: Cannot prove" \
+        "ptr_weak_cas_write|let weak = slot.compare_exchange_weak(nonzero, nonzero, Ordering::Relaxed, Ordering::Relaxed);|let weak = slot.compare_exchange_weak(0 as *mut u8, nonzero, Ordering::Relaxed, Ordering::Relaxed);|ro_ptr_worker_null|error: Cannot prove" \
+        "ptr_atomic_store|// CH7_RO_PTR_WORKER_A|slot.store(1usize as *mut u8, Ordering::Relaxed);|ro_ptr_worker_null|No matching heap chunks:" \
+        "ptr_ordinary_write|// CH7_RO_PTR_WORKER_B|unsafe { *(ptr as *mut *mut u8) = 0 as *mut u8; };|ro_plain_ptr_worker|No matching heap chunks:" \
+        "ptr_parent_write_live|// CH7_RO_PTR_A_OUTSTANDING|unsafe { *p = after };|ptr_readonly_pair|No matching heap chunks:" \
+        "ptr_early_end_live|// CH7_RO_PTR_A_OUTSTANDING|//@ end_lifetime(k);|ptr_readonly_pair|No matching heap chunks: lifetime_token(k)"; do
         IFS='|' read -r rlabel rold rnew rfn rerr <<< "$ro_case"
         local rpath="$WORK/ro_${rlabel}.rs"
         cp "$fixture" "$rpath"

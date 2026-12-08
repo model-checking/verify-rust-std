@@ -907,7 +907,7 @@ lem prepare_unsigned<T>(p: *T, k: lifetime_t)
 #![allow(dead_code)]
 extern crate platform;
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU32, Ordering};
 use platform::threading::{fork_joinable, join, Thread};
 
 /*@
@@ -922,11 +922,27 @@ pred_ctor transfer_plain_u8(k: lifetime_t, q: real, p: *u8, val: bool)(arg: *u8,
     post == returned_lft(k, q);
 
 pred_ctor transfer_u32_ro(k: lifetime_t, q: real, p: *u32, val: u32)(arg: *std::sync::atomic::Atomic<u32>, post: pred()) =
-    [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_u32_borrow(k, ref_origin(arg), 1/2, val) &*&
+    [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<u32>(k, ref_origin(arg) as *u32, 1/2, val) &*&
     [_]frac_borrow(k, ref_initialized_(arg)) &*& ref_origin(arg) as *u32 == p &*& post == returned_lft(k, q);
 
 pred_ctor transfer_plain_u32(k: lifetime_t, q: real, p: *u32, val: u32)(arg: *u32, post: pred()) =
-    arg == p &*& [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_u32_borrow(k, p, 1/2, val) &*&
+    arg == p &*& [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<u32>(k, p, 1/2, val) &*&
+    post == returned_lft(k, q);
+
+pred_ctor transfer_i64_ro(k: lifetime_t, q: real, p: *i64, val: i64)(arg: *std::sync::atomic::Atomic<i64>, post: pred()) =
+    [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<i64>(k, ref_origin(arg) as *i64, 1/2, val) &*&
+    [_]frac_borrow(k, ref_initialized_(arg)) &*& ref_origin(arg) as *i64 == p &*& post == returned_lft(k, q);
+
+pred_ctor transfer_plain_i64(k: lifetime_t, q: real, p: *i64, val: i64)(arg: *i64, post: pred()) =
+    arg == p &*& [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<i64>(k, p, 1/2, val) &*&
+    post == returned_lft(k, q);
+
+pred_ctor transfer_ptr_ro(k: lifetime_t, q: real, p: **u8, val: *u8)(arg: *std::sync::atomic::Atomic<*u8>, post: pred()) =
+    [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<u8>(k, ref_origin(arg) as **u8, 1/2, val) &*&
+    [_]frac_borrow(k, ref_initialized_(arg)) &*& ref_origin(arg) as **u8 == p &*& post == returned_lft(k, q);
+
+pred_ctor transfer_plain_ptr(k: lifetime_t, q: real, p: **u8, val: *u8)(arg: **u8, post: pred()) =
+    arg == p &*& [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<u8>(k, p, 1/2, val) &*&
     post == returned_lft(k, q);
 @*/
 
@@ -986,7 +1002,7 @@ unsafe fn ro_plain_u8_worker(ptr: *const u8)
 }
 
 unsafe fn ro_u32_worker_zero<'a>(slot: &'a AtomicU32)
-//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_u32_borrow('a, ref_origin(slot), 1/2, 0) &*& [_]frac_borrow('a, ref_initialized_(slot));
+//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_int_borrow::<u32>('a, ref_origin(slot) as *u32, 1/2, 0) &*& [_]frac_borrow('a, ref_initialized_(slot));
 //@ ens [q]lifetime_token('a);
 //@ on_unwind_ens false;
 {
@@ -1007,7 +1023,7 @@ unsafe fn ro_u32_worker_zero<'a>(slot: &'a AtomicU32)
 }
 
 unsafe fn ro_u32_worker_nonzero<'a>(slot: &'a AtomicU32)
-//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_u32_borrow('a, ref_origin(slot), 1/2, ?val) &*& val != 0 &*& [_]frac_borrow('a, ref_initialized_(slot));
+//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_int_borrow::<u32>('a, ref_origin(slot) as *u32, 1/2, ?val) &*& val != 0 &*& [_]frac_borrow('a, ref_initialized_(slot));
 //@ ens [q]lifetime_token('a);
 //@ on_unwind_ens false;
 {
@@ -1027,17 +1043,128 @@ unsafe fn ro_u32_worker_nonzero<'a>(slot: &'a AtomicU32)
 }
 
 unsafe fn ro_plain_u32_worker(ptr: *const u32)
-//@ req [?q]lifetime_token(?k) &*& [_]std::sync::atomic::ro_u32_borrow(k, ptr, 1/2, ?val);
+//@ req [?q]lifetime_token(?k) &*& [_]std::sync::atomic::ro_int_borrow::<u32>(k, ptr, 1/2, ?val);
 //@ ens [q]lifetime_token(k);
 //@ on_unwind_ens false;
 {
-    //@ open std::sync::atomic::ro_u32_borrow(k, ptr, 1/2, val);
-    //@ let fp = open_frac_borrow(k, std::sync::atomic::ro_u32_content(ptr, 1/2, val), q);
-    //@ open [fp]std::sync::atomic::ro_u32_content(ptr, 1/2, val)();
+    //@ open std::sync::atomic::ro_int_borrow::<u32>(k, ptr, 1/2, val);
+    //@ let fp = open_frac_borrow(k, std::sync::atomic::ro_int_content::<u32>(ptr, 1/2, val), q);
+    //@ open_ro_int_content::<u32>(fp, ptr, 1/2, val);
     let _plain = unsafe { *ptr };
     // CH7_RO_U32_WORKER_B
-    //@ close [fp]std::sync::atomic::ro_u32_content(ptr, 1/2, val)();
-    //@ close_frac_borrow(fp, std::sync::atomic::ro_u32_content(ptr, 1/2, val));
+    //@ close_ro_int_content::<u32>(fp, ptr, 1/2, val);
+    //@ close_frac_borrow(fp, std::sync::atomic::ro_int_content::<u32>(ptr, 1/2, val));
+}
+
+unsafe fn ro_i64_worker_zero<'a>(slot: &'a AtomicI64)
+//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_int_borrow::<i64>('a, ref_origin(slot) as *i64, 1/2, 0) &*& [_]frac_borrow('a, ref_initialized_(slot));
+//@ ens [q]lifetime_token('a);
+//@ on_unwind_ens false;
+{
+    let _seen = slot.load(Ordering::Relaxed);
+    // CH7_RO_I64_WORKER_A
+    let strong = slot.compare_exchange(-1, 0, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<i64, i64>(currentThread, strong);
+    /*@ match strong {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open i64_own(currentThread, v); assert v == 0; }
+    } @*/
+    let weak = slot.compare_exchange_weak(-1, -2, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<i64, i64>(currentThread, weak);
+    /*@ match weak {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open i64_own(currentThread, v); assert v == 0; }
+    } @*/
+}
+
+unsafe fn ro_i64_worker_nonzero<'a>(slot: &'a AtomicI64)
+//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_int_borrow::<i64>('a, ref_origin(slot) as *i64, 1/2, ?val) &*& val != 0 &*& [_]frac_borrow('a, ref_initialized_(slot));
+//@ ens [q]lifetime_token('a);
+//@ on_unwind_ens false;
+{
+    let _seen = slot.load(Ordering::Relaxed);
+    let strong = slot.compare_exchange(0, 0, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<i64, i64>(currentThread, strong);
+    /*@ match strong {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open i64_own(currentThread, v); assert v == val; }
+    } @*/
+    let weak = slot.compare_exchange_weak(0, -2, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<i64, i64>(currentThread, weak);
+    /*@ match weak {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open i64_own(currentThread, v); assert v == val; }
+    } @*/
+}
+
+unsafe fn ro_plain_i64_worker(ptr: *const i64)
+//@ req [?q]lifetime_token(?k) &*& [_]std::sync::atomic::ro_int_borrow::<i64>(k, ptr, 1/2, ?val);
+//@ ens [q]lifetime_token(k);
+//@ on_unwind_ens false;
+{
+    //@ open std::sync::atomic::ro_int_borrow::<i64>(k, ptr, 1/2, val);
+    //@ let fp = open_frac_borrow(k, std::sync::atomic::ro_int_content::<i64>(ptr, 1/2, val), q);
+    //@ open_ro_int_content::<i64>(fp, ptr, 1/2, val);
+    let _plain = unsafe { *ptr };
+    // CH7_RO_I64_WORKER_B
+    //@ close_ro_int_content::<i64>(fp, ptr, 1/2, val);
+    //@ close_frac_borrow(fp, std::sync::atomic::ro_int_content::<i64>(ptr, 1/2, val));
+}
+
+unsafe fn ro_ptr_worker_null<'a>(slot: &'a AtomicPtr<u8>)
+//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<u8>('a, ref_origin(slot) as **u8, 1/2, ?val) &*& val as usize == 0 &*& [_]frac_borrow('a, ref_initialized_(slot));
+//@ ens [q]lifetime_token('a);
+//@ on_unwind_ens false;
+{
+    let _seen = slot.load(Ordering::Relaxed);
+    // CH7_RO_PTR_WORKER_A
+    let nonzero = 1usize as *mut u8;
+    let strong = slot.compare_exchange(nonzero, 0 as *mut u8, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<*u8, *u8>(currentThread, strong);
+    /*@ match strong {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open raw_ptr_own::<u8>()(currentThread, v); assert v as usize == 0; }
+    } @*/
+    let weak = slot.compare_exchange_weak(nonzero, nonzero, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<*u8, *u8>(currentThread, weak);
+    /*@ match weak {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open raw_ptr_own::<u8>()(currentThread, v); assert v as usize == 0; }
+    } @*/
+}
+
+unsafe fn ro_ptr_worker_nonnull<'a>(slot: &'a AtomicPtr<u8>)
+//@ req [?q]lifetime_token('a) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<u8>('a, ref_origin(slot) as **u8, 1/2, ?val) &*& val as usize != 0 &*& [_]frac_borrow('a, ref_initialized_(slot));
+//@ ens [q]lifetime_token('a);
+//@ on_unwind_ens false;
+{
+    let _seen = slot.load(Ordering::Relaxed);
+    let strong = slot.compare_exchange(0 as *mut u8, 0 as *mut u8, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<*u8, *u8>(currentThread, strong);
+    /*@ match strong {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open raw_ptr_own::<u8>()(currentThread, v); assert v as usize == val as usize; }
+    } @*/
+    let weak = slot.compare_exchange_weak(0 as *mut u8, 1usize as *mut u8, Ordering::Relaxed, Ordering::Relaxed);
+    //@ open std::result::Result_own::<*u8, *u8>(currentThread, weak);
+    /*@ match weak {
+        Result::Ok(v) => {}
+        Result::Err(v) => { open raw_ptr_own::<u8>()(currentThread, v); assert v as usize == val as usize; }
+    } @*/
+}
+
+unsafe fn ro_plain_ptr_worker(ptr: *const *mut u8)
+//@ req [?q]lifetime_token(?k) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<u8>(k, ptr, 1/2, ?val);
+//@ ens [q]lifetime_token(k);
+//@ on_unwind_ens false;
+{
+    //@ open std::sync::atomic::ro_ptr_thread_borrow::<u8>(k, ptr, 1/2, val);
+    //@ let fp = open_frac_borrow(k, std::sync::atomic::ro_ptr_thread_content::<u8>(ptr, 1/2, val), q);
+    //@ open_ro_ptr_thread_content::<u8>(fp, ptr, 1/2, val);
+    let _plain = unsafe { *ptr };
+    // CH7_RO_PTR_WORKER_B
+    //@ close_ro_ptr_thread_content::<u8>(fp, ptr, 1/2, val);
+    //@ close_frac_borrow(fp, std::sync::atomic::ro_ptr_thread_content::<u8>(ptr, 1/2, val));
 }
 
 #[allow(improper_ctypes_definitions)]
@@ -1070,6 +1197,42 @@ unsafe extern "C" fn fork_ro_u32<'a>(run: unsafe fn(&'a AtomicU32), data: &'a At
 #[allow(improper_ctypes_definitions)]
 unsafe extern "C" fn fork_plain_u32(run: unsafe fn(*const u32), data: *const u32) -> Thread
 //@ req [_]platform::threading::is_thread_run_joinable::<*u32>(run, ?pre) &*& pre(data, ?post);
+//@ ens platform::threading::Thread(result, post);
+//@ on_unwind_ens false;
+{
+    unsafe { fork_joinable(run, data) }
+}
+
+#[allow(improper_ctypes_definitions)]
+unsafe extern "C" fn fork_ro_i64<'a>(run: unsafe fn(&'a AtomicI64), data: &'a AtomicI64) -> Thread
+//@ req [_]platform::threading::is_thread_run_joinable::<&'a std::sync::atomic::Atomic<i64>>(run, ?pre) &*& pre(data, ?post) &*& [_]frac_borrow('a, ref_initialized_(data)) &*& [?s]lifetime_token('a);
+//@ ens platform::threading::Thread(result, post) &*& [s]lifetime_token('a);
+//@ on_unwind_ens false;
+{
+    unsafe { fork_joinable(run, data) }
+}
+
+#[allow(improper_ctypes_definitions)]
+unsafe extern "C" fn fork_plain_i64(run: unsafe fn(*const i64), data: *const i64) -> Thread
+//@ req [_]platform::threading::is_thread_run_joinable::<*i64>(run, ?pre) &*& pre(data, ?post);
+//@ ens platform::threading::Thread(result, post);
+//@ on_unwind_ens false;
+{
+    unsafe { fork_joinable(run, data) }
+}
+
+#[allow(improper_ctypes_definitions)]
+unsafe extern "C" fn fork_ro_ptr<'a>(run: unsafe fn(&'a AtomicPtr<u8>), data: &'a AtomicPtr<u8>) -> Thread
+//@ req [_]platform::threading::is_thread_run_joinable::<&'a std::sync::atomic::Atomic<*u8>>(run, ?pre) &*& pre(data, ?post) &*& [_]frac_borrow('a, ref_initialized_(data)) &*& [?s]lifetime_token('a);
+//@ ens platform::threading::Thread(result, post) &*& [s]lifetime_token('a);
+//@ on_unwind_ens false;
+{
+    unsafe { fork_joinable(run, data) }
+}
+
+#[allow(improper_ctypes_definitions)]
+unsafe extern "C" fn fork_plain_ptr(run: unsafe fn(*const *mut u8), data: *const *mut u8) -> Thread
+//@ req [_]platform::threading::is_thread_run_joinable::<**u8>(run, ?pre) &*& pre(data, ?post);
 //@ ens platform::threading::Thread(result, post);
 //@ on_unwind_ens false;
 {
@@ -1213,9 +1376,128 @@ pub unsafe fn u32_readonly_pair(initial: u32) -> (u32, u32)
     (plain, unsafe { *p })
 }
 
+// Worker A runs AtomicI64::{load, compare_exchange, compare_exchange_weak} (guaranteed failing)
+// while Worker B concurrently reads the exact same signed 64-bit slot non-atomically.
+pub unsafe fn i64_readonly_pair(initial: i64) -> (i64, i64)
+//@ req std::intrinsics::atomic_align_of::<i64>() == std::mem::align_of::<i64>();
+//@ ens result.0 == initial &*& result.1 == -99;
+//@ on_unwind_ens false;
+{
+    let mut storage = initial;
+    let p = &raw mut storage;
+    let cp = p as *const i64;
+    //@ to_u8s_(p);
+    //@ from_u8s_(p);
+    //@ let k = begin_lifetime();
+    //@ start_int_readonly::<i64>(p, k, 1/2, initial);
+    {
+        //@ let_lft 'a = k;
+        let view = unsafe { AtomicI64::from_ptr/*@::<'a>@*/(p) };
+        let a = if initial == 0 {
+            /*@
+            produce_fn_ptr_chunk platform::threading::thread_run_joinable<&'a std::sync::atomic::Atomic<i64>>(ro_i64_worker_zero)(transfer_i64_ro(k, 1/8, p, 0))(arg) {
+                open transfer_i64_ro(k, 1/8, p, 0)(arg, ?post);
+                call();
+                close returned_lft(k, 1/8)();
+            }
+            @*/
+            //@ close transfer_i64_ro(k, 1/8, p, 0)(view, returned_lft(k, 1/8));
+            unsafe { fork_ro_i64/*@::<'a>@*/(ro_i64_worker_zero, view) }
+        } else {
+            /*@
+            produce_fn_ptr_chunk platform::threading::thread_run_joinable<&'a std::sync::atomic::Atomic<i64>>(ro_i64_worker_nonzero)(transfer_i64_ro(k, 1/8, p, initial))(arg) {
+                open transfer_i64_ro(k, 1/8, p, initial)(arg, ?post);
+                call();
+                close returned_lft(k, 1/8)();
+            }
+            @*/
+            //@ close transfer_i64_ro(k, 1/8, p, initial)(view, returned_lft(k, 1/8));
+            unsafe { fork_ro_i64/*@::<'a>@*/(ro_i64_worker_nonzero, view) }
+        };
+        /*@
+        produce_fn_ptr_chunk platform::threading::thread_run_joinable<*i64>(ro_plain_i64_worker)(transfer_plain_i64(k, 1/8, cp, initial))(arg) {
+            open transfer_plain_i64(k, 1/8, cp, initial)(arg, ?post);
+            call();
+            close returned_lft(k, 1/8)();
+        }
+        @*/
+        //@ close transfer_plain_i64(k, 1/8, cp, initial)(cp, returned_lft(k, 1/8));
+        let b = unsafe { fork_plain_i64(ro_plain_i64_worker, cp) };
+        unsafe { join_ro(b) };
+        //@ open returned_lft(k, 1/8)();
+        // CH7_RO_I64_A_OUTSTANDING
+        unsafe { join_ro(a) };
+        //@ open returned_lft(k, 1/8)();
+    }
+    //@ finish_int_readonly::<i64>(p, k, initial);
+    let plain = unsafe { *p };
+    unsafe { *p = -99 };
+    (plain, unsafe { *p })
+}
+
+// Worker A runs AtomicPtr<u8>::{load, compare_exchange, compare_exchange_weak} (guaranteed failing by address)
+// while Worker B concurrently reads the exact same pointer slot non-atomically.
+pub unsafe fn ptr_readonly_pair(initial: *mut u8, after: *mut u8) -> (*mut u8, *mut u8)
+//@ req std::intrinsics::atomic_align_of::<*u8>() == std::mem::align_of::<*u8>();
+//@ ens result.0 == initial &*& result.1 == after;
+//@ on_unwind_ens false;
+{
+    let mut storage = initial;
+    let p = &raw mut storage;
+    let cp = p as *const *mut u8;
+    //@ to_u8s_(p);
+    //@ from_u8s_(p);
+    //@ let k = begin_lifetime();
+    //@ start_ptr_readonly::<u8>(p, k, 1/2, initial);
+    {
+        //@ let_lft 'a = k;
+        let view = unsafe { AtomicPtr::<u8>::from_ptr/*@::<_, 'a>@*/(p) };
+        let a = if (initial as usize) == 0 {
+            /*@
+            produce_fn_ptr_chunk platform::threading::thread_run_joinable<&'a std::sync::atomic::Atomic<*u8>>(ro_ptr_worker_null)(transfer_ptr_ro(k, 1/8, p, initial))(arg) {
+                open transfer_ptr_ro(k, 1/8, p, initial)(arg, ?post);
+                call();
+                close returned_lft(k, 1/8)();
+            }
+            @*/
+            //@ close transfer_ptr_ro(k, 1/8, p, initial)(view, returned_lft(k, 1/8));
+            unsafe { fork_ro_ptr/*@::<'a>@*/(ro_ptr_worker_null, view) }
+        } else {
+            /*@
+            produce_fn_ptr_chunk platform::threading::thread_run_joinable<&'a std::sync::atomic::Atomic<*u8>>(ro_ptr_worker_nonnull)(transfer_ptr_ro(k, 1/8, p, initial))(arg) {
+                open transfer_ptr_ro(k, 1/8, p, initial)(arg, ?post);
+                call();
+                close returned_lft(k, 1/8)();
+            }
+            @*/
+            //@ close transfer_ptr_ro(k, 1/8, p, initial)(view, returned_lft(k, 1/8));
+            unsafe { fork_ro_ptr/*@::<'a>@*/(ro_ptr_worker_nonnull, view) }
+        };
+        /*@
+        produce_fn_ptr_chunk platform::threading::thread_run_joinable<**u8>(ro_plain_ptr_worker)(transfer_plain_ptr(k, 1/8, cp, initial))(arg) {
+            open transfer_plain_ptr(k, 1/8, cp, initial)(arg, ?post);
+            call();
+            close returned_lft(k, 1/8)();
+        }
+        @*/
+        //@ close transfer_plain_ptr(k, 1/8, cp, initial)(cp, returned_lft(k, 1/8));
+        let b = unsafe { fork_plain_ptr(ro_plain_ptr_worker, cp) };
+        unsafe { join_ro(b) };
+        //@ open returned_lft(k, 1/8)();
+        // CH7_RO_PTR_A_OUTSTANDING
+        unsafe { join_ro(a) };
+        //@ open returned_lft(k, 1/8)();
+    }
+    //@ finish_ptr_readonly::<u8>(p, k, initial);
+    let plain = unsafe { *p };
+    unsafe { *p = after };
+    (plain, unsafe { *p })
+}
+
 /*@
 pred keep_u8(p: *u8, f: real, v: u8) = [f](*p |-> v);
 pred keep_u32(p: *u32, f: real, v: u32) = [f](*p |-> v);
+pred keep_val<T>(p: *T, f: real, v: T) = [f](*p |-> v);
 pred_ctor writable_bool_slot(slot: *bool, value: bool)(;) =
     *slot |-> value;
 
@@ -1266,6 +1548,38 @@ lem prepare_bool_readonly(slot: *bool, k: lifetime_t, af: real, value: bool)
     leak std::sync::atomic::ro_bool_borrow(k, slot, af, value);
 }
 
+lem open_ro_int_content<T>(f: real, p: *_, af: real, val: T)
+    req [f]std::sync::atomic::ro_int_content::<T>(p, af, val)();
+    ens 0 < af &*& af <= 1 &*& [f]std::intrinsics::atomic_points_to::<T>(p as *T, af, (std::sync::atomic::is_int_val)(val)) &*&
+        (if af < 1 { [f * (1 - af)](*(p as *T) |-> val) } else { true });
+{
+    open [f]std::sync::atomic::ro_int_content::<T>(p, af, val)();
+}
+
+lem close_ro_int_content<T>(f: real, p: *_, af: real, val: T)
+    req 0 < af &*& af <= 1 &*& [f]std::intrinsics::atomic_points_to::<T>(p as *T, af, (std::sync::atomic::is_int_val)(val)) &*&
+        (if af < 1 { [f * (1 - af)](*(p as *T) |-> val) } else { true });
+    ens [f]std::sync::atomic::ro_int_content::<T>(p, af, val)();
+{
+    close [f]std::sync::atomic::ro_int_content::<T>(p, af, val)();
+}
+
+lem open_ro_ptr_thread_content<T: ?Sized>(f: real, p: *_, af: real, val: *T)
+    req [f]std::sync::atomic::ro_ptr_thread_content::<T>(p, af, val)();
+    ens 0 < af &*& af <= 1 &*& [f]std::intrinsics::atomic_points_to::<*T>(p as **T, af, (std::sync::atomic::is_ptr_addr)(val)) &*&
+        (if af < 1 { [f * (1 - af)](*(p as **T) |-> val) } else { true });
+{
+    open [f]std::sync::atomic::ro_ptr_thread_content::<T>(p, af, val)();
+}
+
+lem close_ro_ptr_thread_content<T: ?Sized>(f: real, p: *_, af: real, val: *T)
+    req 0 < af &*& af <= 1 &*& [f]std::intrinsics::atomic_points_to::<*T>(p as **T, af, (std::sync::atomic::is_ptr_addr)(val)) &*&
+        (if af < 1 { [f * (1 - af)](*(p as **T) |-> val) } else { true });
+    ens [f]std::sync::atomic::ro_ptr_thread_content::<T>(p, af, val)();
+{
+    close [f]std::sync::atomic::ro_ptr_thread_content::<T>(p, af, val)();
+}
+
 pred_ctor writable_u32_slot(slot: *u32, value: u32)(;) =
     *slot |-> value;
 
@@ -1273,43 +1587,179 @@ lem prepare_u32_readonly(slot: *u32, k: lifetime_t, af: real, value: u32)
     nonghost_callers_only
     req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& full_borrow(k, writable_u32_slot(slot, value)) &*&
         slot as usize % std::intrinsics::atomic_align_of::<u32>() == 0;
-    ens [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_u32_borrow(k, slot, af, value);
+    ens [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<u32>(k, slot, af, value);
 {
     let long = open_full_borrow_strong(k, writable_u32_slot(slot, value), q);
     open writable_u32_slot(slot, value)();
     {
         pred Pre() = 0 < af &*& af < 1 &*& *slot |-> value &*&
             slot as usize % std::intrinsics::atomic_align_of::<u32>() == 0;
-        pred Post() = std::sync::atomic::ro_u32_content(slot, af, value)();
+        pred Post() = (std::sync::atomic::ro_int_content::<u32>(slot, af, value))();
         close Pre();
         produce_lem_ptr_chunk atomic_block(Pre, Post)() {
             open Pre();
             points_to_limits(slot);
             close keep_u32(slot, 1 - af, value);
-            std::intrinsics::close_atomic_points_to_m(slot, (std::sync::atomic::is_u32_val)(value));
+            std::intrinsics::close_atomic_points_to_m(slot, (std::sync::atomic::is_int_val)(value));
             open keep_u32(slot, 1 - af, value);
-            close std::sync::atomic::ro_u32_content(slot, af, value)();
+            close_ro_int_content::<u32>(1, slot, af, value);
             close Post();
         } { perform_atomically(); }
         open Post();
     }
     {
         pred Ctx() = 0 < af &*& af < 1;
-        produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, std::sync::atomic::ro_u32_content(slot, af, value), long, writable_u32_slot(slot, value))() {
+        produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, std::sync::atomic::ro_int_content::<u32>(slot, af, value), long, writable_u32_slot(slot, value))() {
             open Ctx();
-            open std::sync::atomic::ro_u32_content(slot, af, value)();
+            open_ro_int_content::<u32>(1, slot, af, value);
             std::intrinsics::open_atomic_points_to(slot);
             merge_fractions points_to::<u32>(slot, _);
             close writable_u32_slot(slot, value)();
         } {
             close Ctx();
-            close_full_borrow_strong(long, writable_u32_slot(slot, value), std::sync::atomic::ro_u32_content(slot, af, value));
-            full_borrow_mono(long, k, std::sync::atomic::ro_u32_content(slot, af, value));
+            close_full_borrow_strong(long, writable_u32_slot(slot, value), std::sync::atomic::ro_int_content::<u32>(slot, af, value));
+            full_borrow_mono(long, k, std::sync::atomic::ro_int_content::<u32>(slot, af, value));
         }
     }
-    full_borrow_into_frac(k, std::sync::atomic::ro_u32_content(slot, af, value));
-    close std::sync::atomic::ro_u32_borrow(k, slot, af, value);
-    leak std::sync::atomic::ro_u32_borrow(k, slot, af, value);
+    full_borrow_into_frac(k, std::sync::atomic::ro_int_content::<u32>(slot, af, value));
+    close std::sync::atomic::ro_int_borrow::<u32>(k, slot, af, value);
+    leak std::sync::atomic::ro_int_borrow::<u32>(k, slot, af, value);
+}
+
+pred_ctor writable_int_slot<T>(slot: *T, value: T)(;) =
+    *slot |-> value;
+
+lem prepare_int_readonly<T>(slot: *T, k: lifetime_t, af: real, value: T)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& full_borrow(k, writable_int_slot::<T>(slot, value)) &*&
+        slot as usize % std::intrinsics::atomic_align_of::<T>() == 0;
+    ens [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<T>(k, slot, af, value);
+{
+    let long = open_full_borrow_strong(k, writable_int_slot::<T>(slot, value), q);
+    open writable_int_slot::<T>(slot, value)();
+    {
+        pred Pre() = 0 < af &*& af < 1 &*& *slot |-> value &*&
+            slot as usize % std::intrinsics::atomic_align_of::<T>() == 0;
+        pred Post() = std::sync::atomic::ro_int_content::<T>(slot, af, value)();
+        close Pre();
+        produce_lem_ptr_chunk atomic_block(Pre, Post)() {
+            open Pre();
+            points_to_limits(slot);
+            close keep_val::<T>(slot, 1 - af, value);
+            std::intrinsics::close_atomic_points_to_m(slot, (std::sync::atomic::is_int_val)(value));
+            open keep_val::<T>(slot, 1 - af, value);
+            close std::sync::atomic::ro_int_content::<T>(slot, af, value)();
+            close Post();
+        } { perform_atomically(); }
+        open Post();
+    }
+    {
+        pred Ctx() = 0 < af &*& af < 1;
+        produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, std::sync::atomic::ro_int_content::<T>(slot, af, value), long, writable_int_slot::<T>(slot, value))() {
+            open Ctx();
+            open std::sync::atomic::ro_int_content::<T>(slot, af, value)();
+            std::intrinsics::open_atomic_points_to(slot);
+            merge_fractions points_to::<T>(slot, _);
+            close writable_int_slot::<T>(slot, value)();
+        } {
+            close Ctx();
+            close_full_borrow_strong(long, writable_int_slot::<T>(slot, value), std::sync::atomic::ro_int_content::<T>(slot, af, value));
+            full_borrow_mono(long, k, std::sync::atomic::ro_int_content::<T>(slot, af, value));
+        }
+    }
+    full_borrow_into_frac(k, std::sync::atomic::ro_int_content::<T>(slot, af, value));
+    close std::sync::atomic::ro_int_borrow::<T>(k, slot, af, value);
+    leak std::sync::atomic::ro_int_borrow::<T>(k, slot, af, value);
+}
+
+lem start_int_readonly<T>(slot: *T, k: lifetime_t, af: real, value: T)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& *slot |-> value &*&
+        slot as usize % std::intrinsics::atomic_align_of::<T>() == 0;
+    ens [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_int_borrow::<T>(k, slot, af, value) &*&
+        borrow_end_token(k, writable_int_slot::<T>(slot, value));
+{
+    close writable_int_slot::<T>(slot, value)();
+    borrow(k, writable_int_slot::<T>(slot, value));
+    prepare_int_readonly::<T>(slot, k, af, value);
+}
+
+lem finish_int_readonly<T>(slot: *T, k: lifetime_t, value: T)
+    nonghost_callers_only
+    req lifetime_token(k) &*& borrow_end_token(k, writable_int_slot::<T>(slot, value));
+    ens *slot |-> value;
+{
+    end_lifetime(k);
+    borrow_end(k, writable_int_slot::<T>(slot, value));
+    open writable_int_slot::<T>(slot, value)();
+}
+
+pred_ctor writable_ptr_slot<T>(slot: **T, value: *T)(;) =
+    *slot |-> value;
+
+lem prepare_ptr_readonly<T: ?Sized>(slot: **T, k: lifetime_t, af: real, value: *T)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& full_borrow(k, writable_ptr_slot::<T>(slot, value)) &*&
+        slot as usize % std::intrinsics::atomic_align_of::<*T>() == 0;
+    ens [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<T>(k, slot, af, value);
+{
+    let long = open_full_borrow_strong(k, writable_ptr_slot::<T>(slot, value), q);
+    open writable_ptr_slot::<T>(slot, value)();
+    {
+        pred Pre() = 0 < af &*& af < 1 &*& *slot |-> value &*&
+            slot as usize % std::intrinsics::atomic_align_of::<*T>() == 0;
+        pred Post() = std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value)();
+        close Pre();
+        produce_lem_ptr_chunk atomic_block(Pre, Post)() {
+            open Pre();
+            points_to_limits(slot);
+            close keep_val::<*T>(slot, 1 - af, value);
+            std::intrinsics::close_atomic_points_to_m(slot, (std::sync::atomic::is_ptr_addr)(value));
+            open keep_val::<*T>(slot, 1 - af, value);
+            close std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value)();
+            close Post();
+        } { perform_atomically(); }
+        open Post();
+    }
+    {
+        pred Ctx() = 0 < af &*& af < 1;
+        produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value), long, writable_ptr_slot::<T>(slot, value))() {
+            open Ctx();
+            open std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value)();
+            std::intrinsics::open_atomic_points_to(slot);
+            merge_fractions points_to::<*T>(slot, _);
+            close writable_ptr_slot::<T>(slot, value)();
+        } {
+            close Ctx();
+            close_full_borrow_strong(long, writable_ptr_slot::<T>(slot, value), std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value));
+            full_borrow_mono(long, k, std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value));
+        }
+    }
+    full_borrow_into_frac(k, std::sync::atomic::ro_ptr_thread_content::<T>(slot, af, value));
+    close std::sync::atomic::ro_ptr_thread_borrow::<T>(k, slot, af, value);
+    leak std::sync::atomic::ro_ptr_thread_borrow::<T>(k, slot, af, value);
+}
+
+lem start_ptr_readonly<T: ?Sized>(slot: **T, k: lifetime_t, af: real, value: *T)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& *slot |-> value &*&
+        slot as usize % std::intrinsics::atomic_align_of::<*T>() == 0;
+    ens [q]lifetime_token(k) &*& [_]std::sync::atomic::ro_ptr_thread_borrow::<T>(k, slot, af, value) &*&
+        borrow_end_token(k, writable_ptr_slot::<T>(slot, value));
+{
+    close writable_ptr_slot::<T>(slot, value)();
+    borrow(k, writable_ptr_slot::<T>(slot, value));
+    prepare_ptr_readonly::<T>(slot, k, af, value);
+}
+
+lem finish_ptr_readonly<T: ?Sized>(slot: **T, k: lifetime_t, value: *T)
+    nonghost_callers_only
+    req lifetime_token(k) &*& borrow_end_token(k, writable_ptr_slot::<T>(slot, value));
+    ens *slot |-> value;
+{
+    end_lifetime(k);
+    borrow_end(k, writable_ptr_slot::<T>(slot, value));
+    open writable_ptr_slot::<T>(slot, value)();
 }
 @*/
 // === file: runtime.rs ===
@@ -1326,6 +1776,9 @@ fn main() {
         }
         assert_eq!(unsafe { readonly::u32_readonly_pair(initial) }, (initial, 99));
     }
+    for initial in [i64::MIN, -7, 0, 42, i64::MAX] {
+        assert_eq!(unsafe { readonly::i64_readonly_pair(initial) }, (initial, -99));
+    }
     for initial in [false, true] {
         for mode in 0..3 {
             let (value, byte) = unsafe { boolean::bool_pair(mode, initial) };
@@ -1335,8 +1788,11 @@ fn main() {
         assert_eq!(unsafe { readonly::bool_readonly_pair(initial) }, (initial, !initial));
     }
     let mut byte = 5u8;
+    let mut after_byte = 9u8;
+    let after_ptr = &raw mut after_byte;
     for ptr in [std::ptr::null_mut(), &raw mut byte] {
         assert!(unsafe { pointer::pointer_pair(ptr) }.1);
+        assert_eq!(unsafe { readonly::ptr_readonly_pair(ptr, after_ptr) }, (ptr, after_ptr));
     }
     for (half, byte) in [(0, 0), (65535, 255), (0x3142, 0x27)] {
         for (mode, expected) in [(0, (0x3e57, 0xa6)), (1, (0x3e57, byte)), (2, (half, byte))] {

@@ -208,8 +208,9 @@ verify_thread_client u32 borrowed_pair fork_boundary:fork_joinable join_boundary
 verify_thread_client boolean bool_pair fork_bool:fork_joinable join_bool:join
 verify_thread_client pointer pointer_pair fork_pointer:fork_joinable join_pointer:join
 verify_thread_client width width_pair fork16:fork_joinable fork8:fork_joinable join_width:join
-verify_thread_client readonly bool_readonly_pair,u32_readonly_pair \
-    fork_ro_bool:fork_joinable fork_plain_u8:fork_joinable fork_ro_u32:fork_joinable fork_plain_u32:fork_joinable join_ro:join
+verify_thread_client readonly bool_readonly_pair,u32_readonly_pair,i64_readonly_pair,ptr_readonly_pair \
+    fork_ro_bool:fork_joinable fork_plain_u8:fork_joinable fork_ro_u32:fork_joinable fork_plain_u32:fork_joinable \
+    fork_ro_i64:fork_joinable fork_plain_i64:fork_joinable fork_ro_ptr:fork_joinable fork_plain_ptr:fork_joinable join_ro:join
 
 cp "$CHECKS/threads/runtime.rs" "$PLAT/examples/atomic_clients.rs"
 run_expect "link POSIX clients" 0 0 -- "${PLATFORM_CARGO[@]}" --example atomic_clients
