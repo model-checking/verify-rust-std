@@ -57,7 +57,7 @@ refinement-checker --ignore-directives --rustc-args "--edition 2024 --extern saf
 # 6. Verify non-vacuity clients (0 assume, 0 assume_correct) against the verified specs
 cp client_nonvacuity.rs "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs"
 printf '\nmod client_nonvacuity;\n' >> "$STAGE/verified/collections/vec_deque/mod.rs"
-for fn_name in client_call_range client_call_range_mut client_call_drain client_contiguous_and_bulk client_wrapped_generic client_zst_generic client_zst_unit client_unsafe_contracts client_from_contiguous_raw_parts_nonzero; do
+for fn_name in client_call_range client_call_range_mut client_call_drain client_contiguous_and_bulk client_wrapped_generic client_zst_generic client_zst_unit client_unsafe_contracts client_from_contiguous_raw_parts_nonzero client_exercise_drain_drop_wrappers client_exercise_drop_guard_wrappers client_drop_wrappers; do
   L=$(grep -n "fn $fn_name" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
   verifast -allow_dead_code -extern_spec "slice_iter_spec=$PWD/slice_iter_spec.rsspec" -rustc_args "--edition 2024 --extern safety=$SAFETY_LIB" -skip_specless_fns -ignore_unwind_paths -allow_assume -focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs:$L" "$STAGE/verified/lib.rs"
 done

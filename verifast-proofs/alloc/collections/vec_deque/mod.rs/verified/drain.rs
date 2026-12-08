@@ -1065,15 +1065,15 @@ unsafe impl<T: Sync, A: Allocator + Sync> Sync for Drain<'_, T, A> {}
 #[stable(feature = "drain", since = "1.6.0")]
 unsafe impl<T: Send, A: Allocator + Send> Send for Drain<'_, T, A> {}
 
-unsafe fn join_head_and_tail_wrapping__VeriFast_wrapper<T, A: Allocator>(
+pub(super) unsafe fn join_head_and_tail_wrapping__VeriFast_wrapper<T, A: Allocator>(
     source_deque: &mut VecDeque<T, A>,
     drain_len: usize,
     head_len: usize,
     tail_len: usize,
 )
 /*@
-req [?qa]lifetime_token(?alloc_lft) &*&
-    exists::<std::alloc::alloc_id_t>(?alloc_id) &*& alloc_id.lft == alloc_lft &*&
+req exists::<std::alloc::alloc_id_t>(?alloc_id) &*&
+    [?qa]lifetime_token(alloc_id.lft) &*&
     exists::<*T>(?ptr) &*& exists::<usize>(?cap) &*&
     exists::<list<T>>(?head_elems) &*& exists::<list<T>>(?tail_elems) &*&
     std::mem::size_of::<T>() != 0 &*&
@@ -1089,14 +1089,14 @@ req [?qa]lifetime_token(?alloc_lft) &*&
     vd0.len == head_len &*&
     head_len + drain_len + tail_len <= cap &*&
     length(head_elems) == head_len &*& length(tail_elems) == tail_len &*&
-    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots0) &*&
+    raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots0) &*&
     ring_slots_valid::<T>(slots0, cap, vd0.head.0, head_len, head_elems) == true &*&
     ring_slots_valid::<T>(slots0, cap, wrap_idx_val(vd0.head.0 + head_len + drain_len, cap), tail_len, tail_elems) == true;
 @*/
 /*@
-ens [qa]lifetime_token(alloc_lft) &*&
+ens [qa]lifetime_token(alloc_id.lft) &*&
     *source_deque |-> vd0 &*&
-    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots1) &*&
+    raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots1) &*&
     length(slots1) == cap &*&
     if head_len < tail_len {
         ring_slots_valid::<T>(slots1, cap, wrap_idx_val(vd0.head.0 + drain_len, cap), head_len + tail_len, append(head_elems, tail_elems)) == true
@@ -1144,7 +1144,7 @@ ens [qa]lifetime_token(alloc_lft) &*&
     unsafe {
         source_deque.wrap_copy(src, dst, len);
     }
-    //@ assert raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots1);
+    //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots1);
     //@ end_lifetime(k_s);
     //@ end_share_VecDeque_meta(source_deque);
     /*@
@@ -1156,7 +1156,7 @@ ens [qa]lifetime_token(alloc_lft) &*&
     @*/
 }
 
-unsafe fn drain_drop_finish_tail__VeriFast_wrapper<T, A: Allocator>(
+pub(super) unsafe fn drain_drop_finish_tail__VeriFast_wrapper<T, A: Allocator>(
     source_deque: &mut VecDeque<T, A>,
     drain_len: usize,
     head_len: usize,
@@ -1165,8 +1165,8 @@ unsafe fn drain_drop_finish_tail__VeriFast_wrapper<T, A: Allocator>(
 )
 /*@
 req thread_token(?t) &*& t == currentThread &*&
-    [?qa]lifetime_token(?alloc_lft) &*&
-    exists::<std::alloc::alloc_id_t>(?alloc_id) &*& alloc_id.lft == alloc_lft &*&
+    exists::<std::alloc::alloc_id_t>(?alloc_id) &*&
+    [?qa]lifetime_token(alloc_id.lft) &*&
     exists::<*T>(?ptr) &*& exists::<usize>(?cap) &*&
     exists::<list<T>>(?head_elems) &*& exists::<list<T>>(?tail_elems) &*&
     std::mem::size_of::<T>() != 0 &*&
@@ -1182,7 +1182,7 @@ req thread_token(?t) &*& t == currentThread &*&
     vd0.len == head_len &*& new_len == head_len + tail_len &*&
     head_len + drain_len + tail_len <= cap &*&
     length(head_elems) == head_len &*& length(tail_elems) == tail_len &*&
-    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots0) &*&
+    raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots0) &*&
     if head_len != 0 && tail_len != 0 {
         if head_len < tail_len {
             ring_slots_valid::<T>(slots0, cap, wrap_idx_val(vd0.head.0 + drain_len, cap), new_len, append(head_elems, tail_elems)) == true
@@ -1196,12 +1196,12 @@ req thread_token(?t) &*& t == currentThread &*&
 @*/
 /*@
 ens thread_token(t) &*&
-    [qa]lifetime_token(alloc_lft) &*&
+    [qa]lifetime_token(alloc_id.lft) &*&
     *source_deque |-> ?vd1 &*&
     vd1.buf == vd0.buf &*&
     vd1.len == new_len &*&
     0 <= vd1.head.0 &*& (if cap == 0 { vd1.head.0 == 0 } else { vd1.head.0 < cap }) &*&
-    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, slots0) &*&
+    raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, slots0) &*&
     ring_slots_valid::<T>(slots0, cap, vd1.head.0, new_len, append(head_elems, tail_elems)) == true;
 @*/
 {
@@ -1241,7 +1241,7 @@ ens thread_token(t) &*&
     } @*/
 }
 
-unsafe fn drain_drop_rem__VeriFast_wrapper<'a, T, A: Allocator>(d: &mut Drain<'a, T, A>)
+pub(super) unsafe fn drain_drop_rem__VeriFast_wrapper<'a, T, A: Allocator>(d: &mut Drain<'a, T, A>)
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     [?qa]lifetime_token('a) &*&
@@ -1349,7 +1349,7 @@ ens thread_token(t) &*&
     }
 }
 
-unsafe fn drain_drop_guard_rem__VeriFast_wrapper<'b, 'a, T, A: Allocator>(d: &'b Drain<'a, T, A>)
+pub(super) unsafe fn drain_drop_guard_rem__VeriFast_wrapper<'b, 'a, T, A: Allocator>(d: &'b Drain<'a, T, A>)
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     [?qa]lifetime_token('a) &*&
@@ -1460,7 +1460,7 @@ ens thread_token(t) &*&
     }
 }
 
-unsafe fn drain_drop_guard_zst__VeriFast_wrapper<'a, T, A: Allocator>(
+pub(super) unsafe fn drain_drop_guard_zst__VeriFast_wrapper<'a, T, A: Allocator>(
     source_deque: &mut VecDeque<T, A>,
     new_len: usize,
 )

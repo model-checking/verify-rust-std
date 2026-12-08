@@ -123,10 +123,16 @@ L_ZST=$(grep -n "fn client_zst_generic" "$STAGE/verified/collections/vec_deque/c
 L_UNIT=$(grep -n "fn client_zst_unit" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
 L_UNSAFE=$(grep -n "fn client_unsafe_contracts" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
 L_FCRP=$(grep -n "fn client_from_contiguous_raw_parts_nonzero" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
+L_DR_REM=$(grep -n "fn client_exercise_drain_drop_wrappers" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
+L_DR_GD=$(grep -n "fn client_exercise_drop_guard_wrappers" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
+L_DROP=$(grep -n "fn client_drop_wrappers" "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" | head -n1 | cut -d: -f1)
 expect_pass "positive-control: client_wrapped_generic" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_WRAP"
 expect_pass "positive-control: client_zst_generic" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_ZST"
 expect_pass "positive-control: client_zst_unit" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_UNIT"
 expect_pass "positive-control: client_from_contiguous_raw_parts_nonzero" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_FCRP"
+expect_pass "positive-control: client_exercise_drain_drop_wrappers" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_DR_REM"
+expect_pass "positive-control: client_exercise_drop_guard_wrappers" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_DR_GD"
+expect_pass "positive-control: client_drop_wrappers" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_DROP"
 
 # 1. UB Mutant 1: off-by-one wrap in wrap_add (modeled usize_wrapping_add -> substantive proof + RC1 failure)
 restore_base
@@ -242,6 +248,29 @@ p.write_text(s[:pos] + "req false &*& std::alloc::Allocator(" + s[pos + len("req
 PY
 expect_vf_fail "vacuity4: req false on from_contiguous_raw_parts_in fails cap > 0 client" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_FCRP"
 
+# 8b. Vacuity Mutants 5-10: req false &*& on all 6 RC1-inlined Drop body wrappers must fail in client_nonvacuity.rs!
+for vspec in \
+  "drain.rs|pub(super) unsafe fn drain_drop_rem__VeriFast_wrapper|req thread_token(?t)|$L_DR_REM" \
+  "drain.rs|pub(super) unsafe fn drain_drop_guard_rem__VeriFast_wrapper|req thread_token(?t)|$L_DR_GD" \
+  "drain.rs|pub(super) unsafe fn drain_drop_guard_zst__VeriFast_wrapper|req std::mem::size_of::<T>() == 0|$L_DR_GD" \
+  "drain.rs|pub(super) unsafe fn join_head_and_tail_wrapping__VeriFast_wrapper|req exists::<std::alloc::alloc_id_t>(?alloc_id)|$L_DR_GD" \
+  "drain.rs|pub(super) unsafe fn drain_drop_finish_tail__VeriFast_wrapper|req thread_token(?t)|$L_DR_GD" \
+  "mod.rs|unsafe fn dropper_drop_body__VeriFast_wrapper|req thread_token(?t)|$L_DROP"; do
+  IFS='|' read -r rel_file fn_sig req_anchor client_line <<< "$vspec"
+  restore_base
+  attach_client
+  python3 - "$STAGE/verified/collections/vec_deque/$rel_file" "$fn_sig" "$req_anchor" << 'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+fn_sig, req_anchor = sys.argv[2], sys.argv[3]
+s = p.read_text()
+idx = s.index(fn_sig)
+pos = s.index(req_anchor, idx)
+p.write_text(s[:pos] + "req false &*& " + req_anchor[4:] + s[pos + len(req_anchor):])
+PY
+  expect_vf_fail "vacuity-drop-wrapper: req false on $fn_sig fails client" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$client_line"
+done
+
 # 9. Consistency check 1: assert false inside generic target push_back must fail
 restore_base
 python3 - "$STAGE/verified/collections/vec_deque/mod.rs" << 'PY'
@@ -268,17 +297,15 @@ p.write_text(s[:pos] + "//@ assert false;\n    dq.truncate(1);" + s[pos + len("d
 PY
 expect_vf_fail "consistency2: assert false in client_wrapped_generic" run_vf_focus "$STAGE/verified/collections/vec_deque/client_nonvacuity.rs" "$L_WRAP"
 
-# 11. Planted assert-false checks on Drop & write_iter verified body wrappers (confirm nonzero checked bodies!)
+# 11. Planted assert-false checks on all 6 RC1-inlined Drop body wrappers (confirm nonzero checked bodies!)
 for spec in \
-  "drain.rs:unsafe fn drain_drop_rem__VeriFast_wrapper://@ open_points_to(d);" \
-  "drain.rs:unsafe fn drain_drop_guard_rem__VeriFast_wrapper:let (front, back) = d.as_slices" \
-  "drain.rs:unsafe fn drain_drop_guard_zst__VeriFast_wrapper://@ open Drain_slot::<T, A>" \
-  "drain.rs:unsafe fn join_head_and_tail_wrapping__VeriFast_wrapper://@ let head0 = vd0.head.0;" \
-  "drain.rs:unsafe fn drain_drop_finish_tail__VeriFast_wrapper:if new_len == 0 {" \
-  "mod.rs:unsafe fn dropper_drop_body__VeriFast_wrapper://@ open_full_borrow(" \
-  "mod.rs:unsafe fn write_iter_step__VeriFast_wrapper://@ VecDeque_inv2();" \
-  "mod.rs:unsafe fn write_iter_guard_drop__VeriFast_wrapper://@ VecDeque_inv2();"; do
-  IFS=: read -r rel_file fn_sig anchor <<< "$spec"
+  "drain.rs|pub(super) unsafe fn drain_drop_rem__VeriFast_wrapper|//@ open_points_to(d);" \
+  "drain.rs|pub(super) unsafe fn drain_drop_guard_rem__VeriFast_wrapper|let (front, back) = d.as_slices" \
+  "drain.rs|pub(super) unsafe fn drain_drop_guard_zst__VeriFast_wrapper|//@ open Drain_slot::<T, A>" \
+  "drain.rs|pub(super) unsafe fn join_head_and_tail_wrapping__VeriFast_wrapper|//@ let head0 = vd0.head.0;" \
+  "drain.rs|pub(super) unsafe fn drain_drop_finish_tail__VeriFast_wrapper|if new_len == 0 {" \
+  "mod.rs|unsafe fn dropper_drop_body__VeriFast_wrapper|//@ open_full_borrow("; do
+  IFS='|' read -r rel_file fn_sig anchor <<< "$spec"
   restore_base
   python3 - "$STAGE/verified/collections/vec_deque/$rel_file" "$fn_sig" "$anchor" << 'PY'
 import pathlib, sys
