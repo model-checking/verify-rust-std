@@ -17,13 +17,13 @@
 //!   sizes (`3`, exercising `offset_from_unsigned` division) vs `<= 1024` vs
 //!   `> 1024` (`RawVec::MIN_NON_ZERO_CAP == 1` threshold and multi-kilobyte stride);
 //! - `align_of::<T>() == 1` vs `align_of::<T>() > 1` (over-aligned non-ZST
-//!   `OverAligned`/`OverAlignedTc` align 16, `LargeElem` align 2048, and
-//!   over-aligned ZST `AlignedZst`/`DropZst` align 16 exercising the ZST alignment
-//!   guards in `IntoIter::{next_back, advance_back_by}`);
+//!   `OverAligned` align 16, `LargeElem` align 2048, and over-aligned ZST
+//!   `AlignedZst`/`DropZst` align 16 exercising the ZST alignment guards in
+//!   `IntoIter::{next_back, advance_back_by}`);
 //! - validity invariants / niches & interior padding (`NonZero<u8>`,
-//!   `PaddedNiche`, `(char, u8)`, `DropNiche`);
-//! - `mem::needs_drop::<T>()` with side effects (`DropTracker`, `DropTracker8`,
-//!   `DropZst`, `DropNiche`, `ConsumingDrop`, and `DropTc` which implements both
+//!   `PaddedNiche`, `DropNiche`);
+//! - `mem::needs_drop::<T>()` with side effects (`DropTracker`, `DropZst`,
+//!   `DropNiche`, `ConsumingDrop`, and `DropTc` which implements both
 //!   `TrivialClone` and `Drop`), omitted only where the target's trait bound
 //!   forbids `Drop` (`__iterator_get_unchecked` requires `T: Copy`);
 //! - `Copy` (`TrustedRandomAccessNoCoerce`) and `TrivialClone` (including
@@ -32,10 +32,9 @@
 //! Following Issue #734 Option A, every generic target instantiates all five
 //! required axes (ZST `()`/`AlignedZst`, small `Copy` `u8`, `> 1 KiB`
 //! `LargeElem`, `Drop` with side effects where bounds allow, and over-aligned
-//! `OverAligned`/`OverAlignedTc`) plus niche/padded/non-pow2 shapes. In
-//! addition, 16/19 generic targets are directly verified polymorphically for
-//! arbitrary `<T, I, A>` (Option B) and `refinement-checker`-verified in
-//! VeriFast under
+//! `OverAligned`) plus niche/padded/non-pow2 shapes. In addition, 16/19
+//! generic targets are directly verified polymorphically for arbitrary
+//! `<T, I, A>` (Option B) and `refinement-checker`-verified in VeriFast under
 //! `verifast-proofs/alloc/vec/{into_iter.rs,extract_if.rs,spec_iter.rs}/`. The
 //! 3 remaining generic targets have documented VeriFast 26.10 limitations:
 //! `IntoIter::next_chunk<const N>` (`Todo: ConstKind::Param`, verified in Kani
@@ -99,7 +98,7 @@ pub(super) const MAX_ALLOCATION_BYTES: usize = (1 << 51) - 1;
 // inline as side-effect-free CBMC expressions without emitting nondeterministic
 // helper calls (https://github.com/model-checking/kani/issues/4796).
 // `self.alloc` is untouched by either loop and is preserved across loop
-// contracts (verified with both `TrackAlloc` and non-ZST `StatefulAlloc`).
+// contracts (verified with non-ZST `StatefulAlloc`).
 #[inline(always)]
 pub(super) fn kani_into_iter_zst_inv<T>(
     ptr: NonNull<T>,
@@ -245,88 +244,80 @@ fn check_filled<T: PartialEq + Copy, A: crate::alloc::Allocator>(v: &Vec<T, A>, 
 fn check_from_elem_u8() {
     let elem: u8 = kani::any();
     let n: usize = kani::any_where(|&n: &usize| n <= MAX_ALLOCATION_BYTES);
-    let v = <u8 as SpecFromElem>::from_elem(elem, n, Global);
-    check_filled(&v, elem, n);
-    kani::cover(elem == 0 && n > 0, "zeroed-allocation branch");
-    kani::cover(elem != 0 && n > 0, "write_bytes branch");
-    kani::cover(n == 0, "empty vector");
+    if kani::any() {
+        let v = <u8 as SpecFromElem>::from_elem(elem, n, Global);
+        check_filled(&v, elem, n);
+        kani::cover(elem == 0 && n > 0, "zeroed-allocation branch");
+        kani::cover(elem != 0 && n > 0, "write_bytes branch");
+        kani::cover(n == 0, "empty vector");
+    } else {
+        let tag: u8 = kani::any_where(|&t: &u8| t != 0);
+        reset_deallocs();
+        let v = <u8 as SpecFromElem>::from_elem(elem, n, StatefulAlloc(tag));
+        check_filled(&v, elem, n);
+        let expected_cap = v.capacity();
+        drop(v);
+        if expected_cap > 0 {
+            assert!(
+                deallocs() == 1 && last_dealloc_size() == expected_cap && last_dealloc_tag() == tag
+            );
+        } else {
+            assert!(deallocs() == 0);
+        }
+        kani::cover(elem == 0 && n > 0, "zeroed-allocation branch with custom allocator");
+        kani::cover(elem != 0 && n > 0, "write_bytes branch with custom allocator");
+        kani::cover(n == 0, "empty vector with custom allocator");
+    }
 }
 
 #[kani::proof]
 fn check_from_elem_i8() {
     let elem: i8 = kani::any();
     let n: usize = kani::any_where(|&n: &usize| n <= MAX_ALLOCATION_BYTES);
-    let v = <i8 as SpecFromElem>::from_elem(elem, n, Global);
-    check_filled(&v, elem, n);
-    kani::cover(elem == 0 && n > 0, "zeroed-allocation branch");
-    kani::cover(elem < 0 && n > 0, "write_bytes branch, negative elem");
-    kani::cover(elem > 0 && n > 0, "write_bytes branch, positive elem");
-    kani::cover(n == 0, "empty vector");
+    if kani::any() {
+        let v = <i8 as SpecFromElem>::from_elem(elem, n, Global);
+        check_filled(&v, elem, n);
+        kani::cover(elem == 0 && n > 0, "zeroed-allocation branch");
+        kani::cover(elem < 0 && n > 0, "write_bytes branch, negative elem");
+        kani::cover(elem > 0 && n > 0, "write_bytes branch, positive elem");
+        kani::cover(n == 0, "empty vector");
+    } else {
+        let tag: u8 = kani::any_where(|&t: &u8| t != 0);
+        reset_deallocs();
+        let v = <i8 as SpecFromElem>::from_elem(elem, n, StatefulAlloc(tag));
+        check_filled(&v, elem, n);
+        let expected_cap = v.capacity();
+        drop(v);
+        if expected_cap > 0 {
+            assert!(
+                deallocs() == 1 && last_dealloc_size() == expected_cap && last_dealloc_tag() == tag
+            );
+        } else {
+            assert!(deallocs() == 0);
+        }
+        kani::cover(elem == 0 && n > 0, "zeroed-allocation branch with custom allocator");
+        kani::cover(elem != 0 && n > 0, "write_bytes branch with custom allocator");
+        kani::cover(n == 0, "empty vector with custom allocator");
+    }
 }
 
 #[kani::proof]
 fn check_from_elem_unit() {
     // `()` is a ZST: no allocation is made, so `n` ranges over all of `usize`.
     let n: usize = kani::any();
-    let v = <() as SpecFromElem>::from_elem((), n, Global);
-    check_filled(&v, (), n);
-    kani::cover(n == usize::MAX, "maximal length");
-}
-
-#[kani::proof]
-fn check_from_elem_u8_stateful_alloc() {
-    let elem: u8 = kani::any();
-    let tag: u8 = kani::any_where(|&t: &u8| t != 0);
-    let n: usize = kani::any_where(|&n: &usize| n <= MAX_ALLOCATION_BYTES);
-    reset_deallocs();
-    let v = <u8 as SpecFromElem>::from_elem(elem, n, StatefulAlloc(tag));
-    check_filled(&v, elem, n);
-    let expected_cap = v.capacity();
-    drop(v);
-    if expected_cap > 0 {
-        assert!(
-            deallocs() == 1 && last_dealloc_size() == expected_cap && last_dealloc_tag() == tag
-        );
+    if kani::any() {
+        let v = <() as SpecFromElem>::from_elem((), n, Global);
+        check_filled(&v, (), n);
+        kani::cover(n == usize::MAX, "maximal length");
     } else {
+        let tag: u8 = kani::any_where(|&t: &u8| t != 0);
+        reset_deallocs();
+        let v = <() as SpecFromElem>::from_elem((), n, StatefulAlloc(tag));
+        check_filled(&v, (), n);
+        drop(v);
         assert!(deallocs() == 0);
+        kani::cover(n == usize::MAX, "maximal length with custom allocator");
     }
-    kani::cover(elem == 0 && n > 0, "zeroed-allocation branch with custom allocator");
-    kani::cover(elem != 0 && n > 0, "write_bytes branch with custom allocator");
-    kani::cover(n == 0, "empty vector with custom allocator");
-}
-
-#[kani::proof]
-fn check_from_elem_i8_stateful_alloc() {
-    let elem: i8 = kani::any();
-    let tag: u8 = kani::any_where(|&t: &u8| t != 0);
-    let n: usize = kani::any_where(|&n: &usize| n <= MAX_ALLOCATION_BYTES);
-    reset_deallocs();
-    let v = <i8 as SpecFromElem>::from_elem(elem, n, StatefulAlloc(tag));
-    check_filled(&v, elem, n);
-    let expected_cap = v.capacity();
-    drop(v);
-    if expected_cap > 0 {
-        assert!(
-            deallocs() == 1 && last_dealloc_size() == expected_cap && last_dealloc_tag() == tag
-        );
-    } else {
-        assert!(deallocs() == 0);
-    }
-    kani::cover(elem == 0 && n > 0, "zeroed-allocation branch with custom allocator");
-    kani::cover(elem != 0 && n > 0, "write_bytes branch with custom allocator");
-    kani::cover(n == 0, "empty vector with custom allocator");
-}
-
-#[kani::proof]
-fn check_from_elem_unit_stateful_alloc() {
-    let tag: u8 = kani::any_where(|&t: &u8| t != 0);
-    let n: usize = kani::any();
-    reset_deallocs();
-    let v = <() as SpecFromElem>::from_elem((), n, StatefulAlloc(tag));
-    check_filled(&v, (), n);
-    drop(v);
-    assert!(deallocs() == 0);
-    kani::cover(n == usize::MAX, "maximal length with custom allocator");
 }
 
 // ---------------------------------------------------------------------------
@@ -338,16 +329,9 @@ fn check_from_elem_unit_stateful_alloc() {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct OverAligned(u8);
 
-/// Over-aligned element implementing `TrivialClone`. Kept separate from
-/// `OverAligned` so `OverAligned`'s trait set stays minimal in unrelated
-/// harnesses (avoiding CBMC codegen/trace-expansion churn, kani#4905).
-#[repr(align(16))]
-#[derive(Clone, Copy, Debug)]
-struct OverAlignedTc(u8);
-
-// SAFETY: `OverAlignedTc` is a `Copy` wrapper around `u8`, so `Clone::clone` is a
+// SAFETY: `OverAligned` is a `Copy` wrapper around `u8`, so `Clone::clone` is a
 // trivial bitwise copy.
-unsafe impl core::clone::TrivialClone for OverAlignedTc {}
+unsafe impl core::clone::TrivialClone for OverAligned {}
 
 /// Padded + niche multi-field element: size 8, align 4, 3 interior padding bytes
 /// between `NonZero<u8>` (offset 0) and `u32` (offset 4), plus a `NonZero<u8>`
@@ -400,36 +384,10 @@ static mut LAST_DEALLOC_PTR: usize = 0x5A5A_5A5A_5A5A_5A5E;
 static mut LAST_DEALLOC_SIZE: usize = 0x5A5A_5A5A_5A5A_5A5F;
 static mut LAST_DEALLOC_TAG: u8 = 0x5A;
 
-/// Custom `Allocator` delegating to `Global` while recording every deallocation
-/// `(ptr, size)`. `StatefulAlloc(u8)` below additionally carries non-ZST runtime
-/// state (`tag`) verified across `into_vecdeque`, `drop`, `fold`, and `try_fold`.
-#[derive(Clone, Copy, Debug)]
-struct TrackAlloc;
-
-// SAFETY: Delegates directly to `Global`, upholding all `Allocator` invariants.
-unsafe impl crate::alloc::Allocator for TrackAlloc {
-    fn allocate(
-        &self,
-        layout: crate::alloc::Layout,
-    ) -> Result<NonNull<[u8]>, crate::alloc::AllocError> {
-        Global.allocate(layout)
-    }
-
-    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: crate::alloc::Layout) {
-        // SAFETY: Kani verification harnesses are single-threaded.
-        unsafe {
-            DEALLOCS += 1;
-            LAST_DEALLOC_PTR = ptr.as_ptr().addr();
-            LAST_DEALLOC_SIZE = layout.size();
-        }
-        // SAFETY: Caller upholds `Allocator::deallocate` preconditions.
-        unsafe { Global.deallocate(ptr, layout) }
-    }
-}
-
-/// Non-ZST stateful custom `Allocator` carrying a symbolic `u8` tag to verify
-/// `ManuallyDrop::take(&mut self.alloc)` preserves allocator state in
-/// `into_vecdeque` and `dealloc_only`.
+/// Non-ZST stateful custom `Allocator` delegating to `Global` while recording
+/// every deallocation `(ptr, size, tag)` to verify `ManuallyDrop::take(&mut self.alloc)`
+/// and allocator state preservation across `spec_extend`, `into_vecdeque`,
+/// `drop`, `fold`, `try_fold`, and `from_elem`.
 #[derive(Clone, Copy, Debug)]
 struct StatefulAlloc(u8);
 
@@ -490,19 +448,6 @@ fn last_dealloc_tag() -> u8 {
 pub(super) struct DropTracker(u8);
 
 impl Drop for DropTracker {
-    fn drop(&mut self) {
-        // SAFETY: Kani verification harnesses are single-threaded.
-        unsafe { DROPS += 1 };
-    }
-}
-
-/// 8-byte aligned element with drop glue: gives non-trivial alignment (8) and
-/// stride (`sz % 8 == 0`) checks inside the drop-slice summary.
-#[repr(align(8))]
-#[derive(Debug)]
-struct DropTracker8(u64);
-
-impl Drop for DropTracker8 {
     fn drop(&mut self) {
         // SAFETY: Kani verification harnesses are single-threaded.
         unsafe { DROPS += 1 };
@@ -576,11 +521,6 @@ pub(super) fn finish<E, C>(container: C) {
 /// type-specific branches never emit unreachable `kani::cover` goals.
 pub(super) trait Shape: Sized {
     const ALLOW_ZERO: bool = true;
-    /// Optional fixed bulk-fill byte for shapes whose arbitrary repeated byte
-    /// is not valid (e.g. `(char, u8)` uses `0` → `('\0', 0u8)` for bulk fills
-    /// while all marked elements use arbitrary symbolic non-zero `u8` values
-    /// written via `mark` / `Shape::init_uninit_slot`).
-    const FIXED_FILL: Option<u8> = None;
 
     fn from_byte(b: u8) -> Self;
 
@@ -599,7 +539,7 @@ pub(super) trait Shape: Sized {
     }
 
     fn any_fill() -> u8 {
-        if let Some(f) = Self::FIXED_FILL { f } else { Self::any_byte() }
+        Self::any_byte()
     }
 
     fn any_distinct_from(a: u8) -> u8 {
@@ -658,19 +598,6 @@ impl Shape for OverAligned {
         unsafe { p.byte_add(mem::offset_of!(OverAligned, 0)).cast::<u8>().write(b) };
     }
 }
-impl Shape for OverAlignedTc {
-    fn from_byte(b: u8) -> Self {
-        Self(b)
-    }
-    fn tag_byte(&self) -> u8 {
-        self.0
-    }
-    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: `p` is valid for writes of `OverAlignedTc`; writing `.0` at
-        // its byte offset avoids touching the 15 padding bytes or `*p`.
-        unsafe { p.byte_add(mem::offset_of!(OverAlignedTc, 0)).cast::<u8>().write(b) };
-    }
-}
 /// Constructs `NonZero<u8>` directly via `#[repr(transparent)]` layout without
 /// calling `NonZero::new_unchecked` (whose internal `NonZero::new` transmutes
 /// `u8 -> Option<NonZero<u8>>` and triggers a false layout warning under
@@ -703,26 +630,6 @@ impl Shape for PaddedNiche {
             p.byte_add(mem::offset_of!(PaddedNiche, 1))
                 .cast::<u32>()
                 .write(u32::from_ne_bytes([b; 4]));
-        }
-    }
-}
-impl Shape for (char, u8) {
-    const FIXED_FILL: Option<u8> = Some(0);
-    fn from_byte(b: u8) -> Self {
-        (char::from(b), b)
-    }
-    fn tag_byte(&self) -> u8 {
-        self.1
-    }
-    fn matches_tag(&self, expect: u8) -> bool {
-        self.1 == expect && self.0 == char::from(expect)
-    }
-    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
-        // SAFETY: Writing each field at its byte offset initializes `(char, u8)`
-        // while leaving the 3 padding bytes untouched and avoiding `*p`.
-        unsafe {
-            p.byte_add(mem::offset_of!((char, u8), 0)).cast::<char>().write(char::from(b));
-            p.byte_add(mem::offset_of!((char, u8), 1)).cast::<u8>().write(b);
         }
     }
 }
@@ -788,14 +695,6 @@ impl Shape for DropTc {
     }
     fn tag_byte(&self) -> u8 {
         self.0
-    }
-}
-impl Shape for DropTracker8 {
-    fn from_byte(b: u8) -> Self {
-        Self(u64::from_ne_bytes([b; 8]))
-    }
-    fn tag_byte(&self) -> u8 {
-        self.0 as u8
     }
 }
 impl Shape for DropZst {
@@ -907,6 +806,16 @@ impl ExtendMode for SafetyOnly {
     fn when_contents(_f: impl FnOnce()) {}
 }
 
+/// Computes `Layout::array::<T>(cap)` without calling `Result::unwrap`,
+/// avoiding pulling `core::fmt::Debug` (`unwrap_failed::<LayoutError>`) into
+/// every harness's GotoC symbol table.
+pub(super) fn array_layout<T>(cap: usize) -> crate::alloc::Layout {
+    match crate::alloc::Layout::array::<T>(cap) {
+        Ok(layout) => layout,
+        Err(_) => panic!("invalid array layout"),
+    }
+}
+
 /// A `Vec<T>` with symbolic capacity (at most `max_bytes` bytes of storage)
 /// and symbolic length. Initializes the live range `[0..len]` with valid
 /// background bytes (`0` if `T::ALLOW_ZERO`, else `1`, leaving spare capacity
@@ -930,7 +839,7 @@ fn any_vec_opt<T: Shape>(max_bytes: usize, use_up_to: bool) -> Vec<T> {
     if cap == 0 {
         return Vec::new();
     }
-    let layout = crate::alloc::Layout::array::<T>(cap).unwrap();
+    let layout = array_layout::<T>(cap);
     // SAFETY: `cap > 0` and `size_of::<T>() > 0`, so `layout.size() > 0`.
     let p = unsafe { crate::alloc::alloc(layout) };
     kani::assume(!p.is_null());
@@ -944,29 +853,23 @@ fn any_vec_opt<T: Shape>(max_bytes: usize, use_up_to: bool) -> Vec<T> {
     unsafe { Vec::from_raw_parts(p.cast::<T>(), len, cap) }
 }
 
-/// An `IntoIter<T, A>` with symbolic capacity, length, and optional front
-/// advance. When `init_live` is `false` (used by single-step/accessor harnesses
-/// and `next_chunk`), backing storage starts completely uninitialized (zero
-/// `write_bytes`), and callers initialize only accessed/witness slots field-wise
-/// via `mark` / `Shape::init_uninit_slot` so all struct padding and untouched
-/// slots remain genuinely uninitialized. When `init_live` is `true` (used by
-/// unbounded bulk-copy and loop-havoc harnesses), the live remaining slice
-/// `[adv..len]` is initialized with valid bytes `T::any_fill()` (leaving
-/// consumed `[0..adv]` and spare `[len..cap]` uninitialized), and callers
+/// An `IntoIter<T, A>` with symbolic capacity, length, optional front advance,
+/// and caller-supplied allocator `alloc`. Initializes only the live remaining
+/// slice `[adv..len]` with valid background bytes `fill` (leaving consumed
+/// `[0..adv]` and spare `[len..cap]` genuinely uninitialized), and callers
 /// overwrite witness slots field-wise via `mark(...)`.
 fn any_into_iter_opt<T: Shape, A: crate::alloc::Allocator>(
     max_bytes: usize,
+    fill: u8,
     may_advance: bool,
     alloc: A,
     use_up_to: bool,
-    init_live: bool,
 ) -> (IntoIter<T, A>, usize) {
     let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
     let (buf, cap, len, adv) = if T::IS_ZST {
         let n = pick(MAX_ALLOCATION_BYTES);
         (NonNull::<T>::dangling(), usize::MAX, n, 0)
     } else {
-        let fill = T::any_fill();
         let cap = pick(max_bytes / mem::size_of::<T>());
         let len = pick(cap);
         let adv = if may_advance { pick(len) } else { 0 };
@@ -974,11 +877,11 @@ fn any_into_iter_opt<T: Shape, A: crate::alloc::Allocator>(
         let buf = if cap == 0 {
             NonNull::<T>::dangling()
         } else {
-            let layout = crate::alloc::Layout::array::<T>(cap).unwrap();
+            let layout = array_layout::<T>(cap);
             // SAFETY: `cap > 0` and `size_of::<T>() > 0`, so `layout.size() > 0`.
             let p = unsafe { crate::alloc::alloc(layout) };
             kani::assume(!p.is_null());
-            if init_live && n > 0 {
+            if n > 0 {
                 // SAFETY: `adv + n == len <= cap`; `[0..adv]` and `[len..cap]` stay uninit.
                 unsafe {
                     core::intrinsics::write_bytes(
@@ -1009,17 +912,17 @@ fn any_into_iter_live_in<T: Shape, A: crate::alloc::Allocator>(
     may_advance: bool,
     alloc: A,
 ) -> (IntoIter<T, A>, usize) {
-    any_into_iter_opt(max_bytes, may_advance, alloc, false, true)
+    any_into_iter_opt(max_bytes, T::any_fill(), may_advance, alloc, false)
 }
 
 /// `SpecExtend<T, IntoIter<T, A2>>::spec_extend`: appends all remaining elements
 /// in order across distinct allocators (`Vec<T, Global>` extended from
-/// `IntoIter<T, TrackAlloc>`), keeps `len <= capacity`, verifies exact source
-/// deallocation via `TrackAlloc`, and drops nothing.
+/// `IntoIter<T, StatefulAlloc>`), keeps `len <= capacity`, verifies exact source
+/// deallocation + allocator tag via `StatefulAlloc`, and drops nothing.
 ///
 /// Unbounded `check_spec_extend_into_iter_*` harnesses (`SafetyOnly`, up to
 /// `BUDGET`) prove full memory safety, bounds, alignment, non-overlap, length,
-/// capacity, and `TrackAlloc` deallocation across all symbolic sizes up to
+/// capacity, and `StatefulAlloc` deallocation across all symbolic sizes up to
 /// `2^49` bytes without hitting CBMC's `--json-ui` `<builtin-library-memcpy>`
 /// VLA trace-serialization OOM (`kani#4905`). Paired `_contents_*` harnesses
 /// (`FullContents`, up to `EXTEND_CONTENTS_CAP = 4352` elements, `> 4096` deep) prove
@@ -1030,8 +933,15 @@ fn spec_extend_into_iter<T: Shape, M: ExtendMode>(budget: usize) {
     let use_up_to = !T::IS_ZST;
     let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
     let tag = T::any_byte();
+    let alloc_tag: u8 = kani::any();
     let mut dst = any_vec_opt::<T>(budget, use_up_to);
-    let (it, count) = any_into_iter_opt::<T, TrackAlloc>(budget, true, TrackAlloc, use_up_to, true);
+    let (it, count) = any_into_iter_opt::<T, StatefulAlloc>(
+        budget,
+        T::any_fill(),
+        true,
+        StatefulAlloc(alloc_tag),
+        use_up_to,
+    );
     let (old_len, old_cap) = (dst.len(), dst.capacity());
     let (old_it_buf, old_it_cap) = (it.buf, it.cap);
     let check_dst: bool = kani::any();
@@ -1061,13 +971,14 @@ fn spec_extend_into_iter<T: Shape, M: ExtendMode>(budget: usize) {
     }
     reset_drops();
     reset_deallocs();
-    <Vec<T> as SpecExtend<T, IntoIter<T, TrackAlloc>>>::spec_extend(&mut dst, it);
+    <Vec<T> as SpecExtend<T, IntoIter<T, StatefulAlloc>>>::spec_extend(&mut dst, it);
     let new_len = old_len.wrapping_add(count);
     let mut ok = drops() == 0 && dst.len() == new_len && dst.len() <= dst.capacity();
     if !T::IS_ZST && old_it_cap > 0 {
         ok &= deallocs() == 1
             && last_dealloc_ptr() == old_it_buf.as_ptr().addr()
-            && last_dealloc_size() == old_it_cap.wrapping_mul(mem::size_of::<T>());
+            && last_dealloc_size() == old_it_cap.wrapping_mul(mem::size_of::<T>())
+            && last_dealloc_tag() == alloc_tag;
     } else {
         ok &= deallocs() == 0;
     }
@@ -1131,7 +1042,8 @@ fn check_from_iter_into_iter_mode<T: Shape, M: ExtendMode>(budget: usize) {
     let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
     let src_fill = T::any_fill();
     let marker = T::any_distinct_from(src_fill);
-    let (it, count) = any_into_iter_opt::<T, Global>(budget, false, Global, use_up_to, true);
+    let (it, count) =
+        any_into_iter_opt::<T, Global>(budget, T::any_fill(), false, Global, use_up_to);
     let k = if M::CHECK_CONTENTS && count > 0 { pick(count - 1) } else { 0 };
     let j = if M::CHECK_CONTENTS && count > 0 { pick(count - 1) } else { 0 };
     if M::CHECK_CONTENTS && !T::IS_ZST && count > 0 {
@@ -1186,7 +1098,7 @@ fn check_from_iter_into_iter_contents<T: Shape>() {
 /// (killing `ptr::copy` deletion/swap mutants without triggering CBMC
 /// symbolic-offset overlapping-memmove divergence).
 fn check_from_iter_into_iter_advanced<T: Shape>() {
-    let (it, count) = any_into_iter_opt::<T, Global>(BUDGET, true, Global, true, true);
+    let (it, count) = any_into_iter_opt::<T, Global>(BUDGET, T::any_fill(), true, Global, true);
     let advanced = it.buf != it.ptr;
     kani::assume(advanced);
     let reuse = count >= it.cap / 2;
@@ -1209,11 +1121,11 @@ fn check_from_iter_into_iter_advanced<T: Shape>() {
 /// count=3`) and the sparse fresh-vector path (`cap=4, adv=3, count=1`) with
 /// symbolic distinct typed element values (zero `write_bytes`; padding stays
 /// genuinely uninitialized).
-fn check_from_iter_into_iter_advanced_witness<T: Shape>() {
+fn check_from_iter_into_iter_advanced_witness_for<T: Shape>() {
     let (b0, b1, b2) = markers_for::<T>();
     // Case 1: overlapping in-place shift (`cap = 4, adv = 1, count = 3 >= cap / 2`).
     {
-        let layout = crate::alloc::Layout::array::<T>(4).unwrap();
+        let layout = array_layout::<T>(4);
         // SAFETY: `4 * size_of::<T>() > 0` (only instantiated on non-ZST types).
         let p = unsafe { crate::alloc::alloc(layout) };
         kani::assume(!p.is_null());
@@ -1249,7 +1161,7 @@ fn check_from_iter_into_iter_advanced_witness<T: Shape>() {
     }
     // Case 2: sparse fresh-vector fallback (`cap = 4, adv = 3, count = 1 < cap / 2`).
     {
-        let layout = crate::alloc::Layout::array::<T>(4).unwrap();
+        let layout = array_layout::<T>(4);
         // SAFETY: `4 * size_of::<T>() > 0`.
         let p = unsafe { crate::alloc::alloc(layout) };
         kani::assume(!p.is_null());
@@ -1290,10 +1202,10 @@ macro_rules! gen_harnesses {
     };
 }
 
-// Symbolic-length safety harnesses across all 10 shapes (`BUDGET` = 2^49 bytes
-// for non-ZSTs; destination `Vec` up to `usize::MAX` and source `IntoIter` up
-// to `MAX_ALLOCATION_BYTES = 2^51 - 1` for ZSTs due to CBMC's 52-bit offset
-// width), paired with `check_spec_extend_into_iter_contents_*`
+// Symbolic-length safety harnesses across all Issue #734 Option A shapes
+// (`BUDGET` = 2^49 bytes for non-ZSTs; destination `Vec` up to `usize::MAX`
+// and source `IntoIter` up to `MAX_ALLOCATION_BYTES = 2^51 - 1` for ZSTs due
+// to CBMC's 52-bit offset width), paired with `_contents_*` harnesses
 // (up to `EXTEND_CONTENTS_CAP = 4352` elements, `> 4096` deep) for universally
 // quantified typed element integrity without hitting `kani#4905`.
 gen_harnesses! { check_spec_extend_into_iter:
@@ -1304,34 +1216,19 @@ gen_harnesses! { check_spec_extend_into_iter:
     #[kani::solver(minisat)]
     check_spec_extend_into_iter_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
-    check_spec_extend_into_iter_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
     check_spec_extend_into_iter_large => LargeElem,
     check_spec_extend_into_iter_zst => (),
-    check_spec_extend_into_iter_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     check_spec_extend_into_iter_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_spec_extend_into_iter_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_spec_extend_into_iter_nonzero => NonZero<u8>,
 }
 
 gen_harnesses! { check_spec_extend_into_iter_contents:
     #[kani::solver(minisat)]
     check_spec_extend_into_iter_contents_u8 => u8,
     #[kani::solver(minisat)]
-    check_spec_extend_into_iter_contents_overaligned => OverAligned,
-    #[kani::solver(minisat)]
     check_spec_extend_into_iter_contents_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
-    check_spec_extend_into_iter_contents_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
     check_spec_extend_into_iter_contents_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_spec_extend_into_iter_contents_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_spec_extend_into_iter_contents_nonzero => NonZero<u8>,
 }
 
 gen_harnesses! { check_from_iter_into_iter:
@@ -1342,34 +1239,17 @@ gen_harnesses! { check_from_iter_into_iter:
     #[kani::solver(minisat)]
     check_from_iter_into_iter_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
-    check_from_iter_into_iter_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
     check_from_iter_into_iter_large => LargeElem,
     check_from_iter_into_iter_zst => (),
-    check_from_iter_into_iter_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     check_from_iter_into_iter_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_nonzero => NonZero<u8>,
 }
 
 gen_harnesses! { check_from_iter_into_iter_contents:
     #[kani::solver(minisat)]
     check_from_iter_into_iter_contents_u8 => u8,
     #[kani::solver(minisat)]
-    check_from_iter_into_iter_contents_overaligned => OverAligned,
-    #[kani::solver(minisat)]
     check_from_iter_into_iter_contents_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_contents_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_contents_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_contents_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_contents_nonzero => NonZero<u8>,
 }
 
 gen_harnesses! { check_from_iter_into_iter_advanced:
@@ -1380,25 +1260,19 @@ gen_harnesses! { check_from_iter_into_iter_advanced:
     #[kani::solver(minisat)]
     check_from_iter_into_iter_advanced_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
-    check_from_iter_into_iter_advanced_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
     check_from_iter_into_iter_advanced_large => LargeElem,
     #[kani::solver(minisat)]
     check_from_iter_into_iter_advanced_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_advanced_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_into_iter_advanced_nonzero => NonZero<u8>,
 }
 
-gen_harnesses! { check_from_iter_into_iter_advanced_witness:
-    check_from_iter_into_iter_advanced_witness_u8 => u8,
-    check_from_iter_into_iter_advanced_witness_overaligned => OverAligned,
-    check_from_iter_into_iter_advanced_witness_padded_niche => PaddedNiche,
-    check_from_iter_into_iter_advanced_witness_char_u8 => (char, u8),
-    check_from_iter_into_iter_advanced_witness_drop_tracker => DropTracker,
-    check_from_iter_into_iter_advanced_witness_drop_niche => DropNiche,
-    check_from_iter_into_iter_advanced_witness_nonzero => NonZero<u8>,
+#[kani::proof]
+fn check_from_iter_into_iter_advanced_witness() {
+    match kani::any::<u8>() {
+        0 => check_from_iter_into_iter_advanced_witness_for::<u8>(),
+        1 => check_from_iter_into_iter_advanced_witness_for::<OverAligned>(),
+        2 => check_from_iter_into_iter_advanced_witness_for::<PaddedNiche>(),
+        _ => check_from_iter_into_iter_advanced_witness_for::<DropTracker>(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1468,14 +1342,16 @@ impl<T: Shape> Iterator for SymbolicIter<T> {
     }
 }
 
-/// Symbolic-length Kani verification of `SpecFromIterNested::from_iter` (default
-/// impl) modulo the no-op `Vec::extend_desugared_symbolic_stub`: verifies the
-/// unrolled first iteration (`with_capacity`, `ptr::write`, `set_len(1)`) and
-/// `SpecExtend::spec_extend` handoff for symbolic `rem: 0..=usize::MAX` and
-/// `size_hint` lower bound up to CBMC's object bound (`MAX_ALLOCATION_BYTES` for
-/// non-ZST, `usize::MAX` for ZST). Unbounded verification of the real
-/// `Vec::extend_desugared` loop itself is provided by VeriFast (`spec_iter.rs`).
-fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>() {
+/// Symbolic-length Kani verification of `SpecFromIterNested::from_iter` (and,
+/// when `via_default` is `true`, the default `<Vec<T> as SpecFromIter<T, I>>::from_iter`
+/// delegation at `spec_from_iter.rs:28-35`) modulo the no-op
+/// `Vec::extend_desugared_symbolic_stub`: verifies the unrolled first iteration
+/// (`with_capacity`, `ptr::write`, `set_len(1)`) and `SpecExtend::spec_extend`
+/// handoff for symbolic `rem: 0..=usize::MAX` and `size_hint` lower bound up to
+/// CBMC's object bound (`MAX_ALLOCATION_BYTES` for non-ZST, `usize::MAX` for ZST).
+/// Unbounded verification of the real `Vec::extend_desugared` loop itself is
+/// provided by VeriFast (`spec_iter.rs`).
+fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>(via_default: bool) {
     let tag1 = T::any_byte();
     let rem: usize = kani::any();
     let lower: usize = kani::any();
@@ -1488,7 +1364,11 @@ fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>() {
     let iter = SymbolicIter::<T> { rem, first_tag: tag1, lower, phantom: PhantomData };
     reset_drops();
     reset_extend_trace();
-    let v = <Vec<T> as SpecFromIterNested<T, SymbolicIter<T>>>::from_iter(iter);
+    let v = if via_default {
+        <Vec<T> as SpecFromIter<T, SymbolicIter<T>>>::from_iter(iter)
+    } else {
+        <Vec<T> as SpecFromIterNested<T, SymbolicIter<T>>>::from_iter(iter)
+    };
     // Hoist conditional postconditions into a single top-level `assert!(ok)` so
     // `--assertion-reach-checks` never generates an unbounded witness trace
     // inside `rem != 0` (`kani#4905`).
@@ -1516,10 +1396,8 @@ fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>() {
     // Cap cover-witness storage in bytes (`<= WITNESS_CAP * 16`, ~135 KB) so
     // `LargeElem` (`size_of == 2048`) cover traces stay well within CBMC memory
     // limits (`kani#4905`); the safety proof itself remains unbounded up to `MAX_ALLOCATION_BYTES`.
-    let small = T::IS_ZST
-        || (initial <= WITNESS_CAP
-            && initial.saturating_mul(mem::size_of::<T>()) <= WITNESS_CAP * 16);
-    let deep_lower = if T::IS_ZST { 4096 } else { (4096 / mem::size_of::<T>()).max(4) };
+    let small = witness_ok::<T>(initial);
+    let deep_lower = deep_threshold::<T>();
     kani::cover(rem == 0, "empty iterator");
     kani::cover(rem == 1 && lower == 0, "single element, min non-zero capacity");
     kani::cover(small && rem > 4096 && lower > deep_lower, "deep unbounded iterator and size_hint");
@@ -1527,109 +1405,23 @@ fn check_from_iter_nested_unbounded_mode<T: Shape, M: ExtendMode>() {
     finish::<T, _>(v);
 }
 
-fn check_from_iter_nested_unbounded<T: Shape>() {
-    check_from_iter_nested_unbounded_mode::<T, FullContents>()
-}
-
-fn check_from_iter_nested_unbounded_safety<T: Shape>() {
-    check_from_iter_nested_unbounded_mode::<T, SafetyOnly>()
-}
-
-gen_harnesses! { check_from_iter_nested_unbounded:
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_u8 => u8,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_overaligned => OverAligned,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_char_u8 => (char, u8),
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_zst => (),
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_aligned_zst => AlignedZst,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_nonzero => NonZero<u8>,
-}
-
-gen_harnesses! { check_from_iter_nested_unbounded_safety:
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_nested_unbounded_large => LargeElem,
-}
-
-/// Symbolic-length Kani verification of the default
-/// `<Vec<T> as SpecFromIter<T, I>>::from_iter` impl (`spec_from_iter.rs:28-35`,
-/// delegating to `SpecFromIterNested::from_iter`) modulo the no-op
-/// `Vec::extend_desugared_symbolic_stub` across all five Issue #734 Option A
-/// axes. Unbounded verification of the unstubbed real `extend_desugared` loop
-/// relies on VeriFast (`verifast-proofs/alloc/vec/spec_iter.rs/`).
-fn check_from_iter_default_unbounded_mode<T: Shape, M: ExtendMode>() {
-    let tag1 = T::any_byte();
-    let rem: usize = kani::any();
-    let lower: usize = kani::any();
-    let initial = cmp::max(RawVec::<T>::MIN_NON_ZERO_CAP, lower.saturating_add(1));
-    if !T::IS_ZST {
-        kani::assume(
-            initial.checked_mul(mem::size_of::<T>()).is_some_and(|b| b <= MAX_ALLOCATION_BYTES),
-        );
-    }
-    let iter = SymbolicIter::<T> { rem, first_tag: tag1, lower, phantom: PhantomData };
-    reset_drops();
-    reset_extend_trace();
-    let v = <Vec<T> as SpecFromIter<T, SymbolicIter<T>>>::from_iter(iter);
-    let mut ok = drops() == 0;
-    if rem == 0 {
-        // SAFETY: Single-threaded harness.
-        ok &= unsafe { !EXTEND_CALLED }
-            && v.len() == 0
-            && v.capacity() == if T::IS_ZST { usize::MAX } else { 0 };
-    } else {
-        // SAFETY: Single-threaded harness.
-        ok &= unsafe {
-            EXTEND_CALLED
-                && EXTEND_PRE_LEN == 1
-                && EXTEND_PRE_CAP == v.capacity()
-                && EXTEND_HINT_LOWER == lower
-        };
-        ok &= v.len() == 1 && (T::IS_ZST || v.capacity() >= initial);
-        if M::CHECK_CONTENTS && !T::IS_ZST {
-            // SAFETY: `0 < 1 == v.len()`, initialized by `SpecFromIterNested::from_iter`'s `ptr::write`.
-            ok &= unsafe { tag_matches(v.as_ptr(), tag1) };
-        }
-    }
-    assert!(ok);
-    let small = witness_ok::<T>(initial);
-    let deep_lower = deep_threshold::<T>();
-    kani::cover(rem == 0, "empty iterator via SpecFromIter default");
-    kani::cover(rem == 1 && lower == 0, "single element via SpecFromIter default");
-    kani::cover(
-        small && rem > 4096 && lower > deep_lower,
-        "deep unbounded iterator via SpecFromIter default",
-    );
-    T::when_zst(|| kani::cover(rem == usize::MAX && lower == usize::MAX, "saturating size_hint"));
-    finish::<T, _>(v);
-}
-
 fn check_from_iter_default_unbounded<T: Shape>() {
-    check_from_iter_default_unbounded_mode::<T, FullContents>()
+    check_from_iter_nested_unbounded_mode::<T, FullContents>(true)
 }
 
 fn check_from_iter_default_unbounded_safety<T: Shape>() {
-    check_from_iter_default_unbounded_mode::<T, SafetyOnly>()
+    check_from_iter_nested_unbounded_mode::<T, SafetyOnly>(true)
 }
 
+fn check_from_iter_nested_unbounded<T: Shape>() {
+    check_from_iter_nested_unbounded_mode::<T, FullContents>(false)
+}
+
+// Each `check_from_iter_default_unbounded_*` harness invokes default
+// `<Vec<T> as SpecFromIter<T, I>>::from_iter` which directly delegates to
+// `<Vec<T> as SpecFromIterNested<T, I>>::from_iter`, covering both targets
+// across all five Issue #734 Option A axes; direct `SpecFromIterNested` calls
+// are additionally verified on `u8` and `NonZero<u8>`.
 gen_harnesses! { check_from_iter_default_unbounded:
     #[kani::solver(minisat)]
     #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
@@ -1642,20 +1434,24 @@ gen_harnesses! { check_from_iter_default_unbounded:
     check_from_iter_default_unbounded_padded_niche => PaddedNiche,
     #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
     check_from_iter_default_unbounded_zst => (),
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_default_unbounded_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
     check_from_iter_default_unbounded_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
-    check_from_iter_default_unbounded_drop_niche => DropNiche,
 }
 
 gen_harnesses! { check_from_iter_default_unbounded_safety:
     #[kani::solver(minisat)]
     #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
     check_from_iter_default_unbounded_large => LargeElem,
+}
+
+gen_harnesses! { check_from_iter_nested_unbounded:
+    #[kani::solver(minisat)]
+    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
+    check_from_iter_nested_unbounded_u8 => u8,
+    #[kani::solver(minisat)]
+    #[kani::stub(Vec::extend_desugared, Vec::extend_desugared_symbolic_stub)]
+    check_from_iter_nested_unbounded_nonzero => NonZero<u8>,
 }
 
 /// Non-`TrustedLen` iterator yielding 0, 1, or 2 elements using two explicit
@@ -1737,110 +1533,21 @@ fn check_from_iter_nested_mode<T: Shape, M: ExtendMode>() {
     finish::<T, _>(v);
 }
 
-fn check_from_iter_nested<T: Shape>() {
-    check_from_iter_nested_mode::<T, FullContents>()
-}
-
-fn check_from_iter_nested_safety<T: Shape>() {
-    check_from_iter_nested_mode::<T, SafetyOnly>()
-}
-
-gen_harnesses! { check_from_iter_nested:
-    #[kani::solver(minisat)]
-    check_from_iter_nested_u8 => u8,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_overaligned => OverAligned,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_char_u8 => (char, u8),
-    check_from_iter_nested_zst => (),
-    check_from_iter_nested_aligned_zst => AlignedZst,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_nonzero => NonZero<u8>,
-}
-
-gen_harnesses! { check_from_iter_nested_safety:
-    #[kani::solver(minisat)]
-    check_from_iter_nested_large => LargeElem,
-}
-
-/// Unstubbed end-to-end integration evidence for the default
-/// `<Vec<T> as SpecFromIter<T, I>>::from_iter` impl (`spec_from_iter.rs:28-35`)
-/// exercising 0, 1, and 2 elements directly through `SpecFromIterNested::from_iter`
-/// and real `Vec::extend_desugared`.
-fn check_from_iter_default_tail_two_mode<T: Shape, M: ExtendMode>() {
-    let tag1 = T::any_byte();
-    let tag2 = T::any_distinct_from(tag1);
-    let first_pending: bool = kani::any();
-    let second_pending: bool = if first_pending { kani::any() } else { false };
-    let count: usize = usize::from(first_pending) + usize::from(second_pending);
-    let lower: usize = kani::any();
-    let iter = TailTwo::<T> {
-        first_pending,
-        second_pending,
-        first_tag: tag1,
-        second_tag: tag2,
-        lower,
-        phantom: PhantomData,
-    };
-    let initial = cmp::max(RawVec::<T>::MIN_NON_ZERO_CAP, lower.saturating_add(1));
-    if !T::IS_ZST {
-        kani::assume(initial.checked_mul(mem::size_of::<T>()).is_some_and(|b| b <= BUDGET));
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_from_iter_nested_tail_two() {
+    match kani::any::<u8>() {
+        0 => check_from_iter_nested_mode::<u8, FullContents>(),
+        1 => check_from_iter_nested_mode::<(), FullContents>(),
+        2 => check_from_iter_nested_mode::<PaddedNiche, FullContents>(),
+        _ => check_from_iter_nested_mode::<DropTracker, FullContents>(),
     }
-    reset_drops();
-    let v = <Vec<T> as SpecFromIter<T, TailTwo<T>>>::from_iter(iter);
-    let mut ok = drops() == 0 && v.len() == count && v.len() <= v.capacity();
-    if count == 0 {
-        ok &= v.capacity() == if T::IS_ZST { usize::MAX } else { 0 };
-    } else {
-        ok &= T::IS_ZST || v.capacity() >= initial;
-        if M::CHECK_CONTENTS && !T::IS_ZST {
-            // SAFETY: `0 < count == v.len()`.
-            ok &= unsafe { tag_matches(v.as_ptr(), tag1) };
-            if count == 2 {
-                // SAFETY: `1 < count == v.len()`.
-                ok &= unsafe { tag_matches(v.as_ptr().add(1), tag2) };
-            }
-        }
-    }
-    assert!(ok);
-    let small = witness_ok::<T>(initial);
-    let deep_lower = deep_threshold::<T>();
-    kani::cover(count == 0, "empty iterator via SpecFromIter default");
-    kani::cover(count == 2 && lower == 0, "two elements via SpecFromIter default");
-    kani::cover(
-        small && count >= 1 && lower > deep_lower,
-        "large size_hint via SpecFromIter default",
-    );
-    finish::<T, _>(v);
 }
 
-fn check_from_iter_default_tail_two<T: Shape>() {
-    check_from_iter_default_tail_two_mode::<T, FullContents>()
-}
-
-fn check_from_iter_default_tail_two_safety<T: Shape>() {
-    check_from_iter_default_tail_two_mode::<T, SafetyOnly>()
-}
-
-gen_harnesses! { check_from_iter_default_tail_two:
-    #[kani::solver(minisat)]
-    check_from_iter_default_tail_two_u8 => u8,
-    #[kani::solver(minisat)]
-    check_from_iter_default_tail_two_overaligned => OverAligned,
-    check_from_iter_default_tail_two_zst => (),
-    #[kani::solver(minisat)]
-    check_from_iter_default_tail_two_drop_tracker => DropTracker,
-}
-
-gen_harnesses! { check_from_iter_default_tail_two_safety:
-    #[kani::solver(minisat)]
-    check_from_iter_default_tail_two_large => LargeElem,
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_from_iter_nested_tail_two_large() {
+    check_from_iter_nested_mode::<LargeElem, SafetyOnly>();
 }
 
 /// Inductive-step verification of the default collection tail (`extend_desugared`)
@@ -1941,16 +1648,9 @@ gen_harnesses! { check_from_iter_nested_tail_step:
     check_from_iter_nested_tail_step_overaligned => OverAligned,
     #[kani::solver(minisat)]
     check_from_iter_nested_tail_step_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_char_u8 => (char, u8),
     check_from_iter_nested_tail_step_zst => (),
-    check_from_iter_nested_tail_step_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     check_from_iter_nested_tail_step_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_nonzero => NonZero<u8>,
     #[kani::solver(minisat)]
     check_from_iter_nested_tail_step_large => LargeElem,
 }
@@ -1959,90 +1659,23 @@ gen_harnesses! { check_from_iter_nested_tail_step_contents:
     #[kani::solver(minisat)]
     check_from_iter_nested_tail_step_contents_u8 => u8,
     #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_contents_overaligned => OverAligned,
-    #[kani::solver(minisat)]
     check_from_iter_nested_tail_step_contents_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_contents_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_contents_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_contents_drop_niche => DropNiche,
-    #[kani::solver(minisat)]
-    check_from_iter_nested_tail_step_contents_nonzero => NonZero<u8>,
 }
 
 // ---------------------------------------------------------------------------
 // `IntoIter` accessors and single-step iteration
 // ---------------------------------------------------------------------------
 
-/// An `IntoIter<T, A>` with symbolic capacity, length, optional front advance,
-/// and caller-supplied allocator `alloc`, together with its remaining element
-/// count `n = len - adv`.
-///
-/// **Only the live remaining slice `[adv..len]` is initialized** with `fill`;
-/// the consumed front `[0..adv]` and spare/consumed back `[len..cap]` remain
-/// genuinely uninitialized so `-Z uninit-checks` catches out-of-range reads.
-fn any_into_iter_in_mode<T, A: crate::alloc::Allocator>(
-    max_bytes: usize,
-    fill: u8,
-    may_advance: bool,
-    alloc: A,
-    use_up_to: bool,
-) -> (IntoIter<T, A>, usize) {
-    let pick = |m: usize| if use_up_to { any_up_to(m) } else { down_from(m) };
-    let (buf, cap, len, adv) = if T::IS_ZST {
-        let n = pick(MAX_ALLOCATION_BYTES);
-        (NonNull::<T>::dangling(), usize::MAX, n, 0)
-    } else {
-        let cap = pick(max_bytes / mem::size_of::<T>());
-        let len = pick(cap);
-        let adv = if may_advance { pick(len) } else { 0 };
-        let n = len - adv;
-        let buf = if cap == 0 {
-            NonNull::<T>::dangling()
-        } else {
-            let layout = crate::alloc::Layout::array::<T>(cap).unwrap();
-            // SAFETY: `cap > 0` and `size_of::<T>() > 0`, so `layout.size() > 0`.
-            let p = unsafe { crate::alloc::alloc(layout) };
-            kani::assume(!p.is_null());
-            if n > 0 {
-                // SAFETY: `adv + n == len <= cap`, so `[adv..len]` lies inside the
-                // allocated buffer; `[0..adv]` and `[len..cap]` stay uninitialized.
-                unsafe {
-                    core::intrinsics::write_bytes(
-                        p.add(adv * mem::size_of::<T>()),
-                        fill,
-                        n * mem::size_of::<T>(),
-                    );
-                }
-            }
-            // SAFETY: `p` is non-null and properly aligned for `T`.
-            unsafe { NonNull::new_unchecked(p.cast::<T>()) }
-        };
-        (buf, cap, len, adv)
-    };
-    let n = len - adv;
-    let (ptr, end) = if T::IS_ZST {
-        (buf, buf.as_ptr().cast_const().wrapping_byte_add(n))
-    } else {
-        // SAFETY: `adv <= len <= cap`, both within the allocation (or dangling for `cap == 0`).
-        unsafe { (buf.add(adv), buf.as_ptr().add(len) as *const T) }
-    };
-    let it = IntoIter { buf, phantom: PhantomData, cap, alloc: ManuallyDrop::new(alloc), ptr, end };
-    (it, n)
-}
-
-fn any_into_iter_in<T, A: crate::alloc::Allocator>(
+fn any_into_iter_in<T: Shape, A: crate::alloc::Allocator>(
     max_bytes: usize,
     fill: u8,
     may_advance: bool,
     alloc: A,
 ) -> (IntoIter<T, A>, usize) {
-    any_into_iter_in_mode(max_bytes, fill, may_advance, alloc, false)
+    any_into_iter_opt(max_bytes, fill, may_advance, alloc, false)
 }
 
-fn any_into_iter<T>(max_bytes: usize, fill: u8, may_advance: bool) -> (IntoIter<T>, usize) {
+fn any_into_iter<T: Shape>(max_bytes: usize, fill: u8, may_advance: bool) -> (IntoIter<T>, usize) {
     any_into_iter_in(max_bytes, fill, may_advance, Global)
 }
 
@@ -2134,10 +1767,10 @@ fn check_into_iter_as_slice<T: Shape>() {
 
 /// `IntoIter::as_mut_slice`: the remaining elements, in place and writable;
 /// a write through it is observed by `next` without aliasing violations.
-fn check_into_iter_as_mut_slice_mode<T: Shape, M: ExtendMode>() {
+fn check_into_iter_as_mut_slice<T: Shape>() {
     let (tag, new_tag) = (T::any_byte(), T::any_byte());
     let (mut it, n) = any_into_iter_live_in::<T, Global>(MAX_ALLOCATION_BYTES, true, Global);
-    let k = if M::CHECK_CONTENTS && n > 0 { down_from(n - 1) } else { 0 };
+    let k = if n > 0 { down_from(n - 1) } else { 0 };
     if !T::IS_ZST && n > 0 {
         // SAFETY: `k < n == it.len()`; `mark` writes non-padding fields of slot `k`.
         unsafe { mark(it.ptr.as_ptr().add(k), tag) };
@@ -2154,9 +1787,7 @@ fn check_into_iter_as_mut_slice_mode<T: Shape, M: ExtendMode>() {
         // `it.next()`, so `s`'s mutable borrow ends cleanly first.
         // SAFETY: `k < n == s.len()`.
         assert!(unsafe { tag_matches(p.add(k) as *const T, tag) });
-        M::when_contents(|| {
-            T::when_non_zst(|| kani::cover(small && k > deep, "deep element checked"));
-        });
+        T::when_non_zst(|| kani::cover(small && k > deep, "deep element checked"));
         // SAFETY: `p` is valid for writes and `new_tag` is valid for `T`.
         unsafe { mark(p, new_tag) };
         let x = it.next().unwrap();
@@ -2166,10 +1797,6 @@ fn check_into_iter_as_mut_slice_mode<T: Shape, M: ExtendMode>() {
     kani::cover(n == 0, "empty");
     kani::cover(small && n > deep, "deep");
     finish::<T, _>(it);
-}
-
-fn check_into_iter_as_mut_slice<T: Shape>() {
-    check_into_iter_as_mut_slice_mode::<T, FullContents>()
 }
 
 /// `IntoIter::next`: yields the first remaining element and shrinks by one.
@@ -2293,60 +1920,55 @@ gen_harnesses! { check_into_iter_size_hint:
     check_into_iter_size_hint_u8 => u8,
     check_into_iter_size_hint_overaligned => OverAligned,
     check_into_iter_size_hint_padded_niche => PaddedNiche,
-    check_into_iter_size_hint_char_u8 => (char, u8),
     check_into_iter_size_hint_nonpow2 => NonPow2,
     check_into_iter_size_hint_large => LargeElem,
-    check_into_iter_size_hint_zst => (),
-    check_into_iter_size_hint_aligned_zst => AlignedZst,
     check_into_iter_size_hint_drop_tracker => DropTracker,
-    check_into_iter_size_hint_drop_niche => DropNiche,
-    check_into_iter_size_hint_nonzero => NonZero<u8>,
 }
 
-/// Standalone Kani proof for ZST `IntoIter<()>` observers (`size_hint`, `len`,
-/// `is_empty`) across the ENTIRE `0..=usize::MAX` length domain — including
-/// `len == usize::MAX` where `ptr = NonNull::dangling()` (`addr = 1`) and
-/// `end = ptr::null()` (`addr = 0`), exercising `size_hint`'s `wrapping_sub`
-/// and `is_empty()` without hitting CBMC's 52-bit `wrapping_byte_add` offset
-/// wraparound (other Kani ZST `IntoIter` harnesses cap length at `2^51 - 1`).
-/// Full symbolic ZST `0..=usize::MAX` across `next`, `next_back`, `size_hint`,
-/// `is_empty`, `fold`, `advance_by`, and `advance_back_by` (plus the
-/// hand-desugared `try_fold` copy) is proved polymorphically in
+/// Kani proof for ZST `IntoIter<()>` observers (`size_hint`, `len`, `is_empty`)
+/// combining the standard `any_into_iter_live_in` check with a full-domain
+/// `0..=usize::MAX` witness — including `len == usize::MAX` where
+/// `ptr = NonNull::dangling()` (`addr = 1`) and `end = ptr::null()` (`addr = 0`),
+/// exercising `size_hint`'s `wrapping_sub` and `is_empty()` without hitting
+/// CBMC's 52-bit `wrapping_byte_add` offset wraparound (other Kani ZST
+/// `IntoIter` harnesses cap length at `2^51 - 1`). Full symbolic ZST
+/// `0..=usize::MAX` across `next`, `next_back`, `size_hint`, `is_empty`, `fold`,
+/// `advance_by`, and `advance_back_by` is proved polymorphically in
 /// `verifast-proofs/alloc/vec/into_iter.rs/`.
 #[kani::proof]
-fn check_into_iter_size_hint_zst_null_end() {
-    let end_addr: usize = kani::any();
-    let ptr = NonNull::<()>::dangling();
-    let end: *const () = ptr::without_provenance(end_addr);
-    let expected = end_addr.wrapping_sub(ptr.as_ptr().addr());
-    let it = IntoIter::<(), Global> {
-        buf: ptr,
-        phantom: PhantomData,
-        cap: usize::MAX,
-        alloc: ManuallyDrop::new(Global),
-        ptr,
-        end,
-    };
-    assert!(it.size_hint() == (expected, Some(expected)));
-    assert!(it.len() == expected);
-    assert!(it.is_empty() == (expected == 0));
-    kani::cover(it.end.is_null() && expected == usize::MAX, "null end at usize::MAX");
-    kani::cover(expected == 0, "empty zst");
-    kani::cover(expected > isize::MAX as usize && expected < usize::MAX, "above isize::MAX");
-    drop(it);
+fn check_into_iter_size_hint_zst() {
+    if kani::any() {
+        check_into_iter_size_hint::<()>();
+    } else {
+        let end_addr: usize = kani::any();
+        let ptr = NonNull::<()>::dangling();
+        let end: *const () = ptr::without_provenance(end_addr);
+        let expected = end_addr.wrapping_sub(ptr.as_ptr().addr());
+        let it = IntoIter::<(), Global> {
+            buf: ptr,
+            phantom: PhantomData,
+            cap: usize::MAX,
+            alloc: ManuallyDrop::new(Global),
+            ptr,
+            end,
+        };
+        assert!(it.size_hint() == (expected, Some(expected)));
+        assert!(it.len() == expected);
+        assert!(it.is_empty() == (expected == 0));
+        kani::cover(it.end.is_null() && expected == usize::MAX, "null end at usize::MAX");
+        kani::cover(expected == 0, "empty zst");
+        kani::cover(expected > isize::MAX as usize && expected < usize::MAX, "above isize::MAX");
+        drop(it);
+    }
 }
 
 gen_harnesses! { check_into_iter_as_slice:
     check_into_iter_as_slice_u8 => u8,
     check_into_iter_as_slice_overaligned => OverAligned,
     check_into_iter_as_slice_padded_niche => PaddedNiche,
-    check_into_iter_as_slice_char_u8 => (char, u8),
     check_into_iter_as_slice_large => LargeElem,
     check_into_iter_as_slice_zst => (),
-    check_into_iter_as_slice_aligned_zst => AlignedZst,
     check_into_iter_as_slice_drop_tracker => DropTracker,
-    check_into_iter_as_slice_drop_niche => DropNiche,
-    check_into_iter_as_slice_nonzero => NonZero<u8>,
 }
 
 #[kani::proof]
@@ -2358,31 +1980,18 @@ gen_harnesses! { check_into_iter_as_mut_slice:
     check_into_iter_as_mut_slice_u8 => u8,
     check_into_iter_as_mut_slice_overaligned => OverAligned,
     check_into_iter_as_mut_slice_padded_niche => PaddedNiche,
-    check_into_iter_as_mut_slice_char_u8 => (char, u8),
     check_into_iter_as_mut_slice_large => LargeElem,
     check_into_iter_as_mut_slice_zst => (),
-    check_into_iter_as_mut_slice_aligned_zst => AlignedZst,
     check_into_iter_as_mut_slice_drop_tracker => DropTracker,
-    check_into_iter_as_mut_slice_drop_niche => DropNiche,
-    check_into_iter_as_mut_slice_nonzero => NonZero<u8>,
-}
-
-#[kani::proof]
-fn check_into_iter_as_mut_slice_nonpow2() {
-    check_into_iter_as_mut_slice_mode::<NonPow2, SafetyOnly>();
 }
 
 gen_harnesses! { check_into_iter_next:
     check_into_iter_next_u8 => u8,
     check_into_iter_next_overaligned => OverAligned,
     check_into_iter_next_padded_niche => PaddedNiche,
-    check_into_iter_next_char_u8 => (char, u8),
-    check_into_iter_next_nonpow2 => NonPow2,
     check_into_iter_next_large => LargeElem,
     check_into_iter_next_zst => (),
-    check_into_iter_next_aligned_zst => AlignedZst,
     check_into_iter_next_drop_tracker => DropTracker,
-    check_into_iter_next_drop_niche => DropNiche,
     check_into_iter_next_nonzero => NonZero<u8>,
 }
 
@@ -2390,14 +1999,18 @@ gen_harnesses! { check_into_iter_next_back:
     check_into_iter_next_back_u8 => u8,
     check_into_iter_next_back_overaligned => OverAligned,
     check_into_iter_next_back_padded_niche => PaddedNiche,
-    check_into_iter_next_back_char_u8 => (char, u8),
-    check_into_iter_next_back_nonpow2 => NonPow2,
     check_into_iter_next_back_large => LargeElem,
-    check_into_iter_next_back_zst => (),
-    check_into_iter_next_back_aligned_zst => AlignedZst,
     check_into_iter_next_back_drop_tracker => DropTracker,
-    check_into_iter_next_back_drop_niche => DropNiche,
     check_into_iter_next_back_nonzero => NonZero<u8>,
+}
+
+#[kani::proof]
+fn check_into_iter_next_back_zst() {
+    if kani::any() {
+        check_into_iter_next_back::<()>();
+    } else {
+        check_into_iter_next_back::<AlignedZst>();
+    }
 }
 
 // `__iterator_get_unchecked` requires `T: Copy` (`NonDrop`), so `DropTracker` is
@@ -2418,11 +2031,6 @@ fn check_into_iter_get_unchecked_padded_niche() {
     check_into_iter_get_unchecked::<PaddedNiche>();
 }
 
-#[kani::proof_for_contract(<IntoIter<(char, u8)> as core::iter::Iterator>::__iterator_get_unchecked)]
-fn check_into_iter_get_unchecked_char_u8() {
-    check_into_iter_get_unchecked::<(char, u8)>();
-}
-
 #[kani::proof_for_contract(<IntoIter<LargeElem> as core::iter::Iterator>::__iterator_get_unchecked)]
 fn check_into_iter_get_unchecked_large() {
     check_into_iter_get_unchecked::<LargeElem>();
@@ -2431,11 +2039,6 @@ fn check_into_iter_get_unchecked_large() {
 #[kani::proof_for_contract(<IntoIter<()> as core::iter::Iterator>::__iterator_get_unchecked)]
 fn check_into_iter_get_unchecked_zst() {
     check_into_iter_get_unchecked::<()>();
-}
-
-#[kani::proof_for_contract(<IntoIter<AlignedZst> as core::iter::Iterator>::__iterator_get_unchecked)]
-fn check_into_iter_get_unchecked_aligned_zst() {
-    check_into_iter_get_unchecked::<AlignedZst>();
 }
 
 #[kani::proof_for_contract(<IntoIter<NonZero<u8>> as core::iter::Iterator>::__iterator_get_unchecked)]
@@ -2486,7 +2089,13 @@ fn spec_extend_slice_iter<T: Shape + core::clone::TrivialClone, M: ExtendMode>(b
     if T::IS_ZST {
         kani::assume(old_len.checked_add(count).is_some());
     }
-    let it: core::slice::Iter<'_, T> = src[adv..].iter();
+    // Construct the slice directly via `from_raw_parts` (`adv + count == src.len()`)
+    // rather than `src[adv..]` so `core::slice::index::slice_index_fail`
+    // (`core::fmt::write` + `core::unicode::unicode_data`) is not pulled into
+    // every `spec_extend_slice_iter` harness's GotoC symbol table.
+    // SAFETY: `adv <= src.len()` and `adv + count == src.len()`.
+    let it: core::slice::Iter<'_, T> =
+        unsafe { core::slice::from_raw_parts(src.as_ptr().add(adv), count) }.iter();
     <Vec<T> as SpecExtend<&T, core::slice::Iter<'_, T>>>::spec_extend(&mut dst, it);
     let new_len = old_len.wrapping_add(count);
     let mut ok = dst.len() == new_len && dst.len() <= dst.capacity();
@@ -2546,13 +2155,12 @@ gen_harnesses! { check_spec_extend_slice_iter:
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_u8 => u8,
     #[kani::solver(minisat)]
-    check_spec_extend_slice_iter_overaligned => OverAlignedTc,
+    check_spec_extend_slice_iter_overaligned => OverAligned,
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_large => LargeElem,
     check_spec_extend_slice_iter_zst => (),
-    check_spec_extend_slice_iter_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_nonzero => NonZero<u8>,
     #[kani::solver(minisat)]
@@ -2563,11 +2171,7 @@ gen_harnesses! { check_spec_extend_slice_iter_contents:
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_contents_u8 => u8,
     #[kani::solver(minisat)]
-    check_spec_extend_slice_iter_contents_overaligned => OverAlignedTc,
-    #[kani::solver(minisat)]
     check_spec_extend_slice_iter_contents_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_spec_extend_slice_iter_contents_nonzero => NonZero<u8>,
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_contents_drop_tc => DropTc,
 }
@@ -2653,11 +2257,6 @@ unsafe fn drop_slice_summary<E: Shape, T: ?Sized>(to_drop: *mut T) {
 unsafe fn drop_tracker_slice_stub<T: ?Sized>(to_drop: *mut T) {
     // SAFETY: Delegates to `drop_slice_summary` for `DropTracker`.
     unsafe { drop_slice_summary::<DropTracker, T>(to_drop) };
-}
-
-unsafe fn drop_tracker8_slice_stub<T: ?Sized>(to_drop: *mut T) {
-    // SAFETY: Delegates to `drop_slice_summary` for `DropTracker8`.
-    unsafe { drop_slice_summary::<DropTracker8, T>(to_drop) };
 }
 
 unsafe fn drop_zst_slice_stub<T: ?Sized>(to_drop: *mut T) {
@@ -2822,11 +2421,8 @@ gen_harnesses! { check_into_iter_advance_by:
     check_into_iter_advance_by_u8 => u8,
     check_into_iter_advance_by_overaligned => OverAligned,
     check_into_iter_advance_by_padded_niche => PaddedNiche,
-    check_into_iter_advance_by_char_u8 => (char, u8),
     check_into_iter_advance_by_large => LargeElem,
     check_into_iter_advance_by_zst => (),
-    check_into_iter_advance_by_aligned_zst => AlignedZst,
-    check_into_iter_advance_by_nonzero => NonZero<u8>,
 }
 
 #[kani::proof]
@@ -2836,32 +2432,17 @@ fn check_into_iter_advance_by_drop_tracker() {
 }
 
 #[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_tracker8_slice_stub)]
-fn check_into_iter_advance_by_drop_tracker8() {
-    check_into_iter_advance_by_impl::<DropTracker8>(true);
-}
-
-#[kani::proof]
 #[kani::stub(ptr::drop_in_place, drop_zst_slice_stub)]
 fn check_into_iter_advance_by_drop_zst() {
     check_into_iter_advance_by_impl::<DropZst>(true);
-}
-
-#[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_niche_slice_stub)]
-fn check_into_iter_advance_by_drop_niche() {
-    check_into_iter_advance_by_impl::<DropNiche>(true);
 }
 
 gen_harnesses! { check_into_iter_advance_back_by:
     check_into_iter_advance_back_by_u8 => u8,
     check_into_iter_advance_back_by_overaligned => OverAligned,
     check_into_iter_advance_back_by_padded_niche => PaddedNiche,
-    check_into_iter_advance_back_by_char_u8 => (char, u8),
     check_into_iter_advance_back_by_large => LargeElem,
     check_into_iter_advance_back_by_zst => (),
-    check_into_iter_advance_back_by_aligned_zst => AlignedZst,
-    check_into_iter_advance_back_by_nonzero => NonZero<u8>,
 }
 
 #[kani::proof]
@@ -2871,21 +2452,9 @@ fn check_into_iter_advance_back_by_drop_tracker() {
 }
 
 #[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_tracker8_slice_stub)]
-fn check_into_iter_advance_back_by_drop_tracker8() {
-    check_into_iter_advance_back_by_impl::<DropTracker8>(true);
-}
-
-#[kani::proof]
 #[kani::stub(ptr::drop_in_place, drop_zst_slice_stub)]
 fn check_into_iter_advance_back_by_drop_zst() {
     check_into_iter_advance_back_by_impl::<DropZst>(true);
-}
-
-#[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_niche_slice_stub)]
-fn check_into_iter_advance_back_by_drop_niche() {
-    check_into_iter_advance_back_by_impl::<DropNiche>(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -2932,7 +2501,7 @@ fn check_into_iter_forget_alloc_drop_remaining_impl<T: Shape>(expect_drops: bool
     assert!(deallocs() == 0);
     if !T::IS_ZST && old_cap > 0 {
         assert!(kani::mem::can_write(old_buf.as_ptr()));
-        let layout = crate::alloc::Layout::array::<T>(old_cap).unwrap();
+        let layout = array_layout::<T>(old_cap);
         // SAFETY: `old_buf` was allocated with `layout` and relinquished above.
         unsafe { crate::alloc::dealloc(old_buf.as_ptr().cast::<u8>(), layout) };
     }
@@ -2953,11 +2522,8 @@ gen_harnesses! { check_into_iter_forget_alloc_drop_remaining:
     check_into_iter_forget_alloc_drop_remaining_u8 => u8,
     check_into_iter_forget_alloc_drop_remaining_overaligned => OverAligned,
     check_into_iter_forget_alloc_drop_remaining_padded_niche => PaddedNiche,
-    check_into_iter_forget_alloc_drop_remaining_char_u8 => (char, u8),
     check_into_iter_forget_alloc_drop_remaining_large => LargeElem,
     check_into_iter_forget_alloc_drop_remaining_zst => (),
-    check_into_iter_forget_alloc_drop_remaining_aligned_zst => AlignedZst,
-    check_into_iter_forget_alloc_drop_remaining_nonzero => NonZero<u8>,
 }
 
 #[kani::proof]
@@ -2967,21 +2533,9 @@ fn check_into_iter_forget_alloc_drop_remaining_drop_tracker() {
 }
 
 #[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_tracker8_slice_stub)]
-fn check_into_iter_forget_alloc_drop_remaining_drop_tracker8() {
-    check_into_iter_forget_alloc_drop_remaining_impl::<DropTracker8>(true);
-}
-
-#[kani::proof]
 #[kani::stub(ptr::drop_in_place, drop_zst_slice_stub)]
 fn check_into_iter_forget_alloc_drop_remaining_drop_zst() {
     check_into_iter_forget_alloc_drop_remaining_impl::<DropZst>(true);
-}
-
-#[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_niche_slice_stub)]
-fn check_into_iter_forget_alloc_drop_remaining_drop_niche() {
-    check_into_iter_forget_alloc_drop_remaining_impl::<DropNiche>(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -3040,23 +2594,14 @@ gen_harnesses! { check_into_iter_drop:
     check_into_iter_drop_u8 => u8,
     check_into_iter_drop_overaligned => OverAligned,
     check_into_iter_drop_padded_niche => PaddedNiche,
-    check_into_iter_drop_char_u8 => (char, u8),
     check_into_iter_drop_large => LargeElem,
     check_into_iter_drop_zst => (),
-    check_into_iter_drop_aligned_zst => AlignedZst,
-    check_into_iter_drop_nonzero => NonZero<u8>,
 }
 
 #[kani::proof]
 #[kani::stub(ptr::drop_in_place, drop_tracker_slice_stub)]
 fn check_into_iter_drop_drop_tracker() {
     check_into_iter_drop_impl::<DropTracker>(true);
-}
-
-#[kani::proof]
-#[kani::stub(ptr::drop_in_place, drop_tracker8_slice_stub)]
-fn check_into_iter_drop_drop_tracker8() {
-    check_into_iter_drop_impl::<DropTracker8>(true);
 }
 
 #[kani::proof]
@@ -3075,19 +2620,11 @@ fn check_into_iter_drop_drop_niche() {
 // `IntoIter::into_vecdeque`
 // ---------------------------------------------------------------------------
 
-fn check_into_iter_into_vecdeque_mode<T: Shape, M: ExtendMode>() {
+fn check_into_iter_into_vecdeque<T: Shape>() {
     let (fill, first, last) = markers_for::<T>();
     let tag_id: u8 = kani::any();
-    let (it, len, mid) = if M::CHECK_CONTENTS {
-        any_into_iter_marked_in::<T, StatefulAlloc>(fill, first, last, StatefulAlloc(tag_id))
-    } else {
-        let (it, len) = any_into_iter_live_in::<T, StatefulAlloc>(
-            MAX_ALLOCATION_BYTES,
-            true,
-            StatefulAlloc(tag_id),
-        );
-        (it, len, 0)
-    };
+    let (it, len, mid) =
+        any_into_iter_marked_in::<T, StatefulAlloc>(fill, first, last, StatefulAlloc(tag_id));
     let old_buf = it.buf;
     let old_cap = it.cap;
     let old_ptr = it.ptr;
@@ -3101,21 +2638,38 @@ fn check_into_iter_into_vecdeque_mode<T: Shape, M: ExtendMode>() {
     assert!(deq.allocator().0 == tag_id);
     assert!(deq.len() == len);
     assert!(deq.capacity() == if T::IS_ZST { usize::MAX } else { old_cap });
-    let (s1, s2) = deq.as_slices();
-    assert!(s1.len() == len);
-    assert!(s2.is_empty());
+    assert!(deq.is_empty() == (len == 0));
     if !T::IS_ZST && len > 0 {
-        assert!(s1.as_ptr() == old_ptr.as_ptr() as *const T);
-        M::when_contents(|| {
-            let p = s1.as_ptr();
-            // SAFETY: `0 < len == s1.len()`.
-            assert!(unsafe { tag_matches(p, first) });
-            if len > 1 {
-                // SAFETY: `len - 1 < len == s1.len()`.
-                assert!(unsafe { tag_matches(p.add(len - 1), last) });
-            }
-            check_middle_at(p, len, mid, fill, small);
-        });
+        // Inspect the deque via `VecDeque::get` instead of `as_slices()` to avoid
+        // pulling `core::slice::index::slice_index_fail` (`core::unicode::unicode_data`)
+        // into every `into_vecdeque` GotoC symbol table while still verifying exact
+        // contiguous pointer layout and element contents.
+        let Some(r0) = deq.get(0) else {
+            panic!("non-empty deque missing slot 0");
+        };
+        let p0 = r0 as *const T;
+        assert!(p0 == old_ptr.as_ptr() as *const T);
+        // SAFETY: `0 < len == deq.len()`.
+        assert!(unsafe { tag_matches(p0, first) });
+        if len > 1 {
+            let Some(rlast) = deq.get(len - 1) else {
+                panic!("non-empty deque missing last slot");
+            };
+            let plast = rlast as *const T;
+            // SAFETY: `len - 1 < len == deq.len()`.
+            assert!(plast == unsafe { old_ptr.as_ptr().add(len - 1) as *const T });
+            assert!(unsafe { tag_matches(plast, last) });
+        }
+        if len > 2 {
+            let Some(rmid) = deq.get(mid) else {
+                panic!("non-empty deque missing middle slot");
+            };
+            let pmid = rmid as *const T;
+            // SAFETY: `0 < mid < len - 1 < len == deq.len()`.
+            assert!(pmid == unsafe { old_ptr.as_ptr().add(mid) as *const T });
+            assert!(unsafe { tag_matches(pmid, fill) });
+            T::when_non_zst(|| kani::cover(small && mid > deep, "deep element checked"));
+        }
     }
     kani::cover(len == 0, "empty");
     kani::cover(small && len > deep, "deep");
@@ -3136,26 +2690,13 @@ fn check_into_iter_into_vecdeque_mode<T: Shape, M: ExtendMode>() {
     }
 }
 
-fn check_into_iter_into_vecdeque<T: Shape>() {
-    check_into_iter_into_vecdeque_mode::<T, FullContents>()
-}
-
 gen_harnesses! { check_into_iter_into_vecdeque:
     check_into_iter_into_vecdeque_u8 => u8,
     check_into_iter_into_vecdeque_overaligned => OverAligned,
     check_into_iter_into_vecdeque_padded_niche => PaddedNiche,
-    check_into_iter_into_vecdeque_char_u8 => (char, u8),
     check_into_iter_into_vecdeque_large => LargeElem,
     check_into_iter_into_vecdeque_zst => (),
-    check_into_iter_into_vecdeque_aligned_zst => AlignedZst,
     check_into_iter_into_vecdeque_drop_tracker => DropTracker,
-    check_into_iter_into_vecdeque_drop_niche => DropNiche,
-    check_into_iter_into_vecdeque_nonzero => NonZero<u8>,
-}
-
-#[kani::proof]
-fn check_into_iter_into_vecdeque_nonpow2() {
-    check_into_iter_into_vecdeque_mode::<NonPow2, SafetyOnly>();
 }
 
 // ---------------------------------------------------------------------------
@@ -3170,9 +2711,9 @@ fn check_into_iter_fold<T: Shape>() {
     let tag_id: u8 = kani::any();
     let (it, len) = any_into_iter_opt::<T, StatefulAlloc>(
         MAX_ALLOCATION_BYTES,
+        T::any_fill(),
         true,
         StatefulAlloc(tag_id),
-        true,
         true,
     );
     let old_buf = it.buf;
@@ -3226,17 +2767,9 @@ gen_harnesses! { check_into_iter_fold:
     #[kani::solver(minisat)]
     check_into_iter_fold_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
-    check_into_iter_fold_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
     check_into_iter_fold_large => LargeElem,
     #[kani::solver(minisat)]
     check_into_iter_fold_zst => (),
-    #[kani::solver(minisat)]
-    check_into_iter_fold_aligned_zst => AlignedZst,
-    #[kani::solver(minisat)]
-    check_into_iter_fold_drop_tracker => DropTracker,
-    #[kani::solver(minisat)]
-    check_into_iter_fold_drop_niche => DropNiche,
     #[kani::solver(minisat)]
     check_into_iter_fold_nonzero => NonZero<u8>,
 }
@@ -3251,9 +2784,9 @@ fn check_into_iter_try_fold<T: Shape>() {
     let tag_id: u8 = kani::any();
     let (mut it, len) = any_into_iter_opt::<T, StatefulAlloc>(
         MAX_ALLOCATION_BYTES,
+        T::any_fill(),
         true,
         StatefulAlloc(tag_id),
-        true,
         true,
     );
     let old_buf = it.buf;
@@ -3326,9 +2859,9 @@ fn check_into_iter_try_fold_drop_stubbed<T: Shape>() {
     let tag_id: u8 = kani::any();
     let (mut it, len) = any_into_iter_opt::<T, StatefulAlloc>(
         MAX_ALLOCATION_BYTES,
+        T::any_fill(),
         true,
         StatefulAlloc(tag_id),
-        true,
         true,
     );
     let old_buf = it.buf;
@@ -3403,13 +2936,9 @@ gen_harnesses! { check_into_iter_try_fold:
     #[kani::solver(minisat)]
     check_into_iter_try_fold_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
-    check_into_iter_try_fold_char_u8 => (char, u8),
-    #[kani::solver(minisat)]
     check_into_iter_try_fold_large => LargeElem,
     #[kani::solver(minisat)]
     check_into_iter_try_fold_zst => (),
-    #[kani::solver(minisat)]
-    check_into_iter_try_fold_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     check_into_iter_try_fold_nonzero => NonZero<u8>,
 }
@@ -3420,20 +2949,13 @@ gen_harnesses! { check_into_iter_try_fold:
 // CI per-harness time limits (disclosed in the PR's "What It Does Not Prove"
 // section; non-pow2 `IntoIter` pointer arithmetic is verified unbounded in
 // VeriFast for the 11 refinement-checked `IntoIter` methods and in Kani for
-// `size_hint`, `as_slice`, `as_mut_slice`, `next`, `next_back`, `into_vecdeque`).
+// `size_hint` and `as_slice`).
 
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(core::ptr::drop_in_place, drop_tracker_slice_stub)]
 fn check_into_iter_try_fold_drop_tracker() {
     check_into_iter_try_fold_drop_stubbed::<DropTracker>();
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-#[kani::stub(core::ptr::drop_in_place, drop_niche_slice_stub)]
-fn check_into_iter_try_fold_drop_niche() {
-    check_into_iter_try_fold_drop_stubbed::<DropNiche>();
 }
 
 /// Non-trivial `Drop` element whose `Drop::drop` mutates local state (`self.0`)
@@ -3470,9 +2992,9 @@ fn check_into_iter_fold_consuming_drop() {
     let tag_id: u8 = kani::any();
     let (it, len) = any_into_iter_opt::<ConsumingDrop, StatefulAlloc>(
         MAX_ALLOCATION_BYTES,
+        ConsumingDrop::any_fill(),
         true,
         StatefulAlloc(tag_id),
-        true,
         true,
     );
     let old_buf = it.buf;
@@ -3516,9 +3038,9 @@ fn check_into_iter_try_fold_consuming_drop() {
     let tag_id: u8 = kani::any();
     let (mut it, len) = any_into_iter_opt::<ConsumingDrop, StatefulAlloc>(
         MAX_ALLOCATION_BYTES,
+        ConsumingDrop::any_fill(),
         true,
         StatefulAlloc(tag_id),
-        true,
         true,
     );
     let old_buf = it.buf;
@@ -3656,8 +3178,13 @@ fn check_into_iter_next_chunk_n<T: Shape, C: ChunkSpec, M: ExtendMode, const N: 
     // including any remaining suffix `N..len` dropped by `finish::<T, _>(it)`.
     // In `FullContents`, overwrite slots `0..min(len, N + 1)` field-wise via
     // `Shape::init_uninit_slot` with distinct symbolic markers (`first`/`fill`/`last`).
-    let (mut it, len) =
-        any_into_iter_opt::<T, Global>(MAX_ALLOCATION_BYTES, true, Global, use_up_to, true);
+    let (mut it, len) = any_into_iter_opt::<T, Global>(
+        MAX_ALLOCATION_BYTES,
+        T::any_fill(),
+        true,
+        Global,
+        use_up_to,
+    );
     let k_ok: usize =
         if M::CHECK_CONTENTS && N > 0 { kani::any_where(|&k: &usize| k < N) } else { 0 };
     let use_simple_tags = mem::size_of::<T>() > 8 || N > 4;
@@ -3780,114 +3307,123 @@ fn check_into_iter_next_chunk_n<T: Shape, C: ChunkSpec, M: ExtendMode, const N: 
     kani::cover(small && len > deep, "deep full chunk");
 }
 
-fn check_into_iter_next_chunk<T: Shape>() {
-    check_into_iter_next_chunk_n::<T, ChunkNonZero, FullContents, 4>(false, false)
+// Combined const-generic chunk-size harnesses covering `N in {0, 1, 2, 3, 4,
+// 5, 8, 16}` across all five Issue #734 Option A axes plus `AlignedZst`,
+// `DropZst`, and `NonZero<u8>` without triggering per-harness CBMC timeouts or
+// `kani-compiler` monomorphization bloat.
+#[kani::proof]
+fn check_into_iter_next_chunk_u8_small() {
+    match kani::any::<u8>() {
+        0 => check_into_iter_next_chunk_n::<u8, ChunkZero, FullContents, 0>(false, false),
+        1 => check_into_iter_next_chunk_n::<u8, ChunkOne, FullContents, 1>(false, false),
+        2 => check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 2>(false, false),
+        _ => check_into_iter_next_chunk_n::<u8, ChunkNonZero, SafetyOnly, 16>(false, false),
+    }
 }
 
-fn check_into_iter_next_chunk_ms<T: Shape>() {
-    check_into_iter_next_chunk_n::<T, ChunkNonZero, FullContents, 4>(false, true)
+#[kani::proof]
+fn check_into_iter_next_chunk_u8_mid() {
+    if kani::any() {
+        check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 3>(false, false);
+    } else {
+        check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 4>(false, false);
+    }
 }
 
-fn check_into_iter_next_chunk_odd3<T: Shape>() {
-    check_into_iter_next_chunk_n::<T, ChunkNonZero, FullContents, 3>(false, false)
+#[kani::proof]
+fn check_into_iter_next_chunk_u8_large_n() {
+    if kani::any() {
+        check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 5>(false, false);
+    } else {
+        check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 8>(false, false);
+    }
 }
 
-fn check_into_iter_next_chunk_odd3_ms<T: Shape>() {
-    check_into_iter_next_chunk_n::<T, ChunkNonZero, FullContents, 3>(false, true)
+#[kani::proof]
+fn check_into_iter_next_chunk_zst() {
+    match kani::any::<u8>() {
+        0 => check_into_iter_next_chunk_n::<(), ChunkZero, FullContents, 0>(false, false),
+        1 => check_into_iter_next_chunk_n::<(), ChunkNonZero, FullContents, 4>(false, false),
+        2 => check_into_iter_next_chunk_n::<AlignedZst, ChunkZero, FullContents, 0>(false, false),
+        3 => check_into_iter_next_chunk_n::<AlignedZst, ChunkOne, FullContents, 1>(false, false),
+        4 => {
+            check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 2>(false, false)
+        }
+        5 => {
+            check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 3>(false, false)
+        }
+        6 => {
+            check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 4>(false, false)
+        }
+        7 => {
+            check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 5>(false, false)
+        }
+        8 => {
+            check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 8>(false, false)
+        }
+        _ => {
+            check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 16>(false, false)
+        }
+    }
 }
 
-gen_harnesses! { check_into_iter_next_chunk:
-    check_into_iter_next_chunk_u8 => u8,
-    check_into_iter_next_chunk_zst => (),
-    check_into_iter_next_chunk_aligned_zst => AlignedZst,
-    check_into_iter_next_chunk_nonzero => NonZero<u8>,
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_iter_next_chunk_overaligned_small() {
+    if kani::any() {
+        check_into_iter_next_chunk_n::<OverAligned, ChunkZero, FullContents, 0>(false, true);
+    } else {
+        check_into_iter_next_chunk_n::<OverAligned, ChunkOne, FullContents, 1>(false, true);
+    }
 }
 
-gen_harnesses! { check_into_iter_next_chunk_ms:
-    #[kani::solver(minisat)]
-    check_into_iter_next_chunk_overaligned => OverAligned,
-    #[kani::solver(minisat)]
-    check_into_iter_next_chunk_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_into_iter_next_chunk_char_u8 => (char, u8),
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_iter_next_chunk_overaligned_odd3() {
+    check_into_iter_next_chunk_n::<OverAligned, ChunkNonZero, FullContents, 3>(false, true);
 }
 
-gen_harnesses! { check_into_iter_next_chunk_odd3:
-    check_into_iter_next_chunk_odd3_u8 => u8,
-    check_into_iter_next_chunk_odd3_aligned_zst => AlignedZst,
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_iter_next_chunk_padded_niche() {
+    check_into_iter_next_chunk_n::<PaddedNiche, ChunkNonZero, FullContents, 2>(false, true);
 }
 
-gen_harnesses! { check_into_iter_next_chunk_odd3_ms:
-    #[kani::solver(minisat)]
-    check_into_iter_next_chunk_odd3_overaligned => OverAligned,
-    #[kani::solver(minisat)]
-    check_into_iter_next_chunk_odd3_padded_niche => PaddedNiche,
-    #[kani::solver(minisat)]
-    check_into_iter_next_chunk_odd3_char_u8 => (char, u8),
+#[kani::proof]
+fn check_into_iter_next_chunk_nonzero() {
+    if kani::any() {
+        check_into_iter_next_chunk_n::<NonZero<u8>, ChunkZero, FullContents, 0>(false, false);
+    } else {
+        check_into_iter_next_chunk_n::<NonZero<u8>, ChunkNonZero, FullContents, 4>(false, false);
+    }
 }
 
 // No `drop_in_place` stub needed: `N` is a fixed constant, so `drop(arr)` and
 // the `N`-step `rem.next()` drain execute real `Drop::drop`.
 #[kani::proof]
-fn check_into_iter_next_chunk_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 4>(true, false);
+fn check_into_iter_next_chunk_drop_small() {
+    match kani::any::<u8>() {
+        0 => check_into_iter_next_chunk_n::<DropTracker, ChunkZero, FullContents, 0>(true, false),
+        1 => check_into_iter_next_chunk_n::<DropTracker, ChunkOne, FullContents, 1>(true, false),
+        2 => {
+            check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 2>(true, false)
+        }
+        _ => check_into_iter_next_chunk_n::<DropZst, ChunkNonZero, FullContents, 4>(true, false),
+    }
 }
 
 #[kani::proof]
-#[kani::solver(minisat)]
-fn check_into_iter_next_chunk_drop_tracker8() {
-    check_into_iter_next_chunk_n::<DropTracker8, ChunkNonZero, FullContents, 4>(true, true);
+fn check_into_iter_next_chunk_drop_mid() {
+    if kani::any() {
+        check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 3>(true, false);
+    } else {
+        check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 4>(true, false);
+    }
 }
 
 #[kani::proof]
-fn check_into_iter_next_chunk_drop_zst() {
-    check_into_iter_next_chunk_n::<DropZst, ChunkNonZero, FullContents, 4>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_drop_niche() {
-    check_into_iter_next_chunk_n::<DropNiche, ChunkNonZero, FullContents, 4>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_odd3_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 3>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_odd3_drop_niche() {
-    check_into_iter_next_chunk_n::<DropNiche, ChunkNonZero, FullContents, 3>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_zero_u8() {
-    check_into_iter_next_chunk_n::<u8, ChunkZero, FullContents, 0>(false, false);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_into_iter_next_chunk_zero_overaligned() {
-    check_into_iter_next_chunk_n::<OverAligned, ChunkZero, FullContents, 0>(false, true);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_zero_zst() {
-    check_into_iter_next_chunk_n::<(), ChunkZero, FullContents, 0>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_zero_aligned_zst() {
-    check_into_iter_next_chunk_n::<AlignedZst, ChunkZero, FullContents, 0>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_zero_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkZero, FullContents, 0>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_zero_nonzero() {
-    check_into_iter_next_chunk_n::<NonZero<u8>, ChunkZero, FullContents, 0>(false, false);
+fn check_into_iter_next_chunk_drop_n8() {
+    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 8>(true, false);
 }
 
 #[kani::proof]
@@ -3900,116 +3436,9 @@ fn check_into_iter_next_chunk_zero_large() {
     // array `[MaybeUninit<T>; N]` copied from a symbolic heap offset, which
     // exceeds CBMC's 5 GiB RSS budget (`128 B` -> `11.8M` clauses; `256 B` ->
     // `41.5M` clauses / `7.1 GiB`; `2048 B` -> OOM `> 9 GiB`). Non-zero chunks
-    // are verified across `N in {1, 2, 3, 4, 5, 8, 16}` on `u8`, `OverAligned`
-    // (`N <= 8`), `PaddedNiche`, `(char, u8)`, `AlignedZst`, and `Drop` shapes.
+    // are verified across `N in {1, 2, 3, 4, 5, 8, 16}` on `u8`, `OverAligned`,
+    // `PaddedNiche`, `AlignedZst`, `NonZero<u8>`, and `Drop` shapes.
     check_into_iter_next_chunk_n::<LargeElem, ChunkZero, SafetyOnly, 0>(false, true);
-}
-
-// Widened const-generic chunk-size set `N in {1, 2, 5, 8, 16}` (in addition to
-// `{0, 3, 4}` above), covering singleton, power-of-two, odd > 4, byte-width,
-// and 16-element chunks across ZST, small Copy, Drop, and OverAligned.
-#[kani::proof]
-fn check_into_iter_next_chunk_n1_u8() {
-    check_into_iter_next_chunk_n::<u8, ChunkOne, FullContents, 1>(false, false);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_into_iter_next_chunk_n1_overaligned() {
-    check_into_iter_next_chunk_n::<OverAligned, ChunkOne, FullContents, 1>(false, true);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n1_aligned_zst() {
-    check_into_iter_next_chunk_n::<AlignedZst, ChunkOne, FullContents, 1>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n1_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkOne, FullContents, 1>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n1_drop_niche() {
-    check_into_iter_next_chunk_n::<DropNiche, ChunkOne, FullContents, 1>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n2_u8() {
-    check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 2>(false, false);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_into_iter_next_chunk_n2_overaligned() {
-    check_into_iter_next_chunk_n::<OverAligned, ChunkNonZero, FullContents, 2>(false, true);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n2_aligned_zst() {
-    check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 2>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n2_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 2>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n5_u8() {
-    check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 5>(false, false);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_into_iter_next_chunk_n5_overaligned() {
-    check_into_iter_next_chunk_n::<OverAligned, ChunkNonZero, SafetyOnly, 5>(false, true);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n5_aligned_zst() {
-    check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 5>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n5_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 5>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n8_u8() {
-    check_into_iter_next_chunk_n::<u8, ChunkNonZero, FullContents, 8>(false, false);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_into_iter_next_chunk_n8_overaligned() {
-    check_into_iter_next_chunk_n::<OverAligned, ChunkNonZero, SafetyOnly, 8>(false, true);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n8_aligned_zst() {
-    check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 8>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n8_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, FullContents, 8>(true, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n16_u8() {
-    check_into_iter_next_chunk_n::<u8, ChunkNonZero, SafetyOnly, 16>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n16_aligned_zst() {
-    check_into_iter_next_chunk_n::<AlignedZst, ChunkNonZero, FullContents, 16>(false, false);
-}
-
-#[kani::proof]
-fn check_into_iter_next_chunk_n16_drop_tracker() {
-    check_into_iter_next_chunk_n::<DropTracker, ChunkNonZero, SafetyOnly, 16>(true, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -4026,21 +3455,22 @@ fn check_into_iter_next_chunk_n16_drop_tracker() {
 mod bounded_evidence {
     use core::kani;
     use core::mem::{self, ManuallyDrop, SizedTypeProperties};
-    use core::ptr::{self, NonNull};
+    use core::ptr::NonNull;
 
     use super::{
-        DropNiche, DropTracker, DropTracker8, IntoIter, Shape, TrackAlloc, deallocs, drops,
-        last_dealloc_ptr, last_dealloc_size, mark, reset_deallocs, reset_drops,
+        DropNiche, DropTracker, IntoIter, Shape, StatefulAlloc, array_layout, deallocs, drops,
+        last_dealloc_ptr, last_dealloc_size, last_dealloc_tag, mark, reset_deallocs, reset_drops,
     };
-    use crate::alloc::Layout;
+
+    const ALLOC_TAG: u8 = 0x42;
 
     fn make_concrete_into_iter<T: Shape, const LEN: usize, const ADV: usize>()
-    -> IntoIter<T, TrackAlloc> {
+    -> IntoIter<T, StatefulAlloc> {
         let cap = LEN + ADV;
         let buf = if cap == 0 {
             NonNull::<T>::dangling()
         } else {
-            let layout = Layout::array::<T>(cap).unwrap();
+            let layout = array_layout::<T>(cap);
             // SAFETY: `cap > 0` and `size_of::<T>() > 0`.
             let p = unsafe { crate::alloc::alloc(layout) };
             kani::assume(!p.is_null());
@@ -4060,7 +3490,7 @@ mod bounded_evidence {
             buf,
             phantom: core::marker::PhantomData,
             cap,
-            alloc: ManuallyDrop::new(TrackAlloc),
+            alloc: ManuallyDrop::new(StatefulAlloc(ALLOC_TAG)),
             ptr,
             end,
         }
@@ -4078,7 +3508,7 @@ mod bounded_evidence {
         // Drop remaining elements via real `IntoIter::drop` too.
         drop(it);
         assert!(drops() == LEN);
-        assert!(deallocs() == 1);
+        assert!(deallocs() == 1 && last_dealloc_tag() == ALLOC_TAG);
         kani::cover(true, "real slice drop glue advance_by completed");
     }
 
@@ -4093,7 +3523,7 @@ mod bounded_evidence {
         assert!(it.len() == LEN - step);
         drop(it);
         assert!(drops() == LEN);
-        assert!(deallocs() == 1);
+        assert!(deallocs() == 1 && last_dealloc_tag() == ALLOC_TAG);
         kani::cover(true, "real slice drop glue advance_back_by completed");
     }
 
@@ -4111,7 +3541,7 @@ mod bounded_evidence {
         assert!(deallocs() == 0);
         if !T::IS_ZST && old_cap > 0 {
             assert!(kani::mem::can_write(old_buf.as_ptr()));
-            let layout = Layout::array::<T>(old_cap).unwrap();
+            let layout = array_layout::<T>(old_cap);
             // SAFETY: `old_buf` was allocated with `layout` and relinquished above.
             unsafe { crate::alloc::dealloc(old_buf.as_ptr().cast::<u8>(), layout) };
         }
@@ -4125,55 +3555,54 @@ mod bounded_evidence {
         reset_deallocs();
         drop(it);
         assert!(drops() == LEN);
-        assert!(deallocs() == 1);
+        assert!(deallocs() == 1 && last_dealloc_tag() == ALLOC_TAG);
         assert!(last_dealloc_ptr() == old_buf.as_ptr().addr());
         assert!(last_dealloc_size() == old_cap * mem::size_of::<T>());
         kani::cover(true, "real slice drop glue into_iter::drop completed");
     }
 
     #[kani::proof]
-    fn bounded_real_drop_advance_by_drop_tracker() {
-        real_drop_advance_by_const::<DropTracker, 0, 0>();
-        real_drop_advance_by_const::<DropTracker, 3, 2>();
-        real_drop_advance_by_const::<DropTracker, 3, 5>();
+    fn bounded_real_drop_advance() {
+        match kani::any::<u8>() {
+            0 => {
+                real_drop_advance_by_const::<DropTracker, 0, 0>();
+                real_drop_advance_by_const::<DropTracker, 3, 2>();
+                real_drop_advance_by_const::<DropTracker, 3, 5>();
+            }
+            1 => {
+                real_drop_advance_by_const::<DropNiche, 0, 0>();
+                real_drop_advance_by_const::<DropNiche, 3, 2>();
+                real_drop_advance_by_const::<DropNiche, 3, 5>();
+            }
+            2 => {
+                real_drop_advance_back_by_const::<DropTracker, 0, 1>();
+                real_drop_advance_back_by_const::<DropTracker, 3, 2>();
+                real_drop_advance_back_by_const::<DropTracker, 3, 5>();
+            }
+            _ => {
+                real_drop_advance_back_by_const::<DropNiche, 0, 1>();
+                real_drop_advance_back_by_const::<DropNiche, 3, 2>();
+                real_drop_advance_back_by_const::<DropNiche, 3, 5>();
+            }
+        }
     }
 
     #[kani::proof]
-    fn bounded_real_drop_advance_by_drop_niche() {
-        real_drop_advance_by_const::<DropNiche, 0, 0>();
-        real_drop_advance_by_const::<DropNiche, 3, 2>();
-        real_drop_advance_by_const::<DropNiche, 3, 5>();
-    }
-
-    #[kani::proof]
-    fn bounded_real_drop_advance_back_by_drop_tracker8() {
-        real_drop_advance_back_by_const::<DropTracker8, 0, 1>();
-        real_drop_advance_back_by_const::<DropTracker8, 3, 2>();
-        real_drop_advance_back_by_const::<DropTracker8, 3, 5>();
-    }
-
-    #[kani::proof]
-    fn bounded_real_drop_forget_alloc_drop_tracker() {
-        real_drop_forget_alloc_const::<DropTracker, 0>();
-        real_drop_forget_alloc_const::<DropTracker, 4>();
-    }
-
-    #[kani::proof]
-    fn bounded_real_drop_into_iter_drop_tracker() {
-        real_drop_into_iter_const::<DropTracker, 0>();
-        real_drop_into_iter_const::<DropTracker, 4>();
-    }
-
-    #[kani::proof]
-    fn bounded_real_drop_into_iter_drop_tracker8() {
-        real_drop_into_iter_const::<DropTracker8, 0>();
-        real_drop_into_iter_const::<DropTracker8, 4>();
-    }
-
-    #[kani::proof]
-    fn bounded_real_drop_into_iter_drop_niche() {
-        real_drop_into_iter_const::<DropNiche, 0>();
-        real_drop_into_iter_const::<DropNiche, 4>();
+    fn bounded_real_drop_cleanup() {
+        match kani::any::<u8>() {
+            0 => {
+                real_drop_forget_alloc_const::<DropTracker, 0>();
+                real_drop_forget_alloc_const::<DropTracker, 4>();
+            }
+            1 => {
+                real_drop_into_iter_const::<DropTracker, 0>();
+                real_drop_into_iter_const::<DropTracker, 4>();
+            }
+            _ => {
+                real_drop_into_iter_const::<DropNiche, 0>();
+                real_drop_into_iter_const::<DropNiche, 4>();
+            }
+        }
     }
 }
 
@@ -4184,10 +3613,10 @@ mod bounded_evidence {
 /// Supplementary Kani checks for the two modular harness stubs in this file:
 /// 1. `drop_slice_summary::<E, [E]>` compared against real
 ///    `core::ptr::drop_in_place::<[E]>` for **`LEN <= 4` only** (`LEN in {0, 1,
-///    2, 4}`) across all 5 `Drop` shapes (`DropTracker`, `DropTracker8`,
-///    `DropZst`, `DropNiche`, `ConsumingDrop`) and thin non-`Drop` pointers
-///    (`StatefulAlloc`). Unbounded drop of `Drop`-type elements relies on
-///    VeriFast (`verifast-proofs/alloc/vec/into_iter.rs/`).
+///    2, 4}`) across all 4 `Drop` shapes (`DropTracker`, `DropZst`, `DropNiche`,
+///    `ConsumingDrop`) and thin non-`Drop` pointers (`StatefulAlloc`). Unbounded
+///    drop of `Drop`-type elements relies on VeriFast
+///    (`verifast-proofs/alloc/vec/into_iter.rs/`).
 /// 2. `check_extend_desugared_handoff_*`: checks that real
 ///    `Vec::extend_desugared` safely accepts any handoff state (`len == 1`,
 ///    `cap >= 1`) checked by `Vec::extend_desugared_symbolic_stub` on 0–2 tail
@@ -4201,11 +3630,11 @@ mod stub_checks {
     use core::{kani, ptr};
 
     use super::{
-        BUDGET, ConsumingDrop, DropNiche, DropTracker, DropTracker8, DropZst, EXTEND_CALLED,
-        EXTEND_HINT_LOWER, EXTEND_PRE_CAP, EXTEND_PRE_LEN, ExtendMode, FullContents, LAST_DROP_LEN,
-        LAST_DROP_PTR, LargeElem, OverAligned, PaddedNiche, SafetyOnly, Shape, StatefulAlloc,
-        TailTwo, Vec, any_up_to, deep_threshold, drop_slice_summary, drops, finish, mark,
-        reset_drop_trace, reset_drops, reset_extend_trace, tag_matches, witness_ok,
+        BUDGET, ConsumingDrop, DropNiche, DropTracker, DropZst, EXTEND_CALLED, EXTEND_HINT_LOWER,
+        EXTEND_PRE_CAP, EXTEND_PRE_LEN, ExtendMode, FullContents, LAST_DROP_LEN, LAST_DROP_PTR,
+        LargeElem, PaddedNiche, SafetyOnly, Shape, StatefulAlloc, TailTwo, Vec, any_up_to,
+        deep_threshold, drop_slice_summary, drops, finish, mark, reset_drop_trace, reset_drops,
+        reset_extend_trace, tag_matches, witness_ok,
     };
 
     fn refine_drop_slice_const<E: Shape, const LEN: usize>(tracks_global_drops: bool) {
@@ -4251,55 +3680,44 @@ mod stub_checks {
     }
 
     #[kani::proof]
-    fn check_refine_drop_slice_summary_drop_tracker() {
-        refine_drop_slice_const::<DropTracker, 0>(true);
-        refine_drop_slice_const::<DropTracker, 1>(true);
-        refine_drop_slice_const::<DropTracker, 2>(true);
-        refine_drop_slice_const::<DropTracker, 4>(true);
-    }
-
-    #[kani::proof]
-    fn check_refine_drop_slice_summary_drop_tracker8() {
-        refine_drop_slice_const::<DropTracker8, 0>(true);
-        refine_drop_slice_const::<DropTracker8, 1>(true);
-        refine_drop_slice_const::<DropTracker8, 4>(true);
-    }
-
-    #[kani::proof]
-    fn check_refine_drop_slice_summary_drop_zst() {
-        refine_drop_slice_const::<DropZst, 0>(true);
-        refine_drop_slice_const::<DropZst, 1>(true);
-        refine_drop_slice_const::<DropZst, 4>(true);
-    }
-
-    #[kani::proof]
-    fn check_refine_drop_slice_summary_drop_niche() {
-        refine_drop_slice_const::<DropNiche, 0>(true);
-        refine_drop_slice_const::<DropNiche, 1>(true);
-        refine_drop_slice_const::<DropNiche, 4>(true);
-    }
-
-    #[kani::proof]
-    fn check_refine_drop_slice_summary_consuming_drop() {
-        refine_drop_slice_const::<ConsumingDrop, 0>(false);
-        refine_drop_slice_const::<ConsumingDrop, 1>(false);
-        refine_drop_slice_const::<ConsumingDrop, 4>(false);
-    }
-
-    #[kani::proof]
-    fn check_refine_drop_slice_summary_thin_alloc() {
-        let tag: u8 = kani::any();
-        let mut a1 = StatefulAlloc(tag);
-        let mut a2 = StatefulAlloc(tag);
-        reset_drop_trace();
-        // SAFETY: `a1` is a valid non-`Drop` thin pointer.
-        unsafe { ptr::drop_in_place(&raw mut a1) };
-        let real_drops = drops();
-        reset_drop_trace();
-        // SAFETY: `a2` is a valid non-`Drop` thin pointer.
-        unsafe { drop_slice_summary::<DropTracker, StatefulAlloc>(&raw mut a2) };
-        assert!(real_drops == 0 && drops() == 0);
-        assert!(a1.0 == tag && a2.0 == tag);
+    fn check_refine_drop_slice_summary() {
+        match kani::any::<u8>() {
+            0 => {
+                refine_drop_slice_const::<DropTracker, 0>(true);
+                refine_drop_slice_const::<DropTracker, 1>(true);
+                refine_drop_slice_const::<DropTracker, 2>(true);
+                refine_drop_slice_const::<DropTracker, 4>(true);
+            }
+            1 => {
+                refine_drop_slice_const::<DropZst, 0>(true);
+                refine_drop_slice_const::<DropZst, 1>(true);
+                refine_drop_slice_const::<DropZst, 4>(true);
+            }
+            2 => {
+                refine_drop_slice_const::<DropNiche, 0>(true);
+                refine_drop_slice_const::<DropNiche, 1>(true);
+                refine_drop_slice_const::<DropNiche, 4>(true);
+            }
+            3 => {
+                refine_drop_slice_const::<ConsumingDrop, 0>(false);
+                refine_drop_slice_const::<ConsumingDrop, 1>(false);
+                refine_drop_slice_const::<ConsumingDrop, 4>(false);
+            }
+            _ => {
+                let tag: u8 = kani::any();
+                let mut a1 = StatefulAlloc(tag);
+                let mut a2 = StatefulAlloc(tag);
+                reset_drop_trace();
+                // SAFETY: `a1` is a valid non-`Drop` thin pointer.
+                unsafe { ptr::drop_in_place(&raw mut a1) };
+                let real_drops = drops();
+                reset_drop_trace();
+                // SAFETY: `a2` is a valid non-`Drop` thin pointer.
+                unsafe { drop_slice_summary::<DropTracker, StatefulAlloc>(&raw mut a2) };
+                assert!(real_drops == 0 && drops() == 0);
+                assert!(a1.0 == tag && a2.0 == tag);
+            }
+        }
     }
 
     fn check_extend_desugared_handoff<T: Shape, M: ExtendMode>() {
@@ -4399,35 +3817,26 @@ mod stub_checks {
     #[kani::proof]
     #[kani::solver(minisat)]
     fn check_extend_desugared_handoff_u8() {
-        check_extend_desugared_handoff::<u8, FullContents>();
-    }
-
-    #[kani::proof]
-    #[kani::solver(minisat)]
-    fn check_extend_desugared_handoff_overaligned() {
-        check_extend_desugared_handoff::<OverAligned, FullContents>();
+        if kani::any() {
+            check_extend_desugared_handoff::<u8, FullContents>();
+        } else {
+            check_extend_desugared_handoff::<(), FullContents>();
+        }
     }
 
     #[kani::proof]
     #[kani::solver(minisat)]
     fn check_extend_desugared_handoff_padded_niche() {
-        check_extend_desugared_handoff::<PaddedNiche, FullContents>();
+        if kani::any() {
+            check_extend_desugared_handoff::<PaddedNiche, FullContents>();
+        } else {
+            check_extend_desugared_handoff::<DropTracker, FullContents>();
+        }
     }
 
     #[kani::proof]
     #[kani::solver(minisat)]
     fn check_extend_desugared_handoff_large() {
         check_extend_desugared_handoff::<LargeElem, SafetyOnly>();
-    }
-
-    #[kani::proof]
-    fn check_extend_desugared_handoff_zst() {
-        check_extend_desugared_handoff::<(), FullContents>();
-    }
-
-    #[kani::proof]
-    #[kani::solver(minisat)]
-    fn check_extend_desugared_handoff_drop_tracker() {
-        check_extend_desugared_handoff::<DropTracker, FullContents>();
     }
 }

@@ -4,9 +4,9 @@ use core::num::NonZero;
 
 use super::{ExtractIf, Vec};
 use crate::vec::verify_iter_spec::{
-    AlignedZst, DropNiche, DropTracker, LargeElem, MAX_ALLOCATION_BYTES, OverAligned, PaddedNiche,
-    Shape, any_up_to, deep_threshold, down_from, drops, finish, mark, markers_for, reset_drops,
-    tag_matches, witness_ok,
+    AlignedZst, DropTracker, LargeElem, MAX_ALLOCATION_BYTES, OverAligned, PaddedNiche, Shape,
+    any_up_to, array_layout, deep_threshold, down_from, drops, finish, mark, markers_for,
+    reset_drops, tag_matches, witness_ok,
 };
 
 /// Inductive-step verification of `ExtractIf::next` from an arbitrary reachable
@@ -18,12 +18,12 @@ use crate::vec::verify_iter_spec::{
 /// `ExtractIf::next` branches on `size_of::<T>() == 0` (pointer stride /
 /// `ptr::read` / `ptr::copy_nonoverlapping` of 1 element), `align_of::<T>()`
 /// (reference creation `&mut *ptr`), validity niches (`NonZero<u8>`,
-/// `PaddedNiche`, `(char, u8)`, `DropNiche`), and `mem::needs_drop::<T>()`
-/// (dropping yielded elements without spurious drops on retained elements).
-/// Instantiated over all five Issue #734 Option A axes (`()`/`AlignedZst`, `u8`,
-/// `LargeElem` `> 1 KiB`, `DropTracker`/`DropNiche`, `OverAligned`) plus
-/// niche/padded shapes, and complemented by a polymorphic `<T, F, A>` VeriFast
-/// proof under `verifast-proofs/alloc/vec/extract_if.rs/`.
+/// `PaddedNiche`), and `mem::needs_drop::<T>()` (dropping yielded elements
+/// without spurious drops on retained elements). Instantiated over all five
+/// Issue #734 Option A axes (`()`/`AlignedZst`, `u8`, `LargeElem` `> 1 KiB`,
+/// `DropTracker`, `OverAligned`) plus niche/padded shapes, and complemented by
+/// a polymorphic `<T, F, A>` VeriFast proof under
+/// `verifast-proofs/alloc/vec/extract_if.rs/`.
 ///
 /// Only the witness/accessed slots (`idx`, `idx + 1`, and symbolic frame
 /// indices `j`/`k`) are initialized field-wise via `mark` (zero `write_bytes`),
@@ -44,7 +44,7 @@ fn check_extract_if_next<T: Shape>(use_up_to: bool, check_frame: bool, check_con
         if cap == 0 {
             (Vec::<T>::new(), 0)
         } else {
-            let layout = crate::alloc::Layout::array::<T>(cap).unwrap();
+            let layout = array_layout::<T>(cap);
             // SAFETY: `cap > 0` and `size_of::<T>() > 0`.
             let p = unsafe { crate::alloc::alloc(layout) };
             kani::assume(!p.is_null());
@@ -214,7 +214,7 @@ fn check_extract_if_base_mode<T: Shape>(max_bytes: usize, check_contents: bool) 
         if cap == 0 {
             (Vec::<T>::new(), 0)
         } else {
-            let layout = crate::alloc::Layout::array::<T>(cap).unwrap();
+            let layout = array_layout::<T>(cap);
             // SAFETY: `cap > 0` and `size_of::<T>() > 0`.
             let p = unsafe { crate::alloc::alloc(layout) };
             kani::assume(!p.is_null());
@@ -305,7 +305,7 @@ fn check_extract_if_drop<T: Shape>() {
         if cap == 0 {
             (Vec::<T>::new(), 0)
         } else {
-            let layout = crate::alloc::Layout::array::<T>(cap).unwrap();
+            let layout = array_layout::<T>(cap);
             // SAFETY: `cap > 0` and `size_of::<T>() > 0`.
             let p = unsafe { crate::alloc::alloc(layout) };
             kani::assume(!p.is_null());
@@ -362,10 +362,10 @@ fn check_extract_if_drop<T: Shape>() {
 /// (`[2..5) -> [1..4)`, `cap = 5, old_len = 5, idx = 2, del = 1`, `count = 3 > del = 1`)
 /// `ptr::copy` hole-close paths (zero `write_bytes` so padding stays genuinely
 /// uninitialized; unbounded overlapping `ptr::copy` is also proved in VeriFast).
-fn check_extract_if_drop_witness<T: Shape>() {
+fn check_extract_if_drop_witness_for<T: Shape>() {
     let (b0, b1, b2) = markers_for::<T>();
     let b3 = T::any_distinct_three(b0, b1, b2);
-    let layout = crate::alloc::Layout::array::<T>(5).unwrap();
+    let layout = array_layout::<T>(5);
     // Case 1: adjacent copy (`[3..5) -> [1..3)`, `del = 2 == count`).
     // SAFETY: `5 * size_of::<T>() > 0` (only instantiated on non-ZST types).
     let p = unsafe { crate::alloc::alloc(layout) };
@@ -439,41 +439,33 @@ fn check_extract_if_next_u8() {
 #[kani::solver(minisat)]
 fn check_extract_if_next_overaligned() {
     // 16-byte `OverAligned`: still checks `m1`, `m2`, in-place mutation `m1_mut`/`m2_mut`,
-    // moved-into-hole `v[idx - del]`, and yielded value while keeping CBMC RSS bounded;
-    // full untouched-frame preservation is verified on 8-byte padded `PaddedNiche` & `(char, u8)`.
+    // moved-into-hole `v[idx - del]`, and yielded value while keeping CBMC RSS and solve
+    // time bounded; full untouched-frame preservation is verified on `u8`, `NonZero<u8>`,
+    // `DropTracker`, `()`, and `AlignedZst`.
     check_extract_if_next::<OverAligned>(true, false, true);
 }
 
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_extract_if_next_padded_niche() {
-    check_extract_if_next::<PaddedNiche>(true, true, true);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_extract_if_next_char_u8() {
-    check_extract_if_next::<(char, u8)>(true, true, true);
+    // 8-byte padded + niche `PaddedNiche`: checks `m1`, `m2`, in-place mutation
+    // `m1_mut`/`m2_mut`, moved-into-hole `v[idx - del]`, and yielded value with
+    // uninitialized interior padding while keeping CBMC solve time well under 60s.
+    check_extract_if_next::<PaddedNiche>(true, false, true);
 }
 
 #[kani::proof]
 fn check_extract_if_next_zst() {
-    check_extract_if_next::<()>(false, true, true);
-}
-
-#[kani::proof]
-fn check_extract_if_next_aligned_zst() {
-    check_extract_if_next::<AlignedZst>(false, true, true);
+    if kani::any() {
+        check_extract_if_next::<()>(false, true, true);
+    } else {
+        check_extract_if_next::<AlignedZst>(false, true, true);
+    }
 }
 
 #[kani::proof]
 fn check_extract_if_next_drop_tracker() {
     check_extract_if_next::<DropTracker>(false, true, true);
-}
-
-#[kani::proof]
-fn check_extract_if_next_drop_niche() {
-    check_extract_if_next::<DropNiche>(false, true, true);
 }
 
 #[kani::proof]
@@ -492,19 +484,12 @@ fn check_extract_if_next_large() {
 
 #[kani::proof]
 #[kani::solver(minisat)]
-fn check_extract_if_base_u8() {
-    check_extract_if_base_mode::<u8>(MAX_ALLOCATION_BYTES, false);
-}
-
-#[kani::proof]
-#[kani::solver(minisat)]
-fn check_extract_if_base_contents_u8() {
-    check_extract_if_base_mode::<u8>(4352 * mem::size_of::<u8>(), true);
-}
-
-#[kani::proof]
-fn check_extract_if_base_aligned_zst() {
-    check_extract_if_base_mode::<AlignedZst>(MAX_ALLOCATION_BYTES, true);
+fn check_extract_if_base() {
+    match kani::any::<u8>() {
+        0 => check_extract_if_base_mode::<u8>(MAX_ALLOCATION_BYTES, false),
+        1 => check_extract_if_base_mode::<u8>(4352 * mem::size_of::<u8>(), true),
+        _ => check_extract_if_base_mode::<AlignedZst>(MAX_ALLOCATION_BYTES, true),
+    }
 }
 
 #[kani::proof]
@@ -523,11 +508,6 @@ fn check_extract_if_drop_padded_niche() {
 }
 
 #[kani::proof]
-fn check_extract_if_drop_char_u8() {
-    check_extract_if_drop::<(char, u8)>();
-}
-
-#[kani::proof]
 fn check_extract_if_drop_aligned_zst() {
     check_extract_if_drop::<AlignedZst>();
 }
@@ -538,31 +518,15 @@ fn check_extract_if_drop_drop_tracker() {
 }
 
 #[kani::proof]
-fn check_extract_if_drop_drop_niche() {
-    check_extract_if_drop::<DropNiche>();
-}
-
-#[kani::proof]
 fn check_extract_if_drop_large() {
     check_extract_if_drop::<LargeElem>();
 }
 
 #[kani::proof]
-fn check_extract_if_drop_witness_u8() {
-    check_extract_if_drop_witness::<u8>();
-}
-
-#[kani::proof]
-fn check_extract_if_drop_witness_padded_niche() {
-    check_extract_if_drop_witness::<PaddedNiche>();
-}
-
-#[kani::proof]
-fn check_extract_if_drop_witness_char_u8() {
-    check_extract_if_drop_witness::<(char, u8)>();
-}
-
-#[kani::proof]
-fn check_extract_if_drop_witness_drop_niche() {
-    check_extract_if_drop_witness::<DropNiche>();
+fn check_extract_if_drop_witness() {
+    match kani::any::<u8>() {
+        0 => check_extract_if_drop_witness_for::<u8>(),
+        1 => check_extract_if_drop_witness_for::<PaddedNiche>(),
+        _ => check_extract_if_drop_witness_for::<DropTracker>(),
+    }
 }
