@@ -1,6 +1,8 @@
 use crate::cmp;
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedLen, TrustedRandomAccess};
+#[cfg(kani)]
+use crate::kani;
 use crate::num::NonZero;
 use crate::ops::{ControlFlow, Try};
 
@@ -22,6 +24,18 @@ pub struct Take<I> {
 impl<I> Take<I> {
     pub(in crate::iter) const fn new(iter: I, n: usize) -> Take<I> {
         Take { iter, n }
+    }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) const fn kani_n_ptr(&self) -> *const usize {
+        &raw const self.n
     }
 }
 
@@ -312,6 +326,7 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
     {
         let mut acc = init;
         let end = self.n.min(self.iter.size());
+        #[safety::loop_invariant(kani::index <= end)]
         for i in 0..end {
             // SAFETY: i < end <= self.iter.size() and we discard the iterator at the end
             let val = unsafe { self.iter.__iterator_get_unchecked(i) };
@@ -323,6 +338,7 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
     #[inline]
     fn spec_for_each<F: FnMut(Self::Item)>(mut self, mut f: F) {
         let end = self.n.min(self.iter.size());
+        #[safety::loop_invariant(kani::index <= end)]
         for i in 0..end {
             // SAFETY: i < end <= self.iter.size() and we discard the iterator at the end
             let val = unsafe { self.iter.__iterator_get_unchecked(i) };
@@ -385,5 +401,154 @@ impl<T: Clone> ExactSizeIterator for Take<crate::iter::Repeat<T>> {
 impl<F: FnMut() -> A, A> ExactSizeIterator for Take<crate::iter::RepeatWith<F>> {
     fn len(&self) -> usize {
         self.n
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, LargeBytes, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, ValidFill,
+    };
+
+    fn verify_take_spec_fold<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n == 0, "take 0");
+        kani::cover(n < len && n > 16, "unbounded take < len");
+        kani::cover(n >= len && len > 16, "unbounded take >= len");
+        let take = Take::new(backing.iter(), n);
+        // Generic `SpecTake::spec_fold` loop contract abstracts the fold accumulator `B`;
+        // memory safety and valid element reads are verified across `0..min(n, len)`.
+        let res = <Take<_> as SpecTake>::spec_fold(take, 0usize, |acc, elem| {
+            let _ = elem;
+            acc.wrapping_add(1)
+        });
+        crate::hint::black_box(res);
+    }
+
+    fn verify_take_spec_for_each<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n == 0, "take 0");
+        kani::cover(n < len && n > 16, "unbounded take < len");
+        kani::cover(n >= len && len > 16, "unbounded take >= len");
+        let take = Take::new(backing.iter(), n);
+        let mut seen: usize = 0;
+        <Take<_> as SpecTake>::spec_for_each(take, move |elem| {
+            let _ = elem;
+            seen = seen.wrapping_add(1);
+            crate::hint::black_box(seen);
+        });
+    }
+
+    macro_rules! instantiate_take_spec {
+        ($fold_name:ident, $foreach_name:ident, $ty:ty) => {
+            #[kani::proof]
+            fn $fold_name() {
+                verify_take_spec_fold::<$ty>();
+            }
+
+            #[kani::proof]
+            fn $foreach_name() {
+                verify_take_spec_for_each::<$ty>();
+            }
+        };
+    }
+
+    instantiate_take_spec!(check_take_spec_fold_unit, check_take_spec_for_each_unit, ());
+    instantiate_take_spec!(
+        check_take_spec_fold_aligned_zst,
+        check_take_spec_for_each_aligned_zst,
+        AlignedZst
+    );
+    instantiate_take_spec!(check_take_spec_fold_u8, check_take_spec_for_each_u8, u8);
+    instantiate_take_spec!(check_take_spec_fold_bool, check_take_spec_for_each_bool, bool);
+    instantiate_take_spec!(
+        check_take_spec_fold_nonzero,
+        check_take_spec_for_each_nonzero,
+        NonZero<u8>
+    );
+    instantiate_take_spec!(check_take_spec_fold_arr3, check_take_spec_for_each_arr3, [u8; 3]);
+    instantiate_take_spec!(check_take_spec_fold_padded, check_take_spec_for_each_padded, Padded);
+    instantiate_take_spec!(
+        check_take_spec_fold_aligned_word,
+        check_take_spec_for_each_aligned_word,
+        AlignedWord
+    );
+    instantiate_take_spec!(
+        check_take_spec_fold_large_bytes,
+        check_take_spec_for_each_large_bytes,
+        LargeBytes
+    );
+    instantiate_take_spec!(
+        check_take_spec_fold_tracked_drop,
+        check_take_spec_for_each_tracked_drop,
+        TrackedDrop
+    );
+
+    #[kani::proof]
+    fn check_take_spec_fold_side_effect_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n > 0 && len > 0, "non-empty side-effect take fold");
+        let take = Take::new(SideEffectSliceIter::new(backing.as_slice()), n);
+        let _ = <Take<_> as SpecTake>::spec_fold(take, 0u8, |acc, &x| acc.wrapping_add(x));
+    }
+
+    #[kani::proof]
+    fn check_take_spec_for_each_side_effect_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n > 0 && len > 0, "non-empty side-effect take for_each");
+        let take = Take::new(SideEffectSliceIter::new(backing.as_slice()), n);
+        let mut sum: u8 = 0;
+        <Take<_> as SpecTake>::spec_for_each(take, move |&x| {
+            sum = sum.wrapping_add(x);
+            crate::hint::black_box(sum);
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_fold_owned_drop() {
+        let backing = SymbolicSlice::<TrackedDrop>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n > 0 && len > 0, "owned-drop take spec_fold");
+        let take = Take::new(backing.iter().cloned(), n);
+        let res = <Take<_> as SpecTake>::spec_fold(take, 0usize, |acc, elem| {
+            drop(elem);
+            acc.wrapping_add(1)
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    fn check_take_spec_for_each_owned_drop() {
+        let backing = SymbolicSlice::<TrackedDrop>::any();
+        let n: usize = kani::any();
+        let len = backing.len();
+        kani::cover(n > 0 && len > 0, "owned-drop take spec_for_each");
+        let take = Take::new(backing.iter().cloned(), n);
+        <Take<_> as SpecTake>::spec_for_each(take, |elem| {
+            drop(elem);
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_fold_distinct_u8() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        let n: usize = kani::any();
+        kani::cover(sl.len() >= 2 && sl[0] != sl[1] && n >= 2, "distinct adjacent bytes taken");
+        let take = Take::new(backing.iter(), n);
+        let res = <Take<_> as SpecTake>::spec_fold(take, 0u8, |acc, &x| acc.wrapping_add(x));
+        crate::hint::black_box(res);
     }
 }

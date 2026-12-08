@@ -5,6 +5,8 @@ use core::ops::ControlFlow;
 use crate::fmt;
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedLen};
+#[cfg(kani)]
+use crate::kani;
 use crate::num::NonZero;
 use crate::ops::Try;
 
@@ -40,6 +42,12 @@ where
     ) -> Result<[I::Item; N], array::IntoIter<I::Item, N>> {
         let mut array: [MaybeUninit<I::Item>; N] = [const { MaybeUninit::uninit() }; N];
         let mut initialized = 0;
+
+        #[cfg(kani)]
+        let _kani_chunk_guard = crate::iter::adapters::verify_common::register_chunk_ghost::<
+            I::Item,
+            N,
+        >(&raw mut initialized, array.as_mut_ptr());
 
         let result = self.iter.try_for_each(|element| {
             let idx = initialized;
@@ -249,5 +257,215 @@ impl<I: TrustedLen> SpecAssumeCount for I {
     unsafe fn assume_count_le_upper_bound(count: usize, upper: usize) {
         // SAFETY: The `upper` is trusted because it came from a `TrustedLen` iterator.
         unsafe { crate::hint::assert_unchecked(count <= upper) }
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    //! Unbounded Kani verification harnesses for `Filter::next_chunk_dropless`.
+    //!
+    //! # Upstream soundness note (`rust-lang/rust#153803`)
+    //!
+    //! Shipping `Filter::next_chunk_dropless` has two open upstream soundness bugs
+    //! (tracked in `rust-lang/rust#153803`, fix PR `rust-lang/rust#153813` unmerged):
+    //! 1. Calling `next_chunk_dropless::<0>()` on a non-empty iterator performs an
+    //!    out-of-bounds write at `array.get_unchecked_mut(0)` on `[MaybeUninit<T>; 0]`.
+    //! 2. An adversarial `Iterator::try_for_each` that ignores `ControlFlow::Break(())`
+    //!    causes `initialized` to grow past `N`, overrunning `array`.
+    //!
+    //! Because `next_chunk_dropless` is only dispatched when `!needs_drop::<T>()`
+    //! (`Filter::next_chunk`, line 115), the generic harness below is instantiated across
+    //! all `!needs_drop` Option A shapes (ZST, small `Copy`, over-aligned, >1 KiB) and
+    //! const chunk sizes `N ∈ {1, 2, 3, 4, 8, 17}` (with `N == 0` excluded due to `#153803`)
+    //! for compliant `try_for_each` iterators over slices of arbitrary unbounded length.
+
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, LargeBytes, Padded, SymbolicSlice, UnboundedChunkGenIter,
+        UnboundedChunkSliceIter, ValidFill,
+    };
+
+    fn verify_filter_next_chunk_dropless_gen_n1<T: ValidFill + Copy>() {
+        let len: usize = kani::any();
+        let tag: u8 = kani::any();
+        kani::cover(len == 0, "empty iterator");
+        kani::cover(len > 100, "unbounded iterator > 100");
+        let iter = UnboundedChunkGenIter::<T, 1>::new_eq(len, tag);
+        let mut filter = Filter::new(iter, |_: &T| kani::any());
+        let res = filter.next_chunk_dropless::<1>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok 1-element chunk");
+                if size_of::<T>() > 0 {
+                    let b = unsafe { *(&raw const chunk[0] as *const u8) };
+                    kani::assert(b == tag, "written chunk[0] matches yielded tag byte");
+                }
+            }
+            Err(rem) => {
+                kani::cover(true, "Err empty remainder");
+                kani::assert(rem.len() == 0, "N=1 remainder must be empty");
+                drop(rem);
+            }
+        }
+    }
+
+    fn verify_filter_next_chunk_dropless_n1<T: ValidFill + Copy>() {
+        let backing = SymbolicSlice::<T>::any();
+        let len = backing.len();
+        let tag = backing.fill_byte();
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len > 100, "unbounded slice > 100");
+        let iter = UnboundedChunkSliceIter::<T, T, 1>::new_eq(backing.as_slice(), tag);
+        let mut filter = Filter::new(iter, |_: &T| kani::any());
+        let res = filter.next_chunk_dropless::<1>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok 1-element chunk");
+                if size_of::<T>() > 0 {
+                    let b = unsafe { *(&raw const chunk[0] as *const u8) };
+                    kani::assert(b == tag, "written chunk[0] matches yielded tag byte");
+                }
+            }
+            Err(rem) => {
+                kani::cover(true, "Err empty remainder");
+                kani::assert(rem.len() == 0, "N=1 remainder must be empty");
+                drop(rem);
+            }
+        }
+    }
+
+    fn verify_filter_next_chunk_dropless<T: ValidFill + Copy, const N: usize>() {
+        let backing = SymbolicSlice::<T>::any();
+        let len = backing.len();
+        let tag = backing.fill_byte();
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len > 100, "unbounded slice > 100");
+        let iter = UnboundedChunkSliceIter::<T, T, N>::new_eq(backing.as_slice(), tag);
+        let mut filter = Filter::new(iter, |_: &T| kani::any());
+        let res = filter.next_chunk_dropless::<N>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full chunk produced");
+                if size_of::<T>() > 0 {
+                    let b0 = unsafe { *(&raw const chunk[0] as *const u8) };
+                    let blast = unsafe { *(&raw const chunk[N - 1] as *const u8) };
+                    kani::assert(b0 == tag && blast == tag, "written chunk matches yielded tag");
+                }
+            }
+            Err(mut rem) => {
+                kani::cover(rem.len() == 0, "Err empty remainder");
+                kani::cover(rem.len() > 0 && rem.len() < N, "Err partial remainder");
+                kani::assert(rem.len() < N, "remainder length strictly < N");
+                if let Some(v) = rem.next() {
+                    if size_of::<T>() > 0 {
+                        let b = unsafe { *(&raw const v as *const u8) };
+                        kani::assert(b == tag, "remainder item matches yielded tag");
+                    }
+                }
+                drop(rem);
+            }
+        }
+    }
+
+    macro_rules! instantiate_filter_next_chunk_dropless_n1 {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof]
+            fn $name() {
+                verify_filter_next_chunk_dropless_n1::<$ty>();
+            }
+        };
+    }
+
+    macro_rules! instantiate_filter_next_chunk_dropless {
+        ($name:ident, $ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_filter_next_chunk_dropless::<$ty, $n>();
+            }
+        };
+    }
+
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_unit_n4, (), 4);
+    instantiate_filter_next_chunk_dropless!(
+        check_filter_next_chunk_dropless_aligned_zst_n4,
+        AlignedZst,
+        4
+    );
+    instantiate_filter_next_chunk_dropless_n1!(check_filter_next_chunk_dropless_u8_n1, u8);
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_u8_n2, u8, 2);
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_u8_n4, u8, 4);
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_u8_n8, u8, 8);
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_u8_n17, u8, 17);
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_bool_n4, bool, 4);
+    instantiate_filter_next_chunk_dropless!(
+        check_filter_next_chunk_dropless_nonzero_n4,
+        NonZero<u8>,
+        4
+    );
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_arr3_n3, [u8; 3], 3);
+    instantiate_filter_next_chunk_dropless!(check_filter_next_chunk_dropless_padded_n4, Padded, 4);
+    instantiate_filter_next_chunk_dropless!(
+        check_filter_next_chunk_dropless_aligned_word_n2,
+        AlignedWord,
+        2
+    );
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_large_bytes_n1() {
+        verify_filter_next_chunk_dropless_gen_n1::<LargeBytes>();
+    }
+
+    // Re-entrant nested `next_chunk_dropless` inside predicate:
+    // proves `ChunkGhostGuard` save/restore preserves outer ghost registration across nested calls.
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_reentrant_u8_n2() {
+        let outer_buf = SymbolicSlice::<u8>::any();
+        let inner_buf = SymbolicSlice::<u8>::any();
+        let outer_tag = outer_buf.fill_byte();
+        let inner_tag = inner_buf.fill_byte();
+        kani::cover(outer_buf.len() > 10, "unbounded outer slice");
+        let outer_iter =
+            UnboundedChunkSliceIter::<u8, u8, 2>::new_eq(outer_buf.as_slice(), outer_tag);
+        let mut outer = Filter::new(outer_iter, |_: &u8| {
+            let inner_iter =
+                UnboundedChunkSliceIter::<u8, u8, 2>::new_eq(inner_buf.as_slice(), inner_tag);
+            let mut inner = Filter::new(inner_iter, |_: &u8| kani::any());
+            let _ = inner.next_chunk_dropless::<2>();
+            kani::any()
+        });
+        let res = outer.next_chunk_dropless::<2>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "reentrant Ok chunk");
+                kani::assert(chunk[0] == outer_tag && chunk[1] == outer_tag, "outer chunk written");
+            }
+            Err(rem) => {
+                kani::cover(true, "reentrant Err remainder");
+                kani::assert(rem.len() < 2, "reentrant remainder len < 2");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_distinct_u8_n4() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        let forbidden: u8 = kani::any();
+        kani::cover(sl.len() >= 4 && sl[0] != sl[1], "distinct adjacent bytes filtered");
+        let iter = UnboundedChunkSliceIter::<u8, u8, 4>::new_ne(sl, forbidden);
+        let mut filter = Filter::new(iter, |x: &u8| *x != forbidden && kani::any());
+        match filter.next_chunk_dropless::<4>() {
+            Ok(chunk) => {
+                kani::cover(true, "distinct Ok chunk");
+                kani::assert(
+                    chunk[0] != forbidden && chunk[3] != forbidden,
+                    "distinct written chunk excludes forbidden byte",
+                );
+            }
+            Err(rem) => {
+                kani::cover(true, "distinct Err remainder");
+                kani::assert(rem.len() < 4, "distinct remainder len < 4");
+            }
+        }
     }
 }

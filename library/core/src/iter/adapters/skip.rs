@@ -2,6 +2,8 @@ use safety::requires;
 
 use crate::intrinsics::unlikely;
 use crate::iter::adapters::SourceIter;
+#[cfg(kani)]
+use crate::iter::adapters::verify_common::KaniIterInv;
 use crate::iter::adapters::zip::try_get_unchecked;
 use crate::iter::{
     FusedIterator, InPlaceIterable, TrustedFused, TrustedLen, TrustedRandomAccess,
@@ -170,7 +172,7 @@ where
     }
 
     #[doc(hidden)]
-    #[requires(idx + self.n < self.iter.size_hint().0)]
+    #[requires(idx.checked_add(self.n).is_some_and(|i| i < self.iter.size_hint().0))]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
@@ -188,6 +190,13 @@ where
         //   before something is written into the storage used by the prefix
         unsafe {
             if Self::MAY_HAVE_SIDE_EFFECT && idx == 0 {
+                #[cfg_attr(kani, kani::loop_modifies(self.iter.kani_get_unchecked_mod_bytes()))]
+                #[safety::loop_invariant(
+                    kani::index <= self.n
+                    && self.n == on_entry(self.n)
+                    && self.iter.kani_iter_valid(on_entry(self.iter.kani_backing_token()))
+                    && self.iter.kani_rem_u128() > self.n as u128
+                )]
                 for skipped_idx in 0..self.n {
                     drop(try_get_unchecked(&mut self.iter, skipped_idx));
                 }
@@ -301,3 +310,134 @@ where
 // I: TrustedLen would not.
 #[unstable(feature = "trusted_len", issue = "37572")]
 unsafe impl<I> TrustedLen for Skip<I> where I: Iterator + TrustedRandomAccess {}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, LargeBytes, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, ValidFill,
+    };
+    use crate::slice;
+
+    fn verify_skip_get_unchecked<T: ValidFill>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let n: usize = kani::any();
+        let idx: usize = kani::any();
+        if let Some(pos) = idx.checked_add(n) {
+            if pos < backing.len() {
+                backing.poke(pos, kani::any());
+            }
+        }
+        let mut iter = Skip::new(backing.iter(), n);
+        kani::cover(
+            idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
+            "valid skipped index",
+        );
+        kani::cover(
+            n > 16 && idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
+            "unbounded skip count > 16",
+        );
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+
+    macro_rules! instantiate_skip_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Skip<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                verify_skip_get_unchecked::<$ty>();
+            }
+        };
+    }
+
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_unit, ());
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_aligned_zst, AlignedZst);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_u8, u8);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_bool, bool);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_nonzero, NonZero<u8>);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_arr3, [u8; 3]);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_padded, Padded);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_aligned_word, AlignedWord);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_large_bytes, LargeBytes);
+    instantiate_skip_get_unchecked!(check_skip_get_unchecked_tracked_drop, TrackedDrop);
+
+    fn verify_skip_get_unchecked_side_effect<T: ValidFill>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let n: usize = kani::any();
+        let idx: usize = kani::any();
+        if let Some(pos) = idx.checked_add(n) {
+            if pos < backing.len() {
+                backing.poke(pos, kani::any());
+            }
+        }
+        let mut iter = Skip::new(SideEffectSliceIter::new(backing.as_slice()), n);
+        kani::cover(
+            idx == 0 && n > 0 && n < iter.iter.size_hint().0,
+            "side-effect prefix loop (idx == 0, n > 0)",
+        );
+        kani::cover(
+            idx > 0 && idx.checked_add(n).is_some_and(|i| i < iter.iter.size_hint().0),
+            "side-effect non-zero idx",
+        );
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+
+    macro_rules! instantiate_skip_get_unchecked_side_effect {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Skip<SideEffectSliceIter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                verify_skip_get_unchecked_side_effect::<$ty>();
+            }
+        };
+    }
+
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_unit, ());
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_aligned_zst,
+        AlignedZst
+    );
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_u8, u8);
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_bool, bool);
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_nonzero,
+        NonZero<u8>
+    );
+    instantiate_skip_get_unchecked_side_effect!(check_skip_get_unchecked_side_effect_arr3, [u8; 3]);
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_padded,
+        Padded
+    );
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_aligned_word,
+        AlignedWord
+    );
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_large_bytes,
+        LargeBytes
+    );
+    instantiate_skip_get_unchecked_side_effect!(
+        check_skip_get_unchecked_side_effect_tracked_drop,
+        TrackedDrop
+    );
+
+    #[kani::proof_for_contract(<Skip<crate::iter::Cloned<slice::Iter<'static, TrackedDrop>>> as Iterator>::__iterator_get_unchecked)]
+    fn check_skip_get_unchecked_cloned_tracked_drop() {
+        let mut backing = SymbolicSlice::<TrackedDrop>::any();
+        let n: usize = kani::any();
+        let idx: usize = kani::any();
+        if let Some(pos) = idx.checked_add(n) {
+            if pos < backing.len() {
+                backing.poke(pos, kani::any());
+            }
+        }
+        let mut iter = Skip::new(backing.iter().cloned(), n);
+        kani::cover(
+            idx == 0 && n > 0 && n < iter.iter.size_hint().0,
+            "cloned side-effect prefix drop loop",
+        );
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        drop(val);
+    }
+}

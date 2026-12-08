@@ -136,6 +136,7 @@ where
 
     #[inline]
     #[requires(idx < self.iter.size_hint().0)]
+    #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> B
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -234,4 +235,117 @@ where
 unsafe impl<I: InPlaceIterable, F> InPlaceIterable for Map<I, F> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, SideEffectSliceIter,
+        SymbolicSlice, TrackedDrop, ValidFill, drop_counter, reset_drop_counter,
+    };
+    use crate::slice;
+
+    fn map_clone<T: Clone>(x: &T) -> T {
+        x.clone()
+    }
+
+    fn map_u8_to_nonzero(x: &u8) -> NonZero<u8> {
+        NonZero::new((*x) | 1).unwrap()
+    }
+
+    fn verify_map_get_unchecked<T: ValidFill + Clone>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let f: fn(&T) -> T = map_clone::<T>;
+        let mut iter = Map::new(backing.iter(), f);
+        kani::cover(idx < iter.iter.size_hint().0, "valid in-bounds index");
+        kani::cover(
+            iter.iter.size_hint().0 > 16 && idx < iter.iter.size_hint().0,
+            "unbounded slice length > 16",
+        );
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        drop(val);
+    }
+
+    macro_rules! instantiate_map_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Map<slice::Iter<'static, $ty>, fn(&$ty) -> $ty> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                verify_map_get_unchecked::<$ty>();
+            }
+        };
+    }
+
+    instantiate_map_get_unchecked!(check_map_get_unchecked_unit, ());
+    instantiate_map_get_unchecked!(check_map_get_unchecked_aligned_zst, AlignedZst);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_u8, u8);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_bool, bool);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_nonzero, NonZero<u8>);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_arr3, [u8; 3]);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_padded, Padded);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_aligned_word, AlignedWord);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_large_bytes, LargeBytes);
+    instantiate_map_get_unchecked!(check_map_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(<Map<slice::Iter<'static, CountedDrop>, fn(&CountedDrop) -> CountedDrop> as Iterator>::__iterator_get_unchecked)]
+    fn check_map_get_unchecked_counted_drop() {
+        reset_drop_counter();
+        verify_map_get_unchecked::<CountedDrop>();
+        kani::assert(drop_counter() == 1, "mapped owned CountedDrop value dropped exactly once");
+    }
+
+    #[kani::proof_for_contract(<Map<SideEffectSliceIter<'static, u8>, fn(&u8) -> NonZero<u8>> as Iterator>::__iterator_get_unchecked)]
+    fn check_map_get_unchecked_side_effect_u8_to_nonzero() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let f: fn(&u8) -> NonZero<u8> = map_u8_to_nonzero;
+        let mut iter = Map::new(SideEffectSliceIter::new(backing.as_slice()), f);
+        kani::cover(idx < iter.iter.size_hint().0, "valid side-effect map index");
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        kani::assert(val.get() != 0, "mapped NonZero is non-zero");
+    }
+
+    struct StatefulMapper {
+        calls: usize,
+    }
+
+    impl<'a> FnOnce<(&'a u8,)> for StatefulMapper {
+        type Output = u8;
+        extern "rust-call" fn call_once(mut self, args: (&'a u8,)) -> u8 {
+            self.call_mut(args)
+        }
+    }
+
+    impl<'a> FnMut<(&'a u8,)> for StatefulMapper {
+        extern "rust-call" fn call_mut(&mut self, args: (&'a u8,)) -> u8 {
+            self.calls = self.calls.wrapping_add(1);
+            *args.0
+        }
+    }
+
+    // Proves `Map::__iterator_get_unchecked` allows stateful `FnMut` callbacks that mutate
+    // closure-owned state (`self.f.calls`). (Note: Kani's generic `#[kani::modifies(self)]`
+    // frame covers all state reachable inside `self`, including `self.iter` and `self.f`,
+    // though Kani cannot express writes to arbitrary external `Cell`s outside `self`.)
+    #[kani::proof_for_contract(<Map<slice::Iter<'static, u8>, StatefulMapper> as Iterator>::__iterator_get_unchecked)]
+    fn check_map_get_unchecked_stateful_closure() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Map::new(backing.iter(), StatefulMapper { calls: 0 });
+        kani::cover(idx < iter.iter.size_hint().0, "valid stateful map index");
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+        kani::assert(iter.f.calls == 1, "stateful Map callback incremented counter");
+    }
 }

@@ -27,6 +27,12 @@ impl<I> Cloned<I> {
     pub(in crate::iter) const fn new(it: I) -> Cloned<I> {
         Cloned { it }
     }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_inner(&self) -> &I {
+        &self.it
+    }
 }
 
 #[inline]
@@ -69,6 +75,7 @@ where
     }
 
     #[requires(idx < self.it.size_hint().0)]
+    #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -184,4 +191,89 @@ where
 unsafe impl<I: InPlaceIterable> InPlaceIterable for Cloned<I> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, PanickingDrop,
+        SideEffectSliceIter, SymbolicSlice, TrackedDrop, ValidFill, drop_counter,
+        reset_drop_counter,
+    };
+    use crate::slice;
+
+    fn verify_cloned_get_unchecked<T: ValidFill + Clone>() {
+        let mut backing = SymbolicSlice::<T>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Cloned::new(backing.iter());
+        kani::cover(idx < iter.it.size_hint().0, "valid in-bounds index");
+        kani::cover(
+            iter.it.size_hint().0 > 16 && idx < iter.it.size_hint().0,
+            "unbounded slice length > 16",
+        );
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        drop(val);
+    }
+
+    macro_rules! instantiate_cloned_get_unchecked {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(<Cloned<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked)]
+            fn $name() {
+                verify_cloned_get_unchecked::<$ty>();
+            }
+        };
+    }
+
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_unit, ());
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_aligned_zst, AlignedZst);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_u8, u8);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_bool, bool);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_nonzero, NonZero<u8>);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_arr3, [u8; 3]);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_padded, Padded);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_aligned_word, AlignedWord);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_large_bytes, LargeBytes);
+    instantiate_cloned_get_unchecked!(check_cloned_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(<Cloned<slice::Iter<'static, CountedDrop>> as Iterator>::__iterator_get_unchecked)]
+    fn check_cloned_get_unchecked_counted_drop() {
+        reset_drop_counter();
+        verify_cloned_get_unchecked::<CountedDrop>();
+        kani::assert(drop_counter() == 1, "cloned owned CountedDrop value dropped exactly once");
+    }
+
+    #[kani::proof_for_contract(<Cloned<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked)]
+    fn check_cloned_get_unchecked_side_effect_u8() {
+        let mut backing = SymbolicSlice::<u8>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Cloned::new(SideEffectSliceIter::new(backing.as_slice()));
+        kani::cover(idx < iter.it.size_hint().0, "valid side-effect index");
+        let _ = unsafe { iter.__iterator_get_unchecked(idx) };
+    }
+
+    // Panicking-drop coverage for `Cloned::__iterator_get_unchecked` (B2/B15).
+    // Note: Kani compiles with `-C panic=abort` and does not model stack unwinding.
+    #[kani::proof_for_contract(<Cloned<slice::Iter<'static, PanickingDrop>> as Iterator>::__iterator_get_unchecked)]
+    #[kani::should_panic]
+    fn check_cloned_get_unchecked_panicking_drop() {
+        let mut backing = SymbolicSlice::<PanickingDrop>::any();
+        let idx: usize = kani::any();
+        if idx < backing.len() {
+            backing.poke(idx, kani::any());
+        }
+        let mut iter = Cloned::new(backing.iter());
+        kani::cover(idx < iter.it.size_hint().0, "valid in-bounds panicking-drop index");
+        let val = unsafe { iter.__iterator_get_unchecked(idx) };
+        drop(val);
+        kani::assert(false, "dropping cloned PanickingDrop must panic");
+    }
 }

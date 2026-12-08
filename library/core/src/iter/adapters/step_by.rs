@@ -651,3 +651,50 @@ mod step_by_spec {
     spec_int_ranges_r!(Range; u8 u16 usize);
     spec_int_ranges_r!(RangeIter; u8 u16 usize);
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::adapters::verify_common::{SymbolicSlice, ValidFill};
+
+    fn verify_step_by_original_step_new<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
+        let step: usize = kani::any();
+        kani::assume(step != 0);
+        kani::cover(step == 1, "min valid step");
+        kani::cover(step == usize::MAX, "max valid step");
+        let iter = StepBy::new(backing.iter(), step);
+        kani::assert(iter.is_safe(), "StepBy::new establishes type invariant");
+        let orig = iter.original_step();
+        kani::assert(orig.get() == step, "original_step recovers step");
+    }
+
+    // `StepBy::original_step` only inspects `self.step_minus_one: usize` and never reads
+    // `self.iter` or element type `T`; instantiating ZST `()` and non-ZST `u8` avoids
+    // redundant harnesses while covering both iterator layouts.
+    #[kani::proof]
+    fn check_step_by_original_step_new_unit() {
+        verify_step_by_original_step_new::<()>();
+    }
+
+    #[kani::proof]
+    fn check_step_by_original_step_new_u8() {
+        verify_step_by_original_step_new::<u8>();
+    }
+
+    // Note (B19 precision): Kani's `#[kani::should_panic]` accepts no `expected` panic-message
+    // filter and enables overflow checks (`-C overflow-checks=on`). Thus `StepBy::new(iter, 0)`
+    // panics at `assert!(step != 0)` (`step_by.rs:46`), and removing that assertion would still
+    // panic via underflow at `step - 1` (`step_by.rs:48`); this harness proves `step == 0`
+    // always panics before producing an invalid `StepBy`, with the panic-site precision limit
+    // disclosed explicitly.
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_step_by_new_zero_panics() {
+        let backing = SymbolicSlice::<u8>::any();
+        kani::cover(true, "step == 0 excluded domain reaches assert!(step != 0)");
+        let _ = StepBy::new(backing.iter(), 0);
+        kani::assert(false, "StepBy::new must panic when step == 0");
+    }
+}
