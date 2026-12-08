@@ -582,12 +582,13 @@ verify_heap_borrow_control() {
     awk '/^\/\/ Heap and make_mut caller proofs$/ { found++ } found { print } END { exit (found != 1) }' \
         "$proof_dir/tests/arc-callers.rs" >> heap-case/arc.rs || return 1
     local label target flags=(-extern_spec "$pointer_spec" -verbose 1 -allow_ignore_ref_creation -skip_specless_fns -allow_dead_code)
-    for target in check_heap_write_and_republish check_cloned_arc check_fresh_mut check_guard_write; do
+    for target in check_heap_write_and_republish check_cloned_arc check_fresh_mut check_get_mut_unchecked_lifetime_write check_guard_write; do
         line=$(awk -v fn="$target" '$0 ~ "^unsafe fn " fn "[(<]" {print NR; found++} END {exit found != 1}' heap-case/arc.rs) || return 1
         case $target in
             check_heap_write_and_republish) label='Heap write and republication' ;;
             check_cloned_arc) label='Clone with private payload' ;;
             check_fresh_mut) label='Borrow cloned payload with get_mut_unchecked' ;;
+            check_get_mut_unchecked_lifetime_write) label='Write matching lifetime through get_mut_unchecked' ;;
             check_guard_write) label='Guard write and into_arc' ;;
         esac
         bin/verifast "${flags[@]}" -focus "heap-case/arc.rs:$line" -rustc_args "$rust_flags --cfg arc_heap_proof" heap-case/lib.rs > heap-case.log 2>&1 || {
@@ -607,6 +608,24 @@ verify_heap_borrow_control() {
     fi
     grep -Fq "is not an instance of constructor 'none'" heap-case.log && grep -Fq 'close_full_borrow_content::<T>(t, data)' heap-case.log || { cat heap-case.log >&2; return 1; }
     echo 'Rejected into_arc without initializing the guard tail'
+
+    line=$(awk '$0 ~ "^unsafe fn check_get_mut_unchecked_lifetime_write[(<]" {print NR; found++} END {exit found != 1}' heap-case/arc.rs) || return 1
+    if bin/verifast "${flags[@]}" -focus "heap-case/arc.rs:$line" -rustc_args "$rust_flags --cfg arc_heap_proof --cfg arc_shorter_lifetime_write" heap-case/lib.rs > heap-case.log 2>&1; then
+        echo 'Accepted shorter-lifetime write through get_mut_unchecked' >&2
+        return 1
+    fi
+    grep -Fq "No matching heap chunks: own(ref_typeid('long_typeid, uint32_t_typeid))(t, val)" heap-case.log || { cat heap-case.log >&2; return 1; }
+    echo 'Rejected shorter-lifetime write through get_mut_unchecked'
+
+    for target in check_get_mut_unchecked_active_weak check_get_mut_unchecked_cross_lifetime_weak check_get_mut_unchecked_cross_lifetime_clone; do
+        line=$(awk -v fn="$target" '$0 ~ "^unsafe fn " fn "[(<]" {print NR; found++} END {exit found != 1}' heap-case/arc.rs) || return 1
+        if bin/verifast "${flags[@]}" -focus "heap-case/arc.rs:$line" -rustc_args "$rust_flags --cfg arc_heap_proof" heap-case/lib.rs > heap-case.log 2>&1; then
+            echo "Accepted aliased get_mut_unchecked ($target)" >&2
+            return 1
+        fi
+        grep -Fq 'No matching heap chunks: full_borrow(lft_of(' heap-case.log && grep -Fq 'full_borrow(k, (<T>.full_borrow_content)(t, &(*ptr.as_ptr()).data));' heap-case.log || { cat heap-case.log >&2; return 1; }
+        echo "Rejected aliased get_mut_unchecked ($target)"
+    done
 }
 
 echo '1/4 VeriFast'
