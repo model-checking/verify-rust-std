@@ -957,7 +957,117 @@ lem close_RawVec_full_borrow<T, A>(k: lifetime_t, t: thread_id_t, l: *RawVec<T, 
     close RawVec_full_borrow(k, t, l, alloc_id, ptr, capacity);
 }
 
-pred<T, A> <RawVec<T, A>>.own(t, self_) = RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
+fix all_eq_rv<t>(xs: list<t>, v: t) -> bool {
+    match xs {
+        nil => true,
+        cons(h, tl) => h == v && all_eq_rv(tl, v)
+    }
+}
+
+lem all_eq_rv_repeat<t>(n: nat, v: t)
+    req true;
+    ens all_eq_rv(repeat(n, v), v) == true;
+{
+    match n {
+        zero => {}
+        succ(n0) => { all_eq_rv_repeat(n0, v); }
+    }
+}
+
+lem all_eq_rv_take<t>(xs: list<t>, v: t, k: i32)
+    req all_eq_rv(xs, v) == true &*& 0 <= k;
+    ens all_eq_rv(take(k, xs), v) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, tl) => { if k > 0 { all_eq_rv_take(tl, v, k - 1); } }
+    }
+}
+
+lem all_eq_rv_lists_eq<t>(xs: list<t>, ys: list<t>, v: t)
+    req all_eq_rv(xs, v) == true &*& all_eq_rv(ys, v) == true &*& length(xs) == length(ys);
+    ens xs == ys;
+{
+    match xs {
+        nil => { match ys { nil => {} cons(yh, yt) => {} } }
+        cons(xh, xt) => { match ys { nil => {} cons(yh, yt) => { all_eq_rv_lists_eq(xt, yt, v); } } }
+    }
+}
+
+pred buf_mem<T>(k: lifetime_t, ptr: *T, cap: usize, slots: list<option<T>>) =
+    0 <= cap &*& cap <= usize::MAX &*&
+    pointer_within_limits(ptr) == true &*&
+    ptr as usize % std::mem::align_of::<T>() == 0 &*&
+    if std::mem::size_of::<T>() == 0 {
+        length(slots) == cap &*&
+        all_eq_rv(slots, of_u8s_::<T>(nil)) == true
+    } else {
+        array_at_lft_::<T>(k, ptr, cap, slots)
+    };
+
+lem buf_mem_inv<T>()
+    req buf_mem::<T>(?k, ?ptr, ?cap, ?slots);
+    ens buf_mem::<T>(k, ptr, cap, slots) &*&
+        0 <= cap &*& cap <= usize::MAX &*&
+        length(slots) == cap &*&
+        cap * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(ptr) == true &*&
+        pointer_within_limits(ptr + cap) == true &*&
+        ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        (std::mem::size_of::<T>() != 0 || all_eq_rv(slots, of_u8s_::<T>(nil)) == true);
+{
+    open buf_mem::<T>(k, ptr, cap, slots);
+    if std::mem::size_of::<T>() != 0 {
+        array_at_lft__inv();
+    }
+    close buf_mem::<T>(k, ptr, cap, slots);
+}
+
+lem buf_mem_to_u8s<T>(ptr: *T, cap: usize)
+    req buf_mem::<T>(?k, ptr, cap, ?slots);
+    ens array_at_lft_::<u8>(k, ptr as *u8, cap * std::mem::size_of::<T>(), ?bs) &*&
+        pointer_within_limits(ptr) == true &*&
+        ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        (if std::mem::size_of::<T>() == 0 {
+            bs == nil && length(slots) == cap && all_eq_rv(slots, of_u8s_::<T>(nil)) == true
+        } else {
+            vals__of_u8s_::<T>(bs, cap) == slots
+        });
+{
+    open buf_mem::<T>(k, ptr, cap, slots);
+    if std::mem::size_of::<T>() == 0 {
+        close array_at_lft_::<u8>(k, ptr as *u8, 0, nil);
+    } else {
+        array_at_lft__to_u8s_at_lft_::<T>(ptr, cap);
+    }
+}
+
+lem u8s_to_buf_mem<T>(ptr: *T, cap: usize)
+    req array_at_lft_::<u8>(?k, ptr as *u8, cap * std::mem::size_of::<T>(), ?bs) &*&
+        ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= cap &*& cap <= usize::MAX;
+    ens buf_mem::<T>(k, ptr, cap, ?slots) &*&
+        (if std::mem::size_of::<T>() == 0 {
+            slots == repeat(nat_of_int(cap), of_u8s_::<T>(nil)) &&
+            all_eq_rv(slots, of_u8s_::<T>(nil)) == true
+        } else {
+            slots == vals__of_u8s_::<T>(bs, cap)
+        });
+{
+    array_at_lft__inv();
+    if std::mem::size_of::<T>() == 0 {
+        open array_at_lft_::<u8>(k, ptr as *u8, 0, bs);
+        let n = nat_of_int(cap);
+        all_eq_rv_repeat(n, of_u8s_::<T>(nil));
+        length_repeat(n, of_u8s_::<T>(nil));
+        close buf_mem::<T>(k, ptr, cap, repeat(n, of_u8s_::<T>(nil)));
+    } else {
+        u8s_at_lft__to_array_at_lft_::<T>(ptr, cap);
+        close buf_mem::<T>(k, ptr, cap, vals__of_u8s_::<T>(bs, cap));
+    }
+}
+
+pred<T, A> <RawVec<T, A>>.own(t, self_) = RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& buf_mem(alloc_id.lft, ptr, capacity, _);
 
 lem RawVec_mono<T0, T1, A0, A1>(t: thread_id_t, v: RawVec<T0, A0>)
     req RawVec::<T0, A0>(t, v, ?alloc_id, ?ptr, ?capacity) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
@@ -983,9 +1093,10 @@ lem RawVec_own_mono<T0, T1, A0, A1>()
 {
     open RawVec_own::<T0, A0>(t, v);
     assert RawVec::<T0, A0>(t, v, ?alloc_id, ?ptr, ?capacity);
-    array_at_lft__to_u8s_at_lft_::<T0>(ptr, capacity);
+    buf_mem_inv::<T0>();
+    buf_mem_to_u8s::<T0>(ptr, capacity);
     RawVec_mono::<T0, T1, A0, A1>(t, v);
-    u8s_at_lft__to_array_at_lft_::<T1>(ptr as *T1, capacity);
+    u8s_to_buf_mem::<T1>(ptr as *T1, capacity);
     close RawVec_own::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) });
 }
 
@@ -1034,7 +1145,7 @@ lem RawVec_inv2<T, A>()
 }
 
 lem RawVec_to_own<T, A>(self_: RawVec<T, A>)
-    req RawVec(?t, self_, ?alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
+    req RawVec(?t, self_, ?alloc_id, ?ptr, ?capacity) &*& buf_mem(alloc_id.lft, ptr, capacity, _);
     ens <RawVec<T, A>>.own(t, self_);
 {
     close <RawVec<T, A>>.own(t, self_);
@@ -1042,7 +1153,7 @@ lem RawVec_to_own<T, A>(self_: RawVec<T, A>)
 
 lem open_RawVec_own<T, A>(self_: RawVec<T, A>)
     req <RawVec<T, A>>.own(?t, self_);
-    ens RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
+    ens RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& buf_mem(alloc_id.lft, ptr, capacity, _);
 {
     open <RawVec<T, A>>.own(t, self_);
 }
@@ -1316,7 +1427,7 @@ lem RawVec_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *RawVec<T, A>)
                 Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
                 alloc_block_in(alloc_id, ptr as *u8, allocLayout)
             } &*&
-            array_at_lft_(alloc_id.lft, ptr, capacity, _);
+            buf_mem(alloc_id.lft, ptr, capacity, _);
         produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).inner.alloc, alloc_id), RawVecInner_frac_borrow_content(&(*l).inner, Layout::new::<T>(), ptr as *u8, capacity)), klong, RawVec_full_borrow_content(t, l))() {
             open Ctx();
             open sep(std::alloc::Allocator_full_borrow_content_(t, &(*l).inner.alloc, alloc_id), RawVecInner_frac_borrow_content(&(*l).inner, Layout::new::<T>(), ptr as *u8, capacity))();
@@ -1498,7 +1609,7 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
     /*@
     ens thread_token(t) &*&
         RawVec(t, result, alloc_id, ?ptr, ?capacity_) &*&
-        array_at_lft_(alloc_id.lft, ptr, capacity_, _) &*&
+        buf_mem(alloc_id.lft, ptr, capacity_, _) &*&
         capacity <= capacity_;
     @*/
     /*@
@@ -1515,7 +1626,8 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
             _marker: PhantomData,
         };
         //@ close RawVec(t, r, alloc_id, ?ptr, ?capacity_);
-        //@ u8s_at_lft__to_array_at_lft_(ptr, capacity_);
+        //@ RawVec_inv::<T, A>();
+        //@ u8s_to_buf_mem::<T>(ptr, capacity_);
         r
     }
 
@@ -1528,13 +1640,13 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?self0 &*&
         RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*&
-        array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
+        buf_mem(alloc_id.lft, ptr0, capacity0, ?vs0);
     @*/
     /*@
     ens thread_token(t) &*&
         *self |-> ?self1 &*&
         RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*&
-        array_at_lft_(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
+        buf_mem(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
         take(capacity0, vs1) == vs0 &*&
         capacity0 < capacity1 &*&
         std::mem::size_of::<T>() != 0;
@@ -1552,7 +1664,7 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         //@ open_points_to(self);
         //@ close_points_to(&(*self).inner);
         //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
-        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+        //@ buf_mem_to_u8s::<T>(ptr0, capacity0);
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs0);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         unsafe { self.inner.grow_one(T::LAYOUT) }
@@ -1560,9 +1672,10 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         //@ close_points_to(self);
         //@ assert *self |-> ?self1;
         //@ close RawVec(t, self1, alloc_id, ?ptr1, ?capacity1);
+        //@ RawVec_inv::<T, A>();
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs1);
         //@ array_at_lft__inv();
-        //@ u8s_at_lft__to_array_at_lft_(ptr1, capacity1);
+        //@ u8s_to_buf_mem::<T>(ptr1, capacity1);
         //@ vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
     }
 }
@@ -1576,7 +1689,7 @@ impl<T, A: Allocator> RawVec<T, A> {
     #[inline]
     pub(crate) const fn new_in(alloc: A) -> Self
     //@ req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id);
-    //@ ens thread_token(t) &*& RawVec::<T, A>(t, result, alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
+    //@ ens thread_token(t) &*& RawVec::<T, A>(t, result, alloc_id, ?ptr, ?capacity) &*& buf_mem(alloc_id.lft, ptr, capacity, _);
     /*@
     safety_proof {
         std::alloc::open_Allocator_own(alloc);
@@ -1593,7 +1706,8 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>());
         let r = Self { inner: RawVecInner::new_in(alloc, Alignment::of::<T>()), _marker: PhantomData };
         //@ close RawVec::<T, A>(t, r, alloc_id, ?ptr, ?capacity);
-        //@ u8s_at_lft__to_array_at_lft_(ptr, capacity);
+        //@ RawVec_inv::<T, A>();
+        //@ u8s_to_buf_mem::<T>(ptr, capacity);
         r
     }
 
@@ -1941,13 +2055,13 @@ impl<T, A: Allocator> RawVec<T, A> {
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?self0 &*&
         RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*&
-        array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
+        buf_mem(alloc_id.lft, ptr0, capacity0, ?vs0);
     @*/
     /*@
     ens thread_token(t) &*&
         *self |-> ?self1 &*&
         RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*&
-        array_at_lft_(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
+        buf_mem(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
         take(capacity0, vs1) == vs0 &*&
         capacity0 <= capacity1 &*&
         (len > capacity0 || len + additional <= capacity1);
@@ -1965,7 +2079,7 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ open_points_to(self);
         //@ close_points_to(&(*self).inner);
         //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
-        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+        //@ buf_mem_to_u8s::<T>(ptr0, capacity0);
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs0);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         unsafe { self.inner.reserve(len, additional, T::LAYOUT) }
@@ -1973,10 +2087,11 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ close_points_to(self);
         //@ assert *self |-> ?self1;
         //@ close RawVec(t, self1, alloc_id, ?ptr1, ?capacity1);
+        //@ RawVec_inv::<T, A>();
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs1);
         //@ array_at_lft__inv();
-        //@ u8s_at_lft__to_array_at_lft_(ptr1, capacity1);
-        //@ vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
+        //@ u8s_to_buf_mem::<T>(ptr1, capacity1);
+        //@ if std::mem::size_of::<T>() == 0 { assert buf_mem(_, _, _, ?vs1_z); all_eq_rv_take(vs1_z, of_u8s_::<T>(nil), capacity0); length_take(capacity0, vs1_z); all_eq_rv_lists_eq(take(capacity0, vs1_z), vs0, of_u8s_::<T>(nil)); } else { vals__of_u8s__take::<T>(capacity0, bs1, capacity1); }
     }
 
     /// The same as `reserve`, but returns on errors instead of panicking or aborting.
@@ -1988,19 +2103,19 @@ impl<T, A: Allocator> RawVec<T, A> {
     /*@
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?self0 &*&
-        RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*& array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
+        RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*& buf_mem(alloc_id.lft, ptr0, capacity0, ?vs0);
     @*/
     /*@
     ens thread_token(t) &*&
         *self |-> ?self1 &*&
         match result {
             Result::Ok(u) =>
-                RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*& array_at_lft_(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
+                RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*& buf_mem(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
                 take(capacity0, vs1) == vs0 &*&
                 capacity0 <= capacity1 &*&
                 (len > capacity0 || len + additional <= capacity1),
             Result::Err(e) =>
-                RawVec(t, self1, alloc_id, ptr0, capacity0) &*& array_at_lft_(alloc_id.lft, ptr0, capacity0, vs0) &*&
+                RawVec(t, self1, alloc_id, ptr0, capacity0) &*& buf_mem(alloc_id.lft, ptr0, capacity0, vs0) &*&
                 <collections::TryReserveError>.own(t, e)
         };
     @*/
@@ -2025,7 +2140,7 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ open_points_to(self);
         //@ close_points_to(&(*self).inner);
         //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
-        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+        //@ buf_mem_to_u8s::<T>(ptr0, capacity0);
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs0);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         let r = unsafe { self.inner.try_reserve(len, additional, T::LAYOUT) };
@@ -2036,14 +2151,27 @@ impl<T, A: Allocator> RawVec<T, A> {
         match r {
             Result::Ok(u) => {
                 close RawVec(t, self1, alloc_id, ?ptr1, ?capacity1);
+                RawVec_inv::<T, A>();
                 assert array_at_lft_::<u8>(_, _, _, ?bs1);
                 array_at_lft__inv();
-                u8s_at_lft__to_array_at_lft_(ptr1, capacity1);
-                vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
+                u8s_to_buf_mem::<T>(ptr1, capacity1);
+                if std::mem::size_of::<T>() == 0 {
+                    assert buf_mem(_, _, _, ?vs1_z);
+                    all_eq_rv_take(vs1_z, of_u8s_::<T>(nil), capacity0);
+                    length_take(capacity0, vs1_z);
+                    all_eq_rv_lists_eq(take(capacity0, vs1_z), vs0, of_u8s_::<T>(nil));
+                } else {
+                    vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
+                }
             }
             Result::Err(e) => {
                 close RawVec(t, self1, alloc_id, ptr0, capacity0);
-                u8s_at_lft__to_array_at_lft_(ptr0, capacity0);
+                RawVec_inv::<T, A>();
+                u8s_to_buf_mem::<T>(ptr0, capacity0);
+                if std::mem::size_of::<T>() == 0 {
+                    assert buf_mem(_, _, _, ?vs0_z);
+                    all_eq_rv_lists_eq(vs0_z, vs0, of_u8s_::<T>(nil));
+                }
             }
         }
         @*/
@@ -2073,13 +2201,13 @@ impl<T, A: Allocator> RawVec<T, A> {
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?self0 &*&
         RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*&
-        array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
+        buf_mem(alloc_id.lft, ptr0, capacity0, ?vs0);
     @*/
     /*@
     ens thread_token(t) &*&
         *self |-> ?self1 &*&
         RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*&
-        array_at_lft_(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
+        buf_mem(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
         take(capacity0, vs1) == vs0 &*&
         capacity0 <= capacity1 &*&
         (len > capacity0 || len + additional <= capacity1);
@@ -2097,7 +2225,7 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ open_points_to(self);
         //@ close_points_to(&(*self).inner);
         //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
-        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+        //@ buf_mem_to_u8s::<T>(ptr0, capacity0);
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs0);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         unsafe { self.inner.reserve_exact(len, additional, T::LAYOUT) }
@@ -2105,10 +2233,11 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ close_points_to(self);
         //@ assert *self |-> ?self1;
         //@ close RawVec(t, self1, alloc_id, ?ptr1, ?capacity1);
+        //@ RawVec_inv::<T, A>();
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs1);
         //@ array_at_lft__inv();
-        //@ u8s_at_lft__to_array_at_lft_(ptr1, capacity1);
-        //@ vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
+        //@ u8s_to_buf_mem::<T>(ptr1, capacity1);
+        //@ if std::mem::size_of::<T>() == 0 { assert buf_mem(_, _, _, ?vs1_z); all_eq_rv_take(vs1_z, of_u8s_::<T>(nil), capacity0); length_take(capacity0, vs1_z); all_eq_rv_lists_eq(take(capacity0, vs1_z), vs0, of_u8s_::<T>(nil)); } else { vals__of_u8s__take::<T>(capacity0, bs1, capacity1); }
     }
 
     /// The same as `reserve_exact`, but returns on errors instead of panicking or aborting.
@@ -2120,19 +2249,19 @@ impl<T, A: Allocator> RawVec<T, A> {
     /*@
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?self0 &*&
-        RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*& array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
+        RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*& buf_mem(alloc_id.lft, ptr0, capacity0, ?vs0);
     @*/
     /*@
     ens thread_token(t) &*&
         *self |-> ?self1 &*&
         match result {
             Result::Ok(u) =>
-                RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*& array_at_lft_(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
+                RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*& buf_mem(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
                 take(capacity0, vs1) == vs0 &*&
                 capacity0 <= capacity1 &*&
                 (len > capacity0 || len + additional <= capacity1),
             Result::Err(e) =>
-                RawVec(t, self1, alloc_id, ptr0, capacity0) &*& array_at_lft_(alloc_id.lft, ptr0, capacity0, vs0) &*&
+                RawVec(t, self1, alloc_id, ptr0, capacity0) &*& buf_mem(alloc_id.lft, ptr0, capacity0, vs0) &*&
                 <collections::TryReserveError>.own(t, e)
         };
     @*/
@@ -2157,7 +2286,7 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ open_points_to(self);
         //@ close_points_to(&(*self).inner);
         //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
-        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+        //@ buf_mem_to_u8s::<T>(ptr0, capacity0);
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs0);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         let r = unsafe { self.inner.try_reserve_exact(len, additional, T::LAYOUT) };
@@ -2168,14 +2297,27 @@ impl<T, A: Allocator> RawVec<T, A> {
         match r {
             Result::Ok(u) => {
                 close RawVec(t, self1, alloc_id, ?ptr1, ?capacity1);
+                RawVec_inv::<T, A>();
                 assert array_at_lft_::<u8>(_, _, _, ?bs1);
                 array_at_lft__inv();
-                u8s_at_lft__to_array_at_lft_(ptr1, capacity1);
-                vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
+                u8s_to_buf_mem::<T>(ptr1, capacity1);
+                if std::mem::size_of::<T>() == 0 {
+                    assert buf_mem(_, _, _, ?vs1_z);
+                    all_eq_rv_take(vs1_z, of_u8s_::<T>(nil), capacity0);
+                    length_take(capacity0, vs1_z);
+                    all_eq_rv_lists_eq(take(capacity0, vs1_z), vs0, of_u8s_::<T>(nil));
+                } else {
+                    vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
+                }
             }
             Result::Err(e) => {
                 close RawVec(t, self1, alloc_id, ptr0, capacity0);
-                u8s_at_lft__to_array_at_lft_(ptr0, capacity0);
+                RawVec_inv::<T, A>();
+                u8s_to_buf_mem::<T>(ptr0, capacity0);
+                if std::mem::size_of::<T>() == 0 {
+                    assert buf_mem(_, _, _, ?vs0_z);
+                    all_eq_rv_lists_eq(vs0_z, vs0, of_u8s_::<T>(nil));
+                }
             }
         }
         @*/
@@ -2199,13 +2341,13 @@ impl<T, A: Allocator> RawVec<T, A> {
     req thread_token(?t) &*& t == currentThread &*&
         *self |-> ?self0 &*&
         RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*&
-        array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
+        buf_mem(alloc_id.lft, ptr0, capacity0, ?vs0);
     @*/
     /*@
     ens thread_token(t) &*&
         *self |-> ?self1 &*&
         RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*&
-        array_at_lft_(alloc_id.lft, ptr1, capacity1, take(capacity1, vs0)) &*&
+        buf_mem(alloc_id.lft, ptr1, capacity1, take(capacity1, vs0)) &*&
         cap <= capacity0 &*&
         cap <= capacity1 &*&
         capacity1 == if std::mem::size_of::<T>() == 0 { usize::MAX } else { cap };
@@ -2223,15 +2365,16 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ open_points_to(self);
         //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
         //@ RawVecInner_inv2();
-        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+        //@ buf_mem_to_u8s::<T>(ptr0, capacity0);
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs);
         //@ array_at_lft__inv();
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         let r = unsafe { self.inner.shrink_to_fit(cap, T::LAYOUT) };
         //@ close_points_to(self);
         //@ close RawVec(t, *self, alloc_id, ?ptr1, ?capacity1);
-        //@ u8s_at_lft__to_array_at_lft_(ptr1, capacity1);
-        //@ vals__of_u8s__take::<T>(capacity1, bs, capacity0);
+        //@ RawVec_inv::<T, A>();
+        //@ u8s_to_buf_mem::<T>(ptr1, capacity1);
+        //@ if std::mem::size_of::<T>() == 0 { assert buf_mem(_, _, _, ?vs1_z); all_eq_rv_take(vs0, of_u8s_::<T>(nil), capacity1); length_take(capacity1, vs0); all_eq_rv_lists_eq(vs1_z, take(capacity1, vs0), of_u8s_::<T>(nil)); } else { vals__of_u8s__take::<T>(capacity1, bs, capacity0); }
         r
     }
 
@@ -2262,7 +2405,7 @@ const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop
         //@ open <RawVec<T, A>>.full_borrow_content(t, self)();
         //@ open <RawVec<T, A>>.own(t, *self);
         //@ open RawVec(t, *self, ?alloc_id, ?ptr, ?capacity);
-        //@ array_at_lft__to_u8s_at_lft_(ptr, capacity);
+        //@ buf_mem_to_u8s::<T>(ptr, capacity);
         //@ size_align::<T>();
         // SAFETY: We are in a Drop impl, self.inner will not be used again.
         unsafe { self.inner.deallocate(T::LAYOUT) }

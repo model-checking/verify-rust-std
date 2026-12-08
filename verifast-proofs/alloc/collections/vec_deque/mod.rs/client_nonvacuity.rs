@@ -605,8 +605,8 @@ ens thread_token(t) &*&
     // 2. buffer_write, buffer_read, buffer_range, copy, copy_nonoverlapping, wrap_copy, copy_slice
     //    (exercised on the real buffer before pushing elements so ring_slots_valid(..., 0, nil) stays trivial)
     //@ open ring_buf(aid.lft, t, ptr, cap, head, 0, nil);
-    //@ assert array_at_lft_(aid.lft, ptr, cap, ?slots0);
-    //@ array_at_lft__inv();
+    //@ assert raw_vec::buf_mem(aid.lft, ptr, cap, ?slots0);
+    //@ raw_vec::buf_mem_inv();
     //@ let k1 = begin_lifetime();
     //@ share_VecDeque(k1, &dq);
     let cap_val = {
@@ -627,9 +627,17 @@ ens thread_token(t) &*&
         // copy (len 0 valid for any cap)
         dq.copy(WrappedIndex::zero(), WrappedIndex::zero(), 0);
         //@ open copy_result_p(_, _, _, _, _);
-        // copy_nonoverlapping (len 0 valid for any cap)
-        dq.copy_nonoverlapping(WrappedIndex::zero(), WrappedIndex::zero(), 0);
-        //@ open copy_result_p(_, _, _, _, _);
+        // copy_nonoverlapping: non-zero count!
+        // - For ZST: overlapping non-zero copy (dst == src == 0, len == 2)
+        // - For non-ZST: disjoint non-zero copy of maybe-uninit slot (src == 1, dst == 0, len == 1)
+        if core::mem::size_of::<T>() == 0 {
+            dq.copy_nonoverlapping(WrappedIndex::zero(), WrappedIndex::zero(), 2);
+            //@ open copy_result_p(_, _, _, _, _);
+        } else {
+            let w1 = WrappedIndex::zero().add(1);
+            dq.copy_nonoverlapping(WrappedIndex::zero(), w1, 1);
+            //@ open copy_result_p(_, _, _, _, _);
+        }
         // wrap_copy (len 0 valid for any cap)
         //@ close wrap_copy_keep(k1, 0, 0);
         /*@ if std::mem::size_of::<T>() != 0 {
@@ -642,10 +650,10 @@ ens thread_token(t) &*&
 
         // buffer_write + buffer_read on slot 0 (cap >= 4)
         let w0 = WrappedIndex::zero();
-        //@ array_at_lft__extract_slot(aid.lft, ptr, cap, 0);
+        //@ buf_mem_extract_slot(aid.lft, ptr, cap, 0);
         let _bw_ref = dq.buffer_write(w0, v2);
         let v2_back = dq.buffer_read(w0);
-        //@ array_at_lft__replace_slot(aid.lft, ptr, cap, 0);
+        //@ buf_mem_replace_slot(aid.lft, ptr, cap, 0);
         drop(v2_back);
     }
     //@ end_lifetime(k1);
@@ -660,8 +668,8 @@ ens thread_token(t) &*&
     //@ open ring_buf(aid.lft, t, ptr, cap, head, 2, ?elems2);
 
     // 4. handle_capacity_increase (old_capacity == cap, preserving ring_slots_valid)
-    //@ assert array_at_lft_(aid.lft, ptr, cap, ?slots_hci);
-    //@ array_at_lft__inv();
+    //@ assert raw_vec::buf_mem(aid.lft, ptr, cap, ?slots_hci);
+    //@ raw_vec::buf_mem_inv();
     //@ take_length(slots_hci);
     //@ close exists::<list<T>>(elems2);
     unsafe {
@@ -670,8 +678,8 @@ ens thread_token(t) &*&
 
     // 5. abort_shrink (target_cap == cap, head <= target_cap - dlen or wrapped)
     //@ VecDeque_inv2();
-    //@ assert *(&dq) |-> ?dq_as &*& VecDeque_(t, dq_as, aid, ptr, cap, ?head_as, 2) &*& array_at_lft_(aid.lft, ptr, cap, ?slots_as);
-    //@ array_at_lft__inv();
+    //@ assert *(&dq) |-> ?dq_as &*& VecDeque_(t, dq_as, aid, ptr, cap, ?head_as, 2) &*& raw_vec::buf_mem(aid.lft, ptr, cap, ?slots_as);
+    //@ raw_vec::buf_mem_inv();
     //@ take_length(slots_as);
     //@ close exists::<list<T>>(elems2);
     unsafe {
@@ -683,7 +691,7 @@ ens thread_token(t) &*&
         };
         dq.abort_shrink(cur_h, cap_val);
     }
-    //@ assert *(&dq) |-> ?dq_after &*& VecDeque_(t, dq_after, aid, ptr, cap, ?head_after, 2) &*& array_at_lft_(aid.lft, ptr, cap, ?slots_after);
+    //@ assert *(&dq) |-> ?dq_after &*& VecDeque_(t, dq_after, aid, ptr, cap, ?head_after, 2) &*& raw_vec::buf_mem(aid.lft, ptr, cap, ?slots_after);
     //@ close ring_buf(aid.lft, t, ptr, cap, head_after, 2, elems2);
 
     // 6. rotate_left_inner & rotate_right_inner (k = 1 <= len / 2 = 1)
@@ -706,12 +714,9 @@ ens thread_token(t) &*&
     let ptr_empty = core::ptr::NonNull::<T>::without_provenance(align_nz).as_ptr();
     //@ size_align::<T>();
     //@ div_rem_nonneg_unique(std::mem::align_of::<T>(), std::mem::align_of::<T>(), 1, 0);
-    //@ close array_at_lft_::<T>(aid2.lft, ptr_empty, 0, nil);
     //@ close array_at_lft::<T>(aid2.lft, ptr_empty + 0, 0, nil);
-    /*@ if std::mem::size_of::<T>() == 0 {
-        close array_at_lft_::<u8>(aid2.lft, (ptr_empty + 0) as *u8, 0, nil);
-        u8s_at_lft__to_array_at_lft_::<T>(ptr_empty + 0, usize::MAX);
-    } else {
+    /*@ if std::mem::size_of::<T>() != 0 {
+        close array_at_lft_::<T>(aid2.lft, ptr_empty, 0, nil);
         close array_at_lft_::<T>(aid2.lft, ptr_empty + 0, 0, nil);
     } @*/
     //@ close foreach(nil, own::<T>(t));
@@ -720,4 +725,64 @@ ens thread_token(t) &*&
     };
     //@ close collections::vec_deque::VecDeque_own::<T, A>(t, dq2);
     drop(dq2);
+}
+
+#[allow(unused_variables, unused_mut, unused_assignments, dead_code)]
+pub(crate) unsafe fn client_from_contiguous_raw_parts_nonzero<T, A: Allocator>(mut alloc: A)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    <A>.own(t, alloc);
+@*/
+/*@
+ens thread_token(t);
+@*/
+{
+    let sz = core::mem::size_of::<T>();
+    let al = core::mem::align_of::<T>();
+    //@ size_align::<T>();
+    //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
+    if sz != 0 && al <= (isize::MAX as usize) && sz <= ((isize::MAX as usize) - al) / 4 {
+        //@ div_rem_nonneg(isize::MAX, al);
+        //@ div_rem_nonneg(isize::MAX - al, 4);
+        let total = 4 * sz;
+        //@ assert total <= isize::MAX - isize::MAX % al;
+        let layout = unsafe { core::alloc::Layout::from_size_align_unchecked(total, al) };
+        //@ assert <A>.own(t, ?alloc0);
+        //@ std::alloc::open_Allocator_own(alloc0);
+        //@ assert std::alloc::Allocator(t, alloc0, ?aid);
+        //@ std::alloc::Layout_repeat_size_aligned_intro(std::alloc::Layout::new::<T>(), 4);
+        let alloc_res;
+        //@ let alloc_ref = precreate_ref(&alloc);
+        //@ let k = begin_lifetime();
+        {
+            //@ let_lft 'a = k;
+            //@ std::alloc::init_ref_Allocator_at_lifetime::<'a, A>(alloc_ref);
+            alloc_res = alloc.allocate/*@::<A, 'a>@*/(layout);
+            //@ leak std::alloc::Allocator(_, _, _);
+        }
+        //@ end_lifetime(k);
+        //@ std::alloc::end_ref_Allocator_at_lifetime::<A>();
+        match alloc_res {
+            Ok(nn_slice) => {
+                let ptr_u8 = nn_slice.cast::<u8>().as_ptr();
+                let ptr_t = ptr_u8 as *mut T;
+                //@ std::alloc::alloc_block_in_aligned(ptr_u8);
+                //@ u8s_at_lft__to_array_at_lft_::<T>(ptr_t, 4);
+                //@ close array_at_lft_::<T>(aid.lft, ptr_t, 0, nil);
+                //@ close array_at_lft::<T>(aid.lft, ptr_t + 0, 0, nil);
+                //@ close foreach(nil, own::<T>(t));
+                let dq: VecDeque<T, A> = unsafe {
+                    VecDeque::from_contiguous_raw_parts_in(ptr_t, 0..0, 4, alloc)
+                };
+                //@ close collections::vec_deque::VecDeque_own::<T, A>(t, dq);
+                drop(dq);
+            }
+            Err(_) => {
+                //@ std::alloc::Allocator_to_own(alloc);
+                drop(alloc);
+            }
+        }
+    } else {
+        drop(alloc);
+    }
 }

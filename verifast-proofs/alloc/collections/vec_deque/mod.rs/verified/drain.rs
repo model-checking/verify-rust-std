@@ -71,9 +71,8 @@ lem drain_ring_split3<T>(slots: list<option<T>>, cap: usize, head0: usize, drain
 }
 
 lem drain_pop_front_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0: usize, drain_start: usize, drain_len: usize, tail_len: usize, idx: usize, rem: usize, slots0: list<option<T>>, head_elems: list<T>, tail_elems: list<T>, rem_elems: list<T>)
-    req array_at_lft_::<T>(k, ptr, wi, take(wi, slots0)) &*&
+    req buf_mem_hole::<T>(k, ptr, cap, wi, take(wi, slots0), drop(wi + 1, slots0)) &*&
         points_to_at_lft_(k, ptr + wi, ?v_uninit) &*&
-        array_at_lft_::<T>(k, ptr + wi + 1, cap - wi - 1, drop(wi + 1, slots0)) &*&
         0 <= head0 &*& head0 < cap &*& 0 <= wi &*& wi < cap &*&
         0 <= drain_start &*& drain_start <= idx &*& 0 < rem &*&
         idx + rem <= drain_start + drain_len &*& drain_start + drain_len + tail_len <= cap &*&
@@ -86,7 +85,7 @@ lem drain_pop_front_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0
         ring_slots_valid::<T>(slots0, cap, head0, drain_start, head_elems) == true &*&
         ring_slots_valid::<T>(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems) == true &*&
         ring_slots_valid::<T>(slots0, cap, wrap_add_val(head0, idx, cap), rem, rem_elems) == true;
-    ens array_at_lft_::<T>(k, ptr, cap, ?slots1) &*&
+    ens raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1) &*&
         length(slots1) == cap &*&
         ring_slots_valid::<T>(slots1, cap, head0, drain_start, head_elems) == true &*&
         ring_slots_valid::<T>(slots1, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems) == true &*&
@@ -94,9 +93,10 @@ lem drain_pop_front_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0
 {
     if std::mem::size_of::<T>() == 0 {
         let z = of_u8s_::<T>(nil);
-        array_at_lft__replace_slot(k, ptr, cap, wi);
-        assert array_at_lft_::<T>(k, ptr, cap, ?slots1);
-        zst_array_at_lft__all_eq(k, ptr, cap);
+        buf_mem_replace_slot(k, ptr, cap, wi);
+        assert raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1);
+        raw_vec::buf_mem_inv();
+        all_eq_rv_to_all_eq(slots1, z);
         ring_valid_to_all_eq_elems(slots0, cap, head0, drain_start, head_elems, z);
         ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
         ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, idx, cap), rem, rem_elems, z);
@@ -122,8 +122,8 @@ lem drain_pop_front_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0
         append_take_drop_eq(slots0, wi);
         length_take_exact(wi, slots0);
         length_drop_exact(wi + 1, slots0);
-        array_at_lft__replace_slot(k, ptr, cap, wi);
-        assert array_at_lft_::<T>(k, ptr, cap, ?slots1);
+        buf_mem_replace_slot(k, ptr, cap, wi);
+        assert raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1);
         ring_slice_replace_disjoint(take(wi, slots0), some(nth(0, rem_elems)), v_uninit, drop(wi + 1, slots0), cap, wi, head0, drain_start);
         ring_slice_replace_disjoint(take(wi, slots0), some(nth(0, rem_elems)), v_uninit, drop(wi + 1, slots0), cap, wi, tail_start, tail_len);
         ring_slice_replace_disjoint(take(wi, slots0), some(nth(0, rem_elems)), v_uninit, drop(wi + 1, slots0), cap, wi, wrap_idx_val(wi + 1, cap), rem - 1);
@@ -134,9 +134,8 @@ lem drain_pop_front_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0
 }
 
 lem drain_pop_back_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0: usize, drain_start: usize, drain_len: usize, tail_len: usize, idx: usize, rem: usize, slots0: list<option<T>>, head_elems: list<T>, tail_elems: list<T>, rem_elems: list<T>)
-    req array_at_lft_::<T>(k, ptr, wi, take(wi, slots0)) &*&
+    req buf_mem_hole::<T>(k, ptr, cap, wi, take(wi, slots0), drop(wi + 1, slots0)) &*&
         points_to_at_lft_(k, ptr + wi, ?v_uninit) &*&
-        array_at_lft_::<T>(k, ptr + wi + 1, cap - wi - 1, drop(wi + 1, slots0)) &*&
         0 <= head0 &*& head0 < cap &*& 0 <= wi &*& wi < cap &*&
         0 <= drain_start &*& drain_start <= idx &*& 0 < rem &*&
         idx + rem <= drain_start + drain_len &*& drain_start + drain_len + tail_len <= cap &*&
@@ -149,7 +148,7 @@ lem drain_pop_back_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0:
         ring_slots_valid::<T>(slots0, cap, head0, drain_start, head_elems) == true &*&
         ring_slots_valid::<T>(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems) == true &*&
         ring_slots_valid::<T>(slots0, cap, wrap_add_val(head0, idx, cap), rem, rem_elems) == true;
-    ens array_at_lft_::<T>(k, ptr, cap, ?slots1) &*&
+    ens raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1) &*&
         length(slots1) == cap &*&
         ring_slots_valid::<T>(slots1, cap, head0, drain_start, head_elems) == true &*&
         ring_slots_valid::<T>(slots1, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems) == true &*&
@@ -157,9 +156,10 @@ lem drain_pop_back_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0:
 {
     if std::mem::size_of::<T>() == 0 {
         let z = of_u8s_::<T>(nil);
-        array_at_lft__replace_slot(k, ptr, cap, wi);
-        assert array_at_lft_::<T>(k, ptr, cap, ?slots1);
-        zst_array_at_lft__all_eq(k, ptr, cap);
+        buf_mem_replace_slot(k, ptr, cap, wi);
+        assert raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1);
+        raw_vec::buf_mem_inv();
+        all_eq_rv_to_all_eq(slots1, z);
         ring_valid_to_all_eq_elems(slots0, cap, head0, drain_start, head_elems, z);
         ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
         ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, idx, cap), rem, rem_elems, z);
@@ -186,8 +186,8 @@ lem drain_pop_back_slot<T>(k: lifetime_t, ptr: *T, cap: usize, wi: usize, head0:
         append_take_drop_eq(slots0, wi);
         length_take_exact(wi, slots0);
         length_drop_exact(wi + 1, slots0);
-        array_at_lft__replace_slot(k, ptr, cap, wi);
-        assert array_at_lft_::<T>(k, ptr, cap, ?slots1);
+        buf_mem_replace_slot(k, ptr, cap, wi);
+        assert raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1);
         ring_slice_replace_disjoint(take(wi, slots0), some(nth(rem - 1, rem_elems)), v_uninit, drop(wi + 1, slots0), cap, wi, head0, drain_start);
         ring_slice_replace_disjoint(take(wi, slots0), some(nth(rem - 1, rem_elems)), v_uninit, drop(wi + 1, slots0), cap, wi, tail_start, tail_len);
         ring_slice_replace_disjoint(take(wi, slots0), some(nth(rem - 1, rem_elems)), v_uninit, drop(wi + 1, slots0), cap, wi, rem_start, rem - 1);
@@ -243,47 +243,48 @@ lem drain_split_rem_two<T>(slots: list<option<T>>, cap: usize, head0: usize, idx
     }
 }
 
-pred drain_stash_array_<T>(k: lifetime_t, p: *T, n: usize, vs: list<option<T>>) =
-    array_at_lft_::<T>(k, p, n, vs);
+pred drain_range_hole<T>(k: lifetime_t, ptr: *T, cap: usize, start: usize, len: usize, slots0: list<option<T>>) =
+    0 <= cap &*& cap <= usize::MAX &*&
+    ptr as usize % std::mem::align_of::<T>() == 0 &*&
+    if std::mem::size_of::<T>() == 0 {
+        pointer_within_limits(ptr) == true &*&
+        length(slots0) == cap &*&
+        raw_vec::all_eq_rv(slots0, of_u8s_::<T>(nil)) == true
+    } else {
+        array_at_lft_::<T>(k, ptr, start, take(start, slots0)) &*&
+        array_at_lft_::<T>(k, ptr + start + len, cap - start - len, drop(start + len, slots0))
+    };
 
 lem drain_extract_range_for_drop<T>(k: lifetime_t, ptr: *T, cap: usize, start: usize, len: usize, elems: list<T>)
-    req array_at_lft_::<T>(k, ptr, cap, ?slots0) &*&
+    req raw_vec::buf_mem::<T>(k, ptr, cap, ?slots0) &*&
         0 <= start &*& 0 <= len &*& start + len <= cap &*&
         length(slots0) == cap &*& length(elems) == len &*&
         ring_slots_valid::<T>(slots0, cap, start, len, elems) == true;
-    ens array_at_lft_::<T>(k, ptr, start, take(start, slots0)) &*&
-        array_at_lft::<T>(k, ptr + start, len, elems) &*&
-        array_at_lft_::<T>(k, ptr + start + len, cap - start - len, drop(start + len, slots0));
+    ens drain_range_hole::<T>(k, ptr, cap, start, len, slots0) &*&
+        array_at_lft::<T>(k, ptr + start, len, elems);
 {
+    open raw_vec::buf_mem::<T>(k, ptr, cap, slots0);
     if std::mem::size_of::<T>() == 0 {
         let z = of_u8s_::<T>(nil);
-        zst_array_at_lft__all_eq(k, ptr, cap);
-        array_at_lft__split(ptr, start);
-        close drain_stash_array_::<T>(k, ptr, start, take(start, slots0));
-        array_at_lft__split(ptr + start, len);
-        drop_drop_add(slots0, start, len);
-        close drain_stash_array_::<T>(k, ptr + start + len, cap - start - len, drop(start + len, slots0));
+        all_eq_rv_to_all_eq(slots0, z);
         if len > 0 {
             ring_valid_to_all_eq_elems(slots0, cap, start, len, elems, z);
-            all_eq_drop(slots0, z, start);
-            all_eq_take(drop(start, slots0), z, len);
-            all_eq_same(take(len, drop(start, slots0)), map(some, elems), z);
+            all_eq_to_all_eq_rv(map(some, elems), z);
         }
-        array_at_lft__to_array_at_lft(ptr + start, elems);
-        open drain_stash_array_::<T>(k, ptr, start, take(start, slots0));
-        open drain_stash_array_::<T>(k, ptr + start + len, cap - start - len, drop(start + len, slots0));
+        zst_map_some_all_eq_to_array_at_lft::<T>(k, ptr + start, elems);
+        close drain_range_hole::<T>(k, ptr, cap, start, len, slots0);
     } else {
         array_at_lft__split(ptr, start);
         array_at_lft__split(ptr + start, len);
         drop_drop_add(slots0, start, len);
         array_at_lft__to_array_at_lft(ptr + start, elems);
+        close drain_range_hole::<T>(k, ptr, cap, start, len, slots0);
     }
 }
 
 lem drain_restore_after_range_drop<T>(k: lifetime_t, ptr: *T, cap: usize, start: usize, len: usize, head0: usize, drain_start: usize, drain_len: usize, tail_len: usize, slots0: list<option<T>>, head_elems: list<T>, tail_elems: list<T>, rem_after_start: usize, rem_after_len: usize, rem_after_elems: list<T>)
-    req array_at_lft_::<T>(k, ptr, start, take(start, slots0)) &*&
+    req drain_range_hole::<T>(k, ptr, cap, start, len, slots0) &*&
         array_at_lft_::<T>(k, ptr + start, len, ?uninit_seg) &*&
-        array_at_lft_::<T>(k, ptr + start + len, cap - start - len, drop(start + len, slots0)) &*&
         0 <= head0 &*& head0 < cap &*&
         0 <= start &*& 0 <= len &*& start + len <= cap &*&
         0 <= drain_start &*& 0 <= drain_len &*& 0 <= tail_len &*&
@@ -304,27 +305,17 @@ lem drain_restore_after_range_drop<T>(k: lifetime_t, ptr: *T, cap: usize, start:
             in_arc_disjoint(cap, start, len, wrap_idx_val(head0 + drain_start + drain_len, cap), tail_len) == true &&
             in_arc_disjoint(cap, start, len, rem_after_start, rem_after_len) == true
         });
-    ens array_at_lft_::<T>(k, ptr, cap, ?slots1) &*&
+    ens raw_vec::buf_mem::<T>(k, ptr, cap, ?slots1) &*&
         length(slots1) == cap &*&
         (std::mem::size_of::<T>() != 0 || all_eq(slots1, of_u8s_::<T>(nil)) == true) &*&
         ring_slots_valid::<T>(slots1, cap, head0, drain_start, head_elems) == true &*&
         ring_slots_valid::<T>(slots1, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems) == true &*&
         ring_slots_valid::<T>(slots1, cap, rem_after_start, rem_after_len, rem_after_elems) == true;
 {
+    open drain_range_hole::<T>(k, ptr, cap, start, len, slots0);
     if std::mem::size_of::<T>() == 0 {
-        close drain_stash_array_::<T>(k, ptr, start, take(start, slots0));
-        array_at_lft__join(ptr + start);
-        open drain_stash_array_::<T>(k, ptr, start, take(start, slots0));
-        array_at_lft__join(ptr);
-        assert array_at_lft_::<T>(k, ptr, cap, ?slots1);
-        let z = of_u8s_::<T>(nil);
-        zst_array_at_lft__all_eq(k, ptr, cap);
-        ring_valid_to_all_eq_elems(slots0, cap, head0, drain_start, head_elems, z);
-        ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
-        ring_valid_to_all_eq_elems(slots0, cap, rem_after_start, rem_after_len, rem_after_elems, z);
-        zst_ring_valid_from_all_eq(slots1, cap, head0, drain_start, head_elems, z);
-        zst_ring_valid_from_all_eq(slots1, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
-        zst_ring_valid_from_all_eq(slots1, cap, rem_after_start, rem_after_len, rem_after_elems, z);
+        zst_array_at_lft__consume::<T>(k, ptr + start, len);
+        close raw_vec::buf_mem::<T>(k, ptr, cap, slots0);
     } else {
         array_at_lft__join(ptr + start);
         array_at_lft__join(ptr);
@@ -339,6 +330,7 @@ lem drain_restore_after_range_drop<T>(k: lifetime_t, ptr: *T, cap: usize, start:
         ring_slice_to_slots_valid(slots1, cap, head0, drain_start, head_elems);
         ring_slice_to_slots_valid(slots1, cap, tail_start, tail_len, tail_elems);
         ring_slice_to_slots_valid(slots1, cap, rem_after_start, rem_after_len, rem_after_elems);
+        close raw_vec::buf_mem::<T>(k, ptr, cap, slots1);
     }
 }
 
@@ -399,8 +391,12 @@ pred_ctor Drain_slot<T, A>(
     [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(?restored, pair(?idx, pair(?rem, ?bs)))) &*&
     *deque |-> ?vd_cur &*&
     vd_cur.buf == vd_buf &*&
-    array_at_lft_::<T>(alloc_lft, ptr, cap, ?slots) &*&
-    slots == vals__of_u8s_::<T>(bs, cap) &*&
+    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots) &*&
+    (if std::mem::size_of::<T>() == 0 {
+        bs == nil
+    } else {
+        slots == vals__of_u8s_::<T>(bs, cap)
+    }) &*&
     if restored {
         vd_cur.len == drain_start + tail_len &*&
         0 <= vd_cur.head.0 &*& (if cap == 0 { vd_cur.head.0 == 0 } else { vd_cur.head.0 < cap }) &*&
@@ -506,7 +502,11 @@ pred<'a, T, A> <collections::vec_deque::drain::Drain<'a, T, A>>.own(t, d) =
     cap == raw_vec::logical_capacity(vd_buf.inner.cap, std::mem::size_of::<T>()) &*&
     ptr as *u8 == vd_buf.inner.ptr.as_ptr() &*&
     lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
-    ring_slots_valid::<T>(vals__of_u8s_::<T>(bs, cap), cap, wrap_add_val(head0, d.idx, cap), d.remaining, rem_elems) == true &*&
+    (if std::mem::size_of::<T>() == 0 {
+        bs == nil && all_eq(map(some, rem_elems), of_u8s_::<T>(nil)) == true
+    } else {
+        ring_slots_valid::<T>(vals__of_u8s_::<T>(bs, cap), cap, wrap_add_val(head0, d.idx, cap), d.remaining, rem_elems) == true
+    }) &*&
     [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(false, pair(d.idx, pair(d.remaining, bs)))) &*&
     foreach(rem_elems, own::<T>(t)) &*&
     full_borrow('a, Drain_slot::<T, A>(
@@ -689,7 +689,11 @@ lem collections::vec_deque::drain::Drain_own_mono<'a0, 'a1, T0, T1, A0, A1>()
     assume(upcast::<raw_vec::RawVecInner<A0>, raw_vec::RawVecInner<A1>>(vd_buf0.inner) == raw_vec::RawVecInner::<A1> { ptr: vd_buf0.inner.ptr, cap: vd_buf0.inner.cap, alloc: upcast(vd_buf0.inner.alloc) });
     assume(lifetime_inclusion(lft_of_type::<A1>(), lft_of_type::<A0>()) == true);
     lifetime_inclusion_trans(lft_of_type::<A1>(), lft_of_type::<A0>(), alloc_id.lft);
-    assume(ring_slots_valid::<T1>(vals__of_u8s_::<T1>(bs, cap), cap, wrap_add_val(head0, v.idx, cap), v.remaining, rem_elems1) == true);
+    if std::mem::size_of::<T0>() == 0 {
+        assume(all_eq(map(some, rem_elems1), of_u8s_::<T1>(nil)) == true);
+    } else {
+        assume(ring_slots_valid::<T1>(vals__of_u8s_::<T1>(bs, cap), cap, wrap_add_val(head0, v.idx, cap), v.remaining, rem_elems1) == true);
+    }
     let P0 = Drain_slot::<T0, A0>(v.deque.as_ptr(), vd_buf0, cid, alloc_id.lft, ptr0, cap, head0, drain_start, v.drain_len, v.tail_len, head_elems0, tail_elems0);
     let P1 = Drain_slot::<T1, A1>(d1_ptr, vd_buf1, cid, alloc_id.lft, ptr1, cap, head0, drain_start, v.drain_len, v.tail_len, head_elems1, tail_elems1);
     full_borrow_mono('a0, 'a1, P0);
@@ -701,15 +705,18 @@ lem collections::vec_deque::drain::Drain_own_mono<'a0, 'a1, T0, T1, A0, A1>()
         assert (v.deque.as_ptr() as *u8)[..std::mem::size_of::<collections::vec_deque::VecDeque<T0, A0>>()] |-?-> ?vd_raw;
         from_u8s_::<collections::vec_deque::VecDeque<T1, A1>>(d1_ptr);
         assume(of_u8s_::<collections::vec_deque::VecDeque<T1, A1>>(vd_raw) == some(collections::vec_deque::VecDeque::<T1, A1> { head: vd_c.head, len: vd_c.len, buf: vd_buf1 }));
-        array_at_lft__to_u8s_at_lft_::<T0>(ptr0, cap);
+        raw_vec::buf_mem_to_u8s::<T0>(ptr0, cap);
         assert array_at_lft_::<u8>(alloc_id.lft, ptr0 as *u8, cap * std::mem::size_of::<T0>(), ?bs_raw);
-        u8s_at_lft__to_array_at_lft_::<T1>(ptr1, cap);
-        assume(vals__of_u8s_::<T1>(bs_raw, cap) == vals__of_u8s_::<T1>(bs_c, cap));
+        raw_vec::u8s_to_buf_mem::<T1>(ptr1, cap);
+        assert raw_vec::buf_mem::<T1>(alloc_id.lft, ptr1, cap, ?slots1_c);
+        if std::mem::size_of::<T1>() != 0 {
+            assume(vals__of_u8s_::<T1>(bs_raw, cap) == vals__of_u8s_::<T1>(bs_c, cap));
+        }
         if rest {
-            assume(ring_slots_valid::<T1>(vals__of_u8s_::<T1>(bs_c, cap), cap, vd_c.head.0, drain_start + v.tail_len, append(head_elems1, tail_elems1)) == true);
+            assume(ring_slots_valid::<T1>(slots1_c, cap, vd_c.head.0, drain_start + v.tail_len, append(head_elems1, tail_elems1)) == true);
         } else {
-            assume(ring_slots_valid::<T1>(vals__of_u8s_::<T1>(bs_c, cap), cap, head0, drain_start, head_elems1) == true);
-            assume(ring_slots_valid::<T1>(vals__of_u8s_::<T1>(bs_c, cap), cap, wrap_add_val(head0, drain_start + v.drain_len, cap), v.tail_len, tail_elems1) == true);
+            assume(ring_slots_valid::<T1>(slots1_c, cap, head0, drain_start, head_elems1) == true);
+            assume(ring_slots_valid::<T1>(slots1_c, cap, wrap_add_val(head0, drain_start + v.drain_len, cap), v.tail_len, tail_elems1) == true);
         }
         close Drain_slot::<T1, A1>(d1_ptr, vd_buf1, cid, alloc_id.lft, ptr1, cap, head0, drain_start, v.drain_len, v.tail_len, head_elems1, tail_elems1)();
     } {
@@ -721,15 +728,18 @@ lem collections::vec_deque::drain::Drain_own_mono<'a0, 'a1, T0, T1, A0, A1>()
             assert (d1_ptr as *u8)[..std::mem::size_of::<collections::vec_deque::VecDeque<T1, A1>>()] |-?-> ?vd_raw;
             from_u8s_::<collections::vec_deque::VecDeque<T0, A0>>(v.deque.as_ptr());
             assume(of_u8s_::<collections::vec_deque::VecDeque<T0, A0>>(vd_raw) == some(collections::vec_deque::VecDeque::<T0, A0> { head: vd_c.head, len: vd_c.len, buf: vd_buf0 }));
-            array_at_lft__to_u8s_at_lft_::<T1>(ptr1, cap);
+            raw_vec::buf_mem_to_u8s::<T1>(ptr1, cap);
             assert array_at_lft_::<u8>(alloc_id.lft, ptr1 as *u8, cap * std::mem::size_of::<T1>(), ?bs_raw);
-            u8s_at_lft__to_array_at_lft_::<T0>(ptr0, cap);
-            assume(vals__of_u8s_::<T0>(bs_raw, cap) == vals__of_u8s_::<T0>(bs_c, cap));
+            raw_vec::u8s_to_buf_mem::<T0>(ptr0, cap);
+            assert raw_vec::buf_mem::<T0>(alloc_id.lft, ptr0, cap, ?slots0_c);
+            if std::mem::size_of::<T0>() != 0 {
+                assume(vals__of_u8s_::<T0>(bs_raw, cap) == vals__of_u8s_::<T0>(bs_c, cap));
+            }
             if rest {
-                assume(ring_slots_valid::<T0>(vals__of_u8s_::<T0>(bs_c, cap), cap, vd_c.head.0, drain_start + v.tail_len, append(head_elems0, tail_elems0)) == true);
+                assume(ring_slots_valid::<T0>(slots0_c, cap, vd_c.head.0, drain_start + v.tail_len, append(head_elems0, tail_elems0)) == true);
             } else {
-                assume(ring_slots_valid::<T0>(vals__of_u8s_::<T0>(bs_c, cap), cap, head0, drain_start, head_elems0) == true);
-                assume(ring_slots_valid::<T0>(vals__of_u8s_::<T0>(bs_c, cap), cap, wrap_add_val(head0, drain_start + v.drain_len, cap), v.tail_len, tail_elems0) == true);
+                assume(ring_slots_valid::<T0>(slots0_c, cap, head0, drain_start, head_elems0) == true);
+                assume(ring_slots_valid::<T0>(slots0_c, cap, wrap_add_val(head0, drain_start + v.drain_len, cap), v.tail_len, tail_elems0) == true);
             }
             close Drain_slot::<T0, A0>(v.deque.as_ptr(), vd_buf0, cid, alloc_id.lft, ptr0, cap, head0, drain_start, v.drain_len, v.tail_len, head_elems0, tail_elems0)();
         } {
@@ -756,6 +766,66 @@ lem collections::vec_deque::drain::Drain_own_mono<'a0, 'a1, T0, T1, A0, A1>()
     close exists::<raw_vec::RawVec<T1, A1>>(vd_buf1);
     close collections::vec_deque::drain::Drain_own::<'a1, T1, A1>(t, v1);
 }
+@*/
+
+/*@
+pred Drain_as_slices_res<'a, T, A>(
+    t: thread_id_t,
+    d0: collections::vec_deque::drain::Drain<'a, T, A>,
+    cid: i32,
+    alloc_id: std::alloc::alloc_id_t,
+    ptr: *T,
+    cap: usize,
+    head0: usize,
+    drain_start: usize,
+    bs: list<option<u8>>,
+    head_elems: list<T>,
+    tail_elems: list<T>,
+    rem_elems: list<T>,
+    vd_buf: raw_vec::RawVec<T, A>,
+    f_start: usize,
+    f_len: usize,
+    b_start: usize,
+    b_len: usize
+) =
+    d0.deque.as_ptr() != 0 &*&
+    d0.deque.as_ptr() as usize % std::mem::align_of::<collections::vec_deque::VecDeque<T, A>>() == 0 &*&
+    pointer_within_limits(d0.deque.as_ptr()) == true &*&
+    0 <= d0.drain_len &*& 0 <= d0.idx &*& 0 <= d0.tail_len &*& 0 <= d0.remaining &*&
+    ptr != 0 &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
+    pointer_within_limits(ptr as *u8) == true &*&
+    pointer_within_limits(ptr) == true &*& pointer_within_limits(ptr + cap) == true &*&
+    std::alloc::Layout::new::<T>().repeat(cap) != none &*&
+    0 <= cap &*& cap <= usize::MAX &*&
+    (if std::mem::size_of::<T>() == 0 { cap == usize::MAX } else { cap <= isize::MAX && cap * std::mem::size_of::<T>() <= isize::MAX }) &*&
+    0 <= head0 &*& (if cap == 0 { head0 == 0 } else { head0 < cap }) &*&
+    0 <= drain_start &*& drain_start <= d0.idx &*& d0.idx + d0.remaining <= drain_start + d0.drain_len &*&
+    drain_start + d0.drain_len + d0.tail_len <= cap &*&
+    length(head_elems) == drain_start &*&
+    length(tail_elems) == d0.tail_len &*&
+    length(rem_elems) == d0.remaining &*&
+    cap == raw_vec::logical_capacity(vd_buf.inner.cap, std::mem::size_of::<T>()) &*&
+    ptr as *u8 == vd_buf.inner.ptr.as_ptr() &*&
+    lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
+    (if std::mem::size_of::<T>() == 0 {
+        bs == nil && all_eq(map(some, rem_elems), of_u8s_::<T>(nil)) == true
+    } else {
+        ring_slots_valid::<T>(vals__of_u8s_::<T>(bs, cap), cap, wrap_add_val(head0, d0.idx, cap), d0.remaining, rem_elems) == true
+    }) &*&
+    [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(false, pair(d0.idx, pair(d0.remaining, bs)))) &*&
+    foreach(rem_elems, own::<T>(t)) &*&
+    full_borrow('a, Drain_slot::<T, A>(
+        d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap,
+        head0, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems
+    )) &*&
+    0 <= f_start &*& 0 <= f_len &*& f_start + f_len <= cap &*&
+    0 <= b_start &*& 0 <= b_len &*& b_start + b_len <= cap &*&
+    f_len + b_len == d0.remaining &*&
+    (if b_len == 0 {
+        f_start == wrap_add_val(head0, d0.idx, cap) && f_len == d0.remaining
+    } else {
+        f_start == wrap_add_val(head0, d0.idx, cap) && f_start + f_len == cap && b_start == 0
+    });
 @*/
 
 impl<'a, T, A: Allocator> Drain<'a, T, A> {
@@ -787,8 +857,8 @@ impl<'a, T, A: Allocator> Drain<'a, T, A> {
         //@ close raw_vec::RawVecInner::<A>(t, vd0.buf.inner, std::alloc::Layout::new::<T>(), alloc_id, ptr as *u8, cap);
         //@ close raw_vec::RawVec::<T, A>(t, vd0.buf, alloc_id, ptr, cap);
         //@ open ring_buf(alloc_id.lft, t, ptr, cap, head0, orig_len0, elems);
-        //@ array_at_lft__inv();
-        //@ assert array_at_lft_(alloc_id.lft, ptr, cap, ?slots0);
+        //@ raw_vec::buf_mem_inv();
+        //@ assert raw_vec::buf_mem(alloc_id.lft, ptr, cap, ?slots0);
         //@ open_points_to(deque);
         let orig_len = mem::replace(&mut deque.len, drain_start);
         let tail_len = orig_len - drain_start - drain_len;
@@ -796,7 +866,7 @@ impl<'a, T, A: Allocator> Drain<'a, T, A> {
         //@ points_to_limits(deque);
         //@ to_u8s_::<collections::vec_deque::VecDeque<T, A>>(deque);
         //@ from_u8s_::<collections::vec_deque::VecDeque<T, A>>(deque);
-        //@ if std::mem::size_of::<T>() == 0 { zst_array_at_lft__all_eq(alloc_id.lft, ptr, cap); }
+        //@ if std::mem::size_of::<T>() == 0 { all_eq_rv_to_all_eq(slots0, of_u8s_::<T>(nil)); }
         //@ drain_ring_split3(slots0, cap, head0, drain_start, drain_len, tail_len, elems);
         //@ let head_elems = take(drain_start, elems);
         //@ let rem_elems = take(drain_len, drop(drain_start, elems));
@@ -804,9 +874,27 @@ impl<'a, T, A: Allocator> Drain<'a, T, A> {
         //@ foreach_split(elems, own::<T>(t), drain_start);
         //@ foreach_split(drop(drain_start, elems), own::<T>(t), drain_len);
         //@ drop_drop_add(elems, drain_start, drain_len);
-        //@ array_at_lft__to_u8s_at_lft_::<T>(ptr, cap);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            let z = of_u8s_::<T>(nil);
+            ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, drain_start, cap), drain_len, rem_elems, z);
+        }
+        } @*/
+        //@ raw_vec::buf_mem_to_u8s::<T>(ptr, cap);
         //@ assert array_at_lft_::<u8>(alloc_id.lft, ptr as *u8, cap * std::mem::size_of::<T>(), ?bs0);
-        //@ u8s_at_lft__to_array_at_lft_::<T>(ptr, cap);
+        //@ raw_vec::u8s_to_buf_mem::<T>(ptr, cap);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            let z = of_u8s_::<T>(nil);
+            assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots0_r);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots0_r, z);
+            ring_valid_to_all_eq_elems(slots0, cap, head0, drain_start, head_elems, z);
+            ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
+            zst_ring_valid_from_all_eq(slots0_r, cap, head0, drain_start, head_elems, z);
+            zst_ring_valid_from_all_eq(slots0_r, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
+        }
+        } @*/
         //@ let cid = create_ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(pair(false, pair(drain_start, pair(drain_len, bs0))));
         //@ let vd_buf_c = vd0.buf;
         //@ close Drain_slot::<T, A>(deque, vd_buf_c, cid, alloc_id.lft, ptr, cap, head0, drain_start, drain_len, tail_len, head_elems, tail_elems)();
@@ -890,18 +978,7 @@ impl<'a, T, A: Allocator> Drain<'a, T, A> {
     ens thread_token(t) &*&
         [q](*self) |-> d0 &*&
         [qa]lifetime_token('a) &*&
-        collections::vec_deque::drain::Drain_own::<'a, T, A>(t, d0) &*&
-        exists::<*T>(?ptr) &*& exists::<usize>(?cap) &*& exists::<usize>(?head0) &*&
-        exists::<usize>(?f_start) &*& exists::<usize>(?f_len) &*&
-        exists::<usize>(?b_start) &*& exists::<usize>(?b_len) &*&
-        0 <= f_start &*& 0 <= f_len &*& f_start + f_len <= cap &*&
-        0 <= b_start &*& 0 <= b_len &*& b_start + b_len <= cap &*&
-        f_len + b_len == d0.remaining &*&
-        (if b_len == 0 {
-            f_start == wrap_add_val(head0, d0.idx, cap) && f_len == d0.remaining
-        } else {
-            f_start == wrap_add_val(head0, d0.idx, cap) && f_start + f_len == cap && b_start == 0
-        }) &*&
+        Drain_as_slices_res::<'a, T, A>(t, d0, ?cid, ?alloc_id, ?ptr, ?cap, ?head0, ?drain_start, ?bs, ?head_elems, ?tail_elems, ?rem_elems, ?vd_buf, ?f_start, ?f_len, ?b_start, ?b_len) &*&
         (result.0) as *T == ptr + f_start &*&
         strip_pointer_metadata((result.0) as pointer) as *T == ptr + f_start &*&
         (result.0).len() == f_len &*&
@@ -957,25 +1034,7 @@ impl<'a, T, A: Allocator> Drain<'a, T, A> {
             //@ end_share_VecDeque_meta(d0.deque.as_ptr());
             //@ close Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems)();
             //@ close_full_borrow(Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems));
-            //@ close exists::<i32>(cid);
-            //@ close exists::<std::alloc::alloc_id_t>(alloc_id);
-            //@ close exists::<*T>(ptr);
-            //@ close exists::<usize>(cap);
-            //@ close exists::<usize>(head0);
-            //@ close exists::<usize>(drain_start);
-            //@ close exists::<list<option<u8>>>(bs);
-            //@ close exists::<list<T>>(head_elems);
-            //@ close exists::<list<T>>(tail_elems);
-            //@ close exists::<list<T>>(rem_elems);
-            //@ close exists::<raw_vec::RawVec<T, A>>(vd_buf);
-            //@ close collections::vec_deque::drain::Drain_own::<'a, T, A>(t, d0);
-            //@ close exists::<*T>(ptr);
-            //@ close exists::<usize>(cap);
-            //@ close exists::<usize>(head0);
-            //@ close exists::<usize>(a_range.start);
-            //@ close exists::<usize>(a_range.end - a_range.start);
-            //@ close exists::<usize>(b_range.start);
-            //@ close exists::<usize>(b_range.end - b_range.start);
+            //@ close Drain_as_slices_res::<'a, T, A>(t, d0, cid, alloc_id, ptr, cap, head0, drain_start, bs, head_elems, tail_elems, rem_elems, vd_buf, a_range.start, a_range.end - a_range.start, b_range.start, b_range.end - b_range.start);
             (a_ptr, b_ptr)
         }
     }
@@ -1030,14 +1089,14 @@ req [?qa]lifetime_token(?alloc_lft) &*&
     vd0.len == head_len &*&
     head_len + drain_len + tail_len <= cap &*&
     length(head_elems) == head_len &*& length(tail_elems) == tail_len &*&
-    array_at_lft_::<T>(alloc_lft, ptr, cap, ?slots0) &*&
+    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots0) &*&
     ring_slots_valid::<T>(slots0, cap, vd0.head.0, head_len, head_elems) == true &*&
     ring_slots_valid::<T>(slots0, cap, wrap_idx_val(vd0.head.0 + head_len + drain_len, cap), tail_len, tail_elems) == true;
 @*/
 /*@
 ens [qa]lifetime_token(alloc_lft) &*&
     *source_deque |-> vd0 &*&
-    array_at_lft_::<T>(alloc_lft, ptr, cap, ?slots1) &*&
+    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots1) &*&
     length(slots1) == cap &*&
     if head_len < tail_len {
         ring_slots_valid::<T>(slots1, cap, wrap_idx_val(vd0.head.0 + drain_len, cap), head_len + tail_len, append(head_elems, tail_elems)) == true
@@ -1085,7 +1144,7 @@ ens [qa]lifetime_token(alloc_lft) &*&
     unsafe {
         source_deque.wrap_copy(src, dst, len);
     }
-    //@ assert array_at_lft_::<T>(alloc_lft, ptr, cap, ?slots1);
+    //@ assert raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots1);
     //@ end_lifetime(k_s);
     //@ end_share_VecDeque_meta(source_deque);
     /*@
@@ -1123,7 +1182,7 @@ req thread_token(?t) &*& t == currentThread &*&
     vd0.len == head_len &*& new_len == head_len + tail_len &*&
     head_len + drain_len + tail_len <= cap &*&
     length(head_elems) == head_len &*& length(tail_elems) == tail_len &*&
-    array_at_lft_::<T>(alloc_lft, ptr, cap, ?slots0) &*&
+    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots0) &*&
     if head_len != 0 && tail_len != 0 {
         if head_len < tail_len {
             ring_slots_valid::<T>(slots0, cap, wrap_idx_val(vd0.head.0 + drain_len, cap), new_len, append(head_elems, tail_elems)) == true
@@ -1142,7 +1201,7 @@ ens thread_token(t) &*&
     vd1.buf == vd0.buf &*&
     vd1.len == new_len &*&
     0 <= vd1.head.0 &*& (if cap == 0 { vd1.head.0 == 0 } else { vd1.head.0 < cap }) &*&
-    array_at_lft_::<T>(alloc_lft, ptr, cap, slots0) &*&
+    raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, slots0) &*&
     ring_slots_valid::<T>(slots0, cap, vd1.head.0, new_len, append(head_elems, tail_elems)) == true;
 @*/
 {
@@ -1182,6 +1241,276 @@ ens thread_token(t) &*&
     } @*/
 }
 
+unsafe fn drain_drop_rem__VeriFast_wrapper<'a, T, A: Allocator>(d: &mut Drain<'a, T, A>)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    [?qa]lifetime_token('a) &*&
+    *d |-> ?d0 &*&
+    collections::vec_deque::drain::Drain_own::<'a, T, A>(t, d0);
+@*/
+/*@
+ens thread_token(t) &*&
+    [qa]lifetime_token('a) &*&
+    *d |-> ?d1 &*&
+    collections::vec_deque::drain::Drain_own::<'a, T, A>(t, d1);
+@*/
+{
+    //@ open_points_to(d);
+    if unsafe { needs_drop__VeriFast_wrapper::<T>() } && d.remaining != 0 {
+        //@ close_points_to(d);
+        //@ let k_s = begin_lifetime();
+        // SAFETY: We just checked that `self.remaining != 0`.
+        let (front, back);
+        {
+            //@ let_lft 's = k_s;
+            //@ let rd = precreate_ref(d);
+            //@ init_ref_readonly(rd, 1/2);
+            (front, back) = unsafe { d.as_slices/*@::<'a, T, A, 's>@*/() };
+            //@ end_ref_readonly(rd);
+        }
+        //@ end_lifetime(k_s);
+        //@ open Drain_as_slices_res::<'a, T, A>(t, d0, ?cid, ?alloc_id, ?ptr_o, ?cap_o, ?head0_o, ?drain_start, ?bs, ?head_elems, ?tail_elems, ?rem_elems, ?vd_buf, ?f_start, ?f_len, ?b_start, ?b_len);
+        //@ open_full_borrow(qa, 'a, Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems));
+        //@ open Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems)();
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots0);
+        //@ raw_vec::buf_mem_inv();
+        //@ if std::mem::size_of::<T>() == 0 { all_eq_rv_to_all_eq(slots0, of_u8s_::<T>(nil)); zst_ring_valid_from_all_eq(slots0, cap_o, wrap_add_val(head0_o, d0.idx, cap_o), d0.remaining, rem_elems, of_u8s_::<T>(nil)); }
+        //@ drain_split_rem_two(slots0, cap_o, head0_o, d0.idx, d0.remaining, f_start, f_len, b_start, b_len, rem_elems);
+        //@ let front_elems = take(f_len, rem_elems);
+        //@ let back_elems = drop(f_len, rem_elems);
+        //@ foreach_split(rem_elems, own::<T>(t), f_len);
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let q_al = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+        // since idx is a logical index, we don't need to worry about wrapping.
+        //@ open_points_to(d);
+        d.idx += front.len();
+        d.remaining -= front.len();
+        //@ close_points_to(d);
+        // SAFETY: This can't have been dropped before since
+        // `idx` & `remaining` track what's been dropped.
+        //@ drain_extract_range_for_drop::<T>(alloc_id.lft, ptr_o, cap_o, f_start, f_len, front_elems);
+        //@ close_points_to_slice_at_lft(front);
+        //@ open_points_to_at_lft(front, q_al);
+        //@ close <[T]>.own(t, slice_of_elems(front_elems));
+        unsafe { ptr::drop_in_place(front) };
+        //@ close_points_to_at_lft_(front);
+        //@ open_points_to_slice_at_lft_(front);
+        //@ let b_st_ok = if b_len == 0 { 0 } else { b_start };
+        //@ drain_restore_after_range_drop::<T>(alloc_id.lft, ptr_o, cap_o, f_start, f_len, head0_o, drain_start, d0.drain_len, d0.tail_len, slots0, head_elems, tail_elems, b_st_ok, b_len, back_elems);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots1);
+        //@ open_points_to(d);
+        d.remaining = 0;
+        //@ close_points_to(d);
+        // SAFETY: Ditto.
+        //@ drain_extract_range_for_drop::<T>(alloc_id.lft, ptr_o, cap_o, b_start, b_len, back_elems);
+        //@ close_points_to_slice_at_lft(back);
+        //@ open_points_to_at_lft(back, q_al);
+        //@ close <[T]>.own(t, slice_of_elems(back_elems));
+        unsafe { ptr::drop_in_place(back) };
+        //@ close_points_to_at_lft_(back);
+        //@ open_points_to_slice_at_lft_(back);
+        //@ drain_restore_after_range_drop::<T>(alloc_id.lft, ptr_o, cap_o, b_start, b_len, head0_o, drain_start, d0.drain_len, d0.tail_len, slots1, head_elems, tail_elems, 0, 0, nil);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots2);
+        //@ raw_vec::buf_mem_to_u8s::<T>(ptr_o, cap_o);
+        //@ assert array_at_lft_::<u8>(alloc_id.lft, ptr_o as *u8, cap_o * std::mem::size_of::<T>(), ?bs2);
+        //@ raw_vec::u8s_to_buf_mem::<T>(ptr_o, cap_o);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            let z = of_u8s_::<T>(nil);
+            assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots2_r);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots2_r, z);
+            ring_valid_to_all_eq_elems(slots2, cap_o, head0_o, drain_start, head_elems, z);
+            ring_valid_to_all_eq_elems(slots2, cap_o, wrap_add_val(head0_o, drain_start + d0.drain_len, cap_o), d0.tail_len, tail_elems, z);
+            zst_ring_valid_from_all_eq(slots2_r, cap_o, head0_o, drain_start, head_elems, z);
+            zst_ring_valid_from_all_eq(slots2_r, cap_o, wrap_add_val(head0_o, drain_start + d0.drain_len, cap_o), d0.tail_len, tail_elems, z);
+        }
+        } @*/
+        //@ assert *d |-> ?d1;
+        //@ ghost_cell_mutate(cid, pair(false, pair(d1.idx, pair(d1.remaining, bs2))));
+        //@ lifetime_token_trade_back(q_al, alloc_id.lft);
+        //@ close Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems)();
+        //@ close_full_borrow(Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems));
+        //@ close foreach(nil, own::<T>(t));
+        //@ close exists::<i32>(cid);
+        //@ close exists::<std::alloc::alloc_id_t>(alloc_id);
+        //@ close exists::<*T>(ptr_o);
+        //@ close exists::<usize>(cap_o);
+        //@ close exists::<usize>(head0_o);
+        //@ close exists::<usize>(drain_start);
+        //@ close exists::<list<option<u8>>>(bs2);
+        //@ close exists::<list<T>>(head_elems);
+        //@ close exists::<list<T>>(tail_elems);
+        //@ close exists::<list<T>>(nil);
+        //@ close exists::<raw_vec::RawVec<T, A>>(vd_buf);
+        //@ close collections::vec_deque::drain::Drain_own::<'a, T, A>(t, d1);
+    } else {
+        //@ close_points_to(d);
+    }
+}
+
+unsafe fn drain_drop_guard_rem__VeriFast_wrapper<'b, 'a, T, A: Allocator>(d: &'b Drain<'a, T, A>)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    [?qa]lifetime_token('a) &*&
+    [?qb]lifetime_token('b) &*&
+    [_]frac_borrow('b, ref_initialized_(d)) &*&
+    [?q](*d) |-> ?d0 &*&
+    d0.remaining != 0 &*&
+    collections::vec_deque::drain::Drain_own::<'a, T, A>(t, d0);
+@*/
+/*@
+ens thread_token(t) &*&
+    [qa]lifetime_token('a) &*&
+    [qb]lifetime_token('b) &*&
+    [q](*d) |-> d0 &*&
+    exists::<i32>(?cid) &*&
+    exists::<std::alloc::alloc_id_t>(?alloc_id) &*&
+    exists::<*T>(?ptr) &*&
+    exists::<usize>(?cap) &*&
+    exists::<usize>(?head0) &*&
+    exists::<usize>(?drain_start) &*&
+    exists::<list<option<u8>>>(?bs_after) &*&
+    exists::<list<T>>(?head_elems) &*&
+    exists::<list<T>>(?tail_elems) &*&
+    exists::<raw_vec::RawVec<T, A>>(?vd_buf) &*&
+    ptr != 0 &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
+    pointer_within_limits(ptr as *u8) == true &*&
+    pointer_within_limits(ptr) == true &*& pointer_within_limits(ptr + cap) == true &*&
+    std::alloc::Layout::new::<T>().repeat(cap) != none &*&
+    0 <= cap &*& cap <= usize::MAX &*&
+    (if std::mem::size_of::<T>() == 0 { cap == usize::MAX } else { cap <= isize::MAX && cap * std::mem::size_of::<T>() <= isize::MAX }) &*&
+    0 <= head0 &*& (if cap == 0 { head0 == 0 } else { head0 < cap }) &*&
+    0 <= drain_start &*& drain_start + d0.drain_len + d0.tail_len <= cap &*&
+    length(head_elems) == drain_start &*&
+    length(tail_elems) == d0.tail_len &*&
+    cap == raw_vec::logical_capacity(vd_buf.inner.cap, std::mem::size_of::<T>()) &*&
+    ptr as *u8 == vd_buf.inner.ptr.as_ptr() &*&
+    lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
+    [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(false, pair(d0.idx, pair(d0.remaining, bs_after)))) &*&
+    full_borrow('a, Drain_slot::<T, A>(
+        d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap,
+        head0, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems
+    ));
+@*/
+{
+    // SAFETY: We just checked that `self.remaining != 0`.
+    unsafe {
+        let (front, back) = d.as_slices/*@::<'a, T, A, 'b>@*/();
+        //@ open Drain_as_slices_res::<'a, T, A>(t, d0, ?cid, ?alloc_id, ?ptr_o, ?cap_o, ?head0_o, ?drain_start, ?bs, ?head_elems, ?tail_elems, ?rem_elems, ?vd_buf, ?f_start, ?f_len, ?b_start, ?b_len);
+        //@ open_full_borrow(qa, 'a, Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems));
+        //@ open Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems)();
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots0);
+        //@ raw_vec::buf_mem_inv();
+        //@ if std::mem::size_of::<T>() == 0 { all_eq_rv_to_all_eq(slots0, of_u8s_::<T>(nil)); zst_ring_valid_from_all_eq(slots0, cap_o, wrap_add_val(head0_o, d0.idx, cap_o), d0.remaining, rem_elems, of_u8s_::<T>(nil)); }
+        //@ drain_split_rem_two(slots0, cap_o, head0_o, d0.idx, d0.remaining, f_start, f_len, b_start, b_len, rem_elems);
+        //@ let front_elems = take(f_len, rem_elems);
+        //@ let back_elems = drop(f_len, rem_elems);
+        //@ foreach_split(rem_elems, own::<T>(t), f_len);
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let q_al = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+        //@ drain_extract_range_for_drop::<T>(alloc_id.lft, ptr_o, cap_o, f_start, f_len, front_elems);
+        //@ close_points_to_slice_at_lft(front);
+        //@ open_points_to_at_lft(front, q_al);
+        //@ close <[T]>.own(t, slice_of_elems(front_elems));
+        ptr::drop_in_place(front);
+        //@ close_points_to_at_lft_(front);
+        //@ open_points_to_slice_at_lft_(front);
+        //@ let b_st_ok = if b_len == 0 { 0 } else { b_start };
+        //@ drain_restore_after_range_drop::<T>(alloc_id.lft, ptr_o, cap_o, f_start, f_len, head0_o, drain_start, d0.drain_len, d0.tail_len, slots0, head_elems, tail_elems, b_st_ok, b_len, back_elems);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots1);
+        //@ drain_extract_range_for_drop::<T>(alloc_id.lft, ptr_o, cap_o, b_start, b_len, back_elems);
+        //@ close_points_to_slice_at_lft(back);
+        //@ open_points_to_at_lft(back, q_al);
+        //@ close <[T]>.own(t, slice_of_elems(back_elems));
+        ptr::drop_in_place(back);
+        //@ close_points_to_at_lft_(back);
+        //@ open_points_to_slice_at_lft_(back);
+        //@ drain_restore_after_range_drop::<T>(alloc_id.lft, ptr_o, cap_o, b_start, b_len, head0_o, drain_start, d0.drain_len, d0.tail_len, slots1, head_elems, tail_elems, 0, 0, nil);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots2);
+        //@ raw_vec::buf_mem_to_u8s::<T>(ptr_o, cap_o);
+        //@ assert array_at_lft_::<u8>(alloc_id.lft, ptr_o as *u8, cap_o * std::mem::size_of::<T>(), ?bs2);
+        //@ raw_vec::u8s_to_buf_mem::<T>(ptr_o, cap_o);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            let z = of_u8s_::<T>(nil);
+            assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr_o, cap_o, ?slots2_r);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots2_r, z);
+            ring_valid_to_all_eq_elems(slots2, cap_o, head0_o, drain_start, head_elems, z);
+            ring_valid_to_all_eq_elems(slots2, cap_o, wrap_add_val(head0_o, drain_start + d0.drain_len, cap_o), d0.tail_len, tail_elems, z);
+            zst_ring_valid_from_all_eq(slots2_r, cap_o, head0_o, drain_start, head_elems, z);
+            zst_ring_valid_from_all_eq(slots2_r, cap_o, wrap_add_val(head0_o, drain_start + d0.drain_len, cap_o), d0.tail_len, tail_elems, z);
+        }
+        } @*/
+        //@ ghost_cell_mutate(cid, pair(false, pair(d0.idx, pair(d0.remaining, bs2))));
+        //@ lifetime_token_trade_back(q_al, alloc_id.lft);
+        //@ close Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems)();
+        //@ close_full_borrow(Drain_slot::<T, A>(d0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr_o, cap_o, head0_o, drain_start, d0.drain_len, d0.tail_len, head_elems, tail_elems));
+        //@ close exists::<i32>(cid);
+        //@ close exists::<std::alloc::alloc_id_t>(alloc_id);
+        //@ close exists::<*T>(ptr_o);
+        //@ close exists::<usize>(cap_o);
+        //@ close exists::<usize>(head0_o);
+        //@ close exists::<usize>(drain_start);
+        //@ close exists::<list<option<u8>>>(bs2);
+        //@ close exists::<list<T>>(head_elems);
+        //@ close exists::<list<T>>(tail_elems);
+        //@ close exists::<raw_vec::RawVec<T, A>>(vd_buf);
+    }
+}
+
+unsafe fn drain_drop_guard_zst__VeriFast_wrapper<'a, T, A: Allocator>(
+    source_deque: &mut VecDeque<T, A>,
+    new_len: usize,
+)
+/*@
+req std::mem::size_of::<T>() == 0 &*&
+    exists::<i32>(?cid) &*&
+    exists::<lifetime_t>(?alloc_lft) &*&
+    exists::<*T>(?ptr) &*&
+    exists::<usize>(?cap) &*&
+    exists::<usize>(?head0) &*&
+    exists::<usize>(?drain_start) &*&
+    exists::<usize>(?drain_len) &*&
+    exists::<usize>(?tail_len) &*&
+    exists::<list<T>>(?head_elems) &*&
+    exists::<list<T>>(?tail_elems) &*&
+    exists::<raw_vec::RawVec<T, A>>(?vd_buf) &*&
+    cap == usize::MAX &*&
+    0 <= head0 &*& head0 < cap &*&
+    0 <= drain_start &*& 0 <= drain_len &*& 0 <= tail_len &*&
+    new_len == drain_start + tail_len &*&
+    drain_start + drain_len + tail_len <= cap &*&
+    length(head_elems) == drain_start &*& length(tail_elems) == tail_len &*&
+    [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(false, pair(?ix, pair(?rm, nil)))) &*&
+    Drain_slot::<T, A>(source_deque, vd_buf, cid, alloc_lft, ptr, cap, head0, drain_start, drain_len, tail_len, head_elems, tail_elems)();
+@*/
+/*@
+ens Drain_slot::<T, A>(source_deque, vd_buf, cid, alloc_lft, ptr, cap, head0, drain_start, drain_len, tail_len, head_elems, tail_elems)();
+@*/
+{
+    //@ open Drain_slot::<T, A>(source_deque, vd_buf, cid, alloc_lft, ptr, cap, head0, drain_start, drain_len, tail_len, head_elems, tail_elems)();
+    //@ assert raw_vec::buf_mem::<T>(alloc_lft, ptr, cap, ?slots0);
+    //@ raw_vec::buf_mem_inv();
+    //@ open_points_to(source_deque);
+    source_deque.len = new_len;
+    //@ close_points_to(source_deque);
+    /*@ {
+    let z = of_u8s_::<T>(nil);
+    all_eq_rv_to_all_eq(slots0, z);
+    ring_valid_to_all_eq_elems(slots0, cap, head0, drain_start, head_elems, z);
+    ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, drain_start + drain_len, cap), tail_len, tail_elems, z);
+    map_append_eq(some, head_elems, tail_elems);
+    all_eq_append(map(some, head_elems), map(some, tail_elems), z);
+    length_append(head_elems, tail_elems);
+    zst_ring_valid_from_all_eq(slots0, cap, head0, new_len, append(head_elems, tail_elems), z);
+    ghost_cell_mutate(cid, pair(true, pair(ix, pair(rm, nil))));
+    leak [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(true, pair(ix, pair(rm, nil))));
+    close Drain_slot::<T, A>(source_deque, vd_buf, cid, alloc_lft, ptr, cap, head0, drain_start, drain_len, tail_len, head_elems, tail_elems)();
+    } @*/
+}
+
 #[stable(feature = "drain", since = "1.6.0")]
 impl<T, A: Allocator> Drop for Drain<'_, T, A> {
     fn drop(&mut self) {
@@ -1189,19 +1518,7 @@ impl<T, A: Allocator> Drop for Drain<'_, T, A> {
 
         let guard = DropGuard(self);
 
-        if mem::needs_drop::<T>() && guard.0.remaining != 0 {
-            // SAFETY: We just checked that `self.remaining != 0`.
-            let (front, back) = unsafe { guard.0.as_slices() };
-            // since idx is a logical index, we don't need to worry about wrapping.
-            guard.0.idx += front.len();
-            guard.0.remaining -= front.len();
-            // SAFETY: This can't have been dropped before since
-            // `idx` & `remaining` track what's been dropped.
-            unsafe { ptr::drop_in_place(front) };
-            guard.0.remaining = 0;
-            // SAFETY: Ditto.
-            unsafe { ptr::drop_in_place(back) };
-        }
+        unsafe { drain_drop_rem__VeriFast_wrapper(guard.0); }
 
         // Dropping `guard` handles moving the remaining elements into place.
         impl<'r, 'a, T, A: Allocator> Drop for DropGuard<'r, 'a, T, A> {
@@ -1210,9 +1527,7 @@ impl<T, A: Allocator> Drop for Drain<'_, T, A> {
                 if mem::needs_drop::<T>() && self.0.remaining != 0 {
                     // SAFETY: We just checked that `self.remaining != 0`.
                     unsafe {
-                        let (front, back) = self.0.as_slices();
-                        ptr::drop_in_place(front);
-                        ptr::drop_in_place(back);
+                        drain_drop_guard_rem__VeriFast_wrapper(self.0);
                     }
                 }
 
@@ -1226,7 +1541,7 @@ impl<T, A: Allocator> Drop for Drain<'_, T, A> {
 
                 if T::IS_ZST {
                     // no need to copy around any memory if T is a ZST
-                    source_deque.len = new_len;
+                    unsafe { drain_drop_guard_zst__VeriFast_wrapper(source_deque, new_len); }
                     return;
                 }
 
@@ -1296,7 +1611,7 @@ impl<T, A: Allocator> Iterator for Drain<'_, T, A> {
         //@ assert exists::<i32>(?cid) &*& exists::<std::alloc::alloc_id_t>(?alloc_id) &*& exists::<*T>(?ptr) &*& exists::<usize>(?cap) &*& exists::<usize>(?head0) &*& exists::<usize>(?drain_start) &*& exists::<list<option<u8>>>(?bs0) &*& exists::<list<T>>(?head_elems) &*& exists::<list<T>>(?tail_elems) &*& exists::<list<T>>(?rem_elems) &*& exists::<raw_vec::RawVec<T, A>>(?vd_buf);
         //@ open_full_borrow(qa, '_0, Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems));
         //@ open Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems)();
-        //@ assert array_at_lft_::<T>(alloc_id.lft, ptr, cap, ?slots0);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots0);
         //@ let k_s = begin_lifetime();
         //@ share_VecDeque_meta(k_s, t, self0.deque.as_ptr(), alloc_id, ptr, cap);
         // ignore-tidy-undocumented-unsafe
@@ -1319,8 +1634,9 @@ impl<T, A: Allocator> Iterator for Drain<'_, T, A> {
         /*@ {
         if std::mem::size_of::<T>() == 0 {
             let z = of_u8s_::<T>(nil);
-            zst_array_at_lft__all_eq(alloc_id.lft, ptr, cap);
-            ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, self0.idx, cap), self0.remaining, rem_elems, z);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots0, z);
+            zst_ring_valid_from_all_eq(slots0, cap, wrap_add_val(head0, self0.idx, cap), self0.remaining, rem_elems, z);
             all_eq_nth(slots0, z, wi_idx);
             length_map_eq(some, rem_elems);
             all_eq_nth(map(some, rem_elems), z, 0);
@@ -1329,7 +1645,7 @@ impl<T, A: Allocator> Iterator for Drain<'_, T, A> {
             ring_slots_extract_elem(slots0, cap, wrap_add_val(head0, self0.idx, cap), self0.remaining, rem_elems, 0);
         }
         } @*/
-        //@ array_at_lft__extract_slot(alloc_id.lft, ptr, cap, wi_idx);
+        //@ buf_mem_extract_slot(alloc_id.lft, ptr, cap, wi_idx);
         //@ close points_to_at_lft(alloc_id.lft, ptr + wi_idx, nth(0, rem_elems));
         //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
         //@ let q_all = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
@@ -1339,10 +1655,25 @@ impl<T, A: Allocator> Iterator for Drain<'_, T, A> {
         //@ end_lifetime(k_s);
         //@ end_share_VecDeque_meta(self0.deque.as_ptr());
         //@ drain_pop_front_slot(alloc_id.lft, ptr, cap, wi_idx, head0, drain_start, self0.drain_len, self0.tail_len, self0.idx, self0.remaining, slots0, head_elems, tail_elems, rem_elems);
-        //@ assert array_at_lft_::<T>(alloc_id.lft, ptr, cap, ?slots1);
-        //@ array_at_lft__to_u8s_at_lft_::<T>(ptr, cap);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots1);
+        //@ raw_vec::buf_mem_to_u8s::<T>(ptr, cap);
         //@ assert array_at_lft_::<u8>(alloc_id.lft, ptr as *u8, cap * std::mem::size_of::<T>(), ?bs1);
-        //@ u8s_at_lft__to_array_at_lft_::<T>(ptr, cap);
+        //@ raw_vec::u8s_to_buf_mem::<T>(ptr, cap);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            let z = of_u8s_::<T>(nil);
+            assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots1_r);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots1_r, z);
+            all_eq_rv_to_all_eq(slots1, z);
+            ring_valid_to_all_eq_elems(slots1, cap, head0, drain_start, head_elems, z);
+            ring_valid_to_all_eq_elems(slots1, cap, wrap_add_val(head0, drain_start + self0.drain_len, cap), self0.tail_len, tail_elems, z);
+            zst_ring_valid_from_all_eq(slots1_r, cap, head0, drain_start, head_elems, z);
+            zst_ring_valid_from_all_eq(slots1_r, cap, wrap_add_val(head0, drain_start + self0.drain_len, cap), self0.tail_len, tail_elems, z);
+            map_drop(some, 1, rem_elems);
+            all_eq_drop(map(some, rem_elems), z, 1);
+        }
+        } @*/
         //@ ghost_cell_mutate::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(false, pair(self0.idx + 1, pair(self0.remaining - 1, bs1))));
         //@ close Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems)();
         //@ close_full_borrow(Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems));
@@ -1424,7 +1755,7 @@ impl<T, A: Allocator> DoubleEndedIterator for Drain<'_, T, A> {
         //@ assert exists::<i32>(?cid) &*& exists::<std::alloc::alloc_id_t>(?alloc_id) &*& exists::<*T>(?ptr) &*& exists::<usize>(?cap) &*& exists::<usize>(?head0) &*& exists::<usize>(?drain_start) &*& exists::<list<option<u8>>>(?bs0) &*& exists::<list<T>>(?head_elems) &*& exists::<list<T>>(?tail_elems) &*& exists::<list<T>>(?rem_elems) &*& exists::<raw_vec::RawVec<T, A>>(?vd_buf);
         //@ open_full_borrow(qa, '_0, Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems));
         //@ open Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems)();
-        //@ assert array_at_lft_::<T>(alloc_id.lft, ptr, cap, ?slots0);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots0);
         //@ let k_s = begin_lifetime();
         //@ share_VecDeque_meta(k_s, t, self0.deque.as_ptr(), alloc_id, ptr, cap);
         self.remaining -= 1;
@@ -1446,8 +1777,9 @@ impl<T, A: Allocator> DoubleEndedIterator for Drain<'_, T, A> {
         /*@ {
         if std::mem::size_of::<T>() == 0 {
             let z = of_u8s_::<T>(nil);
-            zst_array_at_lft__all_eq(alloc_id.lft, ptr, cap);
-            ring_valid_to_all_eq_elems(slots0, cap, wrap_add_val(head0, self0.idx, cap), self0.remaining, rem_elems, z);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots0, z);
+            zst_ring_valid_from_all_eq(slots0, cap, wrap_add_val(head0, self0.idx, cap), self0.remaining, rem_elems, z);
             all_eq_nth(slots0, z, wi_idx);
             length_map_eq(some, rem_elems);
             all_eq_nth(map(some, rem_elems), z, last_pos);
@@ -1456,7 +1788,7 @@ impl<T, A: Allocator> DoubleEndedIterator for Drain<'_, T, A> {
             ring_slots_extract_elem(slots0, cap, wrap_add_val(head0, self0.idx, cap), self0.remaining, rem_elems, last_pos);
         }
         } @*/
-        //@ array_at_lft__extract_slot(alloc_id.lft, ptr, cap, wi_idx);
+        //@ buf_mem_extract_slot(alloc_id.lft, ptr, cap, wi_idx);
         //@ close points_to_at_lft(alloc_id.lft, ptr + wi_idx, nth(last_pos, rem_elems));
         //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
         //@ let q_all = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
@@ -1466,10 +1798,25 @@ impl<T, A: Allocator> DoubleEndedIterator for Drain<'_, T, A> {
         //@ end_lifetime(k_s);
         //@ end_share_VecDeque_meta(self0.deque.as_ptr());
         //@ drain_pop_back_slot(alloc_id.lft, ptr, cap, wi_idx, head0, drain_start, self0.drain_len, self0.tail_len, self0.idx, self0.remaining, slots0, head_elems, tail_elems, rem_elems);
-        //@ assert array_at_lft_::<T>(alloc_id.lft, ptr, cap, ?slots1);
-        //@ array_at_lft__to_u8s_at_lft_::<T>(ptr, cap);
+        //@ assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots1);
+        //@ raw_vec::buf_mem_to_u8s::<T>(ptr, cap);
         //@ assert array_at_lft_::<u8>(alloc_id.lft, ptr as *u8, cap * std::mem::size_of::<T>(), ?bs1);
-        //@ u8s_at_lft__to_array_at_lft_::<T>(ptr, cap);
+        //@ raw_vec::u8s_to_buf_mem::<T>(ptr, cap);
+        /*@ {
+        if std::mem::size_of::<T>() == 0 {
+            let z = of_u8s_::<T>(nil);
+            assert raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots1_r);
+            raw_vec::buf_mem_inv();
+            all_eq_rv_to_all_eq(slots1_r, z);
+            all_eq_rv_to_all_eq(slots1, z);
+            ring_valid_to_all_eq_elems(slots1, cap, head0, drain_start, head_elems, z);
+            ring_valid_to_all_eq_elems(slots1, cap, wrap_add_val(head0, drain_start + self0.drain_len, cap), self0.tail_len, tail_elems, z);
+            zst_ring_valid_from_all_eq(slots1_r, cap, head0, drain_start, head_elems, z);
+            zst_ring_valid_from_all_eq(slots1_r, cap, wrap_add_val(head0, drain_start + self0.drain_len, cap), self0.tail_len, tail_elems, z);
+            map_take(some, last_pos, rem_elems);
+            all_eq_take(map(some, rem_elems), z, last_pos);
+        }
+        } @*/
         //@ ghost_cell_mutate::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(false, pair(self0.idx, pair(last_pos, bs1))));
         //@ close Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems)();
         //@ close_full_borrow(Drain_slot::<T, A>(self0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, self0.drain_len, self0.tail_len, head_elems, tail_elems));

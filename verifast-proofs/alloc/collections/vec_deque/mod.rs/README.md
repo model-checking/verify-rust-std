@@ -1,49 +1,53 @@
 # Verification of `alloc::collections::VecDeque` with VeriFast (Challenge 25)
 
-With certain [caveats](#caveats), this proof establishes unbounded, fully generic (`T`, `A: Allocator`, arbitrary capacity/head/length, including zero-sized types) memory safety and semantic well-typedness for **40 of the 43** functions required by [Challenge 25](../../../../doc/src/challenges/0025-vecdeque.md) (`library/alloc/src/collections/vec_deque/mod.rs`, tracking issue `#286`), together with `VecDeque::drop`, `<VecDeque<T, A> as IndexMut<usize>>::index_mut`, and the supporting `Drain` iterator/drop operations (`Drain::{new, as_slices, size_hint, next, next_back}`, `join_head_and_tail_wrapping__VeriFast_wrapper`, `drain_drop_finish_tail__VeriFast_wrapper`).
+With certain [caveats](#caveats), this proof establishes unbounded, fully generic (`T`, `A: Allocator`, arbitrary capacity/head/length, including zero-sized types) memory safety and semantic well-typedness for **40 of the 43** functions required by [Challenge 25](../../../../doc/src/challenges/0025-vecdeque.md) (`library/alloc/src/collections/vec_deque/mod.rs`, tracking issue `#286`), together with:
+- `VecDeque::drop`, `<VecDeque<T, A> as IndexMut<usize>>::index_mut`, and 30 additional verified `VecDeque` / `WrappedIndex` supporting methods and RC1-inlined body wrappers,
+- the full `Drain` iterator and RC1-inlined drop-body wrappers (`Drain::{new, as_slices, size_hint, next, next_back}`, `drain_drop_rem__VeriFast_wrapper`, `drain_drop_guard_rem__VeriFast_wrapper`, `drain_drop_guard_zst__VeriFast_wrapper`, `join_head_and_tail_wrapping__VeriFast_wrapper`, `drain_drop_finish_tail__VeriFast_wrapper`),
+- the RC1-inlined `Dropper::drop` body (`dropper_drop_body__VeriFast_wrapper`), and
+- standalone verified step/guard body proofs (`write_iter_step__VeriFast_wrapper`, `write_iter_guard_drop__VeriFast_wrapper`) for `write_iter` and `write_iter_wrapping`.
 
-The 3 remaining Challenge 25 functions (`write_iter`, `write_iter_wrapping`, `resize_with`) are **not** verified and are explicitly excluded below because they rely on iterator/closure traits (`core::iter::{Enumerate, Take, repeat_with}`, `FnMut() -> T` closure body verification) that stock VeriFast 26.10 does not yet model.
+The 3 remaining Challenge 25 functions (`write_iter`, `write_iter_wrapping`, `resize_with`) are **not** verified end-to-end and are explicitly excluded from the 40/43 full-function claim because of concrete stock VeriFast 26.10 and `refinement-checker` compiler walls documented in [Caveats §5](#5-excluded-functions--drop-wrapper-boundaries) (rather than working around them with over-broad `assume_correct` wrappers over `VecDeque`'s own code).
 
 ## Architecture & Upstream Attribution
 
 This proof follows the 3-copy architecture established by Challenge 19 (`verifast-proofs/alloc/raw_vec/mod.rs/`, PR #422) and builds on top of:
-- Stock **VeriFast 26.10** (MIT license) and its bundled `alloc` staging files (especially `raw_vec/mod.rs` and `vec/mod.rs` conventions).
-- `verifast-proofs/alloc/raw_vec/mod.rs/` (Challenge 19, PR #422): `sync_raw_vec.py` reproducibly generates `verified/raw_vec_mod.rs` from `verifast-proofs/alloc/raw_vec/mod.rs/verified/mod.rs`, adding `RawVec*_meta_share_` (for covariant `Drain` metadata sharing) and replacing Ch. 19's two `assume(false)` lines in `RawVecInner_own_mono`/`RawVec_mono` with structural `upcast` assumptions (`verifast#610`). `verify.sh` checks `python3 sync_raw_vec.py --check` on every run.
+- Stock **VeriFast 26.10** (MIT license) and its bundled `alloc` staging base (`$VERIFAST_HOME/tests/rust/safe_abstraction/vec/original/`, 70 `.rs` files, of which `stage_alloc.py` overlays the 5 tracked files below and injects 1 `assume_correct` spec on `alloc::handle_alloc_error` mirroring `std/lib.rsspec:1233`).
+- `verifast-proofs/alloc/raw_vec/mod.rs/` (Challenge 19, PR #422): `sync_raw_vec.py` reproducibly generates `verified/raw_vec_mod.rs` from `verifast-proofs/alloc/raw_vec/mod.rs/verified/mod.rs`, adding ZST-safe `raw_vec::buf_mem<T>` (zero overlapping full permissions at ZST addresses), `RawVec*_meta_share_` (for covariant `Drain` metadata sharing), and replacing Ch. 19's two `assume(false)` lines in `RawVecInner_own_mono`/`RawVec_mono` with structural `upcast` assumptions (`verifast#610`). `verify.sh` checks `python3 sync_raw_vec.py --check` on every run.
 - **Zero edits to `library/`**: `original/` stores verbatim copies of the 5 files from `library/alloc/src/` (`collections/vec_deque/{mod.rs, drain.rs, iter.rs, iter_mut.rs}` and `raw_vec/mod.rs`), verified by `diff` in `verify.sh`.
 - **Full two-step refinement chain**:
-  1. `refinement-checker` checks `with-directives/` vs `verified/` (every code-structuring rewrite needed for ghost annotations preserves semantics).
-  2. `refinement-checker --ignore-directives` checks `original/` vs `with-directives/` (no unintended non-directive changes relative to `library/alloc/src/`).
+  1. `refinement-checker` checks `with-directives/` vs `verified/` (every code-structuring rewrite and `*__VeriFast_wrapper` inlining preserves semantics).
+  2. `refinement-checker --ignore-directives` checks `original/` vs `with-directives/` (zero unintended non-directive changes relative to `library/alloc/src/`).
 - **Non-vacuity & negative suite**:
-  - `client_nonvacuity.rs` (0 `assume`, 0 `assume_correct`) exercises all 40 verified targets starting from `VecDeque::new_in(alloc)` across contiguous, genuinely wrapped, generic ZST (`size_of::<T>() == 0`), concrete `VecDeque<(), A>`, and unsafe contract clients (8 client functions, 654 statements verified).
-  - `../mod.rs-negative/verify.sh` runs 20 automated checks covering positive controls, 4 genuine 1-line UB mutants (each rejected by **both** VeriFast and `refinement-checker`), 3 vacuity mutants (`req false` / `VecDeque_own := false` failing in clients), 2 `assert false` consistency checks, and 4 ZST-soundness checks (including `assert false` and `assert size_of::<T>() > 0` failing **after** pushing 4 ZST elements inside the `size_of::<T>() == 0` branch).
+  - `client_nonvacuity.rs` (0 `assume`, 0 `assume_correct`) exercises all 40 verified targets starting from `VecDeque::new_in(alloc)` across contiguous, genuinely wrapped, generic ZST (`size_of::<T>() == 0`), concrete `VecDeque<(), A>`, unsafe contracts (including non-zero `copy_nonoverlapping` for both ZST overlap and non-ZST maybe-uninit slots), and a `cap = 4 > 0` (`alloc_block_in`) witness for `from_contiguous_raw_parts_in` (9 client functions, 734 statements verified; full crate run verifies 9,905 statements).
+  - `../mod.rs-negative/verify.sh` runs **31 automated checks** asserting **substantive proof-failure diagnostics** (explicitly rejecting `No such function`, parse errors, and `0 statements verified`): 4 positive controls, 4 genuine 1-line UB mutants (each rejected by **both** VeriFast and `refinement-checker`), 4 vacuity mutants (`req false` / `VecDeque_own := false` failing in clients, including `from_contiguous_raw_parts_in` `cap > 0`), 2 `assert false` consistency checks, 8 planted `assert false` checks inside every verified Drop and `write_iter` body wrapper, and 5 ZST-soundness checks (including opening `ring_buf` + `raw_vec::buf_mem` immediately after `VecDeque::new_in` for generic ZST and confirming `assert false` fails).
 
-## Challenge 25 Function Coverage (40 / 43 Verified)
+## Challenge 25 Function Coverage (40 / 43 Verified End-to-End)
 
-### Unsafe Functions (11 / 13 Verified)
+### Unsafe Functions (11 / 13 Verified End-to-End; 2 Step/Guard Bodies Verified)
 
 | # | Function | Status | Notes |
 |---|----------|--------|-------|
 | 1 | `push_unchecked` | **Verified** | Contract enforces `len < cap`, writes element at logical `tail`, preserves ring invariant |
-| 2 | `buffer_read` | **Verified** | Reads initialized slot at `off < cap` from `array_at_lft` |
+| 2 | `buffer_read` | **Verified** | Reads initialized slot at `off < cap` from `points_to_at_lft` |
 | 3 | `buffer_write` | **Verified** | Writes initialized `T` to uninitialized slot at `off < cap` |
-| 4 | `buffer_range` | **Verified** | Computes wrapped/contiguous `(Range<usize>, Range<usize>)` split |
+| 4 | `buffer_range` | **Verified** | Computes raw `*mut [T]` slice pointer over physical range `range.start..range.end <= cap` |
 | 5 | `copy` | **Verified** | Overlapping `ptr::copy` inside ring buffer with byte-level provenance preservation |
-| 6 | `copy_nonoverlapping` | **Verified** | Disjoint `ptr::copy_nonoverlapping` inside ring buffer |
+| 6 | `copy_nonoverlapping` | **Verified** | Disjoint (or ZST zero-byte-extent) maybe-uninit `ptr::copy_nonoverlapping` inside ring buffer |
 | 7 | `wrap_copy` | **Verified** | 3-case wrapped copy parameterized by lifetime-pinned `wrap_copy_keep(k, ks, kl)` |
 | 8 | `copy_slice` | **Verified** | Copies `&[T]` into contiguous ring slice at wrapped offset `dst` |
-| 9 | `write_iter` | **Excluded (Day-0 NO-GO)** | Requires `core::iter::Enumerate` / `Iterator::next` generic iterator contracts unsupported in stock VeriFast 26.10 |
-| 10 | `write_iter_wrapping` | **Excluded (Day-0 NO-GO)** | Requires `core::iter::{Take, Enumerate}` generic iterator contracts unsupported in stock VeriFast 26.10 |
+| 9 | `write_iter` | **Excluded (Step Body Verified)** | Blocked by stock VeriFast 26.10 closure + APIT/`refinement-checker` wall (`refinement_checker.ml:290`); exact closure step `d.buffer_write(dst.add(i), element); *written += 1;` verified in `write_iter_step__VeriFast_wrapper` |
+| 10 | `write_iter_wrapping` | **Excluded (Guard Body Verified)** | Calls `write_iter` and uses local nested `struct Guard` with anonymous borrow lifetime; `Guard::drop` body (`deque.len += written`) verified in `write_iter_guard_drop__VeriFast_wrapper` |
 | 11 | `handle_capacity_increase` | **Verified** | Re-establishes ring invariant across all 3 physical layouts after `RawVec::grow` |
-| 12 | `from_contiguous_raw_parts_in` | **Verified** | Validates alignment/allocation/range preconditions including ZST `cap == usize::MAX` |
+| 12 | `from_contiguous_raw_parts_in` | **Verified** | Validates alignment/allocation/range preconditions including `cap > 0` (`alloc_block_in`) and ZST `cap == usize::MAX` |
 | 13 | `abort_shrink` | **Verified** | Safely moves wrapped/out-of-bounds tail back before shrinking fails |
 
-### Safe Abstractions (29 / 30 Verified)
+### Safe Abstractions (29 / 30 Verified End-to-End)
 
 | # | Function | Status | Notes |
 |---|----------|--------|-------|
 | 14 | `get` | **Verified** | Shared borrow to logical element via `VecDeque_share` |
 | 15 | `get_mut` | **Verified** | Exclusive borrow to logical element via `VecDeque_full_borrow_content` |
-| 16 | `swap` | **Verified** | In-place swap of two logical indices (including `i == j` and wrapped positions) |
+| 16 | `swap` | **Verified** | In-place swap of two logical indices (including `i == j`, ZST 0-byte swap, and wrapped positions) |
 | 17 | `reserve_exact` | **Verified** | Delegates to `try_reserve_exact` + `handle_reserve` |
 | 18 | `reserve` | **Verified** | Delegates to `try_reserve` + `handle_reserve` |
 | 19 | `try_reserve_exact` | **Verified** | `RawVec::try_reserve_exact` + `handle_capacity_increase` on growth |
@@ -54,10 +58,10 @@ This proof follows the 3-copy architecture established by Challenge 19 (`verifas
 | 24 | `as_mut_slices` | **Verified** | Returns two disjoint mutable slices `(front, back)` over `ring_buf` |
 | 25 | `range` | **Verified** | Returns `Iter<'a, T>` over arbitrary `R: RangeBounds<usize>` |
 | 26 | `range_mut` | **Verified** | Returns `IterMut<'a, T>` over arbitrary `R: RangeBounds<usize>` |
-| 27 | `drain` | **Verified** | Returns `Drain<'a, T, A>` backed by covariant `RawVec*_meta_share_` + full `Drain` methods |
+| 27 | `drain` | **Verified** | Returns `Drain<'a, T, A>` backed by covariant `RawVec*_meta_share_` + verified `Drain` methods & drop bodies |
 | 28 | `pop_front` | **Verified** | Reads `head`, increments wrapped `head`, decrements `len` |
 | 29 | `pop_back` | **Verified** | Decrements `len`, reads new `tail` |
-| 30 | `push_front` | **Verified** | Grows if full, decrements wrapped `head`, writes slot |
+| 30 | `push_front` | **Verified** | Delegates to `push_front_mut` |
 | 31 | `push_back` | **Verified** | Delegates to `push_back_mut` |
 | 32 | `insert` | **Verified** | Delegates to `insert_mut` (shortest-side shift via `wrap_copy`) |
 | 33 | `remove` | **Verified** | Shortest-side shift via `wrap_copy`, handles contiguous & wrapped layouts |
@@ -65,79 +69,95 @@ This proof follows the 3-copy architecture established by Challenge 19 (`verifas
 | 35 | `append` | **Verified** | Reserves capacity and copies both slices of `other` into `self` |
 | 36 | `retain_mut` | **Verified** | In-place compaction calling `F: FnMut(&mut T) -> bool` on every element |
 | 37 | `grow` | **Verified** | Doubles capacity (or allocates initial capacity) + `handle_capacity_increase` |
-| 38 | `resize_with` | **Excluded (Day-0 NO-GO)** | Uses `core::iter::repeat_with` closure iterator + `write_iter` (closure body verification unsupported in VeriFast 26.10) |
+| 38 | `resize_with` | **Excluded** | Shrink path calls verified `truncate`; grow path calls `self.extend(repeat_with(generator).take(...))` -> `SpecExtend::spec_extend` (`min_specialization`) -> `write_iter_wrapping` -> `write_iter` (hangs VeriFast 26.10's `fn_specializer` on specless `Extend::extend(Take<RepeatWith<F>>)`) |
 | 39 | `make_contiguous` | **Verified** | Linearizes wrapped buffer into single contiguous `&mut [T]` slice |
 | 40 | `rotate_left` | **Verified** | Dispatches to `rotate_left_inner` / `rotate_right_inner` |
 | 41 | `rotate_right` | **Verified** | Dispatches to `rotate_right_inner` / `rotate_left_inner` |
 | 42 | `rotate_left_inner` | **Verified** | Shifts smaller half around ring boundary or delegates to slice rotation when full/contiguous |
 | 43 | `rotate_right_inner` | **Verified** | Symmetric right rotation handling full, contiguous, and wrapped layouts |
 
-Additional verified supporting functions: `VecDeque::{new_in, with_capacity_in, with_capacity_zeroed_in, capacity, len, is_empty, is_full, head, tail, ptr, to_physical_idx, wrap_add, wrap_sub, count_tail_run, is_contiguous, slice_ranges, buffer_as_slice, buffer_as_mut_slice, push_back_mut, insert_mut, drop}`, `<VecDeque<T, A> as IndexMut<usize>>::index_mut`, `Drain::{new, as_slices, size_hint, next, next_back}`, `drop_with_dropper__VeriFast_wrapper`, `join_head_and_tail_wrapping__VeriFast_wrapper`, `drain_drop_finish_tail__VeriFast_wrapper`.
+### Complete Inventory of Additional Verified Functions (44 across the 4 `vec_deque` files; 84 total verified functions)
+
+- **`verified/vec_deque_mod.rs` (32 additional verified functions beyond the 40 required targets):**
+  - `VecDeque` methods: `new_in`, `with_capacity_in`, `capacity`, `len`, `is_empty`, `is_full`, `is_contiguous`, `ptr`, `allocator`, `push_front_unchecked`, `push_front_mut`, `push_back_mut`, `insert_mut`, `wrap_add`, `to_wrapped_index`, `wrap_sub`, `slice_ranges`, `drop`.
+  - Free / index / trait functions: `wrap_index`, `WrappedIndex::{from_arbitrary_number, add, sub, zero, abs_diff, as_index, is_zero}`, `<VecDeque<T, A> as IndexMut<usize>>::index_mut`.
+  - Verified helper/body wrappers (0 `assume_correct`): `append_copy_one__VeriFast_wrapper`, `drop_with_dropper__VeriFast_wrapper`, `dropper_drop_body__VeriFast_wrapper`, `write_iter_step__VeriFast_wrapper`, `write_iter_guard_drop__VeriFast_wrapper`.
+- **`verified/drain.rs` (10 verified functions):**
+  - `Drain::{new, as_slices, next, size_hint, next_back}`.
+  - RC1-inlined drop-body wrappers (0 `assume_correct`): `drain_drop_rem__VeriFast_wrapper`, `drain_drop_guard_rem__VeriFast_wrapper`, `drain_drop_guard_zst__VeriFast_wrapper`, `join_head_and_tail_wrapping__VeriFast_wrapper`, `drain_drop_finish_tail__VeriFast_wrapper`.
+- **`verified/iter.rs` (1 verified function):** `Iter::new`.
+- **`verified/iter_mut.rs` (1 verified function):** `IterMut::new`.
 
 ## Tour of the Ring-Buffer Invariant
 
 `VecDeque<T, A>` stores `{ head: WrappedIndex, len: usize, buf: RawVec<T, A> }`. Its ownership predicate is factored into two layers:
 
 1. **Metadata (`VecDeque_`)**: asserts `RawVec(t, v.buf, alloc_id, ptr, cap)`, `head == v.head.0`, `len == v.len`, `len <= cap`, `cap == 0 ? head == 0 : head < cap`, and for ZSTs (`size_of::<T>() == 0`) `cap == usize::MAX`.
-2. **Buffer contents (`ring_buf`)**: asserts `array_at_lft_(alloc_id.lft, ptr, cap, ?slots)`, `ring_slots_valid(slots, cap, head, len, elems) == true`, and `foreach(elems, own::<T>(t))`.
+2. **Buffer contents (`ring_buf`)**: asserts `raw_vec::buf_mem::<T>(alloc_id.lft, ptr, cap, ?slots)`, `ring_slots_valid(slots, cap, head, len, elems) == true`, and `foreach(elems, own::<T>(t))`.
    - `ring_slots_valid` handles both **contiguous** (`head + len <= cap`: initialized slots at `[head .. head + len)`) and **wrapped** (`head + len > cap`: initialized slots at `[head .. cap)` and `[0 .. head + len - cap)`) layouts uniformly with zero case explosion.
-   - **ZST soundness**: `array_at_lft_` for `size_of::<T>() == 0` never fabricates overlapping full points-to permissions at the same address; all element ownership lives in `foreach(elems, own::<T>(t))`.
-
-For `Drain<'a, T, A>`, `RawVec*_meta_share_` splits read-only metadata (`ptr`, `cap`, allocator provenance) from exclusive buffer ownership during the drain borrow, while `Drain::drop` restores `head`, `len`, and the untouched head+tail elements into the source `VecDeque` via `join_head_and_tail_wrapping__VeriFast_wrapper` and `drain_drop_finish_tail__VeriFast_wrapper`.
+   - **ZST soundness (`raw_vec::buf_mem<T>`)**: for `size_of::<T>() == 0`, `raw_vec::buf_mem<T>` holds **only pure facts** (`length(slots) == cap`, `all_eq_rv(slots, of_u8s_::<T>(nil)) == true`, `pointer_within_limits(ptr) == true`, alignment) and **zero** `array_at_lft_` / `points_to_at_lft_` heap chunks. Opening `ring_buf` and `raw_vec::buf_mem` for a generic ZST therefore never fabricates overlapping full permissions at the same address; all element ownership lives solely in `foreach(elems, own::<T>(t))`.
 
 ## Caveats
 
-All trusted assumptions and tool limitations in this proof are listed exhaustively below for auditing.
+All trusted assumptions, staged files, flags, and tool limitations in this proof are listed exhaustively below for auditing.
 
-### 1. VeriFast Command-Line Flags & Target Architecture
+### 1. VeriFast Command-Line Flags, Staging Base, & Target Configuration
 
-- `-skip_specless_fns`: VeriFast skips functions without `req`/`ens` annotations (including the 3 excluded Challenge 25 functions `write_iter`, `write_iter_wrapping`, `resize_with`, unstable `Drain::allocator`, and unverified standard trait impls such as `Clone`/`Debug`/`PartialEq`).
-- `-ignore_unwind_paths`: Unwind/panic paths (including unwind-only drop guards such as `Guard::drop` in `retain_mut` and `DropGuard::drop` in `drain.rs` when `Drop::drop` panics) are not verified.
-- `-allow_assume`: Enables the audited `assume(...)` statements and `assume_correct` wrappers enumerated in Sections 2–4 below. **There are zero `assume(false)` statements anywhere in this proof**, and **`-ignore_ref_creation` is NOT used**.
-- `-extern_spec slice_iter_spec=slice_iter_spec.rsspec`: Supplies 3 narrow `Send` / subtype-monotonicity lemmas for opaque `std::slice::{Iter, IterMut}` (see Section 4).
-- `-allow_dead_code -focus ...` (Step 6 non-vacuity clients and `mod.rs-negative/` only): Used exclusively to verify `client_nonvacuity.rs` and individual negative mutants without modifying the main `verify.sh` Step 5 full-crate run (`9,351 statements verified`).
-- **Target architecture & config**: Results hold for `x86_64-unknown-linux-gnu (LP64)` under `rustc +nightly-2026-09-25 --edition 2024` (default cfg, without `debug_assertions`).
+- **`stage_alloc.py` bundled alloc base**: `stage_alloc.py` copies VeriFast 26.10's bundled `tests/rust/safe_abstraction/vec/original/` tree (70 `.rs` files) into a temporary directory, substitutes `CURRENT_RUSTC_VERSION` -> `1.100.0`, overlays our 5 tracked files (`vec_deque/{mod.rs, drain.rs, iter.rs, iter_mut.rs}` and `raw_vec/mod.rs`), prepends `// verifast_options{skip_specless_fns ignore_unwind_paths}` to `lib.rs`, and injects 1 `assume_correct` spec on `alloc::handle_alloc_error` in `alloc.rs` (mirroring `std/lib.rsspec:1233`).
+- **`-skip_specless_fns`**: VeriFast skips functions without `req`/`ens` annotations (including the 3 excluded Challenge 25 functions `write_iter`, `write_iter_wrapping`, `resize_with`, the thin `Drop` forwarder shells noted in §5, unstable `Drain::allocator`, and unverified standard trait impls such as `Clone`/`Debug`/`PartialEq`).
+- **`-ignore_unwind_paths`**: Unwind/panic paths are not verified. In particular, `abort_shrink`'s contract and body are verified as a normal call, but its invocation on an unwind path during `shrink_to` is skipped by `-ignore_unwind_paths`; similarly, panic-time invocation of `Dropper::drop` and `DropGuard::drop` is not checked on unwind edges.
+- **`-allow_assume`**: Enables the audited `assume(...)` statements and `assume_correct` wrappers enumerated in §2–§3 below. **There are zero `assume(false)` statements anywhere in this proof**, and **`-ignore_ref_creation` is NOT used**.
+- **`-extern_spec slice_iter_spec=slice_iter_spec.rsspec`**: Supplies 3 narrow `Send` / subtype-monotonicity lemmas for opaque `std::slice::{Iter, IterMut}` (see §4).
+- **`-allow_dead_code -focus ...`** (Step 6 non-vacuity clients and `mod.rs-negative/` only): Used exclusively to verify `client_nonvacuity.rs` and individual negative mutants without modifying the main `verify.sh` Step 5 full-crate run.
+- **Target architecture & debug-assertions**: Results hold for `x86_64-unknown-linux-gnu (LP64)` under `rustc +nightly-2026-09-25 --edition 2024` (default `rustc` invocation in `verify.sh`, which compiles with `debug_assertions` off unless `-Cdebug-assertions=yes` is passed; additionally `wrap_index`, `wrap_add`, `to_wrapped_index`, `wrap_sub`, and `slice_ranges` are explicitly verified without relying on `debug_assert!` and pass under `-Cdebug-assertions=no`).
 
 ### 2. Exhaustive Inventory of `assume(...)` Sites (41 total, 0 `assume(false)`)
 
-Every `assume(...)` site falls into one of four narrow categories:
+Every `assume(...)` site falls into one of three narrow categories:
 
 1. **Rust well-formedness implied bounds (`&'a mut VecDeque<T, A>` implies `'a: A`, `k: T`, `k: A`) — 8 sites** (identical to upstream VeriFast 26.10 `vec/mod.rs:855`):
-   - `verified/vec_deque_mod.rs`: lines `938` (`VecDeque_share_full`), `6429`, `8281`, `8733`, `9494`, `9656`, `10003`, `11230`.
-2. **Subtype monotonicity (`upcast` / byte-representation preservation under `T0 <: T1`, `A0 <: A1`, cf. [verifast#610](https://github.com/verifast/verifast/issues/610)) — 29 sites**:
-   - `verified/vec_deque_mod.rs`: lines `434`–`437` (`VecDeque_own_mono`, 4 sites).
-   - `verified/raw_vec_mod.rs`: lines `203`–`204` (`RawVecInner_own_mono`, 2 sites) and `972`–`975` (`RawVec_mono`, 4 sites) — replacing Ch. 19's two `assume(false)` sites.
-   - `verified/drain.rs`: lines `684`–`732` (`Drain_own_mono`, 17 sites).
+   - `verified/vec_deque_mod.rs`: lines `1165` (`VecDeque_share_full`), `7009`, `8821`, `9273`, `10036`, `10198`, `10545`, `11788`.
+2. **Subtype monotonicity (`upcast` / byte-representation preservation under `T0 <: T1`, `A0 <: A1`, cf. [verifast#610](https://github.com/verifast/verifast/issues/610)) — 30 sites**:
+   - `verified/vec_deque_mod.rs`: lines `435`–`438` (`VecDeque_own_mono`, 4 sites).
+   - `verified/raw_vec_mod.rs`: lines `203`–`204` (`RawVecInner_own_mono`, 2 sites) and `1082`–`1085` (`RawVec_mono`, 4 sites) — replacing Ch. 19's two `assume(false)` sites.
+   - `verified/drain.rs`: lines `684`–`685`, `687`–`690`, `693`, `695`, `707`, `713`, `716`, `718`–`719`, `730`, `736`, `739`, `741`–`742` (`Drain_own_mono`, 18 sites).
    - `verified/iter.rs`: line `55` (`Iter_own_mono`, 1 site).
    - `verified/iter_mut.rs`: line `55` (`IterMut_own_mono`, 1 site).
 3. **`Send` propagation for generic fields — 3 sites**:
-   - `verified/vec_deque_mod.rs`: line `4134` (`Dropper_send`: `is_Send(typeid(T)) == true`).
+   - `verified/vec_deque_mod.rs`: line `4506` (`Dropper_send`: `is_Send(typeid(T)) == true`).
    - `verified/iter.rs`: line `40` (`Iter_send`: `is_Send(typeid(std::slice::Iter<'a, T>)) == true`).
    - `verified/iter_mut.rs`: line `40` (`IterMut_send`: `is_Send(typeid(std::slice::IterMut<'a, T>)) == true`).
-4. **Fat-pointer slice metadata non-none — 1 site**:
-   - `verified/vec_deque_mod.rs`: line `4231` (`Dropper_own_mono`: `(s as pointer).metadata != pointer_metadata_none` for `*mut [T]`).
 
-### 3. Exhaustive Inventory of `assume_correct` Sites (34 total)
+### 3. Exhaustive Inventory of `assume_correct` Sites (37 total across the staged crate)
 
-All `assume_correct` annotations are 1-line trusted specifications for `core`/primitive/trait operations missing from VeriFast 26.10's `std/lib.rsspec`, plus 1 inherited from Ch. 19 (`RawVecInner::reserve`):
-
-- **`verified/vec_deque_mod.rs` (27 sites, all 1-line `*_VeriFast_wrapper` functions)**:
-  - Primitive `usize` / `cmp`: `usize_wrapping_add`, `usize_abs_diff`, `usize_unchecked_sub`, `cmp_min_usize` (lines `3752`, `3760`, `3768`, `3776`).
-  - `WrappedIndex` newtype operators: `WrappedIndex_eq`, `WrappedIndex_lt_usize`, `WrappedIndex_le_usize`, `WrappedIndex_add_usize`, `shrink_tail_outside` (lines `3792`, `3800`, `3808`, `3822`, `3842`).
-  - `Option` / `mem` / `ptr` / `Allocator`: `Option_expect_usize`, `Option_expect_ref_mut`, `mem_forget`, `ptr_swap`, `Allocator_clone` (lines `3830`, `3981`, `3850`, `3858`, `3973`).
-  - Slice / range / tuple helpers: `slice_split_at`, `slice_range`, `slice_ranges_full` (1-line specialization of verified `VecDeque::slice_ranges` to `RangeFull`), `make_slice_pair`, `make_mut_slice_pair`, `make_range_pair`, `slice_iter`, `slice_iter_mut`, `slice_get_unchecked_mut_from`, `slice_rotate_left`, `slice_rotate_right`, `slice_from_raw_parts_mut_at_lft` (lines `3784`, `3874`, `3892`, `3906`, `3920`, `3933`, `3945`, `3957`, `3965`, `4031`, `4039`, `4054`).
-  - Closure invocation: `call_pred__VeriFast_wrapper` calling `FnMut(&mut T) -> bool` in `retain_mut` (line `3989`).
+- **`verified/vec_deque_mod.rs` (29 sites, all narrow 1-line `*_VeriFast_wrapper` functions)**:
+  - Primitive `usize` / `cmp`: `usize_wrapping_add`, `usize_abs_diff`, `usize_unchecked_sub`, `usize_sub_maybe_wrap`, `cmp_min_usize` (lines `4098`, `4106`, `4114`, `4170`, `4122`).
+  - `WrappedIndex` newtype operators: `WrappedIndex_eq`, `WrappedIndex_lt_usize`, `WrappedIndex_le_usize`, `WrappedIndex_add_usize` (exact modular wrap semantics), `shrink_tail_outside` (lines `4138`, `4146`, `4154`, `4162`, `4186`).
+  - `Option` / `mem` / `ptr`: `Option_expect_usize`, `Option_expect_ref_mut`, `mem_forget`, `ptr_swap` (0-byte safe for ZST), `ptr_copy_nonoverlapping_bytes` (maybe-uninit byte copy matching `std/lib.rsspec:551` `ptr::copy`) (lines `4178`, `4350`, `4198`, `4206`, `4217`).
+  - `Allocator + Clone`: `Allocator_clone__VeriFast_wrapper` (line `4342`) — models `alloc.clone()` for `A: Allocator + Clone` in `split_off` as producing a fresh owned `Allocator` handle with the same `alloc_id` (consistent with Rust's `Allocator` safety contract that cloned allocator handles are interchangeable; note `std/lib.rsspec` has no `Allocator + Clone` spec, and unlike a hypothetical `AllocatorClone` trait we keep the exact stdlib bound `A: Allocator + Clone`).
+  - Slice / range / tuple helpers: `slice_split_at`, `slice_range`, `slice_ranges_full` (1-line specialization of verified `VecDeque::slice_ranges` to `..`, kept trusted because stock VeriFast 26.10's `std/lib.rsspec:812` does not declare `std::ops::RangeFull`), `make_slice_pair`, `make_mut_slice_pair`, `make_range_pair`, `slice_iter`, `slice_iter_mut`, `slice_get_unchecked_mut_from`, `slice_rotate_left`, `slice_rotate_right`, `slice_from_raw_parts_mut_at_lft` (lines `4130`, `4235`, `4251`, `4269`, `4283`, `4297`, `4310`, `4322`, `4334`, `4400`, `4408`, `4416`).
+  - Closure invocation: `call_pred__VeriFast_wrapper` calling `FnMut(&mut T) -> bool` in `retain_mut` (line `4358`).
 - **`verified/drain.rs` (4 sites, all 1-line wrappers)**:
-  - `nonnull_from_mut`, `needs_drop`, `range_clone`, `make_size_hint_pair` (lines `419`, `428`, `437`, `446`).
+  - `nonnull_from_mut`, `needs_drop`, `range_clone`, `make_size_hint_pair` (lines `411`, `420`, `429`, `438`).
 - **`verified/raw_vec_mod.rs` (3 sites)**:
-  - `RawVecInner::reserve` (line `3157`, inherited from Ch. 19 due to nested `fn do_reserve_and_handle` limitation in VeriFast).
-  - `TryReserveError_kind__VeriFast_wrapper` (line `3876`, 1-line accessor).
-  - `Allocator_grow_preserving__VeriFast_wrapper` (line `3910`, 1-line `alloc.grow` wrapper asserting Rust's documented prefix-preservation postcondition `take(old_layout.size(), new_bs) == bs`, which VeriFast 26.10's `std/lib.rsspec` omits).
+  - `RawVecInner::reserve` (line `3300`, inherited from Ch. 19 due to nested `fn do_reserve_and_handle` limitation in VeriFast).
+  - `TryReserveError_kind__VeriFast_wrapper` (line `4019`, 1-line accessor).
+  - `Allocator_grow_preserving__VeriFast_wrapper` (line `4053`, 1-line `alloc.grow` wrapper asserting Rust's documented prefix-preservation postcondition `take(old_layout.size(), new_bs) == bs`, which VeriFast 26.10's `std/lib.rsspec` omits).
+- **`stage_alloc.py` (`alloc.rs`, 1 site)**:
+  - `alloc::handle_alloc_error` (`stage_alloc.py:52`, mirrors `std/lib.rsspec:1233`).
 
-### 4. External Spec, Specless Drop Forwarders, & Tool Quirks
+### 4. External Spec & VeriFast 26.10 Quirks
 
 - **`slice_iter_spec.rsspec`**: Stock VeriFast 26.10 (`bin/rust/std/lib.rsspec:780-782`) declares opaque `std::slice::{Iter, IterMut}` without `send`/`own_mono` lemmas. `slice_iter_spec.rsspec` provides 3 narrow lemmas (`slice_iter_send`, `slice_iter_own_mono`, `slice_iter_mut_own_mono`) used solely inside `verified/{iter.rs, iter_mut.rs}`.
-- **Specless `Drop` forwarders**: Because `Dropper::drop`, `Drain::drop`, and `DropGuard::drop` wrap `ptr::drop_in_place` / unwind-guarded cleanup on raw slices, their core memory-safety logic is verified in explicit helper functions (`drop_with_dropper__VeriFast_wrapper`, `join_head_and_tail_wrapping__VeriFast_wrapper`, `drain_drop_finish_tail__VeriFast_wrapper`) checked by both VeriFast and `refinement-checker`.
-- **Staged `boxed/iter.rs(37)` SourceMap adjustment**: `stage_alloc.py` comments out one `#[rustc_do_not_const_check]` line in VeriFast's staged `boxed/iter.rs` (outside `vec_deque/` and `raw_vec/`) to avoid a `rustc` nightly-2026-09-25 SourceMap crash during crate loading.
-- **Stock VeriFast 26.10 `()` (`std_tuple_0_`) size quirk**: In VeriFast 26.10's `prelude.rsspec:13`, concrete empty structs such as `()` (`struct std_tuple_0_ {}`) and `PhantomData<T>` receive C-style empty-struct `sizeof > 0` rather than `0`. Consequently, `client_nonvacuity.rs` and `mod.rs-negative/verify.sh` verify **both** concrete `VecDeque<(), A>` (`client_zst_unit`) **and** generic `T` inside `if core::mem::size_of::<T>() == 0` (`client_zst_generic`), where `size_of::<T>() == 0` holds, `cap == usize::MAX` is exercised, and both `//@ assert false;` and `//@ assert std::mem::size_of::<T>() > 0;` fail after 4 ZST pushes and bulk operations.
+- **Stock VeriFast 26.10 `()` (`std_tuple_0_`) size quirk**: In VeriFast 26.10's `prelude.rsspec:13`, concrete empty structs such as `()` (`struct std_tuple_0_ {}`) receive C-style empty-struct `sizeof > 0` rather than `0`. Consequently, `client_nonvacuity.rs` and `mod.rs-negative/verify.sh` verify **both** concrete `VecDeque<(), A>` (`client_zst_unit`) **and** generic `T` inside `if core::mem::size_of::<T>() == 0` (`client_zst_generic`), where `size_of::<T>() == 0` holds, `cap == usize::MAX` is exercised, and opening `ring_buf` + `raw_vec::buf_mem` (as well as running bulk ZST operations) cannot prove `false` or `size_of::<T>() > 0`.
 - **General VeriFast limitations**: As documented in [RawVec's README](../../raw_vec/mod.rs/README.md#caveats), VeriFast does not yet fully check Rust's Stacked/Tree Borrows aliasing model or custom type variance, and VeriFast itself (plus its prelude and `std/lib.rsspec`) is part of the trusted computing base.
+
+### 5. Excluded Functions & `Drop` Wrapper Boundaries
+
+- **Why `Dropper::drop`, `Drain::drop`, and `DropGuard::drop` verify their bodies via RC1-inlined `*__VeriFast_wrapper` functions**:
+  - `Dropper<'a, T>(&'a mut [T])`: `Dropper::drop` calls `ptr::drop_in_place(self.0)` without resetting `self.0` to `&mut []`. Under RustBelt's `Drop` postcondition rule, exiting `Drop::drop` while `'a` is still live requires `<&'a mut [T]>.own(t, self.0)` (`full_borrow('a, <[T]>.full_borrow_content(t, self.0))`), which is unsatisfiable after dropping elements in place. Its exact body (`ptr::drop_in_place(s)`) is therefore verified in `dropper_drop_body__VeriFast_wrapper` (0 `assume_correct`, RC1-inlined into `Dropper::drop`, guarded by a planted `assert false` negative check).
+  - `Drain::drop` and nested `DropGuard::drop`: Stock VeriFast 26.10 rejects `//@ req`/`ens` on a nested `impl Drop for DropGuard` (preprocessor syntax error), `refinement-checker` rejects hoisting `DropGuard` to module scope (DefId mismatch), and verifying `Drain::drop` directly fails at `drop(guard)` because VeriFast assigns `DropGuard`'s borrow lifetime an unnameable `placeholder_NNNNN_typeid`. All five body regions of `Drain::drop` and `DropGuard::drop` are therefore verified in RC1-inlined `*__VeriFast_wrapper` functions (`drain_drop_rem__VeriFast_wrapper` [98 stmts], `drain_drop_guard_rem__VeriFast_wrapper` [66 stmts], `drain_drop_guard_zst__VeriFast_wrapper` [19 stmts], `join_head_and_tail_wrapping__VeriFast_wrapper`, `drain_drop_finish_tail__VeriFast_wrapper` — all 0 `assume_correct`, all exercising verified `Drain::as_slices` / `wrap_copy` / `Drain_slot` restoration, and all guarded by planted `assert false` negative checks).
+- **Why `write_iter`, `write_iter_wrapping`, and `resize_with` remain excluded from the 40/43 full-function count**:
+  - `write_iter`: VeriFast rejects `impl Iterator<Item = T>` (`Type parameters must start with an uppercase letter`) and closure arguments (`Function calls that pass closures are not yet supported`); desugaring `impl Iterator` to `<I: Iterator>` crashes `refinement-checker` at `refinement_checker.ml:290` (`No such type parameter: impl Iterator<Item = T>`), and modifying the closure body fails `refinement-checker`'s closure operand check. Its exact closure body (`d.buffer_write(dst.add(i), element); *written += 1;`) is verified standalone in `write_iter_step__VeriFast_wrapper` (20 stmts).
+  - `write_iter_wrapping`: Calls `write_iter` and uses a local nested `struct Guard` with `impl Drop` (hitting the same anonymous-lifetime `Guard_type_info(placeholder_NNNNN_typeid)` wall as `DropGuard`). Its `Guard::drop` body (`deque.len += written`) is verified standalone in `write_iter_guard_drop__VeriFast_wrapper` (31 stmts).
+  - `resize_with`: Shrink branch calls verified `truncate(new_len)`; grow branch calls `self.extend(repeat_with(generator).take(new_len - len))` -> `SpecExtend::spec_extend` (`min_specialization`) -> `write_iter_wrapping` -> `write_iter`, which hangs VeriFast 26.10's `fn_specializer` when calling specless `Extend::extend` with `Take<RepeatWith<F>>`. We deliberately do **not** wrap `d.extend(...)` or `d.write_iter(...)` in `assume_correct`.
