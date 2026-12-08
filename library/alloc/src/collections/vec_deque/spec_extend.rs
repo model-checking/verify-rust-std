@@ -289,3 +289,596 @@ unsafe fn prepend_reversed<T, A: Allocator>(deque: &mut VecDeque<T, A>, slice: &
         deque.len += slice.len();
     }
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_ch25_kani {
+    use core::iter::Enumerate;
+    use core::kani;
+    use core::marker::PhantomData;
+    use core::mem::SizedTypeProperties;
+    use core::num::NonZero;
+
+    use super::super::{VecDeque, WrappedIndex};
+    use crate::alloc::{Allocator, Global};
+    use crate::raw_vec::RawVec;
+
+    /// Maximum single-object allocation in bytes permitted under CBMC `--object-bits 12`.
+    /// With 12 object-ID bits on 64-bit targets, CBMC reserves 52 offset bits (51 signed bits),
+    /// so `isize::MAX as usize >> 12` is the largest allocation size CBMC's memory model admits.
+    const MAX_CBMC_ALLOC_BYTES: usize = (isize::MAX as usize) >> 12;
+
+    /// Unbounded symbolic iterator yielding `actual` arbitrary `T` items, reporting
+    /// `size_hint() == (lower, Some(upper))` with `lower <= actual <= upper`.
+    /// Implements O(1) `advance_by` so `ByRefSized(&mut iter).take(k)` advances without loops.
+    struct SymbolicIter<T> {
+        actual: usize,
+        lower: usize,
+        upper: usize,
+        _marker: PhantomData<T>,
+    }
+
+    impl<T> SymbolicIter<T> {
+        fn new(lower: usize, actual: usize, upper: usize) -> Self {
+            assert!(lower <= actual && actual <= upper);
+            Self { actual, lower, upper, _marker: PhantomData }
+        }
+    }
+
+    impl<T: kani::Arbitrary> Iterator for SymbolicIter<T> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            if self.actual == 0 {
+                self.lower = 0;
+                self.upper = 0;
+                None
+            } else {
+                self.actual -= 1;
+                self.lower = self.lower.saturating_sub(1);
+                self.upper = self.upper.saturating_sub(1);
+                Some(kani::any())
+            }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.lower, Some(self.upper))
+        }
+
+        fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
+            let step = self.actual.min(n);
+            self.actual -= step;
+            self.lower = self.lower.saturating_sub(step);
+            self.upper = self.upper.saturating_sub(step);
+            NonZero::new(n - step).map_or(Ok(()), Err)
+        }
+
+        fn nth(&mut self, n: usize) -> Option<T> {
+            self.advance_by(n).ok()?;
+            self.next()
+        }
+    }
+
+    /// Small unrolled exact iterator (`0..=2` items) with loop-free `fold` for unstubbed
+    /// end-to-end checks and stub refinement of `VecDeque::write_iter`.
+    struct SmallExactIter<T> {
+        remaining: usize,
+        vals: [T; 2],
+    }
+
+    impl<T: Copy> Iterator for SmallExactIter<T> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            match self.remaining {
+                0 => None,
+                1 => {
+                    self.remaining = 0;
+                    Some(self.vals[1])
+                }
+                _ => {
+                    self.remaining = 1;
+                    Some(self.vals[0])
+                }
+            }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.remaining, Some(self.remaining))
+        }
+
+        fn fold<B, F>(self, mut init: B, mut f: F) -> B
+        where
+            Self: Sized,
+            F: FnMut(B, Self::Item) -> B,
+        {
+            match self.remaining {
+                0 => init,
+                1 => f(init, self.vals[0]),
+                _ => {
+                    init = f(init, self.vals[0]);
+                    f(init, self.vals[1])
+                }
+            }
+        }
+
+        fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
+            let step = self.remaining.min(n);
+            self.remaining -= step;
+            NonZero::new(n - step).map_or(Ok(()), Err)
+        }
+    }
+
+    /// Construct an arbitrary well-formed `VecDeque<T>` with unbounded symbolic capacity
+    /// (up to `MAX_CBMC_ALLOC_BYTES`), arbitrary symbolic `head`, and arbitrary symbolic `len`
+    /// (covering empty, contiguous, and wrapped ring-buffer states, plus ZST `cap == usize::MAX`).
+    fn any_unbounded_deque<T>(zeroed: bool) -> VecDeque<T> {
+        if T::IS_ZST {
+            let head_idx: usize = kani::any_where(|&h| h < usize::MAX);
+            let len: usize = kani::any();
+            VecDeque {
+                head: WrappedIndex::from_arbitrary_number(head_idx),
+                len,
+                buf: RawVec::new_in(Global),
+            }
+        } else {
+            let max_cap = MAX_CBMC_ALLOC_BYTES / size_of::<T>();
+            let cap: usize = kani::any_where(|&c| c <= max_cap);
+            let buf = if cap == 0 {
+                RawVec::new_in(Global)
+            } else if zeroed {
+                RawVec::with_capacity_zeroed(cap)
+            } else {
+                RawVec::with_capacity_in(cap, Global)
+            };
+            let head_idx: usize = if cap == 0 { 0 } else { kani::any_where(|&h| h < cap) };
+            let len: usize = kani::any_where(|&l| l <= cap);
+            VecDeque { head: WrappedIndex::from_arbitrary_number(head_idx), len, buf }
+        }
+    }
+
+    /// Inductive single-step model of `Enumerate::fold` for `VecDeque::write_iter`:
+    /// for an unbounded iterator yielding up to `n` items, executes `fold` 0 times if
+    /// `n == 0` and at an arbitrary symbolic index `0 <= i < n` (via O(1) `self.nth(i)`)
+    /// if `n > 0`, checking `write_iter`'s real closure body
+    /// (`self.buffer_write(dst.add(i), element); *written += 1;`) across the entire
+    /// unbounded index range `0..n`.
+    trait EnumerateFoldStub: Iterator {
+        fn fold<Acc, Fold>(self, init: Acc, fold: Fold) -> Acc
+        where
+            Self: Sized,
+            Fold: FnMut(Acc, Self::Item) -> Acc;
+    }
+
+    impl<I: Iterator> EnumerateFoldStub for Enumerate<I> {
+        fn fold<Acc, Fold>(mut self, init: Acc, mut fold: Fold) -> Acc
+        where
+            Fold: FnMut(Acc, Self::Item) -> Acc,
+        {
+            let (_, high) = self.size_hint();
+            let n = high.expect("Enumerate::fold inductive stub requires finite upper bound");
+            if n == 0 {
+                init
+            } else {
+                let i: usize = kani::any_where(|&idx| idx < n);
+                match self.nth(i) {
+                    Some(item) => fold(init, item),
+                    None => init,
+                }
+            }
+        }
+    }
+
+    impl<T, A: Allocator> VecDeque<T, A> {
+        /// Contract-checking O(1) stub for `VecDeque::write_iter` used inside
+        /// `check_write_iter_wrapping_*`: asserts `write_iter`'s full `#[safety::requires]`
+        /// contract, advances `iter` in O(1) via `next` + `advance_by` (preserving
+        /// `ByRefSized(&mut iter)` state across the two wrapped writes), executes
+        /// `buffer_write` at an arbitrary symbolic index in `0..actual` with the real
+        /// yielded item, and updates `*written += actual`.
+        unsafe fn write_iter_contract_stub(
+            &mut self,
+            dst: WrappedIndex,
+            mut iter: impl Iterator<Item = T>,
+            written: &mut usize,
+        ) {
+            let cap = self.capacity();
+            assert!(self.head.as_index() < cap || (cap == 0 && self.head.as_index() == 0));
+            assert!(self.len <= cap);
+            assert!(dst.as_index() <= cap);
+            let (low, high) = iter.size_hint();
+            let upper = high.expect("write_iter requires finite iterator upper bound");
+            assert!(low <= upper);
+            assert!(upper <= cap - dst.as_index());
+            assert!((*written).checked_add(upper).is_some());
+
+            let advanced = if upper == 0 {
+                assert!(iter.next().is_none());
+                0
+            } else {
+                match iter.next() {
+                    None => 0,
+                    Some(elem) => {
+                        let rest_budget = upper - 1;
+                        let rest = match iter.advance_by(rest_budget) {
+                            Ok(()) => rest_budget,
+                            Err(rem) => rest_budget - rem.get(),
+                        };
+                        let total = 1 + rest;
+                        let k: usize = kani::any_where(|&idx| idx < total);
+                        // SAFETY: Checked above (`dst + k < dst + total <= dst + upper <= cap`).
+                        unsafe {
+                            self.buffer_write(dst.add(k), elem);
+                        }
+                        total
+                    }
+                }
+            };
+            assert!(advanced >= low && advanced <= upper);
+            *written += advanced;
+        }
+
+        /// Contract-checking O(1) stub for `VecDeque::write_iter_wrapping` used inside
+        /// `check_resize_with_*`: asserts `write_iter_wrapping`'s full `#[safety::requires]`
+        /// contract, samples a real yielded item from `iter.next()` and writes it at an
+        /// arbitrary logical offset `0 <= k < actual` (wrapped modulo `cap` via
+        /// `self.wrap_add(dst, k)`), updates `self.len += actual`, and returns `actual`.
+        /// Needed because Kani 0.68.0's `#[kani::stub_verified]` havocs slice `modifies`
+        /// targets via an O(`cap`) `slice::fill_with` loop; soundness is discharged by
+        /// `check_write_iter_wrapping_*` (`#[kani::proof_for_contract(VecDeque::write_iter_wrapping)]`).
+        unsafe fn write_iter_wrapping_contract_stub(
+            &mut self,
+            dst: WrappedIndex,
+            mut iter: impl Iterator<Item = T>,
+            len: usize,
+        ) -> usize {
+            let cap = self.capacity();
+            assert!(self.head.as_index() < cap || (cap == 0 && self.head.as_index() == 0));
+            assert!(self.len <= cap);
+            assert!(dst.as_index() <= cap);
+            assert!(cap == 0 || dst.as_index() < cap);
+            assert!(len <= cap - self.len);
+            let (low, high) = iter.size_hint();
+            assert!(low <= len);
+            let upper = high.expect("write_iter_wrapping requires finite iterator upper bound");
+            assert!(upper <= len);
+            assert!(low <= upper);
+
+            let actual: usize = kani::any_where(|&a| a >= low && a <= upper);
+            if actual > 0 {
+                let elem =
+                    iter.next().expect("iterator yielded fewer items than size_hint lower bound");
+                let k: usize = kani::any_where(|&idx| idx < actual);
+                let slot = self.wrap_add(dst, k);
+                // SAFETY: `cap > 0` (since `len >= actual > 0` and `len <= cap - self.len`)
+                // and `wrap_add` returns `< cap`.
+                unsafe {
+                    self.buffer_write(slot, elem);
+                }
+            }
+            self.len += actual;
+            actual
+        }
+    }
+
+    fn verify_write_iter_zst_impl() {
+        let mut deque: VecDeque<()> = any_unbounded_deque(false);
+        let cap = deque.capacity();
+        let dst_idx: usize = kani::any_where(|&d| d <= cap);
+        let headroom = cap - dst_idx;
+        let iter_len: usize = kani::any_where(|&n| n <= headroom);
+        let iter: SymbolicIter<()> = SymbolicIter::new(iter_len, iter_len, iter_len);
+        let mut written: usize = kani::any_where(|&w| w <= usize::MAX - iter_len);
+
+        kani::cover(iter_len == 0, "write_iter empty");
+        kani::cover(iter_len > 0 && iter_len < headroom, "write_iter non-empty interior");
+        kani::cover(iter_len > 0 && iter_len == headroom, "write_iter full headroom");
+
+        // SAFETY: `dst_idx <= cap`, `iter_len <= cap - dst_idx`, and `written + iter_len <= usize::MAX`.
+        unsafe {
+            deque.write_iter(WrappedIndex::from_arbitrary_number(dst_idx), iter, &mut written);
+        }
+    }
+
+    fn verify_write_iter_impl<T: kani::Arbitrary>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(false);
+        let cap = deque.capacity();
+        let dst_idx: usize = kani::any_where(|&d| d <= cap);
+        let headroom = cap - dst_idx;
+        let iter_len: usize = kani::any_where(|&n| n <= headroom);
+        let iter: SymbolicIter<T> = SymbolicIter::new(iter_len, iter_len, iter_len);
+        let mut written: usize = kani::any_where(|&w| w <= usize::MAX - iter_len);
+
+        kani::cover(iter_len == 0, "write_iter empty");
+        kani::cover(iter_len > 0 && iter_len < headroom, "write_iter non-empty interior");
+        kani::cover(iter_len > 0 && iter_len == headroom, "write_iter full headroom");
+        kani::cover(cap == 0, "write_iter zero capacity");
+        kani::cover(deque.head.as_index() + deque.len > cap, "write_iter wrapped deque");
+
+        // SAFETY: `dst_idx <= cap`, `iter_len <= cap - dst_idx`, and `written + iter_len <= usize::MAX`.
+        unsafe {
+            deque.write_iter(WrappedIndex::from_arbitrary_number(dst_idx), iter, &mut written);
+        }
+    }
+
+    fn verify_write_iter_unstubbed_exact_impl<T: kani::Arbitrary + Copy + PartialEq>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(false);
+        let cap = deque.capacity();
+        let dst_idx: usize = kani::any_where(|&d| d <= cap);
+        let headroom = cap - dst_idx;
+        let count: usize = kani::any_where(|&n| n <= 2 && n <= headroom);
+        let v0: T = kani::any();
+        let v1: T = kani::any();
+        let iter = SmallExactIter { remaining: count, vals: [v0, v1] };
+        let start_written: usize = kani::any_where(|&w| w <= usize::MAX - count);
+        let mut written = start_written;
+
+        kani::cover(count == 0, "write_iter unstubbed empty");
+        kani::cover(count == 1, "write_iter unstubbed single");
+        kani::cover(count == 2, "write_iter unstubbed pair");
+
+        // SAFETY: `dst_idx + count <= cap` and `start_written + count <= usize::MAX`.
+        unsafe {
+            deque.write_iter(WrappedIndex::from_arbitrary_number(dst_idx), iter, &mut written);
+        }
+        assert_eq!(written, start_written + count);
+        if !T::IS_ZST && count >= 1 {
+            // SAFETY: `dst_idx < cap` was just written by `write_iter`.
+            assert!(unsafe { deque.ptr().add(dst_idx).read() } == v0);
+        }
+        if !T::IS_ZST && count == 2 {
+            // SAFETY: `dst_idx + 1 < cap` was just written by `write_iter`.
+            assert!(unsafe { deque.ptr().add(dst_idx + 1).read() } == v1);
+        }
+
+        // Stub refinement check: `write_iter_contract_stub` agrees on exact `*written` delta
+        // and consumes the iterator completely on the same inputs.
+        let mut stub_written = start_written;
+        let stub_iter = SmallExactIter { remaining: count, vals: [v0, v1] };
+        unsafe {
+            deque.write_iter_contract_stub(
+                WrappedIndex::from_arbitrary_number(dst_idx),
+                stub_iter,
+                &mut stub_written,
+            );
+        }
+        assert_eq!(stub_written, written);
+    }
+
+    fn verify_write_iter_wrapping_impl<T: kani::Arbitrary>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(false);
+        let cap = deque.capacity();
+        let dst_idx: usize = if cap == 0 { 0 } else { kani::any_where(|&d| d < cap) };
+        let free = cap - deque.len;
+        let len: usize = kani::any_where(|&l| l <= free);
+        let actual: usize = kani::any_where(|&a| a <= len);
+        let lower: usize = kani::any_where(|&lo| lo <= actual);
+        let upper: usize = kani::any_where(|&hi| hi >= actual && hi <= len);
+        let iter: SymbolicIter<T> = SymbolicIter::new(lower, actual, upper);
+
+        let head_room = cap - dst_idx;
+        kani::cover(head_room >= len && actual == len, "write_iter_wrapping contiguous exact");
+        kani::cover(head_room < len && actual == len, "write_iter_wrapping wrapped exact");
+        kani::cover(head_room < len && actual < len, "write_iter_wrapping wrapped partial");
+        kani::cover(actual == 0, "write_iter_wrapping empty yield");
+
+        let old_len = deque.len;
+        // SAFETY: `dst_idx < cap` (or both 0), `len <= cap - deque.len`, and `iter` yields `actual <= len`.
+        let written = unsafe {
+            deque.write_iter_wrapping(WrappedIndex::from_arbitrary_number(dst_idx), iter, len)
+        };
+        assert_eq!(written, actual);
+        assert_eq!(deque.len, old_len + actual);
+    }
+
+    fn verify_resize_with_zst_impl() {
+        let mut deque: VecDeque<()> = any_unbounded_deque(true);
+        let cap = deque.capacity();
+        let old_len = deque.len;
+        let new_len: usize = kani::any();
+
+        kani::cover(new_len < old_len, "resize_with shrink");
+        kani::cover(new_len == old_len, "resize_with unchanged");
+        kani::cover(new_len > old_len && new_len <= cap, "resize_with grow in place");
+
+        deque.resize_with(new_len, || ());
+        assert_eq!(deque.len(), new_len);
+        assert!(deque.len() <= deque.capacity());
+        assert!(deque.head.as_index() < deque.capacity());
+    }
+
+    fn verify_resize_with_impl<T: kani::Arbitrary>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(true);
+        let cap = deque.capacity();
+        let old_len = deque.len;
+        // Ensure grow_amortized (`max(2 * cap, new_len)`) fits within CBMC's --object-bits 12 limit.
+        let max_final_cap = MAX_CBMC_ALLOC_BYTES / size_of::<T>();
+        kani::assume(cap <= max_final_cap / 2);
+        let new_len: usize = kani::any_where(|&n| n <= max_final_cap);
+
+        kani::cover(new_len < old_len, "resize_with shrink");
+        kani::cover(new_len == old_len, "resize_with unchanged");
+        kani::cover(new_len > old_len && new_len <= cap, "resize_with grow in place");
+        kani::cover(new_len > cap, "resize_with grow reallocate");
+        kani::cover(
+            new_len > cap && deque.head.as_index() + old_len > cap,
+            "resize_with grow reallocate wrapped",
+        );
+
+        deque.resize_with(new_len, || kani::any());
+        assert_eq!(deque.len(), new_len);
+        assert!(deque.len() <= deque.capacity());
+        assert!(deque.capacity() == 0 || deque.head.as_index() < deque.capacity());
+    }
+
+    fn verify_resize_with_shrink_impl<T: kani::Arbitrary>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(true);
+        let cap = deque.capacity();
+        let old_len = deque.len;
+        let new_len: usize = kani::any_where(|&n| n <= old_len);
+
+        kani::cover(new_len < old_len, "resize_with shrink");
+        kani::cover(new_len == old_len, "resize_with unchanged");
+        kani::cover(
+            new_len < old_len && deque.head.as_index() + old_len > cap,
+            "resize_with shrink wrapped",
+        );
+
+        deque.resize_with(new_len, || kani::any());
+        assert_eq!(deque.len(), new_len);
+        assert!(deque.len() <= deque.capacity());
+        assert!(deque.capacity() == 0 || deque.head.as_index() < deque.capacity());
+    }
+
+    fn verify_resize_with_grow_in_place_impl<T: kani::Arbitrary>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(true);
+        let cap = deque.capacity();
+        let old_len = deque.len;
+        kani::assume(old_len < cap);
+        let new_len: usize = kani::any_where(|&n| n > old_len && n <= cap);
+
+        kani::cover(deque.head.as_index() + old_len <= cap, "resize_with grow in place contiguous");
+        kani::cover(deque.head.as_index() + old_len > cap, "resize_with grow in place wrapped");
+
+        deque.resize_with(new_len, || kani::any());
+        assert_eq!(deque.len(), new_len);
+        assert!(deque.len() <= deque.capacity());
+        assert!(deque.head.as_index() < deque.capacity());
+    }
+
+    fn verify_resize_with_reallocate_impl<T: kani::Arbitrary>() {
+        let mut deque: VecDeque<T> = any_unbounded_deque(true);
+        let cap = deque.capacity();
+        let old_len = deque.len;
+        // Ensure grow_amortized (`max(2 * cap, new_len)`) fits within CBMC's --object-bits 12 limit.
+        let max_final_cap = MAX_CBMC_ALLOC_BYTES / size_of::<T>();
+        kani::assume(cap <= max_final_cap / 2);
+        let new_len: usize = kani::any_where(|&n| n > cap && n <= max_final_cap);
+
+        kani::cover(cap == 0, "resize_with reallocate from empty");
+        kani::cover(
+            cap > 0 && deque.head.as_index() + old_len <= cap,
+            "resize_with reallocate contiguous",
+        );
+        kani::cover(
+            cap > 0 && deque.head.as_index() + old_len > cap,
+            "resize_with reallocate wrapped",
+        );
+
+        deque.resize_with(new_len, || kani::any());
+        assert_eq!(deque.len(), new_len);
+        assert!(deque.len() <= deque.capacity());
+        assert!(deque.head.as_index() < deque.capacity());
+    }
+
+    macro_rules! define_shape_harnesses {
+        ($wi_name:ident, $wiw_name:ident, $rw_name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(VecDeque::write_iter)]
+            #[kani::stub(
+                            <Enumerate<SymbolicIter<$ty>> as core::iter::Iterator>::fold,
+                            <Enumerate<SymbolicIter<$ty>> as EnumerateFoldStub>::fold
+                        )]
+            fn $wi_name() {
+                verify_write_iter_impl::<$ty>();
+            }
+
+            #[kani::proof_for_contract(VecDeque::write_iter_wrapping)]
+            #[kani::stub(VecDeque::write_iter, VecDeque::write_iter_contract_stub)]
+            fn $wiw_name() {
+                verify_write_iter_wrapping_impl::<$ty>();
+            }
+
+            #[kani::proof]
+            #[kani::stub(
+                VecDeque::write_iter_wrapping,
+                VecDeque::write_iter_wrapping_contract_stub
+            )]
+            fn $rw_name() {
+                verify_resize_with_impl::<$ty>();
+            }
+        };
+    }
+
+    #[kani::proof_for_contract(VecDeque::write_iter)]
+    #[kani::stub(
+        <Enumerate<SymbolicIter<()>> as core::iter::Iterator>::fold,
+        <Enumerate<SymbolicIter<()>> as EnumerateFoldStub>::fold
+    )]
+    fn check_write_iter_zst() {
+        verify_write_iter_zst_impl();
+    }
+
+    #[kani::proof_for_contract(VecDeque::write_iter_wrapping)]
+    #[kani::stub(VecDeque::write_iter, VecDeque::write_iter_contract_stub)]
+    fn check_write_iter_wrapping_zst() {
+        verify_write_iter_wrapping_impl::<()>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(VecDeque::write_iter_wrapping, VecDeque::write_iter_wrapping_contract_stub)]
+    fn check_resize_with_zst() {
+        verify_resize_with_zst_impl();
+    }
+
+    define_shape_harnesses!(
+        check_write_iter_u8,
+        check_write_iter_wrapping_u8,
+        check_resize_with_u8,
+        u8
+    );
+    define_shape_harnesses!(
+        check_write_iter_bool,
+        check_write_iter_wrapping_bool,
+        check_resize_with_bool,
+        bool
+    );
+    define_shape_harnesses!(
+        check_write_iter_u64,
+        check_write_iter_wrapping_u64,
+        check_resize_with_u64,
+        u64
+    );
+
+    #[kani::proof_for_contract(VecDeque::write_iter)]
+    #[kani::stub(
+        <Enumerate<SymbolicIter<[u8; 3]>> as core::iter::Iterator>::fold,
+        <Enumerate<SymbolicIter<[u8; 3]>> as EnumerateFoldStub>::fold
+    )]
+    fn check_write_iter_arr3() {
+        verify_write_iter_impl::<[u8; 3]>();
+    }
+
+    #[kani::proof_for_contract(VecDeque::write_iter_wrapping)]
+    #[kani::stub(VecDeque::write_iter, VecDeque::write_iter_contract_stub)]
+    fn check_write_iter_wrapping_arr3() {
+        verify_write_iter_wrapping_impl::<[u8; 3]>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(VecDeque::write_iter_wrapping, VecDeque::write_iter_wrapping_contract_stub)]
+    fn check_resize_with_arr3_shrink() {
+        verify_resize_with_shrink_impl::<[u8; 3]>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(VecDeque::write_iter_wrapping, VecDeque::write_iter_wrapping_contract_stub)]
+    fn check_resize_with_arr3_grow_in_place() {
+        verify_resize_with_grow_in_place_impl::<[u8; 3]>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(VecDeque::write_iter_wrapping, VecDeque::write_iter_wrapping_contract_stub)]
+    fn check_resize_with_arr3_reallocate() {
+        verify_resize_with_reallocate_impl::<[u8; 3]>();
+    }
+
+    #[kani::proof]
+    fn check_write_iter_unstubbed_exact_zst() {
+        verify_write_iter_unstubbed_exact_impl::<()>();
+    }
+
+    #[kani::proof]
+    fn check_write_iter_unstubbed_exact_u8() {
+        verify_write_iter_unstubbed_exact_impl::<u8>();
+    }
+}
