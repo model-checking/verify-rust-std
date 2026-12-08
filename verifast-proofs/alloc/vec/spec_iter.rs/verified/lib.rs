@@ -442,7 +442,7 @@ use self::spec_from_iter_nested::SpecFromIterNested;
 //@ use alloc::Global;
 //@ use std::alloc::{Allocator, Layout, alloc_block_in, alloc_id_t};
 //@ use raw_vec::{RawVec, RawVecInner, RawVec_inv, RawVec_inv2, RawVec_own, RawVec_send_, RawVec_sync_, RawVec_to_own, RawVec_share_, RawVec_share__mono, RawVec_share_full_, RawVec_full_borrow, close_RawVec_full_borrow, close_RawVec_full_borrow_content_, open_RawVec_full_borrow_content_, share_RawVec, end_share_RawVec, init_ref_RawVec_, init_ref_RawVec_m, RawVec_full_borrow_content_};
-//@ use trivial_clone_ext::{is_TrivialClone, trivial_clone_slice_open, trivial_clone_slice_close};
+//@ use trivial_clone_ext::{is_TrivialClone, trivial_clone_slice_frac};
 
 #[stable(feature = "rust1", since = "1.0.0")]
 pub(crate) unsafe trait AsVecIntoIter {
@@ -465,6 +465,9 @@ pred Vec_parts<T, A>(t: thread_id_t, v: Vec<T, A>, alloc_id: std::alloc::alloc_i
     0 <= ptr as usize &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
     array_at_lft(alloc_id.lft, ptr, v.len, elems) &*& foreach(elems, own::<T>(t)) &*&
     array_at_lft_(alloc_id.lft, ptr + v.len, cap - v.len, _);
+
+pred TrivialClone_slice_pre<T>(k: lifetime_t, t: thread_id_t, s: *[T]) =
+    is_TrivialClone(typeid(T)) == true &*& [_](<[T]>.share(k, t, s));
 
 pred<T, A> <Vec<T, A>>.own(t, v) =
     Vec_parts::<T, A>(t, v, ?alloc_id, ?ptr, ?cap, ?elems);
@@ -1136,9 +1139,8 @@ impl<T, A: Allocator> Vec<T, A> {
         exists::<lifetime_t>(?kl) &*& [?q]lifetime_token(kl) &*& lifetime_inclusion(kl, lft_of_type::<A>()) == true &*&
         exists::<bool>(?from_shared_tc) &*&
         if from_shared_tc {
-            is_TrivialClone(typeid(T)) == true &*&
             [?qs]lifetime_token(?ks) &*&
-            [_](<[T]>.share(ks, t, other)) &*&
+            TrivialClone_slice_pre::<T>(ks, t, other) &*&
             ens thread_token(t) &*&
                 *self |-> ?v1 &*& Vec_parts::<T, A>(t, v1, alloc_id, ?ptr1, ?cap1, ?elems1) &*&
                 [q]lifetime_token(kl) &*&
@@ -1163,8 +1165,12 @@ impl<T, A: Allocator> Vec<T, A> {
         lifetime_token_trade(kl, q, alloc_id.lft);
         close Vec_parts::<T, A>(t, vm, alloc_id, ptrm, capm, elems0);
         if from_shared_tc {
-            assert [_](<[T]>.share(?ks, t, other));
-            trivial_clone_slice_open::<T>(ks, t, other);
+            open TrivialClone_slice_pre::<T>(?ks, t, other);
+            assert [?qs]lifetime_token(ks);
+            trivial_clone_slice_frac::<T>(ks, t, other);
+            open exists::<list<T>>(?tc_elems);
+            let fo = open_frac_borrow(ks, mk_array::<T>(other as *T, other.len(), tc_elems), qs);
+            open [fo]mk_array::<T>(other as *T, other.len(), tc_elems)();
         }
         } @*/
         //@ assert [?qa]lifetime_token(alloc_id.lft);
@@ -1173,7 +1179,9 @@ impl<T, A: Allocator> Vec<T, A> {
         }
         /*@ {
         if from_shared_tc {
-            trivial_clone_slice_close::<T>(other);
+            assert [?fo]((other as *T)[..other.len()] |-> ?tc_elems);
+            close [fo]mk_array::<T>(other as *T, other.len(), tc_elems)();
+            close_frac_borrow(fo, mk_array::<T>(other as *T, other.len(), tc_elems));
         }
         lifetime_token_trade_back(qa, alloc_id.lft);
         } @*/

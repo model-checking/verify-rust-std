@@ -23,3 +23,5 @@ tools as a positive control:
    Must fail `verifast` (`Cannot prove condition. (Cannot prove false.)`).
 7. **`mutant7_vacuous_into_iter_own.patch` (non-vacuity):** Redefines `<IntoIter<T, A>>.own(t, it) = false`.
    Must fail `verifast` (`Cannot prove condition. (Cannot prove false.)`).
+8. **`mutant8_vacuous_trivial_clone_slice_pre.patch` (non-vacuity):** Redefines `TrivialClone_slice_pre(k, t, s) = false`.
+   Must fail `verifast` (`Cannot prove condition. (Cannot prove false.)`).

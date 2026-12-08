@@ -23,10 +23,11 @@
 //! - validity invariants / niches & interior padding (`NonZero<u8>`,
 //!   `PaddedNiche`, `(char, u8)`, `DropNiche`);
 //! - `mem::needs_drop::<T>()` with side effects (`DropTracker`, `DropTracker8`,
-//!   `DropZst`, `DropNiche`, `ConsumingDrop`), omitted only where the target's
-//!   trait bound forbids `Drop` (`__iterator_get_unchecked` requires `T: Copy`;
-//!   `SpecExtend<&T, slice::Iter<T>>` requires `T: TrivialClone`);
-//! - `Copy` (`TrustedRandomAccessNoCoerce`) and `TrivialClone`.
+//!   `DropZst`, `DropNiche`, `ConsumingDrop`, and `DropTc` which implements both
+//!   `TrivialClone` and `Drop`), omitted only where the target's trait bound
+//!   forbids `Drop` (`__iterator_get_unchecked` requires `T: Copy`);
+//! - `Copy` (`TrustedRandomAccessNoCoerce`) and `TrivialClone` (including
+//!   destructor-bearing `DropTc`).
 //!
 //! Following Issue #734 Option A, every generic target instantiates all five
 //! required axes (ZST `()`/`AlignedZst`, small `Copy` `u8`, `> 1 KiB`
@@ -38,13 +39,12 @@
 //! `verifast-proofs/alloc/vec/{into_iter.rs,extract_if.rs,spec_iter.rs}/`. The
 //! 3 remaining generic targets have documented VeriFast 26.10 limitations:
 //! `IntoIter::next_chunk<const N>` (`Todo: ConstKind::Param`, verified in Kani
-//! over `N in {0, 1, 2, 3, 4, 5, 8, 16}`), `IntoIter::try_fold` (hand-desugared
-//! copy in VeriFast, not refinement-checked due to `TODO: Alias` on
-//! `R::Residual`; verified unbounded on the real body in Kani), and
-//! `IntoIter::drop` (`Drop::drop` and nested `DropGuard::drop` skipped by
-//! `-skip_specless_fns`; VeriFast verifies only the normal-path helper halves
-//! `drop_elements__VeriFast_wrapper`, `dealloc_only`, and their sequential
-//! composition).
+//! over `N in {0, 1, 2, 3, 4, 5, 8, 16}`), `IntoIter::try_fold` (skipped in
+//! VeriFast due to `TODO: Alias` on `R::Residual`; verified unbounded on the
+//! real body in Kani), and `IntoIter::drop` (`Drop::drop` and nested
+//! `DropGuard::drop` skipped by `-skip_specless_fns`; VeriFast verifies only
+//! the normal-path helper halves `drop_elements__VeriFast_wrapper`,
+//! `dealloc_only`, and their sequential composition).
 //!
 //! ## Padding & Stub Hygiene
 //!
@@ -533,6 +533,23 @@ impl Drop for DropNiche {
     }
 }
 
+/// 1-byte element implementing both `core::clone::TrivialClone` and `Drop` with
+/// observable side effects (`DROPS += 1`). Exercises the legal `Drop +
+/// TrivialClone` combination on `SpecExtend<&T, slice::Iter<T>>`.
+#[derive(Clone, Debug)]
+struct DropTc(u8);
+
+// SAFETY: `DropTc::clone` copies the single `u8` field with no side effects and
+// produces an independent owned `DropTc` value.
+unsafe impl core::clone::TrivialClone for DropTc {}
+
+impl Drop for DropTc {
+    fn drop(&mut self) {
+        // SAFETY: Kani verification harnesses are single-threaded.
+        unsafe { DROPS += 1 };
+    }
+}
+
 pub(super) fn reset_drops() {
     // SAFETY: Kani verification harnesses are single-threaded.
     unsafe { DROPS = 0 };
@@ -758,6 +775,14 @@ impl Shape for LargeElem {
     }
 }
 impl Shape for DropTracker {
+    fn from_byte(b: u8) -> Self {
+        Self(b)
+    }
+    fn tag_byte(&self) -> u8 {
+        self.0
+    }
+}
+impl Shape for DropTc {
     fn from_byte(b: u8) -> Self {
         Self(b)
     }
@@ -2515,8 +2540,8 @@ fn check_spec_extend_slice_iter_contents<T: Shape + core::clone::TrivialClone>()
     spec_extend_slice_iter::<T, FullContents>(EXTEND_CONTENTS_CAP * mem::size_of::<T>())
 }
 
-// `SpecExtend<&T, slice::Iter<T>>` requires `T: TrivialClone`; our `DropTracker`
-// shape does not implement `TrivialClone` (though a custom `Drop` type may).
+// `SpecExtend<&T, slice::Iter<T>>` requires `T: TrivialClone`; `DropTc`
+// exercises a legal destructor-bearing `TrivialClone` type with drop side effects.
 gen_harnesses! { check_spec_extend_slice_iter:
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_u8 => u8,
@@ -2530,6 +2555,8 @@ gen_harnesses! { check_spec_extend_slice_iter:
     check_spec_extend_slice_iter_aligned_zst => AlignedZst,
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_nonzero => NonZero<u8>,
+    #[kani::solver(minisat)]
+    check_spec_extend_slice_iter_drop_tc => DropTc,
 }
 
 gen_harnesses! { check_spec_extend_slice_iter_contents:
@@ -2541,6 +2568,8 @@ gen_harnesses! { check_spec_extend_slice_iter_contents:
     check_spec_extend_slice_iter_contents_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
     check_spec_extend_slice_iter_contents_nonzero => NonZero<u8>,
+    #[kani::solver(minisat)]
+    check_spec_extend_slice_iter_contents_drop_tc => DropTc,
 }
 
 // ---------------------------------------------------------------------------
@@ -3384,6 +3413,14 @@ gen_harnesses! { check_into_iter_try_fold:
     #[kani::solver(minisat)]
     check_into_iter_try_fold_nonzero => NonZero<u8>,
 }
+// Note: non-power-of-two element strides (e.g., `NonPow2 = [u8; 3]`) are NOT
+// instantiated on `try_fold` in Kani because proving `3 | (ptr - entry_ptr)`
+// preservation across `ptr.add(1)` over arbitrary 52-bit pointers in CBMC's
+// bit-blasted SAT solver without modifying `try_fold`'s production loop exceeds
+// CI per-harness time limits (disclosed in the PR's "What It Does Not Prove"
+// section; non-pow2 `IntoIter` pointer arithmetic is verified unbounded in
+// VeriFast for the 11 refinement-checked `IntoIter` methods and in Kani for
+// `size_hint`, `as_slice`, `as_mut_slice`, `next`, `next_back`, `into_vecdeque`).
 
 #[kani::proof]
 #[kani::solver(minisat)]

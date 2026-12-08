@@ -1,6 +1,6 @@
 --- a/spec_extend.rs
 +++ b/spec_extend.rs
-@@ -89,7 +89,6 @@
+@@ -107,7 +107,6 @@
      close IntoIter_raw_buf::<T, A2>(t, it_val);
      } @*/
      //@ open_points_to(&iterator);

@@ -1,6 +1,6 @@
 --- a/lib.rs
 +++ b/lib.rs
-@@ -1376,7 +1376,7 @@
+@@ -1384,7 +1384,7 @@
                  //@ close foreach([el], own::<T>(t));
                  //@ foreach_append(elems0, [el]);
                  //@ lifetime_token_trade_back(qa, alloc_id.lft);

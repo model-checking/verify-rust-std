@@ -6,7 +6,7 @@ use super::{IntoIter, Vec};
 use crate::alloc::Allocator;
 
 //@ use alloc::Global;
-//@ use into_iter::{IntoIter, IntoIter_non_zst_buf, IntoIter_raw_buf, IntoIter_share_, IntoIter_share_full};
+//@ use into_iter::{IntoIter, IntoIter_non_zst_buf, IntoIter_own_len, IntoIter_own_to_len, IntoIter_raw_buf, IntoIter_share_, IntoIter_share_full};
 //@ use trivial_clone_ext::is_TrivialClone;
 
 // Specialization trait used for Vec::extend
@@ -64,6 +64,24 @@ pub(super) fn spec_extend_into_iter_body__VeriFast_wrapper<T, A1: Allocator, A2:
 {
     //@ assert lifetime_token(?flft);
     //@ open <Vec<T, A1>>.own(t, v0);
+    //@ assert iterator |-> ?it_val;
+    /*@ {
+    let s_len = IntoIter_own_to_len::<T, A2>(t, it_val);
+    open IntoIter_own_len::<T, A2>(t, it_val, s_len);
+    assert std::alloc::Allocator(t, it_val.alloc, ?it_alloc_id);
+    std::alloc::Allocator_inv::<A2>();
+    lifetime_inclusion_trans(flft, lft_of_type::<A2>(), it_alloc_id.lft);
+    lifetime_token_trade(flft, 1/2, it_alloc_id.lft);
+    assert [?q2]lifetime_token(it_alloc_id.lft);
+    if std::mem::size_of::<T>() == 0 {
+        open_array_at_lft(it_val.ptr.as_ptr(), q2);
+        close exists::<usize>(s_len);
+    } else {
+        open IntoIter_non_zst_buf::<T, A2>(t, it_val.buf, it_val.cap, it_alloc_id, it_val.ptr, it_val.end, ?adv, ?end_idx, ?it_elems);
+        open_array_at_lft(it_val.ptr.as_ptr(), q2);
+        close exists::<usize>(s_len);
+    }
+    } @*/
     //@ let it_ref = precreate_ref(&iterator);
     //@ init_ref_readonly(it_ref, 1/2);
     // ignore-tidy-undocumented-unsafe
@@ -75,17 +93,16 @@ pub(super) fn spec_extend_into_iter_body__VeriFast_wrapper<T, A1: Allocator, A2:
     //@ end_ref_readonly(it_ref);
     //@ merge_fractions points_to(&iterator, _);
     //@ close <Vec<T, A1>>.own(t, *this);
-    //@ assert iterator |-> ?it_val;
-    //@ open IntoIter_opened_rest::<T, A2>(t, it_val, flft, 1/2, ?s_ptr, ?s_len, ?it_alloc_id, ?q2_out);
-    //@ array_to_array_(s_ptr);
-    //@ close_array_at_lft_(s_ptr);
-    //@ lifetime_token_trade_back(q2_out, it_alloc_id.lft);
     /*@ {
+    assert close_array_at_lft_token(1, ?it_lft, ?s_ptr, ?s_len, ?q2_out);
+    array_to_array_(s_ptr);
+    close_array_at_lft_(s_ptr);
+    lifetime_token_trade_back(q2_out, it_lft);
     if std::mem::size_of::<T>() != 0 {
         array_at_lft__join(it_val.buf.as_ptr());
         array_at_lft__join(it_val.buf.as_ptr());
     } else {
-        leak array_at_lft_(it_alloc_id.lft, s_ptr, s_len, _);
+        leak array_at_lft_(it_lft, s_ptr, s_len, _);
     }
     close IntoIter_raw_buf::<T, A2>(t, it_val);
     } @*/
@@ -135,6 +152,7 @@ pub(super) unsafe fn spec_extend_slice_body__VeriFast_wrapper<'a, T: 'a + Trivia
     /*@ {
     leak <std::slice::Iter<'a, T>>.own(t, _);
     open <Vec<T, A>>.own(t, v0);
+    close TrivialClone_slice_pre::<T>('a, t, slice);
     close exists::<lifetime_t>(flft);
     close exists::<bool>(true);
     } @*/
@@ -151,58 +169,18 @@ unsafe fn slice_iter_as_slice__VeriFast_wrapper<'a, 'b, T>(it: &'b slice::Iter<'
     it.as_slice()
 }
 
-/*@
-pred IntoIter_opened_rest<T, A2>(
-    t: thread_id_t,
-    it_val: IntoIter<T, A2>,
-    flft: lifetime_t,
-    q_fn: real,
-    s_ptr: *T,
-    s_len: usize,
-    it_alloc_id: std::alloc::alloc_id_t,
-    q2: real
-) =
-    std::alloc::Allocator(t, it_val.alloc, it_alloc_id) &*&
-    it_val.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
-    pointer_within_limits(it_val.buf.as_ptr()) == true &*&
-    0 <= (it_val.end as usize) &*& (it_val.end as usize) <= usize::MAX &*&
-    (it_val.end as pointer) == pointer_ctor((it_val.ptr.as_ptr() as pointer).provenance, it_val.end as usize, pointer_metadata_none) &*&
-    s_ptr == it_val.ptr.as_ptr() &*&
-    (if std::mem::size_of::<T>() == 0 {
-        it_val.ptr == it_val.buf &*&
-        s_len == std::num::wrapping_sub_usize(it_val.end as usize, it_val.ptr.as_ptr() as usize) &*&
-        s_len <= it_val.cap &*&
-        (it_val.cap == 0 || it_val.cap == usize::MAX)
-    } else {
-        it_val.cap * std::mem::size_of::<T>() <= isize::MAX &*&
-        array_at_lft_(it_alloc_id.lft, it_val.buf.as_ptr(), ?adv, _) &*&
-        array_at_lft_(it_alloc_id.lft, it_val.buf.as_ptr() + adv + s_len, it_val.cap - adv - s_len, _) &*&
-        0 <= adv &*& adv + s_len <= it_val.cap &*&
-        it_val.ptr.as_ptr() == it_val.buf.as_ptr() + adv &*&
-        it_val.end == it_val.buf.as_ptr() + adv + s_len &*&
-        (if it_val.cap == 0 {
-            true
-        } else {
-            std::alloc::Layout::new::<T>().repeat(it_val.cap) == some(pair(?allocLayout, ?stride)) &*&
-            std::alloc::alloc_block_in(it_alloc_id, it_val.buf.as_ptr() as *u8, allocLayout)
-        })
-    }) &*&
-    close_lifetime_trade_token(q2, it_alloc_id.lft, q_fn, flft) &*&
-    close_array_at_lft_token(1, it_alloc_id.lft, s_ptr, s_len, q2);
-@*/
-
 unsafe fn into_iter_as_slice_raw__VeriFast_wrapper<T, A2: Allocator>(it: &IntoIter<T, A2>) -> *const [T]
 /*@
-req thread_token(?t) &*& [?f](*it |-> ?it_val) &*& <IntoIter<T, A2>>.own(t, it_val) &*&
-    [?q_fn]lifetime_token(?flft) &*& lifetime_inclusion(flft, lft_of_type::<A2>()) == true;
+req [?f](*it |-> ?it_val) &*& exists::<usize>(?len) &*&
+    (if std::mem::size_of::<T>() == 0 {
+        it_val.ptr == it_val.buf &*&
+        len == std::num::wrapping_sub_usize(it_val.end as usize, it_val.ptr.as_ptr() as usize)
+    } else {
+        it_val.end == it_val.ptr.as_ptr() + len &*&
+        len * std::mem::size_of::<T>() <= isize::MAX
+    });
 @*/
-/*@
-ens thread_token(t) &*& [f](*it |-> it_val) &*&
-    [q_fn/2]lifetime_token(flft) &*&
-    IntoIter_opened_rest::<T, A2>(t, it_val, flft, q_fn/2, result as *T, result.len(), ?it_alloc_id, ?q2) &*&
-    (result as *T)[..result.len()] |-> ?it_elems &*&
-    foreach(it_elems, own::<T>(t));
-@*/
+//@ ens [f](*it |-> it_val) &*& result as *T == it_val.ptr.as_ptr() &*& result.len() == len;
 //@ assume_correct
 {
     it.as_slice() as _

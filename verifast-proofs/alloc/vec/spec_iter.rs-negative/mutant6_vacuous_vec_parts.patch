@@ -13,5 +13,5 @@
 -    array_at_lft_(alloc_id.lft, ptr + v.len, cap - v.len, _);
 +pred Vec_parts<T, A>(t: thread_id_t, v: Vec<T, A>, alloc_id: std::alloc::alloc_id_t, ptr: *T, cap: usize, elems: list<T>) = false;
  
- pred<T, A> <Vec<T, A>>.own(t, v) =
-     Vec_parts::<T, A>(t, v, ?alloc_id, ?ptr, ?cap, ?elems);
+ pred TrivialClone_slice_pre<T>(k: lifetime_t, t: thread_id_t, s: *[T]) =
+     is_TrivialClone(typeid(T)) == true &*& [_](<[T]>.share(k, t, s));

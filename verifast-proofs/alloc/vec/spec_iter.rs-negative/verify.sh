@@ -140,6 +140,7 @@ expect_reject mutant4_refinement "are not equal" \
 stage_variant mutant5 lib.rs mutant5_vacuous_vec_own.patch
 stage_variant mutant6 lib.rs mutant6_vacuous_vec_parts.patch
 stage_variant mutant7 into_iter.rs mutant7_vacuous_into_iter_own.patch
+stage_variant mutant8 lib.rs mutant8_vacuous_trivial_clone_slice_pre.patch
 
 expect_reject mutant5_vacuous_vec_own "error: Cannot prove condition. (Cannot prove false.)" \
   verifast -rustc_args "$RUSTC_ARGS" \
@@ -159,6 +160,12 @@ expect_reject mutant7_vacuous_into_iter_own "error: Cannot prove condition. (Can
     -extern_spec std=std_ext.rsspec \
     -extern_spec trivial_clone_ext=trivial_clone_ext.rsspec \
     -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant7/lib.rs"
+expect_reject mutant8_vacuous_trivial_clone_slice_pre "error: Cannot prove condition. (Cannot prove false.)" \
+  verifast -rustc_args "$RUSTC_ARGS" \
+    -extern_spec tuple_ext=tuple_ext.rsspec \
+    -extern_spec std=std_ext.rsspec \
+    -extern_spec trivial_clone_ext=trivial_clone_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant8/lib.rs"
 
 # 8. Enforce upstream correspondence
 for f in spec_extend.rs spec_from_iter.rs spec_from_iter_nested.rs; do

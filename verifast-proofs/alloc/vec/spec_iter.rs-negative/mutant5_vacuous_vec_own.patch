@@ -1,8 +1,8 @@
 --- a/lib.rs
 +++ b/lib.rs
-@@ -466,8 +466,7 @@
-     array_at_lft(alloc_id.lft, ptr, v.len, elems) &*& foreach(elems, own::<T>(t)) &*&
-     array_at_lft_(alloc_id.lft, ptr + v.len, cap - v.len, _);
+@@ -469,8 +469,7 @@
+ pred TrivialClone_slice_pre<T>(k: lifetime_t, t: thread_id_t, s: *[T]) =
+     is_TrivialClone(typeid(T)) == true &*& [_](<[T]>.share(k, t, s));
  
 -pred<T, A> <Vec<T, A>>.own(t, v) =
 -    Vec_parts::<T, A>(t, v, ?alloc_id, ?ptr, ?cap, ?elems);

@@ -15,10 +15,9 @@ non-`'static` allocators), for any iterator satisfying `<IntoIter<T, A>>.own`.
 
 The remaining **3 of 14** `IntoIter` targets have documented VeriFast 26.10 limitations
 (and are verified in the companion Kani suite `library/alloc/src/vec/verify_iter_spec.rs`):
-1. `Iterator::try_fold<B, F, R>` — **only Kani checks the upstream `try_fold` body**;
-   the VeriFast proof runs on a hand-desugared copy (`try_fold.patch`) and is extra
-   evidence **not** tied to upstream code via `refinement-checker` (which hits
-   `Failure("TODO: Alias")` on `R::Residual`).
+1. `Iterator::try_fold<B, F, R>` — **verified only in Kani** (skipped in VeriFast via
+   `-skip_specless_fns` because VeriFast 26.10's `refinement-checker` hits
+   `Failure("TODO: Alias")` on `R::Residual` in the `?` operator).
 2. `Drop::drop` (and nested `DropGuard::drop`) — **skipped by `-skip_specless_fns`**
    (no `//@ req`/`//@ ens` on `<IntoIter as Drop>::drop` or `<DropGuard as Drop>::drop`
    due to VeriFast 26.10 parser/prototype limits detailed in Section "Scope & Correspondence"
@@ -33,7 +32,7 @@ The remaining **3 of 14** `IntoIter` targets have documented VeriFast 26.10 limi
 ### `RawVec`-Bridged Representation & Strict Provenance Invariant
 
 Rather than abstracting away the backing allocation, `original/`, `with-directives/`,
-`verified/`, and the staged `verified_try_fold/` bridge directly to the repository's
+and `verified/` bridge directly to the repository's
 accepted Challenge 19 [`RawVec<T, A>` proof](../../raw_vec/mod.rs/):
 
 - `original/into_iter.rs` is byte-for-byte identical to `library/alloc/src/vec/into_iter.rs`
@@ -84,9 +83,7 @@ The ownership predicate `<IntoIter<T, A>>.own(t, it)` and shared predicate
 ### Verified Functions & Type Obligations
 
 Verified cleanly with **`0 errors found (3703 statements verified)`** in `verified/lib.rs`
-(passing `refinement-checker` against `with-directives/lib.rs`) and **`0 errors found
-(3858 statements verified)`** in staged `verified_try_fold/lib.rs` (adding `try_fold` and
-`client_try_fold__VeriFast_wrapper`):
+(passing `refinement-checker` against `with-directives/lib.rs`):
 
 - **Type & variance obligations (`verified/into_iter.rs` & `verified/lib.rs`):**
   `IntoIter_send`, `IntoIter_sync`, `IntoIter_own_mono`, `IntoIter_share_mono`,
@@ -135,22 +132,20 @@ Verified cleanly with **`0 errors found (3703 statements verified)`** in `verifi
 - **Unbounded folding loops & bulk advancement:**
   - `Iterator::fold<B, F>` (unbounded ZST + non-ZST loops concluding with verified
     `forget_remaining_elements_and_dealloc`)
-  - `Iterator::try_fold<B, F, R>` (in staged `verified_try_fold/into_iter.rs` via
-    `try_fold.patch`)
   - `Iterator::advance_by` and `DoubleEndedIterator::advance_back_by` (real unbounded
     `ptr::drop_in_place` + inductive `zst_array_at_lft_move`)
-- **Non-vacuity client proofs (`verified/into_iter.rs`, `try_fold.patch`, `../into_iter.rs-negative/`):**
+- **Non-vacuity client proofs (`verified/into_iter.rs`, `../into_iter.rs-negative/`):**
   Zero-`assume_correct` constructor `make_into_iter_1__VeriFast_wrapper` builds a real
   1-element `IntoIter<T, A>` from ordinary caller state (`<T>.own` and `<A>.own` — no
   `IntoIter` predicate in `req`) via verified `RawVec::with_capacity_in(1, alloc)` for both
   ZST and non-ZST `T`. Client proofs `client_into_iter_shared__VeriFast_wrapper`,
-  `client_into_iter_ops__VeriFast_wrapper`, `client_into_iter_get_unchecked_u8__VeriFast_wrapper`,
-  and `client_try_fold__VeriFast_wrapper` establish the precondition of and invoke all 17
-  verified targets (`as_slice`, `size_hint`, `is_empty`, `as_mut_slice`, `next`, `next_back`,
-  `advance_by`, `advance_back_by`, `forget_remaining_elements`,
-  `forget_remaining_elements_and_dealloc`, `forget_allocation_drop_remaining`, `into_vecdeque`,
-  `fold`, `__iterator_get_unchecked` at `T = u8` via `dup_own_u8`, `drop_elements`,
-  `dealloc_only`, `verify_into_iter_drop_composition`, and `try_fold`). Companion negative
+  `client_into_iter_ops__VeriFast_wrapper`, and `client_into_iter_get_unchecked_u8__VeriFast_wrapper`
+  establish the precondition of and invoke all 17 verified targets (`as_slice`, `size_hint`,
+  `is_empty`, `as_mut_slice`, `next`, `next_back`, `advance_by`, `advance_back_by`,
+  `forget_remaining_elements`, `forget_remaining_elements_and_dealloc`,
+  `forget_allocation_drop_remaining`, `into_vecdeque`, `fold`, `__iterator_get_unchecked` at
+  `T = u8` via `dup_own_u8`, `drop_elements`, `dealloc_only`, and
+  `verify_into_iter_drop_composition`). Companion negative
   suite `../into_iter.rs-negative/` verifies that redefining `<IntoIter>.own := false`,
   `IntoIter_own_len := false`, `IntoIter_raw_buf := false`, or `<IntoIter>.share := false`
   makes `verifast` fail (`Cannot prove condition. (Cannot prove false.)`).
@@ -173,13 +168,11 @@ Verified cleanly with **`0 errors found (3703 statements verified)`** in `verifi
    - Standard VeriFast `/*@~mut@*/` directives on `advance_by`, `advance_back_by`, and the
      temporary `let /*@~mut@*/ rv = RawVec::new(); self.buf = rv.non_null();` in
      `forget_allocation_drop_remaining` (preserving exact evaluation and drop order).
-2. **`try_fold.patch` (hand-desugared `?`, NOT refinement-checked):**
+2. **`try_fold` (skipped in VeriFast; verified in Kani):**
    VeriFast 26.10's `refinement-checker` hits `Fatal error: exception Failure("TODO: Alias")`
-   on `R::Residual` in `try_fold`'s `?` operator (`FromResidual::from_residual`). Therefore,
-   `try_fold.patch` is a hand-desugared copy of `try_fold` using Rust's standard `Try` v2
-   desugaring, staged from `verified/into_iter.rs` with `patch -F 0`, type-checked by
-   `rustc +nightly-2026-09-25`, and verified by VeriFast — we explicitly do **not** claim
-   automated MIR refinement checking for `try_fold`.
+   on `R::Residual` in `try_fold`'s `?` operator (`FromResidual::from_residual`). Rather than
+   keeping an unrefined hand-desugared copy, `try_fold` is skipped in VeriFast via
+   `-skip_specless_fns` and verified in Kani (`library/alloc/src/vec/verify_iter_spec.rs`).
 3. **Nested `DropGuard` and `ManuallyDrop<A>` in `IntoIter::drop` (`Drop::drop` skipped):**
    `<IntoIter<T, A> as Drop>::drop` and nested `<DropGuard<'_, T, A> as Drop>::drop`
    (`verified/into_iter.rs:3236-3257`) carry no `//@ req`/`//@ ens` and are **skipped**
@@ -214,16 +207,15 @@ Verified cleanly with **`0 errors found (3703 statements verified)`** in `verifi
 | `VecDeque::from_contiguous_raw_parts_in` (`assume_correct` contract) | `verified/lib.rs` | Encodes the full documented `# Safety` contract of `library/alloc/src/collections/vec_deque/mod.rs:949-966`; discharged by `into_vecdeque` |
 | `tuple_ext::close_tuple_2_own` & `tuple_ext::full_borrow_combine` | `tuple_ext.rsspec` | `close_tuple_2_own` mirrors `close_tuple_4_own` (`size_hint`); `full_borrow_combine` is RustBelt's standard `bor_combine` inverse of `full_borrow_split` (`as_mut_slice`) |
 | 6 explicit `assume(...)` facts: `array_at_lft_own_mono` (`of_u8s_` byte preservation under subtyping, `verifast#610`), `IntoIter_send` (`is_Send`), `IntoIter_own_mono` (subtype layout identity, `verifast#610`), `IntoIter_sync` (`is_Sync`), and `lifetime_inclusion(k, lft_of_type::<A>())` in `IntoIter_share_full` / `as_mut_slice` (Rust `&'k IntoIter<T, A>` well-formedness, matching upstream VeriFast `Vec_share_full`) | `verified/into_iter.rs` | Type-system obligations + `&'a IntoIter<T, A>` outlives well-formedness |
-| `std_ext.rsspec` (`trait Try { type Output; type Residual; }`) | `std_ext.rsspec` | Type declarations only (0 lemmas, 0 assumptions); `verified_try_fold` only |
-| 1-line `core` wrappers (`*_VeriFast_wrapper`, inlined by `refinement-checker`): `ManuallyDrop::take`, `wrapping_byte_sub`, `cast_mut`, `cast::<T>().cast_mut()`, `ptr_eq_end`/`ptr_ne_end`, `non_null_from_end`, `addr`, `NonNull::dangling`, `NonNull::read` / `read_copy`, `NonZero::new(..).map_or`, `usize::min`, `slice::from_raw_parts` (full `# Safety` contract), `NonNull::add` / `offset_from_unsigned` / `const_ptr::offset_from_unsigned` (requiring `LiveSlot` / `LiveRange` / `LiveAddRange` / `LiveAllocSubrange`), `ExactSizeIterator::len` (backed by verified `verify_exact_size_len_from_size_hint`), `as_raw_mut_slice_call` (backed by verified `as_raw_mut_slice_body`), `call_fold` / `Try` v2 wrappers | `verified/into_iter.rs`, `try_fold.patch` | Primitives absent from VeriFast 26.10 `std/lib.rsspec` or `core::ops::Try` / `FnMut` boundaries |
+| 1-line `core` wrappers (`*_VeriFast_wrapper`, inlined by `refinement-checker`): `ManuallyDrop::take`, `wrapping_byte_sub`, `cast_mut`, `cast::<T>().cast_mut()`, `ptr_eq_end`/`ptr_ne_end`, `non_null_from_end`, `addr`, `NonNull::dangling`, `NonNull::read` / `read_copy`, `NonZero::new(..).map_or`, `usize::min`, `slice::from_raw_parts` (full `# Safety` contract), `NonNull::add` / `offset_from_unsigned` / `const_ptr::offset_from_unsigned` (requiring `LiveSlot` / `LiveRange` / `LiveAddRange` / `LiveAllocSubrange`), `ExactSizeIterator::len` (backed by verified `verify_exact_size_len_from_size_hint`), `as_raw_mut_slice_call` (backed by verified `as_raw_mut_slice_body`), `call_fold` | `verified/into_iter.rs` | Primitives absent from VeriFast 26.10 `std/lib.rsspec` or `FnMut` boundaries |
 
 ## Caveats
 
 1. **VeriFast flags:** Verified with `-skip_specless_fns -ignore_unwind_paths -allow_assume`:
    - `-skip_specless_fns`: Unspecified helper/non-target methods (such as `Clone`, `Debug`,
-     `Default`, `next_chunk`, and `<IntoIter as Drop>::drop` / nested `<DropGuard as Drop>::drop`)
-     are skipped by VeriFast; `next_chunk` is tested in Kani (`library/alloc/src/vec/verify_iter_spec.rs`,
-     concrete `N in {0, 1, 2, 3, 4, 5, 8, 16}`).
+     `Default`, `try_fold`, `next_chunk`, and `<IntoIter as Drop>::drop` / nested
+     `<DropGuard as Drop>::drop`) are skipped by VeriFast; `try_fold` and `next_chunk`
+     are verified in Kani (`library/alloc/src/vec/verify_iter_spec.rs`).
    - `-ignore_unwind_paths`: Panic/unwind paths are **not** verified by VeriFast (normal-path
      ownership and memory safety only). Note that Kani runs with `-C panic=abort` and does not
      model unwinding either, so neither tool verifies panic/unwind safety (including `DropGuard`
