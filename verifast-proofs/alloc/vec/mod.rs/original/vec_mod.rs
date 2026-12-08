@@ -3069,9 +3069,10 @@ impl<T, A: Allocator> Vec<T, A> {
 
     /// Appends elements to `self` from other buffer.
     // Note: this contract checks pointer non-nullness, alignment, in-bounds byte
-    // extent, and non-aliasing with `self`'s allocation; initializing `other`'s
-    // elements and ensuring the caller does not double-drop them after the
-    // bitwise move remain caller obligations.
+    // extent, and non-overlap with `self`'s buffer (allowing disjoint blocks
+    // within the same arena allocation); initializing `other`'s elements and
+    // ensuring the caller does not double-drop them after the bitwise move
+    // remain caller obligations.
     #[cfg(not(no_global_oom_handling))]
     #[inline]
     #[requires(
@@ -3089,6 +3090,14 @@ impl<T, A: Allocator> Vec<T, A> {
             || other.len() == 0
             || self.capacity() == 0
             || !kani::mem::same_allocation(other as *const T, self.as_ptr())
+            || (other as *const u8)
+                .addr()
+                .saturating_add(other.len() * mem::size_of::<T>())
+                <= (self.as_ptr() as *const u8).addr()
+            || (self.as_ptr() as *const u8)
+                .addr()
+                .saturating_add(self.capacity() * mem::size_of::<T>())
+                <= (other as *const u8).addr()
     )]
     #[ensures(|_| self.len() == old(self.len()) + old(other.len()) && self.capacity() >= self.len())]
     #[ensures(|_| {
@@ -4122,6 +4131,11 @@ impl<T: Clone, A: Allocator> ExtendFromWithinSpec for Vec<T, A> {
     // Uses `kani::{requires, ensures}` directly because `safety::kani::rewrite_attr`
     // (`library/contracts/safety/src/kani.rs:30`) parses `syn::ItemFn`, which does not
     // accept the `default` specialization keyword (`kani_macros` parses `syn::ImplItemFn`).
+    // `kani::modifies` covers `&self.len` and the entire `0..capacity` buffer so legal
+    // `T::clone(&self)` impls that mutate interior `Cell` state in the source slice pass
+    // `proof_for_contract` (pinned Kani 0.68 `contract.rs:186-233` requires explicit
+    // closed-world `modifies` targets and cannot express writes to arbitrary external
+    // `Cell`s outside `self`; external-`Cell` `Clone` is verified by a plain `#[kani::proof]`).
     #[cfg_attr(kani, kani::requires(src.start <= src.end && src.end <= self.len()))]
     #[cfg_attr(kani, kani::requires(src.end - src.start <= self.capacity() - self.len()))]
     #[cfg_attr(kani, kani::ensures(|_| self.len() == old(self.len()) + old(src.end - src.start)))]
@@ -4129,10 +4143,7 @@ impl<T: Clone, A: Allocator> ExtendFromWithinSpec for Vec<T, A> {
     #[cfg_attr(kani, kani::ensures(|_| self.as_ptr() == old(self.as_ptr())))]
     #[cfg_attr(
         kani,
-        kani::modifies(
-            &self.len,
-            ptr::slice_from_raw_parts(self.as_ptr().wrapping_add(self.len()), src.end - src.start),
-        )
+        kani::modifies(&self.len, ptr::slice_from_raw_parts(self.as_ptr(), self.capacity()))
     )]
     default unsafe fn spec_extend_from_within(&mut self, src: Range<usize>) {
         // SAFETY:

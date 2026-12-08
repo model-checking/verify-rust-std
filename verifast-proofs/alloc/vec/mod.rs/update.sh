@@ -13,6 +13,7 @@ else
 
   git merge-file --diff3 with-directives/spec_extend_with.rs original/spec_extend_with.rs "$UPSTREAM_SEW"
   git merge-file --diff3 verified/spec_extend_with.rs original/spec_extend_with.rs "$UPSTREAM_SEW"
+  git merge-file --diff3 verified/spec_extend_with_trivial.rs original/spec_extend_with.rs "$UPSTREAM_SEW"
   cp "$UPSTREAM_SEW" original/spec_extend_with.rs
 
   git merge-file --diff3 verified/set_len_on_drop.rs original/set_len_on_drop.rs "$UPSTREAM_SLOD"

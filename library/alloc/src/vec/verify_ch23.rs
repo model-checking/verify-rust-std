@@ -1948,6 +1948,10 @@ fn verify_sized_push<T: Elem, const UP: bool, M: PayloadCheckMode>() {
     kani::cover(small && grew && old_len > deep, "push grows a full buffer at a deep index");
     kani::cover(small && !grew && old_len == 0, "push into empty buffer with spare capacity");
     kani::cover(small && !grew && old_len > deep, "push at a deep index with spare capacity");
+    kani::cover(
+        !grew && old_cap > MAX_ALLOCATION_BYTES / (2 * mem::size_of::<T>()),
+        "push in-place with capacity in upper half of MAX_ALLOCATION_BYTES",
+    );
     M::check::<T>(|| {
         assert!(unsafe { (&*v.as_ptr().add(old_len)).tag() } == new_val);
         check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
@@ -3288,15 +3292,15 @@ fn verify_append_elements<T: Elem>() {
     release_vec_buffer(v);
 }
 
-/// Contract-verification sibling for `Vec::append_elements` on non-ZST types.
-/// Covers both allocation from an empty buffer (`old_cap == 0`) and arbitrary
-/// unbounded in-place appends (`count <= old_cap - old_len` up to full
-/// `MAX_ALLOCATION_BYTES`). Growing a pre-existing `old_cap > 0` buffer via
-/// `realloc` frees the pre-existing allocation, which triggers CBMC DFCC's
-/// `Check that ptr is freeable` because pinned Kani (`87c87010`,
-/// `cprover_bindings/src/goto_program/symbol.rs:96-102`) emits only `assigns`
-/// and not CBMC `frees` clauses; the sibling `check_append_elements_*` harnesses
-/// above verify the full `old_cap > 0` growth + `realloc`/`free` domain.
+/// Contract-verification sibling for `Vec::append_elements` on non-ZST `Global`
+/// vectors. Covers allocation from an empty buffer (`old_cap == 0`) and
+/// arbitrary unbounded in-place appends (`count <= old_cap - old_len` up to
+/// full `MAX_ALLOCATION_BYTES`). Because pinned Kani (`87c87010`,
+/// `cprover_bindings/src/goto_program/symbol.rs:96-102`) emits only CBMC DFCC
+/// `assigns` and not `frees` clauses, `old_cap > 0` growth under
+/// `proof_for_contract` is verified via `NonFreeingGrowAlloc` in
+/// `check_append_elements_contract_grow_u8` below, and full `Global::grow`
+/// (`realloc`/`free`) is verified in `check_append_elements_*` above.
 fn verify_append_elements_contract<T: Elem>() {
     assert!(!T::IS_ZST);
     let fill = any_tag();
@@ -3352,6 +3356,153 @@ fn verify_append_elements_contract<T: Elem>() {
         unsafe { alloc.deallocate(NonNull::new_unchecked(optr).cast::<u8>(), layout) };
     }
     release_vec_buffer(v);
+}
+
+/// Legal bump/arena-style `Allocator` whose `grow` allocates a fresh block and
+/// copies the prefix without freeing the old block during `append_elements`
+/// (the harness reclaims the old block immediately afterward). This lets
+/// `#[kani::proof_for_contract]` verify `Vec::append_elements`'s `requires`,
+/// `ensures`, and `modifies` on the real `old_cap > 0` reallocation path
+/// without hitting pinned Kani `87c87010`'s missing CBMC DFCC `frees` clause.
+#[derive(Copy, Clone)]
+struct NonFreeingGrowAlloc;
+
+unsafe impl Allocator for NonFreeingGrowAlloc {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        Global.allocate(layout)
+    }
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        unsafe { Global.deallocate(ptr, layout) }
+    }
+
+    unsafe fn grow(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        debug_assert!(new_layout.size() >= old_layout.size());
+        let new_ptr = Global.allocate(new_layout)?;
+        if old_layout.size() > 0 {
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    ptr.as_ptr(),
+                    new_ptr.as_ptr() as *mut u8,
+                    old_layout.size(),
+                );
+            }
+        }
+        Ok(new_ptr)
+    }
+}
+
+#[kani::proof_for_contract(Vec::<u8, NonFreeingGrowAlloc>::append_elements)]
+#[kani::solver(minisat)]
+fn check_append_elements_contract_grow_u8() {
+    let fill = any_tag();
+    let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
+    let src_tag: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill && b != marker);
+    let (mut v, k, j) = any_vec_in_up::<u8, NonFreeingGrowAlloc>(
+        MAX_ALLOCATION_BYTES,
+        fill,
+        marker,
+        NonFreeingGrowAlloc,
+    );
+    let (other, s) = any_source_vec::<u8>(src_tag);
+    let old_ptr = v.as_ptr();
+    let old_len = v.len();
+    let old_cap = v.capacity();
+    let count = other.len();
+    kani::assume(fits_cbmc_growth::<u8>(old_len, old_cap, count));
+    let small = witness_ok::<u8>(old_cap) && witness_ok::<u8>(other.capacity());
+    let deep = deep_min::<u8>();
+
+    unsafe { v.append_elements(other.as_slice() as *const [u8]) };
+
+    assert!(v.len() == old_len + count);
+    assert!(v.capacity() >= old_len + count);
+    let grew = count > old_cap - old_len;
+    assert!(!grew || v.capacity() > old_cap);
+    assert!(grew || (v.capacity() == old_cap && v.as_ptr() == old_ptr));
+    check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
+    if count > 0 {
+        let s_ok = unsafe { *v.as_ptr().add(old_len + s) } == src_tag;
+        assert!(s_ok);
+    }
+    kani::cover(
+        small && old_cap > 0 && grew && old_len > deep && count > 0,
+        "append_elements contract grows existing non-empty buffer",
+    );
+    kani::cover(
+        small && old_cap > 0 && !grew && count > 0,
+        "append_elements contract in-place with NonFreeingGrowAlloc",
+    );
+
+    // Reclaim the superseded old buffer if `grow` allocated a new one.
+    if old_cap > 0 && v.as_ptr() != old_ptr {
+        let old_layout = Layout::array::<u8>(old_cap).unwrap();
+        unsafe { Global.deallocate(NonNull::new_unchecked(old_ptr as *mut u8), old_layout) };
+    }
+    let (optr, _, ocap, alloc) = other.into_raw_parts_with_allocator();
+    if ocap > 0 {
+        let layout = Layout::array::<u8>(ocap).unwrap();
+        unsafe { alloc.deallocate(NonNull::new_unchecked(optr).cast::<u8>(), layout) };
+    }
+    release_vec_buffer(v);
+}
+
+/// Custom arena allocator handing out disjoint fixed-size sub-blocks from a
+/// single backing allocation, proving `Vec::append` / `Vec::append_elements`
+/// accept disjoint blocks inside the same arena.
+#[derive(Copy, Clone)]
+struct SharedArenaAlloc {
+    base: NonNull<u8>,
+    block_offset: usize,
+    block_len: usize,
+}
+
+unsafe impl Allocator for SharedArenaAlloc {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.size() == 0 {
+            return Ok(NonNull::slice_from_raw_parts(layout.dangling_ptr(), 0));
+        }
+        if layout.align() != 1 || layout.size() > self.block_len {
+            return Err(AllocError);
+        }
+        // SAFETY: caller guarantees `base` backs `block_offset..block_offset + block_len`.
+        let ptr = unsafe { NonNull::new_unchecked(self.base.as_ptr().add(self.block_offset)) };
+        Ok(NonNull::slice_from_raw_parts(ptr, self.block_len))
+    }
+
+    unsafe fn deallocate(&self, _ptr: NonNull<u8>, _layout: Layout) {}
+}
+
+#[kani::proof_for_contract(Vec::<u8, SharedArenaAlloc>::append_elements)]
+fn check_append_same_arena_disjoint_blocks() {
+    let arena_layout = Layout::from_size_align(8, 1).unwrap();
+    let backing = Global.allocate(arena_layout).unwrap().cast::<u8>();
+    let swap_order: bool = kani::any();
+    let (off1, off2) = if swap_order { (4, 0) } else { (0, 4) };
+    let alloc1 = SharedArenaAlloc { base: backing, block_offset: off1, block_len: 4 };
+    let alloc2 = SharedArenaAlloc { base: backing, block_offset: off2, block_len: 4 };
+
+    let mut v1 = Vec::<u8, SharedArenaAlloc>::with_capacity_in(4, alloc1);
+    let mut v2 = Vec::<u8, SharedArenaAlloc>::with_capacity_in(4, alloc2);
+    v1.push(11);
+    v2.push(22);
+
+    assert!(kani::mem::same_allocation(v1.as_ptr(), v2.as_ptr()));
+    v1.append(&mut v2);
+
+    assert!(v1.len() == 2 && v1[0] == 11 && v1[1] == 22);
+    assert!(v2.is_empty());
+    kani::cover(!swap_order, "append same arena: dst block precedes src block");
+    kani::cover(swap_order, "append same arena: src block precedes dst block");
+
+    drop(v1);
+    drop(v2);
+    unsafe { Global.deallocate(backing, arena_layout) };
 }
 
 #[kani::proof]
@@ -3472,7 +3623,15 @@ fn verify_into_boxed_slice<T: Elem>() {
     };
     assert!(box_bounds_ok);
     check_elements(data as *const T, len, k, j, fill, marker, small);
-    kani::cover(small && len == 0 && old_cap > 0, "into_boxed_slice frees an empty buffer");
+    T::when_non_zst(|| {
+        kani::cover(
+            small && len == 0 && old_cap > 0,
+            "into_boxed_slice frees an empty heap buffer",
+        );
+    });
+    T::when_zst(|| {
+        kani::cover(small && len == 0, "into_boxed_slice empty ZST (no heap free)");
+    });
     kani::cover(small && len > 0 && len < old_cap, "into_boxed_slice shrinks in place");
     kani::cover(small && len == old_cap && len > 0, "into_boxed_slice keeps a full buffer");
     kani::cover(small && len > deep && len < old_cap, "into_boxed_slice shrinks a deep buffer");
@@ -4703,6 +4862,91 @@ fn check_spec_extend_from_within_zst() {
 )]
 fn check_spec_extend_from_within_drop_tracker() {
     verify_spec_extend_from_within::<DropTracker>();
+}
+
+/// Legal `Clone` impl that mutates interior `Cell<u8>` state inside the source
+/// element being cloned (verifies default `spec_extend_from_within` contract
+/// does not over-constrain writes).
+struct SourceCellClone(core::cell::Cell<u8>);
+
+impl Clone for SourceCellClone {
+    fn clone(&self) -> Self {
+        let prev = self.0.get();
+        self.0.set(prev.wrapping_add(1));
+        Self(core::cell::Cell::new(prev))
+    }
+}
+
+#[kani::proof_for_contract(<Vec<SourceCellClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+fn check_spec_extend_from_within_source_cell_clone() {
+    let a: u8 = kani::any();
+    let b: u8 = kani::any();
+    let non_empty: bool = kani::any();
+    let mut v = Vec::with_capacity(4);
+    v.push(SourceCellClone(core::cell::Cell::new(a)));
+    v.push(SourceCellClone(core::cell::Cell::new(b)));
+
+    if non_empty {
+        v.extend_from_within(0..2);
+        assert!(v.len() == 4);
+        assert!(v[0].0.get() == a.wrapping_add(1));
+        assert!(v[1].0.get() == b.wrapping_add(1));
+        assert!(v[2].0.get() == a);
+        assert!(v[3].0.get() == b);
+    } else {
+        v.extend_from_within(1..1);
+        assert!(v.len() == 2);
+        assert!(v[0].0.get() == a && v[1].0.get() == b);
+    }
+    kani::cover(non_empty, "source Cell clone mutates both source elements");
+    kani::cover(!non_empty, "source Cell clone empty range");
+}
+
+/// Legal `Clone` impl that mutates an external `Cell<u8>` located completely
+/// outside the `Vec` allocation.
+struct ExternalCellClone {
+    counter: *const core::cell::Cell<u8>,
+    val: u8,
+}
+
+impl Clone for ExternalCellClone {
+    fn clone(&self) -> Self {
+        // SAFETY: `counter` points to a live stack `Cell<u8>` owned by the harness.
+        let c = unsafe { &*self.counter };
+        c.set(c.get().wrapping_add(1));
+        Self { counter: self.counter, val: self.val }
+    }
+}
+
+/// Plain `#[kani::proof]` verifying that unchanged `Vec::extend_from_within` /
+/// default `spec_extend_from_within` safely handles a legal `Clone` impl that
+/// mutates an external `Cell<u8>` completely outside the `Vec` allocation.
+/// (Pinned Kani `87c87010` `contract.rs:186-233` requires explicit closed-world
+/// pointer targets in `#[kani::modifies]` and cannot express writes to opaque
+/// external objects reached through a generic `T: Clone`, so this witness runs
+/// as a plain `#[kani::proof]` rather than `#[kani::proof_for_contract]`.)
+#[kani::proof]
+fn check_spec_extend_from_within_external_cell_clone() {
+    let ext = core::cell::Cell::new(0u8);
+    let a: u8 = kani::any();
+    let b: u8 = kani::any();
+    let non_empty: bool = kani::any();
+    let mut v = Vec::with_capacity(4);
+    v.push(ExternalCellClone { counter: &raw const ext, val: a });
+    v.push(ExternalCellClone { counter: &raw const ext, val: b });
+
+    if non_empty {
+        v.extend_from_within(0..2);
+        assert!(v.len() == 4);
+        assert!(ext.get() == 2);
+        assert!(v[2].val == a && v[3].val == b);
+    } else {
+        v.extend_from_within(1..1);
+        assert!(v.len() == 2);
+        assert!(ext.get() == 0);
+    }
+    kani::cover(non_empty, "external Cell clone increments outside-Vec Cell twice");
+    kani::cover(!non_empty, "external Cell clone empty range");
 }
 
 #[kani::proof_for_contract(<Vec<NonZero<u8>> as ExtendFromWithinSpec>::spec_extend_from_within)]
