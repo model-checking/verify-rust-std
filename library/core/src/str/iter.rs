@@ -89,7 +89,7 @@ impl<'a> Iterator for Chars<'a> {
             unsafe { self.iter.advance_by(bytes_skipped).unwrap_unchecked() };
 
             // skip trailing continuation bytes
-            #[cfg_attr(kani, kani::loop_modifies((&raw mut self.iter).cast::<*const u8>()))]
+            #[cfg_attr(kani, kani::loop_modifies(self.iter.kani_ptr_raw()))]
             #[safety::loop_invariant(verify_support::kani_cont_loop_inv(
                 self.iter.kani_raw_bounds(),
                 on_entry(self.iter.kani_raw_bounds()),
@@ -104,16 +104,15 @@ impl<'a> Iterator for Chars<'a> {
             }
         }
 
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies((&raw mut self.iter).cast::<*const u8>(), &mut remainder)
-        )]
-        #[safety::loop_invariant(verify_support::kani_char_loop_inv(
-            self.iter.kani_raw_bounds(),
-            on_entry(self.iter.kani_raw_bounds()),
-            remainder,
-            on_entry(remainder),
-        ))]
+        #[cfg_attr(kani, kani::loop_modifies(self.iter.kani_ptr_raw(), &mut remainder))]
+        #[safety::loop_invariant(unsafe {
+            verify_support::kani_char_loop_inv(
+                self.iter.kani_raw_bounds(),
+                on_entry(self.iter.kani_raw_bounds()),
+                remainder,
+                on_entry(remainder),
+            )
+        })]
         while (remainder > 0) && (self.iter.len() > 0) {
             remainder -= 1;
             let b = self.iter.as_slice()[0];
@@ -1896,7 +1895,7 @@ pub mod verify_support {
     }
 
     #[inline(always)]
-    pub(crate) fn kani_char_loop_inv(
+    pub(crate) unsafe fn kani_char_loop_inv(
         bounds: (*const u8, *const u8),
         entry_bounds: (*const u8, *const u8),
         remainder: usize,
@@ -1924,7 +1923,7 @@ pub mod verify_support {
     /// panic strings after Loop 2's scalar pointer havoc. Checks the exact same inductive
     /// invariant as `kani_char_loop_inv`.
     #[inline(always)]
-    pub(crate) fn kani_char_loop_inv_haystack(
+    pub(crate) unsafe fn kani_char_loop_inv_haystack(
         bounds: (*const u8, *const u8),
         entry_bounds: (*const u8, *const u8),
         remainder: usize,
@@ -2358,11 +2357,11 @@ pub mod verify_support {
         kani::assume(is_valid_last_utf8_char(slice));
         let mut chars = Chars { iter: slice.iter() };
         let res = chars.advance_by(n);
-        let tail = chars.as_str();
+        let tail = chars.iter.as_slice();
         assert!(tail.len() <= len);
         let consumed = len - tail.len();
         assert_eq!(tail.as_ptr(), slice.as_ptr().wrapping_add(consumed));
-        assert!(tail.is_empty() || kani_utf8_char_width(tail.as_bytes()[0]) > 0);
+        assert!(tail.is_empty() || kani_utf8_char_width(tail[0]) > 0);
         match res {
             Ok(()) => {
                 assert!(n <= consumed);
@@ -2522,7 +2521,7 @@ pub mod verify_support {
 
     /// Ordinary safe-caller regression harness (zero stubs, zero globals):
     /// verifies `"abc".chars().advance_by(1)` succeeds cleanly under `-Z loop-contracts`
-    /// without initializing `KANI_ADV_STATE`.
+    /// without initializing any harness globals or stubs.
     #[kani::proof]
     fn check_chars_advance_by_client_ascii() {
         let mut chars = "abc".chars();
@@ -2535,7 +2534,7 @@ pub mod verify_support {
 
     /// Ordinary safe-caller regression harness (zero stubs, zero globals):
     /// verifies `"a\u{e9}b".chars().advance_by(1)` succeeds cleanly under `-Z loop-contracts`
-    /// without initializing `KANI_ADV_STATE`.
+    /// without initializing any harness globals or stubs.
     #[kani::proof]
     fn check_chars_advance_by_client_utf8() {
         let mut chars = "a\u{e9}b".chars();
