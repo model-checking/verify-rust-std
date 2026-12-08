@@ -1,4 +1,6 @@
 use core::clone::TrivialClone;
+#[cfg(kani)]
+use core::kani;
 use core::{mem, ptr};
 
 use crate::alloc::Allocator;
@@ -16,12 +18,32 @@ impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // SAFETY: Since `reserve` guarantees `self.len() + n` <= `capacity`, this
         // pointer is always within bounds, and valid for writes for the next `n` items.
         let mut ptr = unsafe { self.as_mut_ptr().add(self.len()) };
+        #[cfg(kani)]
+        let initial_ptr = ptr;
+        #[cfg(kani)]
+        let initial_len = self.len();
         // Use SetLenOnDrop to work around bug where compiler
         // might not realize the store through `ptr` through self.set_len()
         // don't alias.
         let mut local_len = SetLenOnDrop::new(&mut self.len);
+        #[cfg(kani)]
+        let observed_len = crate::vec::verify::observe_guard(&mut local_len);
+        #[cfg(kani)]
+        let writable_tail = ptr::slice_from_raw_parts_mut(initial_ptr, n);
+        #[cfg(kani)]
+        let witness = crate::vec::verify::extension_witness();
 
         // Write all elements except the last one
+        #[cfg_attr(kani, kani::loop_invariant(
+            kani::index < n
+                && initial_len <= usize::MAX - n
+                && unsafe { *observed_len == initial_len + kani::index }
+                && ptr == initial_ptr.wrapping_add(kani::index)
+                && (witness >= kani::index || unsafe {
+                    crate::vec::verify::matches_extension(initial_ptr.wrapping_add(witness), &value)
+                })
+        ))]
+        #[cfg_attr(kani, kani::loop_modifies(&raw mut ptr, observed_len, writable_tail))]
         for _ in 1..n {
             // three things have been taken into consideration:
             // - `T::clone` can be provided by the user, and can panic.
@@ -77,12 +99,23 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // SAFETY: Since `reserve` guarantees `self.len() + n` <= `capacity`, this
         // pointer is always within bounds, and valid for writes for the next `n` items.
         let ptr = unsafe { self.as_mut_ptr().add(self.len()) };
+        #[cfg(kani)]
+        let writable_tail = ptr::slice_from_raw_parts_mut(ptr, n);
+        #[cfg(kani)]
+        let witness = crate::vec::verify::extension_witness();
 
         let mut i = 0;
         // Write all the elements by copying `value`.
         // We use an incrementing index here instead of incrementing pointer because the former
         // has been observed to have less register pressure in the loop initialization.
         // https://llvm.org/docs/Vectorizers.html#inductions
+        #[cfg_attr(kani, kani::loop_invariant(
+            i <= n && self.len <= usize::MAX - n
+                && (witness >= i || unsafe {
+                    crate::vec::verify::matches_extension(ptr.wrapping_add(witness), &value)
+                })
+        ))]
+        #[cfg_attr(kani, kani::loop_modifies(&raw mut i, writable_tail))]
         while i < n {
             // SAFETY: `TrivialClone` indicates that copying `value` is equivalent to
             // calling `Clone::clone` for `T`. As per the safety comment for `ptr`, this pointer

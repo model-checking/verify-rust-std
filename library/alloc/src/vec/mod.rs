@@ -104,12 +104,16 @@ use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 #[cfg(not(no_global_oom_handling))]
 use core::iter;
+#[cfg(kani)]
+use core::kani;
 use core::marker::{Destruct, Freeze, PhantomData};
 use core::mem::{self, Assume, ManuallyDrop, MaybeUninit, SizedTypeProperties, TransmuteFrom};
 use core::ops::{self, Index, IndexMut, Range, RangeBounds};
 use core::ptr::{self, NonNull};
 use core::slice::{self, SliceIndex};
 use core::{cmp, fmt, hint, intrinsics, ub_checks};
+
+use safety::{ensures, requires};
 
 #[stable(feature = "extract_if", since = "1.87.0")]
 pub use self::extract_if::ExtractIf;
@@ -629,6 +633,30 @@ impl<T> Vec<T> {
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(length <= capacity)]
+    #[requires({
+        mem::size_of::<T>()
+            .checked_mul(capacity)
+            .is_some_and(|size| size <= isize::MAX as usize)
+    })]
+    #[requires(!ptr.is_null() && ptr.is_aligned())]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || ub_checks::can_write(core::ptr::slice_from_raw_parts_mut(ptr, capacity))
+    })]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || {
+                let bytes = ptr as *const u8;
+                !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
+            }
+    })]
+    #[requires({
+        length == 0
+            || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(ptr as *const T, length))
+    })]
     pub const unsafe fn from_raw_parts(ptr: *mut T, length: usize, capacity: usize) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_raw_parts_in(ptr, length, capacity, Global) }
@@ -709,6 +737,30 @@ impl<T> Vec<T> {
     #[inline]
     #[stable(feature = "box_vec_non_null", since = "1.99.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(length <= capacity)]
+    #[requires({
+        mem::size_of::<T>()
+            .checked_mul(capacity)
+            .is_some_and(|size| size <= isize::MAX as usize)
+    })]
+    #[requires(ptr.as_ptr().is_aligned())]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || ub_checks::can_write(core::ptr::slice_from_raw_parts_mut(ptr.as_ptr(), capacity))
+    })]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || {
+                let bytes = ptr.as_ptr() as *const u8;
+                !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
+            }
+    })]
+    #[requires({
+        length == 0
+            || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(ptr.as_ptr(), length))
+    })]
     pub const unsafe fn from_parts(ptr: NonNull<T>, length: usize, capacity: usize) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_parts_in(ptr, length, capacity, Global) }
@@ -1130,6 +1182,25 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(length <= capacity)]
+    #[requires({
+        mem::size_of::<T>()
+            .checked_mul(capacity)
+            .is_some_and(|size| size <= isize::MAX as usize)
+    })]
+    #[requires(!ptr.is_null() && ptr.is_aligned())]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || (ub_checks::can_write(ptr::slice_from_raw_parts_mut(ptr, capacity))
+                && {
+                    let bytes = ptr as *const u8;
+                    !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
+                })
+    })]
+    #[requires({
+        length == 0 || ub_checks::can_dereference(ptr::slice_from_raw_parts(ptr, length))
+    })]
     pub const unsafe fn from_raw_parts_in(
         ptr: *mut T,
         length: usize,
@@ -1222,6 +1293,30 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(length <= capacity)]
+    #[requires({
+        mem::size_of::<T>()
+            .checked_mul(capacity)
+            .is_some_and(|size| size <= isize::MAX as usize)
+    })]
+    #[requires(ptr.as_ptr().is_aligned())]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || ub_checks::can_write(core::ptr::slice_from_raw_parts_mut(ptr.as_ptr(), capacity))
+    })]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || {
+                let bytes = ptr.as_ptr() as *const u8;
+                !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
+            }
+    })]
+    #[requires({
+        length == 0
+            || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(ptr.as_ptr(), length))
+    })]
     pub const unsafe fn from_parts_in(
         ptr: NonNull<T>,
         length: usize,
@@ -2142,6 +2237,17 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(new_len <= self.capacity())]
+    #[requires(
+        new_len <= self.len
+            || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(
+                self.as_ptr().wrapping_add(self.len),
+                new_len - self.len,
+            ))
+    )]
+    #[cfg_attr(kani, kani::modifies(&mut self.len))]
+    #[ensures(|_| self.len() == new_len)]
+    #[ensures(|_| self.capacity() == old(self.capacity()) && self.as_ptr() == old(self.as_ptr()))]
     pub const unsafe fn set_len(&mut self, new_len: usize) {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
@@ -2713,6 +2819,7 @@ impl<T, A: Allocator> Vec<T, A> {
         // And avoids any memory writes if we don't need to remove anything.
         let mut first_duplicate_idx: usize = 1;
         let start = self.as_mut_ptr();
+
         while first_duplicate_idx != len {
             let found_duplicate = {
                 // SAFETY: first_duplicate always in range [1..len).
@@ -3037,6 +3144,23 @@ impl<T, A: Allocator> Vec<T, A> {
 
     /// Appends elements to `self` from other buffer without reserving additional capacity.
     #[inline]
+    #[requires(other.len() <= self.capacity() - self.len())]
+    #[requires({
+        let count = other.len();
+        count == 0
+            || (ub_checks::can_dereference(other)
+                && (mem::size_of::<T>() == 0
+                    || !ub_checks::same_allocation(other.cast::<T>(), self.as_ptr())
+                    || count.checked_mul(mem::size_of::<T>()).is_some_and(|bytes| {
+                        other.cast::<T>().addr().abs_diff(self.as_ptr().wrapping_add(self.len()).addr()) >= bytes
+                    })))
+    })]
+    #[cfg_attr(kani, kani::modifies(
+        &raw mut self.len,
+        ptr::slice_from_raw_parts(self.as_ptr().wrapping_add(self.len()), other.len())
+    ))]
+    #[ensures(|_| self.len() == old(self.len()) + other.len())]
+    #[ensures(|_| self.capacity() == old(self.capacity()) && self.as_ptr() == old(self.as_ptr()))]
     unsafe fn append_elements_unreserved(&mut self, other: *const [T]) {
         let count = other.len();
         let len = self.len();
@@ -3442,6 +3566,19 @@ impl<T, A: Allocator> Vec<T, A> {
     /// Safety: changing returned .2 (&mut usize) is considered the same as calling `.set_len(_)`.
     ///
     /// This method provides unique access to all vec parts at once in `extend_from_within`.
+    #[ensures(|result| *result.2 == old(self.len()))]
+    #[ensures(|result| {
+        result.0.len() == old(self.len())
+            && result.1.len() == old(self.capacity()) - old(self.len())
+    })]
+    #[ensures(|result| {
+        core::ptr::from_ref(&*result.2) == old(core::ptr::addr_of!(self.len))
+    })]
+    #[ensures(|result| {
+        result.0.as_ptr() == old(self.as_ptr())
+            && result.1.as_ptr()
+                == old(self.as_ptr()).wrapping_add(result.0.len()).cast::<MaybeUninit<T>>()
+    })]
     const unsafe fn split_at_spare_mut_with_len(
         &mut self,
     ) -> (&mut [T], &mut [MaybeUninit<T>], &mut usize) {
@@ -4854,47 +4991,2575 @@ const impl<T: [const] Destruct, A: [const] Allocator + [const] Destruct, const N
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
-    use core::kani;
+    use core::alloc::Layout;
+    use core::cell::Cell;
+    use core::num::NonZero;
 
-    use crate::vec::Vec;
+    use super::*;
+    use crate::alloc::AllocError;
 
-    // Size chosen for testing the empty vector (0), middle element removal (1)
-    // and last element removal (2) cases while keeping verification tractable
-    const ARRAY_LEN: usize = 3;
+    // Leave room in CBMC's signed pointer offsets for allocator growth.
+    const MODEL_BYTES: usize = 1 << 47;
+
+    unsafe extern "C" {
+        fn __CPROVER_array_set(dst: *mut u8, value: u8);
+        fn __CPROVER_array_copy(dst: *mut u8, src: *const u8);
+    }
+
+    trait Shape: Sized {
+        fn with_marker(marker: u8) -> Self;
+        fn has_marker(&self, marker: u8) -> bool;
+
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe { slot.write(Self::with_marker(marker)) };
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            unsafe { slot.cast::<MaybeUninit<Self>>().write(MaybeUninit::uninit()) };
+        }
+    }
+
+    impl Shape for u8 {
+        fn with_marker(marker: u8) -> Self {
+            marker
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            *self == marker
+        }
+    }
+
+    impl Shape for u32 {
+        fn with_marker(marker: u8) -> Self {
+            u32::from(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            *self == u32::from(marker)
+        }
+    }
+
+    impl Shape for NonZero<u8> {
+        fn with_marker(marker: u8) -> Self {
+            NonZero::new(marker).unwrap()
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.get() == marker
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    struct PaddedNiche {
+        niche: NonZero<u8>,
+        value: u32,
+    }
+
+    impl Shape for PaddedNiche {
+        fn with_marker(marker: u8) -> Self {
+            Self { niche: NonZero::new(1).unwrap(), value: marker.into() }
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.niche.get() == 1 && self.value == u32::from(marker)
+        }
+
+        // Write live fields directly so CBMC does not model the 3 padding bytes as symbolic updates.
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe {
+                (&raw mut (*slot).niche).write(NonZero::new(1).unwrap());
+                (&raw mut (*slot).value).write(u32::from(marker));
+            }
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            let field = unsafe { &raw mut (*slot).niche };
+            unsafe { field.cast::<MaybeUninit<u8>>().write(MaybeUninit::uninit()) };
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct NonPow2([u8; 3]);
+
+    impl Shape for NonPow2 {
+        fn with_marker(marker: u8) -> Self {
+            Self([marker, 1, 1])
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            // `marker >= 2` while every other byte in `allocated_parts` is `1`, so checking
+            // byte 0 catches any stride/offset error without tripling stride-3 CBMC byte-extracts.
+            self.0[0] == marker
+        }
+
+        // `allocated_parts` initializes the buffer with 1-bytes; update only byte 0 so CBMC
+        // avoids multi-byte unaligned updates at non-power-of-two strides.
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe { (&raw mut (*slot).0[0]).write(marker) };
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            let field = unsafe { &raw mut (*slot).0[0] };
+            unsafe { field.cast::<MaybeUninit<u8>>().write(MaybeUninit::uninit()) };
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(align(16))]
+    struct OverAligned(u8);
+
+    impl Shape for OverAligned {
+        fn with_marker(marker: u8) -> Self {
+            Self(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == marker
+        }
+
+        // Only the payload byte determines initialization; avoid modeling 15 padding bytes.
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe { (&raw mut (*slot).0).write(marker) };
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            let field = unsafe { &raw mut (*slot).0 };
+            unsafe { field.cast::<MaybeUninit<u8>>().write(MaybeUninit::uninit()) };
+        }
+    }
+
+    #[repr(align(2048))]
+    #[derive(Clone, Copy)]
+    struct LargeElem(u8);
+
+    const _: () = {
+        assert!(mem::size_of::<LargeElem>() == 2048);
+        assert!(mem::align_of::<LargeElem>() == 2048);
+    };
+
+    impl Shape for LargeElem {
+        fn with_marker(marker: u8) -> Self {
+            Self(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == marker
+        }
+
+        // Only the field determines initialization. A typed write would make CBMC model the
+        // other 2,047 bytes as a symbolic update, even though they are padding.
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe { (&raw mut (*slot).0).write(marker) };
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            let field = unsafe { &raw mut (*slot).0 };
+            unsafe { field.cast::<MaybeUninit<u8>>().write(MaybeUninit::uninit()) };
+        }
+    }
+
+    impl Shape for () {
+        fn with_marker(_: u8) -> Self {}
+
+        fn has_marker(&self, _: u8) -> bool {
+            true
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(align(16))]
+    struct AlignedZst;
+
+    impl Shape for AlignedZst {
+        fn with_marker(_: u8) -> Self {
+            Self
+        }
+
+        fn has_marker(&self, _: u8) -> bool {
+            true
+        }
+    }
+
+    // Contract instrumentation can start these counters at arbitrary values.
+    // Record changes with wrapping arithmetic so the initial value can be any usize.
+    static mut ELEMENT_DROPS: usize = 41;
+    static mut ALLOCATOR_DROPS: usize = 73;
+    static mut DEALLOCATIONS: usize = 101;
+    static mut DEALLOCATED_BYTES: usize = 127;
+    static mut DROPPED_TAG: u32 = 137;
+
+    struct DropTracker(u8);
+
+    impl Clone for DropTracker {
+        fn clone(&self) -> Self {
+            Self(self.0)
+        }
+    }
+
+    impl Drop for DropTracker {
+        fn drop(&mut self) {
+            // Each harness runs alone and never shares the counters with another thread.
+            unsafe { ELEMENT_DROPS = ELEMENT_DROPS.wrapping_add(1) };
+        }
+    }
+
+    impl Shape for DropTracker {
+        fn with_marker(marker: u8) -> Self {
+            Self(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == marker
+        }
+    }
+
+    fn drops() -> usize {
+        unsafe { ELEMENT_DROPS }
+    }
+
+    fn note_deallocation(layout: Layout) {
+        unsafe {
+            DEALLOCATIONS = DEALLOCATIONS.wrapping_add(1);
+            DEALLOCATED_BYTES = layout.size();
+        }
+    }
+
+    struct DropAlloc(u32);
+
+    unsafe impl Allocator for DropAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            Global.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, memory: NonNull<u8>, layout: Layout) {
+            note_deallocation(layout);
+            unsafe { Global.deallocate(memory, layout) };
+        }
+    }
+
+    impl Drop for DropAlloc {
+        fn drop(&mut self) {
+            unsafe {
+                ALLOCATOR_DROPS = ALLOCATOR_DROPS.wrapping_add(1);
+                DROPPED_TAG = self.0;
+            }
+        }
+    }
+
+    static mut TRACKED_BASE: *mut u8 = ptr::without_provenance_mut(0x557);
+
+    // Records the live allocation base across allocate/grow/shrink so loop_modifies
+    // in `extend_trusted` can name the post-reserve destination slice without stubs.
+    #[derive(Clone, Copy, Default)]
+    struct TrackAlloc;
+
+    unsafe impl Allocator for TrackAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            let memory = Global.allocate(layout)?;
+            if layout.size() > 0 {
+                unsafe { TRACKED_BASE = memory.as_ptr().cast() };
+            }
+            Ok(memory)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            unsafe { Global.deallocate(ptr, layout) };
+        }
+
+        unsafe fn grow(
+            &self,
+            ptr: NonNull<u8>,
+            old_layout: Layout,
+            new_layout: Layout,
+        ) -> Result<NonNull<[u8]>, AllocError> {
+            assert!(new_layout.size() >= old_layout.size());
+            if old_layout.size() == 0 {
+                return self.allocate(new_layout);
+            }
+            // Use `__CPROVER_array_copy` instead of `__rust_realloc`'s `memcpy` so CBMC
+            // `--json-ui` does not expand partial `ARRAY_REPLACE` traces on symbolic multi-GB
+            // reallocations into a concrete JSON array (`std::bad_alloc`).
+            let memory = self.allocate(new_layout)?;
+            unsafe {
+                __CPROVER_array_copy(memory.as_ptr().cast(), ptr.as_ptr());
+                self.deallocate(ptr, old_layout);
+            }
+            Ok(memory)
+        }
+
+        unsafe fn shrink(
+            &self,
+            ptr: NonNull<u8>,
+            old_layout: Layout,
+            new_layout: Layout,
+        ) -> Result<NonNull<[u8]>, AllocError> {
+            let memory = unsafe { Global.shrink(ptr, old_layout, new_layout)? };
+            if new_layout.size() > 0 {
+                unsafe { TRACKED_BASE = memory.as_ptr().cast() };
+            }
+            Ok(memory)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct Block {
+        ptr: NonNull<u8>,
+        requested: Layout,
+        actual: Layout,
+    }
+
+    // This allocator can own one nonempty block per instance.
+    #[derive(Default)]
+    struct OverAlloc(Cell<Option<Block>>);
+
+    impl OverAlloc {
+        fn with_padding(layout: Layout) -> Result<Layout, AllocError> {
+            let size = layout.size().checked_add(layout.align()).ok_or(AllocError)?;
+            Layout::from_size_align(size, layout.align()).map_err(|_| AllocError)
+        }
+
+        fn fitting(&self, ptr: NonNull<u8>, layout: Layout) -> Block {
+            let block = self.0.get().unwrap();
+            assert_eq!(block.ptr, ptr);
+            assert_eq!(block.requested.align(), layout.align());
+            assert!(block.requested.size() <= layout.size());
+            assert!(layout.size() <= block.actual.size());
+            block
+        }
+    }
+
+    unsafe impl Allocator for OverAlloc {
+        fn allocate(&self, requested: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            if requested.size() == 0 {
+                return Global.allocate(requested);
+            }
+            if self.0.get().is_some() {
+                return Err(AllocError);
+            }
+            let actual = Self::with_padding(requested)?;
+            let memory = Global.allocate(actual)?;
+            self.0.set(Some(Block { ptr: memory.cast(), requested, actual }));
+            Ok(memory)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            if layout.size() > 0 {
+                let block = self.fitting(ptr, layout);
+                self.0.set(None);
+                note_deallocation(layout);
+                unsafe { Global.deallocate(ptr, block.actual) };
+            }
+        }
+
+        unsafe fn shrink(
+            &self,
+            ptr: NonNull<u8>,
+            old: Layout,
+            requested: Layout,
+        ) -> Result<NonNull<[u8]>, AllocError> {
+            if old.size() == 0 {
+                return self.allocate(requested);
+            }
+            let block = self.fitting(ptr, old);
+            if requested.size() == 0 {
+                unsafe { self.deallocate(ptr, old) };
+                return Global.allocate(requested);
+            }
+            let excess = Self::with_padding(requested)?.size();
+            let size = cmp::min(excess, block.actual.size());
+            let actual =
+                Layout::from_size_align(size, requested.align()).map_err(|_| AllocError)?;
+            let memory = unsafe { Global.shrink(ptr, block.actual, actual)? };
+            self.0.set(Some(Block { ptr: memory.cast(), requested, actual }));
+            Ok(memory)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct Marker {
+        index: usize,
+        value: u8,
+    }
+
+    fn symbolic_marker() -> u8 {
+        kani::any_where(|value| *value >= 2)
+    }
+
+    fn slot(len: usize) -> usize {
+        kani::any_where(|index| *index < len || (len == 0 && *index == 0))
+    }
+
+    fn capacity_limit<T>() -> usize {
+        if T::IS_ZST { usize::MAX } else { MODEL_BYTES / mem::size_of::<T>() }
+    }
+
+    fn symbolic_capacity<T>() -> usize {
+        kani::any_where(|cap| *cap <= capacity_limit::<T>())
+    }
+
+    // Keep CBMC's cover traces small while checking safety across the full model.
+    fn small_witness<T>(cap: usize) -> bool {
+        T::IS_ZST || cap <= 4 || (cap <= 256 && cap * mem::size_of::<T>() <= 4096)
+    }
+
+    fn allocated_parts<T: Shape, A: Allocator>(
+        alloc: &A,
+        cap: usize,
+        len: usize,
+    ) -> (NonNull<T>, Option<Marker>) {
+        let storage: NonNull<T> = if T::IS_ZST || cap == 0 {
+            NonNull::dangling()
+        } else {
+            let layout = Layout::array::<T>(cap).unwrap();
+            alloc.allocate(layout).unwrap().cast()
+        };
+        // The all-1 representation is valid for every element shape used here.
+        // Initialize the model allocation in one operation, then make a symbolic spare slot uninitialized.
+        unsafe {
+            let ptr = storage.as_ptr();
+            if !T::IS_ZST && len > 0 {
+                __CPROVER_array_set(ptr.cast::<u8>(), 1);
+            }
+            if !T::IS_ZST && len < cap {
+                let spare = len + slot(cap - len);
+                T::write_uninit(ptr.add(spare));
+            }
+            let marker = if len > 0 {
+                let marker = Marker { index: slot(len), value: symbolic_marker() };
+                T::write_marker(ptr.add(marker.index), marker.value);
+                Some(marker)
+            } else {
+                None
+            };
+            (storage, marker)
+        }
+    }
+
+    fn vector<T: Shape, A: Allocator>(
+        alloc: A,
+        cap: usize,
+        len: usize,
+    ) -> (Vec<T, A>, Option<Marker>) {
+        let (ptr, marker) = allocated_parts(&alloc, cap, len);
+        // The constructed buffer and initialized prefix have independent symbolic lengths.
+        let buf = unsafe { RawVec::from_nonnull_in(ptr, cap, alloc) };
+        (Vec { buf, len }, marker)
+    }
+
+    fn arbitrary_vec<T: Shape, A: Allocator>(alloc: A) -> (Vec<T, A>, Option<Marker>) {
+        let cap = symbolic_capacity::<T>();
+        let len = kani::any_where(|len| *len <= cap);
+        vector(alloc, cap, len)
+    }
+
+    fn assert_parts<T, A: Allocator>(vec: &Vec<T, A>, ptr: *const T, len: usize, cap: usize) {
+        assert_eq!(vec.as_ptr(), ptr);
+        assert_eq!(vec.len(), len);
+        assert_eq!(vec.capacity(), if T::IS_ZST { usize::MAX } else { cap });
+    }
+
+    fn check_marker<T: Shape>(items: &[T], marker: Option<Marker>) {
+        if let Some(Marker { index, value }) = marker {
+            assert!(items[index].has_marker(value));
+        }
+    }
+
+    fn free_parts<T, A: Allocator>(ptr: NonNull<T>, cap: usize, alloc: &A) {
+        if cap > 0 && !T::IS_ZST {
+            unsafe { alloc.deallocate(ptr.cast(), Layout::array::<T>(cap).unwrap()) };
+        }
+    }
+
+    fn finish<T, A: Allocator>(vec: Vec<T, A>) {
+        // Drop of an arbitrary-length slice of drop-bearing values is proved by VeriFast.
+        if mem::needs_drop::<T>() {
+            let (ptr, _, cap, alloc) = vec.into_parts_with_allocator();
+            free_parts(ptr, cap, &alloc);
+        } else {
+            drop(vec);
+        }
+    }
+
+    fn finish_global<T>(vec: Vec<T>) {
+        finish(vec);
+    }
+
+    fn finish_drop_alloc<T>(vec: Vec<T, DropAlloc>) {
+        let expected_bytes = vec.capacity() * mem::size_of::<T>();
+        let expected_tag = vec.allocator().0;
+        let (before_drops, before_deallocations) = unsafe { (ALLOCATOR_DROPS, DEALLOCATIONS) };
+        finish(vec);
+        unsafe {
+            assert_eq!(ALLOCATOR_DROPS, before_drops.wrapping_add(1));
+            assert_eq!(DROPPED_TAG, expected_tag);
+            assert_eq!(
+                DEALLOCATIONS,
+                before_deallocations.wrapping_add(usize::from(expected_bytes > 0))
+            );
+            if expected_bytes > 0 {
+                assert_eq!(DEALLOCATED_BYTES, expected_bytes);
+            }
+        }
+    }
+
+    fn finish_over_alloc<T>(vec: Vec<T, OverAlloc>) {
+        let expected_bytes = vec.capacity() * mem::size_of::<T>();
+        let before = unsafe { DEALLOCATIONS };
+        if expected_bytes > 0 {
+            let block = vec.allocator().0.get().unwrap();
+            assert!(block.actual.size() > block.requested.size());
+            assert!(expected_bytes <= block.actual.size());
+        }
+        finish(vec);
+        unsafe {
+            assert_eq!(DEALLOCATIONS, before.wrapping_add(usize::from(expected_bytes > 0)));
+            if expected_bytes > 0 {
+                assert_eq!(DEALLOCATED_BYTES, expected_bytes);
+            }
+        }
+    }
+
+    macro_rules! construct {
+        (from_raw_parts, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_raw_parts($ptr.as_ptr(), $len, $cap)
+        };
+        (from_parts, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_parts($ptr, $len, $cap)
+        };
+        (from_raw_parts_in, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_raw_parts_in($ptr.as_ptr(), $len, $cap, $alloc)
+        };
+        (from_parts_in, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_parts_in($ptr, $len, $cap, $alloc)
+        };
+    }
+
+    macro_rules! constructor_proof {
+        ($name:ident, $method:ident, $ty:ty, $allocator:ty, $alloc:expr, $finish:ident) => {
+            #[kani::proof_for_contract(Vec::<$ty, $allocator>::$method)]
+            fn $name() {
+                let alloc = $alloc;
+                let cap = symbolic_capacity::<$ty>();
+                let len = kani::any_where(|len| *len <= cap);
+                let (ptr, marker) = allocated_parts::<$ty, _>(&alloc, cap, len);
+
+                kani::cover(
+                    small_witness::<$ty>(cap) && (len == 0 && cap > 0),
+                    "empty value with reserved slots",
+                );
+                kani::cover(
+                    small_witness::<$ty>(cap) && (len > 0 && len == cap),
+                    "initialized through supplied capacity",
+                );
+                kani::cover(
+                    small_witness::<$ty>(cap) && (len > 0 && len < cap),
+                    "initialized prefix followed by spare slots",
+                );
+
+                let before = drops();
+                let vec = unsafe { construct!($method, ptr, len, cap, alloc) };
+                assert_parts(&vec, ptr.as_ptr(), len, cap);
+                check_marker(vec.as_slice(), marker);
+                assert_eq!(drops(), before);
+                $finish(vec);
+            }
+        };
+    }
+
+    constructor_proof!(
+        verify_vec_from_raw_parts_u8,
+        from_raw_parts,
+        u8,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_raw_parts_niche,
+        from_raw_parts,
+        NonZero<u8>,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_raw_parts_aligned,
+        from_raw_parts,
+        OverAligned,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(verify_vec_from_parts_u32, from_parts, u32, Global, Global, finish_global);
+    constructor_proof!(
+        verify_vec_from_parts_large,
+        from_parts,
+        LargeElem,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(verify_vec_from_parts_unit, from_parts, (), Global, Global, finish_global);
+    constructor_proof!(
+        verify_vec_from_raw_parts_in_padded,
+        from_raw_parts_in,
+        PaddedNiche,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_raw_parts_in_fitting,
+        from_raw_parts_in,
+        u8,
+        OverAlloc,
+        OverAlloc::default(),
+        finish_over_alloc
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_non_pow2,
+        from_parts_in,
+        NonPow2,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_aligned_zst,
+        from_parts_in,
+        AlignedZst,
+        DropAlloc,
+        DropAlloc(kani::any()),
+        finish_drop_alloc
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_drop_tracker,
+        from_parts_in,
+        DropTracker,
+        DropAlloc,
+        DropAlloc(kani::any()),
+        finish_drop_alloc
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_fitting,
+        from_parts_in,
+        OverAligned,
+        OverAlloc,
+        OverAlloc::default(),
+        finish_over_alloc
+    );
+
+    #[kani::proof_for_contract(Vec::<u32>::set_len)]
+    fn verify_vec_set_len_initialized() {
+        let cap = symbolic_capacity::<u32>();
+        let initialized = kani::any_where(|n| *n <= cap);
+        let (mut vec, marker) = vector::<u32, _>(Global, cap, initialized);
+        let old_len = kani::any_where(|n| *n <= initialized);
+        let new_len = kani::any_where(|n| *n <= initialized);
+        vec.len = old_len;
+        let ptr = vec.as_ptr();
+        kani::cover(
+            small_witness::<u32>(cap) && new_len > old_len,
+            "expose a previously initialized suffix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && new_len < old_len,
+            "shorten the initialized prefix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (new_len == old_len && new_len > 0),
+            "retain a nonempty prefix",
+        );
+        unsafe { vec.set_len(new_len) };
+        assert_parts(&vec, ptr, new_len, cap);
+        check_marker(&vec, marker.filter(|m| m.index < new_len));
+    }
+
+    #[kani::proof_for_contract(Vec::<NonPow2>::split_at_spare_mut_with_len)]
+    fn verify_vec_split_at_spare_mut_with_len_parts() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let len_ptr = &raw const vec.len;
+
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len == 0 && cap > 0),
+            "all reserved storage is spare",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len > 0 && cap == len),
+            "the initialized slice reaches the allocation end",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (0 < len && len < cap),
+            "the two slices meet inside the allocation",
+        );
+
+        let (prefix, spare, length) = unsafe { vec.split_at_spare_mut_with_len() };
+        assert_eq!(&raw const *length, len_ptr);
+        assert_eq!(*length, len);
+        assert_eq!(prefix.as_ptr(), ptr);
+        assert_eq!(prefix.len(), len);
+        assert_eq!(spare.as_ptr(), ptr.wrapping_add(len).cast());
+        assert_eq!(spare.len(), cap - len);
+        check_marker(prefix, marker);
+    }
+
+    fn check_reserve_size<T>(len: usize, additional: usize) {
+        let limit = capacity_limit::<T>();
+        kani::assume(additional <= limit - len);
+    }
+
+    fn append_proof<A: Allocator + Copy, const RESERVE: bool>(
+        alloc: A,
+        call: impl FnOnce(&mut Vec<u8, A>, &Vec<u8, A>),
+    ) {
+        let (mut dst, old_marker) = arbitrary_vec::<u8, _>(alloc);
+        let (mut src, new_marker) = arbitrary_vec::<u8, _>(alloc);
+        let (ptr, len, cap) = (dst.as_ptr(), dst.len(), dst.capacity());
+        let (count, source_cap) = (src.len(), src.capacity());
+        if RESERVE {
+            check_reserve_size::<u8>(len, count);
+        } else {
+            kani::assume(count <= cap - len);
+        }
+        kani::cover(
+            small_witness::<u8>(cap) && small_witness::<u8>(source_cap) && count == 0,
+            "empty source",
+        );
+        kani::cover(
+            small_witness::<u8>(cap)
+                && small_witness::<u8>(source_cap)
+                && (count > 0 && count <= cap - len),
+            "copy fits the original allocation",
+        );
+
+        call(&mut dst, &src);
+        assert_eq!(dst.len(), len + count);
+        assert!(dst.capacity() >= dst.len());
+        if count <= cap - len {
+            assert_parts(&dst, ptr, len + count, cap);
+        }
+        check_marker(&dst[..len], old_marker);
+        check_marker(&dst[len..], new_marker);
+        src.len = 0;
+    }
 
     #[kani::proof]
-    pub fn verify_swap_remove() {
-        // Creating a vector directly from a fixed length arbitrary array
-        let mut arr: [i32; ARRAY_LEN] = kani::Arbitrary::any_array();
-        let mut vect = Vec::from(&arr);
+    fn verify_vec_append_elements_copy() {
+        append_proof::<_, true>(TrackAlloc, |dst, src| {
+            let cap = dst.capacity();
+            kani::cover(
+                small_witness::<u8>(cap)
+                    && small_witness::<u8>(src.capacity())
+                    && (src.len() > cap - dst.len() && cap > 0),
+                "nonempty allocation must grow",
+            );
+            unsafe { dst.append_elements(src.as_slice()) };
+        });
+    }
 
-        // Recording the original length and a copy of the vector for validation
-        let original_len = vect.len();
-        let original_vec = vect.clone();
+    #[kani::proof_for_contract(Vec::<u8>::append_elements_unreserved)]
+    fn verify_vec_append_elements_unreserved_copy() {
+        append_proof::<_, false>(Global, |dst, src| unsafe {
+            dst.append_elements_unreserved(src.as_slice())
+        });
+    }
 
-        // Generating a nondeterministic index which is guaranteed to be within bounds
-        let index: usize = kani::any_where(|x| *x < original_len);
+    const OBSERVATION_OFF: *mut usize = ptr::without_provenance_mut(0x151);
+    const OBSERVATION_ARMED: *mut usize = ptr::without_provenance_mut(0x253);
+    static mut OBSERVED_LEN: *mut usize = OBSERVATION_OFF;
+    static mut EXTENSION_WITNESS: usize = usize::MAX;
 
-        let removed = vect.swap_remove(index);
+    pub(super) fn observe_set_len_on_drop(len: &mut usize) {
+        unsafe {
+            if OBSERVED_LEN == OBSERVATION_ARMED {
+                OBSERVED_LEN = ptr::from_mut(len);
+            }
+        }
+    }
 
-        // Verifying that the length of the vector decreases by one after the operation is performed
-        assert!(vect.len() == original_len - 1, "Length should decrease by 1");
+    // Capture the frame address without advancing the guard's length.
+    pub(super) fn observe_guard(guard: &mut SetLenOnDrop<'_>) -> *mut usize {
+        unsafe { OBSERVED_LEN = OBSERVATION_ARMED };
+        guard.increment_len(0);
+        let len = unsafe { OBSERVED_LEN };
+        assert_ne!(len, OBSERVATION_ARMED);
+        unsafe { OBSERVED_LEN = OBSERVATION_OFF };
+        len
+    }
 
-        // Verifying that the removed element matches the original element at the index
-        assert!(removed == original_vec[index], "Removed element should match original");
+    pub(super) fn extension_witness() -> usize {
+        unsafe { EXTENSION_WITNESS }
+    }
 
-        // Verifying that the removed index now contains the element originally at the vector's last index if applicable
-        if index < original_len - 1 {
-            assert!(
-                vect[index] == original_vec[original_len - 1],
-                "Index should contain last element"
+    trait ObserveClone: Sized {
+        unsafe fn matches(ptr: *const Self, item: &Self) -> bool;
+    }
+
+    impl<T> ObserveClone for T {
+        default unsafe fn matches(_: *const T, _: &T) -> bool {
+            true
+        }
+    }
+
+    impl ObserveClone for u8 {
+        unsafe fn matches(ptr: *const u8, item: &u8) -> bool {
+            unsafe { *ptr == *item }
+        }
+    }
+
+    impl ObserveClone for DropTracker {
+        unsafe fn matches(ptr: *const DropTracker, item: &DropTracker) -> bool {
+            unsafe { (*ptr).0 == item.0 }
+        }
+    }
+
+    pub(super) unsafe fn matches_extension<T>(ptr: *const T, item: &T) -> bool {
+        unsafe { T::matches(ptr, item) }
+    }
+
+    fn extend_with_proof<
+        T: Shape + Clone,
+        A: Allocator,
+        const RESERVE: bool,
+        const CHECK_VALUES: bool,
+    >(
+        alloc: A,
+        extend: impl FnOnce(&mut Vec<T, A>, usize, T),
+    ) {
+        let (mut vec, marker) = arbitrary_vec::<T, _>(alloc);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let count = if RESERVE {
+            let count = kani::any();
+            check_reserve_size::<T>(len, count);
+            count
+        } else {
+            kani::any_where(|count| *count <= cap - len)
+        };
+        let inserted = symbolic_marker();
+        let index = slot(count);
+        unsafe { EXTENSION_WITNESS = index };
+        let before = drops();
+
+        kani::cover(small_witness::<T>(cap) && count == 0, "consume the argument without writing");
+        kani::cover(small_witness::<T>(cap) && count == 1, "write a single element");
+        kani::cover(small_witness::<T>(cap) && count > 1, "take the loop back edge");
+
+        extend(&mut vec, count, T::with_marker(inserted));
+        assert_eq!(vec.len(), len + count);
+        assert!(vec.capacity() >= vec.len());
+        assert!(vec.as_ptr().is_aligned());
+        if count <= cap - len {
+            assert_parts(&vec, ptr, len + count, cap);
+        }
+        assert_eq!(drops(), before.wrapping_add(usize::from(mem::needs_drop::<T>() && count == 0)));
+        if CHECK_VALUES {
+            check_marker(&vec[..len], marker);
+            if count > 0 {
+                assert!(vec[len + index].has_marker(inserted));
+            }
+        }
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_with_trivial_clone() {
+        extend_with_proof::<u8, _, true, true>(TrackAlloc, |vec, count, value| {
+            let cap = vec.capacity();
+            kani::cover(
+                small_witness::<u8>(cap) && count > cap - vec.len(),
+                "reserve additional capacity before extending",
+            );
+            vec.extend_with(count, value);
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_with_large() {
+        extend_with_proof::<LargeElem, _, true, false>(Global, |vec, count, value| {
+            let cap = vec.capacity();
+            kani::cover(
+                small_witness::<LargeElem>(cap) && count > cap - vec.len(),
+                "reserve additional capacity for large elements before extending",
+            );
+            vec.extend_with(count, value);
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_spec_extend_with_drop_tracker() {
+        extend_with_proof::<DropTracker, _, false, true>(
+            Global,
+            <Vec<DropTracker> as spec_extend_with::SpecExtendWith<DropTracker>>::spec_extend_with,
+        );
+    }
+
+    fn disassemble<T: Shape, A: Allocator>(
+        alloc: A,
+        take: impl FnOnce(Vec<T, A>) -> (NonNull<T>, usize, usize, A),
+        release: impl FnOnce(NonNull<T>, usize, A),
+    ) {
+        let (vec, marker) = arbitrary_vec::<T, _>(alloc);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(
+            small_witness::<T>(cap) && (len == 0 && cap > 0),
+            "transfer an allocation without elements",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (len > 0 && len == cap),
+            "transfer a full allocation",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < len && len < cap),
+            "transfer elements and spare capacity",
+        );
+
+        let (returned_ptr, returned_len, returned_cap, alloc) = take(vec);
+        assert_eq!(returned_ptr.as_ptr().cast_const(), ptr);
+        assert_eq!(returned_len, len);
+        assert_eq!(returned_cap, cap);
+        check_marker(unsafe { slice::from_raw_parts(returned_ptr.as_ptr(), len) }, marker);
+        assert_eq!(drops(), before);
+        release(returned_ptr, cap, alloc);
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_raw_parts_global() {
+        disassemble::<u8, _>(
+            Global,
+            |vec| {
+                let (ptr, len, cap) = vec.into_raw_parts();
+                (NonNull::new(ptr).unwrap(), len, cap, Global)
+            },
+            |ptr, cap, alloc| free_parts(ptr, cap, &alloc),
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_parts_over_aligned() {
+        disassemble::<OverAligned, _>(
+            Global,
+            |vec| {
+                let (ptr, len, cap) = vec.into_parts();
+                (ptr, len, cap, Global)
+            },
+            |ptr, cap, alloc| free_parts(ptr, cap, &alloc),
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_raw_parts_with_allocator_owned() {
+        let tag = kani::any();
+        let before = unsafe { ALLOCATOR_DROPS };
+        disassemble::<DropTracker, _>(
+            DropAlloc(tag),
+            |vec| {
+                let (ptr, len, cap, alloc) = vec.into_raw_parts_with_allocator();
+                (NonNull::new(ptr).unwrap(), len, cap, alloc)
+            },
+            |ptr, cap, alloc| {
+                assert_eq!(alloc.0, tag);
+                assert_eq!(unsafe { ALLOCATOR_DROPS }, before);
+                free_parts(ptr, cap, &alloc);
+                drop(alloc);
+                assert_eq!(unsafe { ALLOCATOR_DROPS }, before.wrapping_add(1));
+                assert_eq!(unsafe { DROPPED_TAG }, tag);
+            },
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_parts_with_allocator_fitting() {
+        disassemble::<NonPow2, _>(
+            OverAlloc::default(),
+            Vec::into_parts_with_allocator,
+            |ptr, cap, alloc| {
+                let before = unsafe { DEALLOCATIONS };
+                free_parts(ptr, cap, &alloc);
+                assert_eq!(unsafe { DEALLOCATIONS }, before.wrapping_add(usize::from(cap > 0)));
+                if cap > 0 {
+                    assert_eq!(unsafe { DEALLOCATED_BYTES }, cap * mem::size_of::<NonPow2>());
+                }
+                assert!(alloc.0.get().is_none());
+            },
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_split_at_spare_mut_and_spare_capacity_mut() {
+        let (mut vec, marker) = arbitrary_vec::<PaddedNiche, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let new_marker = symbolic_marker();
+        let fill = slot(cap - len);
+
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (len > 0 && cap == len),
+            "initialized storage with no spare slots",
+        );
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (len == 0 && cap > 0),
+            "spare storage with no initialized values",
+        );
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (0 < len && len < cap),
+            "both views are nonempty",
+        );
+
+        let (prefix, spare) = vec.split_at_spare_mut();
+        assert_eq!(prefix.as_ptr(), ptr);
+        assert_eq!(prefix.len(), len);
+        check_marker(prefix, marker);
+        assert_eq!(spare.as_ptr(), ptr.wrapping_add(len).cast());
+        assert_eq!(spare.len(), cap - len);
+        if fill < spare.len() {
+            unsafe { PaddedNiche::write_marker(spare[fill].as_mut_ptr(), new_marker) };
+        }
+
+        let spare = vec.spare_capacity_mut();
+        assert_eq!(spare.as_ptr(), ptr.wrapping_add(len).cast());
+        assert_eq!(spare.len(), cap - len);
+        if fill < spare.len() {
+            assert!(unsafe { spare[fill].assume_init_ref() }.has_marker(new_marker));
+        }
+        assert_parts(&vec, ptr, len, cap);
+        check_marker(&vec, marker);
+    }
+
+    #[kani::proof]
+    fn verify_vec_as_slice_as_mut_slice_and_deref() {
+        let (mut vec, marker) = arbitrary_vec::<PaddedNiche, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let replacement = symbolic_marker();
+
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (len == 0 && cap > 0),
+            "reserved vector exposes an empty slice",
+        );
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (0 < len && len < cap),
+            "slice stops before uninitialized spare slots",
+        );
+
+        let read = vec.as_slice();
+        assert_eq!(read.as_ptr(), ptr);
+        assert_eq!(read.len(), len);
+        let deref = ops::Deref::deref(&vec);
+        assert_eq!(deref.as_ptr(), ptr);
+        check_marker(deref, marker);
+
+        let write = vec.as_mut_slice();
+        assert_eq!(write.as_mut_ptr().cast_const(), ptr);
+        assert_eq!(write.len(), len);
+        if let Some(marker) = marker {
+            write[marker.index].value = u32::from(replacement);
+            let deref_mut = ops::DerefMut::deref_mut(&mut vec);
+            assert_eq!(deref_mut.as_ptr(), ptr);
+            assert_eq!(deref_mut.len(), len);
+            assert!(deref_mut[marker.index].has_marker(replacement));
+            deref_mut[marker.index].value = u32::from(marker.value);
+        }
+        assert_parts(&vec, ptr, len, cap);
+        check_marker(&vec, marker);
+    }
+
+    #[kani::proof]
+    fn verify_vec_as_ptr_and_as_mut_ptr() {
+        let (mut vec, marker) = arbitrary_vec::<OverAligned, _>(Global);
+        let (len, cap) = (vec.len(), vec.capacity());
+        let shared = vec.as_ptr();
+        let unique = vec.as_mut_ptr();
+
+        kani::cover(small_witness::<OverAligned>(cap) && cap == 0, "aligned dangling pointer");
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (0 < len && len < cap),
+            "pointer to initialized data with spare capacity",
+        );
+
+        assert_eq!(unique.cast_const(), shared);
+        assert!(!shared.is_null() && shared.is_aligned());
+        if let Some(marker) = marker {
+            assert!(unsafe { &*shared.add(marker.index) }.has_marker(marker.value));
+            let replacement = symbolic_marker();
+            unsafe { OverAligned::write_marker(unique.add(marker.index), replacement) };
+            assert!(vec[marker.index].has_marker(replacement));
+        }
+        assert_parts(&vec, shared, len, cap);
+    }
+
+    #[kani::proof]
+    fn verify_vec_leak_retains_elements() {
+        let (vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == 0 && cap > 0),
+            "leak an empty allocated vector",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (0 < len && len < cap),
+            "leak leaves spare storage outside the slice",
+        );
+
+        let leaked = Vec::leak(vec);
+        assert_eq!(leaked.as_ptr(), ptr);
+        assert_eq!(leaked.len(), len);
+        assert_eq!(drops(), before);
+        check_marker(leaked, marker);
+
+        // Reclaim the harness allocation after checking the leaking API.
+        free_parts(NonNull::new(leaked.as_mut_ptr()).unwrap(), cap, &Global);
+    }
+
+    fn owned_iteration<T: Shape>() {
+        let (vec, marker) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        if T::IS_ZST {
+            // CBMC --object-bits 12 leaves 52 offset bits. Leave room for the
+            // aligned dangling address when adding the length to it.
+            kani::assume(len <= (1 << 51) - mem::align_of::<T>());
+        }
+        kani::cover(small_witness::<T>(cap) && len == 0, "empty owning iterator");
+        kani::cover(small_witness::<T>(cap) && len > 1, "own more than one value");
+
+        let mut iter = IntoIterator::into_iter(vec);
+        assert_eq!(iter.as_slice().as_ptr(), ptr);
+        assert_eq!(iter.len(), len);
+        if let Some(marker) = marker {
+            let item = iter.nth(marker.index).unwrap();
+            assert!(item.has_marker(marker.value));
+            assert_eq!(iter.len(), len - marker.index - 1);
+        } else {
+            assert!(iter.next().is_none());
+        }
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_owned() {
+        owned_iteration::<u32>();
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_owned_aligned_zst() {
+        owned_iteration::<AlignedZst>();
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_drop_tracker() {
+        let (vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(small_witness::<DropTracker>(cap) && (len == 0 && cap > 0), "empty drop iter");
+        kani::cover(small_witness::<DropTracker>(cap) && len == 1, "single-element drop iter");
+        kani::cover(small_witness::<DropTracker>(cap) && len > 1, "multi-element drop iter");
+
+        let mut iter = vec.into_iter();
+        assert_eq!(drops(), before);
+        assert_eq!(iter.as_slice().as_ptr(), ptr);
+        assert_eq!(iter.len(), len);
+        check_marker(iter.as_slice(), marker);
+        if len > 0 {
+            let first = iter.next().unwrap();
+            assert_eq!(drops(), before);
+            if let Some(m) = marker {
+                if m.index == 0 {
+                    assert!(first.has_marker(m.value));
+                }
+            }
+            drop(first);
+            assert_eq!(drops(), before.wrapping_add(1));
+            assert_eq!(iter.len(), len - 1);
+        }
+        // Reclaim storage without invoking Ch24's unbounded `IntoIter::drop` slice-drop loop.
+        mem::forget(iter);
+        free_parts(NonNull::new(ptr.cast_mut()).unwrap(), cap, &Global);
+    }
+
+    #[kani::proof_for_contract(<IntoIter<u32> as core::iter::Iterator>::__iterator_get_unchecked)]
+    fn verify_vec_into_iter_get_unchecked() {
+        let cap = symbolic_capacity::<u32>();
+        let len = kani::any_where(|len| 0 < *len && *len <= cap);
+        let (vec, marker) = vector::<u32, _>(Global, cap, len);
+        let Marker { index, value } = marker.unwrap();
+        let mut iter = vec.into_iter();
+        kani::cover(small_witness::<u32>(cap) && index == 0, "read the first item");
+        kani::cover(small_witness::<u32>(cap) && index > 0, "read a later item");
+
+        let item = unsafe { iter.__iterator_get_unchecked(index) };
+        assert!(item.has_marker(value));
+        assert_eq!(iter.len(), len);
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_shared_and_mutable() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len == 0 && cap > 0),
+            "borrow an empty reserved vector",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && len > 1,
+            "borrow a vector with multiple elements",
+        );
+
+        let mut shared = IntoIterator::into_iter(&vec);
+        assert_eq!(shared.as_slice().as_ptr(), ptr);
+        assert_eq!(shared.len(), len);
+        if let Some(marker) = marker {
+            assert!(shared.nth(marker.index).unwrap().has_marker(marker.value));
+        } else {
+            assert!(shared.next().is_none());
+        }
+
+        let mut exclusive = IntoIterator::into_iter(&mut vec);
+        assert_eq!(exclusive.as_slice().as_ptr(), ptr);
+        assert_eq!(exclusive.len(), len);
+        if let Some(marker) = marker {
+            let replacement = symbolic_marker();
+            exclusive.nth(marker.index).unwrap().0[0] = replacement;
+            assert!(vec[marker.index].has_marker(replacement));
+        } else {
+            assert!(exclusive.next().is_none());
+        }
+        assert_parts(&vec, ptr, len, cap);
+    }
+
+    #[kani::proof]
+    fn verify_vec_pop_moves_without_dropping() {
+        let (mut vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == 0 && cap > 0),
+            "pop from empty allocated storage",
+        );
+        kani::cover(small_witness::<DropTracker>(cap) && len > 0, "move out the last element");
+
+        let result = vec.pop();
+        assert_eq!(result.is_some(), len > 0);
+        assert_eq!(drops(), before);
+        let remaining = len.saturating_sub(1);
+        assert_parts(&vec, ptr, remaining, cap);
+        if let Some(marker) = marker {
+            if marker.index == remaining {
+                assert!(result.as_ref().unwrap().has_marker(marker.value));
+            } else {
+                check_marker(&vec, Some(marker));
+            }
+        }
+        drop(result);
+        assert_eq!(drops(), before.wrapping_add(usize::from(len > 0)));
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_within_capacity_moves_or_returns() {
+        let (mut vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let inserted = symbolic_marker();
+        let before = drops();
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == cap && cap > 0),
+            "full buffer returns ownership to the caller",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == 0 && cap > 0),
+            "write to the first spare slot",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (0 < len && len < cap),
+            "write after an initialized prefix",
+        );
+
+        match vec.push_within_capacity(DropTracker::with_marker(inserted)) {
+            Ok(item) => {
+                assert!(len < cap);
+                assert_eq!(ptr::from_ref(item), ptr.wrapping_add(len));
+                assert!(item.has_marker(inserted));
+                assert_eq!(drops(), before);
+                assert_parts(&vec, ptr, len + 1, cap);
+            }
+            Err(item) => {
+                assert_eq!(len, cap);
+                assert!(item.has_marker(inserted));
+                assert_eq!(drops(), before);
+                drop(item);
+                assert_eq!(drops(), before.wrapping_add(1));
+                assert_parts(&vec, ptr, len, cap);
+            }
+        }
+        check_marker(&vec, marker);
+        finish(vec);
+    }
+
+    fn push_proof<T: Shape>(push: impl FnOnce(&mut Vec<T>, T, usize)) {
+        let (mut vec, _) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let value = symbolic_marker();
+        let before = drops();
+        check_reserve_size::<T>(len, 1);
+
+        kani::cover(small_witness::<T>(cap) && cap == 0, "first allocation");
+        kani::cover(
+            small_witness::<T>(cap) && (0 < cap && len == cap),
+            "grow an existing allocation",
+        );
+        kani::cover(small_witness::<T>(cap) && len < cap, "reuse spare capacity");
+
+        push(&mut vec, T::with_marker(value), len);
+        assert_eq!(vec.len(), len + 1);
+        assert!(vec.capacity() >= vec.len());
+        assert!(vec.as_ptr().is_aligned());
+        assert_eq!(drops(), before);
+        if len < cap {
+            assert_parts(&vec, ptr, len + 1, cap);
+        }
+        // Omit post-grow array reads on `Vec<T, Global>` so CBMC slices `__rust_realloc`'s
+        // `ARRAY_REPLACE` (avoiding CBMC `--json-ui` `std::bad_alloc` on multi-GB traces).
+        // `verify_vec_push_mut_preserves_values` and `verify_vec_reserve_preserves_marker`
+        // verify value preservation across writes and reallocations separately.
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_non_pow2() {
+        push_proof::<NonPow2>(|vec, item, _| vec.push(item));
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_large() {
+        push_proof::<LargeElem>(|vec, item, _| vec.push(item));
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_mut_padded() {
+        push_proof::<PaddedNiche>(|vec, item, len| {
+            let item = ptr::from_mut(vec.push_mut(item));
+            assert_eq!(item, vec.as_mut_ptr().wrapping_add(len));
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_mut_preserves_values() {
+        let cap = kani::any_where(|cap| 0 < *cap && *cap <= capacity_limit::<PaddedNiche>());
+        let len = kani::any_where(|len| *len < cap);
+        let (mut vec, marker) = vector::<PaddedNiche, _>(Global, cap, len);
+        let ptr = vec.as_ptr();
+        let value = symbolic_marker();
+
+        kani::cover(small_witness::<PaddedNiche>(cap) && len == 0, "push into empty buffer");
+        kani::cover(small_witness::<PaddedNiche>(cap) && len > 0, "push after initialized prefix");
+
+        let pushed = ptr::from_mut(vec.push_mut(PaddedNiche::with_marker(value)));
+        assert_eq!(pushed, ptr.cast_mut().wrapping_add(len));
+        assert!(unsafe { &*pushed }.has_marker(value));
+        assert_parts(&vec, ptr, len + 1, cap);
+        assert!(vec[len].has_marker(value));
+        check_marker(&vec, marker);
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_reserve_preserves_marker() {
+        let (mut vec, marker) = arbitrary_vec::<u32, _>(TrackAlloc);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let additional = kani::any::<usize>();
+        check_reserve_size::<u32>(len, additional);
+
+        kani::cover(
+            small_witness::<u32>(cap) && (cap == 0 && additional > 0),
+            "reserve allocates from empty storage",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (cap > 0 && additional > cap - len),
+            "reserve grows existing storage",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (additional > 0 && additional <= cap - len),
+            "reserve does not move ample storage",
+        );
+
+        vec.reserve(additional);
+        assert_eq!(vec.len(), len);
+        assert!(vec.capacity() >= len + additional);
+        if additional <= cap - len {
+            assert_parts(&vec, ptr, len, cap);
+        }
+        check_marker(&vec, marker);
+    }
+
+    fn append_moves_proof<T: Shape>() {
+        let (mut dst, dst_marker) = arbitrary_vec::<T, _>(TrackAlloc);
+        let (mut src, src_marker) = arbitrary_vec::<T, _>(TrackAlloc);
+        let (ptr, len, cap) = (dst.as_ptr(), dst.len(), dst.capacity());
+        let (source, count, source_cap) = (src.as_ptr(), src.len(), src.capacity());
+        let before = drops();
+        check_reserve_size::<T>(len, count);
+
+        kani::cover(
+            small_witness::<T>(cap) && small_witness::<T>(source_cap) && (count == 0 && len > 0),
+            "empty source preserves nonempty destination",
+        );
+        kani::cover(
+            small_witness::<T>(cap)
+                && small_witness::<T>(source_cap)
+                && (0 < count && count <= cap - len),
+            "append into spare capacity",
+        );
+        kani::cover(
+            small_witness::<T>(cap)
+                && small_witness::<T>(source_cap)
+                && (cap > 0 && count > cap - len),
+            "append with relocation permitted",
+        );
+
+        dst.append(&mut src);
+        assert_eq!(dst.len(), len + count);
+        assert!(dst.capacity() >= dst.len());
+        assert_parts(&src, source, 0, source_cap);
+        if count <= cap - len {
+            assert_parts(&dst, ptr, len + count, cap);
+        }
+        assert_eq!(drops(), before);
+        check_marker(&dst[..len], dst_marker);
+        check_marker(&dst[len..], src_marker);
+        finish(dst);
+    }
+
+    #[kani::proof]
+    fn verify_vec_append_moves_both_markers() {
+        append_moves_proof::<DropTracker>();
+    }
+
+    #[kani::proof]
+    fn verify_vec_append_large() {
+        append_moves_proof::<LargeElem>();
+    }
+
+    fn remove_proof<T: Shape>(swap: bool, remove: impl FnOnce(&mut Vec<T>, usize) -> T) {
+        let cap = symbolic_capacity::<T>();
+        let len = kani::any_where(|len| 0 < *len && *len <= cap);
+        let (mut vec, marker) = vector::<T, _>(Global, cap, len);
+        let ptr = vec.as_ptr();
+        let index = slot(len);
+        let before = drops();
+
+        kani::cover(small_witness::<T>(cap) && index == len - 1, "remove the last value");
+        kani::cover(small_witness::<T>(cap) && index < len - 1, "move values to fill the hole");
+        kani::cover(
+            small_witness::<T>(cap) && marker.is_some_and(|m| m.index == index),
+            "return the arbitrary marked value",
+        );
+
+        let removed = remove(&mut vec, index);
+        assert_parts(&vec, ptr, len - 1, cap);
+        assert_eq!(drops(), before);
+        let mut marker = marker.unwrap();
+        if marker.index == index {
+            assert!(removed.has_marker(marker.value));
+        } else if swap {
+            if marker.index == len - 1 {
+                marker.index = index;
+            }
+            check_marker(&vec, Some(marker));
+        }
+        // Omit post-copy array reads on `!swap`: reading post-copy SSA storage defeats CBMC slicing
+        // of symbolic-count same-allocation `ptr::copy`.
+        drop(removed);
+        assert_eq!(drops(), before.wrapping_add(usize::from(mem::needs_drop::<T>())));
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_swap_remove_drop_tracker() {
+        remove_proof::<DropTracker>(true, Vec::swap_remove);
+    }
+
+    #[kani::proof]
+    fn verify_vec_remove_padded() {
+        remove_proof::<PaddedNiche>(false, Vec::remove);
+    }
+
+    #[kani::proof]
+    fn verify_vec_remove_large() {
+        remove_proof::<LargeElem>(false, Vec::remove);
+    }
+
+    #[kani::proof]
+    fn verify_vec_try_remove_in_bounds() {
+        remove_proof::<NonPow2>(false, |vec, index| vec.try_remove(index).unwrap());
+    }
+
+    #[kani::proof]
+    fn verify_vec_try_remove_out_of_bounds() {
+        let (mut vec, marker) = arbitrary_vec::<AlignedZst, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let index = kani::any_where(|index| *index >= len);
+        kani::cover(small_witness::<AlignedZst>(cap) && index == len, "first invalid index");
+        kani::cover(small_witness::<AlignedZst>(cap) && index > len, "index beyond the end");
+
+        assert!(vec.try_remove(index).is_none());
+        assert_parts(&vec, ptr, len, cap);
+        check_marker(&vec, marker);
+    }
+
+    fn insert_proof<T: Shape>(insert: impl FnOnce(&mut Vec<T>, usize, T)) {
+        let (mut vec, _) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let index = kani::any_where(|index| *index <= len);
+        let value = symbolic_marker();
+        check_reserve_size::<T>(len, 1);
+        let before = drops();
+
+        kani::cover(small_witness::<T>(cap) && index == len, "insert at the end");
+        kani::cover(
+            small_witness::<T>(cap) && (index < len && len == cap),
+            "grow and shift the tail",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (index < len && len < cap),
+            "shift into existing spare capacity",
+        );
+
+        insert(&mut vec, index, T::with_marker(value));
+        assert_eq!(vec.len(), len + 1);
+        assert!(vec.capacity() >= vec.len());
+        if len < cap {
+            assert_parts(&vec, ptr, len + 1, cap);
+        }
+        assert_eq!(drops(), before);
+        // Omit post-copy array reads on `vec` so CBMC slices symbolic-count same-allocation `ptr::copy`;
+        // `drops()` above catches missing `ptr::write` on `DropTracker`.
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_insert_drop_tracker() {
+        insert_proof::<DropTracker>(Vec::insert);
+    }
+
+    #[kani::proof]
+    fn verify_vec_insert_large() {
+        insert_proof::<LargeElem>(Vec::insert);
+    }
+
+    #[kani::proof]
+    fn verify_vec_insert_mut_nonzero() {
+        insert_proof::<NonZero<u8>>(|vec, index, item| {
+            let inserted = ptr::from_mut(vec.insert_mut(index, item));
+            assert_eq!(inserted, vec.as_mut_ptr().wrapping_add(index));
+        });
+    }
+
+    fn split_off_proof<T: Shape>() {
+        let (mut vec, marker) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let at = kani::any_where(|at| *at <= len);
+        let before = drops();
+
+        kani::cover(
+            small_witness::<T>(cap) && (at == 0 && len > 0),
+            "split off the full initialized range",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < at && at < len),
+            "both results contain elements",
+        );
+        kani::cover(small_witness::<T>(cap) && (at == len && len > 0), "split off an empty suffix");
+
+        let tail = vec.split_off(at);
+        assert_parts(&vec, ptr, at, cap);
+        assert_eq!(tail.len(), len - at);
+        assert_eq!(tail.capacity(), if T::IS_ZST { usize::MAX } else { len - at });
+        assert_eq!(drops(), before);
+        check_marker(&vec, marker.filter(|m| m.index < at));
+        check_marker(
+            &tail,
+            marker
+                .filter(|m| m.index >= at)
+                .map(|m| Marker { index: m.index - at, value: m.value }),
+        );
+        finish(vec);
+        finish(tail);
+    }
+
+    macro_rules! for_shapes {
+        ($check:ident; $($name:ident: $ty:ty),+ $(,)?) => {
+            $(
+                #[kani::proof]
+                fn $name() {
+                    $check::<$ty>();
+                }
+            )+
+        };
+    }
+
+    for_shapes!(split_off_proof;
+        verify_vec_split_off_u8: u8,
+        verify_vec_split_off_u32: u32,
+        verify_vec_split_off_nonzero: NonZero<u8>,
+        verify_vec_split_off_padded: PaddedNiche,
+        verify_vec_split_off_non_pow2: NonPow2,
+        verify_vec_split_off_over_aligned: OverAligned,
+        verify_vec_split_off_large: LargeElem,
+        verify_vec_split_off_unit: (),
+        verify_vec_split_off_aligned_zst: AlignedZst,
+        verify_vec_split_off_drop_tracker: DropTracker,
+    );
+
+    macro_rules! bad_index {
+        ($name:ident, inclusive, |$vec:ident, $index:ident| $call:expr) => {
+            #[kani::proof]
+            #[kani::should_panic]
+            fn $name() {
+                let (mut $vec, _) = arbitrary_vec::<u8, _>(Global);
+                let len = $vec.len();
+                let cap = $vec.capacity();
+                let $index: usize = kani::any_where(|index| *index >= len);
+                kani::cover(small_witness::<u8>(cap) && len == 0, "index past an empty vector");
+                kani::cover(
+                    small_witness::<u8>(cap) && len > 0 && $index == len,
+                    "index at the vector length",
+                );
+                kani::cover(
+                    small_witness::<u8>(cap) && len > 0 && $index > len,
+                    "index past a nonempty vector",
+                );
+                $call;
+                kani::assert(false, "invalid index must panic");
+            }
+        };
+        ($name:ident, |$vec:ident, $index:ident| $call:expr) => {
+            #[kani::proof]
+            #[kani::should_panic]
+            fn $name() {
+                let (mut $vec, _) = arbitrary_vec::<u8, _>(Global);
+                let len = $vec.len();
+                let cap = $vec.capacity();
+                let $index: usize = kani::any_where(|index| *index > len);
+                kani::cover(small_witness::<u8>(cap) && len == 0, "index past an empty vector");
+                kani::cover(small_witness::<u8>(cap) && len > 0, "index past a nonempty vector");
+                $call;
+                kani::assert(false, "invalid index must panic");
+            }
+        };
+    }
+
+    bad_index!(verify_vec_swap_remove_out_of_bounds, inclusive, |vec, index| vec
+        .swap_remove(index));
+    bad_index!(verify_vec_remove_out_of_bounds, inclusive, |vec, index| vec.remove(index));
+    bad_index!(verify_vec_insert_out_of_bounds, |vec, index| vec.insert(index, 7));
+    bad_index!(verify_vec_insert_mut_out_of_bounds, |vec, index| vec.insert_mut(index, 7));
+    bad_index!(verify_vec_split_off_out_of_bounds, |vec, index| vec.split_off(index));
+    bad_index!(verify_vec_extend_from_within_out_of_bounds, |vec, index| vec
+        .extend_from_within(..index));
+
+    fn symbolic_range(len: usize) -> (u8, usize, usize) {
+        let kind = kani::any_where(|kind| *kind < 6);
+        let start =
+            if matches!(kind, 1 | 2 | 3) { kani::any_where(|start| *start <= len) } else { 0 };
+        let end = if matches!(kind, 1 | 2 | 4 | 5) {
+            kani::any_where(|end| start <= *end && *end <= len)
+        } else {
+            len
+        };
+        kani::assume(!matches!(kind, 2 | 5) || end > 0);
+        (kind, start, end)
+    }
+
+    macro_rules! call_range {
+        ($vec:ident, $method:ident, $kind:ident, $start:ident, $end:ident $(, $predicate:expr)?) => {
+            match $kind {
+                0 => $vec.$method(.. $(, $predicate)?),
+                1 => $vec.$method($start..$end $(, $predicate)?),
+                2 => $vec.$method($start..=$end - 1 $(, $predicate)?),
+                3 => $vec.$method($start.. $(, $predicate)?),
+                4 => $vec.$method(..$end $(, $predicate)?),
+                5 => $vec.$method(..=$end - 1 $(, $predicate)?),
+                _ => unreachable!(),
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn verify_vec_drain_range_and_forget() {
+        let (mut vec, marker) = arbitrary_vec::<OverAligned, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let (kind, start, end) = symbolic_range(len);
+        let forget: bool = kani::any();
+
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (start == end && cap > 0),
+            "empty drain with reserved storage",
+        );
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (kind == 0 && len > 0 && !forget),
+            "drop a full-range drain",
+        );
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (start < end && end < len && !forget),
+            "shift a surviving tail",
+        );
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (0 < start && start < end && forget),
+            "forget a nonempty drain after a prefix",
+        );
+
+        let drain = call_range!(vec, drain, kind, start, end);
+        assert_eq!(drain.len(), end - start);
+        assert_eq!(drain.as_slice().as_ptr(), ptr.wrapping_add(start));
+        check_marker(
+            drain.as_slice(),
+            marker
+                .filter(|m| start <= m.index && m.index < end)
+                .map(|m| Marker { index: m.index - start, value: m.value }),
+        );
+
+        if forget {
+            mem::forget(drain);
+            assert_parts(&vec, ptr, start, cap);
+            check_marker(&vec, marker.filter(|m| m.index < start));
+        } else {
+            drop(drain);
+            assert_parts(&vec, ptr, len - (end - start), cap);
+            // Omit post-copy array reads on `vec` so CBMC slices symbolic-count `ptr::copy` in `Drain::drop`.
+        }
+    }
+
+    #[kani::proof]
+    fn verify_vec_drain_drop_tracker() {
+        let (mut vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let (kind, start, end) = symbolic_range(len);
+        let before = drops();
+
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (start == end && cap > 0),
+            "empty drain on drop-bearing vector",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (0 < start && start < end),
+            "nonempty interior drain on drop-bearing vector",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (start < end && end < len),
+            "nonempty drain leaving a surviving tail",
+        );
+
+        let mut drain = call_range!(vec, drain, kind, start, end);
+        assert_eq!(drops(), before);
+        assert_eq!(drain.len(), end - start);
+        assert_eq!(drain.as_slice().as_ptr(), ptr.wrapping_add(start));
+        check_marker(
+            drain.as_slice(),
+            marker
+                .filter(|m| start <= m.index && m.index < end)
+                .map(|m| Marker { index: m.index - start, value: m.value }),
+        );
+        if start < end {
+            let first = drain.next().unwrap();
+            assert_eq!(drops(), before);
+            if let Some(m) = marker {
+                if m.index == start {
+                    assert!(first.has_marker(m.value));
+                }
+            }
+            drop(first);
+            assert_eq!(drops(), before.wrapping_add(1));
+            assert_eq!(drain.len(), end - start - 1);
+        }
+        // Forget `drain` so Ch23 verifies `Vec::drain` ownership transfer without
+        // invoking Ch24's unbounded `Drain::drop` slice-drop loop.
+        mem::forget(drain);
+        assert_parts(&vec, ptr, start, cap);
+        check_marker(&vec, marker.filter(|m| m.index < start));
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_extract_if_range_and_forget() {
+        let (mut vec, marker) = arbitrary_vec::<u32, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let (kind, start, end) = symbolic_range(len);
+        let forget = kani::any::<bool>();
+
+        kani::cover(
+            small_witness::<u32>(cap) && (start == end && cap > 0),
+            "empty filtering range",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (kind == 2 && 0 < start && start < end && !forget),
+            "remove from an inclusive interior range",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (start < end && end < len && !forget),
+            "preserve the unvisited suffix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (start < end && forget),
+            "forget after yielding an element",
+        );
+
+        // An accepting predicate returns after one inspection. The range length is unrestricted.
+        let accept = |_: &mut u32| true;
+        let mut extract = call_range!(vec, extract_if, kind, start, end, accept);
+        assert_eq!(extract.size_hint(), (0, Some(end - start)));
+        let first = extract.next();
+        let removed = usize::from(start < end);
+        assert_eq!(first.is_some(), removed == 1);
+        if let Some(marker) = marker {
+            if removed == 1 && marker.index == start {
+                assert!(first.as_ref().unwrap().has_marker(marker.value));
+            }
+        }
+        assert_eq!(extract.size_hint(), (0, Some(end - start - removed)));
+
+        if forget {
+            mem::forget(extract);
+            assert_parts(&vec, ptr, 0, cap);
+            if cap > 0 {
+                let value = symbolic_marker();
+                assert!(vec.push_within_capacity(u32::from(value)).is_ok());
+                assert!(vec[0].has_marker(value));
+            }
+        } else {
+            drop(extract);
+            assert_parts(&vec, ptr, len - removed, cap);
+        }
+    }
+
+    fn invalid_range(len: usize, cap: usize) -> Range<usize> {
+        let inverted = kani::any::<bool>();
+        kani::cover(
+            small_witness::<u8>(cap) && (inverted && len > 0),
+            "inverted range with both endpoints in bounds",
+        );
+        kani::cover(
+            small_witness::<u8>(cap) && (!inverted && len > 0),
+            "ordered range ending out of bounds",
+        );
+        if inverted {
+            kani::assume(len > 0);
+            let start = kani::any_where(|start| 0 < *start && *start <= len);
+            let end = kani::any_where(|end| *end < start);
+            start..end
+        } else {
+            let start = kani::any_where(|start| *start <= len);
+            let end = kani::any_where(|end| *end > len);
+            start..end
+        }
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_drain_invalid_range() {
+        let (mut vec, _) = arbitrary_vec::<u8, _>(Global);
+        let range = invalid_range(vec.len(), vec.capacity());
+        let _ = vec.drain(range);
+        kani::assert(false, "invalid range must panic");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_extract_if_invalid_range() {
+        let (mut vec, _) = arbitrary_vec::<u8, _>(Global);
+        let range = invalid_range(vec.len(), vec.capacity());
+        let _ = vec.extract_if(range, |_| true);
+        kani::assert(false, "invalid range must panic");
+    }
+
+    impl<T: Shape + Copy, const N: usize> Shape for [T; N] {
+        fn with_marker(marker: u8) -> Self {
+            [T::with_marker(marker); N]
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.first().is_none_or(|item| item.has_marker(marker))
+        }
+
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            let base = slot.cast::<T>();
+            let mut i = 0;
+            while i < N {
+                unsafe { T::write_marker(base.add(i), marker) };
+                i += 1;
+            }
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            if N > 0 {
+                unsafe { T::write_uninit(slot.cast::<T>()) };
+            }
+        }
+    }
+
+    fn flatten<T: Shape + Copy, const N: usize>() {
+        let (vec, marker) = arbitrary_vec::<[T; N], _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        if T::IS_ZST && N > 0 {
+            kani::assume(len <= usize::MAX / N);
+        }
+
+        kani::cover(
+            small_witness::<[T; N]>(cap) && (len == 0 && cap > 0),
+            "flatten empty reserved storage",
+        );
+        kani::cover(small_witness::<[T; N]>(cap) && len > 1, "flatten multiple input arrays");
+
+        let flat = vec.into_flattened();
+        let expected_cap = if T::IS_ZST { usize::MAX } else { cap * N };
+        assert_parts(&flat, ptr.cast(), len * N, expected_cap);
+        if N > 0 {
+            let offset = slot(N);
+            check_marker(
+                &flat,
+                marker.map(|m| Marker { index: m.index * N + offset, value: m.value }),
             );
         }
+        finish(flat);
+    }
 
-        // Check that all other unaffected elements remain unchanged
-        let k = kani::any_where(|&x: &usize| x < original_len - 1);
-        if k != index {
-            assert!(vect[k] == arr[k]);
+    fn try_array<const N: usize>() {
+        let (vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(small_witness::<DropTracker>(cap) && len == N, "exact target length");
+        kani::cover(
+            small_witness::<DropTracker>(cap) && len > N,
+            "mismatched length keeps the original vector",
+        );
+
+        match <[DropTracker; N]>::try_from(vec) {
+            Ok(array) => {
+                assert_eq!(len, N);
+                assert_eq!(drops(), before);
+                check_marker(&array, marker);
+                drop(array);
+                assert_eq!(drops(), before.wrapping_add(N));
+            }
+            Err(vec) => {
+                assert_ne!(len, N);
+                assert_eq!(drops(), before);
+                assert_parts(&vec, ptr, len, cap);
+                check_marker(&vec, marker);
+                finish(vec);
+            }
         }
+    }
+
+    macro_rules! array_proof {
+        ($name:ident, flatten, $ty:ty, $n:literal) => {
+            #[kani::proof]
+            fn $name() {
+                flatten::<$ty, $n>();
+            }
+        };
+        ($name:ident, try_array, $n:literal) => {
+            #[kani::proof]
+            fn $name() {
+                try_array::<$n>();
+            }
+        };
+    }
+
+    array_proof!(verify_vec_into_flattened_zero, flatten, NonPow2, 0);
+    array_proof!(verify_vec_into_flattened_one, flatten, NonPow2, 1);
+    array_proof!(verify_vec_into_flattened_three, flatten, NonPow2, 3);
+    array_proof!(verify_vec_into_flattened_four, flatten, NonPow2, 4);
+    array_proof!(verify_vec_into_flattened_zst, flatten, AlignedZst, 3);
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_into_flattened_zst_overflow() {
+        let (vec, _) = arbitrary_vec::<[AlignedZst; 3], _>(Global);
+        kani::assume(vec.len() > usize::MAX / 3);
+        let _ = vec.into_flattened();
+        kani::assert(false, "ZST length product overflow must panic");
+    }
+    array_proof!(verify_vec_try_from_zero, try_array, 0);
+    array_proof!(verify_vec_try_from_one, try_array, 1);
+    array_proof!(verify_vec_try_from_three, try_array, 3);
+    array_proof!(verify_vec_try_from_four, try_array, 4);
+
+    fn boxed<T: Shape, A: Allocator>(allocator: A, reclaim: impl FnOnce(NonNull<T>, usize, A)) {
+        let (vec, marker) = arbitrary_vec::<T, _>(allocator);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(
+            small_witness::<T>(cap) && (len == 0 && cap > 0),
+            "box an empty vector with reserved capacity",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < len && len < cap),
+            "box a nonempty prefix with spare capacity",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (len == cap && len > 0),
+            "box all accessible elements in place",
+        );
+
+        let slice = vec.into_boxed_slice();
+        assert_eq!(slice.len(), len);
+        if T::IS_ZST || len == cap {
+            assert_eq!(slice.as_ptr(), ptr);
+        }
+        assert_eq!(drops(), before);
+        check_marker(&slice, marker);
+        let (raw, allocator) = Box::into_raw_with_allocator(slice);
+        assert_eq!(raw.len(), len);
+        // Reclaim at the exact slice layout. The Step 1 proof covers bulk dropping.
+        reclaim(NonNull::new(raw.cast()).unwrap(), len, allocator);
+        assert_eq!(drops(), before);
+    }
+
+    fn boxed_global<T: Shape>() {
+        boxed::<T, _>(Global, |ptr, len, alloc| free_parts(ptr, len, &alloc));
+    }
+
+    for_shapes!(boxed_global;
+        verify_vec_into_boxed_slice_u8: u8,
+        verify_vec_into_boxed_slice_u32: u32,
+        verify_vec_into_boxed_slice_nonzero: NonZero<u8>,
+        verify_vec_into_boxed_slice_padded: PaddedNiche,
+        verify_vec_into_boxed_slice_non_pow2: NonPow2,
+        verify_vec_into_boxed_slice_over_aligned: OverAligned,
+        verify_vec_into_boxed_slice_large: LargeElem,
+        verify_vec_into_boxed_slice_unit: (),
+        verify_vec_into_boxed_slice_aligned_zst: AlignedZst,
+        verify_vec_into_boxed_slice_drop_tracker: DropTracker,
+    );
+
+    #[kani::proof]
+    fn verify_vec_into_boxed_slice_drop_alloc() {
+        let tag = kani::any();
+        let before = unsafe { ALLOCATOR_DROPS };
+        boxed::<DropTracker, _>(DropAlloc(tag), |ptr, len, alloc| {
+            assert_eq!(alloc.0, tag);
+            assert_eq!(unsafe { ALLOCATOR_DROPS }, before);
+            let before_dealloc = unsafe { DEALLOCATIONS };
+            free_parts(ptr, len, &alloc);
+            if len > 0 {
+                assert_eq!(unsafe { DEALLOCATED_BYTES }, len * mem::size_of::<DropTracker>());
+                assert_eq!(unsafe { DEALLOCATIONS }, before_dealloc.wrapping_add(1));
+            }
+            drop(alloc);
+            assert_eq!(unsafe { ALLOCATOR_DROPS }, before.wrapping_add(1));
+            assert_eq!(unsafe { DROPPED_TAG }, tag);
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_boxed_slice_fitting() {
+        boxed::<OverAligned, _>(OverAlloc::default(), |ptr, len, alloc| {
+            let before = unsafe { DEALLOCATIONS };
+            if len > 0 {
+                assert!(alloc.0.get().unwrap().actual.size() > len * mem::size_of::<OverAligned>());
+            }
+            free_parts(ptr, len, &alloc);
+            assert_eq!(unsafe { DEALLOCATIONS }, before.wrapping_add(usize::from(len > 0)));
+            if len > 0 {
+                assert_eq!(unsafe { DEALLOCATED_BYTES }, len * mem::size_of::<OverAligned>());
+            }
+        });
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_retain_forwards_first_predicate() {
+        let cap = symbolic_capacity::<u32>();
+        let len = kani::any_where(|len| 0 < *len && *len <= cap);
+        let (mut vec, _) = vector::<u32, _>(Global, cap, len);
+        let value = symbolic_marker();
+        vec[0] = u32::from(value);
+        let ptr = vec.as_ptr();
+
+        vec.retain(|item| {
+            kani::cover(
+                small_witness::<u32>(cap) && (len == 1 && ptr::eq(item, ptr)),
+                "forward on a singleton",
+            );
+            kani::cover(
+                small_witness::<u32>(cap) && (len > 1 && ptr::eq(item, ptr)),
+                "forward before visiting a longer tail",
+            );
+            kani::assert(ptr::from_ref(item) == ptr, "the predicate borrows the first slot");
+            kani::assert(item.has_marker(value), "the predicate sees the original value");
+            panic!("end the forwarding check on its first invocation");
+        });
+        kani::assert(false, "retain must forward the predicate on a nonempty vector");
+    }
+
+    #[kani::proof]
+    fn verify_vec_truncate_preserves_prefix() {
+        let (mut vec, marker) = arbitrary_vec::<u32, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let limit = kani::any::<usize>();
+        kani::cover(
+            small_witness::<u32>(cap) && (0 < limit && limit < len),
+            "keep a nonempty prefix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (limit == 0 && len > 0),
+            "discard the entire initialized range",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (len > 0 && len < limit),
+            "larger limit leaves the contents alone",
+        );
+
+        vec.truncate(limit);
+        let retained = cmp::min(len, limit);
+        assert_parts(&vec, ptr, retained, cap);
+        check_marker(&vec, marker.filter(|m| m.index < retained));
+    }
+
+    #[kani::proof]
+    fn verify_vec_clear_keeps_allocation() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let saved = marker.map(|m| (vec[m.index], m.value));
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len == 0 && cap > 0),
+            "clear an already empty reservation",
+        );
+        kani::cover(small_witness::<NonPow2>(cap) && len > 0, "clear initialized elements");
+
+        vec.clear();
+        assert_parts(&vec, ptr, 0, cap);
+        if cap > 0 {
+            let value = symbolic_marker();
+            assert!(vec.push_within_capacity(NonPow2::with_marker(value)).is_ok());
+            assert!(vec[0].has_marker(value));
+        }
+        if let Some((value, tag)) = saved {
+            assert!(value.has_marker(tag));
+        }
+    }
+
+    #[kani::proof]
+    fn verify_vec_drop_non_drop_elements() {
+        let tag = kani::any();
+        let (vec, marker) = arbitrary_vec::<OverAligned, _>(DropAlloc(tag));
+        let (len, cap) = (vec.len(), vec.capacity());
+        let saved = marker.map(|m| (vec[m.index], m.value));
+        let (before_drop, before_free) = unsafe { (ALLOCATOR_DROPS, DEALLOCATIONS) };
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (len == 0 && cap > 0),
+            "free an allocated empty vector",
+        );
+        kani::cover(
+            small_witness::<OverAligned>(cap) && len > 0,
+            "free a vector with initialized values",
+        );
+
+        drop(vec);
+        unsafe {
+            assert_eq!(ALLOCATOR_DROPS, before_drop.wrapping_add(1));
+            assert_eq!(DROPPED_TAG, tag);
+            assert_eq!(DEALLOCATIONS, before_free.wrapping_add(usize::from(cap > 0)));
+            if cap > 0 {
+                assert_eq!(DEALLOCATED_BYTES, cap * mem::size_of::<OverAligned>());
+            }
+        }
+        if let Some((value, tag)) = saved {
+            assert!(value.has_marker(tag));
+        }
+    }
+
+    fn extend_from_within_proof<const RESERVE: bool>(
+        extend: impl FnOnce(&mut Vec<NonZero<u8>>, Range<usize>),
+    ) {
+        let (mut vec, _) = arbitrary_vec::<NonZero<u8>, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let start = kani::any_where(|start| *start <= len);
+        let end = kani::any_where(|end| start <= *end && *end <= len);
+        let count = end - start;
+        if RESERVE {
+            check_reserve_size::<NonZero<u8>>(len, count);
+        } else {
+            kani::assume(count <= cap - len);
+        }
+
+        kani::cover(small_witness::<NonZero<u8>>(cap) && count == 0, "empty source range");
+        kani::cover(
+            small_witness::<NonZero<u8>>(cap) && (0 < count && count <= cap - len),
+            "copy within existing capacity",
+        );
+        extend(&mut vec, start..end);
+        assert_eq!(vec.len(), len + count);
+        assert!(vec.capacity() >= vec.len());
+        if count <= cap - len {
+            assert_parts(&vec, ptr, len + count, cap);
+        }
+        // Omit post-copy array reads on `vec` for `TrivialClone` CBMC SSA slicing;
+        // `DropTracker` checks element-wise clone preservation separately.
+    }
+
+    #[kani::proof]
+    fn verify_vec_spec_extend_from_within_trivial_clone() {
+        extend_from_within_proof::<false>(|vec, range| unsafe {
+            vec.spec_extend_from_within(range)
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_from_within_trivial_clone() {
+        extend_from_within_proof::<true>(|vec, range| {
+            let cap = vec.capacity();
+            kani::cover(
+                small_witness::<NonZero<u8>>(cap) && range.len() > cap - vec.len(),
+                "reserve before creating the spare slice",
+            );
+            vec.extend_from_within(range);
+        });
+    }
+
+    #[derive(Clone, Copy)]
+    struct CloneFrame {
+        length: *mut usize,
+        destination: *mut [MaybeUninit<DropTracker>],
+        witness: usize,
+        expected: u8,
+    }
+
+    static mut CLONE_FRAME: CloneFrame = CloneFrame {
+        length: ptr::without_provenance_mut(0x357),
+        destination: ptr::slice_from_raw_parts_mut(ptr::without_provenance_mut(0x459), 1),
+        witness: 151,
+        expected: 173,
+    };
+
+    struct DropTrackerFold<A, B>(PhantomData<(A, B)>);
+
+    impl<A, B> DropTrackerFold<A, B>
+    where
+        A: Iterator + iter::TrustedRandomAccessNoCoerce,
+        B: Iterator + iter::TrustedRandomAccessNoCoerce,
+    {
+        fn fold<Acc, F>(mut zip: iter::Zip<A, B>, mut acc: Acc, mut f: F) -> Acc
+        where
+            F: FnMut(Acc, (A::Item, B::Item)) -> Acc,
+        {
+            let count = zip.size_hint().0;
+            let CloneFrame { length, destination, witness, expected } = unsafe { CLONE_FRAME };
+            let start = unsafe { *length };
+            let marked = destination.cast::<DropTracker>().wrapping_add(witness);
+            assert!(count <= destination.len());
+
+            let mut index = 0;
+            #[kani::loop_invariant(
+                index <= count
+                    && start <= usize::MAX - count
+                    && unsafe { *length == start + index }
+                    && (index <= witness || unsafe { (*marked).0 == expected })
+            )]
+            #[kani::loop_modifies(&raw mut index, length, destination)]
+            while index < count {
+                // Zip's random-access fold visits exactly these pairs in this order.
+                // The accumulator function contains the original map and for_each closures.
+                acc = f(acc, unsafe { zip.__iterator_get_unchecked(index) });
+                index += 1;
+            }
+            acc
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(
+        <core::iter::Zip<
+            core::slice::Iter<DropTracker>,
+            core::slice::IterMut<core::mem::MaybeUninit<DropTracker>>,
+        > as core::iter::adapters::zip::ZipImpl<
+            core::slice::Iter<DropTracker>,
+            core::slice::IterMut<core::mem::MaybeUninit<DropTracker>>,
+        >>::fold,
+        DropTrackerFold::fold
+    )]
+    fn verify_vec_spec_extend_from_within_drop_tracker() {
+        let (mut vec, marker): (Vec<DropTracker>, _) = arbitrary_vec(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let start: usize = kani::any_where(|start| *start <= len);
+        let end: usize = kani::any_where(|end| start <= *end && *end <= len);
+        let count = end - start;
+        kani::assume(count <= cap - len);
+        let direct = kani::any::<bool>();
+        let witness = slot(count);
+        let expected = if count > 0 { vec[start + witness].0 } else { 1 };
+        let before = drops();
+
+        kani::cover(
+            small_witness::<DropTracker>(cap) && count == 0,
+            "empty source with no cloning",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (count > 1 && direct),
+            "invoke multiple clones through the default implementation",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (count > 1 && !direct),
+            "invoke multiple clones through the public method",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap)
+                && (marker.is_some_and(|m| count > 0 && m.index == start + witness)),
+            "clone the marked source slot",
+        );
+
+        unsafe {
+            CLONE_FRAME = CloneFrame {
+                length: &raw mut vec.len,
+                destination: ptr::slice_from_raw_parts_mut(vec.as_mut_ptr().add(len).cast(), count),
+                witness,
+                expected,
+            };
+        }
+        if direct {
+            unsafe { vec.spec_extend_from_within(start..end) };
+        } else {
+            vec.extend_from_within(start..end);
+        }
+        assert_parts(&vec, ptr, len + count, cap);
+        assert_eq!(drops(), before);
+        check_marker(&vec[..len], marker);
+        if count > 0 {
+            assert!(vec[len + witness].has_marker(expected));
+        }
+        finish(vec);
+    }
+
+    fn run_real_zip_fold<const N: usize>(
+        src: &[DropTracker; 3],
+        dst_real: &mut [MaybeUninit<DropTracker>; 3],
+        len_real: &mut usize,
+    ) {
+        // Execute real `ZipImpl::fold` on `Range<usize>` (`TrustedRandomAccessNoCoerce`, constant
+        // trip count `N`, no pointer subtraction) so CBMC unrolls it without unwind bounds.
+        iter::zip(0..N, 0..N)
+            .map(|(i, j)| {
+                assert_eq!(i, j);
+                dst_real[j].write(src[i].clone());
+            })
+            .for_each(|_| *len_real += 1);
+    }
+
+    // Supplementary bounded refinement check comparing `DropTrackerFold::fold` against the
+    // real `Zip::fold` on constant lengths 0..=3 without unwind bounds.
+    #[kani::proof]
+    fn verify_vec_zip_fold_stub_refinement() {
+        let count: usize = kani::any_where(|n| *n <= 3);
+        let src = [
+            DropTracker::with_marker(symbolic_marker()),
+            DropTracker::with_marker(symbolic_marker()),
+            DropTracker::with_marker(symbolic_marker()),
+        ];
+        let mut dst_real: [MaybeUninit<DropTracker>; 3] = [const { MaybeUninit::uninit() }; 3];
+        let mut dst_stub: [MaybeUninit<DropTracker>; 3] = [const { MaybeUninit::uninit() }; 3];
+        let mut len_real = 0usize;
+        let mut len_stub = 0usize;
+        let witness = slot(count);
+        let expected = if count > 0 { src[witness].0 } else { 1 };
+        let before = drops();
+
+        kani::cover(count == 0, "empty zip fold equivalence");
+        kani::cover(count == 1, "single-element zip fold equivalence");
+        kani::cover(count == 3, "multi-element zip fold equivalence");
+
+        match count {
+            0 => run_real_zip_fold::<0>(&src, &mut dst_real, &mut len_real),
+            1 => run_real_zip_fold::<1>(&src, &mut dst_real, &mut len_real),
+            2 => run_real_zip_fold::<2>(&src, &mut dst_real, &mut len_real),
+            3 => run_real_zip_fold::<3>(&src, &mut dst_real, &mut len_real),
+            _ => unreachable!(),
+        }
+
+        unsafe {
+            CLONE_FRAME = CloneFrame {
+                length: &raw mut len_stub,
+                destination: ptr::slice_from_raw_parts_mut(dst_stub.as_mut_ptr(), count),
+                witness,
+                expected,
+            };
+        }
+        DropTrackerFold::fold(iter::zip(0..count, 0..count), (), |(), (i, j)| {
+            assert_eq!(i, j);
+            dst_stub[j].write(src[i].clone());
+            len_stub += 1;
+        });
+
+        assert_eq!(len_real, count);
+        assert_eq!(len_stub, count);
+        assert_eq!(drops(), before);
+        if count > 0 {
+            let real_item = unsafe { dst_real[witness].assume_init_ref() };
+            let stub_item = unsafe { dst_stub[witness].assume_init_ref() };
+            assert!(real_item.has_marker(expected));
+            assert!(stub_item.has_marker(expected));
+        }
+        let mut i = 0;
+        while i < 3 {
+            if i < count {
+                unsafe {
+                    dst_real[i].assume_init_drop();
+                    dst_stub[i].assume_init_drop();
+                }
+            }
+            i += 1;
+        }
+        drop(src);
+        assert_eq!(drops(), before.wrapping_add(3 + 2 * count));
+    }
+
+    struct SymbolicTrustedIter<T, const CHECK_VALUES: bool> {
+        remaining: usize,
+        value: u8,
+        start: usize,
+        witness: usize,
+        _marker: PhantomData<T>,
+    }
+
+    impl<T: Shape + Copy, const CHECK_VALUES: bool> Iterator for SymbolicTrustedIter<T, CHECK_VALUES> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            if self.remaining == 0 {
+                return None;
+            }
+            self.remaining -= 1;
+            Some(T::with_marker(self.value))
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.remaining, Some(self.remaining))
+        }
+
+        fn for_each<F: FnMut(T)>(mut self, mut f: F) {
+            let count = self.remaining;
+            let Some(first) = self.next() else { return };
+            unsafe { OBSERVED_LEN = OBSERVATION_ARMED };
+            f(first);
+            let length = unsafe { OBSERVED_LEN };
+            assert_ne!(length, OBSERVATION_ARMED);
+            unsafe { OBSERVED_LEN = OBSERVATION_OFF };
+
+            let Self { value, start, witness, .. } = self;
+            let base = unsafe { TRACKED_BASE }.cast::<T>();
+            let destination = ptr::slice_from_raw_parts_mut(base.wrapping_add(start), count);
+            let marked = destination.cast::<T>().wrapping_add(witness);
+            let mut index = 1;
+            #[kani::loop_invariant(
+                1 <= index && index <= count
+                    && start <= usize::MAX - count
+                    && unsafe { *length == start + index }
+                    && (!CHECK_VALUES || witness >= index || unsafe { (*marked).has_marker(value) })
+            )]
+            #[kani::loop_modifies(&raw mut index, length, destination)]
+            while index < count {
+                f(T::with_marker(value));
+                index += 1;
+            }
+        }
+    }
+
+    // next and for_each yield exactly the number of items in size_hint.
+    unsafe impl<T: Shape + Copy, const CHECK_VALUES: bool> iter::TrustedLen
+        for SymbolicTrustedIter<T, CHECK_VALUES>
+    {
+    }
+
+    fn extend_trusted_proof<T: Shape + Copy, const CHECK_VALUES: bool>() {
+        let (mut vec, marker) = arbitrary_vec::<T, _>(TrackAlloc);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let count: usize = kani::any();
+        check_reserve_size::<T>(len, count);
+        let value = symbolic_marker();
+        let witness = slot(count);
+
+        kani::cover(small_witness::<T>(cap) && count == 0, "empty trusted iterator");
+        kani::cover(small_witness::<T>(cap) && count == 1, "execute the peeled iteration");
+        kani::cover(
+            small_witness::<T>(cap) && (count > 1 && count <= cap - len),
+            "continue past the peeled iteration without growing",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (count > 1 && count > cap - len),
+            "grow capacity before extending via trusted iterator",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < witness && witness < count),
+            "observe an element written by the loop",
+        );
+
+        unsafe { TRACKED_BASE = vec.as_mut_ptr().cast() };
+        vec.extend_trusted(SymbolicTrustedIter::<T, CHECK_VALUES> {
+            remaining: count,
+            value,
+            start: len,
+            witness,
+            _marker: PhantomData,
+        });
+        assert_eq!(vec.len(), len + count);
+        assert!(vec.capacity() >= vec.len());
+        assert!(vec.as_ptr().is_aligned());
+        if count <= cap - len {
+            assert_parts(&vec, ptr, len + count, cap);
+        }
+        if CHECK_VALUES {
+            check_marker(&vec[..len], marker);
+            if count > 0 {
+                assert!(vec[len + witness].has_marker(value));
+            }
+        }
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_trusted_symbolic_iteration() {
+        extend_trusted_proof::<u8, true>();
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_trusted_large() {
+        // Omit post-write reads on `LargeElem` (2,048B) so CBMC slices its 2,047 padding bytes.
+        extend_trusted_proof::<LargeElem, false>();
+    }
+
+    struct OversizedTrustedIter;
+
+    impl Iterator for OversizedTrustedIter {
+        type Item = u8;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            Some(1)
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (usize::MAX, None)
+        }
+    }
+
+    // An infinite iterator always has more remaining items than usize can represent.
+    unsafe impl iter::TrustedLen for OversizedTrustedIter {}
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_extend_trusted_unknown_upper_bound() {
+        let (mut vec, _) = arbitrary_vec::<u8, _>(Global);
+        let cap = vec.capacity();
+        kani::cover(
+            small_witness::<u8>(cap) && vec.len() == 0,
+            "reject an infinite iterator for an empty vector",
+        );
+        kani::cover(
+            small_witness::<u8>(cap) && vec.len() > 0,
+            "reject an infinite iterator before touching existing values",
+        );
+        vec.extend_trusted(OversizedTrustedIter);
+        kani::assert(false, "an oversized trusted iterator must panic before iteration");
     }
 }
