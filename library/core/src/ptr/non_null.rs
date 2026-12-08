@@ -2152,6 +2152,7 @@ mod verify {
             return;
         };
         let address = nonnull_xptr.addr();
+        kani::cover(address.get() > 1, "NonNull::addr reaches non-trivial non-zero address");
     }
 
     // pub fn align_offset(self, align: usize) -> usize
@@ -2166,7 +2167,9 @@ mod verify {
         // Call align_offset with valid align value
         let align: usize = kani::any();
         kani::assume(align.is_power_of_two());
-        nonnull_xptr.align_offset(align);
+        let offset = nonnull_xptr.align_offset(align);
+        kani::cover(offset == 0, "pointer already aligned");
+        kani::cover(offset > 0 && offset != usize::MAX, "pointer requires positive align offset");
     }
 
     // pub fn align_offset(self, align: usize) -> usize
@@ -2280,6 +2283,8 @@ mod verify {
                 "slice content must be preserve",
             );
         }
+        kani::cover(slice_len == 0, "zero-length NonNull slice");
+        kani::cover(slice_len == ARR_LEN, "full-length NonNull slice");
 
         // TODO: zero-length example blocked by kani issue [#3670](https://github.com/model-checking/kani/issues/3670)
         //let dangling_ptr = NonNull::<()>::dangling();
@@ -2402,6 +2407,7 @@ mod verify {
             // as a workaround.
             kani::assume(ptr.as_ref().get(lower..upper).is_some());
             let _ = ptr.get_unchecked_mut(lower..upper);
+            kani::cover(lower < upper, "non-empty subslice reached");
         }
     }
 
@@ -2542,6 +2548,8 @@ mod verify {
 
         // Perform the alignment check
         let result = non_null_ptr.is_aligned_to(align);
+        kani::cover(result, "pointer is aligned to align");
+        kani::cover(!result, "pointer is not aligned to align");
     }
 
     #[kani::proof]
