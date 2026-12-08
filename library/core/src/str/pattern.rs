@@ -2187,4 +2187,381 @@ pub mod verify {
             true
         );
     }
+
+    // -------------------------------------------------------------------------
+    // Challenge 22 arbitrary-reachable-state searcher refinement helpers.
+    // Called by unbounded, zero-stub, zero-unwind harnesses in
+    // `library/alloc/src/str.rs` (`verify_str_iter`) that allocate valid UTF-8
+    // haystacks via public `alloc` APIs (`alloc_zeroed` + `Box::from_raw`).
+    // -------------------------------------------------------------------------
+
+    /// Proves `CharSearcher::{haystack, next}` satisfies every `SymbolicSearcher`
+    /// forward postcondition and preserves `(finger, finger_back)` invariants
+    /// from an arbitrary reachable state `0 <= front <= back <= haystack.len()`.
+    pub fn check_refinement_char_searcher_fwd_on(
+        haystack: &str,
+        needle: char,
+        front: usize,
+        back: usize,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
+
+        let mut s = needle.into_searcher(haystack);
+        s.finger = front;
+        s.finger_back = back;
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        assert_eq!(s.haystack().len(), haystack.len());
+
+        let step = s.next();
+        match step {
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(a == front && b == front + expected_width && b <= back);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                assert_eq!(s.finger, b);
+                assert_eq!(s.finger_back, back);
+            }
+            SearchStep::Done => {
+                assert_eq!(front, back);
+                assert_eq!(expected_width, 0);
+                assert_eq!(s.finger, front);
+                assert_eq!(s.finger_back, back);
+            }
+        }
+        step
+    }
+
+    /// Proves `CharSearcher::{haystack, next_back}` satisfies every
+    /// `SymbolicSearcher` reverse postcondition and preserves `(finger, finger_back)`
+    /// invariants from an arbitrary reachable state `0 <= front <= back <= haystack.len()`.
+    pub fn check_refinement_char_searcher_bwd_on(
+        haystack: &str,
+        needle: char,
+        front: usize,
+        back: usize,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
+
+        let mut s = needle.into_searcher(haystack);
+        s.finger = front;
+        s.finger_back = back;
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        assert_eq!(s.haystack().len(), haystack.len());
+
+        let step = s.next_back();
+        match step {
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(front <= a && a + expected_width == b && b == back);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                assert_eq!(s.finger, front);
+                assert_eq!(s.finger_back, a);
+            }
+            SearchStep::Done => {
+                assert_eq!(front, back);
+                assert_eq!(expected_width, 0);
+                assert_eq!(s.finger, front);
+                assert_eq!(s.finger_back, back);
+            }
+        }
+        step
+    }
+
+    /// Proves `CharSliceSearcher::{haystack, next}` satisfies every
+    /// `SymbolicSearcher` forward postcondition and preserves `CharIndices`
+    /// invariants from an arbitrary reachable state `0 <= front <= back <= haystack.len()`.
+    pub fn check_refinement_char_slice_searcher_fwd_on(
+        haystack: &str,
+        pat: &[char],
+        front: usize,
+        back: usize,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
+
+        let mut s = pat.into_searcher(haystack);
+        s.0.char_indices.front_offset = front;
+        s.0.char_indices.iter = haystack[front..back].chars();
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        assert_eq!(s.haystack().len(), haystack.len());
+
+        let step = s.next();
+        match step {
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(a == front && b == front + expected_width && b <= back);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                assert_eq!(s.0.char_indices.front_offset, b);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), back - b);
+            }
+            SearchStep::Done => {
+                assert_eq!(front, back);
+                assert_eq!(expected_width, 0);
+                assert_eq!(s.0.char_indices.front_offset, front);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), 0);
+            }
+        }
+        step
+    }
+
+    /// Proves `CharSliceSearcher::{haystack, next_back}` satisfies every
+    /// `SymbolicSearcher` reverse postcondition and preserves `CharIndices`
+    /// invariants from an arbitrary reachable state `0 <= front <= back <= haystack.len()`.
+    pub fn check_refinement_char_slice_searcher_bwd_on(
+        haystack: &str,
+        pat: &[char],
+        front: usize,
+        back: usize,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
+
+        let mut s = pat.into_searcher(haystack);
+        s.0.char_indices.front_offset = front;
+        s.0.char_indices.iter = haystack[front..back].chars();
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        assert_eq!(s.haystack().len(), haystack.len());
+
+        let step = s.next_back();
+        match step {
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(front <= a && a + expected_width == b && b == back);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                assert_eq!(s.0.char_indices.front_offset, front);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), a - front);
+            }
+            SearchStep::Done => {
+                assert_eq!(front, back);
+                assert_eq!(expected_width, 0);
+                assert_eq!(s.0.char_indices.front_offset, front);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), 0);
+            }
+        }
+        step
+    }
+
+    /// Proves `CharArraySearcher<'_, 2>::{haystack, next}` satisfies every
+    /// `SymbolicSearcher` forward postcondition and preserves `CharIndices`
+    /// invariants from an arbitrary reachable state `0 <= front <= back <= haystack.len()`.
+    pub fn check_refinement_char_array_searcher_fwd_on(
+        haystack: &str,
+        pat: [char; 2],
+        front: usize,
+        back: usize,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
+
+        let mut s = pat.into_searcher(haystack);
+        s.0.char_indices.front_offset = front;
+        s.0.char_indices.iter = haystack[front..back].chars();
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        assert_eq!(s.haystack().len(), haystack.len());
+
+        let step = s.next();
+        match step {
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(a == front && b == front + expected_width && b <= back);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                assert_eq!(s.0.char_indices.front_offset, b);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), back - b);
+            }
+            SearchStep::Done => {
+                assert_eq!(front, back);
+                assert_eq!(expected_width, 0);
+                assert_eq!(s.0.char_indices.front_offset, front);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), 0);
+            }
+        }
+        step
+    }
+
+    /// Proves `CharArraySearcher<'_, 2>::{haystack, next_back}` satisfies every
+    /// `SymbolicSearcher` reverse postcondition and preserves `CharIndices`
+    /// invariants from an arbitrary reachable state `0 <= front <= back <= haystack.len()`.
+    pub fn check_refinement_char_array_searcher_bwd_on(
+        haystack: &str,
+        pat: [char; 2],
+        front: usize,
+        back: usize,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
+
+        let mut s = pat.into_searcher(haystack);
+        s.0.char_indices.front_offset = front;
+        s.0.char_indices.iter = haystack[front..back].chars();
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        assert_eq!(s.haystack().len(), haystack.len());
+
+        let step = s.next_back();
+        match step {
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(front <= a && a + expected_width == b && b == back);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                assert_eq!(s.0.char_indices.front_offset, front);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), a - front);
+            }
+            SearchStep::Done => {
+                assert_eq!(front, back);
+                assert_eq!(expected_width, 0);
+                assert_eq!(s.0.char_indices.front_offset, front);
+                assert_eq!(s.0.char_indices.iter.as_str().len(), 0);
+            }
+        }
+        step
+    }
+
+    /// Proves `StrSearcher` (`EmptyNeedle` `""`) forward `haystack` + `next`
+    /// satisfy every `SymbolicSearcher` postcondition and preserve invariants
+    /// from an arbitrary reachable forward state `(pos, is_match_fw, is_finished)`.
+    pub fn check_refinement_str_searcher_empty_fwd_on(
+        haystack: &str,
+        pos: usize,
+        is_match_fw: bool,
+        is_finished: bool,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(pos <= haystack.len() && haystack.is_char_boundary(pos));
+
+        let mut s = "".into_searcher(haystack);
+        if let StrSearcherImpl::Empty(ref mut e) = s.searcher {
+            e.position = pos;
+            e.end = haystack.len();
+            e.is_match_fw = is_match_fw;
+            e.is_finished = is_finished;
+        }
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        let step = s.next();
+        match step {
+            SearchStep::Match(a, b) => {
+                assert!(!is_finished && is_match_fw);
+                assert!(a == pos && b == pos && b <= haystack.len());
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+            }
+            SearchStep::Reject(a, b) => {
+                assert!(!is_finished && !is_match_fw);
+                assert!(a == pos && b == pos + expected_width && b <= haystack.len());
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+            }
+            SearchStep::Done => {
+                assert!(is_finished || (!is_match_fw && pos == haystack.len()));
+            }
+        }
+        if let StrSearcherImpl::Empty(ref e) = s.searcher {
+            assert!(e.position >= pos && e.position <= haystack.len());
+            assert!(haystack.is_char_boundary(e.position));
+        }
+        step
+    }
+
+    /// Proves `StrSearcher` (`EmptyNeedle` `""`) reverse `haystack` + `next_back`
+    /// satisfy every `SymbolicSearcher` postcondition and preserve invariants
+    /// from an arbitrary reachable reverse state `(end, is_match_bw, is_finished)`.
+    pub fn check_refinement_str_searcher_empty_bwd_on(
+        haystack: &str,
+        end: usize,
+        is_match_bw: bool,
+        is_finished: bool,
+        expected_width: usize,
+    ) -> SearchStep {
+        assert!(end <= haystack.len() && haystack.is_char_boundary(end));
+
+        let mut s = "".into_searcher(haystack);
+        if let StrSearcherImpl::Empty(ref mut e) = s.searcher {
+            e.position = 0;
+            e.end = end;
+            e.is_match_bw = is_match_bw;
+            e.is_finished = is_finished;
+        }
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        let step = s.next_back();
+        match step {
+            SearchStep::Match(a, b) => {
+                assert!(!is_finished && is_match_bw);
+                assert!(a == end && b == end && b <= haystack.len());
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+            }
+            SearchStep::Reject(a, b) => {
+                assert!(!is_finished && !is_match_bw);
+                assert!(a + expected_width == b && b == end);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+            }
+            SearchStep::Done => {
+                assert!(is_finished || (!is_match_bw && end == 0));
+            }
+        }
+        if let StrSearcherImpl::Empty(ref e) = s.searcher {
+            assert!(e.end <= end);
+            assert!(haystack.is_char_boundary(e.end));
+        }
+        step
+    }
+
+    /// Proves `StrSearcher` (`ByteNeedle`, arbitrary 1-byte ASCII `&str`)
+    /// reverse `haystack` + `next_back` satisfy every `SymbolicSearcher`
+    /// postcondition and preserve invariants from an arbitrary reachable
+    /// reverse cursor `0 <= end <= haystack.len()`.
+    pub fn check_refinement_str_searcher_byte_bwd_on(
+        haystack: &str,
+        needle: &str,
+        end: usize,
+    ) -> SearchStep {
+        assert_eq!(needle.len(), 1);
+        assert!(end <= haystack.len() && haystack.is_char_boundary(end));
+
+        let mut s = needle.into_searcher(haystack);
+        if let StrSearcherImpl::Byte(ref mut bn) = s.searcher {
+            bn.end = end;
+        }
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        let step = s.next_back();
+        match step {
+            SearchStep::Match(a, b) => {
+                assert!(a + 1 == b && b == end);
+                assert_eq!(haystack.as_bytes()[a], needle.as_bytes()[0]);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                if let StrSearcherImpl::Byte(ref bn) = s.searcher {
+                    assert_eq!(bn.end, a);
+                }
+            }
+            SearchStep::Reject(a, b) => {
+                assert!(a < b && b == end);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                if let StrSearcherImpl::Byte(ref bn) = s.searcher {
+                    assert_eq!(bn.end, a);
+                }
+            }
+            SearchStep::Done => {
+                assert_eq!(end, 0);
+            }
+        }
+        step
+    }
 }

@@ -324,3 +324,199 @@ impl<T> PolymorphicIter<[MaybeUninit<T>]> {
         })
     }
 }
+
+#[cfg(kani)]
+impl<T> PolymorphicIter<[MaybeUninit<T>]> {
+    #[inline(never)]
+    fn kani_fold_step1<B, F: FnMut(B, T) -> B>(
+        p: *const MaybeUninit<T>,
+        i: usize,
+        end: usize,
+        acc: B,
+        f: &mut F,
+    ) -> (usize, B) {
+        if i == end {
+            return (i, acc);
+        }
+        // SAFETY: callers guarantee `start <= i < end <= self.data.len()`, so
+        // slot `i` is initialized and no longer owned by `self.alive`.
+        let elem = unsafe {
+            crate::intrinsics::read_via_copy(
+                crate::intrinsics::arith_offset(p, i as isize).cast::<T>(),
+            )
+        };
+        (i.wrapping_add(1), f(acc, elem))
+    }
+
+    #[inline(never)]
+    fn kani_fold_step2<B, F: FnMut(B, T) -> B>(
+        p: *const MaybeUninit<T>,
+        i: usize,
+        end: usize,
+        acc: B,
+        f: &mut F,
+    ) -> (usize, B) {
+        let (i, acc) = Self::kani_fold_step1(p, i, end, acc, f);
+        Self::kani_fold_step1(p, i, end, acc, f)
+    }
+
+    #[inline(never)]
+    fn kani_fold_step4<B, F: FnMut(B, T) -> B>(
+        p: *const MaybeUninit<T>,
+        i: usize,
+        end: usize,
+        acc: B,
+        f: &mut F,
+    ) -> (usize, B) {
+        let (i, acc) = Self::kani_fold_step2(p, i, end, acc, f);
+        Self::kani_fold_step2(p, i, end, acc, f)
+    }
+
+    #[inline(never)]
+    fn kani_fold_step8<B, F: FnMut(B, T) -> B>(
+        p: *const MaybeUninit<T>,
+        i: usize,
+        end: usize,
+        acc: B,
+        f: &mut F,
+    ) -> (usize, B) {
+        let (i, acc) = Self::kani_fold_step4(p, i, end, acc, f);
+        Self::kani_fold_step4(p, i, end, acc, f)
+    }
+
+    #[inline(never)]
+    fn kani_fold_step16<B, F: FnMut(B, T) -> B>(
+        p: *const MaybeUninit<T>,
+        i: usize,
+        end: usize,
+        acc: B,
+        f: &mut F,
+    ) -> (usize, B) {
+        let (i, acc) = Self::kani_fold_step8(p, i, end, acc, f);
+        Self::kani_fold_step8(p, i, end, acc, f)
+    }
+
+    /// Loop-free exact stub for `PolymorphicIter::fold` on arrays of length `<= 32`
+    /// (scoped exclusively to `check_chars_advance_by` via `#[kani::stub]`).
+    ///
+    /// Invokes the real caller closure `f` on every alive element `start..end` in order
+    /// via a loop-free binary call DAG (`16 + 16 = 32` steps), never reading dead slots
+    /// outside `start..end` and draining `self.alive` to `end..end` identically to real
+    /// `PolymorphicIter::fold`. Any bug or `unreachable!()` inside the caller's `.map(..)`
+    /// or `.sum()` closure executes directly and is caught by Kani. Required only because
+    /// `PolymorphicIter::fold` calls `IndexRange::try_fold` (`kani#4893`), which CBMC
+    /// rejects as an uncontracted loop nested inside `Chars::advance_by`'s contracted chunk loop.
+    pub(crate) fn kani_fold_arity32<B>(&mut self, acc: B, mut f: impl FnMut(B, T) -> B) -> B {
+        let start = self.alive.start();
+        let end = self.alive.end();
+        assert!(start <= end && end <= self.data.len() && self.data.len() <= 32);
+        // SAFETY: `end <= end <= self.data.len()`. Drains `self.alive` to `end..end`
+        // identically to real `PolymorphicIter::fold`.
+        self.alive = unsafe { IndexRange::new_unchecked(end, end) };
+        let p = self.data.as_ptr();
+        let (i, acc) = Self::kani_fold_step16(p, start, end, acc, &mut f);
+        let (_, acc) = Self::kani_fold_step16(p, i, end, acc, &mut f);
+        acc
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_fold_arity32 {
+    use super::*;
+    use crate::kani;
+
+    /// Exhaustive full-range (`0..32`) refinement proof for `PolymorphicIter::kani_fold_arity32`:
+    /// proves bit-for-bit equality (both return value and drained `alive == 32..32`) against
+    /// real `PolymorphicIter::fold` and `arr.into_iter().map(|i| i as u8).sum::<u8>()` across
+    /// all `2^32` `[bool; 32]` arrays and all non-overflowing `init: u8` (zero `#[kani::unwind]`),
+    /// as well as a general non-summation closure on `[u8; 32]` to verify closure fidelity.
+    #[kani::proof]
+    fn check_kani_fold_arity32_full_refinement() {
+        let arr: [bool; 32] = kani::any();
+        let init: u8 = kani::any();
+        kani::assume(init <= u8::MAX - 32);
+
+        // SAFETY: `[bool; 32]` and `[MaybeUninit<bool>; 32]` have identical layout.
+        let data1: [MaybeUninit<bool>; 32] = unsafe { crate::intrinsics::transmute_unchecked(arr) };
+        let data2: [MaybeUninit<bool>; 32] = unsafe { crate::intrinsics::transmute_unchecked(arr) };
+        let mut real_iter =
+            unsafe { PolymorphicIter::new_unchecked(IndexRange::zero_to(32), data1) };
+        let mut stub_full =
+            unsafe { PolymorphicIter::new_unchecked(IndexRange::zero_to(32), data2) };
+        let real_slice: &mut PolymorphicIter<[MaybeUninit<bool>]> = &mut real_iter;
+        let stub_full_slice: &mut PolymorphicIter<[MaybeUninit<bool>]> = &mut stub_full;
+
+        let real_res = real_slice.fold(init, |acc, b| acc + (b as u8));
+        let stub_full_res = stub_full_slice.kani_fold_arity32(init, |acc, b| acc + (b as u8));
+        assert_eq!(real_res, stub_full_res);
+        assert_eq!(real_iter.len(), 0);
+        assert_eq!(stub_full.len(), 0);
+        assert_eq!(real_iter.alive.start(), 32);
+        assert_eq!(stub_full.alive.start(), 32);
+        assert_eq!(real_iter.alive.end(), 32);
+        assert_eq!(stub_full.alive.end(), 32);
+
+        if init == 0 {
+            let sum_res: u8 = arr.into_iter().map(|i| i as u8).sum::<u8>();
+            assert_eq!(sum_res, stub_full_res);
+        }
+
+        // Also verify with a general non-commutative closure (`u8` shift/xor) over `[u8; 32]`.
+        let bytes: [u8; 32] = kani::any();
+        let seed: u32 = kani::any();
+        let b1: [MaybeUninit<u8>; 32] = unsafe { crate::intrinsics::transmute_unchecked(bytes) };
+        let b2: [MaybeUninit<u8>; 32] = unsafe { crate::intrinsics::transmute_unchecked(bytes) };
+        let mut r_u8 = unsafe { PolymorphicIter::new_unchecked(IndexRange::zero_to(32), b1) };
+        let mut s_u8 = unsafe { PolymorphicIter::new_unchecked(IndexRange::zero_to(32), b2) };
+        let r_u8_slice: &mut PolymorphicIter<[MaybeUninit<u8>]> = &mut r_u8;
+        let s_u8_slice: &mut PolymorphicIter<[MaybeUninit<u8>]> = &mut s_u8;
+        let r_mix = r_u8_slice.fold(seed, |a, x| a.rotate_left(1) ^ (x as u32));
+        let s_mix = s_u8_slice.kani_fold_arity32(seed, |a, x| a.rotate_left(1) ^ (x as u32));
+        assert_eq!(r_mix, s_mix);
+        assert_eq!(s_u8.len(), 0);
+
+        let delta = stub_full_res - init;
+        kani::cover(delta == 0, "fold_arity32 full all false");
+        kani::cover(delta == 32, "fold_arity32 full all true");
+        kani::cover(init == 0 && delta > 0 && delta < 32, "fold_arity32 full mixed sum");
+    }
+
+    /// Exhaustive subrange refinement proof for `PolymorphicIter::kani_fold_arity32`:
+    /// initializes ONLY the alive subrange `start..end` (leaving dead slots `0..start` and
+    /// `end..32` genuinely `MaybeUninit::uninit()`), and proves exact closure execution and
+    /// drained `alive == end..end` across all `0 <= start <= end <= 32`.
+    #[kani::proof]
+    fn check_kani_fold_arity32_subrange_refinement() {
+        let arr: [u8; 32] = kani::any();
+        let seed: u32 = kani::any();
+        let start: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(start <= end && end <= 32);
+
+        let mut data: [MaybeUninit<u8>; 32] = [const { MaybeUninit::uninit() }; 32];
+        let mut expected = seed;
+        let mut idx = 0usize;
+        while idx < 32 {
+            if idx >= start && idx < end {
+                data[idx] = MaybeUninit::new(arr[idx]);
+                expected = expected.rotate_left(1) ^ (arr[idx] as u32);
+            }
+            idx += 1;
+        }
+        // SAFETY: `start <= end <= 32` and every element in `start..end` was initialized above.
+        let alive = unsafe { IndexRange::new_unchecked(start, end) };
+        let mut stub_sub = unsafe { PolymorphicIter::new_unchecked(alive, data) };
+        let stub_sub_slice: &mut PolymorphicIter<[MaybeUninit<u8>]> = &mut stub_sub;
+        let stub_sub_res =
+            stub_sub_slice.kani_fold_arity32(seed, |a, x| a.rotate_left(1) ^ (x as u32));
+
+        assert_eq!(stub_sub_res, expected);
+        assert_eq!(stub_sub.len(), 0);
+        assert_eq!(stub_sub.alive.start(), end);
+        assert_eq!(stub_sub.alive.end(), end);
+
+        kani::cover(start == end, "fold_arity32 empty range");
+        kani::cover(start > 0 && end < 32 && start < end, "fold_arity32 proper subrange");
+    }
+}
