@@ -11,4 +11,5 @@ cd alloc
       bash verify.sh
     cd ..
   cd ..
+  (cd vec/mod.rs-negative && bash verify.sh)
 cd ..

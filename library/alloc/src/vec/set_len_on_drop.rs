@@ -16,17 +16,14 @@ impl<'a> SetLenOnDrop<'a> {
 
     #[inline]
     pub(super) fn increment_len(&mut self, increment: usize) {
+        #[cfg(kani)]
+        crate::vec::verify::observe_set_len_on_drop(&mut self.local_len);
         self.local_len += increment;
     }
 
     #[inline]
     pub(super) fn current_len(&self) -> usize {
         self.local_len
-    }
-
-    #[cfg(kani)]
-    pub(super) fn local_len_ptr(&mut self) -> *mut usize {
-        core::ptr::addr_of_mut!(self.local_len)
     }
 }
 

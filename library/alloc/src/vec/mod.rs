@@ -106,7 +106,6 @@ use core::hash::{Hash, Hasher};
 use core::iter;
 #[cfg(kani)]
 use core::kani;
-#[cfg(not(no_global_oom_handling))]
 use core::marker::{Destruct, Freeze, PhantomData};
 use core::mem::{self, Assume, ManuallyDrop, MaybeUninit, SizedTypeProperties, TransmuteFrom};
 use core::ops::{self, Index, IndexMut, Range, RangeBounds};
@@ -650,25 +649,10 @@ impl<T> Vec<T> {
         mem::size_of::<T>() == 0
             || capacity == 0
             || {
-                let end = ptr.wrapping_add(capacity);
-                ub_checks::same_allocation(ptr as *const T, end as *const T)
-                    && !ub_checks::same_allocation(
-                        ptr as *const T,
-                        ptr.wrapping_sub(1) as *const T,
-                    )
+                let bytes = ptr as *const u8;
+                !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
             }
     })]
-    // Kani-specific clause: the tool-independent safety predicate API has no
-    // equivalent of `kani::mem::is_inbounds`. This distinguishes the exact
-    // one-past allocation endpoint from an interior pointer.
-    #[cfg_attr(
-        kani,
-        kani::requires({
-            mem::size_of::<T>() == 0
-                || capacity == 0
-                || !kani::mem::is_inbounds(ptr.wrapping_add(capacity) as *const T)
-        })
-    )]
     #[requires({
         length == 0
             || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(ptr as *const T, length))
@@ -769,26 +753,10 @@ impl<T> Vec<T> {
         mem::size_of::<T>() == 0
             || capacity == 0
             || {
-                let raw_ptr = ptr.as_ptr();
-                let end = raw_ptr.wrapping_add(capacity);
-                ub_checks::same_allocation(raw_ptr, end)
-                    && !ub_checks::same_allocation(raw_ptr, raw_ptr.wrapping_sub(1))
+                let bytes = ptr.as_ptr() as *const u8;
+                !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
             }
     })]
-    // Kani-specific clause: the tool-independent safety predicate API has no
-    // equivalent of `kani::mem::is_inbounds`. This distinguishes the exact
-    // one-past allocation endpoint from an interior pointer.
-    #[cfg_attr(
-        kani,
-        kani::requires({
-            mem::size_of::<T>() == 0
-                || capacity == 0
-                || {
-                    let raw_ptr = ptr.as_ptr();
-                    !kani::mem::is_inbounds(raw_ptr.wrapping_add(capacity))
-                }
-        })
-    )]
     #[requires({
         length == 0
             || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(ptr.as_ptr(), length))
@@ -1214,6 +1182,25 @@ impl<T, A: Allocator> Vec<T, A> {
     #[inline]
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    #[requires(length <= capacity)]
+    #[requires({
+        mem::size_of::<T>()
+            .checked_mul(capacity)
+            .is_some_and(|size| size <= isize::MAX as usize)
+    })]
+    #[requires(!ptr.is_null() && ptr.is_aligned())]
+    #[requires({
+        mem::size_of::<T>() == 0
+            || capacity == 0
+            || (ub_checks::can_write(ptr::slice_from_raw_parts_mut(ptr, capacity))
+                && {
+                    let bytes = ptr as *const u8;
+                    !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
+                })
+    })]
+    #[requires({
+        length == 0 || ub_checks::can_dereference(ptr::slice_from_raw_parts(ptr, length))
+    })]
     pub const unsafe fn from_raw_parts_in(
         ptr: *mut T,
         length: usize,
@@ -1322,26 +1309,10 @@ impl<T, A: Allocator> Vec<T, A> {
         mem::size_of::<T>() == 0
             || capacity == 0
             || {
-                let raw_ptr = ptr.as_ptr();
-                let end = raw_ptr.wrapping_add(capacity);
-                ub_checks::same_allocation(raw_ptr, end)
-                    && !ub_checks::same_allocation(raw_ptr, raw_ptr.wrapping_sub(1))
+                let bytes = ptr.as_ptr() as *const u8;
+                !ub_checks::same_allocation(bytes, bytes.wrapping_sub(1))
             }
     })]
-    // Kani-specific clause: the tool-independent safety predicate API has no
-    // equivalent of `kani::mem::is_inbounds`. This distinguishes the exact
-    // one-past allocation endpoint from an interior pointer.
-    #[cfg_attr(
-        kani,
-        kani::requires({
-            mem::size_of::<T>() == 0
-                || capacity == 0
-                || {
-                    let raw_ptr = ptr.as_ptr();
-                    !kani::mem::is_inbounds(raw_ptr.wrapping_add(capacity))
-                }
-        })
-    )]
     #[requires({
         length == 0
             || ub_checks::can_dereference(core::ptr::slice_from_raw_parts(ptr.as_ptr(), length))
@@ -2275,6 +2246,8 @@ impl<T, A: Allocator> Vec<T, A> {
             ))
     )]
     #[cfg_attr(kani, kani::modifies(&mut self.len))]
+    #[ensures(|_| self.len() == new_len)]
+    #[ensures(|_| self.capacity() == old(self.capacity()) && self.as_ptr() == old(self.as_ptr()))]
     pub const unsafe fn set_len(&mut self, new_len: usize) {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
@@ -2573,9 +2546,6 @@ impl<T, A: Allocator> Vec<T, A> {
     {
         let original_len = self.len();
 
-        #[cfg(kani)]
-        let modified_items = core::ptr::slice_from_raw_parts_mut(self.as_mut_ptr(), original_len);
-
         if original_len == 0 {
             // Empty case: explicit return allows better optimization, vs letting compiler infer it
             return;
@@ -2634,8 +2604,6 @@ impl<T, A: Allocator> Vec<T, A> {
         }
 
         let mut read = 0;
-        #[safety::loop_invariant(read < original_len && self.len == original_len)]
-        #[cfg_attr(kani, kani::loop_modifies(&read, modified_items))]
         loop {
             // SAFETY: read < original_len
             let cur = unsafe { self.get_unchecked_mut(read) };
@@ -2655,8 +2623,6 @@ impl<T, A: Allocator> Vec<T, A> {
         // SAFETY: previous `read` is always less than original_len.
         unsafe { ptr::drop_in_place(&mut *g.v.as_mut_ptr().add(read)) };
 
-        #[safety::loop_invariant(g.write < g.read && g.read <= g.original_len && g.v.len == g.original_len)]
-        #[cfg_attr(kani, kani::loop_modifies(&g.read, &g.write, modified_items))]
         while g.read < g.original_len {
             // SAFETY: `read` is always less than original_len.
             let cur = unsafe { &mut *g.v.as_mut_ptr().add(g.read) };
@@ -2853,12 +2819,7 @@ impl<T, A: Allocator> Vec<T, A> {
         // And avoids any memory writes if we don't need to remove anything.
         let mut first_duplicate_idx: usize = 1;
         let start = self.as_mut_ptr();
-        #[cfg(kani)]
-        let capacity = self.capacity();
-        #[cfg(kani)]
-        let modified_items = core::ptr::slice_from_raw_parts_mut(start, len);
 
-        #[safety::loop_invariant(len <= capacity && first_duplicate_idx >= 1 && first_duplicate_idx <= len)]
         while first_duplicate_idx != len {
             let found_duplicate = {
                 // SAFETY: first_duplicate always in range [1..len).
@@ -2960,98 +2921,22 @@ impl<T, A: Allocator> Vec<T, A> {
             ptr::drop_in_place(start.add(first_duplicate));
         }
 
-        // Kani-only reshaping of loop-local bindings.
-        // The shipped second pass declares `read_ptr`, `prev_ptr`,
-        // `found_duplicate`, and `write_ptr` inside the loop body. The pinned
-        // Kani/CBMC loop-frame instrumentation requires mutable locals written by
-        // the loop to be nameable from `loop_modifies`; body-local `let` bindings
-        // cannot be named there and lead to assignability/frame failures.
-        // Under `cfg(kani)` we therefore only extend the storage lifetime of those
-        // temporaries (plus the indices used to derive their pointers). Every
-        // temporary is overwritten with exactly the value computed by the shipped
-        // statement before its first use. These helper values are integers, bools,
-        // and raw pointers and have no drop behavior. Predicate calls, drops,
-        // copies, length updates, branch conditions, and their ordering are
-        // otherwise identical to the shipped implementation.
-        // This is a loop-frame reshaping for the unbounded proof, not a different
-        // deduplication algorithm.
-        #[cfg(kani)]
-        let mut found_duplicate = false;
-        #[cfg(kani)]
-        let mut read_idx = 0usize;
-        #[cfg(kani)]
-        let mut gap_prev_idx = 0usize;
-        #[cfg(kani)]
-        let mut write_idx = 0usize;
-        #[cfg(kani)]
-        let mut read_ptr = start;
-        #[cfg(kani)]
-        let mut prev_ptr = start;
-        #[cfg(kani)]
-        let mut write_ptr = start;
-
         // SAFETY: Because of the invariant, read_ptr, prev_ptr and write_ptr
         // are always in-bounds and read_ptr never aliases prev_ptr
         unsafe {
-            #[safety::loop_invariant(
-                len <= capacity
-                    && first_duplicate_idx < len
-                    && gap.vec.len == len
-                    && gap.write > 0
-                    && gap.write < gap.read
-                    && gap.read <= len
-            )]
-            #[cfg_attr(
-                kani,
-                kani::loop_modifies(
-                    &gap.read,
-                    &gap.write,
-                    &found_duplicate,
-                    &read_idx,
-                    &gap_prev_idx,
-                    &write_idx,
-                    &read_ptr,
-                    &prev_ptr,
-                    &write_ptr,
-                    modified_items
-                )
-            )]
             while gap.read < len {
-                #[cfg(not(kani))]
                 let read_ptr = start.add(gap.read);
-                #[cfg(kani)]
-                {
-                    read_idx = gap.read;
-                    read_ptr = start.add(read_idx);
-                }
-                #[cfg(not(kani))]
                 let prev_ptr = start.add(gap.write.wrapping_sub(1));
-                #[cfg(kani)]
-                {
-                    gap_prev_idx = gap.write.wrapping_sub(1);
-                    prev_ptr = start.add(gap_prev_idx);
-                }
 
                 // We explicitly say in docs that references are reversed.
-                #[cfg(not(kani))]
                 let found_duplicate = same_bucket(&mut *read_ptr, &mut *prev_ptr);
-                #[cfg(kani)]
-                {
-                    found_duplicate = same_bucket(&mut *read_ptr, &mut *prev_ptr);
-                }
                 if found_duplicate {
                     // Increase `gap.read` now since the drop may panic.
                     gap.read += 1;
                     /* We have found duplicate, drop it in-place */
                     ptr::drop_in_place(read_ptr);
                 } else {
-                    #[cfg(not(kani))]
                     let write_ptr = start.add(gap.write);
-                    #[cfg(kani)]
-                    {
-                        write_idx = gap.write;
-                        write_ptr = start.add(write_idx);
-                    }
 
                     /* read_ptr cannot be equal to write_ptr because at this point
                      * we guaranteed to skip at least one element (before loop starts).
@@ -3238,13 +3123,6 @@ impl<T, A: Allocator> Vec<T, A> {
     /// Appends elements to `self` from other buffer.
     #[cfg(not(no_global_oom_handling))]
     #[inline]
-    #[requires({
-        let count = other.len();
-        count == 0
-            || (ub_checks::can_dereference(other)
-                && (mem::size_of::<T>() == 0
-                    || !ub_checks::same_allocation(other as *const T, self.as_ptr())))
-    })]
     unsafe fn append_elements(&mut self, other: *const [T]) {
         self.reserve(other.len());
         // ignore-tidy-undocumented-unsafe
@@ -3266,6 +3144,23 @@ impl<T, A: Allocator> Vec<T, A> {
 
     /// Appends elements to `self` from other buffer without reserving additional capacity.
     #[inline]
+    #[requires(other.len() <= self.capacity() - self.len())]
+    #[requires({
+        let count = other.len();
+        count == 0
+            || (ub_checks::can_dereference(other)
+                && (mem::size_of::<T>() == 0
+                    || !ub_checks::same_allocation(other.cast::<T>(), self.as_ptr())
+                    || count.checked_mul(mem::size_of::<T>()).is_some_and(|bytes| {
+                        other.cast::<T>().addr().abs_diff(self.as_ptr().wrapping_add(self.len()).addr()) >= bytes
+                    })))
+    })]
+    #[cfg_attr(kani, kani::modifies(
+        &raw mut self.len,
+        ptr::slice_from_raw_parts(self.as_ptr().wrapping_add(self.len()), other.len())
+    ))]
+    #[ensures(|_| self.len() == old(self.len()) + other.len())]
+    #[ensures(|_| self.capacity() == old(self.capacity()) && self.as_ptr() == old(self.as_ptr()))]
     unsafe fn append_elements_unreserved(&mut self, other: *const [T]) {
         let count = other.len();
         let len = self.len();
@@ -3677,8 +3572,8 @@ impl<T, A: Allocator> Vec<T, A> {
             && result.1.len() == old(self.capacity()) - old(self.len())
     })]
     #[ensures(|result| {
-            core::ptr::from_ref(&*result.2) == old(core::ptr::addr_of!(self.len))
-        })] // RQ-1
+        core::ptr::from_ref(&*result.2) == old(core::ptr::addr_of!(self.len))
+    })]
     #[ensures(|result| {
         result.0.as_ptr() == old(self.as_ptr())
             && result.1.as_ptr()
@@ -5095,1691 +4990,2201 @@ const impl<T: [const] Destruct, A: [const] Allocator + [const] Destruct, const N
 
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
-mod kani_vec_harness_helpers {
+mod verify {
     use core::alloc::Layout;
-    use core::iter::{self, FusedIterator};
-    use core::{mem, ptr};
+    use core::cell::Cell;
+    use core::num::NonZero;
 
     use super::*;
+    use crate::alloc::AllocError;
 
-    // This is a bound of CBMC's object model, not a logical Vec length bound.
-    pub(super) const MAX_ALLOCATION_BYTES: usize = 1 << 48;
+    // Leave room in CBMC's signed pointer offsets for allocator growth.
+    const MODEL_BYTES: usize = 1 << 47;
 
-    pub(super) trait Shape: kani::Arbitrary {
-        // The fill byte is used only for pre-existing opaque values.  It must
-        // be a valid repeated representation for each shape below.
-        fn fill_byte() -> u8 {
-            kani::any()
+    unsafe extern "C" {
+        fn __CPROVER_array_set(dst: *mut u8, value: u8);
+    }
+
+    trait Shape: Sized {
+        fn with_marker(marker: u8) -> Self;
+        fn has_marker(&self, marker: u8) -> bool;
+
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe { slot.write(Self::with_marker(marker)) };
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            unsafe { slot.cast::<MaybeUninit<Self>>().write(MaybeUninit::uninit()) };
         }
     }
 
-    impl Shape for () {}
-    impl Shape for u8 {}
-    impl Shape for u64 {}
-    impl<T: Shape, const N: usize> Shape for [T; N] {
-        fn fill_byte() -> u8 {
-            T::fill_byte()
+    impl Shape for u8 {
+        fn with_marker(marker: u8) -> Self {
+            marker
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            *self == marker
         }
     }
 
-    impl Shape for bool {
-        fn fill_byte() -> u8 {
-            kani::any_where(|value: &u8| *value <= 1)
+    impl Shape for u32 {
+        fn with_marker(marker: u8) -> Self {
+            u32::from(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            *self == u32::from(marker)
         }
     }
 
-    /// Cloneable but non-`Copy` element used to force the default
-    /// `ExtendFromWithinSpec` implementation instead of the `TrivialClone`
-    /// specialization.
-    #[derive(Clone, kani::Arbitrary)]
-    #[repr(transparent)]
-    pub(super) struct CloneOnly(u8);
+    impl Shape for NonZero<u8> {
+        fn with_marker(marker: u8) -> Self {
+            NonZero::new(marker).unwrap()
+        }
 
-    impl Shape for CloneOnly {}
-
-    /// `needs_drop` and non-`Copy` representative element.
-    /// Its destructor is intentionally side-effect free: the main purpose of this
-    /// shape is to exercise ownership-sensitive and drop-bearing code generation,
-    /// not to count destructor invocations. Exact slice-drop behavior is checked
-    /// separately by bounded supplementary harnesses.
-    #[derive(Clone, kani::Arbitrary)]
-    #[repr(transparent)]
-    pub(super) struct WithDrop(u8);
-
-    impl Drop for WithDrop {
-        fn drop(&mut self) {}
+        fn has_marker(&self, marker: u8) -> bool {
+            self.get() == marker
+        }
     }
 
-    impl Shape for WithDrop {}
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    struct PaddedNiche {
+        niche: NonZero<u8>,
+        value: u32,
+    }
 
-    /// Finish a primary harness without introducing an unrelated symbolic-length
-    /// slice-drop loop.
-    /// For ordinary shapes the Vec is dropped normally. For `needs_drop` shapes,
-    /// the primary proof is concerned with the target operation itself; Vec's
-    /// compiler-generated slice drop glue is covered separately in `bounded_evidence`.
-    pub(super) fn finish<T>(vec: Vec<T>) {
+    impl Shape for PaddedNiche {
+        fn with_marker(marker: u8) -> Self {
+            Self { niche: NonZero::new(1).unwrap(), value: marker.into() }
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.niche.get() == 1 && self.value == u32::from(marker)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct NonPow2([u8; 3]);
+
+    impl Shape for NonPow2 {
+        fn with_marker(marker: u8) -> Self {
+            Self([marker, 1, 1])
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == [marker, 1, 1]
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(align(16))]
+    struct OverAligned(u8);
+
+    impl Shape for OverAligned {
+        fn with_marker(marker: u8) -> Self {
+            Self(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == marker
+        }
+    }
+
+    #[repr(align(2048))]
+    #[derive(Clone, Copy)]
+    struct LargeElem(u8);
+
+    const _: () = {
+        assert!(mem::size_of::<LargeElem>() == 2048);
+        assert!(mem::align_of::<LargeElem>() == 2048);
+    };
+
+    impl Shape for LargeElem {
+        fn with_marker(marker: u8) -> Self {
+            Self(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == marker
+        }
+
+        // Only the field determines initialization. A typed write would make CBMC model the
+        // other 2,047 bytes as a symbolic update, even though they are padding.
+        unsafe fn write_marker(slot: *mut Self, marker: u8) {
+            unsafe { (&raw mut (*slot).0).write(marker) };
+        }
+
+        unsafe fn write_uninit(slot: *mut Self) {
+            let field = unsafe { &raw mut (*slot).0 };
+            unsafe { field.cast::<MaybeUninit<u8>>().write(MaybeUninit::uninit()) };
+        }
+    }
+
+    impl Shape for () {
+        fn with_marker(_: u8) -> Self {}
+
+        fn has_marker(&self, _: u8) -> bool {
+            true
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    #[repr(align(16))]
+    struct AlignedZst;
+
+    impl Shape for AlignedZst {
+        fn with_marker(_: u8) -> Self {
+            Self
+        }
+
+        fn has_marker(&self, _: u8) -> bool {
+            true
+        }
+    }
+
+    // Contract instrumentation can start these counters at arbitrary values.
+    // Record changes with wrapping arithmetic so the initial value can be any usize.
+    static mut ELEMENT_DROPS: usize = 41;
+    static mut ALLOCATOR_DROPS: usize = 73;
+    static mut DEALLOCATIONS: usize = 101;
+    static mut DEALLOCATED_BYTES: usize = 127;
+    static mut DROPPED_TAG: u32 = 137;
+
+    struct DropTracker(u8);
+
+    impl Clone for DropTracker {
+        fn clone(&self) -> Self {
+            Self(self.0)
+        }
+    }
+
+    impl Drop for DropTracker {
+        fn drop(&mut self) {
+            // Each harness runs alone and never shares the counters with another thread.
+            unsafe { ELEMENT_DROPS = ELEMENT_DROPS.wrapping_add(1) };
+        }
+    }
+
+    impl Shape for DropTracker {
+        fn with_marker(marker: u8) -> Self {
+            Self(marker)
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.0 == marker
+        }
+    }
+
+    fn drops() -> usize {
+        unsafe { ELEMENT_DROPS }
+    }
+
+    fn note_deallocation(layout: Layout) {
+        unsafe {
+            DEALLOCATIONS = DEALLOCATIONS.wrapping_add(1);
+            DEALLOCATED_BYTES = layout.size();
+        }
+    }
+
+    struct DropAlloc(u32);
+
+    unsafe impl Allocator for DropAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            Global.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, memory: NonNull<u8>, layout: Layout) {
+            note_deallocation(layout);
+            unsafe { Global.deallocate(memory, layout) };
+        }
+    }
+
+    impl Drop for DropAlloc {
+        fn drop(&mut self) {
+            unsafe {
+                ALLOCATOR_DROPS = ALLOCATOR_DROPS.wrapping_add(1);
+                DROPPED_TAG = self.0;
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct Block {
+        ptr: NonNull<u8>,
+        requested: Layout,
+        actual: Layout,
+    }
+
+    // This allocator can own one nonempty block per instance.
+    #[derive(Default)]
+    struct OverAlloc(Cell<Option<Block>>);
+
+    impl OverAlloc {
+        fn with_padding(layout: Layout) -> Result<Layout, AllocError> {
+            let size = layout.size().checked_add(layout.align()).ok_or(AllocError)?;
+            Layout::from_size_align(size, layout.align()).map_err(|_| AllocError)
+        }
+
+        fn fitting(&self, ptr: NonNull<u8>, layout: Layout) -> Block {
+            let block = self.0.get().unwrap();
+            assert_eq!(block.ptr, ptr);
+            assert_eq!(block.requested.align(), layout.align());
+            assert!(block.requested.size() <= layout.size());
+            assert!(layout.size() <= block.actual.size());
+            block
+        }
+    }
+
+    unsafe impl Allocator for OverAlloc {
+        fn allocate(&self, requested: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            if requested.size() == 0 {
+                return Global.allocate(requested);
+            }
+            if self.0.get().is_some() {
+                return Err(AllocError);
+            }
+            let actual = Self::with_padding(requested)?;
+            let memory = Global.allocate(actual)?;
+            self.0.set(Some(Block { ptr: memory.cast(), requested, actual }));
+            Ok(memory)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            if layout.size() > 0 {
+                let block = self.fitting(ptr, layout);
+                self.0.set(None);
+                note_deallocation(layout);
+                unsafe { Global.deallocate(ptr, block.actual) };
+            }
+        }
+
+        unsafe fn shrink(
+            &self,
+            ptr: NonNull<u8>,
+            old: Layout,
+            requested: Layout,
+        ) -> Result<NonNull<[u8]>, AllocError> {
+            if old.size() == 0 {
+                return self.allocate(requested);
+            }
+            let block = self.fitting(ptr, old);
+            if requested.size() == 0 {
+                unsafe { self.deallocate(ptr, old) };
+                return Global.allocate(requested);
+            }
+            let excess = Self::with_padding(requested)?.size();
+            let size = cmp::min(excess, block.actual.size());
+            let actual =
+                Layout::from_size_align(size, requested.align()).map_err(|_| AllocError)?;
+            let memory = unsafe { Global.shrink(ptr, block.actual, actual)? };
+            self.0.set(Some(Block { ptr: memory.cast(), requested, actual }));
+            Ok(memory)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct Marker {
+        index: usize,
+        value: u8,
+    }
+
+    fn symbolic_marker() -> u8 {
+        kani::any_where(|value| *value >= 2)
+    }
+
+    fn slot(len: usize) -> usize {
+        kani::any_where(|index| *index < len || (len == 0 && *index == 0))
+    }
+
+    fn capacity_limit<T>() -> usize {
+        if T::IS_ZST { usize::MAX } else { MODEL_BYTES / mem::size_of::<T>() }
+    }
+
+    fn symbolic_capacity<T>() -> usize {
+        kani::any_where(|cap| *cap <= capacity_limit::<T>())
+    }
+
+    // Keep CBMC's cover traces small while checking safety across the full model.
+    fn small_witness<T>(cap: usize) -> bool {
+        T::IS_ZST || cap <= 4 || (cap <= 256 && cap * mem::size_of::<T>() <= 4096)
+    }
+
+    fn allocated_parts<T: Shape, A: Allocator>(
+        alloc: &A,
+        cap: usize,
+        len: usize,
+    ) -> (NonNull<T>, Option<Marker>) {
+        let storage: NonNull<T> = if T::IS_ZST || cap == 0 {
+            NonNull::dangling()
+        } else {
+            let layout = Layout::array::<T>(cap).unwrap();
+            alloc.allocate(layout).unwrap().cast()
+        };
+        // The all-1 representation is valid for every element shape used here.
+        // Initialize the model allocation in one operation, then make a symbolic spare slot uninitialized.
+        unsafe {
+            let ptr = storage.as_ptr();
+            if !T::IS_ZST && len > 0 {
+                __CPROVER_array_set(ptr.cast::<u8>(), 1);
+            }
+            if !T::IS_ZST && len < cap {
+                let spare = len + slot(cap - len);
+                T::write_uninit(ptr.add(spare));
+            }
+            let marker = if len > 0 {
+                let marker = Marker { index: slot(len), value: symbolic_marker() };
+                T::write_marker(ptr.add(marker.index), marker.value);
+                Some(marker)
+            } else {
+                None
+            };
+            (storage, marker)
+        }
+    }
+
+    fn vector<T: Shape, A: Allocator>(
+        alloc: A,
+        cap: usize,
+        len: usize,
+    ) -> (Vec<T, A>, Option<Marker>) {
+        let (ptr, marker) = allocated_parts(&alloc, cap, len);
+        // The constructed buffer and initialized prefix have independent symbolic lengths.
+        let buf = unsafe { RawVec::from_nonnull_in(ptr, cap, alloc) };
+        (Vec { buf, len }, marker)
+    }
+
+    fn arbitrary_vec<T: Shape, A: Allocator>(alloc: A) -> (Vec<T, A>, Option<Marker>) {
+        let cap = symbolic_capacity::<T>();
+        let len = kani::any_where(|len| *len <= cap);
+        vector(alloc, cap, len)
+    }
+
+    fn assert_parts<T, A: Allocator>(vec: &Vec<T, A>, ptr: *const T, len: usize, cap: usize) {
+        assert_eq!(vec.as_ptr(), ptr);
+        assert_eq!(vec.len(), len);
+        assert_eq!(vec.capacity(), if T::IS_ZST { usize::MAX } else { cap });
+    }
+
+    fn check_marker<T: Shape>(items: &[T], marker: Option<Marker>) {
+        if let Some(Marker { index, value }) = marker {
+            assert!(items[index].has_marker(value));
+        }
+    }
+
+    fn free_parts<T, A: Allocator>(ptr: NonNull<T>, cap: usize, alloc: &A) {
+        if cap > 0 && !T::IS_ZST {
+            unsafe { alloc.deallocate(ptr.cast(), Layout::array::<T>(cap).unwrap()) };
+        }
+    }
+
+    fn finish<T, A: Allocator>(vec: Vec<T, A>) {
+        // Drop of an arbitrary-length slice of drop-bearing values is proved by VeriFast.
         if mem::needs_drop::<T>() {
-            mem::forget(vec);
+            let (ptr, _, cap, alloc) = vec.into_parts_with_allocator();
+            free_parts(ptr, cap, &alloc);
         } else {
             drop(vec);
         }
     }
 
-    // A symbolic exact-size iterator used by both general and TrustedLen
-    // extension proofs.  Its remaining count is unconstrained except by the
-    // allocation/layout assumptions of the caller.
-    pub(super) struct AnyIter<T> {
-        remaining: usize,
-        marker: PhantomData<T>,
+    fn finish_global<T>(vec: Vec<T>) {
+        finish(vec);
     }
 
-    impl<T> AnyIter<T> {
-        pub(super) fn new(remaining: usize) -> Self {
-            Self { remaining, marker: PhantomData }
+    fn finish_drop_alloc<T>(vec: Vec<T, DropAlloc>) {
+        let expected_bytes = vec.capacity() * mem::size_of::<T>();
+        let expected_tag = vec.allocator().0;
+        let (before_drops, before_deallocations) = unsafe { (ALLOCATOR_DROPS, DEALLOCATIONS) };
+        finish(vec);
+        unsafe {
+            assert_eq!(ALLOCATOR_DROPS, before_drops.wrapping_add(1));
+            assert_eq!(DROPPED_TAG, expected_tag);
+            assert_eq!(
+                DEALLOCATIONS,
+                before_deallocations.wrapping_add(usize::from(expected_bytes > 0))
+            );
+            if expected_bytes > 0 {
+                assert_eq!(DEALLOCATED_BYTES, expected_bytes);
+            }
         }
     }
 
-    impl<T: kani::Arbitrary> Iterator for AnyIter<T> {
-        type Item = T;
-
-        fn next(&mut self) -> Option<Self::Item> {
-            if self.remaining == 0 {
-                None
-            } else {
-                self.remaining -= 1;
-                Some(kani::any())
+    fn finish_over_alloc<T>(vec: Vec<T, OverAlloc>) {
+        let expected_bytes = vec.capacity() * mem::size_of::<T>();
+        let before = unsafe { DEALLOCATIONS };
+        if expected_bytes > 0 {
+            let block = vec.allocator().0.get().unwrap();
+            assert!(block.actual.size() > block.requested.size());
+            assert!(expected_bytes <= block.actual.size());
+        }
+        finish(vec);
+        unsafe {
+            assert_eq!(DEALLOCATIONS, before.wrapping_add(usize::from(expected_bytes > 0)));
+            if expected_bytes > 0 {
+                assert_eq!(DEALLOCATED_BYTES, expected_bytes);
             }
+        }
+    }
+
+    macro_rules! construct {
+        (from_raw_parts, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_raw_parts($ptr.as_ptr(), $len, $cap)
+        };
+        (from_parts, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_parts($ptr, $len, $cap)
+        };
+        (from_raw_parts_in, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_raw_parts_in($ptr.as_ptr(), $len, $cap, $alloc)
+        };
+        (from_parts_in, $ptr:expr, $len:expr, $cap:expr, $alloc:expr) => {
+            Vec::from_parts_in($ptr, $len, $cap, $alloc)
+        };
+    }
+
+    macro_rules! constructor_proof {
+        ($name:ident, $method:ident, $ty:ty, $allocator:ty, $alloc:expr, $finish:ident) => {
+            #[kani::proof_for_contract(Vec::<$ty, $allocator>::$method)]
+            fn $name() {
+                let alloc = $alloc;
+                let cap = symbolic_capacity::<$ty>();
+                let len = kani::any_where(|len| *len <= cap);
+                let (ptr, marker) = allocated_parts::<$ty, _>(&alloc, cap, len);
+
+                kani::cover(
+                    small_witness::<$ty>(cap) && (len == 0 && cap > 0),
+                    "empty value with reserved slots",
+                );
+                kani::cover(
+                    small_witness::<$ty>(cap) && (len > 0 && len == cap),
+                    "initialized through supplied capacity",
+                );
+                kani::cover(
+                    small_witness::<$ty>(cap) && (len > 0 && len < cap),
+                    "initialized prefix followed by spare slots",
+                );
+
+                let before = drops();
+                let vec = unsafe { construct!($method, ptr, len, cap, alloc) };
+                assert_parts(&vec, ptr.as_ptr(), len, cap);
+                check_marker(vec.as_slice(), marker);
+                assert_eq!(drops(), before);
+                $finish(vec);
+            }
+        };
+    }
+
+    constructor_proof!(
+        verify_vec_from_raw_parts_u8,
+        from_raw_parts,
+        u8,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_raw_parts_niche,
+        from_raw_parts,
+        NonZero<u8>,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_raw_parts_aligned,
+        from_raw_parts,
+        OverAligned,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(verify_vec_from_parts_u32, from_parts, u32, Global, Global, finish_global);
+    constructor_proof!(
+        verify_vec_from_parts_large,
+        from_parts,
+        LargeElem,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(verify_vec_from_parts_unit, from_parts, (), Global, Global, finish_global);
+    constructor_proof!(
+        verify_vec_from_raw_parts_in_padded,
+        from_raw_parts_in,
+        PaddedNiche,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_raw_parts_in_fitting,
+        from_raw_parts_in,
+        u8,
+        OverAlloc,
+        OverAlloc::default(),
+        finish_over_alloc
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_non_pow2,
+        from_parts_in,
+        NonPow2,
+        Global,
+        Global,
+        finish_global
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_aligned_zst,
+        from_parts_in,
+        AlignedZst,
+        DropAlloc,
+        DropAlloc(kani::any()),
+        finish_drop_alloc
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_drop_tracker,
+        from_parts_in,
+        DropTracker,
+        DropAlloc,
+        DropAlloc(kani::any()),
+        finish_drop_alloc
+    );
+    constructor_proof!(
+        verify_vec_from_parts_in_fitting,
+        from_parts_in,
+        OverAligned,
+        OverAlloc,
+        OverAlloc::default(),
+        finish_over_alloc
+    );
+
+    #[kani::proof_for_contract(Vec::<u32>::set_len)]
+    fn verify_vec_set_len_initialized() {
+        let cap = symbolic_capacity::<u32>();
+        let initialized = kani::any_where(|n| *n <= cap);
+        let (mut vec, marker) = vector::<u32, _>(Global, cap, initialized);
+        let old_len = kani::any_where(|n| *n <= initialized);
+        let new_len = kani::any_where(|n| *n <= initialized);
+        vec.len = old_len;
+        let ptr = vec.as_ptr();
+        kani::cover(
+            small_witness::<u32>(cap) && new_len > old_len,
+            "expose a previously initialized suffix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && new_len < old_len,
+            "shorten the initialized prefix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (new_len == old_len && new_len > 0),
+            "retain a nonempty prefix",
+        );
+        unsafe { vec.set_len(new_len) };
+        assert_parts(&vec, ptr, new_len, cap);
+        check_marker(&vec, marker.filter(|m| m.index < new_len));
+    }
+
+    #[kani::proof_for_contract(Vec::<NonPow2>::split_at_spare_mut_with_len)]
+    fn verify_vec_split_at_spare_mut_with_len_parts() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let len_ptr = &raw const vec.len;
+
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len == 0 && cap > 0),
+            "all reserved storage is spare",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len > 0 && cap == len),
+            "the initialized slice reaches the allocation end",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (0 < len && len < cap),
+            "the two slices meet inside the allocation",
+        );
+
+        let (prefix, spare, length) = unsafe { vec.split_at_spare_mut_with_len() };
+        assert_eq!(&raw const *length, len_ptr);
+        assert_eq!(*length, len);
+        assert_eq!(prefix.as_ptr(), ptr);
+        assert_eq!(prefix.len(), len);
+        assert_eq!(spare.as_ptr(), ptr.wrapping_add(len).cast());
+        assert_eq!(spare.len(), cap - len);
+        check_marker(prefix, marker);
+    }
+
+    fn check_reserve_size<T>(len: usize, additional: usize) {
+        let limit = capacity_limit::<T>();
+        kani::assume(additional <= limit - len);
+    }
+
+    fn append_proof<const RESERVE: bool>(call: impl FnOnce(&mut Vec<u8>, &Vec<u8>)) {
+        let (mut dst, old_marker) = arbitrary_vec::<u8, _>(Global);
+        let (mut src, new_marker) = arbitrary_vec::<u8, _>(Global);
+        let (ptr, len, cap) = (dst.as_ptr(), dst.len(), dst.capacity());
+        let (count, source_cap) = (src.len(), src.capacity());
+        if RESERVE {
+            check_reserve_size::<u8>(len, count);
+        } else {
+            kani::assume(count <= cap - len);
+        }
+        kani::cover(
+            small_witness::<u8>(cap) && small_witness::<u8>(source_cap) && count == 0,
+            "empty source",
+        );
+        kani::cover(
+            small_witness::<u8>(cap)
+                && small_witness::<u8>(source_cap)
+                && (count > 0 && count <= cap - len),
+            "copy fits the original allocation",
+        );
+
+        call(&mut dst, &src);
+        assert_eq!(dst.len(), len + count);
+        assert!(dst.capacity() >= dst.len());
+        if count <= cap - len {
+            assert_parts(&dst, ptr, len + count, cap);
+        }
+        check_marker(&dst[..len], old_marker);
+        check_marker(&dst[len..], new_marker);
+        src.len = 0;
+    }
+
+    #[kani::proof]
+    fn verify_vec_append_elements_copy() {
+        append_proof::<true>(|dst, src| {
+            let cap = dst.capacity();
+            kani::cover(
+                small_witness::<u8>(cap)
+                    && small_witness::<u8>(src.capacity())
+                    && (src.len() > cap - dst.len() && cap > 0),
+                "nonempty allocation must grow",
+            );
+            unsafe { dst.append_elements(src.as_slice()) };
+        });
+    }
+
+    #[kani::proof_for_contract(Vec::<u8>::append_elements_unreserved)]
+    fn verify_vec_append_elements_unreserved_copy() {
+        append_proof::<false>(|dst, src| unsafe { dst.append_elements_unreserved(src.as_slice()) });
+    }
+
+    const OBSERVATION_OFF: *mut usize = ptr::without_provenance_mut(0x151);
+    const OBSERVATION_ARMED: *mut usize = ptr::without_provenance_mut(0x253);
+    static mut OBSERVED_LEN: *mut usize = OBSERVATION_OFF;
+    static mut EXTENSION_WITNESS: usize = usize::MAX;
+
+    pub(super) fn observe_set_len_on_drop(len: &mut usize) {
+        unsafe {
+            if OBSERVED_LEN == OBSERVATION_ARMED {
+                OBSERVED_LEN = ptr::from_mut(len);
+            }
+        }
+    }
+
+    // Capture the frame address without advancing the guard's length.
+    pub(super) fn observe_guard(guard: &mut SetLenOnDrop<'_>) -> *mut usize {
+        unsafe { OBSERVED_LEN = OBSERVATION_ARMED };
+        guard.increment_len(0);
+        let len = unsafe { OBSERVED_LEN };
+        assert_ne!(len, OBSERVATION_ARMED);
+        unsafe { OBSERVED_LEN = OBSERVATION_OFF };
+        len
+    }
+
+    pub(super) fn extension_witness() -> usize {
+        unsafe { EXTENSION_WITNESS }
+    }
+
+    trait ObserveClone: Sized {
+        unsafe fn matches(ptr: *const Self, item: &Self) -> bool;
+    }
+
+    impl<T> ObserveClone for T {
+        default unsafe fn matches(_: *const T, _: &T) -> bool {
+            true
+        }
+    }
+
+    impl ObserveClone for u8 {
+        unsafe fn matches(ptr: *const u8, item: &u8) -> bool {
+            unsafe { *ptr == *item }
+        }
+    }
+
+    impl ObserveClone for DropTracker {
+        unsafe fn matches(ptr: *const DropTracker, item: &DropTracker) -> bool {
+            unsafe { (*ptr).0 == item.0 }
+        }
+    }
+
+    pub(super) unsafe fn matches_extension<T>(ptr: *const T, item: &T) -> bool {
+        unsafe { T::matches(ptr, item) }
+    }
+
+    fn extend_with_proof<T: Shape + Clone, const RESERVE: bool>(
+        extend: impl FnOnce(&mut Vec<T>, usize, T),
+    ) {
+        let (mut vec, marker) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let count = if RESERVE {
+            let count = kani::any();
+            check_reserve_size::<T>(len, count);
+            count
+        } else {
+            kani::any_where(|count| *count <= cap - len)
+        };
+        let inserted = symbolic_marker();
+        let index = slot(count);
+        unsafe { EXTENSION_WITNESS = index };
+        let before = drops();
+
+        kani::cover(small_witness::<T>(cap) && count == 0, "consume the argument without writing");
+        kani::cover(small_witness::<T>(cap) && count == 1, "write a single element");
+        kani::cover(small_witness::<T>(cap) && count > 1, "take the loop back edge");
+
+        extend(&mut vec, count, T::with_marker(inserted));
+        assert_eq!(vec.len(), len + count);
+        assert!(vec.capacity() >= vec.len());
+        if count <= cap - len {
+            assert_parts(&vec, ptr, len + count, cap);
+        }
+        assert_eq!(drops(), before.wrapping_add(usize::from(mem::needs_drop::<T>() && count == 0)));
+        check_marker(&vec[..len], marker);
+        if count > 0 {
+            assert!(vec[len + index].has_marker(inserted));
+        }
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_with_trivial_clone() {
+        extend_with_proof::<u8, true>(|vec, count, value| {
+            let cap = vec.capacity();
+            kani::cover(
+                small_witness::<u8>(cap) && count > cap - vec.len(),
+                "reserve additional capacity before extending",
+            );
+            vec.extend_with(count, value);
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_spec_extend_with_drop_tracker() {
+        extend_with_proof::<DropTracker, false>(
+            <Vec<DropTracker> as spec_extend_with::SpecExtendWith<DropTracker>>::spec_extend_with,
+        );
+    }
+
+    fn disassemble<T: Shape, A: Allocator>(
+        alloc: A,
+        take: impl FnOnce(Vec<T, A>) -> (NonNull<T>, usize, usize, A),
+        release: impl FnOnce(NonNull<T>, usize, A),
+    ) {
+        let (vec, marker) = arbitrary_vec::<T, _>(alloc);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(
+            small_witness::<T>(cap) && (len == 0 && cap > 0),
+            "transfer an allocation without elements",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (len > 0 && len == cap),
+            "transfer a full allocation",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < len && len < cap),
+            "transfer elements and spare capacity",
+        );
+
+        let (returned_ptr, returned_len, returned_cap, alloc) = take(vec);
+        assert_eq!(returned_ptr.as_ptr().cast_const(), ptr);
+        assert_eq!(returned_len, len);
+        assert_eq!(returned_cap, cap);
+        check_marker(unsafe { slice::from_raw_parts(returned_ptr.as_ptr(), len) }, marker);
+        assert_eq!(drops(), before);
+        release(returned_ptr, cap, alloc);
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_raw_parts_global() {
+        disassemble::<u8, _>(
+            Global,
+            |vec| {
+                let (ptr, len, cap) = vec.into_raw_parts();
+                (NonNull::new(ptr).unwrap(), len, cap, Global)
+            },
+            |ptr, cap, alloc| free_parts(ptr, cap, &alloc),
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_parts_over_aligned() {
+        disassemble::<OverAligned, _>(
+            Global,
+            |vec| {
+                let (ptr, len, cap) = vec.into_parts();
+                (ptr, len, cap, Global)
+            },
+            |ptr, cap, alloc| free_parts(ptr, cap, &alloc),
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_raw_parts_with_allocator_owned() {
+        let tag = kani::any();
+        let before = unsafe { ALLOCATOR_DROPS };
+        disassemble::<DropTracker, _>(
+            DropAlloc(tag),
+            |vec| {
+                let (ptr, len, cap, alloc) = vec.into_raw_parts_with_allocator();
+                (NonNull::new(ptr).unwrap(), len, cap, alloc)
+            },
+            |ptr, cap, alloc| {
+                assert_eq!(alloc.0, tag);
+                assert_eq!(unsafe { ALLOCATOR_DROPS }, before);
+                free_parts(ptr, cap, &alloc);
+                drop(alloc);
+                assert_eq!(unsafe { ALLOCATOR_DROPS }, before.wrapping_add(1));
+                assert_eq!(unsafe { DROPPED_TAG }, tag);
+            },
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_parts_with_allocator_fitting() {
+        disassemble::<NonPow2, _>(
+            OverAlloc::default(),
+            Vec::into_parts_with_allocator,
+            |ptr, cap, alloc| {
+                let before = unsafe { DEALLOCATIONS };
+                free_parts(ptr, cap, &alloc);
+                assert_eq!(unsafe { DEALLOCATIONS }, before.wrapping_add(usize::from(cap > 0)));
+                if cap > 0 {
+                    assert_eq!(unsafe { DEALLOCATED_BYTES }, cap * mem::size_of::<NonPow2>());
+                }
+                assert!(alloc.0.get().is_none());
+            },
+        );
+    }
+
+    #[kani::proof]
+    fn verify_vec_split_at_spare_mut_and_spare_capacity_mut() {
+        let (mut vec, marker) = arbitrary_vec::<PaddedNiche, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let new_marker = symbolic_marker();
+        let fill = slot(cap - len);
+
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (len > 0 && cap == len),
+            "initialized storage with no spare slots",
+        );
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (len == 0 && cap > 0),
+            "spare storage with no initialized values",
+        );
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (0 < len && len < cap),
+            "both views are nonempty",
+        );
+
+        let (prefix, spare) = vec.split_at_spare_mut();
+        assert_eq!(prefix.as_ptr(), ptr);
+        assert_eq!(prefix.len(), len);
+        check_marker(prefix, marker);
+        assert_eq!(spare.as_ptr(), ptr.wrapping_add(len).cast());
+        assert_eq!(spare.len(), cap - len);
+        if fill < spare.len() {
+            spare[fill].write(PaddedNiche::with_marker(new_marker));
+        }
+
+        let spare = vec.spare_capacity_mut();
+        assert_eq!(spare.as_ptr(), ptr.wrapping_add(len).cast());
+        assert_eq!(spare.len(), cap - len);
+        if fill < spare.len() {
+            assert!(unsafe { spare[fill].assume_init_ref() }.has_marker(new_marker));
+        }
+        assert_parts(&vec, ptr, len, cap);
+        check_marker(&vec, marker);
+    }
+
+    #[kani::proof]
+    fn verify_vec_as_slice_as_mut_slice_and_deref() {
+        let (mut vec, marker) = arbitrary_vec::<PaddedNiche, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let replacement = symbolic_marker();
+
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (len == 0 && cap > 0),
+            "reserved vector exposes an empty slice",
+        );
+        kani::cover(
+            small_witness::<PaddedNiche>(cap) && (0 < len && len < cap),
+            "slice stops before uninitialized spare slots",
+        );
+
+        let read = vec.as_slice();
+        assert_eq!(read.as_ptr(), ptr);
+        assert_eq!(read.len(), len);
+        let deref = ops::Deref::deref(&vec);
+        assert_eq!(deref.as_ptr(), ptr);
+        check_marker(deref, marker);
+
+        let write = vec.as_mut_slice();
+        assert_eq!(write.as_mut_ptr().cast_const(), ptr);
+        assert_eq!(write.len(), len);
+        if let Some(marker) = marker {
+            write[marker.index] = PaddedNiche::with_marker(replacement);
+            let deref_mut = ops::DerefMut::deref_mut(&mut vec);
+            assert_eq!(deref_mut.as_ptr(), ptr);
+            assert_eq!(deref_mut.len(), len);
+            assert!(deref_mut[marker.index].has_marker(replacement));
+            deref_mut[marker.index] = PaddedNiche::with_marker(marker.value);
+        }
+        assert_parts(&vec, ptr, len, cap);
+        check_marker(&vec, marker);
+    }
+
+    #[kani::proof]
+    fn verify_vec_as_ptr_and_as_mut_ptr() {
+        let (mut vec, marker) = arbitrary_vec::<OverAligned, _>(Global);
+        let (len, cap) = (vec.len(), vec.capacity());
+        let shared = vec.as_ptr();
+        let unique = vec.as_mut_ptr();
+
+        kani::cover(small_witness::<OverAligned>(cap) && cap == 0, "aligned dangling pointer");
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (0 < len && len < cap),
+            "pointer to initialized data with spare capacity",
+        );
+
+        assert_eq!(unique.cast_const(), shared);
+        assert!(!shared.is_null() && shared.is_aligned());
+        if let Some(marker) = marker {
+            assert!(unsafe { &*shared.add(marker.index) }.has_marker(marker.value));
+            let replacement = symbolic_marker();
+            unsafe { unique.add(marker.index).write(OverAligned::with_marker(replacement)) };
+            assert!(vec[marker.index].has_marker(replacement));
+        }
+        assert_parts(&vec, shared, len, cap);
+    }
+
+    #[kani::proof]
+    fn verify_vec_leak_retains_elements() {
+        let (vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == 0 && cap > 0),
+            "leak an empty allocated vector",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (0 < len && len < cap),
+            "leak leaves spare storage outside the slice",
+        );
+
+        let leaked = Vec::leak(vec);
+        assert_eq!(leaked.as_ptr(), ptr);
+        assert_eq!(leaked.len(), len);
+        assert_eq!(drops(), before);
+        check_marker(leaked, marker);
+
+        // Reclaim the harness allocation after checking the leaking API.
+        free_parts(NonNull::new(leaked.as_mut_ptr()).unwrap(), cap, &Global);
+    }
+
+    fn owned_iteration<T: Shape>() {
+        let (vec, marker) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        if T::IS_ZST {
+            // CBMC --object-bits 12 leaves 52 offset bits. Leave room for the
+            // aligned dangling address when adding the length to it.
+            kani::assume(len <= (1 << 51) - mem::align_of::<T>());
+        }
+        kani::cover(small_witness::<T>(cap) && len == 0, "empty owning iterator");
+        kani::cover(small_witness::<T>(cap) && len > 1, "own more than one value");
+
+        let mut iter = IntoIterator::into_iter(vec);
+        assert_eq!(iter.as_slice().as_ptr(), ptr);
+        assert_eq!(iter.len(), len);
+        if let Some(marker) = marker {
+            let item = iter.nth(marker.index).unwrap();
+            assert!(item.has_marker(marker.value));
+            assert_eq!(iter.len(), len - marker.index - 1);
+        } else {
+            assert!(iter.next().is_none());
+        }
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_owned() {
+        owned_iteration::<u32>();
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_owned_aligned_zst() {
+        owned_iteration::<AlignedZst>();
+    }
+
+    #[kani::proof_for_contract(<IntoIter<u32> as core::iter::Iterator>::__iterator_get_unchecked)]
+    fn verify_vec_into_iter_get_unchecked() {
+        let cap = symbolic_capacity::<u32>();
+        let len = kani::any_where(|len| 0 < *len && *len <= cap);
+        let (vec, marker) = vector::<u32, _>(Global, cap, len);
+        let Marker { index, value } = marker.unwrap();
+        let mut iter = vec.into_iter();
+        kani::cover(small_witness::<u32>(cap) && index == 0, "read the first item");
+        kani::cover(small_witness::<u32>(cap) && index > 0, "read a later item");
+
+        let item = unsafe { iter.__iterator_get_unchecked(index) };
+        assert!(item.has_marker(value));
+        assert_eq!(iter.len(), len);
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_iter_shared_and_mutable() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len == 0 && cap > 0),
+            "borrow an empty reserved vector",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && len > 1,
+            "borrow a vector with multiple elements",
+        );
+
+        let mut shared = IntoIterator::into_iter(&vec);
+        assert_eq!(shared.as_slice().as_ptr(), ptr);
+        assert_eq!(shared.len(), len);
+        if let Some(marker) = marker {
+            assert!(shared.nth(marker.index).unwrap().has_marker(marker.value));
+        } else {
+            assert!(shared.next().is_none());
+        }
+
+        let mut exclusive = IntoIterator::into_iter(&mut vec);
+        assert_eq!(exclusive.as_slice().as_ptr(), ptr);
+        assert_eq!(exclusive.len(), len);
+        if let Some(marker) = marker {
+            let replacement = symbolic_marker();
+            *exclusive.nth(marker.index).unwrap() = NonPow2::with_marker(replacement);
+            assert!(vec[marker.index].has_marker(replacement));
+        } else {
+            assert!(exclusive.next().is_none());
+        }
+        assert_parts(&vec, ptr, len, cap);
+    }
+
+    #[kani::proof]
+    fn verify_vec_pop_moves_without_dropping() {
+        let (mut vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == 0 && cap > 0),
+            "pop from empty allocated storage",
+        );
+        kani::cover(small_witness::<DropTracker>(cap) && len > 0, "move out the last element");
+
+        let result = vec.pop();
+        assert_eq!(result.is_some(), len > 0);
+        assert_eq!(drops(), before);
+        let remaining = len.saturating_sub(1);
+        assert_parts(&vec, ptr, remaining, cap);
+        if let Some(marker) = marker {
+            if marker.index == remaining {
+                assert!(result.as_ref().unwrap().has_marker(marker.value));
+            } else {
+                check_marker(&vec, Some(marker));
+            }
+        }
+        drop(result);
+        assert_eq!(drops(), before.wrapping_add(usize::from(len > 0)));
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_within_capacity_moves_or_returns() {
+        let (mut vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let inserted = symbolic_marker();
+        let before = drops();
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == cap && cap > 0),
+            "full buffer returns ownership to the caller",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (len == 0 && cap > 0),
+            "write to the first spare slot",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (0 < len && len < cap),
+            "write after an initialized prefix",
+        );
+
+        match vec.push_within_capacity(DropTracker::with_marker(inserted)) {
+            Ok(item) => {
+                assert!(len < cap);
+                assert_eq!(ptr::from_ref(item), ptr.wrapping_add(len));
+                assert!(item.has_marker(inserted));
+                assert_eq!(drops(), before);
+                assert_parts(&vec, ptr, len + 1, cap);
+            }
+            Err(item) => {
+                assert_eq!(len, cap);
+                assert!(item.has_marker(inserted));
+                assert_eq!(drops(), before);
+                drop(item);
+                assert_eq!(drops(), before.wrapping_add(1));
+                assert_parts(&vec, ptr, len, cap);
+            }
+        }
+        check_marker(&vec, marker);
+        finish(vec);
+    }
+
+    fn push_proof<T: Shape>(push: impl FnOnce(&mut Vec<T>, T, usize, u8)) {
+        let (mut vec, marker) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let value = symbolic_marker();
+        check_reserve_size::<T>(len, 1);
+
+        kani::cover(small_witness::<T>(cap) && cap == 0, "first allocation");
+        kani::cover(
+            small_witness::<T>(cap) && (0 < cap && len == cap),
+            "grow an existing allocation",
+        );
+        kani::cover(small_witness::<T>(cap) && len < cap, "reuse spare capacity");
+
+        push(&mut vec, T::with_marker(value), len, value);
+        assert_eq!(vec.len(), len + 1);
+        assert!(vec.capacity() >= vec.len());
+        if len < cap {
+            assert_parts(&vec, ptr, len + 1, cap);
+        }
+        assert!(vec[len].has_marker(value));
+        check_marker(&vec, marker);
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_non_pow2() {
+        push_proof::<NonPow2>(|vec, item, _, _| vec.push(item));
+    }
+
+    #[kani::proof]
+    fn verify_vec_push_mut_padded() {
+        push_proof::<PaddedNiche>(|vec, item, len, marker| {
+            let item = ptr::from_mut(vec.push_mut(item));
+            assert_eq!(item, vec.as_mut_ptr().wrapping_add(len));
+            assert!(unsafe { &*item }.has_marker(marker));
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_reserve_preserves_marker() {
+        let (mut vec, marker) = arbitrary_vec::<u32, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let additional = kani::any::<usize>();
+        check_reserve_size::<u32>(len, additional);
+
+        kani::cover(
+            small_witness::<u32>(cap) && (cap == 0 && additional > 0),
+            "reserve allocates from empty storage",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (cap > 0 && additional > cap - len),
+            "reserve grows existing storage",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (additional > 0 && additional <= cap - len),
+            "reserve does not move ample storage",
+        );
+
+        vec.reserve(additional);
+        assert_eq!(vec.len(), len);
+        assert!(vec.capacity() >= len + additional);
+        if additional <= cap - len {
+            assert_parts(&vec, ptr, len, cap);
+        }
+        check_marker(&vec, marker);
+    }
+
+    #[kani::proof]
+    fn verify_vec_append_moves_both_markers() {
+        let (mut dst, dst_marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (mut src, src_marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (dst.as_ptr(), dst.len(), dst.capacity());
+        let (source, count, source_cap) = (src.as_ptr(), src.len(), src.capacity());
+        let before = drops();
+        check_reserve_size::<DropTracker>(len, count);
+
+        kani::cover(
+            small_witness::<DropTracker>(cap)
+                && small_witness::<DropTracker>(source_cap)
+                && (count == 0 && len > 0),
+            "empty source preserves nonempty destination",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap)
+                && small_witness::<DropTracker>(source_cap)
+                && (0 < count && count <= cap - len),
+            "append into spare capacity",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap)
+                && small_witness::<DropTracker>(source_cap)
+                && (cap > 0 && count > cap - len),
+            "append with relocation permitted",
+        );
+
+        dst.append(&mut src);
+        assert_eq!(dst.len(), len + count);
+        assert!(dst.capacity() >= dst.len());
+        assert_parts(&src, source, 0, source_cap);
+        if count <= cap - len {
+            assert_parts(&dst, ptr, len + count, cap);
+        }
+        assert_eq!(drops(), before);
+        check_marker(&dst[..len], dst_marker);
+        check_marker(&dst[len..], src_marker);
+        finish(dst);
+    }
+
+    fn remove_proof<T: Shape>(swap: bool, remove: impl FnOnce(&mut Vec<T>, usize) -> T) {
+        let cap = symbolic_capacity::<T>();
+        let len = kani::any_where(|len| 0 < *len && *len <= cap);
+        let (mut vec, marker) = vector::<T, _>(Global, cap, len);
+        let ptr = vec.as_ptr();
+        let index = slot(len);
+        let before = drops();
+
+        kani::cover(small_witness::<T>(cap) && index == len - 1, "remove the last value");
+        kani::cover(small_witness::<T>(cap) && index < len - 1, "move values to fill the hole");
+        kani::cover(
+            small_witness::<T>(cap) && marker.is_some_and(|m| m.index == index),
+            "return the arbitrary marked value",
+        );
+
+        let removed = remove(&mut vec, index);
+        assert_parts(&vec, ptr, len - 1, cap);
+        assert_eq!(drops(), before);
+        let mut marker = marker.unwrap();
+        if marker.index == index {
+            assert!(removed.has_marker(marker.value));
+        } else if swap {
+            if marker.index == len - 1 {
+                marker.index = index;
+            }
+            check_marker(&vec, Some(marker));
+        }
+        // Omit post-copy array reads on `!swap`: reading post-copy SSA storage defeats CBMC slicing
+        // of symbolic-count same-allocation `ptr::copy`.
+        drop(removed);
+        assert_eq!(drops(), before.wrapping_add(usize::from(mem::needs_drop::<T>())));
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_swap_remove_drop_tracker() {
+        remove_proof::<DropTracker>(true, Vec::swap_remove);
+    }
+
+    #[kani::proof]
+    fn verify_vec_remove_padded() {
+        remove_proof::<PaddedNiche>(false, Vec::remove);
+    }
+
+    #[kani::proof]
+    fn verify_vec_try_remove_in_bounds() {
+        remove_proof::<NonPow2>(false, |vec, index| vec.try_remove(index).unwrap());
+    }
+
+    #[kani::proof]
+    fn verify_vec_try_remove_out_of_bounds() {
+        let (mut vec, marker) = arbitrary_vec::<AlignedZst, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let index = kani::any_where(|index| *index >= len);
+        kani::cover(small_witness::<AlignedZst>(cap) && index == len, "first invalid index");
+        kani::cover(small_witness::<AlignedZst>(cap) && index > len, "index beyond the end");
+
+        assert!(vec.try_remove(index).is_none());
+        assert_parts(&vec, ptr, len, cap);
+        check_marker(&vec, marker);
+    }
+
+    fn insert_proof<T: Shape>(insert: impl FnOnce(&mut Vec<T>, usize, T)) {
+        let (mut vec, _) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let index = kani::any_where(|index| *index <= len);
+        let value = symbolic_marker();
+        check_reserve_size::<T>(len, 1);
+        let before = drops();
+
+        kani::cover(small_witness::<T>(cap) && index == len, "insert at the end");
+        kani::cover(
+            small_witness::<T>(cap) && (index < len && len == cap),
+            "grow and shift the tail",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (index < len && len < cap),
+            "shift into existing spare capacity",
+        );
+
+        insert(&mut vec, index, T::with_marker(value));
+        assert_eq!(vec.len(), len + 1);
+        assert!(vec.capacity() >= vec.len());
+        if len < cap {
+            assert_parts(&vec, ptr, len + 1, cap);
+        }
+        assert_eq!(drops(), before);
+        // Omit post-copy array reads on `vec` so CBMC slices symbolic-count same-allocation `ptr::copy`;
+        // `drops()` above catches missing `ptr::write` on `DropTracker`.
+        finish(vec);
+    }
+
+    #[kani::proof]
+    fn verify_vec_insert_drop_tracker() {
+        insert_proof::<DropTracker>(Vec::insert);
+    }
+
+    #[kani::proof]
+    fn verify_vec_insert_mut_nonzero() {
+        insert_proof::<NonZero<u8>>(|vec, index, item| {
+            let inserted = ptr::from_mut(vec.insert_mut(index, item));
+            assert_eq!(inserted, vec.as_mut_ptr().wrapping_add(index));
+        });
+    }
+
+    fn split_off_proof<T: Shape>() {
+        let (mut vec, marker) = arbitrary_vec::<T, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let at = kani::any_where(|at| *at <= len);
+        let before = drops();
+
+        kani::cover(
+            small_witness::<T>(cap) && (at == 0 && len > 0),
+            "split off the full initialized range",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < at && at < len),
+            "both results contain elements",
+        );
+        kani::cover(small_witness::<T>(cap) && (at == len && len > 0), "split off an empty suffix");
+
+        let tail = vec.split_off(at);
+        assert_parts(&vec, ptr, at, cap);
+        assert_eq!(tail.len(), len - at);
+        assert_eq!(tail.capacity(), if T::IS_ZST { usize::MAX } else { len - at });
+        assert_eq!(drops(), before);
+        check_marker(&vec, marker.filter(|m| m.index < at));
+        check_marker(
+            &tail,
+            marker
+                .filter(|m| m.index >= at)
+                .map(|m| Marker { index: m.index - at, value: m.value }),
+        );
+        finish(vec);
+        finish(tail);
+    }
+
+    macro_rules! for_shapes {
+        ($check:ident; $($name:ident: $ty:ty),+ $(,)?) => {
+            $(
+                #[kani::proof]
+                fn $name() {
+                    $check::<$ty>();
+                }
+            )+
+        };
+    }
+
+    for_shapes!(split_off_proof;
+        verify_vec_split_off_u8: u8,
+        verify_vec_split_off_u32: u32,
+        verify_vec_split_off_nonzero: NonZero<u8>,
+        verify_vec_split_off_padded: PaddedNiche,
+        verify_vec_split_off_non_pow2: NonPow2,
+        verify_vec_split_off_over_aligned: OverAligned,
+        verify_vec_split_off_large: LargeElem,
+        verify_vec_split_off_unit: (),
+        verify_vec_split_off_aligned_zst: AlignedZst,
+        verify_vec_split_off_drop_tracker: DropTracker,
+    );
+
+    macro_rules! bad_index {
+        ($name:ident, inclusive, |$vec:ident, $index:ident| $call:expr) => {
+            #[kani::proof]
+            #[kani::should_panic]
+            fn $name() {
+                let (mut $vec, _) = arbitrary_vec::<u8, _>(Global);
+                let len = $vec.len();
+                let cap = $vec.capacity();
+                let $index: usize = kani::any_where(|index| *index >= len);
+                kani::cover(small_witness::<u8>(cap) && len == 0, "index past an empty vector");
+                kani::cover(
+                    small_witness::<u8>(cap) && len > 0 && $index == len,
+                    "index at the vector length",
+                );
+                kani::cover(
+                    small_witness::<u8>(cap) && len > 0 && $index > len,
+                    "index past a nonempty vector",
+                );
+                $call;
+                kani::assert(false, "invalid index must panic");
+            }
+        };
+        ($name:ident, |$vec:ident, $index:ident| $call:expr) => {
+            #[kani::proof]
+            #[kani::should_panic]
+            fn $name() {
+                let (mut $vec, _) = arbitrary_vec::<u8, _>(Global);
+                let len = $vec.len();
+                let cap = $vec.capacity();
+                let $index: usize = kani::any_where(|index| *index > len);
+                kani::cover(small_witness::<u8>(cap) && len == 0, "index past an empty vector");
+                kani::cover(small_witness::<u8>(cap) && len > 0, "index past a nonempty vector");
+                $call;
+                kani::assert(false, "invalid index must panic");
+            }
+        };
+    }
+
+    bad_index!(verify_vec_swap_remove_out_of_bounds, inclusive, |vec, index| vec
+        .swap_remove(index));
+    bad_index!(verify_vec_remove_out_of_bounds, inclusive, |vec, index| vec.remove(index));
+    bad_index!(verify_vec_insert_out_of_bounds, |vec, index| vec.insert(index, 7));
+    bad_index!(verify_vec_insert_mut_out_of_bounds, |vec, index| vec.insert_mut(index, 7));
+    bad_index!(verify_vec_split_off_out_of_bounds, |vec, index| vec.split_off(index));
+    bad_index!(verify_vec_extend_from_within_out_of_bounds, |vec, index| vec
+        .extend_from_within(..index));
+
+    fn symbolic_range(len: usize) -> (u8, usize, usize) {
+        let kind = kani::any_where(|kind| *kind < 6);
+        let start =
+            if matches!(kind, 1 | 2 | 3) { kani::any_where(|start| *start <= len) } else { 0 };
+        let end = if matches!(kind, 1 | 2 | 4 | 5) {
+            kani::any_where(|end| start <= *end && *end <= len)
+        } else {
+            len
+        };
+        kani::assume(!matches!(kind, 2 | 5) || end > 0);
+        (kind, start, end)
+    }
+
+    macro_rules! call_range {
+        ($vec:ident, $method:ident, $kind:ident, $start:ident, $end:ident $(, $predicate:expr)?) => {
+            match $kind {
+                0 => $vec.$method(.. $(, $predicate)?),
+                1 => $vec.$method($start..$end $(, $predicate)?),
+                2 => $vec.$method($start..=$end - 1 $(, $predicate)?),
+                3 => $vec.$method($start.. $(, $predicate)?),
+                4 => $vec.$method(..$end $(, $predicate)?),
+                5 => $vec.$method(..=$end - 1 $(, $predicate)?),
+                _ => unreachable!(),
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn verify_vec_drain_range_and_forget() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let (kind, start, end) = symbolic_range(len);
+        let forget: bool = kani::any();
+
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (start == end && cap > 0),
+            "empty drain with reserved storage",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (kind == 0 && len > 0 && !forget),
+            "drop a full-range drain",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (start < end && end < len && !forget),
+            "shift a surviving tail",
+        );
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (0 < start && start < end && forget),
+            "forget a nonempty drain after a prefix",
+        );
+
+        let drain = call_range!(vec, drain, kind, start, end);
+        assert_eq!(drain.len(), end - start);
+        assert_eq!(drain.as_slice().as_ptr(), ptr.wrapping_add(start));
+        check_marker(
+            drain.as_slice(),
+            marker
+                .filter(|m| start <= m.index && m.index < end)
+                .map(|m| Marker { index: m.index - start, value: m.value }),
+        );
+
+        if forget {
+            mem::forget(drain);
+            assert_parts(&vec, ptr, start, cap);
+            check_marker(&vec, marker.filter(|m| m.index < start));
+        } else {
+            drop(drain);
+            assert_parts(&vec, ptr, len - (end - start), cap);
+            // Omit post-copy array reads on `vec` so CBMC slices symbolic-count `ptr::copy` in `Drain::drop`.
+        }
+    }
+
+    #[kani::proof]
+    fn verify_vec_extract_if_range_and_forget() {
+        let (mut vec, marker) = arbitrary_vec::<u32, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let (kind, start, end) = symbolic_range(len);
+        let forget = kani::any::<bool>();
+
+        kani::cover(
+            small_witness::<u32>(cap) && (start == end && cap > 0),
+            "empty filtering range",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (kind == 2 && 0 < start && start < end && !forget),
+            "remove from an inclusive interior range",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (start < end && end < len && !forget),
+            "preserve the unvisited suffix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (start < end && forget),
+            "forget after yielding an element",
+        );
+
+        // An accepting predicate returns after one inspection. The range length is unrestricted.
+        let accept = |_: &mut u32| true;
+        let mut extract = call_range!(vec, extract_if, kind, start, end, accept);
+        assert_eq!(extract.size_hint(), (0, Some(end - start)));
+        let first = extract.next();
+        let removed = usize::from(start < end);
+        assert_eq!(first.is_some(), removed == 1);
+        if let Some(marker) = marker {
+            if removed == 1 && marker.index == start {
+                assert!(first.as_ref().unwrap().has_marker(marker.value));
+            }
+        }
+        assert_eq!(extract.size_hint(), (0, Some(end - start - removed)));
+
+        if forget {
+            mem::forget(extract);
+            assert_parts(&vec, ptr, 0, cap);
+            if cap > 0 {
+                let value = symbolic_marker();
+                assert!(vec.push_within_capacity(u32::from(value)).is_ok());
+                assert!(vec[0].has_marker(value));
+            }
+        } else {
+            drop(extract);
+            assert_parts(&vec, ptr, len - removed, cap);
+        }
+    }
+
+    fn invalid_range(len: usize, cap: usize) -> Range<usize> {
+        let inverted = kani::any::<bool>();
+        kani::cover(
+            small_witness::<u8>(cap) && (inverted && len > 0),
+            "inverted range with both endpoints in bounds",
+        );
+        kani::cover(
+            small_witness::<u8>(cap) && (!inverted && len > 0),
+            "ordered range ending out of bounds",
+        );
+        if inverted {
+            kani::assume(len > 0);
+            let start = kani::any_where(|start| 0 < *start && *start <= len);
+            let end = kani::any_where(|end| *end < start);
+            start..end
+        } else {
+            let start = kani::any_where(|start| *start <= len);
+            let end = kani::any_where(|end| *end > len);
+            start..end
+        }
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_drain_invalid_range() {
+        let (mut vec, _) = arbitrary_vec::<u8, _>(Global);
+        let range = invalid_range(vec.len(), vec.capacity());
+        let _ = vec.drain(range);
+        kani::assert(false, "invalid range must panic");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_extract_if_invalid_range() {
+        let (mut vec, _) = arbitrary_vec::<u8, _>(Global);
+        let range = invalid_range(vec.len(), vec.capacity());
+        let _ = vec.extract_if(range, |_| true);
+        kani::assert(false, "invalid range must panic");
+    }
+
+    impl<T: Shape + Copy, const N: usize> Shape for [T; N] {
+        fn with_marker(marker: u8) -> Self {
+            [T::with_marker(marker); N]
+        }
+
+        fn has_marker(&self, marker: u8) -> bool {
+            self.first().is_none_or(|item| item.has_marker(marker))
+        }
+    }
+
+    fn flatten<T: Shape + Copy, const N: usize>() {
+        let (vec, marker) = arbitrary_vec::<[T; N], _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        if T::IS_ZST && N > 0 {
+            kani::assume(len <= usize::MAX / N);
+        }
+
+        kani::cover(
+            small_witness::<[T; N]>(cap) && (len == 0 && cap > 0),
+            "flatten empty reserved storage",
+        );
+        kani::cover(small_witness::<[T; N]>(cap) && len > 1, "flatten multiple input arrays");
+
+        let flat = vec.into_flattened();
+        let expected_cap = if T::IS_ZST { usize::MAX } else { cap * N };
+        assert_parts(&flat, ptr.cast(), len * N, expected_cap);
+        if N > 0 {
+            let offset = slot(N);
+            check_marker(
+                &flat,
+                marker.map(|m| Marker { index: m.index * N + offset, value: m.value }),
+            );
+        }
+        finish(flat);
+    }
+
+    fn try_array<const N: usize>() {
+        let (vec, marker) = arbitrary_vec::<DropTracker, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(small_witness::<DropTracker>(cap) && len == N, "exact target length");
+        kani::cover(
+            small_witness::<DropTracker>(cap) && len > N,
+            "mismatched length keeps the original vector",
+        );
+
+        match <[DropTracker; N]>::try_from(vec) {
+            Ok(array) => {
+                assert_eq!(len, N);
+                assert_eq!(drops(), before);
+                check_marker(&array, marker);
+                drop(array);
+                assert_eq!(drops(), before.wrapping_add(N));
+            }
+            Err(vec) => {
+                assert_ne!(len, N);
+                assert_eq!(drops(), before);
+                assert_parts(&vec, ptr, len, cap);
+                check_marker(&vec, marker);
+                finish(vec);
+            }
+        }
+    }
+
+    macro_rules! array_proof {
+        ($name:ident, flatten, $ty:ty, $n:literal) => {
+            #[kani::proof]
+            fn $name() {
+                flatten::<$ty, $n>();
+            }
+        };
+        ($name:ident, try_array, $n:literal) => {
+            #[kani::proof]
+            fn $name() {
+                try_array::<$n>();
+            }
+        };
+    }
+
+    array_proof!(verify_vec_into_flattened_zero, flatten, NonPow2, 0);
+    array_proof!(verify_vec_into_flattened_one, flatten, NonPow2, 1);
+    array_proof!(verify_vec_into_flattened_three, flatten, NonPow2, 3);
+    array_proof!(verify_vec_into_flattened_four, flatten, NonPow2, 4);
+    array_proof!(verify_vec_into_flattened_zst, flatten, AlignedZst, 3);
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_into_flattened_zst_overflow() {
+        let (vec, _) = arbitrary_vec::<[AlignedZst; 3], _>(Global);
+        kani::assume(vec.len() > usize::MAX / 3);
+        let _ = vec.into_flattened();
+        kani::assert(false, "ZST length product overflow must panic");
+    }
+    array_proof!(verify_vec_try_from_zero, try_array, 0);
+    array_proof!(verify_vec_try_from_one, try_array, 1);
+    array_proof!(verify_vec_try_from_three, try_array, 3);
+    array_proof!(verify_vec_try_from_four, try_array, 4);
+
+    fn boxed<T: Shape, A: Allocator>(allocator: A, reclaim: impl FnOnce(NonNull<T>, usize, A)) {
+        let (vec, marker) = arbitrary_vec::<T, _>(allocator);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let before = drops();
+
+        kani::cover(
+            small_witness::<T>(cap) && (len == 0 && cap > 0),
+            "box an empty vector with reserved capacity",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (0 < len && len < cap),
+            "box a nonempty prefix with spare capacity",
+        );
+        kani::cover(
+            small_witness::<T>(cap) && (len == cap && len > 0),
+            "box all accessible elements in place",
+        );
+
+        let slice = vec.into_boxed_slice();
+        assert_eq!(slice.len(), len);
+        if T::IS_ZST || len == cap {
+            assert_eq!(slice.as_ptr(), ptr);
+        }
+        assert_eq!(drops(), before);
+        check_marker(&slice, marker);
+        let (raw, allocator) = Box::into_raw_with_allocator(slice);
+        assert_eq!(raw.len(), len);
+        // Reclaim at the exact slice layout. The Step 1 proof covers bulk dropping.
+        reclaim(NonNull::new(raw.cast()).unwrap(), len, allocator);
+        assert_eq!(drops(), before);
+    }
+
+    fn boxed_global<T: Shape>() {
+        boxed::<T, _>(Global, |ptr, len, alloc| free_parts(ptr, len, &alloc));
+    }
+
+    for_shapes!(boxed_global;
+        verify_vec_into_boxed_slice_u8: u8,
+        verify_vec_into_boxed_slice_u32: u32,
+        verify_vec_into_boxed_slice_nonzero: NonZero<u8>,
+        verify_vec_into_boxed_slice_padded: PaddedNiche,
+        verify_vec_into_boxed_slice_non_pow2: NonPow2,
+        verify_vec_into_boxed_slice_over_aligned: OverAligned,
+        verify_vec_into_boxed_slice_large: LargeElem,
+        verify_vec_into_boxed_slice_unit: (),
+        verify_vec_into_boxed_slice_aligned_zst: AlignedZst,
+        verify_vec_into_boxed_slice_drop_tracker: DropTracker,
+    );
+
+    #[kani::proof]
+    fn verify_vec_into_boxed_slice_drop_alloc() {
+        let tag = kani::any();
+        let before = unsafe { ALLOCATOR_DROPS };
+        boxed::<DropTracker, _>(DropAlloc(tag), |ptr, len, alloc| {
+            assert_eq!(alloc.0, tag);
+            assert_eq!(unsafe { ALLOCATOR_DROPS }, before);
+            let before_dealloc = unsafe { DEALLOCATIONS };
+            free_parts(ptr, len, &alloc);
+            if len > 0 {
+                assert_eq!(unsafe { DEALLOCATED_BYTES }, len * mem::size_of::<DropTracker>());
+                assert_eq!(unsafe { DEALLOCATIONS }, before_dealloc.wrapping_add(1));
+            }
+            drop(alloc);
+            assert_eq!(unsafe { ALLOCATOR_DROPS }, before.wrapping_add(1));
+            assert_eq!(unsafe { DROPPED_TAG }, tag);
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_into_boxed_slice_fitting() {
+        boxed::<OverAligned, _>(OverAlloc::default(), |ptr, len, alloc| {
+            let before = unsafe { DEALLOCATIONS };
+            if len > 0 {
+                assert!(alloc.0.get().unwrap().actual.size() > len * mem::size_of::<OverAligned>());
+            }
+            free_parts(ptr, len, &alloc);
+            assert_eq!(unsafe { DEALLOCATIONS }, before.wrapping_add(usize::from(len > 0)));
+            if len > 0 {
+                assert_eq!(unsafe { DEALLOCATED_BYTES }, len * mem::size_of::<OverAligned>());
+            }
+        });
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_retain_forwards_first_predicate() {
+        let cap = symbolic_capacity::<u32>();
+        let len = kani::any_where(|len| 0 < *len && *len <= cap);
+        let (mut vec, _) = vector::<u32, _>(Global, cap, len);
+        let value = symbolic_marker();
+        vec[0] = u32::from(value);
+        let ptr = vec.as_ptr();
+
+        vec.retain(|item| {
+            kani::cover(
+                small_witness::<u32>(cap) && (len == 1 && ptr::eq(item, ptr)),
+                "forward on a singleton",
+            );
+            kani::cover(
+                small_witness::<u32>(cap) && (len > 1 && ptr::eq(item, ptr)),
+                "forward before visiting a longer tail",
+            );
+            kani::assert(ptr::from_ref(item) == ptr, "the predicate borrows the first slot");
+            kani::assert(item.has_marker(value), "the predicate sees the original value");
+            panic!("end the forwarding check on its first invocation");
+        });
+        kani::assert(false, "retain must forward the predicate on a nonempty vector");
+    }
+
+    #[kani::proof]
+    fn verify_vec_truncate_preserves_prefix() {
+        let (mut vec, marker) = arbitrary_vec::<u32, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let limit = kani::any::<usize>();
+        kani::cover(
+            small_witness::<u32>(cap) && (0 < limit && limit < len),
+            "keep a nonempty prefix",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (limit == 0 && len > 0),
+            "discard the entire initialized range",
+        );
+        kani::cover(
+            small_witness::<u32>(cap) && (len > 0 && len < limit),
+            "larger limit leaves the contents alone",
+        );
+
+        vec.truncate(limit);
+        let retained = cmp::min(len, limit);
+        assert_parts(&vec, ptr, retained, cap);
+        check_marker(&vec, marker.filter(|m| m.index < retained));
+    }
+
+    #[kani::proof]
+    fn verify_vec_clear_keeps_allocation() {
+        let (mut vec, marker) = arbitrary_vec::<NonPow2, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let saved = marker.map(|m| (vec[m.index], m.value));
+        kani::cover(
+            small_witness::<NonPow2>(cap) && (len == 0 && cap > 0),
+            "clear an already empty reservation",
+        );
+        kani::cover(small_witness::<NonPow2>(cap) && len > 0, "clear initialized elements");
+
+        vec.clear();
+        assert_parts(&vec, ptr, 0, cap);
+        if cap > 0 {
+            let value = symbolic_marker();
+            assert!(vec.push_within_capacity(NonPow2::with_marker(value)).is_ok());
+            assert!(vec[0].has_marker(value));
+        }
+        if let Some((value, tag)) = saved {
+            assert!(value.has_marker(tag));
+        }
+    }
+
+    #[kani::proof]
+    fn verify_vec_drop_non_drop_elements() {
+        let tag = kani::any();
+        let (vec, marker) = arbitrary_vec::<OverAligned, _>(DropAlloc(tag));
+        let (len, cap) = (vec.len(), vec.capacity());
+        let saved = marker.map(|m| (vec[m.index], m.value));
+        let (before_drop, before_free) = unsafe { (ALLOCATOR_DROPS, DEALLOCATIONS) };
+        kani::cover(
+            small_witness::<OverAligned>(cap) && (len == 0 && cap > 0),
+            "free an allocated empty vector",
+        );
+        kani::cover(
+            small_witness::<OverAligned>(cap) && len > 0,
+            "free a vector with initialized values",
+        );
+
+        drop(vec);
+        unsafe {
+            assert_eq!(ALLOCATOR_DROPS, before_drop.wrapping_add(1));
+            assert_eq!(DROPPED_TAG, tag);
+            assert_eq!(DEALLOCATIONS, before_free.wrapping_add(usize::from(cap > 0)));
+            if cap > 0 {
+                assert_eq!(DEALLOCATED_BYTES, cap * mem::size_of::<OverAligned>());
+            }
+        }
+        if let Some((value, tag)) = saved {
+            assert!(value.has_marker(tag));
+        }
+    }
+
+    fn extend_from_within_proof<const RESERVE: bool>(
+        extend: impl FnOnce(&mut Vec<NonZero<u8>>, Range<usize>),
+    ) {
+        let (mut vec, _) = arbitrary_vec::<NonZero<u8>, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let start = kani::any_where(|start| *start <= len);
+        let end = kani::any_where(|end| start <= *end && *end <= len);
+        let count = end - start;
+        if RESERVE {
+            check_reserve_size::<NonZero<u8>>(len, count);
+        } else {
+            kani::assume(count <= cap - len);
+        }
+
+        kani::cover(small_witness::<NonZero<u8>>(cap) && count == 0, "empty source range");
+        kani::cover(
+            small_witness::<NonZero<u8>>(cap) && (0 < count && count <= cap - len),
+            "copy within existing capacity",
+        );
+        extend(&mut vec, start..end);
+        assert_eq!(vec.len(), len + count);
+        assert!(vec.capacity() >= vec.len());
+        if count <= cap - len {
+            assert_parts(&vec, ptr, len + count, cap);
+        }
+        // Omit post-copy array reads on `vec` for `TrivialClone` CBMC SSA slicing;
+        // `DropTracker` checks element-wise clone preservation separately.
+    }
+
+    #[kani::proof]
+    fn verify_vec_spec_extend_from_within_trivial_clone() {
+        extend_from_within_proof::<false>(|vec, range| unsafe {
+            vec.spec_extend_from_within(range)
+        });
+    }
+
+    #[kani::proof]
+    fn verify_vec_extend_from_within_trivial_clone() {
+        extend_from_within_proof::<true>(|vec, range| {
+            let cap = vec.capacity();
+            kani::cover(
+                small_witness::<NonZero<u8>>(cap) && range.len() > cap - vec.len(),
+                "reserve before creating the spare slice",
+            );
+            vec.extend_from_within(range);
+        });
+    }
+
+    #[derive(Clone, Copy)]
+    struct CloneFrame {
+        length: *mut usize,
+        destination: *mut [MaybeUninit<DropTracker>],
+        witness: usize,
+        expected: u8,
+    }
+
+    static mut CLONE_FRAME: CloneFrame = CloneFrame {
+        length: ptr::without_provenance_mut(0x357),
+        destination: ptr::slice_from_raw_parts_mut(ptr::without_provenance_mut(0x459), 1),
+        witness: 151,
+        expected: 173,
+    };
+
+    struct DropTrackerFold<A, B>(PhantomData<(A, B)>);
+
+    impl<A, B> DropTrackerFold<A, B>
+    where
+        A: Iterator + iter::TrustedRandomAccessNoCoerce,
+        B: Iterator + iter::TrustedRandomAccessNoCoerce,
+    {
+        fn fold<Acc, F>(mut zip: iter::Zip<A, B>, mut acc: Acc, mut f: F) -> Acc
+        where
+            F: FnMut(Acc, (A::Item, B::Item)) -> Acc,
+        {
+            let count = zip.size_hint().0;
+            let CloneFrame { length, destination, witness, expected } = unsafe { CLONE_FRAME };
+            let start = unsafe { *length };
+            let marked = destination.cast::<DropTracker>().wrapping_add(witness);
+            assert!(count <= destination.len());
+
+            let mut index = 0;
+            #[kani::loop_invariant(
+                index <= count
+                    && start <= usize::MAX - count
+                    && unsafe { *length == start + index }
+                    && (index <= witness || unsafe { (*marked).0 == expected })
+            )]
+            #[kani::loop_modifies(&raw mut index, length, destination)]
+            while index < count {
+                // Zip's random-access fold visits exactly these pairs in this order.
+                // The accumulator function contains the original map and for_each closures.
+                acc = f(acc, unsafe { zip.__iterator_get_unchecked(index) });
+                index += 1;
+            }
+            acc
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(
+        <core::iter::Zip<
+            core::slice::Iter<DropTracker>,
+            core::slice::IterMut<core::mem::MaybeUninit<DropTracker>>,
+        > as core::iter::adapters::zip::ZipImpl<
+            core::slice::Iter<DropTracker>,
+            core::slice::IterMut<core::mem::MaybeUninit<DropTracker>>,
+        >>::fold,
+        DropTrackerFold::fold
+    )]
+    fn verify_vec_spec_extend_from_within_drop_tracker() {
+        let (mut vec, marker): (Vec<DropTracker>, _) = arbitrary_vec(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let start: usize = kani::any_where(|start| *start <= len);
+        let end: usize = kani::any_where(|end| start <= *end && *end <= len);
+        let count = end - start;
+        kani::assume(count <= cap - len);
+        let direct = kani::any::<bool>();
+        let witness = slot(count);
+        let expected = if count > 0 { vec[start + witness].0 } else { 1 };
+        let before = drops();
+
+        kani::cover(
+            small_witness::<DropTracker>(cap) && count == 0,
+            "empty source with no cloning",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (count > 1 && direct),
+            "invoke multiple clones through the default implementation",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap) && (count > 1 && !direct),
+            "invoke multiple clones through the public method",
+        );
+        kani::cover(
+            small_witness::<DropTracker>(cap)
+                && (marker.is_some_and(|m| count > 0 && m.index == start + witness)),
+            "clone the marked source slot",
+        );
+
+        unsafe {
+            CLONE_FRAME = CloneFrame {
+                length: &raw mut vec.len,
+                destination: ptr::slice_from_raw_parts_mut(vec.as_mut_ptr().add(len).cast(), count),
+                witness,
+                expected,
+            };
+        }
+        if direct {
+            unsafe { vec.spec_extend_from_within(start..end) };
+        } else {
+            vec.extend_from_within(start..end);
+        }
+        assert_parts(&vec, ptr, len + count, cap);
+        assert_eq!(drops(), before);
+        check_marker(&vec[..len], marker);
+        if count > 0 {
+            assert!(vec[len + witness].has_marker(expected));
+        }
+        finish(vec);
+    }
+
+    struct SymbolicTrustedIter {
+        remaining: usize,
+        value: u8,
+        start: usize,
+        destination: *mut [u8],
+        witness: usize,
+    }
+
+    impl Iterator for SymbolicTrustedIter {
+        type Item = u8;
+
+        fn next(&mut self) -> Option<u8> {
+            if self.remaining == 0 {
+                return None;
+            }
+            self.remaining -= 1;
+            Some(self.value)
         }
 
         fn size_hint(&self) -> (usize, Option<usize>) {
             (self.remaining, Some(self.remaining))
         }
-    }
 
-    impl<T: kani::Arbitrary> ExactSizeIterator for AnyIter<T> {}
-    impl<T: kani::Arbitrary> FusedIterator for AnyIter<T> {}
-    unsafe impl<T: kani::Arbitrary> iter::TrustedLen for AnyIter<T> {}
+        fn for_each<F: FnMut(u8)>(mut self, mut f: F) {
+            let count = self.remaining;
+            let Some(first) = self.next() else { return };
+            unsafe { OBSERVED_LEN = OBSERVATION_ARMED };
+            f(first);
+            let length = unsafe { OBSERVED_LEN };
+            assert_ne!(length, OBSERVATION_ARMED);
+            unsafe { OBSERVED_LEN = OBSERVATION_OFF };
 
-    pub(super) fn verifier_nondet_vec<T: Shape>() -> Vec<T> {
-        // ZSTs have no backing allocation, but their logical length remains
-        // symbolic.  Assigning the private field avoids recursively invoking
-        // the set_len contract being verified.
-        if mem::size_of::<T>() == 0 {
-            let mut v = Vec::<T>::new();
-            v.len = kani::any();
-            kani::cover(v.len == 0, "generator: empty ZST");
-            kani::cover(v.len != 0, "generator: nonempty ZST");
-            return v;
-        }
-
-        let requested: usize = kani::any();
-        kani::assume(Layout::array::<T>(requested).is_ok());
-        kani::assume(
-            requested
-                .checked_mul(mem::size_of::<T>())
-                .is_some_and(|bytes| bytes <= MAX_ALLOCATION_BYTES),
-        );
-
-        let mut v = Vec::<T>::with_capacity(requested);
-        let cap = v.capacity();
-        let len = kani::any_where(|len: &usize| *len <= cap);
-
-        // Initialize the logical prefix before exposing it through Vec::len.
-        // The fill byte is shape-specific, so this does not manufacture
-        // invalid values for the validity-constrained shapes in this model.
-        unsafe {
-            if len != 0 {
-                ptr::write_bytes(
-                    v.as_mut_ptr().cast::<u8>(),
-                    T::fill_byte(),
-                    mem::size_of::<T>() * len,
-                );
+            let Self { value, start, destination, witness, .. } = self;
+            let marked = destination.cast::<u8>().wrapping_add(witness);
+            let mut index = 1;
+            #[kani::loop_invariant(
+                1 <= index && index <= count
+                    && start <= usize::MAX - count
+                    && unsafe { *length == start + index }
+                    && (witness >= index || unsafe { *marked == value })
+            )]
+            #[kani::loop_modifies(&raw mut index, length, destination)]
+            while index < count {
+                f(value);
+                index += 1;
             }
         }
-        v.len = len;
-        kani::cover(len == 0, "generator: empty");
-        kani::cover(len > 0 && len < cap, "generator: partially full");
-        kani::cover(len == cap && cap > 0, "generator: full");
-        v
     }
 
-    pub(super) fn assume_reserve_no_capacity_overflow<T>(
-        len: usize,
-        cap: usize,
-        additional: usize,
-    ) {
-        // Restrict the harness to executions in which `Vec::reserve`
-        // returns normally and every newly-created allocation is representable
-        // in CBMC's object model.
-        //
-        // These are proof-domain/modeling assumptions, not safety assumptions
-        // about the operation being verified. Both the no-growth and growth
-        // paths remain possible for non-ZST vectors.
-        assert!(len <= cap);
+    // next and for_each yield exactly the number of items in size_hint.
+    unsafe impl iter::TrustedLen for SymbolicTrustedIter {}
 
-        let elem_size = mem::size_of::<T>();
+    #[kani::proof]
+    fn verify_vec_extend_trusted_symbolic_iteration() {
+        let (mut vec, marker) = arbitrary_vec::<u8, _>(Global);
+        let (ptr, len, cap) = (vec.as_ptr(), vec.len(), vec.capacity());
+        let count = kani::any_where(|count| *count <= cap - len);
+        let value = symbolic_marker();
+        let witness = slot(count);
 
-        if elem_size == 0 {
-            assert_eq!(cap, usize::MAX);
-
-            // For a ZST, reserve succeeds exactly while the logical length
-            // addition remains representable.
-            let zst_len_ok = additional <= usize::MAX - len;
-            kani::assume(zst_len_ok);
-            kani::cover(
-                zst_len_ok,
-                "reserve assumption: ZST logical length addition is representable",
-            );
-
-            return;
-        }
-
-        let spare = cap - len;
-        if additional <= spare {
-            return;
-        }
-
-        // We are now on the real RawVec growth path.
-        kani::cover(additional > spare, "reserve model: non-ZST growth path is reachable");
-
-        let required_cap_ok = len.checked_add(additional).is_some();
-        kani::assume(required_cap_ok);
-        kani::cover(required_cap_ok, "reserve assumption: required capacity is representable");
-
-        let required_cap = len + additional;
-
-        // RawVec stores non-ZST capacity below the high usize bit, so its
-        // amortized doubling cannot overflow.
-        assert!(cap.checked_mul(2).is_some());
-        let doubled_cap = cap * 2;
-
-        let new_cap = core::cmp::max(
-            core::cmp::max(doubled_cap, required_cap),
-            RawVec::<T>::MIN_NON_ZERO_CAP,
-        );
-
-        // `RawVec::finish_grow` must be able to construct the target layout.
-        let growth_layout_ok = Layout::array::<T>(new_cap).is_ok();
-        kani::assume(growth_layout_ok);
+        kani::cover(small_witness::<u8>(cap) && count == 0, "empty trusted iterator");
+        kani::cover(small_witness::<u8>(cap) && count == 1, "execute the peeled iteration");
+        kani::cover(small_witness::<u8>(cap) && count > 1, "continue past the peeled iteration");
         kani::cover(
-            growth_layout_ok,
-            "reserve assumption: grown allocation layout is representable",
+            small_witness::<u8>(cap) && (0 < witness && witness < count),
+            "observe an element written by the loop",
         );
 
-        // This is a verifier representation bound only.
-        let growth_object_model_ok =
-            new_cap.checked_mul(elem_size).is_some_and(|bytes| bytes <= MAX_ALLOCATION_BYTES);
+        let destination = ptr::slice_from_raw_parts_mut(vec.as_mut_ptr().wrapping_add(len), count);
+        vec.extend_trusted(SymbolicTrustedIter {
+            remaining: count,
+            value,
+            start: len,
+            destination,
+            witness,
+        });
+        assert_parts(&vec, ptr, len + count, cap);
+        check_marker(&vec[..len], marker);
+        if count > 0 {
+            assert_eq!(vec[len + witness], value);
+        }
+    }
 
-        kani::assume(growth_object_model_ok);
+    struct OversizedTrustedIter;
+
+    impl Iterator for OversizedTrustedIter {
+        type Item = u8;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            Some(1)
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (usize::MAX, None)
+        }
+    }
+
+    // An infinite iterator always has more remaining items than usize can represent.
+    unsafe impl iter::TrustedLen for OversizedTrustedIter {}
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn verify_vec_extend_trusted_unknown_upper_bound() {
+        let (mut vec, _) = arbitrary_vec::<u8, _>(Global);
+        let cap = vec.capacity();
         kani::cover(
-            growth_object_model_ok,
-            "reserve assumption: grown allocation fits the CBMC object model",
+            small_witness::<u8>(cap) && vec.len() == 0,
+            "reject an infinite iterator for an empty vector",
         );
-    }
-}
-
-#[cfg(kani)]
-#[unstable(feature = "kani", issue = "none")]
-mod verify {
-    //! Kani verification for Challenge 23 (`Vec`, part 1).
-    //!
-    //! # Verification strategy
-    //!
-    //! The proofs use symbolic `Vec` states produced by `verifier_nondet_vec`:
-    //! capacities, logical lengths, indices, ranges, and operation-specific counts
-    //! are symbolic rather than chosen from a small fixed array.
-    //!
-    //! Except for the primary `extend_desugared` and `extend_trusted` proofs, the
-    //! main Challenge 23 target harnesses do not impose a program-level
-    //! element-count bound and do not use `#[kani::unwind]`. Loops in those primary
-    //! proofs are either verified directly or discharged with loop contracts.
-    //!
-    //! A small set of separate supplementary harnesses uses bounded unwinding for
-    //! behaviors that cannot currently carry a Kani loop contract: compiler-generated
-    //! slice drop glue for `needs_drop` elements and the iterator loop hidden inside
-    //! the default `spec_extend_from_within` implementation. These bounded harnesses
-    //! supplement rather than replace the corresponding unbounded primary proofs.
-    //!
-    //! Non-ZST allocations are still restricted by `MAX_ALLOCATION_BYTES`. This is
-    //! a CBMC object-model restriction required to represent one symbolic heap
-    //! object; it is not an API precondition and it is intentionally kept separate
-    //! from semantic element-count bounds. ZST lengths remain symbolic over the
-    //! full `usize` domain.
-    //!
-    //! # The two bounded target proofs
-    //!
-    //! `extend_desugared` and `extend_trusted` are the only target families that
-    //! currently use bounded unwinding. Both bounded harnesses execute the exact
-    //! shipped implementation; they do not replace the target with a verification
-    //! model.
-    //!
-    //! For `extend_desugared`, an unbounded loop-contract proof was attempted first.
-    //! Its loop may call `reserve`, so the induction step must model reallocation,
-    //! replacement of the backing allocation, and freeing of the old allocation.
-    //! At the pinned Kani version the resulting loop frame does not preserve enough
-    //! allocation/provenance state to soundly reason about the following iteration.
-    //! In addition, the natural invariant would require accessor calls such as
-    //! `capacity()`, while model-checking/kani#4796 shows that method calls in loop
-    //! invariants can be lowered with missing arguments and replaced by
-    //! nondeterministic values.
-    //!
-    //! For `extend_trusted`, the shipped iteration is hidden inside
-    //! `Iterator::for_each` / `fold`, so there is no source-level loop on which a
-    //! loop contract can be attached. An explicit repeated-`next` transcription was
-    //! also tried, but proving the required `TrustedLen` relation requires querying
-    //! iterator state inside the invariant, again running into the pinned loop-
-    //! contract limitations including #4796. Rather than claim an unbounded proof
-    //! of a replacement body, the current harness executes the shipped `for_each`
-    //! implementation directly with bounded unwinding.
-    //!
-    //! These two harness families are therefore explicit tool limitations of the
-    //! current submission; all other target families retain symbolic lengths and
-    //! unbounded loop reasoning.
-    //!
-    //! # Supplementary bounded evidence
-    //!
-    //! Representative `WithDrop` and `CloneOnly` shapes cover behaviors that are
-    //! absent from the primitive `TrivialClone` instantiations.
-    //!
-    //! `WithDrop` is `Clone`, non-`Copy`, and `needs_drop`. Primary harnesses use it
-    //! for ownership-sensitive operations while avoiding an unrelated final
-    //! symbolic-length `Vec::drop` through `finish`. Actual slice-drop paths in
-    //! `Vec::drop`, `truncate`, `clear`, and `Drain::drop` are checked separately
-    //! with bounded unwinding because that compiler-generated drop loop has no
-    //! source-level loop contract site.
-    //!
-    //! `CloneOnly` is `Clone` but not `TrivialClone`, forcing
-    //! `spec_extend_from_within` and `extend_from_within` through the default
-    //! per-element cloning implementation. That implementation iterates through
-    //! `zip` / `map` / `for_each`, so its supplementary evidence is bounded for
-    //! the same reason that a loop contract cannot be attached directly to the
-    //! hidden iterator loop.
-    //!
-    //! These supplementary bounds are not used to describe the main Challenge 23
-    //! proofs as unbounded evidence.
-    //!
-    //! # Kani-only source reshaping
-    //!
-    //! Normal Rust builds retain the shipped implementation. Where the pinned Kani
-    //! loop-contract machinery cannot express the shipped loop frame directly,
-    //! `cfg(kani)` is used only for a semantics-preserving reshaping needed by the
-    //! proof:
-    //!
-    //! * `dedup_by` predeclares a small set of scalar/raw-pointer loop temporaries
-    //!   so that variables written by the loop can be named by `loop_modifies`.
-    //!   Every temporary is assigned the same value as in the shipped body before
-    //!   its first use; predicate calls, drops, copies, length updates, and their
-    //!   ordering are unchanged.
-    //! * `extend_with` transcribes the shipped `for _ in 1..n` clone loop into an
-    //!   explicit counter loop. Both forms perform exactly `n - 1` clone/write/
-    //!   length-increment steps when `n > 0`, no such step when `n == 0`, and then
-    //!   execute the same final write of the original value. The transcription is
-    //!   used because the pinned Kani lowering of contracted `for` ranges introduces
-    //!   verifier iterator/index state that makes this particular frame unsuitable,
-    //!   especially for the valid `n == 0` case.
-    //!
-    //! # Remaining verification limitations
-    //!
-    //! `set_len`'s contract uses Kani's dereferenceability predicate for the
-    //! documented initialized-prefix requirement. The actual `split_off` path has a
-    //! separate initialization-order concern: enabling Kani's full uninitialized-
-    //! memory instrumentation on the alloc path is currently blocked by the pinned
-    //! toolchain's function-pointer/vtable limitation (the Kani #3300 class of
-    //! failures). Results obtained without that instrumentation must therefore not
-    //! be presented as establishing that separate initialization property.
-    //!
-    //! `append_elements` is verified with a direct proof rather than
-    //! `proof_for_contract`: its `reserve` may replace and free the old allocation,
-    //! while the pinned Kani public function-contract API can express writable
-    //! `modifies` regions but not the corresponding `frees` frame.
-    use core::mem::ManuallyDrop;
-    use core::ops::{Deref, DerefMut};
-
-    use super::kani_vec_harness_helpers::*;
-    use super::*;
-    use crate::vec::Vec;
-
-    // Size chosen for testing the empty vector (0), middle element removal (1)
-    // and last element removal (2) cases while keeping verification tractable
-    const ARRAY_LEN: usize = 3;
-
-    #[kani::proof]
-    pub fn verify_swap_remove() {
-        // Creating a vector directly from a fixed length arbitrary array
-        let mut arr: [i32; ARRAY_LEN] = kani::Arbitrary::any_array();
-        let mut vect = Vec::from(&arr);
-
-        // Recording the original length and a copy of the vector for validation
-        let original_len = vect.len();
-        let original_vec = vect.clone();
-
-        // Generating a nondeterministic index which is guaranteed to be within bounds
-        let index: usize = kani::any_where(|x| *x < original_len);
-
-        let removed = vect.swap_remove(index);
-
-        // Verifying that the length of the vector decreases by one after the operation is performed
-        assert!(vect.len() == original_len - 1, "Length should decrease by 1");
-
-        // Verifying that the removed element matches the original element at the index
-        assert!(removed == original_vec[index], "Removed element should match original");
-
-        // Verifying that the removed index now contains the element originally at the vector's last index if applicable
-        if index < original_len - 1 {
-            assert!(
-                vect[index] == original_vec[original_len - 1],
-                "Index should contain last element"
-            );
-        }
-
-        // Check that all other unaffected elements remain unchanged
-        let k = kani::any_where(|&x: &usize| x < original_len - 1);
-        if k != index {
-            assert!(vect[k] == arr[k]);
-        }
-    }
-
-    #[kani::proof]
-    pub fn verify_swap_remove_symbolic() {
-        // Start from a symbolic vector state rather than a fixed-size array.
-        let mut vect = verifier_nondet_vec::<u8>();
-
-        let index = kani::any_where(|index: &usize| *index < vect.len());
-        let _ = vect.swap_remove(index);
-    }
-
-    // Harnesses for `Vec::from_raw_parts`
-    macro_rules! gen_from_raw_parts_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(Vec::<$ty>::from_raw_parts)]
-            pub fn $name() {
-                // Create a non-deterministic Vec and prevent it from being dropped
-                // before ownership is transferred through the raw parts
-                let mut original = ManuallyDrop::new(verifier_nondet_vec::<$ty>());
-                // Get the raw pointer, initialized length, and allocation capacity
-                let ptr = original.as_mut_ptr();
-                let len = original.len();
-                let capacity = original.capacity();
-                // Rebuild the Vec from the same allocation metadata
-                let _: Vec<$ty> = unsafe { Vec::from_raw_parts(ptr, len, capacity) };
-            }
-        };
-    }
-
-    gen_from_raw_parts_harness!(harness_vec_from_raw_parts_u8, u8);
-    gen_from_raw_parts_harness!(harness_vec_from_raw_parts_u64, u64);
-    gen_from_raw_parts_harness!(harness_vec_from_raw_parts_unit, ());
-    gen_from_raw_parts_harness!(harness_vec_from_raw_parts_array, [u8; 4]);
-    gen_from_raw_parts_harness!(harness_vec_from_raw_parts_bool, bool);
-
-    // Harnesses for `Vec::from_parts` (Vec::from_nonnull not found as Vec functions)
-    macro_rules! gen_from_parts_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(Vec::<$ty>::from_parts)]
-            pub fn $name() {
-                // Create a non-deterministic Vec and prevent it from being dropped
-                // before ownership is transferred through the raw parts
-                let mut original = ManuallyDrop::new(verifier_nondet_vec::<$ty>());
-                // Get a non-null pointer to the Vec allocation
-                let ptr = unsafe { NonNull::new_unchecked(original.as_mut_ptr()) };
-                // Get the initialized length and allocation capacity
-                let len = original.len();
-                let capacity = original.capacity();
-                // Rebuild the Vec from the same allocation metadata
-                let _: Vec<$ty> = unsafe { Vec::from_parts(ptr, len, capacity) };
-            }
-        };
-    }
-
-    gen_from_parts_harness!(harness_vec_from_parts_u8, u8);
-    gen_from_parts_harness!(harness_vec_from_parts_u64, u64);
-    gen_from_parts_harness!(harness_vec_from_parts_unit, ());
-    gen_from_parts_harness!(harness_vec_from_parts_array, [u8; 4]);
-    gen_from_parts_harness!(harness_vec_from_parts_bool, bool);
-
-    // Harnesses for `Vec::from_parts_in` (Vec::from_nonnull_in not found as Vec functions)
-    macro_rules! gen_from_parts_in_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(Vec::<$ty>::from_parts_in)]
-            pub fn $name() {
-                // Create a non-deterministic Vec and prevent it from being dropped
-                // before ownership is transferred through the allocator-aware raw parts
-                let mut original = ManuallyDrop::new(verifier_nondet_vec::<$ty>());
-                // Get a non-null pointer to the Vec allocation
-                let ptr = unsafe { NonNull::new_unchecked(original.as_mut_ptr()) };
-                // Get the initialized length and allocation capacity
-                let len = original.len();
-                let capacity = original.capacity();
-                // Rebuild the Vec from the same allocation metadata and allocator
-                let _: Vec<$ty> = unsafe { Vec::from_parts_in(ptr, len, capacity, Global) };
-            }
-        };
-    }
-
-    gen_from_parts_in_harness!(harness_vec_from_parts_in_u8, u8);
-    gen_from_parts_in_harness!(harness_vec_from_parts_in_u64, u64);
-    gen_from_parts_in_harness!(harness_vec_from_parts_in_unit, ());
-    gen_from_parts_in_harness!(harness_vec_from_parts_in_array, [u8; 4]);
-    gen_from_parts_in_harness!(harness_vec_from_parts_in_bool, bool);
-
-    // Harnesses for `Vec::into_raw_parts_with_allocator`
-    macro_rules! gen_into_raw_parts_with_allocator_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let vec = verifier_nondet_vec::<$ty>();
-                // Decompose the Vec into raw parts together with its allocator
-                let _ = vec.into_raw_parts_with_allocator();
-            }
-        };
-    }
-
-    gen_into_raw_parts_with_allocator_harness!(harness_vec_into_raw_parts_with_allocator_u8, u8);
-    gen_into_raw_parts_with_allocator_harness!(harness_vec_into_raw_parts_with_allocator_u64, u64);
-    gen_into_raw_parts_with_allocator_harness!(harness_vec_into_raw_parts_with_allocator_unit, ());
-    gen_into_raw_parts_with_allocator_harness!(
-        harness_vec_into_raw_parts_with_allocator_bool,
-        bool
-    );
-    gen_into_raw_parts_with_allocator_harness!(
-        harness_vec_into_raw_parts_with_allocator_array,
-        [u8; 4]
-    );
-
-    // Harnesses for `Vec::into_boxed_slice`
-    macro_rules! gen_into_boxed_slice_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let vec = verifier_nondet_vec::<$ty>();
-                // Convert the Vec into a boxed slice containing its initialized elements
-                let _: Box<[$ty]> = vec.into_boxed_slice();
-            }
-        };
-    }
-
-    gen_into_boxed_slice_harness!(harness_vec_into_boxed_slice_u8, u8);
-    gen_into_boxed_slice_harness!(harness_vec_into_boxed_slice_u64, u64);
-    gen_into_boxed_slice_harness!(harness_vec_into_boxed_slice_unit, ());
-    gen_into_boxed_slice_harness!(harness_vec_into_boxed_slice_bool, bool);
-    gen_into_boxed_slice_harness!(harness_vec_into_boxed_slice_array, [u8; 4]);
-
-    #[cfg(not(no_global_oom_handling))]
-    #[kani::proof]
-    fn harness_vec_into_boxed_slice_with_drop() {
-        let vec = verifier_nondet_vec::<WithDrop>();
-        let boxed = vec.into_boxed_slice();
-        core::mem::forget(boxed);
-    }
-
-    // Harnesses for `Vec::truncate`
-    macro_rules! gen_truncate_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Choose a non-deterministic target length
-                let new_len: usize = kani::any();
-                // Truncate the Vec to the selected length
-                vec.truncate(new_len);
-            }
-        };
-    }
-
-    gen_truncate_harness!(harness_vec_truncate_u8, u8);
-    gen_truncate_harness!(harness_vec_truncate_u64, u64);
-    gen_truncate_harness!(harness_vec_truncate_unit, ());
-    gen_truncate_harness!(harness_vec_truncate_bool, bool);
-    gen_truncate_harness!(harness_vec_truncate_array, [u8; 4]);
-
-    // Harnesses for `Vec::set_len`
-    macro_rules! gen_set_len_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(Vec::<$ty>::set_len)]
-            pub fn $name() {
-                // The generator initializes a symbolic prefix before exposing
-                // it through Vec::len, so it can model both shrink and grow.
-                let mut vec = verifier_nondet_vec::<$ty>();
-                let initialized_len = vec.len();
-                let old_len = kani::any_where(|len: &usize| *len <= initialized_len);
-                vec.len = old_len;
-                let new_len = kani::any_where(|len: &usize| *len <= initialized_len);
-                kani::cover(new_len > old_len, "set_len: grow");
-                kani::cover(new_len < old_len, "set_len: shrink");
-                kani::cover(new_len == old_len, "set_len: unchanged");
-                unsafe {
-                    vec.set_len(new_len);
-                }
-            }
-        };
-    }
-
-    gen_set_len_harness!(harness_vec_set_len_u8, u8);
-    gen_set_len_harness!(harness_vec_set_len_u64, u64);
-    gen_set_len_harness!(harness_vec_set_len_unit, ());
-    gen_set_len_harness!(harness_vec_set_len_array, [u8; 4]);
-    gen_set_len_harness!(harness_vec_set_len_bool, bool);
-
-    // Harnesses for `Vec::swap_remove`
-    // `swap_remove` must return without panic when `index < len`.
-    macro_rules! gen_swap_remove_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Choose a non-deterministic index within the initialized length
-                let index = kani::any_where(|index: &usize| *index < vec.len());
-                // Remove the selected element by swapping in the last element
-                let value = vec.swap_remove(index);
-                drop(value);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_swap_remove_harness!(harness_vec_swap_remove_u8, u8);
-    gen_swap_remove_harness!(harness_vec_swap_remove_u64, u64);
-    gen_swap_remove_harness!(harness_vec_swap_remove_unit, ());
-    gen_swap_remove_harness!(harness_vec_swap_remove_bool, bool);
-    gen_swap_remove_harness!(harness_vec_swap_remove_array, [u8; 4]);
-    gen_swap_remove_harness!(harness_vec_swap_remove_with_drop, WithDrop);
-
-    // `swap_remove` must panic when `index >= len`.
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_vec_swap_remove_out_of_bounds() {
-        // Create a non-deterministic Vec for the panic case
-        let mut vec = verifier_nondet_vec::<u8>();
-        // Choose a non-deterministic index outside the initialized length
-        let index = kani::any_where(|index: &usize| *index >= vec.len());
-        // Calling `swap_remove` with an out-of-bounds index must panic
-        let _ = vec.swap_remove(index);
-    }
-
-    // Harnesses for `Vec::insert`
-    // `insert` must return without panic when `index <= len`.
-    macro_rules! gen_insert_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create a symbolic vector with unconstrained length, capacity, and contents.
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Require one spare slot so inserting does not overflow capacity.
-                let len = vec.len();
-                let cap = vec.capacity();
-                assume_reserve_no_capacity_overflow::<$ty>(len, cap, 1);
-                kani::cover(core::mem::size_of::<$ty>() == 0 || cap == len, "insert: growth");
-                kani::cover(
-                    core::mem::size_of::<$ty>() == 0 || cap > len,
-                    "insert: spare capacity",
-                );
-                // Pick a symbolic index that satisfies the non-panicking precondition.
-                let index = kani::any_where(|index: &usize| *index <= vec.len());
-                kani::cover(index == 0, "insert: front");
-                kani::cover(index == vec.len(), "insert: end");
-                kani::cover(index > 0 && index < vec.len(), "insert: middle");
-                // Create a symbolic element to insert.
-                let element: $ty = kani::any();
-                // Call the function under verification.
-                vec.insert(index, element);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_insert_harness!(harness_vec_insert_u8, u8);
-    gen_insert_harness!(harness_vec_insert_u64, u64);
-    gen_insert_harness!(harness_vec_insert_unit, ());
-    gen_insert_harness!(harness_vec_insert_bool, bool);
-    gen_insert_harness!(harness_vec_insert_array, [u8; 4]);
-    gen_insert_harness!(harness_vec_insert_with_drop, WithDrop);
-
-    // `insert` must panic when `index > len`.
-    #[cfg(not(no_global_oom_handling))]
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_vec_insert_out_of_bounds() {
-        // Create a non-deterministic Vec for the panic case
-        let mut vec = verifier_nondet_vec::<u8>();
-        // Choose a non-deterministic index beyond the insertion boundary
-        let index = kani::any_where(|index: &usize| *index > vec.len());
-        // Calling `insert` past the end must panic
-        vec.insert(index, kani::any());
-    }
-
-    // Harnesses for `Vec::remove`
-    // `remove` must return without panic when `index < len`.
-    macro_rules! gen_remove_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Build a symbolic vector of the target type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Generate a nondeterministic index which is guaranteed to be within bounds
-                let index = kani::any_where(|index: &usize| *index < vec.len());
-                // Remove and return the selected element
-                let value = vec.remove(index);
-                drop(value);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_remove_harness!(harness_vec_remove_u8, u8);
-    gen_remove_harness!(harness_vec_remove_u64, u64);
-    gen_remove_harness!(harness_vec_remove_unit, ());
-    gen_remove_harness!(harness_vec_remove_bool, bool);
-    gen_remove_harness!(harness_vec_remove_array, [u8; 4]);
-    gen_remove_harness!(harness_vec_remove_with_drop, WithDrop);
-
-    // `remove` must panic when `index >= len`.
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_vec_remove_out_of_bounds() {
-        // Create a non-deterministic Vec for the panic case
-        let mut vec = verifier_nondet_vec::<u8>();
-        // Choose a non-deterministic index beyond the removal boundary
-        let index = kani::any_where(|index: &usize| *index >= vec.len());
-        // Calling `remove` with an out-of-bounds index must panic
-        let _ = vec.remove(index);
-    }
-
-    // Harnesses for `Vec::retain_mut`
-    macro_rules! gen_retain_mut_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a symbolic non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Retain each element according to a non-deterministic predicate
-                vec.retain_mut(|_| kani::any::<bool>());
-                finish(vec);
-            }
-        };
-    }
-
-    gen_retain_mut_harness!(harness_vec_retain_mut_u8, u8);
-    gen_retain_mut_harness!(harness_vec_retain_mut_u64, u64);
-    gen_retain_mut_harness!(harness_vec_retain_mut_unit, ());
-    gen_retain_mut_harness!(harness_vec_retain_mut_array, [u8; 4]);
-    gen_retain_mut_harness!(harness_vec_retain_mut_bool, bool);
-    gen_retain_mut_harness!(harness_vec_retain_mut_with_drop, WithDrop);
-
-    // Harnesses for `Vec::dedup_by`
-    // The proof harness instantiates `same_bucket` with a capture-free ZST
-    // closure. The pinned Kani/CBMC crashes when a ZST closure is listed in
-    // `loop_modifies` (kani#4786), so the predicate itself is omitted.
-    // Mutations through its `&mut T` arguments are covered by `modified_items`.
-    macro_rules! gen_dedup_by_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a symbolic non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                vec.dedup_by(|_, _| kani::any());
-                finish(vec);
-            }
-        };
-    }
-
-    gen_dedup_by_harness!(harness_vec_dedup_by_u8, u8);
-    gen_dedup_by_harness!(harness_vec_dedup_by_u64, u64);
-    gen_dedup_by_harness!(harness_vec_dedup_by_unit, ());
-    gen_dedup_by_harness!(harness_vec_dedup_by_array, [u8; 4]);
-    gen_dedup_by_harness!(harness_vec_dedup_by_bool, bool);
-    gen_dedup_by_harness!(harness_vec_dedup_by_with_drop, WithDrop);
-
-    // Harnesses for `Vec::push`
-    macro_rules! gen_push_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Snapshot the initial length and capacity for the reserve precondition
-                let len = vec.len();
-                let cap = vec.capacity();
-                // Create a non-deterministic element to append
-                let value = kani::any();
-                // Require enough capacity for one additional element
-                assume_reserve_no_capacity_overflow::<$ty>(len, cap, 1);
-                let spare = cap.saturating_sub(len);
-                kani::cover(core::mem::size_of::<$ty>() == 0 || spare == 0, "push: growth");
-                kani::cover(core::mem::size_of::<$ty>() == 0 || spare > 0, "push: spare capacity");
-                // Push the selected value onto the Vec
-                vec.push(value);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_push_harness!(harness_vec_push_u8, u8);
-    gen_push_harness!(harness_vec_push_u64, u64);
-    gen_push_harness!(harness_vec_push_unit, ());
-    gen_push_harness!(harness_vec_push_bool, bool);
-    gen_push_harness!(harness_vec_push_array, [u8; 4]);
-    gen_push_harness!(harness_vec_push_with_drop, WithDrop);
-
-    // Harnesses for `Vec::push_within_capacity`
-    macro_rules! gen_push_within_capacity_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Create a non-deterministic element to append if capacity permits
-                let value = kani::any();
-                // Attempt to push the value without growing the allocation
-                let result = vec.push_within_capacity(value);
-                drop(result);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_push_within_capacity_harness!(harness_vec_push_within_capacity_u8, u8);
-    gen_push_within_capacity_harness!(harness_vec_push_within_capacity_u64, u64);
-    gen_push_within_capacity_harness!(harness_vec_push_within_capacity_unit, ());
-    gen_push_within_capacity_harness!(harness_vec_push_within_capacity_bool, bool);
-    gen_push_within_capacity_harness!(harness_vec_push_within_capacity_array, [u8; 4]);
-    gen_push_within_capacity_harness!(harness_vec_push_within_capacity_with_drop, WithDrop);
-
-    // Harnesses for `Vec::pop`
-    macro_rules! gen_pop_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Pop the last initialized element if one exists
-                let value = vec.pop();
-                drop(value);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_pop_harness!(harness_vec_pop_u8, u8);
-    gen_pop_harness!(harness_vec_pop_u64, u64);
-    gen_pop_harness!(harness_vec_pop_unit, ());
-    gen_pop_harness!(harness_vec_pop_bool, bool);
-    gen_pop_harness!(harness_vec_pop_array, [u8; 4]);
-    gen_pop_harness!(harness_vec_pop_with_drop, WithDrop);
-
-    // Harnesses for `Vec::append`
-    macro_rules! gen_append_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create the destination Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Create the source Vec whose elements will be moved
-                let mut other = verifier_nondet_vec::<$ty>();
-                let other_len = other.len();
-                // Require enough capacity for all elements from the source Vec
-                assume_reserve_no_capacity_overflow::<$ty>(vec.len(), vec.capacity(), other_len);
-                // Move all elements from `other` into `vec`
-                vec.append(&mut other);
-
-                assert_eq!(other.len(), 0);
-                kani::cover(other_len == 0, "append: empty source");
-                kani::cover(other_len > 0, "append: non-empty source");
-
-                finish(vec);
-                finish(other);
-            }
-        };
-    }
-
-    gen_append_harness!(harness_vec_append_u8, u8);
-    gen_append_harness!(harness_vec_append_u64, u64);
-    gen_append_harness!(harness_vec_append_unit, ());
-    gen_append_harness!(harness_vec_append_array, [u8; 4]);
-    gen_append_harness!(harness_vec_append_bool, bool);
-    gen_append_harness!(harness_vec_append_with_drop, WithDrop);
-
-    // Harnesses for `Vec::append_elements`
-    // * `append_elements` is verified directly rather than with
-    //   `proof_for_contract`. Its `reserve` call may reallocate and therefore
-    //   deallocate the old buffer. The pinned Kani function-contract API can
-    //   express writable regions with `modifies`, but cannot express the
-    //   corresponding `frees` frame required for reallocation.
-    macro_rules! gen_vec_append_elements_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create the destination Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Create the source Vec whose slice will be appended
-                let other = verifier_nondet_vec::<$ty>();
-                let count = other.len();
-                let old_spare = vec.capacity().saturating_sub(vec.len());
-                assume_reserve_no_capacity_overflow::<$ty>(vec.len(), vec.capacity(), count);
-                // `other.as_slice()` establishes the readable-source part of
-                // `append_elements`'s unsafe precondition. The remaining condition is that
-                // a non-empty, non-ZST source must not overlap the destination allocation.
-                kani::assume(
-                    count == 0
-                        || core::mem::size_of::<$ty>() == 0
-                        || !kani::mem::same_allocation(other.as_ptr(), vec.as_ptr()),
-                );
-                kani::cover(
-                    core::mem::size_of::<$ty>() == 0 || count <= old_spare,
-                    "append_elements: no growth",
-                );
-                kani::cover(
-                    core::mem::size_of::<$ty>() != 0 && count > old_spare,
-                    "append_elements: growth",
-                );
-                unsafe {
-                    // Append all elements from the source slice into the destination Vec
-                    vec.append_elements(other.as_slice() as _);
-                }
-            }
-        };
-    }
-
-    gen_vec_append_elements_harness!(harness_vec_append_elements_u8, u8);
-    gen_vec_append_elements_harness!(harness_vec_append_elements_u64, u64);
-    gen_vec_append_elements_harness!(harness_vec_append_elements_unit, ());
-    gen_vec_append_elements_harness!(harness_vec_append_elements_array, [u8; 4]);
-    gen_vec_append_elements_harness!(harness_vec_append_elements_bool, bool);
-
-    // Harnesses for `Vec::drain`
-    macro_rules! gen_drain_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut v = verifier_nondet_vec::<$ty>();
-                // Snapshot the initialized length to constrain the drain range
-                let len = v.len();
-                // Choose a non-deterministic in-bounds exclusive range end
-                let end = kani::any_where(|end: &usize| *end <= len);
-                // Choose a non-deterministic in-bounds range start
-                let start = kani::any_where(|start: &usize| *start <= end);
-                // Create a drain iterator over the selected range
-                let d = v.drain(start..end);
-                // Prevent the drain iterator from running its drop logic in this harness
-                core::mem::forget(d);
-            }
-        };
-    }
-
-    gen_drain_harness!(harness_vec_drain_u8, u8);
-    gen_drain_harness!(harness_vec_drain_u64, u64);
-    gen_drain_harness!(harness_vec_drain_unit, ());
-    gen_drain_harness!(harness_vec_drain_bool, bool);
-    gen_drain_harness!(harness_vec_drain_array, [u8; 4]);
-
-    // `drain` construction is checked unboundedly for a `needs_drop` element type.
-    // The iterator is deliberately forgotten here so this proof remains about the
-    // Challenge target itself; execution of `Drain::drop` over a symbolic element
-    // range is covered separately in `bounded_evidence`.
-    #[kani::proof]
-    fn harness_vec_drain_with_drop() {
-        let mut vec = verifier_nondet_vec::<WithDrop>();
-        let len = vec.len();
-        let end = kani::any_where(|end: &usize| *end <= len);
-        let start = kani::any_where(|start: &usize| *start <= end);
-        let drain = vec.drain(start..end);
-        core::mem::forget(drain);
-        finish(vec);
-    }
-
-    // Harnesses for `Vec::clear`
-    macro_rules! gen_clear_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut v = verifier_nondet_vec::<$ty>();
-                // Remove all initialized elements from the Vec
-                v.clear();
-            }
-        };
-    }
-
-    gen_clear_harness!(harness_vec_clear_u8, u8);
-    gen_clear_harness!(harness_vec_clear_u64, u64);
-    gen_clear_harness!(harness_vec_clear_unit, ());
-    gen_clear_harness!(harness_vec_clear_bool, bool);
-    gen_clear_harness!(harness_vec_clear_array, [u8; 4]);
-
-    // Harnesses for `Vec::split_off`
-    macro_rules! gen_split_off_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                let old_len = vec.len();
-                // Choose a non-deterministic split point within the initialized length
-                let at = kani::any_where(|at: &usize| *at <= old_len);
-                kani::cover(at == 0, "split_off: zero");
-                kani::cover(at == vec.len(), "split_off: len");
-                kani::cover(at > 0 && at < vec.len(), "split_off: middle");
-                // Split off the suffix starting at the selected point
-                let tail = vec.split_off(at);
-                assert_eq!(vec.len(), at);
-                assert_eq!(tail.len(), old_len - at);
-
-                finish(vec);
-                finish(tail);
-            }
-        };
-    }
-
-    gen_split_off_harness!(harness_vec_split_off_u8, u8);
-    gen_split_off_harness!(harness_vec_split_off_u64, u64);
-    gen_split_off_harness!(harness_vec_split_off_unit, ());
-    gen_split_off_harness!(harness_vec_split_off_bool, bool);
-    gen_split_off_harness!(harness_vec_split_off_array, [u8; 4]);
-    gen_split_off_harness!(harness_vec_split_off_with_drop, WithDrop);
-
-    #[cfg(not(no_global_oom_handling))]
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_vec_split_off_out_of_bounds() {
-        // Create a non-deterministic Vec for the panic case
-        let mut vec = verifier_nondet_vec::<u8>();
-        assert!(vec.len() < usize::MAX);
-        let at = kani::any_where(|at: &usize| *at > vec.len());
-        // Calling `split_off` with an out-of-bounds split point must panic
-        let _ = vec.split_off(at);
-    }
-
-    // Harnesses for `Vec::leak`
-    macro_rules! gen_leak_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Leak the Vec and return a mutable slice to its initialized elements
-                let _ = vec.leak();
-            }
-        };
-    }
-
-    gen_leak_harness!(harness_vec_leak_u8, u8);
-    gen_leak_harness!(harness_vec_leak_u64, u64);
-    gen_leak_harness!(harness_vec_leak_unit, ());
-    gen_leak_harness!(harness_vec_leak_bool, bool);
-    gen_leak_harness!(harness_vec_leak_array, [u8; 4]);
-
-    // Harnesses for `Vec::spare_capacity_mut`
-    macro_rules! gen_spare_capacity_mut_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Borrow the spare capacity as maybe-uninitialized elements
-                let _ = vec.spare_capacity_mut();
-            }
-        };
-    }
-
-    gen_spare_capacity_mut_harness!(harness_vec_spare_capacity_mut_u8, u8);
-    gen_spare_capacity_mut_harness!(harness_vec_spare_capacity_mut_u64, u64);
-    gen_spare_capacity_mut_harness!(harness_vec_spare_capacity_mut_unit, ());
-    gen_spare_capacity_mut_harness!(harness_vec_spare_capacity_mut_bool, bool);
-    gen_spare_capacity_mut_harness!(harness_vec_spare_capacity_mut_array, [u8; 4]);
-
-    // Harnesses for `Vec::split_at_spare_mut`
-    macro_rules! gen_split_at_spare_mut_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Split the Vec into initialized elements and spare capacity
-                let _ = vec.split_at_spare_mut();
-            }
-        };
-    }
-
-    gen_split_at_spare_mut_harness!(harness_vec_split_at_spare_mut_u8, u8);
-    gen_split_at_spare_mut_harness!(harness_vec_split_at_spare_mut_u64, u64);
-    gen_split_at_spare_mut_harness!(harness_vec_split_at_spare_mut_unit, ());
-    gen_split_at_spare_mut_harness!(harness_vec_split_at_spare_mut_bool, bool);
-    gen_split_at_spare_mut_harness!(harness_vec_split_at_spare_mut_array, [u8; 4]);
-
-    // Harnesses for `Vec::split_at_spare_mut_with_len`
-    macro_rules! gen_split_at_spare_mut_with_len_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(Vec::<$ty>::split_at_spare_mut_with_len)]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Split the Vec and expose the mutable length field under the contract
-                let _ = unsafe { vec.split_at_spare_mut_with_len() };
-            }
-        };
-    }
-
-    gen_split_at_spare_mut_with_len_harness!(harness_vec_split_at_spare_mut_with_len_u8, u8);
-    gen_split_at_spare_mut_with_len_harness!(harness_vec_split_at_spare_mut_with_len_u64, u64);
-    gen_split_at_spare_mut_with_len_harness!(harness_vec_split_at_spare_mut_with_len_unit, ());
-    gen_split_at_spare_mut_with_len_harness!(harness_vec_split_at_spare_mut_with_len_bool, bool);
-    gen_split_at_spare_mut_with_len_harness!(
-        harness_vec_split_at_spare_mut_with_len_array,
-        [u8; 4]
-    );
-
-    // Harnesses for `Vec::extend_from_within`
-    macro_rules! gen_extend_from_within_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof()]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Snapshot the initial length and capacity before choosing the source range
-                let len = vec.len();
-                let cap = vec.capacity();
-                // Choose a non-deterministic in-bounds exclusive range end
-                let end: usize = kani::any_where(|end: &usize| *end <= len);
-                // Choose a non-deterministic in-bounds range start
-                let start: usize = kani::any_where(|start: &usize| *start <= end);
-                // Compute how many elements will be cloned from the selected range
-                let additional = end - start;
-                // Require enough capacity for the cloned elements
-                assume_reserve_no_capacity_overflow::<$ty>(len, cap, additional);
-                // Perform any possible growth before constraining the raw copy pointers.
-                // `extend_from_within` will call `reserve` again, but this makes that call a no-op
-                // and lets the non-overlap assumption refer to the buffer used by the copy.
-                vec.reserve(additional);
-
-                // Compute the byte length used by `copy_nonoverlapping` and reject overflow states.
-                let elem_size = core::mem::size_of::<$ty>();
-                assert!(elem_size == 0 || additional <= usize::MAX / elem_size);
-                let copy_bytes = elem_size * additional;
-
-                // For non-empty raw copies, the initialized source range `[start, end)`
-                // and the spare destination range starting at `len` should not overlap.
-                if copy_bytes != 0 {
-                    let src_ptr = unsafe { vec.as_ptr().add(start) }.cast::<u8>();
-                    let dst_ptr = unsafe { vec.as_mut_ptr().add(len) }.cast::<u8>();
-                    assert!(src_ptr.addr().abs_diff(dst_ptr.addr()) >= copy_bytes);
-                }
-                // Extend the Vec by cloning the selected initialized range
-                vec.extend_from_within(start..end);
-            }
-        };
-    }
-
-    gen_extend_from_within_harness!(harness_vec_extend_from_within_u8, u8);
-    gen_extend_from_within_harness!(harness_vec_extend_from_within_u64, u64);
-    gen_extend_from_within_harness!(harness_vec_extend_from_within_unit, ());
-    gen_extend_from_within_harness!(harness_vec_extend_from_within_bool, bool);
-    gen_extend_from_within_harness!(harness_vec_extend_from_within_array, [u8; 4]);
-
-    // Harnesses for `Vec::into_flattened`
-    macro_rules! gen_into_flattened_harness {
-        ($name:ident, [$ty:ty; $n:expr]) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec of fixed-size arrays
-                let vec = verifier_nondet_vec::<[$ty; $n]>();
-                // Flatten the Vec into a Vec of the array element type
-                let _ = vec.into_flattened();
-            }
-        };
-        ($name:ident, zst_no_overflow([$ty:ty; $n:expr])) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec of fixed-size zero-sized arrays
-                let vec = verifier_nondet_vec::<[$ty; $n]>();
-                // Keep the flattened zero-sized length within usize bounds
-                let flattened_len_fits = vec.len() <= usize::MAX / $n;
-                kani::assume(flattened_len_fits);
-                kani::cover(
-                    flattened_len_fits,
-                    "into_flattened assumption: ZST flattened length is representable",
-                );
-                kani::cover(
-                    vec.len() == usize::MAX / $n,
-                    "into_flattened: largest non-overflowing ZST length",
-                );
-                // Flatten the Vec under the non-overflow precondition
-                let _ = vec.into_flattened();
-            }
-        };
-        ($name:ident, zst_overflow([$ty:ty; $n:expr])) => {
-            #[kani::proof]
-            #[kani::should_panic]
-            pub fn $name() {
-                // Create a non-deterministic Vec of fixed-size zero-sized arrays
-                let vec = verifier_nondet_vec::<[$ty; $n]>();
-                // Force the flattened zero-sized length to overflow
-                let flattened_len_overflows = vec.len() > usize::MAX / $n;
-                kani::assume(flattened_len_overflows);
-                kani::cover(
-                    flattened_len_overflows,
-                    "into_flattened panic assumption: ZST flattened length overflows usize",
-                );
-                // Flattening this Vec must panic on length overflow
-                let _ = vec.into_flattened();
-            }
-        };
-    }
-
-    gen_into_flattened_harness!(harness_vec_into_flattened_u8_array, [u8; 4]);
-    gen_into_flattened_harness!(harness_vec_into_flattened_u64_array, [u64; 4]);
-    gen_into_flattened_harness!(harness_vec_into_flattened_bool_array, [bool; 4]);
-    gen_into_flattened_harness!(harness_vec_into_flattened_u8_array_array_4, [[u8; 4]; 4]);
-    gen_into_flattened_harness!(harness_vec_into_flattened_unit_array, zst_no_overflow([(); 4]));
-    gen_into_flattened_harness!(
-        harness_vec_into_flattened_unit_array_overflow,
-        zst_overflow([(); 4])
-    );
-
-    #[kani::proof]
-    fn harness_vec_into_flattened_with_drop() {
-        let vec = verifier_nondet_vec::<[WithDrop; 4]>();
-        let flat: Vec<WithDrop> = vec.into_flattened();
-        finish(flat);
-    }
-
-    // The main proof is unbounded and verifies the Kani loop-contract transcription above.
-    // Harnesses for `Vec::extend_with`
-    macro_rules! gen_extend_with_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Snapshot the initial length and capacity for the reserve precondition
-                let len = vec.len();
-                let cap = vec.capacity();
-                // Choose a non-deterministic number of cloned elements to append
-                let n: usize = kani::any();
-                // Create the value that will be cloned into the spare slots
-                let value: $ty = kani::any();
-                // Require enough capacity for the appended clones
-                assume_reserve_no_capacity_overflow::<$ty>(len, cap, n);
-                kani::cover(n == 0, "extend_with: empty");
-                kani::cover(n != 0, "extend_with: nonempty");
-                // Extend the Vec with `n` clones of `value`
-                vec.extend_with(n, value);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_extend_with_harness!(harness_vec_extend_with_u8, u8);
-    gen_extend_with_harness!(harness_vec_extend_with_u64, u64);
-    gen_extend_with_harness!(harness_vec_extend_with_unit, ());
-    gen_extend_with_harness!(harness_vec_extend_with_array, [u8; 4]);
-    gen_extend_with_harness!(harness_vec_extend_with_bool, bool);
-    gen_extend_with_harness!(harness_vec_extend_with_with_drop, WithDrop);
-
-    // Harnesses for `Vec::spec_extend_from_within`
-    macro_rules! gen_vec_spec_extend_from_within_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Build a nondeterministic vector for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Snapshot the initial vector length and capacity
-                let len = vec.len();
-                let cap = vec.capacity();
-                // Choose an in-bounds exclusive range start and end
-                let end: usize = kani::any_where(|end: &usize| *end <= len);
-                let start: usize = kani::any_where(|start: &usize| *start <= end);
-                // Compute how many elements will be copied from the initialized prefix
-                let count = end - start;
-                // Precondition of `spec_extend_from_within`: the complete source
-                // range must fit in the current spare capacity.
-                let enough_spare = count <= cap - len;
-                kani::assume(enough_spare);
-                kani::cover(
-                    enough_spare,
-                    "spec_extend_from_within precondition: source range fits spare capacity",
-                );
-                kani::cover(count == 0, "spec_extend_from_within: empty source range");
-                kani::cover(count > 0, "spec_extend_from_within: non-empty source range");
-                // Get the size of each element in bytes for the raw memory overlap check
-                let elem_size = core::mem::size_of::<$ty>();
-                // Compute the total byte length of the copied region, rejecting overflow states
-                // kani::assume(elem_size == 0 || count <= usize::MAX / elem_size);
-                assert!(elem_size == 0 || count <= usize::MAX / elem_size);
-                let copy_bytes = elem_size * count;
-                // Skip raw pointer reasoning when the copied byte range is empty
-                if copy_bytes != 0 {
-                    // Compute the source byte pointer and destination byte pointer
-                    let src_ptr = unsafe { vec.as_ptr().add(start) }.cast::<u8>();
-                    let dst_ptr = unsafe { vec.as_mut_ptr().add(len) }.cast::<u8>();
-
-                    // Tell Kani that the source and destination byte ranges do not overlap
-                    // kani::assume(src_ptr.addr().abs_diff(dst_ptr.addr()) >= copy_bytes);
-                    assert!(src_ptr.addr().abs_diff(dst_ptr.addr()) >= copy_bytes);
-                }
-                // Call the unsafe internal function under its preconditions
-                unsafe {
-                    vec.spec_extend_from_within(start..end);
-                }
-            }
-        };
-    }
-
-    gen_vec_spec_extend_from_within_harness!(harness_vec_spec_extend_from_within_u8, u8);
-    gen_vec_spec_extend_from_within_harness!(harness_vec_spec_extend_from_within_u64, u64);
-    gen_vec_spec_extend_from_within_harness!(harness_vec_spec_extend_from_within_unit, ());
-    gen_vec_spec_extend_from_within_harness!(harness_vec_spec_extend_from_within_bool, bool);
-    gen_vec_spec_extend_from_within_harness!(harness_vec_spec_extend_from_within_array, [u8; 4]);
-
-    // Harnesses for `Vec::deref`
-    macro_rules! gen_vec_deref_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let vec = verifier_nondet_vec::<$ty>();
-                // Borrow the Vec as an immutable slice
-                let _: &[$ty] = vec.deref();
-            }
-        };
-    }
-
-    gen_vec_deref_harness!(harness_vec_deref_u8, u8);
-    gen_vec_deref_harness!(harness_vec_deref_u64, u64);
-    gen_vec_deref_harness!(harness_vec_deref_unit, ());
-    gen_vec_deref_harness!(harness_vec_deref_bool, bool);
-    gen_vec_deref_harness!(harness_vec_deref_array, [u8; 4]);
-
-    // Harnesses for `Vec::deref_mut`
-    macro_rules! gen_vec_deref_mut_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Borrow the Vec as a mutable slice
-                let _: &mut [$ty] = vec.deref_mut();
-            }
-        };
-    }
-
-    gen_vec_deref_mut_harness!(harness_vec_deref_mut_u8, u8);
-    gen_vec_deref_mut_harness!(harness_vec_deref_mut_u64, u64);
-    gen_vec_deref_mut_harness!(harness_vec_deref_mut_unit, ());
-    gen_vec_deref_mut_harness!(harness_vec_deref_mut_bool, bool);
-    gen_vec_deref_mut_harness!(harness_vec_deref_mut_array, [u8; 4]);
-
-    // Harnesses for `Vec::into_iter`
-    macro_rules! gen_vec_into_iter_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let vec = verifier_nondet_vec::<$ty>();
-                // Convert the Vec into its owning iterator
-                let _ = vec.into_iter();
-            }
-        };
-    }
-
-    gen_vec_into_iter_harness!(harness_vec_into_iter_u8, u8);
-    gen_vec_into_iter_harness!(harness_vec_into_iter_u64, u64);
-    gen_vec_into_iter_harness!(harness_vec_into_iter_unit, ());
-    gen_vec_into_iter_harness!(harness_vec_into_iter_bool, bool);
-    gen_vec_into_iter_harness!(harness_vec_into_iter_array, [u8; 4]);
-
-    #[kani::proof]
-    fn harness_vec_into_iter_with_drop() {
-        let vec = verifier_nondet_vec::<WithDrop>();
-        // Verify transfer of ownership from Vec to IntoIter without entering the
-        // compiler-generated symbolic-length drop glue for the iterator.
-        let iter = vec.into_iter();
-        core::mem::forget(iter);
-    }
-
-    // `extend_desugared` is verified with bounded loop unwinding instead of a
-    // loop contract.
-    // We initially attempted an unbounded proof by attaching a loop contract to
-    // the shipped `while let` loop. That approach is not currently viable with
-    // the pinned Kani version:
-    // - The loop body may call `reserve`, which can reallocate the Vec. During
-    //   loop-contract induction, Kani/CBMC must therefore model changes to the
-    //   Vec's pointer, capacity, allocation lifetime, and deallocation of the old
-    //   buffer. The resulting loop frame does not preserve enough allocation
-    //   state to reason soundly about subsequent iterations, leading to spurious
-    //   allocation/provenance failures such as invalid realloc/free operations.
-    // - Strengthening the invariant with accessors such as `capacity()` is also
-    //   not usable with the pinned Kani version because method calls in loop
-    //   invariants are affected by Kani issue #4796: they may be lowered with
-    //   missing arguments and replaced by non-deterministic values.
-    // This is therefore a bounded end-to-end verification of the real
-    // implementation, not an unbounded loop-contract proof.
-    macro_rules! gen_vec_extend_desugared_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            #[kani::unwind(11)]
-            pub fn $name() {
-                // Create an arbitrary valid Vec state.
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Verify the exact shipped implementation for iterators containing
-                // up to 10 elements.
-                let n: usize = kani::any_where(|&x| x <= 10);
-                // Constrain only allocation/layout representability. This does not
-                // force the no-growth path: both existing-spare-capacity and
-                // reserve/reallocation executions remain possible.
-                assume_reserve_no_capacity_overflow::<$ty>(vec.len(), vec.capacity(), n);
-
-                kani::cover(n == 0, "extend_desugared bounded: empty iterator");
-                kani::cover(n == 1, "extend_desugared bounded: one element");
-                kani::cover(n > 1, "extend_desugared bounded: multiple elements");
-                kani::cover(n == 10, "extend_desugared bounded: maximum length");
-
-                let iter = AnyIter::<$ty>::new(n);
-
-                // Directly verify the real Vec::extend_desugared implementation.
-                vec.extend_desugared(iter);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_vec_extend_desugared_harness!(harness_vec_extend_desugared_u8, u8);
-    gen_vec_extend_desugared_harness!(harness_vec_extend_desugared_u64, u64);
-    gen_vec_extend_desugared_harness!(harness_vec_extend_desugared_unit, ());
-    gen_vec_extend_desugared_harness!(harness_vec_extend_desugared_array, [u8; 4]);
-    gen_vec_extend_desugared_harness!(harness_vec_extend_desugared_bool, bool);
-    gen_vec_extend_desugared_harness!(harness_vec_extend_desugared_with_drop, WithDrop);
-
-    // `extend_trusted` is verified with bounded loop unwinding rather than an
-    // unbounded loop contract.
-    // We initially attempted to verify the iteration unboundedly by replacing the
-    // hidden `Iterator::for_each` loop with an explicit verification loop carrying
-    // a loop contract. This is not currently reliable with the pinned Kani version:
-    // - Kani cannot attach a loop contract directly to the loop hidden inside
-    //   `Iterator::for_each` / `fold`, requiring a verification-only transcription.
-    // - The explicit loop must preserve the `TrustedLen` relation between the
-    //   iterator's remaining elements and the number of elements already written.
-    //   Expressing that relation naturally requires querying the iterator (for
-    //   example through `size_hint()`), but method calls in loop invariants are
-    //   affected by Kani issue #4796 and may be lowered to non-deterministic values.
-    // - Attempts to work around the hidden-loop structure also exposed limitations
-    //   in the pinned loop-contract MIR transformation for some control-flow shapes.
-    //
-    // Rather than rely on a Kani-only transcription that does not directly verify
-    // the shipped implementation, these harnesses use bounded unwinding and execute
-    // the real `Iterator::for_each` implementation below.
-    // This is therefore a bounded end-to-end verification of the shipped
-    // `extend_trusted` implementation, not an unbounded loop-contract proof.
-    macro_rules! gen_vec_extend_trusted_harness {
-        ($name:ident, $ty:ty) => {
-            #[cfg(not(no_global_oom_handling))]
-            #[kani::proof]
-            #[kani::unwind(11)]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type.
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Directly verify the shipped `extend_trusted` implementation for
-                // TrustedLen iterators containing up to 10 elements.
-                let n: usize = kani::any_where(|&x| x <= 10);
-                // Constrain allocation/layout representability for the initial
-                // `reserve(n)`. This does not force a particular allocation path.
-                assume_reserve_no_capacity_overflow::<$ty>(vec.len(), vec.capacity(), n);
-                kani::cover(n == 0, "extend_trusted bounded: empty iterator");
-                kani::cover(n == 1, "extend_trusted bounded: one element");
-                kani::cover(n > 1, "extend_trusted bounded: multiple elements");
-                kani::cover(n == 10, "extend_trusted bounded: maximum iterator length");
-                // `AnyIter` provides an exact finite size hint and satisfies the
-                // TrustedLen contract for exactly `n` symbolic elements.
-                let iter = AnyIter::<$ty>::new(n);
-                // Execute the real shipped implementation, including its
-                // Iterator::for_each / fold iteration.
-                vec.extend_trusted(iter);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_vec_extend_trusted_harness!(harness_vec_extend_trusted_u8, u8);
-    gen_vec_extend_trusted_harness!(harness_vec_extend_trusted_u64, u64);
-    gen_vec_extend_trusted_harness!(harness_vec_extend_trusted_unit, ());
-    gen_vec_extend_trusted_harness!(harness_vec_extend_trusted_array, [u8; 4]);
-    gen_vec_extend_trusted_harness!(harness_vec_extend_trusted_bool, bool);
-    gen_vec_extend_trusted_harness!(harness_vec_extend_trusted_with_drop, WithDrop);
-
-    // Harnesses for `Vec::extract_if`
-    macro_rules! gen_vec_extract_if_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let mut vec = verifier_nondet_vec::<$ty>();
-                // Choose a non-deterministic in-bounds extraction range
-                let start = kani::any_where(|start: &usize| *start <= vec.len());
-                let end = kani::any_where(|end: &usize| *end >= start && *end <= vec.len());
-                // Extract elements from the selected range according to a non-deterministic predicate
-                let iter = vec.extract_if(start..end, |_x| kani::any::<bool>());
-                // Dropping an unconsumed ExtractIf restores the Vec's logical length.
-                drop(iter);
-                finish(vec);
-            }
-        };
-    }
-
-    gen_vec_extract_if_harness!(harness_vec_extract_if_u8, u8);
-    gen_vec_extract_if_harness!(harness_vec_extract_if_u64, u64);
-    gen_vec_extract_if_harness!(harness_vec_extract_if_unit, ());
-    gen_vec_extract_if_harness!(harness_vec_extract_if_bool, bool);
-    gen_vec_extract_if_harness!(harness_vec_extract_if_array, [u8; 4]);
-    gen_vec_extract_if_harness!(harness_vec_extract_if_with_drop, WithDrop);
-
-    // Harnesses for `Vec::drop`
-    macro_rules! gen_vec_drop_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let vec = verifier_nondet_vec::<$ty>();
-                // Drop the Vec and its initialized elements
-                drop(vec);
-            }
-        };
-    }
-
-    gen_vec_drop_harness!(harness_vec_drop_u8, u8);
-    gen_vec_drop_harness!(harness_vec_drop_u64, u64);
-    gen_vec_drop_harness!(harness_vec_drop_unit, ());
-    gen_vec_drop_harness!(harness_vec_drop_array, [u8; 4]);
-    gen_vec_drop_harness!(harness_vec_drop_bool, bool);
-
-    // Harnesses for `Vec::try_from`
-    macro_rules! gen_vec_try_from_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Create a non-deterministic Vec for the target element type
-                let vec = verifier_nondet_vec::<$ty>();
-                // Try to convert the Vec into a fixed-size array
-                let _: Result<[$ty; 4], Vec<$ty>> =
-                    <[$ty; 4] as core::convert::TryFrom<Vec<$ty>>>::try_from(vec);
-            }
-        };
-    }
-
-    gen_vec_try_from_harness!(harness_vec_try_from_u8, u8);
-    gen_vec_try_from_harness!(harness_vec_try_from_u64, u64);
-    gen_vec_try_from_harness!(harness_vec_try_from_unit, ());
-    gen_vec_try_from_harness!(harness_vec_try_from_bool, bool);
-    gen_vec_try_from_harness!(harness_vec_try_from_array, [u8; 4]);
-
-    mod bounded_evidence {
-        //! Supplementary bounded evidence for paths that cannot currently be
-        //! discharged with Kani loop contracts.
-        //! The primary Challenge 23 harnesses remain unbounded except for
-        //! `extend_desugared` and `extend_trusted`. The proofs in this module are
-        //! additional evidence for `needs_drop` behavior and the default
-        //! `Clone` specialization.
-        //! `Vec` destruction, `truncate`, `clear`, and `Drain::drop` eventually
-        //! execute compiler-generated slice drop glue. That loop has no source-level
-        //! loop on which this module can attach a Kani loop contract, so these paths
-        //! use bounded unwinding.
-        //! The default `spec_extend_from_within` implementation similarly hides its
-        //! iteration inside `zip` / `map` / `for_each`; `CloneOnly` is used here to
-        //! force that implementation instead of the `TrivialClone` specialization.
-        use super::*;
-
-        fn bounded_with_drop_vec() -> Vec<WithDrop> {
-            let mut vec = verifier_nondet_vec::<WithDrop>();
-            // Pick a symbolic logical length for the compiler-generated
-            // drop loop to be completely unwound. The original initialized prefix is
-            // at least this long, so shortening the logical length preserves Vec's
-            // memory-safety invariants.
-            let len = kani::any_where(|len: &usize| *len <= 4 && *len <= vec.len());
-            vec.len = len;
-            vec
-        }
-
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_drop_with_drop() {
-            let vec = bounded_with_drop_vec();
-            kani::cover(vec.len() == 0, "Vec::drop WithDrop: empty");
-            kani::cover(vec.len() > 0, "Vec::drop WithDrop: non-empty");
-            kani::cover(vec.len() == 4, "Vec::drop WithDrop: maximum bounded length");
-            drop(vec);
-        }
-
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_truncate_with_drop() {
-            let mut vec = bounded_with_drop_vec();
-            let old_len = vec.len();
-            let new_len: usize = kani::any();
-            kani::cover(new_len < old_len, "truncate WithDrop: drops elements");
-            kani::cover(new_len >= old_len, "truncate WithDrop: no-op");
-            kani::cover(
-                old_len == 4 && new_len == 0,
-                "truncate WithDrop: maximum bounded dropped suffix",
-            );
-            vec.truncate(new_len);
-            drop(vec);
-        }
-
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_clear_with_drop() {
-            let mut vec = bounded_with_drop_vec();
-            let old_len = vec.len();
-            kani::cover(old_len == 0, "clear WithDrop: empty Vec");
-            kani::cover(old_len > 0, "clear WithDrop: non-empty Vec");
-            kani::cover(old_len == 4, "clear WithDrop: maximum bounded length");
-            vec.clear();
-            assert_eq!(vec.len(), 0);
-            drop(vec);
-        }
-
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_try_from_with_drop_success() {
-            let vec = verifier_nondet_vec::<WithDrop>();
-            if vec.len() != 4 {
-                core::mem::forget(vec);
-                return;
-            }
-            kani::cover(vec.len() == 4, "try_from WithDrop: exact array length");
-            let result: Result<[WithDrop; 4], Vec<WithDrop>> =
-                <[WithDrop; 4] as core::convert::TryFrom<Vec<WithDrop>>>::try_from(vec);
-            assert!(result.is_ok());
-            if let Ok(array) = result {
-                drop(array);
-            }
-        }
-
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_drain_drop_with_drop() {
-            let mut vec = bounded_with_drop_vec();
-            let old_len = vec.len();
-            let end = kani::any_where(|end: &usize| *end <= old_len);
-            let start = kani::any_where(|start: &usize| *start <= end);
-            kani::cover(start == end, "drain WithDrop: empty range");
-            kani::cover(start < end, "drain WithDrop: non-empty range");
-            kani::cover(
-                old_len == 4 && start == 0 && end == old_len,
-                "drain WithDrop: maximum bounded full drain",
-            );
-            let drain = vec.drain(start..end);
-            drop(drain);
-            drop(vec);
-        }
-
-        #[cfg(not(no_global_oom_handling))]
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_spec_extend_from_within_clone_only() {
-            let mut vec = verifier_nondet_vec::<CloneOnly>();
-            let len = vec.len();
-            let cap = vec.capacity();
-
-            // `CloneOnly` does not implement `TrivialClone`, so this reaches the
-            // default per-element `Clone` implementation. Bound only the number of
-            // clone iterations hidden inside `zip` / `map` / `for_each`.
-            let count = kani::any_where(|count: &usize| {
-                *count <= 4 && *count <= len && *count <= cap - len
-            });
-            let start = kani::any_where(|start: &usize| *start <= len - count);
-            let end = start + count;
-            kani::cover(count == 0, "spec_extend_from_within CloneOnly: empty range");
-            kani::cover(count > 0, "spec_extend_from_within CloneOnly: non-empty range");
-            kani::cover(
-                count == 4,
-                "spec_extend_from_within CloneOnly: maximum bounded clone count",
-            );
-            unsafe {
-                vec.spec_extend_from_within(start..end);
-            }
-            finish(vec);
-        }
-
-        #[cfg(not(no_global_oom_handling))]
-        #[kani::proof]
-        #[kani::unwind(6)]
-        fn bounded_vec_extend_from_within_clone_only() {
-            let mut vec = verifier_nondet_vec::<CloneOnly>();
-            let len = vec.len();
-            let cap = vec.capacity();
-            // Bound only the default Clone implementation's hidden iteration.
-            // The surrounding Vec state, including its capacity, remains symbolic.
-            let additional =
-                kani::any_where(|additional: &usize| *additional <= 4 && *additional <= len);
-            let start = kani::any_where(|start: &usize| *start <= len - additional);
-            let end = start + additional;
-            assume_reserve_no_capacity_overflow::<CloneOnly>(len, cap, additional);
-            let old_spare = cap - len;
-            kani::cover(additional == 0, "extend_from_within CloneOnly: empty range");
-            kani::cover(additional > 0, "extend_from_within CloneOnly: non-empty range");
-            kani::cover(
-                additional == 4,
-                "extend_from_within CloneOnly: maximum bounded clone count",
-            );
-            kani::cover(
-                additional <= old_spare,
-                "extend_from_within CloneOnly: existing spare capacity",
-            );
-            kani::cover(additional > old_spare, "extend_from_within CloneOnly: growth");
-            vec.extend_from_within(start..end);
-            finish(vec);
-        }
+        kani::cover(
+            small_witness::<u8>(cap) && vec.len() > 0,
+            "reject an infinite iterator before touching existing values",
+        );
+        vec.extend_trusted(OversizedTrustedIter);
+        kani::assert(false, "an oversized trusted iterator must panic before iteration");
     }
 }
