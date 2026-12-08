@@ -2206,6 +2206,7 @@ pub mod verify {
         expected_width: usize,
     ) -> SearchStep {
         assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
 
         let mut s = needle.into_searcher(haystack);
         s.finger = front;
@@ -2244,6 +2245,7 @@ pub mod verify {
         expected_width: usize,
     ) -> SearchStep {
         assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
 
         let mut s = needle.into_searcher(haystack);
         s.finger = front;
@@ -2282,11 +2284,11 @@ pub mod verify {
         expected_width: usize,
     ) -> SearchStep {
         assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
 
         let mut s = pat.into_searcher(haystack);
         s.0.char_indices.front_offset = front;
-        // SAFETY: `front <= back <= haystack.len()` and both are char boundaries by construction.
-        s.0.char_indices.iter = unsafe { haystack.get_unchecked(front..back) }.chars();
+        s.0.char_indices.iter = haystack[front..back].chars();
 
         assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
         assert_eq!(s.haystack().len(), haystack.len());
@@ -2321,11 +2323,11 @@ pub mod verify {
         expected_width: usize,
     ) -> SearchStep {
         assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
 
         let mut s = pat.into_searcher(haystack);
         s.0.char_indices.front_offset = front;
-        // SAFETY: `front <= back <= haystack.len()` and both are char boundaries by construction.
-        s.0.char_indices.iter = unsafe { haystack.get_unchecked(front..back) }.chars();
+        s.0.char_indices.iter = haystack[front..back].chars();
 
         assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
         assert_eq!(s.haystack().len(), haystack.len());
@@ -2360,11 +2362,11 @@ pub mod verify {
         expected_width: usize,
     ) -> SearchStep {
         assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
 
         let mut s = pat.into_searcher(haystack);
         s.0.char_indices.front_offset = front;
-        // SAFETY: `front <= back <= haystack.len()` and both are char boundaries by construction.
-        s.0.char_indices.iter = unsafe { haystack.get_unchecked(front..back) }.chars();
+        s.0.char_indices.iter = haystack[front..back].chars();
 
         assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
         assert_eq!(s.haystack().len(), haystack.len());
@@ -2399,11 +2401,11 @@ pub mod verify {
         expected_width: usize,
     ) -> SearchStep {
         assert!(front <= back && back <= haystack.len());
+        assert!(haystack.is_char_boundary(front) && haystack.is_char_boundary(back));
 
         let mut s = pat.into_searcher(haystack);
         s.0.char_indices.front_offset = front;
-        // SAFETY: `front <= back <= haystack.len()` and both are char boundaries by construction.
-        s.0.char_indices.iter = unsafe { haystack.get_unchecked(front..back) }.chars();
+        s.0.char_indices.iter = haystack[front..back].chars();
 
         assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
         assert_eq!(s.haystack().len(), haystack.len());
@@ -2437,7 +2439,7 @@ pub mod verify {
         is_finished: bool,
         expected_width: usize,
     ) -> SearchStep {
-        assert!(pos <= haystack.len());
+        assert!(pos <= haystack.len() && haystack.is_char_boundary(pos));
 
         let mut s = "".into_searcher(haystack);
         if let StrSearcherImpl::Empty(ref mut e) = s.searcher {
@@ -2483,7 +2485,7 @@ pub mod verify {
         is_finished: bool,
         expected_width: usize,
     ) -> SearchStep {
-        assert!(end <= haystack.len());
+        assert!(end <= haystack.len() && haystack.is_char_boundary(end));
 
         let mut s = "".into_searcher(haystack);
         if let StrSearcherImpl::Empty(ref mut e) = s.searcher {
@@ -2529,7 +2531,7 @@ pub mod verify {
         end: usize,
     ) -> SearchStep {
         assert_eq!(needle.len(), 1);
-        assert!(end <= haystack.len());
+        assert!(end <= haystack.len() && haystack.is_char_boundary(end));
 
         let mut s = needle.into_searcher(haystack);
         if let StrSearcherImpl::Byte(ref mut bn) = s.searcher {
