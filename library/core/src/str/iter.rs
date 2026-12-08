@@ -54,11 +54,32 @@ impl<'a> Iterator for Chars<'a> {
     #[inline]
     fn advance_by(&mut self, mut remainder: usize) -> Result<(), NonZero<usize>> {
         const CHUNK_SIZE: usize = 32;
+        #[cfg(kani)]
+        let kani_init_rem: usize = remainder;
+        #[cfg(kani)]
+        let kani_orig: &[u8] = self.iter.as_slice();
+        #[cfg(kani)]
+        let kani_orig_ptr: *const u8 = kani_orig.as_ptr();
+        #[cfg(kani)]
+        let kani_orig_len: usize = kani_orig.len();
+        #[cfg(kani)]
+        let kani_orig_full: usize = kani_orig_len & !31usize;
+        #[cfg(kani)]
+        let kani_orig_end: *const u8 =
+            unsafe { crate::intrinsics::arith_offset(kani_orig_ptr, kani_orig_len as isize) };
 
         if remainder >= CHUNK_SIZE {
             let mut chunks = self.iter.as_slice().as_chunks::<CHUNK_SIZE>().0.iter();
             let mut bytes_skipped: usize = 0;
 
+            #[safety::loop_invariant(verify_support::kani_chunk_loop_inv(
+                chunks.kani_raw_bounds(),
+                bytes_skipped,
+                remainder,
+                kani_init_rem,
+                kani_orig_ptr,
+                kani_orig_full,
+            ))]
             while remainder > CHUNK_SIZE
                 && let Some(chunk) = chunks.next()
             {
@@ -66,11 +87,26 @@ impl<'a> Iterator for Chars<'a> {
 
                 let mut start_bytes = [false; CHUNK_SIZE];
 
+                #[cfg_attr(kani, kani::loop_modifies(&raw mut start_bytes))]
+                #[safety::loop_invariant(verify_support::kani_bool32_valid(&raw const start_bytes))]
                 for i in 0..CHUNK_SIZE {
                     start_bytes[i] = !super::validations::utf8_is_cont_byte(chunk[i]);
+                    #[cfg(kani)]
+                    kani::assert(
+                        start_bytes[i] == !super::validations::utf8_is_cont_byte(chunk[i]),
+                        "fill loop records !utf8_is_cont_byte(chunk[i])",
+                    );
                 }
 
+                #[cfg(kani)]
+                let kani_rem_before = remainder;
                 remainder -= start_bytes.into_iter().map(|i| i as u8).sum::<u8>() as usize;
+                #[cfg(kani)]
+                kani::assert(
+                    remainder
+                        == kani_rem_before - verify_support::kani_sum_bool32(&start_bytes) as usize,
+                    "chunk remainder decremented by exact start_bytes count",
+                );
             }
 
             // SAFETY: The amount of bytes exists since we just iterated over them,
@@ -78,6 +114,14 @@ impl<'a> Iterator for Chars<'a> {
             unsafe { self.iter.advance_by(bytes_skipped).unwrap_unchecked() };
 
             // skip trailing continuation bytes
+            #[cfg_attr(kani, kani::loop_modifies(&mut self.iter))]
+            #[safety::loop_invariant(verify_support::kani_cont_loop_inv(
+                self.iter.kani_raw_bounds(),
+                kani_orig_ptr,
+                kani_orig_end,
+                kani_orig_len,
+                bytes_skipped,
+            ))]
             while self.iter.len() > 0 {
                 let b = self.iter.as_slice()[0];
                 if !super::validations::utf8_is_cont_byte(b) {
@@ -88,6 +132,22 @@ impl<'a> Iterator for Chars<'a> {
             }
         }
 
+        #[cfg(kani)]
+        verify_support::kani_assume_utf8_if_char_boundary(
+            kani_orig_ptr,
+            kani_orig_len,
+            verify_support::kani_cur_offset(&self.iter, kani_orig_ptr),
+        );
+
+        #[cfg_attr(kani, kani::loop_modifies(&mut self.iter, &mut remainder))]
+        #[safety::loop_invariant(verify_support::kani_char_loop_inv(
+            self.iter.kani_raw_bounds(),
+            remainder,
+            kani_init_rem,
+            kani_orig_ptr,
+            kani_orig_end,
+            kani_orig_len,
+        ))]
         while (remainder > 0) && (self.iter.len() > 0) {
             remainder -= 1;
             let b = self.iter.as_slice()[0];
@@ -95,6 +155,12 @@ impl<'a> Iterator for Chars<'a> {
             // SAFETY: utf8 validity requires that the string must contain
             // the continuation bytes (if any)
             unsafe { self.iter.advance_by(slurp).unwrap_unchecked() };
+            #[cfg(kani)]
+            verify_support::kani_assume_utf8_if_char_boundary(
+                kani_orig_ptr,
+                kani_orig_len,
+                verify_support::kani_cur_offset(&self.iter, kani_orig_ptr),
+            );
         }
 
         NonZero::new(remainder).map_or(Ok(()), Err)
@@ -1670,6 +1736,205 @@ pub mod verify_support {
     use super::*;
     use crate::str::pattern::SearchStep;
 
+    #[inline(always)]
+    pub(crate) const fn kani_is_cont_byte(b: u8) -> bool {
+        (b as i8) < -64
+    }
+
+    #[inline(always)]
+    pub const fn kani_utf8_char_width(b: u8) -> usize {
+        if b < 0x80 {
+            1
+        } else if b >= 0xC2 && b <= 0xDF {
+            2
+        } else if b >= 0xE0 && b <= 0xEF {
+            3
+        } else if b >= 0xF0 && b <= 0xF4 {
+            4
+        } else {
+            0
+        }
+    }
+
+    #[inline(always)]
+    pub fn kani_bool32_valid(ptr: *const [bool; 32]) -> bool {
+        // Pure intrinsic read (zero function calls, kani#4796).
+        // SAFETY: `[bool; 32]` has the exact size (32) and alignment (1) of `[u8; 32]`.
+        let raw: [u8; 32] = unsafe { *(ptr as *const [u8; 32]) };
+        let words: [u64; 4] = unsafe { crate::intrinsics::transmute_unchecked(raw) };
+        ((words[0] | words[1] | words[2] | words[3]) & 0xFEFE_FEFE_FEFE_FEFE) == 0
+    }
+
+    #[inline(always)]
+    pub fn kani_sum_bool32(arr: &[bool; 32]) -> u8 {
+        #[inline(always)]
+        const fn fold8(w: u64) -> u8 {
+            let s32 = (w as u32).wrapping_add((w >> 32) as u32);
+            let s16 = (s32 as u16).wrapping_add((s32 >> 16) as u16);
+            (s16 as u8).wrapping_add((s16 >> 8) as u8)
+        }
+        // SAFETY: `[bool; 32]` has the exact size (32) and alignment (1) of `[u8; 32]`.
+        let raw: [u8; 32] = unsafe { *(arr as *const [bool; 32] as *const [u8; 32]) };
+        let words: [u64; 4] = unsafe { crate::intrinsics::transmute_unchecked(raw) };
+        // Row-first reduction over contiguous 8-byte blocks [0..8], [8..16], [16..24], [24..32].
+        fold8(words[0])
+            .wrapping_add(fold8(words[1]))
+            .wrapping_add(fold8(words[2]))
+            .wrapping_add(fold8(words[3]))
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_cur_offset(iter: &slice::Iter<'_, u8>, orig_ptr: *const u8) -> usize {
+        let (p, _) = iter.kani_raw_bounds_non_inv();
+        (p as usize).wrapping_sub(orig_ptr as usize)
+    }
+
+    /// Non-zero initialized (kani#5088) haystack base+len used exclusively by
+    /// `kani_iter_as_slice` to re-attach CBMC object provenance after `slice::Iter`
+    /// loop-contract havoc (kani#4993).
+    static mut KANI_ADV_HAYSTACK: (*const u8, usize) =
+        (crate::ptr::without_provenance(0xA55A_usize), 0x5A5A_usize);
+
+    /// Exact stub for `slice::Iter::as_slice` (Challenge 22 Assumption 1; proved
+    /// equivalent to real `slice::Iter::as_slice` in `check_iter_as_slice_refinement`).
+    /// Reconstructs the slice pointer from `KANI_ADV_HAYSTACK` so CBMC preserves
+    /// object provenance after loop-contract havoc of `self.iter` (kani#4993), with
+    /// zero UTF-8 assumptions inside the stub.
+    pub(crate) fn kani_iter_as_slice<'a, T: 'a>(iter: &slice::Iter<'a, T>) -> &'a [T] {
+        assert!(crate::mem::size_of::<T>() == 1, "kani_iter_as_slice is for byte iterators");
+        let (p, e) = iter.kani_raw_bounds_non_inv();
+        let (base, total_len) = unsafe { KANI_ADV_HAYSTACK };
+        let start = (p as usize).wrapping_sub(base as usize);
+        let end = (e as usize).wrapping_sub(base as usize);
+        assert!(start <= end && end <= total_len);
+        // SAFETY: `start <= end <= total_len`, `size_of::<T>() == 1`, and `base` points
+        // to `total_len` valid initialized bytes in the harness allocation.
+        unsafe { crate::slice::from_raw_parts(base.add(start).cast::<T>(), end - start) }
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_chunk_loop_inv(
+        bounds: (*const [u8; 32], *const [u8; 32]),
+        bytes_skipped: usize,
+        remainder: usize,
+        init_rem: usize,
+        orig_ptr: *const u8,
+        orig_full: usize,
+    ) -> bool {
+        let (cp, ce) = bounds;
+        let expected_cp =
+            unsafe { crate::intrinsics::arith_offset(orig_ptr, bytes_skipped as isize) };
+        let expected_ce = unsafe { crate::intrinsics::arith_offset(orig_ptr, orig_full as isize) };
+        (bytes_skipped & 31) == 0
+            && bytes_skipped <= orig_full
+            && (cp as *const u8) == expected_cp
+            && (ce as *const u8) == expected_ce
+            && remainder > 0
+            && remainder <= init_rem
+            && init_rem - remainder <= bytes_skipped
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_cont_loop_inv(
+        bounds: (*const u8, *const u8),
+        orig_ptr: *const u8,
+        orig_end: *const u8,
+        orig_len: usize,
+        bytes_skipped: usize,
+    ) -> bool {
+        let (p, e) = bounds;
+        let cur = crate::intrinsics::wrapping_sub(p as usize, orig_ptr as usize);
+        let expected_p = unsafe { crate::intrinsics::arith_offset(orig_ptr, cur as isize) };
+        cur >= bytes_skipped && cur <= orig_len && p == expected_p && e == orig_end
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_valid_utf8_at(orig_ptr: *const u8, orig_len: usize, cur: usize) -> bool {
+        if cur == orig_len {
+            return true;
+        }
+        if cur > orig_len {
+            return false;
+        }
+        // SAFETY: `cur < orig_len`, and `orig_ptr` points to `orig_len` readable bytes.
+        let b0 = unsafe { *crate::intrinsics::arith_offset(orig_ptr, cur as isize) };
+        if kani_is_cont_byte(b0) {
+            return false;
+        }
+        let w = kani_utf8_char_width(b0);
+        if w == 0 || w > orig_len - cur {
+            return false;
+        }
+        let next = cur + w;
+        next == orig_len
+            || !kani_is_cont_byte(unsafe {
+                *crate::intrinsics::arith_offset(orig_ptr, next as isize)
+            })
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_assume_utf8_if_char_boundary(
+        orig_ptr: *const u8,
+        orig_len: usize,
+        cur: usize,
+    ) {
+        if cur < orig_len {
+            // SAFETY: `cur < orig_len`.
+            let b0 = unsafe { *crate::intrinsics::arith_offset(orig_ptr, cur as isize) };
+            if !kani_is_cont_byte(b0) {
+                kani::assume(kani_valid_utf8_at(orig_ptr, orig_len, cur));
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_char_loop_inv(
+        bounds: (*const u8, *const u8),
+        remainder: usize,
+        init_rem: usize,
+        orig_ptr: *const u8,
+        orig_end: *const u8,
+        orig_len: usize,
+    ) -> bool {
+        let (p, e) = bounds;
+        let cur = crate::intrinsics::wrapping_sub(p as usize, orig_ptr as usize);
+        let expected_p = unsafe { crate::intrinsics::arith_offset(orig_ptr, cur as isize) };
+        if !(cur <= orig_len
+            && p == expected_p
+            && e == orig_end
+            && remainder <= init_rem
+            && init_rem - remainder <= cur)
+        {
+            return false;
+        }
+        if cur == orig_len {
+            return true;
+        }
+        // Inline `kani_valid_utf8_at` with pure intrinsics only (no nested calls, kani#4796).
+        // SAFETY: `cur < orig_len`, and `orig_ptr` points to `orig_len` readable bytes.
+        let b0 = unsafe { *crate::intrinsics::arith_offset(orig_ptr, cur as isize) };
+        if (b0 as i8) < -64 {
+            return false;
+        }
+        let w: usize = if b0 < 0x80 {
+            1
+        } else if b0 >= 0xC2 && b0 <= 0xDF {
+            2
+        } else if b0 >= 0xE0 && b0 <= 0xEF {
+            3
+        } else if b0 >= 0xF0 && b0 <= 0xF4 {
+            4
+        } else {
+            0
+        };
+        if w == 0 || w > orig_len - cur {
+            return false;
+        }
+        let next = cur + w;
+        next == orig_len
+            || (unsafe { *crate::intrinsics::arith_offset(orig_ptr, next as isize) } as i8) >= -64
+    }
+
     // Most-general sound symbolic `Pattern` / `Searcher` / `ReverseSearcher` /
     // `DoubleEndedSearcher` over-approximating every legal `pattern.rs` implementation.
     //
@@ -1959,6 +2224,13 @@ pub mod verify_support {
         res
     }
 
+    /// Constructs a `Bytes` iterator directly over an arbitrary byte subslice
+    /// (including slices starting/ending mid-multibyte UTF-8 character) in O(1),
+    /// matching any reachable state of `str::bytes()` after arbitrary `next`/`next_back`.
+    pub fn bytes_from_subslice<'a>(slice: &'a [u8]) -> Bytes<'a> {
+        Bytes(slice.iter().copied())
+    }
+
     pub fn check_split_ascii_whitespace_remainder_on(haystack: &str) -> Option<&str> {
         let mut iter = haystack.split_ascii_whitespace();
         let lo: usize = kani::any();
@@ -1977,5 +2249,187 @@ pub mod verify_support {
             assert_eq!(rem.as_ptr(), haystack.as_ptr().wrapping_add(lo));
         }
         res
+    }
+
+    const CBMC_MAX_ALLOCATION_BYTES: usize = (1usize << 51) - 1;
+
+    #[kani::proof]
+    #[kani::stub(
+        crate::slice::Iter::as_slice,
+        crate::str::iter::verify_support::kani_iter_as_slice
+    )]
+    #[kani::stub(
+        crate::array::iter::iter_inner::PolymorphicIter::fold,
+        crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
+    )]
+    #[kani::stub(
+        crate::str::validations::utf8_char_width,
+        crate::str::iter::verify_support::kani_utf8_char_width
+    )]
+    fn check_chars_advance_by() {
+        unsafe extern "C" {
+            fn malloc(size: usize) -> *mut u8;
+            fn __CPROVER_havoc_slice(ptr: *mut crate::ffi::c_void, len: usize);
+        }
+
+        let len: usize = kani::any();
+        kani::assume(len <= CBMC_MAX_ALLOCATION_BYTES);
+        // Allocate a single CBMC object for all `0..=CBMC_MAX_ALLOCATION_BYTES`.
+        // SAFETY: `len <= (1 << 51) - 1 < isize::MAX`.
+        let ptr = unsafe { malloc(len) };
+        kani::assume(!ptr.is_null());
+        unsafe {
+            crate::ptr::write_bytes(ptr, 0u8, len);
+            if len > 0 {
+                __CPROVER_havoc_slice(ptr.cast(), len);
+            }
+            KANI_ADV_HAYSTACK = (ptr as *const u8, len);
+        }
+        // SAFETY: `ptr` is valid for `len` initialized bytes.
+        let slice = unsafe { crate::slice::from_raw_parts(ptr, len) };
+        if len > 0 {
+            // Challenge 22 Assumption 4: a valid UTF-8 `&str` never starts with a
+            // continuation byte (`0x80..=0xBF`).
+            kani::assume((slice[0] as i8) >= -64);
+        }
+        // SAFETY: Challenge 22 Assumption 4 allows assuming valid UTF-8 properties
+        // of the input `&str` locally at inspected boundaries.
+        let s = unsafe { crate::str::from_utf8_unchecked(slice) };
+        let n: usize = kani::any();
+        let mut chars = s.chars();
+        let res = chars.advance_by(n);
+        let tail = chars.as_str();
+        assert!(tail.len() <= len);
+        let consumed = len - tail.len();
+        assert_eq!(tail.as_ptr(), s.as_ptr().wrapping_add(consumed));
+        assert!(tail.is_empty() || (tail.as_bytes()[0] as i8) >= -64);
+        match res {
+            Ok(()) => {
+                assert!(n <= consumed);
+            }
+            Err(rem) => {
+                assert!(tail.is_empty());
+                assert!(rem.get() <= n);
+                assert!(n - rem.get() <= len);
+            }
+        }
+        kani::cover(res.is_ok() && n < 32 && len > 4096, "advance_by Ok n < 32 len > 4096");
+        kani::cover(res.is_ok() && n > 64 && len > 4096, "advance_by Ok n > 64 len > 4096");
+        kani::cover(res.is_err() && n > 64 && len > 4096, "advance_by Err n > 64 len > 4096");
+        kani::cover(res.is_ok() && len == CBMC_MAX_ALLOCATION_BYTES, "advance_by Ok at max len");
+        kani::cover(len == 0 && n == 0 && res.is_ok(), "advance_by empty n == 0");
+        kani::cover(len == 0 && n > 0 && res.is_err(), "advance_by empty n > 0");
+    }
+
+    /// Unbounded refinement harness proving `kani_iter_as_slice` agrees identically
+    /// with real `slice::Iter::as_slice` across arbitrary byte slices up to
+    /// `CBMC_MAX_ALLOCATION_BYTES` and arbitrary subslices `0 <= start <= end <= len`.
+    #[kani::proof]
+    fn check_iter_as_slice_refinement() {
+        unsafe extern "C" {
+            fn malloc(size: usize) -> *mut u8;
+            fn __CPROVER_havoc_slice(ptr: *mut crate::ffi::c_void, len: usize);
+        }
+
+        let len: usize = kani::any();
+        kani::assume(len <= CBMC_MAX_ALLOCATION_BYTES);
+        let ptr = unsafe { malloc(len) };
+        kani::assume(!ptr.is_null());
+        unsafe {
+            crate::ptr::write_bytes(ptr, 0u8, len);
+            if len > 0 {
+                __CPROVER_havoc_slice(ptr.cast(), len);
+            }
+            KANI_ADV_HAYSTACK = (ptr as *const u8, len);
+        }
+        let full = unsafe { crate::slice::from_raw_parts(ptr, len) };
+        let start: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(start <= end && end <= len);
+        let iter = full[start..end].iter();
+
+        let real = iter.as_slice();
+        let model = kani_iter_as_slice(&iter);
+        assert_eq!(model.as_ptr(), real.as_ptr());
+        assert_eq!(model.len(), real.len());
+        if !real.is_empty() {
+            let idx: usize = kani::any();
+            kani::assume(idx < real.len());
+            assert_eq!(model[idx], real[idx]);
+        }
+        kani::cover(len == 0, "iter_as_slice empty buffer");
+        kani::cover(start == end && len > 0, "iter_as_slice empty subslice");
+        kani::cover(
+            start > 0 && end < len && start < end && len > 4096,
+            "iter_as_slice interior subslice len > 4096",
+        );
+        kani::cover(
+            len == CBMC_MAX_ALLOCATION_BYTES && start < end,
+            "iter_as_slice at max allocation bytes",
+        );
+    }
+
+    /// Exhaustive refinement harness proving `kani_utf8_char_width` equals
+    /// `validations::utf8_char_width` for every possible `u8` (`0..=255`).
+    #[kani::proof]
+    fn check_utf8_char_width_refinement() {
+        let b: u8 = kani::any();
+        let real = crate::str::validations::utf8_char_width(b);
+        let stub = kani_utf8_char_width(b);
+        assert_eq!(real, stub);
+        kani::cover(stub == 0, "utf8_char_width 0");
+        kani::cover(stub == 1, "utf8_char_width 1");
+        kani::cover(stub == 2, "utf8_char_width 2");
+        kani::cover(stub == 3, "utf8_char_width 3");
+        kani::cover(stub == 4, "utf8_char_width 4");
+    }
+
+    /// Exhaustive soundness harness proving `kani_bool32_valid` matches
+    /// `kani::mem::can_dereference::<[bool; 32]>` and exact per-byte `b <= 1`
+    /// across all `2^256` 32-byte bit patterns.
+    #[kani::proof]
+    fn check_bool32_valid_refinement() {
+        let raw: [u8; 32] = kani::any();
+        let ptr = (&raw as *const [u8; 32]).cast::<[bool; 32]>();
+        let swar = kani_bool32_valid(ptr);
+        let mem_valid = kani::mem::can_dereference(ptr);
+        assert_eq!(swar, mem_valid);
+        let idx: usize = kani::any();
+        kani::assume(idx < 32);
+        if swar {
+            assert!(raw[idx] <= 1);
+        } else {
+            let mut any_invalid = false;
+            let mut k = 0usize;
+            while k < 32 {
+                if raw[k] > 1 {
+                    any_invalid = true;
+                }
+                k += 1;
+            }
+            assert!(any_invalid);
+        }
+        kani::cover(swar, "bool32_valid true");
+        kani::cover(!swar && raw[0] > 1, "bool32_valid invalid byte 0");
+        kani::cover(!swar && raw[15] > 1, "bool32_valid invalid byte 15");
+        kani::cover(!swar && raw[31] > 1, "bool32_valid invalid byte 31");
+    }
+
+    /// Exhaustive refinement harness proving `kani_sum_bool32` equals the exact
+    /// element-wise sum of all 32 booleans across all `2^32` `[bool; 32]` arrays.
+    #[kani::proof]
+    fn check_sum_bool32_refinement() {
+        let arr: [bool; 32] = kani::any();
+        let swar = kani_sum_bool32(&arr);
+        let mut real: u8 = 0;
+        let mut i = 0usize;
+        while i < 32 {
+            real += arr[i] as u8;
+            i += 1;
+        }
+        assert_eq!(swar, real);
+        kani::cover(swar == 0, "sum_bool32 0");
+        kani::cover(swar == 32, "sum_bool32 32");
+        kani::cover(swar > 0 && swar < 32, "sum_bool32 mixed");
     }
 }

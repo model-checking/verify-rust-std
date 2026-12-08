@@ -1245,7 +1245,7 @@ pub mod verify_str_iter {
     }
 
     // =========================================================================
-    // Mandatory Challenge 22 targets (15/16; `Chars::advance_by` tool-blocked)
+    // Mandatory Challenge 22 targets (15/16 here + `Chars::advance_by` in `core::str::iter`)
     // =========================================================================
 
     #[kani::proof]
@@ -1272,7 +1272,11 @@ pub mod verify_str_iter {
         let ch = chars.next();
         assert_eq!(ch, expected);
         match ch {
-            Some(c) => assert_eq!(chars.as_str().len(), len - c.len_utf8()),
+            Some(c) => {
+                let u = c as u32;
+                assert!(u <= 0x10FFFF && !(0xD800..=0xDFFF).contains(&u));
+                assert_eq!(chars.as_str().len(), len - c.len_utf8());
+            }
             None => assert_eq!(len, 0),
         }
         kani::cover(ch.is_some() && len > 4096, "chars.next Some len > 4096");
@@ -1303,7 +1307,11 @@ pub mod verify_str_iter {
         let ch = chars.next_back();
         assert_eq!(ch, expected);
         match ch {
-            Some(c) => assert_eq!(chars.as_str().len(), len - c.len_utf8()),
+            Some(c) => {
+                let u = c as u32;
+                assert!(u <= 0x10FFFF && !(0xD800..=0xDFFF).contains(&u));
+                assert_eq!(chars.as_str().len(), len - c.len_utf8());
+            }
             None => assert_eq!(len, 0),
         }
         kani::cover(ch.is_some() && len > 4096, "chars.next_back Some len > 4096");
@@ -1334,24 +1342,33 @@ pub mod verify_str_iter {
     fn check_bytes_iterator_get_unchecked() {
         let len: usize = kani::any();
         let mut buf = new_ascii_box(len);
+        let lo: usize = kani::any();
+        let hi: usize = kani::any();
+        kani::assume(lo <= hi && hi <= len);
         let idx: usize = kani::any();
-        if idx < len {
-            // Place an arbitrary UTF-8 char covering `idx` so every legal UTF-8 byte
-            // (`0x00..=0x7F`, `0x80..=0xBF`, `0xC2..=0xF4`) is reachable at `idx`.
+        let sub_len = hi - lo;
+        if idx < sub_len {
+            // Place an arbitrary UTF-8 char covering `lo + idx` (and optionally straddling
+            // `lo` so mid-multibyte `!s.is_char_boundary(lo)` cursors are reachable!).
+            let abs_idx = lo + idx;
             let ch: char = kani::any();
             let w = ch.len_utf8();
             let off: usize = kani::any();
-            kani::assume(off < w && idx >= off && idx - off + w <= len);
-            poke_char(&mut buf, idx - off, ch);
+            kani::assume(off < w && abs_idx >= off && abs_idx - off + w <= len);
+            poke_char(&mut buf, abs_idx - off, ch);
         }
         // SAFETY: `buf` is valid UTF-8 by construction.
         let s = unsafe { core::str::from_utf8_unchecked(&buf) };
-        let mut bytes = s.bytes();
+        let mut bytes = iv::bytes_from_subslice(&s.as_bytes()[lo..hi]);
         let b = unsafe { bytes.__iterator_get_unchecked(idx) };
-        assert_eq!(b, s.as_bytes()[idx]);
-        kani::cover(idx < len && len > 4096, "bytes.__iterator_get_unchecked len > 4096");
+        assert_eq!(b, s.as_bytes()[lo + idx]);
+        kani::cover(idx < sub_len && len > 4096, "bytes.__iterator_get_unchecked len > 4096");
         kani::cover(
-            idx < len && len == CBMC_MAX_OBJECT_LEN,
+            idx < sub_len && lo > 0 && !s.is_char_boundary(lo),
+            "bytes.__iterator_get_unchecked mid-multibyte cursor",
+        );
+        kani::cover(
+            idx < sub_len && len == CBMC_MAX_OBJECT_LEN,
             "bytes.__iterator_get_unchecked at CBMC_MAX_OBJECT_LEN",
         );
     }

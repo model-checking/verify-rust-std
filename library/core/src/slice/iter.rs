@@ -108,6 +108,24 @@ impl<'a, T> Iter<'a, T> {
         }
     }
 
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_raw_bounds(&self) -> (*const T, *const T) {
+        // Pure raw-pointer projection (no function calls) exclusive to Kani loop invariants.
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let ptr: *const T = unsafe { crate::intrinsics::transmute_unchecked(self.ptr) };
+        (ptr, self.end_or_len)
+    }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) fn kani_raw_bounds_non_inv(&self) -> (*const T, *const T) {
+        // Dedicated non-invariant accessor so `kani_raw_bounds` stays exclusive to
+        // loop-invariant closures (avoiding DFCC signature clashes).
+        let ptr: *const T = unsafe { crate::intrinsics::transmute_unchecked(self.ptr) };
+        (ptr, self.end_or_len)
+    }
+
     /// Views the underlying data as a subslice of the original data.
     ///
     /// # Examples
