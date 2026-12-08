@@ -1091,6 +1091,14 @@ ens thread_token(t) &*& std::alloc::Allocator::<&'a A>(t, alloc, alloc_id) &*&
         "handle_error_safe_kind",
     )
 
+    # Strengthen RawVec::from_raw_parts_in postcondition with exact capacity_ formula
+    out = replace_once(
+        out,
+        "    //@ ens RawVec(t, result, alloc_id, ptr, ?capacity_) &*& capacity <= capacity_;",
+        "    //@ ens RawVec(t, result, alloc_id, ptr, ?capacity_) &*& capacity <= capacity_ &*& capacity_ == (if std::mem::size_of::<T>() == 0 { usize::MAX } else { capacity });",
+        "RawVec_from_raw_parts_in_exact_cap",
+    )
+
     if "assume(false)" in out:
         raise RuntimeError("Transformed raw_vec_mod.rs still contains assume(false)!")
     return out

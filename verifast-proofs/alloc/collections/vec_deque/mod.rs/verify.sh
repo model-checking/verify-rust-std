@@ -3,6 +3,7 @@ set -e -x
 
 cd "$(dirname "$0")"
 
+export PATH="$(cd ../../../.. && pwd):$PATH"
 export VFVERSION=26.10
 
 # Resolve VERIFAST_HOME via repo setup-verifast-home

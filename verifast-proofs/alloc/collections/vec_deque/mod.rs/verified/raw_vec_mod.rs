@@ -1407,7 +1407,7 @@ impl<T, A: Allocator> RawVec<T, A> {
             alloc_block_in(alloc_id, ptr as *u8, allocLayout)
         };
     @*/
-    //@ ens RawVec(t, result, alloc_id, ptr, ?capacity_) &*& capacity <= capacity_;
+    //@ ens RawVec(t, result, alloc_id, ptr, ?capacity_) &*& capacity <= capacity_ &*& capacity_ == (if std::mem::size_of::<T>() == 0 { usize::MAX } else { capacity });
     {
         // SAFETY: Precondition passed to the caller
         unsafe {
