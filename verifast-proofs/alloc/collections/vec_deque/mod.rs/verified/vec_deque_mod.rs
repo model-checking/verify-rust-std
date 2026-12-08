@@ -31,6 +31,7 @@ use crate::vec::Vec;
 //@ use std::ops::Range;
 //@ use collections::vec_deque::VecDeque;
 //@ use collections::vec_deque::index::WrappedIndex;
+//@ use collections::{TryReserveError, TryReserveErrorKind};
 
 #[macro_use]
 mod macros;
@@ -1191,6 +1192,23 @@ lem map_some_all_some<T>(vs: list<T>)
     }
 }
 
+lem all_some_append_inv<T>(xs: list<option<T>>, ys: list<option<T>>)
+    req all_some(append(xs, ys)) == true;
+    ens all_some(xs) == true &*& all_some(ys) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, tl) => {
+            match h {
+                none => {}
+                some(v) => {
+                    all_some_append_inv(tl, ys);
+                }
+            }
+        }
+    }
+}
+
 // ---- Exact modular wrap_add / wrap_sub models (valid for both non-ZST and ZST cap == usize::MAX) ----
 
 fix wrapping_add_val(a: usize, b: usize) -> usize {
@@ -1507,6 +1525,94 @@ lem drop_append_exact<t>(xs: list<t>, ys: list<t>)
             drop_append_exact(tl, ys);
         }
     }
+}
+
+lem length_drop_exact<t>(n: i32, xs: list<t>)
+    req 0 <= n &*& n <= length(xs);
+    ens length(drop(n, xs)) == length(xs) - n;
+{
+    match xs {
+        nil => {}
+        cons(h, tl) => {
+            if n > 0 {
+                length_drop_exact(n - 1, tl);
+            }
+        }
+    }
+}
+
+lem length_take_exact<t>(n: i32, xs: list<t>)
+    req 0 <= n &*& n <= length(xs);
+    ens length(take(n, xs)) == n;
+{
+    match xs {
+        nil => {}
+        cons(h, tl) => {
+            if n > 0 {
+                length_take_exact(n - 1, tl);
+            }
+        }
+    }
+}
+
+lem shrink_to_arm2_ring_valid<T>(slots0: list<option<T>>, slots1: list<option<T>>, cap0: usize, target_cap: usize, head0: usize, dlen: usize, elems: list<T>)
+    req ring_slots_valid(slots0, cap0, head0, dlen, elems) == true &*&
+        copy_result_p(slots0, head0, 0, dlen, slots1) &*&
+        0 <= head0 &*& head0 >= target_cap &*& 0 <= dlen &*& dlen <= target_cap &*&
+        target_cap < cap0 &*& head0 + dlen <= cap0;
+    ens ring_slots_valid(take(target_cap, slots1), target_cap, 0, dlen, elems) == true;
+{
+    open copy_result_p(slots0, head0, 0, dlen, slots1);
+    take_take_min(slots1, dlen, target_cap);
+}
+
+lem shrink_to_arm3_ring_valid<T>(slots0: list<option<T>>, slots1: list<option<T>>, cap0: usize, target_cap: usize, head0: usize, dlen: usize, elems: list<T>)
+    req ring_slots_valid(slots0, cap0, head0, dlen, elems) == true &*&
+        copy_result_p(slots0, target_cap, 0, head0 + dlen - target_cap, slots1) &*&
+        0 <= head0 &*& head0 < target_cap &*& 0 <= dlen &*& dlen <= target_cap &*&
+        target_cap < cap0 &*& target_cap < head0 + dlen &*& head0 + dlen <= cap0;
+    ens ring_slots_valid(take(target_cap, slots1), target_cap, head0, dlen, elems) == true;
+{
+    let hlen = target_cap - head0;
+    let len = dlen - hlen;
+    open copy_result_p(slots0, target_cap, 0, len, slots1);
+    copy_result_preserve_after(slots0, target_cap, 0, len, slots1, head0, hlen);
+    take_drop_commute(slots1, head0, hlen);
+    take_take_min(drop(head0, slots1), hlen, hlen);
+    take_take_min(drop(head0, slots0), hlen, dlen);
+    map_take(some, hlen, elems);
+    take_drop_append_split(slots0, head0, hlen, len);
+    length_drop_exact(head0, slots0);
+    length_take_exact(hlen, drop(head0, slots0));
+    drop_append_exact(take(hlen, drop(head0, slots0)), take(len, drop(target_cap, slots0)));
+    map_drop(some, hlen, elems);
+    take_take_min(slots1, len, target_cap);
+}
+
+lem shrink_to_arm4_ring_valid<T>(slots0: list<option<T>>, slots1: list<option<T>>, cap0: usize, target_cap: usize, head0: usize, dlen: usize, elems: list<T>)
+    req ring_slots_valid(slots0, cap0, head0, dlen, elems) == true &*&
+        copy_result_p(slots0, head0, target_cap - (cap0 - head0), cap0 - head0, slots1) &*&
+        0 <= head0 &*& head0 < cap0 &*& 0 <= dlen &*& dlen <= target_cap &*&
+        target_cap < cap0 &*& cap0 < head0 + dlen;
+    ens ring_slots_valid(take(target_cap, slots1), target_cap, target_cap - (cap0 - head0), dlen, elems) == true;
+{
+    let head_len = cap0 - head0;
+    let new_head = target_cap - head_len;
+    let tlen = dlen - head_len;
+    open copy_result_p(slots0, head0, new_head, head_len, slots1);
+    copy_result_preserve_before(slots0, head0, new_head, head_len, slots1, 0, tlen);
+    take_drop_commute(slots1, new_head, head_len);
+    take_take_min(drop(new_head, slots1), head_len, head_len);
+    take_take_min(slots1, tlen, target_cap);
+}
+
+lem shrink_to_arm5_ring_valid<T>(slots0: list<option<T>>, cap0: usize, target_cap: usize, head0: usize, dlen: usize, elems: list<T>)
+    req ring_slots_valid(slots0, cap0, head0, dlen, elems) == true &*&
+        0 <= head0 &*& 0 < dlen &*& target_cap < cap0 &*& head0 + dlen <= target_cap;
+    ens ring_slots_valid(take(target_cap, slots0), target_cap, head0, dlen, elems) == true;
+{
+    take_drop_commute(slots0, head0, target_cap - head0);
+    take_take_min(drop(head0, slots0), dlen, target_cap - head0);
 }
 
 lem array_at_lft__join_exact<T>(k: lifetime_t, p: *T, n1: usize, n2: usize)
@@ -2065,6 +2171,34 @@ safety_proof {
 //@ assume_correct
 {
     a + b
+}
+
+unsafe fn Option_expect_usize__VeriFast_wrapper(opt: Option<usize>, msg: &str) -> usize
+//@ req [?f](msg as *u8)[..msg.len()] |-> ?cs;
+//@ ens [f](msg as *u8)[..msg.len()] |-> cs &*& opt == std::option::Option::Some(result);
+//@ assume_correct
+{
+    opt.expect(msg)
+}
+
+unsafe fn shrink_tail_outside__VeriFast_wrapper<T, A: Allocator>(
+    start: usize,
+    end: usize,
+    deque: &VecDeque<T, A>,
+) -> bool
+//@ req [_]VecDeque_share_(?k, ?t, deque, ?alloc_id, ?ptr, ?cap, ?head, ?len) &*& [?q]lifetime_token(k) &*& head + len <= usize::MAX;
+//@ ens [q]lifetime_token(k) &*& result == (start <= head + len && head + len <= end);
+//@ assume_correct
+{
+    (start..=end).contains(&(deque.head + deque.len))
+}
+
+unsafe fn mem_forget__VeriFast_wrapper<X>(x: X)
+//@ req true;
+//@ ens true;
+//@ assume_correct
+{
+    mem::forget(x);
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
@@ -4215,16 +4349,67 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// [`reserve`]: VecDeque::reserve
     #[stable(feature = "rust1", since = "1.0.0")]
-    pub fn reserve_exact(&mut self, additional: usize) {
-        let new_cap = self.len.checked_add(additional).expect("capacity overflow");
+    pub fn reserve_exact(&mut self, additional: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr0, ?cap0, ?head0, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ?ptr1, ?cap1, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems) &*&
+        dlen + additional <= usize::MAX &*&
+        dlen + additional <= cap1;
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ open_points_to(self);
+        let opt_cap = self.len.checked_add(additional);
+        //@ close_points_to(self);
+        let new_cap = unsafe { Option_expect_usize__VeriFast_wrapper(opt_cap, "capacity overflow") };
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        //@ let r1 = precreate_ref(self);
+        //@ open_ref_VecDeque(r1, 1/2);
         let old_cap = self.capacity();
+        //@ close_ref_VecDeque(r1);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
 
         if new_cap > old_cap {
+            //@ open ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+            //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots0);
+            //@ open VecDeque_(t, ?self_m, alloc_id, ptr0, cap0, head0, dlen);
+            //@ open_points_to(self);
+            //@ close_points_to(&(*self).buf);
             self.buf.reserve_exact(self.len, additional);
+            //@ open_points_to(&(*self).buf);
+            //@ close_points_to(self);
+            //@ assert *self |-> ?self_r;
+            //@ raw_vec::RawVec_inv2();
+            //@ assert raw_vec::RawVec(t, self_r.buf, alloc_id, ?ptr1, ?cap1);
+            //@ close VecDeque_(t, self_r, alloc_id, ptr1, cap1, head0, dlen);
+            //@ VecDeque_inv2();
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ close exists(elems);
             // ignore-tidy-undocumented-unsafe
             unsafe {
                 self.handle_capacity_increase(old_cap);
             }
+            //@ lifetime_token_trade_back(qa, alloc_id.lft);
+            //@ assert VecDeque_(t, _, alloc_id, ptr1, cap1, ?head1, dlen);
+            //@ close ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
         }
     }
 
@@ -4246,18 +4431,69 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// ```
     #[stable(feature = "rust1", since = "1.0.0")]
     #[cfg_attr(not(test), rustc_diagnostic_item = "vecdeque_reserve")]
-    pub fn reserve(&mut self, additional: usize) {
-        let new_cap = self.len.checked_add(additional).expect("capacity overflow");
+    pub fn reserve(&mut self, additional: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr0, ?cap0, ?head0, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ?ptr1, ?cap1, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems) &*&
+        dlen + additional <= usize::MAX &*&
+        dlen + additional <= cap1;
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ open_points_to(self);
+        let opt_cap = self.len.checked_add(additional);
+        //@ close_points_to(self);
+        let new_cap = unsafe { Option_expect_usize__VeriFast_wrapper(opt_cap, "capacity overflow") };
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        //@ let r1 = precreate_ref(self);
+        //@ open_ref_VecDeque(r1, 1/2);
         let old_cap = self.capacity();
+        //@ close_ref_VecDeque(r1);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
 
         if new_cap > old_cap {
+            //@ open ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+            //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots0);
+            //@ open VecDeque_(t, ?self_m, alloc_id, ptr0, cap0, head0, dlen);
+            //@ open_points_to(self);
+            //@ close_points_to(&(*self).buf);
             // we don't need to reserve_exact(), as the size doesn't have
             // to be a power of 2.
             self.buf.reserve(self.len, additional);
+            //@ open_points_to(&(*self).buf);
+            //@ close_points_to(self);
+            //@ assert *self |-> ?self_r;
+            //@ raw_vec::RawVec_inv2();
+            //@ assert raw_vec::RawVec(t, self_r.buf, alloc_id, ?ptr1, ?cap1);
+            //@ close VecDeque_(t, self_r, alloc_id, ptr1, cap1, head0, dlen);
+            //@ VecDeque_inv2();
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ close exists(elems);
             // ignore-tidy-undocumented-unsafe
             unsafe {
                 self.handle_capacity_increase(old_cap);
             }
+            //@ lifetime_token_trade_back(qa, alloc_id.lft);
+            //@ assert VecDeque_(t, _, alloc_id, ptr1, cap1, ?head1, dlen);
+            //@ close ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
         }
     }
 
@@ -4299,17 +4535,98 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// # process_data(&[1, 2, 3]).expect("reserving capacity for 12 bytes should never fail");
     /// ```
     #[stable(feature = "try_reserve", since = "1.57.0")]
-    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), TryReserveError> {
-        let new_cap =
-            self.len.checked_add(additional).ok_or(TryReserveErrorKind::CapacityOverflow)?;
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), TryReserveError>
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr0, ?cap0, ?head0, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ?ptr1, ?cap1, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems) &*&
+        match result {
+            Result::Ok(u) => dlen + additional <= usize::MAX && dlen + additional <= cap1,
+            Result::Err(e) => <collections::TryReserveError>.own(t, e)
+        };
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        let result = call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        match result {
+            Result::Ok(u) => {
+                tuple_0_eq(u);
+                close_tuple_0_own(_t);
+            }
+            Result::Err(e) => {
+            }
+        }
+        close <std::result::Result<(), collections::TryReserveError>>.own(_t, result);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ open_points_to(self);
+        let checked_res = self.len.checked_add(additional).ok_or(TryReserveErrorKind::CapacityOverflow);
+        //@ close_points_to(self);
+        /*@
+        match checked_res {
+            Result::Ok(v) => {}
+            Result::Err(ek) => {
+                close <collections::TryReserveErrorKind>.own(t, ek);
+            }
+        }
+        @*/
+        let new_cap = checked_res?;
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        //@ let r1 = precreate_ref(self);
+        //@ open_ref_VecDeque(r1, 1/2);
         let old_cap = self.capacity();
+        //@ close_ref_VecDeque(r1);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
 
         if new_cap > old_cap {
-            self.buf.try_reserve_exact(self.len, additional)?;
+            //@ open ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+            //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots0);
+            //@ open VecDeque_(t, ?self_m, alloc_id, ptr0, cap0, head0, dlen);
+            //@ open_points_to(self);
+            //@ close_points_to(&(*self).buf);
+            let tr = self.buf.try_reserve_exact(self.len, additional);
+            //@ open_points_to(&(*self).buf);
+            //@ close_points_to(self);
+            //@ assert *self |-> ?self_r;
+            /*@
+            match tr {
+                Result::Ok(u) => {
+                    raw_vec::RawVec_inv2();
+                    assert raw_vec::RawVec(t, self_r.buf, alloc_id, ?ptr1, ?cap1);
+                    close VecDeque_(t, self_r, alloc_id, ptr1, cap1, head0, dlen);
+                }
+                Result::Err(e) => {
+                    close VecDeque_(t, self_r, alloc_id, ptr0, cap0, head0, dlen);
+                    close ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+                }
+            }
+            @*/
+            tr?;
+            //@ VecDeque_inv2();
+            //@ assert VecDeque_(t, self_r, alloc_id, ?ptr1, ?cap1, head0, dlen);
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ close exists(elems);
             // ignore-tidy-undocumented-unsafe
             unsafe {
                 self.handle_capacity_increase(old_cap);
             }
+            //@ lifetime_token_trade_back(qa, alloc_id.lft);
+            //@ assert VecDeque_(t, _, alloc_id, ptr1, cap1, ?head1, dlen);
+            //@ close ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
         }
         Ok(())
     }
@@ -4348,17 +4665,98 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// # process_data(&[1, 2, 3]).expect("reserving capacity for 12 bytes should never fail");
     /// ```
     #[stable(feature = "try_reserve", since = "1.57.0")]
-    pub fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError> {
-        let new_cap =
-            self.len.checked_add(additional).ok_or(TryReserveErrorKind::CapacityOverflow)?;
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError>
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr0, ?cap0, ?head0, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ?ptr1, ?cap1, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems) &*&
+        match result {
+            Result::Ok(u) => dlen + additional <= usize::MAX && dlen + additional <= cap1,
+            Result::Err(e) => <collections::TryReserveError>.own(t, e)
+        };
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        let result = call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        match result {
+            Result::Ok(u) => {
+                tuple_0_eq(u);
+                close_tuple_0_own(_t);
+            }
+            Result::Err(e) => {
+            }
+        }
+        close <std::result::Result<(), collections::TryReserveError>>.own(_t, result);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ open_points_to(self);
+        let checked_res = self.len.checked_add(additional).ok_or(TryReserveErrorKind::CapacityOverflow);
+        //@ close_points_to(self);
+        /*@
+        match checked_res {
+            Result::Ok(v) => {}
+            Result::Err(ek) => {
+                close <collections::TryReserveErrorKind>.own(t, ek);
+            }
+        }
+        @*/
+        let new_cap = checked_res?;
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        //@ let r1 = precreate_ref(self);
+        //@ open_ref_VecDeque(r1, 1/2);
         let old_cap = self.capacity();
+        //@ close_ref_VecDeque(r1);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
 
         if new_cap > old_cap {
-            self.buf.try_reserve(self.len, additional)?;
+            //@ open ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+            //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots0);
+            //@ open VecDeque_(t, ?self_m, alloc_id, ptr0, cap0, head0, dlen);
+            //@ open_points_to(self);
+            //@ close_points_to(&(*self).buf);
+            let tr = self.buf.try_reserve(self.len, additional);
+            //@ open_points_to(&(*self).buf);
+            //@ close_points_to(self);
+            //@ assert *self |-> ?self_r;
+            /*@
+            match tr {
+                Result::Ok(u) => {
+                    raw_vec::RawVec_inv2();
+                    assert raw_vec::RawVec(t, self_r.buf, alloc_id, ?ptr1, ?cap1);
+                    close VecDeque_(t, self_r, alloc_id, ptr1, cap1, head0, dlen);
+                }
+                Result::Err(e) => {
+                    close VecDeque_(t, self_r, alloc_id, ptr0, cap0, head0, dlen);
+                    close ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+                }
+            }
+            @*/
+            tr?;
+            //@ VecDeque_inv2();
+            //@ assert VecDeque_(t, self_r, alloc_id, ?ptr1, ?cap1, head0, dlen);
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ close exists(elems);
             // ignore-tidy-undocumented-unsafe
             unsafe {
                 self.handle_capacity_increase(old_cap);
             }
+            //@ lifetime_token_trade_back(qa, alloc_id.lft);
+            //@ assert VecDeque_(t, _, alloc_id, ptr1, cap1, ?head1, dlen);
+            //@ close ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
         }
         Ok(())
     }
@@ -4405,11 +4803,50 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// assert!(buf.capacity() >= 4);
     /// ```
     #[stable(feature = "shrink_to", since = "1.56.0")]
-    pub fn shrink_to(&mut self, min_capacity: usize) {
+    pub fn shrink_to(&mut self, min_capacity: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr0, ?cap0, ?head0, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ?ptr1, ?cap1, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ open_points_to(self);
         let target_cap = min_capacity.max(self.len);
+        //@ close_points_to(self);
+
+        //@ let k0 = begin_lifetime();
+        //@ share_VecDeque(k0, self);
+        //@ open VecDeque_share_(k0, t, self, alloc_id, ptr0, cap0, head0, dlen);
+        //@ open_frac_borrow(k0, VecDeque_frac_borrow_content(self, head0, dlen), 1/2);
+        //@ open [?fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
 
         // never shrink ZSTs
-        if T::IS_ZST || self.capacity() <= target_cap {
+        if T::IS_ZST || {
+            //@ let r0 = precreate_ref(self);
+            //@ open_ref_VecDeque_at(k0, r0, 1/4);
+            let cur_cap = self.capacity();
+            //@ close_ref_VecDeque(r0);
+            cur_cap <= target_cap
+        } {
+            //@ close [fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
+            //@ close_frac_borrow(fh0, VecDeque_frac_borrow_content(self, head0, dlen));
+            //@ end_lifetime(k0);
+            //@ end_share_VecDeque(self);
             return;
         }
 
@@ -4422,12 +4859,46 @@ impl<T, A: Allocator> VecDeque<T, A> {
 
         // `head` and `len` are at most `isize::MAX` and `target_cap < self.capacity()`, so nothing can
         // overflow.
-        let tail_outside = (target_cap + 1..=self.capacity()).contains(&(self.head + self.len));
+        let tail_outside = {
+            let start_tc = target_cap + 1;
+            //@ let r1 = precreate_ref(self);
+            //@ open_ref_VecDeque_at(k0, r1, 1/4);
+            let end_cap = self.capacity();
+            //@ close_ref_VecDeque(r1);
+            //@ let r1b = precreate_ref(self);
+            //@ open_ref_VecDeque_at(k0, r1b, 1/4);
+            let res_to = unsafe { shrink_tail_outside__VeriFast_wrapper(start_tc, end_cap, self) };
+            //@ close_ref_VecDeque(r1b);
+            res_to
+        };
         // Used in the drop guard below.
         let old_head = self.head;
 
+        //@ open ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+        //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots0);
+        //@ array_at_lft__inv();
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
         if self.len == 0 {
+            //@ close [fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
+            //@ close_frac_borrow(fh0, VecDeque_frac_borrow_content(self, head0, dlen));
+            //@ end_lifetime(k0);
+            //@ end_share_VecDeque(self);
+            //@ open_points_to(self);
             self.head = WrappedIndex::zero();
+            //@ let self_z = *self;
+            //@ close_points_to(self);
+            //@ open VecDeque_(t, ?self_mz, alloc_id, ptr0, cap0, head0, dlen);
+            //@ close VecDeque_(t, self_z, alloc_id, ptr0, cap0, 0, dlen);
+            /*@ {
+            match elems {
+                nil => {}
+                cons(e0, es0) => {
+                    assert false;
+                }
+            }
+            assert ring_slots_valid(take(target_cap, slots0), target_cap, 0, dlen, elems) == true;
+            } @*/
         } else if self.head.as_index() >= target_cap && tail_outside {
             // Head and tail are both out of bounds, so copy all of them to the front.
             //
@@ -4440,11 +4911,47 @@ impl<T, A: Allocator> VecDeque<T, A> {
             //
             // SAFETY: `self.head >= target_cap >= self.len`, therefore these accesses
             // do not overlap.
+            //@ map_some_all_some(elems);
             unsafe {
                 self.copy_nonoverlapping(self.head, WrappedIndex::zero(), self.len);
             }
+            //@ close [fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
+            //@ close_frac_borrow(fh0, VecDeque_frac_borrow_content(self, head0, dlen));
+            //@ end_lifetime(k0);
+            //@ end_share_VecDeque(self);
+            //@ open_points_to(self);
             self.head = WrappedIndex::zero();
-        } else if self.head < target_cap && tail_outside {
+            //@ let self_2 = *self;
+            //@ close_points_to(self);
+            /*@ {
+            open VecDeque_(t, ?self_m2, alloc_id, ptr0, cap0, head0, dlen);
+            close VecDeque_(t, self_2, alloc_id, ptr0, cap0, 0, dlen);
+            assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots1);
+            shrink_to_arm2_ring_valid(slots0, slots1, cap0, target_cap, head0, dlen, elems);
+            } @*/
+        } else if {
+            //@ let r_head_3 = precreate_ref(&(*self).head);
+            //@ init_ref_readonly(r_head_3, 1/2);
+            let head_ref_3 = &self.head;
+            //@ let kh_3 = begin_lifetime();
+            //@ close ref_initialized_::<collections::vec_deque::index::WrappedIndex>(r_head_3)();
+            //@ borrow(kh_3, ref_initialized_(r_head_3));
+            //@ full_borrow_into_frac(kh_3, ref_initialized_(r_head_3));
+            //@ let r_tc_3 = precreate_ref(&target_cap);
+            //@ init_ref_readonly(r_tc_3, 1/2);
+            let cmp_res = unsafe {
+                WrappedIndex_lt_usize__VeriFast_wrapper(
+                    head_ref_3,
+                    &*(&target_cap as *const usize),
+                )
+            };
+            //@ end_ref_readonly(r_tc_3);
+            //@ end_lifetime(kh_3);
+            //@ borrow_end(kh_3, ref_initialized_(r_head_3));
+            //@ open ref_initialized_::<collections::vec_deque::index::WrappedIndex>(r_head_3)();
+            //@ end_ref_readonly(r_head_3);
+            cmp_res
+        } && tail_outside {
             // Head is in bounds, tail is out of bounds.
             // Copy the overflowing part to the beginning of the
             // buffer. This won't overlap because `target_cap >= self.len`.
@@ -4455,7 +4962,10 @@ impl<T, A: Allocator> VecDeque<T, A> {
             //   [. . . o o o o o o o . . . . . . ]
             //      L   H
             //   [o o . o o o o o ]
-            let len = self.head + self.len - target_cap;
+            let len = WrappedIndex_add_usize__VeriFast_wrapper(self.head, self.len) - target_cap;
+            //@ take_drop_append_split(slots0, head0, target_cap - head0, len);
+            //@ map_some_all_some(elems);
+            //@ all_some_append_inv(take(target_cap - head0, drop(head0, slots0)), take(len, drop(target_cap, slots0)));
             // SAFETY: head is < target_cap, so the index is wrapped
             unsafe {
                 self.copy_nonoverlapping(
@@ -4464,7 +4974,21 @@ impl<T, A: Allocator> VecDeque<T, A> {
                     len,
                 );
             }
-        } else if !self.is_contiguous() {
+            //@ close [fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
+            //@ close_frac_borrow(fh0, VecDeque_frac_borrow_content(self, head0, dlen));
+            //@ end_lifetime(k0);
+            //@ end_share_VecDeque(self);
+            /*@ {
+            assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots1);
+            shrink_to_arm3_ring_valid(slots0, slots1, cap0, target_cap, head0, dlen, elems);
+            } @*/
+        } else if !{
+            //@ let r4 = precreate_ref(self);
+            //@ open_ref_VecDeque_at(k0, r4, 1/4);
+            let is_c = self.is_contiguous();
+            //@ close_ref_VecDeque(r4);
+            is_c
+        } {
             // The head slice is at least partially out of bounds, tail is in bounds.
             // Copy the head backwards so it lines up with the target capacity.
             // This won't overlap because `target_cap >= self.len`.
@@ -4475,7 +4999,13 @@ impl<T, A: Allocator> VecDeque<T, A> {
             //   [o o o o o . . . . . . . . . o o ]
             //            L   H
             //   [o o o o o . o o ]
-            let head_len = self.capacity() - self.head.as_index();
+            let head_len = {
+                //@ let r5 = precreate_ref(self);
+                //@ open_ref_VecDeque_at(k0, r5, 1/4);
+                let c5 = self.capacity();
+                //@ close_ref_VecDeque(r5);
+                c5
+            } - self.head.as_index();
 
             // head_len is at least one, so new_head will be < target_cap
             let new_head = WrappedIndex::from_arbitrary_number(target_cap - head_len);
@@ -4485,8 +5015,32 @@ impl<T, A: Allocator> VecDeque<T, A> {
                 // regions for the head might overlap.
                 self.copy(self.head, new_head, head_len);
             }
+            //@ close [fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
+            //@ close_frac_borrow(fh0, VecDeque_frac_borrow_content(self, head0, dlen));
+            //@ end_lifetime(k0);
+            //@ end_share_VecDeque(self);
+            //@ open_points_to(self);
             self.head = new_head;
+            //@ let self_5 = *self;
+            //@ close_points_to(self);
+            /*@ {
+            open VecDeque_(t, ?self_m5, alloc_id, ptr0, cap0, head0, dlen);
+            close VecDeque_(t, self_5, alloc_id, ptr0, cap0, new_head.0, dlen);
+            assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots1);
+            shrink_to_arm4_ring_valid(slots0, slots1, cap0, target_cap, head0, dlen, elems);
+            } @*/
+        } else {
+            //@ close [fh0]VecDeque_frac_borrow_content::<T, A>(self, head0, dlen)();
+            //@ close_frac_borrow(fh0, VecDeque_frac_borrow_content(self, head0, dlen));
+            //@ end_lifetime(k0);
+            //@ end_share_VecDeque(self);
+            /*@ {
+            shrink_to_arm5_ring_valid(slots0, cap0, target_cap, head0, dlen, elems);
+            } @*/
         }
+        //@ lifetime_token_trade_back(qa, alloc_id.lft);
+        //@ assert VecDeque_(t, ?self_pre, alloc_id, ptr0, cap0, ?head1, dlen);
+        //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots_pre);
 
         struct Guard<'a, T, A: Allocator> {
             deque: &'a mut VecDeque<T, A>,
@@ -4503,15 +5057,89 @@ impl<T, A: Allocator> VecDeque<T, A> {
             }
         }
 
+        //@ open VecDeque_(t, self_pre, alloc_id, ptr0, cap0, head1, dlen);
         let guard = Guard { deque: self, old_head, target_cap };
 
+        //@ open_points_to(self);
+        //@ close_points_to(&(*self).buf);
         guard.deque.buf.shrink_to_fit(target_cap);
+        //@ open_points_to(&(*self).buf);
+        //@ close_points_to(self);
+        //@ assert *self |-> ?self_post;
+        //@ raw_vec::RawVec_inv2();
+        //@ assert raw_vec::RawVec(t, self_post.buf, alloc_id, ?ptr1, ?cap1);
+        //@ close VecDeque_(t, self_post, alloc_id, ptr1, cap1, head1, dlen);
+        //@ close ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
 
         // Don't drop the guard if we didn't unwind.
-        mem::forget(guard);
+        unsafe { mem_forget__VeriFast_wrapper(guard); }
 
-        debug_assert!(self.head < self.capacity() || self.capacity() == 0);
-        debug_assert!(self.len <= self.capacity());
+        if cfg!(debug_assertions) { //~allow_dead_code
+            //@ let k6 = begin_lifetime();
+            //@ share_VecDeque(k6, self);
+            //@ open VecDeque_share_(k6, t, self, alloc_id, ptr1, cap1, head1, dlen);
+            //@ open_frac_borrow(k6, VecDeque_frac_borrow_content(self, head1, dlen), 1/2);
+            //@ open [?fh6]VecDeque_frac_borrow_content::<T, A>(self, head1, dlen)();
+            let lt_ok = {
+                //@ let r_head_6 = precreate_ref(&(*self).head);
+                //@ init_ref_readonly(r_head_6, 1/2);
+                let head_ref_6 = &self.head;
+                //@ let kh_6 = begin_lifetime();
+                //@ close ref_initialized_::<collections::vec_deque::index::WrappedIndex>(r_head_6)();
+                //@ borrow(kh_6, ref_initialized_(r_head_6));
+                //@ full_borrow_into_frac(kh_6, ref_initialized_(r_head_6));
+                //@ let r6a = precreate_ref(self);
+                //@ open_ref_VecDeque_at(k6, r6a, 1/4);
+                let cap_val_6 = self.capacity();
+                //@ close_ref_VecDeque(r6a);
+                //@ let r_cap_6 = precreate_ref(&cap_val_6);
+                //@ init_ref_readonly(r_cap_6, 1/2);
+                let cmp_res = unsafe {
+                    WrappedIndex_lt_usize__VeriFast_wrapper(
+                        head_ref_6,
+                        &*(&cap_val_6 as *const usize),
+                    )
+                };
+                //@ end_ref_readonly(r_cap_6);
+                //@ end_lifetime(kh_6);
+                //@ borrow_end(kh_6, ref_initialized_(r_head_6));
+                //@ open ref_initialized_::<collections::vec_deque::index::WrappedIndex>(r_head_6)();
+                //@ end_ref_readonly(r_head_6);
+                cmp_res
+            };
+            //@ close [fh6]VecDeque_frac_borrow_content::<T, A>(self, head1, dlen)();
+            //@ close_frac_borrow(fh6, VecDeque_frac_borrow_content(self, head1, dlen));
+            if !lt_ok {
+                //@ let r6b = precreate_ref(self);
+                //@ open_ref_VecDeque_at(k6, r6b, 1/2);
+                let cap_c6 = self.capacity();
+                //@ close_ref_VecDeque(r6b);
+                if !(cap_c6 == 0) {
+                    core::panicking::panic("assertion failed: self.head < self.capacity() || self.capacity() == 0"); //~allow_dead_code
+                }
+            }
+            //@ end_lifetime(k6);
+            //@ end_share_VecDeque(self);
+        }
+        if cfg!(debug_assertions) { //~allow_dead_code
+            //@ let k7 = begin_lifetime();
+            //@ share_VecDeque(k7, self);
+            //@ open VecDeque_share_(k7, t, self, alloc_id, ptr1, cap1, head1, dlen);
+            //@ open_frac_borrow(k7, VecDeque_frac_borrow_content(self, head1, dlen), 1/2);
+            //@ open [?fh7]VecDeque_frac_borrow_content::<T, A>(self, head1, dlen)();
+            let len_c7 = self.len;
+            //@ let r7 = precreate_ref(self);
+            //@ open_ref_VecDeque_at(k7, r7, 1/4);
+            let cap_c7 = self.capacity();
+            //@ close_ref_VecDeque(r7);
+            //@ close [fh7]VecDeque_frac_borrow_content::<T, A>(self, head1, dlen)();
+            //@ close_frac_borrow(fh7, VecDeque_frac_borrow_content(self, head1, dlen));
+            //@ end_lifetime(k7);
+            //@ end_share_VecDeque(self);
+            if !(len_c7 <= cap_c7) {
+                core::panicking::panic("assertion failed: self.len <= self.capacity()"); //~allow_dead_code
+            }
+        }
     }
 
     /// Reverts the deque back into a consistent state in case `shrink_to` failed.
@@ -6205,17 +6833,82 @@ impl<T, A: Allocator> VecDeque<T, A> {
     // be called in cold paths.
     // This may panic or abort
     #[inline(never)]
-    fn grow(&mut self) {
-        // Extend or possibly remove this assertion when valid use-cases for growing the
-        // buffer without it being full emerge
-        debug_assert!(self.is_full());
+    fn grow(&mut self)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr0, ?cap0, ?head0, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ?ptr1, ?cap1, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems) &*&
+        cap0 < cap1 &*& dlen < cap1;
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        if cfg!(debug_assertions) { //~allow_dead_code
+            //@ let r0 = precreate_ref(self);
+            //@ open_ref_VecDeque(r0, 1/2);
+            let full0 = self.is_full();
+            //@ close_ref_VecDeque(r0);
+            if !full0 {
+                core::panicking::panic("assertion failed: self.is_full()");
+            }
+        }
+        //@ let r1 = precreate_ref(self);
+        //@ open_ref_VecDeque(r1, 1/2);
         let old_cap = self.capacity();
+        //@ close_ref_VecDeque(r1);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
+        //@ open ring_buf(alloc_id.lft, t, ptr0, cap0, head0, dlen, elems);
+        //@ assert array_at_lft_(alloc_id.lft, ptr0, cap0, ?slots0);
+        //@ open VecDeque_(t, ?self_m, alloc_id, ptr0, cap0, head0, dlen);
+        //@ open_points_to(self);
+        //@ close_points_to(&(*self).buf);
         self.buf.grow_one();
+        //@ open_points_to(&(*self).buf);
+        //@ close_points_to(self);
+        //@ assert *self |-> ?self_g;
+        //@ raw_vec::RawVec_inv2();
+        //@ assert raw_vec::RawVec(t, self_g.buf, alloc_id, ?ptr1, ?cap1);
+        //@ close VecDeque_(t, self_g, alloc_id, ptr1, cap1, head0, dlen);
+        //@ VecDeque_inv2();
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+        //@ close exists(elems);
         // ignore-tidy-undocumented-unsafe
         unsafe {
             self.handle_capacity_increase(old_cap);
         }
-        debug_assert!(!self.is_full());
+        //@ lifetime_token_trade_back(qa, alloc_id.lft);
+        //@ assert VecDeque_(t, _, alloc_id, ptr1, cap1, ?head1, dlen);
+        //@ close ring_buf(alloc_id.lft, t, ptr1, cap1, head1, dlen, elems);
+        if cfg!(debug_assertions) { //~allow_dead_code
+            //@ let k2 = begin_lifetime();
+            //@ share_VecDeque(k2, self);
+            //@ let r2 = precreate_ref(self);
+            //@ open_ref_VecDeque_at(k2, r2, 1/2);
+            let full1 = self.is_full();
+            //@ close_ref_VecDeque(r2);
+            //@ end_lifetime(k2);
+            //@ end_share_VecDeque(self);
+            if full1 {
+                core::panicking::panic("assertion failed: !self.is_full()"); //~allow_dead_code
+            }
+        }
     }
 
     /// Modifies the deque in-place so that `len()` is equal to `new_len`,
@@ -6493,9 +7186,45 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// assert_eq!(buf, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     /// ```
     #[stable(feature = "vecdeque_rotate", since = "1.36.0")]
-    pub fn rotate_left(&mut self, n: usize) {
-        assert!(n <= self.len());
+    pub fn rotate_left(&mut self, n: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr, ?cap, ?head, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr, cap, head, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ptr, cap, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr, cap, head1, dlen, append(drop(n, elems), take(n, elems))) &*&
+        n <= dlen;
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        //@ let r0 = precreate_ref(self);
+        //@ open_ref_VecDeque(r0, 1/2);
+        let len_c = self.len();
+        //@ close_ref_VecDeque(r0);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
+        if !(n <= len_c) {
+            core::panicking::panic("assertion failed: n <= self.len()");
+        }
+        //@ open_points_to(self);
         let k = self.len - n;
+        //@ close_points_to(self);
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
         if n <= k {
             // SAFETY: Ensured by check.
             unsafe { self.rotate_left_inner(n) }
@@ -6503,6 +7232,7 @@ impl<T, A: Allocator> VecDeque<T, A> {
             // SAFETY: Ensured by check.
             unsafe { self.rotate_right_inner(k) }
         }
+        //@ lifetime_token_trade_back(qa, alloc_id.lft);
     }
 
     /// Rotates the double-ended queue `n` places to the right.
@@ -6538,9 +7268,45 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// assert_eq!(buf, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     /// ```
     #[stable(feature = "vecdeque_rotate", since = "1.36.0")]
-    pub fn rotate_right(&mut self, n: usize) {
-        assert!(n <= self.len());
+    pub fn rotate_right(&mut self, n: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*&
+        VecDeque_(t, self0, ?alloc_id, ?ptr, ?cap, ?head, ?dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr, cap, head, dlen, ?elems);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*&
+        VecDeque_(t, self1, alloc_id, ptr, cap, ?head1, dlen) &*&
+        ring_buf(alloc_id.lft, t, ptr, cap, head1, dlen, append(drop(dlen - n, elems), take(dlen - n, elems))) &*&
+        n <= dlen;
+    @*/
+    /*@
+    safety_proof {
+        open collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+        call();
+        close collections::vec_deque::VecDeque_own::<T, A>(_t, *self);
+    }
+    @*/
+    {
+        //@ VecDeque_inv2();
+        //@ let k1 = begin_lifetime();
+        //@ share_VecDeque(k1, self);
+        //@ let r0 = precreate_ref(self);
+        //@ open_ref_VecDeque(r0, 1/2);
+        let len_c = self.len();
+        //@ close_ref_VecDeque(r0);
+        //@ end_lifetime(k1);
+        //@ end_share_VecDeque(self);
+        if !(n <= len_c) {
+            core::panicking::panic("assertion failed: n <= self.len()");
+        }
+        //@ open_points_to(self);
         let k = self.len - n;
+        //@ close_points_to(self);
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let qa = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
         if n <= k {
             // SAFETY: Ensured by check.
             unsafe { self.rotate_right_inner(n) }
@@ -6548,6 +7314,7 @@ impl<T, A: Allocator> VecDeque<T, A> {
             // SAFETY: Ensured by check.
             unsafe { self.rotate_left_inner(k) }
         }
+        //@ lifetime_token_trade_back(qa, alloc_id.lft);
     }
 
     // SAFETY: the following two methods require that the rotation amount
