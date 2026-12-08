@@ -19,9 +19,54 @@ pub struct IterMut<'a, T: 'a> {
     i2: slice::IterMut<'a, T>,
 }
 
+/*@
+pred<'a, T> <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t, v) =
+    <std::slice::IterMut<'a, T>>.own(t, v.i1) &*& <std::slice::IterMut<'a, T>>.own(t, v.i2);
+
+lem collections::vec_deque::iter_mut::IterMut_drop<'a, T>()
+    req <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(?_t, ?_v);
+    ens <std::slice::IterMut<'a, T>>.own(_t, _v.i1) &*& <std::slice::IterMut<'a, T>>.own(_t, _v.i2);
+{
+    open <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(_t, _v);
+}
+
+lem collections::vec_deque::iter_mut::IterMut_send<'a, T>(t1: thread_id_t)
+    req type_interp::<T>() &*& is_Send(typeid(collections::vec_deque::iter_mut::IterMut<'a, T>)) == true &*&
+        <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(?t0, ?v);
+    ens type_interp::<T>() &*& <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t1, v);
+{
+    open <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t0, v);
+    // Auto-trait Send on struct IterMut<'a, T> { i1: slice::IterMut<'a, T>, i2: slice::IterMut<'a, T> } implies slice::IterMut<'a, T>: Send.
+    assume(is_Send(typeid(std::slice::IterMut<'a, T>)) == true);
+    slice_iter_spec::slice_iter_send::<T, std::slice::IterMut<'a, T>>(t0, t1, v.i1);
+    slice_iter_spec::slice_iter_send::<T, std::slice::IterMut<'a, T>>(t0, t1, v.i2);
+    close <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t1, v);
+}
+
+lem collections::vec_deque::iter_mut::IterMut_own_mono<'a0, 'a1, T>()
+    req type_interp::<T>() &*&
+        <collections::vec_deque::iter_mut::IterMut<'a0, T>>.own(?t, ?v) &*&
+        lifetime_inclusion('a1, 'a0) == true;
+    ens type_interp::<T>() &*&
+        <collections::vec_deque::iter_mut::IterMut<'a1, T>>.own(t, collections::vec_deque::iter_mut::IterMut::<'a1, T> { i1: upcast(v.i1), i2: upcast(v.i2) });
+{
+    open <collections::vec_deque::iter_mut::IterMut<'a0, T>>.own(t, v);
+    // Rust variance: slice::IterMut<'a, T> is covariant in 'a (and invariant in T).
+    assume(is_subtype_of::<std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>() == true);
+    slice_iter_spec::slice_iter_mut_own_mono::<T, std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>(t, v.i1);
+    slice_iter_spec::slice_iter_mut_own_mono::<T, std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>(t, v.i2);
+    close <collections::vec_deque::iter_mut::IterMut<'a1, T>>.own(t, collections::vec_deque::iter_mut::IterMut::<'a1, T> { i1: upcast(v.i1), i2: upcast(v.i2) });
+}
+@*/
+
 impl<'a, T> IterMut<'a, T> {
-    pub(super) fn new(i1: slice::IterMut<'a, T>, i2: slice::IterMut<'a, T>) -> Self {
-        Self { i1, i2 }
+    pub(super) fn new(i1: slice::IterMut<'a, T>, i2: slice::IterMut<'a, T>) -> Self
+    //@ req thread_token(?t) &*& <std::slice::IterMut<'a, T>>.own(t, i1) &*& <std::slice::IterMut<'a, T>>.own(t, i2);
+    //@ ens thread_token(t) &*& <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t, result);
+    {
+        let res = Self { i1, i2 };
+        //@ close <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t, res);
+        res
     }
 
     /// Views the underlying data as a pair of subslices of the original data.

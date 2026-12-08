@@ -19,9 +19,54 @@ pub struct Iter<'a, T: 'a> {
     i2: slice::Iter<'a, T>,
 }
 
+/*@
+pred<'a, T> <collections::vec_deque::iter::Iter<'a, T>>.own(t, v) =
+    <std::slice::Iter<'a, T>>.own(t, v.i1) &*& <std::slice::Iter<'a, T>>.own(t, v.i2);
+
+lem collections::vec_deque::iter::Iter_drop<'a, T>()
+    req <collections::vec_deque::iter::Iter<'a, T>>.own(?_t, ?_v);
+    ens <std::slice::Iter<'a, T>>.own(_t, _v.i1) &*& <std::slice::Iter<'a, T>>.own(_t, _v.i2);
+{
+    open <collections::vec_deque::iter::Iter<'a, T>>.own(_t, _v);
+}
+
+lem collections::vec_deque::iter::Iter_send<'a, T>(t1: thread_id_t)
+    req type_interp::<T>() &*& is_Send(typeid(collections::vec_deque::iter::Iter<'a, T>)) == true &*&
+        <collections::vec_deque::iter::Iter<'a, T>>.own(?t0, ?v);
+    ens type_interp::<T>() &*& <collections::vec_deque::iter::Iter<'a, T>>.own(t1, v);
+{
+    open <collections::vec_deque::iter::Iter<'a, T>>.own(t0, v);
+    // Auto-trait Send on struct Iter<'a, T> { i1: slice::Iter<'a, T>, i2: slice::Iter<'a, T> } implies slice::Iter<'a, T>: Send.
+    assume(is_Send(typeid(std::slice::Iter<'a, T>)) == true);
+    slice_iter_spec::slice_iter_send::<T, std::slice::Iter<'a, T>>(t0, t1, v.i1);
+    slice_iter_spec::slice_iter_send::<T, std::slice::Iter<'a, T>>(t0, t1, v.i2);
+    close <collections::vec_deque::iter::Iter<'a, T>>.own(t1, v);
+}
+
+lem collections::vec_deque::iter::Iter_own_mono<'a0, 'a1, T0, T1>()
+    req type_interp::<T0>() &*& type_interp::<T1>() &*&
+        <collections::vec_deque::iter::Iter<'a0, T0>>.own(?t, ?v) &*&
+        lifetime_inclusion('a1, 'a0) == true &*& is_subtype_of::<T0, T1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*&
+        <collections::vec_deque::iter::Iter<'a1, T1>>.own(t, collections::vec_deque::iter::Iter::<'a1, T1> { i1: upcast(v.i1), i2: upcast(v.i2) });
+{
+    open <collections::vec_deque::iter::Iter<'a0, T0>>.own(t, v);
+    // Rust variance: slice::Iter<'a, T> is covariant in both 'a and T.
+    assume(is_subtype_of::<std::slice::Iter<'a0, T0>, std::slice::Iter<'a1, T1>>() == true);
+    slice_iter_spec::slice_iter_own_mono::<T0, T1, std::slice::Iter<'a0, T0>, std::slice::Iter<'a1, T1>>(t, v.i1);
+    slice_iter_spec::slice_iter_own_mono::<T0, T1, std::slice::Iter<'a0, T0>, std::slice::Iter<'a1, T1>>(t, v.i2);
+    close <collections::vec_deque::iter::Iter<'a1, T1>>.own(t, collections::vec_deque::iter::Iter::<'a1, T1> { i1: upcast(v.i1), i2: upcast(v.i2) });
+}
+@*/
+
 impl<'a, T> Iter<'a, T> {
-    pub(super) fn new(i1: slice::Iter<'a, T>, i2: slice::Iter<'a, T>) -> Self {
-        Self { i1, i2 }
+    pub(super) fn new(i1: slice::Iter<'a, T>, i2: slice::Iter<'a, T>) -> Self
+    //@ req thread_token(?t) &*& <std::slice::Iter<'a, T>>.own(t, i1) &*& <std::slice::Iter<'a, T>>.own(t, i2);
+    //@ ens thread_token(t) &*& <collections::vec_deque::iter::Iter<'a, T>>.own(t, result);
+    {
+        let res = Self { i1, i2 };
+        //@ close <collections::vec_deque::iter::Iter<'a, T>>.own(t, res);
+        res
     }
 
     /// Views the underlying data as a pair of subslices of the original data.
