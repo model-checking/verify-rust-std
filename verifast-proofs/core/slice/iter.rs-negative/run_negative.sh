@@ -67,7 +67,7 @@ PY
   fi
 }
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (14 mutants) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (15 mutants) ==="
 
 run_mutant "M01_iter_next_off_by_one" "verifast" "verified/slice/iter/macros.rs" '
 old = "                        self.ptr = ptr.add(1);\n                    }\n                    //@ close_points_to(self);"
@@ -166,6 +166,13 @@ old = "match self.v.iter/*@::<T, \x27a>@*/().position/*@::<&\x27a T, ...>@*/"
 old = "(|x| (self.pred)(x))"
 new = "(|x| !(self.pred)(x))"
 assert src.count(old) >= 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M15_iter_mut_as_slice_lifetime_escape" "verifast" "verified/slice/iter.rs" '
+old = "    pub fn as_slice(&self) -> &[T]\n    //@ req thread_token(?t) &*& [_](<slice::iter::IterMut<\x27a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);\n    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result));"
+new = "    pub fn as_slice(&self) -> &\x27a [T]\n    //@ req thread_token(?t) &*& [_](<slice::iter::IterMut<\x27a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);\n    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(\x27a, t, result));"
+assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '
 

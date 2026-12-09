@@ -1074,7 +1074,7 @@ macro_rules! iterator {
                 //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
                 //@ open slice::iter::IterMut_share::<'_0, T>()(k, t, self);
                 //@ assert [_]exists::<slice::iter::IterMut<'_0, T>>(?s);
-                //@ assert [_]exists::<usize>(?it_len);
+                //@ assert [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?it_len);
                 //@ if std::mem::size_of::<T>() > 0 { iter_valid_offset_from::<T>(s.ptr, s.end_or_len, it_len); }
                 //@ open_frac_borrow(k, IterMut_shared::<'_0, T>(self, s), q);
                 //@ open [?f]IterMut_shared::<'_0, T>(self, s)();
@@ -1093,7 +1093,7 @@ macro_rules! iterator {
                 //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
                 //@ open slice::iter::IterMut_share::<'_0, T>()(k, t, self);
                 //@ assert [_]exists::<slice::iter::IterMut<'_0, T>>(?s);
-                //@ assert [_]exists::<usize>(?it_len);
+                //@ assert [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?it_len);
                 //@ open_frac_borrow(k, IterMut_shared::<'_0, T>(self, s), q);
                 //@ open [?f]IterMut_shared::<'_0, T>(self, s)();
                 //@ points_to_limits(&(*self).ptr);
@@ -1224,7 +1224,7 @@ macro_rules! iterator {
                 //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
                 //@ open slice::iter::IterMut_share::<'a, T>()(k, t, self);
                 //@ assert [_]exists::<slice::iter::IterMut<'a, T>>(?s);
-                //@ assert [_]exists::<usize>(?it_len);
+                //@ assert [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?it_len);
                 //@ if std::mem::size_of::<T>() > 0 { iter_valid_offset_from::<T>(s.ptr, s.end_or_len, it_len); }
                 //@ open_frac_borrow(k, IterMut_shared::<'a, T>(self, s), q);
                 //@ open [?f]IterMut_shared::<'a, T>(self, s)();

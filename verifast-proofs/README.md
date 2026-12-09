@@ -6,6 +6,7 @@ Specifically, it currently contains the following proofs:
 
 - Partial proof of [LinkedList](alloc/collections/linked_list.rs/)
 - Partial proof of [RawVec](alloc/raw_vec/mod.rs/)
+- Complete Challenge 18 proof of [core::slice::iter](core/slice/iter.rs/) (+ [21-mutant negative suite](core/slice/iter.rs-negative/))
 
 See each proof's accompanying README for a tour of the proof and applicable caveats.
 

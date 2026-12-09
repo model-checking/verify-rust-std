@@ -4,7 +4,7 @@
 #   1. Byte-identity of original/slice/iter.rs and original/slice/iter/macros.rs vs library/core/src/slice/
 #   2. Zero assume_correct, zero __VeriFast_wrapper, zero VeriFast assume(...) in verified/
 #   3. VeriFast (WITHOUT -allow_assume) under BOTH -C debug-assertions=on AND -C debug-assertions=off
-#   4. Completeness check: all 94 Challenge 18 target functions appear in VeriFast -verbose 1 output
+#   4. Completeness check: all 96 targets (94 Challenge 18 + Iter::as_slice + IterMut::as_slice) appear in VeriFast -verbose 1 output
 #   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -52,13 +52,17 @@ for DBG in on off; do
   RUSTC_ARGS="$BASE_RUSTC_ARGS -C debug-assertions=$DBG"
   echo "=== 4. Running VeriFast (WITHOUT -allow_assume, -C debug-assertions=$DBG) ==="
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$TMPLOG" 2>&1 || {
-    grep -n -C 4 "error:" "$TMPLOG" | head -n 40 >&2
+    if grep -q "error:" "$TMPLOG"; then
+      grep -n -C 4 "error:" "$TMPLOG" | head -n 40 >&2
+    else
+      tail -n 40 "$TMPLOG" >&2
+    fi
     exit 1
   }
   tail -n 2 "$TMPLOG"
 
   if [ "$DBG" = "on" ]; then
-    echo "=== 5. Checking all 94 Challenge 18 target functions in VeriFast -verbose 1 log ==="
+    echo "=== 5. Checking all 96 target functions (94 Challenge 18 + Iter/IterMut::as_slice) in VeriFast -verbose 1 log ==="
     python3 - "$TMPLOG" <<'PY'
 import sys
 vf_out = open(sys.argv[1]).read()
@@ -129,8 +133,10 @@ targets = [
     "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
     # Part 2B: 34 safe abstractions
     "slice::iter::Iter::<'a, T>::new",
+    "slice::iter::Iter::<'a, T>::as_slice",
     "slice::iter::IterMut::<'a, T>::new",
     "slice::iter::IterMut::<'a, T>::into_slice",
+    "slice::iter::IterMut::<'a, T>::as_slice",
     "slice::iter::IterMut::<'a, T>::as_mut_slice",
     "slice::iter::<slice::iter::Split<'a, T, P> as iter::Iterator>::next",
     "slice::iter::<slice::iter::Split<'a, T, P> as iter::DoubleEndedIterator>::next_back",

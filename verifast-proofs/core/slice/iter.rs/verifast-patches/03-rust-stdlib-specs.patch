@@ -1,8 +1,8 @@
 diff --git a/bin/rust/prelude.rsspec b/bin/rust/prelude.rsspec
-index e7e07fe..0393eda 100644
+index e7e07fe..35e5d0a 100644
 --- a/bin/rust/prelude.rsspec
 +++ b/bin/rust/prelude.rsspec
-@@ -33,6 +33,22 @@ lem close_tuple_0_own(t: thread_id_t);
+@@ -33,6 +33,14 @@ lem close_tuple_0_own(t: thread_id_t);
  
  pred<T1, T2> <(T1, T2)>.share(k, t, l) = <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
  
@@ -13,14 +13,6 @@ index e7e07fe..0393eda 100644
 +lem close_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
 +    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
 +    ens <(T1, T2)>.own(t, v);
-+
-+lem open_tuple_3_own<T1, T2, T3>(t: thread_id_t, v: (T1, T2, T3));
-+    req <(T1, T2, T3)>.own(t, v);
-+    ens <T1>.own(t, v.0) &*& <T2>.own(t, v.1) &*& <T3>.own(t, v.2);
-+
-+lem close_tuple_3_own<T1, T2, T3>(t: thread_id_t, v: (T1, T2, T3));
-+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1) &*& <T3>.own(t, v.2);
-+    ens <(T1, T2, T3)>.own(t, v);
 +
  lem open_tuple_4_own<T1, T2, T3, T4>(t: thread_id_t, v: (T1, T2, T3, T4));
      req <(T1, T2, T3, T4)>.own(t, v);
@@ -55,18 +47,14 @@ index 34d3057..0a8feaf 100644
  
  pred ghost_rec_perm(depth: i32;); // Permission to perform `depth` nested lemma function pointer calls.
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d..e79b791 100644
+index a5d925d..26733cc 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
-@@ -12,6 +12,34 @@ mod verifast {
+@@ -12,6 +12,30 @@ mod verifast {
      //@ ens thread_token(t) &*& <&'static T>.own(t, result) &*& [_]ref_initialized(result);
      //@ on_unwind_ens false;
  
 +    /*@
-+    lem open_tuple_1_own<T1>(t: thread_id_t, v: std_tuple_1_<T1>);
-+        req <std_tuple_1_<T1>>.own(t, v);
-+        ens <T1>.own(t, v.0);
-+
 +    lem close_tuple_1_own<T1>(t: thread_id_t, v: std_tuple_1_<T1>);
 +        req <T1>.own(t, v.0);
 +        ens <std_tuple_1_<T1>>.own(t, v);
@@ -93,7 +81,7 @@ index a5d925d..e79b791 100644
      fn unevaluated_constant<T>() -> T; // For now, the MIR translator translates a use of a const item to a call to this function
      //@ req true;
      //@ ens true;
-@@ -63,6 +91,41 @@ mod ops {
+@@ -63,6 +87,34 @@ mod ops {
          start: Idx,
          end: Idx,
      }
@@ -125,17 +113,10 @@ index a5d925d..e79b791 100644
 +    trait Index<Idx> {
 +        type Output;
 +    }
-+
-+    mod Index {
-+        fn index<T, Idx, 'a>(self: &'a T, index: Idx) -> &'a <T as std::ops::Index<Idx>>::Output;
-+        //@ req true;
-+        //@ ens true;
-+        //@ on_unwind_ens false;
-+    }
      
      impl std::iter::IntoIterator for std::ops::Range<usize> {
      
-@@ -119,6 +182,11 @@ mod cmp {
+@@ -119,6 +171,11 @@ mod cmp {
          //@ ens result == if self < other { other } else { self };
          //@ on_unwind_ens false;
  
@@ -147,7 +128,7 @@ index a5d925d..e79b791 100644
      }        
  
  }
-@@ -188,6 +256,26 @@ mod num {
+@@ -188,6 +245,26 @@ mod num {
          //@ req true;
          //@ ens result == (if self < other { 0 } else { self - other });
          //@ on_unwind_ens false;
@@ -174,7 +155,7 @@ index a5d925d..e79b791 100644
          
      }
      
-@@ -202,6 +290,11 @@ mod num {
+@@ -202,6 +279,11 @@ mod num {
          //@ req true;
          //@ ens result == if self < other { other } else { self };
          //@ on_unwind_ens false;
@@ -186,7 +167,7 @@ index a5d925d..e79b791 100644
      
      }
      
-@@ -272,8 +365,24 @@ mod num {
+@@ -272,8 +354,24 @@ mod num {
          req true;
          ens 0 < nz.get() &*& nz.get() <= usize::MAX;
      
@@ -199,7 +180,7 @@ index a5d925d..e79b791 100644
 +    impl<T> NonZero<T> {
 +        fn new(n: T) -> std::option::Option<NonZero<T>>;
 +        //@ req true;
-+        //@ ens true;
++        //@ ens if result == std::option::Option::None { true } else { result == std::option::Option::Some(?nz) &*& nz.get() == n };
 +        //@ on_unwind_ens false;
 +
 +        fn get(self: NonZero<T>) -> T;
@@ -211,40 +192,7 @@ index a5d925d..e79b791 100644
  }
  
  mod marker {
-@@ -578,6 +687,32 @@ mod ptr {
-     //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
-     //@ on_unwind_ens false;
-     //@ terminates;
-+
-+    unsafe fn replace<T>(dst: *mut T, src: T) -> T;
-+    //@ req *dst |-> ?v;
-+    //@ ens *dst |-> src &*& result == v;
-+    //@ on_unwind_ens false;
-+    //@ terminates;
-+
-+    /*@
-+    // `ptr::swap` permits `x` and `y` to overlap. This specification covers the two cases that
-+    // element-wise code needs: `x == y` (`same == true`) and `x` and `y` disjoint
-+    // (`same == false`). Partial overlap of non-identical pointers is not covered.
-+    pred swap_second_target<T>(same: bool, x: *T, y: *T, vx: T, vy: T) =
-+        if same { x == y &*& vy == vx } else { *y |-> vy };
-+    @*/
-+
-+    unsafe fn swap<T>(x: *mut T, y: *mut T);
-+    //@ req *x |-> ?vx &*& swap_second_target::<T>(?same, x, y, vx, ?vy);
-+    //@ ens *x |-> vy &*& if same { true } else { *y |-> vx };
-+    //@ on_unwind_ens false;
-+    //@ terminates;
-+
-+    unsafe fn swap_nonoverlapping<T>(x: *mut T, y: *mut T, count: usize);
-+    //@ req x[..count] |-> ?vs1 &*& y[..count] |-> ?vs2;
-+    //@ ens x[..count] |-> vs2 &*& y[..count] |-> vs1;
-+    //@ on_unwind_ens false;
-+    //@ terminates;
-     
-     unsafe fn write_bytes<T>(dst: *mut T, val: u8, count: usize);
-     //@ req dst[..count] |-> _ &*& (dst as usize % std::mem::align_of::<T>()) == 0;
-@@ -585,10 +720,69 @@ mod ptr {
+@@ -585,9 +683,63 @@ mod ptr {
      //@ on_unwind_ens false;
      //@ terminates;
  
@@ -306,15 +254,9 @@ index a5d925d..e79b791 100644
 +        }
 +    }
      
-+    fn slice_from_raw_parts<T>(data: *T, len: usize) -> *[T];
-+    //@ req true;
-+    //@ ens result as *T == data &*& result.len() == len;
-+    //@ on_unwind_ens false;
-+
      fn slice_from_raw_parts_mut<T>(data: *T, len: usize) -> *[T];
      //@ req true;
-     //@ ens result as *T == data &*& result.len() == len;
-@@ -684,6 +878,21 @@ mod ptr {
+@@ -684,6 +836,21 @@ mod ptr {
          //@ req true;
          //@ ens result == self.as_ptr();
          //@ on_unwind_ens false;
@@ -336,7 +278,7 @@ index a5d925d..e79b791 100644
          
      }
      
-@@ -691,7 +900,18 @@ mod ptr {
+@@ -691,7 +858,18 @@ mod ptr {
          
          fn cast<U>(self: NonNull<T>) -> NonNull<U>;
          //@ req true;
@@ -356,7 +298,7 @@ index a5d925d..e79b791 100644
          
      }
      
-@@ -788,11 +1008,117 @@ mod slice {
+@@ -788,11 +966,109 @@ mod slice {
      // duration of 'a. As for other slice references (see create_slice_ref in aliasing.rsspec, TODO), the
      // result is the same pointer and the points-to chunk stays with the caller, so the aliasing rules are
      // not enforced for the result.
@@ -401,17 +343,9 @@ index a5d925d..e79b791 100644
 +        req [_](<[T]>.share('a, t, l));
 +        ens <&'a [T]>.own(t, l);
 +
-+    lem open_slice_ref_own<'a, T>(t: thread_id_t, l: &'a [T]);
-+        req <&'a [T]>.own(t, l);
-+        ens [_](<[T]>.share('a, t, l)) &*& 0 <= l.len() &*& l.len() <= usize::MAX &*& (strip_pointer_metadata(l as pointer) as *T) != 0 &*& ((strip_pointer_metadata(l as pointer) as *T) as usize) % std::mem::align_of::<T>() == 0 &*& l.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(l as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(l as pointer) as *T) + l.len()) == true &*& (l as *T) == (strip_pointer_metadata(l as pointer) as *T);
-+
 +    lem close_slice_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut [T]);
 +        req full_borrow('a, <[T]>.full_borrow_content(t, l));
 +        ens <&'a mut [T]>.own(t, l);
-+
-+    lem open_slice_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut [T]);
-+        req <&'a mut [T]>.own(t, l);
-+        ens full_borrow('a, <[T]>.full_borrow_content(t, l)) &*& 0 <= l.len() &*& l.len() <= usize::MAX &*& (strip_pointer_metadata(l as pointer) as *T) != 0 &*& ((strip_pointer_metadata(l as pointer) as *T) as usize) % std::mem::align_of::<T>() == 0 &*& l.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(l as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(l as pointer) as *T) + l.len()) == true &*& (l as *T) == (strip_pointer_metadata(l as pointer) as *T);
 +
 +    lem slice_share_inv<'a, T>(t: thread_id_t, l: &'a [T]);
 +        req [_](<[T]>.share('a, t, l));
@@ -475,15 +409,3 @@ index a5d925d..e79b791 100644
  }
  
  mod str {
-@@ -1545,6 +1871,11 @@ mod option {
-     
-     impl<T> Option<T> {
-     
-+        fn map_or<U, F>(self: Option<T>, default: U, f: F) -> U;
-+        //@ req thread_token(?t) &*& <Option<T>>.own(t, self) &*& <U>.own(t, default) &*& <F>.own(t, f);
-+        //@ ens thread_token(t) &*& <U>.own(t, result);
-+        //@ on_unwind_ens thread_token(t);
-+
-         fn is_some<'a>(self: &'a Option<T>) -> bool;
-         //@ req [?f](*self |-> ?v);
-         //@ ens [f](*self |-> v) &*& result == (v != Option::None);

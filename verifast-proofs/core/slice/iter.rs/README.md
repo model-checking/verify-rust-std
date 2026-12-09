@@ -9,13 +9,14 @@
   - **Zero `assume(...)`, zero `assume_correct`, zero `__VeriFast_wrapper`** — VeriFast runs **without `-allow_assume`**
   - **Full unmodified RustBelt safe-abstraction prototype checking** on every safe function (`pub`, `pub(super)`, private, and trait impls)
   - **Byte-identical `original/` copies** of `library/core/src/slice/iter.rs` and `library/core/src/slice/iter/macros.rs`, checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
-  - **20/20 automated negative soundness & anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/)
+  - **21/21 automated negative soundness & anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/)
+  - **Zero regressions** on all existing `verifast-proofs/alloc/` proofs (`linked_list.rs`, `linked_list.rs-negative`, `raw_vec/mod.rs`) when verified with our patched toolchain
 
 ---
 
-## 1. Challenge 18 Target Coverage (94 / 94 Targets + 6 Supporting Functions = 100 Verified)
+## 1. Challenge 18 Target Coverage (94 / 94 Targets + `Iter::as_slice` + `IterMut::as_slice` + 6 Supporting Functions = 102 Verified)
 
-Every target listed in `doc/src/challenges/0018-slice-iter.md` is verified and explicitly checked in `verifast -verbose 1` output by `verify.sh`.
+Every target listed in `doc/src/challenges/0018-slice-iter.md` — plus both public `Iter::as_slice` and `IterMut::as_slice` wrappers — is verified and explicitly checked (`96/96`) in `verifast -verbose 1` output by `verify.sh` (`5176` statements verified, zero errors, zero inconsistency warnings).
 
 > **Note on `ArrayChunks` and `ArrayChunksMut`:** Upstream Rust removed `ArrayChunks` and `ArrayChunksMut` from `library/core/src/slice/iter.rs` prior to this repository's snapshot; `ArrayWindows` is present and fully verified (including arbitrary `const N: usize`, `__iterator_get_unchecked`, `next`, `nth`, `next_back`, `nth_back`).
 
@@ -37,8 +38,8 @@ All 10 existing `__iterator_get_unchecked` implementations have formal VeriFast 
 
 | Type | Verified Safe Functions |
 |---|---|
-| `Iter<'a, T>` | `new` (+ supporting `[T]::iter`) |
-| `IterMut<'a, T>` | `new`, `into_slice`, `as_mut_slice` |
+| `Iter<'a, T>` | `new`, `as_slice` (+ supporting `[T]::iter`) |
+| `IterMut<'a, T>` | `new`, `into_slice`, `as_slice`, `as_mut_slice` |
 | `Split<'a, T, P>` | `next`, `next_back` (+ supporting `SplitIter::finish`) |
 | `Chunks<'a, T>` | `next_back` |
 | `ChunksMut<'a, T>` | `next`, `nth`, `next_back`, `nth_back` (+ supporting `size_hint`) |
@@ -65,10 +66,11 @@ For `IterMut<'a, T>`, however, the signature `fn make_slice(&self) -> &'a [T]` i
 
 In `core::slice::iter`, `IterMut::make_slice` is only sound because it is private (`Restricted` visibility) and its only callers (`IterMut::as_slice(&self) -> &[T]` and `IterMut::Debug::fmt`) immediately shorten the returned lifetime `&'a [T]` to the borrow lifetime of `&self`.
 
-Accordingly, in `verified/slice/iter/macros.rs`:
-1. `Iter::make_slice` remains a **safe** function verified against VeriFast's full unmodified RustBelt safe-abstraction prototype check.
+Accordingly, in `verified/slice/iter/macros.rs` and `verified/slice/iter.rs`:
+1. `Iter::make_slice` and `pub fn Iter::as_slice(&self) -> &'a [T]` remain **safe** functions verified against VeriFast's full unmodified RustBelt safe-abstraction prototype check.
 2. Private `IterMut::make_slice` is marked `unsafe fn make_slice(&self) -> &'a [T]` (explicitly permitted for private functions by upstream `refinement_checker.ml`), verified with its exact sound precondition tying the returned `<[T]>.share(k, t, result)` to the borrow lifetime `k` of `&self` (never `'a`).
-3. Mutant `M04_iter_mut_make_slice_unsound_safe` empirically confirms that removing `unsafe` from `IterMut::make_slice` causes VeriFast to immediately reject it.
+3. `IterMut_share` is strengthened (via `IterMut_share_full` using `full_borrow_unnest_m` + `array_fbc_share_full_m`) to expose `[_]array_share::<T>(k, t, s.ptr.as_ptr(), len)` for `&self`'s borrow lifetime `k`, and **`pub fn IterMut::as_slice(&self) -> &[T]` is formally verified as a sound safe abstraction** discharging every precondition of `unsafe { self.make_slice() }` and returning `[_](<[T]>.share(k, t, result))` tied to `k`.
+4. Mutants `M04_iter_mut_make_slice_unsound_safe` and `M15_iter_mut_as_slice_lifetime_escape` empirically confirm that VeriFast immediately rejects both removing `unsafe` from `IterMut::make_slice` and returning `&'a [T]` from `IterMut::as_slice`.
 
 ---
 
@@ -87,7 +89,8 @@ Split cleanly between **existing upstream `verifast/verifast` open PRs** and **m
 2. **Minimal Challenge 18 additions (each audited for soundness):**
    - **Verified η-forwarding closure recognizer (`vf_mir_translator.ml`):** Inspects the actual MIR body of `DefKind.Closure` items and *strictly* accepts only closures whose entire MIR body reads a single captured `&mut P` field (`(*_1).0`), optionally reborrows it and the arguments `_2.._k`, tuples the exact arguments in order, and calls `FnMut::call_mut` returning `_0` directly. Any other closure is still rejected (tested by negative mutant `M14_split_next_non_eta_closure_rejected`). By Rust's blanket `impl<A, F: ?Sized + FnMut<A>> FnMut<A> for &mut F`, such a closure is representation- and semantics-identical to `&mut P`. This allows `Split::next` and `Split::next_back` to remain 100% token-for-token identical to `original/slice/iter.rs`.
    - **Scoped `let_lft` ghost statement (`rust_parser.ml` + 7 lines in `verifast.ml:verify_cont`):** Allows `//@ let_lft 'k = k;` as a ghost statement without forcing `vf_mir_exporter` to emit a trailing `VeriFast_ghost_command();` after tail expressions. Purely ghost-level; zero runtime or soundness impact.
-   - **Safe trait required methods under `-skip_specless_fns` + elided lifetimes + alias-type `own`/`share`/`full_borrow_content` (`vf_mir_translator.ml`):** Fixes an upstream bug where `translate_trait_required_fn` forbids explicit contracts on safe required trait methods while `translate_trait` dropped all `contract = []` methods under `-skip_specless_fns` (hiding `Iterator::next` and `SplitIter::finish`). Also fixes duplicate `'_` vs `'__NNNN` elided lifetime params and implements `own`/`share`/`full_borrow_content` on `ProjectionType` identically to `Param` types, plus resolving projection-constrained impl type params (`I: SplitIter<Item = T>`) in `compute_trait_impl_fn_specialisations` (replacing an unhandled `Not_found` crash).
+   - **Safe trait required methods under `-skip_specless_fns` + generic trait params + elided lifetimes + alias-type `own`/`share`/`full_borrow_content` (`vf_mir_translator.ml`):** Fixes an upstream bug where `translate_trait_required_fn` forbids explicit contracts on safe required trait methods while `translate_trait` dropped all `contract = []` methods under `-skip_specless_fns` (hiding `Iterator::next` and `SplitIter::finish`). Also binds MIR type parameters from enclosing generic traits (e.g., `trait SpecExtend<I>` in `linked_list.rs`), fixes duplicate `'_` vs `'__NNNN` elided lifetime params, implements `own`/`share`/`full_borrow_content` on `ProjectionType` identically to `Param` types, and resolves projection-constrained impl type params (`I: SplitIter<Item = T>`) in `compute_trait_impl_fn_specialisations` (replacing an unhandled `Not_found` crash).
+   - **RustBelt `WF-Ref` lifetime well-formedness in `*_share_full` (`vf_mir_translator.ml`):** Adds `lifetime_inclusion(k, 'a) == true` for each explicit lifetime parameter `'a` of an ADT `S<'a, ...>` to the generated `S_share_full` proof obligation (matching Rust's `WF-Ref` rule `&'k S<'a> => 'a: 'k` and upstream VeriFast's documented `TODO` in `tests/rust/safe_abstraction/vec/verified/vec/mod.rs:855`). Backward-compatible with all existing `*_share_full` lemmas and enables zero-`assume` sharing of `IterMut<'a, T>` for `pub fn IterMut::as_slice(&self) -> &[T]`.
    - **Standard pointer/slice intrinsic translations (`vf_mir_translator.ml`):** `as_mut_ptr`, `addr`, `cast_array`, `is_empty`, `empty_array_ref`/`empty_array_mut_ref` for `&[]`/`&mut []`, `NonNull` equality & raw-ptr-to-`NonNull` transmute (`transmute_ptr_to_nonnull` requires `p != 0`), and `SliceTypeExpr` in `parse_impl_rest` / `generic_arg_of_type_expr`.
    - **Projection type unification (`verifast1.ml`):** Reduces `ProjectionType` via registered `#register_type_projection_equality` equalities during `unify_strict`/`unify_relaxed` and lazily creates uninterpreted `trait::Item_typeid` symbols.
    - **Unmodified safety enforcement:** VeriFast's safe-abstraction prototype check is **completely unmodified** (`pub`, `pub(super)`, private, and trait impls are all checked).
@@ -108,13 +111,13 @@ Isolated in its own patch file for maximum auditability:
    - Enum-variant `FnDef` in `call_once--VeriFast` matches *only* exact canonical paths `Result::Err`, `Result::Ok`, and `Option::Some` (for `NonZero::new(n - advance).map_or(Ok(()), Err)` in `advance_by`/`advance_back_by`).
    - `ExactSizeIterator::len` inlines the actual `rustc`-compiled MIR body of `ExactSizeIterator::len` from `original/lib.rs` (8 lines, identical mechanism to upstream's `__VeriFast_wrapper` inlining) so `ChunksMut`/`ChunksExactMut`/`RChunksMut`/`RChunksExactMut::nth_back` can inline `self.len()` into `self.size_hint()`.
 
-### 3.3 `03-rust-stdlib-specs.patch` (`bin/rust/*.rsspec`)
+### 3.3 `03-rust-stdlib-specs.patch` (`bin/rust/*.rsspec`, 411 lines — Minimal Audited TCB)
 
-Standard Rust library function contracts (`usize::{checked_mul, div_ceil, unchecked_sub, unchecked_add}`, `NonNull::{add, sub, offset_from_unsigned, cast}`, `ptr::{replace, swap, swap_nonoverlapping, slice_from_raw_parts}`, `*mut [T]::split_at_mut`/`get_unchecked_mut`, slice `get_unchecked`/`split_at_unchecked`/`first_chunk`), `Array_own`/`Array_share`/`Array_full_borrow_content` (from upstream const-generics PR), `open/close_tuple_{1,2,3}_own`, and the 4 textbook `core::marker` `Send`/`Sync` laws for `&[T]` and `&mut [T]` + `upcast_usize_refl` + `is_subtype_of_layout` (which eliminate all 39 `assume(...)` calls and allow VeriFast to run **without `-allow_assume`**).
+Audited line-by-line with zero unused or dummy specs: standard Rust library function contracts (`usize::{checked_mul, div_ceil, min, unchecked_sub, unchecked_add}`, `cmp::min`, `NonZero::{new, get}` with exact `Some(nz) => nz.get() == n` postcondition, `NonNull::{add, sub, offset_from_unsigned, cast, from_ref, from_mut}`, `ptr::{without_provenance, transmute_ptr_to_nonnull, nonnull_eq}`, `*mut [T]::split_at_mut`/`split_at_mut_unchecked`/`get_unchecked_mut`, slice `from_raw_parts`/`split_at_unchecked`/`split_at_mut_unchecked`/`split_at_mut_checked`/`first_chunk`/`last_chunk`/`get_unchecked`/`Index<[T]>`), `Array_own`/`Array_share`/`Array_full_borrow_content` (from upstream const-generics PR), `close_tuple_1_own`, `open/close_tuple_2_own`, and the 4 textbook `core::marker` `Send`/`Sync` laws for `&[T]` and `&mut [T]` + `upcast_usize_refl` + `is_subtype_of_layout` (which eliminate all `assume(...)` calls and allow VeriFast to run **without `-allow_assume`**).
 
 ---
 
-## 4. Negative Soundness & Anti-Tampering Test Suite (20 / 20 Rejected)
+## 4. Negative Soundness & Anti-Tampering Test Suite (21 / 21 Rejected)
 
 Run via `bash ../iter.rs-negative/verify.sh`. Every mutant is automatically applied to a fresh copy of `verified/` and confirmed rejected:
 
@@ -134,6 +137,7 @@ Run via `bash ../iter.rs-negative/verify.sh`. Every mutant is automatically appl
 | `M12_rchunks_mut_last_oob` | VeriFast | `RChunksMut::last` ignores remainder (`end = chunk_size`) | Rejected (`end <= len`) |
 | `M13_split_next_oob` | VeriFast | `Split::next` calls `get_unchecked(idx + 2..)` | Rejected (overflow/OOB) |
 | `M14_split_next_non_eta_closure_rejected` | VeriFast | `Split::next` uses non-η closure `\|x\| !(self.pred)(x)` | Rejected (unsupported closure) |
+| `M15_iter_mut_as_slice_lifetime_escape` | VeriFast | `IterMut::as_slice` returns `&'a [T]` instead of `&[T]` | Rejected (missing `'a` share) |
 | `R01_macro_iter_body_tamper` | `refinement-checker` | Tamper `Iter::count` inside `iterator!` macro to return `0` | Rejected (MIR mismatch) |
 | `R02_macro_fwd_body_tamper` | `refinement-checker` | Tamper `SplitNMut::next` inside `forward_iterator!` to return `None` | Rejected (MIR mismatch) |
 | `R03_macro_trait_impl_tamper` | `refinement-checker` | Add `T: Copy` bound to `TrustedLen` inside `iterator!` | Rejected (clause count mismatch) |
@@ -143,7 +147,16 @@ Run via `bash ../iter.rs-negative/verify.sh`. Every mutant is automatically appl
 
 ---
 
-## 5. Reproducing Locally or in CI
+## 5. Zero Regressions on Existing `verifast-proofs/alloc/` Suite
+
+Running the patched VeriFast + `refinement-checker` toolchain on all pre-existing `verify-rust-std` proofs confirms zero regressions:
+- `verifast-proofs/alloc/collections/linked_list.rs/verify.sh` — **PASS** (`0 errors found (1541 statements verified)`, `No refinement errors found`)
+- `verifast-proofs/alloc/collections/linked_list.rs-negative/verify.sh` — **PASS** (both VeriFast and `refinement-checker` reject as expected)
+- `verifast-proofs/alloc/raw_vec/mod.rs/verify.sh` — **PASS** (`0 errors found (1699 statements verified)`, `No refinement errors found`)
+
+---
+
+## 6. Reproducing Locally or in CI
 
 ```bash
 # 1. Build patched VeriFast 26.10 from pinned commit f76012f + 3 auditable patches
@@ -152,9 +165,14 @@ bash verifast-proofs/core/slice/iter.rs/verifast-patches/build.sh "$HOME/.verifa
 export PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin:$PATH"
 export LD_LIBRARY_PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# 2. Run full verification (debug-assertions=on AND off, 94/94 target check, zero assume, refinement-checker)
+# 2. Run full verification (debug-assertions=on AND off, 96/96 target check, zero assume, refinement-checker)
 bash verifast-proofs/core/slice/iter.rs/verify.sh
 
-# 3. Run all 20 negative soundness & anti-tampering mutants
+# 3. Run all 21 negative soundness & anti-tampering mutants
 bash verifast-proofs/core/slice/iter.rs-negative/verify.sh
+
+# 4. Confirm zero regressions on existing verifast-proofs/alloc/ proofs
+(cd verifast-proofs/alloc/collections/linked_list.rs && bash verify.sh)
+(cd verifast-proofs/alloc/collections/linked_list.rs-negative && bash verify.sh)
+(cd verifast-proofs/alloc/raw_vec/mod.rs && bash verify.sh)
 ```

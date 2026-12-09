@@ -450,6 +450,71 @@ lem array_share_sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T, 
     }
 }
 
+lem array_share_mono<T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *T, len: usize)
+    req [_]array_share::<T>(k, t, l, len) &*& type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& 0 <= len;
+    ens array_share::<T>(k1, t, l, len) &*& type_interp::<T>();
+{
+    open array_share::<T>(k, t, l, len);
+    if len == 0 {
+        close array_share::<T>(k1, t, l, 0);
+    } else {
+        share_mono::<T>(k, k1, t, l);
+        array_share_mono::<T>(k, k1, t, l + 1, len - 1);
+        leak array_share::<T>(k1, t, l + 1, len - 1);
+        close array_share::<T>(k1, t, l, len);
+    }
+}
+
+lem array_fbc_share_full_m<T>(k: lifetime_t, t: thread_id_t, p: *T, len: usize)
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, array_fbc::<T>(t, p, len)) &*& 0 <= len;
+    ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, p, len);
+{
+    let p1 = p;
+    let n = len;
+    while true
+        req type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& full_borrow(k, array_fbc::<T>(t, p1, n)) &*& 0 <= n;
+        ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, old_p1, old_n);
+        decreases n;
+    {
+        if n == 0 {
+            leak full_borrow(_, _);
+            close array_share::<T>(k, t, p1, 0);
+            leak array_share::<T>(k, t, p1, 0);
+            break;
+        }
+        open_full_borrow_strong_m_(k, array_fbc::<T>(t, p1, n));
+        open array_fbc::<T>(t, p1, n)();
+        open array::<T>(p1, n, ?elems);
+        open foreach(elems, own::<T>(t));
+        assert *p1 |-> ?v &*& elems == cons(v, ?elems0);
+        open own::<T>(t)(v);
+        close_full_borrow_content::<T>(t, p1);
+        close array_fbc::<T>(t, p1 + 1, n - 1)();
+        close sep(<T>.full_borrow_content(t, p1), array_fbc::<T>(t, p1 + 1, n - 1))();
+        produce_lem_ptr_chunk restore_full_borrow_(True, sep(<T>.full_borrow_content(t, p1), array_fbc::<T>(t, p1 + 1, n - 1)), array_fbc::<T>(t, p1, n))() {
+            open True();
+            open sep(<T>.full_borrow_content(t, p1), array_fbc::<T>(t, p1 + 1, n - 1))();
+            open_full_borrow_content::<T>(t, p1);
+            open array_fbc::<T>(t, p1 + 1, n - 1)();
+            assert *p1 |-> ?elem &*& array::<T>(p1 + 1, n - 1, ?rest_elems);
+            close own::<T>(t)(elem);
+            close foreach(cons(elem, rest_elems), own::<T>(t));
+            close array::<T>(p1, n, cons(elem, rest_elems));
+            close array_fbc::<T>(t, p1, n)();
+        } {
+            close True();
+            close_full_borrow_strong_m_();
+        }
+        full_borrow_split_m(k, <T>.full_borrow_content(t, p1), array_fbc::<T>(t, p1 + 1, n - 1));
+        share_full_borrow_m::<T>(k, t, p1);
+        p1 = p1 + 1;
+        n = n - 1;
+        recursive_call();
+        close array_share::<T>(k, t, old_p1, old_n);
+        leak array_share::<T>(k, t, old_p1, old_n);
+    }
+}
+
 lem array_share_mono_sub<T0, T1>(k0: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *T0, len: usize)
     req [_]array_share::<T0>(k0, t, l, len) &*& type_interp::<T0>() &*& type_interp::<T1>() &*&
         lifetime_inclusion(k1, k0) == true &*& is_subtype_of::<T0, T1>() == true &*&
@@ -961,8 +1026,14 @@ impl<'a, T> Iter<'a, T> {
     #[must_use]
     #[stable(feature = "iter_to_slice", since = "1.4.0")]
     #[inline]
-    pub fn as_slice(&self) -> &'a [T] {
-        self.make_slice()
+    pub fn as_slice(&self) -> &'a [T]
+    //@ req thread_token(?t) &*& [_](<slice::iter::Iter<'a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share('a, t, result));
+    //@ on_unwind_ens false;
+    {
+        //@ assert thread_token(t);
+        //@ let_lft 'k = k;
+        self.make_slice/*@::<'a, T, 'k>@*/() //~ignore_ref_creation
     }
 }
 
@@ -1082,13 +1153,10 @@ lem close_IterMut_own_with_len<'a, T>(t: thread_id_t, s: slice::iter::IterMut<'a
 pred_ctor IterMut_shared<'a, T>(l: *slice::iter::IterMut<'a, T>, s: slice::iter::IterMut<'a, T>)(;) =
     (*l).ptr |-> s.ptr &*& (*l).end_or_len |-> s.end_or_len &*& slice::iter::struct_IterMut_padding::<'a, T>(l);
 
-pred_ctor IterMut_rest<'a, T>(t: thread_id_t, s: slice::iter::IterMut<'a, T>)() =
-    slice::iter::IterMut_own::<'a, T>(t, s);
-
 pred<'a, T> <slice::iter::IterMut<'a, T>>.share(k, t, l) =
     [_]exists::<slice::iter::IterMut<'a, T>>(?s) &*&
     [_]frac_borrow(k, IterMut_shared::<'a, T>(l, s)) &*&
-    [_]exists::<usize>(?len) &*&
+    [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?len) &*&
     iter_valid::<T>(s.ptr, s.end_or_len, len) == true;
 
 lem slice::iter::IterMut_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *slice::iter::IterMut<'a, T>)
@@ -1097,40 +1165,48 @@ lem slice::iter::IterMut_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thr
 {
     open slice::iter::IterMut_share::<'a, T>()(k, t, l);
     assert [_]exists::<slice::iter::IterMut<'a, T>>(?s);
+    assert [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?len);
     frac_borrow_mono(k, k1, IterMut_shared::<'a, T>(l, s));
+    array_share_mono::<T>(k, k1, t, s.ptr.as_ptr(), len);
+    leak array_share::<T>(k1, t, s.ptr.as_ptr(), len);
     close slice::iter::IterMut_share::<'a, T>()(k1, t, l);
     leak slice::iter::IterMut_share::<'a, T>()(k1, t, l);
 }
 
 lem slice::iter::IterMut_share_full<'a, T>(k: lifetime_t, t: thread_id_t, l: *slice::iter::IterMut<'a, T>)
-    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, slice::iter::IterMut_full_borrow_content::<'a, T>(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, slice::iter::IterMut_full_borrow_content::<'a, T>(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l &*& lifetime_inclusion(k, 'a) == true;
     ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [_]slice::iter::IterMut_share::<'a, T>(k, t, l) &*& [q]lifetime_token(k);
 {
     open_full_borrow_strong_m_(k, slice::iter::IterMut_full_borrow_content::<'a, T>(t, l));
     open slice::iter::IterMut_full_borrow_content::<'a, T>(t, l)();
     open slice::iter::IterMut_own::<'a, T>(t, ?s);
     assert [_]exists::<usize>(?len);
-    close slice::iter::IterMut_own::<'a, T>(t, s);
     close IterMut_shared::<'a, T>(l, s)();
-    close IterMut_rest::<'a, T>(t, s)();
-    close sep(IterMut_shared::<'a, T>(l, s), IterMut_rest::<'a, T>(t, s))();
-    produce_lem_ptr_chunk restore_full_borrow_(True, sep(IterMut_shared::<'a, T>(l, s), IterMut_rest::<'a, T>(t, s)), slice::iter::IterMut_full_borrow_content::<'a, T>(t, l))() {
-        open True();
-        open sep(IterMut_shared::<'a, T>(l, s), IterMut_rest::<'a, T>(t, s))();
-        open IterMut_shared::<'a, T>(l, s)();
-        open IterMut_rest::<'a, T>(t, s)();
-        close slice::iter::IterMut_full_borrow_content::<'a, T>(t, l)();
-    } {
-        close True();
-        close_full_borrow_strong_m_();
+    close full_borrow_('a, array_fbc::<T>(t, s.ptr.as_ptr(), len))();
+    close sep(IterMut_shared::<'a, T>(l, s), full_borrow_('a, array_fbc::<T>(t, s.ptr.as_ptr(), len)))();
+    {
+        pred Ctx() = [_]exists::<usize>(len);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, sep(IterMut_shared::<'a, T>(l, s), full_borrow_('a, array_fbc::<T>(t, s.ptr.as_ptr(), len))), slice::iter::IterMut_full_borrow_content::<'a, T>(t, l))() {
+            open Ctx();
+            open sep(IterMut_shared::<'a, T>(l, s), full_borrow_('a, array_fbc::<T>(t, s.ptr.as_ptr(), len)))();
+            open IterMut_shared::<'a, T>(l, s)();
+            open full_borrow_('a, array_fbc::<T>(t, s.ptr.as_ptr(), len))();
+            close slice::iter::IterMut_own::<'a, T>(t, s);
+            close slice::iter::IterMut_full_borrow_content::<'a, T>(t, l)();
+        } {
+            close_full_borrow_strong_m_();
+        }
     }
-    full_borrow_split_m(k, IterMut_shared::<'a, T>(l, s), IterMut_rest::<'a, T>(t, s));
+    full_borrow_split_m(k, IterMut_shared::<'a, T>(l, s), full_borrow_('a, array_fbc::<T>(t, s.ptr.as_ptr(), len)));
     full_borrow_into_frac_m(k, IterMut_shared::<'a, T>(l, s));
-    leak full_borrow(k, IterMut_rest::<'a, T>(t, s));
+    full_borrow_unnest_m(k, 'a, array_fbc::<T>(t, s.ptr.as_ptr(), len));
+    lifetime_inclusion_refl(k);
+    lifetime_inclusion_glb(k, k, 'a);
+    full_borrow_mono(lifetime_intersection(k, 'a), k, array_fbc::<T>(t, s.ptr.as_ptr(), len));
+    array_fbc_share_full_m::<T>(k, t, s.ptr.as_ptr(), len);
     close exists::<slice::iter::IterMut<'a, T>>(s);
     leak exists::<slice::iter::IterMut<'a, T>>(s);
-    close exists::<usize>(len);
-    leak exists::<usize>(len);
     close slice::iter::IterMut_share::<'a, T>()(k, t, l);
     leak slice::iter::IterMut_share::<'a, T>()(k, t, l);
 }
@@ -1140,6 +1216,10 @@ lem slice::iter::IterMut_sync<'a, T>(t1: thread_id_t)
     ens type_interp::<T>() &*& [_]slice::iter::IterMut_share::<'a, T>(k, t1, l);
 {
     open slice::iter::IterMut_share::<'a, T>()(k, t0, l);
+    assert [_]exists::<slice::iter::IterMut<'a, T>>(?s);
+    assert [_]array_share::<T>(k, t0, s.ptr.as_ptr(), ?len);
+    array_share_sync::<T>(k, t0, t1, s.ptr.as_ptr(), len);
+    leak array_share::<T>(k, t1, s.ptr.as_ptr(), len);
     close slice::iter::IterMut_share::<'a, T>()(k, t1, l);
     leak slice::iter::IterMut_share::<'a, T>()(k, t1, l);
 }
@@ -1387,10 +1467,23 @@ impl<'a, T> IterMut<'a, T> {
     #[must_use]
     #[stable(feature = "slice_iter_mut_as_slice", since = "1.53.0")]
     #[inline]
-    pub fn as_slice(&self) -> &[T] {
+    pub fn as_slice(&self) -> &[T]
+    //@ req thread_token(?t) &*& [_](<slice::iter::IterMut<'a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result));
+    //@ on_unwind_ens false;
+    {
+        //@ open slice::iter::IterMut_share::<'a, T>()(k, t, self);
+        //@ assert [_]exists::<slice::iter::IterMut<'a, T>>(?s);
+        //@ assert [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?it_len);
+        //@ open_frac_borrow(k, IterMut_shared::<'a, T>(self, s), q);
+        //@ open [?f]IterMut_shared::<'a, T>(self, s)();
         // SAFETY: `make_slice` returns `&'a [T]`, which this method immediately
         // shortens to `&'_ [T]` tied to `&self`, preventing aliasing `&mut` access.
-        unsafe { self.make_slice() }
+        //@ let_lft 'k = k;
+        let r = unsafe { self.make_slice/*@::<'a, T, 'k>@*/() }; //~ignore_ref_creation
+        //@ close [f]IterMut_shared::<'a, T>(self, s)();
+        //@ close_frac_borrow(f, IterMut_shared::<'a, T>(self, s));
+        r
     }
 
     /// Views the underlying data as a mutable subslice of the original data.

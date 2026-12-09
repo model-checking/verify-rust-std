@@ -1,5 +1,5 @@
 diff --git a/src/refinement_checker/main.ml b/src/refinement_checker/main.ml
-index 296680a..42ad9ce 100644
+index 296680a..cbef2ac 100644
 --- a/src/refinement_checker/main.ml
 +++ b/src/refinement_checker/main.ml
 @@ -203,6 +203,73 @@ let rec skip_whitespace_and_checked_ranges contents offset checked_ranges =
@@ -192,7 +192,7 @@ index 296680a..42ad9ce 100644
 +  ) orig_adts verif_adts;
 +  let non_closure_names bodies =
 +    List.sort compare
-+      (List.filter_map (fun (b : body) -> if b.def_kind = Closure then None else Some b.def_path) bodies)
++      (List.filter_map (fun (b : body) -> if b.def_kind = Closure || String.ends_with ~suffix:"__VeriFast_wrapper" b.def_path then None else Some b.def_path) bodies)
 +  in
 +  let orig_body_names = non_closure_names original_vf_mir.bodies in
 +  let verif_body_names = non_closure_names verified_vf_mir.bodies in

@@ -9,6 +9,7 @@ on:
       - '.github/workflows/verifast-challenge-18.yml'
   push:
     branches:
+      - 'main'
       - 'feat/challenge-18-slice-iter-verifast'
     paths:
       - 'library/core/src/slice/**'
@@ -21,7 +22,7 @@ defaults:
 
 jobs:
   verify-challenge-18:
-    name: Verify core::slice::iter (Challenge 18) + 20 Negative Mutants
+    name: Verify core::slice::iter (Challenge 18) + 21 Negative Mutants + Alloc Regression
     runs-on: ubuntu-24.04
 
     steps:
@@ -45,14 +46,22 @@ jobs:
         run: |
           bash verifast-proofs/core/slice/iter.rs/verifast-patches/build.sh "$HOME/.verifast/toolchains/verifast-26.10-ch18"
 
-      - name: Run Challenge 18 Verification (debug-assertions=on AND off, 94/94 targets, zero assume)
+      - name: Run Challenge 18 Verification (debug-assertions=on AND off, 96/96 targets, zero assume)
         run: |
           export PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin:$PATH"
           export LD_LIBRARY_PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           bash verifast-proofs/core/slice/iter.rs/verify.sh
 
-      - name: Run 20-Mutant Negative Soundness & Anti-Tampering Suite
+      - name: Run 21-Mutant Negative Soundness & Anti-Tampering Suite
         run: |
           export PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin:$PATH"
           export LD_LIBRARY_PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           bash verifast-proofs/core/slice/iter.rs-negative/verify.sh
+
+      - name: Regression-Test Existing verifast-proofs/alloc/ Suite with Patched Toolchain
+        run: |
+          export PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          (cd verifast-proofs/alloc/collections/linked_list.rs && bash verify.sh)
+          (cd verifast-proofs/alloc/collections/linked_list.rs-negative && bash verify.sh)
+          (cd verifast-proofs/alloc/raw_vec/mod.rs && bash verify.sh)
