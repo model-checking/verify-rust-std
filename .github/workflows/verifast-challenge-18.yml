@@ -1,0 +1,58 @@
+name: VeriFast (Challenge 18 - core::slice::iter)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'library/core/src/slice/**'
+      - 'verifast-proofs/core/slice/**'
+      - '.github/workflows/verifast-challenge-18.yml'
+  push:
+    branches:
+      - 'feat/challenge-18-slice-iter-verifast'
+    paths:
+      - 'library/core/src/slice/**'
+      - 'verifast-proofs/core/slice/**'
+      - '.github/workflows/verifast-challenge-18.yml'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify-challenge-18:
+    name: Verify core::slice::iter (Challenge 18) + 20 Negative Mutants
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Cache Patched VeriFast Toolchain
+        id: cache-vf
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.verifast/toolchains/verifast-26.10-ch18
+            /tmp/vf-ch18-build/vf_decoder
+          key: vf-26.10-ch18-${{ hashFiles('verifast-proofs/core/slice/iter.rs/verifast-patches/**') }}
+
+      - name: Install Rust nightly-2026-09-25 Components
+        run: |
+          rustup toolchain install nightly-2026-09-25 --component rust-src --component rustc-dev --component llvm-tools-preview
+
+      - name: Build Patched VeriFast 26.10 from Auditable Patches
+        run: |
+          bash verifast-proofs/core/slice/iter.rs/verifast-patches/build.sh "$HOME/.verifast/toolchains/verifast-26.10-ch18"
+
+      - name: Run Challenge 18 Verification (debug-assertions=on AND off, 94/94 targets, zero assume)
+        run: |
+          export PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          bash verifast-proofs/core/slice/iter.rs/verify.sh
+
+      - name: Run 20-Mutant Negative Soundness & Anti-Tampering Suite
+        run: |
+          export PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/.verifast/toolchains/verifast-26.10-ch18/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          bash verifast-proofs/core/slice/iter.rs-negative/verify.sh

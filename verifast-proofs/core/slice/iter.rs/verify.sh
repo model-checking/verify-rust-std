@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Complete verification script for Challenge 18 (core::slice::iter).
+# Verifies:
+#   1. Byte-identity of original/slice/iter.rs and original/slice/iter/macros.rs vs library/core/src/slice/
+#   2. Zero assume_correct, zero __VeriFast_wrapper, zero VeriFast assume(...) in verified/
+#   3. VeriFast (WITHOUT -allow_assume) under BOTH -C debug-assertions=on AND -C debug-assertions=off
+#   4. Completeness check: all 94 Challenge 18 target functions appear in VeriFast -verbose 1 output
+#   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+cd "$SCRIPT_DIR"
+
+echo "=== 1. Checking byte-identity against library/core/src/slice/ ==="
+if ! diff -u "$REPO_ROOT/library/core/src/slice/iter.rs" original/slice/iter.rs; then
+  echo "ERROR: original/slice/iter.rs differs from library/core/src/slice/iter.rs!" >&2
+  exit 1
+fi
+if ! diff -u "$REPO_ROOT/library/core/src/slice/iter/macros.rs" original/slice/iter/macros.rs; then
+  echo "ERROR: original/slice/iter/macros.rs differs from library/core/src/slice/iter/macros.rs!" >&2
+  exit 1
+fi
+echo "OK: original/slice/iter.rs and original/slice/iter/macros.rs are byte-identical to library/core/src/slice/."
+
+echo "=== 2. Checking zero forbidden directives / zero assume(...) in verified/ ==="
+if grep -rnE 'assume_correct|__VeriFast_wrapper' verified/; then
+  echo "ERROR: Forbidden directive (assume_correct or __VeriFast_wrapper) found in verified/!" >&2
+  exit 1
+fi
+if grep -rn '\bassume(' verified/ | grep -v 'kani::assume('; then
+  echo "ERROR: VeriFast assume(...) found in verified/!" >&2
+  exit 1
+fi
+echo "OK: Zero assume_correct, zero __VeriFast_wrapper, zero VeriFast assume(...) in verified/."
+
+echo "=== 3. Ensuring sysroot (libcore_noiter.rlib + libsafety.so) ==="
+TOOLCHAIN="${VF_RUST_TOOLCHAIN:-nightly-2026-09-25}"
+RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc)"
+HOST_TRIPLE="$("$RUSTC" -vV | sed -n 's/^host: //p')"
+SYSROOT_DIR="${VF_SYSROOT_DIR:-$REPO_ROOT/library/target/vf_sysroot_iter}"
+SYSROOT_LIB="$SYSROOT_DIR/lib/rustlib/$HOST_TRIPLE/lib"
+bash "$SCRIPT_DIR/build-sysroot.sh"
+
+BASE_RUSTC_ARGS="--crate-type lib --edition=2024 --extern core=$SYSROOT_LIB/libcore_noiter.rlib --extern safety=$SYSROOT_LIB/libsafety.so -L dependency=$SYSROOT_LIB -Z force-unstable-if-unmarked -A warnings"
+
+TMPLOG="$(mktemp)"
+trap 'rm -f "$TMPLOG"' EXIT
+
+for DBG in on off; do
+  RUSTC_ARGS="$BASE_RUSTC_ARGS -C debug-assertions=$DBG"
+  echo "=== 4. Running VeriFast (WITHOUT -allow_assume, -C debug-assertions=$DBG) ==="
+  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$TMPLOG" 2>&1 || {
+    grep -n -C 4 "error:" "$TMPLOG" | head -n 40 >&2
+    exit 1
+  }
+  tail -n 2 "$TMPLOG"
+
+  if [ "$DBG" = "on" ]; then
+    echo "=== 5. Checking all 94 Challenge 18 target functions in VeriFast -verbose 1 log ==="
+    python3 - "$TMPLOG" <<'PY'
+import sys
+vf_out = open(sys.argv[1]).read()
+targets = [
+    # Part 1: iterator! for Iter (16 safe + 4 unsafe helpers = 20)
+    "slice::iter::Iter::<'a, T>::make_slice",
+    "slice::iter::<slice::iter::Iter<'_, T> as iter::ExactSizeIterator>::len",
+    "slice::iter::<slice::iter::Iter<'_, T> as iter::ExactSizeIterator>::is_empty",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::size_hint",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::count",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::advance_by",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::last",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::fold",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::for_each",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::position",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::rposition",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::DoubleEndedIterator>::nth_back",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::DoubleEndedIterator>::advance_back_by",
+    "slice::iter::Iter::<'a, T>::next_back_unchecked",
+    "slice::iter::Iter::<'a, T>::post_inc_start",
+    "slice::iter::Iter::<'a, T>::pre_dec_end",
+    "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    # Part 1: iterator! for IterMut (16 safe + 4 unsafe helpers = 20)
+    "slice::iter::IterMut::<'a, T>::make_slice",
+    "slice::iter::<slice::iter::IterMut<'_, T> as iter::ExactSizeIterator>::len",
+    "slice::iter::<slice::iter::IterMut<'_, T> as iter::ExactSizeIterator>::is_empty",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::size_hint",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::count",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::advance_by",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::last",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::fold",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::for_each",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::position",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::rposition",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::DoubleEndedIterator>::nth_back",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::DoubleEndedIterator>::advance_back_by",
+    "slice::iter::IterMut::<'a, T>::next_back_unchecked",
+    "slice::iter::IterMut::<'a, T>::post_inc_start",
+    "slice::iter::IterMut::<'a, T>::pre_dec_end",
+    "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    # Part 1: forward_iterator! (4 types x 2 methods = 8) + GenericSplitN (2)
+    "slice::iter::<slice::iter::SplitN<'a, T, P> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::SplitN<'a, T, P> as iter::Iterator>::size_hint",
+    "slice::iter::<slice::iter::RSplitN<'a, T, P> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::RSplitN<'a, T, P> as iter::Iterator>::size_hint",
+    "slice::iter::<slice::iter::SplitNMut<'a, T, P> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::SplitNMut<'a, T, P> as iter::Iterator>::size_hint",
+    "slice::iter::<slice::iter::RSplitNMut<'a, T, P> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::RSplitNMut<'a, T, P> as iter::Iterator>::size_hint",
+    "slice::iter::<slice::iter::GenericSplitN<I> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::GenericSplitN<I> as iter::Iterator>::size_hint",
+    # Part 2A: 10 unsafe __iterator_get_unchecked contracts
+    "slice::iter::<slice::iter::Windows<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::Chunks<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::ChunksMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::ChunksExact<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::ChunksExactMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::ArrayWindows<'a, T, N> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::RChunks<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::RChunksExact<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
+    # Part 2B: 34 safe abstractions
+    "slice::iter::Iter::<'a, T>::new",
+    "slice::iter::IterMut::<'a, T>::new",
+    "slice::iter::IterMut::<'a, T>::into_slice",
+    "slice::iter::IterMut::<'a, T>::as_mut_slice",
+    "slice::iter::<slice::iter::Split<'a, T, P> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::Split<'a, T, P> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::Chunks<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::ChunksMut<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::ChunksMut<'a, T> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::ChunksMut<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::ChunksMut<'a, T> as iter::DoubleEndedIterator>::nth_back",
+    "slice::iter::ChunksExact::<'a, T>::new",
+    "slice::iter::ChunksExactMut::<'a, T>::new",
+    "slice::iter::<slice::iter::ChunksExactMut<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::ChunksExactMut<'a, T> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::ChunksExactMut<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::ChunksExactMut<'a, T> as iter::DoubleEndedIterator>::nth_back",
+    "slice::iter::<slice::iter::ArrayWindows<'a, T, N> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::ArrayWindows<'a, T, N> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::ArrayWindows<'a, T, N> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::ArrayWindows<'a, T, N> as iter::DoubleEndedIterator>::nth_back",
+    "slice::iter::<slice::iter::RChunks<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::RChunks<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::Iterator>::last",
+    "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::DoubleEndedIterator>::nth_back",
+    "slice::iter::RChunksExact::<'a, T>::new",
+    "slice::iter::RChunksExactMut::<'a, T>::new",
+    "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::Iterator>::next",
+    "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::Iterator>::nth",
+    "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::DoubleEndedIterator>::next_back",
+    "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::DoubleEndedIterator>::nth_back",
+]
+missing = [t for t in targets if f"Verifying function '{t}'" not in vf_out]
+if missing:
+    print(f"ERROR: Missing {len(missing)}/{len(targets)} Challenge 18 targets:", missing, file=sys.stderr)
+    sys.exit(1)
+print(f"OK: All {len(targets)}/{len(targets)} Challenge 18 target functions verified!")
+PY
+  fi
+
+  echo "=== 6. Running refinement-checker (-C debug-assertions=$DBG) ==="
+  refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
+done
+
+echo "=== CHALLENGE 18 VERIFICATION PASSED 100% (debug-assertions=on AND off) ==="
