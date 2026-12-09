@@ -3,6 +3,7 @@
 # vf-rust-mir-exporter, and stdlib .rsspec files) from pinned upstream commit f76012f
 # plus the 3 auditable patch files in this directory.
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 PATCH_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="${1:-${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch18}}"

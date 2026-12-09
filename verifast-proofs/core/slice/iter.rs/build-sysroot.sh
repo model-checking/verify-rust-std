@@ -3,6 +3,7 @@
 #   - libsafety.so (no-op safety attribute proc-macro matching verify-rust-std)
 #   - libcore_noiter.rlib (core crate from nightly-2026-09-25 rust-src with ub_checks::Invariant stub)
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"

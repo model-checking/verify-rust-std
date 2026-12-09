@@ -7,6 +7,7 @@
 #   4. Completeness check: all 94 Challenge 18 target functions appear in VeriFast -verbose 1 output
 #   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"

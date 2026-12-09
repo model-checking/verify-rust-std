@@ -2,6 +2,7 @@
 # Negative soundness & anti-tampering test suite for Challenge 18 (core::slice::iter).
 # Every single mutant MUST be rejected (non-zero exit) by VeriFast or refinement-checker.
 set -uo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROOF_DIR="$(cd "$SCRIPT_DIR/../iter.rs" && pwd)"
