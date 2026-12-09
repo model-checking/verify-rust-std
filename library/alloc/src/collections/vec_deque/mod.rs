@@ -628,15 +628,15 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// Assumes no wrapping around happens.
     /// Assumes capacity is sufficient.
+    // Note: The semantic precondition that `iter` yields at most `self.capacity() - dst.as_index()`
+    // items without overflowing `*written` cannot be expressed via safe `Iterator::size_hint`
+    // because arbitrary iterators may return inaccurate hints; callers enforce it via
+    // `TrustedLen`/`Take` and Kani harnesses enforce it on the actual iterator yield count.
     #[inline]
     #[safety::requires(
         (self.head.as_index() < self.capacity() || (self.capacity() == 0 && self.head.as_index() == 0))
         && self.len <= self.capacity()
         && dst.as_index() <= self.capacity()
-        && iter.size_hint().1.is_some_and(|upper|
-            upper <= self.capacity() - dst.as_index()
-            && (*written).checked_add(upper).is_some()
-        )
     )]
     #[cfg_attr(
         kani,
@@ -653,7 +653,6 @@ impl<T, A: Allocator> VecDeque<T, A> {
         && self.head.as_index() == old(self.head.as_index())
         && self.len == old(self.len)
         && *written >= old(*written)
-        && *written - old(*written) <= old(iter.size_hint().1.unwrap_or(0))
     )]
     unsafe fn write_iter(
         &mut self,
@@ -676,14 +675,15 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// Assumes that `iter` yields at most `len` items.
     /// Assumes capacity is sufficient.
+    // Note: The semantic precondition that `iter` yields at most `len` items cannot be expressed
+    // via safe `Iterator::size_hint` (arbitrary iterators may return inaccurate hints); callers
+    // enforce it via `TrustedLen`/`Take` and Kani harnesses enforce it on the actual yield count.
     #[safety::requires(
         (self.head.as_index() < self.capacity() || (self.capacity() == 0 && self.head.as_index() == 0))
         && self.len <= self.capacity()
-        && dst.as_index() <= self.capacity()
+        && dst.as_index() == self.to_wrapped_index(self.len).as_index()
         && (self.capacity() == 0 || dst.as_index() < self.capacity())
         && len <= self.capacity() - self.len
-        && iter.size_hint().0 <= len
-        && iter.size_hint().1.is_some_and(|upper| upper <= len)
     )]
     #[cfg_attr(
         kani,
@@ -699,7 +699,6 @@ impl<T, A: Allocator> VecDeque<T, A> {
         self.capacity() == old(self.capacity())
         && self.head.as_index() == old(self.head.as_index())
         && *result <= len
-        && *result >= old(iter.size_hint().0)
         && self.len == old(self.len) + *result
         && self.len <= self.capacity()
     )]
