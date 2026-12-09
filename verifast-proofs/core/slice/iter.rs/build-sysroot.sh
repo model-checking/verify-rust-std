@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 
 TOOLCHAIN="${VF_RUST_TOOLCHAIN:-nightly-2026-09-25}"
+export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
 RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc)"
 HOST_TRIPLE="$("$RUSTC" -vV | sed -n 's/^host: //p')"
 SYSROOT_DIR="${VF_SYSROOT_DIR:-$REPO_ROOT/library/target/vf_sysroot_iter}"

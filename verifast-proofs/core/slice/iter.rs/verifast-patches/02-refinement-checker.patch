@@ -207,7 +207,7 @@ index 296680a..cbef2ac 100644
      Printf.printf "No refinement errors found\n"
    with RefinementCheckFailure msg ->
 diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
-index 77c3c28..def6ba7 100644
+index 77c3c28..7173d62 100644
 --- a/src/refinement_checker/refinement_checker.ml
 +++ b/src/refinement_checker/refinement_checker.ml
 @@ -119,6 +119,7 @@ and ty =
@@ -239,7 +239,7 @@ index 77c3c28..def6ba7 100644
  | FieldTerm of term * int
  | UnevaluatedConstTerm of string * gen_arg list
  | RepeatTerm of term * const_expr
-+| TyConstTerm of const_expr (* A typesystem constant used as an operand, e.g. a const generic parameter `N` *)
++| TyConstTerm of const_expr
  
  let rec string_of_term = function
    Symbol id -> Printf.sprintf "Symbol %d" id
@@ -251,270 +251,16 @@ index 77c3c28..def6ba7 100644
  and string_of_terms ts =
    Printf.sprintf "[%s]" (String.concat "; " (List.map string_of_term ts))
  
-@@ -362,7 +366,10 @@ let string_of_local_var_state = function
+@@ -362,7 +366,7 @@ let string_of_local_var_state = function
  
  let eval_mir_const genv mir_const_cpn =
    match mir_const_cpn with
 -    Ty mir_ty_const_cpn -> failwith "Using typesystem constant expressions as MIR constant operands is not yet supported"
-+    Ty mir_ty_const_cpn ->
-+    (* A const generic parameter used as a value, or another typesystem constant; const
-+       parameters are mapped through the generics environment, so both bodies see the same term. *)
-+    TyConstTerm (decode_const_expr genv mir_ty_const_cpn.const)
++    Ty mir_ty_const_cpn -> TyConstTerm (decode_const_expr genv mir_ty_const_cpn.const)
    | Val mir_val_const_cpn ->
      let ty = decode_ty genv mir_val_const_cpn.ty in
      let mir_const_value_cpn = mir_val_const_cpn.const_value in
-@@ -1195,6 +1202,174 @@ let fns_to_be_inlined: (string * body) list =
-     is_drop_fn=false;
-     visibility=Public;
-   });
-+  ("std::option::Option::<T>::map_or",
-+  let span = Regular
-+    {
-+      lo={file={name=Real (LocalPath "<core>/option.rs:map_or")}; line=Stdint.Uint64.of_int 1; col={pos=Stdint.Uint64.of_int 1}};
-+      hi={file={name=Real (LocalPath "<core>/option.rs:map_or")}; line=Stdint.Uint64.of_int 1; col={pos=Stdint.Uint64.of_int 1}}
-+    }
-+  in
-+  let local_decls: local_decl list =
-+    [
-+      {id={name="result"}; ty={kind=Param "U"}; mutability=Not; source_info={span}};
-+      {id={name="self"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}};
-+      {id={name="default"}; ty={kind=Param "U"}; mutability=Not; source_info={span}};
-+      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}};
-+      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}};
-+      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
-+    ]
-+  in
-+  let basic_blocks: basic_block list =
-+    [
-+      {
-+        id={index=Stdint.Uint32.of_int 0};
-+        statements=[
-+          {kind=Assign {lhs_place=local "discr"; rhs_rvalue=Discriminant {place=local "self"; discriminant_ty=Signed ISize; discriminant_values=[]}}; source_info={span}}
-+        ];
-+        terminator={
-+          kind=SwitchInt {
-+            discr=Move (local "discr");
-+            discr_ty={kind=Int ISize};
-+            values=[encode_uint128 (Stdint.Uint128.of_int 0); encode_uint128 (Stdint.Uint128.of_int 1)];
-+            targets=[{index=Stdint.Uint32.of_int 2}; {index=Stdint.Uint32.of_int 3}; {index=Stdint.Uint32.of_int 1}];
-+          };
-+          source_info={span}
-+        };
-+        is_cleanup=false;
-+      };
-+      {
-+        id={index=Stdint.Uint32.of_int 1};
-+        statements=[];
-+        terminator={kind=Unreachable; source_info={span}};
-+        is_cleanup=false;
-+      };
-+      {
-+        id={index=Stdint.Uint32.of_int 2};
-+        statements=[
-+          {
-+            kind=Assign {
-+              lhs_place=local "result";
-+              rhs_rvalue=Use (Move (local "default"))
-+            };
-+            source_info={span}
-+          }
-+        ];
-+        terminator={kind=Goto {index=Stdint.Uint32.of_int 4}; source_info={span}};
-+        is_cleanup=false;
-+      };
-+      {
-+        id={index=Stdint.Uint32.of_int 3};
-+        statements=[
-+          {
-+            kind=Assign {
-+              lhs_place=local "payload";
-+              rhs_rvalue=Use (Copy {
-+                local={name="self"};
-+                projection=[
-+                  Downcast (Stdint.Uint32.of_int 1);
-+                  Field {
-+                    index=Stdint.Uint32.of_int 0;
-+                    ty={kind=Param "T"};
-+                    name=Nothing;
-+                  }
-+                ];
-+                local_is_mutable=false;
-+                kind=Other;
-+              })
-+            };
-+            source_info={span}
-+          };
-+        ];
-+        terminator={
-+          kind=Call {
-+            func=Constant {
-+              const=Val {
-+                const_value=ZeroSized;
-+                ty={
-+                  kind=FnDef {
-+                    id={name="std::ops::FnOnce::call_once--VeriFast"};
-+                    substs=[
-+                      {kind=Type {kind=Param "F"}};
-+                      {kind=Type {kind=Tuple [{kind=Param "T"}]}};
-+                    ];
-+                    late_bound_generic_param_count=0;
-+                  }
-+                }
-+              };
-+              span
-+            };
-+            args=[
-+              Move (local "f");
-+              Move (local "payload")
-+            ];
-+            destination=local "result";
-+            target=Something {index=Stdint.Uint32.of_int 4};
-+            unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
-+            call_span=span;
-+            ghost_generic_arg_list=Nothing
-+          };
-+          source_info={span}
-+        };
-+        is_cleanup=false;
-+      };
-+      {
-+        id={index=Stdint.Uint32.of_int 4};
-+        statements=[];
-+        terminator={kind=Return; source_info={span}};
-+        is_cleanup=false;
-+      };
-+      {
-+        id={index=Stdint.Uint32.of_int 5};
-+        statements=[];
-+        terminator={kind=UnwindResume; source_info={span}};
-+        is_cleanup=true;
-+      }
-+    ]
-+  in
-+  {
-+    fn_sig_span=span;
-+    def_kind=Fn;
-+    def_path="std::option::Option::map_or";
-+    module_def_path="std::option";
-+    contract={annotations=[]; span};
-+    output={kind=Param "U"};
-+    inputs=[
-+      {kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}};
-+      {kind=Param "U"};
-+      {kind=Param "F"};
-+    ];
-+    local_decls;
-+    basic_blocks;
-+    span;
-+    is_from_expansion=false;
-+    imp_span=span;
-+    var_debug_info=[];
-+    ghost_stmts=[];
-+    ghost_decl_blocks=[];
-+    loop_spec_blocks=[];
-+    unsafety=Safe;
-+    impl_block_hir_generics=Nothing;
-+    impl_block_generics=[];
-+    impl_block_clauses=[];
-+    hir_generics={
-+      params=[
-+        {name=Plain {name={name="T"}; span}; bounds=(); span; pure_wrt_drop=false; kind=Type};
-+        {name=Plain {name={name="U"}; span}; bounds=(); span; pure_wrt_drop=false; kind=Type};
-+        {name=Plain {name={name="F"}; span}; bounds=(); span; pure_wrt_drop=false; kind=Type};
-+      ];
-+      where_clause=();
-+      span
-+    };
-+    generics=[
-+      {name="T"; kind=Type};
-+      {name="U"; kind=Type};
-+      {name="F"; kind=Type};
-+    ];
-+    clauses=[];
-+    is_trait_fn=false;
-+    is_drop_fn=false;
-+    visibility=Public;
-+  });
-   ("std::option::Option::<T>::map",
-   let span = Regular
-     {
-@@ -1750,7 +1925,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
-         }
-       } ->
-       cont (Tuple [])
--    | Constant constant -> fallback "Constants"
-+    | Constant {const} -> cont (eval_mir_const i_bb#genv const)
-   in
-   let rec eval_operands operands fallback cont =
-     match operands with
-@@ -1804,7 +1979,13 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
-     process_commands bodies env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
-   in
-   let inline_call funcName substs call (body: body) =
--    inline_call0 funcName body.generics substs call body
-+    let generics =
-+      if List.length body.generics + 1 = List.length substs && not (List.exists (fun (g: generic_param_def) -> g.name = "Self") body.generics) then
-+        {name="Self"; kind=Type} :: body.generics
-+      else
-+        body.generics
-+    in
-+    inline_call0 funcName generics substs call body
-   in
-   let done_ () = 
-     (env, opnds, i_bb, i_s, ss_i)
-@@ -1817,19 +1998,38 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
-       let funcName = canonicalize_item_name funcName in
-       let substs = List.map (decode_gen_arg i_bb#genv) substs in
-       if funcName = "std::ops::FnOnce::call_once--VeriFast" then
--        let [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] = substs in
--        let body = List.assoc (canonicalize_def_path closureName) bodies in
--        if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
--        let closureGenArgs = Array.of_list closureGenArgs in
--        let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
--        let genericParams = closureGenArgs |> List.map @@ fun arg ->
--          match arg with
--            Lifetime (Region name) -> {name; kind=Lifetime}
--          | Type (Param name) -> {name; kind=Type}
--          | Const (ParamConstExpr name) -> {name; kind=Const}
--        in
--        inline_call0 closureName genericParams closureGenArgs call body
--      else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
-+        match substs with
-+        | [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] ->
-+          let body = List.assoc (canonicalize_def_path closureName) bodies in
-+          if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
-+          let closureGenArgs = Array.of_list closureGenArgs in
-+          let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
-+          let genericParams = closureGenArgs |> List.map @@ fun arg ->
-+            match arg with
-+              Lifetime (Region name) -> {name; kind=Lifetime}
-+            | Type (Param name) -> {name; kind=Type}
-+            | Const (ParamConstExpr name) -> {name; kind=Const}
-+          in
-+          inline_call0 closureName genericParams closureGenArgs call body
-+        | [Type (FnDef (fnName, _)); Type (Tuple _)] ->
-+          let cfn = canonicalize_item_name fnName in
-+          let variant_id =
-+            match cfn with
-+            | "std::result::Result::Err" | "core::result::Result::Err" | "std::prelude::v1::Err" -> "Err"
-+            | "std::result::Result::Ok" | "core::result::Result::Ok" | "std::prelude::v1::Ok" -> "Ok"
-+            | "std::option::Option::Some" | "core::option::Option::Some" | "std::prelude::v1::Some" -> "Some"
-+            | _ -> failwith ("Unsupported FnDef in call_once--VeriFast: " ^ cfn)
-+          in
-+          let payload_args = List.tl call.args |> List.map @@ fun arg ->
-+            eval_operand arg (fun msg -> failwith (msg ^ " are not yet supported in FnDef enum constructor")) (fun v -> v)
-+          in
-+          let Something {index} = call.target in
-+          let destinationBb = i_bb#sibling (Stdint.Uint32.to_int index) in
-+          let destinationLocalPath = {lv_caller=destinationBb#id.bb_caller; lv_name=call.destination.local.name} in
-+          let env = update_env destinationLocalPath (Value (EnumValue (variant_id, payload_args))) env in
-+          process_commands bodies env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
-+        | _ -> failwith "Unsupported substs in call_once--VeriFast" 
-+      else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName || funcName = "iter::ExactSizeIterator::len" then
-         inline_call funcName substs call (List.assoc funcName bodies)
-       else begin match List.assoc_opt funcName fns_to_be_inlined with
-         Some body -> inline_call funcName substs call body
-@@ -1951,6 +2151,8 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
+@@ -1951,6 +1955,8 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
        | Address a1, Address a2 when values_equal env0 env1 a1 a2 -> true
        | _ -> false
        end
@@ -523,7 +269,7 @@ index 77c3c28..def6ba7 100644
    | _, _ -> v0 = v1
  
  let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_elem) =
-@@ -2061,7 +2263,7 @@ let check_aggregate_kind_refines_aggregate_kind genv0 (aggregate_kind0: aggregat
+@@ -2061,7 +2067,7 @@ let check_aggregate_kind_refines_aggregate_kind genv0 (aggregate_kind0: aggregat
    | Closure _, Closure _ -> failwith "Aggregate::Closure not supported"
    | Coroutine, Coroutine -> failwith "Aggregate::Coroutine not supported"
    | CoroutineClosure, CoroutineClosure -> failwith "Aggregate::CoroutineClosure not supported"
@@ -532,7 +278,7 @@ index 77c3c28..def6ba7 100644
    | _ -> failwith "Aggregate kinds do not match"
        
  let check_aggregate_refines_aggregate genv0 env0 span0 caller0 aggregate0 genv1 env1 span1 caller1 aggregate1 =
-@@ -2298,10 +2500,23 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2298,10 +2304,23 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
    let unsafety1 = body1.unsafety in
    (* We allow private functions to have different unsafety *)
    if visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
@@ -560,7 +306,7 @@ index 77c3c28..def6ba7 100644
    if List.length generics0 <> List.length generics1 then failwith "The two functions have a different number of generic parameters";
    let lft_params0, generics0 = List.partition (fun (_, kind) -> kind = Lifetime) generics0 in
    let lft_params1, generics1 = List.partition (fun (_, kind) -> kind = Lifetime) generics1 in
-@@ -2318,7 +2533,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2318,7 +2337,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
        | _ -> failwith (Printf.sprintf "The two functions have different kinds of generic parameters: %s and %s" (String.concat ", " (List.map fst generics0)) (String.concat ", " (List.map fst generics1)))
      in
      let {lifetimes=lifetimes0}, {lifetimes=lifetimes1} = iter [] [] [] [] [] [] lft_params0 lft_params1 in
@@ -569,26 +315,21 @@ index 77c3c28..def6ba7 100644
    in
    let clauses0 = body0.clauses in
    let clauses1 = body1.clauses in
-@@ -2335,7 +2550,10 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2335,7 +2354,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
    let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
    if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
    List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
 -  if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
-+  (* The remaining clauses are the kinds the exporter does not translate (e.g. ConstArgHasType
-+     for a const generic parameter), exported as ignored clauses; they carry no information that
-+     affects refinement, so only their count is compared. *)
 +  if List.length clauses0 <> List.length clauses1 then failwith "The two functions have a different number of ignored clauses";
    let inputs0 = body0.inputs in
    let inputs1 = body1.inputs in
    let inputs0 = List.map (decode_ty root_genv0) inputs0 in
-@@ -2655,7 +2873,16 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2655,7 +2674,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
                let v = fresh_symbol () in
                cont env0 (v::opnds0) env1 (v::opnds1)
              end
 -        | RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> error "RawPtr: not yet supported"
 +        | RawPtr raw_ptr0, RawPtr raw_ptr1 ->
-+            (* `&raw const/mut place` evaluates to the address of `place`, like `&place`
-+               but without creating a reference. *)
 +            if raw_ptr0.mutability <> raw_ptr1.mutability then error "RawPtr: The mutabilities do not match";
 +            begin match check_place_refines_place env0 caller0 raw_ptr0.place env1 caller1 raw_ptr1.place with
 +              (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) -> local_address_taken x0 x1

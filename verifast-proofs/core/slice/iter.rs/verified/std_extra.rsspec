@@ -1,0 +1,348 @@
+// External core/std specifications for Challenge 18 (`core::slice::iter`),
+// loaded via `-extern_spec std=verified/std_extra.rsspec` so the VeriFast 26.10
+// toolchain's built-in `bin/rust/std/lib.rsspec` and `prelude*.rsspec` remain
+// unmodified (0 lines patched).
+// Every item here is documented 1-to-1 in `TRUSTED-BASE.md`.
+
+/*@
+lem open_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <(T1, T2)>.own(t, v);
+    ens <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+
+lem close_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+    ens <(T1, T2)>.own(t, v);
+
+pred_ctor Array_own<T, N>()(t: thread_id_t, v: [T; N]) = foreach(Array_elems::<T, N>(v), own::<T>(t));
+type_pred_def for<T, N> <[T; N]>.own = Array_own::<T, N>;
+
+pred_ctor Array_share<T, N>()(k: lifetime_t, t: thread_id_t, l: *[T; N]) =
+    array_share::<T>(k, t, l as *T, int_of_const(typeid(N)));
+type_pred_def for<T, N> <[T; N]>.share = Array_share::<T, N>;
+
+pred_ctor Array_full_borrow_content<T, N>(t: thread_id_t, l: *[T; N])() =
+    (l as *T)[..int_of_const(typeid(N))] |-> ?elems &*& foreach(elems, own::<T>(t));
+type_pred_def for<T, N> <[T; N]>.full_borrow_content = Array_full_borrow_content::<T, N>;
+
+type_pred_decl <Self>.size_hint_post : pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
+@*/
+
+mod verifast {
+    /*@
+    lem close_tuple_1_own<T1>(t: thread_id_t, v: std_tuple_1_<T1>);
+        req <T1>.own(t, v.0);
+        ens <std_tuple_1_<T1>>.own(t, v);
+
+    lem open_tuple_1_own<T1>(t: thread_id_t, v: std_tuple_1_<T1>);
+        req <std_tuple_1_<T1>>.own(t, v);
+        ens <T1>.own(t, v.0);
+
+    lem open_ref_own<'a, T>(t: thread_id_t, l: &'a T);
+        req <&'a T>.own(t, l);
+        ens [_](<T>.share('a, t, l));
+
+    lem open_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut T);
+        req <&'a mut T>.own(t, l);
+        ens full_borrow('a, <T>.full_borrow_content(t, l));
+
+    fix slice_pointer_metadata(len: usize) -> pointer_metadata;
+    lem_auto(pointer_metadata_as_usize(slice_pointer_metadata(len))) pointer_metadata_as_usize_slice(len: usize);
+        req true;
+        ens pointer_metadata_as_usize(slice_pointer_metadata(len)) == len;
+    fix unsize_array_to_slice<T>(p: *_, len: usize) -> *[T] {
+        pointer_ctor((p as pointer).provenance, p as usize, slice_pointer_metadata(len)) as *[T]
+    }
+    @*/
+
+    fn empty_array_ref<T>() -> &'static [T; 0];
+    //@ req true;
+    //@ ens (result as *T) != 0 &*& ((result as *T) as usize) % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(result as *T) == true;
+    //@ on_unwind_ens false;
+
+    fn empty_array_mut_ref<T>() -> &'static mut [T; 0];
+    //@ req true;
+    //@ ens (result as *T) != 0 &*& ((result as *T) as usize) % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(result as *T) == true;
+    //@ on_unwind_ens false;
+}
+
+mod ops {
+    struct RangeFrom<Idx> {
+        start: Idx,
+    }
+
+    struct RangeTo<Idx> {
+        end: Idx,
+    }
+
+    /*@
+    fix slice_index_range<I>(idx: I, len: usize) -> pair<usize, usize>;
+
+    lem_auto(slice_index_range::<std::ops::Range<usize>>(std::ops::Range::<usize> { start, end }, len)) slice_index_range_Range(start: usize, end: usize, len: usize);
+        req true;
+        ens slice_index_range::<std::ops::Range<usize>>(std::ops::Range::<usize> { start, end }, len) == pair(start, end);
+
+    lem_auto(slice_index_range::<RangeFrom<usize>>(RangeFrom::<usize> { start }, len)) slice_index_range_RangeFrom(start: usize, len: usize);
+        req true;
+        ens slice_index_range::<RangeFrom<usize>>(RangeFrom::<usize> { start }, len) == pair(start, len);
+
+    lem_auto(slice_index_range::<RangeTo<usize>>(RangeTo::<usize> { end }, len)) slice_index_range_RangeTo(end: usize, len: usize);
+        req true;
+        ens slice_index_range::<RangeTo<usize>>(RangeTo::<usize> { end }, len) == pair(0, end);
+    @*/
+
+    trait Index<Idx> {
+        type Output;
+    }
+}
+
+mod cmp {
+    impl<T> for T = usize {
+        fn min<T>(v1: usize, v2: usize) -> usize;
+        //@ req true;
+        //@ ens result == if v1 <= v2 { v1 } else { v2 };
+        //@ on_unwind_ens false;
+    }
+}
+
+mod num {
+    impl usize {
+        fn checked_mul(self: usize, rhs: usize) -> std::option::Option<usize>;
+        //@ req true;
+        //@ ens if self * rhs > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self * rhs) };
+        //@ on_unwind_ens false;
+
+        fn div_ceil(self: usize, rhs: usize) -> usize;
+        //@ req rhs > 0;
+        //@ ens result == (if self == 0 { 0 } else { (self - 1) / rhs + 1 });
+        //@ on_unwind_ens false;
+
+        unsafe fn unchecked_sub(self: usize, rhs: usize) -> usize;
+        //@ req self >= rhs;
+        //@ ens result == self - rhs;
+        //@ on_unwind_ens false;
+
+        unsafe fn unchecked_add(self: usize, rhs: usize) -> usize;
+        //@ req self + rhs <= usize::MAX;
+        //@ ens result == self + rhs;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::cmp::Ord for usize {
+        fn min(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self <= other { self } else { other };
+        //@ on_unwind_ens false;
+    }
+
+    /*@
+    lem close_NonZero_own<T>(t: thread_id_t, nz: std::num::NonZero<T>);
+        req <T>.own(t, nz.get());
+        ens <std::num::NonZero<T>>.own(t, nz);
+    @*/
+
+    impl<T> NonZero<T> {
+        fn new(n: T) -> std::option::Option<std::num::NonZero<T>>;
+        //@ req true;
+        //@ ens if result == std::option::Option::None { true } else { result == std::option::Option::Some(?nz) &*& nz.get() == n };
+        //@ on_unwind_ens false;
+
+        fn get(self: std::num::NonZero<T>) -> T;
+        //@ req true;
+        //@ ens result == self.get();
+        //@ on_unwind_ens false;
+    }
+}
+
+mod option {
+    impl<T> Option<T> {
+        fn map_or<U, F>(self: std::option::Option<T>, default: U, f: F) -> U;
+        //@ req thread_token(?t) &*& <std::option::Option<T>>.own(t, self) &*& <U>.own(t, default) &*& <F>.own(t, f);
+        //@ ens thread_token(t) &*& <U>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+    }
+}
+
+mod ptr {
+    fn without_provenance<T>(addr: usize) -> *const T;
+    //@ req true;
+    //@ ens result == addr as *T;
+    //@ on_unwind_ens false;
+
+    unsafe fn transmute_ptr_to_nonnull<T>(p: *const T) -> std::ptr::NonNull<T>;
+    //@ req p != 0 &*& pointer_within_limits(p) == true;
+    //@ ens result == std::ptr::NonNull::new(p) &*& result.as_ptr() == p;
+    //@ on_unwind_ens false;
+
+    fn nonnull_eq<T>(a: *const std::ptr::NonNull<T>, b: *const std::ptr::NonNull<T>) -> bool;
+    //@ req [?f1](*a |-> ?v1) &*& [?f2](*b |-> ?v2);
+    //@ ens [f1](*a |-> v1) &*& [f2](*b |-> v2) &*& result == (v1.as_ptr() == v2.as_ptr());
+    //@ on_unwind_ens false;
+
+    /*@
+    // Pointer-cell representation lemmas for `core::slice::iter::macros::if_zst!`.
+    lem ptr_cell_to_usize_cell<T>(p: **T);
+        req *p |-> ?v;
+        ens *(p as *usize) |-> (v as usize);
+
+    lem usize_cell_to_ptr_cell<T>(p: **T);
+        req *(p as *usize) |-> ?n;
+        ens *p |-> (n as *T);
+
+    lem ptr_cell_to_nonnull_cell<T>(p: **T);
+        req *p |-> ?v &*& v != 0 &*& pointer_within_limits(v) == true;
+        ens *(p as *std::ptr::NonNull<T>) |-> std::ptr::NonNull::new(v);
+
+    lem nonnull_cell_to_ptr_cell<T>(p: **T);
+        req *(p as *std::ptr::NonNull<T>) |-> ?nn;
+        ens *p |-> nn.as_ptr();
+    @*/
+
+    mod mut_ptr {
+        impl<T> *mut [T] {
+            unsafe fn split_at_mut(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+            //@ req 0 <= mid &*& mid <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+            //@ ens strip_pointer_metadata(result.0 as pointer) as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0 as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0.len() == mid &*& strip_pointer_metadata(result.1 as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1 as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1.len() == self.len() - mid;
+            //@ on_unwind_ens false;
+
+            unsafe fn split_at_mut_unchecked(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+            //@ req 0 <= mid &*& mid <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+            //@ ens strip_pointer_metadata(result.0 as pointer) as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0 as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0.len() == mid &*& strip_pointer_metadata(result.1 as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1 as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1.len() == self.len() - mid;
+            //@ on_unwind_ens false;
+
+            unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut [T];
+            //@ req std::ops::slice_index_range::<I>(index, self.len()) == pair(?start, ?end) &*& 0 <= start &*& start <= end &*& end <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+            //@ ens strip_pointer_metadata(result as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + start &*& result as *T == (strip_pointer_metadata(self as pointer) as *T) + start &*& result.len() == end - start;
+            //@ on_unwind_ens false;
+        }
+    }
+
+    impl<T> NonNull<T> {
+        unsafe fn add(self: std::ptr::NonNull<T>, count: usize) -> std::ptr::NonNull<T>;
+        //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr()) == true &*& pointer_within_limits(self.as_ptr() + count) == true &*& (self.as_ptr() + count) as usize != 0;
+        //@ ens result.as_ptr() == self.as_ptr() + count;
+        //@ on_unwind_ens false;
+
+        unsafe fn sub(self: std::ptr::NonNull<T>, count: usize) -> std::ptr::NonNull<T>;
+        //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr()) == true &*& pointer_within_limits(self.as_ptr() - count) == true &*& (self.as_ptr() - count) as usize != 0;
+        //@ ens result.as_ptr() == self.as_ptr() - count;
+        //@ on_unwind_ens false;
+
+        unsafe fn offset_from_unsigned(self: std::ptr::NonNull<T>, origin: std::ptr::NonNull<T>) -> usize;
+        //@ req std::mem::size_of::<T>() > 0 &*& origin.as_ptr() <= self.as_ptr() &*& (self.as_ptr() as usize - origin.as_ptr() as usize) % std::mem::size_of::<T>() == 0 &*& (self.as_ptr() as usize - origin.as_ptr() as usize) <= isize::MAX;
+        //@ ens result == (self.as_ptr() as usize - origin.as_ptr() as usize) / std::mem::size_of::<T>() &*& self.as_ptr() == origin.as_ptr() + result;
+        //@ on_unwind_ens false;
+    }
+
+    impl<T: ?Sized> NonNull<T> {
+        fn from_ref<'a>(r: &'a T) -> std::ptr::NonNull<T>;
+        //@ req true;
+        //@ ens result == std::ptr::NonNull::new(r as *T) &*& result.as_ptr() == r as *T &*& (result.as_ptr() as pointer) == (r as pointer);
+        //@ on_unwind_ens false;
+
+        fn from_mut<'a>(r: &'a mut T) -> std::ptr::NonNull<T>;
+        //@ req true;
+        //@ ens result == std::ptr::NonNull::new(r as *T) &*& result.as_ptr() == r as *T &*& (result.as_ptr() as pointer) == (r as pointer);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod slice {
+    trait SliceIndex<T> {
+        type Output;
+    }
+
+    /*@
+    // Wide-to-thin pointer cast tautology for slices: casting `*[T]` to `*T` strips the length metadata.
+    lem_auto(s as *T) slice_as_thin_ptr<T: ?Sized>(s: *[T]);
+        req true;
+        ens (s as *T) == (strip_pointer_metadata(s as pointer) as *T);
+
+    // RustBelt shared-reference covariance axiom complementing general.rsspec::own_mono (verifast#610).
+    lem share_sub<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0);
+        req type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T0>.share(k, t, l)) &*& is_subtype_of::<T0, T1>() == true;
+        ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T1>.share(k, t, l as *T1)) &*& std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
+
+    lem is_subtype_of_layout<T0, T1>();
+        req is_subtype_of::<T0, T1>() == true;
+        ens std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
+
+    lem_auto(upcast::<usize, usize>(x)) upcast_usize_refl(x: usize);
+        req true;
+        ens upcast::<usize, usize>(x) == x;
+
+    // Standard core::marker Send/Sync laws for slice references (complementing general.rsspec::is_Send_*_def).
+    lem is_Send_slice_ref<'a, T>();
+        req true;
+        ens is_Send(typeid(&'a [T])) == is_Sync(typeid(T));
+
+    lem is_Send_slice_mut_ref<'a, T>();
+        req true;
+        ens is_Send(typeid(&'a mut [T])) == is_Send(typeid(T));
+
+    lem is_Sync_slice_ref<'a, T>();
+        req true;
+        ens is_Sync(typeid(&'a [T])) == is_Sync(typeid(T));
+
+    // ?Sized specializations of general.rsspec::close_ref_own / close_ref_mut_own for slice references
+    // plus Rust's fundamental slice-reference validity invariant (verifast#1050).
+    lem close_slice_ref_own<'a, T>(t: thread_id_t, l: &'a [T]);
+        req [_](<[T]>.share('a, t, l));
+        ens <&'a [T]>.own(t, l);
+
+    lem close_slice_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut [T]);
+        req full_borrow('a, <[T]>.full_borrow_content(t, l));
+        ens <&'a mut [T]>.own(t, l);
+
+    lem slice_share_inv<'a, T>(t: thread_id_t, l: &'a [T]);
+        req [_](<[T]>.share('a, t, l));
+        ens [_](<[T]>.share('a, t, l)) &*& 0 <= l.len() &*& l.len() <= usize::MAX &*& (strip_pointer_metadata(l as pointer) as *T) != 0 &*& ((strip_pointer_metadata(l as pointer) as *T) as usize) % std::mem::align_of::<T>() == 0 &*& l.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(l as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(l as pointer) as *T) + l.len()) == true &*& (l as *T) == (strip_pointer_metadata(l as pointer) as *T);
+
+    lem slice_mut_ref_inv<'a, T>(t: thread_id_t, l: &'a mut [T]);
+        req full_borrow('a, <[T]>.full_borrow_content(t, l));
+        ens full_borrow('a, <[T]>.full_borrow_content(t, l)) &*& 0 <= l.len() &*& l.len() <= usize::MAX &*& (strip_pointer_metadata(l as pointer) as *T) != 0 &*& ((strip_pointer_metadata(l as pointer) as *T) as usize) % std::mem::align_of::<T>() == 0 &*& l.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(l as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(l as pointer) as *T) + l.len()) == true &*& (l as *T) == (strip_pointer_metadata(l as pointer) as *T);
+    @*/
+
+    unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
+    //@ req [_]array_share::<T>(?k, ?t, data, len) &*& data != 0 &*& data as usize % std::mem::align_of::<T>() == 0 &*& len * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(data) == true &*& pointer_within_limits(data + len) == true;
+    //@ ens [_](<[T]>.share(k, t, result)) &*& strip_pointer_metadata(result as pointer) as *T == data &*& result as *T == data &*& result.len() == len;
+    //@ on_unwind_ens false;
+
+    impl<T> [T] {
+        unsafe fn split_at_unchecked<'a>(self: &'a [T], mid: usize) -> (&'a [T], &'a [T]);
+        //@ req [_](<[T]>.share(?k, ?t, self)) &*& 0 <= mid &*& mid <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens [_](<[T]>.share(k, t, result.0)) &*& [_](<[T]>.share(k, t, result.1)) &*& strip_pointer_metadata(result.0 as pointer) as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0 as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0.len() == mid &*& strip_pointer_metadata(result.1 as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1 as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1.len() == self.len() - mid;
+        //@ on_unwind_ens false;
+
+        unsafe fn split_at_mut_unchecked<'a>(self: &'a mut [T], mid: usize) -> (&'a mut [T], &'a mut [T]);
+        //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& full_borrow(k, <[T]>.full_borrow_content(t, self)) &*& 0 <= mid &*& mid <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& full_borrow(k, <[T]>.full_borrow_content(t, result.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, result.1)) &*& strip_pointer_metadata(result.0 as pointer) as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0 as *T == strip_pointer_metadata(self as pointer) as *T &*& result.0.len() == mid &*& strip_pointer_metadata(result.1 as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1 as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& result.1.len() == self.len() - mid;
+        //@ on_unwind_ens false;
+
+        fn split_at_mut_checked<'a>(self: &'a mut [T], mid: usize) -> std::option::Option<(&'a mut [T], &'a mut [T])>;
+        //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& full_borrow(k, <[T]>.full_borrow_content(t, self)) &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& if mid > self.len() { full_borrow(k, <[T]>.full_borrow_content(t, self)) &*& result == std::option::Option::None } else { result == std::option::Option::Some(?pair_res) &*& full_borrow(k, <[T]>.full_borrow_content(t, pair_res.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, pair_res.1)) &*& strip_pointer_metadata(pair_res.0 as pointer) as *T == strip_pointer_metadata(self as pointer) as *T &*& pair_res.0 as *T == strip_pointer_metadata(self as pointer) as *T &*& pair_res.0.len() == mid &*& strip_pointer_metadata(pair_res.1 as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& pair_res.1 as *T == (strip_pointer_metadata(self as pointer) as *T) + mid &*& pair_res.1.len() == self.len() - mid };
+        //@ on_unwind_ens false;
+
+        fn first_chunk<N, 'a>(self: &'a [T]) -> std::option::Option<&'a [T; N]>;
+        //@ req [_](<[T]>.share(?k, ?t, self)) &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens if self.len() < int_of_const(typeid(N)) { result == std::option::Option::None } else { result == std::option::Option::Some(?r) &*& [_](<[T; N]>.share(k, t, r)) &*& (r as *T) == (strip_pointer_metadata(self as pointer) as *T) };
+        //@ on_unwind_ens false;
+
+        fn last_chunk<N, 'a>(self: &'a [T]) -> std::option::Option<&'a [T; N]>;
+        //@ req [_](<[T]>.share(?k, ?t, self)) &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens if self.len() < int_of_const(typeid(N)) { result == std::option::Option::None } else { result == std::option::Option::Some(?r) &*& [_](<[T; N]>.share(k, t, r)) &*& (r as *T) == (strip_pointer_metadata(self as pointer) as *T) + (self.len() - int_of_const(typeid(N))) };
+        //@ on_unwind_ens false;
+
+        unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: I) -> &'a [T];
+        //@ req [_](<[T]>.share(?k, ?t, self)) &*& std::ops::slice_index_range::<I>(index, self.len()) == pair(?start, ?end) &*& 0 <= start &*& start <= end &*& end <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens [_](<[T]>.share(k, t, result)) &*& strip_pointer_metadata(result as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + start &*& result as *T == (strip_pointer_metadata(self as pointer) as *T) + start &*& result.len() == end - start;
+        //@ on_unwind_ens false;
+    }
+
+    impl<T, I> std::ops::Index<I> for [T] {
+        fn index<'a>(self: &'a [T], index: I) -> &'a [T];
+        //@ req [_](<[T]>.share(?k, ?t, self)) &*& std::ops::slice_index_range::<I>(index, self.len()) == pair(?start, ?end) &*& 0 <= start &*& start <= end &*& end <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(self as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(self as pointer) as *T) + self.len()) == true;
+        //@ ens [_](<[T]>.share(k, t, result)) &*& strip_pointer_metadata(result as pointer) as *T == (strip_pointer_metadata(self as pointer) as *T) + start &*& result as *T == (strip_pointer_metadata(self as pointer) as *T) + start &*& result.len() == end - start;
+        //@ on_unwind_ens false;
+    }
+}

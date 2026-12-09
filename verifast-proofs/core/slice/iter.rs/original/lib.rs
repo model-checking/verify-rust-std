@@ -123,9 +123,7 @@ pub mod iter {
         }
 
         #[stable(feature = "rust1", since = "1.0.0")]
-        fn size_hint(&self) -> (usize, Option<usize>) {
-            (0, Option::None)
-        }
+        fn size_hint(&self) -> (usize, Option<usize>);
 
         #[stable(feature = "rust1", since = "1.0.0")]
         fn count(self) -> usize
@@ -451,6 +449,9 @@ pub mod slice {
         type Item = &'a [T];
         fn next(&mut self) -> Option<&'a [T]> {
             core::iter::Iterator::next(self)
+        }
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            core::iter::Iterator::size_hint(self)
         }
     }
 

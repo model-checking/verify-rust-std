@@ -335,7 +335,7 @@ macro_rules! iterator {
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>)
             //@ req thread_token(?t) &*& [_](<slice::iter::Iter<'a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result);
+            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<slice::iter::Iter<'a, T>>.size_hint_post(k, t, self, result));
             //@ on_unwind_ens false;
             {
                 //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
@@ -352,7 +352,9 @@ macro_rules! iterator {
                 //@ close usize_own(t, r.0);
                 //@ close usize_own(t, r.0);
                 //@ close <std::option::Option<usize>>.own(t, r.1);
-                //@ close_tuple_2_own::<usize, std::option::Option<usize>>(t, r);
+                //@ std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, r);
+                //@ close slice::iter::Iter_size_hint_post::<'a, T>()(k, t, self, r);
+                //@ leak slice::iter::Iter_size_hint_post::<'a, T>()(k, t, self, r);
                 r
             }
 
@@ -430,19 +432,22 @@ macro_rules! iterator {
                 //@ assert *self |-> ?self1;
                 //@ close_Iter_own_with_len::<'a, T>(t, self1, it_len - advance);
                 let rem = NonZero::new(n - advance);
-                match rem {
-                    None => {
-                        //@ close_tuple_0_own(t);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
-                        Ok(())
+                /*@
+                {
+                    match rem {
+                        Option::None => {}
+                        Option::Some(nz) => {
+                            close usize_own(t, nz.get());
+                            std::num::close_NonZero_own::<usize>(t, nz);
+                        }
                     }
-                    Some(nz) => {
-                        //@ close usize_own(t, nz.get());
-                        //@ std::num::close_NonZero_own::<usize>(t, nz);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Err(nz));
-                        Err(nz)
-                    }
+                    close <std::option::Option<std::num::NonZero<usize>>>.own(t, rem);
+                    close_tuple_0_own(t);
+                    close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
+                    close_tuple_0_own(t);
                 }
+                @*/
+                rem.map_or(Ok(()), Err)
             }
 
             #[inline]
@@ -507,7 +512,7 @@ macro_rules! iterator {
                     // SAFETY: the loop iterates `i in 0..len`, which always is in bounds of
                     // the slice allocation
                     //@ close_ref_own::<'a, T>(self0.ptr.as_ptr() + i);
-                    //@ close_tuple_2_own::<B, &'a T>(t, std_tuple_2_::<B, &'a T> { 0: acc, 1: self0.ptr.as_ptr() + i });
+                    //@ std::close_tuple_2_own::<B, &'a T>(t, std_tuple_2_::<B, &'a T> { 0: acc, 1: self0.ptr.as_ptr() + i });
                     acc = f(acc, unsafe { &*self.ptr.add(i).as_ptr() }); //~ignore_ref_creation
                     // SAFETY: `i` can't overflow since it'll only reach usize::MAX if the
                     // slice had that length, in which case we'll break out of the loop
@@ -892,19 +897,22 @@ macro_rules! iterator {
                 //@ assert *self |-> ?self1;
                 //@ close_Iter_own_with_len::<'a, T>(t, self1, it_len - advance);
                 let rem = NonZero::new(n - advance);
-                match rem {
-                    None => {
-                        //@ close_tuple_0_own(t);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
-                        Ok(())
+                /*@
+                {
+                    match rem {
+                        Option::None => {}
+                        Option::Some(nz) => {
+                            close usize_own(t, nz.get());
+                            std::num::close_NonZero_own::<usize>(t, nz);
+                        }
                     }
-                    Some(nz) => {
-                        //@ close usize_own(t, nz.get());
-                        //@ std::num::close_NonZero_own::<usize>(t, nz);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Err(nz));
-                        Err(nz)
-                    }
+                    close <std::option::Option<std::num::NonZero<usize>>>.own(t, rem);
+                    close_tuple_0_own(t);
+                    close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
+                    close_tuple_0_own(t);
                 }
+                @*/
+                rem.map_or(Ok(()), Err)
             }
         }
 
@@ -1214,10 +1222,12 @@ macro_rules! iterator {
             /*@
             safety_proof {
                 let result = call();
-                close usize_own(_t, result.0);
-                close usize_own(_t, result.0);
-                close <std::option::Option<usize>>.own(_t, std::option::Option::Some(result.0));
-                close_tuple_2_own::<usize, std::option::Option<usize>>(_t, result);
+                close usize_own(t, result.0);
+                close usize_own(t, result.0);
+                close <std::option::Option<usize>>.own(t, std::option::Option::Some(result.0));
+                std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, result);
+                close slice::iter::IterMut_size_hint_post::<'a, T>()(k, t, self, result);
+                leak slice::iter::IterMut_size_hint_post::<'a, T>()(k, t, self, result);
             }
             @*/
             {
@@ -1322,19 +1332,22 @@ macro_rules! iterator {
                 //@ open mut_arr::<'a, T>(t, self1.ptr.as_ptr(), it_len - advance);
                 //@ close_IterMut_own_with_len::<'a, T>(t, self1, it_len - advance);
                 let rem = NonZero::new(n - advance);
-                match rem {
-                    None => {
-                        //@ close_tuple_0_own(t);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
-                        Ok(())
+                /*@
+                {
+                    match rem {
+                        Option::None => {}
+                        Option::Some(nz) => {
+                            close usize_own(t, nz.get());
+                            std::num::close_NonZero_own::<usize>(t, nz);
+                        }
                     }
-                    Some(nz) => {
-                        //@ close usize_own(t, nz.get());
-                        //@ std::num::close_NonZero_own::<usize>(t, nz);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Err(nz));
-                        Err(nz)
-                    }
+                    close <std::option::Option<std::num::NonZero<usize>>>.own(t, rem);
+                    close_tuple_0_own(t);
+                    close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
+                    close_tuple_0_own(t);
                 }
+                @*/
+                rem.map_or(Ok(()), Err)
             }
 
             #[inline]
@@ -1404,7 +1417,7 @@ macro_rules! iterator {
                     // SAFETY: the loop iterates `i in 0..len`, which always is in bounds of
                     // the slice allocation
                     //@ close_ref_mut_own::<'a, T>(t, self0.ptr.as_ptr() + i);
-                    //@ close_tuple_2_own::<B, &'a mut T>(t, std_tuple_2_::<B, &'a mut T> { 0: acc, 1: self0.ptr.as_ptr() + i });
+                    //@ std::close_tuple_2_own::<B, &'a mut T>(t, std_tuple_2_::<B, &'a mut T> { 0: acc, 1: self0.ptr.as_ptr() + i });
                     acc = f(acc, unsafe { &mut *self.ptr.add(i).as_ptr() }); //~ignore_ref_creation
                     // SAFETY: `i` can't overflow since it'll only reach usize::MAX if the
                     // slice had that length, in which case we'll break out of the loop
@@ -1764,19 +1777,22 @@ macro_rules! iterator {
                 //@ assert *self |-> ?self1;
                 //@ close_IterMut_own_with_len::<'a, T>(t, self1, it_len - advance);
                 let rem = NonZero::new(n - advance);
-                match rem {
-                    None => {
-                        //@ close_tuple_0_own(t);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
-                        Ok(())
+                /*@
+                {
+                    match rem {
+                        Option::None => {}
+                        Option::Some(nz) => {
+                            close usize_own(t, nz.get());
+                            std::num::close_NonZero_own::<usize>(t, nz);
+                        }
                     }
-                    Some(nz) => {
-                        //@ close usize_own(t, nz.get());
-                        //@ std::num::close_NonZero_own::<usize>(t, nz);
-                        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Err(nz));
-                        Err(nz)
-                    }
+                    close <std::option::Option<std::num::NonZero<usize>>>.own(t, rem);
+                    close_tuple_0_own(t);
+                    close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, std::result::Result::Ok(std_tuple_0_ {}));
+                    close_tuple_0_own(t);
                 }
+                @*/
+                rem.map_or(Ok(()), Err)
             }
         }
 
@@ -1825,13 +1841,16 @@ macro_rules! forward_iterator {
 
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>)
-            //@ req thread_token(currentThread) &*& [_](<slice::iter::SplitN<'a, T, P>>.share(?k, currentThread, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(currentThread) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result);
-            //@ on_unwind_ens thread_token(currentThread) &*& [q]lifetime_token(k);
+            //@ req thread_token(?t) &*& [_](<slice::iter::SplitN<'a, T, P>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<slice::iter::SplitN<'a, T, P>>.size_hint_post(k, t, self, result));
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
-                //@ open slice::iter::SplitN_share::<'a, T, P>()(k, currentThread, self);
+                //@ open slice::iter::SplitN_share::<'a, T, P>()(k, t, self);
                 //@ let_lft 'k = k;
-                self.inner.size_hint/*@::<&'a [T], slice::iter::Split<'a, T, P>, 'k>@*/() //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a [T], slice::iter::Split<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                //@ close slice::iter::SplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
+                //@ leak slice::iter::SplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
+                r
             }
         }
 
@@ -1865,13 +1884,16 @@ macro_rules! forward_iterator {
 
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>)
-            //@ req thread_token(currentThread) &*& [_](<slice::iter::RSplitN<'a, T, P>>.share(?k, currentThread, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(currentThread) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result);
-            //@ on_unwind_ens thread_token(currentThread) &*& [q]lifetime_token(k);
+            //@ req thread_token(?t) &*& [_](<slice::iter::RSplitN<'a, T, P>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<slice::iter::RSplitN<'a, T, P>>.size_hint_post(k, t, self, result));
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
-                //@ open slice::iter::RSplitN_share::<'a, T, P>()(k, currentThread, self);
+                //@ open slice::iter::RSplitN_share::<'a, T, P>()(k, t, self);
                 //@ let_lft 'k = k;
-                self.inner.size_hint/*@::<&'a [T], slice::iter::RSplit<'a, T, P>, 'k>@*/() //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a [T], slice::iter::RSplit<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                //@ close slice::iter::RSplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
+                //@ leak slice::iter::RSplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
+                r
             }
         }
 
@@ -1905,13 +1927,16 @@ macro_rules! forward_iterator {
 
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>)
-            //@ req thread_token(currentThread) &*& [_](<slice::iter::SplitNMut<'a, T, P>>.share(?k, currentThread, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(currentThread) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result);
-            //@ on_unwind_ens thread_token(currentThread) &*& [q]lifetime_token(k);
+            //@ req thread_token(?t) &*& [_](<slice::iter::SplitNMut<'a, T, P>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<slice::iter::SplitNMut<'a, T, P>>.size_hint_post(k, t, self, result));
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
-                //@ open slice::iter::SplitNMut_share::<'a, T, P>()(k, currentThread, self);
+                //@ open slice::iter::SplitNMut_share::<'a, T, P>()(k, t, self);
                 //@ let_lft 'k = k;
-                self.inner.size_hint/*@::<&'a mut [T], slice::iter::SplitMut<'a, T, P>, 'k>@*/() //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a mut [T], slice::iter::SplitMut<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                //@ close slice::iter::SplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
+                //@ leak slice::iter::SplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
+                r
             }
         }
 
@@ -1945,13 +1970,16 @@ macro_rules! forward_iterator {
 
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>)
-            //@ req thread_token(currentThread) &*& [_](<slice::iter::RSplitNMut<'a, T, P>>.share(?k, currentThread, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(currentThread) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result);
-            //@ on_unwind_ens thread_token(currentThread) &*& [q]lifetime_token(k);
+            //@ req thread_token(?t) &*& [_](<slice::iter::RSplitNMut<'a, T, P>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+            //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<slice::iter::RSplitNMut<'a, T, P>>.size_hint_post(k, t, self, result));
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
-                //@ open slice::iter::RSplitNMut_share::<'a, T, P>()(k, currentThread, self);
+                //@ open slice::iter::RSplitNMut_share::<'a, T, P>()(k, t, self);
                 //@ let_lft 'k = k;
-                self.inner.size_hint/*@::<&'a mut [T], slice::iter::RSplitMut<'a, T, P>, 'k>@*/() //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a mut [T], slice::iter::RSplitMut<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                //@ close slice::iter::RSplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
+                //@ leak slice::iter::RSplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
+                r
             }
         }
 

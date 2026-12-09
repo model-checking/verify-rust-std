@@ -103,6 +103,8 @@ pub mod iter {
     use crate::num::NonZero;
     use crate::option::Option;
     use crate::result::Result;
+    //@ use std::{open_tuple_2_own, close_tuple_2_own};
+    //@ use std::option::{Option::None, Option::Some};
 
     #[stable(feature = "rust1", since = "1.0.0")]
     pub trait Iterator {
@@ -123,16 +125,10 @@ pub mod iter {
         }
 
         #[stable(feature = "rust1", since = "1.0.0")]
-        fn size_hint(&self) -> (usize, Option<usize>)
+        fn size_hint(&self) -> (usize, Option<usize>);
         //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
-        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<Self>.size_hint_post(k, t, self, result));
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
-        {
-            //@ close usize_own(t, 0);
-            //@ close <std::option::Option<usize>>.own(t, std::option::Option::None);
-            //@ close_tuple_2_own::<usize, std::option::Option<usize>>(t, std_tuple_2_::<usize, std::option::Option<usize>> { 0: 0, 1: std::option::Option::None });
-            (0, Option::None)
-        }
 
         #[stable(feature = "rust1", since = "1.0.0")]
         fn count(self) -> usize
@@ -334,18 +330,34 @@ pub mod iter {
     #[stable(feature = "rust1", since = "1.0.0")]
     pub trait ExactSizeIterator: Iterator + Sized {
         #[stable(feature = "rust1", since = "1.0.0")]
-        fn len(&self) -> usize {
-            let (lower, upper) = Iterator::size_hint(self);
-            match upper {
+        fn len(&self) -> usize
+        //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<Self>.size_hint_post(k, t, self, std_tuple_2_::<usize, std::option::Option<usize>> { 0: result, 1: std::option::Option::Some(result) }));
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+        {
+            let (lower, upper) = Iterator::size_hint(self); //~ignore_ref_creation
+            //@ std::open_tuple_2_own::<usize, std::option::Option<usize>>(t, std_tuple_2_::<usize, std::option::Option<usize>> { 0: lower, 1: upper });
+            //@ open usize_own(t, lower);
+            //@ open <std::option::Option<usize>>.own(t, upper);
+            /*@
+            {
+                match upper {
+                    Option::Some(u_g) => { open usize_own(t, u_g); }
+                    Option::None => {}
+                }
+            }
+            @*/
+            let res = match upper {
                 Option::Some(u) => {
                     if u == lower {
                         lower
                     } else {
-                        core::panicking::panic("ExactSizeIterator::len mismatch") //~allow_dead_code
+                        core::panicking::panic("ExactSizeIterator::len mismatch")
                     }
                 }
-                Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"), //~allow_dead_code
-            }
+                Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"),
+            };
+            res
         }
 
         #[unstable(feature = "exact_size_is_empty", issue = "none")]
@@ -469,6 +481,9 @@ pub mod slice {
         type Item = &'a [T];
         fn next(&mut self) -> Option<&'a [T]> {
             core::iter::Iterator::next(self)
+        }
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            core::iter::Iterator::size_hint(self)
         }
     }
 

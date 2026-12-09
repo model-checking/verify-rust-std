@@ -8,11 +8,24 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROOF_DIR="$(cd "$SCRIPT_DIR/../iter.rs" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 
+VF_CH18_HOME="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch18}"
+bash "$PROOF_DIR/verifast-patches/build.sh" "$VF_CH18_HOME"
+VERIFAST_BIN="$VF_CH18_HOME/bin/verifast"
+REFINEMENT_CHECKER_BIN="$VF_CH18_HOME/bin/refinement-checker"
+export PATH="$VF_CH18_HOME/bin:$PATH"
+export LD_LIBRARY_PATH="$VF_CH18_HOME/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+TOOLCHAIN="${VF_RUST_TOOLCHAIN:-nightly-2026-09-25}"
+export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
 if [ -z "${RUSTC:-}" ]; then
-  RUSTC="$(rustup which --toolchain nightly-2026-09-25 rustc 2>/dev/null || which rustc)"
+  RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc 2>/dev/null || which rustc)"
 fi
 HOST_TRIPLE="$("$RUSTC" -vV | sed -n 's/^host: //p')"
-SYSROOT_LIB="${SYSROOT_LIB:-$REPO_ROOT/library/target/vf_sysroot_iter/lib/rustlib/$HOST_TRIPLE/lib}"
+SYSROOT_DIR="${VF_SYSROOT_DIR:-$REPO_ROOT/library/target/vf_sysroot_iter}"
+SYSROOT_LIB="${SYSROOT_LIB:-$SYSROOT_DIR/lib/rustlib/$HOST_TRIPLE/lib}"
+if [ ! -f "$SYSROOT_LIB/libcore_noiter.rlib" ] || [ ! -f "$SYSROOT_LIB/libsafety.so" ]; then
+  bash "$PROOF_DIR/build-sysroot.sh"
+fi
 RUSTC_ARGS="--crate-type lib --edition=2024 --extern core=$SYSROOT_LIB/libcore_noiter.rlib --extern safety=$SYSROOT_LIB/libsafety.so -L dependency=$SYSROOT_LIB -Z force-unstable-if-unmarked -A warnings"
 
 TMPDIR="$(mktemp -d)"
@@ -51,9 +64,9 @@ PY
   local out="$work/out.log"
   local rc=0
   if [ "$tool" = "verifast" ]; then
-    (cd "$work" && verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$out" 2>&1) || rc=$?
+    (cd "$work" && "$VERIFAST_BIN" -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$out" 2>&1) || rc=$?
   else
-    (cd "$work" && refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$out" 2>&1) || rc=$?
+    (cd "$work" && "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$out" 2>&1) || rc=$?
   fi
 
   if [ "$rc" -ne 0 ]; then
@@ -67,7 +80,7 @@ PY
   fi
 }
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (15 mutants) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (17 mutants) ==="
 
 run_mutant "M01_iter_next_off_by_one" "verifast" "verified/slice/iter/macros.rs" '
 old = "                        self.ptr = ptr.add(1);\n                    }\n                    //@ close_points_to(self);"
@@ -160,18 +173,30 @@ assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '
 
-run_mutant "M14_split_next_non_eta_closure_rejected" "verifast" "verified/slice/iter.rs" '
-old = "match self.v.iter/*@::<T, \x27a>@*/().position/*@::<&\x27a T, ...>@*/"
-# Replace exact closure expression in Split::next
-old = "(|x| (self.pred)(x))"
-new = "(|x| !(self.pred)(x))"
-assert src.count(old) >= 1
+run_mutant "M14_split_next_closure_ub" "verifast" "verified/slice/iter.rs" '
+old = "            let r = (self.pred)(x); //~ignore_ref_creation"
+new = "            let r = unsafe { *core::ptr::null::<bool>() };"
+assert src.count(old) == 2
 src = src.replace(old, new, 1)
 '
 
 run_mutant "M15_iter_mut_as_slice_lifetime_escape" "verifast" "verified/slice/iter.rs" '
 old = "    pub fn as_slice(&self) -> &[T]\n    //@ req thread_token(?t) &*& [_](<slice::iter::IterMut<\x27a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);\n    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result));"
 new = "    pub fn as_slice(&self) -> &\x27a [T]\n    //@ req thread_token(?t) &*& [_](<slice::iter::IterMut<\x27a, T>>.share(?k, t, self)) &*& [?q]lifetime_token(k);\n    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(\x27a, t, result));"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M16_chunks_mut_size_hint_wrong_len" "verifast" "verified/slice/iter.rs" '
+old = "        close slice::iter::ChunksMut_size_hint_post::<\x27a, T>()(k, t, self, result);\n        leak slice::iter::ChunksMut_size_hint_post::<\x27a, T>()(k, t, self, result);\n    }\n    @*/\n    {\n        if self.v.is_empty() {\n            (0, Some(0))\n        } else {\n            let n = self.v.len().div_ceil(self.chunk_size);\n            (n, Some(n))\n        }\n    }"
+new = old.replace("(0, Some(0))", "(1, Some(1))")
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M17_generic_splitn_closure_null_deref_ub" "verifast" "verified/slice/iter.rs" '
+old = "                self.count\n            }, {\n                //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();"
+new = "                unsafe { *core::ptr::null::<usize>() }\n            }, {\n                //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '
@@ -210,15 +235,15 @@ src = src.replace(old, new, 1)
 '
 
 run_mutant "R05_closure_body_tamper" "refinement-checker" "verified/slice/iter.rs" '
-old = "(|x| (self.pred)(x))"
-new = "(|x| !(self.pred)(x))"
-assert src.count(old) >= 1
+old = "            let r = (self.pred)(x); //~ignore_ref_creation"
+new = "            let r = !(self.pred)(x); //~ignore_ref_creation"
+assert src.count(old) == 2
 src = src.replace(old, new, 1)
 '
 
 run_mutant "R06_map_or_body_tamper" "refinement-checker" "verified/slice/iter.rs" '
-old = "                    None => default,\n                    Some(upper) => cmp::min(this.count, upper),"
-new = "                    None => 0,\n                    Some(upper) => cmp::min(this.count, upper),"
+old = "Some(upper_opt.map_or/*@::<usize, usize, std_tuple_1_<&'\''k slice::iter::GenericSplitN<I>>>@*/(self.count, |upper|"
+new = "Some(upper_opt.map_or/*@::<usize, usize, std_tuple_1_<&'\''k slice::iter::GenericSplitN<I>>>@*/(0, |upper|"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '

@@ -18,6 +18,17 @@ use crate::ub_checks::Invariant;
 use crate::{cmp, fmt};
 
 //@ use std::option::{Option, Option::None, Option::Some};
+//@ use std::{open_tuple_2_own, close_tuple_2_own, Array_own, Array_share, Array_full_borrow_content};
+
+/*@
+pred<'a, T> <slice::iter::Iter<'a, T>>.size_hint_post(k, t, l, r) = true;
+pred<'a, T> <slice::iter::IterMut<'a, T>>.size_hint_post(k, t, l, r) = true;
+pred<I> <slice::iter::GenericSplitN<I>>.size_hint_post(k, t, l, r) = true;
+pred<'a, T, P> <slice::iter::SplitN<'a, T, P>>.size_hint_post(k, t, l, r) = true;
+pred<'a, T, P> <slice::iter::RSplitN<'a, T, P>>.size_hint_post(k, t, l, r) = true;
+pred<'a, T, P> <slice::iter::SplitNMut<'a, T, P>>.size_hint_post(k, t, l, r) = true;
+pred<'a, T, P> <slice::iter::RSplitNMut<'a, T, P>>.size_hint_post(k, t, l, r) = true;
+@*/
 
 /*@
 
@@ -1907,7 +1918,31 @@ where
         //@ std::slice::slice_share_inv::<'a, T>(t, v0);
         //@ let_lft 'k = k;
         //@ close_ref_mut_own::<'k, P>(t, &(*self).`pred`);
-        match self.v.iter/*@::<T, 'a>@*/().position/*@::<'a, T, &'k mut P, 'a>@*/(|x| (self.pred)(x)) {
+        //@ std::verifast::close_tuple_1_own::<&'k mut P>(t, std_tuple_1_::<&'k mut P> { 0: &(*self).`pred` });
+        match self.v.iter/*@::<T, 'a>@*/().position/*@::<'a, T, std_tuple_1_<&'k mut P>, 'a>@*/(|x| {
+            //@ assert [?q_cl]lifetime_token('cl_lft);
+            //@ open_full_borrow(q_cl/2, 'cl_lft, std_tuple_1__full_borrow_content::<&'cl_lft mut P>(_t, closure_env));
+            //@ open_full_borrow_content::<std_tuple_1_<&'cl_lft mut P>>(_t, closure_env);
+            //@ assert *closure_env |-> ?cl0;
+            //@ open_points_to(closure_env);
+            //@ std::verifast::open_tuple_1_own::<&'cl_lft mut P>(_t, cl0);
+            //@ std::verifast::open_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
+            //@ open_full_borrow(q_cl/2, 'cl_lft, <P>.full_borrow_content(_t, cl0.0));
+            //@ open_full_borrow_content::<P>(_t, cl0.0);
+            //@ close_ref_own::<'cl_lft, T>(x);
+            //@ std::verifast::close_tuple_1_own::<&'cl_lft T>(_t, std_tuple_1_::<&'cl_lft T> { 0: x });
+            let r = (self.pred)(x); //~ignore_ref_creation
+            //@ close_full_borrow_content::<P>(_t, cl0.0);
+            //@ close_full_borrow(<P>.full_borrow_content(_t, cl0.0));
+            //@ close_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
+            //@ std::verifast::close_tuple_1_own::<&'cl_lft mut P>(_t, cl0);
+            //@ close_points_to(closure_env);
+            //@ close_full_borrow_content::<std_tuple_1_<&'cl_lft mut P>>(_t, closure_env);
+            //@ close_full_borrow(std_tuple_1__full_borrow_content::<&'cl_lft mut P>(_t, closure_env));
+            //@ leak full_borrow('cl_lft, std_tuple_1__full_borrow_content::<&'cl_lft mut P>(_t, closure_env));
+            //@ open bool_own(_t, r);
+            r
+        }) {
             None => self.finish/*@::<'a, T, P, 'a>@*/(),
             Some(idx) => {
                 //@ std::ops::slice_index_range_RangeTo(idx, v0.len());
@@ -1974,7 +2009,31 @@ where
         //@ std::slice::slice_share_inv::<'a, T>(t, v0);
         //@ let_lft 'k = k;
         //@ close_ref_mut_own::<'k, P>(t, &(*self).`pred`);
-        match self.v.iter/*@::<T, 'a>@*/().rposition/*@::<'a, T, &'k mut P, 'a>@*/(|x| (self.pred)(x)) {
+        //@ std::verifast::close_tuple_1_own::<&'k mut P>(t, std_tuple_1_::<&'k mut P> { 0: &(*self).`pred` });
+        match self.v.iter/*@::<T, 'a>@*/().rposition/*@::<'a, T, std_tuple_1_<&'k mut P>, 'a>@*/(|x| {
+            //@ assert [?q_cl]lifetime_token('cl_lft);
+            //@ open_full_borrow(q_cl/2, 'cl_lft, std_tuple_1__full_borrow_content::<&'cl_lft mut P>(_t, closure_env));
+            //@ open_full_borrow_content::<std_tuple_1_<&'cl_lft mut P>>(_t, closure_env);
+            //@ assert *closure_env |-> ?cl0;
+            //@ open_points_to(closure_env);
+            //@ std::verifast::open_tuple_1_own::<&'cl_lft mut P>(_t, cl0);
+            //@ std::verifast::open_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
+            //@ open_full_borrow(q_cl/2, 'cl_lft, <P>.full_borrow_content(_t, cl0.0));
+            //@ open_full_borrow_content::<P>(_t, cl0.0);
+            //@ close_ref_own::<'cl_lft, T>(x);
+            //@ std::verifast::close_tuple_1_own::<&'cl_lft T>(_t, std_tuple_1_::<&'cl_lft T> { 0: x });
+            let r = (self.pred)(x); //~ignore_ref_creation
+            //@ close_full_borrow_content::<P>(_t, cl0.0);
+            //@ close_full_borrow(<P>.full_borrow_content(_t, cl0.0));
+            //@ close_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
+            //@ std::verifast::close_tuple_1_own::<&'cl_lft mut P>(_t, cl0);
+            //@ close_points_to(closure_env);
+            //@ close_full_borrow_content::<std_tuple_1_<&'cl_lft mut P>>(_t, closure_env);
+            //@ close_full_borrow(std_tuple_1__full_borrow_content::<&'cl_lft mut P>(_t, closure_env));
+            //@ leak full_borrow('cl_lft, std_tuple_1__full_borrow_content::<&'cl_lft mut P>(_t, closure_env));
+            //@ open bool_own(_t, r);
+            r
+        }) {
             None => self.finish/*@::<'a, T, P, 'a>@*/(),
             Some(idx) => {
                 //@ std::ops::slice_index_range_RangeTo(idx, v0.len());
@@ -3263,36 +3322,46 @@ impl<T, I: SplitIter<Item = T>> Iterator for GenericSplitN<I> {
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>)
-    //@ req thread_token(currentThread) &*& [_](<slice::iter::GenericSplitN<I>>.share(?k, currentThread, self)) &*& [?q]lifetime_token(k);
-    //@ ens thread_token(currentThread) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result);
-    //@ on_unwind_ens thread_token(currentThread) &*& [q]lifetime_token(k);
+    //@ req thread_token(?t) &*& [_](<slice::iter::GenericSplitN<I>>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& [_](<slice::iter::GenericSplitN<I>>.size_hint_post(k, t, self, result));
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
     {
-        //@ open slice::iter::GenericSplitN_share::<I>()(k, currentThread, self);
+        //@ open slice::iter::GenericSplitN_share::<I>()(k, t, self);
         //@ assert [_]exists::<usize>(?c);
         //@ let_lft 'k = k;
         let (lower, upper_opt) = self.iter.size_hint/*@::<I, 'k>@*/(); //~ignore_ref_creation
-        //@ open_tuple_2_own::<usize, std::option::Option<usize>>(currentThread, std_tuple_2_::<usize, std::option::Option<usize>> { 0: lower, 1: upper_opt });
-        //@ open usize_own(currentThread, lower);
-        //@ open <std::option::Option<usize>>.own(currentThread, upper_opt);
+        //@ std::open_tuple_2_own::<usize, std::option::Option<usize>>(t, std_tuple_2_::<usize, std::option::Option<usize>> { 0: lower, 1: upper_opt });
+        //@ open usize_own(t, lower);
         //@ open_frac_borrow(k, GenericSplitN_shared::<I>(self, c), q);
         //@ open [?f]GenericSplitN_shared::<I>(self, c)();
+        //@ close usize_own(t, c);
+        //@ close_ref_own::<'k, slice::iter::GenericSplitN<I>>(self);
+        //@ std::verifast::close_tuple_1_own::<&'k slice::iter::GenericSplitN<I>>(t, std_tuple_1_::<&'k slice::iter::GenericSplitN<I>> { 0: self });
         let r = (
             cmp::min(self.count, lower),
-            Some({
-                let default = self.count;
-                let this = &*self; //~ignore_ref_creation
-                match upper_opt {
-                    None => default,
-                    Some(upper) => cmp::min(this.count, upper),
-                }
-            }),
+            Some(upper_opt.map_or/*@::<usize, usize, std_tuple_1_<&'k slice::iter::GenericSplitN<I>>>@*/(self.count, |upper| cmp::min({ //~ignore_ref_creation
+                //@ assert <std_tuple_1_<&'cl_lft slice::iter::GenericSplitN<I>>>.own(_t, ?cl_env);
+                //@ std::verifast::open_tuple_1_own::<&'cl_lft slice::iter::GenericSplitN<I>>(_t, cl_env);
+                //@ std::verifast::open_ref_own::<'cl_lft, slice::iter::GenericSplitN<I>>(_t, cl_env.0);
+                //@ open slice::iter::GenericSplitN_share::<I>()('cl_lft, _t, cl_env.0);
+                //@ assert [_]exists::<usize>(?c_cl);
+                //@ assert [?q_cl]lifetime_token('cl_lft);
+                //@ open_frac_borrow('cl_lft, GenericSplitN_shared::<I>(cl_env.0, c_cl), q_cl);
+                //@ open [?f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();
+                self.count
+            }, {
+                //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();
+                //@ close_frac_borrow(f_cl, GenericSplitN_shared::<I>(cl_env.0, c_cl));
+                upper
+            }))), //~ignore_ref_creation
         );
         //@ close [f]GenericSplitN_shared::<I>(self, c)();
         //@ close_frac_borrow(f, GenericSplitN_shared::<I>(self, c));
-        //@ close usize_own(currentThread, r.0);
-        //@ match r.1 { Option::None => {} Option::Some(u) => { close usize_own(currentThread, u); } }
-        //@ close <std::option::Option<usize>>.own(currentThread, r.1);
-        //@ close_tuple_2_own::<usize, std::option::Option<usize>>(currentThread, r);
+        //@ close usize_own(t, r.0);
+        //@ close <std::option::Option<usize>>.own(t, r.1);
+        //@ std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, r);
+        //@ close slice::iter::GenericSplitN_size_hint_post::<I>()(k, t, self, r);
+        //@ leak slice::iter::GenericSplitN_size_hint_post::<I>()(k, t, self, r);
         r
     }
 }
@@ -4852,6 +4921,13 @@ pred<'a, T> <slice::iter::ChunksMut<'a, T>>.share(k, t, l) =
     [_]frac_borrow(k, ChunksMut_shared::<'a, T>(l, s)) &*&
     0 < s.chunk_size &*& 0 <= s.v.len() &*& s.v.len() <= usize::MAX;
 
+pred<'a, T> <slice::iter::ChunksMut<'a, T>>.size_hint_post(k, t, l, r) =
+    [_]exists::<slice::iter::ChunksMut<'a, T>>(?s) &*&
+    [_]frac_borrow(k, ChunksMut_shared::<'a, T>(l, s)) &*&
+    0 < s.chunk_size &*&
+    r.0 == (if s.v.len() == 0 { 0 } else { (s.v.len() - 1) / s.chunk_size + 1 }) &*&
+    r.1 == std::option::Option::Some(r.0);
+
 lem slice::iter::ChunksMut_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *slice::iter::ChunksMut<'a, T>)
     req type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& [_]slice::iter::ChunksMut_share::<'a, T>(k, t, l);
     ens type_interp::<T>() &*& [_]slice::iter::ChunksMut_share::<'a, T>(k1, t, l);
@@ -5044,18 +5120,19 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
     //@ on_unwind_ens false;
     /*@
     safety_proof {
-        open slice::iter::ChunksMut_share::<'a, T>()(?k, _t, self);
-        assert [?q_k]lifetime_token(k);
+        open slice::iter::ChunksMut_share::<'a, T>()(k, t, self);
         assert [_]exists::<slice::iter::ChunksMut<'a, T>>(?s);
-        open_frac_borrow(k, ChunksMut_shared::<'a, T>(self, s), q_k);
+        open_frac_borrow(k, ChunksMut_shared::<'a, T>(self, s), q);
         open [?f]ChunksMut_shared::<'a, T>(self, s)();
         let result = call();
         close [f]ChunksMut_shared::<'a, T>(self, s)();
         close_frac_borrow(f, ChunksMut_shared::<'a, T>(self, s));
-        close usize_own(_t, result.0);
-        close usize_own(_t, result.0);
-        close <std::option::Option<usize>>.own(_t, result.1);
-        close_tuple_2_own::<usize, std::option::Option<usize>>(_t, result);
+        close usize_own(t, result.0);
+        close usize_own(t, result.0);
+        close <std::option::Option<usize>>.own(t, result.1);
+        std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, result);
+        close slice::iter::ChunksMut_size_hint_post::<'a, T>()(k, t, self, result);
+        leak slice::iter::ChunksMut_size_hint_post::<'a, T>()(k, t, self, result);
     }
     @*/
     {
@@ -5261,26 +5338,35 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
         //@ close slice_ptr_valid::<T>(base, v.len());
         //@ let k_sr = begin_lifetime();
         //@ let self_ref = begin_shared_reborrow_init::<slice::iter::ChunksMut<'a, T>>(self, k_sr);
+        //@ let k_sh = begin_lifetime();
+        //@ open_points_to(self_ref);
+        //@ close [1/4]ChunksMut_shared::<'a, T>(self_ref, self0)();
+        //@ close scaledp(1/4, ChunksMut_shared::<'a, T>(self_ref, self0))();
+        //@ borrow(k_sh, scaledp(1/4, ChunksMut_shared::<'a, T>(self_ref, self0)));
+        //@ full_borrow_into_frac(k_sh, scaledp(1/4, ChunksMut_shared::<'a, T>(self_ref, self0)));
+        //@ frac_borrow_implies_scaled(k_sh, 1/4, ChunksMut_shared::<'a, T>(self_ref, self0));
+        //@ close exists::<slice::iter::ChunksMut<'a, T>>(self0);
+        //@ leak exists::<slice::iter::ChunksMut<'a, T>>(self0);
+        //@ close slice::iter::ChunksMut_share::<'a, T>()(k_sh, t, self_ref);
+        //@ leak slice::iter::ChunksMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::ChunksMut<'a, T>>(self_ref)();
-        let self_r: &Self = &*self;
+        let len = self.len();
         //@ close [q_ri]ref_initialized_::<slice::iter::ChunksMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
-        //@ open_points_to(self_ref);
-        let (lower, upper) = self_r.size_hint/*@::<'a, T, 'a>@*/();
+        //@ open slice::iter::ChunksMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
+        //@ assert [_]exists::<slice::iter::ChunksMut<'a, T>>(?s_sh);
+        //@ open_frac_borrow(k_sh, ChunksMut_shared::<'a, T>(self_ref, s_sh), 1/2);
+        //@ open [?f_sh]ChunksMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close [f_sh]ChunksMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close_frac_borrow(f_sh, ChunksMut_shared::<'a, T>(self_ref, s_sh));
+        //@ end_lifetime(k_sh);
+        //@ borrow_end(k_sh, scaledp(1/4, ChunksMut_shared::<'a, T>(self_ref, self0)));
+        //@ open scaledp(1/4, ChunksMut_shared::<'a, T>(self_ref, self0))();
+        //@ open [1/4]ChunksMut_shared::<'a, T>(self_ref, self0)();
         //@ close_points_to(self_ref, 1/2);
         //@ end_shared_reborrow::<slice::iter::ChunksMut<'a, T>>(self, self_ref, k_sr);
         //@ open_points_to(self);
-        let len = match upper {
-            Option::Some(u) => {
-                if u == lower {
-                    lower
-                } else {
-                    core::panicking::panic("ExactSizeIterator::len mismatch") //~allow_dead_code
-                }
-            }
-            Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"), //~allow_dead_code
-        };
         if n < len {
             //@ let q = lifetime_token_trade(flft, 1, 'a);
             //@ open slice_ptr_valid::<T>(base, v.len());
@@ -5659,6 +5745,13 @@ pred<'a, T> <slice::iter::ChunksExactMut<'a, T>>.share(k, t, l) =
     [_]frac_borrow(k, ChunksExactMut_shared::<'a, T>(l, s)) &*&
     0 < s.chunk_size &*& 0 <= s.v.len() &*& s.v.len() <= usize::MAX;
 
+pred<'a, T> <slice::iter::ChunksExactMut<'a, T>>.size_hint_post(k, t, l, r) =
+    [_]exists::<slice::iter::ChunksExactMut<'a, T>>(?s) &*&
+    [_]frac_borrow(k, ChunksExactMut_shared::<'a, T>(l, s)) &*&
+    0 < s.chunk_size &*&
+    r.0 == s.v.len() / s.chunk_size &*&
+    r.1 == std::option::Option::Some(r.0);
+
 lem slice::iter::ChunksExactMut_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *slice::iter::ChunksExactMut<'a, T>)
     req type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& [_]slice::iter::ChunksExactMut_share::<'a, T>(k, t, l);
     ens type_interp::<T>() &*& [_]slice::iter::ChunksExactMut_share::<'a, T>(k1, t, l);
@@ -5897,18 +5990,19 @@ impl<'a, T> Iterator for ChunksExactMut<'a, T> {
     //@ on_unwind_ens false;
     /*@
     safety_proof {
-        open slice::iter::ChunksExactMut_share::<'a, T>()(?k, _t, self);
-        assert [?q_k]lifetime_token(k);
+        open slice::iter::ChunksExactMut_share::<'a, T>()(k, t, self);
         assert [_]exists::<slice::iter::ChunksExactMut<'a, T>>(?s);
-        open_frac_borrow(k, ChunksExactMut_shared::<'a, T>(self, s), q_k);
+        open_frac_borrow(k, ChunksExactMut_shared::<'a, T>(self, s), q);
         open [?f]ChunksExactMut_shared::<'a, T>(self, s)();
         let result = call();
         close [f]ChunksExactMut_shared::<'a, T>(self, s)();
         close_frac_borrow(f, ChunksExactMut_shared::<'a, T>(self, s));
-        close usize_own(_t, result.0);
-        close usize_own(_t, result.0);
-        close <std::option::Option<usize>>.own(_t, result.1);
-        close_tuple_2_own::<usize, std::option::Option<usize>>(_t, result);
+        close usize_own(t, result.0);
+        close usize_own(t, result.0);
+        close <std::option::Option<usize>>.own(t, result.1);
+        std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, result);
+        close slice::iter::ChunksExactMut_size_hint_post::<'a, T>()(k, t, self, result);
+        leak slice::iter::ChunksExactMut_size_hint_post::<'a, T>()(k, t, self, result);
     }
     @*/
     {
@@ -6076,26 +6170,35 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
         //@ close slice_ptr_valid::<T>(base, v.len());
         //@ let k_sr = begin_lifetime();
         //@ let self_ref = begin_shared_reborrow_init::<slice::iter::ChunksExactMut<'a, T>>(self, k_sr);
+        //@ let k_sh = begin_lifetime();
+        //@ open_points_to(self_ref);
+        //@ close [1/4]ChunksExactMut_shared::<'a, T>(self_ref, self0)();
+        //@ close scaledp(1/4, ChunksExactMut_shared::<'a, T>(self_ref, self0))();
+        //@ borrow(k_sh, scaledp(1/4, ChunksExactMut_shared::<'a, T>(self_ref, self0)));
+        //@ full_borrow_into_frac(k_sh, scaledp(1/4, ChunksExactMut_shared::<'a, T>(self_ref, self0)));
+        //@ frac_borrow_implies_scaled(k_sh, 1/4, ChunksExactMut_shared::<'a, T>(self_ref, self0));
+        //@ close exists::<slice::iter::ChunksExactMut<'a, T>>(self0);
+        //@ leak exists::<slice::iter::ChunksExactMut<'a, T>>(self0);
+        //@ close slice::iter::ChunksExactMut_share::<'a, T>()(k_sh, t, self_ref);
+        //@ leak slice::iter::ChunksExactMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::ChunksExactMut<'a, T>>(self_ref)();
-        let self_r: &Self = &*self;
+        let len = self.len();
         //@ close [q_ri]ref_initialized_::<slice::iter::ChunksExactMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
-        //@ open_points_to(self_ref);
-        let (lower, upper) = self_r.size_hint/*@::<'a, T, 'a>@*/();
+        //@ open slice::iter::ChunksExactMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
+        //@ assert [_]exists::<slice::iter::ChunksExactMut<'a, T>>(?s_sh);
+        //@ open_frac_borrow(k_sh, ChunksExactMut_shared::<'a, T>(self_ref, s_sh), 1/2);
+        //@ open [?f_sh]ChunksExactMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close [f_sh]ChunksExactMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close_frac_borrow(f_sh, ChunksExactMut_shared::<'a, T>(self_ref, s_sh));
+        //@ end_lifetime(k_sh);
+        //@ borrow_end(k_sh, scaledp(1/4, ChunksExactMut_shared::<'a, T>(self_ref, self0)));
+        //@ open scaledp(1/4, ChunksExactMut_shared::<'a, T>(self_ref, self0))();
+        //@ open [1/4]ChunksExactMut_shared::<'a, T>(self_ref, self0)();
         //@ close_points_to(self_ref, 1/2);
         //@ end_shared_reborrow::<slice::iter::ChunksExactMut<'a, T>>(self, self_ref, k_sr);
         //@ open_points_to(self);
-        let len = match upper {
-            Option::Some(u) => {
-                if u == lower {
-                    lower
-                } else {
-                    core::panicking::panic("ExactSizeIterator::len mismatch") //~allow_dead_code
-                }
-            }
-            Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"), //~allow_dead_code
-        };
         if n < len {
             //@ let q = lifetime_token_trade(flft, 1, 'a);
             //@ open slice_ptr_valid::<T>(base, v.len());
@@ -6753,6 +6856,13 @@ pred<'a, T> <slice::iter::RChunksMut<'a, T>>.share(k, t, l) =
     [_]frac_borrow(k, RChunksMut_shared::<'a, T>(l, s)) &*&
     0 < s.chunk_size &*& 0 <= s.v.len() &*& s.v.len() <= usize::MAX;
 
+pred<'a, T> <slice::iter::RChunksMut<'a, T>>.size_hint_post(k, t, l, r) =
+    [_]exists::<slice::iter::RChunksMut<'a, T>>(?s) &*&
+    [_]frac_borrow(k, RChunksMut_shared::<'a, T>(l, s)) &*&
+    0 < s.chunk_size &*&
+    r.0 == (if s.v.len() == 0 { 0 } else { (s.v.len() - 1) / s.chunk_size + 1 }) &*&
+    r.1 == std::option::Option::Some(r.0);
+
 lem slice::iter::RChunksMut_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *slice::iter::RChunksMut<'a, T>)
     req type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& [_]slice::iter::RChunksMut_share::<'a, T>(k, t, l);
     ens type_interp::<T>() &*& [_]slice::iter::RChunksMut_share::<'a, T>(k1, t, l);
@@ -6948,18 +7058,19 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
     //@ on_unwind_ens false;
     /*@
     safety_proof {
-        open slice::iter::RChunksMut_share::<'a, T>()(?k, _t, self);
-        assert [?q_k]lifetime_token(k);
+        open slice::iter::RChunksMut_share::<'a, T>()(k, t, self);
         assert [_]exists::<slice::iter::RChunksMut<'a, T>>(?s);
-        open_frac_borrow(k, RChunksMut_shared::<'a, T>(self, s), q_k);
+        open_frac_borrow(k, RChunksMut_shared::<'a, T>(self, s), q);
         open [?f]RChunksMut_shared::<'a, T>(self, s)();
         let result = call();
         close [f]RChunksMut_shared::<'a, T>(self, s)();
         close_frac_borrow(f, RChunksMut_shared::<'a, T>(self, s));
-        close usize_own(_t, result.0);
-        close usize_own(_t, result.0);
-        close <std::option::Option<usize>>.own(_t, result.1);
-        close_tuple_2_own::<usize, std::option::Option<usize>>(_t, result);
+        close usize_own(t, result.0);
+        close usize_own(t, result.0);
+        close <std::option::Option<usize>>.own(t, result.1);
+        std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, result);
+        close slice::iter::RChunksMut_size_hint_post::<'a, T>()(k, t, self, result);
+        leak slice::iter::RChunksMut_size_hint_post::<'a, T>()(k, t, self, result);
     }
     @*/
     {
@@ -7184,26 +7295,35 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
         //@ close slice_ptr_valid::<T>(base, v.len());
         //@ let k_sr = begin_lifetime();
         //@ let self_ref = begin_shared_reborrow_init::<slice::iter::RChunksMut<'a, T>>(self, k_sr);
+        //@ let k_sh = begin_lifetime();
+        //@ open_points_to(self_ref);
+        //@ close [1/4]RChunksMut_shared::<'a, T>(self_ref, self0)();
+        //@ close scaledp(1/4, RChunksMut_shared::<'a, T>(self_ref, self0))();
+        //@ borrow(k_sh, scaledp(1/4, RChunksMut_shared::<'a, T>(self_ref, self0)));
+        //@ full_borrow_into_frac(k_sh, scaledp(1/4, RChunksMut_shared::<'a, T>(self_ref, self0)));
+        //@ frac_borrow_implies_scaled(k_sh, 1/4, RChunksMut_shared::<'a, T>(self_ref, self0));
+        //@ close exists::<slice::iter::RChunksMut<'a, T>>(self0);
+        //@ leak exists::<slice::iter::RChunksMut<'a, T>>(self0);
+        //@ close slice::iter::RChunksMut_share::<'a, T>()(k_sh, t, self_ref);
+        //@ leak slice::iter::RChunksMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::RChunksMut<'a, T>>(self_ref)();
-        let self_r: &Self = &*self;
+        let len = self.len();
         //@ close [q_ri]ref_initialized_::<slice::iter::RChunksMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
-        //@ open_points_to(self_ref);
-        let (lower, upper) = self_r.size_hint/*@::<'a, T, 'a>@*/();
+        //@ open slice::iter::RChunksMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
+        //@ assert [_]exists::<slice::iter::RChunksMut<'a, T>>(?s_sh);
+        //@ open_frac_borrow(k_sh, RChunksMut_shared::<'a, T>(self_ref, s_sh), 1/2);
+        //@ open [?f_sh]RChunksMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close [f_sh]RChunksMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close_frac_borrow(f_sh, RChunksMut_shared::<'a, T>(self_ref, s_sh));
+        //@ end_lifetime(k_sh);
+        //@ borrow_end(k_sh, scaledp(1/4, RChunksMut_shared::<'a, T>(self_ref, self0)));
+        //@ open scaledp(1/4, RChunksMut_shared::<'a, T>(self_ref, self0))();
+        //@ open [1/4]RChunksMut_shared::<'a, T>(self_ref, self0)();
         //@ close_points_to(self_ref, 1/2);
         //@ end_shared_reborrow::<slice::iter::RChunksMut<'a, T>>(self, self_ref, k_sr);
         //@ open_points_to(self);
-        let len = match upper {
-            Option::Some(u) => {
-                if u == lower {
-                    lower
-                } else {
-                    core::panicking::panic("ExactSizeIterator::len mismatch") //~allow_dead_code
-                }
-            }
-            Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"), //~allow_dead_code
-        };
         if n < len {
             //@ let q = lifetime_token_trade(flft, 1, 'a);
             //@ open slice_ptr_valid::<T>(base, v.len());
@@ -7587,6 +7707,13 @@ pred<'a, T> <slice::iter::RChunksExactMut<'a, T>>.share(k, t, l) =
     [_]frac_borrow(k, RChunksExactMut_shared::<'a, T>(l, s)) &*&
     0 < s.chunk_size &*& 0 <= s.v.len() &*& s.v.len() <= usize::MAX;
 
+pred<'a, T> <slice::iter::RChunksExactMut<'a, T>>.size_hint_post(k, t, l, r) =
+    [_]exists::<slice::iter::RChunksExactMut<'a, T>>(?s) &*&
+    [_]frac_borrow(k, RChunksExactMut_shared::<'a, T>(l, s)) &*&
+    0 < s.chunk_size &*&
+    r.0 == s.v.len() / s.chunk_size &*&
+    r.1 == std::option::Option::Some(r.0);
+
 lem slice::iter::RChunksExactMut_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *slice::iter::RChunksExactMut<'a, T>)
     req type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& [_]slice::iter::RChunksExactMut_share::<'a, T>(k, t, l);
     ens type_interp::<T>() &*& [_]slice::iter::RChunksExactMut_share::<'a, T>(k1, t, l);
@@ -7817,18 +7944,19 @@ impl<'a, T> Iterator for RChunksExactMut<'a, T> {
     //@ on_unwind_ens false;
     /*@
     safety_proof {
-        open slice::iter::RChunksExactMut_share::<'a, T>()(?k, _t, self);
-        assert [?q_k]lifetime_token(k);
+        open slice::iter::RChunksExactMut_share::<'a, T>()(k, t, self);
         assert [_]exists::<slice::iter::RChunksExactMut<'a, T>>(?s);
-        open_frac_borrow(k, RChunksExactMut_shared::<'a, T>(self, s), q_k);
+        open_frac_borrow(k, RChunksExactMut_shared::<'a, T>(self, s), q);
         open [?f]RChunksExactMut_shared::<'a, T>(self, s)();
         let result = call();
         close [f]RChunksExactMut_shared::<'a, T>(self, s)();
         close_frac_borrow(f, RChunksExactMut_shared::<'a, T>(self, s));
-        close usize_own(_t, result.0);
-        close usize_own(_t, result.0);
-        close <std::option::Option<usize>>.own(_t, result.1);
-        close_tuple_2_own::<usize, std::option::Option<usize>>(_t, result);
+        close usize_own(t, result.0);
+        close usize_own(t, result.0);
+        close <std::option::Option<usize>>.own(t, result.1);
+        std::close_tuple_2_own::<usize, std::option::Option<usize>>(t, result);
+        close slice::iter::RChunksExactMut_size_hint_post::<'a, T>()(k, t, self, result);
+        leak slice::iter::RChunksExactMut_size_hint_post::<'a, T>()(k, t, self, result);
     }
     @*/
     {
@@ -8000,26 +8128,35 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
         //@ close slice_ptr_valid::<T>(base, v.len());
         //@ let k_sr = begin_lifetime();
         //@ let self_ref = begin_shared_reborrow_init::<slice::iter::RChunksExactMut<'a, T>>(self, k_sr);
+        //@ let k_sh = begin_lifetime();
+        //@ open_points_to(self_ref);
+        //@ close [1/4]RChunksExactMut_shared::<'a, T>(self_ref, self0)();
+        //@ close scaledp(1/4, RChunksExactMut_shared::<'a, T>(self_ref, self0))();
+        //@ borrow(k_sh, scaledp(1/4, RChunksExactMut_shared::<'a, T>(self_ref, self0)));
+        //@ full_borrow_into_frac(k_sh, scaledp(1/4, RChunksExactMut_shared::<'a, T>(self_ref, self0)));
+        //@ frac_borrow_implies_scaled(k_sh, 1/4, RChunksExactMut_shared::<'a, T>(self_ref, self0));
+        //@ close exists::<slice::iter::RChunksExactMut<'a, T>>(self0);
+        //@ leak exists::<slice::iter::RChunksExactMut<'a, T>>(self0);
+        //@ close slice::iter::RChunksExactMut_share::<'a, T>()(k_sh, t, self_ref);
+        //@ leak slice::iter::RChunksExactMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::RChunksExactMut<'a, T>>(self_ref)();
-        let self_r: &Self = &*self;
+        let len = self.len();
         //@ close [q_ri]ref_initialized_::<slice::iter::RChunksExactMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
-        //@ open_points_to(self_ref);
-        let (lower, upper) = self_r.size_hint/*@::<'a, T, 'a>@*/();
+        //@ open slice::iter::RChunksExactMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
+        //@ assert [_]exists::<slice::iter::RChunksExactMut<'a, T>>(?s_sh);
+        //@ open_frac_borrow(k_sh, RChunksExactMut_shared::<'a, T>(self_ref, s_sh), 1/2);
+        //@ open [?f_sh]RChunksExactMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close [f_sh]RChunksExactMut_shared::<'a, T>(self_ref, s_sh)();
+        //@ close_frac_borrow(f_sh, RChunksExactMut_shared::<'a, T>(self_ref, s_sh));
+        //@ end_lifetime(k_sh);
+        //@ borrow_end(k_sh, scaledp(1/4, RChunksExactMut_shared::<'a, T>(self_ref, self0)));
+        //@ open scaledp(1/4, RChunksExactMut_shared::<'a, T>(self_ref, self0))();
+        //@ open [1/4]RChunksExactMut_shared::<'a, T>(self_ref, self0)();
         //@ close_points_to(self_ref, 1/2);
         //@ end_shared_reborrow::<slice::iter::RChunksExactMut<'a, T>>(self, self_ref, k_sr);
         //@ open_points_to(self);
-        let len = match upper {
-            Option::Some(u) => {
-                if u == lower {
-                    lower
-                } else {
-                    core::panicking::panic("ExactSizeIterator::len mismatch") //~allow_dead_code
-                }
-            }
-            Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"), //~allow_dead_code
-        };
         if n < len {
             //@ let q = lifetime_token_trade(flft, 1, 'a);
             //@ open slice_ptr_valid::<T>(base, v.len());

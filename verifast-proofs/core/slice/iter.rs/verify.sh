@@ -25,18 +25,26 @@ fi
 echo "OK: original/slice/iter.rs and original/slice/iter/macros.rs are byte-identical to library/core/src/slice/."
 
 echo "=== 2. Checking zero forbidden directives / zero assume(...) in verified/ ==="
-if grep -rnE 'assume_correct|__VeriFast_wrapper' verified/; then
-  echo "ERROR: Forbidden directive (assume_correct or __VeriFast_wrapper) found in verified/!" >&2
+if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]' verified/; then
+  echo "ERROR: Forbidden directive (assume_correct, __VeriFast_wrapper, or #[verifast::trusted]) found in verified/!" >&2
   exit 1
 fi
 if grep -rn '\bassume(' verified/ | grep -v 'kani::assume('; then
   echo "ERROR: VeriFast assume(...) found in verified/!" >&2
   exit 1
 fi
-echo "OK: Zero assume_correct, zero __VeriFast_wrapper, zero VeriFast assume(...) in verified/."
+echo "OK: Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero VeriFast assume(...) in verified/."
 
-echo "=== 3. Ensuring sysroot (libcore_noiter.rlib + libsafety.so) ==="
+echo "=== 3. Ensuring patched VeriFast 26.10 toolchain and sysroot ==="
+VF_CH18_HOME="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch18}"
+bash "$SCRIPT_DIR/verifast-patches/build.sh" "$VF_CH18_HOME"
+VERIFAST_BIN="$VF_CH18_HOME/bin/verifast"
+REFINEMENT_CHECKER_BIN="$VF_CH18_HOME/bin/refinement-checker"
+export PATH="$VF_CH18_HOME/bin:$PATH"
+export LD_LIBRARY_PATH="$VF_CH18_HOME/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 TOOLCHAIN="${VF_RUST_TOOLCHAIN:-nightly-2026-09-25}"
+export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
 RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc)"
 HOST_TRIPLE="$("$RUSTC" -vV | sed -n 's/^host: //p')"
 SYSROOT_DIR="${VF_SYSROOT_DIR:-$REPO_ROOT/library/target/vf_sysroot_iter}"
@@ -51,7 +59,7 @@ trap 'rm -f "$TMPLOG"' EXIT
 for DBG in on off; do
   RUSTC_ARGS="$BASE_RUSTC_ARGS -C debug-assertions=$DBG"
   echo "=== 4. Running VeriFast (WITHOUT -allow_assume, -C debug-assertions=$DBG) ==="
-  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$TMPLOG" 2>&1 || {
+  "$VERIFAST_BIN" -verbose 1 -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$TMPLOG" 2>&1 || {
     if grep -q "error:" "$TMPLOG"; then
       grep -n -C 4 "error:" "$TMPLOG" | head -n 40 >&2
     else
@@ -178,7 +186,7 @@ PY
   fi
 
   echo "=== 6. Running refinement-checker (-C debug-assertions=$DBG) ==="
-  refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
+  "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
 done
 
 echo "=== CHALLENGE 18 VERIFICATION PASSED 100% (debug-assertions=on AND off) ==="
