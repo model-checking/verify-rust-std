@@ -1,0 +1,265 @@
+diff --git a/src/refinement_checker/main.ml b/src/refinement_checker/main.ml
+index 296680a..a75cbc1 100644
+--- a/src/refinement_checker/main.ml
++++ b/src/refinement_checker/main.ml
+@@ -115,6 +115,7 @@ let closure_parent_def_path def_path =
+ let rec bodies_are_identical def_path body0 body1 =
+   body0.def_kind = body1.def_kind &&
+   if body0.def_kind = Closure then
++    load_span_snippet (decode_body_span body0) = load_span_snippet (decode_body_span body1) &&
+     let parent_def_path = closure_parent_def_path def_path in
+     match List.assoc_opt parent_def_path original_bodies, List.assoc_opt parent_def_path verified_bodies with
+     | Some parent_body0, Some parent_body1 ->
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+index 77c3c28..a3a5fb5 100644
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -105,6 +105,7 @@ type literal_const_expr =
+ and const_expr =
+   ParamConstExpr of string
+ | LiteralConstExpr of literal_const_expr
++| BranchConstExpr of ty * const_expr list (* An ADT, tuple or array value, such as an enum variant *)
+ and ty =
+   Bool
+ | Int of int_width
+@@ -123,6 +124,7 @@ and ty =
+ | Str
+ | Array of ty * const_expr
+ | Slice of ty
++| Alias of string * gen_arg list
+ | Dyn of string (* trait def id *) (* `dyn T` *)
+ and gen_arg =
+   Lifetime of region
+@@ -145,9 +147,10 @@ let string_of_literal_const_expr = function
+ | USizeValue (size, i) -> Printf.sprintf "USizeValue %d %s" size (Stdint.Uint64.to_string i)
+ | CharValue i -> Printf.sprintf "CharValue %s" (Stdint.Uint32.to_string i)
+ 
+-let string_of_const_expr = function
++let rec string_of_const_expr = function
+   ParamConstExpr param -> Printf.sprintf "ParamConstExpr %s" param
+ | LiteralConstExpr literal -> string_of_literal_const_expr literal
++| BranchConstExpr (_, elems) -> Printf.sprintf "BranchConstExpr [%s]" (String.concat "; " (List.map string_of_const_expr elems))
+ 
+ let rec string_of_ty = function
+   Bool -> "Bool"
+@@ -168,6 +171,7 @@ let rec string_of_ty = function
+ | Str -> "Str"
+ | Array (ty, size) -> Printf.sprintf "Array %s %s" (string_of_ty ty) (string_of_const_expr size)
+ | Slice ty -> Printf.sprintf "Slice %s" (string_of_ty ty)
++| Alias (id, args) -> Printf.sprintf "Alias %s [%s]" id (String.concat "; " (List.map string_of_gen_arg args))
+ | Dyn trait_def_id -> Printf.sprintf "Dyn %s" trait_def_id
+ and string_of_gen_arg = function
+   Lifetime region -> Printf.sprintf "Lifetime %s" (string_of_region region)
+@@ -271,7 +275,7 @@ let rec decode_ty (genv: generic_env) (ty_cpn: Vf_mir_decoder.ty) =
+   | CoroutineWitness -> failwith "TODO: CoroutineWitness"
+   | Never -> Never
+   | Tuple tys -> Tuple (List.map (decode_ty genv) tys)
+-  | Alias _ -> failwith "TODO: Alias"
++  | Alias alias_ty -> Alias (alias_ty.def_id, List.map (decode_gen_arg genv) alias_ty.args)
+   | Param param -> (try List.assoc param genv.types with Not_found -> failwith ("No such type parameter: " ^ param))
+   | Bound -> failwith "TODO: Bound"
+   | Placeholder -> failwith "TODO: Placeholder"
+@@ -297,7 +301,7 @@ and decode_const_expr genv const_cpn =
+     let valtree = value_cpn.val_tree in
+     match valtree with
+       Leaf scalar_int_cpn -> LiteralConstExpr (decode_scalar_int ty scalar_int_cpn)
+-    | Branch _ -> failwith "Branch not supported"
++    | Branch elems -> BranchConstExpr (ty, List.map (decode_const_expr genv) elems)
+ 
+ type call_path = basic_block_path option
+ and basic_block_path = {bb_caller: basic_block_path option; bb_index: int}
+@@ -321,12 +325,13 @@ type term =
+ | FnDef of string * gen_arg list
+ | ScalarInt of literal_const_expr
+ | StaticPtr of string
+-| ConstPtr of string (* The bytes the constant pointer points to *)
++| ConstPtr of bool * bool * Stdint.Uint64.t * string (* immutable, shared_ref, offset, bytes *)
+ | SliceConstant of ty * string
+ | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
+ | FieldTerm of term * int
+ | UnevaluatedConstTerm of string * gen_arg list
+ | RepeatTerm of term * const_expr
++| TyConstTerm of const_expr (* A typesystem constant used as an operand, e.g. a const generic parameter `N` *)
+ 
+ let rec string_of_term = function
+   Symbol id -> Printf.sprintf "Symbol %d" id
+@@ -335,13 +340,14 @@ let rec string_of_term = function
+ | EnumValue (variant, ts) -> Printf.sprintf "EnumValue %s %s" variant (string_of_terms ts)
+ | FnDef (fn, genArgs) -> Printf.sprintf "FnDef %s [%s]" fn (String.concat "; " (List.map string_of_gen_arg genArgs))
+ | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
+-| ConstPtr bytes -> Printf.sprintf "ConstPtr %s" bytes
++| ConstPtr (imm, shr, off, bytes) -> Printf.sprintf "ConstPtr (%b, %b, %s, %s)" imm shr (Stdint.Uint64.to_string off) bytes
+ | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+ | Closure ts -> Printf.sprintf "Closure %s" (string_of_terms ts)
+ | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
+ | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
+ | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
+ | RepeatTerm (term, count) -> Printf.sprintf "RepeatTerm %s %s" (string_of_term term) (string_of_const_expr count)
++| TyConstTerm c -> Printf.sprintf "TyConstTerm %s" (string_of_const_expr c)
+ and string_of_terms ts =
+   Printf.sprintf "[%s]" (String.concat "; " (List.map string_of_term ts))
+ 
+@@ -362,7 +368,10 @@ let string_of_local_var_state = function
+ 
+ let eval_mir_const genv mir_const_cpn =
+   match mir_const_cpn with
+-    Ty mir_ty_const_cpn -> failwith "Using typesystem constant expressions as MIR constant operands is not yet supported"
++    Ty mir_ty_const_cpn ->
++    (* A const generic parameter used as a value, or another typesystem constant; const
++       parameters are mapped through the generics environment, so both bodies see the same term. *)
++    TyConstTerm (decode_const_expr genv mir_ty_const_cpn.const)
+   | Val mir_val_const_cpn ->
+     let ty = decode_ty genv mir_val_const_cpn.ty in
+     let mir_const_value_cpn = mir_val_const_cpn.const_value in
+@@ -371,14 +380,14 @@ let eval_mir_const genv mir_const_cpn =
+       begin match scalar_cpn with
+         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
+       | Ptr {provenance; offset} ->
+-        assert (offset = Stdint.Uint64.zero);
+-        assert (provenance.immutable);
+-        assert (provenance.shared_ref);
+         match provenance.alloc with
+           Function -> failwith "TODO: GlobalAlloc::Function"
+         | VTable -> failwith "TODO: GlobalAlloc::VTable"
+-        | Static def_id -> StaticPtr def_id
+-        | Memory alloc -> ConstPtr alloc.bytes
++        | Static def_id ->
++          assert (offset = Stdint.Uint64.zero);
++          StaticPtr def_id
++        | Memory alloc ->
++          ConstPtr (provenance.immutable, provenance.shared_ref, offset, alloc.bytes)
+         | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
+       end
+     | ZeroSized ->
+@@ -1750,7 +1759,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+         }
+       } ->
+       cont (Tuple [])
+-    | Constant constant -> fallback "Constants"
++    | Constant {const} -> cont (eval_mir_const i_bb#genv const)
+   in
+   let rec eval_operands operands fallback cont =
+     match operands with
+@@ -1951,9 +1960,11 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
+       | Address a1, Address a2 when values_equal env0 env1 a1 a2 -> true
+       | _ -> false
+       end
++  | Tuple ts0, Tuple ts1 ->
++      List.length ts0 = List.length ts1 && List.for_all2 (values_equal env0 env1) ts0 ts1
+   | _, _ -> v0 = v1
+ 
+-let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_elem) =
++let check_place_element_refines_place_element (env0: env) caller0 (env1: env) caller1 (elem0: place_elem) (elem1: place_elem) =
+   match elem0, elem1 with
+   | Deref, Deref -> ()
+   | Field field0, Field field1 ->
+@@ -1961,7 +1972,13 @@ let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_
+       let fieldIndex1 = field1.index in
+       if fieldIndex0 <> fieldIndex1 then failwith "Field indices do not match"
+   | BoxAsNonNull _, BoxAsNonNull _ -> ()
+-  | Index, Index -> failwith "PlaceElement::Index not supported"
++  | Index idx0, Index idx1 ->
++      let p0 = {lv_caller=caller0; lv_name=idx0.local.name} in
++      let p1 = {lv_caller=caller1; lv_name=idx1.local.name} in
++      begin match List.assoc_opt p0 env0, List.assoc_opt p1 env1 with
++        Some (Value v0), Some (Value v1) when values_equal env0 env1 v0 v1 -> ()
++      | _ -> failwith "Index place elements do not match"
++      end
+   | ConstantIndex, ConstantIndex -> failwith "PlaceElement::ConstantIndex not supported"
+   | Subslice, Subslice -> failwith "PlaceElement::Subslice not supported"
+   | Downcast variant_idx0, Downcast variant_idx1 ->
+@@ -1990,7 +2007,7 @@ let check_place_refines_place (env0: env) caller0 place0 (env1: env) caller1 pla
+   let placeProjection1 = place1.projection in
+   if List.length placeProjection0 <> List.length placeProjection1 then
+     failwith "The two place expressions have a different number of projection elements";
+-  List.iter2 check_place_element_refines_place_element placeProjection0 placeProjection1;
++  List.iter2 (check_place_element_refines_place_element env0 caller0 env1 caller1) placeProjection0 placeProjection1;
+   match placeLocalState0, placeLocalState1 with
+     Some (Address a1), Some (Address a2) ->
+       if not (values_equal env0 env1 a1 a2) then failwith "The addresses of the two places are not equal";
+@@ -2257,6 +2274,16 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
+       let generic_args0 = trait_clause0.args in
+       let generic_args1 = trait_clause1.args in
+       if List.map (decode_gen_arg genv0) generic_args0 <> List.map (decode_gen_arg genv1) generic_args1 then failwith "The two trait clauses have different generic arguments"
++  | ConstArgHasType const_arg0, ConstArgHasType const_arg1 ->
++      let arg0 = decode_gen_arg genv0 {kind = Const const_arg0.const} in
++      let arg1 = decode_gen_arg genv1 {kind = Const const_arg1.const} in
++      if arg0 <> arg1 then failwith "The two const argument type clauses have different constants";
++      let ty0 = decode_gen_arg genv0 {kind = Type const_arg0.ty} in
++      let ty1 = decode_gen_arg genv1 {kind = Type const_arg1.ty} in
++      if ty0 <> ty1 then failwith "The two const argument type clauses have different types"
++  | TypeOutlives to0, TypeOutlives to1 ->
++      if decode_ty genv0 to0.ty <> decode_ty genv1 to1.ty then failwith "The two type outlives clauses have different types";
++      if decode_gen_arg genv0 {kind = Lifetime to0.region} <> decode_gen_arg genv1 {kind = Lifetime to1.region} then failwith "The two type outlives clauses have different regions"
+   | Projection projection_clause0, Projection projection_clause1 ->
+       let proj_term0 = projection_clause0.projection_term in
+       let proj_term1 = projection_clause1.projection_term in
+@@ -2318,7 +2345,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+       | _ -> failwith (Printf.sprintf "The two functions have different kinds of generic parameters: %s and %s" (String.concat ", " (List.map fst generics0)) (String.concat ", " (List.map fst generics1)))
+     in
+     let {lifetimes=lifetimes0}, {lifetimes=lifetimes1} = iter [] [] [] [] [] [] lft_params0 lft_params1 in
+-    iter lifetimes0 lifetimes1 [] [] [] [] generics0 generics1
++    let init_types = if body0.is_trait_fn && body1.is_trait_fn then [("Self", Param "Self")] else [] in
++    iter lifetimes0 lifetimes1 init_types init_types [] [] generics0 generics1
+   in
+   let clauses0 = body0.clauses in
+   let clauses1 = body1.clauses in
+@@ -2335,6 +2363,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+   let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
+   if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
+   List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
++  let const_arg_clauses0, clauses0 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses0 in
++  let const_arg_clauses1, clauses1 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses1 in
++  if List.length const_arg_clauses0 <> List.length const_arg_clauses1 then failwith "The two functions have a different number of const argument type clauses";
++  List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) const_arg_clauses0 const_arg_clauses1;
++  let type_outlives_clauses0, clauses0 = List.partition (function TypeOutlives _ -> true | _ -> false) clauses0 in
++  let type_outlives_clauses1, clauses1 = List.partition (function TypeOutlives _ -> true | _ -> false) clauses1 in
++  if List.length type_outlives_clauses0 <> List.length type_outlives_clauses1 then failwith "The two functions have a different number of type outlives clauses";
++  List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) type_outlives_clauses0 type_outlives_clauses1;
+   if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
+   let inputs0 = body0.inputs in
+   let inputs1 = body1.inputs in
+@@ -2655,7 +2691,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+               let v = fresh_symbol () in
+               cont env0 (v::opnds0) env1 (v::opnds1)
+             end
+-        | RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> error "RawPtr: not yet supported"
++        | RawPtr raw_ptr0, RawPtr raw_ptr1 ->
++            if raw_ptr0.mutability <> raw_ptr1.mutability then error "RawPtr: The mutabilities do not match";
++            begin match check_place_refines_place env0 caller0 raw_ptr0.place env1 caller1 raw_ptr1.place with
++              (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) -> local_address_taken x0 x1
++            | Nonlocal, Nonlocal ->
++              let v = fresh_symbol () in
++              cont env0 (v::opnds0) env1 (v::opnds1)
++            end
+         | Cast ty0, Cast ty1 ->
+             let v, opnds0, opnds1 = consume_operand opnds0 opnds1 in
+             if decode_ty i_bb0#genv ty0 <> decode_ty i_bb1#genv ty1 then
+diff --git a/src/refinement_checker/stringifier.ml b/src/refinement_checker/stringifier.ml
+index 17b4917..1a111e3 100644
+--- a/src/refinement_checker/stringifier.ml
++++ b/src/refinement_checker/stringifier.ml
+@@ -24,7 +24,7 @@ let string_of_place {local; projection; local_is_mutable} =
+       iter (Printf.sprintf "%s.%s" inner (Stdint.Uint32.to_string index)) rest
+     | BoxAsNonNull _::rest ->
+       iter (Printf.sprintf "box_as_NonNull(%s)" inner) rest
+-    | Index::rest ->
++    | Index _::rest ->
+       iter (Printf.sprintf "%s[?]" inner) rest
+     | ConstantIndex::rest ->
+       iter (Printf.sprintf "%s[constant ?]" inner) rest
+@@ -84,6 +84,14 @@ let string_of_bin_op = function
+   | Gt -> ">"
+   | Ge -> ">="
+   | Offset -> "offset"
++  | AddUnchecked -> "+(unchecked)"
++  | SubUnchecked -> "-(unchecked)"
++  | MulUnchecked -> "*(unchecked)"
++  | ShlUnchecked -> "<<(unchecked)"
++  | ShrUnchecked -> ">>(unchecked)"
++  | AddWithOverflow -> "+(overflow)"
++  | SubWithOverflow -> "-(overflow)"
++  | MulWithOverflow -> "*(overflow)"
+ 
+ let string_of_aggregate_kind = function
+   | Array ty -> Printf.sprintf "array(%s)" (string_of_ty ty)
