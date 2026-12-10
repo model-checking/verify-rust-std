@@ -454,3 +454,30 @@ ens thread_token(currentThread) &*& reset_iterator(currentThread, iter, before.a
     //@ assert reset_iterator(currentThread, iter, before.alloc, id);
     //@ assert retired_allocation(id, base_ptr(before), before.cap, front, length(values), _);
 }
+
+unsafe fn drop_generic_iter<T, A: Allocator>(iter: &mut IntoIter<T, A>)
+/*@
+req thread_token(currentThread) &*& *iter |-> ?before &*&
+    vec::into_iter::iter_contents(currentThread, before, ?id, ?front, ?values);
+@*/
+//@ ens thread_token(currentThread) &*& *iter |-> before;
+{
+    //@ let k = begin_lifetime();
+    {
+        //@ let_lft 'a = k;
+        unsafe { drop_with_guard/*@::<T, A, 'a>@*/(iter) };
+    }
+    //@ end_lifetime(k);
+    //@ borrow_end(k, drop_guard_slot(iter, before));
+    //@ open drop_guard_slot::<T, A>(iter, before)();
+}
+
+fn drop_nonempty_iter()
+//@ req thread_token(currentThread);
+//@ ens thread_token(currentThread);
+{
+    let mut iter = core::mem::ManuallyDrop::new(unsafe { remaining_bytes(6, 2) });
+    //@ close_points_to(&iter);
+    unsafe { drop_generic_iter(&mut iter) };
+    //@ open_points_to(&iter);
+}

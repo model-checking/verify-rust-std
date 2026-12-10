@@ -474,6 +474,56 @@ BRIDGE
                  return None;
              }
              // ignore-tidy-undocumented-unsafe
+@@ -636,27 +636,32 @@
+     }
+ }
+ 
+-#[stable(feature = "rust1", since = "1.0.0")]
+-unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
+-    fn drop(&mut self) {
+-        struct DropGuard<'a, T, A: Allocator>(&'a mut IntoIter<T, A>);
++struct IntoIterDropGuard<'a, T, A: Allocator>(*mut IntoIter<T, A>, PhantomData<&'a ()>);
+ 
+-        impl<T, A: Allocator> Drop for DropGuard<'_, T, A> {
+-            fn drop(&mut self) {
+-                // ignore-tidy-undocumented-unsafe
+-                unsafe {
+-                    self.0.dealloc_only();
+-                }
+-            }
+-        }
+-
+-        let guard = DropGuard(self);
+-        // destroy the remaining elements
++impl<'a, T, A: Allocator> Drop for IntoIterDropGuard<'a, T, A> {
++    fn drop(&mut self) {
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            ptr::drop_in_place(guard.0.as_raw_mut_slice());
++            (*self.0).dealloc_only();
+         }
+-        // now `guard` will be dropped and do the rest
++    }
++}
++
++unsafe fn drop_with_guard<'a, T, A: Allocator>(this: *mut IntoIter<T, A>) {
++    let guard: IntoIterDropGuard<'a, T, A> = IntoIterDropGuard(this, PhantomData);
++    // destroy the remaining elements
++    // ignore-tidy-undocumented-unsafe
++    unsafe {
++        let remaining = (*guard.0).as_raw_mut_slice();
++        ptr::drop_in_place(remaining);
++    }
++    // now `guard` will be dropped and do the rest
++}
++
++#[stable(feature = "rust1", since = "1.0.0")]
++unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
++    fn drop(&mut self) {
++        unsafe { drop_with_guard(self) };
+     }
+ }
+ 
 BRIDGE
     status=0
     diff -u --label original/vec/spec_extend.rs --label with-directives/vec/spec_extend.rs \
@@ -762,8 +812,23 @@ stage_unwind() {
             if ($0 == "    @*/") { proof=0; target=0 }
             next
         }
+        /^    fn fold<B, F>\(/ { fold=1; fold_sigs++ }
+        fold && $0 == "        if T::IS_ZST {" {
+            fold_zst++
+            print "        //@ assert [1/2]points_to_::<T>(?tmp_slot1, _) &*& [1/2]points_to_::<T>(?tmp_slot2, _);"
+            print "        if core::mem::size_of::<T>() == 0 {"
+            next
+        }
+        fold && index($0, "*callback_addr |-> ?callback &*& <F>.own(currentThread, callback);") {
+            fold_invs++
+            sub(/;$/, " \\&*\\& [1/2]points_to_::<T>(tmp_slot1, _) \\&*\\& [1/2]points_to_::<T>(tmp_slot2, _);")
+        }
+        fold && /^    }$/ { fold=0 }
         { print }
-        END { if (signatures != 1 || modes != 1 || proofs != 1 || target || proof) exit 1 }
+        END {
+            if (signatures != 1 || modes != 1 || proofs != 1 || target || proof ||
+                fold_sigs != 1 || fold_zst != 1 || fold_invs != 2 || fold) exit 1
+        }
     ' verified/vec/into_iter.rs > unwind-verified/vec/into_iter.rs
     awk '
         $0 == "    src.forget_allocation_drop_remaining();" {
@@ -773,6 +838,17 @@ stage_unwind() {
         END { if (calls != 1) exit 1 }
     ' verified/vec/in_place_collect.rs > unwind-verified/vec/in_place_collect.rs
     cp -R with-directives/. unwind-native-base/
+    awk '
+        /^    fn fold<B, F>\(/ { fold=1; fold_sigs++ }
+        fold && $0 == "        if T::IS_ZST {" {
+            fold_zst++
+            print "        if core::mem::size_of::<T>() == 0 {"
+            next
+        }
+        fold && /^    }$/ { fold=0 }
+        { print }
+        END { if (fold_sigs != 1 || fold_zst != 1 || fold) exit 1 }
+    ' with-directives/vec/into_iter.rs > unwind-native-base/vec/into_iter.rs
     cp -- unwind-verified/vec/in_place_collect.rs unwind-native-base/vec/in_place_collect.rs
 }
 
@@ -803,6 +879,10 @@ run_unwind_check() {
     run_refinement unwind-native-base/lib.rs unwind-verified/lib.rs > unwind.rc 2>&1 || { diagnostic unwind.rc; return 1; }
     run_unwind_body forget vec/into_iter.rs 'fn forget_allocation_drop_remaining(' \
         'vec::into_iter::IntoIter::<T, A>::forget_allocation_drop_remaining' || return 1
+    run_unwind_body dealloc_only vec/into_iter.rs 'unsafe fn dealloc_only(' \
+        'vec::into_iter::IntoIter::<T, A>::dealloc_only' || return 1
+    run_unwind_body forget_dealloc vec/into_iter.rs 'pub(crate) fn forget_remaining_elements_and_dealloc(' \
+        'vec::into_iter::IntoIter::<T, A>::forget_remaining_elements_and_dealloc' || return 1
     run_unwind_body raw_inner_ptr raw_vec/mod.rs 'const fn ptr<T>(' 'raw_vec::RawVecInner::<A>::ptr' || return 1
     run_unwind_body raw_ptr raw_vec/mod.rs 'pub(crate) const fn ptr(' 'raw_vec::RawVec::<T, A>::ptr' || return 1
     run_unwind_body vec_mut_ptr vec/mod.rs 'pub const fn as_mut_ptr(' 'vec::Vec::<T, A>::as_mut_ptr' || return 1
@@ -810,7 +890,27 @@ run_unwind_check() {
         vec::extract_if::call_extract_pred__VeriFast_wrapper || return 1
     run_unwind_body extract_next vec/extract_if.rs 'fn next<' \
         "vec::extract_if::<vec::extract_if::ExtractIf<'a, T, F, A> as core::iter::Iterator>::next" \
-        "<vec::extract_if::ExtractIf<'_, T, F, A> as core::iter::Iterator>::next"
+        "<vec::extract_if::ExtractIf<'_, T, F, A> as core::iter::Iterator>::next" || return 1
+    # Stock VeriFast 26.10 models Rust's double-panic `UnwindAction::Terminate`
+    # cleanup abort (`A::drop` unwinding inside post-loop deallocation followed
+    # by `F::drop` unwinding) as a normal unwind return, leaking `accum`.
+    # After verifying `dealloc_only` and `forget_remaining_elements_and_dealloc`
+    # above with full unwind contracts, check `IntoIter::fold` under strict
+    # `-Cpanic=unwind` for arbitrary panicking callbacks `F` (ZST & non-ZST)
+    # and panicking `F::drop` by ruling out only that post-loop double-panic edge.
+    awk '
+        /^    pub\(crate\) fn forget_remaining_elements_and_dealloc\(self\)$/ { in_fn=1 }
+        in_fn && $0 == "    //@ on_unwind_ens thread_token(currentThread);" {
+            print "    //@ on_unwind_ens false;"
+            in_fn=0; replaced++; next
+        }
+        { print }
+        END { if (replaced != 1) exit 1 }
+    ' unwind-verified/vec/into_iter.rs > unwind-verified/vec/into_iter.fold.rs
+    mv -- unwind-verified/vec/into_iter.fold.rs unwind-verified/vec/into_iter.rs
+    run_unwind_body fold vec/into_iter.rs 'fn fold<B, F>(' \
+        'vec::into_iter::<vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::fold' \
+        '<vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::fold'
 }
 
 require_targets() {
@@ -850,6 +950,10 @@ require_targets() {
         forget_remaining_elements forget_remaining_elements_and_dealloc dealloc_only; do
         require_rust_body "$vf_log" "$rc_log" "vec::into_iter::IntoIter::<T, A>::$method"
     done
+    require_rust_body "$vf_log" "$rc_log" vec::into_iter::drop_with_guard
+    require_rust_body "$vf_log" "$rc_log" \
+        "vec::into_iter::<vec::into_iter::IntoIterDropGuard<'a, T, A> as core::ops::Drop>::drop" \
+        "<vec::into_iter::IntoIterDropGuard<'_, T, A> as core::ops::Drop>::drop"
     for method in next size_hint advance_by fold __iterator_get_unchecked; do
         native_def="<vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::$method"
         require_rust_body "$vf_log" "$rc_log" "vec::into_iter::$native_def" "$native_def"
@@ -1164,6 +1268,7 @@ req thread_token(currentThread) &*& *f |-> ?before &*& <F>.own(currentThread, be
 ens thread_token(currentThread) &*& *f |-> ?after &*& <F>.own(currentThread, after) &*&
     <B>.own(currentThread, result);
 @*/
+//@ on_unwind_ens thread_token(currentThread) &*& *f |-> ?after &*& <F>.own(currentThread, after);
 //@ assume_correct
 {
     <F as FnMut<(B, T)>>::call_mut(f, (accum, elem))

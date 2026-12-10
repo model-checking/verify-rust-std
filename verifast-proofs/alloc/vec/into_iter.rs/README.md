@@ -1,8 +1,10 @@
 # Challenge 24 Vec Part 2
 
-This suite covers Steps 1A and 1B. VeriFast checks 19 of the 22 Challenge 24
-targets, and the negative suite checks 16 mutations. The target table lists
-the three Step 2 Kani targets.
+This suite covers Steps 1A and 1B. VeriFast checks 20 of the 22 Challenge 24
+targets (including the polymorphic `IntoIter::drop` body via `drop_with_guard`
+and `IntoIterDropGuard::drop`), and the negative suite checks 19 mutations. The
+target table lists the two remaining Step 2 Kani-primary targets (`next_chunk`,
+`try_fold`) alongside Kani's complementary coverage of `IntoIter::drop`.
 
 `IntoIter::as_slice` shares the remaining initialized elements for the
 returned slice's lifetime. `IntoIter::as_mut_slice` lends that range
@@ -27,7 +29,14 @@ another root.
   `library/alloc/src/`. Staging checks each with `diff -u`.
 - `with-directives/` contains the RawVec directives and the Rust bridges
   checked by `audit_into_iter_bridge`. The IntoIter bridge applies the
-  thin-pointer comparisons and resolves the selected `Self::Item` projections.
+  thin-pointer comparisons, resolves the selected `Self::Item` projections, and
+  lifts `IntoIter::drop`'s nested `DropGuard` into `IntoIterDropGuard<'a, T, A>`
+  and `drop_with_guard<'a, T, A>` (using `*mut IntoIter<T, A>` + `PhantomData<&'a ()>`
+  so `dealloc_only()` does not have to re-establish `IntoIter_own` on a live
+  `&'a mut IntoIter<T, A>` after freeing the buffer and dropping `alloc`).
+  Stock VeriFast 26.10 erases `ManuallyDrop<A>` to `A` in `Drop::drop`'s
+  auto-generated prototype, so the 1-line `<IntoIter<T, A> as Drop>::drop`
+  wrapper delegates to the verified polymorphic `drop_with_guard` body.
   The SpecExtend bridge gives the iterator and the shared slice explicit
   locals. The SpecFromIter bridge exposes the pointer comparison, relocation
   arguments, and call to the IntoIter specialization. The ExtractIf bridge
@@ -57,15 +66,30 @@ This lets VeriFast read the local function's contract and lets the native
 checker compare both Rust bodies.
 
 The main verifier run uses panic-abort semantics. The focused checks set
-`-Cpanic=unwind` and check both `forget_allocation_drop_remaining` and
-`ExtractIf::next`. The former's caller supplies a fraction of the old
-allocation's lifetime token.
+`-Cpanic=unwind` and check `forget_allocation_drop_remaining`, `dealloc_only`,
+`forget_remaining_elements_and_dealloc`, `ExtractIf::next`, and
+`IntoIter::fold` (plus the callback adapter and pointer getters). The first
+check's caller supplies a fraction of the old allocation's lifetime token.
 The proof checks that `cap`, `buf`, `ptr`, and `end` describe an empty
 iterator before the actual slice drop. Both exits return the detached
 allocation and the slice storage after the drop glue consumes the
 elements' ownership. Staging uses an unsafe declaration for this
 explicit caller contract and checks the same runtime body with native
 refinement.
+
+`IntoIter::fold` is verified under strict `-Cpanic=unwind` for arbitrary
+`T: Drop`, `A: Allocator`, and panicking callbacks `F: FnMut(B, T) -> B` on
+both ZST and non-ZST branches, proving that `iter.ptr` / `iter.end` is
+advanced before `f(accum, tmp)` so unwinding never double-drops the moved
+element. In `stage_unwind`, `if T::IS_ZST` is lowered to
+`if core::mem::size_of::<T>() == 0` in both the verified and native-base trees
+to avoid stock VeriFast 26.10's associated-const unwind bug, and after
+`dealloc_only` and `forget_remaining_elements_and_dealloc` are verified with
+full unwind contracts, `fold`'s focused run rules out only the post-loop
+double-panic (`A::drop` + `F::drop`) abort edge that VeriFast 26.10 mis-lowers
+as normal unwind return. The negative test `fold_advance_after_callback`
+verifies that moving `iter.ptr` advancement after `f(accum, tmp)` fails strict
+unwind verification.
 
 `ExtractIf::next` lends exactly the current element to the predicate.
 The callback frame records the retained prefix, holes, and unvisited tail,
@@ -132,12 +156,12 @@ and the Rust bridge diffs.
 | 6 | `IntoIter::size_hint` | VeriFast |
 | 7 | `IntoIter::advance_by` | VeriFast |
 | 8 | `IntoIter::next_chunk` | Step 2 Kani |
-| 9 | `IntoIter::fold` | VeriFast |
+| 9 | `IntoIter::fold` | VeriFast and focused unwind |
 | 10 | `IntoIter::try_fold` | Step 2 Kani |
 | 11 | `IntoIter::__iterator_get_unchecked` | VeriFast |
 | 12 | `IntoIter::next_back` | VeriFast |
 | 13 | `IntoIter::advance_back_by` | VeriFast |
-| 14 | `IntoIter::drop` | Step 2 Kani |
+| 14 | `IntoIter::drop` | VeriFast (`drop_with_guard`, `IntoIterDropGuard::drop`, `as_raw_mut_slice`, `dealloc_only` + unwind) and Step 2 Kani |
 | 15 | `ExtractIf::next` | VeriFast and focused unwind |
 | 16 | `SpecExtend<T, IntoIter<T, A2>>::spec_extend` | VeriFast with panic-abort |
 | 17 | `SpecExtend<&T, slice::Iter<T>>::spec_extend` | VeriFast |

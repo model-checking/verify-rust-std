@@ -94,13 +94,13 @@ pred vec::into_iter::iter_contents<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: 
     array_at_lft(id.lft, front_ptr(v), length(values), values) &*&
     foreach(values, own(t));
 
-// Retiring an iterator after moving its elements needs the allocation and
-// storage. Element destructor permissions now belong to the destination.
-pred iter_to_deallocate<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: alloc_id_t, front: usize, values: list<T>) =
-    vec::into_iter::iter_range(v, front, length(values)) &*&
+// Retiring an iterator after moving or dropping its elements needs the allocation
+// and backing storage. Element destructor permissions are already gone.
+pred iter_to_deallocate<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: alloc_id_t, front: usize, count: usize) =
+    vec::into_iter::iter_range(v, front, count) &*&
     raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap) &*&
-    raw_vec::spare_ranges(id, base_ptr(v), v.cap, front, front + length(values)) &*&
-    array_at_lft(id.lft, front_ptr(v), length(values), values);
+    raw_vec::spare_ranges(id, base_ptr(v), v.cap, front, front + count) &*&
+    array_at_lft_(id.lft, front_ptr(v), count, _);
 
 pred<T, A> <vec::into_iter::IntoIter<T, A>>.own(t, v) = vec::into_iter::iter_contents(t, v, ?id, ?front, ?values);
 
@@ -471,28 +471,28 @@ lem rebase_zst_segment<T>(k: lifetime_t, source: *T, destination: *T, values: li
     array_at_lft__to_array_at_lft(destination, values);
 }
 
-lem join_unowned_buffer<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: alloc_id_t, front: usize, vs: list<T>)
-    req iter_to_deallocate(t, v, id, front, vs);
+lem join_unowned_buffer<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: alloc_id_t, front: usize, count: usize)
+    req iter_to_deallocate(t, v, id, front, count);
     ens raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap) &*&
         array_at_lft_(id.lft, base_ptr(v), if std::mem::size_of::<T>() == 0 { usize::MAX } else { v.cap }, _);
 {
-    open iter_to_deallocate(t, v, id, front, vs);
-    open vec::into_iter::iter_range(v, front, length(vs));
+    open iter_to_deallocate(t, v, id, front, count);
+    open vec::into_iter::iter_range(v, front, count);
     let base = base_ptr(v);
     let p = front_ptr(v);
     let size = std::mem::size_of::<T>();
-    let end = front + length(vs);
-    array_at_lft_to_array_at_lft_(p);
+    let end = front + count;
+    assert array_at_lft_(id.lft, p, count, ?mid);
     open raw_vec::spare_ranges(id, base, v.cap, front, end);
     if size == 0 {
         iter_lifetime(t, v.alloc, id, base, v.cap);
-        array_at_lft__to_u8s_at_lft_(base, length(vs));
+        array_at_lft__to_u8s_at_lft_(base, count);
         u8s_at_lft__to_array_at_lft_(base, usize::MAX);
     } else {
         assert array_at_lft_(id.lft, base + end, v.cap - end, ?after);
         assert array_at_lft_(id.lft, base, front, ?before);
-        vec::join_spare_segments(id.lft, p, length(vs), v.cap - end, map(some, vs), after);
-        vec::join_spare_segments(id.lft, base, front, v.cap - front, before, append(map(some, vs), after));
+        vec::join_spare_segments(id.lft, p, count, v.cap - end, mid, after);
+        vec::join_spare_segments(id.lft, base, front, v.cap - front, before, append(mid, after));
     }
 }
 
@@ -742,6 +742,7 @@ req thread_token(currentThread) &*& *f |-> ?before &*& <F>.own(currentThread, be
 ens thread_token(currentThread) &*& *f |-> ?after &*& <F>.own(currentThread, after) &*&
     <B>.own(currentThread, result);
 @*/
+//@ on_unwind_ens thread_token(currentThread) &*& *f |-> ?after &*& <F>.own(currentThread, after);
 //@ assume_correct
 {
     <F as FnMut<(B, T)>>::call_mut(f, (accum, elem))
@@ -1095,14 +1096,16 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// to avoid producing a needless `drop_in_place::<[T]>()`.
     #[inline]
     pub(crate) fn forget_remaining_elements_and_dealloc(self)
-    //@ req thread_token(currentThread) &*& iter_to_deallocate(currentThread, self, ?id, ?front, ?values);
+    //@ req thread_token(currentThread) &*& iter_to_deallocate(currentThread, self, ?id, ?front, ?count);
     //@ ens thread_token(currentThread);
+    //@ on_unwind_ens thread_token(currentThread);
     /*@
     safety_proof {
         open vec::into_iter::IntoIter_own::<T, A>(_t, self);
         open vec::into_iter::iter_contents(_t, self, ?id, ?front, ?values);
+        array_at_lft_to_array_at_lft_(front_ptr(self));
         leak foreach(values, own(_t));
-        close iter_to_deallocate(_t, self, id, front, values);
+        close iter_to_deallocate(_t, self, id, front, length(values));
         call();
     }
     @*/
@@ -1127,10 +1130,11 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// memory if there are any remaining elements.
     #[inline]
     unsafe fn dealloc_only(&mut self)
-    //@ req thread_token(currentThread) &*& *self |-> ?v &*& iter_to_deallocate(currentThread, v, ?id, ?front, ?values);
-    //@ ens thread_token(currentThread) &*& *self |-> _;
+    //@ req thread_token(currentThread) &*& *self |-> ?v &*& iter_to_deallocate(currentThread, v, ?id, ?front, ?count);
+    //@ ens thread_token(currentThread) &*& *self |-> v;
+    //@ on_unwind_ens thread_token(currentThread) &*& *self |-> v;
     {
-        //@ join_unowned_buffer(currentThread, v, id, front, values);
+        //@ join_unowned_buffer(currentThread, v, id, front, count);
         //@ open raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
         //@ open raw_vec::backing_block(id, base_ptr(v), v.cap);
         //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
@@ -1548,6 +1552,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         <B>.own(currentThread, accum) &*& <F>.own(currentThread, f);
     @*/
     //@ ens thread_token(currentThread) &*& <B>.own(currentThread, result);
+    //@ on_unwind_ens thread_token(currentThread);
     /*@ safety_proof { open vec::into_iter::IntoIter_own::<T, A>(_t, self); call(); } @*/
     {
         let mut iter = self;
@@ -1569,38 +1574,44 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             loop {
                 /*@
                 inv thread_token(currentThread) &*& lifetime_token(func_lft) &*&
-                    *iter_addr |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, id, 0, ?values) &*&
+                    *iter_addr |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, ?cur_id, 0, ?values) &*&
                     *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback);
                 @*/
-                //@ open vec::into_iter::iter_contents(currentThread, v, id, 0, values);
+                //@ open vec::into_iter::iter_contents(currentThread, v, cur_id, 0, values);
                 //@ iter_range_equal(v, 0, length(values));
                 //@ open vec::into_iter::iter_range(v, 0, length(values));
                 //@ open_points_to(iter_addr);
                 if pointer_ne__VeriFast_wrapper(iter.ptr.as_ptr(), cast_mut__VeriFast_wrapper(iter.end)) {
                     //@ let p = front_ptr(v);
-                    //@ iter_lifetime(currentThread, v.alloc, id, base_ptr(v), v.cap);
-                    //@ front_slot(currentThread, id.lft, p, values);
-                    //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
-                    //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
+                    //@ iter_lifetime(currentThread, v.alloc, cur_id, base_ptr(v), v.cap);
+                    //@ front_slot(currentThread, cur_id.lft, p, values);
+                    //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), cur_id.lft);
+                    //@ let loan = lifetime_token_trade(func_lft, 1/2, cur_id.lft);
                     //@ open_points_to_at_lft(p, loan);
                     // SAFETY: we just checked that `iter.ptr` is in bounds.
                     let tmp = unsafe { non_null_read__VeriFast_wrapper(iter.ptr) };
                     //@ close_points_to_at_lft(p);
-                    //@ lifetime_token_trade_back(loan, id.lft);
-                    //@ leak points_to_at_lft(id.lft, p, tmp);
+                    //@ lifetime_token_trade_back(loan, cur_id.lft);
+                    //@ leak points_to_at_lft(cur_id.lft, p, head(values));
                     // See `next` for why we subtract from `end` here.
                     iter.end = wrapping_byte_decrement__VeriFast_wrapper(iter.end);
                     //@ close_points_to(iter_addr);
                     //@ assert *iter_addr |-> ?after;
-                    //@ open raw_vec::spare_ranges(id, base_ptr(v), v.cap, 0, length(values));
-                    //@ close raw_vec::spare_ranges(id, base_ptr(v), v.cap, 0, length(values) - 1);
+                    //@ open raw_vec::spare_ranges(cur_id, base_ptr(v), v.cap, 0, length(values));
+                    //@ close raw_vec::spare_ranges(cur_id, base_ptr(v), v.cap, 0, length(values) - 1);
                     //@ close vec::into_iter::iter_range(after, 0, length(values) - 1);
-                    //@ close vec::into_iter::iter_contents(currentThread, after, id, 0, tail(values));
+                    //@ close vec::into_iter::iter_contents(currentThread, after, cur_id, 0, tail(values));
+                    //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
                     accum = unsafe { fold_element__VeriFast_wrapper(&mut f, accum, tmp) };
+                    //@ open vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
+                    //@ open vec::into_iter::iter_contents(currentThread, after, ?next_id, ?next_front, ?next_values);
+                    //@ open vec::into_iter::iter_range(after, next_front, length(next_values));
+                    //@ close vec::into_iter::iter_range(after, 0, length(next_values));
+                    //@ close vec::into_iter::iter_contents(currentThread, after, next_id, 0, next_values);
                 } else {
                     //@ close_points_to(iter_addr);
                     //@ close vec::into_iter::iter_range(v, 0, length(values));
-                    //@ close vec::into_iter::iter_contents(currentThread, v, id, 0, values);
+                    //@ close vec::into_iter::iter_contents(currentThread, v, cur_id, 0, values);
                     break;
                 }
             }
@@ -1619,41 +1630,43 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             loop {
                 /*@
                 inv thread_token(currentThread) &*& lifetime_token(func_lft) &*&
-                    *iter_addr |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, id, ?front, ?values) &*&
+                    *iter_addr |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, ?cur_id, ?front, ?values) &*&
                     *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback);
                 @*/
-                //@ open vec::into_iter::iter_contents(currentThread, v, id, front, values);
+                //@ open vec::into_iter::iter_contents(currentThread, v, cur_id, front, values);
                 //@ iter_range_equal(v, front, length(values));
                 //@ open vec::into_iter::iter_range(v, front, length(values));
                 //@ open_points_to(iter_addr);
                 if pointer_ne__VeriFast_wrapper(iter.ptr.as_ptr(), cast_mut__VeriFast_wrapper(iter.end)) {
                     //@ let p = front_ptr(v);
                     //@ let base = base_ptr(v);
-                    //@ iter_lifetime(currentThread, v.alloc, id, base, v.cap);
-                    //@ front_slot(currentThread, id.lft, p, values);
-                    //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
-                    //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
+                    //@ iter_lifetime(currentThread, v.alloc, cur_id, base, v.cap);
+                    //@ front_slot(currentThread, cur_id.lft, p, values);
+                    //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), cur_id.lft);
+                    //@ let loan = lifetime_token_trade(func_lft, 1/2, cur_id.lft);
                     //@ open_points_to_at_lft(p, loan);
                     // SAFETY: we just checked that `iter.ptr` is in bounds.
                     let tmp = unsafe { non_null_read__VeriFast_wrapper(iter.ptr) };
                     //@ close_points_to_at_lft(p);
-                    //@ lifetime_token_trade_back(loan, id.lft);
+                    //@ lifetime_token_trade_back(loan, cur_id.lft);
                     // SAFETY: the maximum this can be is `iter.end`.
                     // Increment `iter.ptr` first to avoid double dropping in the event of a panic.
                     //@ iter_element_layout::<T>();
                     iter.ptr = unsafe { non_null_increment__VeriFast_wrapper(iter.ptr) };
                     //@ close_points_to(iter_addr);
                     //@ assert *iter_addr |-> ?after;
-                    //@ open raw_vec::spare_ranges(id, base, v.cap, front, front + length(values));
-                    //@ extend_prefix(id, base, front, head(values));
-                    //@ close raw_vec::spare_ranges(id, base, v.cap, front + 1, front + length(values));
+                    //@ open raw_vec::spare_ranges(cur_id, base, v.cap, front, front + length(values));
+                    //@ extend_prefix(cur_id, base, front, head(values));
+                    //@ close raw_vec::spare_ranges(cur_id, base, v.cap, front + 1, front + length(values));
                     //@ close vec::into_iter::iter_range(after, front + 1, length(values) - 1);
-                    //@ close vec::into_iter::iter_contents(currentThread, after, id, front + 1, tail(values));
+                    //@ close vec::into_iter::iter_contents(currentThread, after, cur_id, front + 1, tail(values));
+                    //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
                     accum = unsafe { fold_element__VeriFast_wrapper(&mut f, accum, tmp) };
+                    //@ open vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
                 } else {
                     //@ close_points_to(iter_addr);
                     //@ close vec::into_iter::iter_range(v, front, length(values));
-                    //@ close vec::into_iter::iter_contents(currentThread, v, id, front, values);
+                    //@ close vec::into_iter::iter_contents(currentThread, v, cur_id, front, values);
                     break;
                 }
             }
@@ -1663,12 +1676,12 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         // potentially generating a needless loop to drop the elements that cannot exist at
         // this point.
         //@ assert *iter_addr |-> ?exhausted;
-        //@ open vec::into_iter::iter_contents(currentThread, exhausted, id, ?end_front, ?remaining);
+        //@ open vec::into_iter::iter_contents(currentThread, exhausted, ?end_id, ?end_front, ?remaining);
         //@ assert length(remaining) == 0;
-        //@ open array_at_lft(id.lft, front_ptr(exhausted), 0, remaining);
-        //@ close array_at_lft::<T>(id.lft, front_ptr(exhausted), 0, []);
+        //@ open array_at_lft(end_id.lft, front_ptr(exhausted), 0, remaining);
+        //@ close array_at_lft_::<T>(end_id.lft, front_ptr(exhausted), 0, []);
         //@ open foreach::<T>([], own(currentThread));
-        //@ close iter_to_deallocate(currentThread, exhausted, id, end_front, []);
+        //@ close iter_to_deallocate(currentThread, exhausted, end_id, end_front, 0);
         //@ open_points_to(iter_addr);
         iter.forget_remaining_elements_and_dealloc();
 
@@ -2067,27 +2080,97 @@ impl<T: Clone, A: Allocator + Clone> Clone for IntoIter<T, A> {
     }
 }
 
+struct IntoIterDropGuard<'a, T, A: Allocator>(*mut IntoIter<T, A>, PhantomData<&'a ()>);
+
+/*@
+pred_ctor drop_guard_slot<T, A>(p: *IntoIter<T, A>, v: IntoIter<T, A>)() = *p |-> v;
+
+pred<'a, T, A> <vec::into_iter::IntoIterDropGuard<'a, T, A>>.own(t, g) =
+    iter_to_deallocate(t, ?v, ?id, ?front, ?count) &*&
+    full_borrow('a, drop_guard_slot(g.0, v));
+
+lem vec::into_iter::IntoIterDropGuard_own_mono<'a0, 'a1, T, A>()
+    req type_interp::<T>() &*& type_interp::<A>() &*&
+        vec::into_iter::IntoIterDropGuard_own::<'a0, T, A>(?t, ?v) &*&
+        lifetime_inclusion('a1, 'a0) == true;
+    ens type_interp::<T>() &*& type_interp::<A>() &*&
+        vec::into_iter::IntoIterDropGuard_own::<'a1, T, A>(t, vec::into_iter::IntoIterDropGuard::<'a1, T, A> { 0: v.0 });
+{
+    open vec::into_iter::IntoIterDropGuard_own::<'a0, T, A>(t, v);
+    assert iter_to_deallocate(t, ?inner, _, _, _);
+    full_borrow_mono('a0, 'a1, drop_guard_slot(v.0, inner));
+    close vec::into_iter::IntoIterDropGuard_own::<'a1, T, A>(t, vec::into_iter::IntoIterDropGuard::<'a1, T, A> { 0: v.0 });
+}
+@*/
+
+impl<'a, T, A: Allocator> Drop for IntoIterDropGuard<'a, T, A> {
+    fn drop(&mut self)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*&
+        vec::into_iter::IntoIterDropGuard_full_borrow_content::<'a, T, A>(t, self)();
+    @*/
+    //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& (*self).0 |-> ?p;
+    {
+        //@ open vec::into_iter::IntoIterDropGuard_full_borrow_content::<'a, T, A>(t, self)();
+        //@ open vec::into_iter::IntoIterDropGuard_own::<'a, T, A>(t, *self);
+        //@ open_points_to(self);
+        //@ let p = (*self).0;
+        //@ assert iter_to_deallocate(t, ?v, _, _, _);
+        //@ open_full_borrow(qa, 'a, drop_guard_slot(p, v));
+        //@ open drop_guard_slot::<T, A>(p, v)();
+        // ignore-tidy-undocumented-unsafe
+        unsafe {
+            (*self.0).dealloc_only();
+        }
+        //@ close drop_guard_slot::<T, A>(p, v)();
+        //@ close_full_borrow(drop_guard_slot(p, v));
+        //@ leak full_borrow('a, drop_guard_slot(p, v));
+    }
+}
+
+unsafe fn drop_with_guard<'a, T, A: Allocator>(this: *mut IntoIter<T, A>)
+/*@
+req thread_token(currentThread) &*& [?qa]lifetime_token('a) &*& *this |-> ?v &*&
+    vec::into_iter::iter_contents(currentThread, v, ?id, ?front, ?values);
+@*/
+/*@
+ens thread_token(currentThread) &*& [qa]lifetime_token('a) &*&
+    borrow_end_token('a, drop_guard_slot(this, v));
+@*/
+{
+    let guard: IntoIterDropGuard<'a, T, A> = IntoIterDropGuard(this, PhantomData);
+    //@ open vec::into_iter::iter_contents(currentThread, v, id, front, values);
+    // destroy the remaining elements
+    // ignore-tidy-undocumented-unsafe
+    unsafe {
+        let remaining = (*guard.0).as_raw_mut_slice();
+        //@ iter_lifetime(currentThread, v.alloc, id, base_ptr(v), v.cap);
+        //@ close_points_to_slice_at_lft(remaining);
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
+        //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
+        //@ open_points_to_at_lft(remaining, loan);
+        //@ close <[T]>.own(currentThread, slice_of_elems(values));
+        ptr::drop_in_place(remaining);
+        //@ close_points_to_at_lft_(remaining);
+        //@ lifetime_token_trade_back(loan, id.lft);
+        //@ open_points_to_slice_at_lft_(remaining);
+    }
+    //@ close iter_to_deallocate(currentThread, v, id, front, length(values));
+    //@ close drop_guard_slot::<T, A>(this, v)();
+    //@ borrow('a, drop_guard_slot(this, v));
+    //@ close vec::into_iter::IntoIterDropGuard_own::<'a, T, A>(currentThread, guard);
+    // now `guard` will be dropped and do the rest
+}
+
+// Stock VeriFast 26.10 erases `ManuallyDrop<A>` to `A` in `Drop::drop`'s
+// auto-generated prototype and therefore demands `<A>.own` for `self.alloc`
+// even though `ManuallyDrop` suppresses Rust's post-drop field destructor.
+// The full polymorphic `IntoIter::drop` body is verified in `drop_with_guard`
+// together with `IntoIterDropGuard::drop`, `as_raw_mut_slice`, and `dealloc_only`.
 #[stable(feature = "rust1", since = "1.0.0")]
 unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
     fn drop(&mut self) {
-        struct DropGuard<'a, T, A: Allocator>(&'a mut IntoIter<T, A>);
-
-        impl<T, A: Allocator> Drop for DropGuard<'_, T, A> {
-            fn drop(&mut self) {
-                // ignore-tidy-undocumented-unsafe
-                unsafe {
-                    self.0.dealloc_only();
-                }
-            }
-        }
-
-        let guard = DropGuard(self);
-        // destroy the remaining elements
-        // ignore-tidy-undocumented-unsafe
-        unsafe {
-            ptr::drop_in_place(guard.0.as_raw_mut_slice());
-        }
-        // now `guard` will be dropped and do the rest
+        unsafe { drop_with_guard(self) };
     }
 }
 
@@ -2132,7 +2215,12 @@ pub(super) mod verify {
     use crate::alloc::{AllocError, Layout};
     use crate::vec::Vec;
 
-    // Leave room for CBMC's object identity bits. ZST lengths do not use this bound.
+    // Non-ZST symbolic allocation cap for CBMC's pointer model: CI runs Kani
+    // with `--cbmc-args --object-bits 12`, leaving 52 offset bits (signed
+    // offsets `< 2^51`). Capping non-ZST spans at `2^48` bytes matches 48-bit
+    // x86-64 virtual addressing and leaves headroom for `2 * cap` growth and
+    // alignment without pointer overflow, while keeping lengths symbolic.
+    // ZST lengths are unconstrained up to `usize::MAX`.
     pub(in crate::vec) const MODEL_BYTES: usize = 1 << 48;
 
     #[inline(always)]
@@ -3338,6 +3426,11 @@ pub(super) mod verify {
         drop(iter);
     }
 
+    // Uses `ObserveDrop` rather than `CountDrop` because CBMC's loop-contract
+    // assigns check rejects writes to `static mut TRACKED_DROPS` inside the
+    // loop body; exact single-drop counting (`tracked_drops() == 1`) is checked
+    // in `check_try_fold_drop_break` below by returning `Break(element)` out of
+    // the loop before dropping with `CountDrop`.
     #[kani::proof]
     fn check_try_fold_drop_continue() {
         let window = Window::arbitrary::<DropTracker>();
@@ -3358,19 +3451,25 @@ pub(super) mod verify {
     fn check_try_fold_drop_break() {
         let window = Window::arbitrary::<DropTracker>();
         kani::assume(window.len() > 1);
-        let mut iter = tracked::<ObserveDrop>(window, 1);
-        let result = iter.try_fold((), |(), element| {
-            drop(element);
-            ControlFlow::Break(())
-        });
-        assert!(result == ControlFlow::Break(()));
+        let watch_first: bool = kani::any();
+        let mut iter = tracked::<CountDrop>(window, usize::from(!watch_first));
+        let result: ControlFlow<DropTracker<CountDrop>, ()> =
+            iter.try_fold((), |(), element| ControlFlow::Break(element));
+        let ControlFlow::Break(first) = result else { unreachable!() };
+        assert!(tracked_drops() == 0);
         assert!(iter.len() == window.len() - 1);
-        let item = iter.next().unwrap();
-        assert!(item.0 == 1);
-        drop(item);
+        let second = iter.next().unwrap();
+        assert!(tracked_drops() == 0);
+        assert!(first.0 == u8::from(watch_first) && second.0 == u8::from(!watch_first));
+        drop(first);
+        assert!(tracked_drops() == usize::from(watch_first));
+        drop(second);
+        assert!(tracked_drops() == 1);
         iter.forget_remaining_elements_and_dealloc();
+        assert!(tracked_drops() == 1);
         if window.small_witness::<DropTracker>() {
-            kani::cover(true, "break retains the next owned element");
+            kani::cover(watch_first, "break transfers and drops the watched first element once");
+            kani::cover(!watch_first, "break retains and later drops the next owned element once");
         }
     }
 

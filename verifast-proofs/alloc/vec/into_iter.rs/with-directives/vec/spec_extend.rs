@@ -99,7 +99,9 @@ mod verify {
 
     fn destination<T: Elem>(src: Window, marker: Marker) -> (Window, Marker) {
         let dst = Window::arbitrary::<T>();
-        // The ZST append can only succeed when the combined length fits.
+        // Normal-return path: combined length fits in `usize`. The complementary
+        // ZST overflow branch (`src.len() > usize::MAX - dst.old_len`) is verified
+        // separately by `check_spec_extend_{into_iter,slice}_zst_overflow` (`should_panic`).
         kani::assume(src.len() <= usize::MAX.wrapping_sub(dst.old_len));
         let other = Marker::arbitrary::<T>(dst.old_len);
         if !T::IS_ZST && src.len() != 0 && dst.old_len != 0 {
@@ -204,20 +206,33 @@ mod verify {
     #[kani::proof]
     fn check_spec_extend_into_iter_dst_alloc() {
         let state = AllocState::default();
-        let (allocated, _) = move_elements::<u8, _, _>(state.allocator(), OverAlloc);
+        let (allocated, _) = move_elements::<NonZero<u8>, _, _>(state.allocator(), OverAlloc);
         state.check(allocated);
     }
 
     #[kani::proof]
     fn check_spec_extend_into_iter_src_alloc() {
         let state = AllocState::default();
-        let (_, allocated) = move_elements::<u8, _, _>(OverAlloc, state.allocator());
+        let (_, allocated) = move_elements::<NonZero<u8>, _, _>(OverAlloc, state.allocator());
         state.check(allocated);
     }
 
     #[kani::proof]
     fn check_spec_extend_into_iter_aligned_zst() {
         move_elements::<AlignedZst, _, _>(Global, Global);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_spec_extend_into_iter_zst_overflow() {
+        let source = Window::arbitrary::<AlignedZst>();
+        let dest = Window::arbitrary::<AlignedZst>();
+        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
+        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
+        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
+        let input = marked::<AlignedZst, _>(source, source_mark, Global);
+        let mut dst = marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global);
+        dst.spec_extend(input);
     }
 
     fn clone_slice<T: Elem + TrivialClone>() {
@@ -257,5 +272,18 @@ mod verify {
         check_spec_extend_slice_large: LargeElem,
         check_spec_extend_slice_unit: (),
         check_spec_extend_slice_aligned_zst: AlignedZst,
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_spec_extend_slice_zst_overflow() {
+        let source = Window::arbitrary::<AlignedZst>();
+        let dest = Window::arbitrary::<AlignedZst>();
+        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
+        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
+        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
+        let input = marked::<AlignedZst, _>(source, source_mark, Global);
+        let mut dst = marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global);
+        dst.extend_from_slice(input.as_slice());
     }
 }

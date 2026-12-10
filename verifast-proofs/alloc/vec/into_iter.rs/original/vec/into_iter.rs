@@ -701,7 +701,12 @@ pub(super) mod verify {
     use crate::alloc::{AllocError, Layout};
     use crate::vec::Vec;
 
-    // Leave room for CBMC's object identity bits. ZST lengths do not use this bound.
+    // Non-ZST symbolic allocation cap for CBMC's pointer model: CI runs Kani
+    // with `--cbmc-args --object-bits 12`, leaving 52 offset bits (signed
+    // offsets `< 2^51`). Capping non-ZST spans at `2^48` bytes matches 48-bit
+    // x86-64 virtual addressing and leaves headroom for `2 * cap` growth and
+    // alignment without pointer overflow, while keeping lengths symbolic.
+    // ZST lengths are unconstrained up to `usize::MAX`.
     pub(in crate::vec) const MODEL_BYTES: usize = 1 << 48;
 
     #[inline(always)]
@@ -1907,6 +1912,11 @@ pub(super) mod verify {
         drop(iter);
     }
 
+    // Uses `ObserveDrop` rather than `CountDrop` because CBMC's loop-contract
+    // assigns check rejects writes to `static mut TRACKED_DROPS` inside the
+    // loop body; exact single-drop counting (`tracked_drops() == 1`) is checked
+    // in `check_try_fold_drop_break` below by returning `Break(element)` out of
+    // the loop before dropping with `CountDrop`.
     #[kani::proof]
     fn check_try_fold_drop_continue() {
         let window = Window::arbitrary::<DropTracker>();
@@ -1927,19 +1937,25 @@ pub(super) mod verify {
     fn check_try_fold_drop_break() {
         let window = Window::arbitrary::<DropTracker>();
         kani::assume(window.len() > 1);
-        let mut iter = tracked::<ObserveDrop>(window, 1);
-        let result = iter.try_fold((), |(), element| {
-            drop(element);
-            ControlFlow::Break(())
-        });
-        assert!(result == ControlFlow::Break(()));
+        let watch_first: bool = kani::any();
+        let mut iter = tracked::<CountDrop>(window, usize::from(!watch_first));
+        let result: ControlFlow<DropTracker<CountDrop>, ()> =
+            iter.try_fold((), |(), element| ControlFlow::Break(element));
+        let ControlFlow::Break(first) = result else { unreachable!() };
+        assert!(tracked_drops() == 0);
         assert!(iter.len() == window.len() - 1);
-        let item = iter.next().unwrap();
-        assert!(item.0 == 1);
-        drop(item);
+        let second = iter.next().unwrap();
+        assert!(tracked_drops() == 0);
+        assert!(first.0 == u8::from(watch_first) && second.0 == u8::from(!watch_first));
+        drop(first);
+        assert!(tracked_drops() == usize::from(watch_first));
+        drop(second);
+        assert!(tracked_drops() == 1);
         iter.forget_remaining_elements_and_dealloc();
+        assert!(tracked_drops() == 1);
         if window.small_witness::<DropTracker>() {
-            kani::cover(true, "break retains the next owned element");
+            kani::cover(watch_first, "break transfers and drops the watched first element once");
+            kani::cover(!watch_first, "break retains and later drops the next owned element once");
         }
     }
 

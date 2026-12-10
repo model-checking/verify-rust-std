@@ -114,10 +114,73 @@ cp -- clean-into-iter.rs "$iter"
 
 stage_unwind
 strict_iter=unwind-verified/vec/into_iter.rs
+cp -- "$strict_iter" clean-strict-into-iter.rs
 replace_line "$strict_iter" 'fn forget_allocation_drop_remaining(' 'self.cap = 0;' ''
 replace_line "$strict_iter" 'fn forget_allocation_drop_remaining(' 'self.buf = empty_buf;' ''
 replace_line "$strict_iter" 'fn forget_allocation_drop_remaining(' 'let empty = RawVec::new();' 'let empty = RawVec::<T>::new();'
 vf_failure forget_without_reset "$strict_iter" 'fn forget_allocation_drop_remaining(' 'No matching heap chunks|Cannot prove|Assertion might not hold' unwind
+cp -- clean-strict-into-iter.rs "$strict_iter"
+
+# Move `iter.ptr` advancement after `f(accum, tmp)` in `IntoIter::fold`.
+# On callback unwind, the moved element would still sit in `iter`, causing a double-drop.
+awk '
+    /^    pub\(crate\) fn forget_remaining_elements_and_dealloc\(self\)$/ { in_dealloc=1 }
+    in_dealloc && $0 == "    //@ on_unwind_ens thread_token(currentThread);" {
+        print "    //@ on_unwind_ens false;"
+        in_dealloc=0; dealloc_replaced++; next
+    }
+    /^    fn fold<B, F>\(/ { active=1 }
+    active && /^                    iter\.ptr = unsafe \{ non_null_increment__VeriFast_wrapper\(iter\.ptr\) \};$/ {
+        saved=$0; removed++; next
+    }
+    active && removed == 1 && /^                    accum = unsafe \{ fold_element__VeriFast_wrapper\(&mut f, accum, tmp\) \};$/ {
+        print
+        print "                    //@ open_points_to(iter_addr);"
+        print saved
+        print "                    //@ close_points_to(iter_addr);"
+        inserted++; active=0; next
+    }
+    { print }
+    END { if (dealloc_replaced != 1 || removed != 1 || inserted != 1) exit 1 }
+' "$strict_iter" > mutation.rs
+mv -- mutation.rs "$strict_iter"
+vf_failure fold_advance_after_callback "$strict_iter" 'fn fold<B, F>(' 'No matching heap chunks|Cannot prove|Assertion might not hold' unwind
+cp -- clean-strict-into-iter.rs "$strict_iter"
+
+replace_line "$iter" 'unsafe fn drop_with_guard<' 'ptr::drop_in_place(remaining);' ''
+vf_failure into_iter_drop_skip_elems "$iter" 'unsafe fn drop_with_guard<' 'No matching heap chunks|Cannot prove|Leak check|Function leaks heap chunks'
+cp -- clean-into-iter.rs "$iter"
+
+awk '
+    /impl<.*> Drop for IntoIterDropGuard/ { in_guard=1 }
+    in_guard && index($0, "(*self.0).dealloc_only();") {
+        sub(/\(\*self\.0\)\.dealloc_only\(\);/, "")
+        matches++; in_guard=0
+    }
+    { print }
+    END { if (matches != 1) exit 1 }
+' "$iter" > mutation.rs
+mv -- mutation.rs "$iter"
+drop_guard_line=$(awk '
+    /impl<.*> Drop for IntoIterDropGuard/ { in_guard=1; next }
+    in_guard && /fn drop\(&mut self\)/ { print NR; matches++; in_guard=0 }
+    END { if (matches != 1) exit 1 }
+' "$iter")
+typecheck verified "${rustc_args[@]}"
+result=0
+run_vf -focus "$iter:$drop_guard_line" > into_iter_drop_skip_dealloc.vf 2>&1 || result=$?
+if (( result == 0 )) || ! awk -v site="$iter($drop_guard_line," '
+    index($0, site) && /Verifying function / { found=1 }
+    END { exit !found }
+' into_iter_drop_skip_dealloc.vf ||
+    ! grep -Eq 'error: (No matching heap chunks|Cannot prove|Leak check|Function leaks heap chunks)' into_iter_drop_skip_dealloc.vf; then
+    printf 'FAIL  into_iter_drop_skip_dealloc did not reach its expected proof failure\n' >&2
+    diagnostic into_iter_drop_skip_dealloc.vf >&2
+    exit 1
+fi
+printf 'PASS  into_iter_drop_skip_dealloc (abort)\n'
+(( ++passed ))
+cp -- clean-into-iter.rs "$iter"
 
 extract=verified/vec/extract_if.rs
 cp -- "$extract" clean-extract-if.rs
@@ -167,7 +230,7 @@ cp -- clean-extend.rs "$extend"
 
 vec=verified/vec/mod.rs
 cp -- "$vec" clean-vec.rs
-replace_line "$vec" 'fn shift_left__VeriFast_wrapper' 'ptr::copy(src, dst, count)' 'ptr::copy_nonoverlapping(src, dst, count)'
+replace_line "$vec" 'fn shift_left__VeriFast_wrapper' 'ptr::copy(src, dst, count)' 'core::ptr::copy_nonoverlapping(src, dst, count)'
 vf_failure from_iter_nonoverlapping_copy "$vec" 'fn shift_left__VeriFast_wrapper' 'No matching heap chunks|Cannot prove'
 cp -- clean-vec.rs "$vec"
 

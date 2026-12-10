@@ -1482,6 +1482,7 @@ impl<T, A: Allocator> RawVec<T, A> {
     ens result.inner.ptr.as_ptr() == ptr.as_ptr() as *u8 &*& result.inner.alloc == alloc &*&
         result.inner.cap.as_inner() == if std::mem::size_of::<T>() == 0 { 0 } else { capacity };
     @*/
+    //@ on_unwind_ens false;
     {
         // SAFETY: Precondition passed to the caller
         unsafe {
@@ -2489,6 +2490,7 @@ impl<A: Allocator> RawVecInner<A> {
     const unsafe fn from_nonnull_in(ptr: NonNull<u8>, cap: Cap, alloc: A) -> Self
     //@ req true;
     //@ ens result.ptr == ptr &*& result.cap == cap &*& result.alloc == alloc;
+    //@ on_unwind_ens false;
     {
         Self { ptr, cap, alloc }
     }
