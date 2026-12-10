@@ -1991,3 +1991,1753 @@ fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    #![allow(missing_docs)]
+
+    use core::kani;
+
+    use super::*;
+    use crate::alloc::Global;
+
+    /// Concrete key/value types used across verification harnesses:
+    /// - Distinct sizes and alignments (1 byte vs 2 bytes).
+    /// - Both `NonZero<u8>` and `NonZero<u16>` have invalid niche `0`, so any
+    ///   out-of-bounds read of uninitialized `MaybeUninit<K>` / `MaybeUninit<V>`
+    ///   storage or misaligned pointer immediately triggers Kani's invalid-value UB check.
+    type K = NonZero<u8>;
+    type V = NonZero<u16>;
+
+    /// Initializes `keys[0..len]` and `vals[0..len]` without a loop so CBMC
+    /// does not require global `#[kani::unwind]` bounds for harness setup.
+    macro_rules! init_kv_slots {
+        ($keys:expr, $vals:expr, $len:expr) => {{
+            const {
+                assert!(CAPACITY == 11);
+            }
+            macro_rules! init_one {
+                ($idx:expr) => {
+                    if $idx < $len {
+                        $keys[$idx].write(kani::any());
+                        $vals[$idx].write(kani::any());
+                    }
+                };
+            }
+            init_one!(0);
+            init_one!(1);
+            init_one!(2);
+            init_one!(3);
+            init_one!(4);
+            init_one!(5);
+            init_one!(6);
+            init_one!(7);
+            init_one!(8);
+            init_one!(9);
+            init_one!(10);
+        }};
+    }
+
+    /// Allocates a valid `LeafNode<K, V>` with `len` initialized key/value pairs
+    /// (`len <= CAPACITY`). Slots `len..CAPACITY` and `parent_idx` are left
+    /// genuinely uninitialized so any out-of-bounds or invalid read is caught.
+    fn make_leaf(len: usize) -> NodeRef<marker::Owned, K, V, marker::Leaf> {
+        assert!(len <= CAPACITY);
+        let mut leaf = LeafNode::<K, V>::new(Global);
+        leaf.len = len as u16;
+        init_kv_slots!(leaf.keys, leaf.vals, len);
+        NodeRef::from_new_leaf(leaf)
+    }
+
+    /// Allocates an `InternalNode<K, V>` of arbitrary `height >= 1` with `len`
+    /// initialized keys/values, leaving `edges` uninitialized. Only used when
+    /// the edges of this node are not accessed (e.g., as a leaf-like child stub
+    /// at height >= 1) or are immediately populated by the caller.
+    fn make_internal_shallow(
+        height: usize,
+        len: usize,
+    ) -> NodeRef<marker::Owned, K, V, marker::Internal> {
+        assert!(height > 0);
+        assert!(len <= CAPACITY);
+        let mut node = unsafe { InternalNode::<K, V>::new(Global) };
+        node.data.len = len as u16;
+        init_kv_slots!(node.data.keys, node.data.vals, len);
+        let (ptr, _alloc) = Box::into_non_null_with_allocator(node);
+        NodeRef { height, node: ptr.cast(), _marker: PhantomData }
+    }
+
+    /// Allocates a shallow `Root<K, V>` of arbitrary `height` (`0` = Leaf, `> 0` = Internal)
+    /// with `len` initialized keys/values. Uses a single shared initialization sequence so CBMC
+    /// does not duplicate the symbolic `NonZero` writes across the Leaf/Internal branches.
+    fn make_node_shallow(height: usize, len: usize) -> Root<K, V> {
+        assert!(len <= CAPACITY);
+        let ptr: NonNull<LeafNode<K, V>> = if height == 0 {
+            let (p, _alloc) = Box::into_non_null_with_allocator(LeafNode::<K, V>::new(Global));
+            p
+        } else {
+            let (p, _alloc) =
+                Box::into_non_null_with_allocator(unsafe { InternalNode::<K, V>::new(Global) });
+            p.cast()
+        };
+        unsafe {
+            (*ptr.as_ptr()).len = len as u16;
+            init_kv_slots!((*ptr.as_ptr()).keys, (*ptr.as_ptr()).vals, len);
+        }
+        NodeRef { height, node: ptr, _marker: PhantomData }
+    }
+
+    /// Allocates an `InternalNode<K, V>` at arbitrary `height >= 1` with `len`
+    /// initialized keys/values and a single valid initialized child at `edges[target_idx]`
+    /// (`target_idx <= len`), with properly set `parent` and `parent_idx` backlinks.
+    /// Untouched edge slots remain genuinely uninitialized so any stray read is caught.
+    fn make_internal_with_child_at(
+        height: usize,
+        len: usize,
+        target_idx: usize,
+    ) -> (NodeRef<marker::Owned, K, V, marker::Internal>, Root<K, V>) {
+        assert!(height > 0);
+        assert!(len <= CAPACITY);
+        assert!(target_idx <= len);
+        let mut node = unsafe { InternalNode::<K, V>::new(Global) };
+        node.data.len = len as u16;
+        init_kv_slots!(node.data.keys, node.data.vals, len);
+        let (internal_ptr, _alloc) = Box::into_non_null_with_allocator(node);
+        let child = make_node_shallow(height - 1, 0);
+        let child_ptr = child.node;
+        unsafe {
+            (*child_ptr.as_ptr()).parent = Some(internal_ptr);
+            (*child_ptr.as_ptr()).parent_idx.write(target_idx as u16);
+            (*internal_ptr.as_ptr()).edges[target_idx].write(child_ptr);
+        }
+        (
+            NodeRef { height, node: internal_ptr.cast(), _marker: PhantomData },
+            NodeRef { height: height - 1, node: child_ptr, _marker: PhantomData },
+        )
+    }
+
+    /// Deallocates a single shallow node (`LeafNode` if `height == 0`, `InternalNode` if `height > 0`).
+    fn dealloc_node_shallow(node: Root<K, V>) {
+        let height = node.height;
+        let ptr = node.node;
+        unsafe {
+            Global.deallocate(
+                ptr.cast(),
+                if height > 0 {
+                    Layout::new::<InternalNode<K, V>>()
+                } else {
+                    Layout::new::<LeafNode<K, V>>()
+                },
+            );
+        }
+    }
+
+    // =========================================================================
+    // Group A — Core Public/Unsafe Methods (Targets 1..=26)
+    // =========================================================================
+
+    // Target 1: LeafNode::new
+    #[kani::proof]
+    fn verify_btree_node_leaf_new() {
+        let leaf: Box<LeafNode<K, V>, Global> = LeafNode::new(Global);
+        assert!(leaf.parent.is_none());
+        assert_eq!(leaf.len, 0);
+        drop(leaf);
+
+        let zst_leaf: Box<LeafNode<(), ()>, Global> = LeafNode::new(Global);
+        assert!(zst_leaf.parent.is_none());
+        assert_eq!(zst_leaf.len, 0);
+        drop(zst_leaf);
+
+        kani::cover(true, "LeafNode::new reachable and valid");
+    }
+
+    // Target 2: NodeRef::as_internal_mut
+    #[kani::proof]
+    fn verify_btree_node_as_internal_mut() {
+        let height: usize = kani::any_where(|&h| h >= 1);
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let edge_idx: usize = kani::any_where(|&i| i <= len);
+        let (mut root, child) = make_internal_with_child_at(height, len, edge_idx);
+        {
+            let mut m = root.borrow_mut();
+            let internal_ref: &mut InternalNode<K, V> = m.as_internal_mut();
+            assert_eq!(usize::from(internal_ref.data.len), len);
+            let child_ptr = unsafe { internal_ref.edges[edge_idx].assume_init_read() };
+            assert_eq!(child_ptr, child.node);
+            if len > 0 {
+                let kv_idx: usize = kani::any_where(|&i| i < len);
+                let new_k: K = kani::any();
+                let new_v: V = kani::any();
+                unsafe {
+                    *internal_ref.data.keys[kv_idx].assume_init_mut() = new_k;
+                    *internal_ref.data.vals[kv_idx].assume_init_mut() = new_v;
+                }
+            }
+        }
+        assert_eq!(root.len(), len);
+        kani::cover(len == 0, "as_internal_mut empty internal node");
+        kani::cover(len == CAPACITY, "as_internal_mut full internal node");
+        dealloc_node_shallow(child);
+        dealloc_node_shallow(root.forget_type());
+    }
+
+    // Target 3: NodeRef::len
+    #[kani::proof]
+    fn verify_btree_node_len() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let mut root = make_node_shallow(height, len);
+
+        assert_eq!(root.len(), len);
+        assert_eq!(root.reborrow().len(), len);
+        assert_eq!(root.borrow_mut().len(), len);
+        assert_eq!(root.borrow_valmut().len(), len);
+
+        kani::cover(height == 0 && len == 0, "len on empty leaf");
+        kani::cover(height == 0 && len == CAPACITY, "len on full leaf");
+        kani::cover(height > 0 && len > 0, "len on non-empty internal node");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 4: NodeRef::ascend
+    #[kani::proof]
+    fn verify_btree_node_ascend() {
+        let is_root: bool = kani::any();
+        if is_root {
+            let height: usize = kani::any();
+            let len: usize = kani::any_where(|&l| l <= CAPACITY);
+            let root = make_node_shallow(height, len);
+            let immut = root.reborrow();
+            let res = immut.ascend();
+            assert!(res.is_err());
+            if let Err(returned) = res {
+                assert!(returned.eq(&immut));
+                assert_eq!(returned.height(), height);
+            }
+            kani::cover(height == 0, "ascend on root leaf returns Err");
+            kani::cover(height > 0, "ascend on root internal returns Err");
+            dealloc_node_shallow(root);
+        } else {
+            let parent_height: usize = kani::any_where(|&h| h >= 1);
+            let parent_len: usize = kani::any_where(|&l| l <= CAPACITY);
+            let child_idx: usize = kani::any_where(|&i| i <= parent_len);
+            let (parent, child_owned) =
+                make_internal_with_child_at(parent_height, parent_len, child_idx);
+
+            let edge = unsafe { Handle::new_edge(parent.reborrow(), child_idx) };
+            let child = edge.descend();
+            let ascended = child.ascend();
+            assert!(ascended.is_ok());
+            if let Ok(parent_handle) = ascended {
+                assert_eq!(parent_handle.idx(), child_idx);
+                assert_eq!(parent_handle.into_node().height(), parent_height);
+                assert!(parent_handle == edge);
+            }
+            kani::cover(parent_height == 1, "ascend from leaf child returns Ok");
+            kani::cover(parent_height > 1, "ascend from internal child returns Ok");
+            dealloc_node_shallow(child_owned);
+            dealloc_node_shallow(parent.forget_type());
+        }
+    }
+
+    // Target 5: NodeRef::first_edge
+    #[kani::proof]
+    fn verify_btree_node_first_edge() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let edge = root.reborrow().first_edge();
+        assert_eq!(edge.idx(), 0);
+        assert!(edge.idx() <= edge.into_node().len());
+
+        kani::cover(height == 0 && len == 0, "first_edge on empty leaf");
+        kani::cover(height > 0 && len > 0, "first_edge on non-empty internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 6: NodeRef::last_edge
+    #[kani::proof]
+    fn verify_btree_node_last_edge() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let edge = root.reborrow().last_edge();
+        assert_eq!(edge.idx(), len);
+        assert_eq!(edge.idx(), edge.into_node().len());
+
+        kani::cover(height == 0 && len == CAPACITY, "last_edge on full leaf");
+        kani::cover(height > 0 && len == 0, "last_edge on empty internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 7: NodeRef::first_kv
+    #[kani::proof]
+    fn verify_btree_node_first_kv() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let expected_k = unsafe { (*root.node.as_ptr()).keys[0].assume_init_read() };
+        let expected_v = unsafe { (*root.node.as_ptr()).vals[0].assume_init_read() };
+
+        let kv = root.reborrow().first_kv();
+        assert_eq!(kv.idx(), 0);
+        let (k, v) = kv.into_kv();
+        assert_eq!(*k, expected_k);
+        assert_eq!(*v, expected_v);
+
+        kani::cover(height == 0, "first_kv on leaf");
+        kani::cover(height > 0, "first_kv on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 8: NodeRef::last_kv
+    #[kani::proof]
+    fn verify_btree_node_last_kv() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let expected_k = unsafe { (*root.node.as_ptr()).keys[len - 1].assume_init_read() };
+        let expected_v = unsafe { (*root.node.as_ptr()).vals[len - 1].assume_init_read() };
+
+        let kv = root.reborrow().last_kv();
+        assert_eq!(kv.idx(), len - 1);
+        let (k, v) = kv.into_kv();
+        assert_eq!(*k, expected_k);
+        assert_eq!(*v, expected_v);
+
+        kani::cover(height == 0 && len == CAPACITY, "last_kv on full leaf");
+        kani::cover(height > 0 && len == 1, "last_kv on 1-elem internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 9: NodeRef::into_leaf
+    #[kani::proof]
+    fn verify_btree_node_into_leaf() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let leaf_ref: &LeafNode<K, V> = root.reborrow().into_leaf();
+        assert_eq!(usize::from(leaf_ref.len), len);
+        assert!(leaf_ref.parent.is_none());
+        if len > 0 {
+            let idx: usize = kani::any_where(|&i| i < len);
+            let _k = unsafe { *leaf_ref.keys[idx].assume_init_ref() };
+            let _v = unsafe { *leaf_ref.vals[idx].assume_init_ref() };
+        }
+
+        kani::cover(height == 0, "into_leaf on leaf");
+        kani::cover(height > 0, "into_leaf on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 10: NodeRef::keys
+    #[kani::proof]
+    fn verify_btree_node_keys() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let immut = root.reborrow();
+        let keys: &[K] = immut.keys();
+        assert_eq!(keys.len(), len);
+        if len > 0 {
+            let idx: usize = kani::any_where(|&i| i < len);
+            let expected_k = unsafe { (*root.node.as_ptr()).keys[idx].assume_init_read() };
+            assert_eq!(keys[idx], expected_k);
+        }
+
+        kani::cover(height == 0 && len == 0, "keys on empty leaf");
+        kani::cover(height == 0 && len == CAPACITY, "keys on full leaf");
+        kani::cover(height > 0 && len > 0, "keys on non-empty internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 11: NodeRef::as_leaf_mut
+    #[kani::proof]
+    fn verify_btree_node_as_leaf_mut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let mut root = make_node_shallow(height, len);
+
+        if len > 0 {
+            let idx: usize = kani::any_where(|&i| i < len);
+            let new_k: K = kani::any();
+            let new_v: V = kani::any();
+            {
+                let mut m = root.borrow_mut();
+                let leaf_mut = m.as_leaf_mut();
+                assert_eq!(usize::from(leaf_mut.len), len);
+                unsafe {
+                    *leaf_mut.keys[idx].assume_init_mut() = new_k;
+                    *leaf_mut.vals[idx].assume_init_mut() = new_v;
+                }
+            }
+            let kv = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+            assert_eq!(*kv.0, new_k);
+            assert_eq!(*kv.1, new_v);
+        } else {
+            let mut m = root.borrow_mut();
+            let leaf_mut = m.as_leaf_mut();
+            assert_eq!(leaf_mut.len, 0);
+        }
+
+        kani::cover(height == 0 && len > 0, "as_leaf_mut on non-empty leaf");
+        kani::cover(height > 0 && len == 0, "as_leaf_mut on empty internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 12: NodeRef::into_leaf_mut
+    #[kani::proof]
+    fn verify_btree_node_into_leaf_mut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let mut root = make_node_shallow(height, len);
+
+        if len > 0 {
+            let idx: usize = kani::any_where(|&i| i < len);
+            let new_k: K = kani::any();
+            let new_v: V = kani::any();
+            {
+                let leaf_mut = root.borrow_mut().into_leaf_mut();
+                assert_eq!(usize::from(leaf_mut.len), len);
+                unsafe {
+                    *leaf_mut.keys[idx].assume_init_mut() = new_k;
+                    *leaf_mut.vals[idx].assume_init_mut() = new_v;
+                }
+            }
+            let kv = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+            assert_eq!(*kv.0, new_k);
+            assert_eq!(*kv.1, new_v);
+        } else {
+            let leaf_mut = root.borrow_mut().into_leaf_mut();
+            assert_eq!(leaf_mut.len, 0);
+        }
+
+        kani::cover(height == 0, "into_leaf_mut on leaf");
+        kani::cover(height > 0, "into_leaf_mut on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 13: NodeRef::as_leaf_dying
+    #[kani::proof]
+    fn verify_btree_node_as_leaf_dying() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let root = make_node_shallow(height, len);
+
+        let mut dying = root.into_dying();
+        {
+            let leaf_mut = dying.as_leaf_dying();
+            assert_eq!(usize::from(leaf_mut.len), len);
+            if len > 0 {
+                let idx: usize = kani::any_where(|&i| i < len);
+                let _k = unsafe { *leaf_mut.keys[idx].assume_init_ref() };
+                let _v = unsafe { *leaf_mut.vals[idx].assume_init_ref() };
+            }
+        }
+        let parent = unsafe { dying.deallocate_and_ascend(Global) };
+        assert!(parent.is_none());
+
+        kani::cover(height == 0, "as_leaf_dying on leaf");
+        kani::cover(height > 0, "as_leaf_dying on internal");
+    }
+
+    // Target 14: NodeRef::pop_internal_level
+    #[kani::proof]
+    fn verify_btree_node_pop_internal_level() {
+        let height: usize = kani::any_where(|&h| h >= 1);
+        let (internal, child_owned) = make_internal_with_child_at(height, 0, 0);
+        let expected_child = child_owned.node;
+        let mut root = internal.forget_type();
+
+        root.pop_internal_level(Global);
+
+        assert_eq!(root.height(), height - 1);
+        assert_eq!(root.node, expected_child);
+        assert!(root.reborrow().ascend().is_err());
+
+        kani::cover(height == 1, "pop_internal_level down to leaf root");
+        kani::cover(height > 1, "pop_internal_level down to internal root");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 15a: NodeRef::push (Leaf)
+    #[kani::proof]
+    fn verify_btree_node_push_leaf() {
+        let len: usize = kani::any_where(|&l| l < CAPACITY);
+        let mut root = make_leaf(len);
+        let key: K = kani::any();
+        let val: V = kani::any();
+
+        let val_ptr = root.borrow_mut().push(key, val);
+        assert_eq!(root.len(), len + 1);
+        assert_eq!(unsafe { *val_ptr }, val);
+
+        let last = root.reborrow().last_kv().into_kv();
+        assert_eq!(*last.0, key);
+        assert_eq!(*last.1, val);
+
+        kani::cover(len == 0, "push into empty leaf");
+        kani::cover(len == CAPACITY - 1, "push filling leaf to capacity");
+        dealloc_node_shallow(root.forget_type());
+    }
+
+    // Target 15b: NodeRef::push (Internal)
+    #[kani::proof]
+    fn verify_btree_node_push_internal() {
+        let height: usize = kani::any_where(|&h| h >= 1);
+        let len: usize = kani::any_where(|&l| l < CAPACITY);
+        let mut root = make_internal_shallow(height, len);
+        let key: K = kani::any();
+        let val: V = kani::any();
+        let edge = make_node_shallow(height - 1, 0);
+        let edge_ptr = edge.node;
+
+        root.borrow_mut().push(key, val, edge);
+        assert_eq!(root.len(), len + 1);
+
+        let last_kv = root.reborrow().last_kv().into_kv();
+        assert_eq!(*last_kv.0, key);
+        assert_eq!(*last_kv.1, val);
+
+        let last_edge = root.reborrow().last_edge();
+        let child = last_edge.descend();
+        assert_eq!(child.node, edge_ptr);
+        assert_eq!(child.height(), height - 1);
+        assert!(child.ascend().ok() == Some(last_edge));
+
+        kani::cover(height == 1 && len == 0, "push into empty height-1 internal");
+        kani::cover(height > 1 && len == CAPACITY - 1, "push filling higher internal");
+        dealloc_node_shallow(NodeRef { height: height - 1, node: edge_ptr, _marker: PhantomData });
+        dealloc_node_shallow(root.forget_type());
+    }
+
+    // Target 16: Handle::left_edge
+    #[kani::proof]
+    fn verify_btree_node_handle_left_edge() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let root = make_node_shallow(height, len);
+
+        let kv = unsafe { Handle::new_kv(root.reborrow(), idx) };
+        let edge = kv.left_edge();
+        assert_eq!(edge.idx(), idx);
+        assert!(edge.idx() < edge.into_node().len());
+
+        kani::cover(height == 0 && idx == 0, "left_edge at first kv of leaf");
+        kani::cover(height > 0 && idx == len - 1, "left_edge at last kv of internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 17: Handle::right_edge
+    #[kani::proof]
+    fn verify_btree_node_handle_right_edge() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let root = make_node_shallow(height, len);
+
+        let kv = unsafe { Handle::new_kv(root.reborrow(), idx) };
+        let edge = kv.right_edge();
+        assert_eq!(edge.idx(), idx + 1);
+        assert!(edge.idx() <= edge.into_node().len());
+
+        kani::cover(height == 0 && idx == len - 1, "right_edge at last kv of leaf");
+        kani::cover(height > 0 && idx == 0, "right_edge at first kv of internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 18: Handle::left_kv
+    #[kani::proof]
+    fn verify_btree_node_handle_left_kv() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i <= len);
+        let root = make_node_shallow(height, len);
+
+        let edge = unsafe { Handle::new_edge(root.reborrow(), idx) };
+        match edge.left_kv() {
+            Ok(kv) => {
+                assert!(idx > 0);
+                assert_eq!(kv.idx(), idx - 1);
+                let _ = kv.into_kv();
+                kani::cover(true, "left_kv returns Ok");
+            }
+            Err(returned_edge) => {
+                assert_eq!(idx, 0);
+                assert_eq!(returned_edge.idx(), 0);
+                kani::cover(true, "left_kv returns Err at idx 0");
+            }
+        }
+        dealloc_node_shallow(root);
+    }
+
+    // Target 19: Handle::right_kv
+    #[kani::proof]
+    fn verify_btree_node_handle_right_kv() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i <= len);
+        let root = make_node_shallow(height, len);
+
+        let edge = unsafe { Handle::new_edge(root.reborrow(), idx) };
+        match edge.right_kv() {
+            Ok(kv) => {
+                assert!(idx < len);
+                assert_eq!(kv.idx(), idx);
+                let _ = kv.into_kv();
+                kani::cover(true, "right_kv returns Ok");
+            }
+            Err(returned_edge) => {
+                assert_eq!(idx, len);
+                assert_eq!(returned_edge.idx(), len);
+                kani::cover(true, "right_kv returns Err at idx == len");
+            }
+        }
+        dealloc_node_shallow(root);
+    }
+
+    // Target 20: Handle::descend
+    #[kani::proof]
+    fn verify_btree_node_handle_descend() {
+        let height: usize = kani::any_where(|&h| h >= 1);
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i <= len);
+        let (root, child_owned) = make_internal_with_child_at(height, len, idx);
+
+        let edge = unsafe { Handle::new_edge(root.reborrow(), idx) };
+        let child = edge.descend();
+        assert_eq!(child.height(), height - 1);
+        assert_eq!(child.node, child_owned.node);
+        assert!(child.ascend().ok() == Some(edge));
+
+        kani::cover(height == 1, "descend to leaf child");
+        kani::cover(height > 1, "descend to internal child");
+        dealloc_node_shallow(child_owned);
+        dealloc_node_shallow(root.forget_type());
+    }
+
+    // Target 21: Handle::into_kv
+    #[kani::proof]
+    fn verify_btree_node_handle_into_kv() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let root = make_node_shallow(height, len);
+
+        let expected_k = unsafe { (*root.node.as_ptr()).keys[idx].assume_init_read() };
+        let expected_v = unsafe { (*root.node.as_ptr()).vals[idx].assume_init_read() };
+
+        let kv = unsafe { Handle::new_kv(root.reborrow(), idx) };
+        let (k, v) = kv.into_kv();
+        assert_eq!(*k, expected_k);
+        assert_eq!(*v, expected_v);
+
+        kani::cover(height == 0, "into_kv on leaf");
+        kani::cover(height > 0, "into_kv on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 22: Handle::key_mut
+    #[kani::proof]
+    fn verify_btree_node_handle_key_mut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let mut root = make_node_shallow(height, len);
+
+        let orig_v = unsafe { (*root.node.as_ptr()).vals[idx].assume_init_read() };
+        let new_k: K = kani::any();
+        {
+            let mut kv = unsafe { Handle::new_kv(root.borrow_mut(), idx) };
+            let k_ref = kv.key_mut();
+            let _old_k = *k_ref;
+            *k_ref = new_k;
+        }
+        let (k, v) = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+        assert_eq!(*k, new_k);
+        assert_eq!(*v, orig_v);
+
+        kani::cover(height == 0, "key_mut on leaf");
+        kani::cover(height > 0, "key_mut on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 23: Handle::into_val_mut
+    #[kani::proof]
+    fn verify_btree_node_handle_into_val_mut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let mut root = make_node_shallow(height, len);
+
+        let orig_k = unsafe { (*root.node.as_ptr()).keys[idx].assume_init_read() };
+        let new_v: V = kani::any();
+        {
+            let kv = unsafe { Handle::new_kv(root.borrow_mut(), idx) };
+            let v_ref = kv.into_val_mut();
+            let _old_v = *v_ref;
+            *v_ref = new_v;
+        }
+        let (k, v) = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+        assert_eq!(*k, orig_k);
+        assert_eq!(*v, new_v);
+
+        kani::cover(height == 0, "into_val_mut on leaf");
+        kani::cover(height > 0, "into_val_mut on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 24: Handle::into_kv_mut
+    #[kani::proof]
+    fn verify_btree_node_handle_into_kv_mut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let mut root = make_node_shallow(height, len);
+
+        let new_k: K = kani::any();
+        let new_v: V = kani::any();
+        {
+            let kv = unsafe { Handle::new_kv(root.borrow_mut(), idx) };
+            let (k_ref, v_ref) = kv.into_kv_mut();
+            let _old = (*k_ref, *v_ref);
+            *k_ref = new_k;
+            *v_ref = new_v;
+        }
+        let (k, v) = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+        assert_eq!(*k, new_k);
+        assert_eq!(*v, new_v);
+
+        kani::cover(height == 0, "into_kv_mut on leaf");
+        kani::cover(height > 0, "into_kv_mut on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 25: Handle::into_kv_valmut
+    #[kani::proof]
+    fn verify_btree_node_handle_into_kv_valmut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let mut root = make_node_shallow(height, len);
+
+        let orig_k = unsafe { (*root.node.as_ptr()).keys[idx].assume_init_read() };
+        let new_v: V = kani::any();
+        {
+            let kv = unsafe { Handle::new_kv(root.borrow_valmut(), idx) };
+            let (k_ref, v_ref) = kv.into_kv_valmut();
+            assert_eq!(*k_ref, orig_k);
+            let _old_v = *v_ref;
+            *v_ref = new_v;
+        }
+        let (k, v) = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+        assert_eq!(*k, orig_k);
+        assert_eq!(*v, new_v);
+
+        kani::cover(height == 0, "into_kv_valmut on leaf");
+        kani::cover(height > 0, "into_kv_valmut on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // Target 26: Handle::kv_mut
+    #[kani::proof]
+    fn verify_btree_node_handle_kv_mut() {
+        let height: usize = kani::any();
+        let len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let idx: usize = kani::any_where(|&i| i < len);
+        let mut root = make_node_shallow(height, len);
+
+        let new_k: K = kani::any();
+        let new_v: V = kani::any();
+        {
+            let mut kv = unsafe { Handle::new_kv(root.borrow_mut(), idx) };
+            let (k_ref, v_ref) = kv.kv_mut();
+            let _old = (*k_ref, *v_ref);
+            *k_ref = new_k;
+            *v_ref = new_v;
+        }
+        let (k, v) = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+        assert_eq!(*k, new_k);
+        assert_eq!(*v, new_v);
+
+        kani::cover(height == 0, "kv_mut on leaf");
+        kani::cover(height > 0, "kv_mut on internal");
+        dealloc_node_shallow(root);
+    }
+
+    // =========================================================================
+    // Group B — Unbounded Verification (Loops / Recursion, Targets 27..=34)
+    // =========================================================================
+    //
+    // Modular verification strategy:
+    // - `correct_childrens_parent_links` and the five low-level unsafe slice
+    //   primitives (`slice_insert`, `slice_remove`, `slice_shl`, `slice_shr`,
+    //   `move_to_slice`) are verified **completely unstubbed** (real `ptr::copy`,
+    //   real `ptr::copy_nonoverlapping`, real `set_parent_link`) in dedicated
+    //   proof harnesses over all valid lengths up to `CAPACITY + 1` (`2 * B = 12`).
+    // - In the complex higher-level `BalancingContext` and `insert_recursing`
+    //   harnesses, Kani's `-Z stubbing` substitutes O(1) precondition-checking
+    //   stubs for those already-verified leaf primitives, avoiding CBMC's
+    //   quadratic `(sizeof(InternalNode))^2` bit-blasting of symbolic `memmove`
+    //   while still asserting every safety precondition (bounds, length equality,
+    //   non-overlap, initialized reads, and valid edge indices `i <= len`) and
+    //   verifying all production logic, layout-matched deallocations, and
+    //   postconditions across full symbolic lengths `0..=CAPACITY` and unbounded
+    //   tree heights.
+
+    /// Allocates an `InternalNode<K, V>` at `height >= 1` with `len <= CAPACITY`
+    /// where only the targeted `kv_idx` slot (`kv_idx < len`) is initialized.
+    /// Untouched key/value slots remain uninitialized, proving callers never read them.
+    fn make_internal_kv_at(
+        height: usize,
+        len: usize,
+        kv_idx: usize,
+    ) -> NodeRef<marker::Owned, K, V, marker::Internal> {
+        assert!(height > 0);
+        assert!(len <= CAPACITY);
+        assert!(kv_idx < len);
+        let mut node = unsafe { InternalNode::<K, V>::new(Global) };
+        node.data.len = len as u16;
+        node.data.keys[kv_idx].write(kani::any());
+        node.data.vals[kv_idx].write(kani::any());
+        let (ptr, _alloc) = Box::into_non_null_with_allocator(node);
+        NodeRef { height, node: ptr.cast(), _marker: PhantomData }
+    }
+
+    /// Links `child_ptr` into `parent_ptr.edges[edge_idx]` and initializes
+    /// `child_ptr`'s `parent` and `parent_idx` backlinks.
+    unsafe fn link_child(
+        parent_ptr: NonNull<InternalNode<K, V>>,
+        edge_idx: usize,
+        child_ptr: NonNull<LeafNode<K, V>>,
+    ) {
+        unsafe {
+            (*child_ptr.as_ptr()).parent = Some(parent_ptr);
+            (*child_ptr.as_ptr()).parent_idx.write(edge_idx as u16);
+            (*parent_ptr.as_ptr()).edges[edge_idx].write(child_ptr);
+        }
+    }
+
+    impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
+        /// Modular precondition-checking stub for `correct_childrens_parent_links`:
+        /// enforces the exact `# Safety` precondition (`i <= self.len()` for every
+        /// `i in range`). The real unstubbed `correct_childrens_parent_links` is
+        /// verified directly in `verify_btree_node_new_internal` and
+        /// `verify_btree_node_correct_links`.
+        unsafe fn stub_correct_childrens_parent_links<R: Iterator<Item = usize>>(
+            &mut self,
+            mut range: R,
+        ) {
+            const {
+                assert!(2 * B == 12);
+            }
+            let len = self.len();
+            macro_rules! check_step {
+                () => {
+                    if let Some(i) = range.next() {
+                        assert!(i <= len);
+                        assert!(i < 2 * B);
+                    } else {
+                        return;
+                    }
+                };
+            }
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            check_step!();
+            assert!(range.next().is_none());
+        }
+    }
+
+    /// Modular O(1) precondition-checking stub for `move_to_slice`.
+    /// Asserts equal lengths, strict non-overlap, readable `src[k]`, and writable
+    /// `dst[k]` for an arbitrary symbolic `k < len`, without mutating the parent
+    /// node at a symbolic byte offset. Real `move_to_slice` is verified unstubbed
+    /// in `verify_btree_node_slice_primitives`.
+    fn stub_move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) {
+        let len = src.len();
+        assert_eq!(len, dst.len());
+        if len > 0 {
+            let size_in_bytes = len * size_of::<T>();
+            assert!(src.as_ptr().addr().abs_diff(dst.as_ptr().addr()) >= size_in_bytes);
+            let k: usize = kani::any_where(|&i| i < len);
+            let _ = unsafe { ptr::read(&src[k]) };
+            assert!(core::ub_checks::can_write(&raw mut dst[k]));
+        }
+    }
+
+    /// Modular O(1) precondition-checking stub for `slice_remove`.
+    /// Real `slice_remove` (`ptr::copy`) is verified unstubbed in
+    /// `verify_btree_node_slice_primitives`.
+    unsafe fn stub_slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T {
+        let len = slice.len();
+        assert!(idx < len);
+        let ret = unsafe { slice.get_unchecked(idx).assume_init_read() };
+        if idx + 1 < len {
+            let k: usize = kani::any_where(|&i| i >= idx && i < len - 1);
+            let _ = unsafe { ptr::read(&slice[k + 1]) };
+            assert!(core::ub_checks::can_write(&raw mut slice[k]));
+        }
+        ret
+    }
+
+    /// Modular O(1) precondition-checking stub for `slice_insert`.
+    /// Real `slice_insert` (`ptr::copy`) is verified unstubbed in
+    /// `verify_btree_node_slice_primitives`.
+    unsafe fn stub_slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) {
+        let len = slice.len();
+        assert!(idx < len);
+        if idx + 1 < len {
+            let k: usize = kani::any_where(|&i| i >= idx && i < len - 1);
+            let _ = unsafe { ptr::read(&slice[k]) };
+            assert!(core::ub_checks::can_write(&raw mut slice[k + 1]));
+        }
+        slice[idx].write(val);
+    }
+
+    /// Modular O(1) precondition-checking stub for `slice_shl`.
+    /// Real `slice_shl` (`ptr::copy`) is verified unstubbed in
+    /// `verify_btree_node_slice_primitives`.
+    unsafe fn stub_slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize) {
+        let len = slice.len();
+        assert!(distance <= len);
+        if distance < len {
+            let k: usize = kani::any_where(|&i| i < len - distance);
+            let _ = unsafe { ptr::read(&slice[k + distance]) };
+            assert!(core::ub_checks::can_write(&raw mut slice[k]));
+        }
+    }
+
+    /// Modular O(1) precondition-checking stub for `slice_shr`.
+    /// Real `slice_shr` (`ptr::copy`) is verified unstubbed in
+    /// `verify_btree_node_slice_primitives`.
+    unsafe fn stub_slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) {
+        let len = slice.len();
+        assert!(distance <= len);
+        if distance < len {
+            let k: usize = kani::any_where(|&i| i < len - distance);
+            let _ = unsafe { ptr::read(&slice[k]) };
+            assert!(core::ub_checks::can_write(&raw mut slice[k + distance]));
+        }
+    }
+
+    /// Allocates an `InternalNode` with `special_child` linked at `child_idx`.
+    fn make_internal_with_spine_child(
+        height: usize,
+        len: usize,
+        child_idx: usize,
+        special_child: Root<K, V>,
+    ) -> NodeRef<marker::Owned, K, V, marker::Internal> {
+        let internal = make_internal_shallow(height, len);
+        let internal_ptr = internal.node.cast::<InternalNode<K, V>>();
+        unsafe {
+            link_child(internal_ptr, child_idx, special_child.node);
+        }
+        internal
+    }
+
+    // Target 27: NodeRef::new_internal (100% unstubbed)
+    // Exact bound: `correct_childrens_parent_links` loops at most `2 * B = 12` times
+    // (`0..=0` here), so `unwind(14)` proves termination with passing unwinding assertions
+    // for arbitrary unbounded `child_height < usize::MAX`.
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn verify_btree_node_new_internal() {
+        let child_height: usize = kani::any_where(|&h| h < usize::MAX);
+        let child_len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let child = make_node_shallow(child_height, child_len);
+        let child_ptr = child.node;
+
+        let new_root = NodeRef::new_internal(child, Global);
+
+        assert_eq!(new_root.height(), child_height + 1);
+        assert_eq!(new_root.len(), 0);
+        assert!(new_root.reborrow().ascend().is_err());
+
+        let first_edge = new_root.reborrow().first_edge();
+        let descended = first_edge.descend();
+        assert_eq!(descended.node, child_ptr);
+        assert_eq!(descended.height(), child_height);
+        assert!(descended.ascend().ok() == Some(first_edge));
+
+        kani::cover(child_height == 0, "new_internal wrapping leaf root");
+        kani::cover(child_height > 0, "new_internal wrapping arbitrary-height internal root");
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: child_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(new_root.forget_type());
+    }
+
+    impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::Edge> {
+        /// Modular contract-checking stub for `Handle<Internal, Edge>::insert`.
+        /// The real `Handle<Internal, Edge>::insert` is verified separately at
+        /// arbitrary unbounded tree height `1 <= height < usize::MAX` in
+        /// `verify_btree_node_insert_recursing_inductive_step`.
+        fn stub_internal_insert<A: AllocatorClone>(
+            mut self,
+            key: K,
+            val: V,
+            edge: Root<K, V>,
+            alloc: A,
+        ) -> Option<SplitResult<'a, K, V, marker::Internal>> {
+            assert_eq!(edge.height, self.node.height - 1);
+            let old_len = self.node.len();
+            assert!(old_len <= CAPACITY);
+            assert!(self.idx <= old_len);
+            if old_len < CAPACITY {
+                *self.node.len_mut() = (old_len + 1) as u16;
+                None
+            } else {
+                let new_node = unsafe { InternalNode::<K, V>::new(alloc) };
+                let (ptr, _alloc) = Box::into_non_null_with_allocator(new_node);
+                let right =
+                    NodeRef { height: self.node.height, node: ptr.cast(), _marker: PhantomData };
+                *self.node.len_mut() = (CAPACITY / 2) as u16;
+                Some(SplitResult { left: self.node, kv: (key, val), right })
+            }
+        }
+    }
+
+    // Target 28: Handle::insert_recursing
+    // Verifies all control-flow paths of `insert_recursing` (fit in leaf, root leaf split,
+    // leaf split + fit in parent, leaf + parent root split, and 3-level cascading split through
+    // grandparent root) end-to-end with real `Handle<Leaf, Edge>::insert`, real `ascend()`,
+    // real loop back-edges, real `split_root`, and real `DormantMut::awaken`.
+    // Paired with `verify_btree_node_insert_recursing_inductive_step` which verifies the real
+    // `Handle<Internal, Edge>::insert` step at arbitrary unbounded tree height `1..=usize::MAX`.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(
+        Handle::<collections::btree::node::NodeRef<collections::btree::node::marker::Mut<'a>, K, V, collections::btree::node::marker::Internal>, collections::btree::node::marker::Edge>::insert,
+        Handle::stub_internal_insert
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_insert, stub_slice_insert)]
+    fn verify_btree_node_insert_recursing() {
+        let depth: usize = kani::any_where(|&d| d <= 2);
+        let leaf_len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let leaf_idx: usize = kani::any_where(|&i| i <= leaf_len);
+        let key: K = kani::any();
+        let val: V = kani::any();
+
+        let leaf = make_leaf(leaf_len);
+        let leaf_ptr = leaf.node;
+        let mut expected_root_split = leaf_len == CAPACITY;
+
+        let mut _root_leaf_owner: Option<NodeRef<marker::Owned, K, V, marker::Leaf>> = None;
+        let mut _parent_owner: Option<NodeRef<marker::Owned, K, V, marker::Internal>> = None;
+        let mut _gp_owner: Option<NodeRef<marker::Owned, K, V, marker::Internal>> = None;
+
+        if depth == 0 {
+            _root_leaf_owner = Some(leaf);
+        } else {
+            let parent_len: usize = kani::any_where(|&l| l <= CAPACITY);
+            let parent_idx: usize = kani::any_where(|&i| i <= parent_len);
+            expected_root_split = expected_root_split && (parent_len == CAPACITY);
+            let parent =
+                make_internal_with_spine_child(1, parent_len, parent_idx, leaf.forget_type());
+            if depth == 1 {
+                _parent_owner = Some(parent);
+            } else {
+                let gp_len: usize = kani::any_where(|&l| l <= CAPACITY);
+                let gp_idx: usize = kani::any_where(|&i| i <= gp_len);
+                expected_root_split = expected_root_split && (gp_len == CAPACITY);
+                let gp = make_internal_with_spine_child(2, gp_len, gp_idx, parent.forget_type());
+                _gp_owner = Some(gp);
+            }
+        }
+
+        let leaf_mut: NodeRef<marker::Mut<'_>, K, V, marker::Leaf> =
+            NodeRef { height: 0, node: leaf_ptr, _marker: PhantomData };
+        let edge = unsafe { Handle::new_edge(leaf_mut, leaf_idx) };
+        let mut did_split_root = false;
+        let kv = edge.insert_recursing(key, val, Global, |split| {
+            did_split_root = true;
+            assert_eq!(split.left.height(), depth);
+            assert_eq!(split.right.height(), depth);
+            assert!(split.left.reborrow().ascend().is_err());
+            assert!(split.right.reborrow().ascend().is_err());
+        });
+
+        assert_eq!(did_split_root, expected_root_split);
+        let (k_ref, v_ref) = kv.reborrow().into_kv();
+        assert_eq!(*k_ref, key);
+        assert_eq!(*v_ref, val);
+
+        kani::cover(depth == 0 && !did_split_root, "insert_recursing: leaf fits without split");
+        kani::cover(depth == 0 && did_split_root, "insert_recursing: root leaf splits");
+        kani::cover(
+            depth == 1 && leaf_len == CAPACITY && !did_split_root,
+            "insert_recursing: leaf splits and fits into parent",
+        );
+        kani::cover(depth == 1 && did_split_root, "insert_recursing: leaf and root parent split");
+        kani::cover(
+            depth == 2 && did_split_root,
+            "insert_recursing: 3-level cascading split through grandparent root",
+        );
+    }
+
+    // Target 28b: Unbounded-height inductive step for `Handle::insert_recursing`
+    // Proves that at ANY arbitrary unbounded tree height `1 <= height < usize::MAX`,
+    // ascending from a split child and executing `Handle<Internal, Edge>::insert`
+    // either safely absorbs the split (`None`) or produces a valid `SplitResult` at
+    // `height` preserving all invariants for the next loop iteration (zero unwind bound).
+    #[kani::proof]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_insert, stub_slice_insert)]
+    fn verify_btree_node_insert_recursing_inductive_step() {
+        let child_height: usize = kani::any_where(|&h| h < usize::MAX);
+        let parent_height = child_height + 1;
+        let parent_len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i <= parent_len);
+
+        let child_left = make_node_shallow(child_height, 0);
+        let child_right = make_node_shallow(child_height, 0);
+        let child_left_ptr = child_left.node;
+        let child_right_ptr = child_right.node;
+
+        let parent =
+            make_internal_with_spine_child(parent_height, parent_len, parent_idx, child_left);
+        let parent_ptr = parent.node;
+
+        // Ascend from arbitrary-height split left child to its internal parent edge.
+        let child_mut: NodeRef<marker::Mut<'_>, K, V, marker::LeafOrInternal> =
+            NodeRef { height: child_height, node: child_left_ptr, _marker: PhantomData };
+        let Ok(parent_edge) = child_mut.ascend() else {
+            unreachable!("child_left has parent linked")
+        };
+        assert_eq!(parent_edge.idx(), parent_idx);
+        assert_eq!(parent_edge.reborrow().into_node().height(), parent_height);
+
+        let key: K = kani::any();
+        let val: V = kani::any();
+        match parent_edge.insert(key, val, child_right, Global) {
+            None => {
+                assert!(parent_len < CAPACITY);
+                assert_eq!(parent.len(), parent_len + 1);
+                kani::cover(true, "inductive step: split absorbed at arbitrary height");
+            }
+            Some(next_split) => {
+                assert_eq!(parent_len, CAPACITY);
+                assert_eq!(next_split.left.height(), parent_height);
+                assert_eq!(next_split.right.height(), parent_height);
+                assert!(next_split.left.len() < CAPACITY);
+                assert!(next_split.right.len() < CAPACITY);
+                assert!(next_split.right.reborrow().ascend().is_err());
+                kani::cover(true, "inductive step: split propagates at arbitrary height");
+                dealloc_node_shallow(next_split.right.forget_type());
+            }
+        }
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: child_left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: child_right_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(NodeRef {
+            height: parent_height,
+            node: parent_ptr,
+            _marker: PhantomData,
+        });
+    }
+
+    // Target 29: BalancingContext::do_merge
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_remove, stub_slice_remove)]
+    fn verify_btree_node_do_merge() {
+        let is_leaf_children: bool = kani::any();
+        let parent_height: usize = if is_leaf_children { 1 } else { kani::any_where(|&h| h >= 2) };
+        let parent_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i < parent_len);
+        let left_len: usize = kani::any_where(|&l| l < CAPACITY);
+        let right_len: usize = kani::any_where(|&r| r <= CAPACITY - 1 - left_len);
+
+        let mut parent = make_internal_kv_at(parent_height, parent_len, parent_idx);
+        let parent_ptr = parent.node.cast::<InternalNode<K, V>>();
+        let child_height = parent_height - 1;
+        let left = make_node_shallow(child_height, left_len);
+        let right = make_node_shallow(child_height, right_len);
+        let left_ptr = left.node;
+        let right_ptr = right.node;
+
+        unsafe {
+            link_child(parent_ptr, parent_idx, left_ptr);
+            link_child(parent_ptr, parent_idx + 1, right_ptr);
+        }
+
+        let expected_parent_k =
+            unsafe { (*parent.node.as_ptr()).keys[parent_idx].assume_init_read() };
+        let expected_parent_v =
+            unsafe { (*parent.node.as_ptr()).vals[parent_idx].assume_init_read() };
+
+        {
+            let parent_kv = unsafe { Handle::new_kv(parent.borrow_mut(), parent_idx) };
+            let ctx = parent_kv.consider_for_balancing();
+            assert!(ctx.can_merge());
+
+            let (new_parent_len, new_left_len) = ctx.do_merge(|p, c| (p.len(), c.len()), Global);
+
+            assert_eq!(new_parent_len, parent_len - 1);
+            assert_eq!(new_left_len, left_len + 1 + right_len);
+        }
+
+        let new_left_len = left_len + 1 + right_len;
+        let p_immut = parent.reborrow();
+        let merged_edge = unsafe { Handle::new_edge(p_immut, parent_idx) };
+        let merged_child = merged_edge.descend();
+        assert_eq!(merged_child.node, left_ptr);
+        assert_eq!(merged_child.len(), new_left_len);
+        let (mid_k, mid_v) = unsafe { Handle::new_kv(merged_child, left_len) }.into_kv();
+        assert_eq!(*mid_k, expected_parent_k);
+        assert_eq!(*mid_v, expected_parent_v);
+
+        kani::cover(is_leaf_children, "do_merge on leaf children");
+        kani::cover(!is_leaf_children, "do_merge on internal children");
+        kani::cover(new_left_len == CAPACITY, "do_merge filling merged node to CAPACITY");
+
+        // `right_ptr` was deallocated by `do_merge`.
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(parent.forget_type());
+    }
+
+    // Target 30: BalancingContext::merge_tracking_child_edge
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_remove, stub_slice_remove)]
+    fn verify_btree_node_merge_tracking_child_edge() {
+        let is_leaf_children: bool = kani::any();
+        let parent_height: usize = if is_leaf_children { 1 } else { kani::any_where(|&h| h >= 2) };
+        let parent_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i < parent_len);
+        let left_len: usize = kani::any_where(|&l| l < CAPACITY);
+        let right_len: usize = kani::any_where(|&r| r <= CAPACITY - 1 - left_len);
+
+        let track_left: bool = kani::any();
+        let (track_edge_idx, expected_new_idx) = if track_left {
+            let idx: usize = kani::any_where(|&i| i <= left_len);
+            (LeftOrRight::Left(idx), idx)
+        } else {
+            let idx: usize = kani::any_where(|&i| i <= right_len);
+            (LeftOrRight::Right(idx), left_len + 1 + idx)
+        };
+
+        let mut parent = make_internal_kv_at(parent_height, parent_len, parent_idx);
+        let parent_ptr = parent.node.cast::<InternalNode<K, V>>();
+        let child_height = parent_height - 1;
+        let left = make_node_shallow(child_height, left_len);
+        let right = make_node_shallow(child_height, right_len);
+        let left_ptr = left.node;
+        let right_ptr = right.node;
+
+        unsafe {
+            link_child(parent_ptr, parent_idx, left_ptr);
+            link_child(parent_ptr, parent_idx + 1, right_ptr);
+        }
+
+        {
+            let parent_kv = unsafe { Handle::new_kv(parent.borrow_mut(), parent_idx) };
+            let ctx = parent_kv.consider_for_balancing();
+            let tracked = ctx.merge_tracking_child_edge(track_edge_idx, Global);
+            assert_eq!(tracked.idx(), expected_new_idx);
+            let child = tracked.into_node();
+            assert_eq!(child.node, left_ptr);
+            assert_eq!(child.len(), left_len + 1 + right_len);
+        }
+
+        assert_eq!(parent.len(), parent_len - 1);
+        kani::cover(track_left && is_leaf_children, "merge_tracking_child_edge Left leaf");
+        kani::cover(!track_left && is_leaf_children, "merge_tracking_child_edge Right leaf");
+        kani::cover(track_left && !is_leaf_children, "merge_tracking_child_edge Left internal");
+        kani::cover(!track_left && !is_leaf_children, "merge_tracking_child_edge Right internal");
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(parent.forget_type());
+    }
+
+    // Target 31: BalancingContext::steal_left
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_shr, stub_slice_shr)]
+    fn verify_btree_node_steal_left() {
+        let is_leaf_children: bool = kani::any();
+        let parent_height: usize = if is_leaf_children { 1 } else { kani::any_where(|&h| h >= 2) };
+        let parent_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i < parent_len);
+        let left_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let right_len: usize = kani::any_where(|&r| r < CAPACITY);
+        let track_right_edge_idx: usize = kani::any_where(|&i| i <= right_len);
+
+        let mut parent = make_internal_kv_at(parent_height, parent_len, parent_idx);
+        let parent_ptr = parent.node.cast::<InternalNode<K, V>>();
+        let child_height = parent_height - 1;
+        let left = make_node_shallow(child_height, left_len);
+        let right = make_node_shallow(child_height, right_len);
+        let left_ptr = left.node;
+        let right_ptr = right.node;
+
+        unsafe {
+            link_child(parent_ptr, parent_idx, left_ptr);
+            link_child(parent_ptr, parent_idx + 1, right_ptr);
+        }
+
+        let old_parent_k = unsafe { (*parent.node.as_ptr()).keys[parent_idx].assume_init_read() };
+        let old_parent_v = unsafe { (*parent.node.as_ptr()).vals[parent_idx].assume_init_read() };
+        let old_left_last_k = unsafe { (*left_ptr.as_ptr()).keys[left_len - 1].assume_init_read() };
+        let old_left_last_v = unsafe { (*left_ptr.as_ptr()).vals[left_len - 1].assume_init_read() };
+
+        {
+            let parent_kv = unsafe { Handle::new_kv(parent.borrow_mut(), parent_idx) };
+            let ctx = parent_kv.consider_for_balancing();
+            let tracked = ctx.steal_left(track_right_edge_idx);
+            assert_eq!(tracked.idx(), 1 + track_right_edge_idx);
+            let right_node = tracked.into_node();
+            assert_eq!(right_node.node, right_ptr);
+            assert_eq!(right_node.len(), right_len + 1);
+
+            let (r0_k, r0_v) = right_node.reborrow().first_kv().into_kv();
+            assert_eq!(*r0_k, old_parent_k);
+            assert_eq!(*r0_v, old_parent_v);
+        }
+
+        let (pk, pv) = unsafe { Handle::new_kv(parent.reborrow(), parent_idx) }.into_kv();
+        assert_eq!(*pk, old_left_last_k);
+        assert_eq!(*pv, old_left_last_v);
+        assert_eq!(unsafe { usize::from((*left_ptr.as_ptr()).len) }, left_len - 1);
+
+        kani::cover(is_leaf_children, "steal_left on leaf children");
+        kani::cover(!is_leaf_children, "steal_left on internal children");
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: right_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(parent.forget_type());
+    }
+
+    // Target 32: BalancingContext::steal_right
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_shl, stub_slice_shl)]
+    fn verify_btree_node_steal_right() {
+        let is_leaf_children: bool = kani::any();
+        let parent_height: usize = if is_leaf_children { 1 } else { kani::any_where(|&h| h >= 2) };
+        let parent_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i < parent_len);
+        let left_len: usize = kani::any_where(|&l| l < CAPACITY);
+        let right_len: usize = kani::any_where(|&r| r >= 1 && r <= CAPACITY);
+        let track_left_edge_idx: usize = kani::any_where(|&i| i <= left_len);
+
+        let mut parent = make_internal_kv_at(parent_height, parent_len, parent_idx);
+        let parent_ptr = parent.node.cast::<InternalNode<K, V>>();
+        let child_height = parent_height - 1;
+        let left = make_node_shallow(child_height, left_len);
+        let right = make_node_shallow(child_height, right_len);
+        let left_ptr = left.node;
+        let right_ptr = right.node;
+
+        unsafe {
+            link_child(parent_ptr, parent_idx, left_ptr);
+            link_child(parent_ptr, parent_idx + 1, right_ptr);
+        }
+
+        let old_parent_k = unsafe { (*parent.node.as_ptr()).keys[parent_idx].assume_init_read() };
+        let old_parent_v = unsafe { (*parent.node.as_ptr()).vals[parent_idx].assume_init_read() };
+        let old_right_first_k = unsafe { (*right_ptr.as_ptr()).keys[0].assume_init_read() };
+        let old_right_first_v = unsafe { (*right_ptr.as_ptr()).vals[0].assume_init_read() };
+
+        {
+            let parent_kv = unsafe { Handle::new_kv(parent.borrow_mut(), parent_idx) };
+            let ctx = parent_kv.consider_for_balancing();
+            let tracked = ctx.steal_right(track_left_edge_idx);
+            assert_eq!(tracked.idx(), track_left_edge_idx);
+            let left_node = tracked.into_node();
+            assert_eq!(left_node.node, left_ptr);
+            assert_eq!(left_node.len(), left_len + 1);
+
+            let (ll_k, ll_v) = left_node.reborrow().last_kv().into_kv();
+            assert_eq!(*ll_k, old_parent_k);
+            assert_eq!(*ll_v, old_parent_v);
+        }
+
+        let (pk, pv) = unsafe { Handle::new_kv(parent.reborrow(), parent_idx) }.into_kv();
+        assert_eq!(*pk, old_right_first_k);
+        assert_eq!(*pv, old_right_first_v);
+        assert_eq!(unsafe { usize::from((*right_ptr.as_ptr()).len) }, right_len - 1);
+
+        kani::cover(is_leaf_children, "steal_right on leaf children");
+        kani::cover(!is_leaf_children, "steal_right on internal children");
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: right_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(parent.forget_type());
+    }
+
+    // Target 33: BalancingContext::bulk_steal_left
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_shr, stub_slice_shr)]
+    fn verify_btree_node_bulk_steal_left() {
+        let is_leaf_children: bool = kani::any();
+        let parent_height: usize = if is_leaf_children { 1 } else { kani::any_where(|&h| h >= 2) };
+        let parent_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i < parent_len);
+        let left_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let count: usize = kani::any_where(|&c| c >= 1 && c <= left_len);
+        let right_len: usize = kani::any_where(|&r| r <= CAPACITY - count);
+
+        let mut parent = make_internal_kv_at(parent_height, parent_len, parent_idx);
+        let parent_ptr = parent.node.cast::<InternalNode<K, V>>();
+        let child_height = parent_height - 1;
+        let left = make_node_shallow(child_height, left_len);
+        let right = make_node_shallow(child_height, right_len);
+        let left_ptr = left.node;
+        let right_ptr = right.node;
+
+        unsafe {
+            link_child(parent_ptr, parent_idx, left_ptr);
+            link_child(parent_ptr, parent_idx + 1, right_ptr);
+        }
+
+        let old_parent_k = unsafe { (*parent.node.as_ptr()).keys[parent_idx].assume_init_read() };
+        let old_parent_v = unsafe { (*parent.node.as_ptr()).vals[parent_idx].assume_init_read() };
+        let promoted_k = unsafe { (*left_ptr.as_ptr()).keys[left_len - count].assume_init_read() };
+        let promoted_v = unsafe { (*left_ptr.as_ptr()).vals[left_len - count].assume_init_read() };
+
+        {
+            let parent_kv = unsafe { Handle::new_kv(parent.borrow_mut(), parent_idx) };
+            let mut ctx = parent_kv.consider_for_balancing();
+            ctx.bulk_steal_left(count);
+            assert_eq!(ctx.left_child_len(), left_len - count);
+            assert_eq!(ctx.right_child_len(), right_len + count);
+
+            let right_node = ctx.into_right_child();
+            let (rk, rv) = unsafe { Handle::new_kv(right_node.reborrow(), count - 1) }.into_kv();
+            assert_eq!(*rk, old_parent_k);
+            assert_eq!(*rv, old_parent_v);
+        }
+
+        let (pk, pv) = unsafe { Handle::new_kv(parent.reborrow(), parent_idx) }.into_kv();
+        assert_eq!(*pk, promoted_k);
+        assert_eq!(*pv, promoted_v);
+
+        kani::cover(is_leaf_children && count == 1, "bulk_steal_left leaf count=1");
+        kani::cover(is_leaf_children && count > 1, "bulk_steal_left leaf count>1");
+        kani::cover(!is_leaf_children && count == 1, "bulk_steal_left internal count=1");
+        kani::cover(!is_leaf_children && count > 1, "bulk_steal_left internal count>1");
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: right_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(parent.forget_type());
+    }
+
+    // Target 34: BalancingContext::bulk_steal_right
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::stub(
+        NodeRef::correct_childrens_parent_links,
+        NodeRef::stub_correct_childrens_parent_links
+    )]
+    #[kani::stub(move_to_slice, stub_move_to_slice)]
+    #[kani::stub(slice_shl, stub_slice_shl)]
+    fn verify_btree_node_bulk_steal_right() {
+        let is_leaf_children: bool = kani::any();
+        let parent_height: usize = if is_leaf_children { 1 } else { kani::any_where(|&h| h >= 2) };
+        let parent_len: usize = kani::any_where(|&l| l >= 1 && l <= CAPACITY);
+        let parent_idx: usize = kani::any_where(|&i| i < parent_len);
+        let right_len: usize = kani::any_where(|&r| r >= 1 && r <= CAPACITY);
+        let count: usize = kani::any_where(|&c| c >= 1 && c <= right_len);
+        let left_len: usize = kani::any_where(|&l| l <= CAPACITY - count);
+
+        let mut parent = make_internal_kv_at(parent_height, parent_len, parent_idx);
+        let parent_ptr = parent.node.cast::<InternalNode<K, V>>();
+        let child_height = parent_height - 1;
+        let left = make_node_shallow(child_height, left_len);
+        let right = make_node_shallow(child_height, right_len);
+        let left_ptr = left.node;
+        let right_ptr = right.node;
+
+        unsafe {
+            link_child(parent_ptr, parent_idx, left_ptr);
+            link_child(parent_ptr, parent_idx + 1, right_ptr);
+        }
+
+        let old_parent_k = unsafe { (*parent.node.as_ptr()).keys[parent_idx].assume_init_read() };
+        let old_parent_v = unsafe { (*parent.node.as_ptr()).vals[parent_idx].assume_init_read() };
+        let promoted_k = unsafe { (*right_ptr.as_ptr()).keys[count - 1].assume_init_read() };
+        let promoted_v = unsafe { (*right_ptr.as_ptr()).vals[count - 1].assume_init_read() };
+
+        {
+            let parent_kv = unsafe { Handle::new_kv(parent.borrow_mut(), parent_idx) };
+            let mut ctx = parent_kv.consider_for_balancing();
+            ctx.bulk_steal_right(count);
+            assert_eq!(ctx.left_child_len(), left_len + count);
+            assert_eq!(ctx.right_child_len(), right_len - count);
+
+            let left_node = ctx.into_left_child();
+            let (lk, lv) = unsafe { Handle::new_kv(left_node.reborrow(), left_len) }.into_kv();
+            assert_eq!(*lk, old_parent_k);
+            assert_eq!(*lv, old_parent_v);
+        }
+
+        let (pk, pv) = unsafe { Handle::new_kv(parent.reborrow(), parent_idx) }.into_kv();
+        assert_eq!(*pk, promoted_k);
+        assert_eq!(*pv, promoted_v);
+
+        kani::cover(is_leaf_children && count == 1, "bulk_steal_right leaf count=1");
+        kani::cover(is_leaf_children && count > 1, "bulk_steal_right leaf count>1");
+        kani::cover(!is_leaf_children && count == 1, "bulk_steal_right internal count=1");
+        kani::cover(!is_leaf_children && count > 1, "bulk_steal_right internal count>1");
+
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: left_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(NodeRef {
+            height: child_height,
+            node: right_ptr,
+            _marker: PhantomData,
+        });
+        dealloc_node_shallow(parent.forget_type());
+    }
+
+    // Supporting modular proof 1: Unstubbed verification of `slice_insert`, `slice_remove`,
+    // `slice_shl`, `slice_shr`, and `move_to_slice` (real `ptr::copy` / `copy_nonoverlapping`)
+    // over all valid BTree node slice lengths up to `2 * B = 12`.
+    #[kani::proof]
+    fn verify_btree_node_slice_primitives() {
+        let op: u8 = kani::any_where(|&o| o < 5);
+        if op == 0 {
+            // slice_insert
+            let mut buf = [MaybeUninit::<V>::uninit(); 2 * B];
+            let len: usize = kani::any_where(|&l| l >= 1 && l <= 2 * B);
+            let idx: usize = kani::any_where(|&i| i < len);
+            for i in 0..2 * B {
+                if i < len - 1 {
+                    buf[i] = MaybeUninit::new(kani::any());
+                }
+            }
+            let val: V = kani::any();
+            unsafe { slice_insert(&mut buf[..len], idx, val) };
+            assert_eq!(unsafe { buf[idx].assume_init_read() }, val);
+            kani::cover(true, "slice_insert verified unstubbed");
+        } else if op == 1 {
+            // slice_remove
+            let mut buf = [MaybeUninit::<V>::uninit(); 2 * B];
+            let len: usize = kani::any_where(|&l| l >= 1 && l <= 2 * B);
+            let idx: usize = kani::any_where(|&i| i < len);
+            for i in 0..2 * B {
+                if i < len {
+                    buf[i] = MaybeUninit::new(kani::any());
+                }
+            }
+            let expected = unsafe { buf[idx].assume_init_read() };
+            let removed = unsafe { slice_remove(&mut buf[..len], idx) };
+            assert_eq!(removed, expected);
+            kani::cover(true, "slice_remove verified unstubbed");
+        } else if op == 2 {
+            // slice_shl
+            let mut buf = [MaybeUninit::<V>::uninit(); 2 * B];
+            let len: usize = kani::any_where(|&l| l <= 2 * B);
+            let dist: usize = kani::any_where(|&d| d <= len);
+            for i in 0..2 * B {
+                if i < len {
+                    buf[i] = MaybeUninit::new(kani::any());
+                }
+            }
+            unsafe { slice_shl(&mut buf[..len], dist) };
+            if dist < len {
+                let k: usize = kani::any_where(|&i| i < len - dist);
+                let _ = unsafe { buf[k].assume_init_read() };
+            }
+            kani::cover(true, "slice_shl verified unstubbed");
+        } else if op == 3 {
+            // slice_shr
+            let mut buf = [MaybeUninit::<V>::uninit(); 2 * B];
+            let len: usize = kani::any_where(|&l| l <= 2 * B);
+            let dist: usize = kani::any_where(|&d| d <= len);
+            for i in 0..2 * B {
+                if i < len - dist {
+                    buf[i] = MaybeUninit::new(kani::any());
+                }
+            }
+            unsafe { slice_shr(&mut buf[..len], dist) };
+            if dist < len {
+                let k: usize = kani::any_where(|&i| i >= dist && i < len);
+                let _ = unsafe { buf[k].assume_init_read() };
+            }
+            kani::cover(true, "slice_shr verified unstubbed");
+        } else {
+            // move_to_slice
+            let mut src = [MaybeUninit::<V>::uninit(); 2 * B];
+            let mut dst = [MaybeUninit::<V>::uninit(); 2 * B];
+            let len: usize = kani::any_where(|&l| l <= 2 * B);
+            for i in 0..2 * B {
+                if i < len {
+                    src[i] = MaybeUninit::new(kani::any());
+                }
+            }
+            move_to_slice(&mut src[..len], &mut dst[..len]);
+            if len > 0 {
+                let k: usize = kani::any_where(|&i| i < len);
+                let _ = unsafe { dst[k].assume_init_read() };
+            }
+            kani::cover(true, "move_to_slice verified unstubbed");
+        }
+    }
+
+    // Supporting modular proof 2: Unstubbed verification of `correct_childrens_parent_links`
+    // (real `Handle::correct_parent_link` + `descend` + `set_parent_link`) across arbitrary
+    // ranges `start..end` within `0..=len` and full `0..=CAPACITY`.
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn verify_btree_node_correct_links() {
+        let height: usize = kani::any_where(|&h| h >= 1);
+        let len: usize = kani::any_where(|&l| l <= CAPACITY);
+        let start: usize = kani::any_where(|&s| s <= len + 1);
+        let end: usize = kani::any_where(|&e| e >= start && e <= len + 1);
+
+        let mut node = unsafe { InternalNode::<K, V>::new(Global) };
+        node.data.len = len as u16;
+        let (parent_ptr, _alloc) = Box::into_non_null_with_allocator(node);
+        let mut parent: NodeRef<marker::Owned, K, V, marker::Internal> =
+            NodeRef { height, node: parent_ptr.cast(), _marker: PhantomData };
+
+        // 12 separate stack `LeafNode` objects wired at constant edge indices
+        // so CBMC resolves `(*child).parent` and `(*child).parent_idx` without
+        // symbolic-offset array updates.
+        let mut n0 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n1 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n2 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n3 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n4 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n5 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n6 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n7 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n8 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n9 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n10 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        let mut n11 = MaybeUninit::<LeafNode<K, V>>::uninit();
+        unsafe {
+            macro_rules! wire_edge {
+                ($idx:expr, $var:ident) => {
+                    if $idx <= len {
+                        LeafNode::init($var.as_mut_ptr());
+                        (*parent_ptr.as_ptr()).edges[$idx]
+                            .write(NonNull::new_unchecked($var.as_mut_ptr()));
+                    }
+                };
+            }
+            wire_edge!(0, n0);
+            wire_edge!(1, n1);
+            wire_edge!(2, n2);
+            wire_edge!(3, n3);
+            wire_edge!(4, n4);
+            wire_edge!(5, n5);
+            wire_edge!(6, n6);
+            wire_edge!(7, n7);
+            wire_edge!(8, n8);
+            wire_edge!(9, n9);
+            wire_edge!(10, n10);
+            wire_edge!(11, n11);
+
+            parent.borrow_mut().correct_childrens_parent_links(start..end);
+        }
+
+        if start < end {
+            let check_idx: usize = kani::any_where(|&i| i >= start && i < end);
+            let edge = unsafe { Handle::new_edge(parent.reborrow(), check_idx) };
+            let child = edge.descend();
+            assert!(child.ascend().ok() == Some(edge));
+        }
+
+        kani::cover(start == 0 && end == len + 1, "correct_childrens_parent_links full range");
+        kani::cover(start == end, "correct_childrens_parent_links empty range");
+        dealloc_node_shallow(parent.forget_type());
+    }
+}
