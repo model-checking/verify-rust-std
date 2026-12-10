@@ -18,3 +18,10 @@ cd alloc
     cd ..
   cd ..
 cd ..
+cd core
+  cd iter
+    cd adapters
+      bash verify.sh
+    cd ..
+  cd ..
+cd ..
