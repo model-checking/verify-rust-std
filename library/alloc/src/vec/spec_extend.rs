@@ -1,7 +1,5 @@
 use core::clone::TrivialClone;
 use core::iter::TrustedLen;
-#[cfg(kani)]
-use core::kani;
 use core::slice;
 
 use super::{IntoIter, Vec};
@@ -62,114 +60,177 @@ where
 }
 
 #[cfg(kani)]
-#[unstable(feature = "kani", issue = "none")]
 mod verify {
-    use super::super::kani_vec_harness_helpers::*;
+    use core::kani;
+    use core::mem::SizedTypeProperties;
+    use core::num::NonZero;
+
     use super::*;
+    use crate::alloc::Global;
+    use crate::vec::into_iter::verify::{
+        AlignedZst, AllocState, Elem, LargeElem, Marker, OverAlloc, PaddedNiche, TrivialCloneElem,
+        Window, marked, marked_vec,
+    };
 
-    // Harnesses for `Vec::spec_extend` with `IntoIter`
-    macro_rules! gen_spec_extend_into_iter_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                let mut vec = verifier_nondet_vec::<$ty>();
-                let before_len = vec.len();
-                let before_cap = vec.capacity();
-                // Construct an arbitrary reachable IntoIter state directly instead
-                // of consuming elements through another iterator target.
-                let mut iter = verifier_nondet_into_iter::<$ty>();
-                position_into_iter(&mut iter);
-                let additional = iter.len();
-                // Restrict only capacity-overflow and verifier-representation
-                // failures. Both no-growth and real growth remain reachable.
-                assume_reserve_no_capacity_overflow::<$ty>(before_len, before_cap, additional);
-                let expected_len = before_len + additional;
-                vec.spec_extend(iter);
-                assert!(
-                    vec.len() == expected_len,
-                    "spec_extend<IntoIter>: destination length is incorrect"
-                );
-                assert!(
-                    vec.capacity() >= vec.len(),
-                    "spec_extend<IntoIter>: destination length exceeds capacity"
-                );
-                kani::cover(additional == 0, "spec_extend<IntoIter>: empty source");
-                kani::cover(additional > 0, "spec_extend<IntoIter>: non-empty source");
-                if core::mem::size_of::<$ty>() != 0 {
-                    let spare = before_cap - before_len;
-                    kani::cover(
-                        additional > 0 && additional <= spare,
-                        "spec_extend<IntoIter>: append without growth",
-                    );
-                    kani::cover(additional > spare, "spec_extend<IntoIter>: append with growth");
-                }
-            }
-        };
+    fn destination<T: Elem>(src: Window, marker: Marker) -> (Window, Marker) {
+        let dst = Window::arbitrary::<T>();
+        // The ZST append can only succeed when the combined length fits.
+        kani::assume(src.len() <= usize::MAX.wrapping_sub(dst.old_len));
+        let other = Marker::arbitrary::<T>(dst.old_len);
+        if !T::IS_ZST && src.len() != 0 && dst.old_len != 0 {
+            kani::assume(marker.value != other.value);
+        }
+        (dst, other)
     }
 
-    gen_spec_extend_into_iter_harness!(harness_spec_extend_into_iter_u8, u8);
-    gen_spec_extend_into_iter_harness!(harness_spec_extend_into_iter_u64, u64);
-    gen_spec_extend_into_iter_harness!(harness_spec_extend_into_iter_unit, ());
-    gen_spec_extend_into_iter_harness!(harness_spec_extend_into_iter_array, [u8; 4]);
-    gen_spec_extend_into_iter_harness!(harness_spec_extend_into_iter_bool, bool);
-    gen_spec_extend_into_iter_harness!(harness_spec_extend_into_iter_al16, Al16);
-
-    // Harnesses for `Vec::spec_extend` with `slice::Iter`
-    macro_rules! gen_spec_extend_slice_iter_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                let mut vec = verifier_nondet_vec::<$ty>();
-                let before_len = vec.len();
-                let before_cap = vec.capacity();
-                let source = verifier_nondet_vec::<$ty>();
-                let source_len = source.len();
-                // Any remaining state of slice::Iter is represented directly as
-                // an arbitrary subslice, without advancing through another target.
-                let start = kani::any_where(|start: &usize| *start <= source_len);
-                let end = kani::any_where(|end: &usize| start <= *end && *end <= source_len);
-                let iter = source[start..end].iter();
-                let additional = end - start;
-                // Restrict only capacity-overflow and verifier-representation
-                // failures. Both no-growth and real growth remain reachable.
-                assume_reserve_no_capacity_overflow::<$ty>(before_len, before_cap, additional);
-                let expected_len = before_len + additional;
-                vec.spec_extend(iter);
-                assert!(
-                    vec.len() == expected_len,
-                    "spec_extend<slice::Iter>: destination length is incorrect"
-                );
-                assert!(
-                    vec.capacity() >= vec.len(),
-                    "spec_extend<slice::Iter>: destination length exceeds capacity"
-                );
-                assert!(
-                    source.len() == source_len,
-                    "spec_extend<slice::Iter>: source Vec was modified"
-                );
-                kani::cover(additional == 0, "spec_extend<slice::Iter>: empty source range");
-                kani::cover(additional > 0, "spec_extend<slice::Iter>: non-empty source range");
-                kani::cover(start > 0, "spec_extend<slice::Iter>: front-consumed state");
-                kani::cover(end < source_len, "spec_extend<slice::Iter>: back-consumed state");
-                kani::cover(
-                    start > 0 && end < source_len,
-                    "spec_extend<slice::Iter>: both ends consumed",
-                );
-                if core::mem::size_of::<$ty>() != 0 {
-                    let spare = before_cap - before_len;
-                    kani::cover(
-                        additional > 0 && additional <= spare,
-                        "spec_extend<slice::Iter>: append without growth",
-                    );
-                    kani::cover(additional > spare, "spec_extend<slice::Iter>: append with growth");
-                }
-            }
-        };
+    fn check_append<T: Elem, A: Allocator>(
+        dst: &Vec<T, A>,
+        base: *const T,
+        dest: Window,
+        dest_mark: Marker,
+        source: Window,
+        source_mark: Marker,
+    ) {
+        let total = dest.old_len.wrapping_add(source.len());
+        assert!(dst.len() == total && dst.capacity() >= total);
+        let grows = total > dest.cap;
+        if !grows {
+            assert!(dst.as_ptr() == base && dst.capacity() == dest.cap);
+        }
+        let data = dst.as_ptr();
+        if dest.old_len != 0 {
+            // SAFETY: The destination marker is inside the checked initialized prefix.
+            let element = unsafe { &*data.add(dest_mark.index) };
+            assert!(element.marker() == dest_mark.value);
+        }
+        if source.len() != 0 {
+            let index = dest.old_len.wrapping_add(source_mark.index);
+            // SAFETY: The length check includes the entire appended range.
+            let element = unsafe { &*data.add(index) };
+            assert!(element.marker() == source_mark.value);
+        }
     }
 
-    gen_spec_extend_slice_iter_harness!(harness_spec_extend_slice_iter_u8, u8);
-    gen_spec_extend_slice_iter_harness!(harness_spec_extend_slice_iter_u64, u64);
-    gen_spec_extend_slice_iter_harness!(harness_spec_extend_slice_iter_unit, ());
-    gen_spec_extend_slice_iter_harness!(harness_spec_extend_slice_iter_array, [u8; 4]);
-    gen_spec_extend_slice_iter_harness!(harness_spec_extend_slice_iter_bool, bool);
+    fn cover_append<T: Elem>(dest: Window, source: Window) {
+        let total = dest.old_len.wrapping_add(source.len());
+        let grows = total > dest.cap;
+        // Restrict the call sites too, since Kani also checks their reachability.
+        let small = dest.small_witness::<T>()
+            && source.small_witness::<T>()
+            // The grown capacity is max(total, 2 * cap, minimum capacity).
+            && (!grows || (dest.cap <= 8 && total <= 16));
+        if small {
+            kani::cover(
+                !grows && source.len() != 0 && dest.old_len != 0,
+                "appends to a nonempty vector without reservation",
+            );
+            kani::cover(
+                if T::IS_ZST { total == usize::MAX } else { grows && dest.old_len != 0 },
+                "grows the existing allocation or fills ZST length space",
+            );
+        }
+    }
+
+    fn cover_move<T: Elem>(dest: Window, source: Window) {
+        let total = dest.old_len.wrapping_add(source.len());
+        let grows = total > dest.cap;
+        let small = source.small_witness::<T>()
+            && dest.small_witness::<T>()
+            && (!grows || (dest.cap <= 8 && total <= 16));
+        if small {
+            kani::cover(
+                !grows && source.len() != 0 && dest.old_len != 0,
+                "moves into a nonempty destination without growing",
+            );
+            kani::cover(
+                if T::IS_ZST {
+                    total == usize::MAX
+                } else {
+                    grows && dest.old_len != 0 && source.len() != 0
+                },
+                "grows the destination or fills ZST length space",
+            );
+            kani::cover(
+                source.front > 0 && source.back() < source.old_len && source.len() != 0,
+                "moves the source after both ends advance",
+            );
+        }
+    }
+
+    fn move_elements<T: Elem, A1: Allocator, A2: Allocator>(
+        dst_alloc: A1,
+        src_alloc: A2,
+    ) -> (bool, bool) {
+        let source = Window::arbitrary::<T>();
+        let source_mark = Marker::arbitrary::<T>(source.len());
+        let (dest, dest_mark) = destination::<T>(source, source_mark);
+        cover_move::<T>(dest, source);
+        let input = marked::<T, _>(source, source_mark, src_alloc);
+        let mut dst = marked_vec::<T, _>(dest.cap, dest.old_len, dest_mark, dst_alloc);
+        let base = dst.as_ptr();
+        dst.spec_extend(input);
+
+        check_append(&dst, base, dest, dest_mark, source, source_mark);
+        let dest_allocated = !T::IS_ZST && dst.capacity() != 0;
+        drop(dst);
+        (dest_allocated, !T::IS_ZST && source.cap != 0)
+    }
+
+    #[kani::proof]
+    fn check_spec_extend_into_iter_dst_alloc() {
+        let state = AllocState::default();
+        let (allocated, _) = move_elements::<u8, _, _>(state.allocator(), OverAlloc);
+        state.check(allocated);
+    }
+
+    #[kani::proof]
+    fn check_spec_extend_into_iter_src_alloc() {
+        let state = AllocState::default();
+        let (_, allocated) = move_elements::<u8, _, _>(OverAlloc, state.allocator());
+        state.check(allocated);
+    }
+
+    #[kani::proof]
+    fn check_spec_extend_into_iter_aligned_zst() {
+        move_elements::<AlignedZst, _, _>(Global, Global);
+    }
+
+    fn clone_slice<T: Elem + TrivialClone>() {
+        let source = Window::arbitrary::<T>();
+        let source_mark = Marker::arbitrary::<T>(source.len());
+        let (dest, dest_mark) = destination::<T>(source, source_mark);
+        cover_append::<T>(dest, source);
+        let input = marked::<T, _>(source, source_mark, Global);
+        let mut dst = marked_vec::<T, _>(dest.cap, dest.old_len, dest_mark, Global);
+        let base = dst.as_ptr();
+
+        dst.extend_from_slice(input.as_slice());
+
+        check_append(&dst, base, dest, dest_mark, source, source_mark);
+        if source.len() != 0 {
+            // SAFETY: The borrowed source still owns the initialized marker slot.
+            let element = unsafe { &*input.ptr.as_ptr().add(source_mark.index) };
+            assert!(element.marker() == source_mark.value);
+        }
+        drop(dst);
+        drop(input);
+    }
+
+    macro_rules! slices {
+        ($($name:ident: $ty:ty),+ $(,)?) => {$(
+            #[kani::proof]
+            fn $name() {
+                clone_slice::<$ty>();
+            }
+        )+};
+    }
+
+    slices! {
+        check_spec_extend_slice_trivial_clone: TrivialCloneElem,
+        check_spec_extend_slice_nonzero: NonZero<u8>,
+        check_spec_extend_slice_padded: PaddedNiche,
+        check_spec_extend_slice_large: LargeElem,
+        check_spec_extend_slice_unit: (),
+        check_spec_extend_slice_aligned_zst: AlignedZst,
+    }
 }

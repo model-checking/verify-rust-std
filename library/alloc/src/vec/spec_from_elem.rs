@@ -1,5 +1,3 @@
-#[cfg(kani)]
-use core::kani;
 use core::ptr;
 
 use super::{IsZero, Vec};
@@ -79,65 +77,90 @@ impl SpecFromElem for () {
 }
 
 #[cfg(kani)]
-#[unstable(feature = "kani", issue = "none")]
 mod verify {
-    use super::super::kani_vec_harness_helpers::*;
+    use core::kani;
+
     use super::*;
     use crate::alloc::Global;
+    use crate::vec::into_iter::verify::{AllocState, MODEL_BYTES, OverAlloc};
 
-    // Harness for `SpecFromElem::from_elem` for `i8` and `u8`
-    macro_rules! gen_from_elem_byte_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
+    macro_rules! byte_repeat {
+        ($check:ident, $ty:ty $(, $negative:expr)?) => {
+            fn $check<A: Allocator>(alloc: A) -> bool {
                 let elem: $ty = kani::any();
                 let n: usize = kani::any();
-                kani::cover(elem == 0, "from_elem: zero element");
-                kani::cover(elem != 0, "from_elem: non-zero element");
-                kani::cover(n == 0, "from_elem: empty Vec");
-                kani::cover(n > 0, "from_elem: non-empty Vec");
-                // Restrict only allocations that cannot be represented by the
-                // target layout or CBMC object model.
-                let layout_ok = core::alloc::Layout::array::<$ty>(n).is_ok();
-                kani::cover(layout_ok, "from_elem: allocation layout is representable");
-                kani::assume(layout_ok);
-                let object_model_ok = n
-                    .checked_mul(core::mem::size_of::<$ty>())
-                    .is_some_and(|bytes| bytes <= MAX_ALLOCATION_BYTES);
-                kani::cover(object_model_ok, "from_elem: allocation fits the CBMC object model");
-                kani::assume(object_model_ok);
-                let vec = <$ty as SpecFromElem>::from_elem(elem, n, Global);
-                assert!(vec.len() == n, "from_elem: resulting Vec has the wrong length");
-                assert!(vec.capacity() >= n, "from_elem: resulting Vec has insufficient capacity");
-                if n > 0 {
-                    let i = kani::any_where(|i: &usize| *i < n);
-                    assert!(
-                        vec[i] == elem,
-                        "from_elem: an initialized element differs from the requested value"
-                    );
-                    kani::cover(i == 0, "from_elem: first element");
-                    kani::cover(i == n - 1, "from_elem: last element");
-                    kani::cover(n > 2 && i > 0 && i < n - 1, "from_elem: interior element");
+                kani::assume(n < MODEL_BYTES);
+                // Witnesses describe the inputs to the specialization before
+                // it creates the symbolic heap object.
+                if n <= 16 {
+                    kani::cover(n != 0 && elem == 0, "zeroed allocator path");
+                    kani::cover(n != 0 && elem != 0, "nonzero byte fill");
+                    kani::cover(n == 0, "empty vector needs no allocation");
+                    $(kani::cover(n != 0 && elem == $negative, "negative byte fill");)?
                 }
+
+                let vec = <$ty as SpecFromElem>::from_elem(elem, n, alloc);
+                assert!(vec.len() == n && vec.capacity() == n);
+                if n != 0 {
+                    let i = kani::any_where(|i: &usize| *i < n);
+                    assert!(vec[i] == elem);
+                }
+                drop(vec);
+                n != 0
             }
         };
     }
 
-    gen_from_elem_byte_harness!(harness_from_elem_for_i8, i8);
-    gen_from_elem_byte_harness!(harness_from_elem_for_u8, u8);
+    byte_repeat!(signed, i8, i8::MIN);
+    byte_repeat!(unsigned, u8);
 
-    // Harness for `SpecFromElem::from_elem` for `()`
-    #[kani::proof]
-    pub fn harness_from_elem_for_unit() {
+    fn unit<A: Allocator>(alloc: A) {
         let n: usize = kani::any();
-        kani::cover(n == 0, "from_elem<()>: empty Vec");
-        kani::cover(n > 0, "from_elem<()>: non-empty Vec");
-        kani::cover(n == usize::MAX, "from_elem<()>: maximum logical length");
-        let vec = <() as SpecFromElem>::from_elem((), n, Global);
-        assert!(vec.len() == n, "from_elem<()>: resulting Vec has the wrong length");
-        assert!(
-            vec.capacity() >= vec.len(),
-            "from_elem<()>: resulting Vec has insufficient capacity"
-        );
+        let vec = <() as SpecFromElem>::from_elem((), n, alloc);
+        assert!(vec.len() == n && vec.capacity() == usize::MAX);
+        kani::cover(n == usize::MAX, "ZST uses the full usize range");
+        kani::cover(n == 0, "empty ZST vector");
+        drop(vec);
+    }
+
+    macro_rules! repeat {
+        ($check:ident; $global:ident, $overalloc:ident, $tracked:ident) => {
+            #[kani::proof]
+            fn $global() {
+                $check(Global);
+            }
+
+            #[kani::proof]
+            fn $overalloc() {
+                $check(OverAlloc);
+            }
+
+            #[kani::proof]
+            fn $tracked() {
+                let state = AllocState::default();
+                let allocated = $check(state.allocator());
+                state.check(allocated);
+            }
+        };
+    }
+
+    repeat!(signed; check_from_elem_i8, check_from_elem_i8_overalloc, check_from_elem_i8_drop_alloc);
+    repeat!(unsigned; check_from_elem_u8, check_from_elem_u8_overalloc, check_from_elem_u8_drop_alloc);
+
+    #[kani::proof]
+    fn check_from_elem_unit() {
+        unit(Global);
+    }
+
+    #[kani::proof]
+    fn check_from_elem_unit_overalloc() {
+        unit(OverAlloc);
+    }
+
+    #[kani::proof]
+    fn check_from_elem_unit_drop_alloc() {
+        let state = AllocState::default();
+        unit(state.allocator());
+        state.check(false);
     }
 }

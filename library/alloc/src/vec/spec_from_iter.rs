@@ -1,5 +1,3 @@
-#[cfg(kani)]
-use core::kani;
 use core::mem::ManuallyDrop;
 use core::ptr;
 
@@ -67,71 +65,62 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
 }
 
 #[cfg(kani)]
-#[unstable(feature = "kani", issue = "none")]
 mod verify {
-    use super::super::kani_vec_harness_helpers::*;
-    use super::*;
+    use core::kani;
+    use core::mem::SizedTypeProperties;
+    use core::num::NonZero;
 
-    // Harnesses for `SpecFromIter::from_iter` with `IntoIter`
-    macro_rules! gen_from_iter_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                let mut iter = verifier_nondet_into_iter::<$ty>();
-                position_into_iter(&mut iter);
-                let expected_len = iter.len();
-                let original_cap = iter.cap;
-                let original_buf = iter.buf;
-                let has_advanced = iter.buf != iter.ptr;
-                // Mirrors the specialization's allocation-reuse condition.
-                let should_reuse = !has_advanced || expected_len >= original_cap / 2;
-                let vec = <Vec<$ty> as SpecFromIter<$ty, IntoIter<$ty>>>::from_iter(iter);
-                assert!(
-                    vec.len() == expected_len,
-                    "SpecFromIter<IntoIter>: resulting Vec has the wrong length"
-                );
-                assert!(
-                    vec.capacity() >= vec.len(),
-                    "SpecFromIter<IntoIter>: resulting Vec has insufficient capacity"
-                );
-                if should_reuse {
-                    assert!(
-                        vec.as_ptr() == original_buf.as_ptr(),
-                        "SpecFromIter<IntoIter>: reusable allocation was not preserved"
-                    );
-                    assert!(
-                        vec.capacity() == original_cap,
-                        "SpecFromIter<IntoIter>: reused allocation has the wrong capacity"
-                    );
-                }
-                kani::cover(!has_advanced, "SpecFromIter<IntoIter>: direct allocation reuse");
-                if core::mem::size_of::<$ty>() != 0 {
-                    kani::cover(
-                        has_advanced && expected_len >= original_cap / 2,
-                        "SpecFromIter<IntoIter>: compact and reuse allocation",
-                    );
-                    kani::cover(
-                        has_advanced && expected_len > 0 && expected_len >= original_cap / 2,
-                        "SpecFromIter<IntoIter>: non-empty overlapping copy",
-                    );
-                    kani::cover(
-                        has_advanced && expected_len < original_cap / 2,
-                        "SpecFromIter<IntoIter>: fallback to SpecExtend",
-                    );
-                }
-                kani::cover(expected_len == 0, "SpecFromIter<IntoIter>: empty remaining iterator");
-                kani::cover(
-                    expected_len > 0,
-                    "SpecFromIter<IntoIter>: non-empty remaining iterator",
-                );
-            }
-        };
+    use super::*;
+    use crate::alloc::Global;
+    use crate::vec::into_iter::verify::{
+        AlignedZst, Elem, LargeElem, Marker, NonPow2, PaddedNiche, Window, marked,
+    };
+
+    // Verifies the direct-reuse (`!has_advanced`) path of `SpecFromIter<T, IntoIter<T>>`.
+    // The `has_advanced` `ptr::copy` (`memmove`) and `spec_extend` fallback paths are
+    // verified polymorphically and unboundedly in `verifast-proofs/alloc/vec/into_iter.rs/`.
+    fn collect_unadvanced<T: Elem>() {
+        let mut window = Window::arbitrary::<T>();
+        if !T::IS_ZST {
+            window.front = 0;
+        }
+        let len = window.len();
+        if window.small_witness::<T>() {
+            kani::cover(len != 0, "collects a nonempty unadvanced iterator");
+            kani::cover(len == 0, "collects an empty unadvanced iterator");
+        }
+        let marker = Marker::arbitrary::<T>(len);
+        let input = marked::<T, _>(window, marker, Global);
+        assert!(input.buf == input.ptr);
+        let base = input.buf;
+        let vec: Vec<T> = input.collect();
+        assert!(vec.len() == len && vec.capacity() == window.cap);
+        assert!(vec.as_ptr() == base.as_ptr());
+
+        if len != 0 {
+            // SAFETY: The checked output length includes the initialized marker slot.
+            let element = unsafe { &*vec.as_ptr().add(marker.index) };
+            assert!(element.marker() == marker.value);
+        }
+        drop(vec);
     }
 
-    gen_from_iter_harness!(harness_from_iter_u8, u8);
-    gen_from_iter_harness!(harness_from_iter_u64, u64);
-    gen_from_iter_harness!(harness_from_iter_unit, ());
-    gen_from_iter_harness!(harness_from_iter_array, [u8; 4]);
-    gen_from_iter_harness!(harness_from_iter_bool, bool);
-    gen_from_iter_harness!(harness_from_iter_al16, Al16);
+    macro_rules! cases {
+        ($($name:ident: $ty:ty),+ $(,)?) => {$(
+            #[kani::proof]
+            fn $name() {
+                collect_unadvanced::<$ty>();
+            }
+        )+};
+    }
+
+    cases! {
+        check_from_iter_u8: u8,
+        check_from_iter_nonpow2: NonPow2,
+        check_from_iter_nonzero: NonZero<u8>,
+        check_from_iter_padded: PaddedNiche,
+        check_from_iter_large: LargeElem,
+        check_from_iter_unit: (),
+        check_from_iter_aligned_zst: AlignedZst,
+    }
 }
