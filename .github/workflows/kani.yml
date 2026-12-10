@@ -303,7 +303,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}-kani-list.json
-          path: kani-list.json
+          path: target/kani/kani-list.json
           if-no-files-found: error
           # Aggressively short retention: we don't really need these
           retention-days: 3
@@ -400,9 +400,9 @@ jobs:
           head/scripts/run-kani.sh --run list --with-autoharness --path ${{github.workspace}}/head
           # remove duplicate white space to reduce file size (GitHub permits at
           # most one 1MB)
-          ls -l ${{github.workspace}}/head/kani-list.md
-          perl -p -i -e 's/ +/ /g' ${{github.workspace}}/head/kani-list.md
-          ls -l ${{github.workspace}}/head/kani-list.md
+          ls -l ${{github.workspace}}/head/target/kani/kani-list.md
+          perl -p -i -e 's/ +/ /g' ${{github.workspace}}/head/target/kani/kani-list.md
+          ls -l ${{github.workspace}}/head/target/kani/kani-list.md
 
       # Step 3: Add output to job summary
       - name: Add Kani List output to job summary
@@ -410,7 +410,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const kaniOutput = fs.readFileSync('${{github.workspace}}/head/kani-list.md', 'utf8');
+            const kaniOutput = fs.readFileSync('${{github.workspace}}/head/target/kani/kani-list.md', 'utf8');
             await core.summary
               .addHeading('Kani List Output', 2)
               .addRaw(kaniOutput, false)
