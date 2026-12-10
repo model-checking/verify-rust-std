@@ -75,3 +75,92 @@ impl SpecFromElem for () {
         v
     }
 }
+
+#[cfg(kani)]
+mod verify {
+    use core::kani;
+
+    use super::*;
+    use crate::alloc::Global;
+    use crate::vec::into_iter::verify::{AllocState, MODEL_BYTES, OverAlloc};
+
+    macro_rules! byte_repeat {
+        ($check:ident, $ty:ty $(, $negative:expr)?) => {
+            fn $check<A: Allocator>(alloc: A) -> bool {
+                let elem: $ty = kani::any();
+                let n: usize = kani::any();
+                kani::assume(n < MODEL_BYTES);
+                // Witnesses describe the inputs to the specialization before
+                // it creates the symbolic heap object.
+                if n <= 16 {
+                    kani::cover(n != 0 && elem == 0, "zeroed allocator path");
+                    kani::cover(n != 0 && elem != 0, "nonzero byte fill");
+                    kani::cover(n == 0, "empty vector needs no allocation");
+                    $(kani::cover(n != 0 && elem == $negative, "negative byte fill");)?
+                }
+
+                let vec = <$ty as SpecFromElem>::from_elem(elem, n, alloc);
+                assert!(vec.len() == n && vec.capacity() == n);
+                if n != 0 {
+                    let i = kani::any_where(|i: &usize| *i < n);
+                    assert!(vec[i] == elem);
+                }
+                drop(vec);
+                n != 0
+            }
+        };
+    }
+
+    byte_repeat!(signed, i8, i8::MIN);
+    byte_repeat!(unsigned, u8);
+
+    fn unit<A: Allocator>(alloc: A) {
+        let n: usize = kani::any();
+        let vec = <() as SpecFromElem>::from_elem((), n, alloc);
+        assert!(vec.len() == n && vec.capacity() == usize::MAX);
+        kani::cover(n == usize::MAX, "ZST uses the full usize range");
+        kani::cover(n == 0, "empty ZST vector");
+        drop(vec);
+    }
+
+    macro_rules! repeat {
+        ($check:ident; $global:ident, $overalloc:ident, $tracked:ident) => {
+            #[kani::proof]
+            fn $global() {
+                $check(Global);
+            }
+
+            #[kani::proof]
+            fn $overalloc() {
+                $check(OverAlloc);
+            }
+
+            #[kani::proof]
+            fn $tracked() {
+                let state = AllocState::default();
+                let allocated = $check(state.allocator());
+                state.check(allocated);
+            }
+        };
+    }
+
+    repeat!(signed; check_from_elem_i8, check_from_elem_i8_overalloc, check_from_elem_i8_drop_alloc);
+    repeat!(unsigned; check_from_elem_u8, check_from_elem_u8_overalloc, check_from_elem_u8_drop_alloc);
+
+    #[kani::proof]
+    fn check_from_elem_unit() {
+        unit(Global);
+    }
+
+    #[kani::proof]
+    fn check_from_elem_unit_overalloc() {
+        unit(OverAlloc);
+    }
+
+    #[kani::proof]
+    fn check_from_elem_unit_drop_alloc() {
+        let state = AllocState::default();
+        unit(state.allocator());
+        state.check(false);
+    }
+}

@@ -11,4 +11,7 @@ cd alloc
       bash verify.sh
     cd ..
   cd ..
+  cd vec/into_iter.rs-negative
+    bash verify.sh
+  cd ../..
 cd ..
