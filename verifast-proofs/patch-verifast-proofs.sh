@@ -22,3 +22,9 @@ popd
 pushd alloc/raw_vec/mod.rs
   patch_proof
 popd
+pushd core/iter/adapters
+  patch_proof
+popd
+pushd core/iter/adapters-negative
+  patch_proof
+popd
