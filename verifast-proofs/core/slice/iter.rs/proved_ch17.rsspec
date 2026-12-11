@@ -1,0 +1,42 @@
+// Contracts of core functions that Challenge 17's proof (ch17-slice-20261207, l1/verified/lib.rs) proves for upstream's bodies.
+// Passed with `-extern_spec std=proved_ch17.rsspec`. Not trusted text of its own, but the link is an ASSUMPTION as long as verify.bb
+// doesn't compare each contract with the one that Challenge 17 proves, word for word.
+mod slice {
+
+    impl<T> [T] {
+
+        unsafe fn split_at_unchecked<'a>(self: &'a [T], mid: usize) -> (&'a [T], &'a [T]);
+        //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k) &*& mid <= self.len();
+        /*@
+        ens [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result.0) &*& [_](<[T]>.share)(k, t, result.1) &*&
+            result.0.len() == mid &*& result.1.len() == self.len() - mid;
+        @*/
+        //@ on_unwind_ens false;
+
+        // From l3/verified.
+        fn first_chunk<N: ?Sized, 'a>(self: &'a [T]) -> std::option::Option<&'a [T; N]>;
+        //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
+        /*@
+        ens [q]lifetime_token(k) &*&
+            match result {
+                Option::None => self.len() < int_of_const(typeid(N)),
+                Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& [_](<[T; N]>.share)(k, t, r)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+        // From l4/verified.
+        fn last_chunk<N: ?Sized, 'a>(self: &'a [T]) -> std::option::Option<&'a [T; N]>;
+        //@ req thread_token(?t) &*& [_](<[T]>.share)(?k, t, self) &*& [?q]lifetime_token(k);
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token(k) &*&
+            match result {
+                Option::None => self.len() < int_of_const(typeid(N)),
+                Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& [_](<[T; N]>.share)(k, t, r)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+}

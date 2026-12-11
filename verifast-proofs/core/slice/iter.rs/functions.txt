@@ -1,0 +1,65 @@
+<slice::iter::Chunks<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::Chunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::ChunksExact<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::ChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::ChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::next
+<slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::nth
+<slice::iter::Iter<'_, T> as core::iter::ExactSizeIterator>::is_empty
+<slice::iter::Iter<'_, T> as core::iter::ExactSizeIterator>::len
+<slice::iter::Iter<'a, T> as core::iter::DoubleEndedIterator>::advance_back_by
+<slice::iter::Iter<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::Iter<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::advance_by
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::count
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::fold
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::for_each
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::last
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::next
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::nth
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::position
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::rposition
+<slice::iter::Iter<'a, T> as core::iter::Iterator>::size_hint
+<slice::iter::IterMut<'_, T> as core::iter::ExactSizeIterator>::is_empty
+<slice::iter::IterMut<'_, T> as core::iter::ExactSizeIterator>::len
+<slice::iter::IterMut<'a, T> as core::iter::DoubleEndedIterator>::advance_back_by
+<slice::iter::IterMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::IterMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::advance_by
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::count
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::fold
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::for_each
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::last
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::next
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::nth
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::position
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::rposition
+<slice::iter::IterMut<'a, T> as core::iter::Iterator>::size_hint
+<slice::iter::RChunks<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::RChunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::RChunks<'a, T> as core::iter::Iterator>::next
+<slice::iter::RChunksExact<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::next
+<slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::nth
+<slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+<slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::last
+<slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::next
+<slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::nth
+<slice::iter::Windows<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
+ChunksExact::<'a, T>::new
+ChunksExactMut::<'a, T>::new
+Iter::<'a, T>::make_slice
+Iter::<'a, T>::new
+IterMut::<'a, T>::as_mut_slice
+IterMut::<'a, T>::into_slice
+IterMut::<'a, T>::new
+RChunksExact::<'a, T>::new
+RChunksExactMut::<'a, T>::new
