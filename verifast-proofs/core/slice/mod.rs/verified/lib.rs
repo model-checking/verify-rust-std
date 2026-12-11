@@ -545,10 +545,10 @@ lem slice_full_borrow_to_array<T, N>(k: lifetime_t, q: real, t: thread_id_t, s: 
 
 lem empty_slice_full_borrow<T>(k: lifetime_t, t: thread_id_t, s: *[T])
     nonghost_callers_only
-    req s.len() == 0;
+    req s.len() == 0 &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true;
     ens full_borrow(k, <[T]>.full_borrow_content(t, s));
 {
-    std::slice_ref_valid::<T>(s);
     let p = strip_pointer_metadata(s as pointer) as *T;
     close array::<T>(p, 0, nil);
     close foreach(nil, own::<T>(t));

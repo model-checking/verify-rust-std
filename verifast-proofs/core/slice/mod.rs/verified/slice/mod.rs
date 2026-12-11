@@ -1129,18 +1129,27 @@ impl<T> [T] {
     #[rustc_const_stable(feature = "const_ptr_offset", since = "1.61.0")]
     #[inline]
     #[must_use]
-    pub const fn as_mut_ptr_range(&mut self) -> Range<*mut T>
+    pub const fn as_mut_ptr_range<'a>(&'a mut self) -> Range<*mut T>
     /*@
-    req true;
-    ens result.start == (strip_pointer_metadata(self as pointer) as *T) &*&
+    req [?f]array::<T>(strip_pointer_metadata(self as pointer) as *T, self.len(), ?elems);
+    ens [f]array::<T>(strip_pointer_metadata(self as pointer) as *T, self.len(), elems) &*&
+        result.start == (strip_pointer_metadata(self as pointer) as *T) &*&
         result.end == (strip_pointer_metadata(self as pointer) as *T) + self.len();
     on_unwind_ens false;
     safety_proof {
-        let r = call(); close raw_ptr_own::<T>()(_t, r.start); close raw_ptr_own::<T>()(_t, r.end); std::Range_own_close::<*T>(_t, r);
+        open_full_borrow(_q_a, 'a, <[T]>.full_borrow_content(_t, self));
+        open slice_full_borrow_content::<T>(_t, self)();
+        let r = call();
+        close slice_full_borrow_content::<T>(_t, self)();
+        close_full_borrow(<[T]>.full_borrow_content(_t, self));
+        leak full_borrow('a, <[T]>.full_borrow_content(_t, self));
+        close raw_ptr_own::<T>()(_t, r.start);
+        close raw_ptr_own::<T>()(_t, r.end);
+        std::Range_own_close::<*T>(_t, r);
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         let start = self.as_mut_ptr();
         // SAFETY: See as_ptr_range() above for why `add` here is safe.
         let end = unsafe { start.add(self.len()) };
@@ -1261,7 +1270,7 @@ impl<T> [T] {
     on_unwind_ens false;
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         //@ let n = self.len();
         //@ std::ptr_within_limits_subrange::<T>(p, n, a);
@@ -1369,7 +1378,7 @@ impl<T> [T] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         let half_len = self.len() / 2;
         //@ div_rem_nonneg(self.len(), 2);
@@ -1822,7 +1831,7 @@ impl<T> [T] {
     on_unwind_ens false;
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_share_valid::<T>(k, t, self);
         //@ std::array_type_layout::<T, N>();
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         //@ let cn = int_of_const(typeid(N));
@@ -1906,7 +1915,7 @@ impl<T> [T] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_share_valid::<T>(k, t, self);
         assert!(N != 0, "chunk size must be non-zero");
         //@ chunk_round_down_arith(self.len(), int_of_const(typeid(N)));
         let len_rounded_down = self.len() / N * N;
@@ -1974,7 +1983,7 @@ impl<T> [T] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_share_valid::<T>(k, t, self);
         assert!(N != 0, "chunk size must be non-zero");
         //@ chunk_round_down_arith(self.len(), int_of_const(typeid(N)));
         let len = self.len() / N;
@@ -2048,7 +2057,7 @@ impl<T> [T] {
     on_unwind_ens false;
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ std::array_type_layout::<T, N>();
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         assert_unsafe_precondition!(
@@ -2128,7 +2137,7 @@ impl<T> [T] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_mut_valid::<T>(k, t, self);
         assert!(N != 0, "chunk size must be non-zero");
         //@ chunk_round_down_arith(self.len(), int_of_const(typeid(N)));
         let len_rounded_down = self.len() / N * N;
@@ -2709,7 +2718,7 @@ impl<T> [T] {
     on_unwind_ens false;
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_share_valid::<T>(k, t, self);
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         //@ array_share_split::<T>(k, t, p, self.len(), mid);
         //@ std::ptr_within_limits_subrange::<T>(p, self.len(), mid);
@@ -2786,7 +2795,7 @@ impl<T> [T] {
     on_unwind_ens false;
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         //@ array_split_own::<T>(t, p, self.len(), mid);
         //@ std::ptr_within_limits_subrange::<T>(p, self.len(), mid);
@@ -3775,7 +3784,7 @@ impl<T> [T] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_share_valid::<T>('a, t, self);
         let mut size = self.len();
         if size == 0 {
             return Err(0);
@@ -4639,7 +4648,7 @@ impl<T> [T] {
             return (self, &mut []);
         }
 
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_mut_valid::<T>(k, t, self);
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         //@ open_full_borrow(q_a, k, <[T]>.full_borrow_content(t, self));
         //@ open slice_full_borrow_content::<T>(t, self)();
@@ -4806,7 +4815,7 @@ impl<T> [T] {
     {
         assert!(mid <= self.len());
         let k = self.len() - mid;
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         //@ mul_mono_l(0, mid, std::mem::size_of::<T>());
         //@ mul_mono_l(mid, self.len(), std::mem::size_of::<T>());
@@ -4874,7 +4883,7 @@ impl<T> [T] {
     {
         assert!(k <= self.len());
         let mid = self.len() - k;
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         //@ mul_mono_l(0, mid, std::mem::size_of::<T>());
         //@ mul_mono_l(mid, self.len(), std::mem::size_of::<T>());
@@ -5354,7 +5363,7 @@ impl<T> [T] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(self);
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         let Range { start: src_start, end: src_end } = slice::range(src, ..self.len());
         let count = src_end - src_start;
@@ -5467,13 +5476,13 @@ impl<T> [T] {
     /// Function to calculate lengths of the middle and trailing slice for `align_to{,_mut}`.
     fn align_to_offsets<U>(&self) -> (usize, usize)
     /*@
-    req 0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>();
+    req 0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>() &*&
+        0 <= self.len() &*& self.len() * std::mem::size_of::<T>() <= isize::MAX;
     ens 0 <= result.0 &*& 0 <= result.1 &*& result.1 <= self.len() &*&
         result.0 * std::mem::size_of::<U>() == (self.len() - result.1) * std::mem::size_of::<T>() &*&
         result.0 * std::mem::size_of::<U>() <= isize::MAX;
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
         // What we gonna do about `rest` is figure out what multiple of `U`s we can put in a
         // lowest number of `T`s. And how many `T`s we need for each such "multiple".
         //
@@ -5602,7 +5611,7 @@ impl<T> [T] {
         result.1.len() * std::mem::size_of::<U>() == (self.len() - result.0.len() - result.2.len()) * std::mem::size_of::<T>();
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_share_valid::<T>(k, t, self);
         // Note that most of this function will be constant-evaluated,
         if U::IS_ZST || T::IS_ZST {
             // handle ZSTs specially, which is – don't handle them at all.
@@ -5637,7 +5646,7 @@ impl<T> [T] {
         } else {
             //@ mul_mono_l(1, std::mem::size_of::<T>(), self.len());
             let (left, rest) = self.split_at(offset);
-            //@ std::slice_ref_valid::<T>(rest);
+            //@ std::slice_share_valid::<T>(k, t, rest);
             let (us_len, ts_len) = rest.align_to_offsets::<U>();
             //@ let rp = strip_pointer_metadata(rest as pointer) as *T;
             //@ let mid_t_len = rest.len() - ts_len;
@@ -5736,13 +5745,17 @@ impl<T> [T] {
         [_]std::align_to_mut_sound::<T, U>();
     ens thread_token(t) &*& [q]lifetime_token(k) &*&
         full_borrow(k, <[T]>.full_borrow_content(t, result.0)) &*&
-        (if result.1.len() == 0 { true } else { full_borrow(k, <[U]>.full_borrow_content(t, result.1)) }) &*&
-        (if result.2.len() == 0 { true } else { full_borrow(k, <[T]>.full_borrow_content(t, result.2)) }) &*&
+        (if result.1.len() == 0 {
+            pointer_within_limits(strip_pointer_metadata(result.1 as pointer) as *U) == true
+        } else { full_borrow(k, <[U]>.full_borrow_content(t, result.1)) }) &*&
+        (if result.2.len() == 0 {
+            pointer_within_limits(strip_pointer_metadata(result.2 as pointer) as *T) == true
+        } else { full_borrow(k, <[T]>.full_borrow_content(t, result.2)) }) &*&
         result.0.len() + result.2.len() <= self.len() &*&
         result.1.len() * std::mem::size_of::<U>() == (self.len() - result.0.len() - result.2.len()) * std::mem::size_of::<T>();
     @*/
     {
-        //@ std::slice_ref_valid::<T>(self);
+        //@ std::slice_mut_valid::<T>(k, t, self);
         // Note that most of this function will be constant-evaluated,
         if U::IS_ZST || T::IS_ZST {
             // handle ZSTs specially, which is – don't handle them at all.
@@ -5768,7 +5781,7 @@ impl<T> [T] {
             //@ mul_mono_l(1, std::mem::size_of::<T>(), self.len());
             let (left, rest) = self.split_at_mut(offset);
             //@ if offset == self.len() { slice_full_borrow_split_empty::<T>(k, q, t, self, left, rest); }
-            //@ std::slice_ref_valid::<T>(rest);
+            //@ std::slice_mut_valid::<T>(k, t, rest);
             let (us_len, ts_len) = rest.align_to_offsets::<U>();
             let rest_len = rest.len();
             let mut_ptr = rest.as_mut_ptr();
@@ -5911,8 +5924,12 @@ impl<T> [T] {
         full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
     ens thread_token(t) &*& [q]lifetime_token(k) &*&
         full_borrow(k, <[T]>.full_borrow_content(t, result.0)) &*&
-        (if result.1.len() == 0 { true } else { full_borrow(k, <[std::simd::Simd<T, LANES>]>.full_borrow_content(t, result.1)) }) &*&
-        (if result.2.len() == 0 { true } else { full_borrow(k, <[T]>.full_borrow_content(t, result.2)) }) &*&
+        (if result.1.len() == 0 {
+            pointer_within_limits(strip_pointer_metadata(result.1 as pointer) as *std::simd::Simd<T, LANES>) == true
+        } else { full_borrow(k, <[std::simd::Simd<T, LANES>]>.full_borrow_content(t, result.1)) }) &*&
+        (if result.2.len() == 0 {
+            pointer_within_limits(strip_pointer_metadata(result.2 as pointer) as *T) == true
+        } else { full_borrow(k, <[T]>.full_borrow_content(t, result.2)) }) &*&
         result.0.len() + result.2.len() <= self.len() &*&
         result.1.len() * std::mem::size_of::<std::simd::Simd<T, LANES>>() == (self.len() - result.0.len() - result.2.len()) * std::mem::size_of::<T>();
     safety_proof {
@@ -6819,7 +6836,7 @@ impl<T, const N: usize> [[T; N]] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<[T; N]>(self);
+        //@ std::slice_share_valid::<[T; N]>(k, t, self);
         //@ std::array_type_layout::<T, N>();
         let len = if T::IS_ZST {
             self.len().checked_mul(N).expect("slice len overflow")
@@ -6883,7 +6900,7 @@ impl<T, const N: usize> [[T; N]] {
     }
     @*/
     {
-        //@ std::slice_ref_valid::<[T; N]>(self);
+        //@ std::slice_mut_valid::<[T; N]>(k, t, self);
         //@ std::array_type_layout::<T, N>();
         let len = if T::IS_ZST {
             self.len().checked_mul(N).expect("slice len overflow")

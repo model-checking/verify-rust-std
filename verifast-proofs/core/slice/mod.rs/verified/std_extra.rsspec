@@ -25,16 +25,39 @@ lem Array_elems_length<T, N>(a: [T; N]);
     req true;
     ens length(Array_elems::<T, N>(a)) == int_of_const(typeid(N));
 
-// Rust language validity invariant for safe slice references (&[T] and &mut [T]):
-// non-null data pointer, aligned to align_of::<T>(), byte size <= isize::MAX,
-// and end pointer within allocation limits.
-lem slice_ref_valid<T>(s: *[T]);
-    req true;
-    ens (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+// Rust language validity invariants for valid slice references (&[T], &mut [T], and owned arrays):
+// strictly gated on live separation-logic ownership (never callable on raw/null pointers).
+lem slice_share_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
+    req [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len());
+    ens [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len()) &*&
+        (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
         (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
         0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
         0 <= s.len() &*& s.len() <= usize::MAX &*&
         s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+
+lem slice_mut_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
+    req full_borrow(k, <[T]>.full_borrow_content(t, s));
+    ens full_borrow(k, <[T]>.full_borrow_content(t, s)) &*&
+        (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+
+lem slice_array_valid<T>(s: *[T]);
+    req [?f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), ?elems);
+    ens [f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), elems) &*&
+        (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
         pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
 
 // Rust layout facts for fixed-size arrays [T; N].
@@ -62,7 +85,8 @@ lem ptr_add_array_elem<T, N>(p: *T, k: i32);
 
 // Pointer limits monotonicity along a valid slice range.
 lem ptr_within_limits_subrange<T>(p: *T, len: usize, i: usize);
-    req pointer_within_limits(p + len) == true &*& 0 <= i &*& i <= len &*&
+    req pointer_within_limits(p) == true &*& pointer_within_limits(p + len) == true &*&
+        0 <= i &*& i <= len &*&
         len * std::mem::size_of::<T>() <= isize::MAX &*& p != 0;
     ens pointer_within_limits(p + i) == true &*&
         p + i != 0 &*&
@@ -314,10 +338,10 @@ lem transmute_array_own_to_t<T, U>(t: thread_id_t, p: *T, n_t: usize, n_u: usize
 
 // Pointer within-limits compatibility across same-allocation type cast (align_to middle slice).
 lem ptr_within_limits_cast_u<T, U>(p: *T, n_t: usize, n_u: usize);
-    req pointer_within_limits(p + n_t) == true &*& p != 0 &*&
+    req pointer_within_limits(p) == true &*& pointer_within_limits(p + n_t) == true &*& p != 0 &*&
         0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>() &*&
         n_u * std::mem::size_of::<U>() == n_t * std::mem::size_of::<T>();
-    ens pointer_within_limits((p as *U) + n_u) == true &*& (p as *U) != 0;
+    ens pointer_within_limits(p as *U) == true &*& pointer_within_limits((p as *U) + n_u) == true &*& (p as *U) != 0;
 
 @*/
 
