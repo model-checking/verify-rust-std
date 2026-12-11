@@ -5,6 +5,10 @@ export VFVERSION=26.10
 # This proof needs VeriFast changes that are not yet in a released VeriFast (see README.md), so it is not yet called from
 # check-verifast-proofs.sh. Put the `bin` directory of the VeriFast named in README.md on the PATH.
 # TOOLCHAIN is the Rust toolchain that this VeriFast uses.
+#
+# The proof is for aarch64 without NEON. On another host, run with
+#   VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+# after `rustup target add aarch64-unknown-linux-gnu` for that toolchain.
 TOOLCHAIN=${TOOLCHAIN:-nightly-2026-09-25}
 
 cd "$(dirname "$0")"
@@ -21,7 +25,7 @@ diff original/str/iter.rs ../../../../library/core/src/str/iter.rs || stop "orig
 echo "ok: original/str/iter.rs is library/core/src/str/iter.rs"
 
 for DEBUG in on off; do
-  RUSTC_ARGS="--edition 2024 -C target-feature=-neon -C debug-assertions=$DEBUG --extern safety=$SAFETY"
+  RUSTC_ARGS="--edition 2024 -C target-feature=-neon -C debug-assertions=$DEBUG --extern safety=$SAFETY${VFTARGET:+ --target $VFTARGET}"
   OUT=$TMP/verifast-$DEBUG
 
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume -wrapping_arithmetic -track_ref_mut verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }

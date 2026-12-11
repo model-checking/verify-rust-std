@@ -46,8 +46,9 @@ on character boundaries.
    what the pattern refers to still exists. Rust's types guarantee that for ordinary callers.
 5. **Subtraction in `advance_by` may wrap** (`-wrapping_arithmetic`). The proof doesn't show that `remainder` never goes below zero. It covers the case
    that it wraps, as in a build without overflow checks.
-6. **VeriFast and its refinement checker.** This VeriFast has soundness bugs that aren't fixed. On 2026-12-07 we knew of 68: at least 42 are in upstream
-   VeriFast too, and at least 9 came with our own changes. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
+6. **VeriFast and its refinement checker.** This VeriFast has soundness bugs that aren't fixed. On 2026-12-07 we knew of 68 in the version that this proof
+   then used (`48221f74`): at least 42 are in upstream VeriFast too, and at least 9 came with our own changes. The version used now (see "The changed
+   VeriFast") repairs some of them, and the proof passes on it unchanged. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
    it rests on searches of the source and the compiled code (MIR), and for some bugs only on reading. The ones closest to this proof:
    - **Lifetimes that VeriFast chooses itself** (from our changes). It can choose one that the called function may then end, and from that anything can be
      proved. This proof probably uses the choice, but we found no place where such a lifetime is ended.
@@ -86,9 +87,15 @@ This is every difference in the code, found by comparing both versions without c
 The refinement checker accepts all of these: it compares what the compiled functions do, not their text.
 
 ## Run
-The proof needs changes to VeriFast that aren't released: branch `integration/pattern` of https://github.com/tonygair/verifast, commit
-`48221f74064c691cb52071a5c88c644f0fc50f4f`. Put its `bin` directory on the `PATH`, then run `bash verify.sh`. It needs the Rust toolchain that this
-VeriFast uses, `nightly-2026-09-25`.
+**This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To build it and check everything, on
+Linux (x86_64) or macOS (arm64), in this folder:
+
+```
+bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+```
+
+`.github/workflows/verifast-challenge-22.yml` runs the same two scripts. `verify.sh` needs the Rust toolchain that this VeriFast uses,
+`nightly-2026-09-25`, which `build-verifast.sh` installs. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
 `verify.sh` stops with an error unless all of this holds, with debug assertions on and off:
 - `original/str/iter.rs` is the library's file.
@@ -96,7 +103,8 @@ VeriFast uses, `nightly-2026-09-25`.
 - The refinement checker finds no errors.
 - Only the three functions of `validations.rs` are assumed.
 
-It was only run on an Apple Silicon Mac. The options for VeriFast:
+The proof is for aarch64 with `-C target-feature=-neon`. We ran `verify.sh` on an Apple Silicon Mac, natively and with
+`VFTARGET=aarch64-unknown-linux-gnu`. The options for VeriFast:
 - `-skip_specless_fns`: functions without a contract aren't verified.
 - `-ignore_unwind_paths`: paths after a panic aren't checked.
 - `-allow_assume`: allows the three assumed functions.
@@ -107,7 +115,31 @@ It was only run on an Apple Silicon Mac. The options for VeriFast:
 
 We also planted faults, one at a time, with our previous VeriFast version (`4242e5b6`): 46 false postconditions, changed pieces of code and wrong uses of a
 contract, and 14 mistakes with mutable pointers. VeriFast refused all 60. Without `-track_ref_mut` it accepts the 14. These runs weren't repeated in full with
-the version named above, and aren't included here.
+the versions named in this file, and aren't included here.
+
+## The changed VeriFast
+Release 26.10 cannot check this file. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been reviewed by
+VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073. **Whoever accepts this proof also relies on the patch.**
+
+| Part of VeriFast | Lines added | What changes |
+|---|---|---|
+| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3354 | `str`, associated types, contracts on trait methods, loops, references into enum variants |
+| `src/refinement_checker` | 2234 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
+| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+
+- **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the version that has had the most
+  testing over the shortest one.
+- **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless the
+  result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and one code generator) are pinned
+  by SHA-256 or by Git commit.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
+  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from there.
+  This proof was written on the earlier commit `48221f74` there, and passes unchanged on this one.
+
+The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof can
+be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
 
 ## The library rules that the proof needs
 VeriFast takes these as true without a proof. The list has every rule that the proof needs and that stock VeriFast lacks or has with another text: 35.
