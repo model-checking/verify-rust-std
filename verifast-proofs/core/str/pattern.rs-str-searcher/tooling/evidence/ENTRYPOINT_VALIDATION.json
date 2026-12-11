@@ -1,0 +1,41 @@
+{
+  "status": "PASS_SOURCE_PREPARATION_AND_SHELL_SYNTAX",
+  "entrypoint_sha256": "ad13923157f515cc5525b2b9814a9e7bb4f094132f8ea239915adaa0dd627696",
+  "final_tree": "ab8652c76d298a5274ac7c05b48aa9a458040720",
+  "checks": [
+    {
+      "step": "bash_syntax",
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "step": "actual_entrypoint_source_only",
+      "exit_code": 0,
+      "seconds": 0.9602436220011441,
+      "command_template": [
+        "bash",
+        "build-verifast.sh",
+        "--source-only",
+        "--source-repo",
+        "LOCAL_RELEASE_REPOSITORY",
+        "EMPTY_DIRECTORY_WITH_SPACES"
+      ],
+      "log_sha256": "3c9a0271f6bfc2822d55a3c246510680b1061607ee7a2374a4bc27ccc034baed"
+    },
+    {
+      "step": "prepared_source_reuse",
+      "exit_code": 0,
+      "log_sha256": "8b08b5273a451062c22adca74713ebe275ac64c73583d9fb774ab3033d5dbae7"
+    },
+    {
+      "step": "reject_original_upstream_finished_marker",
+      "exit_code": 1,
+      "expected_exit_code": 1,
+      "log_sha256": "ab5784a2e88183f1f341e6478d59ff28a04d9cbff9ead9f103da824e28042def"
+    }
+  ],
+  "network_used": false,
+  "compiler_build_executed": false,
+  "dependency_downloads_executed": false,
+  "fresh_binary_rebuild_claimed": false
+}

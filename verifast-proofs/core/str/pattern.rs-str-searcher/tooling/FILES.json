@@ -1,0 +1,105 @@
+{
+  "files": [
+    {
+      "path": "PROVENANCE.json",
+      "bytes": 4970,
+      "sha256": "55a8b48f91df8056827597eaab2d338bb8991684ed66634e442439db24050411"
+    },
+    {
+      "path": "README.md",
+      "bytes": 6831,
+      "sha256": "8c96826c153e7f0c96764c9612f91be76414e5cee16e5f613231bef51ffdc3a5"
+    },
+    {
+      "path": "build-verifast.sh",
+      "bytes": 8358,
+      "sha256": "ad13923157f515cc5525b2b9814a9e7bb4f094132f8ea239915adaa0dd627696"
+    },
+    {
+      "path": "evidence/A3_BUILD.log",
+      "bytes": 985,
+      "sha256": "65907af603ea61248735fca5b4cb21ce00a4e98dad443c570f72518a08f0ad81"
+    },
+    {
+      "path": "evidence/A3_BUILD_RESULT.json",
+      "bytes": 290,
+      "sha256": "1ba8ff6fafbdbc0746019323a26c84069c2b5de0fd418523f79041f9eb5f1e30"
+    },
+    {
+      "path": "evidence/CLOSURE_BUILD.log",
+      "bytes": 2072,
+      "sha256": "2ad3247f2282d4cd4eddb4b4b50b9229d883ae92c1d6981eea1750936a2069f2"
+    },
+    {
+      "path": "evidence/CLOSURE_BUILD_RESULT.json",
+      "bytes": 506,
+      "sha256": "16824b1f8417a8829d6fc6c089ab872c237e5a5067950fa94fde08a1927e7a32"
+    },
+    {
+      "path": "evidence/ENTRYPOINT_VALIDATION.json",
+      "bytes": 1239,
+      "sha256": "a309842be4d346afabe7380e8df501b581567d6c6ab47941305c7ed7bfdaf742"
+    },
+    {
+      "path": "evidence/OLD_MARKER_REJECTION.log",
+      "bytes": 79,
+      "sha256": "ab5784a2e88183f1f341e6478d59ff28a04d9cbff9ead9f103da824e28042def"
+    },
+    {
+      "path": "evidence/SOURCE_ONLY_VALIDATION.log",
+      "bytes": 391,
+      "sha256": "3c9a0271f6bfc2822d55a3c246510680b1061607ee7a2374a4bc27ccc034baed"
+    },
+    {
+      "path": "evidence/SOURCE_REUSE_VALIDATION.log",
+      "bytes": 133,
+      "sha256": "8b08b5273a451062c22adca74713ebe275ac64c73583d9fb774ab3033d5dbae7"
+    },
+    {
+      "path": "evidence/TREE_APPLICATION_VALIDATION.json",
+      "bytes": 6528,
+      "sha256": "9a9c6033d349804909d71c330825a7a31630614bd37f3767ec5a15b798a4adfd"
+    },
+    {
+      "path": "expected-source.sha256",
+      "bytes": 2587,
+      "sha256": "492f328d081e51aad125e5785c2ec2b966426502ea03db8be27d8916b1681f2e"
+    },
+    {
+      "path": "patches/00-verifast-26.10.patch",
+      "bytes": 950338,
+      "sha256": "87f02ac0bae78b1017ecf2fa1f7a3f7e9ca35d4dd68a9a87eebfe82cc04114a7"
+    },
+    {
+      "path": "patches/10-parameter_free_enum_variance.patch",
+      "bytes": 719,
+      "sha256": "06878d1d182ba2675aa2250c8c08257de32b30fd03af3982b95c76746fdb1f98"
+    },
+    {
+      "path": "patches/20-closure_annotation_routing.patch",
+      "bytes": 1977,
+      "sha256": "ea2aecd1b017fd1aa33ef44b614adb3d5ce3a6a8964518dfcc5e6b4ca3fbef5f"
+    },
+    {
+      "path": "patches/30-slice_iter_contract.patch",
+      "bytes": 467,
+      "sha256": "4468c647de3ab23c9c1aa917c8f191b0e7ebf0f0313ebfb83725ffd035dfb268"
+    },
+    {
+      "path": "patches.sha256",
+      "bytes": 423,
+      "sha256": "18dd199803f42996acf224369d7483a22cd6a7174acf5a3a1cf4d22e66241a6c"
+    },
+    {
+      "path": "upstream/README.original.md",
+      "bytes": 12777,
+      "sha256": "7fa3040f0cae897e763f433114f2a4143243a168cbd30aeab55bb2a9563c9b68"
+    },
+    {
+      "path": "upstream/build-verifast.original.sh",
+      "bytes": 5888,
+      "sha256": "3a29480d7e5d2f86fb7ec87c71e8cfc16edd961328c6c74a8700df31a66607a0"
+    }
+  ],
+  "total_payload_bytes": 1007558
+}

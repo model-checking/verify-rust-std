@@ -1,0 +1,13 @@
+--- a/bin/rust/std/lib.rsspec
++++ b/bin/rust/std/lib.rsspec
+@@ -1099,8 +1099,8 @@
+ 
+         // Nothing is said about the iterator.
+         fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
+-        //@ req true;
+-        //@ ens true;
++        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]slice_share::<T>()('a, t, self);
++        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <Iter<'a, T>>.own(t, result);
+         //@ on_unwind_ens false;
+ 
+     }

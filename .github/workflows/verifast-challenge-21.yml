@@ -42,4 +42,21 @@ jobs:
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof
-        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+        run: bash verify.sh "$RUNNER_TEMP/verifast" "$RUNNER_TEMP/strsearcher-strict-run"
+
+      - name: Retain strict proof receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: strsearcher-strict-proof-receipts
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/strsearcher-strict-run/SUMMARY.json
+            ${{ runner.temp }}/strsearcher-strict-run/REBUILT_TOOL_HASHES.json
+            ${{ runner.temp }}/strsearcher-strict-run/PREFLIGHT.json
+            ${{ runner.temp }}/strsearcher-strict-run/POSTFLIGHT.json
+            ${{ runner.temp }}/strsearcher-strict-run/*.log
+            ${{ runner.temp }}/strsearcher-strict-run/proof_check/RESULT.json
+            ${{ runner.temp }}/strsearcher-strict-run/proof_check/*.log
+            ${{ runner.temp }}/verifast/built-binaries.sha256
+            ${{ runner.temp }}/verifast/build.log

@@ -53,6 +53,1996 @@ use crate::kani;
 use crate::slice::memchr;
 use crate::{cmp, fmt};
 
+// Reused, source-bound word-state mathematics from our normalized proof.
+/*@
+
+fix ext_lex_less(xs: list<u8>, ys: list<u8>, inverted: bool) -> bool {
+    match xs {
+        nil => ys != nil,
+        cons(x, xt) => match ys {
+            nil => false,
+            cons(y, yt) => if x == y { ext_lex_less(xt, yt, inverted) }
+                          else { if inverted { x > y } else { x < y } }
+        }
+    }
+}
+
+fix ext_strict_less(xs: list<u8>, ys: list<u8>, inverted: bool) -> bool {
+    match xs {
+        nil => false,
+        cons(x, xt) => match ys {
+            nil => false,
+            cons(y, yt) => if x == y { ext_strict_less(xt, yt, inverted) }
+                          else { if inverted { x > y } else { x < y } }
+        }
+    }
+}
+
+fix ext_all_suffixes_le(xs: list<u8>, candidate: list<u8>, inverted: bool) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xt) => !ext_lex_less(candidate, xs, inverted) &&
+                       ext_all_suffixes_le(xt, candidate, inverted)
+    }
+}
+
+fix ext_first_mismatch(xs: list<u8>, ys: list<u8>) -> i32 {
+    match xs {
+        nil => 0,
+        cons(x, xt) => match ys {
+            nil => 0,
+            cons(y, yt) => if x == y { 1 + ext_first_mismatch(xt, yt) } else { 0 }
+        }
+    }
+}
+
+fix ext_prefix(xs: list<u8>, ys: list<u8>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xt) => match ys {
+            nil => false,
+            cons(y, yt) => x == y && ext_prefix(xt, yt)
+        }
+    }
+}
+
+lem ext_positive(index: i32)
+    req 0 <= index &*& index != 0;
+    ens 1 <= index;
+{}
+
+lem ext_drop_append(xs: list<u8>, ys: list<u8>, count: i32)
+    req 0 <= count &*& count <= length(xs);
+    ens drop(count, append(xs, ys)) == append(drop(count, xs), ys);
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if count != 0 {
+                ext_positive(count);
+                ext_drop_append(xt, ys, count - 1);
+            }
+        }
+    }
+}
+
+lem ext_longer_lex_less_is_strict(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req length(xs) >= length(ys) &*& ext_lex_less(xs, ys, inverted) == true;
+    ens ext_strict_less(xs, ys, inverted) == true;
+{
+    match xs {
+        nil => { match ys { nil => {} cons(y, yt) => {} } }
+        cons(x, xt) => { match ys {
+            nil => {}
+            cons(y, yt) => {
+                if x == y {
+                    ext_longer_lex_less_is_strict(xt, yt, inverted);
+                }
+            }
+        } }
+    }
+}
+
+lem ext_shorter_not_less_forces_strict_reverse(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req length(xs) > length(ys) &*& ext_lex_less(ys, xs, inverted) == false;
+    ens ext_strict_less(xs, ys, inverted) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => { match ys {
+            nil => {}
+            cons(y, yt) => {
+                if x == y {
+                    ext_shorter_not_less_forces_strict_reverse(xt, yt, inverted);
+                }
+            }
+        } }
+    }
+}
+
+lem ext_strict_less_survives_append(xs: list<u8>, ys: list<u8>, x_tail: list<u8>, y_tail: list<u8>, inverted: bool)
+    req ext_strict_less(xs, ys, inverted) == true;
+    ens ext_strict_less(append(xs, x_tail), append(ys, y_tail), inverted) == true &*&
+        ext_lex_less(append(xs, x_tail), append(ys, y_tail), inverted) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => { match ys {
+            nil => {}
+            cons(y, yt) => {
+                if x == y {
+                    ext_strict_less_survives_append(xt, yt, x_tail, y_tail, inverted);
+                }
+            }
+        } }
+    }
+}
+
+lem ext_suffix_bound_at(xs: list<u8>, candidate: list<u8>, index: i32, inverted: bool)
+    req ext_all_suffixes_le(xs, candidate, inverted) == true &*&
+        0 <= index &*& index < length(xs);
+    ens ext_lex_less(candidate, drop(index, xs), inverted) == false;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if index != 0 {
+                ext_positive(index);
+                ext_suffix_bound_at(xt, candidate, index - 1, inverted);
+            }
+        }
+    }
+}
+
+lem ext_maximal_suffix_index_monotone(word: list<u8>, added: list<u8>, old_cut: i32, new_cut: i32, inverted: bool)
+    req 0 <= old_cut &*& old_cut < length(word) &*&
+        0 <= new_cut &*& new_cut < length(append(word, added)) &*&
+        ext_all_suffixes_le(word, drop(old_cut, word), inverted) == true &*&
+        ext_all_suffixes_le(append(word, added), drop(new_cut, append(word, added)), inverted) == true;
+    ens old_cut <= new_cut;
+{
+    if new_cut < old_cut {
+        ext_suffix_bound_at(word, drop(old_cut, word), new_cut, inverted);
+        length_drop(old_cut, word);
+        length_drop(new_cut, word);
+        ext_shorter_not_less_forces_strict_reverse(drop(new_cut, word), drop(old_cut, word), inverted);
+        ext_strict_less_survives_append(drop(new_cut, word), drop(old_cut, word), added, added, inverted);
+        ext_drop_append(word, added, new_cut);
+        ext_drop_append(word, added, old_cut);
+        length_append(word, added);
+        ext_suffix_bound_at(append(word, added), drop(new_cut, append(word, added)), old_cut, inverted);
+    }
+}
+
+lem ext_lex_less_nonprefix_is_strict(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req ext_lex_less(xs, ys, inverted) == true &*& ext_prefix(xs, ys) == false;
+    ens ext_strict_less(xs, ys, inverted) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            match ys {
+                nil => {}
+                cons(y, yt) => {
+                    if x == y {
+                        ext_lex_less_nonprefix_is_strict(xt, yt, inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem ext_strict_witness(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req ext_strict_less(xs, ys, inverted) == true;
+    ens 0 <= ext_first_mismatch(xs, ys) &*&
+        ext_first_mismatch(xs, ys) < length(xs) &*&
+        ext_first_mismatch(xs, ys) < length(ys) &*&
+        take(ext_first_mismatch(xs, ys), xs) == take(ext_first_mismatch(xs, ys), ys) &*&
+        (if inverted { nth(ext_first_mismatch(xs, ys), xs) > nth(ext_first_mismatch(xs, ys), ys) }
+                     else { nth(ext_first_mismatch(xs, ys), xs) < nth(ext_first_mismatch(xs, ys), ys) });
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            match ys {
+                nil => {}
+                cons(y, yt) => {
+                    if x == y {
+                        ext_strict_witness(xt, yt, inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem ext_root_shift_witness(root: list<u8>, shift: i32, inverted: bool)
+    req 1 <= shift &*& shift < length(root) &*&
+        ext_lex_less(drop(shift, root), root, inverted) == true &*&
+        ext_prefix(drop(shift, root), root) == false;
+    ens 0 <= ext_first_mismatch(drop(shift, root), root) &*&
+        ext_first_mismatch(drop(shift, root), root) < length(root) - shift &*&
+        take(ext_first_mismatch(drop(shift, root), root), drop(shift, root)) ==
+            take(ext_first_mismatch(drop(shift, root), root), root) &*&
+        (if inverted {
+            nth(ext_first_mismatch(drop(shift, root), root), drop(shift, root)) >
+                nth(ext_first_mismatch(drop(shift, root), root), root)
+        } else {
+            nth(ext_first_mismatch(drop(shift, root), root), drop(shift, root)) <
+                nth(ext_first_mismatch(drop(shift, root), root), root)
+        });
+{
+    ext_lex_less_nonprefix_is_strict(drop(shift, root), root, inverted);
+    ext_strict_witness(drop(shift, root), root, inverted);
+    length_drop(shift, root);
+}
+
+@*/
+
+// Standalone periodic finite-word representation over bytes.
+/*@
+
+fix pw_periodic(root: list<u8>, word: list<u8>, base: i32) -> bool {
+    match word {
+        nil => true,
+        cons(x, xt) => x == nth(base % length(root), root) &&
+                       pw_periodic(root, xt, base + 1)
+    }
+}
+
+fix pw_strict_suffixes(root: list<u8>, suffix: list<u8>, inverted: bool) -> bool {
+    match suffix {
+        nil => true,
+        cons(x, xt) => ext_strict_less(suffix, root, inverted) &&
+                       pw_strict_suffixes(root, xt, inverted)
+    }
+}
+
+fix pw_is_period(word: list<u8>, period: i32) -> bool {
+    0 < period && period <= length(word) &&
+        drop(period, word) == take(length(word) - period, word)
+}
+
+fix pw_no_periods_in_range(word: list<u8>, counters: list<u8>, first: i32) -> bool {
+    match counters {
+        nil => true,
+        cons(x, xt) => !pw_is_period(word, first) &&
+                       pw_no_periods_in_range(word, xt, first + 1)
+    }
+}
+
+lem pw_mod_small(value: i32, period: i32)
+    req 0 <= value &*& value < period;
+    ens value % period == value;
+{
+    div_rem_nonneg_unique(value, period, 0, value);
+}
+
+lem pw_mod_successor(value: i32, period: i32)
+    req 0 <= value &*& 1 <= period;
+    ens (value + 1) % period ==
+        (if value % period + 1 == period { 0 } else { value % period + 1 });
+{
+    div_rem_nonneg(value, period);
+    if value % period + 1 == period {
+        div_rem_nonneg_unique(value + 1, period, value / period + 1, 0);
+    } else {
+        div_rem_nonneg_unique(value + 1, period, value / period, value % period + 1);
+    }
+}
+
+lem pw_nth_drop(xs: list<u8>, skipped: i32, index: i32)
+    req 0 <= skipped &*& 0 <= index &*& skipped + index < length(xs);
+    ens nth(index, drop(skipped, xs)) == nth(skipped + index, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if skipped != 0 {
+                ext_positive(skipped);
+                pw_nth_drop(xt, skipped - 1, index);
+            }
+        }
+    }
+}
+
+lem pw_take_earlier(xs: list<u8>, count: i32, earlier: i32)
+    req 0 <= earlier &*& earlier <= count &*& count <= length(xs);
+    ens take(earlier, take(count, xs)) == take(earlier, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if earlier != 0 {
+                ext_positive(earlier);
+                ext_positive(count);
+                pw_take_earlier(xt, count - 1, earlier - 1);
+            }
+        }
+    }
+}
+
+lem pw_periodic_drop(root: list<u8>, word: list<u8>, base: i32, skipped: i32)
+    req pw_periodic(root, word, base) == true &*& 0 <= skipped &*& skipped <= length(word);
+    ens pw_periodic(root, drop(skipped, word), base + skipped) == true;
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            if skipped != 0 {
+                ext_positive(skipped);
+                pw_periodic_drop(root, xt, base + 1, skipped - 1);
+            }
+        }
+    }
+}
+
+lem pw_periodic_nth(root: list<u8>, word: list<u8>, base: i32, index: i32)
+    req pw_periodic(root, word, base) == true &*& 0 <= index &*& index < length(word);
+    ens nth(index, word) == nth((base + index) % length(root), root);
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            if index != 0 {
+                ext_positive(index);
+                pw_periodic_nth(root, xt, base + 1, index - 1);
+            }
+        }
+    }
+}
+
+lem pw_periodic_append(root: list<u8>, word: list<u8>, base: i32, added: u8)
+    req pw_periodic(root, word, base) == true &*&
+        added == nth((base + length(word)) % length(root), root);
+    ens pw_periodic(root, append(word, cons(added, nil)), base) == true;
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            pw_periodic_append(root, xt, base + 1, added);
+        }
+    }
+}
+
+lem pw_periodic_segment(root: list<u8>, word: list<u8>, base: i32, count: i32)
+    req 1 <= length(root) &*& 0 <= base &*& 0 <= count &*& count <= length(word) &*&
+        base % length(root) + count <= length(root) &*&
+        pw_periodic(root, word, base) == true;
+    ens take(count, word) == take(count, drop(base % length(root), root));
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            div_rem_nonneg(base, length(root));
+            if count != 0 {
+                ext_positive(count);
+                drop_n_plus_one(base % length(root), root);
+                if count > 1 {
+                    pw_mod_successor(base, length(root));
+                    pw_periodic_segment(root, xt, base + 1, count - 1);
+                }
+            }
+        }
+    }
+}
+
+lem pw_same_phase_prefix(root: list<u8>, shorter: list<u8>, longer: list<u8>, short_base: i32, long_base: i32)
+    req 1 <= length(root) &*& 0 <= short_base &*& 0 <= long_base &*&
+        short_base % length(root) == long_base % length(root) &*&
+        length(shorter) <= length(longer) &*&
+        pw_periodic(root, shorter, short_base) == true &*&
+        pw_periodic(root, longer, long_base) == true;
+    ens shorter == take(length(shorter), longer);
+{
+    match shorter {
+        nil => {}
+        cons(x, xt) => {
+            match longer {
+                nil => {}
+                cons(y, yt) => {
+                    pw_mod_successor(short_base, length(root));
+                    pw_mod_successor(long_base, length(root));
+                    pw_same_phase_prefix(root, xt, yt, short_base + 1, long_base + 1);
+                }
+            }
+        }
+    }
+}
+
+lem pw_strict_suffix_at(root: list<u8>, suffix: list<u8>, index: i32, inverted: bool)
+    req pw_strict_suffixes(root, suffix, inverted) == true &*&
+        0 <= index &*& index < length(suffix);
+    ens ext_strict_less(drop(index, suffix), root, inverted) == true;
+{
+    match suffix {
+        nil => {}
+        cons(x, xt) => {
+            if index != 0 {
+                ext_positive(index);
+                pw_strict_suffix_at(root, xt, index - 1, inverted);
+            }
+        }
+    }
+}
+
+lem pw_root_strict_at(root: list<u8>, shift: i32, inverted: bool)
+    req 1 <= shift &*& shift < length(root) &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens ext_strict_less(drop(shift, root), root, inverted) == true;
+{
+    match root {
+        nil => {}
+        cons(x, xt) => {
+            pw_strict_suffix_at(root, xt, shift - 1, inverted);
+        }
+    }
+}
+
+lem pw_strict_from_witness(xs: list<u8>, ys: list<u8>, witness: i32, inverted: bool)
+    req 0 <= witness &*& witness < length(xs) &*& witness < length(ys) &*&
+        take(witness, xs) == take(witness, ys) &*&
+        (if inverted { nth(witness, xs) > nth(witness, ys) }
+                     else { nth(witness, xs) < nth(witness, ys) });
+    ens ext_strict_less(xs, ys, inverted) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            match ys {
+                nil => {}
+                cons(y, yt) => {
+                    if witness != 0 {
+                        ext_positive(witness);
+                        pw_strict_from_witness(xt, yt, witness - 1, inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem pw_strict_excludes_reverse(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req ext_strict_less(xs, ys, inverted) == true;
+    ens ext_lex_less(ys, xs, inverted) == false;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            match ys {
+                nil => {}
+                cons(y, yt) => {
+                    if x == y {
+                        pw_strict_excludes_reverse(xt, yt, inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem pw_not_less_than_prefix(xs: list<u8>, count: i32, inverted: bool)
+    req 0 <= count &*& count <= length(xs);
+    ens ext_lex_less(xs, take(count, xs), inverted) == false;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if count != 0 {
+                ext_positive(count);
+                pw_not_less_than_prefix(xt, count - 1, inverted);
+            }
+        }
+    }
+}
+
+lem pw_periodic_suffix_comparison(root: list<u8>, word: list<u8>, shift: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        0 <= shift &*& shift < length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens ext_lex_less(word, drop(shift, word), inverted) == false;
+{
+    let phase = shift % length(root);
+    let suffix = drop(shift, word);
+    div_rem_nonneg(shift, length(root));
+    pw_mod_small(0, length(root));
+    pw_periodic_drop(root, word, 0, shift);
+    length_drop(shift, word);
+    if phase == 0 {
+        pw_same_phase_prefix(root, suffix, word, shift, 0);
+        pw_not_less_than_prefix(word, length(suffix), inverted);
+    } else {
+        ext_positive(phase);
+        pw_root_strict_at(root, phase, inverted);
+        ext_strict_witness(drop(phase, root), root, inverted);
+        let witness = ext_first_mismatch(drop(phase, root), root);
+        length_drop(phase, root);
+        if witness < length(suffix) {
+            pw_periodic_segment(root, word, 0, witness + 1);
+            pw_periodic_segment(root, suffix, shift, witness + 1);
+            pw_take_earlier(word, witness + 1, witness);
+            pw_take_earlier(root, witness + 1, witness);
+            pw_take_earlier(suffix, witness + 1, witness);
+            pw_take_earlier(drop(phase, root), witness + 1, witness);
+            nth_take(witness, witness + 1, word);
+            nth_take(witness, witness + 1, root);
+            nth_take(witness, witness + 1, suffix);
+            nth_take(witness, witness + 1, drop(phase, root));
+            pw_strict_from_witness(suffix, word, witness, inverted);
+            pw_strict_excludes_reverse(suffix, word, inverted);
+        } else {
+            pw_periodic_segment(root, word, 0, length(suffix));
+            pw_periodic_segment(root, suffix, shift, length(suffix));
+            pw_take_earlier(root, witness, length(suffix));
+            pw_take_earlier(drop(phase, root), witness, length(suffix));
+            take_length(suffix);
+            pw_not_less_than_prefix(word, length(suffix), inverted);
+        }
+    }
+}
+
+lem pw_selfmax_suffixes(root: list<u8>, word: list<u8>, suffix: list<u8>, shift: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        0 <= shift &*& shift <= length(word) &*& suffix == drop(shift, word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens ext_all_suffixes_le(suffix, word, inverted) == true;
+{
+    match suffix {
+        nil => {}
+        cons(x, xt) => {
+            length_drop(shift, word);
+            pw_periodic_suffix_comparison(root, word, shift, inverted);
+            drop_n_plus_one(shift, word);
+            pw_selfmax_suffixes(root, word, xt, shift + 1, inverted);
+        }
+    }
+}
+
+lem pw_periodic_full_period(root: list<u8>, word: list<u8>)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        pw_periodic(root, word, 0) == true;
+    ens pw_is_period(word, length(root)) == true;
+{
+    div_rem_nonneg_unique(length(root), length(root), 1, 0);
+    pw_mod_small(0, length(root));
+    pw_periodic_drop(root, word, 0, length(root));
+    pw_same_phase_prefix(root, drop(length(root), word), word, length(root), 0);
+    length_drop(length(root), word);
+}
+
+lem pw_no_small_period(root: list<u8>, word: list<u8>, period: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        1 <= period &*& period < length(root) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens pw_is_period(word, period) == false;
+{
+    if pw_is_period(word, period) {
+        pw_root_strict_at(root, period, inverted);
+        ext_strict_witness(drop(period, root), root, inverted);
+        let witness = ext_first_mismatch(drop(period, root), root);
+        length_drop(period, root);
+        pw_mod_small(0, length(root));
+        pw_periodic_segment(root, word, 0, length(root));
+        pw_nth_drop(root, period, witness);
+        pw_nth_drop(word, period, witness);
+    }
+}
+
+lem pw_no_small_periods_range(root: list<u8>, word: list<u8>, counters: list<u8>, first: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        1 <= first &*& first + length(counters) <= length(root) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens pw_no_periods_in_range(word, counters, first) == true;
+{
+    match counters {
+        nil => {}
+        cons(x, xt) => {
+            pw_no_small_period(root, word, first, inverted);
+            pw_no_small_periods_range(root, word, xt, first + 1, inverted);
+        }
+    }
+}
+
+lem pw_represented_word_properties(root: list<u8>, word: list<u8>, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens ext_all_suffixes_le(word, word, inverted) == true &*&
+        pw_is_period(word, length(root)) == true &*&
+        pw_no_periods_in_range(word, tail(root), 1) == true;
+{
+    match root {
+        nil => {}
+        cons(x, xt) => {
+            pw_selfmax_suffixes(root, word, word, 0, inverted);
+            pw_periodic_full_period(root, word);
+            pw_no_small_periods_range(root, word, xt, 1, inverted);
+        }
+    }
+}
+
+lem pw_equal_append_case(root: list<u8>, word: list<u8>, added: u8, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        added == nth(length(word) % length(root), root);
+    ens pw_periodic(root, append(word, cons(added, nil)), 0) == true &*&
+        ext_all_suffixes_le(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted) == true &*&
+        pw_is_period(append(word, cons(added, nil)), length(root)) == true &*&
+        pw_no_periods_in_range(append(word, cons(added, nil)), tail(root), 1) == true;
+{
+    pw_periodic_append(root, word, 0, added);
+    length_append(word, cons(added, nil));
+    pw_represented_word_properties(root, append(word, cons(added, nil)), inverted);
+}
+
+lem pw_mod_add_no_wrap(value: i32, added: i32, period: i32)
+    req 0 <= value &*& 0 <= added &*& 1 <= period &*& value % period + added < period;
+    ens (value + added) % period == value % period + added;
+{
+    div_rem_nonneg(value, period);
+    div_rem_nonneg_unique(value + added, period, value / period, value % period + added);
+}
+
+lem pw_mod_add_zero_phase(value: i32, added: i32, period: i32)
+    req 0 <= value &*& 0 <= added &*& 1 <= period &*& value % period == 0;
+    ens (value + added) % period == added % period;
+{
+    div_rem_nonneg(value, period);
+    div_rem_nonneg(added, period);
+    div_rem_nonneg_unique(value + added, period, value / period + added / period, added % period);
+}
+
+lem pw_take_append_left(xs: list<u8>, ys: list<u8>, count: i32)
+    req 0 <= count &*& count <= length(xs);
+    ens take(count, append(xs, ys)) == take(count, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if count != 0 {
+                ext_positive(count);
+                pw_take_append_left(xt, ys, count - 1);
+            }
+        }
+    }
+}
+
+lem pw_append_below_next_prefix_symbol(word: list<u8>, prefix: list<u8>, added: u8, inverted: bool)
+    req length(prefix) < length(word) &*& prefix == take(length(prefix), word) &*&
+        (if inverted { added > nth(length(prefix), word) }
+                     else { added < nth(length(prefix), word) });
+    ens ext_strict_less(append(prefix, cons(added, nil)), append(word, cons(added, nil)), inverted) == true;
+{
+    pw_take_append_left(word, cons(added, nil), length(prefix));
+    pw_take_append_left(prefix, cons(added, nil), length(prefix));
+    nth_append_r(prefix, cons(added, nil), 0);
+    nth_append(word, cons(added, nil), length(prefix));
+    length_append(word, cons(added, nil));
+    length_append(prefix, cons(added, nil));
+    pw_strict_from_witness(append(prefix, cons(added, nil)), append(word, cons(added, nil)), length(prefix), inverted);
+}
+
+lem pw_strict_periodic_suffix_with_fitting_witness(root: list<u8>, word: list<u8>, shift: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        1 <= shift &*& shift < length(word) &*& shift % length(root) != 0 &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        ext_first_mismatch(drop(shift % length(root), root), root) < length(word) - shift;
+    ens ext_strict_less(drop(shift, word), word, inverted) == true;
+{
+    let phase = shift % length(root);
+    let suffix = drop(shift, word);
+    div_rem_nonneg(shift, length(root));
+    ext_positive(phase);
+    pw_mod_small(0, length(root));
+    pw_periodic_drop(root, word, 0, shift);
+    length_drop(shift, word);
+    pw_root_strict_at(root, phase, inverted);
+    ext_strict_witness(drop(phase, root), root, inverted);
+    let witness = ext_first_mismatch(drop(phase, root), root);
+    length_drop(phase, root);
+    pw_periodic_segment(root, word, 0, witness + 1);
+    pw_periodic_segment(root, suffix, shift, witness + 1);
+    pw_take_earlier(word, witness + 1, witness);
+    pw_take_earlier(root, witness + 1, witness);
+    pw_take_earlier(suffix, witness + 1, witness);
+    pw_take_earlier(drop(phase, root), witness + 1, witness);
+    nth_take(witness, witness + 1, word);
+    nth_take(witness, witness + 1, root);
+    nth_take(witness, witness + 1, suffix);
+    nth_take(witness, witness + 1, drop(phase, root));
+    pw_strict_from_witness(suffix, word, witness, inverted);
+}
+
+lem pw_smaller_append_suffix(root: list<u8>, word: list<u8>, added: u8, shift: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        1 <= shift &*& shift <= length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        (if inverted { added > nth(length(word) % length(root), root) }
+                     else { added < nth(length(word) % length(root), root) });
+    ens ext_strict_less(drop(shift, append(word, cons(added, nil))), append(word, cons(added, nil)), inverted) == true;
+{
+    let phase = shift % length(root);
+    let suffix = drop(shift, word);
+    let ell = length(word) - shift;
+    div_rem_nonneg(shift, length(root));
+    pw_mod_small(0, length(root));
+    pw_periodic_drop(root, word, 0, shift);
+    length_drop(shift, word);
+    ext_drop_append(word, cons(added, nil), shift);
+    if phase == 0 {
+        pw_same_phase_prefix(root, suffix, word, shift, 0);
+        pw_mod_add_zero_phase(shift, ell, length(root));
+        pw_periodic_nth(root, word, 0, ell);
+        pw_append_below_next_prefix_symbol(word, suffix, added, inverted);
+    } else {
+        ext_positive(phase);
+        pw_root_strict_at(root, phase, inverted);
+        ext_strict_witness(drop(phase, root), root, inverted);
+        let witness = ext_first_mismatch(drop(phase, root), root);
+        length_drop(phase, root);
+        if witness < ell {
+            pw_strict_periodic_suffix_with_fitting_witness(root, word, shift, inverted);
+            ext_strict_less_survives_append(suffix, word, cons(added, nil), cons(added, nil), inverted);
+        } else {
+            pw_periodic_segment(root, word, 0, ell);
+            pw_periodic_segment(root, suffix, shift, ell);
+            pw_take_earlier(root, witness, ell);
+            pw_take_earlier(drop(phase, root), witness, ell);
+            take_length(suffix);
+            pw_mod_add_no_wrap(shift, ell, length(root));
+            pw_mod_small(ell, length(root));
+            pw_periodic_nth(root, word, 0, ell);
+            pw_nth_drop(root, phase, ell);
+            if ell != witness {
+                nth_take(ell, witness, root);
+                nth_take(ell, witness, drop(phase, root));
+            }
+            pw_append_below_next_prefix_symbol(word, suffix, added, inverted);
+        }
+    }
+}
+
+lem pw_smaller_append_all_suffixes(root: list<u8>, word: list<u8>, added: u8, suffix: list<u8>, shift: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        1 <= shift &*& shift <= length(word) + 1 &*&
+        suffix == drop(shift, append(word, cons(added, nil))) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        (if inverted { added > nth(length(word) % length(root), root) }
+                     else { added < nth(length(word) % length(root), root) });
+    ens pw_strict_suffixes(append(word, cons(added, nil)), suffix, inverted) == true;
+{
+    match suffix {
+        nil => {}
+        cons(x, xt) => {
+            length_append(word, cons(added, nil));
+            length_drop(shift, append(word, cons(added, nil)));
+            pw_smaller_append_suffix(root, word, added, shift, inverted);
+            drop_n_plus_one(shift, append(word, cons(added, nil)));
+            pw_smaller_append_all_suffixes(root, word, added, xt, shift + 1, inverted);
+        }
+    }
+}
+
+lem pw_self_root_periodic(root: list<u8>, suffix: list<u8>, base: i32)
+    req 1 <= length(root) &*& 0 <= base &*& base <= length(root) &*&
+        suffix == drop(base, root);
+    ens pw_periodic(root, suffix, base) == true;
+{
+    match suffix {
+        nil => {}
+        cons(x, xt) => {
+            length_drop(base, root);
+            pw_mod_small(base, length(root));
+            drop_n_plus_one(base, root);
+            pw_self_root_periodic(root, xt, base + 1);
+        }
+    }
+}
+
+lem pw_smaller_append_case(root: list<u8>, word: list<u8>, added: u8, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        (if inverted { added > nth(length(word) % length(root), root) }
+                     else { added < nth(length(word) % length(root), root) });
+    ens pw_strict_suffixes(append(word, cons(added, nil)), tail(append(word, cons(added, nil))), inverted) == true &*&
+        pw_periodic(append(word, cons(added, nil)), append(word, cons(added, nil)), 0) == true &*&
+        ext_all_suffixes_le(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted) == true &*&
+        pw_is_period(append(word, cons(added, nil)), length(word) + 1) == true &*&
+        pw_no_periods_in_range(append(word, cons(added, nil)), tail(append(word, cons(added, nil))), 1) == true;
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            let extended = append(word, cons(added, nil));
+            pw_smaller_append_all_suffixes(root, word, added, tail(extended), 1, inverted);
+            length_append(word, cons(added, nil));
+            pw_self_root_periodic(extended, extended, 0);
+            pw_represented_word_properties(extended, extended, inverted);
+        }
+    }
+}
+
+lem pw_period_boundary(value: i32, period: i32)
+    req 1 <= period &*& period <= value;
+    ens 0 < value - value % period &*& value - value % period <= value &*&
+        (value - value % period) % period == 0 &*&
+        0 <= value % period &*& value % period < period;
+{
+    div_rem_nonneg(value, period);
+    div_rem_nonneg_unique(value - value % period, period, value / period, 0);
+}
+
+lem pw_append_above_next_prefix_symbol(word: list<u8>, prefix: list<u8>, added: u8, inverted: bool)
+    req length(prefix) < length(word) &*& prefix == take(length(prefix), word) &*&
+        (if inverted { added < nth(length(prefix), word) }
+                     else { added > nth(length(prefix), word) });
+    ens ext_strict_less(append(word, cons(added, nil)), append(prefix, cons(added, nil)), inverted) == true;
+{
+    pw_take_append_left(word, cons(added, nil), length(prefix));
+    pw_take_append_left(prefix, cons(added, nil), length(prefix));
+    nth_append_r(prefix, cons(added, nil), 0);
+    nth_append(word, cons(added, nil), length(prefix));
+    length_append(word, cons(added, nil));
+    length_append(prefix, cons(added, nil));
+    pw_strict_from_witness(append(word, cons(added, nil)), append(prefix, cons(added, nil)), length(prefix), inverted);
+}
+
+lem pw_greater_append_excludes_earlier(root: list<u8>, word: list<u8>, added: u8, earlier: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        0 <= earlier &*& earlier < length(word) - length(word) % length(root) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        (if inverted { added < nth(length(word) % length(root), root) }
+                     else { added > nth(length(word) % length(root), root) });
+    ens ext_strict_less(drop(earlier, append(word, cons(added, nil))),
+            drop(length(word) - length(word) % length(root), append(word, cons(added, nil))), inverted) == true;
+{
+    let residue = length(word) % length(root);
+    let boundary = length(word) - residue;
+    let candidate = drop(boundary, word);
+    let suffix = drop(earlier, word);
+    let phase = earlier % length(root);
+    pw_period_boundary(length(word), length(root));
+    div_rem_nonneg(earlier, length(root));
+    pw_mod_small(0, length(root));
+    length_drop(boundary, word);
+    length_drop(earlier, word);
+    pw_periodic_drop(root, word, 0, boundary);
+    pw_periodic_drop(root, word, 0, earlier);
+    pw_periodic_segment(root, candidate, boundary, residue);
+    take_length(candidate);
+    ext_drop_append(word, cons(added, nil), boundary);
+    ext_drop_append(word, cons(added, nil), earlier);
+    if phase == 0 {
+        pw_periodic_segment(root, suffix, earlier, residue + 1);
+        pw_take_earlier(suffix, residue + 1, residue);
+        pw_take_earlier(root, residue + 1, residue);
+        nth_take(residue, residue + 1, suffix);
+        nth_take(residue, residue + 1, root);
+        pw_append_above_next_prefix_symbol(suffix, candidate, added, inverted);
+    } else {
+        ext_positive(phase);
+        pw_root_strict_at(root, phase, inverted);
+        ext_strict_witness(drop(phase, root), root, inverted);
+        let witness = ext_first_mismatch(drop(phase, root), root);
+        length_drop(phase, root);
+        if witness < residue {
+            pw_periodic_segment(root, candidate, boundary, witness + 1);
+            pw_periodic_segment(root, suffix, earlier, witness + 1);
+            pw_take_earlier(candidate, witness + 1, witness);
+            pw_take_earlier(root, witness + 1, witness);
+            pw_take_earlier(suffix, witness + 1, witness);
+            pw_take_earlier(drop(phase, root), witness + 1, witness);
+            nth_take(witness, witness + 1, candidate);
+            nth_take(witness, witness + 1, root);
+            nth_take(witness, witness + 1, suffix);
+            nth_take(witness, witness + 1, drop(phase, root));
+            pw_strict_from_witness(suffix, candidate, witness, inverted);
+            ext_strict_less_survives_append(suffix, candidate, cons(added, nil), cons(added, nil), inverted);
+        } else {
+            pw_periodic_segment(root, suffix, earlier, residue + 1);
+            pw_take_earlier(suffix, residue + 1, residue);
+            pw_take_earlier(drop(phase, root), residue + 1, residue);
+            pw_take_earlier(root, witness, residue);
+            pw_take_earlier(drop(phase, root), witness, residue);
+            nth_take(residue, residue + 1, suffix);
+            nth_take(residue, residue + 1, drop(phase, root));
+            if residue != witness {
+                nth_take(residue, witness, root);
+                nth_take(residue, witness, drop(phase, root));
+            }
+            pw_append_above_next_prefix_symbol(suffix, candidate, added, inverted);
+        }
+    }
+}
+
+lem pw_greater_append_case(root: list<u8>, word: list<u8>, added: u8, new_cut: i32, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        0 <= new_cut &*& new_cut < length(word) + 1 &*&
+        ext_all_suffixes_le(append(word, cons(added, nil)), drop(new_cut, append(word, cons(added, nil))), inverted) == true &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        (if inverted { added < nth(length(word) % length(root), root) }
+                     else { added > nth(length(word) % length(root), root) });
+    ens length(word) - length(word) % length(root) <= new_cut;
+{
+    let boundary = length(word) - length(word) % length(root);
+    if new_cut < boundary {
+        let extended = append(word, cons(added, nil));
+        pw_period_boundary(length(word), length(root));
+        pw_greater_append_excludes_earlier(root, word, added, new_cut, inverted);
+        ext_strict_less_survives_append(drop(new_cut, extended), drop(boundary, extended), nil, nil, inverted);
+        length_append(word, cons(added, nil));
+        ext_suffix_bound_at(extended, drop(new_cut, extended), boundary, inverted);
+    }
+}
+
+lem pw_greater_append_not_selfmax(root: list<u8>, word: list<u8>, added: u8, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true &*&
+        (if inverted { added < nth(length(word) % length(root), root) }
+                     else { added > nth(length(word) % length(root), root) });
+    ens ext_all_suffixes_le(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted) == false;
+{
+    if ext_all_suffixes_le(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted) {
+        drop_0(append(word, cons(added, nil)));
+        pw_greater_append_case(root, word, added, 0, inverted);
+        pw_period_boundary(length(word), length(root));
+    }
+}
+
+fix pw_choose_root(reversed: list<u8>, inverted: bool) -> list<u8> {
+    match reversed {
+        nil => nil,
+        cons(added, previous) =>
+            if previous == nil { cons(added, nil) }
+            else {
+                if (if inverted {
+                    added > nth(length(reverse(previous)) % length(pw_choose_root(previous, inverted)), pw_choose_root(previous, inverted))
+                } else {
+                    added < nth(length(reverse(previous)) % length(pw_choose_root(previous, inverted)), pw_choose_root(previous, inverted))
+                }) { reverse(reversed) }
+                else { pw_choose_root(previous, inverted) }
+            }
+    }
+}
+
+lem pw_length_reverse(word: list<u8>)
+    req true;
+    ens length(reverse(word)) == length(word);
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            pw_length_reverse(xt);
+            length_append(reverse(xt), cons(x, nil));
+        }
+    }
+}
+
+lem pw_selfmax_prefix_suffixes(prefix: list<u8>, added: list<u8>, suffix: list<u8>, shift: i32, inverted: bool)
+    req 0 <= shift &*& shift <= length(prefix) &*& suffix == drop(shift, prefix) &*&
+        ext_all_suffixes_le(append(prefix, added), append(prefix, added), inverted) == true;
+    ens ext_all_suffixes_le(suffix, prefix, inverted) == true;
+{
+    match suffix {
+        nil => {}
+        cons(x, xt) => {
+            length_drop(shift, prefix);
+            if ext_lex_less(prefix, suffix, inverted) {
+                ext_longer_lex_less_is_strict(prefix, suffix, inverted);
+                ext_strict_less_survives_append(prefix, suffix, added, added, inverted);
+                ext_drop_append(prefix, added, shift);
+                length_append(prefix, added);
+                ext_suffix_bound_at(append(prefix, added), append(prefix, added), shift, inverted);
+            }
+            drop_n_plus_one(shift, prefix);
+            pw_selfmax_prefix_suffixes(prefix, added, xt, shift + 1, inverted);
+        }
+    }
+}
+
+lem pw_selfmax_prefix(prefix: list<u8>, added: list<u8>, inverted: bool)
+    req ext_all_suffixes_le(append(prefix, added), append(prefix, added), inverted) == true;
+    ens ext_all_suffixes_le(prefix, prefix, inverted) == true;
+{
+    drop_0(prefix);
+    pw_selfmax_prefix_suffixes(prefix, added, prefix, 0, inverted);
+}
+
+lem pw_selfmax_has_root(reversed: list<u8>, inverted: bool)
+    req reversed != nil &*&
+        ext_all_suffixes_le(reverse(reversed), reverse(reversed), inverted) == true;
+    ens 1 <= length(pw_choose_root(reversed, inverted)) &*&
+        length(pw_choose_root(reversed, inverted)) <= length(reverse(reversed)) &*&
+        pw_periodic(pw_choose_root(reversed, inverted), reverse(reversed), 0) == true &*&
+        pw_strict_suffixes(pw_choose_root(reversed, inverted), tail(pw_choose_root(reversed, inverted)), inverted) == true &*&
+        pw_is_period(reverse(reversed), length(pw_choose_root(reversed, inverted))) == true &*&
+        pw_no_periods_in_range(reverse(reversed), tail(pw_choose_root(reversed, inverted)), 1) == true;
+{
+    match reversed {
+        nil => {}
+        cons(added, previous) => {
+            match previous {
+                nil => {
+                    pw_self_root_periodic(cons(added, nil), cons(added, nil), 0);
+                    pw_represented_word_properties(cons(added, nil), cons(added, nil), inverted);
+                }
+                cons(last, rest) => {
+                    let prefix = reverse(previous);
+                    pw_length_reverse(previous);
+                    pw_selfmax_prefix(prefix, cons(added, nil), inverted);
+                    pw_selfmax_has_root(previous, inverted);
+                    let root = pw_choose_root(previous, inverted);
+                    let expected = nth(length(prefix) % length(root), root);
+                    if (if inverted { added > expected } else { added < expected }) {
+                        pw_smaller_append_case(root, prefix, added, inverted);
+                    } else {
+                        if added == expected {
+                            pw_equal_append_case(root, prefix, added, inverted);
+                        } else {
+                            pw_greater_append_not_selfmax(root, prefix, added, inverted);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fix pw_least_period(word: list<u8>, period: i32) -> bool {
+    pw_is_period(word, period) &&
+        pw_no_periods_in_range(word, drop(1, take(period, word)), 1)
+}
+
+lem pw_drop_one_is_tail(word: list<u8>)
+    req true;
+    ens drop(1, word) == tail(word);
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {}
+    }
+}
+
+lem pw_no_periods_at(word: list<u8>, counters: list<u8>, first: i32, index: i32)
+    req 0 <= index &*& index < length(counters) &*&
+        pw_no_periods_in_range(word, counters, first) == true;
+    ens pw_is_period(word, first + index) == false;
+{
+    match counters {
+        nil => {}
+        cons(x, xt) => {
+            if index != 0 {
+                ext_positive(index);
+                pw_no_periods_at(word, xt, first + 1, index - 1);
+            }
+        }
+    }
+}
+
+lem pw_least_period_unique(word: list<u8>, first: i32, second: i32)
+    req pw_least_period(word, first) == true &*& pw_least_period(word, second) == true;
+    ens first == second;
+{
+    if first < second {
+        length_take(second, word);
+        length_drop(1, take(second, word));
+        pw_no_periods_at(word, drop(1, take(second, word)), 1, first - 1);
+    } else {
+        if second < first {
+            length_take(first, word);
+            length_drop(1, take(first, word));
+            pw_no_periods_at(word, drop(1, take(first, word)), 1, second - 1);
+        }
+    }
+}
+
+lem pw_represented_least_period(root: list<u8>, word: list<u8>, inverted: bool)
+    req 1 <= length(root) &*& length(root) <= length(word) &*&
+        pw_periodic(root, word, 0) == true &*&
+        pw_strict_suffixes(root, tail(root), inverted) == true;
+    ens pw_least_period(word, length(root)) == true;
+{
+    pw_represented_word_properties(root, word, inverted);
+    pw_mod_small(0, length(root));
+    pw_periodic_segment(root, word, 0, length(root));
+    pw_drop_one_is_tail(root);
+}
+
+lem pw_root_for_original_premises(word: list<u8>, period: i32, inverted: bool)
+    req ext_all_suffixes_le(word, word, inverted) == true &*&
+        pw_least_period(word, period) == true;
+    ens length(pw_choose_root(reverse(word), inverted)) == period &*&
+        pw_periodic(pw_choose_root(reverse(word), inverted), word, 0) == true &*&
+        pw_strict_suffixes(pw_choose_root(reverse(word), inverted), tail(pw_choose_root(reverse(word), inverted)), inverted) == true &*&
+        nth(length(word) % period, word) == nth(length(word) % period, pw_choose_root(reverse(word), inverted));
+{
+    reverse_reverse(word);
+    pw_length_reverse(word);
+    pw_selfmax_has_root(reverse(word), inverted);
+    let root = pw_choose_root(reverse(word), inverted);
+    pw_represented_least_period(root, word, inverted);
+    pw_least_period_unique(word, length(root), period);
+    div_rem_nonneg(length(word), period);
+    pw_periodic_nth(root, word, 0, length(word) % period);
+    pw_mod_small(length(word) % period, period);
+}
+
+lem selfmax_extension_smaller(word: list<u8>, period: i32, added: u8, inverted: bool)
+    req ext_all_suffixes_le(word, word, inverted) == true &*&
+        pw_least_period(word, period) == true &*&
+        (if inverted { added > nth(length(word) % period, word) }
+                     else { added < nth(length(word) % period, word) });
+    ens ext_all_suffixes_le(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted) == true &*&
+        pw_strict_suffixes(append(word, cons(added, nil)), tail(append(word, cons(added, nil))), inverted) == true &*&
+        pw_least_period(append(word, cons(added, nil)), length(word) + 1) == true;
+{
+    pw_root_for_original_premises(word, period, inverted);
+    let root = pw_choose_root(reverse(word), inverted);
+    pw_smaller_append_case(root, word, added, inverted);
+    length_append(word, cons(added, nil));
+    pw_represented_least_period(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted);
+}
+
+lem selfmax_extension_equal(word: list<u8>, period: i32, added: u8, inverted: bool)
+    req ext_all_suffixes_le(word, word, inverted) == true &*&
+        pw_least_period(word, period) == true &*&
+        added == nth(length(word) % period, word);
+    ens ext_all_suffixes_le(append(word, cons(added, nil)), append(word, cons(added, nil)), inverted) == true &*&
+        pw_least_period(append(word, cons(added, nil)), period) == true;
+{
+    pw_root_for_original_premises(word, period, inverted);
+    let root = pw_choose_root(reverse(word), inverted);
+    pw_equal_append_case(root, word, added, inverted);
+    length_append(word, cons(added, nil));
+    pw_represented_least_period(root, append(word, cons(added, nil)), inverted);
+}
+
+lem selfmax_extension_greater(word: list<u8>, period: i32, added: u8, new_cut: i32, inverted: bool)
+    req ext_all_suffixes_le(word, word, inverted) == true &*&
+        pw_least_period(word, period) == true &*&
+        (if inverted { added < nth(length(word) % period, word) }
+                     else { added > nth(length(word) % period, word) }) &*&
+        0 <= new_cut &*& new_cut < length(word) + 1 &*&
+        ext_all_suffixes_le(append(word, cons(added, nil)), drop(new_cut, append(word, cons(added, nil))), inverted) == true;
+    ens length(word) - length(word) % period <= new_cut;
+{
+    pw_root_for_original_premises(word, period, inverted);
+    let root = pw_choose_root(reverse(word), inverted);
+    pw_greater_append_case(root, word, added, new_cut, inverted);
+}
+
+@*/
+
+// Constructive maximal-suffix existence for arbitrary nonempty byte words.
+// Requires only the existing ext_lex_less/ext_all_suffixes_le definitions.
+/*@
+
+lem ex_lex_irreflexive(word: list<u8>, inverted: bool)
+    req true;
+    ens ext_lex_less(word, word, inverted) == false;
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            ex_lex_irreflexive(xt, inverted);
+        }
+    }
+}
+
+lem ex_lex_asymmetric(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req ext_lex_less(xs, ys, inverted) == true;
+    ens ext_lex_less(ys, xs, inverted) == false;
+{
+    match xs {
+        nil => {
+            match ys {
+                nil => {}
+                cons(y, yt) => {}
+            }
+        }
+        cons(x, xt) => {
+            match ys {
+                nil => {}
+                cons(y, yt) => {
+                    if x == y {
+                        ex_lex_asymmetric(xt, yt, inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem ex_lex_not_less_transitive(first: list<u8>, middle: list<u8>, last: list<u8>, inverted: bool)
+    req ext_lex_less(first, middle, inverted) == false &*&
+        ext_lex_less(middle, last, inverted) == false;
+    ens ext_lex_less(first, last, inverted) == false;
+{
+    match first {
+        nil => {}
+        cons(x, xt) => {
+            match middle {
+                nil => {}
+                cons(y, yt) => {
+                    match last {
+                        nil => {}
+                        cons(z, zt) => {
+                            if x == y && y == z {
+                                ex_lex_not_less_transitive(xt, yt, zt, inverted);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+lem ex_lift_suffix_upper_bound(suffixes: list<u8>, old_bound: list<u8>, new_bound: list<u8>, inverted: bool)
+    req ext_all_suffixes_le(suffixes, old_bound, inverted) == true &*&
+        ext_lex_less(new_bound, old_bound, inverted) == false;
+    ens ext_all_suffixes_le(suffixes, new_bound, inverted) == true;
+{
+    match suffixes {
+        nil => {}
+        cons(x, xt) => {
+            ex_lex_not_less_transitive(new_bound, old_bound, suffixes, inverted);
+            ex_lift_suffix_upper_bound(xt, old_bound, new_bound, inverted);
+        }
+    }
+}
+
+fix ext_max_cut(word: list<u8>, inverted: bool) -> i32 {
+    match word {
+        nil => 0,
+        cons(x, xt) =>
+            if xt == nil { 0 }
+            else {
+                if ext_lex_less(word, drop(ext_max_cut(xt, inverted), xt), inverted) {
+                    ext_max_cut(xt, inverted) + 1
+                } else { 0 }
+            }
+    }
+}
+
+lem maximal_suffix_exists(word: list<u8>, inverted: bool)
+    req word != nil;
+    ens 0 <= ext_max_cut(word, inverted) &*& ext_max_cut(word, inverted) < length(word) &*&
+        ext_all_suffixes_le(word, drop(ext_max_cut(word, inverted), word), inverted) == true;
+{
+    match word {
+        nil => {}
+        cons(x, xt) => {
+            match xt {
+                nil => {
+                    ex_lex_irreflexive(word, inverted);
+                }
+                cons(y, yt) => {
+                    maximal_suffix_exists(xt, inverted);
+                    let best_tail = drop(ext_max_cut(xt, inverted), xt);
+                    if ext_lex_less(word, best_tail, inverted) {
+                        ex_lex_asymmetric(word, best_tail, inverted);
+                    } else {
+                        ex_lift_suffix_upper_bound(xt, best_tail, word, inverted);
+                        ex_lex_irreflexive(word, inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+@*/
+
+// Standalone finite-word machine arithmetic. All ghost integers are mathematical integers.
+/*@
+
+lem wm_initial(n: i32)
+    req 1 <= n;
+    ens (1 <= (n) && 0 <= (0) && (0) < (1) && 0 <= (0) && (1)+(0) <= (n) && 1 <= (1) && (1) <= (1)-(0) && (0) < (1) && ((1)-(0)) % (1) == 0) == true &*& ((0)+(1)+(0)) == 1;
+{
+    div_rem_nonneg_unique(1,1,1,0);
+    assert 1 % 1 == 0;
+}
+lem wm_upper_bound(n: i32, l: i32, r: i32, o: i32, p: i32)
+    req (1 <= (n) && 0 <= (l) && (l) < (r) && 0 <= (o) && (r)+(o) <= (n) && 1 <= (p) && (p) <= (r)-(l) && (o) < (p) && ((r)-(l)) % (p) == 0) == true;
+    ens 1 <= ((l)+(r)+(o)) &*& ((l)+(r)+(o)) <= 2*n-1;
+{}
+lem wm_smaller_numeric(n: i32, l: i32, r: i32, o: i32, p: i32)
+    req (1 <= (n) && 0 <= (l) && (l) < (r) && 0 <= (o) && (r)+(o) <= (n) && 1 <= (p) && (p) <= (r)-(l) && (o) < (p) && ((r)-(l)) % (p) == 0) == true &*& r+o < n;
+    ens (1 <= (n) && 0 <= (l) && (l) < (r+o+1) && 0 <= (0) && (r+o+1)+(0) <= (n) && 1 <= (r+o+1-l) && (r+o+1-l) <= (r+o+1)-(l) && (0) < (r+o+1-l) && ((r+o+1)-(l)) % (r+o+1-l) == 0) == true &*&
+        ((l)+(r+o+1)+(0)) == ((l)+(r)+(o))+1;
+{
+    div_rem_nonneg_unique(r+o+1-l,r+o+1-l,1,0);
+}
+lem wm_equal_numeric(n: i32, l: i32, r: i32, o: i32, p: i32)
+    req (1 <= (n) && 0 <= (l) && (l) < (r) && 0 <= (o) && (r)+(o) <= (n) && 1 <= (p) && (p) <= (r)-(l) && (o) < (p) && ((r)-(l)) % (p) == 0) == true &*& r+o < n;
+    ens (if o+1 == p { (1 <= (n) && 0 <= (l) && (l) < (r+p) && 0 <= (0) && (r+p)+(0) <= (n) && 1 <= (p) && (p) <= (r+p)-(l) && (0) < (p) && ((r+p)-(l)) % (p) == 0) }
+         else { (1 <= (n) && 0 <= (l) && (l) < (r) && 0 <= (o+1) && (r)+(o+1) <= (n) && 1 <= (p) && (p) <= (r)-(l) && (o+1) < (p) && ((r)-(l)) % (p) == 0) }) == true &*&
+        (if o+1 == p { ((l)+(r+p)+(0)) }
+         else { ((l)+(r)+(o+1)) }) == ((l)+(r)+(o))+1;
+{
+    if o+1 == p {
+        div_rem_nonneg(r-l,p);
+        div_rem_nonneg_unique(r+p-l,p,(r-l)/p+1,0);
+    }
+}
+lem wm_larger_numeric(n: i32, l: i32, r: i32, o: i32, p: i32)
+    req (1 <= (n) && 0 <= (l) && (l) < (r) && 0 <= (o) && (r)+(o) <= (n) && 1 <= (p) && (p) <= (r)-(l) && (o) < (p) && ((r)-(l)) % (p) == 0) == true &*& r+o < n;
+    ens (1 <= (n) && 0 <= (r) && (r) < (r+1) && 0 <= (0) && (r+1)+(0) <= (n) && 1 <= (1) && (1) <= (r+1)-(r) && (0) < (1) && ((r+1)-(r)) % (1) == 0) == true &*&
+        ((r)+(r+1)+(0))-((l)+(r)+(o)) == r-l+1-o &*&
+        2 <= ((r)+(r+1)+(0))-((l)+(r)+(o));
+{
+    assert 1 <= r;
+    assert r+1 <= n;
+    assert (r+1)-r == 1;
+    div_rem_nonneg_unique((r+1)-r,1,1,0);
+    assert 1 % 1 == 0;
+    assert ((r+1)-r) % 1 == 0;
+}
+lem wm_comparison_count_step(count: i32, old_phi: i32, new_phi: i32)
+    req 0 <= count &*& count <= old_phi-1 &*& old_phi+1 <= new_phi;
+    ens 0 <= count+1 &*& count+1 <= new_phi-1;
+{}
+lem wm_comparison_count_bound(n: i32, l: i32, r: i32, o: i32, p: i32, count: i32)
+    req (1 <= (n) && 0 <= (l) && (l) < (r) && 0 <= (o) && (r)+(o) <= (n) && 1 <= (p) && (p) <= (r)-(l) && (o) < (p) && ((r)-(l)) % (p) == 0) == true &*& 0 <= count &*& count <= ((l)+(r)+(o))-1;
+    ens count <= 2*n-2;
+{
+    wm_upper_bound(n,l,r,o,p);
+}
+lem wm_well_founded_step(n: i32, old_phi: i32, new_phi: i32)
+    req 1 <= old_phi &*& old_phi+1 <= new_phi &*& new_phi <= 2*n-1;
+    ens 0 <= 2*n-1-new_phi &*& 2*n-1-new_phi < 2*n-1-old_phi;
+{}
+@*/
+
+// Pure finite-word state induction. Ghost lists and integers only.
+/*@
+
+fix wm_numeric(n: i32, l: i32, r: i32, o: i32, p: i32) -> bool {
+    1 <= n && 0 <= l && l < r && 0 <= o && r+o <= n &&
+    1 <= p && p <= r-l && o < p && (r-l) % p == 0
+}
+
+lem wm_numeric_intro(n: i32, l: i32, r: i32, o: i32, p: i32)
+    req 1 <= n &*& 0 <= l &*& l < r &*& 0 <= o &*& r+o <= n &*&
+        1 <= p &*& p <= r-l &*& o < p &*& (r-l) % p == 0;
+    ens wm_numeric(n,l,r,o,p) == true;
+{}
+
+fix wm_invariant(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool) -> bool {
+    wm_numeric(length(word),l,r,o,p) &&
+    0 <= maximal && maximal < length(word) && l <= maximal &&
+    ext_all_suffixes_le(word,drop(maximal,word),inverted) &&
+    pw_periodic(take(p,drop(l,word)),take(r+o-l,drop(l,word)),0) &&
+    pw_strict_suffixes(take(p,drop(l,word)),tail(take(p,drop(l,word))),inverted)
+}
+
+lem wm_drop_twice(word: list<u8>, first: i32, second: i32)
+    req 0 <= first &*& 0 <= second &*& first+second <= length(word);
+    ens drop(second,drop(first,word)) == drop(first+second,word);
+{
+    match word {
+        nil => {}
+        cons(x,xt) => {
+            if first != 0 {
+                ext_positive(first);
+                wm_drop_twice(xt,first-1,second);
+            }
+        }
+    }
+}
+
+lem wm_take_one_more(word: list<u8>, count: i32)
+    req 0 <= count &*& count < length(word);
+    ens take(count+1,word) == append(take(count,word),cons(nth(count,word),nil));
+{
+    match word {
+        nil => {}
+        cons(x,xt) => {
+            if count != 0 {
+                ext_positive(count);
+                wm_take_one_more(xt,count-1);
+            }
+        }
+    }
+}
+
+lem wm_observed_suffix(word: list<u8>, start: i32, end: i32, shift: i32)
+    req 0 <= start &*& start <= end &*& end <= length(word) &*&
+        0 <= shift &*& start+shift <= end;
+    ens drop(start+shift,word) ==
+        append(drop(shift,take(end-start,drop(start,word))),drop(end,word));
+{
+    length_drop(start,word);
+    length_take(end-start,drop(start,word));
+    append_take_drop_n(drop(start,word),end-start);
+    ext_drop_append(take(end-start,drop(start,word)),drop(end-start,drop(start,word)),shift);
+    wm_drop_twice(word,start,end-start);
+    wm_drop_twice(word,start,shift);
+}
+
+lem wm_observation(word: list<u8>, l: i32, r: i32, o: i32, p: i32)
+    req wm_numeric(length(word),l,r,o,p) == true;
+    ens length(take(p,drop(l,word))) == p &*&
+        length(take(r+o-l,drop(l,word))) == r+o-l &*&
+        (r+o-l) % p == o &*&
+        nth(o,take(p,drop(l,word))) == nth(l+o,word);
+{
+    length_drop(l,word);
+    length_take(p,drop(l,word));
+    length_take(r+o-l,drop(l,word));
+    div_rem_nonneg(r-l,p);
+    div_rem_nonneg_unique(r+o-l,p,(r-l)/p,o);
+    nth_take(o,p,drop(l,word));
+    pw_nth_drop(word,l,o);
+}
+
+lem wm_observation_append(word: list<u8>, l: i32, r: i32, o: i32, p: i32)
+    req wm_numeric(length(word),l,r,o,p) == true &*& r+o < length(word);
+    ens take(r+o+1-l,drop(l,word)) ==
+        append(take(r+o-l,drop(l,word)),cons(nth(r+o,word),nil));
+{
+    length_drop(l,word);
+    wm_take_one_more(drop(l,word),r+o-l);
+    pw_nth_drop(word,l,r+o-l);
+}
+
+lem wm_singleton_representation(word: list<u8>, start: i32, inverted: bool)
+    req 0 <= start &*& start < length(word);
+    ens pw_periodic(take(1,drop(start,word)),take(1,drop(start,word)),0) == true &*&
+        pw_strict_suffixes(take(1,drop(start,word)),tail(take(1,drop(start,word))),inverted) == true;
+{
+    length_drop(start,word);
+    match drop(start,word) {
+        nil => {}
+        cons(x,xt) => {
+            pw_self_root_periodic(cons(x,nil),cons(x,nil),0);
+        }
+    }
+}
+
+lem wm_initialize(word: list<u8>, inverted: bool)
+    req word != nil;
+    ens wm_invariant(word,0,1,0,1,ext_max_cut(word,inverted),inverted) == true;
+{
+    maximal_suffix_exists(word,inverted);
+    wm_initial(length(word));
+    wm_singleton_representation(word,0,inverted);
+    wm_numeric_intro(length(word),0,1,0,1);
+    assert wm_numeric(length(word),0,1,0,1) == true;
+    assert 0 <= ext_max_cut(word,inverted);
+    assert pw_periodic(take(1,word),take(1,word),0) == true;
+    assert pw_strict_suffixes(take(1,word),tail(take(1,word)),inverted) == true;
+    assert ext_all_suffixes_le(word,drop(ext_max_cut(word,inverted),word),inverted) == true;
+}
+
+lem wm_transition_smaller(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& r+o < length(word) &*&
+        (if inverted { nth(r+o,word) > nth(l+o,word) }
+                     else { nth(r+o,word) < nth(l+o,word) });
+    ens wm_invariant(word,l,r+o+1,0,r+o+1-l,maximal,inverted) == true &*&
+        l+(r+o+1) == l+r+o+1;
+{
+    wm_smaller_numeric(length(word),l,r,o,p);
+    wm_observation(word,l,r,o,p);
+    wm_observation_append(word,l,r,o,p);
+    pw_smaller_append_case(take(p,drop(l,word)),take(r+o-l,drop(l,word)),nth(r+o,word),inverted);
+}
+
+lem wm_transition_equal(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& r+o < length(word) &*&
+        nth(r+o,word) == nth(l+o,word);
+    ens (if o+1 == p { wm_invariant(word,l,r+p,0,p,maximal,inverted) }
+         else { wm_invariant(word,l,r,o+1,p,maximal,inverted) }) == true;
+{
+    wm_equal_numeric(length(word),l,r,o,p);
+    wm_observation(word,l,r,o,p);
+    wm_observation_append(word,l,r,o,p);
+    pw_equal_append_case(take(p,drop(l,word)),take(r+o-l,drop(l,word)),nth(r+o,word),inverted);
+}
+
+lem wm_larger_excludes_full_maximum(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& r+o < length(word) &*&
+        (if inverted { nth(r+o,word) < nth(l+o,word) }
+                     else { nth(r+o,word) > nth(l+o,word) });
+    ens r <= maximal;
+{
+    wm_observation(word,l,r,o,p);
+    wm_observation_append(word,l,r,o,p);
+    if maximal < r {
+        let observed = take(r+o-l,drop(l,word));
+        let extended = append(observed,cons(nth(r+o,word),nil));
+        pw_greater_append_excludes_earlier(take(p,drop(l,word)),observed,nth(r+o,word),maximal-l,inverted);
+        ext_strict_less_survives_append(drop(maximal-l,extended),drop(r-l,extended),drop(r+o+1,word),drop(r+o+1,word),inverted);
+        wm_observed_suffix(word,l,r+o+1,maximal-l);
+        wm_observed_suffix(word,l,r+o+1,r-l);
+        ext_suffix_bound_at(word,drop(maximal,word),r,inverted);
+    }
+}
+
+lem wm_transition_larger(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& r+o < length(word) &*&
+        (if inverted { nth(r+o,word) < nth(l+o,word) }
+                     else { nth(r+o,word) > nth(l+o,word) });
+    ens wm_invariant(word,r,r+1,0,1,maximal,inverted) == true &*&
+        l+r+o+2 <= r+(r+1);
+{
+    wm_larger_numeric(length(word),l,r,o,p);
+    wm_larger_excludes_full_maximum(word,l,r,o,p,maximal,inverted);
+    wm_singleton_representation(word,r,inverted);
+}
+
+lem wm_observed_least_period(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true;
+    ens ext_all_suffixes_le(take(r+o-l,drop(l,word)),take(r+o-l,drop(l,word)),inverted) == true &*&
+        pw_least_period(take(r+o-l,drop(l,word)),p) == true;
+{
+    wm_observation(word,l,r,o,p);
+    pw_represented_word_properties(take(p,drop(l,word)),take(r+o-l,drop(l,word)),inverted);
+    pw_represented_least_period(take(p,drop(l,word)),take(r+o-l,drop(l,word)),inverted);
+}
+
+lem wm_normal_exit(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& r+o == length(word);
+    ens l == maximal &*& ext_all_suffixes_le(word,drop(l,word),inverted) == true &*&
+        pw_least_period(drop(l,word),p) == true;
+{
+    wm_observed_least_period(word,l,r,o,p,maximal,inverted);
+    length_drop(l,word);
+    take_length(drop(l,word));
+    if l < maximal {
+        length_drop(maximal,word);
+        ext_suffix_bound_at(word,drop(maximal,word),l,inverted);
+        ext_shorter_not_less_forces_strict_reverse(drop(l,word),drop(maximal,word),inverted);
+        ext_strict_less_survives_append(drop(l,word),drop(maximal,word),nil,nil,inverted);
+        wm_drop_twice(word,l,maximal-l);
+        ext_suffix_bound_at(drop(l,word),drop(l,word),maximal-l,inverted);
+    }
+}
+
+@*/
+
+// Total ghost interpreter for the abstract finite-word machine.
+// Fuel is a finite list used only as a structural termination witness.
+/*@
+
+inductive wm_answer = wm_answer(i32, i32, i32);
+
+fix wm_answer_cut(result: wm_answer) -> i32 {
+    match result { wm_answer(cut,period,comparisons) => cut }
+}
+fix wm_answer_period(result: wm_answer) -> i32 {
+    match result { wm_answer(cut,period,comparisons) => period }
+}
+fix wm_answer_comparisons(result: wm_answer) -> i32 {
+    match result { wm_answer(cut,period,comparisons) => comparisons }
+}
+fix wm_add_comparison(result: wm_answer) -> wm_answer {
+    wm_answer(wm_answer_cut(result),wm_answer_period(result),wm_answer_comparisons(result)+1)
+}
+
+fix wm_run(fuel: list<u8>, word: list<u8>, l: i32, r: i32, o: i32, p: i32, inverted: bool) -> wm_answer {
+    match fuel {
+        nil => wm_answer(l,p,0),
+        cons(token,remaining) =>
+            if r+o == length(word) { wm_answer(l,p,0) }
+            else {
+                if nth(r+o,word) == nth(l+o,word) {
+                    if o+1 == p {
+                        wm_add_comparison(wm_run(remaining,word,l,r+p,0,p,inverted))
+                    } else {
+                        wm_add_comparison(wm_run(remaining,word,l,r,o+1,p,inverted))
+                    }
+                } else {
+                    if (if inverted { nth(r+o,word) > nth(l+o,word) }
+                        else { nth(r+o,word) < nth(l+o,word) }) {
+                        wm_add_comparison(wm_run(remaining,word,l,r+o+1,0,r+o+1-l,inverted))
+                    } else {
+                        wm_add_comparison(wm_run(remaining,word,r,r+1,0,1,inverted))
+                    }
+                }
+            }
+    }
+}
+
+lem wm_run_correct(word: list<u8>, fuel: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*&
+        2*length(word)-1-(l+r+o) <= length(fuel);
+    ens wm_answer_cut(wm_run(fuel,word,l,r,o,p,inverted)) == maximal &*&
+        pw_least_period(drop(maximal,word),wm_answer_period(wm_run(fuel,word,l,r,o,p,inverted))) == true &*&
+        0 <= wm_answer_comparisons(wm_run(fuel,word,l,r,o,p,inverted)) &*&
+        wm_answer_comparisons(wm_run(fuel,word,l,r,o,p,inverted)) <= 2*length(word)-1-(l+r+o);
+{
+    match fuel {
+        nil => {
+            wm_upper_bound(length(word),l,r,o,p);
+            assert r+o == length(word);
+            wm_normal_exit(word,l,r,o,p,maximal,inverted);
+        }
+        cons(token,remaining) => {
+            wm_upper_bound(length(word),l,r,o,p);
+            if r+o == length(word) {
+                wm_normal_exit(word,l,r,o,p,maximal,inverted);
+            } else {
+                if nth(r+o,word) == nth(l+o,word) {
+                    wm_transition_equal(word,l,r,o,p,maximal,inverted);
+                    wm_equal_numeric(length(word),l,r,o,p);
+                    if o+1 == p {
+                        wm_run_correct(word,remaining,l,r+p,0,p,maximal,inverted);
+                    } else {
+                        wm_run_correct(word,remaining,l,r,o+1,p,maximal,inverted);
+                    }
+                } else {
+                    if (if inverted { nth(r+o,word) > nth(l+o,word) }
+                        else { nth(r+o,word) < nth(l+o,word) }) {
+                        wm_transition_smaller(word,l,r,o,p,maximal,inverted);
+                        wm_run_correct(word,remaining,l,r+o+1,0,r+o+1-l,maximal,inverted);
+                    } else {
+                        wm_transition_larger(word,l,r,o,p,maximal,inverted);
+                        wm_run_correct(word,remaining,r,r+1,0,1,maximal,inverted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fix wm_compute(word: list<u8>, inverted: bool) -> wm_answer {
+    wm_run(append(tail(word),tail(word)),word,0,1,0,1,inverted)
+}
+
+lem wm_complete_run(word: list<u8>, inverted: bool)
+    req word != nil;
+    ens 0 <= wm_answer_cut(wm_compute(word,inverted)) &*&
+        wm_answer_cut(wm_compute(word,inverted)) < length(word) &*&
+        wm_answer_cut(wm_compute(word,inverted)) == ext_max_cut(word,inverted) &*&
+        ext_all_suffixes_le(word,drop(wm_answer_cut(wm_compute(word,inverted)),word),inverted) == true &*&
+        pw_least_period(drop(wm_answer_cut(wm_compute(word,inverted)),word),wm_answer_period(wm_compute(word,inverted))) == true &*&
+        0 <= wm_answer_comparisons(wm_compute(word,inverted)) &*&
+        wm_answer_comparisons(wm_compute(word,inverted)) <= 2*length(word)-2;
+{
+    wm_initialize(word,inverted);
+    match word {
+        nil => {}
+        cons(x,xt) => {
+            length_append(xt,xt);
+            wm_run_correct(word,append(xt,xt),0,1,0,1,ext_max_cut(word,inverted),inverted);
+        }
+    }
+}
+
+@*/
+
+// Constructor bridge over arbitrary finite byte lists.
+// This does not assume or prove native maximal_suffix correctness.
+/*@
+
+lem positive_constructor_index(index: i32)
+    req 0 <= index &*& index != 0;
+    ens 1 <= index;
+{}
+
+lem drop_twice_constructor(xs: list<u8>, first: i32, second: i32)
+    req 0 <= first &*& 0 <= second &*& first + second <= length(xs);
+    ens drop(second, drop(first, xs)) == drop(first + second, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, rest) => {
+            if first != 0 {
+                positive_constructor_index(first);
+                drop_twice_constructor(rest, first - 1, second);
+            }
+        }
+    }
+}
+
+lem drop_within_take_constructor(xs: list<u8>, count: i32, skip: i32)
+    req 0 <= skip &*& skip <= count &*& count <= length(xs);
+    ens drop(skip, take(count, xs)) == take(count - skip, drop(skip, xs));
+{
+    match xs {
+        nil => {}
+        cons(x, rest) => {
+            if skip != 0 {
+                positive_constructor_index(skip);
+                positive_constructor_index(count);
+                drop_within_take_constructor(rest, count - 1, skip - 1);
+            }
+        }
+    }
+}
+
+lem take_within_take_constructor(xs: list<u8>, count: i32, earlier: i32)
+    req 0 <= earlier &*& earlier <= count &*& count <= length(xs);
+    ens take(earlier, take(count, xs)) == take(earlier, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, rest) => {
+            if earlier != 0 {
+                positive_constructor_index(earlier);
+                positive_constructor_index(count);
+                take_within_take_constructor(rest, count - 1, earlier - 1);
+            }
+        }
+    }
+}
+
+lem constructor_suffix_period_plus_prefix_test(needle: list<u8>, critical: i32, period: i32)
+    req 0 <= critical &*& 1 <= period &*& critical + period <= length(needle) &*&
+        drop(period, drop(critical, needle)) == take(length(needle) - critical - period, drop(critical, needle)) &*&
+        take(critical, needle) == take(critical, drop(period, needle));
+    ens drop(period, needle) == take(length(needle) - period, needle);
+{
+    drop_twice_constructor(needle, critical, period);
+    drop_twice_constructor(needle, period, critical);
+    drop_within_take_constructor(needle, length(needle) - period, critical);
+    take_within_take_constructor(needle, length(needle) - period, critical);
+    append_take_drop_n(drop(period, needle), critical);
+    append_take_drop_n(take(length(needle) - period, needle), critical);
+}
+
+@*/
+
+// Unbounded word lemma: any lexicographically maximal suffix begins
+// before every full period. Alphabet inversion does not affect the result.
+// The native constructor still has to establish the maximal-suffix premise.
+/*@
+
+fix cut_lex_less(xs: list<u8>, ys: list<u8>, inverted: bool) -> bool {
+    match xs {
+        nil => ys != nil,
+        cons(x, xt) => match ys {
+            nil => false,
+            cons(y, yt) => if x == y { cut_lex_less(xt, yt, inverted) }
+                          else { if inverted { x > y } else { x < y } }
+        }
+    }
+}
+
+fix cut_all_suffixes_le(xs: list<u8>, candidate: list<u8>, inverted: bool) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xt) => !cut_lex_less(candidate, xs, inverted) &&
+                       cut_all_suffixes_le(xt, candidate, inverted)
+    }
+}
+
+lem cut_proper_prefix_is_less(xs: list<u8>, count: i32, inverted: bool)
+    req 0 <= count &*& count < length(xs);
+    ens cut_lex_less(take(count, xs), xs, inverted) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if count != 0 {
+                positive_constructor_index(count);
+                cut_proper_prefix_is_less(xt, count - 1, inverted);
+            }
+        }
+    }
+}
+
+lem cut_suffix_bound_at(xs: list<u8>, candidate: list<u8>, index: i32, inverted: bool)
+    req cut_all_suffixes_le(xs, candidate, inverted) == true &*&
+        0 <= index &*& index < length(xs);
+    ens cut_lex_less(candidate, drop(index, xs), inverted) == false;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            if index != 0 {
+                positive_constructor_index(index);
+                cut_suffix_bound_at(xt, candidate, index - 1, inverted);
+            }
+        }
+    }
+}
+
+lem maximal_suffix_cut_before_full_period(needle: list<u8>, cut: i32, period: i32, inverted: bool)
+    req 0 <= cut &*& cut < length(needle) &*&
+        1 <= period &*& period <= length(needle) &*&
+        drop(period, needle) == take(length(needle) - period, needle) &*&
+        cut_all_suffixes_le(needle, drop(cut, needle), inverted) == true;
+    ens cut < period;
+{
+    if period <= cut {
+        drop_twice_constructor(needle, period, cut - period);
+        drop_within_take_constructor(needle, length(needle) - period, cut - period);
+        assert drop(cut, needle) == take(length(needle) - cut, drop(cut - period, needle));
+        cut_proper_prefix_is_less(drop(cut - period, needle), length(needle) - cut, inverted);
+        cut_suffix_bound_at(needle, drop(cut, needle), cut - period, inverted);
+    }
+}
+
+lem intermediate_cut_below_period(candidate: i32, maximal_cut: i32, period: i32)
+    req 0 <= candidate &*& candidate <= maximal_cut &*& maximal_cut < period;
+    ens candidate < period;
+{}
+
+lem reverse_pair_cut_bound(length: i32, period: i32, left_a: i32, left_b: i32)
+    req 0 <= left_a &*& 0 <= left_b &*& left_a < period &*& left_b < period &*&
+        1 <= period &*& period <= length;
+    ens 0 < length - (if left_a < left_b { left_b } else { left_a }) &*&
+        length - (if left_a < left_b { left_b } else { left_a }) <= length &*&
+        length - (length - (if left_a < left_b { left_b } else { left_a })) < period;
+{}
+
+lem cut_reverse_length(xs: list<u8>)
+    req true;
+    ens length(reverse(xs)) == length(xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => { cut_reverse_length(xt); }
+    }
+}
+
+lem cut_reverse_append(xs: list<u8>, ys: list<u8>)
+    req true;
+    ens reverse(append(xs, ys)) == append(reverse(ys), reverse(xs));
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => {
+            cut_reverse_append(xt, ys);
+            append_assoc(reverse(ys), reverse(xt), cons(x, nil));
+        }
+    }
+}
+
+lem cut_take_first_append(xs: list<u8>, ys: list<u8>)
+    req true;
+    ens take(length(xs), append(xs, ys)) == xs;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => { cut_take_first_append(xt, ys); }
+    }
+}
+
+lem cut_drop_first_append(xs: list<u8>, ys: list<u8>)
+    req true;
+    ens drop(length(xs), append(xs, ys)) == ys;
+{
+    match xs {
+        nil => {}
+        cons(x, xt) => { cut_drop_first_append(xt, ys); }
+    }
+}
+
+lem cut_reverse_split(xs: list<u8>, cut: i32)
+    req 0 <= cut &*& cut <= length(xs);
+    ens reverse(drop(cut, xs)) == take(length(xs) - cut, reverse(xs)) &*&
+        reverse(take(cut, xs)) == drop(length(xs) - cut, reverse(xs));
+{
+    append_take_drop_n(xs, cut);
+    cut_reverse_append(take(cut, xs), drop(cut, xs));
+    cut_reverse_length(drop(cut, xs));
+    cut_take_first_append(reverse(drop(cut, xs)), reverse(take(cut, xs)));
+    cut_drop_first_append(reverse(drop(cut, xs)), reverse(take(cut, xs)));
+}
+
+lem full_period_survives_reversal(needle: list<u8>, period: i32)
+    req 1 <= period &*& period <= length(needle) &*&
+        drop(period, needle) == take(length(needle) - period, needle);
+    ens length(reverse(needle)) == length(needle) &*&
+        drop(period, reverse(needle)) == take(length(reverse(needle)) - period, reverse(needle));
+{
+    cut_reverse_length(needle);
+    cut_reverse_split(needle, period);
+    cut_reverse_split(needle, length(needle) - period);
+}
+
+@*/
+
+// Pure adapters from the established word-state invariant to known full periods.
+/*@
+
+lem wm_order_definitions_agree(xs: list<u8>, ys: list<u8>, inverted: bool)
+    req true;
+    ens ext_lex_less(xs,ys,inverted) == cut_lex_less(xs,ys,inverted);
+{
+    match xs {
+        nil => {}
+        cons(x,xt) => {
+            match ys {
+                nil => {}
+                cons(y,yt) => {
+                    if x == y { wm_order_definitions_agree(xt,yt,inverted); }
+                }
+            }
+        }
+    }
+}
+
+lem wm_maximality_definitions_agree(word: list<u8>, candidate: list<u8>, inverted: bool)
+    req true;
+    ens ext_all_suffixes_le(word,candidate,inverted) == cut_all_suffixes_le(word,candidate,inverted);
+{
+    match word {
+        nil => {}
+        cons(x,xt) => {
+            wm_order_definitions_agree(candidate,word,inverted);
+            wm_maximality_definitions_agree(xt,candidate,inverted);
+        }
+    }
+}
+
+lem wm_period_restricts_to_segment(word: list<u8>, start: i32, count: i32, period: i32)
+    req pw_is_period(word,period) == true &*& 0 <= start &*&
+        period <= count &*& start+count <= length(word);
+    ens pw_is_period(take(count,drop(start,word)),period) == true;
+{
+    length_drop(start,word);
+    length_take(count,drop(start,word));
+    wm_drop_twice(word,start,period);
+    wm_drop_twice(word,period,start);
+    drop_within_take_constructor(word,length(word)-period,start);
+    drop_within_take_constructor(drop(start,word),count,period);
+    take_within_take_constructor(drop(start,word),length(word)-period-start,count-period);
+    take_within_take_constructor(drop(start,word),count,count-period);
+}
+
+lem wm_observed_period_at_most_full_period(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool, period: i32)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& pw_is_period(word,period) == true;
+    ens p <= period;
+{
+    wm_observation(word,l,r,o,p);
+    wm_observed_least_period(word,l,r,o,p,maximal,inverted);
+    if period < p {
+        let observed = take(r+o-l,drop(l,word));
+        wm_period_restricts_to_segment(word,l,r+o-l,period);
+        length_take(p,observed);
+        length_drop(1,take(p,observed));
+        pw_no_periods_at(observed,drop(1,take(p,observed)),1,period-1);
+    }
+}
+
+lem wm_intermediate_period_bound(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool, period: i32)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*& pw_is_period(word,period) == true;
+    ens l < period &*& p <= period;
+{
+    wm_maximality_definitions_agree(word,drop(maximal,word),inverted);
+    maximal_suffix_cut_before_full_period(word,maximal,period,inverted);
+    wm_observed_period_at_most_full_period(word,l,r,o,p,maximal,inverted,period);
+}
+
+lem wm_reversed_intermediate_period_bound(original: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool, period: i32)
+    req wm_invariant(reverse(original),l,r,o,p,maximal,inverted) == true &*& pw_is_period(original,period) == true;
+    ens l < period &*& p <= period;
+{
+    full_period_survives_reversal(original,period);
+    wm_intermediate_period_bound(reverse(original),l,r,o,p,maximal,inverted,period);
+}
+
+lem wm_early_stop_equal_known_period(word: list<u8>, l: i32, r: i32, o: i32, p: i32, maximal: i32, inverted: bool, period: i32)
+    req wm_invariant(word,l,r,o,p,maximal,inverted) == true &*&
+        pw_is_period(word,period) == true &*& period <= p;
+    ens p == period &*& l < period &*&
+        pw_least_period(take(r+o-l,drop(l,word)),period) == true;
+{
+    wm_intermediate_period_bound(word,l,r,o,p,maximal,inverted,period);
+    wm_observed_least_period(word,l,r,o,p,maximal,inverted);
+}
+
+@*/
+
 // Pattern
 
 /// A string pattern.
@@ -269,6 +2259,7 @@ pub unsafe trait Searcher<'a> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <str::pattern::SearchStep>.own(t, result) &*&
         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t,s1);
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next()`][Searcher::next].
     ///
@@ -294,6 +2285,7 @@ pub unsafe trait Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t,s1);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -330,6 +2322,7 @@ pub unsafe trait Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t,s1);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -391,6 +2384,7 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <str::pattern::SearchStep>.own(t, result) &*&
         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t,s1);
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next_back()`][ReverseSearcher::next_back].
     ///
@@ -411,6 +2405,7 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t,s1);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -443,6 +2438,7 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t,s1);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -1093,8 +3089,40 @@ unsafe impl<'b> Pattern for &'b str {
     type Searcher<'a> = StrSearcher<'a, 'b>;
 
     #[inline]
-    fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b> {
-        StrSearcher::new(haystack, self)
+    fn into_searcher<'a>(self, haystack: &'a str) -> StrSearcher<'a, 'b>
+    /*@
+    req thread_token(?t) &*& [_]str_bytes('a, haystack, ?hb) &*& [_]str_bytes('b, self, ?nb) &*&
+        [?f]bytes(self as *u8, self.len(), nb);
+    @*/
+    /*@
+    ens thread_token(t) &*& [f]bytes(self as *u8, self.len(), nb) &*&
+        result.haystack == haystack &*& result.needle == self &*& searcher_ok(result.searcher, hb, nb) == true;
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& lifetime_token(?cleanup_k) &*&
+        cleanup_ticket(cleanup_k,t,self as *u8,self.len(),nb,?cleanup_n,f) &*&
+        0 <= cleanup_n &*& cleanup_n <= self.len();
+    @*/
+    /*@
+    safety_proof {
+        assert [?qa]lifetime_token('a) &*& [?qb]lifetime_token('b);
+        str_share_to_bytes('a, _t, haystack, qa);
+        str_share_to_bytes('b, _t, self, qb);
+        assert [_]str_bytes('a, haystack, ?hb0) &*& [_]str_bytes('b, self, ?nb0);
+        let qp = open_str_bytes('b, self, nb0, qb);
+        let r = call();
+        match r {
+            returning(v) => { close <StrSearcher<'a, 'b>>.own(_t,v); }
+            unwinding => {
+                assert lifetime_token(?ck) &*& cleanup_ticket(ck,_t,self as *u8,self.len(),nb0,?cn,qp);
+                recover_cleanup_ticket(ck,_t,self as *u8,self.len(),nb0,cn,qp);
+            }
+        }
+        close_str_bytes('b, self, nb0);
+    }
+    @*/
+    {
+        StrSearcher::new/*@::<'a, 'b>@*/(haystack, self)
     }
 
     /// Checks whether the pattern matches at the front of the haystack.
@@ -1179,8 +3207,8 @@ unsafe impl<'b> Pattern for &'b str {
 // =============================================================================================
 // Challenge 21, ghost declarations for StrSearcher and TwoWaySearcher. README.md in the proof directory
 // says what is proved and what is assumed. Trusted steps in this file:
-// - A3: StrSearcherImpl_upcast_id;
-// - T1: the body of TwoWaySearcher::byteset_create;
+// - A3 discharged by identity-preserving nullary enum variance generation;
+// - T1 body discharged by the local lend/fold/recover proof; iterator library contract retained;
 // - T2: open_frac_borrow_for_init_ref_lemma and close_frac_borrow_for_init_ref_lemma (VeriFast's library), used in
 //   init_ref_TwoWaySearcher;
 // - T3: frac_borrow_sep (VeriFast's library), used in share_to_bytes_any.
@@ -1189,6 +3217,106 @@ unsafe impl<'b> Pattern for &'b str {
 // The bytes of a byte slice, as a chunk that also exists for an empty slice (for which no
 // `pointer_within_limits` fact is available, so `l[..0] |-> nil` cannot be produced from nothing).
 pred bytes(l: *u8, n: usize; bs: list<u8>) = if n <= 0 { bs == nil } else { l[..n] |-> bs };
+
+// Local T1 lending bridge: native byte ownership is recovered exactly.
+pred loan_tokens(k: lifetime_t, t: thread_id_t, p: *u8, n: usize, q: real) =
+    if n == 0 { true } else {
+    borrow_end_token(k, scaledp(q, u8_full_borrow_content(t, p))) &*&
+    loan_tokens(k, t, p + 1, n - 1, q) };
+
+lem lend_array(k: lifetime_t, t: thread_id_t, p: *u8, n: usize)
+    nonghost_callers_only
+    req [?f]p[..n] |-> ?vs &*& 0 < f;
+    ens [f/2]p[..n] |-> vs &*& loan_tokens(k, t, p, n, f/2) &*&
+        [_]array_share::<u8>(k, t, p, n);
+{
+    open [f]array(p, n, vs);
+    if n == 0 {
+        close loan_tokens(k, t, p, n, f/2);
+        close array_share::<u8>(k, t, p, n);
+        leak array_share::<u8>(k, t, p, n);
+    } else {
+        close [f/2]u8_full_borrow_content(t, p)();
+        close scaledp(f/2, u8_full_borrow_content(t, p))();
+        borrow(k, scaledp(f/2, u8_full_borrow_content(t, p)));
+        full_borrow_into_frac(k, scaledp(f/2, u8_full_borrow_content(t, p)));
+        frac_borrow_implies_scaled(k, f/2, u8_full_borrow_content(t, p));
+        close u8_share(k, t, p);
+        leak u8_share(k, t, p);
+        lend_array(k, t, p + 1, n - 1);
+        close array_share::<u8>(k, t, p, n);
+        leak array_share::<u8>(k, t, p, n);
+        close loan_tokens(k, t, p, n, f/2);
+    }
+    close [f/2]array(p, n, vs);
+}
+
+lem recover_array(k: lifetime_t, t: thread_id_t, p: *u8, n: usize)
+    nonghost_callers_only
+    req [?q]p[..n] |-> ?vs &*& loan_tokens(k, t, p, n, q) &*&
+        [_]lifetime_dead_token(k);
+    ens [q*2]p[..n] |-> vs;
+{
+    open [q]array(p, n, vs);
+    open loan_tokens(k, t, p, n, q);
+    if n != 0 {
+        borrow_end(k, scaledp(q, u8_full_borrow_content(t, p)));
+        open scaledp(q, u8_full_borrow_content(t, p))();
+        open [q]u8_full_borrow_content(t, p)();
+        merge_fractions points_to(p, _);
+        recover_array(k, t, p + 1, n - 1);
+    }
+    close [q*2]array(p, n, vs);
+}
+
+pred cleanup_ticket(k: lifetime_t, t: thread_id_t, p: *u8, m: usize, all: list<u8>, n: usize, f: real) =
+    n <= length(all) &*& if n == 0 { [f]bytes(p,m,all) } else {
+        [f/2]p[..n] |-> take(n,all) &*& loan_tokens(k,t,p,n,f/2) &*&
+        [f](p+n)[..m-n] |-> drop(n,all) };
+
+lem recover_cleanup_ticket(k: lifetime_t, t: thread_id_t, p: *u8, m: usize, all: list<u8>, n: usize, f: real)
+    nonghost_callers_only
+    req lifetime_token(k) &*& cleanup_ticket(k,t,p,m,all,n,f) &*& 0 <= n &*& n <= m;
+    ens [f]bytes(p,m,all);
+{
+    open cleanup_ticket(k,t,p,m,all,n,f);
+    end_lifetime(k);
+    if n != 0 {
+        recover_array(k,t,p,n);
+        array_join(p);
+        close [f]bytes(p,m,all);
+    }
+}
+
+lem array_share_nonnegative(k: lifetime_t, t: thread_id_t, p: *u8, n: usize)
+    req [_]array_share::<u8>(k, t, p, n);
+    ens 0 <= n;
+{
+    open array_share::<u8>(k, t, p, n);
+    if n != 0 {
+        array_share_nonnegative(k, t, p + 1, n - 1);
+    }
+}
+
+lem bytes_positive_prefix_valid(p: *u8, m: usize, n: usize)
+    req [?f]bytes(p, m, ?vs) &*& 0 < n &*& n <= m;
+    ens [f]bytes(p, m, vs) &*& slice_ptr_valid::<u8>(p, n) == true;
+{
+    open [f]bytes(p, m, vs);
+    array_split(p, n);
+    open [f]array(p, n, take(n, vs));
+    points_to_limits(p);
+    close [f]array(p, n, take(n, vs));
+    assert p as usize != 0;
+    assert n <= isize::MAX;
+    assert pointer_within_limits(p) == true;
+    assert pointer_within_limits(p + n) == true;
+    div_rem_nonneg(p as usize, 1);
+    assert p as usize % std::mem::align_of::<u8>() == 0;
+    array_join(p);
+    close [f]bytes(p, m, vs);
+}
+
 
 pred_ctor bytes_any(l: *u8, n: usize)(;) = l[..n] |-> ?vs;
 
@@ -2131,6 +4259,11 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
         result.haystack == haystack &*& result.needle == needle &*& searcher_ok(result.searcher, hb, nb) == true;
     @*/
     /*@
+    on_unwind_ens thread_token(t) &*& lifetime_token(?cleanup_k) &*&
+        cleanup_ticket(cleanup_k,t,needle as *u8,needle.len(),nb,?cleanup_n,f) &*&
+        0 <= cleanup_n &*& cleanup_n <= needle.len();
+    @*/
+    /*@
     safety_proof {
         assert [?qa]lifetime_token('a) &*& [?qb]lifetime_token('b);
         str_share_to_bytes('a, _t, haystack, qa);
@@ -2138,9 +4271,14 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
         assert [_]str_bytes('a, haystack, ?hb0) &*& [_]str_bytes('b, needle, ?nb0);
         let qp = open_str_bytes('b, needle, nb0, qb);
         let r = call();
+        match r {
+            returning(v) => { close <StrSearcher<'a, 'b>>.own(_t,v); }
+            unwinding => {
+                assert lifetime_token(?ck) &*& cleanup_ticket(ck,_t,needle as *u8,needle.len(),nb0,?cn,qp);
+                recover_cleanup_ticket(ck,_t,needle as *u8,needle.len(),nb0,cn,qp);
+            }
+        }
         close_str_bytes('b, needle, nb0);
-        // C established: the generated spec's `<StrSearcher<'a, 'b>>.own(_t, result)`.
-        close <StrSearcher<'a, 'b>>.own(_t, r);
     }
     @*/
     {
@@ -2193,7 +4331,29 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
 
 unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
     #[inline]
-    fn haystack(&self) -> &'a str {
+    fn haystack(&self) -> &'a str
+    //@ req [?f](*self |-> ?s) &*& [_]StrSearcher_own::<'a, 'b>(?t, s);
+    //@ ens [f](*self |-> s) &*& result == s.haystack;
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        assert [?q]lifetime_token(?k);
+        open <StrSearcher<'a, 'b>>.share(k, _t, self);
+        assert [_]exists::<StrSearcher<'a, 'b>>(?s);
+        let f = open_frac_borrow(k, mk_points_to(self, s), q);
+        open [f]mk_points_to::<StrSearcher<'a, 'b>>(self, s)();
+        call();
+        close [f]mk_points_to::<StrSearcher<'a, 'b>>(self, s)();
+        close_frac_borrow(f, mk_points_to(self, s));
+        open StrSearcher_own::<'a, 'b>(_t, s);
+        assert [_]str_bytes('a, s.haystack, ?hb);
+        open str_bytes('a, s.haystack, hb);
+        close exists::<list<u8>>(hb);
+        close str_share('a, _t, s.haystack);
+        leak str_share('a, _t, s.haystack);
+    }
+    @*/
+    {
         self.haystack
     }
 
@@ -2209,6 +4369,7 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
         s1.haystack == s0.haystack &*& s1.needle == s0.needle &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens false;
     {
         //@ let t = currentThread;
         // 'b, the needle's lifetime, is alive during the call: VeriFast includes the function's own lifetime in it.
@@ -2375,6 +4536,7 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(currentThread) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <StrSearcher<'a,'b>>.own(currentThread,s1);
     {
         //@ let t = currentThread;
         // 'b, the needle's lifetime, is alive during the call: VeriFast includes the function's own lifetime in it.
@@ -2499,6 +4661,7 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
         s1.haystack == s0.haystack &*& s1.needle == s0.needle &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens false;
     {
         //@ let t = currentThread;
         // 'b, the needle's lifetime, is alive during the call: VeriFast includes the function's own lifetime in it.
@@ -2648,6 +4811,7 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(currentThread) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <StrSearcher<'a,'b>>.own(currentThread,s1);
     {
         //@ let t = currentThread;
         // 'b, the needle's lifetime, is alive during the call: VeriFast includes the function's own lifetime in it.
@@ -2941,6 +5105,94 @@ pred<'a, 'b> <StrSearcher<'a, 'b>>.own(t, s) =
     [_]str_bytes('a, s.haystack, ?hb) &*& [_]str_bytes('b, s.needle, ?nb) &*&
     searcher_ok(s.searcher, hb, nb) == true;
 
+
+// Shared native object: retain the exact object value, read access and its invariant.
+pred<'a, 'b> <StrSearcher<'a, 'b>>.share(k, t, l) =
+    [_]exists::<StrSearcher<'a, 'b>>(?s) &*& [_]frac_borrow(k, mk_points_to(l, s)) &*&
+    [_]StrSearcher_own::<'a, 'b>(t, s);
+
+
+lem StrSearcher_share_mono<'a, 'b>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *StrSearcher<'a, 'b>)
+    req lifetime_inclusion(k1, k) == true &*& [_]StrSearcher_share::<'a, 'b>(k, t, l);
+    ens [_]StrSearcher_share::<'a, 'b>(k1, t, l);
+{
+    open StrSearcher_share::<'a, 'b>(k, t, l);
+    assert [_]exists::<StrSearcher<'a, 'b>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(l, s));
+    close StrSearcher_share::<'a, 'b>(k1, t, l);
+    leak StrSearcher_share::<'a, 'b>(k1, t, l);
+}
+
+lem StrSearcher_sync<'a, 'b>(t1: thread_id_t)
+    req [_]StrSearcher_share::<'a, 'b>(?k, ?t, ?l);
+    ens [_]StrSearcher_share::<'a, 'b>(k, t1, l);
+{
+    open StrSearcher_share::<'a, 'b>(k, t, l);
+    assert [_]exists::<StrSearcher<'a, 'b>>(?s);
+    open StrSearcher_own::<'a, 'b>(t, s);
+    close StrSearcher_own::<'a, 'b>(t1, s);
+    leak StrSearcher_own::<'a, 'b>(t1, s);
+    close StrSearcher_share::<'a, 'b>(k, t1, l);
+    leak StrSearcher_share::<'a, 'b>(k, t1, l);
+}
+
+lem StrSearcher_share_full<'a, 'b>(k: lifetime_t, t: thread_id_t, l: *StrSearcher<'a, 'b>)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, StrSearcher_full_borrow_content::<'a, 'b>(t, l));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]StrSearcher_share::<'a, 'b>(k, t, l);
+{
+    open_full_borrow_strong_m_(k, StrSearcher_full_borrow_content::<'a, 'b>(t, l));
+    open StrSearcher_full_borrow_content::<'a, 'b>(t, l)();
+    assert *l |-> ?s;
+    open StrSearcher_own::<'a, 'b>(t, s);
+    close StrSearcher_own::<'a, 'b>(t, s);
+    leak StrSearcher_own::<'a, 'b>(t, s);
+    close mk_points_to::<StrSearcher<'a, 'b>>(l, s)();
+    {
+    pred OwnCtx() = [_]StrSearcher_own::<'a, 'b>(t, s);
+    produce_lem_ptr_chunk restore_full_borrow_(OwnCtx, mk_points_to(l, s), StrSearcher_full_borrow_content::<'a, 'b>(t, l))() {
+        open OwnCtx();
+        open mk_points_to::<StrSearcher<'a, 'b>>(l, s)();
+        open StrSearcher_own::<'a, 'b>(t, s);
+        close StrSearcher_own::<'a, 'b>(t, s);
+        close StrSearcher_full_borrow_content::<'a, 'b>(t, l)();
+    } {
+        close OwnCtx();
+        close_full_borrow_strong_m_();
+    }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(l, s));
+    close exists::<StrSearcher<'a, 'b>>(s);
+    leak exists::<StrSearcher<'a, 'b>>(s);
+    close StrSearcher_share::<'a, 'b>(k, t, l);
+    leak StrSearcher_share::<'a, 'b>(k, t, l);
+}
+
+lem init_ref_StrSearcher<'a, 'b>(p: *StrSearcher<'a, 'b>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]StrSearcher_share::<'a, 'b>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]StrSearcher_share::<'a, 'b>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open StrSearcher_share::<'a, 'b>(k, t, x);
+    assert [_]exists::<StrSearcher<'a, 'b>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<StrSearcher<'a, 'b>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<StrSearcher<'a, 'b>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<StrSearcher<'a, 'b>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<StrSearcher<'a, 'b>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<StrSearcher<'a, 'b>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<StrSearcher<'a, 'b>>();
+        }
+    }
+    close StrSearcher_share::<'a, 'b>(k, t, p);
+    leak StrSearcher_share::<'a, 'b>(k, t, p);
+}
+
 fix StrSearcher_hay<'a, 'b>(s: StrSearcher<'a, 'b>) -> pred(list<u8>) { Hay('a, s.haystack) }
 type_pred_def for<'a, 'b> <StrSearcher<'a, 'b>>.hay = StrSearcher_hay::<'a, 'b>;
 
@@ -2968,26 +5220,18 @@ lem StrSearcher_drop<'a, 'b>()
     close_StrSearcherImpl_own(_t, _v.searcher);
 }
 
-// ASSUMED (README.md, A3): the upcast of a lifetime-free, parameter-free enum to itself is the
-// identity. VeriFast leaves `upcast` uninterpreted; this is the only fact the variance obligation
-// below needs besides what is proved here.
-lem StrSearcherImpl_upcast_id(s: StrSearcherImpl)
-    req true;
-    ens upcast::<StrSearcherImpl, StrSearcherImpl>(s) == s;
-{ assume(false); }
-
-// The variance obligation as VeriFast generates it. It keeps the `&str`
-// field values, so it is proved, using StrSearcherImpl_upcast_id for the enum field.
+// The variance generator preserves lifetime-free, parameter-free enum fields
+// directly. This checks native ownership monotonicity without an assumed
+// enum upcast identity. Tool delta and attribution are recorded separately.
 lem StrSearcher_own_mono<'a0, 'a1, 'b0, 'b1>()
     req StrSearcher_own::<'a0, 'b0>(?t, ?v) &*& lifetime_inclusion('a1, 'a0) == true &*& lifetime_inclusion('b1, 'b0) == true;
-    ens StrSearcher_own::<'a1, 'b1>(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: upcast(v.searcher) });
+    ens StrSearcher_own::<'a1, 'b1>(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: v.searcher });
 {
     open <StrSearcher<'a0, 'b0>>.own(t, v);
     assert [_]str_bytes('a0, v.haystack, ?hb) &*& [_]str_bytes('b0, v.needle, ?nb);
     str_bytes_mono('a0, 'a1, v.haystack, hb);
     str_bytes_mono('b0, 'b1, v.needle, nb);
-    StrSearcherImpl_upcast_id(v.searcher);
-    close <StrSearcher<'a1, 'b1>>.own(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: upcast(v.searcher) });
+    close <StrSearcher<'a1, 'b1>>.own(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: v.searcher });
 }
 
 lem StrSearcher_own_mono_fields<'a0, 'a1, 'b0, 'b1>()
@@ -3000,6 +5244,39 @@ lem StrSearcher_own_mono_fields<'a0, 'a1, 'b0, 'b1>()
     str_bytes_mono('b0, 'b1, v.needle, nb);
     close <StrSearcher<'a1, 'b1>>.own(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: v.searcher });
 }
+
+lem StrSearcher_share_upcast<'a0, 'a1, 'b0, 'b1>(k: lifetime_t, t: thread_id_t, l: *StrSearcher<'a0, 'b0>)
+    req [_]StrSearcher_share::<'a0, 'b0>(k, t, l) &*& lifetime_inclusion('a1, 'a0) == true &*& lifetime_inclusion('b1, 'b0) == true &*& is_subtype_of::<StrSearcher<'a0, 'b0>, StrSearcher<'a1, 'b1>>() == true;
+    ens [_]StrSearcher_share::<'a1, 'b1>(k, t, l as *StrSearcher<'a1, 'b1>);
+{
+    open StrSearcher_share::<'a0, 'b0>(k, t, l);
+    assert [_]exists::<StrSearcher<'a0, 'b0>>(?s);
+    let s1 = upcast::<StrSearcher<'a0, 'b0>, StrSearcher<'a1, 'b1>>(s);
+    StrSearcher_upcast::<'a0, 'a1, 'b0, 'b1>(s);
+    open StrSearcher_own::<'a0, 'b0>(t, s);
+    close StrSearcher_own::<'a0, 'b0>(t, s);
+    StrSearcher_own_mono::<'a0, 'a1, 'b0, 'b1>();
+    leak StrSearcher_own::<'a1, 'b1>(t, s1);
+    let l1 = l as *StrSearcher<'a1, 'b1>;
+    produce_lem_ptr_chunk implies_frac(mk_points_to(l, s), mk_points_to(l1, s1))() {
+        open [?f]mk_points_to::<StrSearcher<'a0, 'b0>>(l, s)();
+        points_to_upcast::<StrSearcher<'a0, 'b0>, StrSearcher<'a1, 'b1>>(l);
+        close [f]mk_points_to::<StrSearcher<'a1, 'b1>>(l1, s1)();
+    } {
+        produce_lem_ptr_chunk implies_frac(mk_points_to(l1, s1), mk_points_to(l, s))() {
+            open [?f]mk_points_to::<StrSearcher<'a1, 'b1>>(l1, s1)();
+            points_to_downcast::<StrSearcher<'a0, 'b0>, StrSearcher<'a1, 'b1>>(l, s);
+            close [f]mk_points_to::<StrSearcher<'a0, 'b0>>(l, s)();
+        } {
+            frac_borrow_implies(k, mk_points_to(l, s), mk_points_to(l1, s1));
+        }
+    }
+    close exists::<StrSearcher<'a1, 'b1>>(s1);
+    leak exists::<StrSearcher<'a1, 'b1>>(s1);
+    close StrSearcher_share::<'a1, 'b1>(k, t, l1);
+    leak StrSearcher_share::<'a1, 'b1>(k, t, l1);
+}
+
 
 @*/
 
@@ -3413,9 +5690,9 @@ lem window_shift_back(hb: list<u8>, nb: list<u8>, e: i32, per: i32, cb: i32)
 
 impl TwoWaySearcher {
     fn new(needle: &[u8], end: usize) -> TwoWaySearcher
-    //@ req [?f]bytes(needle as *u8, needle.len(), ?nb);
+    //@ req thread_token(?t) &*& [?f]bytes(needle as *u8, needle.len(), ?nb) &*& 0 <= needle.len();
     /*@
-    ens [f]bytes(needle as *u8, needle.len(), nb) &*&
+    ens thread_token(t) &*& [f]bytes(needle as *u8, needle.len(), nb) &*&
         needle.len() <= 0 ||
         // tw_consts_ok(result, needle.len()), inlined (the fixpoint cannot be declared here)
         1 <= result.period && result.period <= needle.len() &&
@@ -3437,13 +5714,30 @@ impl TwoWaySearcher {
          needle.len() - result.crit_pos_back < result.period);
     @*/
     /*@
+    on_unwind_ens thread_token(t) &*& if needle.len() == 0 {
+        [f]bytes(needle as *u8,needle.len(),nb)
+    } else {
+        lifetime_token(?cleanup_k) &*& cleanup_ticket(cleanup_k,t,needle as *u8,needle.len(),nb,?cleanup_n,f) &*&
+        0 <= cleanup_n &*& cleanup_n <= needle.len()
+    };
+    @*/
+    /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         open slice_share::<u8>()(k, _t, needle);
+        array_share_nonnegative(k, _t, needle as *u8, needle.len());
         let qp = open_u8_slice_share(k, _t, needle as *u8, needle.len(), q);
         let r = call();
+        match r {
+            returning(v) => { close TwoWaySearcher_own(_t,v); }
+            unwinding => {
+                if needle.len() != 0 {
+                    assert lifetime_token(?ck) &*& cleanup_ticket(ck,_t,needle as *u8,needle.len(),?all0,?cn,qp);
+                    recover_cleanup_ticket(ck,_t,needle as *u8,needle.len(),all0,cn,qp);
+                }
+            }
+        }
         close_u8_slice_share(k, needle as *u8, needle.len());
-        close TwoWaySearcher_own(_t, r);
     }
     @*/
     {
@@ -3515,6 +5809,7 @@ impl TwoWaySearcher {
                     TwoWaySearcher::reverse_maximal_suffix(needle, period, true),
                 );
 
+            //@ bytes_positive_prefix_valid(needle as *u8, n, period);
             TwoWaySearcher {
                 crit_pos,
                 crit_pos_back,
@@ -3543,6 +5838,7 @@ impl TwoWaySearcher {
             // The critical factorization is efficient to use for both forward and
             // reverse search.
 
+            //@ bytes_positive_prefix_valid(needle as *u8, n, n);
             TwoWaySearcher {
                 crit_pos,
                 crit_pos_back: crit_pos,
@@ -3559,22 +5855,75 @@ impl TwoWaySearcher {
 
     #[inline]
     fn byteset_create(bytes: &[u8]) -> u64
-    // ASSUMED (README.md, T1): the body, which passes a closure to `fold`, is not verified.
-    // The spec only frames the bytes; byteset contents are not used by C.
-    //@ req [?f]bytes(?p, ?m, ?all) &*& bytes as *u8 == p &*& bytes.len() <= m;
-    //@ ens [f]bytes(p, m, all);
+    // T1 body checked with a local borrow lifetime; exact original bytes are restored.
+    // The imported iterator contract and the baseline unwind scope remain explicit.
+    /*@
+    req thread_token(?t) &*& [?f]bytes(?p, ?m, ?all) &*& 0 < f &*&
+        bytes as *u8 == p &*& 0 <= bytes.len() &*& bytes.len() <= m &*&
+        slice_ptr_valid::<u8>(p, bytes.len()) == true;
+    @*/
+    //@ ens thread_token(t) &*& [f]bytes(p, m, all);
+    //@ on_unwind_ens thread_token(t) &*& lifetime_token(?cleanup_k) &*& cleanup_ticket(cleanup_k,t,p,m,all,bytes.len(),f);
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         open slice_share::<u8>()(k, _t, bytes);
+        array_share_nonnegative(k, _t, bytes as *u8, bytes.len());
         let qp = open_u8_slice_share(k, _t, bytes as *u8, bytes.len(), q);
         let r = call();
+        match r {
+            returning(v) => {}
+            unwinding => {
+                assert lifetime_token(?cleanup_k0) &*& cleanup_ticket(cleanup_k0,_t,bytes as *u8,bytes.len(),?all0,bytes.len(),qp);
+                recover_cleanup_ticket(cleanup_k0,_t,bytes as *u8,bytes.len(),all0,bytes.len(),qp);
+            }
+        }
         close_u8_slice_share(k, bytes as *u8, bytes.len());
     }
     @*/
-    //@ assume_correct
     {
-        bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)
+        //@ let n = bytes.len();
+        //@ assert 0 <= n;
+        //@ let k = begin_lifetime();
+        /*@
+        if n == 0 {
+            close array_share::<u8>(k, t, p, 0);
+            leak array_share::<u8>(k, t, p, 0);
+        } else {
+            open [f]bytes(p, m, all);
+            array_split(p, n);
+            lend_array(k, t, p, n);
+        }
+        @*/
+        //@ assert [?sf]array_share::<u8>(k, t, p, n);
+        //@ close [sf]slice_share::<u8>()(k, t, bytes);
+        //@ close cleanup_ticket(k,t,p,m,all,n,f);
+        let result;
+        {
+            //@ let_lft 'local = k;
+            //@ close u64_own(t, 0);
+            //@ close_closure_own::<{closure 0}>(t);
+            result = bytes.iter/*@::<u8, 'local>@*/().fold/*@::<'local, u8, u64, _>@*/(0, |a, b| {
+                //@ assert [_]frac_borrow(?bk, u8_full_borrow_content(_t, b));
+                //@ assert [?bq]lifetime_token(bk);
+                //@ let bf = open_frac_borrow(bk, u8_full_borrow_content(_t, b), bq);
+                //@ open [bf]u8_full_borrow_content(_t, b)();
+                let value = *b;
+                //@ close [bf]u8_full_borrow_content(_t, b)();
+                //@ close_frac_borrow(bf, u8_full_borrow_content(_t, b));
+                (1 << (value & 0x3f)) | a
+            });
+        }
+        //@ open cleanup_ticket(k,t,p,m,all,n,f);
+        //@ end_lifetime(k);
+        /*@
+        if n != 0 {
+            recover_array(k, t, p, n);
+            array_join(p);
+            close [f]bytes(p, m, all);
+        }
+        @*/
+        result
     }
 
     #[inline]
@@ -3582,6 +5931,7 @@ impl TwoWaySearcher {
     // Nothing is said about the result: C does not use the byteset's contents.
     //@ req [?f](*self).byteset |-> ?bs;
     //@ ens [f](*self).byteset |-> bs;
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
@@ -3594,7 +5944,6 @@ impl TwoWaySearcher {
         close_points_to(self, fq);
         close [fq]mk_points_to::<TwoWaySearcher>(self, tw)();
         close_frac_borrow(fq, mk_points_to(self, tw));
-        close bool_own(_t, r);
     }
     @*/
     {
@@ -3641,6 +5990,7 @@ impl TwoWaySearcher {
             tw_reject(a, b) => a == p0 &*& b == p1 &*& if b == haystack.len() { true } else { [_](<S>.tw_early)(true) }
         };
     @*/
+    //@ on_unwind_ens false;
     {
         //@ let h = haystack.len();
         //@ let n = needle.len();
@@ -3891,6 +6241,7 @@ impl TwoWaySearcher {
                 if a == 0 { true } else { [_](<S>.tw_early)(true) }
         };
     @*/
+    //@ on_unwind_ens false;
     {
         //@ let h = haystack.len();
         //@ let n = needle.len();
@@ -4101,11 +6452,12 @@ impl TwoWaySearcher {
     fn maximal_suffix(arr: &[u8], order_greater: bool) -> (usize, usize)
     //@ req [?f]bytes(arr as *u8, arr.len(), ?bs);
     /*@
-    ens [f]bytes(arr as *u8, arr.len(), bs) &*& result.1 >= 1 &*& (arr.len() <= 0 || result.0 + result.1 <= arr.len()) &*&
+    ens [f]bytes(arr as *u8, arr.len(), bs) &*& (arr.len() != 0 || result.0 == 0 && result.1 == 1) &*& result.1 >= 1 &*& (arr.len() <= 0 || result.0 + result.1 <= arr.len()) &*&
         // OWED support: the suffix at result.0 has period result.1 and beats every earlier suffix.
         (arr.len() <= 0 || is_period(drop(result.0, bs), result.1) &&
             all_in((loses_to)(order_greater, bs, result.0), result.0 - 1, take(result.0, bs)));
     @*/
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
@@ -4113,7 +6465,7 @@ impl TwoWaySearcher {
         let qp = open_u8_slice_share(k, _t, arr as *u8, arr.len(), q);
         let r = call();
         close_u8_slice_share(k, arr as *u8, arr.len());
-        close_tuple_2_usize_own(_t, r);
+        close_tuple_2_usize_own(_t, fn_outcome_result(r));
     }
     @*/
     {
@@ -4197,6 +6549,7 @@ impl TwoWaySearcher {
         (arr.len() <= 0 || known_period < 1 || arr.len() < known_period || !is_period(bs, known_period) ||
          result < known_period);
     @*/
+    //@ on_unwind_ens [f]bytes(arr as *u8, arr.len(), bs) &*& !pw_is_period(bs, known_period);
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
@@ -4215,21 +6568,23 @@ impl TwoWaySearcher {
         let n = arr.len();
         //@ open [f]bytes(arr as *u8, n, bs);
         //@ length_reverse_(bs);
-        //@ if 0 < n { ino_start(reverse(bs), order_greater); }
+        //@ if 0 < n { ino_start(reverse(bs), order_greater); wm_initialize(reverse(bs), order_greater); }
 
         while right + offset < n {
-            //@ inv (if n <= 0 { true } else { [f](arr as *u8)[..n] |-> bs }) &*& lifetime_token(func_lft) &*& n == arr.len() &*& 0 <= n &*& 0 <= left &*& left < right &*& right <= n + 1 &*& (n == 0 || left < n) &*& 0 <= offset &*& 1 <= period &*& right + offset < n &*& length(reverse(bs)) == n &*& (n <= 0 || ino(order_greater, reverse(bs), left, right, offset, period));
+            //@ inv (if n <= 0 { true } else { [f](arr as *u8)[..n] |-> bs }) &*& lifetime_token(func_lft) &*& n == arr.len() &*& 0 <= n &*& 0 <= left &*& left < right &*& right <= n + 1 &*& (n == 0 || left < n) &*& 0 <= offset &*& 1 <= period &*& right + offset < n &*& length(reverse(bs)) == n &*& (n <= 0 || ino(order_greater, reverse(bs), left, right, offset, period)) &*& (n <= 0 || wm_invariant(reverse(bs), left, right, offset, period, ext_max_cut(reverse(bs), order_greater), order_greater));
             let a = arr[n - (1 + right + offset)];
             let b = arr[n - (1 + left + offset)];
             //@ nth_reverse_(bs, right + offset);
             //@ nth_reverse_(bs, left + offset);
             if (a < b && !order_greater) || (a > b && order_greater) {
                 //@ ino_arm2(reverse(bs), order_greater, left, right, offset, period);
+                //@ wm_transition_smaller(reverse(bs), left, right, offset, period, ext_max_cut(reverse(bs), order_greater), order_greater);
                 // Suffix is smaller, period is entire prefix so far.
                 right += offset + 1;
                 offset = 0;
                 period = right - left;
             } else if a == b {
+                //@ wm_transition_equal(reverse(bs), left, right, offset, period, ext_max_cut(reverse(bs), order_greater), order_greater);
                 // Advance through repetition of the current period.
                 if offset + 1 == period {
                     //@ ino_arm3(reverse(bs), order_greater, left, right, offset, period);
@@ -4242,6 +6597,7 @@ impl TwoWaySearcher {
             } else {
                 //@ if order_greater { assert a < b; } else { assert b < a; }
                 //@ ino_arm5(reverse(bs), order_greater, left, right, offset, period);
+                //@ wm_transition_larger(reverse(bs), left, right, offset, period, ext_max_cut(reverse(bs), order_greater), order_greater);
                 // Suffix is larger, start over from current location.
                 left = right;
                 right += 1;
@@ -4252,7 +6608,14 @@ impl TwoWaySearcher {
                 break;
             }
         }
+        /*@
+        if pw_is_period(bs, known_period) {
+            wm_reversed_intermediate_period_bound(bs, left, right, offset, period, ext_max_cut(reverse(bs), order_greater), order_greater, known_period);
+        }
+        @*/
+        //@ close [f]bytes(arr as *u8, n, bs);
         debug_assert!(period <= known_period);
+        //@ open [f]bytes(arr as *u8, n, bs);
         /*@
         if 0 < n && 1 <= known_period && known_period <= n && is_period(bs, known_period) {
             period_reverse(bs, known_period);
@@ -4280,12 +6643,15 @@ trait TwoWayStrategy {
     unsafe fn use_early_reject() -> bool;
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& [_](<Self>.tw_early)(result);
+    //@ on_unwind_ens false;
     unsafe fn rejecting(a: usize, b: usize) -> Self::Output;
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& < <Self as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*& [_](< <Self as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, str::pattern::tw_reject(a, b));
+    //@ on_unwind_ens false;
     unsafe fn matching(a: usize, b: usize) -> Self::Output;
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& < <Self as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*& [_](< <Self as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, str::pattern::tw_match(a, b));
+    //@ on_unwind_ens false;
 }
 
 /// Skip to match intervals as quickly as possible
@@ -4309,6 +6675,7 @@ impl TwoWayStrategy for MatchOnly {
     unsafe fn use_early_reject() -> bool
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& [_](<MatchOnly>.tw_early)(result);
+    //@ on_unwind_ens false;
     {
         //@ close mo_early(false);
         //@ leak mo_early(false);
@@ -4318,6 +6685,7 @@ impl TwoWayStrategy for MatchOnly {
     unsafe fn rejecting(_a: usize, _b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_reject(_a, _b));
+    //@ on_unwind_ens false;
     {
         //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::None);
         //@ close opt_view(std::option::Option::None, tw_reject(_a, _b));
@@ -4328,6 +6696,7 @@ impl TwoWayStrategy for MatchOnly {
     unsafe fn matching(a: usize, b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_match(a, b));
+    //@ on_unwind_ens false;
     {
         //@ close_tuple_2_usize_own(currentThread, std_tuple_2_::<usize, usize> { 0: a, 1: b });
         //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::Some(std_tuple_2_::<usize, usize> { 0: a, 1: b }));
@@ -4352,6 +6721,7 @@ impl TwoWayStrategy for RejectAndMatch {
     unsafe fn use_early_reject() -> bool
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& [_](<RejectAndMatch>.tw_early)(result);
+    //@ on_unwind_ens false;
     {
         //@ close ram_early(true);
         //@ leak ram_early(true);
@@ -4361,6 +6731,7 @@ impl TwoWayStrategy for RejectAndMatch {
     unsafe fn rejecting(a: usize, b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_reject(a, b));
+    //@ on_unwind_ens false;
     {
         //@ close SearchStep_own(currentThread, SearchStep::Reject(a, b));
         //@ close step_view(SearchStep::Reject(a, b), tw_reject(a, b));
@@ -4371,6 +6742,7 @@ impl TwoWayStrategy for RejectAndMatch {
     unsafe fn matching(a: usize, b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_match(a, b));
+    //@ on_unwind_ens false;
     {
         //@ close SearchStep_own(currentThread, SearchStep::Match(a, b));
         //@ close step_view(SearchStep::Match(a, b), tw_match(a, b));

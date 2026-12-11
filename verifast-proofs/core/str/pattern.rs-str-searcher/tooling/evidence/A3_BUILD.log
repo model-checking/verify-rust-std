@@ -1,0 +1,17 @@
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+  DUNE  _build/default/vfconsole/vfconsole.exe
+File "rust_frontend/vf_mir_translator/vf_mir_translator.ml", line 1491, characters 12-13:
+1491 |           | _ ->
+                   ^
+Warning 11 [redundant-case]: this match case is unused.
+File "rust_frontend/vf_mir_translator/vf_mir_translator.ml", line 1491, characters 12-13:
+1491 |           | _ ->
+                   ^
+Warning 11 [redundant-case]: this match case is unused.
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
