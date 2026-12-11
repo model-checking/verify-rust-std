@@ -1,0 +1,26 @@
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 032f231..91d19e8 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -2068,8 +2068,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     | Ast.PtrTypeExpr (_, _)
+     | Ast.RustRefTypeExpr (_, _, _, _) ->
+         true
++    | Ast.StaticArrayTypeExpr (_, elem_ty, _) ->
++        type_is_trivially_droppable elem_ty
+     | Ast.StructTypeExpr
+-        (_, Some ("std::ptr::NonNull" | "std::marker::PhantomData"), _, _, _) ->
++        (_, Some ("std::ptr::NonNull" | "std::marker::PhantomData"
++                 | "std::mem::MaybeUninit" | "std::mem::ManuallyDrop"), _, _, _) ->
+         true
+     | Ast.ConstructedTypeExpr (_, "std::option::Option", [ arg ]) ->
+         type_is_trivially_droppable arg
+@@ -2887,6 +2890,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                 begin match substs_cpn, substs with
+                 | [_; { kind = Type { kind = UInt USize } }; _], [element; _; lifetime] ->
+                     translate_regular_fn_call [element; lifetime] "std::slice::get_unchecked_mut_usize"
++                | [_; _; _], [element; index_ty; lifetime] ->
++                    translate_regular_fn_call [element; index_ty; lifetime] "std::slice::get_unchecked_mut_index"
+                 | _ -> translate_regular_fn_call substs fn_name
+                 end
+             | "std::ops::IndexMut::index_mut"
