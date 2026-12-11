@@ -1,0 +1,96 @@
+--- a/src/assertions.ml
++++ b/src/assertions.ml
+@@ -2359,6 +2359,18 @@
+           cont None
+     in
+     let get_auto_open_generic_points_to_chunk_rule sn tparams fmap padding_predsymb_opt =
++      let expand_inner structPointerTerm wanted_targs coef v =
++        let tpenv = List.combine tparams wanted_targs in
++        let (_, _, getters, _, _) = List.assoc sn struct_accessor_map in
++        let chunks = List.map2 begin fun (fn', (_, Real, ft', _, _)) (_, getter) ->
++          let fv = prover_convert_term (ctxt#mk_app getter [v]) ft' (instantiate_type tpenv ft') in
++          let ((_, (_, _, _, _, symb', _, _)), _) = List.assoc (sn, fn') field_pred_map in
++          Chunk ((symb', true), wanted_targs, coef, [structPointerTerm; fv], None)
++        end fmap getters in
++        match padding_predsymb_opt with
++          None -> chunks
++        | Some padding_predsymb -> Chunk ((padding_predsymb, true), wanted_targs, coef, [structPointerTerm], None)::chunks
++      in
+       fun l h typeid_env wanted_targs terms_are_well_typed wanted_coef wanted_coefpat wanted_indices_and_input_ts cont ->
+         let [structPointerTerm] = wanted_indices_and_input_ts in
+         let structType = StructType (sn, wanted_targs) in
+@@ -2369,21 +2381,60 @@
+           end
+           h
+         with
+-          None -> cont None
+-        | Some ((coef, v), h) ->
+-          let tpenv = List.combine tparams wanted_targs in
+-          let (_, _, getters, _, _) = List.assoc sn struct_accessor_map in
+-          let chunks = List.map2 begin fun (fn', (_, Real, ft', _, _)) (_, getter) ->
+-            let fv = prover_convert_term (ctxt#mk_app getter [v]) ft' (instantiate_type tpenv ft') in
+-            let ((_, (_, _, _, _, symb', _, _)), _) = List.assoc (sn, fn') field_pred_map in
+-            Chunk ((symb', true), wanted_targs, coef, [structPointerTerm; fv], None)
+-          end fmap getters in
+-          let chunks =
+-            match padding_predsymb_opt with
+-              None -> chunks
+-            | Some padding_predsymb -> Chunk ((padding_predsymb, true), wanted_targs, coef, [structPointerTerm], None)::chunks
++          Some ((coef, v), h) ->
++          cont (Some (expand_inner structPointerTerm wanted_targs coef v @ h))
++        | None ->
++          let pts_symb = generic_points_to_symb () in
++          let try_nested_outer_points_to = function
++            Chunk ((g, _), [StructType (outer_sn, outer_targs)], coef, [outer_p; ov], _) when g == pts_symb ->
++              begin try
++                match List.assoc outer_sn structmap with
++                  (_, outer_tparams, Some (_, outer_fmap, _), outer_padding_opt, outer_structTypeidFunc) ->
++                    let outer_tpenv = List.combine outer_tparams outer_targs in
++                    let outer_targ_typeids = List.map (typeid_of_core l typeid_env) outer_targs in
++                    let outer_structTypeid = ctxt#mk_app outer_structTypeidFunc outer_targ_typeids in
++                    let (_, _, outer_getters, _, _) = List.assoc outer_sn struct_accessor_map in
++                    let rec find_matching_field = function
++                      [] -> None
++                    | ((fn', (_, Real, ft', offset_opt, _)), _)::rest ->
++                      let is_last = (rest = []) in
++                      let ft'_inst = instantiate_type outer_tpenv ft' in
++                      begin match offset_opt with
++                        Some offsetFunc when unify ft'_inst structType ->
++                          let offset = ctxt#mk_app offsetFunc outer_targ_typeids in
++                          let field_address = mk_field_ptr outer_p outer_structTypeid offset is_last in
++                          if definitely_equal field_address structPointerTerm then
++                            Some (outer_sn, fn', outer_tpenv, outer_fmap, outer_getters, outer_padding_opt, outer_targs, coef, outer_p, ov)
++                          else
++                            find_matching_field rest
++                      | _ -> find_matching_field rest
++                      end
++                    | _::rest -> find_matching_field rest
++                    in
++                    find_matching_field (List.combine outer_fmap outer_getters)
++                | _ -> None
++              with Not_found | Invalid_argument _ -> None
++              end
++          | _ -> None
+           in
+-          cont (Some (chunks @ h))
++          begin match extract try_nested_outer_points_to h with
++            None -> cont None
++          | Some ((outer_sn, matched_fn, outer_tpenv, outer_fmap, outer_getters, outer_padding_opt, outer_targs, coef, outer_p, ov), h) ->
++            let outer_chunks = List.flatten @@ List.map2 begin fun (fn', (_, Real, ft', _, _)) (_, getter) ->
++              let fv = prover_convert_term (ctxt#mk_app getter [ov]) ft' (instantiate_type outer_tpenv ft') in
++              if fn' = matched_fn then
++                expand_inner structPointerTerm wanted_targs coef fv
++              else
++                let ((_, (_, _, _, _, symb', _, _)), _) = List.assoc (outer_sn, fn') field_pred_map in
++                [Chunk ((symb', true), outer_targs, coef, [outer_p; fv], None)]
++            end outer_fmap outer_getters in
++            let outer_chunks =
++              match outer_padding_opt with
++                None -> outer_chunks
++              | Some outer_padding -> Chunk ((outer_padding, true), outer_targs, coef, [outer_p], None)::outer_chunks
++            in
++            cont (Some (outer_chunks @ h))
++          end
+     in
+     structmap |> List.iter begin function (sn, (_, tparams, Some (_, fmap, _), Some padding_predsymb, _)) ->
+       add_rule padding_predsymb (get_auto_open_generic_points_to__chunk_rule sn tparams fmap (Some padding_predsymb));

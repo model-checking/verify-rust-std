@@ -129,7 +129,7 @@ for debug in on off; do
         grep -n -C 3 -E 'error:|warning:' "$vf_log" | tail -n 40 >&2 || tail -n 35 "$vf_log" >&2
         vf_ok=false
     fi
-    if grep -Ei 'inconsistent.*axiom|axiom.*inconsistent' "$vf_log" >&2; then
+    if grep -Ei 'inconsisten(t|cy).*axiom|axiom.*inconsisten(t|cy)|Detected an inconsistency' "$vf_log" >&2; then
         vf_ok=false
     fi
     if ! "$tool/refinement-checker" --check-unwind --verbose 1 --rustc-args "$rust_args" \

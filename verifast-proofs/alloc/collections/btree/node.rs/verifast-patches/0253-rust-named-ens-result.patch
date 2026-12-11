@@ -1,0 +1,77 @@
+--- a/src/frontend/parser.ml
++++ b/src/frontend/parser.ml
+@@ -218,6 +218,7 @@
+ | FuncTypeClause of string * type_expr list * (loc * string) list
+ | RequiresClause of asn
+ | EnsuresClause of asn
++| EnsuresNamedClause of string * asn
+ | OnUnwindEnsuresClause of asn
+ | TerminatesClause of loc
+ | AssumeCorrectClause of loc
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -156,10 +156,10 @@
+ and parse_type_args = function%parser
+   [ (_, Kwd "<"); [%let targs = rep_comma parse_type]; parse_right_angle_bracket as dummy ] -> targs
+ 
+-let mk_outcome_post l post unwind_post =
++let mk_outcome_post ?(res_name="result") l post unwind_post =
+   "outcome",
+   SwitchExpr (l, Var (l, "outcome"), [
+-    SwitchExprClause (expr_loc post, "returning", ["result"], post);
++    SwitchExprClause (expr_loc post, "returning", [res_name], post);
+     SwitchExprClause (expr_loc unwind_post, "unwinding", [], unwind_post)
+   ], None) 
+ 
+@@ -449,7 +449,7 @@
+ let parse_coef = function%parser
+   [ (_, Kwd "["); parse_pat as pat; (_, Kwd "]") ] -> pat
+ 
+-let result_post_of_outcome_post ("outcome", SwitchExpr (_, _, [SwitchExprClause (_, "returning", ["result"], post); _], _)) = ("result", post)
++let result_post_of_outcome_post ("outcome", SwitchExpr (_, _, [SwitchExprClause (_, "returning", [res_name], post); _], _)) = (res_name, post)
+ 
+ let rec result_pre_of_outcome_pre = function
+   EnsuresAsn (l, x, post) ->
+@@ -551,7 +551,16 @@
+ | [ (l, Kwd "terminates"); (_, Kwd ";") ] -> TerminatesClause l
+ | [ (l, Kwd "assume_correct") ] -> AssumeCorrectClause l
+ | [ (_, Kwd "req"); parse_asn as p; (_, Kwd ";") ] -> RequiresClause p
+-| [ (_, Kwd "ens"); parse_asn as p; (_, Kwd ";") ] -> EnsuresClause p
++| [ (_, Kwd "ens");
++    [%let res_name = function%parser
++      [ (_, Kwd "|"); (_, Ident x); (_, Kwd "|") ] -> Some x
++    | [ ] -> None
++    ];
++    parse_asn as p; (_, Kwd ";") ] ->
++  begin match res_name with
++    None -> EnsuresClause p
++  | Some x -> EnsuresNamedClause (x, p)
++  end
+ | [ (_, Kwd "on_unwind_ens"); parse_asn as p; (_, Kwd ";") ] -> OnUnwindEnsuresClause p
+ | [ (l, Kwd "safety_proof"); (_, Kwd "{"); parse_stmts as ss; (l', Kwd "}") ] ->
+   PrototypeImplementationProofClause (l, ss, l')
+@@ -576,6 +585,9 @@
+       RequiresClause pre::EnsuresClause post::OnUnwindEnsuresClause unwind_post::cs ->
+       if k <> Regular then raise (ParseException (expr_loc unwind_post, "An on_unwind_ens clause is not allowed here."));
+       Some (pre, mk_outcome_post l post unwind_post), cs
++    | RequiresClause pre::EnsuresNamedClause (res_name, post)::OnUnwindEnsuresClause unwind_post::cs ->
++      if k <> Regular then raise (ParseException (expr_loc unwind_post, "An on_unwind_ens clause is not allowed here."));
++      Some (pre, mk_outcome_post ~res_name l post unwind_post), cs
+     | RequiresClause pre::EnsuresClause post::cs ->
+       let post =
+         if k = Regular then
+@@ -584,6 +596,14 @@
+           "result", post
+       in
+       Some (pre, post), cs
++    | RequiresClause pre::EnsuresNamedClause (res_name, post)::cs ->
++      let post =
++        if k = Regular then
++          mk_outcome_post ~res_name l post (EmpAsn l)
++        else
++          res_name, post
++      in
++      Some (pre, post), cs
+     | _ -> None, cs
+   in
+   let terminates, cs =

@@ -1483,6 +1483,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
         //@ let tm_info = pair(pair(push_int_pre::<K, V, A>(currentThread, pinfo), push_int_post::<K, V, A>(currentThread, pinfo)), pair(push_int_unwind::<K, V, A>(currentThread, pinfo), push_int_drop::<K, V, A>(currentThread, pinfo)));
         super::mem::take_mut(self, |old_root| /*@ fn_once_contract push_int_cap, push_int_pre, push_int_post, push_int_unwind, push_int_drop, push_int_drop_lem; @*//*@ req thread_token(currentThread) &*& std::alloc::Allocator::<A>(currentThread, closure_env.0, ?id_c) &*& 0 <= old_root.height &*& old_root.height < usize::MAX &*& (*old_root.node.as_ptr()).parent |-> _ &*& (*old_root.node.as_ptr()).parent_idx |-> _; @*//*@ ens thread_token(currentThread) &*& result.height == old_root.height + 1 &*& NodeRef_own::<marker::Owned, K, V, marker::LeafOrInternal>(currentThread, result) &*& std::alloc::node_allocation(id_c, result.node.as_ptr() as *InternalNode<K, V>, ?internal_c) &*& empty_internal(internal_c) == true &*& nth(0, Array_elems(internal_c.edges)).inner() == some(old_root.node) &*& children_parent_fields(result.node.as_ptr() as *InternalNode<K, V>, 0, Array_elems(internal_c.edges), cons(0, nil), true); @*//*@ on_unwind_ens thread_token(currentThread) &*& children_parent_fields(?p_u, 0, ?edges_u, cons(0, nil), ?upd_u) &*& nth(0, edges_u).inner() == some(old_root.node) &*& (if upd_u { std::alloc::node_allocation::<InternalNode<K, V>>(id_c, p_u, ?contents_u) &*& NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, _) &*& Array_elems(contents_u.edges) == edges_u } else { true }); @*/NodeRef::new_internal(old_root, alloc).forget_type());
         //@ open take_mut_post::<Root<K, V>>(currentThread, tm_info)(_);
+        //@ open std::ops::fn_once_outcome::<Root<K, V>>(_, _, some(_));
         //@ open push_int_post::<K, V, A>(currentThread, pinfo)(_);
 
         // `self.borrow_mut()`, except that we just forgot we're internal now:
@@ -2161,15 +2162,23 @@ impl<'a, K, V, NodeType, HandleType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeT
     ) -> Handle<NodeRef<marker::Mut<'_>, K, V, NodeType>, HandleType> /*@
         req (*self).node.node |-> ?node &*& (*self).node.height |-> ?height &*& (*self).idx |-> ?idx &*&
             pointer_within_limits(&(*self).node) == true &*&
-            mut_node('a, ?id, node.as_ptr(), height) &*&
-            exists::<lifetime_t>(?active) &*& lifetime_inclusion(active, 'a) == true;
+            exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(?loan) &*&
+            match loan {
+                none => true,
+                some(info) => mut_node('a, snd(info), node.as_ptr(), height) &*&
+                    lifetime_inclusion(fst(info), 'a) == true
+            };
     @*//*@
         ens (*self).node.node |-> node &*& (*self).node.height |-> height &*& (*self).idx |-> idx &*&
             result.node.node == node &*& result.node.height == height &*& result.idx == idx &*&
-            mut_node(active, id, node.as_ptr(), height) &*& dormant_node(active, 'a, id, node.as_ptr(), height);
+            match loan {
+                none => true,
+                some(info) => mut_node(fst(info), snd(info), node.as_ptr(), height) &*&
+                    dormant_node(fst(info), 'a, snd(info), node.as_ptr(), height)
+            };
     @*//*@ on_unwind_ens false; @*/{
-        //@ open exists(active);
-        //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(some(pair(active, id)));
+        //@ open exists(loan);
+        //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(loan);
         // We can't use Handle::new_kv or Handle::new_edge because we don't know our type
         // ignore-tidy-undocumented-unsafe
         Handle { node: unsafe { self.node.reborrow_mut() }, idx: self.idx, _marker: PhantomData }
@@ -2805,6 +2814,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, 
                     //@ Array_to_array(&(*rp).data.keys);
                     //@ Array_to_array(&(*rp).data.vals);
                     //@ Array_to_array(&(*rp).edges);
+                    //@ std::ptr::NonNull_Sized_as_ptr(result.right.node);
                     //@ match insertion { LeftOrRight::Left(l_unused) => {} LeftOrRight::Right(r_idx) => { children_parent_fields_split_range(rp, len0 - middle_kv_idx - 1, Array_elems(rint.edges), 0, r_idx + 1, len0 - middle_kv_idx, true); children_parent_fields_forget(rp, len0 - middle_kv_idx - 1, Array_elems(rint.edges), std::iter::range_list(r_idx + 1, len0 - middle_kv_idx)); } }
                     Handle::new_edge(result.right.borrow_mut(), insert_idx)
                 },
@@ -2993,7 +3003,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                 ins_u_split_root =>
                     leaf_data_valid::<K, V>(currentThread, self.node.node.as_ptr(), _, _, _) &*&
                     settled_levels::<K, V>(currentThread, id, _) &*&
-                    unwind_sr(),
+                    std::ops::fn_once_outcome::<()>(post_sr, unwind_sr, none),
                 ins_u_after_split_root =>
                     leaf_data_valid::<K, V>(currentThread, self.node.node.as_ptr(), _, _, _) &*&
                     settled_levels::<K, V>(currentThread, id, _) &*&
@@ -3081,6 +3091,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                     //@ close split_root_arg_valid::<K, V, 'a>(currentThread, id, root_node, root_height, ctx)(std_tuple_1_::<SplitResult<'a, K, V, marker::LeafOrInternal>> { 0: SplitResult::<'a, K, V, marker::LeafOrInternal> { left: cur_split.left, kv: cur_split.kv, right: cur_split.right } });
                     //@ close exists::<insert_unwind_phase>(ins_u_split_root);
                     split_root(SplitResult { left: root, ..split });
+                    //@ open std::ops::fn_once_outcome::<()>(post_sr, unwind_sr, some(_));
                     //@ open exists::<insert_unwind_phase>(_);
                     //@ close exists::<insert_unwind_phase>(ins_u_after_split_root);
                     //@ close exists::<option<pair<lifetime_t, pair<lifetime_t, std::alloc::alloc_id_t>>>>(none);
@@ -3470,7 +3481,6 @@ impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>
         //@ open LeafNode_vals(new_node, _);
         //@ assert (*new_node).keys |-> ?nk &*& (*new_node).vals |-> ?nv;
         //@ let lp = h.node.node.as_ptr();
-        //@ distinct_leaf_storage_provenance(lp, new_node);
         //@ std::slice::points_to_array_valid_span(&(*new_node).keys);
         //@ std::slice::points_to_array_valid_span(&(*new_node).vals);
         //@ let dbg = begin_debug_cursor_len(&(*self).node);
@@ -3774,7 +3784,6 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, 
             //@ open LeafNode_len(&(*np).data, _);
             //@ close exists::<std::boxed::box_as_mut_ptr_mode<InternalNode<K, V>, A>>(std::boxed::box_as_mut_ptr_separated);
             let new_len = usize::from(new_node.data.len);
-            //@ distinct_internal_edge_provenance(ip, np);
             //@ std::slice::points_to_array_valid_span(&(*np).edges);
             //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
             //@ slice_subslice_span(edge_storage(ip), node_capacity() + 1, self.idx + 1, old_len + 1);
@@ -3828,11 +3837,28 @@ pub(super) struct BalancingContext<'a, K, V> {
 }
 
 impl<'a, K, V> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV> {
-    pub(super) fn consider_for_balancing(self) -> BalancingContext<'a, K, V> {
+    pub(super) fn consider_for_balancing(self) -> BalancingContext<'a, K, V> /*@
+        req self.node.height > 0 &*&
+            [?gl]((*self.node.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*&
+            0 <= self.idx &*& self.idx < len &*&
+            [?fe](*(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) |-> ?edges) &*&
+            nth(self.idx, Array_elems(edges)).inner() == some(?left_ptr) &*&
+            nth(self.idx + 1, Array_elems(edges)).inner() == some(?right_ptr);
+    @*//*@
+        ens [gl]((*self.node.node.as_ptr()).len |-> len) &*&
+            [fe](*(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) |-> edges) &*&
+            result.parent == self &*&
+            result.left_child.node == left_ptr &*& result.left_child.height == self.node.height - 1 &*&
+            result.right_child.node == right_ptr &*& result.right_child.height == self.node.height - 1;
+    @*//*@ on_unwind_ens false; @*/{
         // ignore-tidy-undocumented-unsafe
+        //@ close exists::<std::ptr::read_mode<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>>>(std::ptr::read_raw);
         let self1 = unsafe { ptr::read(&self) };
         // ignore-tidy-undocumented-unsafe
+        //@ close exists::<std::ptr::read_mode<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>>>(std::ptr::read_raw);
         let self2 = unsafe { ptr::read(&self) };
+        //@ open_points_to(&self);
+        //@ open_points_to(&self.node);
         BalancingContext {
             parent: self,
             left_child: self1.left_edge().descend(),
@@ -3856,20 +3882,84 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
     /// typically faster, since we only need to shift the node's N elements to
     /// the right, instead of shifting at least N of the sibling's elements to
     /// the left.
-    pub(super) fn choose_parent_kv(self) -> Result<LeftOrRight<BalancingContext<'a, K, V>>, Self> {
+    pub(super) fn choose_parent_kv(self) -> Result<LeftOrRight<BalancingContext<'a, K, V>>, Self> /*@
+        req thread_token(currentThread) &*&
+            0 <= self.height &*& self.height < usize::MAX &*&
+            [?fp]((*self.node.as_ptr()).parent |-> ?parent_opt) &*&
+            [?fi]((*self.node.as_ptr()).parent_idx |-> ?pidx) &*&
+            choose_parent_info::<K, V>(parent_opt, pidx, ?gl, ?plen, ?fe, ?edges);
+    @*//*@
+        ens thread_token(currentThread) &*&
+            [fp]((*self.node.as_ptr()).parent |-> parent_opt) &*&
+            [fi]((*self.node.as_ptr()).parent_idx |-> pidx) &*&
+            match parent_opt {
+                Option::None =>
+                    result == std::result::Result::Err(self) &*&
+                    NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, self),
+                Option::Some(p_nn) =>
+                    pidx.inner() == some(?idx_u16) &*&
+                    [gl]((*(p_nn.as_ptr() as *LeafNode<K, V>)).len |-> plen) &*&
+                    [fe](*(&(*p_nn.as_ptr()).edges) |-> edges) &*&
+                    plen > 0 &*&
+                    if idx_u16 > 0 {
+                        match result {
+                            Result::Ok(lr) => match lr {
+                                LeftOrRight::Left(ctx) =>
+                                    ctx.parent.node.node == std::ptr::NonNull::new(p_nn.as_ptr() as *LeafNode<K, V>) &*&
+                                    ctx.parent.node.height == self.height + 1 &*&
+                                    ctx.parent.idx == (idx_u16 as usize) - 1 &*&
+                                    nth((idx_u16 as usize) - 1, Array_elems(edges)).inner() == some(ctx.left_child.node) &*&
+                                    ctx.left_child.height == self.height &*&
+                                    ctx.right_child == self,
+                                LeftOrRight::Right(r_unused) => false
+                            },
+                            Result::Err(e_unused) => false
+                        }
+                    } else {
+                        match result {
+                            Result::Ok(lr) => match lr {
+                                LeftOrRight::Right(ctx) =>
+                                    ctx.parent.node.node == std::ptr::NonNull::new(p_nn.as_ptr() as *LeafNode<K, V>) &*&
+                                    ctx.parent.node.height == self.height + 1 &*&
+                                    ctx.parent.idx == 0 &*&
+                                    ctx.left_child == self &*&
+                                    nth(1, Array_elems(edges)).inner() == some(ctx.right_child.node) &*&
+                                    ctx.right_child.height == self.height,
+                                LeftOrRight::Left(l_unused) => false
+                            },
+                            Result::Err(e_unused2) => false
+                        }
+                    }
+            };
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            [fp]((*self.node.as_ptr()).parent |-> parent_opt) &*&
+            [fi]((*self.node.as_ptr()).parent_idx |-> pidx) &*&
+            match parent_opt {
+                Option::None => false,
+                Option::Some(p_nn) =>
+                    [gl]((*(p_nn.as_ptr() as *LeafNode<K, V>)).len |-> plen) &*&
+                    [fe](*(&(*p_nn.as_ptr()).edges) |-> edges) &*&
+                    plen == 0
+            };
+    @*/{
+        //@ open choose_parent_info::<K, V>(parent_opt, pidx, gl, plen, fe, edges);
+        //@ let s_tag = precreate_ref(&self);
+        //@ init_ref_readonly(s_tag, 1/2);
+        //@ close exists::<std::ptr::read_mode<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>>(std::ptr::read_temp_ref(&self));
         // ignore-tidy-undocumented-unsafe
         match unsafe { ptr::read(&self) }.ascend() {
             Ok(parent_edge) => match parent_edge.left_kv() {
                 Ok(left_parent_kv) => Ok(LeftOrRight::Left(BalancingContext {
                     // ignore-tidy-undocumented-unsafe
-                    parent: unsafe { ptr::read(&left_parent_kv) },
+                    parent: unsafe { /*@ { merge_fractions points_to(&self, _); open_points_to(&self); close [1/2]Handle_node(&left_parent_kv, _); close exists::<std::ptr::read_mode<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>>>(std::ptr::read_raw); } @*/ptr::read(&left_parent_kv) },
                     left_child: left_parent_kv.left_edge().descend(),
                     right_child: self,
                 })),
                 Err(parent_edge) => match parent_edge.right_kv() {
                     Ok(right_parent_kv) => Ok(LeftOrRight::Right(BalancingContext {
                         // ignore-tidy-undocumented-unsafe
-                        parent: unsafe { ptr::read(&right_parent_kv) },
+                        parent: unsafe { /*@ { merge_fractions points_to(&self, _); open_points_to(&self); close [1/2]Handle_node(&right_parent_kv, _); close exists::<std::ptr::read_mode<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>>>(std::ptr::read_raw); } @*/ptr::read(&right_parent_kv) },
                         left_child: self,
                         right_child: right_parent_kv.right_edge().descend(),
                     })),
@@ -3882,25 +3972,72 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
 }
 
 impl<'a, K, V> BalancingContext<'a, K, V> {
-    pub(super) fn left_child_len(&self) -> usize {
+    pub(super) fn left_child_len(&self) -> usize /*@
+        req [?f]((*self).left_child |-> ?lc) &*&
+            pointer_within_limits(&(*self).left_child) == true &*&
+            [?g]((*lc.node.as_ptr()).len |-> ?llen) &*&
+            [_]frac_borrow(?k, ref_initialized_(&(*self).left_child)) &*&
+            [?q]lifetime_token(k);
+    @*//*@
+        ens [f]((*self).left_child |-> lc) &*&
+            [g]((*lc.node.as_ptr()).len |-> llen) &*&
+            [q]lifetime_token(k) &*& result == llen;
+    @*//*@ on_unwind_ens false; @*/{
         self.left_child.len()
     }
 
-    pub(super) fn right_child_len(&self) -> usize {
+    pub(super) fn right_child_len(&self) -> usize /*@
+        req [?f]((*self).right_child |-> ?rc) &*&
+            pointer_within_limits(&(*self).right_child) == true &*&
+            [?g]((*rc.node.as_ptr()).len |-> ?rlen) &*&
+            [_]frac_borrow(?k, ref_initialized_(&(*self).right_child)) &*&
+            [?q]lifetime_token(k);
+    @*//*@
+        ens [f]((*self).right_child |-> rc) &*&
+            [g]((*rc.node.as_ptr()).len |-> rlen) &*&
+            [q]lifetime_token(k) &*& result == rlen;
+    @*//*@ on_unwind_ens false; @*/{
         self.right_child.len()
     }
 
-    pub(super) fn into_left_child(self) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
+    pub(super) fn into_left_child(self) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> /*@
+        req true;
+    @*//*@
+        ens result == self.left_child;
+    @*//*@ on_unwind_ens false; @*/{
         self.left_child
     }
 
-    pub(super) fn into_right_child(self) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
+    pub(super) fn into_right_child(self) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> /*@
+        req true;
+    @*//*@
+        ens result == self.right_child;
+    @*//*@ on_unwind_ens false; @*/{
         self.right_child
     }
 
     /// Returns whether merging is possible, i.e., whether there is enough room
     /// in a node to combine the central KV with both adjacent child nodes.
-    pub(super) fn can_merge(&self) -> bool {
+    pub(super) fn can_merge(&self) -> bool /*@
+        req [?fl]((*self).left_child |-> ?lc) &*&
+            pointer_within_limits(&(*self).left_child) == true &*&
+            [?gl]((*lc.node.as_ptr()).len |-> ?llen) &*&
+            [_]frac_borrow(?kl, ref_initialized_(&(*self).left_child)) &*&
+            [?ql]lifetime_token(kl) &*&
+            [?fr]((*self).right_child |-> ?rc) &*&
+            pointer_within_limits(&(*self).right_child) == true &*&
+            [?gr]((*rc.node.as_ptr()).len |-> ?rlen) &*&
+            [_]frac_borrow(?kr, ref_initialized_(&(*self).right_child)) &*&
+            [?qr]lifetime_token(kr);
+    @*//*@
+        ens [fl]((*self).left_child |-> lc) &*&
+            [gl]((*lc.node.as_ptr()).len |-> llen) &*&
+            [ql]lifetime_token(kl) &*&
+            [fr]((*self).right_child |-> rc) &*&
+            [gr]((*rc.node.as_ptr()).len |-> rlen) &*&
+            [qr]lifetime_token(kr) &*&
+            result == ((llen as usize) + 1 + (rlen as usize) <= node_capacity());
+    @*//*@ on_unwind_ens false; @*/{
         self.left_child.len() + 1 + self.right_child.len() <= CAPACITY
     }
 }
@@ -3918,56 +4055,303 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         self,
         result: F,
         alloc: A,
-    ) -> R {
+    ) -> R /*@
+        req thread_token(currentThread) &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            self.parent.node.height > 0 &*&
+            self.left_child.height == self.parent.node.height - 1 &*&
+            self.right_child.height == self.parent.node.height - 1 &*&
+            internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), ?old_plen, _, _, ?pe0) &*&
+            0 <= self.parent.idx &*& self.parent.idx < old_plen &*&
+            nth(self.parent.idx + 1, pe0).inner() == some(?r_edge_nn) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, ?old_llen) &*&
+            merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, ?rlen) &*&
+            std::ops::fn_once_spec::<F, (NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>), R>(
+                currentThread, result, ?pre_f, ?post_f, ?unwind_f, ?drop_f) &*&
+            pre_f(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> {
+                0: self.parent.node, 1: self.left_child });
+    @*//*@
+        ens |ret| thread_token(currentThread) &*&
+            old_llen + 1 + rlen <= node_capacity() &*&
+            node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+            std::ops::fn_once_outcome::<R>(post_f, unwind_f, some(ret));
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            if old_llen + 1 + rlen > node_capacity() {
+                internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen) &*&
+                pre_f(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> {
+                    0: self.parent.node, 1: self.left_child }) &*&
+                drop_f()
+            } else {
+                node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+                node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+                exists::<bool>(?in_dealloc) &*&
+                if in_dealloc {
+                    pre_f(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> {
+                        0: self.parent.node, 1: self.left_child }) &*&
+                    drop_f()
+                } else {
+                    std::ops::fn_once_outcome::<R>(post_f, unwind_f, _)
+                }
+            };
+    @*/{
+        //@ let p_lp = self.parent.node.node.as_ptr();
+        //@ let p_int = p_lp as *InternalNode<K, V>;
+        //@ let l_lp = self.left_child.node.as_ptr();
+        //@ let r_nn = self.right_child.node;
+        //@ let r_lp = r_nn.as_ptr();
+        //@ let p_height = self.parent.node.height;
+        //@ let c_height = self.left_child.height;
+        //@ open internal_node_valid::<K, V>(currentThread, p_lp, old_plen, _, _, pe0);
+        //@ open leaf_data_valid::<K, V>(currentThread, p_lp, old_plen, ?pk0, ?pv0);
+        //@ open_node_valid_leaf::<K, V>(currentThread, l_lp, c_height, old_llen);
+        //@ open leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, ?lk0, ?lv0);
+        //@ std::alloc::Allocator_inv::<A>();
+        //@ assert [?q_fn]lifetime_token(?k_fn);
+        //@ lifetime_inclusion_trans(k_fn, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k_fn, q_fn, id.lft);
+        //@ open merge_right_alloc::<K, V>(currentThread, id, r_lp, c_height, rlen);
+        /*@ {
+            if c_height == 0 {
+                open std::alloc::node_allocation::<LeafNode<K, V>>(id, r_lp, _);
+                open_points_to_at_lft(r_lp, q_alloc);
+                open LeafNode_len(r_lp, _);
+                open LeafNode_keys(r_lp, _);
+                open LeafNode_vals(r_lp, _);
+            } else {
+                let r_int = r_lp as *InternalNode<K, V>;
+                open std::alloc::node_allocation::<InternalNode<K, V>>(id, r_int, _);
+                open_points_to_at_lft(r_int, q_alloc);
+                open InternalNode_data(r_int, _);
+                open InternalNode_edges(r_int, _);
+                open LeafNode_len(&(*r_int).data, _);
+                open LeafNode_keys(&(*r_int).data, _);
+                open LeafNode_vals(&(*r_int).data, _);
+            }
+        } @*/
         let Handle { node: mut parent_node, idx: parent_idx, _marker } = self.parent;
+        //@ let pp = begin_local_cursor_len(&parent_node);
         let old_parent_len = parent_node.len();
+        //@ end_local_cursor_len(&parent_node, fst(pp), snd(pp));
         let mut left_node = self.left_child;
+        //@ let pl = begin_local_cursor_len(&left_node);
         let old_left_len = left_node.len();
+        //@ end_local_cursor_len(&left_node, fst(pl), snd(pl));
         let mut right_node = self.right_child;
+        //@ let pr = begin_local_cursor_len(&right_node);
         let right_len = right_node.len();
+        //@ end_local_cursor_len(&right_node, fst(pr), snd(pr));
         let new_left_len = old_left_len + 1 + right_len;
 
+        /*@ {
+            if new_left_len > node_capacity() {
+                close leaf_data_valid::<K, V>(currentThread, p_lp, old_plen, pk0, pv0);
+                close internal_node_valid::<K, V>(currentThread, p_lp, old_plen, pk0, pv0, pe0);
+                close leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, lk0, lv0);
+                close_node_valid_leaf::<K, V>(currentThread, l_lp, c_height, old_llen);
+                if c_height == 0 {
+                    close LeafNode_len(r_lp, _);
+                    close LeafNode_keys(r_lp, _);
+                    close LeafNode_vals(r_lp, _);
+                    close_points_to_at_lft(r_lp);
+                    close std::alloc::node_allocation::<LeafNode<K, V>>(id, r_lp, _);
+                } else {
+                    let r_int = r_lp as *InternalNode<K, V>;
+                    close LeafNode_len(&(*r_int).data, _);
+                    close LeafNode_keys(&(*r_int).data, _);
+                    close LeafNode_vals(&(*r_int).data, _);
+                    close InternalNode_data(r_int, _);
+                    close InternalNode_edges(r_int, _);
+                    close_points_to_at_lft(r_int);
+                    close std::alloc::node_allocation::<InternalNode<K, V>>(id, r_int, _);
+                }
+                close merge_right_alloc::<K, V>(currentThread, id, r_lp, c_height, rlen);
+                lifetime_token_trade_back(q_alloc, id.lft);
+            }
+        } @*/
         assert!(new_left_len <= CAPACITY);
 
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ std::ptr::NonNull_Sized_as_ptr(self.right_child.node);
+            //@ points_to_limits(&(*r_lp).len);
+            //@ points_to_limits(&(*r_lp).keys);
+            //@ points_to_limits(&(*r_lp).vals);
+            //@ std::slice::points_to_array_valid_span(&(*r_lp).keys);
+            //@ std::slice::points_to_array_valid_span(&(*r_lp).vals);
+            //@ Array_to_array(&(*r_lp).keys);
+            //@ Array_to_array(&(*r_lp).vals);
+            //@ assert key_storage(r_lp)[..node_capacity()] |-> ?rk0;
+            //@ assert val_storage(r_lp)[..node_capacity()] |-> ?rv0;
+            //@ array_inv::<std::mem::MaybeUninit<K>>();
+            //@ array_inv::<std::mem::MaybeUninit<V>>();
             *left_node.len_mut() = new_left_len as u16;
 
+            //@ foreach_after_remove_own::<K>(currentThread, old_parent_len, parent_idx, pk0);
+            //@ std::slice::slice_index_range_to(key_storage(p_lp), node_capacity(), std::ops::RangeTo::<usize> { end: old_parent_len });
+            //@ slice_subslice_span(key_storage(p_lp), node_capacity(), 0, old_parent_len);
             let parent_key = slice_remove(parent_node.key_area_mut(..old_parent_len), parent_idx);
+            //@ join_after_remove_own::<K>(currentThread, key_storage(p_lp), node_capacity(), old_parent_len, parent_idx, pk0);
+            //@ assert key_storage(p_lp)[..node_capacity()] |-> ?pk1;
+            //@ std::slice::slice_index_usize(key_storage(l_lp), node_capacity(), old_left_len);
             left_node.key_area_mut(old_left_len).write(parent_key);
+            //@ join_after_write_end_own::<K>(currentThread, key_storage(l_lp), node_capacity(), old_left_len, parent_key, lk0);
+            //@ assert key_storage(l_lp)[..node_capacity()] |-> ?lk1;
+            //@ prove_subslice_subslice_disjoint(key_storage(r_lp), node_capacity(), 0, right_len, key_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
+            //@ std::slice::slice_index_range_to(key_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: right_len });
+            //@ std::slice::slice_index_range(key_storage(l_lp), node_capacity(), std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len });
+            //@ slice_subslice_span(key_storage(r_lp), node_capacity(), 0, right_len);
+            //@ slice_subslice_span(key_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
             move_to_slice(
                 right_node.key_area_mut(..right_len),
                 left_node.key_area_mut(old_left_len + 1..new_left_len),
             );
+            //@ join_after_src_move(key_storage(r_lp), node_capacity(), 0, right_len, rk0);
+            //@ join_after_overwrite_append_own::<K>(currentThread, key_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len, take(right_len, rk0), lk1);
+            //@ assert key_storage(l_lp)[..node_capacity()] |-> ?lk2;
 
+            //@ foreach_after_remove_own::<V>(currentThread, old_parent_len, parent_idx, pv0);
+            //@ std::slice::slice_index_range_to(val_storage(p_lp), node_capacity(), std::ops::RangeTo::<usize> { end: old_parent_len });
+            //@ slice_subslice_span(val_storage(p_lp), node_capacity(), 0, old_parent_len);
             let parent_val = slice_remove(parent_node.val_area_mut(..old_parent_len), parent_idx);
+            //@ join_after_remove_own::<V>(currentThread, val_storage(p_lp), node_capacity(), old_parent_len, parent_idx, pv0);
+            //@ assert val_storage(p_lp)[..node_capacity()] |-> ?pv1;
+            //@ std::slice::slice_index_usize(val_storage(l_lp), node_capacity(), old_left_len);
             left_node.val_area_mut(old_left_len).write(parent_val);
+            //@ join_after_write_end_own::<V>(currentThread, val_storage(l_lp), node_capacity(), old_left_len, parent_val, lv0);
+            //@ assert val_storage(l_lp)[..node_capacity()] |-> ?lv1;
+            //@ prove_subslice_subslice_disjoint(val_storage(r_lp), node_capacity(), 0, right_len, val_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
+            //@ std::slice::slice_index_range_to(val_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: right_len });
+            //@ std::slice::slice_index_range(val_storage(l_lp), node_capacity(), std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len });
+            //@ slice_subslice_span(val_storage(r_lp), node_capacity(), 0, right_len);
+            //@ slice_subslice_span(val_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
             move_to_slice(
                 right_node.val_area_mut(..right_len),
                 left_node.val_area_mut(old_left_len + 1..new_left_len),
             );
+            //@ join_after_src_move(val_storage(r_lp), node_capacity(), 0, right_len, rv0);
+            //@ join_after_overwrite_append_own::<V>(currentThread, val_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len, take(right_len, rv0), lv1);
+            //@ assert val_storage(l_lp)[..node_capacity()] |-> ?lv2;
 
+            //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
+            //@ std::slice::slice_index_range_to(edge_storage(p_int), node_capacity() + 1, std::ops::RangeTo::<usize> { end: old_parent_len + 1 });
+            //@ slice_subslice_span(edge_storage(p_int), node_capacity() + 1, 0, old_parent_len + 1);
+            //@ nth_take(parent_idx + 1, old_parent_len + 1, pe0);
             slice_remove(parent_node.edge_area_mut(..old_parent_len + 1), parent_idx + 1);
+            //@ join_after_remove_edges(edge_storage(p_int), node_capacity() + 1, old_parent_len + 1, parent_idx + 1, pe0);
+            //@ assert edge_storage(p_int)[..node_capacity() + 1] |-> ?pe1;
+            //@ children_parent_fields_forget(p_int, old_parent_len, pe0, std::iter::range_list(parent_idx + 2, old_parent_len + 1));
+            //@ children_parent_fields_reindex(old_parent_len, old_parent_len, parent_idx + 2, parent_idx + 1, pe0, pe1, old_parent_len - parent_idx - 1);
+            //@ array_to_Array(&(*p_int).edges);
+            //@ std::ops::range_no_drop_unwind();
+            //@ std::iter::range_to_iter_remaining(currentThread, std::ops::Range::<usize> { start: parent_idx + 1, end: old_parent_len });
             parent_node.correct_childrens_parent_links(parent_idx + 1..old_parent_len);
+            //@ Array_to_array(&(*p_int).edges);
+            //@ children_parent_fields_weaken_len(p_int, old_parent_len, old_parent_len - 1, pe1, parent_idx + 1, old_parent_len, true);
+            //@ children_parent_fields_preserve(p_int, old_parent_len, old_parent_len - 1, pe0, pe1, 0, parent_idx + 1, true);
+            //@ children_parent_fields_join_range(p_int, old_parent_len - 1, pe1, 0, parent_idx + 1, old_parent_len, true);
             *parent_node.len_mut() -= 1;
+            //@ close leaf_data_valid::<K, V>(currentThread, p_lp, old_parent_len - 1, pk1, pv1);
+            //@ close internal_node_valid::<K, V>(currentThread, p_lp, old_parent_len - 1, pk1, pv1, pe1);
+            //@ close node_valid::<K, V>(currentThread, p_lp, p_height, old_parent_len - 1);
 
             if parent_node.height > 1 {
+                //@ open node_internal_rest::<K, V>(currentThread, l_lp, c_height, old_llen);
+                //@ let l_int = l_lp as *InternalNode<K, V>;
+                //@ let r_int = r_lp as *InternalNode<K, V>;
+                //@ points_to_limits(&(*r_int).edges);
+                //@ std::slice::points_to_array_valid_span(&(*r_int).edges);
+                //@ Array_to_array(&(*r_int).edges);
+                //@ assert edge_storage(l_int)[..node_capacity() + 1] |-> ?le0;
+                //@ assert edge_storage(r_int)[..node_capacity() + 1] |-> ?re0;
+                //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
+                //@ let outer_left_ptr = &left_node;
+                //@ open_points_to(outer_left_ptr);
+                //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
                 // SAFETY: the height of the nodes being merged is one below the height
                 // of the node of this edge, thus above zero, so they are internal.
                 let mut left_node = left_node.reborrow_mut().cast_to_internal_unchecked();
+                //@ close_points_to(outer_left_ptr);
                 let mut right_node = right_node.cast_to_internal_unchecked();
+                //@ prove_subslice_subslice_disjoint(edge_storage(r_int), node_capacity() + 1, 0, right_len + 1, edge_storage(l_int), node_capacity() + 1, old_left_len + 1, new_left_len + 1);
+                //@ std::slice::slice_index_range_to(edge_storage(r_int), node_capacity() + 1, std::ops::RangeTo::<usize> { end: right_len + 1 });
+                //@ std::slice::slice_index_range(edge_storage(l_int), node_capacity() + 1, std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len + 1 });
+                //@ slice_subslice_span(edge_storage(r_int), node_capacity() + 1, 0, right_len + 1);
+                //@ slice_subslice_span(edge_storage(l_int), node_capacity() + 1, old_left_len + 1, new_left_len + 1);
                 move_to_slice(
                     right_node.edge_area_mut(..right_len + 1),
                     left_node.edge_area_mut(old_left_len + 1..new_left_len + 1),
                 );
+                //@ join_after_src_move(edge_storage(r_int), node_capacity() + 1, 0, right_len + 1, re0);
+                //@ join_after_overwrite_edges(edge_storage(l_int), node_capacity() + 1, old_left_len + 1, new_left_len + 1, take(right_len + 1, re0), le0);
+                //@ assert edge_storage(l_int)[..node_capacity() + 1] |-> ?le1;
+                //@ children_parent_fields_forget(r_int, right_len, re0, std::iter::range_list(0, right_len + 1));
+                //@ children_parent_fields_reindex(right_len, new_left_len, 0, old_left_len + 1, re0, le1, right_len + 1);
+                //@ children_parent_fields_preserve(l_int, old_left_len, new_left_len, le0, le1, 0, old_left_len + 1, true);
+                //@ array_to_Array(&(*l_int).edges);
+                //@ std::ops::range_no_drop_unwind();
+                //@ std::iter::range_to_iter_remaining(currentThread, std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len + 1 });
 
                 left_node.correct_childrens_parent_links(old_left_len + 1..new_left_len + 1);
+                //@ Array_to_array(&(*l_int).edges);
+                //@ children_parent_fields_join_range(l_int, new_left_len, le1, 0, old_left_len + 1, new_left_len + 1, true);
+                //@ close leaf_data_valid::<K, V>(currentThread, l_lp, new_left_len, lk2, lv2);
+                //@ close internal_node_valid::<K, V>(currentThread, l_lp, new_left_len, lk2, lv2, le1);
+                //@ close node_valid::<K, V>(currentThread, l_lp, c_height, new_left_len);
 
+                //@ array_to_Array(&(*r_lp).keys);
+                //@ array_to_Array(&(*r_lp).vals);
+                //@ array_to_Array(&(*r_int).edges);
+                //@ close LeafNode_len(&(*r_int).data, _);
+                //@ close LeafNode_keys(&(*r_int).data, _);
+                //@ close LeafNode_vals(&(*r_int).data, _);
+                //@ close InternalNode_data(r_int, _);
+                //@ close InternalNode_edges(r_int, _);
+                //@ close_points_to_at_lft(r_int);
+                //@ open points_to_at_lft::<InternalNode<K, V>>(id.lft, r_int, _);
+                //@ to_u8s__at_lft(r_int);
+                //@ lifetime_token_trade_back(q_alloc, id.lft);
+                //@ let alloc_ref_i = precreate_ref(&alloc);
+                //@ std::alloc::init_ref_Allocator_for_deallocate::<A>(alloc_ref_i);
+                //@ close exists::<std::alloc::deallocate_mode<A>>(std::alloc::deallocate_local_drop(&alloc, 1/2, id));
+                //@ close exists::<bool>(true);
+                //@ assert points_to::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>(?n_int_a, _) &*& points_to::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>(?n_int_b, _);
+                //@ open_points_to(n_int_a);
+                //@ open_points_to(n_int_b);
                 alloc.deallocate(right_node.node.cast(), Layout::new::<InternalNode<K, V>>());
+                //@ open exists::<bool>(_);
             } else {
+                //@ open node_internal_rest::<K, V>(currentThread, l_lp, 0, old_llen);
+                //@ close leaf_data_valid::<K, V>(currentThread, l_lp, new_left_len, lk2, lv2);
+                //@ close node_valid::<K, V>(currentThread, l_lp, 0, new_left_len);
+                //@ array_to_Array(&(*r_lp).keys);
+                //@ array_to_Array(&(*r_lp).vals);
+                //@ close LeafNode_len(r_lp, _);
+                //@ close LeafNode_keys(r_lp, _);
+                //@ close LeafNode_vals(r_lp, _);
+                //@ close_points_to_at_lft(r_lp);
+                //@ open points_to_at_lft::<LeafNode<K, V>>(id.lft, r_lp, _);
+                //@ to_u8s__at_lft(r_lp);
+                //@ lifetime_token_trade_back(q_alloc, id.lft);
+                //@ let alloc_ref_l = precreate_ref(&alloc);
+                //@ std::ptr::NonNull_Sized_as_ptr(self.right_child.node);
+                //@ std::alloc::init_ref_Allocator_for_deallocate::<A>(alloc_ref_l);
+                //@ close exists::<std::alloc::deallocate_mode<A>>(std::alloc::deallocate_local_drop(&alloc, 1/2, id));
+                //@ close exists::<bool>(true);
+                //@ open_points_to(&right_node);
                 alloc.deallocate(right_node.node.cast(), Layout::new::<LeafNode<K, V>>());
+                //@ open exists::<bool>(_);
             }
-        }
+        }//~allow_dead_code
+        //@ std::alloc::Allocator_to_own(alloc);
+        //@ close exists::<bool>(false);
         result(parent_node, left_node)
     }
 
@@ -3978,9 +4362,58 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
     pub(super) fn merge_tracking_parent<A: AllocatorClone>(
         self,
         alloc: A,
-    ) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
-        self.do_merge(|parent, _child| parent, alloc)
-    }
+    ) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal> /*@
+        req thread_token(currentThread) &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            self.parent.node.height > 0 &*&
+            self.left_child.height == self.parent.node.height - 1 &*&
+            self.right_child.height == self.parent.node.height - 1 &*&
+            internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), ?old_plen, _, _, ?pe0) &*&
+            0 <= self.parent.idx &*& self.parent.idx < old_plen &*&
+            nth(self.parent.idx + 1, pe0).inner() == some(?r_edge_nn) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, ?old_llen) &*&
+            merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, ?rlen);
+    @*//*@
+        ens thread_token(currentThread) &*&
+            old_llen + 1 + rlen <= node_capacity() &*&
+            node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+            std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>(
+                merge_parent_post::<'a, K, V>(currentThread, self.parent.node),
+                merge_parent_unwind::<'a, K, V>(currentThread, self.parent.node),
+                some(result));
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            if old_llen + 1 + rlen > node_capacity() {
+                internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen) &*&
+                merge_parent_pre::<'a, K, V>(currentThread, self.parent.node)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                merge_parent_drop::<'a, K, V>(currentThread, self.parent.node)()
+            } else {
+                node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+                node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+                exists::<bool>(?in_dealloc) &*&
+                if in_dealloc {
+                    merge_parent_pre::<'a, K, V>(currentThread, self.parent.node)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                    merge_parent_drop::<'a, K, V>(currentThread, self.parent.node)()
+                } else {
+                    std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>(
+                        merge_parent_post::<'a, K, V>(currentThread, self.parent.node),
+                        merge_parent_unwind::<'a, K, V>(currentThread, self.parent.node),
+                        _)
+                }
+            };
+    @*/{
+        //@ let p_target = self.parent.node;
+        //@ close merge_parent_cap::<'a, K, V>(currentThread, p_target);
+        //@ close merge_parent_pre::<'a, K, V>(currentThread, p_target)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child });
+        self.do_merge(|parent, _child| /*@ fn_once_contract merge_parent_cap<'a, K, V>, merge_parent_pre<'a, K, V>, merge_parent_post<'a, K, V>, merge_parent_unwind<'a, K, V>, merge_parent_drop<'a, K, V>, merge_parent_drop_lem<'a, K, V>; @*//*@ req thread_token(currentThread); @*//*@ ens thread_token(currentThread) &*& result == parent; @*//*@ on_unwind_ens false; @*/parent, alloc)
+    }//~allow_dead_code
 
     /// Merges the parent's key-value pair and both adjacent child nodes into
     /// the left child node and returns that child node.
@@ -3989,9 +4422,58 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
     pub(super) fn merge_tracking_child<A: AllocatorClone>(
         self,
         alloc: A,
-    ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
-        self.do_merge(|_parent, child| child, alloc)
-    }
+    ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> /*@
+        req thread_token(currentThread) &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            self.parent.node.height > 0 &*&
+            self.left_child.height == self.parent.node.height - 1 &*&
+            self.right_child.height == self.parent.node.height - 1 &*&
+            internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), ?old_plen, _, _, ?pe0) &*&
+            0 <= self.parent.idx &*& self.parent.idx < old_plen &*&
+            nth(self.parent.idx + 1, pe0).inner() == some(?r_edge_nn) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, ?old_llen) &*&
+            merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, ?rlen);
+    @*//*@
+        ens thread_token(currentThread) &*&
+            old_llen + 1 + rlen <= node_capacity() &*&
+            node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+            std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(
+                merge_child_post::<'a, K, V>(currentThread, self.left_child),
+                merge_child_unwind::<'a, K, V>(currentThread, self.left_child),
+                some(result));
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            if old_llen + 1 + rlen > node_capacity() {
+                internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen) &*&
+                merge_child_pre::<'a, K, V>(currentThread, self.left_child)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                merge_child_drop::<'a, K, V>(currentThread, self.left_child)()
+            } else {
+                node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+                node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+                exists::<bool>(?in_dealloc) &*&
+                if in_dealloc {
+                    merge_child_pre::<'a, K, V>(currentThread, self.left_child)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                    merge_child_drop::<'a, K, V>(currentThread, self.left_child)()
+                } else {
+                    std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(
+                        merge_child_post::<'a, K, V>(currentThread, self.left_child),
+                        merge_child_unwind::<'a, K, V>(currentThread, self.left_child),
+                        _)
+                }
+            };
+    @*/{
+        //@ let l_target = self.left_child;
+        //@ close merge_child_cap::<'a, K, V>(currentThread, l_target);
+        //@ close merge_child_pre::<'a, K, V>(currentThread, l_target)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child });
+        self.do_merge(|_parent, child| /*@ fn_once_contract merge_child_cap<'a, K, V>, merge_child_pre<'a, K, V>, merge_child_post<'a, K, V>, merge_child_unwind<'a, K, V>, merge_child_drop<'a, K, V>, merge_child_drop_lem<'a, K, V>; @*//*@ req thread_token(currentThread); @*//*@ ens thread_token(currentThread) &*& result == child; @*//*@ on_unwind_ens false; @*/child, alloc)
+    }//~allow_dead_code
 
     /// Merges the parent's key-value pair and both adjacent child nodes into
     /// the left child node and returns the edge handle in that child node
@@ -4002,18 +4484,159 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         self,
         track_edge_idx: LeftOrRight<usize>,
         alloc: A,
-    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> {
+    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> /*@
+        req thread_token(currentThread) &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            self.parent.node.height > 0 &*&
+            self.left_child.height == self.parent.node.height - 1 &*&
+            self.right_child.height == self.parent.node.height - 1 &*&
+            internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), ?old_plen, _, _, ?pe0) &*&
+            0 <= self.parent.idx &*& self.parent.idx < old_plen &*&
+            nth(self.parent.idx + 1, pe0).inner() == some(?r_edge_nn) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+            children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, ?old_llen) &*&
+            merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, ?rlen) &*&
+            match track_edge_idx {
+                LeftOrRight::Left(idx) => 0 <= idx,
+                LeftOrRight::Right(idx) => 0 <= idx
+            };
+    @*//*@
+        ens thread_token(currentThread) &*&
+            old_llen + 1 + rlen <= node_capacity() &*&
+            result.node == self.left_child &*&
+            (match track_edge_idx {
+                LeftOrRight::Left(idx) => idx <= old_llen &*& result.idx == idx,
+                LeftOrRight::Right(idx) => idx <= rlen &*& result.idx == old_llen + 1 + idx
+            }) &*&
+            node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+            (*self.left_child.node.as_ptr()).len |-> (old_llen + 1 + rlen) as u16 &*&
+            node_valid_minus_len::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen);
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            match track_edge_idx {
+                LeftOrRight::Left(idx) =>
+                    if idx > old_llen {
+                        internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                        node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                        merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen)
+                    } else if old_llen + 1 + rlen > node_capacity() {
+                        internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                        node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                        merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen) &*&
+                        merge_child_pre::<'a, K, V>(currentThread, self.left_child)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                        merge_child_drop::<'a, K, V>(currentThread, self.left_child)()
+                    } else {
+                        node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+                        node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+                        exists::<bool>(?in_dealloc) &*&
+                        if in_dealloc {
+                            merge_child_pre::<'a, K, V>(currentThread, self.left_child)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                            merge_child_drop::<'a, K, V>(currentThread, self.left_child)()
+                        } else {
+                            std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(
+                                merge_child_post::<'a, K, V>(currentThread, self.left_child),
+                                merge_child_unwind::<'a, K, V>(currentThread, self.left_child),
+                                _)
+                        }
+                    },
+                LeftOrRight::Right(idx) =>
+                    if idx > rlen {
+                        internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                        node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                        merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen)
+                    } else if old_llen + 1 + rlen > node_capacity() {
+                        internal_node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), old_plen, _, _, pe0) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(0, self.parent.idx + 1), true) &*&
+                        children_parent_fields(self.parent.node.node.as_ptr() as *InternalNode<K, V>, old_plen, pe0, std::iter::range_list(self.parent.idx + 2, old_plen + 1), true) &*&
+                        node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen) &*&
+                        merge_right_alloc::<K, V>(currentThread, id, self.right_child.node.as_ptr(), self.right_child.height, rlen) &*&
+                        merge_child_pre::<'a, K, V>(currentThread, self.left_child)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                        merge_child_drop::<'a, K, V>(currentThread, self.left_child)()
+                    } else {
+                        node_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), self.parent.node.height, old_plen - 1) &*&
+                        node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1 + rlen) &*&
+                        exists::<bool>(?in_dealloc) &*&
+                        if in_dealloc {
+                            merge_child_pre::<'a, K, V>(currentThread, self.left_child)(std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: self.parent.node, 1: self.left_child }) &*&
+                            merge_child_drop::<'a, K, V>(currentThread, self.left_child)()
+                        } else {
+                            std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(
+                                merge_child_post::<'a, K, V>(currentThread, self.left_child),
+                                merge_child_unwind::<'a, K, V>(currentThread, self.left_child),
+                                _)
+                        }
+                    }
+            };
+    @*/{
+        //@ open_points_to(&self);
+        //@ let l_target = self.left_child;
+        //@ let l_lp = l_target.node.as_ptr();
+        //@ let r_lp = self.right_child.node.as_ptr();
+        //@ let c_height = l_target.height;
+        //@ open node_valid::<K, V>(currentThread, l_lp, c_height, old_llen);
+        //@ if c_height != 0 { open internal_node_valid::<K, V>(currentThread, l_lp, old_llen, _, _, _); }
+        //@ open leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, ?lk_m, ?lv_m);
+        //@ let pl = begin_local_cursor_len(&self.left_child);
         let old_left_len = self.left_child.len();
+        //@ end_local_cursor_len(&self.left_child, fst(pl), snd(pl));
+        //@ close leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, lk_m, lv_m);
+        //@ if c_height != 0 { close internal_node_valid::<K, V>(currentThread, l_lp, old_llen, lk_m, lv_m, _); }
+        //@ close node_valid::<K, V>(currentThread, l_lp, c_height, old_llen);
+        //@ std::alloc::Allocator_inv::<A>();
+        //@ assert [?q_fn]lifetime_token(?k_fn);
+        //@ lifetime_inclusion_trans(k_fn, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k_fn, q_fn, id.lft);
+        //@ open merge_right_alloc::<K, V>(currentThread, id, r_lp, c_height, rlen);
+        /*@ {
+            if c_height == 0 {
+                open std::alloc::node_allocation::<LeafNode<K, V>>(id, r_lp, _);
+                open_points_to_at_lft(r_lp, q_alloc);
+                open LeafNode_len(r_lp, _);
+            } else {
+                let r_int = r_lp as *InternalNode<K, V>;
+                open std::alloc::node_allocation::<InternalNode<K, V>>(id, r_int, _);
+                open_points_to_at_lft(r_int, q_alloc);
+                open InternalNode_data(r_int, _);
+                open LeafNode_len(&(*r_int).data, _);
+            }
+        } @*/
+        //@ let pr = begin_local_cursor_len(&self.right_child);
         let right_len = self.right_child.len();
+        //@ end_local_cursor_len(&self.right_child, fst(pr), snd(pr));
+        /*@ {
+            if c_height == 0 {
+                close LeafNode_len(r_lp, _);
+                close_points_to_at_lft(r_lp);
+                close std::alloc::node_allocation::<LeafNode<K, V>>(id, r_lp, _);
+            } else {
+                let r_int = r_lp as *InternalNode<K, V>;
+                close LeafNode_len(&(*r_int).data, _);
+                close InternalNode_data(r_int, _);
+                close_points_to_at_lft(r_int);
+                close std::alloc::node_allocation::<InternalNode<K, V>>(id, r_int, _);
+            }
+            close merge_right_alloc::<K, V>(currentThread, id, r_lp, c_height, rlen);
+            lifetime_token_trade_back(q_alloc, id.lft);
+        } @*/
         assert!(match track_edge_idx {
             LeftOrRight::Left(idx) => idx <= old_left_len,
             LeftOrRight::Right(idx) => idx <= right_len,
         });
         let child = self.merge_tracking_child(alloc);
+        //@ open std::ops::fn_once_outcome::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(_, _, some(child));
+        //@ open merge_child_post::<'a, K, V>(currentThread, l_target)(child);
         let new_idx = match track_edge_idx {
             LeftOrRight::Left(idx) => idx,
             LeftOrRight::Right(idx) => old_left_len + 1 + idx,
         };
+        //@ open_node_valid_len::<K, V>(currentThread, l_lp, c_height, old_llen + 1 + rlen);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(child, new_idx) }
     }
@@ -4025,8 +4648,30 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
     pub(super) fn steal_left(
         mut self,
         track_right_edge_idx: usize,
-    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> {
+    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> /*@
+        req thread_token(currentThread) &*&
+            self.left_child.height == self.right_child.height &*&
+            leaf_data_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), ?plen, _, _) &*&
+            0 <= self.parent.idx &*& self.parent.idx < plen &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, ?old_llen) &*&
+            node_valid::<K, V>(currentThread, self.right_child.node.as_ptr(), self.right_child.height, ?old_rlen) &*&
+            1 <= old_llen &*& old_rlen + 1 <= node_capacity() &*&
+            0 <= track_right_edge_idx &*& track_right_edge_idx <= old_rlen;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            result.node == self.right_child &*& result.idx == 1 + track_right_edge_idx &*&
+            leaf_data_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), plen, _, _) &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen - 1) &*&
+            (*self.right_child.node.as_ptr()).len |-> (old_rlen + 1) as u16 &*&
+            node_valid_minus_len::<K, V>(currentThread, self.right_child.node.as_ptr(), self.right_child.height, old_rlen + 1);
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ close_points_to(&self.parent.node);
+        //@ close_points_to(&self.left_child);
+        //@ close_points_to(&self.right_child);
         self.bulk_steal_left(1);
+        //@ open_points_to(&self.right_child);
+        //@ open_node_valid_len::<K, V>(currentThread, self.right_child.node.as_ptr(), self.right_child.height, old_rlen + 1);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.right_child, 1 + track_right_edge_idx) }
     }
@@ -4038,22 +4683,64 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
     pub(super) fn steal_right(
         mut self,
         track_left_edge_idx: usize,
-    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> {
+    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> /*@
+        req thread_token(currentThread) &*&
+            self.left_child.height == self.right_child.height &*&
+            leaf_data_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), ?plen, _, _) &*&
+            0 <= self.parent.idx &*& self.parent.idx < plen &*&
+            node_valid::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, ?old_llen) &*&
+            node_valid::<K, V>(currentThread, self.right_child.node.as_ptr(), self.right_child.height, ?old_rlen) &*&
+            1 <= old_rlen &*& old_llen + 1 <= node_capacity() &*&
+            0 <= track_left_edge_idx &*& track_left_edge_idx <= old_llen + 1;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            result.node == self.left_child &*& result.idx == track_left_edge_idx &*&
+            leaf_data_valid::<K, V>(currentThread, self.parent.node.node.as_ptr(), plen, _, _) &*&
+            (*self.left_child.node.as_ptr()).len |-> (old_llen + 1) as u16 &*&
+            node_valid_minus_len::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1) &*&
+            node_valid::<K, V>(currentThread, self.right_child.node.as_ptr(), self.right_child.height, old_rlen - 1);
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ close_points_to(&self.parent.node);
+        //@ close_points_to(&self.left_child);
+        //@ close_points_to(&self.right_child);
         self.bulk_steal_right(1);
+        //@ open_points_to(&self.left_child);
+        //@ open_node_valid_len::<K, V>(currentThread, self.left_child.node.as_ptr(), self.left_child.height, old_llen + 1);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.left_child, track_left_edge_idx) }
     }
 
     /// This does stealing similar to `steal_left` but steals multiple elements at once.
-    pub(super) fn bulk_steal_left(&mut self, count: usize) {
+    pub(super) fn bulk_steal_left(&mut self, count: usize) /*@ req thread_token(currentThread) &*& (*self).parent.node |-> ?p_node &*& (*self).parent.idx |-> ?p_idx &*& pointer_within_limits(&(*self).parent) == true &*& pointer_within_limits(&(*self).parent.node) == true &*& (*self).left_child |-> ?l_node &*& pointer_within_limits(&(*self).left_child) == true &*& (*self).right_child |-> ?r_node &*& pointer_within_limits(&(*self).right_child) == true &*& l_node.height == r_node.height &*& leaf_data_valid::<K, V>(currentThread, p_node.node.as_ptr(), ?plen, _, _) &*& 0 <= p_idx &*& p_idx < plen &*& node_valid::<K, V>(currentThread, l_node.node.as_ptr(), l_node.height, ?old_llen) &*& node_valid::<K, V>(currentThread, r_node.node.as_ptr(), r_node.height, ?old_rlen); @*//*@ ens thread_token(currentThread) &*& (*self).parent.node |-> p_node &*& (*self).parent.idx |-> p_idx &*& (*self).left_child |-> l_node &*& (*self).right_child |-> r_node &*& 0 < count &*& count <= old_llen &*& old_rlen + count <= node_capacity() &*& leaf_data_valid::<K, V>(currentThread, p_node.node.as_ptr(), plen, _, _) &*& node_valid::<K, V>(currentThread, l_node.node.as_ptr(), l_node.height, old_llen - count) &*& node_valid::<K, V>(currentThread, r_node.node.as_ptr(), r_node.height, old_rlen + count); @*//*@ on_unwind_ens thread_token(currentThread) &*& (*self).parent.node |-> p_node &*& (*self).parent.idx |-> p_idx &*& (*self).left_child |-> l_node &*& (*self).right_child |-> r_node &*& (count == 0 || old_rlen + count > node_capacity() || old_llen < count) &*& leaf_data_valid::<K, V>(currentThread, p_node.node.as_ptr(), plen, _, _) &*& node_valid::<K, V>(currentThread, l_node.node.as_ptr(), l_node.height, old_llen) &*& node_valid::<K, V>(currentThread, r_node.node.as_ptr(), r_node.height, old_rlen); @*/{//~allow_dead_code
         assert!(count > 0);
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ let p_lp = p_node.node.as_ptr();
+            //@ let l_lp = l_node.node.as_ptr();
+            //@ let r_lp = r_node.node.as_ptr();
+            //@ let c_height = l_node.height;
+            //@ open_node_valid_leaf::<K, V>(currentThread, l_lp, c_height, old_llen);
+            //@ open leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, ?lk0, ?lv0);
+            //@ open_node_valid_leaf::<K, V>(currentThread, r_lp, c_height, old_rlen);
+            //@ open leaf_data_valid::<K, V>(currentThread, r_lp, old_rlen, ?rk0, ?rv0);
             let left_node = &mut self.left_child;
+            //@ let pl = begin_local_cursor_len(left_node);
             let old_left_len = left_node.len();
+            //@ end_local_cursor_len(left_node, fst(pl), snd(pl));
             let right_node = &mut self.right_child;
+            //@ let pr = begin_local_cursor_len(right_node);
             let old_right_len = right_node.len();
+            //@ end_local_cursor_len(right_node, fst(pr), snd(pr));
 
+            /*@ {
+                if old_right_len + count > node_capacity() || old_left_len < count {
+                    close leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, lk0, lv0);
+                    close_node_valid_leaf::<K, V>(currentThread, l_lp, c_height, old_llen);
+                    close leaf_data_valid::<K, V>(currentThread, r_lp, old_rlen, rk0, rv0);
+                    close_node_valid_leaf::<K, V>(currentThread, r_lp, c_height, old_rlen);
+                }
+            } @*/
             // Make sure that we may steal safely.
             assert!(old_right_len + count <= CAPACITY);
             assert!(old_left_len >= count);
@@ -4065,59 +4752,190 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 
             // Move leaf data.
             {
+                //@ open leaf_data_valid::<K, V>(currentThread, p_lp, plen, ?pk0, ?pv0);
+                //@ array_inv::<std::mem::MaybeUninit<K>>();
+                //@ array_inv::<std::mem::MaybeUninit<V>>();
                 // Make room for stolen elements in the right child.
+                //@ std::slice::slice_index_range_to(key_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: new_right_len });
+                //@ slice_subslice_span(key_storage(r_lp), node_capacity(), 0, new_right_len);
                 slice_shr(right_node.key_area_mut(..new_right_len), count);
+                //@ join_after_shr(key_storage(r_lp), node_capacity(), new_right_len, count, rk0);
+                //@ assert key_storage(r_lp)[..node_capacity()] |-> ?rk1;
+                //@ std::slice::slice_index_range_to(val_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: new_right_len });
+                //@ slice_subslice_span(val_storage(r_lp), node_capacity(), 0, new_right_len);
                 slice_shr(right_node.val_area_mut(..new_right_len), count);
+                //@ join_after_shr(val_storage(r_lp), node_capacity(), new_right_len, count, rv0);
+                //@ assert val_storage(r_lp)[..node_capacity()] |-> ?rv1;
 
                 // Move elements from the left child to the right one.
+                //@ prove_subslice_subslice_disjoint(key_storage(l_lp), node_capacity(), new_left_len + 1, old_left_len, key_storage(r_lp), node_capacity(), 0, count - 1);
+                //@ std::slice::slice_index_range(key_storage(l_lp), node_capacity(), std::ops::Range::<usize> { start: new_left_len + 1, end: old_left_len });
+                //@ std::slice::slice_index_range_to(key_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: count - 1 });
+                //@ slice_subslice_span(key_storage(l_lp), node_capacity(), new_left_len + 1, old_left_len);
+                //@ slice_subslice_span(key_storage(r_lp), node_capacity(), 0, count - 1);
                 move_to_slice(
                     left_node.key_area_mut(new_left_len + 1..old_left_len),
                     right_node.key_area_mut(..count - 1),
                 );
+                //@ join_after_src_move(key_storage(l_lp), node_capacity(), new_left_len + 1, old_left_len, lk0);
+                //@ join_after_overwrite_prefix_with_tail(key_storage(r_lp), node_capacity(), count - 1, count, new_right_len, take(count - 1, drop(new_left_len + 1, lk0)), rk1);
+                //@ assert key_storage(r_lp)[..node_capacity()] |-> ?rk2;
+                //@ prove_subslice_subslice_disjoint(val_storage(l_lp), node_capacity(), new_left_len + 1, old_left_len, val_storage(r_lp), node_capacity(), 0, count - 1);
+                //@ std::slice::slice_index_range(val_storage(l_lp), node_capacity(), std::ops::Range::<usize> { start: new_left_len + 1, end: old_left_len });
+                //@ std::slice::slice_index_range_to(val_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: count - 1 });
+                //@ slice_subslice_span(val_storage(l_lp), node_capacity(), new_left_len + 1, old_left_len);
+                //@ slice_subslice_span(val_storage(r_lp), node_capacity(), 0, count - 1);
                 move_to_slice(
                     left_node.val_area_mut(new_left_len + 1..old_left_len),
                     right_node.val_area_mut(..count - 1),
                 );
+                //@ join_after_src_move(val_storage(l_lp), node_capacity(), new_left_len + 1, old_left_len, lv0);
+                //@ join_after_overwrite_prefix_with_tail(val_storage(r_lp), node_capacity(), count - 1, count, new_right_len, take(count - 1, drop(new_left_len + 1, lv0)), rv1);
+                //@ assert val_storage(r_lp)[..node_capacity()] |-> ?rv2;
 
                 // Move the leftmost stolen pair to the parent.
+                //@ foreach_extract_at(take(old_left_len, lk0), new_left_len, initialized_slot_own::<K>(currentThread));
+                //@ nth_take(new_left_len, old_left_len, lk0);
+                //@ open initialized_slot_own::<K>(currentThread)(nth(new_left_len, lk0));
+                //@ assert nth(new_left_len, lk0).inner() == some(?k_stolen);
+                //@ slice_take_drop(lk0, new_left_len, old_left_len);
+                //@ slice_take_drop(lk0, new_left_len + 1, old_left_len);
+                //@ let ktag = precreate_ref(key_storage(l_lp) + new_left_len);
+                //@ std::slice::slice_index_usize_shared(key_storage(l_lp), node_capacity(), new_left_len, ktag);
                 let k = left_node.key_area_mut(new_left_len).assume_init_read();
+                //@ end_ref_readonly(ktag);
+                //@ merge_fractions points_to(key_storage(l_lp) + new_left_len, _);
+                //@ array_join_single(key_storage(l_lp), node_capacity(), new_left_len, nth(new_left_len, lk0), lk0);
+                //@ slot_update_noop(new_left_len, lk0);
+                //@ foreach_extract_at(take(old_left_len, lv0), new_left_len, initialized_slot_own::<V>(currentThread));
+                //@ nth_take(new_left_len, old_left_len, lv0);
+                //@ open initialized_slot_own::<V>(currentThread)(nth(new_left_len, lv0));
+                //@ assert nth(new_left_len, lv0).inner() == some(?v_stolen);
+                //@ slice_take_drop(lv0, new_left_len, old_left_len);
+                //@ slice_take_drop(lv0, new_left_len + 1, old_left_len);
+                //@ let vtag = precreate_ref(val_storage(l_lp) + new_left_len);
+                //@ std::slice::slice_index_usize_shared(val_storage(l_lp), node_capacity(), new_left_len, vtag);
                 let v = left_node.val_area_mut(new_left_len).assume_init_read();
+                //@ end_ref_readonly(vtag);
+                //@ merge_fractions points_to(val_storage(l_lp) + new_left_len, _);
+                //@ array_join_single(val_storage(l_lp), node_capacity(), new_left_len, nth(new_left_len, lv0), lv0);
+                //@ slot_update_noop(new_left_len, lv0);
+                //@ foreach_slot_update_own::<K>(currentThread, plen, p_idx, k_stolen, pk0);
+                //@ foreach_slot_update_own::<V>(currentThread, plen, p_idx, v_stolen, pv0);
+                //@ assert nth(p_idx, pk0).inner() == some(?k_old);
+                //@ assert nth(p_idx, pv0).inner() == some(?v_old);
                 let (k, v) = self.parent.replace_kv(k, v);
+                //@ std::mem::close_MaybeUninit(key_storage(p_lp) + p_idx);
+                //@ array_join_single(key_storage(p_lp), node_capacity(), p_idx, std::mem::MaybeUninit::new(k_stolen), pk0);
+                //@ std::mem::close_MaybeUninit(val_storage(p_lp) + p_idx);
+                //@ array_join_single(val_storage(p_lp), node_capacity(), p_idx, std::mem::MaybeUninit::new(v_stolen), pv0);
+                //@ close leaf_data_valid::<K, V>(currentThread, p_lp, plen, _, _);
 
                 // Move parent's key-value pair to the right child.
+                //@ std::slice::slice_index_usize(key_storage(r_lp), node_capacity(), count - 1);
                 right_node.key_area_mut(count - 1).write(k);
+                //@ join_after_write_mid_own::<K>(currentThread, key_storage(r_lp), node_capacity(), new_right_len, count - 1, k_old, rk2);
+                //@ std::slice::slice_index_usize(val_storage(r_lp), node_capacity(), count - 1);
                 right_node.val_area_mut(count - 1).write(v);
-            }
+                //@ join_after_write_mid_own::<V>(currentThread, val_storage(r_lp), node_capacity(), new_right_len, count - 1, v_old, rv2);
+            }//~allow_dead_code
 
+            //@ open_points_to(left_node);
+            //@ open_points_to(right_node);
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
+            //@ close NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, l_node);
+            //@ close NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, r_node);
             match (left_node.reborrow_mut().force(), right_node.reborrow_mut().force()) {
                 (ForceResult::Internal(mut left), ForceResult::Internal(mut right)) => {
+                    //@ close_points_to(left_node);
+                    //@ close_points_to(right_node);
+                    //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, _);
+                    //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, _);
+                    //@ open node_internal_rest::<K, V>(currentThread, l_lp, c_height, old_llen);
+                    //@ open node_internal_rest::<K, V>(currentThread, r_lp, c_height, old_rlen);
+                    //@ let l_int = l_lp as *InternalNode<K, V>;
+                    //@ let r_int = r_lp as *InternalNode<K, V>;
+                    //@ assert edge_storage(l_int)[..node_capacity() + 1] |-> ?le0;
+                    //@ assert edge_storage(r_int)[..node_capacity() + 1] |-> ?re0;
+                    //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
                     // Make room for stolen edges.
+                    //@ std::slice::slice_index_range_to(edge_storage(r_int), node_capacity() + 1, std::ops::RangeTo::<usize> { end: new_right_len + 1 });
+                    //@ slice_subslice_span(edge_storage(r_int), node_capacity() + 1, 0, new_right_len + 1);
                     slice_shr(right.edge_area_mut(..new_right_len + 1), count);
+                    //@ join_after_shr(edge_storage(r_int), node_capacity() + 1, new_right_len + 1, count, re0);
+                    //@ assert edge_storage(r_int)[..node_capacity() + 1] |-> ?re1;
 
                     // Steal edges.
+                    //@ prove_subslice_subslice_disjoint(edge_storage(l_int), node_capacity() + 1, new_left_len + 1, old_left_len + 1, edge_storage(r_int), node_capacity() + 1, 0, count);
+                    //@ std::slice::slice_index_range(edge_storage(l_int), node_capacity() + 1, std::ops::Range::<usize> { start: new_left_len + 1, end: old_left_len + 1 });
+                    //@ std::slice::slice_index_range_to(edge_storage(r_int), node_capacity() + 1, std::ops::RangeTo::<usize> { end: count });
+                    //@ slice_subslice_span(edge_storage(l_int), node_capacity() + 1, new_left_len + 1, old_left_len + 1);
+                    //@ slice_subslice_span(edge_storage(r_int), node_capacity() + 1, 0, count);
                     move_to_slice(
                         left.edge_area_mut(new_left_len + 1..old_left_len + 1),
                         right.edge_area_mut(..count),
                     );
+                    //@ join_after_src_move(edge_storage(l_int), node_capacity() + 1, new_left_len + 1, old_left_len + 1, le0);
+                    //@ join_after_overwrite_prefix_with_tail(edge_storage(r_int), node_capacity() + 1, count, count, new_right_len + 1, take(count, drop(new_left_len + 1, le0)), re1);
+                    //@ assert edge_storage(r_int)[..node_capacity() + 1] |-> ?re2;
+                    //@ children_parent_fields_split_range(l_int, old_left_len, le0, 0, new_left_len + 1, old_left_len + 1, true);
+                    //@ children_parent_fields_weaken_len(l_int, old_left_len, new_left_len, le0, 0, new_left_len + 1, true);
+                    //@ children_parent_fields_forget(l_int, old_left_len, le0, std::iter::range_list(new_left_len + 1, old_left_len + 1));
+                    //@ children_parent_fields_reindex(old_left_len, new_right_len, new_left_len + 1, 0, le0, re2, count);
+                    //@ children_parent_fields_forget(r_int, old_right_len, re0, std::iter::range_list(0, old_right_len + 1));
+                    //@ children_parent_fields_reindex(old_right_len, new_right_len, 0, count, re0, re1, old_right_len + 1);
+                    //@ children_parent_fields_preserve(0 as *InternalNode<K, V>, new_right_len, new_right_len, re1, re2, count, new_right_len + 1, false);
+                    //@ children_parent_fields_join_range(0 as *InternalNode<K, V>, new_right_len, re2, 0, count, new_right_len + 1, false);
+                    //@ array_to_Array(&(*r_int).edges);
+                    //@ std::ops::range_no_drop_unwind();
+                    //@ std::iter::range_to_iter_remaining(currentThread, std::ops::Range::<usize> { start: 0, end: new_right_len + 1 });
 
                     right.correct_childrens_parent_links(0..new_right_len + 1);
+                    //@ Array_to_array(&(*r_int).edges);
+                    //@ close leaf_data_valid::<K, V>(currentThread, l_lp, new_left_len, lk0, lv0);
+                    //@ close internal_node_valid::<K, V>(currentThread, l_lp, new_left_len, lk0, lv0, le0);
+                    //@ close node_valid::<K, V>(currentThread, l_lp, c_height, new_left_len);
+                    //@ close leaf_data_valid::<K, V>(currentThread, r_lp, new_right_len, _, _);
+                    //@ close internal_node_valid::<K, V>(currentThread, r_lp, new_right_len, _, _, re2);
+                    //@ close node_valid::<K, V>(currentThread, r_lp, c_height, new_right_len);
                 }
-                (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {}
-                _ => unreachable!(),
+                (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {/*@ { close_points_to(left_node); close_points_to(right_node); open NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, _); open NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, _); open node_internal_rest::<K, V>(currentThread, l_lp, 0, old_llen); open node_internal_rest::<K, V>(currentThread, r_lp, 0, old_rlen); close leaf_data_valid::<K, V>(currentThread, l_lp, new_left_len, lk0, lv0); close node_valid::<K, V>(currentThread, l_lp, 0, new_left_len); close leaf_data_valid::<K, V>(currentThread, r_lp, new_right_len, _, _); close node_valid::<K, V>(currentThread, r_lp, 0, new_right_len); } @*/}
+                _ => unreachable!(),//~allow_dead_code
             }
         }
-    }
+    }//~allow_dead_code
 
     /// The symmetric clone of `bulk_steal_left`.
-    pub(super) fn bulk_steal_right(&mut self, count: usize) {
+    pub(super) fn bulk_steal_right(&mut self, count: usize) /*@ req thread_token(currentThread) &*& (*self).parent.node |-> ?p_node &*& (*self).parent.idx |-> ?p_idx &*& pointer_within_limits(&(*self).parent) == true &*& pointer_within_limits(&(*self).parent.node) == true &*& (*self).left_child |-> ?l_node &*& pointer_within_limits(&(*self).left_child) == true &*& (*self).right_child |-> ?r_node &*& pointer_within_limits(&(*self).right_child) == true &*& l_node.height == r_node.height &*& leaf_data_valid::<K, V>(currentThread, p_node.node.as_ptr(), ?plen, _, _) &*& 0 <= p_idx &*& p_idx < plen &*& node_valid::<K, V>(currentThread, l_node.node.as_ptr(), l_node.height, ?old_llen) &*& node_valid::<K, V>(currentThread, r_node.node.as_ptr(), r_node.height, ?old_rlen); @*//*@ ens thread_token(currentThread) &*& (*self).parent.node |-> p_node &*& (*self).parent.idx |-> p_idx &*& (*self).left_child |-> l_node &*& (*self).right_child |-> r_node &*& 0 < count &*& count <= old_rlen &*& old_llen + count <= node_capacity() &*& leaf_data_valid::<K, V>(currentThread, p_node.node.as_ptr(), plen, _, _) &*& node_valid::<K, V>(currentThread, l_node.node.as_ptr(), l_node.height, old_llen + count) &*& node_valid::<K, V>(currentThread, r_node.node.as_ptr(), r_node.height, old_rlen - count); @*//*@ on_unwind_ens thread_token(currentThread) &*& (*self).parent.node |-> p_node &*& (*self).parent.idx |-> p_idx &*& (*self).left_child |-> l_node &*& (*self).right_child |-> r_node &*& (count == 0 || old_llen + count > node_capacity() || old_rlen < count) &*& leaf_data_valid::<K, V>(currentThread, p_node.node.as_ptr(), plen, _, _) &*& node_valid::<K, V>(currentThread, l_node.node.as_ptr(), l_node.height, old_llen) &*& node_valid::<K, V>(currentThread, r_node.node.as_ptr(), r_node.height, old_rlen); @*/{//~allow_dead_code
         assert!(count > 0);
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ let p_lp = p_node.node.as_ptr();
+            //@ let l_lp = l_node.node.as_ptr();
+            //@ let r_lp = r_node.node.as_ptr();
+            //@ let c_height = l_node.height;
+            //@ open_node_valid_leaf::<K, V>(currentThread, l_lp, c_height, old_llen);
+            //@ open leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, ?lk0, ?lv0);
+            //@ open_node_valid_leaf::<K, V>(currentThread, r_lp, c_height, old_rlen);
+            //@ open leaf_data_valid::<K, V>(currentThread, r_lp, old_rlen, ?rk0, ?rv0);
             let left_node = &mut self.left_child;
+            //@ let pl = begin_local_cursor_len(left_node);
             let old_left_len = left_node.len();
+            //@ end_local_cursor_len(left_node, fst(pl), snd(pl));
             let right_node = &mut self.right_child;
+            //@ let pr = begin_local_cursor_len(right_node);
             let old_right_len = right_node.len();
+            //@ end_local_cursor_len(right_node, fst(pr), snd(pr));
 
+            /*@ {
+                if old_left_len + count > node_capacity() || old_right_len < count {
+                    close leaf_data_valid::<K, V>(currentThread, l_lp, old_llen, lk0, lv0);
+                    close_node_valid_leaf::<K, V>(currentThread, l_lp, c_height, old_llen);
+                    close leaf_data_valid::<K, V>(currentThread, r_lp, old_rlen, rk0, rv0);
+                    close_node_valid_leaf::<K, V>(currentThread, r_lp, c_height, old_rlen);
+                }
+            } @*/
             // Make sure that we may steal safely.
             assert!(old_left_len + count <= CAPACITY);
             assert!(old_right_len >= count);
@@ -4129,49 +4947,160 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 
             // Move leaf data.
             {
+                //@ open leaf_data_valid::<K, V>(currentThread, p_lp, plen, ?pk0, ?pv0);
+                //@ array_inv::<std::mem::MaybeUninit<K>>();
+                //@ array_inv::<std::mem::MaybeUninit<V>>();
                 // Move the rightmost stolen pair to the parent.
+                //@ foreach_extract_at(take(old_right_len, rk0), count - 1, initialized_slot_own::<K>(currentThread));
+                //@ nth_take(count - 1, old_right_len, rk0);
+                //@ open initialized_slot_own::<K>(currentThread)(nth(count - 1, rk0));
+                //@ assert nth(count - 1, rk0).inner() == some(?k_stolen);
+                //@ slice_take_drop(rk0, count - 1, old_right_len);
+                //@ slice_take_drop(rk0, count, old_right_len);
+                //@ let ktag = precreate_ref(key_storage(r_lp) + (count - 1));
+                //@ std::slice::slice_index_usize_shared(key_storage(r_lp), node_capacity(), count - 1, ktag);
                 let k = right_node.key_area_mut(count - 1).assume_init_read();
+                //@ end_ref_readonly(ktag);
+                //@ merge_fractions points_to(key_storage(r_lp) + (count - 1), _);
+                //@ array_join_single(key_storage(r_lp), node_capacity(), count - 1, nth(count - 1, rk0), rk0);
+                //@ slot_update_noop(count - 1, rk0);
+                //@ foreach_extract_at(take(old_right_len, rv0), count - 1, initialized_slot_own::<V>(currentThread));
+                //@ nth_take(count - 1, old_right_len, rv0);
+                //@ open initialized_slot_own::<V>(currentThread)(nth(count - 1, rv0));
+                //@ assert nth(count - 1, rv0).inner() == some(?v_stolen);
+                //@ slice_take_drop(rv0, count - 1, old_right_len);
+                //@ slice_take_drop(rv0, count, old_right_len);
+                //@ let vtag = precreate_ref(val_storage(r_lp) + (count - 1));
+                //@ std::slice::slice_index_usize_shared(val_storage(r_lp), node_capacity(), count - 1, vtag);
                 let v = right_node.val_area_mut(count - 1).assume_init_read();
+                //@ end_ref_readonly(vtag);
+                //@ merge_fractions points_to(val_storage(r_lp) + (count - 1), _);
+                //@ array_join_single(val_storage(r_lp), node_capacity(), count - 1, nth(count - 1, rv0), rv0);
+                //@ slot_update_noop(count - 1, rv0);
+                //@ foreach_slot_update_own::<K>(currentThread, plen, p_idx, k_stolen, pk0);
+                //@ foreach_slot_update_own::<V>(currentThread, plen, p_idx, v_stolen, pv0);
+                //@ assert nth(p_idx, pk0).inner() == some(?k_old);
+                //@ assert nth(p_idx, pv0).inner() == some(?v_old);
                 let (k, v) = self.parent.replace_kv(k, v);
+                //@ std::mem::close_MaybeUninit(key_storage(p_lp) + p_idx);
+                //@ array_join_single(key_storage(p_lp), node_capacity(), p_idx, std::mem::MaybeUninit::new(k_stolen), pk0);
+                //@ std::mem::close_MaybeUninit(val_storage(p_lp) + p_idx);
+                //@ array_join_single(val_storage(p_lp), node_capacity(), p_idx, std::mem::MaybeUninit::new(v_stolen), pv0);
+                //@ close leaf_data_valid::<K, V>(currentThread, p_lp, plen, _, _);
 
                 // Move parent's key-value pair to the left child.
+                //@ std::slice::slice_index_usize(key_storage(l_lp), node_capacity(), old_left_len);
                 left_node.key_area_mut(old_left_len).write(k);
+                //@ join_after_write_end_own::<K>(currentThread, key_storage(l_lp), node_capacity(), old_left_len, k_old, lk0);
+                //@ assert key_storage(l_lp)[..node_capacity()] |-> ?lk1;
+                //@ std::slice::slice_index_usize(val_storage(l_lp), node_capacity(), old_left_len);
                 left_node.val_area_mut(old_left_len).write(v);
+                //@ join_after_write_end_own::<V>(currentThread, val_storage(l_lp), node_capacity(), old_left_len, v_old, lv0);
+                //@ assert val_storage(l_lp)[..node_capacity()] |-> ?lv1;
 
                 // Move elements from the right child to the left one.
+                //@ prove_subslice_subslice_disjoint(key_storage(r_lp), node_capacity(), 0, count - 1, key_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
+                //@ std::slice::slice_index_range_to(key_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: count - 1 });
+                //@ std::slice::slice_index_range(key_storage(l_lp), node_capacity(), std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len });
+                //@ slice_subslice_span(key_storage(r_lp), node_capacity(), 0, count - 1);
+                //@ slice_subslice_span(key_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
                 move_to_slice(
                     right_node.key_area_mut(..count - 1),
                     left_node.key_area_mut(old_left_len + 1..new_left_len),
                 );
+                //@ join_after_src_move(key_storage(r_lp), node_capacity(), 0, count - 1, rk0);
+                //@ join_after_overwrite_append_own::<K>(currentThread, key_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len, take(count - 1, rk0), lk1);
+                //@ prove_subslice_subslice_disjoint(val_storage(r_lp), node_capacity(), 0, count - 1, val_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
+                //@ std::slice::slice_index_range_to(val_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: count - 1 });
+                //@ std::slice::slice_index_range(val_storage(l_lp), node_capacity(), std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len });
+                //@ slice_subslice_span(val_storage(r_lp), node_capacity(), 0, count - 1);
+                //@ slice_subslice_span(val_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len);
                 move_to_slice(
                     right_node.val_area_mut(..count - 1),
                     left_node.val_area_mut(old_left_len + 1..new_left_len),
                 );
+                //@ join_after_src_move(val_storage(r_lp), node_capacity(), 0, count - 1, rv0);
+                //@ join_after_overwrite_append_own::<V>(currentThread, val_storage(l_lp), node_capacity(), old_left_len + 1, new_left_len, take(count - 1, rv0), lv1);
 
                 // Fill gap where stolen elements used to be.
+                //@ std::slice::slice_index_range_to(key_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: old_right_len });
+                //@ slice_subslice_span(key_storage(r_lp), node_capacity(), 0, old_right_len);
                 slice_shl(right_node.key_area_mut(..old_right_len), count);
+                //@ join_after_shl(key_storage(r_lp), node_capacity(), old_right_len, count, rk0);
+                //@ std::slice::slice_index_range_to(val_storage(r_lp), node_capacity(), std::ops::RangeTo::<usize> { end: old_right_len });
+                //@ slice_subslice_span(val_storage(r_lp), node_capacity(), 0, old_right_len);
                 slice_shl(right_node.val_area_mut(..old_right_len), count);
-            }
+                //@ join_after_shl(val_storage(r_lp), node_capacity(), old_right_len, count, rv0);
+            }//~allow_dead_code
 
+            //@ open_points_to(left_node);
+            //@ open_points_to(right_node);
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
+            //@ close NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, l_node);
+            //@ close NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, r_node);
             match (left_node.reborrow_mut().force(), right_node.reborrow_mut().force()) {
                 (ForceResult::Internal(mut left), ForceResult::Internal(mut right)) => {
+                    //@ close_points_to(left_node);
+                    //@ close_points_to(right_node);
+                    //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, _);
+                    //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, _);
+                    //@ open node_internal_rest::<K, V>(currentThread, l_lp, c_height, old_llen);
+                    //@ open node_internal_rest::<K, V>(currentThread, r_lp, c_height, old_rlen);
+                    //@ let l_int = l_lp as *InternalNode<K, V>;
+                    //@ let r_int = r_lp as *InternalNode<K, V>;
+                    //@ assert edge_storage(l_int)[..node_capacity() + 1] |-> ?le0;
+                    //@ assert edge_storage(r_int)[..node_capacity() + 1] |-> ?re0;
+                    //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
                     // Steal edges.
+                    //@ prove_subslice_subslice_disjoint(edge_storage(r_int), node_capacity() + 1, 0, count, edge_storage(l_int), node_capacity() + 1, old_left_len + 1, new_left_len + 1);
+                    //@ std::slice::slice_index_range_to(edge_storage(r_int), node_capacity() + 1, std::ops::RangeTo::<usize> { end: count });
+                    //@ std::slice::slice_index_range(edge_storage(l_int), node_capacity() + 1, std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len + 1 });
+                    //@ slice_subslice_span(edge_storage(r_int), node_capacity() + 1, 0, count);
+                    //@ slice_subslice_span(edge_storage(l_int), node_capacity() + 1, old_left_len + 1, new_left_len + 1);
                     move_to_slice(
                         right.edge_area_mut(..count),
                         left.edge_area_mut(old_left_len + 1..new_left_len + 1),
                     );
+                    //@ join_after_src_move(edge_storage(r_int), node_capacity() + 1, 0, count, re0);
+                    //@ join_after_overwrite_edges(edge_storage(l_int), node_capacity() + 1, old_left_len + 1, new_left_len + 1, take(count, re0), le0);
+                    //@ assert edge_storage(l_int)[..node_capacity() + 1] |-> ?le1;
 
                     // Fill gap where stolen edges used to be.
+                    //@ std::slice::slice_index_range_to(edge_storage(r_int), node_capacity() + 1, std::ops::RangeTo::<usize> { end: old_right_len + 1 });
+                    //@ slice_subslice_span(edge_storage(r_int), node_capacity() + 1, 0, old_right_len + 1);
                     slice_shl(right.edge_area_mut(..old_right_len + 1), count);
+                    //@ join_after_shl(edge_storage(r_int), node_capacity() + 1, old_right_len + 1, count, re0);
+                    //@ assert edge_storage(r_int)[..node_capacity() + 1] |-> ?re1;
 
+                    //@ children_parent_fields_split_range(r_int, old_right_len, re0, 0, count, old_right_len + 1, true);
+                    //@ children_parent_fields_forget(r_int, old_right_len, re0, std::iter::range_list(0, count));
+                    //@ children_parent_fields_reindex(old_right_len, new_left_len, 0, old_left_len + 1, re0, le1, count);
+                    //@ children_parent_fields_preserve(l_int, old_left_len, new_left_len, le0, le1, 0, old_left_len + 1, true);
+                    //@ children_parent_fields_forget(r_int, old_right_len, re0, std::iter::range_list(count, old_right_len + 1));
+                    //@ children_parent_fields_reindex(old_right_len, new_right_len, count, 0, re0, re1, new_right_len + 1);
+                    //@ array_to_Array(&(*l_int).edges);
+                    //@ std::ops::range_no_drop_unwind();
+                    //@ std::iter::range_to_iter_remaining(currentThread, std::ops::Range::<usize> { start: old_left_len + 1, end: new_left_len + 1 });
                     left.correct_childrens_parent_links(old_left_len + 1..new_left_len + 1);
+                    //@ Array_to_array(&(*l_int).edges);
+                    //@ children_parent_fields_join_range(l_int, new_left_len, le1, 0, old_left_len + 1, new_left_len + 1, true);
+                    //@ array_to_Array(&(*r_int).edges);
+                    //@ std::iter::range_to_iter_remaining(currentThread, std::ops::Range::<usize> { start: 0, end: new_right_len + 1 });
                     right.correct_childrens_parent_links(0..new_right_len + 1);
+                    //@ Array_to_array(&(*r_int).edges);
+                    //@ close leaf_data_valid::<K, V>(currentThread, l_lp, new_left_len, _, _);
+                    //@ close internal_node_valid::<K, V>(currentThread, l_lp, new_left_len, _, _, le1);
+                    //@ close node_valid::<K, V>(currentThread, l_lp, c_height, new_left_len);
+                    //@ close leaf_data_valid::<K, V>(currentThread, r_lp, new_right_len, _, _);
+                    //@ close internal_node_valid::<K, V>(currentThread, r_lp, new_right_len, _, _, re1);
+                    //@ close node_valid::<K, V>(currentThread, r_lp, c_height, new_right_len);
                 }
-                (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {}
-                _ => unreachable!(),
+                (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {/*@ { close_points_to(left_node); close_points_to(right_node); open NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, _); open NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, _); open node_internal_rest::<K, V>(currentThread, l_lp, 0, old_llen); open node_internal_rest::<K, V>(currentThread, r_lp, 0, old_rlen); close leaf_data_valid::<K, V>(currentThread, l_lp, new_left_len, _, _); close node_valid::<K, V>(currentThread, l_lp, 0, new_left_len); close leaf_data_valid::<K, V>(currentThread, r_lp, new_right_len, _, _); close node_valid::<K, V>(currentThread, r_lp, 0, new_right_len); } @*/}
+                _ => unreachable!(),//~allow_dead_code
             }
         }
-    }
+    }//~allow_dead_code
 }
 
 impl<BorrowType, K, V> Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge> {
@@ -4284,43 +5213,156 @@ impl<'a, K, V> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, ma
     pub(super) fn move_suffix(
         &mut self,
         right: &mut NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
-    ) {
+    ) /*@
+        req thread_token(currentThread) &*&
+            (*self).node.node |-> ?lnode &*& (*self).node.height |-> ?lheight &*& (*self).idx |-> ?lidx &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            (*right).node |-> ?rnode &*& (*right).height |-> ?rheight &*&
+            node_valid::<K, V>(currentThread, lnode.as_ptr(), lheight, ?old_llen) &*&
+            0 <= lidx &*& lidx <= old_llen &*&
+            lheight == rheight &*&
+            node_valid::<K, V>(currentThread, rnode.as_ptr(), rheight, 0);
+    @*//*@
+        ens thread_token(currentThread) &*&
+            (*self).node.node |-> lnode &*& (*self).node.height |-> lheight &*& (*self).idx |-> lidx &*&
+            (*right).node |-> rnode &*& (*right).height |-> rheight &*&
+            node_valid::<K, V>(currentThread, lnode.as_ptr(), lheight, lidx) &*&
+            node_valid::<K, V>(currentThread, rnode.as_ptr(), rheight, old_llen - lidx);
+    @*//*@ on_unwind_ens false; @*/{
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ let lp = lnode.as_ptr();
+            //@ let rp = rnode.as_ptr();
+            //@ open node_valid::<K, V>(currentThread, lp, lheight, old_llen);
+            //@ if lheight != 0 { open internal_node_valid::<K, V>(currentThread, lp, old_llen, _, _, _); }
+            //@ open leaf_data_valid::<K, V>(currentThread, lp, old_llen, ?lk0, ?lv0);
+            //@ open node_valid::<K, V>(currentThread, rp, rheight, 0);
+            //@ if rheight != 0 { open internal_node_valid::<K, V>(currentThread, rp, 0, _, _, _); }
+            //@ open leaf_data_valid::<K, V>(currentThread, rp, 0, ?rk0, ?rv0);
             let new_left_len = self.idx;
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
+            //@ close NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, NodeRef::<marker::Mut<'a>, K, V, marker::LeafOrInternal> { height: lheight, node: lnode });
+            //@ close Handle_own::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge>(currentThread, Handle::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge> { node: NodeRef::<marker::Mut<'a>, K, V, marker::LeafOrInternal> { height: lheight, node: lnode }, idx: lidx });
             let mut left_node = self.reborrow_mut().into_node();
+            //@ let pl = begin_local_cursor_len(&left_node);
             let old_left_len = left_node.len();
+            //@ end_local_cursor_len(&left_node, fst(pl), snd(pl));
 
             let new_right_len = old_left_len - new_left_len;
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
             let mut right_node = right.reborrow_mut();
 
-            assert!(right_node.len() == 0);
-            assert!(left_node.height == right_node.height);
+            //@ let pr = begin_local_cursor_len(&right_node);
+            assert!(right_node.len() == 0);//~allow_dead_code
+            //@ end_local_cursor_len(&right_node, fst(pr), snd(pr));
+            assert!(left_node.height == right_node.height);//~allow_dead_code
 
             if new_right_len > 0 {
                 *left_node.len_mut() = new_left_len as u16;
                 *right_node.len_mut() = new_right_len as u16;
 
+                //@ array_inv::<std::mem::MaybeUninit<K>>();
+                //@ array_inv::<std::mem::MaybeUninit<V>>();
+                //@ prove_subslice_subslice_disjoint(key_storage(lp), node_capacity(), new_left_len, old_left_len, key_storage(rp), node_capacity(), 0, new_right_len);
+                //@ std::slice::slice_index_range(key_storage(lp), node_capacity(), std::ops::Range::<usize> { start: new_left_len, end: old_left_len });
+                //@ std::slice::slice_index_range_to(key_storage(rp), node_capacity(), std::ops::RangeTo::<usize> { end: new_right_len });
+                //@ slice_subslice_span(key_storage(lp), node_capacity(), new_left_len, old_left_len);
+                //@ slice_subslice_span(key_storage(rp), node_capacity(), 0, new_right_len);
                 move_to_slice(
                     left_node.key_area_mut(new_left_len..old_left_len),
                     right_node.key_area_mut(..new_right_len),
                 );
+                //@ array_join_subslice(key_storage(lp), node_capacity(), new_left_len, old_left_len, take(new_right_len, drop(new_left_len, lk0)), lk0);
+                //@ drop_shift(new_left_len, new_right_len, lk0);
+                //@ append_take_drop_n(drop(new_left_len, lk0), new_right_len);
+                //@ append_take_drop_n(lk0, new_left_len);
+                //@ array_join_subslice(key_storage(rp), node_capacity(), 0, new_right_len, take(new_right_len, drop(new_left_len, lk0)), rk0);
+                //@ let rk1 = slot_overwrite(0, new_right_len, take(new_right_len, drop(new_left_len, lk0)), rk0);
+                //@ take_slot_overwrite_exact(0, new_right_len, take(new_right_len, drop(new_left_len, lk0)), rk0);
+                //@ take_0(rk0);
+                //@ slice_take_drop(lk0, new_left_len, old_left_len);
+                //@ foreach_split_at(take(old_left_len, lk0), new_left_len, initialized_slot_own::<K>(currentThread));
+                //@ open foreach(take(0, rk0), initialized_slot_own::<K>(currentThread));
+                //@ prove_subslice_subslice_disjoint(val_storage(lp), node_capacity(), new_left_len, old_left_len, val_storage(rp), node_capacity(), 0, new_right_len);
+                //@ std::slice::slice_index_range(val_storage(lp), node_capacity(), std::ops::Range::<usize> { start: new_left_len, end: old_left_len });
+                //@ std::slice::slice_index_range_to(val_storage(rp), node_capacity(), std::ops::RangeTo::<usize> { end: new_right_len });
+                //@ slice_subslice_span(val_storage(lp), node_capacity(), new_left_len, old_left_len);
+                //@ slice_subslice_span(val_storage(rp), node_capacity(), 0, new_right_len);
                 move_to_slice(
                     left_node.val_area_mut(new_left_len..old_left_len),
                     right_node.val_area_mut(..new_right_len),
                 );
+                //@ array_join_subslice(val_storage(lp), node_capacity(), new_left_len, old_left_len, take(new_right_len, drop(new_left_len, lv0)), lv0);
+                //@ drop_shift(new_left_len, new_right_len, lv0);
+                //@ append_take_drop_n(drop(new_left_len, lv0), new_right_len);
+                //@ append_take_drop_n(lv0, new_left_len);
+                //@ array_join_subslice(val_storage(rp), node_capacity(), 0, new_right_len, take(new_right_len, drop(new_left_len, lv0)), rv0);
+                //@ let rv1 = slot_overwrite(0, new_right_len, take(new_right_len, drop(new_left_len, lv0)), rv0);
+                //@ take_slot_overwrite_exact(0, new_right_len, take(new_right_len, drop(new_left_len, lv0)), rv0);
+                //@ take_0(rv0);
+                //@ slice_take_drop(lv0, new_left_len, old_left_len);
+                //@ foreach_split_at(take(old_left_len, lv0), new_left_len, initialized_slot_own::<V>(currentThread));
+                //@ open foreach(take(0, rv0), initialized_slot_own::<V>(currentThread));
+                //@ close NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, right_node);
                 match (left_node.force(), right_node.force()) {
                     (ForceResult::Internal(mut left), ForceResult::Internal(mut right)) => {
+                        //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, _);
+                        //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, _);
+                        //@ let lp_int = lp as *InternalNode<K, V>;
+                        //@ let rp_int = rp as *InternalNode<K, V>;
+                        //@ assert edge_storage(lp_int)[..node_capacity() + 1] |-> ?le0;
+                        //@ assert edge_storage(rp_int)[..node_capacity() + 1] |-> ?re0;
+                        //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
+                        //@ prove_subslice_subslice_disjoint(edge_storage(lp_int), node_capacity() + 1, new_left_len + 1, old_left_len + 1, edge_storage(rp_int), node_capacity() + 1, 1, new_right_len + 1);
+                        //@ std::slice::slice_index_range(edge_storage(lp_int), node_capacity() + 1, std::ops::Range::<usize> { start: new_left_len + 1, end: old_left_len + 1 });
+                        //@ std::slice::slice_index_range(edge_storage(rp_int), node_capacity() + 1, std::ops::Range::<usize> { start: 1, end: new_right_len + 1 });
+                        //@ slice_subslice_span(edge_storage(lp_int), node_capacity() + 1, new_left_len + 1, old_left_len + 1);
+                        //@ slice_subslice_span(edge_storage(rp_int), node_capacity() + 1, 1, new_right_len + 1);
                         move_to_slice(
                             left.edge_area_mut(new_left_len + 1..old_left_len + 1),
                             right.edge_area_mut(1..new_right_len + 1),
                         );
+                        //@ array_join_subslice(edge_storage(lp_int), node_capacity() + 1, new_left_len + 1, old_left_len + 1, take(new_right_len, drop(new_left_len + 1, le0)), le0);
+                        //@ drop_shift(new_left_len + 1, new_right_len, le0);
+                        //@ append_take_drop_n(drop(new_left_len + 1, le0), new_right_len);
+                        //@ append_take_drop_n(le0, new_left_len + 1);
+                        //@ array_join_subslice(edge_storage(rp_int), node_capacity() + 1, 1, new_right_len + 1, take(new_right_len, drop(new_left_len + 1, le0)), re0);
+                        //@ let re1 = slot_overwrite(1, new_right_len + 1, take(new_right_len, drop(new_left_len + 1, le0)), re0);
+                        //@ take_drop_slot_overwrite(1, new_right_len + 1, take(new_right_len, drop(new_left_len + 1, le0)), re0, 0, 1);
+                        //@ take_drop_slot_overwrite(1, new_right_len + 1, take(new_right_len, drop(new_left_len + 1, le0)), re0, 1, new_right_len + 1);
+                        //@ children_parent_fields_split_range(lp_int, old_left_len, le0, 0, new_left_len + 1, old_left_len + 1, true);
+                        //@ children_parent_fields_weaken_len(lp_int, old_left_len, new_left_len, le0, 0, new_left_len + 1, true);
+                        //@ children_parent_fields_forget(lp_int, old_left_len, le0, std::iter::range_list(new_left_len + 1, old_left_len + 1));
+                        //@ children_parent_fields_reindex(old_left_len, new_right_len, new_left_len + 1, 1, le0, re1, new_right_len);
+                        //@ children_parent_fields_preserve(rp_int, 0, new_right_len, re0, re1, 0, 1, true);
+                        //@ array_to_Array(&(*rp_int).edges);
+                        //@ std::ops::range_no_drop_unwind();
+                        //@ std::iter::range_to_iter_remaining(currentThread, std::ops::Range::<usize> { start: 1, end: new_right_len + 1 });
                         right.correct_childrens_parent_links(1..new_right_len + 1);
+                        //@ Array_to_array(&(*rp_int).edges);
+                        //@ children_parent_fields_join_range(rp_int, new_right_len, re1, 0, 1, new_right_len + 1, true);
+                        //@ close leaf_data_valid::<K, V>(currentThread, lp, new_left_len, lk0, lv0);
+                        //@ close internal_node_valid::<K, V>(currentThread, lp, new_left_len, lk0, lv0, le0);
+                        //@ close node_valid::<K, V>(currentThread, lp, lheight, new_left_len);
+                        //@ close leaf_data_valid::<K, V>(currentThread, rp, new_right_len, rk1, rv1);
+                        //@ close internal_node_valid::<K, V>(currentThread, rp, new_right_len, rk1, rv1, re1);
+                        //@ close node_valid::<K, V>(currentThread, rp, rheight, new_right_len);
                     }
-                    (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {}
-                    _ => unreachable!(),
+                    (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {/*@ { open NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, _); open NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, _); close leaf_data_valid::<K, V>(currentThread, lp, new_left_len, lk0, lv0); close node_valid::<K, V>(currentThread, lp, 0, new_left_len); close leaf_data_valid::<K, V>(currentThread, rp, new_right_len, rk1, rv1); close node_valid::<K, V>(currentThread, rp, 0, new_right_len); } @*/}
+                    _ => unreachable!(),//~allow_dead_code
                 }
             }
+            /*@ {
+                if new_right_len == 0 {
+                    open NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, left_node);
+                    close leaf_data_valid::<K, V>(currentThread, lp, old_left_len, lk0, lv0);
+                    if lheight != 0 { close internal_node_valid::<K, V>(currentThread, lp, old_left_len, lk0, lv0, _); }
+                    close node_valid::<K, V>(currentThread, lp, lheight, old_left_len);
+                    close leaf_data_valid::<K, V>(currentThread, rp, 0, rk0, rv0);
+                    if rheight != 0 { close internal_node_valid::<K, V>(currentThread, rp, 0, rk0, rv0, _); }
+                    close node_valid::<K, V>(currentThread, rp, rheight, 0);
+                }
+            } @*/
         }
     }
 }

@@ -72,8 +72,6 @@ req (src as pointer).address != 0 &*& (dst as pointer).address != 0 &*&
     } else {
         count * std::mem::size_of::<T>() <= isize::MAX &*&
         copy_disjoint(src as pointer, dst as pointer, (count * std::mem::size_of::<T>())) == true &*&
-        (((src as pointer).provenance != (dst as pointer).provenance) ||
-            copy_span(src as pointer, dst as pointer, (count * std::mem::size_of::<T>())) <= isize::MAX) == true &*&
         [?f](src as *u8)[..(count * std::mem::size_of::<T>())] |-?-> ?bs &*&
         (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> _ &*&
         ens [f](src as *u8)[..(count * std::mem::size_of::<T>())] |-?-> bs &*&

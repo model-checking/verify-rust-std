@@ -1,0 +1,10 @@
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -1321,6 +1321,7 @@
+   | ConstTypeExpr (l, tp) -> f state tp
+   | ProjectionTypeExpr (l, tp, traitName, traitGenericArgs, assocTypeName) -> List.fold_left f (f state tp) traitGenericArgs
+   | SliceTypeExpr (l, tp) -> f state tp
++  | InferredTypeExpr _ -> state
+ 
+ let stmt_fold_open f state s =
+   match s with
