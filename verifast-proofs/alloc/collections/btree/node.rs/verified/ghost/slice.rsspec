@@ -914,18 +914,28 @@ lem children_parent_fields_fill_hole<K, V>(
     children_parent_fields_join_range(parent, len, edges, 0, hole, len + 1, true);
 }
 
-pred_ctor split_root_arg_valid<K, V, 'a>(t: thread_id_t, id: std::alloc::alloc_id_t,
-    root_node: *btree::node::LeafNode<K, V>, root_height: usize, ctx: pred())(
+inductive split_root_info<K, V> = split_root_info_ctor(
+    std::alloc::alloc_id_t,
+    *btree::node::LeafNode<K, V>,
+    usize,
+    pred(),
+    pred(),
+    pred());
+
+pred_ctor split_root_arg_valid<K, V, 'a>(t: thread_id_t, info: split_root_info<K, V>)(
     args: (btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>,)) =
-    ctx() &*&
-    args.0.left.node.as_ptr() == root_node &*&
-    args.0.left.height == root_height &*&
-    (*root_node).parent |-> std::option::Option::None &*&
-    (*root_node).parent_idx |-> ?p_idx_unused &*&
-    <K>.own(t, args.0.kv.0) &*& <V>.own(t, args.0.kv.1) &*&
-    args.0.right.height == root_height &*&
-    btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>(t, args.0.right) &*&
-    owned_node_alloc::<K, V>(t, id, args.0.right.node.as_ptr(), root_height, _, std::option::Option::None, _);
+    match info {
+        split_root_info_ctor(id, root_node, root_height, ctx, post_ctx, unwind_ctx) =>
+            ctx() &*&
+            args.0.left.node.as_ptr() == root_node &*&
+            args.0.left.height == root_height &*&
+            (*root_node).parent |-> std::option::Option::None &*&
+            (*root_node).parent_idx |-> ?p_idx_unused &*&
+            <K>.own(t, args.0.kv.0) &*& <V>.own(t, args.0.kv.1) &*&
+            args.0.right.height == root_height &*&
+            btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>(t, args.0.right) &*&
+            owned_node_alloc::<K, V>(t, id, args.0.right.node.as_ptr(), root_height, _, std::option::Option::None, _)
+    };
 
 pred internal_insert_unwind<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t,
     lp: *btree::node::LeafNode<K, V>, height: usize) =

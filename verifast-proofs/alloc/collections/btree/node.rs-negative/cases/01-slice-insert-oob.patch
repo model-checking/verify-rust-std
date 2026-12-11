@@ -1,0 +1,11 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -5685,7 +5685,7 @@
+             //@ assert shift_window((slice_ptr + idx) as *u8, ?bytes, ?gap, ?count, true, false);
+             //@ open shift_window((slice_ptr + idx) as *u8, bytes, gap, count, true, false);
+             //@ if 0 < gap && gap < count { close exists::<i32>(gap); }
+-            ptr::copy(slice_ptr.add(idx), slice_ptr.add(idx + 1), len - idx - 1);
++            ptr::copy(slice_ptr.add(idx), slice_ptr.add(idx + 1), len - idx);
+             //@ close shift_window((slice_ptr + idx) as *u8, bytes, gap, count, true, true);
+             //@ join_shift_window((slice_ptr + idx) as *u8, bytes, gap, true);
+             //@ btree_restore_shr(slice_ptr + idx, len - idx, 1, drop(idx, slots), bytes);

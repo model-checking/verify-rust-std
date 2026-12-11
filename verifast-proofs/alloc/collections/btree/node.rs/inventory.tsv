@@ -1,0 +1,132 @@
+body	source	status	notes
+btree::borrow::DormantMutRef::<'_, T>::awaken	borrow.rs	verified	DormantMutRef lifetime restoration (generalized content pred)
+btree::borrow::DormantMutRef::<'_, T>::new	borrow.rs	verified	DormantMutRef creation + safe API safety_proof
+btree::borrow::DormantMutRef::<'_, T>::reborrow	borrow.rs	verified	DormantMutRef mutable reborrow (generalized content pred)
+btree::borrow::DormantMutRef::<'_, T>::reborrow_shared	borrow.rs	verified	DormantMutRef shared reborrow
+btree::mem::replace	mem.rs	verified	In-place replace with PanicGuard abort-on-unwind
+<btree::mem::replace::PanicGuard as std::ops::Drop>::drop	mem.rs	verified	Abort guard on panic during btree::mem::replace
+btree::mem::take_mut	mem.rs	verified	In-place FnOnce mutation via btree::mem::replace
+btree::mem::take_mut::{closure#0}	mem.rs	verified	Closure wrapper inside btree::mem::take_mut
+btree::node::BalancingContext::<'_, K, V>::bulk_steal_left	node.rs	verified	Multi-element steal from left sibling (leaf & internal)
+btree::node::BalancingContext::<'_, K, V>::bulk_steal_right	node.rs	verified	Multi-element steal from right sibling (leaf & internal)
+btree::node::BalancingContext::<'_, K, V>::can_merge	node.rs	verified	Combined capacity check for sibling merge
+btree::node::BalancingContext::<'_, K, V>::do_merge	node.rs	verified	Sibling merge, parent-link correction, right-node deallocation
+btree::node::BalancingContext::<'_, K, V>::into_left_child	node.rs	verified	Descend balancing context to left child
+btree::node::BalancingContext::<'_, K, V>::into_right_child	node.rs	verified	Descend balancing context to right child
+btree::node::BalancingContext::<'_, K, V>::left_child_len	node.rs	verified	Read left sibling length
+btree::node::BalancingContext::<'_, K, V>::merge_tracking_child	node.rs	verified	Merge siblings while tracking child handle
+btree::node::BalancingContext::<'_, K, V>::merge_tracking_child::{closure#0}	node.rs	verified	Result-mapping closure inside merge_tracking_child
+btree::node::BalancingContext::<'_, K, V>::merge_tracking_child_edge	node.rs	verified	Merge siblings while tracking child edge handle
+btree::node::BalancingContext::<'_, K, V>::merge_tracking_parent	node.rs	verified	Merge siblings while tracking parent handle
+btree::node::BalancingContext::<'_, K, V>::merge_tracking_parent::{closure#0}	node.rs	verified	Result-mapping closure inside merge_tracking_parent
+btree::node::BalancingContext::<'_, K, V>::right_child_len	node.rs	verified	Read right sibling length
+btree::node::BalancingContext::<'_, K, V>::steal_left	node.rs	verified	Single-element steal from left sibling (leaf & internal)
+btree::node::BalancingContext::<'_, K, V>::steal_right	node.rs	verified	Single-element steal from right sibling (leaf & internal)
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, btree::node::marker::Internal>, btree::node::marker::Edge>::descend	node.rs	verified	Descend from internal edge to child node
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, btree::node::marker::Internal>, btree::node::marker::Edge>::forget_node_type	node.rs	verified	Type-erase Internal edge handle to LeafOrInternal
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, btree::node::marker::Leaf>, btree::node::marker::Edge>::forget_node_type	node.rs	verified	Type-erase Leaf edge handle to LeafOrInternal
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, btree::node::marker::Leaf>, btree::node::marker::KV>::forget_node_type	node.rs	verified	Type-erase Leaf KV handle to LeafOrInternal
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, btree::node::marker::LeafOrInternal>, Type>::force	node.rs	verified	Height-based dispatch on Handle to Leaf or Internal
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::Edge>::left_kv	node.rs	verified	Adjacent KV to the left of an edge
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::Edge>::new_edge	node.rs	verified	Construct checked edge handle
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::Edge>::right_kv	node.rs	verified	Adjacent KV to the right of an edge
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::KV>::left_edge	node.rs	verified	Adjacent edge to the left of a KV
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::KV>::new_kv	node.rs	verified	Construct checked KV handle
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::KV>::right_edge	node.rs	verified	Adjacent edge to the right of a KV
+<btree::node::Handle<btree::node::NodeRef<BorrowType, K, V, NodeType>, HandleType> as std::cmp::PartialEq>::eq	node.rs	verified	Handle pointer + index equality
+btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, HandleType>::reborrow	node.rs	verified	Shared handle reborrow
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::DormantMut, K, V, NodeType>, HandleType>::awaken	node.rs	verified	Restore mutable handle from DormantMut
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Dying, K, V, NodeType>, btree::node::marker::KV>::drop_key_val	node.rs	verified	Drop key and value in-place with unwind Dropper guard
+<btree::node::Handle<btree::node::NodeRef<btree::node::marker::Dying, K, V, NodeType>, btree::node::marker::KV>::drop_key_val::Dropper<'_, T> as std::ops::Drop>::drop	node.rs	verified	Unwind drop guard for value when key drop panics
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Dying, K, V, NodeType>, btree::node::marker::KV>::into_key_val	node.rs	verified	Move key and value out of dying node slot
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Immut<'_>, K, V, NodeType>, btree::node::marker::KV>::into_kv	node.rs	verified	Shared borrow of key and value references
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>, btree::node::marker::Edge>::correct_parent_link	node.rs	verified	Update child parent pointer and parent_idx at edge
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>, btree::node::marker::Edge>::insert	node.rs	verified	Insert KV + edge into internal node, splitting when full
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>, btree::node::marker::Edge>::insert_fit	node.rs	verified	Insert KV + edge into non-full internal node
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>, btree::node::marker::KV>::consider_for_balancing	node.rs	verified	Construct BalancingContext from internal KV handle
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>, btree::node::marker::KV>::split	node.rs	verified	Split internal node at KV handle and re-link children
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>, btree::node::marker::Edge>::insert	node.rs	verified	Insert KV into leaf node, splitting when full
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>, btree::node::marker::Edge>::insert_fit	node.rs	verified	Insert KV into non-full leaf node
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>, btree::node::marker::Edge>::insert_recursing	node.rs	verified	Bottom-up recursive insert with FnOnce split_root callback
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>, btree::node::marker::KV>::remove	node.rs	verified	Remove KV from leaf and return adjacent edge
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>, btree::node::marker::KV>::split	node.rs	verified	Split leaf node at KV handle
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::LeafOrInternal>, btree::node::marker::Edge>::move_suffix	node.rs	verified	Move suffix of KVs (and edges if internal) to sibling
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, btree::node::marker::LeafOrInternal>, Type>::cast_to_leaf_unchecked	node.rs	verified	Unchecked cast of LeafOrInternal handle to Leaf
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, btree::node::marker::KV>::into_kv_mut	node.rs	verified	Mutable references to key and value
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, btree::node::marker::KV>::into_val_mut	node.rs	verified	Mutable reference to value
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, btree::node::marker::KV>::key_mut	node.rs	verified	Reborrowed mutable reference to key
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, btree::node::marker::KV>::kv_mut	node.rs	verified	Reborrowed mutable references to key and value
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, btree::node::marker::KV>::replace_kv	node.rs	verified	Swap key and value at handle slot
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, btree::node::marker::KV>::split_leaf_data	node.rs	verified	Split leaf key/value storage across left and new right nodes
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, HandleType>::dormant	node.rs	verified	Convert Mut handle to DormantMut
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::Mut<'_>, K, V, NodeType>, HandleType>::reborrow_mut	node.rs	verified	Mutable handle reborrow
+btree::node::Handle::<btree::node::NodeRef<btree::node::marker::ValMut<'_>, K, V, NodeType>, btree::node::marker::KV>::into_kv_valmut	node.rs	verified	Shared key + mutable value borrow under ValMut
+<btree::node::Handle<Node, Type> as std::clone::Clone>::clone	node.rs	verified	Clone handle for Clone NodeRef
+btree::node::Handle::<Node, Type>::idx	node.rs	verified	Read handle index
+btree::node::Handle::<Node, Type>::into_node	node.rs	verified	Extract underlying NodeRef from handle
+btree::node::InternalNode::<K, V>::new	node.rs	verified	Allocate and initialize InternalNode with first child
+btree::node::LeafNode::<K, V>::init	node.rs	verified	Initialize raw LeafNode header in uninit memory
+btree::node::LeafNode::<K, V>::new	node.rs	verified	Allocate and initialize empty LeafNode
+btree::node::move_to_slice	node.rs	verified	Copy MaybeUninit prefix into destination slice
+btree::node::NodeRef::<BorrowType, K, V, btree::node::marker::Internal>::as_internal_ptr	node.rs	verified	Cast internal node pointer to *mut InternalNode
+btree::node::NodeRef::<BorrowType, K, V, btree::node::marker::Internal>::forget_type	node.rs	verified	Type-erase Internal NodeRef to LeafOrInternal
+btree::node::NodeRef::<BorrowType, K, V, btree::node::marker::Internal>::from_internal	node.rs	verified	Construct Internal NodeRef from NonNull<InternalNode>
+btree::node::NodeRef::<BorrowType, K, V, btree::node::marker::Leaf>::forget_type	node.rs	verified	Type-erase Leaf NodeRef to LeafOrInternal
+btree::node::NodeRef::<BorrowType, K, V, btree::node::marker::LeafOrInternal>::force	node.rs	verified	Height-based dispatch on NodeRef to Leaf or Internal
+btree::node::NodeRef::<BorrowType, K, V, Type>::ascend	node.rs	verified	Ascend to parent internal edge handle if non-root
+btree::node::NodeRef::<BorrowType, K, V, Type>::ascend::{closure#0}	node.rs	verified	Option::map closure inside NodeRef::ascend
+btree::node::NodeRef::<BorrowType, K, V, Type>::as_leaf_ptr	node.rs	verified	Read raw LeafNode pointer
+btree::node::NodeRef::<BorrowType, K, V, Type>::eq	node.rs	verified	NodeRef pointer identity comparison
+btree::node::NodeRef::<BorrowType, K, V, Type>::first_edge	node.rs	verified	Edge handle at index 0
+btree::node::NodeRef::<BorrowType, K, V, Type>::first_kv	node.rs	verified	KV handle at index 0
+btree::node::NodeRef::<BorrowType, K, V, Type>::height	node.rs	verified	Read node height
+btree::node::NodeRef::<BorrowType, K, V, Type>::last_edge	node.rs	verified	Edge handle at index len
+btree::node::NodeRef::<BorrowType, K, V, Type>::last_kv	node.rs	verified	KV handle at index len - 1
+btree::node::NodeRef::<BorrowType, K, V, Type>::len	node.rs	verified	Read initialized key count
+btree::node::NodeRef::<BorrowType, K, V, Type>::reborrow	node.rs	verified	Shared NodeRef reborrow
+btree::node::NodeRef::<btree::node::marker::DormantMut, K, V, Type>::awaken	node.rs	verified	Restore Mut NodeRef from DormantMut
+btree::node::NodeRef::<btree::node::marker::Dying, K, V, btree::node::marker::LeafOrInternal>::deallocate_and_ascend	node.rs	verified	Deallocate leaf or internal node and return parent edge
+btree::node::NodeRef::<btree::node::marker::Dying, K, V, btree::node::marker::LeafOrInternal>::drop_kvs	node.rs	verified	Drop all keys then values in dying node with unwind DropGuard
+<btree::node::NodeRef<btree::node::marker::Dying, K, V, btree::node::marker::LeafOrInternal>::drop_kvs::DropGuard<'_, K, V> as std::ops::Drop>::drop	node.rs	verified	Unwind drop guard ensuring remaining values drop if key drop panics
+btree::node::NodeRef::<btree::node::marker::Dying, K, V, Type>::as_leaf_dying	node.rs	verified	Read raw *mut LeafNode for dying node
+<btree::node::NodeRef<btree::node::marker::Immut<'_>, K, V, Type> as std::clone::Clone>::clone	node.rs	verified	Clone Immut NodeRef
+btree::node::NodeRef::<btree::node::marker::Immut<'_>, K, V, Type>::into_leaf	node.rs	verified	Shared borrow of LeafNode
+btree::node::NodeRef::<btree::node::marker::Immut<'_>, K, V, Type>::keys	node.rs	verified	Shared slice of initialized keys
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>::as_internal_mut	node.rs	verified	Mutable borrow of InternalNode
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>::correct_all_childrens_parent_links	node.rs	verified	Update parent links for all children of internal node
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>::correct_childrens_parent_links	node.rs	verified	Update parent links for range of children
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>::edge_area_mut	node.rs	verified	Mutable slice of MaybeUninit edge slots
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Internal>::push	node.rs	verified	Append KV + child edge to internal node
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::LeafOrInternal>::cast_to_internal_unchecked	node.rs	verified	Unchecked cast of LeafOrInternal NodeRef to Internal
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::LeafOrInternal>::cast_to_leaf_unchecked	node.rs	verified	Unchecked cast of LeafOrInternal NodeRef to Leaf
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::LeafOrInternal>::choose_parent_kv	node.rs	verified	Choose left or right parent KV for balancing
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::LeafOrInternal>::set_parent_link	node.rs	verified	Write parent pointer and parent_idx fields
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>::push	node.rs	verified	Append KV to leaf node
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, btree::node::marker::Leaf>::push_with_handle	node.rs	verified	Append KV to leaf node and return KV handle
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::as_leaf_mut	node.rs	verified	Mutable borrow of LeafNode
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::dormant	node.rs	verified	Convert Mut NodeRef to DormantMut
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::into_leaf_mut	node.rs	verified	Consume Mut NodeRef into &'a mut LeafNode
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::key_area_mut	node.rs	verified	Mutable slice of MaybeUninit key slots
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::len_mut	node.rs	verified	Mutable reference to node len field
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::reborrow_mut	node.rs	verified	Mutable NodeRef reborrow
+btree::node::NodeRef::<btree::node::marker::Mut<'_>, K, V, Type>::val_area_mut	node.rs	verified	Mutable slice of MaybeUninit val slots
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::Internal>::from_new_internal	node.rs	verified	Wrap newly allocated InternalNode into Owned NodeRef
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::Internal>::new_internal	node.rs	verified	Allocate new InternalNode wrapping child
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::Leaf>::from_new_leaf	node.rs	verified	Wrap newly allocated LeafNode into Owned NodeRef
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::Leaf>::new_leaf	node.rs	verified	Allocate new LeafNode
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>::clear_parent_link	node.rs	verified	Reset root parent pointer to None
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>::new	node.rs	verified	Allocate initial leaf root
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>::pop_internal_level	node.rs	verified	Collapse empty internal root to its sole child
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>::push_internal_level	node.rs	verified	Replace root with new internal root wrapping old root
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>::push_internal_level::{closure#0}	node.rs	verified	Closure passed to btree::mem::replace inside push_internal_level
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, Type>::borrow_mut	node.rs	verified	Borrow Owned NodeRef mutably
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, Type>::borrow_valmut	node.rs	verified	Borrow Owned NodeRef under ValMut (shared K, mut V)
+btree::node::NodeRef::<btree::node::marker::Owned, K, V, Type>::into_dying	node.rs	verified	Transition Owned NodeRef into Dying for teardown
+btree::node::NodeRef::<btree::node::marker::ValMut<'_>, K, V, Type>::into_key_val_mut_at	node.rs	verified	Produce (&K, &mut V) from ValMut node without full-node aliasing
+btree::node::slice_insert	node.rs	verified	In-place shift-right + write at index in slice
+btree::node::slice_remove	node.rs	verified	In-place read + shift-left at index in slice
+btree::node::slice_shl	node.rs	verified	Shift slice elements left by distance
+btree::node::slice_shr	node.rs	verified	Shift slice elements right by distance
+btree::node::splitpoint	node.rs	verified	Compute split index and target half for insertion
+btree::node::SplitResult::<'_, K, V, btree::node::marker::Internal>::forget_node_type	node.rs	verified	Type-erase Internal SplitResult to LeafOrInternal
+btree::node::SplitResult::<'_, K, V, btree::node::marker::Leaf>::forget_node_type	node.rs	verified	Type-erase Leaf SplitResult to LeafOrInternal

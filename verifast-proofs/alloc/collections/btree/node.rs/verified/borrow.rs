@@ -58,17 +58,22 @@ impl<'a, T> DormantMutRef<'a, T> {
     /// the lifetime of the new reference is the same as the lifetime of the
     /// original reference, but you promise to use it for a shorter period.
     pub(super) fn new(t: &'a mut T) -> (&'a mut T, Self) /*@
-        req thread_token(?thread) &*&
-            full_borrow('a, <T>.full_borrow_content(thread, t)) &*&
-            exists::<lifetime_t>(?active) &*& lifetime_inclusion(active, 'a) == true &*&
-            [?q]lifetime_token(active);
+        req thread_token(?thread) &*& t as *T as usize != 0 &*&
+            full_borrow('a, ?content) &*&
+            exists::<lifetime_t>(?active) &*& lifetime_inclusion(active, 'a) == true;
     @*//*@
-        ens thread_token(thread) &*& [q]lifetime_token(active) &*&
-            result.1.ptr.as_ptr() == t &*&
-            full_borrow(active, <T>.full_borrow_content(thread, result.0)) &*&
-            end_reborrow_token(active, 'a, <T>.full_borrow_content(thread, t));
+        ens thread_token(thread) &*&
+            result.0 == t &*& result.1.ptr.as_ptr() == t &*&
+            full_borrow(active, content) &*&
+            end_reborrow_token(active, 'a, content);
     @*//*@ on_unwind_ens false; @*//*@
         safety_proof {
+            assert [?q]lifetime_token('a);
+            open_full_borrow(q, 'a, <T>.full_borrow_content(currentThread, t));
+            open_full_borrow_content(currentThread, t);
+            points_to_limits(t);
+            close_full_borrow_content(currentThread, t);
+            close_full_borrow(<T>.full_borrow_content(currentThread, t));
             close exists('a);
             let outcome = call();
             match outcome {
@@ -83,12 +88,7 @@ impl<'a, T> DormantMutRef<'a, T> {
         }
     @*/{
         //@ open exists(active);
-        //@ reborrow(active, 'a, <T>.full_borrow_content(thread, t));
-        //@ open_full_borrow(q, active, <T>.full_borrow_content(thread, t));
-        //@ open_full_borrow_content(thread, t);
-        //@ points_to_limits(t);
-        //@ close_full_borrow_content(thread, t);
-        //@ close_full_borrow(<T>.full_borrow_content(thread, t));
+        //@ reborrow(active, 'a, content);
         let ptr = NonNull::from(t);
         // SAFETY: we hold the borrow throughout 'a via `_marker`, and we expose
         // only this reference, so it is unique.
@@ -104,13 +104,13 @@ impl<'a, T> DormantMutRef<'a, T> {
     /// all pointers and references derived from it, must not be used anymore.
     pub(super) unsafe fn awaken(self) -> &'a mut T /*@
         req thread_token(?t) &*&
-            end_reborrow_token(?previous, 'a, <T>.full_borrow_content(t, self.ptr.as_ptr())) &*&
+            end_reborrow_token(?previous, 'a, ?content) &*&
             [_]lifetime_dead_token(previous);
     @*//*@
         ens thread_token(t) &*& result == self.ptr.as_ptr() &*&
-            full_borrow('a, <T>.full_borrow_content(t, result));
+            full_borrow('a, content);
     @*//*@ on_unwind_ens false; @*/{
-        //@ end_reborrow(previous, 'a, <T>.full_borrow_content(t, self.ptr.as_ptr()));
+        //@ end_reborrow(previous, 'a, content);
         // SAFETY: our own safety conditions imply this reference is again unique.
         unsafe { &mut *self.ptr.as_ptr() }
     }
@@ -123,17 +123,17 @@ impl<'a, T> DormantMutRef<'a, T> {
     /// all pointers and references derived from it, must not be used anymore.
     pub(super) unsafe fn reborrow(&mut self) -> &'a mut T /*@
         req (*self).ptr |-> ?ptr &*& thread_token(?t) &*&
-            end_reborrow_token(?previous, 'a, <T>.full_borrow_content(t, ptr.as_ptr())) &*&
+            end_reborrow_token(?previous, 'a, ?content) &*&
             [_]lifetime_dead_token(previous) &*& exists::<lifetime_t>(?active) &*&
             lifetime_inclusion(active, 'a) == true;
     @*//*@
         ens (*self).ptr |-> ptr &*& thread_token(t) &*& result == ptr.as_ptr() &*&
-            full_borrow(active, <T>.full_borrow_content(t, result)) &*&
-            end_reborrow_token(active, 'a, <T>.full_borrow_content(t, ptr.as_ptr()));
+            full_borrow(active, content) &*&
+            end_reborrow_token(active, 'a, content);
     @*//*@ on_unwind_ens false; @*/{
         //@ open exists(active);
-        //@ end_reborrow(previous, 'a, <T>.full_borrow_content(t, ptr.as_ptr()));
-        //@ reborrow(active, 'a, <T>.full_borrow_content(t, ptr.as_ptr()));
+        //@ end_reborrow(previous, 'a, content);
+        //@ reborrow(active, 'a, content);
         // SAFETY: our own safety conditions imply this reference is again unique.
         unsafe { &mut *self.ptr.as_ptr() }
     }

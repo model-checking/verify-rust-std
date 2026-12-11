@@ -1,0 +1,11 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -2494,7 +2494,7 @@
+     //@ if edge_idx < 5 {} else if edge_idx < 6 {} else if edge_idx < 7 {} else { assert node_capacity() == 11; }
+     // Rust issue #74834 tries to explain these symmetric rules.
+     match edge_idx {
+-        0..EDGE_IDX_LEFT_OF_CENTER => (KV_IDX_CENTER - 1, LeftOrRight::Left(edge_idx)),
++        0..EDGE_IDX_LEFT_OF_CENTER => (KV_IDX_CENTER, LeftOrRight::Left(edge_idx)),
+         EDGE_IDX_LEFT_OF_CENTER => (KV_IDX_CENTER, LeftOrRight::Left(edge_idx)),
+         EDGE_IDX_RIGHT_OF_CENTER => (KV_IDX_CENTER, LeftOrRight::Right(0)),
+         _ => (KV_IDX_CENTER + 1, LeftOrRight::Right(edge_idx - (KV_IDX_CENTER + 1 + 1))),

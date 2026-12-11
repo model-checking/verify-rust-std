@@ -1,0 +1,11 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -978,7 +978,7 @@
+             alloc.deallocate(
+                 node.cast(),
+                 if height > 0 {
+-                    Layout::new::<InternalNode<K, V>>()
++                    Layout::new::<LeafNode<K, V>>()
+                 } else {
+                     Layout::new::<LeafNode<K, V>>()
+                 },

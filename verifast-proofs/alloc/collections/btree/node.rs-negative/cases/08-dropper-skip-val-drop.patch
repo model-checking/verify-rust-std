@@ -1,0 +1,10 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -3656,7 +3656,6 @@
+             @*/{
+                 // ignore-tidy-undocumented-unsafe
+                 unsafe {
+-                    self.0.assume_init_drop();
+                 }
+             }
+         }

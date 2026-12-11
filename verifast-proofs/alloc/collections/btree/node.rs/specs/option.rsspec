@@ -8,6 +8,16 @@ ens match opt {
 @*/
 //@ on_unwind_ens false;
 
+fn as_mut<'a>(self: &'a mut Option<T>) -> Option<&'a mut T>;
+//@ req *self |-> ?opt;
+/*@
+ens match opt {
+        Option::None => *self |-> Option::None &*& result == Option::None,
+        Option::Some(v) => Option_Some(self) &*& *Option_Some_0_ptr(self) |-> v &*& result == Option::Some(Option_Some_0_ptr(self))
+    };
+@*/
+//@ on_unwind_ens false;
+
 fn map<U, F>(self: Option<T>, f: F) -> Option<U>;
 //@ req thread_token(?t) &*& <Option<T>>.own(t, self) &*& <F>.own(t, f);
 //@ ens thread_token(t) &*& <Option<U>>.own(t, result);

@@ -1,0 +1,17 @@
+--- a/verified/mem.rs
++++ b/verified/mem.rs
+@@ -62,13 +62,13 @@
+     // SAFETY: v is valid for reads and we write a new value before returning.
+     //@ close exists::<std::ptr::read_mode<T>>(std::ptr::read_raw);
+     let value = unsafe { ptr::read(v) };
++    mem::forget(guard);
+     let (new_value, ret) = change(value);
+     //@ open std::ops::fn_once_outcome::<(T, R)>(post, unwind, some(_));
+     // SAFETY: new_value is T and v is valid for writes.
+     unsafe {
+         ptr::write(v, new_value);
+     }
+-    mem::forget(guard);
+     //@ open_points_to(&guard);
+     ret
+ }//~allow_dead_code

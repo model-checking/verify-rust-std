@@ -1,0 +1,11 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -5787,7 +5787,7 @@
+     //@ if 0 < gap && gap < count { close exists::<i32>(gap); }
+     // ignore-tidy-undocumented-unsafe
+     unsafe {
+-        ptr::copy(slice_ptr, slice_ptr.add(distance), slice.len() - distance);
++        ptr::copy_nonoverlapping(slice_ptr, slice_ptr.add(distance), slice.len() - distance);
+     }
+     //@ close shift_window(slice_ptr as *u8, bytes, gap, count, true, true);
+     //@ join_shift_window(slice_ptr as *u8, bytes, gap, true);

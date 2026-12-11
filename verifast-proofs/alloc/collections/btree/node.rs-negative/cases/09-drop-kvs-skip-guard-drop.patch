@@ -1,0 +1,11 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -1092,7 +1092,7 @@
+                 //@ array_join(val_storage(lp));
+                 //@ drop_append(start_idx, v_pre, cons(std::mem::MaybeUninit::uninit(), v_suf));
+                 let len = self.node.len();
+-                for i in self.idx..len {
++                for i in (self.idx + 1)..len {
+                     /*@
+                     inv thread_token(currentThread) &*&
+                         (*self).node |-> g_tag &*& (*self).idx |-> start_idx &*&

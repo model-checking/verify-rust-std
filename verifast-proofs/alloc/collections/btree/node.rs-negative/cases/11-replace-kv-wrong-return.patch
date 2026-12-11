@@ -1,0 +1,12 @@
+--- a/verified/node.rs
++++ b/verified/node.rs
+@@ -3567,7 +3567,8 @@
+     /// Replaces the key and value that the KV handle refers to.
+     pub(super) fn replace_kv(&mut self, k: K, v: V) -> (K, V) /*@ req (*self).node |-> ?cursor &*& (*self).idx |-> ?idx &*& pointer_within_limits(&(*self).node) == true &*& [?fl]((*cursor.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& idx < len &*& pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*& pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*& std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*& std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*& key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?kslots &*& val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?vslots &*& nth(idx, kslots).inner() == some(?old_k) &*& nth(idx, vslots).inner() == some(?old_v); @*//*@ ens (*self).node |-> cursor &*& (*self).idx |-> idx &*& [fl]((*cursor.node.as_ptr()).len |-> len) &*& key_storage(cursor.node.as_ptr())[..idx] |-> take(idx, kslots) &*& *((key_storage(cursor.node.as_ptr()) + idx) as *K) |-> k &*& (key_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, kslots) &*& val_storage(cursor.node.as_ptr())[..idx] |-> take(idx, vslots) &*& *((val_storage(cursor.node.as_ptr()) + idx) as *V) |-> v &*& (val_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, vslots) &*& result.0 == old_k &*& result.1 == old_v; @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+         let (key, val) = self.kv_mut();
+-        (mem::replace(key, k), mem::replace(val, v))//~allow_dead_code
++        let _ = (key, val);
++        (k, v)//~allow_dead_code
+     }//~allow_dead_code
+ }
+ 

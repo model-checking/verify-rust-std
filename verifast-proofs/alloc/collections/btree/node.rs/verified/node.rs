@@ -3085,9 +3085,10 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
             0 <= self.idx &*& self.idx <= len0 &*&
             ancestor_chain::<K, V>(currentThread, self.node.node.as_ptr(), 0, ?root_node, ?root_height) &*&
             exists::<pred()>(?ctx) &*& ctx() &*&
+            exists::<pair<pred(), pred()>>(pair(?post_ctx, ?unwind_ctx)) &*&
             std::ops::fn_once_spec::<ImplFnOnce, (SplitResult<'a, K, V, marker::LeafOrInternal>,), ()>(
                 currentThread, split_root,
-                split_root_arg_valid::<K, V, 'a>(currentThread, id, root_node, root_height, ctx),
+                split_root_arg_valid::<K, V, 'a>(currentThread, split_root_info_ctor(id, root_node, root_height, ctx, post_ctx, unwind_ctx)),
                 ?post_sr, ?unwind_sr, ?drop_sr);
     @*//*@
         ens thread_token(currentThread) &*&
@@ -3187,6 +3188,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                     post_sr(std_tuple_0_ {})
             };
     @*/{
+        //@ open exists(pair(post_ctx, unwind_ctx));
         //@ let orig_lp = self.node.node.as_ptr();
         //@ close exists::<insert_unwind_phase>(ins_u_leaf_insert);
         //@ let a_ref0 = precreate_ref(&alloc);
@@ -3234,7 +3236,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                 ctx() &*&
                 std::ops::fn_once_spec::<ImplFnOnce, (SplitResult<'a, K, V, marker::LeafOrInternal>,), ()>(
                     currentThread, cur_split_root,
-                    split_root_arg_valid::<K, V, 'a>(currentThread, id, root_node, root_height, ctx),
+                    split_root_arg_valid::<K, V, 'a>(currentThread, split_root_info_ctor(id, root_node, root_height, ctx, post_ctx, unwind_ctx)),
                     post_sr, unwind_sr, drop_sr);
             @*/
             //@ open_points_to(&split);
@@ -3265,7 +3267,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                 }
                 Err(root) => {
                     //@ open NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, root);
-                    //@ close split_root_arg_valid::<K, V, 'a>(currentThread, id, root_node, root_height, ctx)(std_tuple_1_::<SplitResult<'a, K, V, marker::LeafOrInternal>> { 0: SplitResult::<'a, K, V, marker::LeafOrInternal> { left: cur_split.left, kv: cur_split.kv, right: cur_split.right } });
+                    //@ close split_root_arg_valid::<K, V, 'a>(currentThread, split_root_info_ctor(id, root_node, root_height, ctx, post_ctx, unwind_ctx))(std_tuple_1_::<SplitResult<'a, K, V, marker::LeafOrInternal>> { 0: SplitResult::<'a, K, V, marker::LeafOrInternal> { left: cur_split.left, kv: cur_split.kv, right: cur_split.right } });
                     //@ close exists::<insert_unwind_phase>(ins_u_split_root);
                     split_root(SplitResult { left: root, ..split });
                     //@ open std::ops::fn_once_outcome::<()>(post_sr, unwind_sr, some(_));
