@@ -294,10 +294,20 @@ macro_rules! define_bignum {
             }
 
             /// Multiplies itself by `2^bits` and returns its own mutable reference.
-            pub fn mul_pow2(&mut self, bits: usize) -> &mut $name {
+            pub fn mul_pow2(&mut self, bits: usize) -> &mut $name
+            //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
+            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+            //@ safety_proof { call(); }
+            {
+                //@ open_full_borrow(q, k, <Self>.full_borrow_content(t, self));
+                //@ open <Self>.full_borrow_content(t, self)();
+                //@ Array_to_array(&(*self).base);
+                //@ assert [1]array(?P, ?N, ?vs0);
                 let digitbits = <$ty>::BITS as usize;
                 let digits = bits / digitbits;
+                //@ div_rem_nonneg(bits, digitbits);
                 let bits = bits % digitbits;
+                //@ assert 0 <= digits;
 
                 assert!(digits < $n);
                 debug_assert!(self.base[$n - digits..].iter().all(|&v| v == 0));
@@ -305,10 +315,25 @@ macro_rules! define_bignum {
 
                 // shift by `digits * digitbits` bits
                 for i in (0..self.size).rev() {
+                    /*@
+                    req iter.iter |-> ?_ &*& array(P, N, ?_);
+                    ens iter.iter |-> ?_ &*& array(P, N, ?_);
+                    @*/
+                    //@ produce_limits(i);
+                    //@ if i + digits < N { array_split(P, i + digits); open array(P + i + digits, N - i - digits, _); }
+                    //@ if digits == 0 {} else {}
                     self.base[i + digits] = self.base[i];
+                    //@ if i + digits < N { close array(P + i + digits, N - i - digits, _); array_join(P); }
                 }
                 for i in 0..digits {
+                    /*@
+                    req iter_1 |-> ?_ &*& P[..N] |-> ?_;
+                    ens iter_1 |-> ?_ &*& P[..N] |-> ?_;
+                    @*/
+                    //@ produce_limits(i_1);
+                    //@ if i_1 < N { array_split(P, i_1); open array(P + i_1, N - i_1, _); }
                     self.base[i] = 0;
+                    //@ if i_1 < N { close array(P + i_1, N - i_1, _); array_join(P); }
                 }
 
                 // shift by `bits` bits
@@ -317,18 +342,34 @@ macro_rules! define_bignum {
                     let last = sz;
                     let overflow = self.base[last - 1] >> (digitbits - bits);
                     if overflow > 0 {
+                        //@ produce_limits(last);
+                        //@ if last < N { array_split(P, last); open array(P + last, N - last, _); }
                         self.base[last] = overflow;
+                        //@ if last < N { close array(P + last, N - last, _); array_join(P); }
                         sz += 1;
                     }
                     for i in (digits + 1..last).rev() {
+                        /*@
+                        req iter_2.iter |-> ?r &*& r.start == digits + 1 &*& P[..N] |-> ?_;
+                        ens iter_2.iter |-> ?_ &*& P[..N] |-> ?_;
+                        @*/
+                        //@ produce_limits(i_2);
+                        //@ if i_2 < N { array_split(P, i_2); open array(P + i_2, N - i_2, _); }
                         self.base[i] =
                             (self.base[i] << bits) | (self.base[i - 1] >> (digitbits - bits));
+                        //@ if i_2 < N { close array(P + i_2, N - i_2, _); array_join(P); }
                     }
+                    //@ produce_limits(digits);
+                    //@ if digits < N { array_split(P, digits); open array(P + digits, N - digits, _); }
                     self.base[digits] <<= bits;
+                    //@ if digits < N { close array(P + digits, N - digits, _); array_join(P); }
                     // self.base[..digits] is zero, no need to shift
                 }
 
+                //@ array_to_Array(&(*self).base);
                 self.size = sz;
+                //@ close <Self>.full_borrow_content(t, self)();
+                //@ close_full_borrow(<Self>.full_borrow_content(t, self));
                 self
             }
 
