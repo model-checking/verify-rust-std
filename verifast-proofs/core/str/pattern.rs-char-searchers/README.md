@@ -7,11 +7,18 @@ of Challenge 21, whose proof is separate.
 
 ## Run
 
-Put the `bin` directory of the VeriFast named under "Dependencies" on the `PATH`, then `bash verify.sh`. The
-proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. On another host:
-`VFTARGET=aarch64-unknown-linux-gnu bash verify.sh`, after `rustup target add aarch64-unknown-linux-gnu` for the
-Rust toolchain that VeriFast uses. Expected: 0 errors, 2289 statements verified, no refinement errors. With debug
-assertions off (`-C debug-assertions=off`), it passes as well, with 2285 statements; `verify.sh` does not run that.
+**This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To
+build it and check everything, on Linux (x86_64) or macOS (arm64), in this folder:
+
+```
+bash build-verifast.sh ~/vf-ch20 && PATH=~/vf-ch20/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+```
+
+Expected: 0 errors, 2395 statements verified, no refinement errors. `.github/workflows/verifast-challenge-20.yml` runs
+the same two scripts. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
+
+The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
+assertions on. With `-C debug-assertions=off` added, both tools pass as well (2391 statements); CI does not run that.
 
 ## What is proved
 
@@ -64,7 +71,8 @@ these changes.
 - What happens while unwinding after a panic (`-ignore_unwind_paths`).
 - Termination, and the absence of panics.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
-- `haystack()`, the derived `Clone` and `Debug`, and the other methods of `Pattern`.
+- `haystack()`, the derived `Clone` and `Debug`, the hand-written `Debug` of `CharPredicateSearcher`, and the other
+  methods of `Pattern`.
 - The SIMD code (`simd_contains`, `small_slice_eq`), which is not compiled here.
 - `StrSearcher`, which is Challenge 21. Its four methods (`next`, `next_match`, `next_back`, `next_match_back`) are
   skipped here, and VeriFast lists them by name. The default methods of the traits rely on the promise about char
@@ -117,13 +125,12 @@ differs from `library/`.
   `verify.sh` checks that there are no others.
 - **VeriFast itself.** The VeriFast version used here has known soundness bugs. We checked this proof against each one
   known to us on 2026-12-07 and found none that it relies on. This does not rule out bugs not yet found.
-  - One is repaired in a later version of ours, and the proof passes there unchanged.
-  - One bug is that the contracts of some `str`, slice and iterator functions do not ask that the memory is still there.
-    The proof has not been changed for this. A test copy passes with stricter contracts for most of the functions that
-    it calls, but not for the two that read from the four-byte array in `CharSearcher` (`get_unchecked` with an index,
-    and indexing with a range). The copy is not a proof of the original code, and it fails the refinement check: it
-    calls a helper function in place of `as_bytes`, and in the part that belongs to `StrSearcher` it loops forever where
-    the original would panic.
+  - Many of them are repaired in this version.
+  - Older versions had a bug where the contracts of some `str` and slice functions did not ask that the memory is still
+    there. This version repairs it, and the proof was changed for it: indexing a `str` or a slice, and `get` and
+    `get_unchecked` with an index, now need permission to read the memory. The lemmas `array_open_elem` and
+    `array_close_elem` (and their `bytes_` forms) lend that permission for the call and take it back. The code is
+    unchanged.
   - The rest we checked by inspection, also of the MIR. Most need something that this code does not have: raw pointers,
     `UnsafeCell`, transmutes, function pointers, statics. Some let a proof use a reference whose memory is gone, and
     have no finished repair yet. The code has no raw pointers, and the only unsafe library functions that the verified
@@ -136,7 +143,9 @@ differs from `library/`.
 ## Flags
 
 - `-skip_specless_fns`: functions without a contract are not verified. VeriFast lists the skipped methods of
-  unsafe traits, and `verify.sh` fails if one of the six searchers is among them.
+  unsafe traits, and `verify.sh` fails if one of the six searchers is among them, except the hand-written `Debug::fmt`
+  of `CharPredicateSearcher`, which this version lists and which is not part of the challenge. It also fails unless
+  exactly 2395 statements are verified, because other functions that lose their contract are skipped without a message.
 - `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
   compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.
 - `-allow_assume`: allows the `assume(false)` above.
@@ -144,11 +153,32 @@ differs from `library/`.
 - `-C target-feature=-neon`: leaves out `simd_contains` and `small_slice_eq`, which need the `safety` crate. The
   searchers do not call them.
 
-## Dependencies
+## The changed VeriFast
 
-The proof needs changes to VeriFast that are not yet released: branch
-`integration/pattern-unsafe-trait-promises` of https://github.com/tonygair/verifast, commit
-`bce5ba5c5319dce2664406b6dce8f31c27fbe6c2`. To build it, follow that repository's `README.Linux.md` or
-`README.MacOS.md`. We ran `verify.sh` with this commit on Linux (arm64), and with slightly older commits of the same
-branch on macOS (arm64, `a5bf94d8`) and on Linux (x86_64, with `VFTARGET` as above, `64800786`). The proof is not yet
-called from `check-verifast-proofs.sh`.
+Release 26.10 cannot check this file. It stops, for example, at struct fields of type `&str`. The patch adds what is
+missing, and repairs soundness bugs that we found on the way. It has not been reviewed by VeriFast's maintainers; we
+offered the changes to them in verifast/verifast#1073. **Whoever accepts this proof also relies on the patch.**
+
+| Part of VeriFast | Lines added | What changes |
+|---|---|---|
+| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types. This proof uses the contracts listed under "Assumptions"; many of the others are for other proofs |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3405 | `str`, associated types, contracts on trait methods, loops, references into enum variants |
+| `src/refinement_checker` | 2234 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
+| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+
+- **An `unsafe` trait may promise more than its types say.** This is the change that matters most for the challenge:
+  the contracts of `Searcher::next` and the other methods promise char boundaries, as the trait's documentation does.
+- **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the
+  version that has had the most testing over the shortest one.
+- **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies
+  the patch, and stops unless the result has the expected Git tree hash. The other downloads (the Rust toolchain,
+  VeriFast's package of OCaml and Z3, and one code generator) are pinned by SHA-256 or by Git commit.
+- **Where it comes from.** The patched `src` and `bin` are those of commit
+  `b0aab2ebdda010ad7db434b79b2cfdb7a3bb3b6e` of https://github.com/tonygair/verifast (branch
+  `integration/repairs-2026-12-11-g152`), which has the history and the tests. Nothing is downloaded from there. The
+  patch is the same as that of Challenge 21.
+
+The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
+has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the
+workflow can go.
