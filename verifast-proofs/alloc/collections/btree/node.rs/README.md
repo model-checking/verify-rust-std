@@ -58,6 +58,7 @@ In addition to all 34 explicit targets, the proof verifies 76 more functions in 
 - Insertion, splitting, removal, suffix movement: `Handle::{insert, insert_fit, split, split_leaf_data, remove, replace_kv, move_suffix, consider_for_balancing, into_key_val}`
 - Balancing helpers: `BalancingContext::{can_merge, left_child_len, right_child_len, into_left_child, into_right_child, do_merge_nodes, merge_tracking_parent, merge_tracking_child}`
 - Low-level array/slice primitives: `slice_insert`, `slice_remove`, `slice_shl`, `slice_shr`, `move_to_slice`, `splitpoint`
+- Sibling `btree/borrow.rs` unsafe functions (3/3): `DormantMutRef::{awaken, reborrow, reborrow_shared}`
 
 ## How to Run
 

@@ -115,6 +115,10 @@ REQUIRED_FNS=(
   "btree::node::slice_shr"
   "btree::node::move_to_slice"
   "btree::node::splitpoint"
+  # Sibling btree/borrow.rs unsafe functions (3/3)
+  "btree::borrow::DormantMutRef::<'a, T>::awaken"
+  "btree::borrow::DormantMutRef::<'a, T>::reborrow"
+  "btree::borrow::DormantMutRef::<'a, T>::reborrow_shared"
 )
 
 # 4 & 5. Dual-mode VeriFast verification + completeness check + refinement-checker

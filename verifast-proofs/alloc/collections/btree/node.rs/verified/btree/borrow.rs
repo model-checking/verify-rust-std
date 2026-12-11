@@ -37,7 +37,14 @@ impl<'a, T> DormantMutRef<'a, T> {
     ///
     /// The reborrow must have ended, i.e., the reference returned by `new` and
     /// all pointers and references derived from it, must not be used anymore.
-    pub(super) unsafe fn awaken(self) -> &'a mut T {
+    pub(super) unsafe fn awaken(self) -> &'a mut T
+    /*@
+    req *(self.ptr.as_ptr()) |-> ?v;
+    @*/
+    /*@
+    ens *result |-> v &*& result == self.ptr.as_ptr();
+    @*/
+    {
         // SAFETY: our own safety conditions imply this reference is again unique.
         unsafe { &mut *self.ptr.as_ptr() }
     }
@@ -48,9 +55,19 @@ impl<'a, T> DormantMutRef<'a, T> {
     ///
     /// The reborrow must have ended, i.e., the reference returned by `new` and
     /// all pointers and references derived from it, must not be used anymore.
-    pub(super) unsafe fn reborrow(&mut self) -> &'a mut T {
+    pub(super) unsafe fn reborrow(&mut self) -> &'a mut T
+    /*@
+    req *self |-> ?d &*& *(d.ptr.as_ptr()) |-> ?v;
+    @*/
+    /*@
+    ens *self |-> d &*& *result |-> v &*& result == d.ptr.as_ptr();
+    @*/
+    {
+        //@ open_points_to(self);
         // SAFETY: our own safety conditions imply this reference is again unique.
-        unsafe { &mut *self.ptr.as_ptr() }
+        let r = unsafe { &mut *self.ptr.as_ptr() };
+        //@ close_points_to(self);
+        r
     }
 
     /// Borrows a new shared reference from the unique borrow initially captured.
@@ -59,9 +76,26 @@ impl<'a, T> DormantMutRef<'a, T> {
     ///
     /// The reborrow must have ended, i.e., the reference returned by `new` and
     /// all pointers and references derived from it, must not be used anymore.
-    pub(super) unsafe fn reborrow_shared(&self) -> &'a T {
+    pub(super) unsafe fn reborrow_shared(&self) -> &'a T
+    /*@
+    req [?f](*self |-> ?d) &*& [?f2](*(d.ptr.as_ptr()) |-> ?v);
+    @*/
+    /*@
+    ens [f](*self |-> d) &*& [f2 / 2](*(d.ptr.as_ptr()) |-> v) &*&
+        [f2 / 2](*result |-> v) &*& ref_initialized(result) &*&
+        ref_readonly_end_token(result, d.ptr.as_ptr(), f2 / 2);
+    @*/
+    {
+        //@ open_points_to(self);
+        //@ let p_raw = d.ptr.as_ptr();
+        //@ let r_ref = precreate_ref(p_raw);
+        //@ init_ref_readonly(r_ref, 1/2);
         // SAFETY: our own safety conditions imply this reference is again unique.
-        unsafe { &*self.ptr.as_ptr() }
+        unsafe {
+            let p = self.ptr.as_ptr();
+            //@ close_points_to(self, f);
+            &*p
+        }
     }
 }
 
