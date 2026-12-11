@@ -46,7 +46,7 @@ jobs:
   challenge-28:
     name: Verify float to decimal conversion (flt2dec)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120  # VeriFast alone takes about 53 minutes on this runner
     steps:
       - name: Checkout Repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
