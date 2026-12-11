@@ -1,0 +1,3803 @@
+//! This module contains a variety of sort implementations that are optimized for small lengths.
+
+use crate::mem::{self, ManuallyDrop, MaybeUninit};
+use crate::slice::sort::shared::FreezeMarker;
+use crate::{hint, intrinsics, ptr, slice};
+
+// It's important to differentiate between SMALL_SORT_THRESHOLD performance for
+// small slices and small-sort performance sorting small sub-slices as part of
+// the main quicksort loop. For the former, testing showed that the
+// representative benchmarks for real-world performance are cold CPU state and
+// not single-size hot benchmarks. For the latter the CPU will call them many
+// times, so hot benchmarks are fine and more realistic. And it's worth it to
+// optimize sorting small sub-slices with more sophisticated solutions than
+// insertion sort.
+
+/// Using a trait allows us to specialize on `Freeze` which in turn allows us to make safe
+/// abstractions.
+pub(crate) trait StableSmallSortTypeImpl: Sized {
+    /// For which input length <= return value of this function, is it valid to call `small_sort`.
+    fn small_sort_threshold() -> usize;
+
+    /// Sorts `v` using strategies optimized for small sizes.
+    fn small_sort<F: FnMut(&Self, &Self) -> bool>(
+        v: &mut [Self],
+        scratch: &mut [MaybeUninit<Self>],
+        is_less: &mut F,
+    );
+}
+
+impl<T> StableSmallSortTypeImpl for T {
+    #[inline(always)]
+    default fn small_sort_threshold() -> usize
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& result == 16;
+    {
+        // Optimal number of comparisons, and good perf.
+        SMALL_SORT_FALLBACK_THRESHOLD
+    }
+
+    #[inline(always)]
+    default fn small_sort<F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        _scratch: &mut [MaybeUninit<T>],
+        is_less: &mut F,
+    )
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+        array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    {
+        //@ perm_refl(vs);
+        if v.len() >= 2 {
+            insertion_sort_shift_left(v, 1, is_less);
+        }
+    }
+}
+
+impl<T: FreezeMarker> StableSmallSortTypeImpl for T {
+    #[inline(always)]
+    fn small_sort_threshold() -> usize
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& result == 32;
+    {
+        SMALL_SORT_GENERAL_THRESHOLD
+    }
+
+    #[inline(always)]
+    fn small_sort<F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        scratch: &mut [MaybeUninit<T>],
+        is_less: &mut F,
+    )
+    /*@
+    req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+        array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+        array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
+        slice_ptr_valid::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len()) == true &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        // The same elements as before, in some order. Stable quicksort relies on this: it keeps a copy of its pivot.
+        array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
+        array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    /*@
+    safety_proof {
+        leak foreach(_, own::<std::mem::MaybeUninit<T>>(_t));
+        call();
+        assert array::<std::mem::MaybeUninit<T>>(_, _, ?ms);
+        mu_all_own::<T>(_t, ms);
+    }
+    @*/
+    {
+        small_sort_general_with_scratch(v, scratch, is_less);
+    }
+}
+
+/// Using a trait allows us to specialize on `Freeze` which in turn allows us to make safe
+/// abstractions.
+pub(crate) trait UnstableSmallSortTypeImpl: Sized {
+    /// For which input length <= return value of this function, is it valid to call `small_sort`.
+    fn small_sort_threshold() -> usize;
+
+    /// Sorts `v` using strategies optimized for small sizes.
+    fn small_sort<F: FnMut(&Self, &Self) -> bool>(v: &mut [Self], is_less: &mut F);
+}
+
+impl<T> UnstableSmallSortTypeImpl for T {
+    #[inline(always)]
+    default fn small_sort_threshold() -> usize
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& result == 16;
+    {
+        SMALL_SORT_FALLBACK_THRESHOLD
+    }
+
+    #[inline(always)]
+    default fn small_sort<F>(v: &mut [T], is_less: &mut F)
+    where
+        F: FnMut(&T, &T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+        array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    {
+        small_sort_fallback(v, is_less);
+    }
+}
+
+impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
+    #[inline(always)]
+    fn small_sort_threshold() -> usize
+    //@ req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true;
+    //@ ens thread_token(t);
+    {
+        <T as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold()
+    }
+
+    #[inline(always)]
+    fn small_sort<F>(v: &mut [T], is_less: &mut F)
+    where
+        F: FnMut(&T, &T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+        array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    {
+        //@ produce_lifetime_token_static();
+        <T as UnstableSmallSortFreezeTypeImpl>::small_sort(v, is_less);
+    }
+}
+
+/// FIXME(const_trait_impl) use original ipnsort approach with choose_unstable_small_sort,
+/// as found here <https://github.com/Voultapher/sort-research-rs/blob/438fad5d0495f65d4b72aa87f0b62fc96611dff3/ipnsort/src/smallsort.rs#L83C10-L83C36>.
+pub(crate) trait UnstableSmallSortFreezeTypeImpl: Sized + FreezeMarker {
+    // Because this trait demands Freeze, VeriFast wants is_Freeze(Self) in the contract of each of its safe fns, also where no version uses it.
+    // A safe trait fn can't promise more than any safe version keeps, so nothing about the result.
+    fn small_sort_threshold() -> usize;
+    //@ req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(Self)) == true;
+    //@ ens thread_token(t);
+
+    fn small_sort<F: FnMut(&Self, &Self) -> bool>(v: &mut [Self], is_less: &mut F);
+    // `strip_pointer_metadata(v as pointer) as *Self` is `v as *Self`. In a trait, VeriFast doesn't use that Self is Sized, so the
+    // short form wouldn't match the versions' own contracts.
+    /*@
+    req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(Self)) == true &*&
+        array::<Self>(strip_pointer_metadata(v as pointer) as *Self, v.len(), ?vs) &*&
+        slice_ptr_valid::<Self>(strip_pointer_metadata(v as pointer) as *Self, v.len()) == true &*& foreach(vs, own::<Self>(t)) &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        array::<Self>(strip_pointer_metadata(v as pointer) as *Self, v.len(), ?vs1) &*& foreach(vs1, own::<Self>(t)) &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+}
+
+impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
+    #[inline(always)]
+    default fn small_sort_threshold() -> usize
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& (result == 32 || result == 16);
+    {
+        if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
+            SMALL_SORT_GENERAL_THRESHOLD
+        } else {
+            SMALL_SORT_FALLBACK_THRESHOLD
+        }
+    }
+
+    #[inline(always)]
+    default fn small_sort<F>(v: &mut [T], is_less: &mut F)
+    where
+        F: FnMut(&T, &T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+        array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        // The same elements as before, in some order.
+        array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    {
+        if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
+            small_sort_general(v, is_less);
+        } else {
+            small_sort_fallback(v, is_less);
+        }
+    }
+}
+
+/// SAFETY: Only used for run-time optimization heuristic.
+#[unsafe(rustc_allow_lifetime_dependent_specialization)]
+trait CopyMarker {}
+
+impl<T: Copy> CopyMarker for T {}
+
+impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
+    #[inline(always)]
+    fn small_sort_threshold() -> usize
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& (result == 32 || result == 16);
+    {
+        if has_efficient_in_place_swap::<T>()
+            && (size_of::<T>() * SMALL_SORT_NETWORK_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE
+        {
+            SMALL_SORT_NETWORK_THRESHOLD
+        } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
+            SMALL_SORT_GENERAL_THRESHOLD
+        } else {
+            SMALL_SORT_FALLBACK_THRESHOLD
+        }
+    }
+
+    #[inline(always)]
+    fn small_sort<F>(v: &mut [T], is_less: &mut F)
+    where
+        F: FnMut(&T, &T) -> bool,
+    /*@
+    req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+        array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+        *is_less |-> ?f0 &*& <F>.own(t, f0);
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        // The same elements as before, in some order.
+        array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
+        *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    {
+        if has_efficient_in_place_swap::<T>()
+            && (size_of::<T>() * SMALL_SORT_NETWORK_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE
+        {
+            small_sort_network(v, is_less);
+        } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
+            small_sort_general(v, is_less);
+        } else {
+            small_sort_fallback(v, is_less);
+        }
+    }
+}
+
+/// Optimal number of comparisons, and good perf.
+const SMALL_SORT_FALLBACK_THRESHOLD: usize = 16;
+
+/// From a comparison perspective 20 was ~2% more efficient for fully random input, but for
+/// wall-clock performance choosing 32 yielded better performance overall.
+///
+/// SAFETY: If you change this value, you have to adjust [`small_sort_general`] !
+const SMALL_SORT_GENERAL_THRESHOLD: usize = 32;
+
+/// [`small_sort_general`] uses [`sort8_stable`] as primitive and does a kind of ping-pong merge,
+/// where the output of the first two [`sort8_stable`] calls is stored at the end of the scratch
+/// buffer. This simplifies panic handling and avoids additional copies. This affects the required
+/// scratch buffer size.
+///
+/// SAFETY: If you change this value, you have to adjust [`small_sort_general`] !
+pub(crate) const SMALL_SORT_GENERAL_SCRATCH_LEN: usize = SMALL_SORT_GENERAL_THRESHOLD + 16;
+
+/// SAFETY: If you change this value, you have to adjust [`small_sort_network`] !
+const SMALL_SORT_NETWORK_THRESHOLD: usize = 32;
+const SMALL_SORT_NETWORK_SCRATCH_LEN: usize = SMALL_SORT_NETWORK_THRESHOLD;
+
+/// Using a stack array, could cause a stack overflow if the type `T` is very large. To be
+/// conservative we limit the usage of small-sorts that require a stack array to types that fit
+/// within this limit.
+const MAX_STACK_ARRAY_SIZE: usize = 4096;
+
+fn small_sort_fallback<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    //@ perm_refl(vs);
+    if v.len() >= 2 {
+        insertion_sort_shift_left(v, 1, is_less);
+    }
+}
+
+fn small_sort_general<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
+/*@
+req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // The same elements as before, in some order.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    let mut stack_array = MaybeUninit::<[T; SMALL_SORT_GENERAL_SCRATCH_LEN]>::uninit();
+
+    // SAFETY: The memory is backed by `stack_array`, and the operation is safe as long as the len
+    // is the same.
+    let scratch = unsafe {
+        // The original has this call inside the next one. `as_mut_ptr` asks for the whole array, and `from_raw_parts_mut`
+        // for its elements, so the proof needs a place between them. The refinement check compares the two.
+        let stack_ptr = stack_array.as_mut_ptr() as *mut MaybeUninit<T>;
+        /*@
+        {
+            std::mem::open_MaybeUninit::<[T; 48]>(&stack_array);
+            to_u8s_::<[T; 48]>(&stack_array as *[T; 48]);
+            from_u8s_::<[T; 48]>(&stack_array as *[T; 48]);
+            size_of_array_in_memory::<T, 48>(&stack_array as *[T; 48]);
+            Array__to_array_::<T, 48>(&stack_array as *[T; 48]);
+            raw_ok::<T>(&stack_array as *T, 48);
+            std::mem::array__to_array_MaybeUninit::<T>(&stack_array as *T);
+        }
+        @*/
+        slice::from_raw_parts_mut(stack_ptr, SMALL_SORT_GENERAL_SCRATCH_LEN)
+    };
+
+    small_sort_general_with_scratch(v, scratch, is_less);
+    /*@
+    {
+        end_slice_mut::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, &stack_array as *std::mem::MaybeUninit<T>, 48);
+        mu_to_raw::<T>(&stack_array as *std::mem::MaybeUninit<T>, 48);
+        array__to_u8s_::<T>(&stack_array as *T, 48);
+        from_u8s_::<[T; 48]>(&stack_array as *[T; 48]);
+        std::mem::close_MaybeUninit_::<[T; 48]>(&stack_array);
+    }
+    @*/
+}
+
+/*@
+// Splitting and joining with every length named. For a zero-sized T, all pieces of an array have the same address, so a lemma
+// that looks for "the array at p" could take the wrong piece.
+lem raw_split<T>(p: *T, n: i32, i: i32)
+    req p[..n] |-?-> _ &*& 0 <= i &*& i <= n;
+    ens p[..i] |-?-> _ &*& (p + i)[..n - i] |-?-> _;
+{
+    array__split(p, i);
+}
+
+lem raw_join<T>(p: *T, i: i32, j: i32)
+    req p[..i] |-?-> _ &*& (p + i)[..j] |-?-> _;
+    ens p[..i + j] |-?-> _;
+{
+    array__join(p);
+}
+
+lem to_raw<T>(p: *T, n: i32)
+    req array::<T>(p, n, _);
+    ens p[..n] |-?-> _;
+{
+    array_to_array_(p);
+}
+
+// Any number of zero-sized values fit at one aligned address.
+lem zst_array_<T>(p: *T, n: i32)
+    req std::mem::size_of::<T>() == 0 &*& p as usize != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(p) == true &*& 0 <= n;
+    ens p[..n] |-?-> _;
+{
+    let i = n;
+    close array_::<T>(p + i, 0, nil);
+    while 0 < i
+        inv 0 <= i &*& i <= n &*& (p + i)[..n - i] |-?-> _;
+        decreases i;
+    {
+        i = i - 1;
+        close array_::<u8>((p + i) as *u8, 0, nil);
+        from_u8s_::<T>(p + i);
+        close array_::<T>(p + i, n - i, _);
+    }
+}
+
+// A non-empty array's pointer is non-null and aligned.
+lem raw_ok<T>(p: *T, n: usize)
+    req p[..n] |-> _ &*& 1 <= n;
+    ens p[..n] |-> _ &*& p != 0 &*& p as usize != 0 &*& p as usize % std::mem::align_of::<T>() == 0;
+{
+    open array_::<T>(p, n, _);
+    points_to__limits(p);
+    to_u8s_(p);
+    from_u8s_(p);
+    close array_::<T>(p, n, _);
+}
+
+lem arr_ok<T>(p: *T, n: usize)
+    req p[..n] |-> ?xs &*& 1 <= n;
+    ens p[..n] |-> xs &*& p != 0 &*& p as usize != 0 &*& p as usize % std::mem::align_of::<T>() == 0;
+{
+    open array::<T>(p, n, xs);
+    assert *p |-> ?x;
+    points_to_limits(p);
+    to_u8s_(p);
+    from_u8s_(p);
+    close array::<T>(p, n, xs);
+}
+
+// A MaybeUninit<T> array as possibly uninitialized Ts.
+lem mu_to_raw<T>(p: *std::mem::MaybeUninit<T>, n: usize)
+    req p[..n] |-> ?ms;
+    ens (p as *T)[..n] |-> _;
+{
+    open array::<std::mem::MaybeUninit<T>>(p, n, ms);
+    if n != 0 {
+        std::mem::open_MaybeUninit(p);
+        mu_to_raw::<T>(p + 1, n - 1);
+    }
+    close array_::<T>(p as *T, n, _);
+}
+
+// Every value of type MaybeUninit<T> is valid, and owns nothing.
+lem mu_all_own<T>(t: thread_id_t, ms: list<std::mem::MaybeUninit<T>>)
+    req true;
+    ens foreach(ms, own::<std::mem::MaybeUninit<T>>(t));
+{
+    match ms {
+        nil => { close foreach(nil, own::<std::mem::MaybeUninit<T>>(t)); }
+        cons(m, ms0) => {
+            std::mem::close_MaybeUninit_own::<T>(t, m);
+            close own::<std::mem::MaybeUninit<T>>(t)(m);
+            mu_all_own::<T>(t, ms0);
+            close foreach(ms, own::<std::mem::MaybeUninit<T>>(t));
+        }
+    }
+}
+@*/
+
+fn small_sort_general_with_scratch<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
+    v: &mut [T],
+    scratch: &mut [MaybeUninit<T>],
+    is_less: &mut F,
+)
+/*@
+// `len + 16` below can overflow, but only for a slice of zero-sized Ts. Then the scratch space needs no bytes.
+req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
+    slice_ptr_valid::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len()) == true &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // The same elements as before, in some order.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
+    array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+// The scratch slice goes back with other contents, so its ownership is made anew.
+/*@
+safety_proof {
+    leak foreach(_, own::<std::mem::MaybeUninit<T>>(_t));
+    call();
+    assert array::<std::mem::MaybeUninit<T>>(_, _, ?ms);
+    mu_all_own::<T>(_t, ms);
+}
+@*/
+{
+    //@ produce_type_interp::<T>();
+    let len = v.len();
+    if len < 2 {
+        //@ perm_refl(vs);
+        //@ leak type_interp::<T>();
+        return;
+    }
+    //@ produce_limits(len);
+    //@ size_nonneg(v as *T, len);
+    //@ if 0 < std::mem::size_of::<T>() { mul_mono_l(1, std::mem::size_of::<T>(), len); } else {}
+
+    if scratch.len() < len + 16 {
+        intrinsics::abort_immediate();
+    }
+
+    let v_base = v.as_mut_ptr();
+    let len_div_2 = len / 2;
+
+    // SAFETY: See individual comments.
+    unsafe {
+        let scratch_base = scratch.as_mut_ptr() as *mut T;
+        //@ let slen = scratch.len();
+        //@ let half = len_div_2;
+        // How much scratch space there is after the first len.
+        //@ let extra = if slen < len + 16 { 16 } else { slen - len };
+        // The elements of the two halves.
+        //@ let u1 = take(half, vs);
+        //@ let u2 = drop(half, vs);
+        // Each half is opened and closed by itself, so two pieces with the same address are never open at the same time.
+        /*@
+        {
+            div_rem_nonneg(len, 2);
+            assert 1 <= half &*& 2 * half <= len &*& len <= 2 * half + 1;
+            if slen < len + 16 {
+                // Only possible if the sum has overflowed, so T is zero-sized. The chunk for scratch itself is set aside.
+                zst_array_(scratch_base, len);
+                zst_array_(scratch_base + len, 16);
+            } else {
+                mu_to_raw::<T>(scratch as *std::mem::MaybeUninit<T>, slen);
+                raw_split(scratch_base, slen, len);
+            }
+            close insert_seg::<T>(t, v_base, len, vs);
+            iseg_split(t, v_base, len, half);
+            raw_split(scratch_base, len, half);
+            raw_ok(scratch_base, half);
+        }
+        @*/
+
+        let presorted_len = if const { size_of::<T>() <= 16 } && len >= 16 {
+            /*@
+            {
+                raw_split(scratch_base + len, extra, 8);
+                raw_split(scratch_base + len + 8, extra - 8, 8);
+                raw_ok(scratch_base + len, 8);
+                raw_ok(scratch_base + len + 8, 8);
+                half_open(t, v_base, scratch_base, half, 8);
+            }
+            @*/
+            // SAFETY: scratch_base is valid and has enough space.
+            sort8_stable(v_base, scratch_base, scratch_base.add(len), is_less);
+            /*@
+            {
+                to_raw(v_base, 8);
+                half_close(t, v_base, scratch_base, half, 8, u1);
+                to_raw(scratch_base + len, 8);
+                half_open(t, v_base + half, scratch_base + half, len - half, 8);
+            }
+            @*/
+            sort8_stable(
+                v_base.add(len_div_2),
+                scratch_base.add(len_div_2),
+                scratch_base.add(len + 8),
+                is_less,
+            );
+            /*@
+            {
+                to_raw(v_base + half, 8);
+                half_close(t, v_base + half, scratch_base + half, len - half, 8, u2);
+                to_raw(scratch_base + len + 8, 8);
+                raw_join(scratch_base + len + 8, 8, extra - 16);
+                raw_join(scratch_base + len, 8, extra - 8);
+            }
+            @*/
+
+            8
+        } else if len >= 8 {
+            /*@
+            {
+                half_open(t, v_base, scratch_base, half, 4);
+                cells4_open(t, v_base);
+            }
+            @*/
+            // SAFETY: scratch_base is valid and has enough space.
+            sort4_stable(v_base, scratch_base, is_less);
+            /*@
+            {
+                cells4_close(v_base);
+                to_raw(v_base, 4);
+                assert scratch_base[..4] |-> ?ds1;
+                own4_foreach(t, ds1);
+                list4_nth(take(4, u1));
+                half_close(t, v_base, scratch_base, half, 4, u1);
+                half_open(t, v_base + half, scratch_base + half, len - half, 4);
+                cells4_open(t, v_base + half);
+            }
+            @*/
+            sort4_stable(v_base.add(len_div_2), scratch_base.add(len_div_2), is_less);
+            /*@
+            {
+                cells4_close(v_base + half);
+                to_raw(v_base + half, 4);
+                assert (scratch_base + half)[..4] |-> ?ds2;
+                own4_foreach(t, ds2);
+                list4_nth(take(4, u2));
+                half_close(t, v_base + half, scratch_base + half, len - half, 4, u2);
+            }
+            @*/
+
+            4
+        } else {
+            //@ half_open(t, v_base, scratch_base, half, 1);
+            ptr::copy_nonoverlapping(v_base, scratch_base, 1);
+            /*@
+            {
+                to_raw(v_base, 1);
+                perm_refl(take(1, u1));
+                half_close(t, v_base, scratch_base, half, 1, u1);
+                half_open(t, v_base + half, scratch_base + half, len - half, 1);
+            }
+            @*/
+            ptr::copy_nonoverlapping(v_base.add(len_div_2), scratch_base.add(len_div_2), 1);
+            /*@
+            {
+                to_raw(v_base + half, 1);
+                perm_refl(take(1, u2));
+                half_close(t, v_base + half, scratch_base + half, len - half, 1, u2);
+            }
+            @*/
+
+            1
+        };
+
+        // In the loop spec, iter_1 is the inner loop's iterator (VeriFast keeps every local's storage for the whole fn).
+        for offset in [0, len_div_2] {
+            /*@
+            req iter |-> ?it &*& iter_1 |-?-> _ &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*&
+                thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
+                match std::array::IntoIter_rest(it) {
+                    nil =>
+                        half_state::<T>(t, v_base, scratch_base, half, half, u1) &*&
+                        half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2),
+                    cons(o1, rest1) =>
+                        half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2) &*&
+                        match rest1 {
+                            nil => o1 == half &*& half_state::<T>(t, v_base, scratch_base, half, half, u1),
+                            cons(o2, rest2) => o1 == 0 &*& o2 == half &*& rest2 == nil &*&
+                                half_state::<T>(t, v_base, scratch_base, presorted_len, half, u1)
+                        }
+                };
+            ens iter |-> _ &*& iter_1 |-?-> _ &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fe &*& <F>.own(t, fe) &*&
+                half_state::<T>(t, v_base, scratch_base, half, half, u1) &*&
+                half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2);
+            @*/
+            //@ let uo = if offset == 0 { u1 } else { u2 };
+            /*@
+            {
+                let i1 = if offset == 0 { presorted_len } else { half };
+                open half_state::<T>(t, v_base, scratch_base, i1, half, u1);
+                close half_state::<T>(t, v_base, scratch_base, i1, half, u1);
+                open half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2);
+                close half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2);
+            }
+            @*/
+            // SAFETY: at this point dst is initialized with presorted_len elements.
+            // We extend this to desired_len, src is valid for desired_len elements.
+            let src = v_base.add(offset);
+            let dst = scratch_base.add(offset);
+            let desired_len = if offset == 0 { len_div_2 } else { len - len_div_2 };
+
+            for i in presorted_len..desired_len {
+                /*@
+                req iter_1 |-> ?ri &*& ri.end == desired_len &*& 1 <= ri.start &*& ri.start <= desired_len &*&
+                    thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fj &*& <F>.own(t, fj) &*&
+                    half_state::<T>(t, src, dst, ri.start, desired_len, uo);
+                ens iter_1 |-> _ &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fk &*& <F>.own(t, fk) &*&
+                    half_state::<T>(t, src, dst, desired_len, desired_len, uo);
+                @*/
+                //@ open half_state::<T>(t, src, dst, i, desired_len, uo);
+                //@ assert insert_seg::<T>(t, src + i, desired_len - i, ?rest) &*& insert_seg::<T>(t, dst, i, ?ds);
+                /*@
+                {
+                    iseg_split(t, src + i, desired_len - i, 1);
+                    open insert_seg::<T>(t, src + i, 1, take(1, rest));
+                    raw_split(dst + i, desired_len - i, 1);
+                }
+                @*/
+                ptr::copy_nonoverlapping(src.add(i), dst.add(i), 1);
+                /*@
+                {
+                    to_raw(src + i, 1);
+                    raw_join(src, i, 1);
+                    close insert_seg::<T>(t, dst + i, 1, take(1, rest));
+                    iseg_join(t, dst, i, 1);
+                    open insert_seg::<T>(t, dst, i + 1, append(ds, take(1, rest)));
+                }
+                @*/
+                insert_tail(dst, dst.add(i), is_less);
+                /*@
+                {
+                    assert foreach(?ds1, own::<T>(t));
+                    close insert_seg::<T>(t, dst, i + 1, ds1);
+                    half_step(ds, rest, ds1, uo);
+                    close half_state::<T>(t, src, dst, i + 1, desired_len, uo);
+                }
+                @*/
+            }
+        }
+        /*@
+        {
+            half_finish(t, v_base, scratch_base, half);
+            assert insert_seg::<T>(t, scratch_base, half, ?d1);
+            half_finish(t, v_base + half, scratch_base + half, len - half);
+            assert insert_seg::<T>(t, scratch_base + half, len - half, ?d2);
+            raw_join(v_base, half, len - half);
+            perm_append(d1, u1, d2, u2);
+            iseg_join(t, scratch_base, half, len - half);
+            open insert_seg::<T>(t, scratch_base, len, append(d1, d2));
+            assert scratch_base[..len] |-> ?ss;
+            open array::<T>(scratch_base, len, ss);
+            points_to_limits(scratch_base);
+            close array::<T>(scratch_base, len, ss);
+        }
+        @*/
+
+        // SAFETY: see comment in `CopyOnDrop::drop`.
+        let drop_guard = CopyOnDrop { src: scratch_base, dst: v_base, len };
+
+        // SAFETY: at this point scratch_base is fully initialized, allowing us
+        // to use it as the source of our merge back into the original array.
+        // If a panic occurs we ensure the original array is restored to a valid
+        // permutation of the input through drop_guard. This technique is similar
+        // to ping-pong merging.
+        //@ assert scratch_base[..len] |-> ?ss;
+        //@ arr_ok(scratch_base, len);
+        // The elements are lent for k, a new lifetime cut off at the end of this function (func_lft). So T outlives k.
+        //@ let k0 = begin_lifetime();
+        //@ let k = lifetime_intersection(k0, func_lft);
+        //@ lifetime_intersection_symm(k0, func_lft);
+        //@ lifetime_inclusion_trans(k, func_lft, lft_of_type::<T>());
+        //@ close_lifetime_intersection_token(1/2, k0, func_lft);
+        //@ let sp = merge_lend(k, t, scratch_base, len, ss);
+        //@ let g = open_frac_borrow(k, sref_init::<T>(sp, len), 1/4);
+        //@ open [g]sref_init::<T>(sp, len)();
+        bidirectional_merge(
+            slice::from_raw_parts(drop_guard.src, drop_guard.len),
+            drop_guard.dst,
+            is_less,
+        );
+        //@ close [g]sref_init::<T>(sp, len)();
+        //@ close_frac_borrow(g, sref_init::<T>(sp, len));
+        //@ open_lifetime_intersection_token(1/2, k0, func_lft);
+        //@ end_lifetime(k0);
+        //@ close_lifetime_intersection_dead_token(k0, func_lft);
+        //@ merge_return(k, t, scratch_base, v_base, ss);
+        //@ assert foreach(?vs1, own::<T>(t));
+        //@ perm_trans(vs1, ss, vs);
+        mem::forget(drop_guard);
+        /*@
+        {
+            to_raw(scratch_base, len);
+            if slen < len + 16 {
+                // These were made by zst_array_ and hold no bytes.
+                leak scratch_base[..len] |-?-> _ &*& (scratch_base + len)[..16] |-?-> _;
+            } else {
+                raw_join(scratch_base, len, extra);
+                std::mem::array__to_array_MaybeUninit(scratch_base);
+            }
+            leak type_interp::<T>();
+        }
+        @*/
+    }
+}
+
+struct CopyOnDrop<T> {
+    src: *const T,
+    dst: *mut T,
+    len: usize,
+}
+
+/*@
+
+// The place l, which holds v, is lent for k, and p is a shared reference to it.
+// For a Freeze T, p can read v as long as k lasts. For any other T, p can read when k has ended; the comparator may have changed the value.
+pred gap_lent<T>(k: lifetime_t, t: thread_id_t, l: *T, p: *T, v: T) =
+    if is_Freeze(typeid(T)) {
+        share_Freeze_end_token::<T>(k, t, l, v) &*& [_]frac_borrow(k, mk_points_to::<T>(p, v))
+    } else {
+        share_ref_end_token::<T>(k, t, l, p)
+    };
+
+lem gap_lend<T>(k: lifetime_t, t: thread_id_t, p: *T)
+    nonghost_callers_only
+    req type_interp::<T>() &*& ref_init_perm(p, ?l) &*& *l |-> ?v &*& <T>.own(t, v) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+        gap_lent::<T>(k, t, l, p, v);
+{
+    if is_Freeze(typeid(T)) {
+        share_Freeze_begin::<T>(k, t, l);
+        init_ref_frozen::<T>(k, t, p, v);
+    } else {
+        share_ref_begin::<T>(k, t, p);
+    }
+    close gap_lent::<T>(k, t, l, p, v);
+}
+
+// While the guard's drop reads through p.
+pred gap_reading<T>(k: lifetime_t, t: thread_id_t, l: *T, p: *T, w: T, q: real) =
+    if is_Freeze(typeid(T)) {
+        [1/2]lifetime_token(k) &*& close_frac_borrow_token(q, mk_points_to::<T>(p, w), 1/2, k) &*& share_Freeze_end_token::<T>(k, t, l, w)
+    } else {
+        q == 1/2 &*& [1/2](*l |-> w) &*& <T>.own(t, w) &*& ref_initialized(p) &*& ref_readonly_end_token(p, l, 1/2)
+    };
+
+lem gap_read_begin<T>(k: lifetime_t, t: thread_id_t, p: *T) -> real
+    nonghost_callers_only
+    req lifetime_token(k) &*& gap_lent::<T>(k, t, ?l, p, ?v);
+    ens [result](*p |-> ?w) &*& gap_reading::<T>(k, t, l, p, w, result) &*& (!is_Freeze(typeid(T)) || w == v);
+{
+    open gap_lent::<T>(k, t, l, p, v);
+    if is_Freeze(typeid(T)) {
+        let q = open_frac_borrow(k, mk_points_to::<T>(p, v), 1/2);
+        open [q]mk_points_to::<T>(p, v)();
+        close gap_reading::<T>(k, t, l, p, v, q);
+        return q;
+    } else {
+        end_lifetime(k);
+        share_ref_end::<T>(k, t, p);
+        assert [1/2](*p |-> ?w);
+        close gap_reading::<T>(k, t, l, p, w, 1/2);
+        return 1/2;
+    }
+}
+
+lem gap_read_end<T>(p: *T)
+    nonghost_callers_only
+    req gap_reading::<T>(?k, ?t, ?l, p, ?w, ?q) &*& [q](*p |-> w);
+    ens *l |-> w &*& <T>.own(t, w);
+{
+    open gap_reading::<T>(k, t, l, p, w, q);
+    if is_Freeze(typeid(T)) {
+        close [q]mk_points_to::<T>(p, w)();
+        close_frac_borrow(q, mk_points_to::<T>(p, w));
+        end_lifetime(k);
+        share_Freeze_end::<T>(k, t, l);
+    } else {
+        end_ref_readonly::<T>(p);
+    }
+}
+
+// A guard for one element: the place `l`, which holds v, is lent for k, `src` is a shared reference to it, and `dst` is the gap.
+// The guard's drop reads the element through `src` to fill the gap, ends k, and gives the place back before its variable goes out of scope.
+pred gap_ready<T>(t: thread_id_t, g: CopyOnDrop<T>, k: lifetime_t, l: *T, v: T) =
+    g.len == 1 &*& lifetime_token(k) &*& gap_lent::<T>(k, t, l, g.src, v) &*&
+    *g.dst |-> ?old;
+
+pred<T> <CopyOnDrop<T>>.own(t, g) = gap_ready::<T>(t, g, _, _, _);
+
+@*/
+
+impl<T> Drop for CopyOnDrop<T> {
+    fn drop(&mut self)
+    //@ req thread_token(?t) &*& *self |-> ?g &*& gap_ready::<T>(t, g, ?k, ?l, ?v);
+    /*@
+    ens thread_token(t) &*& (*self).src |-> g.src &*& (*self).dst |-> g.dst &*& (*self).len |-> g.len &*&
+        struct_CopyOnDrop_padding(self) &*&
+        *l |-> ?w &*& *g.dst |-> w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v);
+    @*/
+    //@ safety_proof { open <CopyOnDrop<T>>.own(_t, _v); call(); }
+    {
+        //@ open gap_ready::<T>(t, g, k, l, v);
+        //@ open_points_to(self);
+        /*@
+        {
+            points_to_limits::<T>(g.dst);
+            assert *g.dst |-> ?old;
+            close array::<T>(g.dst + 1, 0, nil);
+            close array::<T>(g.dst, 1, cons(old, nil));
+            array_to_array_::<T>(g.dst);
+        }
+        @*/
+        //@ let q = gap_read_begin::<T>(k, t, g.src);
+        //@ assert [q](*g.src |-> ?w);
+        //@ points_to_limits::<T>(g.src);
+        //@ close [q]array::<T>(g.src + 1, 0, nil);
+        //@ close [q]array::<T>(g.src, 1, cons(w, nil));
+        // SAFETY: `src` must contain `len` initialized elements, and dst must
+        // be valid to write `len` elements.
+        unsafe {
+            ptr::copy_nonoverlapping(self.src, self.dst, self.len);
+        }
+        /*@
+        {
+            open [q]array::<T>(g.src, 1, _);
+            open [q]array::<T>(g.src + 1, 0, _);
+            open array::<T>(g.dst, 1, _);
+            open array::<T>(g.dst + 1, 0, _);
+        }
+        @*/
+        //@ gap_read_end::<T>(g.src);
+    }
+}
+
+/*@
+// A shared slice for a short call, element by element (init_ref_readonly). Proved, nothing trusted.
+pred ro_slice<T>(p: *T, x: *T, n: usize) =
+    if n <= 0 { true } else { ref_readonly_end_token::<T>(p, x, 1/2) &*& ro_slice::<T>(p + 1, x + 1, n - 1) };
+
+lem ro_slice_start<T>(p: *T, x: *T, n: usize)
+    req slice_ref_init_perm::<T>(p, x, n) &*& x[..n] |-> ?vs &*& n != 0 || pointer_within_limits(p);
+    ens ro_slice::<T>(p, x, n) &*& slice_ref_initialized::<T>(p, n) &*& [1/2]array::<T>(x, n, vs) &*& [1/2]array::<T>(p, n, vs);
+{
+    open slice_ref_init_perm::<T>(p, x, n);
+    open array::<T>(x, n, vs);
+    if n > 0 {
+        init_ref_readonly::<T>(p, 1/2);
+        points_to_limits::<T>(p);
+        ro_slice_start::<T>(p + 1, x + 1, n - 1);
+    }
+    close [1/2]array::<T>(x, n, vs);
+    close [1/2]array::<T>(p, n, vs);
+    close slice_ref_initialized::<T>(p, n);
+    close ro_slice::<T>(p, x, n);
+}
+
+lem ro_slice_end<T>(p: *T, x: *T, n: usize)
+    req ro_slice::<T>(p, x, n) &*& slice_ref_initialized::<T>(p, n) &*& [1/2]array::<T>(x, n, ?vs) &*& [1/2]array::<T>(p, n, vs);
+    ens x[..n] |-> vs;
+{
+    open ro_slice::<T>(p, x, n);
+    open slice_ref_initialized::<T>(p, n);
+    open [1/2]array::<T>(x, n, vs);
+    open [1/2]array::<T>(p, n, vs);
+    if n > 0 {
+        end_ref_readonly::<T>(p);
+        ro_slice_end::<T>(p + 1, x + 1, n - 1);
+    }
+    close array::<T>(x, n, vs);
+}
+
+// small_sort_network's loop. While `region` is in use, its elements are at its own pointer rp, not at v_base (p).
+// `second`: region is the second half of v. The token gives the elements back to p or p + half.
+// vs: the elements of v at the start. Each half keeps its own.
+pred net_regions<T>(t: thread_id_t, p: *T, len: usize, half: usize, no_merge: bool, rp: *T, rlen: usize, vs: list<T>) =
+    if no_merge {
+        rlen == len &*& net_seg::<T>(t, rp, rlen, vs) &*& slice_mut_ends::<T>(rp, p, rlen)
+    } else {
+        exists::<bool>(?second) &*&
+        if second {
+            rlen == len - half &*& net_seg::<T>(t, p, half, take(half, vs)) &*&
+            net_seg::<T>(t, rp, rlen, drop(half, vs)) &*& slice_mut_ends::<T>(rp, p + half, rlen)
+        } else {
+            rlen == half &*& net_seg::<T>(t, rp, rlen, take(half, vs)) &*& slice_mut_ends::<T>(rp, p, rlen) &*&
+            net_seg::<T>(t, p + half, len - half, drop(half, vs))
+        }
+    };
+@*/
+
+fn small_sort_network<T, F>(v: &mut [T], is_less: &mut F)
+where
+    T: FreezeMarker,
+    F: FnMut(&T, &T) -> bool,
+/*@
+req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // The same elements as before, in some order.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    // This implementation is tuned to be efficient for integer types.
+
+    let len = v.len();
+    if len < 2 {
+        //@ perm_refl(vs);
+        return;
+    }
+
+    if len > SMALL_SORT_NETWORK_SCRATCH_LEN {
+        intrinsics::abort_immediate();
+    }
+
+    let mut stack_array = MaybeUninit::<[T; SMALL_SORT_NETWORK_SCRATCH_LEN]>::uninit();
+
+    let len_div_2 = len / 2;
+    let no_merge = len < 18;
+
+    let v_base = v.as_mut_ptr();
+    let initial_region_len = if no_merge { len } else { len_div_2 };
+    //@ let half = len_div_2;
+    /*@
+    {
+        div_rem_nonneg(len, 2);
+        assert 1 <= half &*& 2 * half <= len &*& len <= 2 * half + 1;
+        close insert_seg::<T>(t, v_base, len, vs);
+        if no_merge {} else {
+            iseg_split(t, v_base, len, half);
+            net_start(t, v_base + half, len - half);
+        }
+        open insert_seg::<T>(t, v_base, initial_region_len, ?first);
+        arr_ok(v_base, initial_region_len);
+    }
+    @*/
+    // SAFETY: Both possible values of `initial_region_len` are in-bounds.
+    let mut region = unsafe { slice::from_raw_parts_mut(v_base, initial_region_len) };
+    /*@
+    {
+        close insert_seg::<T>(t, region as *T, initial_region_len, _);
+        net_start(t, region as *T, initial_region_len);
+        if no_merge {} else { close exists::<bool>(false); }
+        close net_regions::<T>(t, v_base, len, half, no_merge, region as *T, region.len(), vs);
+    }
+    @*/
+
+    // Avoid compiler unrolling, we *really* don't want that to happen here for binary-size reasons.
+    loop {
+        /*@
+        inv lifetime_token(func_lft) &*& thread_token(t) &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*& stack_array |-> ?sm &*&
+            net_regions::<T>(t, v_base, len, half, no_merge, region as *T, region.len(), vs);
+        @*/
+        //@ let rp = region as *T;
+        //@ let rlen = region.len();
+        //@ open net_regions::<T>(t, v_base, len, half, no_merge, rp, rlen, vs);
+        //@ if no_merge {} else { open exists::<bool>(?second); if second {} else {} }
+        //@ assert slice_mut_ends::<T>(rp, ?from, rlen);
+        // The region's elements: us at the start, and r0 now.
+        //@ open net_seg::<T>(t, rp, rlen, ?us);
+        //@ open insert_seg::<T>(t, rp, rlen, ?r0);
+        /*@
+        {
+            assert 1 <= rlen;
+            arr_ok(rp, rlen);
+            assert slice_ptr_valid::<T>(rp, rlen) == true;
+        }
+        @*/
+        let presorted_len = if region.len() >= 13 {
+            sort13_optimal(region, is_less);
+            //@ assert rp[..rlen] |-> ?r13;
+            //@ perm_trans(r13, r0, us);
+            13
+        } else if region.len() >= 9 {
+            sort9_optimal(region, is_less);
+            //@ assert rp[..rlen] |-> ?r9;
+            //@ perm_trans(r9, r0, us);
+            9
+        } else {
+            1
+        };
+
+        //@ assert rp[..rlen] |-> ?r1;
+        insertion_sort_shift_left(region, presorted_len, is_less);
+        //@ assert rp[..rlen] |-> ?r2;
+        //@ perm_trans(r2, r1, us);
+
+        if no_merge {
+            //@ end_slice_mut::<T>(rp, v_base, rlen);
+            return;
+        }
+
+        //@ let shp = precreate_slice_ref::<T>(rp, rlen);
+        //@ ro_slice_start::<T>(shp, rp, rlen);
+        if region.as_ptr() != v_base {
+            //@ ro_slice_end::<T>(shp, rp, rlen);
+            //@ end_slice_mut::<T>(rp, from, rlen);
+            //@ close insert_seg::<T>(t, from, rlen, r2);
+            //@ close net_seg::<T>(t, from, rlen, us);
+            break;
+        }
+        //@ ro_slice_end::<T>(shp, rp, rlen);
+        // Also in a third round, which happens only for types of size zero: the old region ends before the new one is made.
+        //@ end_slice_mut::<T>(rp, from, rlen);
+        //@ close insert_seg::<T>(t, from, rlen, r2);
+        //@ close net_seg::<T>(t, from, rlen, us);
+
+        //@ open net_seg::<T>(t, v_base + half, len - half, drop(half, vs));
+        //@ open insert_seg::<T>(t, v_base + half, len - half, ?r3);
+        //@ arr_ok(v_base + half, len - half);
+        // SAFETY: The right side of `v` based on `len_div_2` is guaranteed in-bounds.
+        unsafe { region = slice::from_raw_parts_mut(v_base.add(len_div_2), len - len_div_2) };
+        /*@
+        {
+            close insert_seg::<T>(t, region as *T, len - half, r3);
+            close net_seg::<T>(t, region as *T, len - half, drop(half, vs));
+            close exists::<bool>(true);
+            close net_regions::<T>(t, v_base, len, half, no_merge, region as *T, region.len(), vs);
+        }
+        @*/
+    }
+    /*@
+    {
+        net_join(t, v_base, half, len - half, take(half, vs), drop(half, vs));
+        take_drop_join(half, vs);
+        open net_seg::<T>(t, v_base, len, vs);
+        open insert_seg::<T>(t, v_base, len, _);
+        arr_ok(v_base, len);
+        produce_type_interp::<T>();
+    }
+    @*/
+
+    // SAFETY: We checked that T is Freeze and thus observation safe.
+    // Should is_less panic v was not modified in parity_merge and retains it's original input.
+    // scratch and v must not alias and scratch has v.len() space.
+    unsafe {
+        let scratch_base = stack_array.as_mut_ptr() as *mut T;
+        /*@
+        {
+            std::mem::open_MaybeUninit::<[T; 32]>(&stack_array);
+            to_u8s_::<[T; 32]>(&stack_array as *[T; 32]);
+            from_u8s_::<[T; 32]>(&stack_array as *[T; 32]);
+            size_of_array_in_memory::<T, 32>(&stack_array as *[T; 32]);
+            Array__to_array_::<T, 32>(&stack_array as *[T; 32]);
+            array__split(&stack_array as *T, len);
+        }
+        @*/
+        // The original has this call inside the next one. `from_raw_parts_mut` asks for the full permission, and the `&[T]` made
+        // from it for frozen elements, so the proof needs a place between them. The refinement check compares the two.
+        let v_slice = slice::from_raw_parts_mut(v_base, len);
+        //@ let vp = v_slice as *T;
+        //@ assert vp[..len] |-> ?mv;
+        // The elements are lent for k, a new lifetime cut off at the end of this function (func_lft). So T outlives k.
+        //@ let k0 = begin_lifetime();
+        //@ let k = lifetime_intersection(k0, func_lft);
+        //@ lifetime_intersection_symm(k0, func_lft);
+        //@ lifetime_inclusion_trans(k, func_lft, lft_of_type::<T>());
+        //@ close_lifetime_intersection_token(1/2, k0, func_lft);
+        //@ let sp = merge_lend(k, t, vp, len, mv);
+        //@ let g = open_frac_borrow(k, sref_init::<T>(sp, len), 1/4);
+        //@ open [g]sref_init::<T>(sp, len)();
+        bidirectional_merge(v_slice, scratch_base, is_less);
+        //@ close [g]sref_init::<T>(sp, len)();
+        //@ close_frac_borrow(g, sref_init::<T>(sp, len));
+        //@ open_lifetime_intersection_token(1/2, k0, func_lft);
+        //@ end_lifetime(k0);
+        //@ close_lifetime_intersection_dead_token(k0, func_lft);
+        //@ merge_return(k, t, vp, scratch_base, mv);
+        //@ assert foreach(?vs1, own::<T>(t));
+        //@ perm_trans(vs1, mv, vs);
+        // The next line writes through v_base, so v_slice has to end here.
+        //@ end_slice_mut::<T>(vp, v_base, len);
+        //@ array_to_array_(v_base);
+        ptr::copy_nonoverlapping(scratch_base, v_base, len);
+        /*@
+        {
+            leak type_interp::<T>();
+            array_to_array_(scratch_base);
+            array__join(scratch_base);
+            array__to_u8s_::<T>(&stack_array as *T, 32);
+            from_u8s_::<[T; 32]>(&stack_array as *[T; 32]);
+            std::mem::close_MaybeUninit_::<[T; 32]>(&stack_array);
+        }
+        @*/
+    }
+}
+
+/// Swap two values in the slice pointed to by `v_base` at the position `a_pos` and `b_pos` if the
+/// value at position `b_pos` is less than the one at position `a_pos`.
+///
+/// Purposefully not marked `#[inline]`, despite us wanting it to be inlined for integers like
+/// types. `is_less` could be a huge function and we want to give the compiler an option to
+/// not inline this function. For the same reasons that this function is very perf critical
+/// it should be in the same module as the functions that use it.
+unsafe fn swap_if_less<T, F>(v_base: *mut T, a_pos: usize, b_pos: usize, is_less: &mut F)
+where
+    F: FnMut(&T, &T) -> bool,
+/*@
+req thread_token(?t) &*& type_interp::<T>() &*& a_pos != b_pos &*&
+    pointer_within_limits(v_base + a_pos) == true &*& pointer_within_limits(v_base + b_pos) == true &*&
+    *(v_base + a_pos) |-> ?va &*& *(v_base + b_pos) |-> ?vb &*&
+    <T>.own(t, va) &*& <T>.own(t, vb) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*& type_interp::<T>() &*&
+    *(v_base + a_pos) |-> ?va1 &*& *(v_base + b_pos) |-> ?vb1 &*&
+    <T>.own(t, va1) &*& <T>.own(t, vb1) &*&
+    // A comparator can change a T with interior mutability. For a Freeze T, the two have changed places, or not.
+    (!is_Freeze(typeid(T)) || va1 == va && vb1 == vb || va1 == vb && vb1 == va) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    // SAFETY: the caller must guarantee that `a_pos` and `b_pos` each added to `v_base` yield valid
+    // pointers into `v_base`, and are properly aligned, and part of the same allocation.
+    unsafe {
+        let v_a = v_base.add(a_pos);
+        let v_b = v_base.add(b_pos);
+
+        // PANIC SAFETY: if is_less panics, no scratch memory was created and the slice should still be
+        // in a well defined state, without duplicates.
+
+        // Important to only swap if it is more and not if it is equal. is_less should return false for
+        // equal, so we don't swap.
+        //@ if is_Freeze(typeid(T)) {} else {}
+        //@ let k = begin_lifetime();
+        //@ cell_share::<T>(k, t, v_b);
+        //@ cell_share::<T>(k, t, v_a);
+        let should_swap;
+        {
+            //@ let_lft 'a = k;
+            //@ let rb = precreate_ref(v_b);
+            //@ init_ref_share::<T>(k, t, rb);
+            //@ let ra = precreate_ref(v_a);
+            //@ init_ref_share::<T>(k, t, ra);
+            //@ let fb = open_frac_borrow(k, ref_initialized_(rb), 1/4);
+            //@ open [fb]ref_initialized_::<T>(rb)();
+            //@ let fa = open_frac_borrow(k, ref_initialized_(ra), 1/4);
+            //@ open [fa]ref_initialized_::<T>(ra)();
+            //@ close_ref_own::<'a, T>(rb);
+            //@ close_ref_own::<'a, T>(ra);
+            //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rb, 1: ra });
+            should_swap = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*v_b, &*v_a);
+            //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
+            //@ close [fb]ref_initialized_::<T>(rb)();
+            //@ close_frac_borrow(fb, ref_initialized_(rb));
+            //@ close [fa]ref_initialized_::<T>(ra)();
+            //@ close_frac_borrow(fa, ref_initialized_(ra));
+        }
+        //@ end_lifetime(k);
+        //@ cell_unshare::<T>(k, t, v_b);
+        //@ cell_unshare::<T>(k, t, v_a);
+
+        // This is a branchless version of swap if.
+        // The equivalent code with a branch would be:
+        //
+        // if should_swap {
+        //     ptr::swap(v_a, v_b, 1);
+        // }
+
+        // The goal is to generate cmov instructions here.
+        /*@
+        {
+            close raw_ptr_own::<T>()(t, v_b);
+            close raw_ptr_own::<T>()(t, v_a);
+        }
+        @*/
+        let v_a_swap = hint::select_unpredictable(should_swap, v_b, v_a);
+        /*@
+        {
+            close raw_ptr_own::<T>()(t, v_a);
+            close raw_ptr_own::<T>()(t, v_b);
+        }
+        @*/
+        let v_b_swap = hint::select_unpredictable(should_swap, v_a, v_b);
+        /*@
+        {
+            leak raw_ptr_own::<T>()(t, v_a_swap);
+            leak raw_ptr_own::<T>()(t, v_b_swap);
+            if should_swap {} else {}
+        }
+        @*/
+
+        let /*@~mut@*/ v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
+        /*@
+        {
+            if should_swap {
+                to_u8s_(v_b);
+                to_u8s_(v_a);
+                close exists::<option<isize>>(none);
+            } else {
+                to_u8s_(v_a);
+                close exists::<option<isize>>(some(0));
+            }
+        }
+        @*/
+        ptr::copy(v_a_swap, v_a, 1);
+        /*@
+        {
+            if should_swap {
+                from_u8s_(v_b);
+                from_u8s_(v_a);
+            } else {
+                from_u8s_(v_a);
+            }
+        }
+        @*/
+        //@ let tmp_p = precreate_ref(&v_b_swap_tmp as *T);
+        //@ init_ref_readonly(tmp_p, 1/2);
+        /*@
+        {
+            points_to_limits::<T>(v_b);
+            close array_::<T>(v_b + 1, 0, nil);
+            close array_::<T>(v_b, 1, _);
+            points_to_limits::<T>(tmp_p);
+            close [1/2]array::<T>(tmp_p + 1, 0, nil);
+        }
+        @*/
+        ptr::copy_nonoverlapping(&*v_b_swap_tmp, v_b, 1);
+        //@ end_ref_readonly(tmp_p);
+        //@ open array::<T>(v_b, 1, _);
+        //@ open array::<T>(v_b + 1, 0, _);
+    }
+}
+
+
+/// Sorts the first 9 elements of `v` with a fast fixed function.
+///
+/// Should `is_less` generate substantial amounts of code the compiler can choose to not inline
+/// `swap_if_less`. If the code of a sort impl changes so as to call this function in multiple
+/// places, `#[inline(never)]` is recommended to keep binary-size in check. The current design of
+/// `small_sort_network` makes sure to only call this once.
+fn sort9_optimal<T, F>(v: &mut [T], is_less: &mut F)
+where
+    F: FnMut(&T, &T) -> bool,
+/*@
+req thread_token(?t) &*& t == currentThread &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    //@ produce_type_interp::<T>();
+    if v.len() < 9 {
+        intrinsics::abort_immediate();
+    }
+
+    let v_base = v.as_mut_ptr();
+    /*@
+    {
+        close insert_seg::<T>(t, v_base, v.len(), vs);
+        net_start(t, v_base, v.len());
+    }
+    @*/
+
+    // Optimal sorting network see:
+    // https://bertdobbelaere.github.io/sorting_networks.html.
+
+    // SAFETY: We checked the len.
+    unsafe {
+        //@ net_open2(t, v_base, 0, 3);
+        swap_if_less(v_base, 0, 3, is_less);
+        //@ net_close2(t, v_base, 0, 3);
+        //@ net_open2(t, v_base, 1, 7);
+        swap_if_less(v_base, 1, 7, is_less);
+        //@ net_close2(t, v_base, 1, 7);
+        //@ net_open2(t, v_base, 2, 5);
+        swap_if_less(v_base, 2, 5, is_less);
+        //@ net_close2(t, v_base, 2, 5);
+        //@ net_open2(t, v_base, 4, 8);
+        swap_if_less(v_base, 4, 8, is_less);
+        //@ net_close2(t, v_base, 4, 8);
+        //@ net_open2(t, v_base, 0, 7);
+        swap_if_less(v_base, 0, 7, is_less);
+        //@ net_close2(t, v_base, 0, 7);
+        //@ net_open2(t, v_base, 2, 4);
+        swap_if_less(v_base, 2, 4, is_less);
+        //@ net_close2(t, v_base, 2, 4);
+        //@ net_open2(t, v_base, 3, 8);
+        swap_if_less(v_base, 3, 8, is_less);
+        //@ net_close2(t, v_base, 3, 8);
+        //@ net_open2(t, v_base, 5, 6);
+        swap_if_less(v_base, 5, 6, is_less);
+        //@ net_close2(t, v_base, 5, 6);
+        //@ net_open2(t, v_base, 0, 2);
+        swap_if_less(v_base, 0, 2, is_less);
+        //@ net_close2(t, v_base, 0, 2);
+        //@ net_open2(t, v_base, 1, 3);
+        swap_if_less(v_base, 1, 3, is_less);
+        //@ net_close2(t, v_base, 1, 3);
+        //@ net_open2(t, v_base, 4, 5);
+        swap_if_less(v_base, 4, 5, is_less);
+        //@ net_close2(t, v_base, 4, 5);
+        //@ net_open2(t, v_base, 7, 8);
+        swap_if_less(v_base, 7, 8, is_less);
+        //@ net_close2(t, v_base, 7, 8);
+        //@ net_open2(t, v_base, 1, 4);
+        swap_if_less(v_base, 1, 4, is_less);
+        //@ net_close2(t, v_base, 1, 4);
+        //@ net_open2(t, v_base, 3, 6);
+        swap_if_less(v_base, 3, 6, is_less);
+        //@ net_close2(t, v_base, 3, 6);
+        //@ net_open2(t, v_base, 5, 7);
+        swap_if_less(v_base, 5, 7, is_less);
+        //@ net_close2(t, v_base, 5, 7);
+        //@ net_open2(t, v_base, 0, 1);
+        swap_if_less(v_base, 0, 1, is_less);
+        //@ net_close2(t, v_base, 0, 1);
+        //@ net_open2(t, v_base, 2, 4);
+        swap_if_less(v_base, 2, 4, is_less);
+        //@ net_close2(t, v_base, 2, 4);
+        //@ net_open2(t, v_base, 3, 5);
+        swap_if_less(v_base, 3, 5, is_less);
+        //@ net_close2(t, v_base, 3, 5);
+        //@ net_open2(t, v_base, 6, 8);
+        swap_if_less(v_base, 6, 8, is_less);
+        //@ net_close2(t, v_base, 6, 8);
+        //@ net_open2(t, v_base, 2, 3);
+        swap_if_less(v_base, 2, 3, is_less);
+        //@ net_close2(t, v_base, 2, 3);
+        //@ net_open2(t, v_base, 4, 5);
+        swap_if_less(v_base, 4, 5, is_less);
+        //@ net_close2(t, v_base, 4, 5);
+        //@ net_open2(t, v_base, 6, 7);
+        swap_if_less(v_base, 6, 7, is_less);
+        //@ net_close2(t, v_base, 6, 7);
+        //@ net_open2(t, v_base, 1, 2);
+        swap_if_less(v_base, 1, 2, is_less);
+        //@ net_close2(t, v_base, 1, 2);
+        //@ net_open2(t, v_base, 3, 4);
+        swap_if_less(v_base, 3, 4, is_less);
+        //@ net_close2(t, v_base, 3, 4);
+        //@ net_open2(t, v_base, 5, 6);
+        swap_if_less(v_base, 5, 6, is_less);
+        //@ net_close2(t, v_base, 5, 6);
+    }
+    /*@
+    {
+        open net_seg::<T>(t, v_base, v.len(), vs);
+        open insert_seg::<T>(t, v_base, v.len(), _);
+        leak type_interp::<T>();
+    }
+    @*/
+}
+
+/// Sorts the first 13 elements of `v` with a fast fixed function.
+///
+/// Should `is_less` generate substantial amounts of code the compiler can choose to not inline
+/// `swap_if_less`. If the code of a sort impl changes so as to call this function in multiple
+/// places, `#[inline(never)]` is recommended to keep binary-size in check. The current design of
+/// `small_sort_network` makes sure to only call this once.
+fn sort13_optimal<T, F>(v: &mut [T], is_less: &mut F)
+where
+    F: FnMut(&T, &T) -> bool,
+/*@
+req thread_token(?t) &*& t == currentThread &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    //@ produce_type_interp::<T>();
+    if v.len() < 13 {
+        intrinsics::abort_immediate();
+    }
+
+    let v_base = v.as_mut_ptr();
+    /*@
+    {
+        close insert_seg::<T>(t, v_base, v.len(), vs);
+        net_start(t, v_base, v.len());
+    }
+    @*/
+
+    // Optimal sorting network see:
+    // https://bertdobbelaere.github.io/sorting_networks.html.
+
+    // SAFETY: We checked the len.
+    unsafe {
+        //@ net_open2(t, v_base, 0, 12);
+        swap_if_less(v_base, 0, 12, is_less);
+        //@ net_close2(t, v_base, 0, 12);
+        //@ net_open2(t, v_base, 1, 10);
+        swap_if_less(v_base, 1, 10, is_less);
+        //@ net_close2(t, v_base, 1, 10);
+        //@ net_open2(t, v_base, 2, 9);
+        swap_if_less(v_base, 2, 9, is_less);
+        //@ net_close2(t, v_base, 2, 9);
+        //@ net_open2(t, v_base, 3, 7);
+        swap_if_less(v_base, 3, 7, is_less);
+        //@ net_close2(t, v_base, 3, 7);
+        //@ net_open2(t, v_base, 5, 11);
+        swap_if_less(v_base, 5, 11, is_less);
+        //@ net_close2(t, v_base, 5, 11);
+        //@ net_open2(t, v_base, 6, 8);
+        swap_if_less(v_base, 6, 8, is_less);
+        //@ net_close2(t, v_base, 6, 8);
+        //@ net_open2(t, v_base, 1, 6);
+        swap_if_less(v_base, 1, 6, is_less);
+        //@ net_close2(t, v_base, 1, 6);
+        //@ net_open2(t, v_base, 2, 3);
+        swap_if_less(v_base, 2, 3, is_less);
+        //@ net_close2(t, v_base, 2, 3);
+        //@ net_open2(t, v_base, 4, 11);
+        swap_if_less(v_base, 4, 11, is_less);
+        //@ net_close2(t, v_base, 4, 11);
+        //@ net_open2(t, v_base, 7, 9);
+        swap_if_less(v_base, 7, 9, is_less);
+        //@ net_close2(t, v_base, 7, 9);
+        //@ net_open2(t, v_base, 8, 10);
+        swap_if_less(v_base, 8, 10, is_less);
+        //@ net_close2(t, v_base, 8, 10);
+        //@ net_open2(t, v_base, 0, 4);
+        swap_if_less(v_base, 0, 4, is_less);
+        //@ net_close2(t, v_base, 0, 4);
+        //@ net_open2(t, v_base, 1, 2);
+        swap_if_less(v_base, 1, 2, is_less);
+        //@ net_close2(t, v_base, 1, 2);
+        //@ net_open2(t, v_base, 3, 6);
+        swap_if_less(v_base, 3, 6, is_less);
+        //@ net_close2(t, v_base, 3, 6);
+        //@ net_open2(t, v_base, 7, 8);
+        swap_if_less(v_base, 7, 8, is_less);
+        //@ net_close2(t, v_base, 7, 8);
+        //@ net_open2(t, v_base, 9, 10);
+        swap_if_less(v_base, 9, 10, is_less);
+        //@ net_close2(t, v_base, 9, 10);
+        //@ net_open2(t, v_base, 11, 12);
+        swap_if_less(v_base, 11, 12, is_less);
+        //@ net_close2(t, v_base, 11, 12);
+        //@ net_open2(t, v_base, 4, 6);
+        swap_if_less(v_base, 4, 6, is_less);
+        //@ net_close2(t, v_base, 4, 6);
+        //@ net_open2(t, v_base, 5, 9);
+        swap_if_less(v_base, 5, 9, is_less);
+        //@ net_close2(t, v_base, 5, 9);
+        //@ net_open2(t, v_base, 8, 11);
+        swap_if_less(v_base, 8, 11, is_less);
+        //@ net_close2(t, v_base, 8, 11);
+        //@ net_open2(t, v_base, 10, 12);
+        swap_if_less(v_base, 10, 12, is_less);
+        //@ net_close2(t, v_base, 10, 12);
+        //@ net_open2(t, v_base, 0, 5);
+        swap_if_less(v_base, 0, 5, is_less);
+        //@ net_close2(t, v_base, 0, 5);
+        //@ net_open2(t, v_base, 3, 8);
+        swap_if_less(v_base, 3, 8, is_less);
+        //@ net_close2(t, v_base, 3, 8);
+        //@ net_open2(t, v_base, 4, 7);
+        swap_if_less(v_base, 4, 7, is_less);
+        //@ net_close2(t, v_base, 4, 7);
+        //@ net_open2(t, v_base, 6, 11);
+        swap_if_less(v_base, 6, 11, is_less);
+        //@ net_close2(t, v_base, 6, 11);
+        //@ net_open2(t, v_base, 9, 10);
+        swap_if_less(v_base, 9, 10, is_less);
+        //@ net_close2(t, v_base, 9, 10);
+        //@ net_open2(t, v_base, 0, 1);
+        swap_if_less(v_base, 0, 1, is_less);
+        //@ net_close2(t, v_base, 0, 1);
+        //@ net_open2(t, v_base, 2, 5);
+        swap_if_less(v_base, 2, 5, is_less);
+        //@ net_close2(t, v_base, 2, 5);
+        //@ net_open2(t, v_base, 6, 9);
+        swap_if_less(v_base, 6, 9, is_less);
+        //@ net_close2(t, v_base, 6, 9);
+        //@ net_open2(t, v_base, 7, 8);
+        swap_if_less(v_base, 7, 8, is_less);
+        //@ net_close2(t, v_base, 7, 8);
+        //@ net_open2(t, v_base, 10, 11);
+        swap_if_less(v_base, 10, 11, is_less);
+        //@ net_close2(t, v_base, 10, 11);
+        //@ net_open2(t, v_base, 1, 3);
+        swap_if_less(v_base, 1, 3, is_less);
+        //@ net_close2(t, v_base, 1, 3);
+        //@ net_open2(t, v_base, 2, 4);
+        swap_if_less(v_base, 2, 4, is_less);
+        //@ net_close2(t, v_base, 2, 4);
+        //@ net_open2(t, v_base, 5, 6);
+        swap_if_less(v_base, 5, 6, is_less);
+        //@ net_close2(t, v_base, 5, 6);
+        //@ net_open2(t, v_base, 9, 10);
+        swap_if_less(v_base, 9, 10, is_less);
+        //@ net_close2(t, v_base, 9, 10);
+        //@ net_open2(t, v_base, 1, 2);
+        swap_if_less(v_base, 1, 2, is_less);
+        //@ net_close2(t, v_base, 1, 2);
+        //@ net_open2(t, v_base, 3, 4);
+        swap_if_less(v_base, 3, 4, is_less);
+        //@ net_close2(t, v_base, 3, 4);
+        //@ net_open2(t, v_base, 5, 7);
+        swap_if_less(v_base, 5, 7, is_less);
+        //@ net_close2(t, v_base, 5, 7);
+        //@ net_open2(t, v_base, 6, 8);
+        swap_if_less(v_base, 6, 8, is_less);
+        //@ net_close2(t, v_base, 6, 8);
+        //@ net_open2(t, v_base, 2, 3);
+        swap_if_less(v_base, 2, 3, is_less);
+        //@ net_close2(t, v_base, 2, 3);
+        //@ net_open2(t, v_base, 4, 5);
+        swap_if_less(v_base, 4, 5, is_less);
+        //@ net_close2(t, v_base, 4, 5);
+        //@ net_open2(t, v_base, 6, 7);
+        swap_if_less(v_base, 6, 7, is_less);
+        //@ net_close2(t, v_base, 6, 7);
+        //@ net_open2(t, v_base, 8, 9);
+        swap_if_less(v_base, 8, 9, is_less);
+        //@ net_close2(t, v_base, 8, 9);
+        //@ net_open2(t, v_base, 3, 4);
+        swap_if_less(v_base, 3, 4, is_less);
+        //@ net_close2(t, v_base, 3, 4);
+        //@ net_open2(t, v_base, 5, 6);
+        swap_if_less(v_base, 5, 6, is_less);
+        //@ net_close2(t, v_base, 5, 6);
+    }
+    /*@
+    {
+        open net_seg::<T>(t, v_base, v.len(), vs);
+        open insert_seg::<T>(t, v_base, v.len(), _);
+        leak type_interp::<T>();
+    }
+    @*/
+}
+
+/*@
+
+// `len` elements vs at `p`, each owned.
+pred insert_seg<T>(t: thread_id_t, p: *T, len: usize, vs: list<T>) = p[..len] |-> vs &*& foreach(vs, own::<T>(t));
+
+// The elements us at `p[..n]` except the one at `g` (the gap), each owned.
+pred insert_hole<T>(t: thread_id_t, p: *T, n: usize, g: *T, us: list<T>) =
+    insert_seg::<T>(t, p, ?gi, ?xs) &*& g == p + gi &*& gi < n &*& insert_seg::<T>(t, g + 1, n - gi - 1, ?ys) &*& us == append(xs, ys);
+
+lem insert_seg_empty<T>(t: thread_id_t, p: *T)
+    req pointer_within_limits(p) == true;
+    ens insert_seg::<T>(t, p, 0, nil);
+{
+    close array::<T>(p, 0, nil);
+    close foreach(nil, own::<T>(t));
+    close insert_seg::<T>(t, p, 0, nil);
+}
+
+lem insert_seg_split<T>(p: *T, k: usize)
+    req insert_seg::<T>(?t, p, ?len, ?vs) &*& 0 <= k &*& k <= len;
+    ens insert_seg::<T>(t, p, k, take(k, vs)) &*& insert_seg::<T>(t, p + k, len - k, drop(k, vs)) &*&
+        vs == append(take(k, vs), drop(k, vs));
+{
+    open insert_seg::<T>(t, p, len, vs);
+    array_split(p, k);
+    foreach_split(vs, own::<T>(t), k);
+    close insert_seg::<T>(t, p, k, take(k, vs));
+    close insert_seg::<T>(t, p + k, len - k, drop(k, vs));
+}
+
+lem insert_seg_join<T>(p: *T)
+    req insert_seg::<T>(?t, p, ?k, ?vs1) &*& insert_seg::<T>(t, p + k, ?m, ?vs2);
+    ens insert_seg::<T>(t, p, k + m, append(vs1, vs2));
+{
+    open insert_seg::<T>(t, p, k, vs1);
+    open insert_seg::<T>(t, p + k, m, vs2);
+    array_join(p);
+    foreach_append(vs1, vs2);
+    close insert_seg::<T>(t, p, k + m, append(vs1, vs2));
+}
+
+lem insert_seg_open1<T>(p: *T)
+    req insert_seg::<T>(?t, p, 1, ?vs);
+    ens *p |-> ?x &*& <T>.own(t, x) &*& pointer_within_limits(p + 1) == true &*& vs == cons(x, nil);
+{
+    open insert_seg::<T>(t, p, 1, vs);
+    open array::<T>(p, 1, vs);
+    open array::<T>(p + 1, 0, _);
+    open foreach(vs, own::<T>(t));
+    open foreach(tail(vs), own::<T>(t));
+    open own::<T>(t)(head(vs));
+}
+
+lem insert_seg_close1<T>(p: *T)
+    req *p |-> ?x &*& <T>.own(?t, x);
+    ens insert_seg::<T>(t, p, 1, cons(x, nil));
+{
+    points_to_limits::<T>(p);
+    close array::<T>(p + 1, 0, nil);
+    close array::<T>(p, 1, cons(x, nil));
+    close own::<T>(t)(x);
+    close foreach(nil, own::<T>(t));
+    close foreach(cons(x, nil), own::<T>(t));
+    close insert_seg::<T>(t, p, 1, cons(x, nil));
+}
+
+@*/
+
+/// Sorts range [begin, tail] assuming [begin, tail) is already sorted.
+///
+/// # Safety
+/// begin < tail and p must be valid and initialized for all begin <= p <= tail.
+unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, is_less: &mut F)
+/*@
+req thread_token(?t) &*& type_interp::<T>() &*& begin[..?n] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    2 <= n &*& tail == begin + (n - 1) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
+    // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+    (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    // SAFETY: see individual comments.
+    unsafe {
+        //@ if is_Freeze(typeid(T)) {} else {}
+        //@ let xs0 = take(n - 2, vs);
+        /*@
+        {
+            close insert_seg::<T>(t, begin, n, vs);
+            insert_seg_split(begin, n - 2);
+            insert_seg_split(begin + (n - 2), 1);
+            insert_seg_open1(begin + (n - 2));
+            insert_seg_open1(begin + (n - 2) + 1);
+            points_to_limits::<T>(begin + (n - 2));
+            assert tail == begin + (n - 2) + 1;
+            assert tail - 1 == begin + (n - 2);
+        }
+        @*/
+        // SAFETY: in-bounds as tail > begin.
+        let mut sift = tail.sub(1);
+        //@ assert *sift |-> ?y0 &*& *tail |-> ?z0;
+        // us: all elements but the last, z0.
+        //@ let us = append(xs0, cons(y0, nil));
+        //@ append_assoc(xs0, cons(y0, nil), cons(z0, nil));
+        //@ assert vs == append(us, cons(z0, nil));
+        //@ let k0 = begin_lifetime();
+        //@ cell_share::<T>(k0, t, tail);
+        //@ cell_share::<T>(k0, t, sift);
+        let c0;
+        {
+            //@ let_lft 'a = k0;
+            //@ let rt = precreate_ref(tail);
+            //@ init_ref_share::<T>(k0, t, rt);
+            //@ let rs = precreate_ref(sift);
+            //@ init_ref_share::<T>(k0, t, rs);
+            //@ let ft = open_frac_borrow(k0, ref_initialized_(rt), 1/4);
+            //@ open [ft]ref_initialized_::<T>(rt)();
+            //@ let fs = open_frac_borrow(k0, ref_initialized_(rs), 1/4);
+            //@ open [fs]ref_initialized_::<T>(rs)();
+            //@ close_ref_own::<'a, T>(rt);
+            //@ close_ref_own::<'a, T>(rs);
+            //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rt, 1: rs });
+            c0 = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*tail, &*sift);
+            //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
+            //@ close [ft]ref_initialized_::<T>(rt)();
+            //@ close_frac_borrow(ft, ref_initialized_(rt));
+            //@ close [fs]ref_initialized_::<T>(rs)();
+            //@ close_frac_borrow(fs, ref_initialized_(rs));
+        }
+        //@ end_lifetime(k0);
+        //@ cell_unshare::<T>(k0, t, tail);
+        //@ cell_unshare::<T>(k0, t, sift);
+        //@ assert *tail |-> ?z;
+        if !c0 {
+            /*@
+            {
+                insert_seg_close1(tail);
+                insert_seg_close1(sift);
+                insert_seg_join(sift);
+                insert_seg_join(begin);
+                open insert_seg::<T>(t, begin, n, _);
+                perm_refl(vs);
+            }
+            @*/
+            return;
+        }
+
+        // SAFETY: after this read tail is never read from again, as we only ever
+        // read from sift, sift < tail and we only ever decrease sift. Thus this is
+        // effectively a move, not a copy. Should a panic occur, or we have found
+        // the correct insertion position, gap_guard ensures the element is moved
+        // back into the array.
+        let /*@~mut@*/ tmp = ManuallyDrop::new(tail.read());
+        // tmp is lent for the whole loop. `src` is a shared reference to it, which the guard's drop may still read through when the lending has ended.
+        //@ let k = begin_lifetime();
+        //@ let src = precreate_ref(&tmp as *T);
+        //@ gap_lend::<T>(k, t, src);
+        //@ let f0_ = open_frac_borrow(k, ref_initialized_(src), 1/4);
+        //@ open [f0_]ref_initialized_::<T>(src)();
+        let mut gap_guard = CopyOnDrop { src: &*tmp, dst: tail, len: 1 };
+        //@ close [f0_]ref_initialized_::<T>(src)();
+        //@ close_frac_borrow(f0_, ref_initialized_(src));
+        //@ insert_seg_empty::<T>(t, tail + 1);
+
+        loop {
+            /*@
+            inv thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
+                insert_seg::<T>(t, begin, ?s, ?xs) &*& sift == begin + s &*& 0 <= s &*& s + 2 <= n &*&
+                *sift |-> ?x &*& <T>.own(t, x) &*& *(sift + 1) |-> ?gv &*&
+                insert_seg::<T>(t, sift + 2, n - s - 2, ?ys) &*&
+                (!is_Freeze(typeid(T)) || append(xs, cons(x, ys)) == us) &*&
+                lifetime_token(k) &*& [_](<T>.share)(k, t, &tmp as *T) &*& gap_lent::<T>(k, t, &tmp as *T, src, z) &*&
+                gap_guard.src |-> src &*& gap_guard.dst |-> sift + 1 &*& gap_guard.len |-> 1;
+            @*/
+            // SAFETY: we move sift into the gap (which is valid), and point the
+            // gap guard destination at sift, ensuring that if a panic occurs the
+            // gap is once again filled.
+            /*@
+            {
+                points_to_limits::<T>(sift + 1);
+                close array::<T>(sift + 1 + 1, 0, nil);
+                close array::<T>(sift + 1, 1, cons(gv, nil));
+                array_to_array_::<T>(sift + 1);
+                points_to_limits::<T>(sift);
+                close array::<T>(sift + 1, 0, nil);
+                close array::<T>(sift, 1, cons(x, nil));
+            }
+            @*/
+            ptr::copy_nonoverlapping(sift, gap_guard.dst, 1);
+            /*@
+            {
+                open array::<T>(sift, 1, _);
+                open array::<T>(sift + 1, 0, _);
+                open array::<T>(sift + 1, 1, _);
+                open array::<T>(sift + 1 + 1, 0, _);
+            }
+            @*/
+            gap_guard.dst = sift;
+
+            if sift == begin {
+                /*@
+                {
+                    insert_seg_close1(sift + 1);
+                    insert_seg_join(sift + 1);
+                    close insert_hole::<T>(t, begin, n, sift, append(xs, cons(x, ys)));
+                }
+                @*/
+                break;
+            }
+
+            /*@
+            {
+                insert_seg_close1(sift + 1);
+                insert_seg_join(sift + 1);
+                insert_seg_split(begin, s - 1);
+                insert_seg_open1(begin + (s - 1));
+                points_to_limits::<T>(begin + (s - 1));
+                assert sift - 1 == begin + (s - 1);
+                append_assoc(take(s - 1, xs), drop(s - 1, xs), cons(x, ys));
+            }
+            @*/
+            // SAFETY: we checked that sift != begin, thus this is in-bounds.
+            sift = sift.sub(1);
+            //@ let k1 = begin_lifetime();
+            //@ cell_share::<T>(k1, t, sift);
+            let c1;
+            {
+                //@ let_lft 'b = k;
+                {
+                //@ let_lft 'c = k1;
+                //@ let rt1 = precreate_ref(&tmp as *T);
+                //@ init_ref_share::<T>(k, t, rt1);
+                //@ let rs1 = precreate_ref(sift);
+                //@ init_ref_share::<T>(k1, t, rs1);
+                //@ let ft1 = open_frac_borrow(k, ref_initialized_(rt1), 1/4);
+                //@ open [ft1]ref_initialized_::<T>(rt1)();
+                //@ let fs1 = open_frac_borrow(k1, ref_initialized_(rs1), 1/4);
+                //@ open [fs1]ref_initialized_::<T>(rs1)();
+                //@ close_ref_own::<'b, T>(rt1);
+                //@ close_ref_own::<'c, T>(rs1);
+                //@ close_tuple_2_own::<&'b T, &'c T>(t, std_tuple_2_::<&'b T, &'c T> { 0: rt1, 1: rs1 });
+                c1 = is_less/*@::<F, (&'b T, &'c T), 'static>@*/(&tmp, &*sift);
+                //@ leak < <F as std::ops::FnOnce<(&'b T, &'c T)>>::Output>.own(_, _);
+                //@ close [ft1]ref_initialized_::<T>(rt1)();
+                //@ close_frac_borrow(ft1, ref_initialized_(rt1));
+                //@ close [fs1]ref_initialized_::<T>(rs1)();
+                //@ close_frac_borrow(fs1, ref_initialized_(rs1));
+                }
+            }
+            //@ end_lifetime(k1);
+            //@ cell_unshare::<T>(k1, t, sift);
+            if !c1 {
+                /*@
+                {
+                    assert *sift |-> ?x1;
+                    insert_seg_close1(sift);
+                    insert_seg_join(begin);
+                    close insert_hole::<T>(t, begin, n, sift + 1, append(append(take(s - 1, xs), cons(x1, nil)), cons(x, ys)));
+                }
+                @*/
+                break;
+            }
+        }
+        // The guard's drop, here, fills the gap and ends the lending of tmp.
+        //@ close gap_ready::<T>(t, gap_guard, k, &tmp as *T, z);
+    }
+    //@ insert_finish::<T>();
+    //@ open insert_seg::<T>(t, begin, n, _);
+}
+
+/// Sort `v` assuming `v[..offset]` is already sorted.
+pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
+    v: &mut [T],
+    offset: usize,
+    is_less: &mut F,
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*&
+    // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
+    array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    //@ produce_type_interp::<T>();
+    let len = v.len();
+    if offset == 0 || offset > len {
+        intrinsics::abort_immediate();
+    }
+
+    // SAFETY: see individual comments.
+    unsafe {
+        // We write this basic loop directly using pointers, as when we use a
+        // for loop LLVM likes to unroll this loop which we do not want.
+        // SAFETY: v_end is the one-past-end pointer, and we checked that
+        // offset <= len, thus tail is also in-bounds.
+        let v_base = v.as_mut_ptr();
+        let v_end = v_base.add(len);
+        /*@
+        {
+            close insert_seg::<T>(t, v_base, len, vs);
+            insert_seg_split(v_base, offset);
+            open insert_seg::<T>(t, v_base, offset, take(offset, vs));
+            close insert_seg::<T>(t, v_base, offset, take(offset, vs));
+            perm_refl(vs);
+        }
+        @*/
+        let mut tail = v_base.add(offset);
+        while tail != v_end {
+            /*@
+            req thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
+                insert_seg::<T>(t, v_base, ?i, ?ds) &*& insert_seg::<T>(t, v_base + i, len - i, ?rest) &*&
+                (!is_Freeze(typeid(T)) || perm(append(ds, rest), vs)) &*&
+                tail == v_base + i &*& 1 <= i &*& i <= len;
+            ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fj &*& <F>.own(t, fj) &*&
+                insert_seg::<T>(t, v_base, ?j, ?ds2) &*& insert_seg::<T>(t, v_base + j, len - j, ?rest2) &*&
+                (!is_Freeze(typeid(T)) || perm(append(ds2, rest2), vs)) &*& 1 <= j &*& j <= len;
+            @*/
+            //@ if len <= i {} else {}
+            // Shows how long rest is.
+            //@ open insert_seg::<T>(t, v_base + i, len - i, rest);
+            //@ close insert_seg::<T>(t, v_base + i, len - i, rest);
+            //@ insert_seg_split(v_base + i, 1);
+            //@ insert_seg_join(v_base);
+            //@ open insert_seg::<T>(t, v_base, i + 1, _);
+            // SAFETY: v_base and tail are both valid pointers to elements, and
+            // v_base < tail since we checked offset != 0.
+            insert_tail(v_base, tail, is_less);
+            //@ assert foreach(?ds1, own::<T>(t));
+            //@ close insert_seg::<T>(t, v_base, i + 1, ds1);
+            //@ if is_Freeze(typeid(T)) { half_step(ds, rest, ds1, vs); } else {}
+
+            // SAFETY: we checked that tail is not yet the one-past-end pointer.
+            tail = tail.add(1);
+        }
+        //@ insert_seg_join(v_base);
+        //@ open insert_seg::<T>(t, v_base, len, _);
+        //@ leak type_interp::<T>();
+    }
+}
+
+/*@
+// One owned cell lent to the comparator for lifetime k. For a Freeze T the value v comes back unchanged; for any
+// other T the comparator may have changed it.
+pred cell_shared<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T) =
+    if is_Freeze(typeid(T)) {
+        share_Freeze_end_token::<T>(k, t, l, v)
+    } else {
+        borrow_end_token(k, <T>.full_borrow_content(t, l))
+    };
+
+lem cell_share<T>(k: lifetime_t, t: thread_id_t, l: *T)
+    nonghost_callers_only
+    req type_interp::<T>() &*& [?q]lifetime_token(k) &*& *l |-> ?v &*& <T>.own(t, v);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& cell_shared::<T>(k, t, l, v);
+{
+    if is_Freeze(typeid(T)) {
+        share_Freeze_begin(k, t, l);
+        leak [_]frac_borrow(k, mk_points_to(l, v));
+    } else {
+        close_full_borrow_content::<T>(t, l);
+        borrow(k, <T>.full_borrow_content(t, l));
+        share_full_borrow::<T>(k, t, l);
+    }
+    close cell_shared::<T>(k, t, l, v);
+}
+
+lem cell_unshare<T>(k: lifetime_t, t: thread_id_t, l: *T)
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& cell_shared::<T>(k, t, l, ?v);
+    ens *l |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v);
+{
+    open cell_shared::<T>(k, t, l, v);
+    if is_Freeze(typeid(T)) {
+        share_Freeze_end(k, t, l);
+    } else {
+        borrow_end(k, <T>.full_borrow_content(t, l));
+        open_full_borrow_content::<T>(t, l);
+    }
+}
+@*/
+
+/// SAFETY: The caller MUST guarantee that `v_base` is valid for 4 reads and
+/// `dst` is valid for 4 writes. The result will be stored in `dst[0..4]`.
+pub unsafe fn sort4_stable<T, F: FnMut(&T, &T) -> bool>(
+    v_base: *const T,
+    dst: *mut T,
+    is_less: &mut F,
+)
+/*@
+req thread_token(?t) &*& type_interp::<T>() &*&
+    pointer_within_limits(v_base + 1) == true &*& pointer_within_limits(v_base + 2) == true &*&
+    pointer_within_limits(v_base + 3) == true &*&
+    *v_base |-> ?v0 &*& *(v_base + 1) |-> ?v1 &*& *(v_base + 2) |-> ?v2 &*& *(v_base + 3) |-> ?v3 &*&
+    <T>.own(t, v0) &*& <T>.own(t, v1) &*& <T>.own(t, v2) &*& <T>.own(t, v3) &*&
+    dst[..4] |-> _ &*&
+    *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*& type_interp::<T>() &*&
+    *v_base |-> ?w0 &*& *(v_base + 1) |-> ?w1 &*& *(v_base + 2) |-> ?w2 &*& *(v_base + 3) |-> ?w3 &*&
+    // A comparator can change a T with interior mutability through the references it is given, so `dst` is a
+    // permutation of what the sources hold at the end. For a Freeze T that is what they held at the start.
+    (!is_Freeze(typeid(T)) || w0 == v0 && w1 == v1 && w2 == v2 && w3 == v3) &*&
+    dst[..4] |-> ?ds &*& perm(ds, list4(w0, w1, w2, w3)) == true &*&
+    <T>.own(t, nth(0, ds)) &*& <T>.own(t, nth(1, ds)) &*& <T>.own(t, nth(2, ds)) &*& <T>.own(t, nth(3, ds)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    // By limiting select to picking pointers, we are guaranteed good cmov code-gen
+    // regardless of type T's size. Further this only does 5 instead of 6
+    // comparisons compared to a stable transposition 4 element sorting-network,
+    // and always copies each element exactly once.
+
+    // SAFETY: all pointers have offset at most 3 from v_base and dst, and are
+    // thus in-bounds by the precondition.
+    unsafe {
+        // Stably create two pairs a <= b and c <= d.
+        //@ if is_Freeze(typeid(T)) {} else {}
+        //@ let k1 = begin_lifetime();
+        //@ cell_share::<T>(k1, t, v_base + 1);
+        //@ cell_share::<T>(k1, t, v_base);
+        let c1;
+        {
+            //@ let_lft 'a = k1;
+            //@ let rx1 = precreate_ref(v_base + 1);
+            //@ init_ref_share::<T>(k1, t, rx1);
+            //@ let ry1 = precreate_ref(v_base);
+            //@ init_ref_share::<T>(k1, t, ry1);
+            //@ let fx1 = open_frac_borrow(k1, ref_initialized_(rx1), 1/4);
+            //@ open [fx1]ref_initialized_::<T>(rx1)();
+            //@ let fy1 = open_frac_borrow(k1, ref_initialized_(ry1), 1/4);
+            //@ open [fy1]ref_initialized_::<T>(ry1)();
+            //@ close_ref_own::<'a, T>(rx1);
+            //@ close_ref_own::<'a, T>(ry1);
+            //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rx1, 1: ry1 });
+            c1 = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*v_base.add(1), &*v_base);
+            //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
+            //@ close [fx1]ref_initialized_::<T>(rx1)();
+            //@ close_frac_borrow(fx1, ref_initialized_(rx1));
+            //@ close [fy1]ref_initialized_::<T>(ry1)();
+            //@ close_frac_borrow(fy1, ref_initialized_(ry1));
+        }
+        //@ end_lifetime(k1);
+        //@ cell_unshare::<T>(k1, t, v_base + 1);
+        //@ cell_unshare::<T>(k1, t, v_base);
+        //@ let k2 = begin_lifetime();
+        //@ cell_share::<T>(k2, t, v_base + 3);
+        //@ cell_share::<T>(k2, t, v_base + 2);
+        let c2;
+        {
+            //@ let_lft 'a2 = k2;
+            //@ let rx2 = precreate_ref(v_base + 3);
+            //@ init_ref_share::<T>(k2, t, rx2);
+            //@ let ry2 = precreate_ref(v_base + 2);
+            //@ init_ref_share::<T>(k2, t, ry2);
+            //@ let fx2 = open_frac_borrow(k2, ref_initialized_(rx2), 1/4);
+            //@ open [fx2]ref_initialized_::<T>(rx2)();
+            //@ let fy2 = open_frac_borrow(k2, ref_initialized_(ry2), 1/4);
+            //@ open [fy2]ref_initialized_::<T>(ry2)();
+            //@ close_ref_own::<'a2, T>(rx2);
+            //@ close_ref_own::<'a2, T>(ry2);
+            //@ close_tuple_2_own::<&'a2 T, &'a2 T>(t, std_tuple_2_::<&'a2 T, &'a2 T> { 0: rx2, 1: ry2 });
+            c2 = is_less/*@::<F, (&'a2 T, &'a2 T), 'static>@*/(&*v_base.add(3), &*v_base.add(2));
+            //@ leak < <F as std::ops::FnOnce<(&'a2 T, &'a2 T)>>::Output>.own(_, _);
+            //@ close [fx2]ref_initialized_::<T>(rx2)();
+            //@ close_frac_borrow(fx2, ref_initialized_(rx2));
+            //@ close [fy2]ref_initialized_::<T>(ry2)();
+            //@ close_frac_borrow(fy2, ref_initialized_(ry2));
+        }
+        //@ end_lifetime(k2);
+        //@ cell_unshare::<T>(k2, t, v_base + 3);
+        //@ cell_unshare::<T>(k2, t, v_base + 2);
+        //@ if c1 {} else {}
+        //@ if c2 {} else {}
+        let a = v_base.add(c1 as usize);
+        let b = v_base.add(!c1 as usize);
+        let c = v_base.add(2 + c2 as usize);
+        let d = v_base.add(2 + (!c2 as usize));
+
+        // Compare (a, c) and (b, d) to identify max/min. We're left with two
+        // unknown elements, but because we are a stable sort we must know which
+        // one is leftmost and which one is rightmost.
+        // c3, c4 | min max unknown_left unknown_right
+        //  0,  0 |  a   d    b         c
+        //  0,  1 |  a   b    c         d
+        //  1,  0 |  c   d    a         b
+        //  1,  1 |  c   b    a         d
+        //@ let k3 = begin_lifetime();
+        //@ cell_share::<T>(k3, t, c);
+        //@ cell_share::<T>(k3, t, a);
+        let c3;
+        {
+            //@ let_lft 'a3 = k3;
+            //@ let rx3 = precreate_ref(c);
+            //@ init_ref_share::<T>(k3, t, rx3);
+            //@ let ry3 = precreate_ref(a);
+            //@ init_ref_share::<T>(k3, t, ry3);
+            //@ let fx3 = open_frac_borrow(k3, ref_initialized_(rx3), 1/4);
+            //@ open [fx3]ref_initialized_::<T>(rx3)();
+            //@ let fy3 = open_frac_borrow(k3, ref_initialized_(ry3), 1/4);
+            //@ open [fy3]ref_initialized_::<T>(ry3)();
+            //@ close_ref_own::<'a3, T>(rx3);
+            //@ close_ref_own::<'a3, T>(ry3);
+            //@ close_tuple_2_own::<&'a3 T, &'a3 T>(t, std_tuple_2_::<&'a3 T, &'a3 T> { 0: rx3, 1: ry3 });
+            c3 = is_less/*@::<F, (&'a3 T, &'a3 T), 'static>@*/(&*c, &*a);
+            //@ leak < <F as std::ops::FnOnce<(&'a3 T, &'a3 T)>>::Output>.own(_, _);
+            //@ close [fx3]ref_initialized_::<T>(rx3)();
+            //@ close_frac_borrow(fx3, ref_initialized_(rx3));
+            //@ close [fy3]ref_initialized_::<T>(ry3)();
+            //@ close_frac_borrow(fy3, ref_initialized_(ry3));
+        }
+        //@ end_lifetime(k3);
+        //@ cell_unshare::<T>(k3, t, c);
+        //@ cell_unshare::<T>(k3, t, a);
+        //@ let k4 = begin_lifetime();
+        //@ cell_share::<T>(k4, t, d);
+        //@ cell_share::<T>(k4, t, b);
+        let c4;
+        {
+            //@ let_lft 'a4 = k4;
+            //@ let rx4 = precreate_ref(d);
+            //@ init_ref_share::<T>(k4, t, rx4);
+            //@ let ry4 = precreate_ref(b);
+            //@ init_ref_share::<T>(k4, t, ry4);
+            //@ let fx4 = open_frac_borrow(k4, ref_initialized_(rx4), 1/4);
+            //@ open [fx4]ref_initialized_::<T>(rx4)();
+            //@ let fy4 = open_frac_borrow(k4, ref_initialized_(ry4), 1/4);
+            //@ open [fy4]ref_initialized_::<T>(ry4)();
+            //@ close_ref_own::<'a4, T>(rx4);
+            //@ close_ref_own::<'a4, T>(ry4);
+            //@ close_tuple_2_own::<&'a4 T, &'a4 T>(t, std_tuple_2_::<&'a4 T, &'a4 T> { 0: rx4, 1: ry4 });
+            c4 = is_less/*@::<F, (&'a4 T, &'a4 T), 'static>@*/(&*d, &*b);
+            //@ leak < <F as std::ops::FnOnce<(&'a4 T, &'a4 T)>>::Output>.own(_, _);
+            //@ close [fx4]ref_initialized_::<T>(rx4)();
+            //@ close_frac_borrow(fx4, ref_initialized_(rx4));
+            //@ close [fy4]ref_initialized_::<T>(ry4)();
+            //@ close_frac_borrow(fy4, ref_initialized_(ry4));
+        }
+        //@ end_lifetime(k4);
+        //@ cell_unshare::<T>(k4, t, d);
+        //@ cell_unshare::<T>(k4, t, b);
+        //@ if c3 {} else {}
+        //@ if c4 {} else {}
+        /*@
+        {
+            close raw_ptr_own::<T>()(t, c);
+            close raw_ptr_own::<T>()(t, a);
+        }
+        @*/
+        let min = hint::select_unpredictable(c3, c, a);
+        /*@
+        {
+            leak raw_ptr_own::<T>()(t, min);
+            close raw_ptr_own::<T>()(t, b);
+            close raw_ptr_own::<T>()(t, d);
+        }
+        @*/
+        let max = hint::select_unpredictable(c4, b, d);
+        /*@
+        {
+            leak raw_ptr_own::<T>()(t, max);
+            close raw_ptr_own::<T>()(t, c);
+            close raw_ptr_own::<T>()(t, b);
+            close raw_ptr_own::<T>()(t, a);
+        }
+        @*/
+        let unknown_left = hint::select_unpredictable(c3, a, hint::select_unpredictable(c4, c, b));
+        /*@
+        {
+            leak raw_ptr_own::<T>()(t, unknown_left);
+            close raw_ptr_own::<T>()(t, b);
+            close raw_ptr_own::<T>()(t, c);
+            close raw_ptr_own::<T>()(t, d);
+        }
+        @*/
+        let unknown_right = hint::select_unpredictable(c4, d, hint::select_unpredictable(c3, b, c));
+        //@ leak raw_ptr_own::<T>()(t, unknown_right);
+
+        // Sort the last two unknown elements.
+        //@ let k5 = begin_lifetime();
+        //@ cell_share::<T>(k5, t, unknown_right);
+        //@ cell_share::<T>(k5, t, unknown_left);
+        let c5;
+        {
+            //@ let_lft 'a5 = k5;
+            //@ let rx5 = precreate_ref(unknown_right);
+            //@ init_ref_share::<T>(k5, t, rx5);
+            //@ let ry5 = precreate_ref(unknown_left);
+            //@ init_ref_share::<T>(k5, t, ry5);
+            //@ let fx5 = open_frac_borrow(k5, ref_initialized_(rx5), 1/4);
+            //@ open [fx5]ref_initialized_::<T>(rx5)();
+            //@ let fy5 = open_frac_borrow(k5, ref_initialized_(ry5), 1/4);
+            //@ open [fy5]ref_initialized_::<T>(ry5)();
+            //@ close_ref_own::<'a5, T>(rx5);
+            //@ close_ref_own::<'a5, T>(ry5);
+            //@ close_tuple_2_own::<&'a5 T, &'a5 T>(t, std_tuple_2_::<&'a5 T, &'a5 T> { 0: rx5, 1: ry5 });
+            c5 = is_less/*@::<F, (&'a5 T, &'a5 T), 'static>@*/(&*unknown_right, &*unknown_left);
+            //@ leak < <F as std::ops::FnOnce<(&'a5 T, &'a5 T)>>::Output>.own(_, _);
+            //@ close [fx5]ref_initialized_::<T>(rx5)();
+            //@ close_frac_borrow(fx5, ref_initialized_(rx5));
+            //@ close [fy5]ref_initialized_::<T>(ry5)();
+            //@ close_frac_borrow(fy5, ref_initialized_(ry5));
+        }
+        //@ end_lifetime(k5);
+        //@ cell_unshare::<T>(k5, t, unknown_right);
+        //@ cell_unshare::<T>(k5, t, unknown_left);
+        //@ if c5 {} else {}
+        /*@
+        {
+            close raw_ptr_own::<T>()(t, unknown_right);
+            close raw_ptr_own::<T>()(t, unknown_left);
+        }
+        @*/
+        let lo = hint::select_unpredictable(c5, unknown_right, unknown_left);
+        /*@
+        {
+            leak raw_ptr_own::<T>()(t, lo);
+            close raw_ptr_own::<T>()(t, unknown_left);
+            close raw_ptr_own::<T>()(t, unknown_right);
+        }
+        @*/
+        let hi = hint::select_unpredictable(c5, unknown_left, unknown_right);
+        //@ leak raw_ptr_own::<T>()(t, hi);
+
+        /*@
+        {
+            array__split(dst, 1);
+            points_to_limits::<T>(min);
+            close array::<T>(min + 1, 0, nil);
+        }
+        @*/
+        ptr::copy_nonoverlapping(min, dst, 1);
+        /*@
+        {
+            open array::<T>(min, 1, _);
+            open array::<T>(min + 1, 0, _);
+            array__split(dst + 1, 1);
+            points_to_limits::<T>(lo);
+            close array::<T>(lo + 1, 0, nil);
+        }
+        @*/
+        ptr::copy_nonoverlapping(lo, dst.add(1), 1);
+        /*@
+        {
+            open array::<T>(lo, 1, _);
+            open array::<T>(lo + 1, 0, _);
+            array__split(dst + 2, 1);
+            points_to_limits::<T>(hi);
+            close array::<T>(hi + 1, 0, nil);
+        }
+        @*/
+        ptr::copy_nonoverlapping(hi, dst.add(2), 1);
+        /*@
+        {
+            open array::<T>(hi, 1, _);
+            open array::<T>(hi + 1, 0, _);
+            points_to_limits::<T>(max);
+            close array::<T>(max + 1, 0, nil);
+        }
+        @*/
+        ptr::copy_nonoverlapping(max, dst.add(3), 1);
+        /*@
+        {
+            open array::<T>(max, 1, _);
+            open array::<T>(max + 1, 0, _);
+            array_join(dst + 2);
+            array_join(dst + 1);
+            array_join(dst);
+            assert *v_base |-> ?w0 &*& *(v_base + 1) |-> ?w1 &*& *(v_base + 2) |-> ?w2 &*& *(v_base + 3) |-> ?w3;
+            sort4_out_perm(c1, c2, c3, c4, c5, w0, w1, w2, w3);
+        }
+        @*/
+    }
+}
+
+/// SAFETY: The caller MUST guarantee that `v_base` is valid for 8 reads and
+/// writes, `scratch_base` and `dst` MUST be valid for 8 writes. The result will
+/// be stored in `dst[0..8]`.
+/*@
+// Four owned cells p[..4] as sort4_stable takes them: each cell, its ownership, and the limits of p + 1..3.
+lem cells4_open<T>(t: thread_id_t, p: *T)
+    req p[..4] |-> ?xs &*& foreach(xs, own::<T>(t));
+    ens *p |-> nth(0, xs) &*& *(p + 1) |-> nth(1, xs) &*& *(p + 2) |-> nth(2, xs) &*& *(p + 3) |-> nth(3, xs) &*&
+        <T>.own(t, nth(0, xs)) &*& <T>.own(t, nth(1, xs)) &*& <T>.own(t, nth(2, xs)) &*& <T>.own(t, nth(3, xs)) &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + 1) == true &*&
+        pointer_within_limits(p + 2) == true &*& pointer_within_limits(p + 3) == true &*&
+        pointer_within_limits(p + 4) == true;
+{
+    open array::<T>(p, 4, xs);
+    open array::<T>(p + 1, 3, _);
+    open array::<T>(p + 1 + 1, 2, _);
+    open array::<T>(p + 1 + 1 + 1, 1, _);
+    open array::<T>(p + 1 + 1 + 1 + 1, 0, _);
+    open foreach(xs, own::<T>(t));
+    open foreach(tail(xs), own::<T>(t));
+    open foreach(tail(tail(xs)), own::<T>(t));
+    open foreach(tail(tail(tail(xs))), own::<T>(t));
+    open foreach(tail(tail(tail(tail(xs)))), own::<T>(t));
+    open own::<T>(t)(nth(0, xs));
+    open own::<T>(t)(nth(1, xs));
+    open own::<T>(t)(nth(2, xs));
+    open own::<T>(t)(nth(3, xs));
+}
+
+// The four cells back into an array.
+lem cells4_close<T>(p: *T)
+    req *p |-> ?w0 &*& *(p + 1) |-> ?w1 &*& *(p + 2) |-> ?w2 &*& *(p + 3) |-> ?w3 &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + 1) == true &*&
+        pointer_within_limits(p + 2) == true &*& pointer_within_limits(p + 3) == true &*&
+        pointer_within_limits(p + 4) == true;
+    ens p[..4] |-> list4(w0, w1, w2, w3);
+{
+    close array::<T>(p + 4, 0, nil);
+    close array::<T>(p + 3, 1, _);
+    close array::<T>(p + 2, 2, _);
+    close array::<T>(p + 1, 3, _);
+    close array::<T>(p, 4, _);
+}
+
+lem list4_nth<t>(xs: list<t>)
+    req length(xs) == 4;
+    ens list4(nth(0, xs), nth(1, xs), nth(2, xs), nth(3, xs)) == xs;
+{
+    match xs {
+        nil => {}
+        cons(a, r1) => {
+            match r1 {
+                nil => {}
+                cons(b, r2) => {
+                    match r2 {
+                        nil => {}
+                        cons(c, r3) => {
+                            match r3 {
+                                nil => {}
+                                cons(d, r4) => { match r4 { nil => {} cons(e, r5) => {} } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// sort4_stable's four owned results as one foreach.
+lem own4_foreach<T>(t: thread_id_t, ds: list<T>)
+    req length(ds) == 4 &*&
+        <T>.own(t, nth(0, ds)) &*& <T>.own(t, nth(1, ds)) &*& <T>.own(t, nth(2, ds)) &*& <T>.own(t, nth(3, ds));
+    ens foreach(ds, own::<T>(t));
+{
+    match ds {
+        nil => {}
+        cons(a, r1) => {
+            match r1 {
+                nil => {}
+                cons(b, r2) => {
+                    match r2 {
+                        nil => {}
+                        cons(c, r3) => {
+                            match r3 {
+                                nil => {}
+                                cons(d, r4) => {
+                                    match r4 { nil => {} cons(e, r5) => {} }
+                                    close own::<T>(t)(a);
+                                    close own::<T>(t)(b);
+                                    close own::<T>(t)(c);
+                                    close own::<T>(t)(d);
+                                    close foreach(nil, own::<T>(t));
+                                    close foreach(cons(d, nil), own::<T>(t));
+                                    close foreach(cons(c, cons(d, nil)), own::<T>(t));
+                                    close foreach(cons(b, cons(c, cons(d, nil))), own::<T>(t));
+                                    close foreach(ds, own::<T>(t));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+@*/
+
+unsafe fn sort8_stable<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
+    v_base: *mut T,
+    dst: *mut T,
+    scratch_base: *mut T,
+    is_less: &mut F,
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*& type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*&
+    v_base[..8] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
+    scratch_base[..8] |-> _ &*& scratch_base as usize != 0 &*& scratch_base as usize % std::mem::align_of::<T>() == 0 &*&
+    dst[..8] |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+// v is unchanged, and the eight elements' ownership ends in dst, which holds a permutation of v.
+ens thread_token(t) &*& type_interp::<T>() &*&
+    v_base[..8] |-> vs &*& scratch_base[..8] |-> ?ss &*&
+    dst[..8] |-> ?ds &*& perm(ds, vs) == true &*& foreach(ds, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    /*@
+    {
+        array_split(v_base, 4);
+        foreach_split(vs, own::<T>(t), 4);
+        cells4_open(t, v_base);
+        array__split(scratch_base, 4);
+    }
+    @*/
+    // SAFETY: these pointers are all in-bounds by the precondition of our function.
+    unsafe {
+        sort4_stable(v_base, scratch_base, is_less);
+        //@ assert scratch_base[..4] |-> ?ds1;
+        //@ own4_foreach(t, ds1);
+        //@ cells4_open(t, v_base + 4);
+        sort4_stable(v_base.add(4), scratch_base.add(4), is_less);
+        //@ assert (scratch_base + 4)[..4] |-> ?ds2;
+        //@ own4_foreach(t, ds2);
+    }
+    /*@
+    {
+        cells4_close(v_base);
+        cells4_close(v_base + 4);
+        list4_nth(take(4, vs));
+        list4_nth(drop(4, vs));
+        array_join(v_base);
+        append_take_drop_n(vs, 4);
+        array_join(scratch_base);
+        foreach_append(ds1, ds2);
+        perm_append(ds1, take(4, vs), ds2, drop(4, vs));
+    }
+    @*/
+
+    // SAFETY: scratch_base[0..8] is now initialized, allowing us to merge back
+    // into dst.
+    unsafe {
+        //@ let sv = append(ds1, ds2);
+        // The elements are lent for k, a new lifetime cut off at the end of this function (func_lft). So T outlives k.
+        //@ let k0 = begin_lifetime();
+        //@ let k = lifetime_intersection(k0, func_lft);
+        //@ lifetime_intersection_symm(k0, func_lft);
+        //@ lifetime_inclusion_trans(k, func_lft, lft_of_type::<T>());
+        //@ close_lifetime_intersection_token(1/2, k0, func_lft);
+        //@ let sp = merge_lend(k, t, scratch_base, 8, sv);
+        //@ let g = open_frac_borrow(k, sref_init::<T>(sp, 8), 1/4);
+        //@ open [g]sref_init::<T>(sp, 8)();
+        bidirectional_merge(slice::from_raw_parts(scratch_base, 8), dst, is_less);
+        //@ close [g]sref_init::<T>(sp, 8)();
+        //@ close_frac_borrow(g, sref_init::<T>(sp, 8));
+        //@ open_lifetime_intersection_token(1/2, k0, func_lft);
+        //@ end_lifetime(k0);
+        //@ close_lifetime_intersection_dead_token(k0, func_lft);
+        //@ merge_return(k, t, scratch_base, dst, sv);
+        //@ assert dst[..8] |-> ?ds;
+        //@ perm_trans(ds, append(ds1, ds2), vs);
+    }
+}
+
+/*@
+// A cell of the merge's source for lifetime k (from share_Freeze_begin): shared with the comparator, and readable
+// for copying, with value v.
+pred frozen_cell<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T) =
+    [_](<T>.share)(k, t, l) &*& [_]frac_borrow(k, mk_points_to(l, v)) &*&
+    pointer_within_limits(l) == true &*& pointer_within_limits(l + 1) == true;
+
+// The cells p[..length(vs)] frozen for lifetime k (duplicable).
+pred frozen_seg<T>(k: lifetime_t, t: thread_id_t, p: *T, vs: list<T>) =
+    match vs {
+        nil => true,
+        cons(v, vs0) => [_]frozen_cell::<T>(k, t, p, v) &*& [_]frozen_seg::<T>(k, t, p + 1, vs0)
+    };
+
+lem frozen_seg_nth<T>(k: lifetime_t, t: thread_id_t, p: *T, vs: list<T>, i: i32)
+    req [_]frozen_seg::<T>(k, t, p, vs) &*& 0 <= i &*& i < length(vs);
+    ens [_]frozen_cell::<T>(k, t, p + i, nth(i, vs));
+{
+    open frozen_seg::<T>(k, t, p, vs);
+    match vs {
+        nil => {}
+        cons(v, vs0) => {
+            if i != 0 {
+                frozen_seg_nth::<T>(k, t, p + 1, vs0, i - 1);
+            }
+        }
+    }
+}
+
+// The end tokens of the frozen cells p[..length(vs)].
+pred frozen_tokens<T>(k: lifetime_t, t: thread_id_t, p: *T, vs: list<T>) =
+    match vs {
+        nil => true,
+        cons(v, vs0) => share_Freeze_end_token::<T>(k, t, p, v) &*& frozen_tokens::<T>(k, t, p + 1, vs0)
+    };
+
+// ---- Lending a slice to bidirectional_merge: the caller freezes the elements at x, and sets up a shared slice p to them.
+
+// Freeze the cells p[..n] for lifetime k.
+lem freeze_seg<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize, vs: list<T>)
+    nonghost_callers_only
+    req array::<T>(p, n, vs) &*& foreach(vs, own::<T>(t)) &*& type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_]frozen_seg::<T>(k, t, p, vs) &*& frozen_tokens::<T>(k, t, p, vs);
+{
+    open array::<T>(p, n, vs);
+    open foreach(vs, own::<T>(t));
+    if n != 0 {
+        assert vs == cons(?v, ?vs0);
+        open own::<T>(t)(v);
+        points_to_limits(p);
+        freeze_seg(k, t, p + 1, n - 1, vs0);
+        share_Freeze_begin(k, t, p);
+        close frozen_cell::<T>(k, t, p, v);
+        leak frozen_cell::<T>(k, t, p, v);
+    }
+    close frozen_seg::<T>(k, t, p, vs);
+    leak frozen_seg::<T>(k, t, p, vs);
+    close frozen_tokens::<T>(k, t, p, vs);
+}
+
+// Give the cells back after the end of k.
+lem unfreeze_seg<T>(k: lifetime_t, t: thread_id_t, p: *T, vs: list<T>)
+    nonghost_callers_only
+    req frozen_tokens::<T>(k, t, p, vs) &*& [_]lifetime_dead_token(k) &*& pointer_within_limits(p) == true;
+    ens array::<T>(p, length(vs), vs) &*& foreach(vs, own::<T>(t));
+{
+    open frozen_tokens::<T>(k, t, p, vs);
+    match vs {
+        nil => {}
+        cons(v, vs0) => {
+            share_Freeze_end(k, t, p);
+            points_to_limits(p);
+            unfreeze_seg(k, t, p + 1, vs0);
+            close own::<T>(t)(v);
+        }
+    }
+    close array::<T>(p, length(vs), vs);
+    close foreach(vs, own::<T>(t));
+}
+
+pred_ctor sref_init<T>(p: *T, n: i32)(;) = slice_ref_initialized::<T>(p, n);
+
+// The new slice p is frozen too (init_ref_frozen, element by element), and the evidence for its elements is joined into one loan.
+lem frozen_seg_ref<T>(k: lifetime_t, t: thread_id_t, p: *T, x: *T, n: usize, vs: list<T>)
+    nonghost_callers_only
+    req slice_ref_init_perm::<T>(p, x, n) &*& [_]frozen_seg::<T>(k, t, x, vs) &*& length(vs) == n &*& 1 <= n &*&
+        type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_]frozen_seg::<T>(k, t, p, vs) &*& [_]frac_borrow(k, sref_init::<T>(p, n));
+{
+    open slice_ref_init_perm::<T>(p, x, n);
+    open frozen_seg::<T>(k, t, x, vs);
+    match vs {
+        nil => {}
+        cons(v, vs0) => {
+            open frozen_cell::<T>(k, t, x, v);
+            init_ref_frozen(k, t, p, v);
+            let f = open_frac_borrow(k, mk_points_to(p, v), q);
+            open [f]mk_points_to::<T>(p, v)();
+            points_to_limits(p);
+            close [f]mk_points_to::<T>(p, v)();
+            close_frac_borrow(f, mk_points_to(p, v));
+            close frozen_cell::<T>(k, t, p, v);
+            leak frozen_cell::<T>(k, t, p, v);
+            if n == 1 {
+                match vs0 { nil => {} cons(v1, vs1) => {} }
+                open slice_ref_init_perm::<T>(p + 1, x + 1, 0);
+                close frozen_seg::<T>(k, t, p + 1, vs0);
+                leak frozen_seg::<T>(k, t, p + 1, vs0);
+                produce_lem_ptr_chunk implies_frac(ref_initialized_::<T>(p), sref_init::<T>(p, 1))() {
+                    open [?g]ref_initialized_::<T>(p)();
+                    close [g]slice_ref_initialized::<T>(p + 1, 0);
+                    close [g]slice_ref_initialized::<T>(p, 1);
+                    close [g]sref_init::<T>(p, 1)();
+                }{
+                    produce_lem_ptr_chunk implies_frac(sref_init::<T>(p, 1), ref_initialized_::<T>(p))() {
+                        open [?g]sref_init::<T>(p, 1)();
+                        open [g]slice_ref_initialized::<T>(p, 1);
+                        open [g]slice_ref_initialized::<T>(p + 1, 0);
+                        close [g]ref_initialized_::<T>(p)();
+                    }{
+                        frac_borrow_implies(k, ref_initialized_::<T>(p), sref_init::<T>(p, 1));
+                    }
+                }
+            } else {
+                frozen_seg_ref(k, t, p + 1, x + 1, n - 1, vs0);
+                frac_borrow_sep(k, ref_initialized_::<T>(p), sref_init::<T>(p + 1, n - 1));
+                produce_lem_ptr_chunk implies_frac(sep_(ref_initialized_::<T>(p), sref_init::<T>(p + 1, n - 1)), sref_init::<T>(p, n))() {
+                    open [?g]sep_(ref_initialized_::<T>(p), sref_init::<T>(p + 1, n - 1))();
+                    open [g]ref_initialized_::<T>(p)();
+                    open [g]sref_init::<T>(p + 1, n - 1)();
+                    close [g]slice_ref_initialized::<T>(p, n);
+                    close [g]sref_init::<T>(p, n)();
+                }{
+                    produce_lem_ptr_chunk implies_frac(sref_init::<T>(p, n), sep_(ref_initialized_::<T>(p), sref_init::<T>(p + 1, n - 1)))() {
+                        open [?g]sref_init::<T>(p, n)();
+                        open [g]slice_ref_initialized::<T>(p, n);
+                        close [g]ref_initialized_::<T>(p)();
+                        close [g]sref_init::<T>(p + 1, n - 1)();
+                        close [g]sep_(ref_initialized_::<T>(p), sref_init::<T>(p + 1, n - 1))();
+                    }{
+                        frac_borrow_implies(k, sep_(ref_initialized_::<T>(p), sref_init::<T>(p + 1, n - 1)), sref_init::<T>(p, n));
+                    }
+                }
+            }
+        }
+    }
+    close frozen_seg::<T>(k, t, p, vs);
+    leak frozen_seg::<T>(k, t, p, vs);
+}
+
+// Before the call.
+lem merge_lend<T>(k: lifetime_t, t: thread_id_t, x: *T, n: usize, vs: list<T>) -> *T
+    nonghost_callers_only
+    req array::<T>(x, n, vs) &*& foreach(vs, own::<T>(t)) &*& 1 <= n &*&
+        type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& frozen_tokens::<T>(k, t, x, vs) &*& length(vs) == n &*&
+        slice_ref_precreated_token::<T>(x, n, result) &*& [_]frozen_seg::<T>(k, t, result, vs) &*& [_]frac_borrow(k, sref_init::<T>(result, n));
+{
+    freeze_seg(k, t, x, n, vs);
+    let p = precreate_slice_ref::<T>(x, n);
+    frozen_seg_ref(k, t, p, x, n, vs);
+    return p;
+}
+
+lem size_nonneg_<T>(p: *T, n: i32)
+    req p[..n] |-?-> ?xs &*& 1 <= n;
+    ens p[..n] |-?-> xs &*& 0 <= std::mem::size_of::<T>();
+{
+    open array_::<T>(p, n, xs);
+    points_to__limits(p);
+    close array_::<T>(p, n, xs);
+}
+
+// The merge's consumed counts: forward left/right, backward left/right.
+pred merge_counts(lf: i32, rf: i32, lb: i32, rb: i32) = true;
+
+// ---- Permutations (v2). Ported from VeriFast's own proved C library bin/permutations.{gh,c} and bin/listex.c
+// (is_permutation defined by `remove`); perm_move_fwd/rev, perm_insert, perm_ins4_* and mul_cancel are new.
+// All proved here; nothing is trusted.
+
+fix pmem<t>(x: t, xs: list<t>) -> bool {
+    match xs {
+        nil => false,
+        cons(h, t0) => h == x || pmem(x, t0)
+    }
+}
+
+// xs is a permutation of ys (C: is_permutation).
+fix perm<t>(xs: list<t>, ys: list<t>) -> bool {
+    match xs {
+        nil => ys == nil,
+        cons(h, t0) => pmem(h, ys) && perm(t0, remove(h, ys))
+    }
+}
+
+lem perm_refl<t>(xs: list<t>)
+    req true;
+    ens perm(xs, xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => { perm_refl(t0); }
+    }
+}
+
+lem pmem_remove_neq<t>(x: t, y: t, xs: list<t>)
+    req x != y;
+    ens pmem(x, remove(y, xs)) == pmem(x, xs);
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => { pmem_remove_neq(x, y, t0); }
+    }
+}
+
+lem remove_commutes<t>(xs: list<t>, x: t, y: t)
+    req true;
+    ens remove(x, remove(y, xs)) == remove(y, remove(x, xs));
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => { remove_commutes(t0, x, y); }
+    }
+}
+
+lem perm_remove<t>(xs: list<t>, ys: list<t>, x: t)
+    req perm(xs, ys) == true;
+    ens perm(remove(x, xs), remove(x, ys)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => {
+            if x != h {
+                pmem_remove_neq(h, x, ys);
+                remove_commutes(ys, h, x);
+                perm_remove(t0, remove(h, ys), x);
+            }
+        }
+    }
+}
+
+lem perm_pmem<t>(xs: list<t>, ys: list<t>, x: t)
+    req perm(xs, ys) == true;
+    ens pmem(x, xs) == pmem(x, ys);
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => {
+            if h != x {
+                perm_pmem(t0, remove(h, ys), x);
+                pmem_remove_neq(x, h, ys);
+            }
+        }
+    }
+}
+
+lem perm_trans<t>(xs: list<t>, ys: list<t>, zs: list<t>)
+    req perm(xs, ys) == true &*& perm(ys, zs) == true;
+    ens perm(xs, zs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => {
+            perm_pmem(ys, zs, h);
+            perm_remove(ys, zs, h);
+            perm_trans(t0, remove(h, ys), remove(h, zs));
+        }
+    }
+}
+
+// Moving x from the front to the middle (and back) is a permutation.
+lem perm_move_fwd<t>(x: t, b1: list<t>, b2: list<t>)
+    req true;
+    ens perm(cons(x, append(b1, b2)), append(b1, cons(x, b2))) == true;
+{
+    match b1 {
+        nil => { perm_refl(cons(x, b2)); }
+        cons(h, t0) => { perm_move_fwd(x, t0, b2); }
+    }
+}
+
+lem perm_move_rev<t>(x: t, b1: list<t>, b2: list<t>)
+    req true;
+    ens perm(append(b1, cons(x, b2)), cons(x, append(b1, b2))) == true;
+{
+    match b1 {
+        nil => { perm_refl(cons(x, b2)); }
+        cons(h, t0) => { perm_move_rev(x, t0, b2); }
+    }
+}
+
+// Inserting x anywhere on both sides keeps a permutation.
+lem perm_insert<t>(a1: list<t>, a2: list<t>, b1: list<t>, b2: list<t>, x: t)
+    req perm(append(a1, a2), append(b1, b2)) == true;
+    ens perm(append(a1, cons(x, a2)), append(b1, cons(x, b2))) == true;
+{
+    assert perm(cons(x, append(a1, a2)), cons(x, append(b1, b2))) == true;
+    perm_move_rev(x, a1, a2);
+    perm_move_fwd(x, b1, b2);
+    perm_trans(append(a1, cons(x, a2)), cons(x, append(a1, a2)), cons(x, append(b1, b2)));
+    perm_trans(append(a1, cons(x, a2)), cons(x, append(b1, b2)), append(b1, cons(x, b2)));
+}
+
+// insert_tail, after the guard's drop has filled the gap with w.
+lem insert_finish<T>()
+    req insert_hole::<T>(?t, ?b, ?n, ?g, ?us) &*& *g |-> ?w &*& <T>.own(t, w);
+    ens insert_seg::<T>(t, b, n, ?rs) &*& perm(rs, append(us, cons(w, nil))) == true;
+{
+    insert_seg_close1(g);
+    open insert_hole::<T>(t, b, n, g, us);
+    assert insert_seg::<T>(t, b, _, ?xs) &*& insert_seg::<T>(t, g + 1, _, ?ys);
+    insert_seg_join(g);
+    insert_seg_join(b);
+    append_nil(us);
+    perm_refl(us);
+    perm_insert(xs, ys, us, nil, w);
+}
+
+// The merge's consumed list has four parts, (p1 ++ p2) ++ (p3 ++ p4). Each step inserts at the p1|p2 boundary
+// (left-forward grows p1 at its end, left-backward grows p2 at its front) or at the p3|p4 boundary (right).
+// On the dst side the copied value goes between front and back.
+lem perm_ins4_12<t>(d1: list<t>, d2: list<t>, p1: list<t>, p2: list<t>, p3: list<t>, p4: list<t>, x: t)
+    req perm(append(d1, d2), append(append(p1, p2), append(p3, p4))) == true;
+    ens perm(append(append(d1, cons(x, nil)), d2), append(append(p1, cons(x, p2)), append(p3, p4))) == true;
+{
+    append_assoc(p1, p2, append(p3, p4));
+    perm_insert(d1, d2, p1, append(p2, append(p3, p4)), x);
+    append_assoc(p1, cons(x, p2), append(p3, p4));
+    append_assoc(d1, cons(x, nil), d2);
+}
+
+lem perm_ins4_34<t>(d1: list<t>, d2: list<t>, p1: list<t>, p2: list<t>, p3: list<t>, p4: list<t>, x: t)
+    req perm(append(d1, d2), append(append(p1, p2), append(p3, p4))) == true;
+    ens perm(append(append(d1, cons(x, nil)), d2), append(append(p1, p2), append(p3, cons(x, p4)))) == true;
+{
+    append_assoc(append(p1, p2), p3, p4);
+    perm_insert(d1, d2, append(append(p1, p2), p3), p4, x);
+    append_assoc(append(p1, p2), p3, cons(x, p4));
+    append_assoc(d1, cons(x, nil), d2);
+}
+
+// Ownership (any foreach) moves along a permutation.
+lem foreach_remove_<t>(x: t, ys: list<t>)
+    req foreach(ys, ?p) &*& pmem(x, ys) == true;
+    ens p(x) &*& foreach(remove(x, ys), p);
+{
+    open foreach(ys, p);
+    match ys {
+        nil => {}
+        cons(h, t0) => {
+            if h != x {
+                foreach_remove_(x, t0);
+                close foreach(cons(h, remove(x, t0)), p);
+            }
+        }
+    }
+}
+
+lem foreach_perm<t>(xs: list<t>, ys: list<t>)
+    req perm(xs, ys) == true &*& foreach(ys, ?p);
+    ens foreach(xs, p);
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => {
+            foreach_remove_(h, ys);
+            foreach_perm(t0, remove(h, ys));
+            close foreach(xs, p);
+        }
+    }
+}
+
+// Permutations of two parts side by side.
+lem remove_append_<t>(x: t, ys: list<t>, zs: list<t>)
+    req pmem(x, ys) == true;
+    ens remove(x, append(ys, zs)) == append(remove(x, ys), zs) &*& pmem(x, append(ys, zs)) == true;
+{
+    match ys {
+        nil => {}
+        cons(h, t0) => { if h != x { remove_append_(x, t0, zs); } }
+    }
+}
+
+lem perm_append<t>(xs: list<t>, ys: list<t>, xs1: list<t>, ys1: list<t>)
+    req perm(xs, ys) == true &*& perm(xs1, ys1) == true;
+    ens perm(append(xs, xs1), append(ys, ys1)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => {
+            remove_append_(h, ys, ys1);
+            perm_append(t0, remove(h, ys), xs1, ys1);
+        }
+    }
+}
+
+// Two elements change places.
+lem perm_swap<t>(xs: list<t>, a: t, ys: list<t>, b: t, zs: list<t>)
+    req true;
+    ens perm(append(xs, cons(b, append(ys, cons(a, zs)))), append(xs, cons(a, append(ys, cons(b, zs))))) == true;
+{
+    perm_move_rev(a, ys, zs);
+    perm_insert(nil, append(ys, cons(a, zs)), cons(a, ys), zs, b);
+    perm_refl(xs);
+    perm_append(xs, xs, cons(b, append(ys, cons(a, zs))), cons(a, append(ys, cons(b, zs))));
+}
+
+// Sorting networks: the slice stays folded, and each compare-exchange opens just its two cells and closes them again, so the
+// symbolic heap never holds more than two loose cells.
+
+// `len` owned elements at `p`. For a Freeze T, they are the elements us, in some order.
+pred net_seg<T>(t: thread_id_t, p: *T, len: usize, us: list<T>) =
+    insert_seg::<T>(t, p, len, ?vs) &*& (!is_Freeze(typeid(T)) || perm(vs, us));
+
+// The segment p[..n] without its cells i and j, which held a and b.
+pred net_hole2<T>(t: thread_id_t, p: *T, n: usize, i: usize, j: usize, a: T, b: T, us: list<T>) =
+    insert_seg::<T>(t, p, i, ?xs) &*& insert_seg::<T>(t, p + i + 1, j - i - 1, ?ys) &*& insert_seg::<T>(t, p + j + 1, n - j - 1, ?zs) &*&
+    0 <= i &*& i < j &*& j < n &*&
+    (!is_Freeze(typeid(T)) || perm(append(xs, cons(a, append(ys, cons(b, zs)))), us));
+
+lem net_start<T>(t: thread_id_t, p: *T, n: i32)
+    req insert_seg::<T>(t, p, n, ?us);
+    ens net_seg::<T>(t, p, n, us);
+{
+    perm_refl(us);
+    close net_seg::<T>(t, p, n, us);
+}
+
+lem net_join<T>(t: thread_id_t, p: *T, i: i32, j: i32, us1: list<T>, us2: list<T>)
+    req net_seg::<T>(t, p, i, us1) &*& net_seg::<T>(t, p + i, j, us2);
+    ens net_seg::<T>(t, p, i + j, append(us1, us2));
+{
+    open net_seg::<T>(t, p, i, us1);
+    assert insert_seg::<T>(t, p, i, ?vs1);
+    open net_seg::<T>(t, p + i, j, us2);
+    assert insert_seg::<T>(t, p + i, j, ?vs2);
+    insert_seg_join(p);
+    if is_Freeze(typeid(T)) { perm_append(vs1, us1, vs2, us2); } else {}
+    close net_seg::<T>(t, p, i + j, append(us1, us2));
+}
+
+lem net_open2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
+    req net_seg::<T>(t, p, ?n, ?us) &*& 0 <= i &*& i < j &*& j < n;
+    ens *(p + i) |-> ?a &*& <T>.own(t, a) &*& *(p + j) |-> ?b &*& <T>.own(t, b) &*&
+        pointer_within_limits(p + i) == true &*& pointer_within_limits(p + j) == true &*&
+        net_hole2::<T>(t, p, n, i, j, a, b, us);
+{
+    open net_seg::<T>(t, p, n, us);
+    insert_seg_split(p, i);
+    insert_seg_split(p + i, 1);
+    insert_seg_split(p + i + 1, j - i - 1);
+    assert p + i + 1 + (j - i - 1) == p + j;
+    insert_seg_split(p + j, 1);
+    insert_seg_open1(p + i);
+    insert_seg_open1(p + j);
+    points_to_limits::<T>(p + i);
+    points_to_limits::<T>(p + j);
+    assert *(p + i) |-> ?a &*& *(p + j) |-> ?b;
+    close net_hole2::<T>(t, p, n, i, j, a, b, us);
+}
+
+// swap_if_less has changed the two elements' places, or not.
+lem net_close2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
+    req net_hole2::<T>(t, p, ?n, i, j, ?a, ?b, ?us) &*& *(p + i) |-> ?a1 &*& <T>.own(t, a1) &*& *(p + j) |-> ?b1 &*& <T>.own(t, b1) &*&
+        (!is_Freeze(typeid(T)) || a1 == a && b1 == b || a1 == b && b1 == a);
+    ens net_seg::<T>(t, p, n, us);
+{
+    open net_hole2::<T>(t, p, n, i, j, a, b, us);
+    assert insert_seg::<T>(t, p, i, ?xs) &*& insert_seg::<T>(t, p + i + 1, j - i - 1, ?ys) &*& insert_seg::<T>(t, p + j + 1, n - j - 1, ?zs);
+    insert_seg_close1(p + i);
+    insert_seg_close1(p + j);
+    insert_seg_join(p + j);
+    assert p + i + 1 + (j - i - 1) == p + j;
+    insert_seg_join(p + i + 1);
+    insert_seg_join(p + i);
+    insert_seg_join(p);
+    if is_Freeze(typeid(T)) {
+        if a1 == a && b1 == b {} else {
+            perm_swap(xs, a, ys, b, zs);
+            perm_trans(append(xs, cons(b, append(ys, cons(a, zs)))), append(xs, cons(a, append(ys, cons(b, zs)))), us);
+        }
+    } else {}
+    close net_seg::<T>(t, p, n, us);
+}
+
+fix list4<t>(a: t, b: t, c: t, d: t) -> list<t> { cons(a, cons(b, cons(c, cons(d, nil)))) }
+
+// sort4_stable's output, from the pairs (a, b), (c, d) and its comparison results c3, c4, c5.
+fix sort4_sel<t>(c3: bool, c4: bool, c5: bool, a: t, b: t, c: t, d: t) -> list<t> {
+    list4(
+        if c3 { c } else { a },
+        if c5 { if c4 { d } else { if c3 { b } else { c } } } else { if c3 { a } else { if c4 { c } else { b } } },
+        if c5 { if c3 { a } else { if c4 { c } else { b } } } else { if c4 { d } else { if c3 { b } else { c } } },
+        if c4 { b } else { d })
+}
+
+// ... and from the four inputs and all five comparison results.
+fix sort4_out<t>(c1: bool, c2: bool, c3: bool, c4: bool, c5: bool, w0: t, w1: t, w2: t, w3: t) -> list<t> {
+    sort4_sel(c3, c4, c5, if c1 { w1 } else { w0 }, if c1 { w0 } else { w1 }, if c2 { w3 } else { w2 }, if c2 { w2 } else { w3 })
+}
+
+lem sort4_sel_perm<t>(c3: bool, c4: bool, c5: bool, a: t, b: t, c: t, d: t)
+    req true;
+    ens perm(sort4_sel(c3, c4, c5, a, b, c, d), list4(a, b, c, d)) == true;
+{
+    if a == b {} else {}
+    if a == c {} else {}
+    if a == d {} else {}
+    if b == c {} else {}
+    if b == d {} else {}
+    if c == d {} else {}
+    if c3 {} else {}
+    if c4 {} else {}
+    if c5 {} else {}
+}
+
+lem sort4_out_perm<t>(c1: bool, c2: bool, c3: bool, c4: bool, c5: bool, w0: t, w1: t, w2: t, w3: t)
+    req true;
+    ens perm(sort4_out(c1, c2, c3, c4, c5, w0, w1, w2, w3), list4(w0, w1, w2, w3)) == true;
+{
+    let a = if c1 { w1 } else { w0 };
+    let b = if c1 { w0 } else { w1 };
+    let c = if c2 { w3 } else { w2 };
+    let d = if c2 { w2 } else { w3 };
+    sort4_sel_perm(c3, c4, c5, a, b, c, d);
+    if w0 == w1 {} else {}
+    if w2 == w3 {} else {}
+    if w0 == w2 {} else {}
+    if w0 == w3 {} else {}
+    if w1 == w2 {} else {}
+    if w1 == w3 {} else {}
+    if c1 {} else {}
+    if c2 {} else {}
+    assert perm(list4(a, b, c, d), list4(w0, w1, w2, w3)) == true;
+    perm_trans(sort4_sel(c3, c4, c5, a, b, c, d), list4(a, b, c, d), list4(w0, w1, w2, w3));
+}
+
+// Cancelling a positive factor.
+lem mul_cancel(a: i32, b: i32, s: i32)
+    req a * s == b * s &*& 0 < s;
+    ens a == b;
+{
+    if a < b {
+        mul_mono_l(a + 1, b, s);
+    } else if b < a {
+        mul_mono_l(b + 1, a, s);
+    }
+}
+
+lem mul_lt_cancel(a: i32, b: i32, s: i32)
+    req a * s < b * s &*& 0 <= s;
+    ens a < b;
+{
+    if b <= a {
+        mul_mono_l(b, a, s);
+    }
+}
+
+lem size_nonneg<T>(p: *T, n: i32)
+    req p[..n] |-> ?xs &*& 1 <= n;
+    ens p[..n] |-> xs &*& 0 <= std::mem::size_of::<T>();
+{
+    open array::<T>(p, n, xs);
+    points_to_limits(p);
+    close array::<T>(p, n, xs);
+}
+
+// array_join for one more cell, with both parts named: for a zero-sized T, p + j is p, so array_join(p) at the call site
+// could take the parts in the wrong order.
+lem array_snoc<T>(p: *T, j: i32, xs: list<T>, x: T)
+    req array::<T>(p, j, xs) &*& array::<T>(p + j, 1, cons(x, nil));
+    ens array::<T>(p, j + 1, append(xs, cons(x, nil)));
+{
+    array_join(p);
+}
+
+// A zero-sized T has one value only (a value is determined by its bytes), so two arrays of the same length are equal.
+lem zst_arrays_eq<T>(p: *T, q: *T, n: i32)
+    req p[..n] |-> ?xs &*& q[..n] |-> ?ys &*& std::mem::size_of::<T>() <= 0;
+    ens p[..n] |-> xs &*& q[..n] |-> ys &*& xs == ys;
+{
+    open array::<T>(p, n, xs);
+    open array::<T>(q, n, ys);
+    if n != 0 {
+        to_u8s_(p);
+        assert (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs;
+        match bs { nil => {} cons(b, bs0) => {} }
+        from_u8s_(p);
+        to_u8s_(q);
+        assert (q as *u8)[..std::mem::size_of::<T>()] |-?-> ?cs;
+        match cs { nil => {} cons(c, cs0) => {} }
+        from_u8s_(q);
+        zst_arrays_eq(p + 1, q + 1, n - 1);
+    }
+    close array::<T>(p, n, xs);
+    close array::<T>(q, n, ys);
+}
+
+// After bidirectional_merge, when k has ended: the elements are back at x, and their ownership moves to dst (see merge_lend).
+// (For a zero-sized T, bidirectional_merge says nothing about the order, but then all values are equal.)
+lem merge_return<T>(k: lifetime_t, t: thread_id_t, x: *T, dst: *T, vs: list<T>)
+    nonghost_callers_only
+    req frozen_tokens::<T>(k, t, x, vs) &*& [_]lifetime_dead_token(k) &*& pointer_within_limits(x) == true &*&
+        array::<T>(dst, length(vs), ?ds) &*& std::mem::size_of::<T>() <= 0 || perm(ds, vs);
+    ens array::<T>(x, length(vs), vs) &*& array::<T>(dst, length(vs), ds) &*& perm(ds, vs) == true &*& foreach(ds, own::<T>(t));
+{
+    unfreeze_seg(k, t, x, vs);
+    if 0 < std::mem::size_of::<T>() {} else {
+        zst_arrays_eq(x, dst, length(vs));
+        perm_refl(vs);
+    }
+    foreach_perm(ds, vs);
+}
+
+lem drop_all<t>(n: i32, xs: list<t>)
+    req n == length(xs);
+    ens drop(n, xs) == nil;
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => { drop_all(n - 1, t0); }
+    }
+}
+
+lem take_drop_join<t>(n: i32, xs: list<t>)
+    req 0 <= n &*& n <= length(xs);
+    ens append(take(n, xs), drop(n, xs)) == xs;
+{
+    match xs {
+        nil => {}
+        cons(h, t0) => {
+            if n != 0 {
+                take_drop_join(n - 1, t0);
+            }
+        }
+    }
+}
+
+// ---- The two halves of small_sort_general_with_scratch.
+
+// i of the d elements at src have moved to dst. Those and the rest are together the elements us, in some order.
+pred half_state<T>(t: thread_id_t, src: *T, dst: *T, i: usize, d: usize, us: list<T>) =
+    0 <= i &*& i <= d &*&
+    src[..i] |-> _ &*& insert_seg::<T>(t, src + i, d - i, ?rest) &*&
+    insert_seg::<T>(t, dst, i, ?ds) &*& (dst + i)[..d - i] |-> _ &*&
+    perm(append(ds, rest), us) == true;
+
+// insert_seg_split and insert_seg_join with every length named (see raw_split).
+lem iseg_split<T>(t: thread_id_t, p: *T, n: i32, i: i32)
+    req insert_seg::<T>(t, p, n, ?vs) &*& 0 <= i &*& i <= n;
+    ens insert_seg::<T>(t, p, i, take(i, vs)) &*& insert_seg::<T>(t, p + i, n - i, drop(i, vs)) &*& vs == append(take(i, vs), drop(i, vs));
+{
+    insert_seg_split(p, i);
+}
+
+lem iseg_join<T>(t: thread_id_t, p: *T, i: i32, j: i32)
+    req insert_seg::<T>(t, p, i, ?xs) &*& insert_seg::<T>(t, p + i, j, ?ys);
+    ens insert_seg::<T>(t, p, i + j, append(xs, ys));
+{
+    insert_seg_join(p);
+}
+
+// Take the first p cells of a half, for the presorting step.
+lem half_open<T>(t: thread_id_t, src: *T, dst: *T, d: usize, p: usize)
+    req insert_seg::<T>(t, src, d, ?us) &*& dst[..d] |-> _ &*& 0 <= p &*& p <= d;
+    ens src[..p] |-> take(p, us) &*& foreach(take(p, us), own::<T>(t)) &*& insert_seg::<T>(t, src + p, d - p, drop(p, us)) &*&
+        dst[..p] |-> _ &*& (dst + p)[..d - p] |-> _ &*& length(us) == d &*&
+        pointer_within_limits(src) == true &*& pointer_within_limits(dst) == true;
+{
+    open insert_seg::<T>(t, src, d, us);
+    array_split(src, p);
+    foreach_split(us, own::<T>(t), p);
+    close insert_seg::<T>(t, src + p, d - p, drop(p, us));
+    array__split(dst, p);
+}
+
+// The foreach comes first: it says which array at dst is meant. (For a zero-sized T, the extra scratch space can have the same
+// address and length.)
+lem half_close<T>(t: thread_id_t, src: *T, dst: *T, d: usize, p: usize, us: list<T>)
+    req src[..p] |-> _ &*& insert_seg::<T>(t, src + p, d - p, drop(p, us)) &*&
+        foreach(?ds, own::<T>(t)) &*& array::<T>(dst, p, ds) &*& (dst + p)[..d - p] |-> _ &*& 0 <= p &*& p <= d &*&
+        length(us) == d &*& perm(ds, take(p, us)) == true;
+    ens half_state::<T>(t, src, dst, p, d, us);
+{
+    close insert_seg::<T>(t, dst, p, ds);
+    perm_refl(drop(p, us));
+    perm_append(ds, take(p, us), drop(p, us), drop(p, us));
+    take_drop_join(p, us);
+    close half_state::<T>(t, src, dst, p, d, us);
+}
+
+// One step of the inner loop: the first element of the rest joined ds, and insert_tail made ds1 of them.
+lem half_step<t>(ds: list<t>, rest: list<t>, ds1: list<t>, us: list<t>)
+    req perm(append(ds, rest), us) == true &*& 1 <= length(rest) &*& perm(ds1, append(ds, take(1, rest))) == true;
+    ens perm(append(ds1, drop(1, rest)), us) == true;
+{
+    perm_refl(drop(1, rest));
+    perm_append(ds1, append(ds, take(1, rest)), drop(1, rest), drop(1, rest));
+    append_assoc(ds, take(1, rest), drop(1, rest));
+    take_drop_join(1, rest);
+    perm_trans(append(ds1, drop(1, rest)), append(ds, rest), us);
+}
+
+lem half_finish<T>(t: thread_id_t, src: *T, dst: *T, d: usize)
+    req half_state::<T>(t, src, dst, d, d, ?us);
+    ens src[..d] |-> _ &*& insert_seg::<T>(t, dst, d, ?ds) &*& perm(ds, us) == true;
+{
+    open half_state::<T>(t, src, dst, d, d, us);
+    assert insert_seg::<T>(t, dst, d, ?ds);
+    open insert_seg::<T>(t, src + d, 0, _);
+    open array::<T>(src + d, 0, _);
+    open foreach(nil, own::<T>(t));
+    open array_::<T>(dst + d, 0, _);
+    append_nil(ds);
+}
+
+// After the loop (and the odd-length step): dst's contents ds and the final consumed counts.
+pred merge_done<T>(ds: list<T>, vs: list<T>, mid: i32, len: i32, lf: i32, lb: i32, rf: i32, rb: i32) =
+    0 <= lf &*& 0 <= lb &*& 0 <= rf &*& 0 <= rb &*&
+    perm(ds, merge_consumed(take(mid, vs), drop(mid, vs), mid, len - mid, lf, lb, rf, rb)) == true;
+
+// The merge's consumed list after counts lf, lb (left half l) and rf, rb (right half r, of length nr).
+fix merge_consumed<t>(l: list<t>, r: list<t>, mid: i32, nr: i32, lf: i32, lb: i32, rf: i32, rb: i32) -> list<t> {
+    append(append(take(lf, l), drop(mid - lb, l)), append(take(rf, r), drop(nr - rb, r)))
+}
+
+// bidirectional_merge's loop state after i iterations, with consumed counts lf/rf (forward) and lb/rb (backward).
+// The backward pointers are always stated in the wrapping form (one before src + (mid - lb)), so there is no case
+// split when left_rev steps before the start. v2: dst's front ++ back is a permutation of the consumed cells.
+pred merge_state<T>(k: lifetime_t, t: thread_id_t, src: *T, vs: list<T>, dst0: *T, len: i32, mid: i32, i: i32,
+                    left: *T, right: *T, left_rev: *T, right_rev: *T, dst: *T, dst_rev: *T,
+                    lf: i32, rf: i32, lb: i32, rb: i32, front: list<T>, back: list<T>) =
+    [_]frozen_seg::<T>(k, t, src, vs) &*& length(vs) == len &*& 2 * mid <= len &*& len <= 2 * mid + 1 &*&
+    0 <= i &*& i <= mid &*&
+    0 <= lf &*& 0 <= rf &*& 0 <= lb &*& 0 <= rb &*& lf + rf == i &*& lb + rb == i &*&
+    left == src + lf &*& right == src + (mid + rf) &*&
+    left_rev == ptr_wrapping_sub(src + (mid - lb), 1) &*& right_rev == ptr_wrapping_sub(src + (len - rb), 1) &*&
+    dst == dst0 + i &*& dst_rev == dst0 + (len - 1 - i) &*&
+    dst0[..i] |-> front &*& (dst0 + i)[..len - 2 * i] |-> _ &*& (dst0 + (len - i))[..i] |-> back &*&
+    perm(append(front, back),
+         merge_consumed(take(mid, vs), drop(mid, vs), mid, len - mid, lf, lb, rf, rb)) == true;
+
+lem take_take_<t>(m: i32, n: i32, xs: list<t>)
+    req 0 <= m &*& m <= n;
+    ens take(m, take(n, xs)) == take(m, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => {
+            if m != 0 {
+                take_take_(m - 1, n - 1, xs0);
+            }
+        }
+    }
+}
+
+lem drop_take_one<t>(i: i32, xs: list<t>)
+    req 0 <= i &*& i < length(xs);
+    ens drop(i, take(i + 1, xs)) == cons(nth(i, xs), nil);
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => {
+            if i != 0 {
+                drop_take_one(i - 1, xs0);
+            }
+        }
+    }
+}
+
+lem take_snoc<t>(j: i32, xs: list<t>)
+    req 0 <= j &*& j < length(xs);
+    ens append(take(j, xs), cons(nth(j, xs), nil)) == take(j + 1, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => {
+            if j != 0 {
+                take_snoc(j - 1, xs0);
+            }
+        }
+    }
+}
+
+lem array__limits_at<T>(p: *T, n: i32, j: i32)
+    req [?f]array_::<T>(p, n, ?vs) &*& 0 <= j &*& j <= n;
+    ens [f]array_::<T>(p, n, vs) &*& pointer_within_limits(p + j) == true;
+{
+    open [f]array_::<T>(p, n, vs);
+    if j != 0 {
+        array__limits_at::<T>(p + 1, n - 1, j - 1);
+    }
+    close [f]array_::<T>(p, n, vs);
+}
+@*/
+
+#[inline(always)]
+unsafe fn merge_up<T, F: FnMut(&T, &T) -> bool>(
+    mut left_src: *const T,
+    mut right_src: *const T,
+    mut dst: *mut T,
+    is_less: &mut F,
+) -> (*const T, *const T, *mut T)
+/*@
+req thread_token(?t) &*& type_interp::<T>() &*& [?q]lifetime_token(?k) &*&
+    lifetime_inclusion(k, lft_of_type::<T>()) == true &*& // T outlives k, as Rust requires for a &'k T
+    [_]frozen_cell::<T>(k, t, left_src, ?lv) &*& [_]frozen_cell::<T>(k, t, right_src, ?rv) &*&
+    pointer_within_limits(left_src + 1) == true &*& pointer_within_limits(right_src + 1) == true &*&
+    pointer_within_limits(dst + 1) == true &*&
+    *dst |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    result.2 == dst + 1 &*& exists::<bool>(?is_l) &*&
+    if is_l {
+        result.0 == left_src + 1 &*& result.1 == right_src &*& *dst |-> lv
+    } else {
+        result.0 == left_src &*& result.1 == right_src + 1 &*& *dst |-> rv
+    };
+@*/
+{
+    // This is a branchless merge utility function.
+    // The equivalent code with a branch would be:
+    //
+    // if !is_less(&*right_src, &*left_src) {
+    //     ptr::copy_nonoverlapping(left_src, dst, 1);
+    //     left_src = left_src.add(1);
+    // } else {
+    //     ptr::copy_nonoverlapping(right_src, dst, 1);
+    //     right_src = right_src.add(1);
+    // }
+    // dst = dst.add(1);
+
+    // SAFETY: The caller must guarantee that `left_src`, `right_src` are valid
+    // to read and `dst` is valid to write, while not aliasing.
+    unsafe {
+        //@ open [?cl]frozen_cell::<T>(k, t, left_src, lv);
+        //@ open [?cr]frozen_cell::<T>(k, t, right_src, rv);
+        let is_l;
+        {
+            //@ let_lft 'a = k;
+            //@ let rr = precreate_ref(right_src);
+            //@ init_ref_share::<T>(k, t, rr);
+            //@ let rl = precreate_ref(left_src);
+            //@ init_ref_share::<T>(k, t, rl);
+            //@ let fr = open_frac_borrow(k, ref_initialized_(rr), q/4);
+            //@ open [fr]ref_initialized_::<T>(rr)();
+            //@ let fl = open_frac_borrow(k, ref_initialized_(rl), q/4);
+            //@ open [fl]ref_initialized_::<T>(rl)();
+            //@ close_ref_own::<'a, T>(rr);
+            //@ close_ref_own::<'a, T>(rl);
+            //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rr, 1: rl });
+            is_l = !is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*right_src, &*left_src);
+            //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
+            //@ close [fr]ref_initialized_::<T>(rr)();
+            //@ close_frac_borrow(fr, ref_initialized_(rr));
+            //@ close [fl]ref_initialized_::<T>(rl)();
+            //@ close_frac_borrow(fl, ref_initialized_(rl));
+        }
+        let src = if is_l { left_src } else { right_src };
+        //@ let sv = if is_l { lv } else { rv };
+        //@ let fs = open_frac_borrow(k, mk_points_to(src, sv), q/2);
+        //@ open [fs]mk_points_to::<T>(src, sv)();
+        //@ close [fs]array::<T>(src + 1, 0, nil);
+        //@ close [fs]array::<T>(src, 1, cons(sv, nil));
+        //@ close array::<T>(dst + 1, 0, nil);
+        //@ close array_::<T>(dst + 1, 0, nil);
+        //@ close array_::<T>(dst, 1, _);
+        ptr::copy_nonoverlapping(src, dst, 1);
+        //@ open [fs]array::<T>(src, 1, _);
+        //@ open [fs]array::<T>(src + 1, 0, _);
+        //@ open array::<T>(dst, 1, _);
+        //@ open array::<T>(dst + 1, 0, _);
+        //@ close [fs]mk_points_to::<T>(src, sv)();
+        //@ close_frac_borrow(fs, mk_points_to(src, sv));
+        right_src = right_src.add(!is_l as usize);
+        left_src = left_src.add(is_l as usize);
+        dst = dst.add(1);
+        //@ close exists::<bool>(is_l);
+    }
+
+    (left_src, right_src, dst)
+}
+
+#[inline(always)]
+unsafe fn merge_down<T, F: FnMut(&T, &T) -> bool>(
+    mut left_src: *const T,
+    mut right_src: *const T,
+    mut dst: *mut T,
+    is_less: &mut F,
+) -> (*const T, *const T, *mut T)
+/*@
+req thread_token(?t) &*& type_interp::<T>() &*& [?q]lifetime_token(?k) &*&
+    lifetime_inclusion(k, lft_of_type::<T>()) == true &*& // T outlives k, as Rust requires for a &'k T
+    [_]frozen_cell::<T>(k, t, left_src, ?lv) &*& [_]frozen_cell::<T>(k, t, right_src, ?rv) &*&
+    pointer_within_limits(dst - 1) == true &*& pointer_within_limits(dst + 1) == true &*&
+    *dst |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    result.2 == dst - 1 &*& exists::<bool>(?is_l) &*&
+    if is_l {
+        result.0 == left_src &*& result.1 == ptr_wrapping_sub(right_src, 1) &*& *dst |-> rv
+    } else {
+        result.0 == ptr_wrapping_sub(left_src, 1) &*& result.1 == right_src &*& *dst |-> lv
+    };
+@*/
+{
+    // This is a branchless merge utility function.
+    // The equivalent code with a branch would be:
+    //
+    // if !is_less(&*right_src, &*left_src) {
+    //     ptr::copy_nonoverlapping(right_src, dst, 1);
+    //     right_src = right_src.wrapping_sub(1);
+    // } else {
+    //     ptr::copy_nonoverlapping(left_src, dst, 1);
+    //     left_src = left_src.wrapping_sub(1);
+    // }
+    // dst = dst.sub(1);
+
+    // SAFETY: The caller must guarantee that `left_src`, `right_src` are valid
+    // to read and `dst` is valid to write, while not aliasing.
+    unsafe {
+        //@ open [?cl]frozen_cell::<T>(k, t, left_src, lv);
+        //@ open [?cr]frozen_cell::<T>(k, t, right_src, rv);
+        let is_l;
+        {
+            //@ let_lft 'a = k;
+            //@ let rr = precreate_ref(right_src);
+            //@ init_ref_share::<T>(k, t, rr);
+            //@ let rl = precreate_ref(left_src);
+            //@ init_ref_share::<T>(k, t, rl);
+            //@ let fr = open_frac_borrow(k, ref_initialized_(rr), q/4);
+            //@ open [fr]ref_initialized_::<T>(rr)();
+            //@ let fl = open_frac_borrow(k, ref_initialized_(rl), q/4);
+            //@ open [fl]ref_initialized_::<T>(rl)();
+            //@ close_ref_own::<'a, T>(rr);
+            //@ close_ref_own::<'a, T>(rl);
+            //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rr, 1: rl });
+            is_l = !is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*right_src, &*left_src);
+            //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
+            //@ close [fr]ref_initialized_::<T>(rr)();
+            //@ close_frac_borrow(fr, ref_initialized_(rr));
+            //@ close [fl]ref_initialized_::<T>(rl)();
+            //@ close_frac_borrow(fl, ref_initialized_(rl));
+        }
+        let src = if is_l { right_src } else { left_src };
+        //@ let sv = if is_l { rv } else { lv };
+        //@ let fs = open_frac_borrow(k, mk_points_to(src, sv), q/2);
+        //@ open [fs]mk_points_to::<T>(src, sv)();
+        //@ points_to_limits::<T>(src);
+        //@ close [fs]array::<T>(src + 1, 0, nil);
+        //@ close [fs]array::<T>(src, 1, cons(sv, nil));
+        //@ close array::<T>(dst + 1, 0, nil);
+        //@ close array_::<T>(dst + 1, 0, nil);
+        //@ close array_::<T>(dst, 1, _);
+        ptr::copy_nonoverlapping(src, dst, 1);
+        //@ open [fs]array::<T>(src, 1, _);
+        //@ open [fs]array::<T>(src + 1, 0, _);
+        //@ open array::<T>(dst, 1, _);
+        //@ open array::<T>(dst + 1, 0, _);
+        //@ close [fs]mk_points_to::<T>(src, sv)();
+        //@ close_frac_borrow(fs, mk_points_to(src, sv));
+        right_src = right_src.wrapping_sub(is_l as usize);
+        left_src = left_src.wrapping_sub(!is_l as usize);
+        dst = dst.sub(1);
+        //@ close exists::<bool>(is_l);
+    }
+
+    (left_src, right_src, dst)
+}
+
+/// Merge v assuming v[..len / 2] and v[len / 2..] are sorted.
+///
+/// Original idea for bi-directional merging by Igor van den Hoven (quadsort),
+/// adapted to only use merge up and down. In contrast to the original
+/// parity_merge function, it performs 2 writes instead of 4 per iteration.
+///
+/// # Safety
+/// The caller must guarantee that `dst` is valid for v.len() writes.
+/// Also `v.as_ptr()` and `dst` must not alias and v.len() must be >= 2.
+///
+/// Note that T must be Freeze, the comparison function is evaluated on outdated
+/// temporary 'copies' that may not end up in the final array.
+unsafe fn bidirectional_merge<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
+    v: &[T],
+    dst: *mut T,
+    is_less: &mut F,
+)
+/*@
+// The caller has frozen the elements for a lifetime k (merge_lend), because v is a shared slice: it never has the full permission.
+req thread_token(?t) &*& t == currentThread &*& type_interp::<T>() &*& 2 <= v.len() &*&
+    v.len() <= usize::MAX &*& // always true; VeriFast's ptr_len carries no usize range fact
+    [_]frozen_seg::<T>(?k, t, v as *T, ?vs) &*& length(vs) == v.len() &*& [?q]lifetime_token(k) &*&
+    lifetime_inclusion(k, lft_of_type::<T>()) == true &*& // T outlives k, as Rust requires for a &'k T
+    dst[..v.len()] |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+@*/
+/*@
+// On return (the no-panic path) dst holds a permutation of v. The elements' ownership is still with the caller (merge_return).
+ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
+    dst[..v.len()] |-> ?ds &*& std::mem::size_of::<T>() <= 0 || perm(ds, vs) &*&
+    *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+{
+    // It helps to visualize the merge:
+    //
+    // Initial:
+    //
+    //  |dst (in dst)
+    //  |left               |right
+    //  v                   v
+    // [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+    //                     ^                   ^
+    //                     |left_rev           |right_rev
+    //                                         |dst_rev (in dst)
+    //
+    // After:
+    //
+    //                      |dst (in dst)
+    //        |left         |           |right
+    //        v             v           v
+    // [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+    //       ^             ^           ^
+    //       |left_rev     |           |right_rev
+    //                     |dst_rev (in dst)
+    //
+    // In each iteration one of left or right moves up one position, and one of
+    // left_rev or right_rev moves down one position, whereas dst always moves
+    // up one position and dst_rev always moves down one position. Assuming
+    // the input was sorted and the comparison function is correctly implemented
+    // at the end we will have left == left_rev + 1, and right == right_rev + 1,
+    // fully consuming the input having written it to dst.
+
+    let len = v.len();
+    let src = v.as_ptr();
+
+    let len_div_2 = len / 2;
+    //@ div_rem_nonneg(len, 2);
+    //@ size_nonneg_(dst, len);
+    //@ assert 1 <= len_div_2 &*& 2 * len_div_2 <= len &*& len <= 2 * len_div_2 + 1;
+
+    // SAFETY: The caller has to ensure that len >= 2.
+    unsafe {
+        intrinsics::assume(len_div_2 != 0); // This can avoid useless code-gen.
+    }
+
+    // SAFETY: no matter what the result of the user-provided comparison function
+    // is, all 4 read pointers will always be in-bounds. Writing `dst` and `dst_rev`
+    // will always be in bounds if the caller guarantees that `dst` is valid for
+    // `v.len()` writes.
+    unsafe {
+        /*@
+        {
+            frozen_seg_nth(k, t, src, vs, len_div_2);
+            open [_]frozen_cell::<T>(k, t, src + len_div_2, nth(len_div_2, vs));
+            frozen_seg_nth(k, t, src, vs, len_div_2 - 1);
+            open [_]frozen_cell::<T>(k, t, src + (len_div_2 - 1), nth(len_div_2 - 1, vs));
+            frozen_seg_nth(k, t, src, vs, len - 1);
+            open [_]frozen_cell::<T>(k, t, src + (len - 1), nth(len - 1, vs));
+            array__limits_at(dst, len, len - 1);
+            array__limits_at(dst, len, len);
+        }
+        @*/
+        //@ let dst0 = dst;
+        let mut left = src;
+        let mut right = src.add(len_div_2);
+        let mut dst = dst;
+
+        let mut left_rev = src.add(len_div_2 - 1);
+        let mut right_rev = src.add(len - 1);
+        let mut dst_rev = dst.add(len - 1);
+        /*@
+        {
+            ptr_wrapping_sub_in_limits(src + len_div_2, 1);
+            ptr_wrapping_sub_in_limits(src + len, 1);
+            close array::<T>(dst0, 0, nil);
+            close array::<T>(dst0 + len, 0, nil);
+            drop_all(len - len_div_2, drop(len_div_2, vs));
+            close merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, 0, left, right, left_rev, right_rev,
+                                   dst_1, dst_rev, 0, 0, 0, 0, nil, nil);
+        }
+        @*/
+
+        for _ in 0..len_div_2 {
+            /*@
+            req iter |-> ?r &*& r.end == len_div_2 &*& r.start <= len_div_2 &*&
+                thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
+                *is_less |-> ?fi &*& <F>.own(t, fi) &*&
+                merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, r.start, left, right, left_rev, right_rev,
+                                 dst_1, dst_rev, ?lf, ?rf, ?lb, ?rb, ?front, ?back);
+            ens iter |-> _ &*& thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
+                *is_less |-> ?fe &*& <F>.own(t, fe) &*&
+                merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, len_div_2, left, right, left_rev, right_rev,
+                                 dst_1, dst_rev, _, _, _, _, _, _);
+            @*/
+            /*@
+            {
+                open merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, r.start, left, right, left_rev, right_rev,
+                                      dst_1, dst_rev, lf, rf, lb, rb, front, back);                // The four cells (their limits first, then the cells themselves for merge_up/merge_down).
+                frozen_seg_nth(k, t, src, vs, lf);
+                open [_]frozen_cell::<T>(k, t, src + lf, nth(lf, vs));
+                frozen_seg_nth(k, t, src, vs, len_div_2 + rf);
+                open [_]frozen_cell::<T>(k, t, src + (len_div_2 + rf), nth(len_div_2 + rf, vs));
+                frozen_seg_nth(k, t, src, vs, len_div_2 - 1 - lb);
+                open [_]frozen_cell::<T>(k, t, src + (len_div_2 - 1 - lb), nth(len_div_2 - 1 - lb, vs));
+                frozen_seg_nth(k, t, src, vs, len - 1 - rb);
+                open [_]frozen_cell::<T>(k, t, src + (len - 1 - rb), nth(len - 1 - rb, vs));
+                // In the body lb, rb < i + 1 <= mid, so both backward pointers are in bounds.
+                ptr_wrapping_sub_in_limits(src + (len_div_2 - lb), 1);
+                ptr_wrapping_sub_in_limits(src + (len - rb), 1);
+                frozen_seg_nth(k, t, src, vs, lf);
+                frozen_seg_nth(k, t, src, vs, len_div_2 + rf);
+                frozen_seg_nth(k, t, src, vs, len_div_2 - 1 - lb);
+                frozen_seg_nth(k, t, src, vs, len - 1 - rb);
+                // Take the first and the last cell of the gap.
+                open array_::<T>(dst0 + r.start, len - 2 * r.start, _);
+                array__split(dst0 + r.start + 1, len - 2 * r.start - 2);
+                open array_::<T>(dst0 + r.start + 1, len - 2 * r.start - 2, ?gvs);
+                close array_::<T>(dst0 + r.start + 1, len - 2 * r.start - 2, gvs);
+                open array_::<T>(dst0 + r.start + 1 + (len - 2 * r.start - 2), 1, _);
+                open array_::<T>(dst0 + r.start + 1 + (len - 2 * r.start - 2) + 1, 0, _);
+                if len - 2 * r.start - 2 == 0 {
+                    points_to__limits(dst0 + r.start);
+                } else {
+                    array__limits_at(dst0 + r.start + 1, len - 2 * r.start - 2, len - 2 * r.start - 3);
+                }
+            }
+            @*/
+            (left, right, dst) = merge_up(left, right, dst, is_less);
+            //@ open exists::<bool>(?u1);
+            (left_rev, right_rev, dst_rev) = merge_down(left_rev, right_rev, dst_rev, is_less);
+            //@ open exists::<bool>(?d1);
+            /*@
+            {
+                let i = r.start;
+                let av = if u1 { nth(lf, vs) } else { nth(len_div_2 + rf, vs) };
+                let bv = if d1 { nth(len - 1 - rb, vs) } else { nth(len_div_2 - 1 - lb, vs) };
+                // The new front cell joins the front, the new back cell joins the back.
+                close array::<T>(dst0 + i + 1, 0, nil);
+                close array::<T>(dst0 + i, 1, cons(av, nil));
+                array_join(dst0);
+                close array::<T>(dst0 + (len - 1 - i), i + 1, cons(bv, back));
+                let lf1 = if u1 { lf + 1 } else { lf };
+                let rf1 = if u1 { rf } else { rf + 1 };
+                let lb1 = if d1 { lb } else { lb + 1 };
+                let rb1 = if d1 { rb + 1 } else { rb };
+                // The permutation: av joins the consumed list at the left (u1) or right boundary, then bv.
+                let l0 = take(len_div_2, vs);
+                let r0 = drop(len_div_2, vs);
+                let nr = len - len_div_2;
+                if u1 {
+                    assert nth(lf, l0) == nth(lf, vs);
+                    take_snoc(lf, l0);
+                    append_assoc(take(lf, l0), cons(av, nil), drop(len_div_2 - lb, l0));
+                    perm_ins4_12(front, back, take(lf, l0), drop(len_div_2 - lb, l0), take(rf, r0), drop(nr - rb, r0), av);
+                } else {
+                    nth_drop(rf, len_div_2, vs);
+                    take_snoc(rf, r0);
+                    append_assoc(take(rf, r0), cons(av, nil), drop(nr - rb, r0));
+                    perm_ins4_34(front, back, take(lf, l0), drop(len_div_2 - lb, l0), take(rf, r0), drop(nr - rb, r0), av);
+                }
+                let front1 = append(front, cons(av, nil));
+                if d1 {
+                    nth_drop(nr - rb - 1, len_div_2, vs);
+                    drop_n_plus_one(nr - rb - 1, r0);
+                    perm_ins4_34(front1, back, take(lf1, l0), drop(len_div_2 - lb, l0), take(rf1, r0), drop(nr - rb, r0), bv);
+                } else {
+                    assert nth(len_div_2 - 1 - lb, l0) == nth(len_div_2 - 1 - lb, vs);
+                    drop_n_plus_one(len_div_2 - lb - 1, l0);
+                    perm_ins4_12(front1, back, take(lf1, l0), drop(len_div_2 - lb, l0), take(rf1, r0), drop(nr - rb, r0), bv);
+                }
+                append_assoc(front1, cons(bv, nil), back);
+                close merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, i + 1, left, right, left_rev, right_rev,
+                                       dst_1, dst_rev, lf1, rf1, lb1, rb1, front1, cons(bv, back));
+            }
+            @*/
+        }
+
+        let left_end = left_rev.wrapping_add(1);
+        let right_end = right_rev.wrapping_add(1);
+        // (left_end == src + (mid - lb1) and right_end == src + (len - rb1), by ptr_wrapping_add_sub.)
+        /*@
+        open merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, len_div_2, left, right, ?lr, ?rr,
+                              dst_1, dst_rev, ?lf1, ?rf1, ?lb1, ?rb1, ?front1, ?back1);
+        @*/
+        //@ close merge_done::<T>(append(front1, back1), vs, len_div_2, len, lf1, lb1, rf1, rb1);
+
+        // Odd length, so one element is left unconsumed in the input.
+        if !len.is_multiple_of(2) {
+            //@ open merge_done::<T>(_, vs, len_div_2, len, ?lfo, ?lbo, ?rfo, ?rbo);
+            let left_nonempty = left < left_end;
+            let last_src = if left_nonempty { left } else { right };
+            /*@
+            {
+                // Both candidates are in bounds whatever the comparator did: left is at index lfo <= mid,
+                // right at index mid + rfo <= 2 * mid == len - 1.
+                frozen_seg_nth(k, t, src, vs, lfo);
+                frozen_seg_nth(k, t, src, vs, len_div_2 + rfo);
+                open [_]frozen_cell::<T>(k, t, src + lfo, nth(lfo, vs));
+                open [_]frozen_cell::<T>(k, t, src + (len_div_2 + rfo), nth(len_div_2 + rfo, vs));
+            }
+            @*/
+            //@ let sv = if left_nonempty { nth(lfo, vs) } else { nth(len_div_2 + rfo, vs) };
+            //@ let fs = open_frac_borrow(k, mk_points_to(last_src, sv), q/2);
+            //@ open [fs]mk_points_to::<T>(last_src, sv)();
+            //@ close [fs]array::<T>(last_src + 1, 0, nil);
+            //@ close [fs]array::<T>(last_src, 1, cons(sv, nil));
+            // len is odd here: otherwise len == 2 * mid and len % 2 == 0.
+            // (A branch on the inequality: Redux refutes len < 2 * mid + 1 here, and the other branch then carries
+            // len >= 2 * mid + 1 as a fact. It cannot use len % 2 != 0 directly.)
+            //@ if len < 2 * len_div_2 + 1 {} else {}
+            //@ open array_::<T>(dst_1, 1, _);
+            //@ close array_::<T>(dst_1 + 1, 0, nil);
+            //@ close array_::<T>(dst_1, 1, _);
+            ptr::copy_nonoverlapping(last_src, dst, 1);
+            //@ open [fs]array::<T>(last_src, 1, _);
+            //@ open [fs]array::<T>(last_src + 1, 0, _);
+            //@ close [fs]mk_points_to::<T>(last_src, sv)();
+            //@ close_frac_borrow(fs, mk_points_to(last_src, sv));
+            left = left.add(left_nonempty as usize);
+            right = right.add((!left_nonempty) as usize);
+            /*@
+            {
+                // The middle cell joins the consumed list at the left or the right boundary.
+                let l0 = take(len_div_2, vs);
+                let r0 = drop(len_div_2, vs);
+                let nr = len - len_div_2;
+                if left_nonempty {
+                    mul_lt_cancel(lfo, len_div_2 - lbo, std::mem::size_of::<T>());
+                    assert nth(lfo, l0) == nth(lfo, vs);
+                    take_snoc(lfo, l0);
+                    append_assoc(take(lfo, l0), cons(sv, nil), drop(len_div_2 - lbo, l0));
+                    perm_ins4_12(front1, back1, take(lfo, l0), drop(len_div_2 - lbo, l0), take(rfo, r0), drop(nr - rbo, r0), sv);
+                    close merge_done::<T>(append(append(front1, cons(sv, nil)), back1), vs, len_div_2, len, lfo + 1, lbo, rfo, rbo);
+                } else {
+                    nth_drop(rfo, len_div_2, vs);
+                    take_snoc(rfo, r0);
+                    append_assoc(take(rfo, r0), cons(sv, nil), drop(nr - rbo, r0));
+                    perm_ins4_34(front1, back1, take(lfo, l0), drop(len_div_2 - lbo, l0), take(rfo, r0), drop(nr - rbo, r0), sv);
+                    close merge_done::<T>(append(append(front1, cons(sv, nil)), back1), vs, len_div_2, len, lfo, lbo, rfo + 1, rbo);
+                }
+            }
+            @*/
+        }
+
+        // We now should have consumed the full input exactly once. This can only fail if the
+        // user-provided comparison function fails to implement a strict weak ordering. In that case
+        // we panic and never access the inconsistent state in dst.
+        if left != left_end || right != right_end {
+            panic_on_ord_violation();
+        }
+        /*@
+        {
+            // dst: front, the middle cell (odd length) and back are all written.
+            // (Even length: the empty middle and the back both start at dst0 + mid, so drop the middle first.)
+            // (Split on len < 2 * mid + 1, not len == 2 * mid: the prover cannot get len == 2 * mid from len % 2 == 0.)
+            // The permutation: past the check, left == left_end and right == right_end, so if size_of(T) > 0,
+            // lf + lb == mid and rf + rb == len - mid: the consumed list is all of v.
+            // (For a zero-sized T the check says nothing, but then all values are equal: zst_arrays_eq at the end.)
+            open merge_done::<T>(?ds, vs, len_div_2, len, ?lfz, ?lbz, ?rfz, ?rbz);
+            if 0 < std::mem::size_of::<T>() {
+                mul_cancel(lfz, len_div_2 - lbz, std::mem::size_of::<T>());
+                mul_cancel(len_div_2 + rfz, len - rbz, std::mem::size_of::<T>());
+                take_drop_join(lfz, take(len_div_2, vs));
+                take_drop_join(rfz, drop(len_div_2, vs));
+                take_drop_join(len_div_2, vs);
+                assert perm(ds, vs) == true;
+            }
+            if len < 2 * len_div_2 + 1 {
+                open array_::<T>(dst0 + len_div_2, 0, _);
+                array_join(dst0);
+            } else {
+                // Odd length; on the even path (len % 2 == 0) this branch is infeasible.
+                div_rem_nonneg_unique(len, 2, len_div_2, 1);
+                array_join(dst0);
+                array_join(dst0);
+            }
+            // (For a zero-sized T the joins above may have put dst's parts, which are all at dst0, in another order than ds:
+            // merge_return, in the caller, deals with that.)
+        }
+        @*/
+    }
+}
+
+#[cfg_attr(not(panic = "immediate-abort"), inline(never), cold)]
+#[cfg_attr(panic = "immediate-abort", inline)]
+fn panic_on_ord_violation() -> !
+//@ req thread_token(?t) &*& t == currentThread;
+//@ ens false;
+{
+    // This is indicative of a logic bug in the user-provided comparison function or Ord
+    // implementation. They are expected to implement a total order as explained in the Ord
+    // documentation.
+    //
+    // By panicking we inform the user, that they have a logic bug in their program. If a strict
+    // weak ordering is not given, the concept of comparison based sorting cannot yield a sorted
+    // result. E.g.: a < b < c < a
+    //
+    // The Ord documentation requires users to implement a total order. Arguably that's
+    // unnecessarily strict in the context of sorting. Issues only arise if the weaker requirement
+    // of a strict weak ordering is violated.
+    //
+    // The panic message talks about a total order because that's what the Ord documentation talks
+    // about and requires, so as to not confuse users.
+    panic!("user-provided comparison function does not correctly implement a total order");
+}
+
+#[must_use]
+pub(crate) const fn has_efficient_in_place_swap<T>() -> bool
+//@ req true;
+//@ ens result == (std::mem::size_of::<T>() <= 8);
+{
+    // Heuristic that holds true on all tested 64-bit capable architectures.
+    size_of::<T>() <= 8 // size_of::<u64>()
+}
