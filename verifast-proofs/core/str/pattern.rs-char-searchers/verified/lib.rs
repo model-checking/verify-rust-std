@@ -1,4 +1,4 @@
-// verifast_options{skip_specless_fns ignore_unwind_paths}
+// verifast_options{skip_specless_fns}
 
 // Crate root for verifying the char searchers in library/core/src/str/pattern.rs (Challenge 20) with VeriFast.
 // str/pattern.rs is a copy of that file (see README.md for the lines that differ). The `crate::` and

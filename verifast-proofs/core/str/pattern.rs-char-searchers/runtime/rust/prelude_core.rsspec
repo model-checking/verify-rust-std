@@ -1,0 +1,661 @@
+include!{"prelude_core_core.rsspec"}
+include!{"list.rsspec"}
+include!{"nat.rsspec"}
+include!{"listex.rsspec"}
+
+/*@
+
+inductive fn_outcome<T> = returning(result: T) | unwinding;
+
+fix fn_outcome_result<t>(outcome: fn_outcome<t>) -> t {
+    match outcome {
+        returning(result) => result,
+        unwinding => default_value,
+    }
+}
+
+fix ignore_unwind_paths() -> bool;
+
+lem assume(b: bool);
+    req true;
+    ens b;
+
+lem note(b: bool);
+    req b;
+    ens b;
+
+pred True(;) = true;
+
+pred exists<t>(x: t;) = true;
+pred exists_np<t>(x: t) = true;
+
+fix truncate_unsigned(x: i32, nbBits: i32) -> i32;
+fix truncate_signed(x: i32, nbBits: i32) -> i32; // nbBits does not include the sign bit
+
+fix abs(x: i32) -> i32 { if x < 0 { -x } else { x } }
+
+// The least multiple of `align` that is at least `n` (if `0 <= n` and `1 <= align`). The offsets of the fields of a `repr(C)` struct,
+// and its size, are defined in terms of this function (see `RustReprCLayout` in verifast1.ml).
+fix align_up(n: i32, align: i32) -> i32 { (n + align - 1) / align * align }
+
+fix is_power_of_2(n: i32) -> bool;
+
+lem_auto is_power_of_2_lem();
+    req true;
+    ens is_power_of_2(1) && is_power_of_2(2) && is_power_of_2(4) && is_power_of_2(8) && is_power_of_2(16) && is_power_of_2(32);
+
+lem_auto is_power_of_2_pos(n: i32);
+    req is_power_of_2(n) == true;
+    ens 1 <= n;
+
+lem_auto align_of_u8();
+    req true;
+    ens std::mem::align_of::<u8>() == 1;
+
+lem size_align<T>();
+    req true;
+    ens std::mem::size_of::<T>() % std::mem::align_of::<T>() == 0;
+
+lem mul_mono_l(x: i32, y: i32, z: i32);
+    req x <= y &*& 0 <= z;
+    ens x * z <= y * z;
+
+lem div_rem(D: i32, d: i32);
+    req d != 0;
+    ens D == D / d * d + D % d &*& abs(D % d) < abs(d) &*& abs(D / d * d) <= abs(D);
+
+lem div_rem_nonneg(D: i32, d: i32);
+    req 0 <= D &*& 0 < d;
+    ens D == D / d * d + D % d &*& 0 <= D / d &*& D / d <= D &*& 0 <= D % d &*& D % d < d;
+
+lem div_rem_nonneg_unique(D: i32, d: i32, q: i32, r: i32);
+    req 0 <= D &*& 0 <= r &*& r < d &*& D == d * q + r;
+    ens D / d == q &*& D % d == r;
+
+// `align_up(n, align)` is the only multiple of `align` between `n` and `n + align - 1`.
+lem align_up_unique(n: i32, align: i32, q: i32)
+    req 0 <= n &*& 1 <= align &*& n <= q * align &*& q * align < n + align;
+    ens align_up(n, align) == q * align;
+{
+    div_rem_nonneg_unique(n + align - 1, align, q, n + align - 1 - q * align);
+}
+
+// VeriFast defines these for each Rust struct that is `repr(C)` or `repr(C, align(N))`, and not packed (see `assume_repr_c_layout` in
+// verifast1.ml). For other types, they are unspecified.
+fix is_c_struct(type_id: *_) -> bool;
+fix c_struct_end(type_id: *_) -> i32; // The offset of the last field plus its size
+fix c_struct_sizes(type_id: *_) -> list<i32>; // The sizes of the fields
+fix c_struct_aligns(type_id: *_) -> list<i32>; // The alignments of the fields, and N (or 1)
+
+fix all_at_least(n: i32, xs: list<i32>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => n <= x && all_at_least(n, xs0)
+    }
+}
+
+fix max_align(aligns: list<i32>) -> i32 {
+    match aligns {
+        nil => 1,
+        cons(align, aligns0) => if align <= max_align(aligns0) { max_align(aligns0) } else { align }
+    }
+}
+
+// TRUSTED. The size and the alignment of a `repr(C)` struct (the Rust reference is quoted in verifast1.ml).
+// The conditions hold for each struct that has a layout, unless it takes up half of the address space. They are there because ghost
+// code can also mention types that rustc refuses to lay out. Without the last one, a struct with a field of size isize::MAX and one of
+// alignment 8 would have a size of at least isize::MAX (that of its field), but also, by `is_valid_layout_size_of_align_of` in
+// std/lib.rsspec, of at most isize::MAX - 7.
+lem c_struct_layout<S>();
+    req is_c_struct(typeid(S)) == true &*&
+        all_at_least(0, c_struct_sizes(typeid(S))) == true &*&
+        all_at_least(1, c_struct_aligns(typeid(S))) == true &*&
+        c_struct_end(typeid(S)) <= isize::MAX / 2;
+    ens std::mem::align_of::<S>() == max_align(c_struct_aligns(typeid(S))) &*&
+        std::mem::size_of::<S>() == align_up(c_struct_end(typeid(S)), std::mem::align_of::<S>());
+
+inductive pointer_provenance =
+    pointer_provenance_ctor(i32); // Do not rely on this definition; it is subject to change.
+inductive pointer_metadata =
+    pointer_metadata_ctor(i32); // Do not rely on this definition; it is subject to change.
+inductive pointer = pointer_ctor(provenance: pointer_provenance, address: usize, metadata: pointer_metadata);
+
+fix pointer_metadata_none() -> pointer_metadata;
+
+fix strip_pointer_metadata(p: pointer) -> pointer {
+    pointer_ctor(p.provenance, p.address, pointer_metadata_none)
+}
+
+// - If from_typeid and to_typeid have the same kind of metadata (e.g. they are both slice-based types), this preserves it
+// - If to_typeid has no metadata, this strips it
+// - Otherwise, the result is unspecified
+fix cast_pointer_metadata(from_typeid: *_, to_typeid: *_, metadata: pointer_metadata) -> pointer_metadata;
+
+fix pointer_cast(from_typeid: *_, to_typeid: *_, p: pointer) -> pointer {
+    pointer_ctor(p.provenance, p.address, cast_pointer_metadata(from_typeid, to_typeid, p.metadata))
+}
+
+fix ptr_cast<T, U>(p: *T) -> *U { pointer_cast(typeid(T), typeid(U), p as pointer) as *U }
+
+fix pointer_metadata_as_usize(metadata: pointer_metadata) -> usize;
+fix ptr_len<t>(p: *t) -> usize { pointer_metadata_as_usize((p as pointer).metadata) }
+
+// The metadata of a slice pointer of length `len`.
+fix pointer_metadata_of_len(len: usize) -> pointer_metadata;
+
+lem_auto(pointer_metadata_of_len(len)) pointer_metadata_as_usize_of_len(len: usize);
+    req true;
+    ens pointer_metadata_as_usize(pointer_metadata_of_len(len)) == len;
+
+// The pointer that an unsizing coercion of a pointer `p` to an array `[T; n]` to a pointer to the slice `[T]`
+// produces: the same provenance and address, with length `n`.
+fix ptr_unsize_array<T>(p: pointer, n: usize) -> *[T] {
+    pointer_ctor(p.provenance, p.address, pointer_metadata_of_len(n)) as *[T]
+}
+
+// A field pointer has no metadata.
+lem_auto(strip_pointer_metadata(field_ptr(p, structTypeid, fieldOffset))) strip_pointer_metadata_field_ptr(p: pointer, structTypeid: *_, fieldOffset: i32)
+    req true;
+    ens strip_pointer_metadata(field_ptr(p, structTypeid, fieldOffset)) == field_ptr(p, structTypeid, fieldOffset);
+{}
+
+// The element pointer of the slice is the array pointer (without metadata).
+lem_auto(strip_pointer_metadata(ptr_unsize_array::<T>(p, n) as pointer)) strip_pointer_metadata_ptr_unsize_array<T: ?Sized>(p: pointer, n: usize)
+    req true;
+    ens strip_pointer_metadata(ptr_unsize_array::<T>(p, n) as pointer) == strip_pointer_metadata(p);
+{}
+
+fix null_pointer_provenance() -> pointer_provenance;
+fix null_pointer() -> pointer { pointer_ctor(null_pointer_provenance, 0, pointer_metadata_none) }
+
+// Retain only the data that is definitely used for pointer equality tests
+fix strip_pointer_provenance(p: pointer) -> pointer {
+    pointer_ctor(null_pointer_provenance, p.address, p.metadata)
+}
+
+fix ptr_add(p: pointer, offset: i32) -> pointer {
+    pointer_ctor(p.provenance, p.address + offset, p.metadata)
+}
+
+fix ptr_add_strip_metadata(p: pointer, offset: i32) -> pointer {
+    pointer_ctor(p.provenance, p.address + offset, pointer_metadata_none)
+}
+
+fix field_ptr_provenance(p: pointer, structTypeid: *_, fieldOffset: i32) -> pointer_provenance;
+// Note: field_ptr_provenance is NOT injective in `p`. In Rust a field pointer has the provenance of the struct pointer
+// (axioms field_ptr_eq_ptr_add and last_field_ptr_eq_ptr_add in verifast1.ml), so `p` and `ptr_add(p, n)` give the
+// same field_ptr_provenance. An axiom that recovers `p` from it proves false.
+
+fix field_ptr(p: pointer, structTypeid: *_, fieldOffset: i32) -> pointer {
+    pointer_ctor(field_ptr_provenance(p, structTypeid, fieldOffset), p.address + fieldOffset, pointer_metadata_none)
+}
+
+fix last_field_ptr(p: pointer, structTypeid: *_, fieldOffset: i32) -> pointer {
+    pointer_ctor(field_ptr_provenance(p, structTypeid, fieldOffset), p.address + fieldOffset, p.metadata)
+}
+
+fix ptr_provenance_min_addr(pr: pointer_provenance) -> usize;
+fix ptr_provenance_max_addr(pr: pointer_provenance) -> usize;
+
+lem_auto ptr_provenance_min_addr_limits(pr: pointer_provenance);
+    req true;
+    ens 0 <= ptr_provenance_min_addr(pr);
+
+lem_auto ptr_provenance_max_addr_limits(pr: pointer_provenance);
+    req true;
+    ens ptr_provenance_max_addr(pr) <= usize::MAX;
+
+lem_auto null_pointer_provenance_min_addr();
+    req true;
+    ens ptr_provenance_min_addr(null_pointer_provenance) == 0;
+
+lem_auto null_pointer_provenance_max_addr();
+    req true;
+    ens ptr_provenance_max_addr(null_pointer_provenance) == usize::MAX;
+
+lem_auto field_ptr_provenance_min_addr(p: pointer, structTypeid: *_, fieldOffset: i32);
+    req true;
+    ens ptr_provenance_min_addr(p.provenance) <= ptr_provenance_min_addr(field_ptr_provenance(p, structTypeid, fieldOffset));
+
+lem_auto field_ptr_provenance_max_addr(p: pointer, structTypeid: *_, fieldOffset: i32);
+    req true;
+    ens ptr_provenance_max_addr(field_ptr_provenance(p, structTypeid, fieldOffset)) <= ptr_provenance_max_addr(p.provenance);
+
+lem ptr_provenance_min_addr_zero(pr: pointer_provenance);
+    req ptr_provenance_min_addr(pr) <= 0;
+    ens pr == null_pointer_provenance;
+
+fix ptr_within_limits(p: pointer) -> bool { ptr_provenance_min_addr(p.provenance) <= p.address && p.address <= ptr_provenance_max_addr(p.provenance) }
+
+fix pointer_within_limits(p: *_) -> bool { ptr_within_limits(p as pointer) }
+
+fix object_pointer_within_limits(p: *_, size: i32) -> bool {
+    pointer_within_limits(p) && pointer_within_limits(p + size) && p as usize != 0 && size >= 0
+}
+
+// When producing a field chunk, VeriFast produces a field_pointer_within_limits fact
+// instead of a pointer_within_limits fact to avoid producing too many linear inequalities.
+fix field_pointer_within_limits(p: *_, fieldOffset: i32) -> bool;
+
+lem_auto(pointer_within_limits(field_ptr(p as pointer, structTypeid, fieldOffset) as *_)) field_pointer_within_limits_def(p: *_, structTypeid: *_, fieldOffset: i32);
+    req true;
+    ens field_pointer_within_limits(p, fieldOffset) == pointer_within_limits(field_ptr(p as pointer, structTypeid, fieldOffset) as *_);
+
+lem_auto(pointer_within_limits(last_field_ptr(p as pointer, structTypeid, fieldOffset) as *_)) last_field_pointer_within_limits_def(p: *_, structTypeid: *_, fieldOffset: i32);
+    req true;
+    ens field_pointer_within_limits(p, fieldOffset) == pointer_within_limits(last_field_ptr(p as pointer, structTypeid, fieldOffset) as *_);
+
+lem_auto(field_pointer_within_limits(field_ptr(p as pointer, structTypeid, fieldOffset) as *_, 0)) first_field_pointer_within_limits_elim(p: *_, structTypeid: *_, fieldOffset: i32);
+    req true;
+    ens field_pointer_within_limits(field_ptr(p as pointer, structTypeid, fieldOffset) as *_, 0) == field_pointer_within_limits(p, fieldOffset);
+
+lem_auto(ptr_within_limits(field_ptr(p, structTypeid, 0))) ptr_within_limits_field_ptr_0(p: pointer, structTypeid: *_);
+    req true;
+    ens ptr_within_limits(field_ptr(p, structTypeid, 0)) == ptr_within_limits(p);
+
+fix has_type(p: *_, typeid_: *_) -> bool;
+
+fix ptr_add_(p: pointer, offset: i32, elemTypeid: *_) -> pointer {
+    ptr_add(p, offset * std::mem::size_of(elemTypeid))
+}
+
+fix transmute_uint<T>(n: u128) -> T;
+
+fix u8s__of<T>(v: T) -> list<option<u8>>;
+
+// Note: `std::mem::size_of::<Infallible>() == 0`, so `of_u8s_::<Infallible>([]) == none`
+// For an inhabited ZST T with a value v: `of_u8s_::<T>([]) == some(v)`
+
+fix of_u8s_<T>(cs: list<option<u8>>) -> option<T>;
+
+lem_auto(of_u8s_::<T>(u8s__of::<T>(v as T))) of_u8s__u8s__of<T: ?Sized>(v: T);
+req true;
+ens of_u8s_::<T>(u8s__of::<T>(v)) == some(v);
+
+fix vals__of_u8s_<T>(bs: list<option<u8>>, count: usize) -> list<option<T>>;
+
+lem vals__of_u8s__take<T>(count0: usize, bs: list<option<u8>>, count: usize);
+    req length(bs) == count * std::mem::size_of::<T>() &*& 0 <= count0 &*& count0 <= count;
+    ens vals__of_u8s_::<T>(take(count0 * std::mem::size_of::<T>(), bs), count0) == take(count0, vals__of_u8s_::<T>(bs, count));
+
+pred points_to_<t>(p: *t; v: option<t>);
+pred points_to<t>(p: *t; v: t) = points_to_::<t>(p, some(v));
+
+pred_ctor mk_points_to<T>(p: *T, v: T)(;) = points_to(p, v);
+
+// Wrapping pointer arithmetic (`p.wrapping_add(n)`, `p.wrapping_sub(n)` on `*const T`/`*mut T`; the MIR
+// translator emits these). The real operations compute the address modulo 2^bits and keep the provenance; that
+// is never UB, so nothing about limits is required. TRUSTED facts, each true of that arithmetic:
+fix ptr_wrapping_add<T>(p: *T, n: usize) -> *T;
+fix ptr_wrapping_sub<T>(p: *T, n: usize) -> *T;
+
+lem_auto(ptr_wrapping_add(p, 0)) ptr_wrapping_add_zero<T: ?Sized>(p: *T);
+    req true;
+    ens ptr_wrapping_add(p, 0) == p;
+
+lem_auto(ptr_wrapping_sub(p, 0)) ptr_wrapping_sub_zero<T: ?Sized>(p: *T);
+    req true;
+    ens ptr_wrapping_sub(p, 0) == p;
+
+// Adding back what was subtracted gives the original address (both are modulo 2^bits), and the original pointer, unless the pointer in
+// between had address 0.
+// In Rust, also in that case the result is the original pointer, with its provenance. But VeriFast assumes two things about each real
+// pointer, which a pointer made by wrapping arithmetic can violate: that it is within the limits of its provenance (`produce_limits`;
+// function parameters), and that if its address is 0, it is the null pointer (`ptr_provenance_min_addr_zero`; comparisons of pointers in
+// verify_expr.ml). So we have to read the VeriFast value of a real pointer as follows:
+// - if it is in bounds, it has its own provenance;
+// - if it is out of bounds and its address is not 0, it has a separate provenance for each original provenance and address, whose limits
+//   are just that address;
+// - if its address is 0, it is the null pointer. The original provenance is then lost, so it cannot be recovered by adding. If it could,
+//   two pointers with the same address into different allocations would be equal: subtract that address from both, and add it again.
+lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub_address<T: ?Sized>(p: *T, n: usize);
+    req true;
+    ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) as usize == p as usize;
+
+lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub<T: ?Sized>(p: *T, n: usize);
+    req ptr_wrapping_sub(p, n) as usize != 0;
+    ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) == p;
+
+// When the result is within limits, no wrapping happened: it is ordinary pointer arithmetic. (For addition, not if the address of p is
+// 0: the original provenance is then lost, as explained above, and the limits of the null provenance, which cover all addresses, say
+// nothing about it. Subtracting from address 0 never gives a result within limits, unless the offset is 0 bytes.)
+lem ptr_wrapping_add_in_limits<T>(p: *T, n: usize);
+    req p as usize != 0 &*& pointer_within_limits(p + n) == true;
+    ens ptr_wrapping_add(p, n) == p + n;
+
+// SOUNDNESS (G279, G304). In ghost code, p can be outside the limits of its provenance, or its address can be greater than usize::MAX. No real
+// pointer is like that. Without the first condition, `ptr_wrapping_add_sub` would then say that adding to a real pointer can give p.
+lem ptr_wrapping_sub_in_limits<T>(p: *T, n: usize);
+    req pointer_within_limits(p) == true &*& pointer_within_limits(p - n) == true;
+    ens ptr_wrapping_sub(p, n) == p - n;
+
+lem points_to_bool_to_u8(p: *bool);
+    req *p |-> ?b;
+    ens *(p as *u8) |-> b;
+
+lem points_to_u8_to_bool(p: *u8);
+    req *p |-> ?v &*& v == 0 || v == 1;
+    ens *(p as *bool) |-> v == 1;
+
+// Several zero-sized places can have the same address: e.g. all elements of an array of zero-sized elements. Merging their
+// chunks gives a fraction greater than 1. So `f <= 1` is only stated for types that are not zero-sized.
+lem points_to__limits<T>(p: *T);
+    req [?f]points_to_(p, ?v);
+    ens [f]points_to_(p, v) &*& (f <= 1 || std::mem::size_of::<T>() == 0) &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
+
+lem points_to_limits<T>(p: *T);
+    req [?f]points_to(p, ?v);
+    ens [f]points_to(p, v) &*& (f <= 1 || std::mem::size_of::<T>() == 0) &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
+
+pred array_<T>(p: *T, count: usize; values: list<option<T>>) =
+    pointer_within_limits(p) == true &*&
+    if count == 0 {
+        values == nil
+    } else {
+        points_to_(p, ?value) &*& array_(p + 1, count - 1, ?values0) &*& values == cons(value, values0)
+    };
+
+pred array<T>(p: *T, count: usize; values: list<T>) =
+    pointer_within_limits(p) == true &*&
+    if count == 0 {
+        values == nil
+    } else {
+        *p |-> ?value &*& array(p + 1, count - 1, ?values0) &*& values == cons(value, values0)
+    };
+
+pred_ctor mk_array<T>(l: *T, n: usize, vs: list<T>)(;) = l[..n] |-> vs;
+
+lem_auto array__inv<T: ?Sized>();
+    req [?f]array_::<T>(?p, ?count, ?elems);
+    ens [f]array_::<T>(p, count, elems) &*& count == length(elems) &*& count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(p) == true &*& pointer_within_limits(p + count) == true;
+    
+lem_auto array_inv<T: ?Sized>();
+    req [?f]array::<T>(?p, ?count, ?elems);
+    ens [f]array::<T>(p, count, elems) &*& count == length(elems) &*& count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(p) == true &*& pointer_within_limits(p + count) == true;
+
+
+lem array_split<T>(p: *T, offset: i32);
+    req [?f]p[..?count] |-> ?vs &*& 0 <= offset &*& offset <= count;
+    ens
+        [f]p[..offset] |-> take(offset, vs) &*& [f]p[offset..count] |-> drop(offset, vs) &*&
+        vs == append(take(offset, vs), drop(offset, vs));
+
+lem array__split<T>(p: *T, offset: i32);
+    req [?f]array_(p, ?count, ?vs) &*& 0 <= offset &*& offset <= count;
+    ens
+        [f]array_(p, offset, take(offset, vs)) &*&
+        [f]array_(p + offset, count - offset, drop(offset, vs)) &*&
+        vs == append(take(offset, vs), drop(offset, vs));
+
+lem array_join<T>(p: *T);
+    req
+        [?f]array(p, ?count1, ?vs1) &*&
+        [f]array(p + count1, ?count2, ?vs2);
+    ens [f]array(p, count1 + count2, append(vs1, vs2));
+
+lem array__join<T>(p: *T);
+    req
+        [?f]array_(p, ?count1, ?vs1) &*&
+        [f]array_(p + count1, ?count2, ?vs2);
+    ens [f]array_(p, count1 + count2, append(vs1, vs2));
+
+lem array_to_array_<T>(p: *T);
+    req [?f]array(p, ?count, ?vs);
+    ens [f]array_(p, count, map(some, vs));
+
+lem array__to_array<T>(p: *T, vs: list<T>);
+    req [?f]array_(p, ?count, map(some, vs));
+    ens [f]array(p, count, vs);
+
+fix const_of_int(n: usize) -> *_;
+fix int_of_const(type_id: *_) -> i32;
+
+lem_auto int_of_const_of_int(n: i32);
+    req true;
+    ens int_of_const(const_of_int(n)) == n;
+
+fix Array_elems<T, N>(array: [T; N]) -> list<T>;
+// If `length(elems)` is not `int_of_const(typeid(N))` then the result is unspecified.
+fix Array_of_elems<T, N>(elems: list<T>) -> [T; N];
+
+// An array is determined by its elements: building an array from an array's elements gives that array back
+// (as after `open_points_to` / `close_points_to` of a struct with an array field).
+lem_auto(Array_of_elems::<T, N>(Array_elems::<T, N>(array))) Array_of_elems_Array_elems<T: ?Sized, N: ?Sized>(array: [T; N]);
+    req true;
+    ens Array_of_elems::<T, N>(Array_elems::<T, N>(array)) == array;
+
+// TRUSTED: an array built from N elements has exactly those elements.
+lem_auto(Array_elems::<T, N>(Array_of_elems::<T, N>(elems))) Array_elems_Array_of_elems<T: ?Sized, N: ?Sized>(elems: list<T>);
+    req length(elems) == int_of_const(typeid(N));
+    ens Array_elems::<T, N>(Array_of_elems::<T, N>(elems)) == elems;
+
+fix slice_elems<T>(slice: [T]) -> list<T>;
+fix slice_of_elems<T>(elems: list<T>) -> [T];
+
+lem_auto slice_elems_slice_of_elems<T: ?Sized>(elems: list<T>);
+    req true;
+    ens slice_elems(slice_of_elems(elems)) == elems;
+
+lem_auto slice_of_elems_slice_elems<T: ?Sized>(slice: [T]);
+    req true;
+    ens slice_of_elems(slice_elems(slice)) == slice;
+
+// The size of a type that is passed as a type parameter. (For a written-out array type, std::mem::size_of::<[T; N]>() is
+// N * size_of::<T>(), but nothing links that to the size of a type parameter U that is [T; N], e.g. in from_u8s_.)
+fix size_of_tparam<U>() -> i32 { std::mem::size_of::<U>() }
+
+// TRUSTED (G83). Rust Reference, Type Layout: "An array of [T; N] has a size of size_of::<T>() * N". It needs a [T; N] in memory, which
+// shows that the type exists. Without that it would be unsound: ghost code can name arrays that are too big to exist, and
+// the size of every type is at most isize::MAX. `0 <= N` is there for the same reason as in the two lemmas below.
+lem size_of_array_in_memory<T, N>(p: *[T; N]);
+    req [?f](*p |-?-> ?array_) &*& 0 <= int_of_const(typeid(N));
+    ens [f](*p |-?-> array_) &*& size_of_tparam::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>();
+
+// Ghost code can mention `[T; N]` for a negative N. Its size is 0 if that of T is, so `from_u8s_` can make a chunk of that type; but there is no
+// array of N elements. So these two lemmas ask for `0 <= N`.
+lem Array__to_array_<T, N>(p: *[T; N]);
+    req [?f](*p |-?-> ?array_) &*& 0 <= int_of_const(typeid(N));
+    ens [f](p as *T)[..int_of_const(typeid(N))] |-?-> match array_ { none => repeat(nat_of_int(int_of_const(typeid(N))), none), some(array) => map(some, Array_elems(array)) };
+
+lem Array_to_array<T, N>(p: *[T; N]);
+    req [?f](*p |-> ?array) &*& 0 <= int_of_const(typeid(N));
+    ens [f](p as *T)[..int_of_const(typeid(N))] |-> Array_elems(array);
+
+// An array that is not empty is aligned, and not null, because its elements are. An empty array chunk does not say so about its address: there
+// is one at each address within its limits, also at 0. But a points_to chunk does, also one for a type of size 0. So the lemmas that make a
+// points_to chunk out of an array chunk that may be empty ask for it, and those for an array chunk that may be empty do not promise it
+// (SOUNDNESS: G225, G253).
+lem array_to_Array<T, N>(p: *[T; N]);
+    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems &*& int_of_const(typeid(N)) != 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0;
+    ens [f](*p |-> Array_of_elems(elems));
+
+lem from_u8s_<T>(p: *T);
+    req [?f](p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*& p as usize % std::mem::align_of::<T>() == 0 &*& std::mem::size_of::<T>() != 0 || p as usize != 0;
+    ens [f](*p |-?-> of_u8s_(bs));
+
+lem to_u8s_<T>(p: *T);
+    req [?f](*p |-?-> ?v);
+    ens [f](p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*& p as usize % std::mem::align_of::<T>() == 0 &*& v == of_u8s_(bs);
+
+// SOUNDNESS (G279). In ghost code, a usize can be negative. If T has size 0, the bytes say nothing about `size`, so the lemma has to ask.
+lem u8s__to_array_<T>(p: *T, size: usize);
+    req 0 <= size &*& [?f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0 &*& size == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
+    ens [f]p[..size] |-> _;
+
+lem array__to_u8s_<T>(p: *T, size: usize);
+    req [?f]p[..size] |-> _;
+    ens [f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& size == 0 || p as usize % std::mem::align_of::<T>() == 0;
+
+fix is_utf8_tail(b: u8) -> bool {
+    0x80 <= b && b <= 0xBF
+}
+
+fix is_valid_utf8(bs: list<u8>) -> bool {
+    match bs {
+        nil => true,
+        cons(b0, rest0) =>
+            if b0 <= 0x7F {
+                is_valid_utf8(rest0)
+            } else {
+                match rest0 {
+                    nil => false,
+                    cons(b1, rest1) =>
+                        is_utf8_tail(b1) &&
+                        if b0 <= 0xDF {
+                            0xC2 <= b0 && // Not overlong
+                            is_valid_utf8(rest1)
+                        } else {
+                            match rest1 {
+                                nil => false,
+                                cons(b2, rest2) =>
+                                    is_utf8_tail(b2) &&
+                                    if b0 <= 0xEF {
+                                        (0xE1 <= b0 || 0xA0 <= b1) && // Not overlong
+                                        (b0 != 0xED || b1 <= 0x9F) && // Not a surrogate
+                                        is_valid_utf8(rest2)
+                                    } else {
+                                        match rest2 {
+                                            nil => false,
+                                            cons(b3, rest3) =>
+                                                is_utf8_tail(b3) &&
+                                                (b0 != 0xF0 || 0x90 <= b1) && // Not overlong
+                                                (b0 < 0xF4 || b0 == 0xF4 && b1 <= 0x8F) && // Max. codepoint = 0x10FFFF
+                                                is_valid_utf8(rest3)
+                                        }
+                                    }
+                            }
+                        }
+                }
+            }
+    }
+}
+
+// The number of bytes that `core::str::next_code_point` (used by `Chars::next`) reads for a UTF-8
+// sequence whose first byte is `b0`. For valid UTF-8 (see is_valid_utf8), this is the length of the sequence.
+fix utf8_seq_len(b0: u8) -> i32 {
+    if b0 < 0x80 { 1 } else if b0 < 0xE0 { 2 } else if b0 < 0xF0 { 3 } else { 4 }
+}
+
+// `str::is_char_boundary(index)` for a string slice with bytes `bs`: `index` is 0 or `length(bs)`,
+// or the byte at `index` is not a UTF-8 continuation byte (`u8::is_utf8_char_boundary`).
+fix is_char_boundary(bs: list<u8>, index: i32) -> bool {
+    index == 0 || index == length(bs) || 0 < index && index < length(bs) && !is_utf8_tail(nth(index, bs))
+}
+
+// The Unicode scalar values, i.e. the valid values of type `char` (as in char_own).
+fix is_unicode_scalar_value(c: char) -> bool {
+    0 <= c as u32 && c as u32 <= 0xD7FF || 0xE000 <= c as u32 && c as u32 <= 0x10FFFF
+}
+
+// `char::len_utf8`: the number of bytes of the UTF-8 encoding of `c`.
+fix char_len_utf8(c: char) -> i32 {
+    if c as u32 < 0x80 { 1 } else if c as u32 < 0x800 { 2 } else if c as u32 < 0x10000 { 3 } else { 4 }
+}
+
+// The bytes that `char::encode_utf8` writes for `c`. For a Unicode scalar value, this is its UTF-8
+// encoding. For other values (which VeriFast does not rule out for type `char`) it is whatever the
+// encoder writes; it is then not necessarily valid UTF-8, and different values may give the same bytes.
+// Concrete source encoder model; its validity and length properties are proved in
+// toolchain/char_encoder/encoder_concrete.rs.
+fix char_utf8_from_u32(code:u32) -> list<u8> {
+    if code < 0x80 { [code as u8] }
+    else if code < 0x800 { [((code >> 6 & 0x3F) as u8 | 0x80) | 0xC0, (code >> 0 & 0x3F) as u8 | 0x80] }
+    else if code < 0x10000 { [((code >> 12 & 0x3F) as u8 | 0x80) | 0xE0, (code >> 6 & 0x3F) as u8 | 0x80, (code >> 0 & 0x3F) as u8 | 0x80] }
+    else { [(code >> 18 & 0x3F) as u8 | 0xF0, (code >> 12 & 0x3F) as u8 | 0x80, (code >> 6 & 0x3F) as u8 | 0x80, (code >> 0 & 0x3F) as u8 | 0x80] }
+}
+fix char_utf8(c: char) -> list<u8> { char_utf8_from_u32(c as u32) }
+
+// A valid Rust &str has a non-null data pointer, including the empty string.
+pred str_share(k: lifetime_t, t: thread_id_t, l: *str) = exists(?bs) &*& [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true &*& l as *u8 as usize != 0;
+type_pred_def <str>.share = str_share;
+
+// Full borrow content of a `str` place: its bytes, which must be valid UTF-8, as for `<str>.share`. The address is valid too, also if the string is
+// empty, as for `<[T]>.full_borrow_content` (see slice_ptr_valid).
+// Used for `&mut str` ownership: `<&'a mut str>.own(t, l) = full_borrow('a, <str>.full_borrow_content(t, l))`.
+// Code that writes the bytes through a `&mut str` must restore validity before it closes the borrow.
+// The body is duplicated by `pointee_fbc` in `str_ref_ty_info` in
+// src/rust_frontend/vf_mir_translator/vf_mir_translator.ml (in-out `&mut str` parameters of generated
+// contracts); keep the two in sync.
+pred_ctor str_full_borrow_content(t: thread_id_t, l: *str)() =
+    slice_ptr_valid::<u8>(l as *u8, l.len()) == true &*& (l as *u8)[..l.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+type_pred_def <str>.full_borrow_content = str_full_borrow_content;
+
+// Per-element shared ownership of an array of `length` elements, using <T>.share for each
+// element (so it is correct for all T, including types with interior mutability). Moved here
+// from tests/rust/safe_abstraction/vec/verified/vec/mod.rs, which keeps its lemmas about it.
+pred array_share<T>(k: lifetime_t, t: thread_id_t, l: *T, length: usize) =
+    if length == 0 { true }
+    else { [_](<T>.share(k, t, l)) &*& [_]array_share(k, t, l + 1, length - 1) };
+
+// What every slice reference guarantees about its pointer (the Reference, "Behavior considered undefined"; the safety
+// conditions of `slice::from_raw_parts`). It is non-null and aligned, also if the slice is empty, and the elements take at
+// most isize::MAX bytes. The start and the end are within the limits of the allocation, but only if the elements take any
+// bytes at all: otherwise the pointer need not point into an allocation (it can e.g. be made with `wrapping_add`).
+// It is part of the ownership of `&[T]` and `&mut [T]` below: whoever creates the ownership proves it, whoever receives it
+// can use it.
+fix slice_ptr_valid<T>(p: *T, len: usize) -> bool {
+    p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 &&
+    len * std::mem::size_of::<T>() <= isize::MAX &&
+    (len == 0 || std::mem::size_of::<T>() == 0 || pointer_within_limits(p) && pointer_within_limits(p + len))
+}
+
+// Note: the element pointer is spelled `strip_pointer_metadata(l as pointer) as *T`, not
+// `l as *T`: the generic cast is an opaque `ptr_cast`, whereas monomorphic code casting a
+// `*[u8]` to `*u8` produces `strip_pointer_metadata(..)` directly, so the two would not match
+// when a client opens the predicate at a concrete element type.
+pred_ctor slice_share<T>()(k: lifetime_t, t: thread_id_t, l: *[T]) =
+    slice_ptr_valid::<T>(strip_pointer_metadata(l as pointer) as *T, l.len()) == true &*&
+    array_share::<T>(k, t, strip_pointer_metadata(l as pointer) as *T, l.len());
+type_pred_def for<T> <[T]>.share = slice_share::<T>;
+
+// Full borrow content of a `[T]` place: the elements are present and owned by thread `t`.
+// Used for `&mut [T]` ownership: `<&'a mut [T]>.own(t, l) = full_borrow('a, <[T]>.full_borrow_content(t, l))`.
+// The body is duplicated by `pointee_fbc` in `slice_ref_ty_info` in
+// src/rust_frontend/vf_mir_translator/vf_mir_translator.ml (in-out `&mut [T]` parameters of generated
+// contracts); keep the two in sync.
+pred_ctor slice_full_borrow_content<T>(t: thread_id_t, l: *[T])() =
+    slice_ptr_valid::<T>(strip_pointer_metadata(l as pointer) as *T, l.len()) == true &*&
+    array::<T>(strip_pointer_metadata(l as pointer) as *T, l.len(), ?elems) &*& foreach(elems, own::<T>(t));
+type_pred_def for<T> <[T]>.full_borrow_content = slice_full_borrow_content::<T>;
+
+// <[T]>.own is not defined (a `[T]` value is unsized and never owned by value).
+
+// TRUSTED: the interpretation of Rust's array type `[T; N]`, element by element, as RustBelt's for products: owning an
+// array value is owning each of its elements, and sharing an array place is sharing each of its elements in place (the
+// MIR translator already uses `array_share` for the pointee of a `&[T; N]`; see translate_array_ty in
+// vf_mir_translator.ml).
+pred_ctor Array_own<T, N>()(t: thread_id_t, v: [T; N]) = foreach(Array_elems::<T, N>(v), own::<T>(t));
+type_pred_def for<T, N> <[T; N]>.own = Array_own::<T, N>;
+
+// A mutable array place is the usual sized product: memory plus element ownership.
+// This is a definition, not an axiom; it uses only existing resource predicates.
+pred_ctor Array_full_borrow_content<T, N>(t: thread_id_t, l: *[T; N])() =
+    *l |-> ?v &*& <[T; N]>.own(t, v);
+type_pred_def for<T, N> <[T; N]>.full_borrow_content = Array_full_borrow_content::<T, N>;
+
+
+// SOUNDNESS (G306). `init_ref_share` makes a reference from a share. If N is 0, the elements say nothing about the address, so this says it, as for slices.
+pred_ctor Array_share<T, N>()(k: lifetime_t, t: thread_id_t, l: *[T; N]) =
+    slice_ptr_valid::<T>(l as *T, int_of_const(typeid(N))) == true &*&
+    array_share::<T>(k, t, l as *T, int_of_const(typeid(N)));
+type_pred_def for<T, N> <[T; N]>.share = Array_share::<T, N>;
+
+// TRUSTED: the interpretation of a shared reference (RustBelt): owning a `&'a T` is sharing its pointee for 'a. The MIR
+// translator already uses this for a `&'a T` in a generated contract.
+pred_ctor Shared_ref_own<'a, T>()(t: thread_id_t, l: &'a T) = [_](<T>.share)('a, t, l);
+type_pred_def for<'a, T> <&'a T>.own = Shared_ref_own::<'a, T>;
+
+pred ghost_rec_perm(depth: i32;); // Permission to perform `depth` nested lemma function pointer calls.
+
+pred ghost_rec_perm_top();
+pred ghost_rec_perm_top_unweaken_token(depth: i32);
+    
+lem ghost_rec_perm_top_weaken(depth: i32);
+    req ghost_rec_perm_top();
+    ens ghost_rec_perm(depth) &*& ghost_rec_perm_top_unweaken_token(depth);
+    
+lem ghost_rec_perm_top_unweaken();
+    req ghost_rec_perm_top_unweaken_token(?depth) &*& ghost_rec_perm(depth);
+    ens ghost_rec_perm_top();
+
+@*/

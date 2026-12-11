@@ -269,6 +269,7 @@ pub unsafe trait Searcher<'a> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <str::pattern::SearchStep>.own(t, result) &*&
         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& (<Self>.hay)(s1) == (<Self>.hay)(s0);
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next()`][Searcher::next].
     ///
@@ -294,6 +295,7 @@ pub unsafe trait Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& (<Self>.hay)(s1) == (<Self>.hay)(s0);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -330,6 +332,7 @@ pub unsafe trait Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& (<Self>.hay)(s1) == (<Self>.hay)(s0);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -391,6 +394,7 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <str::pattern::SearchStep>.own(t, result) &*&
         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& (<Self>.hay)(s1) == (<Self>.hay)(s0);
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next_back()`][ReverseSearcher::next_back].
     ///
@@ -411,6 +415,7 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& (<Self>.hay)(s1) == (<Self>.hay)(s0);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -443,6 +448,7 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& (<Self>.hay)(s1) == (<Self>.hay)(s0);
     {
         //@ close SearchStep_own(t, SearchStep::Done);
         loop {
@@ -515,13 +521,19 @@ impl CharSearcher<'_> {
     fn utf8_size(&self) -> usize
     //@ req [?f](*self).utf8_size |-> ?n;
     //@ ens [f](*self).utf8_size |-> n &*& result == n;
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         let fq = char_share_read(k, _t, self, q);
         let r = call();
-        char_share_unread(k, self);
-        close usize_own(_t, r);
+        match r {
+            returning(value) => {
+                char_share_unread(k, self);
+                close usize_own(_t, value);
+            }
+            unwinding => {}
+        }
     }
     @*/
     {
@@ -545,9 +557,9 @@ fix char_searcher_ok<'a>(s: CharSearcher<'a>, hb: list<u8>) -> bool {
 pred<'a> <CharSearcher<'a>>.own(t, s) =
     [_]str_bytes('a, s.haystack, ?hb) &*& char_searcher_ok(s, hb) == true;
 
-// Shared CharSearcher: read access to all fields (as for TwoWaySearcher below), for `&self` in
-// `self.utf8_size()`. The struct has no interior mutability, so the share is a fractured borrow of its points-to.
-pred<'a> <CharSearcher<'a>>.share(k, t, l) = [_]exists::<CharSearcher<'a>>(?s) &*& [_]frac_borrow(k, mk_points_to(l, s));
+// Shared CharSearcher: read access for utf8_size and haystack, with persistent
+// original-haystack bytes. The share is a fractured borrow of its points-to.
+pred<'a> <CharSearcher<'a>>.share(k, t, l) = [_]exists::<CharSearcher<'a>>(?s) &*& [_]frac_borrow(k, mk_points_to(l, s)) &*& [_]str_bytes('a, s.haystack, ?hb);
 
 lem CharSearcher_share_mono<'a>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *CharSearcher<'a>)
     req lifetime_inclusion(k1, k) == true &*& [_]CharSearcher_share::<'a>(k, t, l);
@@ -568,6 +580,12 @@ lem CharSearcher_share_upcast<'a0, 'a1>(k: lifetime_t, t: thread_id_t, l: *CharS
     assert [_]exists::<CharSearcher<'a0>>(?v);
     let l1 = l as *CharSearcher<'a1>;
     let v1 = upcast::<CharSearcher<'a0>, CharSearcher<'a1>>(v);
+    CharSearcher_upcast::<'a0, 'a1>(v);
+    assert [_]str_bytes('a0, v.haystack, ?hb);
+    open str_bytes('a0, v.haystack, hb);
+    frac_borrow_mono('a0, 'a1, mk_array(v.haystack as *u8, v.haystack.len(), hb));
+    close str_bytes('a1, v.haystack, hb);
+    leak str_bytes('a1, v.haystack, hb);
     produce_lem_ptr_chunk implies_frac(mk_points_to(l, v), mk_points_to(l1, v1))() {
         open [?f]mk_points_to::<CharSearcher<'a0>>(l, v)();
         points_to_upcast::<CharSearcher<'a0>, CharSearcher<'a1>>(l);
@@ -603,6 +621,8 @@ lem CharSearcher_share_full<'a>(k: lifetime_t, t: thread_id_t, l: *CharSearcher<
     open_full_borrow_strong_m_(k, CharSearcher_full_borrow_content::<'a>(t, l));
     open CharSearcher_full_borrow_content::<'a>(t, l)();
     assert *l |-> ?s;
+    open CharSearcher_own::<'a>(t, s);
+    close CharSearcher_own::<'a>(t, s);
     close mk_points_to::<CharSearcher<'a>>(l, s)();
     {
         pred Ctx() = CharSearcher_own::<'a>(t, s) &*& char_own(t, s.needle);
@@ -629,7 +649,7 @@ pred char_share_token<'a>(k: lifetime_t, l: *CharSearcher<'a>, s: CharSearcher<'
 lem char_share_read<'a>(k: lifetime_t, t: thread_id_t, l: *CharSearcher<'a>, q: real) -> real
     nonghost_callers_only
     req [_]CharSearcher_share::<'a>(k, t, l) &*& [q]lifetime_token(k);
-    ens [result](*l |-> ?s) &*& char_share_token::<'a>(k, l, s, result, q);
+    ens [result](*l |-> ?s) &*& char_share_token::<'a>(k, l, s, result, q) &*& [_]str_bytes('a, s.haystack, ?hb);
 {
     open CharSearcher_share::<'a>(k, t, l);
     assert [_]exists::<CharSearcher<'a>>(?s);
@@ -1085,7 +1105,30 @@ lem match_no_interior_boundary(hb: list<u8>, nb: list<u8>, a: i32, f: i32)
 
 unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
     #[inline]
-    fn haystack(&self) -> &'a str {
+    fn haystack(&self) -> &'a str
+    //@ req [?f](*self |-> ?s) &*& [_]str_bytes('a, s.haystack, ?hb);
+    //@ ens [f](*self |-> s) &*& result == s.haystack;
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        assert [?q]lifetime_token(?k);
+        let fq = char_share_read(k, _t, self, q);
+        assert [?fp](*self |-> ?s);
+        assert [_]str_bytes('a, s.haystack, ?hb);
+        let r = call();
+        match r {
+            returning(value) => {
+                char_share_unread(k, self);
+                open str_bytes('a, s.haystack, hb);
+                close exists::<list<u8>>(hb);
+                close str_share('a, _t, s.haystack);
+                leak str_share('a, _t, s.haystack);
+            }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
         self.haystack
     }
     #[inline]
@@ -1096,6 +1139,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1119,13 +1163,15 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
         let old_len = iter.as_str().len();
         //@ end_ref_readonly(r0);
         if let Some(ch) = iter.next() {
+            //@ char_next_boundary(hb, old_finger, fb);
+            //@ array_split_n(s0.haystack as *u8 + old_finger, fb - old_finger, char_len_utf8(ch));
             // add byte offset of current character
             // without re-encoding as utf-8
             //@ let r1 = precreate_ref(&iter);
             //@ init_ref_readonly(r1, 1/2);
-            //@char_next_boundary(hb, old_finger, fb);
             self.finger += old_len - iter.as_str().len();
             //@ end_ref_readonly(r1);
+            //@ array_join_n(s0.haystack as *u8 + old_finger, char_len_utf8(ch), fb - old_finger - char_len_utf8(ch));
             //@window_join(hb, old_finger, fb);
             //@ array_join(s0.haystack as *u8);
             //@ array_join(s0.haystack as *u8);
@@ -1164,6 +1210,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1304,6 +1351,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1320,6 +1368,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
         let old_len = iter.as_str().len();
         //@ end_ref_readonly(r0);
         if let Some(ch) = iter.next_back() {
+            //@ array_split_n(s0.haystack as *u8 + f0, old_finger - f0, old_finger - f0 - char_len_utf8(ch));
             // subtract byte offset of current character
             // without re-encoding as utf-8
             //@ let r1 = precreate_ref(&iter);
@@ -1328,6 +1377,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
             //@ char_back_boundary(hb, f0, old_finger, m);
             self.finger_back -= old_len - iter.as_str().len();
             //@ end_ref_readonly(r1);
+            //@ array_join_n(s0.haystack as *u8 + f0, old_finger - f0 - char_len_utf8(ch), char_len_utf8(ch));
             //@ window_join(hb, f0, old_finger);
             //@ array_join(s0.haystack as *u8);
             //@ array_join(s0.haystack as *u8);
@@ -1366,6 +1416,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1520,7 +1571,8 @@ unsafe impl Pattern for char {
     #[inline]
     fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& char_own(t, self) &*& [_]str_share('a, t, haystack);
-    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharSearcher<'a>>.own(t, result);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharSearcher<'a>>.own(t, result) &*& result.haystack == haystack;
+    //@ on_unwind_ens false;
     {
         //@ open char_own(t, self);
         //@ str_share_to_bytes('a, t, haystack, q);
@@ -1605,6 +1657,7 @@ trait MultiCharEq {
     fn matches(&mut self, c: char) -> bool;
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Self>.own(t, v0) &*& char_own(t, c);
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
 }
 
 impl<F> MultiCharEq for F
@@ -1612,29 +1665,112 @@ where
     F: FnMut(char) -> bool,
 {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
+    fn matches(&mut self, c: char) -> bool
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Self>.own(t, v0) &*& char_own(t, c);
+    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
+    {
+        //@ close_tuple_1_own(t, std_tuple_1_::<char> { 0: c });
         (*self)(c)
     }
 }
 
 impl<const N: usize> MultiCharEq for [char; N] {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
-        self.contains(&c)
+    fn matches(&mut self, /*@~mut@*/ c: char) -> bool
+    //@ req thread_token(?tt) &*& tt == currentThread &*& *self |-> ?before &*& <Self>.own(tt, before) &*& char_own(tt, c);
+    //@ ens thread_token(tt) &*& *self |-> ?after &*& <Self>.own(tt, after);
+    //@ on_unwind_ens false;
+    {
+        //@ let k = begin_lifetime();
+        //@ close Array_full_borrow_content::<char, N>(tt, self)();
+        //@ borrow(k, Array_full_borrow_content::<char, N>(tt, self));
+        //@ produce_type_interp::<[char; N]>();
+        //@ share_full_borrow::<[char; N]>(k, tt, self);
+        //@ let aref = precreate_ref(self);
+        //@ init_ref_share::<[char; N]>(k, tt, aref);
+        //@ let qi = open_frac_borrow(k, ref_initialized_(aref), 1/2);
+        //@ open [qi]ref_initialized_::<[char; N]>(aref)();
+        //@ open Array_share::<char, N>()(k, tt, aref);
+        //@ let sl = ptr_unsize_array::<char>(aref as pointer, int_of_const(typeid(N)));
+        //@ assert [?fs]array_share::<char>(k, tt, _, _);
+        //@ close [fs]slice_share::<char>()(k, tt, sl);
+        //@ leak [fs]slice_share::<char>()(k, tt, sl);
+        //@ let cref = precreate_ref(&c);
+        //@ init_ref_readonly(cref, 1/2);
+        let result = self.contains(&c);
+        //@ end_ref_readonly(cref);
+        //@ close [qi]ref_initialized_::<[char; N]>(aref)();
+        //@ close_frac_borrow(qi, ref_initialized_(aref));
+        //@ end_lifetime(k);
+        //@ borrow_end(k, Array_full_borrow_content::<char, N>(tt, self));
+        //@ open Array_full_borrow_content::<char, N>(tt, self)();
+        //@ leak type_interp::<[char; N]>();
+        //@ open char_own(tt, c);
+        return result;
     }
 }
 
-impl<const N: usize> MultiCharEq for &[char; N] {
+impl<'b, const N: usize> MultiCharEq for &'b [char; N] {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
-        self.contains(&c)
+    fn matches(&mut self, /*@~mut@*/ c: char) -> bool
+    //@ req thread_token(?tt) &*& tt == currentThread &*& *self |-> ?before &*& [_]Array_share::<char, N>()('b, tt, before) &*& char_own(tt, c);
+    //@ ens thread_token(tt) &*& *self |-> before &*& [_]Array_share::<char, N>()('b, tt, before);
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        assert *self |-> ?v;
+        if !__verifast_generated_contract_check { open Shared_ref_own::<'b, [char; N]>()(currentThread, v); }
+        let match_call_outcome = call();
+        match match_call_outcome {
+            returning(value) => { if !__verifast_generated_contract_check { close Shared_ref_own::<'b, [char; N]>()(currentThread, v); } }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        //@ let qread = lifetime_token_trade(func_lft, 1, 'b);
+        //@ open Array_share::<char, N>()('b, tt, before);
+        //@ let sl = ptr_unsize_array::<char>(before as pointer, int_of_const(typeid(N)));
+        //@ assert [?fs]array_share::<char>('b, tt, _, _);
+        //@ close [fs]slice_share::<char>()('b, tt, sl);
+        //@ leak [fs]slice_share::<char>()('b, tt, sl);
+        //@ let cref = precreate_ref(&c);
+        //@ init_ref_readonly(cref, 1/2);
+        let result = self.contains/*@::<char, 'b, 'static>@*/(&c);
+        //@ end_ref_readonly(cref);
+        //@ lifetime_token_trade_back(qread, 'b);
+        //@ open char_own(tt, c);
+        return result;
     }
 }
 
-impl MultiCharEq for &[char] {
+impl<'b> MultiCharEq for &'b [char] {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
-        self.contains(&c)
+    fn matches(&mut self, /*@~mut@*/ c: char) -> bool
+    //@ req thread_token(?tt) &*& tt == currentThread &*& *self |-> ?before &*& [_]slice_share::<char>()('b, tt, before) &*& char_own(tt, c);
+    //@ ens thread_token(tt) &*& *self |-> before &*& [_]slice_share::<char>()('b, tt, before);
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        assert *self |-> ?v;
+        if !__verifast_generated_contract_check { open Shared_ref_own::<'b, [char]>()(currentThread, v); }
+        let match_call_outcome = call();
+        match match_call_outcome {
+            returning(value) => { if !__verifast_generated_contract_check { close Shared_ref_own::<'b, [char]>()(currentThread, v); } }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        //@ let qread = lifetime_token_trade(func_lft, 1, 'b);
+        //@ let cref = precreate_ref(&c);
+        //@ init_ref_readonly(cref, 1/2);
+        let result = self.contains/*@::<char, 'b, 'static>@*/(&c);
+        //@ end_ref_readonly(cref);
+        //@ lifetime_token_trade_back(qread, 'b);
+        //@ open char_own(tt, c);
+        return result;
     }
 }
 
@@ -1654,22 +1790,23 @@ unsafe impl<C: MultiCharEq> Pattern for MultiCharEqPattern<C> {
     fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C>
     //@ req thread_token(?t) &*& [?q]lifetime_token('_) &*& <C>.own(t, self.0) &*& [_]str_share('_, t, haystack);
     /*@
-    ens thread_token(t) &*& [q]lifetime_token('_) &*& <C>.own(t, result.char_eq) &*& [_]str_bytes('_, haystack, ?hb) &*&
-        result.haystack == haystack &*& result.char_indices.as_str() as *u8 == haystack as *u8 &*&
-        result.char_indices.as_str().len() == haystack.len() &*& result.char_indices.offset() == 0;
+    ens thread_token(t) &*& [q]lifetime_token('_) &*& <MultiCharEqSearcher<'_, C>>.own(t, result) &*&
+        result.haystack == haystack;
     @*/
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         open <MultiCharEqPattern<C>>.own(_t, self);
-        let r = call();
-        assert [_]str_bytes('_, haystack, ?hb);
-        str_bytes_facts('_, haystack, hb);
-        close <MultiCharEqSearcher<'_, C>>.own(_t, r);
+        call();
     }
     @*/
     {
         //@ str_share_to_bytes('_, t, haystack, q);
-        MultiCharEqSearcher { haystack, char_eq: self.0, char_indices: haystack.char_indices/*@::<'_>@*/() }
+        let result = MultiCharEqSearcher { haystack, char_eq: self.0, char_indices: haystack.char_indices/*@::<'_>@*/() };
+        //@ assert [_]str_bytes('_, haystack, ?hb);
+        //@ str_bytes_facts('_, haystack, hb);
+        //@ close <MultiCharEqSearcher<'_, C>>.own(t, result);
+        result
     }
 }
 
@@ -1684,6 +1821,146 @@ pred<'a, C> <MultiCharEqSearcher<'a, C>>.own(t, s) =
     s.char_indices.offset() + s.char_indices.as_str().len() <= length(hb) &*&
     is_char_boundary(hb, s.char_indices.offset()) == true &*&
     is_char_boundary(hb, s.char_indices.offset() + s.char_indices.as_str().len()) == true;
+
+// Shared access snapshots the outer record and retains persistent haystack bytes.
+// Matcher ownership stays in the full-borrow restoration context; the getter neither
+// shares the callback nor requires callback purity.
+pred<'a, C> <MultiCharEqSearcher<'a, C>>.share(k, t, l) = [_]exists::<MultiCharEqSearcher<'a, C>>(?s) &*& [_]frac_borrow(k, mk_points_to(l, s)) &*& [_]str_bytes('a, s.haystack, ?hb);
+
+lem MultiCharEqSearcher_share_mono<'a, C>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *MultiCharEqSearcher<'a, C>)
+    req lifetime_inclusion(k1, k) == true &*& [_]MultiCharEqSearcher_share::<'a, C>(k, t, l);
+    ens [_]MultiCharEqSearcher_share::<'a, C>(k1, t, l);
+{
+    open MultiCharEqSearcher_share::<'a, C>(k, t, l);
+    assert [_]exists::<MultiCharEqSearcher<'a, C>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(l, s));
+    close MultiCharEqSearcher_share::<'a, C>(k1, t, l);
+    leak MultiCharEqSearcher_share::<'a, C>(k1, t, l);
+}
+
+lem MultiCharEqSearcher_share_upcast<'a0, 'a1, C0, C1>(k: lifetime_t, t: thread_id_t, l: *MultiCharEqSearcher<'a0, C0>)
+    req [_]MultiCharEqSearcher_share::<'a0, C0>(k, t, l) &*& lifetime_inclusion('a1, 'a0) == true &*& is_subtype_of::<MultiCharEqSearcher<'a0, C0>, MultiCharEqSearcher<'a1, C1>>() == true;
+    ens [_]MultiCharEqSearcher_share::<'a1, C1>(k, t, l as *MultiCharEqSearcher<'a1, C1>);
+{
+    open MultiCharEqSearcher_share::<'a0, C0>(k, t, l);
+    assert [_]exists::<MultiCharEqSearcher<'a0, C0>>(?v);
+    let l1 = l as *MultiCharEqSearcher<'a1, C1>;
+    let v1 = upcast::<MultiCharEqSearcher<'a0, C0>, MultiCharEqSearcher<'a1, C1>>(v);
+    MultiCharEqSearcher_upcast::<'a0, 'a1, C0, C1>(v);
+    assert [_]str_bytes('a0, v.haystack, ?hb);
+    open str_bytes('a0, v.haystack, hb);
+    frac_borrow_mono('a0, 'a1, mk_array(v.haystack as *u8, v.haystack.len(), hb));
+    close str_bytes('a1, v.haystack, hb);
+    leak str_bytes('a1, v.haystack, hb);
+    produce_lem_ptr_chunk implies_frac(mk_points_to(l, v), mk_points_to(l1, v1))() {
+        open [?f]mk_points_to::<MultiCharEqSearcher<'a0, C0>>(l, v)();
+        points_to_upcast::<MultiCharEqSearcher<'a0, C0>, MultiCharEqSearcher<'a1, C1>>(l);
+        close [f]mk_points_to::<MultiCharEqSearcher<'a1, C1>>(l1, v1)();
+    } {
+        produce_lem_ptr_chunk implies_frac(mk_points_to(l1, v1), mk_points_to(l, v))() {
+            open [?f]mk_points_to::<MultiCharEqSearcher<'a1, C1>>(l1, v1)();
+            points_to_downcast::<MultiCharEqSearcher<'a0, C0>, MultiCharEqSearcher<'a1, C1>>(l, v);
+            close [f]mk_points_to::<MultiCharEqSearcher<'a0, C0>>(l, v)();
+        } {
+            frac_borrow_implies(k, mk_points_to(l, v), mk_points_to(l1, v1));
+        }
+    }
+    close exists::<MultiCharEqSearcher<'a1, C1>>(v1);
+    leak exists::<MultiCharEqSearcher<'a1, C1>>(v1);
+    close MultiCharEqSearcher_share::<'a1, C1>(k, t, l1);
+    leak MultiCharEqSearcher_share::<'a1, C1>(k, t, l1);
+}
+
+lem MultiCharEqSearcher_sync<'a, C>(k: lifetime_t, t: thread_id_t, t1: thread_id_t, l: *MultiCharEqSearcher<'a, C>)
+    req [_]MultiCharEqSearcher_share::<'a, C>(k, t, l);
+    ens [_]MultiCharEqSearcher_share::<'a, C>(k, t1, l);
+{
+    open MultiCharEqSearcher_share::<'a, C>(k, t, l);
+    close MultiCharEqSearcher_share::<'a, C>(k, t1, l);
+    leak MultiCharEqSearcher_share::<'a, C>(k, t1, l);
+}
+
+lem MultiCharEqSearcher_share_full<'a, C>(k: lifetime_t, t: thread_id_t, l: *MultiCharEqSearcher<'a, C>)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, MultiCharEqSearcher_full_borrow_content::<'a, C>(t, l));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]MultiCharEqSearcher_share::<'a, C>(k, t, l);
+{
+    open_full_borrow_strong_m_(k, MultiCharEqSearcher_full_borrow_content::<'a, C>(t, l));
+    open MultiCharEqSearcher_full_borrow_content::<'a, C>(t, l)();
+    assert *l |-> ?s;
+    open MultiCharEqSearcher_own::<'a, C>(t, s);
+    close MultiCharEqSearcher_own::<'a, C>(t, s);
+    close mk_points_to::<MultiCharEqSearcher<'a, C>>(l, s)();
+    {
+        pred Ctx() = MultiCharEqSearcher_own::<'a, C>(t, s);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(l, s), MultiCharEqSearcher_full_borrow_content::<'a, C>(t, l))() {
+            open Ctx();
+            open mk_points_to::<MultiCharEqSearcher<'a, C>>(l, s)();
+            close MultiCharEqSearcher_full_borrow_content::<'a, C>(t, l)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(l, s));
+    close exists::<MultiCharEqSearcher<'a, C>>(s);
+    leak exists::<MultiCharEqSearcher<'a, C>>(s);
+    close MultiCharEqSearcher_share::<'a, C>(k, t, l);
+    leak MultiCharEqSearcher_share::<'a, C>(k, t, l);
+}
+
+// Read access through a shared MultiCharEqSearcher (generic, so callers need not name the lifetime).
+pred mce_share_token<'a, C>(k: lifetime_t, l: *MultiCharEqSearcher<'a, C>, s: MultiCharEqSearcher<'a, C>, fq: real, q: real) =
+    close_frac_borrow_token(fq, mk_points_to(l, s), q, k);
+
+lem mce_share_read<'a, C>(k: lifetime_t, t: thread_id_t, l: *MultiCharEqSearcher<'a, C>, q: real) -> real
+    nonghost_callers_only
+    req [_]MultiCharEqSearcher_share::<'a, C>(k, t, l) &*& [q]lifetime_token(k);
+    ens [result](*l |-> ?s) &*& mce_share_token::<'a, C>(k, l, s, result, q) &*& [_]str_bytes('a, s.haystack, ?hb);
+{
+    open MultiCharEqSearcher_share::<'a, C>(k, t, l);
+    assert [_]exists::<MultiCharEqSearcher<'a, C>>(?s);
+    let fq = open_frac_borrow(k, mk_points_to(l, s), q);
+    open [fq]mk_points_to::<MultiCharEqSearcher<'a, C>>(l, s)();
+    close mce_share_token::<'a, C>(k, l, s, fq, q);
+    return fq;
+}
+
+lem mce_share_unread<'a, C>(k: lifetime_t, l: *MultiCharEqSearcher<'a, C>)
+    nonghost_callers_only
+    req [?fq](*l |-> ?s) &*& mce_share_token::<'a, C>(k, l, s, fq, ?q);
+    ens [q]lifetime_token(k);
+{
+    open mce_share_token::<'a, C>(k, l, s, fq, q);
+    close [fq]mk_points_to::<MultiCharEqSearcher<'a, C>>(l, s)();
+    close_frac_borrow(fq, mk_points_to(l, s));
+}
+
+lem init_ref_MultiCharEqSearcher<'a, C>(p: *MultiCharEqSearcher<'a, C>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]MultiCharEqSearcher_share::<'a, C>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]MultiCharEqSearcher_share::<'a, C>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open MultiCharEqSearcher_share::<'a, C>(k, t, x);
+    assert [_]exists::<MultiCharEqSearcher<'a, C>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<MultiCharEqSearcher<'a, C>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<MultiCharEqSearcher<'a, C>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<MultiCharEqSearcher<'a, C>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<MultiCharEqSearcher<'a, C>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<MultiCharEqSearcher<'a, C>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<MultiCharEqSearcher<'a, C>>();
+        }
+    }
+    close MultiCharEqSearcher_share::<'a, C>(k, t, p);
+    leak MultiCharEqSearcher_share::<'a, C>(k, t, p);
+}
+
 
 lem MultiCharEqSearcher_drop<'a, C>()
     req MultiCharEqSearcher_own::<'a, C>(?_t, ?_v);
@@ -1708,10 +1985,32 @@ lem MultiCharEqSearcher_send<'a, C>(t1: thread_id_t)
 
 unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
     #[inline]
-    fn haystack(&self) -> &'a str {
+    fn haystack(&self) -> &'a str
+    //@ req [?f](*self |-> ?s) &*& [_]str_bytes('a, s.haystack, ?hb);
+    //@ ens [f](*self |-> s) &*& result == s.haystack;
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        assert [?q]lifetime_token(?k);
+        let fq = mce_share_read(k, _t, self, q);
+        assert [?fp](*self |-> ?s);
+        assert [_]str_bytes('a, s.haystack, ?hb);
+        let r = call();
+        match r {
+            returning(value) => {
+                mce_share_unread(k, self);
+                open str_bytes('a, s.haystack, hb);
+                close exists::<list<u8>>(hb);
+                close str_share('a, _t, s.haystack);
+                leak str_share('a, _t, s.haystack);
+            }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
         self.haystack
     }
-
     #[inline]
     fn next(&mut self) -> SearchStep
     //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <MultiCharEqSearcher<'a, C>>.own(t, s0);
@@ -1719,6 +2018,28 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& struct_MultiCharEqSearcher_padding::<'a, C>(self) &*&
+        (*self).haystack |-> s0.haystack &*& (*self).char_eq |-> ?eq1 &*& <C>.own(t, eq1) &*&
+        (*self).char_indices |-> ?ci1 &*& [_]str_bytes('a, s0.haystack, ?hb) &*&
+        ci1.as_str() as *u8 == s0.haystack as *u8 + ci1.offset() &*&
+        0 <= ci1.as_str().len() &*& ci1.offset() + ci1.as_str().len() <= length(hb) &*&
+        is_char_boundary(hb, ci1.offset()) == true &*&
+        is_char_boundary(hb, ci1.offset() + ci1.as_str().len()) == true;
+    @*/
+    /*@
+    safety_proof {
+        let bridge_result = call();
+        match bridge_result {
+            returning(value) => {}
+            unwinding => {
+                close_points_to(self);
+                assert *self |-> ?after;
+                close <MultiCharEqSearcher<'a, C>>.own(currentThread, after);
+            }
+        }
+    }
     @*/
     {
         //@ open <MultiCharEqSearcher<'a, C>>.own(t, s0);
@@ -1739,11 +2060,13 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
         let pre_len = s.as_str().len();
         //@ end_ref_readonly(r0);
         if let Some((i, c)) = s.next() {
+            //@ char_next_boundary(hb, o, o + pl);
+            //@ array_split_n(s0.haystack as *u8 + o, pl, char_len_utf8(c));
             //@ let r1 = precreate_ref(s);
             //@ init_ref_readonly(r1, 1/2);
             let len = s.as_str().len();
             //@ end_ref_readonly(r1);
-            //@ char_next_boundary(hb, o, o + pl);
+            //@ array_join_n(s0.haystack as *u8 + o, char_len_utf8(c), pl - (char_len_utf8(c)));
             //@ let k = utf8_seq_len(head(take(pl, drop(o, hb))));
             //@ array_join_n(s0.haystack as *u8 + o, pl, length(hb) - o - pl);
             //@ append_take_drop_n(drop(o, hb), pl);
@@ -1792,6 +2115,28 @@ unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, 
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& struct_MultiCharEqSearcher_padding::<'a, C>(self) &*&
+        (*self).haystack |-> s0.haystack &*& (*self).char_eq |-> ?eq1 &*& <C>.own(t, eq1) &*&
+        (*self).char_indices |-> ?ci1 &*& [_]str_bytes('a, s0.haystack, ?hb) &*&
+        ci1.as_str() as *u8 == s0.haystack as *u8 + ci1.offset() &*&
+        0 <= ci1.as_str().len() &*& ci1.offset() + ci1.as_str().len() <= length(hb) &*&
+        is_char_boundary(hb, ci1.offset()) == true &*&
+        is_char_boundary(hb, ci1.offset() + ci1.as_str().len()) == true;
+    @*/
+    /*@
+    safety_proof {
+        let bridge_result = call();
+        match bridge_result {
+            returning(value) => {}
+            unwinding => {
+                close_points_to(self);
+                assert *self |-> ?after;
+                close <MultiCharEqSearcher<'a, C>>.own(currentThread, after);
+            }
+        }
+    }
+    @*/
     {
         //@ open <MultiCharEqSearcher<'a, C>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1811,10 +2156,12 @@ unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, 
         let pre_len = s.as_str().len();
         //@ end_ref_readonly(r0);
         if let Some((i, c)) = s.next_back() {
+            //@ array_split_n(s0.haystack as *u8 + o, pl, pl - char_len_utf8(c));
             //@ let r1 = precreate_ref(s);
             //@ init_ref_readonly(r1, 1/2);
             let len = s.as_str().len();
             //@ end_ref_readonly(r1);
+            //@ array_join_n(s0.haystack as *u8 + o, pl - char_len_utf8(c), pl - (pl - char_len_utf8(c)));
             //@ char_back_boundary(hb, o, o + pl, len);
             //@ array_join_n(s0.haystack as *u8 + o, pl, length(hb) - o - pl);
             //@ append_take_drop_n(drop(o, hb), pl);
@@ -1898,13 +2245,515 @@ macro_rules! pattern_methods {
             ($pmap)(self).strip_suffix_of(haystack)
         }
     };
+    (@rest, $a:lifetime, $t:ty, $pmap:expr, $smap:expr) => {
+
+
+        #[inline]
+        fn is_contained_in<$a>(self, haystack: &$a str) -> bool {
+            ($pmap)(self).is_contained_in(haystack)
+        }
+
+        #[inline]
+        fn is_prefix_of<$a>(self, haystack: &$a str) -> bool {
+            ($pmap)(self).is_prefix_of(haystack)
+        }
+
+        #[inline]
+        fn strip_prefix_of<$a>(self, haystack: &$a str) -> Option<&$a str> {
+            ($pmap)(self).strip_prefix_of(haystack)
+        }
+
+        #[inline]
+        fn is_suffix_of<$a>(self, haystack: &$a str) -> bool
+        where
+            $t: ReverseSearcher<$a>,
+        {
+            ($pmap)(self).is_suffix_of(haystack)
+        }
+
+        #[inline]
+        fn strip_suffix_of<$a>(self, haystack: &$a str) -> Option<&$a str>
+        where
+            $t: ReverseSearcher<$a>,
+        {
+            ($pmap)(self).strip_suffix_of(haystack)
+        }
+    };
 }
+
+/*@
+fix owned_pred<T>(v: T) -> pred(thread_id_t, T) { <T>.own }
+lem close_mce_own<'a, C>(t: thread_id_t, s: MultiCharEqSearcher<'a, C>)
+    req [_]str_bytes('a, s.haystack, ?hb) &*& <C>.own(t, s.char_eq) &*&
+        s.char_indices.as_str() as *u8 == s.haystack as *u8 + s.char_indices.offset() &*&
+        0 <= s.char_indices.as_str().len() &*& s.char_indices.offset() + s.char_indices.as_str().len() <= length(hb) &*&
+        is_char_boundary(hb, s.char_indices.offset()) == true &*&
+        is_char_boundary(hb, s.char_indices.offset() + s.char_indices.as_str().len()) == true;
+    ens <MultiCharEqSearcher<'a, C>>.own(t, s);
+{ close <MultiCharEqSearcher<'a, C>>.own(t, s); }
+type_pred_decl <Self>.wrapper_padding: pred(*Self);
+pred<'a, N> <CharArraySearcher<'a, N>>.wrapper_padding(p) = struct_CharArraySearcher_padding::<'a, N>(p) &*& 0 <= int_of_const(typeid(N)) &*& pointer_within_limits(&(*p).0.char_eq) == true &*& &(*p).0.char_eq as usize != 0 &*& (&(*p).0.char_eq as usize) % std::mem::align_of::<char>() == 0;
+pred<'a, 'b, N> <CharArrayRefSearcher<'a, 'b, N>>.wrapper_padding(p) = struct_CharArrayRefSearcher_padding::<'a, 'b, N>(p);
+pred<'a, 'b> <CharSliceSearcher<'a, 'b>>.wrapper_padding(p) = struct_CharSliceSearcher_padding::<'a, 'b>(p);
+pred<'a, F> <CharPredicateSearcher<'a, F>>.wrapper_padding(p) = struct_CharPredicateSearcher_padding::<'a, F>(p);
+@*/
+
+// BEGIN C20 WRAPPER SHARING
+/*@
+// The whole wrapper record is readonly while shared. Matcher ownership is retained
+// in the full-borrow restoration context, allowing arbitrary stateful callbacks.
+pred readonly_wrapper_share<T>(k: lifetime_t, t: thread_id_t, l: *T) =
+    [_]exists::<T>(?s) &*& [_]frac_borrow(k, mk_points_to(l, s)) &*& [_](<T>.hay)(s)(?hb);
+
+pred wrapper_share_token<T>(k: lifetime_t, l: *T, s: T, fq: real, q: real) =
+    close_frac_borrow_token(fq, mk_points_to(l, s), q, k);
+
+lem wrapper_share_read<T>(k: lifetime_t, t: thread_id_t, l: *T, q: real) -> real
+    nonghost_callers_only
+    req [_]readonly_wrapper_share(k, t, l) &*& [q]lifetime_token(k);
+    ens [result](*l |-> ?s) &*& wrapper_share_token(k, l, s, result, q) &*& [_](<T>.hay)(s)(?hb);
+{
+    open readonly_wrapper_share(k, t, l);
+    assert [_]exists::<T>(?s);
+    let fq = open_frac_borrow(k, mk_points_to(l, s), q);
+    open [fq]mk_points_to::<T>(l, s)();
+    close wrapper_share_token(k, l, s, fq, q);
+    return fq;
+}
+
+lem wrapper_share_unread<T>(k: lifetime_t, l: *T)
+    nonghost_callers_only
+    req [?fq](*l |-> ?s) &*& wrapper_share_token(k, l, s, fq, ?q);
+    ens [q]lifetime_token(k);
+{
+    open wrapper_share_token(k, l, s, fq, q);
+    close [fq]mk_points_to::<T>(l, s)();
+    close_frac_borrow(fq, mk_points_to(l, s));
+}
+
+pred<'a, N> <CharArraySearcher<'a, N>>.share(k, t, l) = [_]readonly_wrapper_share(k, t, l);
+
+lem CharArraySearcher_share_mono<'a, N: ?Sized>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *CharArraySearcher<'a, N>)
+    req lifetime_inclusion(k1, k) == true &*& [_]CharArraySearcher_share::<'a, N>(k, t, l);
+    ens [_]CharArraySearcher_share::<'a, N>(k1, t, l);
+{
+    open CharArraySearcher_share::<'a, N>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    assert [_]exists::<CharArraySearcher<'a, N>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(l, s));
+    close readonly_wrapper_share(k1, t, l);
+    leak readonly_wrapper_share(k1, t, l);
+    close CharArraySearcher_share::<'a, N>(k1, t, l);
+    leak CharArraySearcher_share::<'a, N>(k1, t, l);
+}
+
+lem CharArraySearcher_sync<'a, N: ?Sized>(t1: thread_id_t)
+    req [_]CharArraySearcher_share::<'a, N>(?k, ?t, ?l);
+    ens [_]CharArraySearcher_share::<'a, N>(k, t1, l);
+{
+    open CharArraySearcher_share::<'a, N>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    close readonly_wrapper_share(k, t1, l);
+    leak readonly_wrapper_share(k, t1, l);
+    close CharArraySearcher_share::<'a, N>(k, t1, l);
+    leak CharArraySearcher_share::<'a, N>(k, t1, l);
+}
+
+lem CharArraySearcher_share_full<'a, N: ?Sized>(k: lifetime_t, t: thread_id_t, l: *CharArraySearcher<'a, N>)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, CharArraySearcher_full_borrow_content::<'a, N>(t, l));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]CharArraySearcher_share::<'a, N>(k, t, l);
+{
+    open_full_borrow_strong_m_(k, CharArraySearcher_full_borrow_content::<'a, N>(t, l));
+    open CharArraySearcher_full_borrow_content::<'a, N>(t, l)();
+    assert (*l).0 |-> ?inner;
+    open CharArraySearcher_own::<'a, N>(t, CharArraySearcher::<'a, N> { 0: inner });
+    close CharArraySearcher_own::<'a, N>(t, CharArraySearcher::<'a, N> { 0: inner });
+    open_points_to(&(*l).0);
+    close_points_to(l);
+    assert *l |-> ?s;
+    open CharArraySearcher_own::<'a, N>(t, s);
+    open MultiCharEqSearcher_own::<'a, [char; N]>(t, s.0);
+    assert [_]str_bytes('a, (s.0).haystack, ?hb);
+    close MultiCharEqSearcher_own::<'a, [char; N]>(t, s.0);
+    close CharArraySearcher_own::<'a, N>(t, s);
+    close Hay('a, (s.0).haystack)(hb);
+    leak Hay('a, (s.0).haystack)(hb);
+    close mk_points_to::<CharArraySearcher<'a, N>>(l, s)();
+    {
+        pred Ctx() = CharArraySearcher_own::<'a, N>(t, s);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(l, s), CharArraySearcher_full_borrow_content::<'a, N>(t, l))() {
+            open Ctx();
+            open mk_points_to::<CharArraySearcher<'a, N>>(l, s)();
+            open_points_to(l);
+            close_points_to(&(*l).0);
+            close CharArraySearcher_full_borrow_content::<'a, N>(t, l)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(l, s));
+    close exists::<CharArraySearcher<'a, N>>(s);
+    leak exists::<CharArraySearcher<'a, N>>(s);
+    close readonly_wrapper_share(k, t, l);
+    leak readonly_wrapper_share(k, t, l);
+    close CharArraySearcher_share::<'a, N>(k, t, l);
+    leak CharArraySearcher_share::<'a, N>(k, t, l);
+}
+
+lem init_ref_CharArraySearcher<'a, N: ?Sized>(p: *CharArraySearcher<'a, N>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]CharArraySearcher_share::<'a, N>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]CharArraySearcher_share::<'a, N>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open CharArraySearcher_share::<'a, N>(k, t, x);
+    open readonly_wrapper_share(k, t, x);
+    assert [_]exists::<CharArraySearcher<'a, N>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharArraySearcher<'a, N>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharArraySearcher<'a, N>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<CharArraySearcher<'a, N>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<CharArraySearcher<'a, N>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharArraySearcher<'a, N>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<CharArraySearcher<'a, N>>();
+        }
+    }
+    close readonly_wrapper_share(k, t, p);
+    leak readonly_wrapper_share(k, t, p);
+    close CharArraySearcher_share::<'a, N>(k, t, p);
+    leak CharArraySearcher_share::<'a, N>(k, t, p);
+}
+
+pred<'a, 'b, N> <CharArrayRefSearcher<'a, 'b, N>>.share(k, t, l) = [_]readonly_wrapper_share(k, t, l);
+
+lem CharArrayRefSearcher_share_mono<'a, 'b, N: ?Sized>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *CharArrayRefSearcher<'a, 'b, N>)
+    req lifetime_inclusion(k1, k) == true &*& [_]CharArrayRefSearcher_share::<'a, 'b, N>(k, t, l);
+    ens [_]CharArrayRefSearcher_share::<'a, 'b, N>(k1, t, l);
+{
+    open CharArrayRefSearcher_share::<'a, 'b, N>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    assert [_]exists::<CharArrayRefSearcher<'a, 'b, N>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(l, s));
+    close readonly_wrapper_share(k1, t, l);
+    leak readonly_wrapper_share(k1, t, l);
+    close CharArrayRefSearcher_share::<'a, 'b, N>(k1, t, l);
+    leak CharArrayRefSearcher_share::<'a, 'b, N>(k1, t, l);
+}
+
+lem CharArrayRefSearcher_sync<'a, 'b, N: ?Sized>(t1: thread_id_t)
+    req [_]CharArrayRefSearcher_share::<'a, 'b, N>(?k, ?t, ?l);
+    ens [_]CharArrayRefSearcher_share::<'a, 'b, N>(k, t1, l);
+{
+    open CharArrayRefSearcher_share::<'a, 'b, N>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    close readonly_wrapper_share(k, t1, l);
+    leak readonly_wrapper_share(k, t1, l);
+    close CharArrayRefSearcher_share::<'a, 'b, N>(k, t1, l);
+    leak CharArrayRefSearcher_share::<'a, 'b, N>(k, t1, l);
+}
+
+lem CharArrayRefSearcher_share_full<'a, 'b, N: ?Sized>(k: lifetime_t, t: thread_id_t, l: *CharArrayRefSearcher<'a, 'b, N>)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, CharArrayRefSearcher_full_borrow_content::<'a, 'b, N>(t, l));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]CharArrayRefSearcher_share::<'a, 'b, N>(k, t, l);
+{
+    open_full_borrow_strong_m_(k, CharArrayRefSearcher_full_borrow_content::<'a, 'b, N>(t, l));
+    open CharArrayRefSearcher_full_borrow_content::<'a, 'b, N>(t, l)();
+    close_points_to(l);
+    assert *l |-> ?s;
+    open CharArrayRefSearcher_own::<'a, 'b, N>(t, s);
+    open MultiCharEqSearcher_own::<'a, &'b [char; N]>(t, s.0);
+    assert [_]str_bytes('a, (s.0).haystack, ?hb);
+    close MultiCharEqSearcher_own::<'a, &'b [char; N]>(t, s.0);
+    close CharArrayRefSearcher_own::<'a, 'b, N>(t, s);
+    close Hay('a, (s.0).haystack)(hb);
+    leak Hay('a, (s.0).haystack)(hb);
+    close mk_points_to::<CharArrayRefSearcher<'a, 'b, N>>(l, s)();
+    {
+        pred Ctx() = CharArrayRefSearcher_own::<'a, 'b, N>(t, s);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(l, s), CharArrayRefSearcher_full_borrow_content::<'a, 'b, N>(t, l))() {
+            open Ctx();
+            open mk_points_to::<CharArrayRefSearcher<'a, 'b, N>>(l, s)();
+            open_points_to(l);
+            close_points_to(&(*l).0);
+            close CharArrayRefSearcher_full_borrow_content::<'a, 'b, N>(t, l)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(l, s));
+    close exists::<CharArrayRefSearcher<'a, 'b, N>>(s);
+    leak exists::<CharArrayRefSearcher<'a, 'b, N>>(s);
+    close readonly_wrapper_share(k, t, l);
+    leak readonly_wrapper_share(k, t, l);
+    close CharArrayRefSearcher_share::<'a, 'b, N>(k, t, l);
+    leak CharArrayRefSearcher_share::<'a, 'b, N>(k, t, l);
+}
+
+lem init_ref_CharArrayRefSearcher<'a, 'b, N: ?Sized>(p: *CharArrayRefSearcher<'a, 'b, N>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]CharArrayRefSearcher_share::<'a, 'b, N>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]CharArrayRefSearcher_share::<'a, 'b, N>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open CharArrayRefSearcher_share::<'a, 'b, N>(k, t, x);
+    open readonly_wrapper_share(k, t, x);
+    assert [_]exists::<CharArrayRefSearcher<'a, 'b, N>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharArrayRefSearcher<'a, 'b, N>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharArrayRefSearcher<'a, 'b, N>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<CharArrayRefSearcher<'a, 'b, N>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<CharArrayRefSearcher<'a, 'b, N>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharArrayRefSearcher<'a, 'b, N>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<CharArrayRefSearcher<'a, 'b, N>>();
+        }
+    }
+    close readonly_wrapper_share(k, t, p);
+    leak readonly_wrapper_share(k, t, p);
+    close CharArrayRefSearcher_share::<'a, 'b, N>(k, t, p);
+    leak CharArrayRefSearcher_share::<'a, 'b, N>(k, t, p);
+}
+
+pred<'a, 'b> <CharSliceSearcher<'a, 'b>>.share(k, t, l) = [_]readonly_wrapper_share(k, t, l);
+
+lem CharSliceSearcher_share_mono<'a, 'b>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *CharSliceSearcher<'a, 'b>)
+    req lifetime_inclusion(k1, k) == true &*& [_]CharSliceSearcher_share::<'a, 'b>(k, t, l);
+    ens [_]CharSliceSearcher_share::<'a, 'b>(k1, t, l);
+{
+    open CharSliceSearcher_share::<'a, 'b>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    assert [_]exists::<CharSliceSearcher<'a, 'b>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(l, s));
+    close readonly_wrapper_share(k1, t, l);
+    leak readonly_wrapper_share(k1, t, l);
+    close CharSliceSearcher_share::<'a, 'b>(k1, t, l);
+    leak CharSliceSearcher_share::<'a, 'b>(k1, t, l);
+}
+
+lem CharSliceSearcher_sync<'a, 'b>(t1: thread_id_t)
+    req [_]CharSliceSearcher_share::<'a, 'b>(?k, ?t, ?l);
+    ens [_]CharSliceSearcher_share::<'a, 'b>(k, t1, l);
+{
+    open CharSliceSearcher_share::<'a, 'b>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    close readonly_wrapper_share(k, t1, l);
+    leak readonly_wrapper_share(k, t1, l);
+    close CharSliceSearcher_share::<'a, 'b>(k, t1, l);
+    leak CharSliceSearcher_share::<'a, 'b>(k, t1, l);
+}
+
+lem CharSliceSearcher_share_full<'a, 'b>(k: lifetime_t, t: thread_id_t, l: *CharSliceSearcher<'a, 'b>)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, CharSliceSearcher_full_borrow_content::<'a, 'b>(t, l));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]CharSliceSearcher_share::<'a, 'b>(k, t, l);
+{
+    open_full_borrow_strong_m_(k, CharSliceSearcher_full_borrow_content::<'a, 'b>(t, l));
+    open CharSliceSearcher_full_borrow_content::<'a, 'b>(t, l)();
+    close_points_to(l);
+    assert *l |-> ?s;
+    open CharSliceSearcher_own::<'a, 'b>(t, s);
+    open MultiCharEqSearcher_own::<'a, &'b [char]>(t, s.0);
+    assert [_]str_bytes('a, (s.0).haystack, ?hb);
+    close MultiCharEqSearcher_own::<'a, &'b [char]>(t, s.0);
+    close CharSliceSearcher_own::<'a, 'b>(t, s);
+    close Hay('a, (s.0).haystack)(hb);
+    leak Hay('a, (s.0).haystack)(hb);
+    close mk_points_to::<CharSliceSearcher<'a, 'b>>(l, s)();
+    {
+        pred Ctx() = CharSliceSearcher_own::<'a, 'b>(t, s);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(l, s), CharSliceSearcher_full_borrow_content::<'a, 'b>(t, l))() {
+            open Ctx();
+            open mk_points_to::<CharSliceSearcher<'a, 'b>>(l, s)();
+            open_points_to(l);
+            close_points_to(&(*l).0);
+            close CharSliceSearcher_full_borrow_content::<'a, 'b>(t, l)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(l, s));
+    close exists::<CharSliceSearcher<'a, 'b>>(s);
+    leak exists::<CharSliceSearcher<'a, 'b>>(s);
+    close readonly_wrapper_share(k, t, l);
+    leak readonly_wrapper_share(k, t, l);
+    close CharSliceSearcher_share::<'a, 'b>(k, t, l);
+    leak CharSliceSearcher_share::<'a, 'b>(k, t, l);
+}
+
+lem init_ref_CharSliceSearcher<'a, 'b>(p: *CharSliceSearcher<'a, 'b>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]CharSliceSearcher_share::<'a, 'b>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]CharSliceSearcher_share::<'a, 'b>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open CharSliceSearcher_share::<'a, 'b>(k, t, x);
+    open readonly_wrapper_share(k, t, x);
+    assert [_]exists::<CharSliceSearcher<'a, 'b>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharSliceSearcher<'a, 'b>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharSliceSearcher<'a, 'b>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<CharSliceSearcher<'a, 'b>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<CharSliceSearcher<'a, 'b>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharSliceSearcher<'a, 'b>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<CharSliceSearcher<'a, 'b>>();
+        }
+    }
+    close readonly_wrapper_share(k, t, p);
+    leak readonly_wrapper_share(k, t, p);
+    close CharSliceSearcher_share::<'a, 'b>(k, t, p);
+    leak CharSliceSearcher_share::<'a, 'b>(k, t, p);
+}
+
+pred<'a, F> <CharPredicateSearcher<'a, F>>.share(k, t, l) = [_]readonly_wrapper_share(k, t, l);
+
+lem CharPredicateSearcher_share_mono<'a, F>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *CharPredicateSearcher<'a, F>)
+    req lifetime_inclusion(k1, k) == true &*& [_]CharPredicateSearcher_share::<'a, F>(k, t, l);
+    ens [_]CharPredicateSearcher_share::<'a, F>(k1, t, l);
+{
+    open CharPredicateSearcher_share::<'a, F>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    assert [_]exists::<CharPredicateSearcher<'a, F>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(l, s));
+    close readonly_wrapper_share(k1, t, l);
+    leak readonly_wrapper_share(k1, t, l);
+    close CharPredicateSearcher_share::<'a, F>(k1, t, l);
+    leak CharPredicateSearcher_share::<'a, F>(k1, t, l);
+}
+
+lem CharPredicateSearcher_sync<'a, F>(t1: thread_id_t)
+    req [_]CharPredicateSearcher_share::<'a, F>(?k, ?t, ?l);
+    ens [_]CharPredicateSearcher_share::<'a, F>(k, t1, l);
+{
+    open CharPredicateSearcher_share::<'a, F>(k, t, l);
+    open readonly_wrapper_share(k, t, l);
+    close readonly_wrapper_share(k, t1, l);
+    leak readonly_wrapper_share(k, t1, l);
+    close CharPredicateSearcher_share::<'a, F>(k, t1, l);
+    leak CharPredicateSearcher_share::<'a, F>(k, t1, l);
+}
+
+lem CharPredicateSearcher_share_full<'a, F>(k: lifetime_t, t: thread_id_t, l: *CharPredicateSearcher<'a, F>)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, CharPredicateSearcher_full_borrow_content::<'a, F>(t, l));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]CharPredicateSearcher_share::<'a, F>(k, t, l);
+{
+    open_full_borrow_strong_m_(k, CharPredicateSearcher_full_borrow_content::<'a, F>(t, l));
+    open CharPredicateSearcher_full_borrow_content::<'a, F>(t, l)();
+    close_points_to(l);
+    assert *l |-> ?s;
+    open CharPredicateSearcher_own::<'a, F>(t, s);
+    open MultiCharEqSearcher_own::<'a, F>(t, s.0);
+    assert [_]str_bytes('a, (s.0).haystack, ?hb);
+    close MultiCharEqSearcher_own::<'a, F>(t, s.0);
+    close CharPredicateSearcher_own::<'a, F>(t, s);
+    close Hay('a, (s.0).haystack)(hb);
+    leak Hay('a, (s.0).haystack)(hb);
+    close mk_points_to::<CharPredicateSearcher<'a, F>>(l, s)();
+    {
+        pred Ctx() = CharPredicateSearcher_own::<'a, F>(t, s);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(l, s), CharPredicateSearcher_full_borrow_content::<'a, F>(t, l))() {
+            open Ctx();
+            open mk_points_to::<CharPredicateSearcher<'a, F>>(l, s)();
+            open_points_to(l);
+            close_points_to(&(*l).0);
+            close CharPredicateSearcher_full_borrow_content::<'a, F>(t, l)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(l, s));
+    close exists::<CharPredicateSearcher<'a, F>>(s);
+    leak exists::<CharPredicateSearcher<'a, F>>(s);
+    close readonly_wrapper_share(k, t, l);
+    leak readonly_wrapper_share(k, t, l);
+    close CharPredicateSearcher_share::<'a, F>(k, t, l);
+    leak CharPredicateSearcher_share::<'a, F>(k, t, l);
+}
+
+lem init_ref_CharPredicateSearcher<'a, F>(p: *CharPredicateSearcher<'a, F>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]CharPredicateSearcher_share::<'a, F>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]CharPredicateSearcher_share::<'a, F>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open CharPredicateSearcher_share::<'a, F>(k, t, x);
+    open readonly_wrapper_share(k, t, x);
+    assert [_]exists::<CharPredicateSearcher<'a, F>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharPredicateSearcher<'a, F>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharPredicateSearcher<'a, F>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<CharPredicateSearcher<'a, F>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<CharPredicateSearcher<'a, F>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharPredicateSearcher<'a, F>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<CharPredicateSearcher<'a, F>>();
+        }
+    }
+    close readonly_wrapper_share(k, t, p);
+    leak readonly_wrapper_share(k, t, p);
+    close CharPredicateSearcher_share::<'a, F>(k, t, p);
+    leak CharPredicateSearcher_share::<'a, F>(k, t, p);
+}
+@*/
+// END C20 WRAPPER SHARING
 
 macro_rules! searcher_methods {
     (forward) => {
         #[inline]
-        fn haystack(&self) -> &'a str {
-            self.0.haystack()
+        fn haystack(&self) -> &'a str
+        //@ req [?f](*self |-> ?s) &*& [_]str_bytes('a, (s.0).haystack, ?hb);
+        //@ ens [f](*self |-> s) &*& result == (s.0).haystack;
+        //@ on_unwind_ens false;
+        /*@
+        safety_proof {
+            assert [?q]lifetime_token('_);
+            open <Self>.share('_, _t, self);
+            let fq = wrapper_share_read('_, _t, self, q);
+            assert [?fp](*self |-> ?s);
+            open Hay('a, (s.0).haystack)(?hb);
+            let getter_call_outcome = call();
+            match getter_call_outcome {
+                returning(value) => {
+                    wrapper_share_unread('_, self);
+                    open str_bytes('a, (s.0).haystack, hb);
+                    close exists::<list<u8>>(hb);
+                    close str_share('a, _t, (s.0).haystack);
+                    leak str_share('a, _t, (s.0).haystack);
+                }
+                unwinding => {}
+            }
+        }
+        @*/
+        {
+            //@ open_points_to(self);
+            //@ close_points_to(&(*self).0, f);
+            //@ let r = precreate_ref(&(*self).0);
+            //@ init_ref_readonly(r, 1/2);
+            let result = self.0.haystack();
+            //@ end_ref_readonly(r);
+            //@ open_points_to(&(*self).0);
+            //@ close_points_to(self, f);
+            result
         }
         #[inline]
         fn next(&mut self) -> SearchStep
@@ -1914,11 +2763,41 @@ macro_rules! searcher_methods {
             <SearchStep>.own(t, result) &*& (s1.0).haystack == (s0.0).haystack &*&
             [_]Hay('a, (s0.0).haystack)(?hb) &*& step_ok(result, hb) == true;
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& <Self>.wrapper_padding(self) &*&
+            struct_MultiCharEqSearcher_padding(&(*self).0) &*&
+            (*self).0.haystack |-> (s0.0).haystack &*& (*self).0.char_eq |-> ?eq1 &*& (owned_pred(eq1))(t, eq1) &*&
+            (*self).0.char_indices |-> ?ci1 &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
+            ci1.as_str() as *u8 == (s0.0).haystack as *u8 + ci1.offset() &*&
+            0 <= ci1.as_str().len() &*& ci1.offset() + ci1.as_str().len() <= length(hb) &*&
+            is_char_boundary(hb, ci1.offset()) == true &*&
+            is_char_boundary(hb, ci1.offset() + ci1.as_str().len()) == true;
+        @*/
+        /*@
+        safety_proof {
+            let wrapper_call_outcome = call();
+            match wrapper_call_outcome {
+                returning(value) => {}
+                unwinding => {
+                    open <Self>.wrapper_padding(self);
+                    open_points_to(&(*self).0.char_eq);
+                    close_points_to(&(*self).0);
+                    assert (*self).0 |-> ?inner;
+                    close_mce_own(currentThread, inner);
+                    open_points_to(&(*self).0);
+                    close_points_to(self);
+                    assert *self |-> ?after;
+                    close <Self>.own(currentThread, after);
+                }
+            }
+        }
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
+            //@ close <Self>.wrapper_padding(self);
             //@ close_points_to(&(*self).0);
-            self.0.next()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
+            self.0.next()/*@ { open_points_to(&(*self).0); open <Self>.wrapper_padding(self); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
         }
         #[inline]
         fn next_match(&mut self) -> Option<(usize, usize)>
@@ -1931,11 +2810,31 @@ macro_rules! searcher_methods {
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& <Self>.wrapper_padding(self) &*&
+            (*self).0 |-> ?inner &*& (owned_pred(inner))(t, inner) &*& Hay('a, inner.haystack) == Hay('a, (s0.0).haystack);
+        @*/
+        /*@
+        safety_proof {
+            let wrapper_call_outcome = call();
+            match wrapper_call_outcome {
+                returning(value) => {}
+                unwinding => {
+                    open <Self>.wrapper_padding(self);
+                    open_points_to(&(*self).0);
+                    close_points_to(self);
+                    assert *self |-> ?after;
+                    close <Self>.own(currentThread, after);
+                }
+            }
+        }
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
+            //@ close <Self>.wrapper_padding(self);
             //@ close_points_to(&(*self).0);
-            self.0.next_match/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
+            self.0.next_match/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); open <Self>.wrapper_padding(self); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
         }
         #[inline]
         fn next_reject(&mut self) -> Option<(usize, usize)>
@@ -1948,11 +2847,31 @@ macro_rules! searcher_methods {
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& <Self>.wrapper_padding(self) &*&
+            (*self).0 |-> ?inner &*& (owned_pred(inner))(t, inner) &*& Hay('a, inner.haystack) == Hay('a, (s0.0).haystack);
+        @*/
+        /*@
+        safety_proof {
+            let wrapper_call_outcome = call();
+            match wrapper_call_outcome {
+                returning(value) => {}
+                unwinding => {
+                    open <Self>.wrapper_padding(self);
+                    open_points_to(&(*self).0);
+                    close_points_to(self);
+                    assert *self |-> ?after;
+                    close <Self>.own(currentThread, after);
+                }
+            }
+        }
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
+            //@ close <Self>.wrapper_padding(self);
             //@ close_points_to(&(*self).0);
-            self.0.next_reject/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
+            self.0.next_reject/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); open <Self>.wrapper_padding(self); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
         }
     };
     (reverse) => {
@@ -1964,11 +2883,41 @@ macro_rules! searcher_methods {
             <SearchStep>.own(t, result) &*& (s1.0).haystack == (s0.0).haystack &*&
             [_]Hay('a, (s0.0).haystack)(?hb) &*& step_ok(result, hb) == true;
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& <Self>.wrapper_padding(self) &*&
+            struct_MultiCharEqSearcher_padding(&(*self).0) &*&
+            (*self).0.haystack |-> (s0.0).haystack &*& (*self).0.char_eq |-> ?eq1 &*& (owned_pred(eq1))(t, eq1) &*&
+            (*self).0.char_indices |-> ?ci1 &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
+            ci1.as_str() as *u8 == (s0.0).haystack as *u8 + ci1.offset() &*&
+            0 <= ci1.as_str().len() &*& ci1.offset() + ci1.as_str().len() <= length(hb) &*&
+            is_char_boundary(hb, ci1.offset()) == true &*&
+            is_char_boundary(hb, ci1.offset() + ci1.as_str().len()) == true;
+        @*/
+        /*@
+        safety_proof {
+            let wrapper_call_outcome = call();
+            match wrapper_call_outcome {
+                returning(value) => {}
+                unwinding => {
+                    open <Self>.wrapper_padding(self);
+                    open_points_to(&(*self).0.char_eq);
+                    close_points_to(&(*self).0);
+                    assert (*self).0 |-> ?inner;
+                    close_mce_own(currentThread, inner);
+                    open_points_to(&(*self).0);
+                    close_points_to(self);
+                    assert *self |-> ?after;
+                    close <Self>.own(currentThread, after);
+                }
+            }
+        }
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
+            //@ close <Self>.wrapper_padding(self);
             //@ close_points_to(&(*self).0);
-            self.0.next_back()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
+            self.0.next_back()/*@ { open_points_to(&(*self).0); open <Self>.wrapper_padding(self); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
         }
         #[inline]
         fn next_match_back(&mut self) -> Option<(usize, usize)>
@@ -1981,11 +2930,31 @@ macro_rules! searcher_methods {
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& <Self>.wrapper_padding(self) &*&
+            (*self).0 |-> ?inner &*& (owned_pred(inner))(t, inner) &*& Hay('a, inner.haystack) == Hay('a, (s0.0).haystack);
+        @*/
+        /*@
+        safety_proof {
+            let wrapper_call_outcome = call();
+            match wrapper_call_outcome {
+                returning(value) => {}
+                unwinding => {
+                    open <Self>.wrapper_padding(self);
+                    open_points_to(&(*self).0);
+                    close_points_to(self);
+                    assert *self |-> ?after;
+                    close <Self>.own(currentThread, after);
+                }
+            }
+        }
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
+            //@ close <Self>.wrapper_padding(self);
             //@ close_points_to(&(*self).0);
-            self.0.next_match_back/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
+            self.0.next_match_back/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); open <Self>.wrapper_padding(self); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
         }
         #[inline]
         fn next_reject_back(&mut self) -> Option<(usize, usize)>
@@ -1998,11 +2967,31 @@ macro_rules! searcher_methods {
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& <Self>.wrapper_padding(self) &*&
+            (*self).0 |-> ?inner &*& (owned_pred(inner))(t, inner) &*& Hay('a, inner.haystack) == Hay('a, (s0.0).haystack);
+        @*/
+        /*@
+        safety_proof {
+            let wrapper_call_outcome = call();
+            match wrapper_call_outcome {
+                returning(value) => {}
+                unwinding => {
+                    open <Self>.wrapper_padding(self);
+                    open_points_to(&(*self).0);
+                    close_points_to(self);
+                    assert *self |-> ?after;
+                    close <Self>.own(currentThread, after);
+                }
+            }
+        }
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
+            //@ close <Self>.wrapper_padding(self);
             //@ close_points_to(&(*self).0);
-            self.0.next_reject_back/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
+            self.0.next_reject_back/*@::<_, 'a, _>@*/()/*@ { open_points_to(&(*self).0); open <Self>.wrapper_padding(self); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/
         }
     };
 }
@@ -2028,7 +3017,26 @@ pub struct CharArrayRefSearcher<'a, 'b, const N: usize>(
 /// assert_eq!("Hello world".find(['h', 'w']), Some(6));
 /// ```
 unsafe impl<const N: usize> Pattern for [char; N] {
-    pattern_methods!('a, CharArraySearcher<'a, N>, MultiCharEqPattern, CharArraySearcher);
+    type Searcher<'a> = CharArraySearcher<'a, N>;
+    #[inline]
+    fn into_searcher<'a>(self, haystack: &'a str) -> CharArraySearcher<'a, N>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <MultiCharEqSearcher<'a, [char; N]>>.own(t, result.0) &*& result.0.haystack == haystack &*& 0 <= int_of_const(typeid(N));
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let outcome = call();
+        match outcome {
+            returning(value) => { close <CharArraySearcher<'a, N>>.own(_t, value); }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        CharArraySearcher(MultiCharEqPattern(self).into_searcher/*@::<[char; N], 'a>@*/(haystack))
+    }
+
+    pattern_methods!(@rest, 'a, CharArraySearcher<'a, N>, MultiCharEqPattern, CharArraySearcher);
 }
 
 unsafe impl<'a, const N: usize> Searcher<'a> for CharArraySearcher<'a, N> {
@@ -2050,7 +3058,27 @@ impl<'a, const N: usize> DoubleEndedSearcher<'a> for CharArraySearcher<'a, N> {}
 /// assert_eq!("Hello world".find(&['h', 'w']), Some(6));
 /// ```
 unsafe impl<'b, const N: usize> Pattern for &'b [char; N] {
-    pattern_methods!('a, CharArrayRefSearcher<'a, 'b, N>, MultiCharEqPattern, CharArrayRefSearcher);
+    type Searcher<'a> = CharArrayRefSearcher<'a, 'b, N>;
+    #[inline]
+    fn into_searcher<'a>(self, haystack: &'a str) -> CharArrayRefSearcher<'a, 'b, N>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <MultiCharEqSearcher<'a, &'b [char; N]>>.own(t, result.0) &*& result.0.haystack == haystack;
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        close Shared_ref_own::<'b, [char; N]>()(_t, self);
+        let outcome = call();
+        match outcome {
+            returning(value) => { close <CharArrayRefSearcher<'a, 'b, N>>.own(_t, value); }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        CharArrayRefSearcher(MultiCharEqPattern(self).into_searcher/*@::<&'b [char; N], 'a>@*/(haystack))
+    }
+
+    pattern_methods!(@rest, 'a, CharArrayRefSearcher<'a, 'b, N>, MultiCharEqPattern, CharArrayRefSearcher);
 }
 
 unsafe impl<'a, 'b, const N: usize> Searcher<'a> for CharArrayRefSearcher<'a, 'b, N> {
@@ -2092,7 +3120,27 @@ impl<'a, 'b> DoubleEndedSearcher<'a> for CharSliceSearcher<'a, 'b> {}
 /// assert_eq!("Hello world".find(&['h', 'w'][..]), Some(6));
 /// ```
 unsafe impl<'b> Pattern for &'b [char] {
-    pattern_methods!('a, CharSliceSearcher<'a, 'b>, MultiCharEqPattern, CharSliceSearcher);
+    type Searcher<'a> = CharSliceSearcher<'a, 'b>;
+    #[inline]
+    fn into_searcher<'a>(self, haystack: &'a str) -> CharSliceSearcher<'a, 'b>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <MultiCharEqSearcher<'a, &'b [char]>>.own(t, result.0) &*& result.0.haystack == haystack;
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        close Shared_ref_own::<'b, [char]>()(_t, self);
+        let outcome = call();
+        match outcome {
+            returning(value) => { close <CharSliceSearcher<'a, 'b>>.own(_t, value); }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        CharSliceSearcher(MultiCharEqPattern(self).into_searcher/*@::<&'b [char], 'a>@*/(haystack))
+    }
+
+    pattern_methods!(@rest, 'a, CharSliceSearcher<'a, 'b>, MultiCharEqPattern, CharSliceSearcher);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2144,7 +3192,26 @@ unsafe impl<F> Pattern for F
 where
     F: FnMut(char) -> bool,
 {
-    pattern_methods!('a, CharPredicateSearcher<'a, F>, MultiCharEqPattern, CharPredicateSearcher);
+    type Searcher<'a> = CharPredicateSearcher<'a, F>;
+    #[inline]
+    fn into_searcher<'a>(self, haystack: &'a str) -> CharPredicateSearcher<'a, F>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <MultiCharEqSearcher<'a, F>>.own(t, result.0) &*& result.0.haystack == haystack;
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let outcome = call();
+        match outcome {
+            returning(value) => { close <CharPredicateSearcher<'a, F>>.own(_t, value); }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        CharPredicateSearcher(MultiCharEqPattern(self).into_searcher/*@::<F, 'a>@*/(haystack))
+    }
+
+    pattern_methods!(@rest, 'a, CharPredicateSearcher<'a, F>, MultiCharEqPattern, CharPredicateSearcher);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2257,15 +3324,9 @@ unsafe impl<'b> Pattern for &'b str {
 
 /*@
 
-// =============================================================================================
-// Ghost declarations, some of them for StrSearcher and TwoWaySearcher, which are not claimed in this
-// directory. README.md says what is proved and what is assumed. Trusted steps in this file:
-// - A3: StrSearcherImpl_upcast_id (for StrSearcher only);
-// - T1: the body of TwoWaySearcher::byteset_create (for StrSearcher only);
-// - T2: open_frac_borrow_for_init_ref_lemma and close_frac_borrow_for_init_ref_lemma (VeriFast's library), used in
-//   init_ref_CharSearcher and init_ref_TwoWaySearcher;
-// - T3: frac_borrow_sep (VeriFast's library), used in share_to_bytes_any.
-// =============================================================================================
+// Challenge 20 proof support. The unannotated substring-search implementation below
+// remains part of the source-fidelity check; this unit makes no proof claim about it.
+// Trusted lifetime operations are provided by VeriFast's RustBelt model.
 
 // The bytes of a byte slice, as a chunk that also exists for an empty slice (for which no
 // `pointer_within_limits` fact is available, so `l[..0] |-> nil` cannot be produced from nothing).
@@ -3031,7 +4092,7 @@ lem period_reverse(T: list<u8>, p: i32)
 
 // The bytes of a shared `&str`, named (str_share hides them under `exists`), with their length.
 pred str_bytes(k: lifetime_t, l: *str, bs: list<u8>) =
-    [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true &*& length(bs) == l.len();
+    [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true &*& length(bs) == l.len() &*& l as *u8 as usize != 0;
 
 lem str_share_to_bytes(k: lifetime_t, t: thread_id_t, l: *str, q: real)
     nonghost_callers_only
@@ -3105,7 +4166,7 @@ lem close_str_pts(k: lifetime_t, l: *str, bs: list<u8>)
 
 lem str_bytes_facts(k: lifetime_t, l: *str, bs: list<u8>)
     req [_]str_bytes(k, l, bs);
-    ens [_]str_bytes(k, l, bs) &*& is_valid_utf8(bs) == true &*& length(bs) == l.len();
+    ens [_]str_bytes(k, l, bs) &*& is_valid_utf8(bs) == true &*& length(bs) == l.len() &*& l as *u8 as usize != 0;
 {
     open [?q]str_bytes(k, l, bs);
     close [q]str_bytes(k, l, bs);
@@ -3191,7 +4252,7 @@ lem MultiCharEqPattern_send<C>(t1: thread_id_t)
 
 // Challenge 20: C for the four wrappers is C of the MultiCharEqSearcher inside. (Without a user-defined own, the own of
 // a struct with private fields is `false`, and specs that use it hold vacuously.)
-pred<'a, N> <CharArraySearcher<'a, N>>.own(t, s) = <MultiCharEqSearcher<'a, [char; N]>>.own(t, s.0);
+pred<'a, N> <CharArraySearcher<'a, N>>.own(t, s) = 0 <= int_of_const(typeid(N)) &*& <MultiCharEqSearcher<'a, [char; N]>>.own(t, s.0);
 pred<'a, 'b, N> <CharArrayRefSearcher<'a, 'b, N>>.own(t, s) = <MultiCharEqSearcher<'a, &'b [char; N]>>.own(t, s.0);
 pred<'a, 'b> <CharSliceSearcher<'a, 'b>>.own(t, s) = <MultiCharEqSearcher<'a, &'b [char]>>.own(t, s.0);
 pred<'a, F> <CharPredicateSearcher<'a, F>>.own(t, s) = <MultiCharEqSearcher<'a, F>>.own(t, s.0);
@@ -3200,7 +4261,7 @@ pred<'a, F> <CharPredicateSearcher<'a, F>>.own(t, s) = <MultiCharEqSearcher<'a, 
 // and MultiCharEqPattern::into_searcher (verified above) gives a MultiCharEqSearcher that satisfies C. (The macro's
 // into_searcher itself has no spec: the macro is also expanded for `&&str`, whose searcher is not such a wrapper.)
 lem CharArraySearcher_create<'a, N: ?Sized>(t: thread_id_t, m: MultiCharEqSearcher<'a, [char; N]>)
-    req <MultiCharEqSearcher<'a, [char; N]>>.own(t, m);
+    req 0 <= int_of_const(typeid(N)) &*& <MultiCharEqSearcher<'a, [char; N]>>.own(t, m);
     ens <CharArraySearcher<'a, N>>.own(t, CharArraySearcher::<'a, N> { 0: m });
 {
     close <CharArraySearcher<'a, N>>.own(t, CharArraySearcher::<'a, N> { 0: m });
@@ -3420,39 +4481,8 @@ struct ByteNeedle {
 }
 
 impl<'a, 'b> StrSearcher<'a, 'b> {
-    fn new(haystack: &'a str, needle: &'b str) -> StrSearcher<'a, 'b>
-    /*@
-    req thread_token(?t) &*& [_]str_bytes('a, haystack, ?hb) &*& [_]str_bytes('b, needle, ?nb) &*&
-        [?f]bytes(needle as *u8, needle.len(), nb);
-    @*/
-    /*@
-    ens thread_token(t) &*& [f]bytes(needle as *u8, needle.len(), nb) &*&
-        result.haystack == haystack &*& result.needle == needle &*& searcher_ok(result.searcher, hb, nb) == true;
-    @*/
-    /*@
-    safety_proof {
-        assert [?qa]lifetime_token('a) &*& [?qb]lifetime_token('b);
-        str_share_to_bytes('a, _t, haystack, qa);
-        str_share_to_bytes('b, _t, needle, qb);
-        assert [_]str_bytes('a, haystack, ?hb0) &*& [_]str_bytes('b, needle, ?nb0);
-        let qp = open_str_bytes('b, needle, nb0, qb);
-        let r = call();
-        close_str_bytes('b, needle, nb0);
-        // C established: the generated spec's `<StrSearcher<'a, 'b>>.own(_t, result)`.
-        close <StrSearcher<'a, 'b>>.own(_t, r);
-    }
-    @*/
-    {
-        //@ let n = needle.len();
-        //@ str_bytes_facts('b, needle, nb);
-        //@ if 0 < n { open [f]bytes(needle as *u8, n, nb); }
+    fn new(haystack: &'a str, needle: &'b str) -> StrSearcher<'a, 'b> {
         if needle.is_empty() {
-            /*@
-            if 0 < n { close [f]bytes(needle as *u8, n, nb); }
-            @*/
-            //@ str_bytes_facts('a, haystack, hb);
-            //@ str_bytes_facts('b, needle, nb);
-            //@ match nb { nil => {} cons(b0, nb0) => {} }
             StrSearcher {
                 haystack,
                 needle,
@@ -3465,19 +4495,12 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
                 }),
             }
         } else if let &[b] = needle.as_bytes() {
-            //@ close [f]bytes(needle as *u8, n, nb);
-            //@ str_bytes_facts('a, haystack, hb);
-            //@ str_bytes_facts('b, needle, nb);
-            //@ utf8_single_byte(nb);
             StrSearcher {
                 haystack,
                 needle,
                 searcher: StrSearcherImpl::Byte(ByteNeedle { b, position: 0, end: haystack.len() }),
             }
         } else {
-            //@ close [f]bytes(needle as *u8, n, nb);
-            //@ str_bytes_facts('a, haystack, hb);
-            //@ str_bytes_facts('b, needle, nb);
             StrSearcher {
                 haystack,
                 needle,
@@ -3546,9 +4569,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                     return SearchStep::Done;
                 }
                 let is_long = searcher.memory == usize::MAX;
-                // Proof addition: `TwoWaySearcher::next` is `unsafe fn` in the
-                // verified copy; this method carries its contract (C). Only lines are added here.
-                unsafe {
                 match searcher.next::<RejectAndMatch>(
                     self.haystack.as_bytes(),
                     self.needle.as_bytes(),
@@ -3561,7 +4581,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                         SearchStep::Reject(a, b)
                     }
                     otherwise => otherwise,
-                }
                 }
             }
         }
@@ -3598,8 +4617,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                 let is_long = searcher.memory == usize::MAX;
                 // write out `true` and `false` cases to encourage the compiler
                 // to specialize the two cases separately.
-                // Proof addition: see `next` above. Only lines are added here.
-                unsafe {
                 if is_long {
                     searcher.next::<MatchOnly>(
                         self.haystack.as_bytes(),
@@ -3612,7 +4629,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                         self.needle.as_bytes(),
                         false,
                     )
-                }
                 }
             }
         }
@@ -3662,9 +4678,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                     return SearchStep::Done;
                 }
                 let is_long = searcher.memory == usize::MAX;
-                // Proof addition: `TwoWaySearcher::next_back` is `unsafe fn` in the
-                // verified copy; this method carries its contract (C). Only lines are added here.
-                unsafe {
                 match searcher.next_back::<RejectAndMatch>(
                     self.haystack.as_bytes(),
                     self.needle.as_bytes(),
@@ -3677,7 +4690,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                         SearchStep::Reject(a, b)
                     }
                     otherwise => otherwise,
-                }
                 }
             }
         }
@@ -3712,8 +4724,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
             StrSearcherImpl::TwoWay(ref mut searcher) => {
                 let is_long = searcher.memory == usize::MAX;
                 // write out `true` and `false`, like `next_match`
-                // Proof addition: see `next_back`. Only lines are added here.
-                unsafe {
                 if is_long {
                     searcher.next_back::<MatchOnly>(
                         self.haystack.as_bytes(),
@@ -3726,7 +4736,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                         self.needle.as_bytes(),
                         false,
                     )
-                }
                 }
             }
         }
@@ -3755,227 +4764,6 @@ struct TwoWaySearcher {
     /// index into needle after which we have already matched
     memory_back: usize,
 }
-
-/*@
-
-// ---------------------------------------------------------------------------------------------
-// The invariant C. TwoWaySearcher part (constants and mode); n = |needle|, nb = needle bytes.
-// The facts marked OWED are what match soundness (hence boundary safety of Match) needs; `new`
-// establishes them (see tw_short_owed).
-// ---------------------------------------------------------------------------------------------
-
-// TwoWaySearcher is private and holds only integers; the invariant C is carried by StrSearcher's own.
-pred <TwoWaySearcher>.own(t, tw) = true;
-
-// Shared TwoWaySearcher: read access to all fields, as for a simple type (RustBelt).
-// Needed for `self.byteset_contains(..)`'s `&self`; without a definition the share is opaque.
-// The struct is frozen while shared (no interior mutability), so the share is a fractured borrow of
-// the whole struct's points-to at one value. It does not depend on the thread.
-pred <TwoWaySearcher>.share(k, t, l) = [_]exists::<TwoWaySearcher>(?tw) &*& [_]frac_borrow(k, mk_points_to(l, tw));
-
-lem TwoWaySearcher_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *TwoWaySearcher)
-    req lifetime_inclusion(k1, k) == true &*& [_]TwoWaySearcher_share(k, t, l);
-    ens [_]TwoWaySearcher_share(k1, t, l);
-{
-    open TwoWaySearcher_share(k, t, l);
-    assert [_]exists::<TwoWaySearcher>(?tw);
-    frac_borrow_mono(k, k1, mk_points_to(l, tw));
-    close TwoWaySearcher_share(k1, t, l);
-    leak TwoWaySearcher_share(k1, t, l);
-}
-
-lem TwoWaySearcher_sync(k: lifetime_t, t: thread_id_t, t1: thread_id_t, l: *TwoWaySearcher)
-    req [_]TwoWaySearcher_share(k, t, l);
-    ens [_]TwoWaySearcher_share(k, t1, l);
-{
-    open TwoWaySearcher_share(k, t, l);
-    close TwoWaySearcher_share(k, t1, l);
-    leak TwoWaySearcher_share(k, t1, l);
-}
-
-lem TwoWaySearcher_share_full(k: lifetime_t, t: thread_id_t, l: *TwoWaySearcher)
-    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, TwoWaySearcher_full_borrow_content(t, l));
-    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]TwoWaySearcher_share(k, t, l);
-{
-    open_full_borrow_strong_m_(k, TwoWaySearcher_full_borrow_content(t, l));
-    open TwoWaySearcher_full_borrow_content(t, l)();
-    assert *l |-> ?tw;
-    open TwoWaySearcher_own(t, tw);
-    close mk_points_to::<TwoWaySearcher>(l, tw)();
-    produce_lem_ptr_chunk restore_full_borrow_(True, mk_points_to(l, tw), TwoWaySearcher_full_borrow_content(t, l))() {
-        open mk_points_to::<TwoWaySearcher>(l, tw)();
-        close TwoWaySearcher_own(t, tw);
-        close TwoWaySearcher_full_borrow_content(t, l)();
-    } {
-        close True();
-        close_full_borrow_strong_m_();
-    }
-    full_borrow_into_frac_m(k, mk_points_to(l, tw));
-    close exists::<TwoWaySearcher>(tw);
-    leak exists::<TwoWaySearcher>(tw);
-    close TwoWaySearcher_share(k, t, l);
-    leak TwoWaySearcher_share(k, t, l);
-}
-
-// Proof obligation for `&*self` reborrows of a shared TwoWaySearcher (read-only: no interior mutability).
-lem init_ref_TwoWaySearcher(p: *TwoWaySearcher)
-    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]TwoWaySearcher_share(?k, ?t, x) &*& [?q]lifetime_token(k);
-    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]TwoWaySearcher_share(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
-{
-    open TwoWaySearcher_share(k, t, x);
-    assert [_]exists::<TwoWaySearcher>(?tw);
-    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, tw), q);
-    open [?fr]mk_points_to::<TwoWaySearcher>(x, tw)();
-    init_ref_readonly(p, 1/2);
-    close [fr/2]mk_points_to::<TwoWaySearcher>(p, tw)();
-    {
-        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> tw);
-        close Ctx();
-        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<TwoWaySearcher>(Ctx, fr, mk_points_to(p, tw), p, mk_points_to(x, tw))() {
-            open Ctx();
-            open [fr/2]mk_points_to::<TwoWaySearcher>(p, tw)();
-            end_ref_readonly(p);
-            close [fr]mk_points_to::<TwoWaySearcher>(x, tw)();
-        } {
-            close_frac_borrow_for_init_ref_lemma::<TwoWaySearcher>();
-        }
-    }
-    close TwoWaySearcher_share(k, t, p);
-    leak TwoWaySearcher_share(k, t, p);
-}
-
-fix tw_consts_ok(tw: TwoWaySearcher, n: i32) -> bool {
-    1 <= tw.period && tw.period <= n &&
-    0 <= tw.crit_pos && tw.crit_pos < n &&
-    0 <= tw.crit_pos_back && tw.crit_pos_back <= n &&
-    if tw.memory == usize_max_() {
-        tw.memory_back == usize_max_() &&
-        1 <= tw.crit_pos && tw.crit_pos_back == tw.crit_pos &&
-        tw.period == (if tw.crit_pos < n - tw.crit_pos { n - tw.crit_pos } else { tw.crit_pos }) + 1
-    } else {
-        0 <= tw.memory && tw.memory <= n - tw.period &&
-        0 <= tw.memory_back && tw.memory_back <= n
-    }
-}
-
-// OWED (short period): the needle has period `period`, and both factorizations are critical
-// enough for the remembered-prefix / remembered-suffix shifts.
-fix tw_short_owed(tw: TwoWaySearcher, nb: list<u8>) -> bool {
-    tw.memory == usize_max_() ||
-    is_period(nb, tw.period) && tw.crit_pos < tw.period && length(nb) - tw.crit_pos_back < tw.period
-}
-
-// ---------------------------------------------------------------------------------------------
-// The invariant C on StrSearcher: its type invariant, as the struct's `own` predicate.
-// h = |haystack|, hb = haystack bytes.
-// ---------------------------------------------------------------------------------------------
-
-fix empty_ok(e: EmptyNeedle, hb: list<u8>) -> bool {
-    e.position <= length(hb) && e.end <= length(hb) &&
-    is_char_boundary(hb, e.position) && is_char_boundary(hb, e.end)
-}
-
-fix byte_ok(bn: ByteNeedle, hb: list<u8>, nb: list<u8>) -> bool {
-    nb == cons(bn.b, nil) && bn.b <= 0x7F &&
-    bn.position <= length(hb) && bn.end <= length(hb) &&
-    is_char_boundary(hb, bn.position) && is_char_boundary(hb, bn.end)
-}
-
-// Remembered prefix (forward) and suffix (backward), short period only.
-// The middle disjuncts say "the window no longer fits": `next`'s exhausted path sets
-// `position = h` and keeps `memory`; `next_back`'s sets `end = 0` and keeps `memory_back`. From such a
-// state the first `haystack.get` of every later call returns None again (it reads index
-// `position + n - 1`, resp. `end.wrapping_sub(n)`), so `memory`/`memory_back` is never read again.
-fix tw_remembered(tw: TwoWaySearcher, hb: list<u8>, nb: list<u8>) -> bool {
-    tw.memory == usize_max_() ||
-    (tw.memory == 0 ||
-     length(hb) < tw.position + length(nb) ||
-     tw.position + tw.memory <= length(hb) && take(tw.memory, drop(tw.position, hb)) == take(tw.memory, nb)) &&
-    (tw.memory_back == length(nb) ||
-     tw.end < length(nb) ||
-     length(nb) <= tw.end &&
-     drop(tw.end - length(nb) + tw.memory_back, take(tw.end, hb)) == drop(tw.memory_back, nb))
-}
-
-fix two_way_ok(tw: TwoWaySearcher, hb: list<u8>, nb: list<u8>) -> bool {
-    2 <= length(nb) && tw_consts_ok(tw, length(nb)) &&
-    tw.position <= length(hb) && tw.end <= length(hb) &&
-    is_char_boundary(hb, tw.position) && is_char_boundary(hb, tw.end) &&
-    tw_remembered(tw, hb, nb) &&
-    tw_short_owed(tw, nb)
-}
-
-fix searcher_ok(si: StrSearcherImpl, hb: list<u8>, nb: list<u8>) -> bool {
-    match si {
-        StrSearcherImpl::Empty(e) => nb == nil && empty_ok(e, hb),
-        StrSearcherImpl::Byte(bn) => byte_ok(bn, hb, nb),
-        StrSearcherImpl::TwoWay(tw) => two_way_ok(tw, hb, nb)
-    }
-}
-
-// C, as StrSearcher's type invariant, in full.
-pred<'a, 'b> <StrSearcher<'a, 'b>>.own(t, s) =
-    [_]str_bytes('a, s.haystack, ?hb) &*& [_]str_bytes('b, s.needle, ?nb) &*&
-    searcher_ok(s.searcher, hb, nb) == true;
-
-// The variants' payloads hold only integers and booleans; C is carried by StrSearcher's own.
-pred <EmptyNeedle>.own(t, e) = true;
-pred <ByteNeedle>.own(t, bn) = true;
-
-lem close_StrSearcherImpl_own(t: thread_id_t, si: StrSearcherImpl)
-    req true;
-    ens <StrSearcherImpl>.own(t, si);
-{
-    match si {
-        StrSearcherImpl::Empty(e) => { close EmptyNeedle_own(t, e); }
-        StrSearcherImpl::Byte(bn) => { close ByteNeedle_own(t, bn); }
-        StrSearcherImpl::TwoWay(tw) => { close TwoWaySearcher_own(t, tw); }
-    }
-    close <StrSearcherImpl>.own(t, si);
-}
-
-lem StrSearcher_drop<'a, 'b>()
-    req StrSearcher_own::<'a, 'b>(?_t, ?_v);
-    ens <StrSearcherImpl>.own(_t, _v.searcher);
-{
-    open <StrSearcher<'a, 'b>>.own(_t, _v);
-    close_StrSearcherImpl_own(_t, _v.searcher);
-}
-
-// ASSUMED (README.md, A3): the upcast of a lifetime-free, parameter-free enum to itself is the
-// identity. VeriFast leaves `upcast` uninterpreted; this is the only fact the variance obligation
-// below needs besides what is proved here.
-lem StrSearcherImpl_upcast_id(s: StrSearcherImpl)
-    req true;
-    ens upcast::<StrSearcherImpl, StrSearcherImpl>(s) == s;
-{ assume(false); }
-
-// The variance obligation as VeriFast generates it. It keeps the `&str`
-// field values, so it is proved, using StrSearcherImpl_upcast_id for the enum field.
-lem StrSearcher_own_mono<'a0, 'a1, 'b0, 'b1>()
-    req StrSearcher_own::<'a0, 'b0>(?t, ?v) &*& lifetime_inclusion('a1, 'a0) == true &*& lifetime_inclusion('b1, 'b0) == true;
-    ens StrSearcher_own::<'a1, 'b1>(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: upcast(v.searcher) });
-{
-    open <StrSearcher<'a0, 'b0>>.own(t, v);
-    assert [_]str_bytes('a0, v.haystack, ?hb) &*& [_]str_bytes('b0, v.needle, ?nb);
-    str_bytes_mono('a0, 'a1, v.haystack, hb);
-    str_bytes_mono('b0, 'b1, v.needle, nb);
-    StrSearcherImpl_upcast_id(v.searcher);
-    close <StrSearcher<'a1, 'b1>>.own(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: upcast(v.searcher) });
-}
-
-lem StrSearcher_own_mono_fields<'a0, 'a1, 'b0, 'b1>()
-    req StrSearcher_own::<'a0, 'b0>(?t, ?v) &*& lifetime_inclusion('a1, 'a0) == true &*& lifetime_inclusion('b1, 'b0) == true;
-    ens StrSearcher_own::<'a1, 'b1>(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: v.searcher });
-{
-    open <StrSearcher<'a0, 'b0>>.own(t, v);
-    assert [_]str_bytes('a0, v.haystack, ?hb) &*& [_]str_bytes('b0, v.needle, ?nb);
-    str_bytes_mono('a0, 'a1, v.haystack, hb);
-    str_bytes_mono('b0, 'b1, v.needle, nb);
-    close <StrSearcher<'a1, 'b1>>.own(t, StrSearcher::<'a1, 'b1> { haystack: v.haystack, needle: v.needle, searcher: v.searcher });
-}
-
-@*/
 
 /*
     This is the Two-Way search algorithm, which was introduced in the paper:
@@ -4050,369 +4838,8 @@ lem StrSearcher_own_mono_fields<'a0, 'a1, 'b0, 'b1>()
     for reverse search, chosen instead so that |v'| < period(x).
 
 */
-
-/*@
-
-// ---------------------------------------------------------------------------------------------
-// TwoWaySearcher::next. The forward state that `next` keeps: C's TwoWay part
-// restricted to what `next` reads and writes, without the char-boundary facts (StrSearcher's
-// methods restore those: a Reject's end is walked to a boundary, a Match lands on one).
-// c = crit_pos, per = period, p = position, m = memory, lp = long_period (StrSearcher passes
-// `memory == usize::MAX`). In the short case it uses C's OWED facts as hypotheses.
-// ---------------------------------------------------------------------------------------------
-
-fix tw_fwd_ok(c: i32, per: i32, p: i32, m: i32, lp: bool, hb: list<u8>, nb: list<u8>) -> bool {
-    1 <= length(nb) && 0 <= c && c < length(nb) && 1 <= per && per <= length(nb) &&
-    0 <= p && p <= length(hb) &&
-    if lp { m == usize_max_() } else {
-        0 <= m && m <= length(nb) - per &&
-        is_period(nb, per) && c < per &&
-        (m == 0 || length(hb) < p + length(nb) || p + m <= length(hb) && take(m, drop(p, hb)) == take(m, nb))
-    }
-}
-
-// C's forward part gives `next`'s precondition, in both cases.
-lem two_way_ok_fwd(tw: TwoWaySearcher, hb: list<u8>, nb: list<u8>)
-    req two_way_ok(tw, hb, nb) == true;
-    ens tw_fwd_ok(tw.crit_pos, tw.period, tw.position, tw.memory, tw.memory == usize_max_(), hb, nb) == true;
-{
-}
-
-// `next`'s exhausted (None) path keeps C. The get at `position + n - 1` failed, so
-// `h < position + n`; `next` sets position := h (tw2) and leaves everything else.
-lem tw_remembered_next_none(tw: TwoWaySearcher, tw2: TwoWaySearcher, hb: list<u8>, nb: list<u8>)
-    req tw_remembered(tw, hb, nb) == true &*& 1 <= length(nb) &*& length(hb) < tw.position + length(nb) &*&
-        tw2.position == length(hb) &*& tw2.memory == tw.memory &*&
-        tw2.end == tw.end &*& tw2.memory_back == tw.memory_back;
-    ens tw_remembered(tw2, hb, nb) == true;
-{
-}
-
-// `next_back`'s right-part mismatch sets end -= period, memory_back := period and
-// re-enters 'search. When the shifted window starts before the haystack (end - period < n), n <= end is
-// false at that re-entry, and memory_back == n holds only if period == n; the
-// next get then fails and the None path below keeps (end = 0, memory_back = period). This is where
-// the backward disjunct `end < n` is needed.
-lem tw_remembered_next_back_shift_out(tw: TwoWaySearcher, tw2: TwoWaySearcher, hb: list<u8>, nb: list<u8>)
-    req tw_remembered(tw, hb, nb) == true &*& tw.memory != usize_max_() &*&
-        1 <= tw.period &*& tw.period <= length(nb) &*& length(nb) <= tw.end &*&
-        tw2.end == tw.end - tw.period &*& tw2.end < length(nb) &*& tw2.memory_back == tw.period &*&
-        tw2.position == tw.position &*& tw2.memory == tw.memory;
-    ens tw_remembered(tw2, hb, nb) == true;
-{
-}
-
-// `next_back`'s exhausted path keeps C. The get at `end.wrapping_sub(n)` failed, so
-// `end < n` (end <= h); `next_back` sets end := 0 (tw2) and leaves everything else.
-// (A pre-state with memory_back == period is reachable: it comes
-// from the shift above.)
-lem tw_remembered_next_back_none(tw: TwoWaySearcher, tw2: TwoWaySearcher, hb: list<u8>, nb: list<u8>)
-    req tw_remembered(tw, hb, nb) == true &*& 1 <= length(nb) &*& tw.end < length(nb) &*&
-        tw2.end == 0 &*& tw2.memory_back == tw.memory_back &*&
-        tw2.position == tw.position &*& tw2.memory == tw.memory;
-    ens tw_remembered(tw2, hb, nb) == true;
-{
-}
-
-// The middle disjuncts do not weaken what `next`/`next_back` read. Once the get succeeds
-// (`position + n <= h`, resp. `n <= end`), C gives the remembered prefix/suffix.
-lem tw_remembered_live(tw: TwoWaySearcher, hb: list<u8>, nb: list<u8>)
-    req tw_remembered(tw, hb, nb) == true &*& tw.memory != usize_max_();
-    ens
-        (if tw.position + length(nb) <= length(hb) {
-            tw.memory == 0 ||
-            tw.position + tw.memory <= length(hb) && take(tw.memory, drop(tw.position, hb)) == take(tw.memory, nb)
-        } else { true }) == true &*&
-        (if length(nb) <= tw.end {
-            tw.memory_back == length(nb) ||
-            drop(tw.end - length(nb) + tw.memory_back, take(tw.end, hb)) == drop(tw.memory_back, nb)
-        } else { true }) == true;
-{
-}
-
-// Where `next`'s right-part scan starts.
-fix tw_right_start(c: i32, m: i32, lp: bool) -> i32 { if lp { c } else if c < m { m } else { c } }
-
-// xs[a..b]
-fix seg(xs: list<u8>, a: i32, b: i32) -> list<u8> { take(b - a, drop(a, xs)) }
-
-lem bytes_length(l: *u8, n: usize)
-    req [?f]bytes(l, n, ?bs) &*& 0 <= n;
-    ens [f]bytes(l, n, bs) &*& length(bs) == n;
-{
-    open bytes(l, n, bs);
-    close [f]bytes(l, n, bs);
-}
-
-// Read access to byte i of a `bytes` chunk, and back.
-lem bytes_open_at(l: *u8, n: usize, i: i32)
-    req [?f]bytes(l, n, ?bs) &*& 0 <= i &*& i < n;
-    ens [f]l[..i] |-> take(i, bs) &*& [f](*(l + i) |-> nth(i, bs)) &*& [f](l + i + 1)[..n - i - 1] |-> drop(i + 1, bs) &*& length(bs) == n;
-{
-    open bytes(l, n, bs);
-    array_split_n(l, n, i);
-    drop_n_plus_one(i, bs);
-    open array::<u8>(l + i, n - i, drop(i, bs));
-}
-
-lem bytes_close_at(l: *u8, n: usize, i: i32, bs: list<u8>)
-    req [?f]l[..i] |-> take(i, bs) &*& [f](*(l + i) |-> nth(i, bs)) &*& [f](l + i + 1)[..n - i - 1] |-> drop(i + 1, bs) &*&
-        0 <= i &*& i < n &*& length(bs) == n;
-    ens [f]bytes(l, n, bs);
-{
-    close [f]array::<u8>(l + i, n - i, cons(nth(i, bs), drop(i + 1, bs)));
-    array_join_n(l, i, n - i);
-    drop_n_plus_one(i, bs);
-    append_take_drop_n(bs, i);
-    close [f]bytes(l, n, bs);
-}
-
-lem drop_drop_u8(i: i32, j: i32, xs: list<u8>)
-    req 0 <= i &*& 0 <= j;
-    ens drop(i, drop(j, xs)) == drop(i + j, xs);
-{
-    match xs {
-        nil => {}
-        cons(x, xs0) => { if j != 0 { drop_drop_u8(i, j - 1, xs0); } }
-    }
-}
-
-lem take_take_u8(i: i32, j: i32, xs: list<u8>)
-    req 0 <= i &*& i <= j;
-    ens take(i, take(j, xs)) == take(i, xs);
-{
-    match xs {
-        nil => {}
-        cons(x, xs0) => { if i != 0 { take_take_u8(i - 1, j - 1, xs0); } }
-    }
-}
-
-lem drop_take_u8(i: i32, j: i32, xs: list<u8>)
-    req 0 <= i &*& i <= j;
-    ens drop(i, take(j, xs)) == take(j - i, drop(i, xs));
-{
-    match xs {
-        nil => {}
-        cons(x, xs0) => { if i != 0 { drop_take_u8(i - 1, j - 1, xs0); } }
-    }
-}
-
-lem take_split_u8(i: i32, j: i32, xs: list<u8>)
-    req 0 <= i &*& 0 <= j;
-    ens take(i + j, xs) == append(take(i, xs), take(j, drop(i, xs)));
-{
-    match xs {
-        nil => {}
-        cons(x, xs0) => { if i != 0 { take_split_u8(i - 1, j, xs0); } }
-    }
-}
-
-lem seg_split(xs: list<u8>, a: i32, b: i32, d: i32)
-    req 0 <= a &*& a <= b &*& b <= d;
-    ens seg(xs, a, d) == append(seg(xs, a, b), seg(xs, b, d));
-{
-    take_split_u8(b - a, d - b, drop(a, xs));
-    drop_drop_u8(b - a, a, xs);
-}
-
-lem seg_sub(xs: list<u8>, a: i32, b: i32, a1: i32, b1: i32)
-    req 0 <= a &*& a <= a1 &*& a1 <= b1 &*& b1 <= b;
-    ens seg(xs, a1, b1) == take(b1 - a1, drop(a1 - a, seg(xs, a, b)));
-{
-    drop_take_u8(a1 - a, b - a, drop(a, xs));
-    drop_drop_u8(a1 - a, a, xs);
-    take_take_u8(b1 - a1, b - a1, drop(a1, xs));
-}
-
-lem seg_one(xs: list<u8>, a: i32)
-    req 0 <= a &*& a < length(xs);
-    ens seg(xs, a, a + 1) == cons(nth(a, xs), nil);
-{
-    drop_n_plus_one(a, xs);
-}
-
-lem seg_eq_sub(w: list<u8>, nb: list<u8>, a: i32, b: i32, a1: i32, b1: i32)
-    req seg(w, a, b) == seg(nb, a, b) &*& 0 <= a &*& a <= a1 &*& a1 <= b1 &*& b1 <= b;
-    ens seg(w, a1, b1) == seg(nb, a1, b1);
-{
-    seg_sub(w, a, b, a1, b1);
-    seg_sub(nb, a, b, a1, b1);
-}
-
-lem seg_eq_join(w: list<u8>, nb: list<u8>, a: i32, b: i32, d: i32)
-    req seg(w, a, b) == seg(nb, a, b) &*& seg(w, b, d) == seg(nb, b, d) &*& 0 <= a &*& a <= b &*& b <= d;
-    ens seg(w, a, d) == seg(nb, a, d);
-{
-    seg_split(w, a, b, d);
-    seg_split(nb, a, b, d);
-}
-
-lem seg_eq_snoc(w: list<u8>, nb: list<u8>, a: i32, i: i32)
-    req seg(w, a, i) == seg(nb, a, i) &*& 0 <= a &*& a <= i &*& i < length(w) &*& i < length(nb) &*& nth(i, w) == nth(i, nb);
-    ens seg(w, a, i + 1) == seg(nb, a, i + 1);
-{
-    seg_one(w, i);
-    seg_one(nb, i);
-    seg_eq_join(w, nb, a, i, i + 1);
-}
-
-lem seg_eq_cons(w: list<u8>, nb: list<u8>, i: i32, e: i32)
-    req seg(w, i + 1, e) == seg(nb, i + 1, e) &*& 0 <= i &*& i < e &*& i < length(w) &*& i < length(nb) &*& nth(i, w) == nth(i, nb);
-    ens seg(w, i, e) == seg(nb, i, e);
-{
-    seg_one(w, i);
-    seg_one(nb, i);
-    seg_eq_join(w, nb, i, i + 1, e);
-}
-
-// The window of the haystack at p: hb[p..p+n].
-lem window_nth(hb: list<u8>, p: i32, n: i32, j: i32)
-    req 0 <= p &*& p + n <= length(hb) &*& 0 <= j &*& j < n;
-    ens nth(j, take(n, drop(p, hb))) == nth(p + j, hb) &*& length(take(n, drop(p, hb))) == n;
-{
-    nth_drop(j, p, hb);
-    assert length(drop(p, hb)) == length(hb) - p;
-    nth_take(j, n, drop(p, hb));
-    length_take(n, drop(p, hb));
-}
-
-// The remembered prefix, seen in the window.
-lem window_memory(hb: list<u8>, nb: list<u8>, p: i32, m: i32)
-    req 0 <= p &*& 0 <= m &*& m <= length(nb) &*& p + length(nb) <= length(hb) &*&
-        take(m, drop(p, hb)) == take(m, nb);
-    ens seg(take(length(nb), drop(p, hb)), 0, m) == seg(nb, 0, m);
-{
-    take_take_u8(m, length(nb), drop(p, hb));
-}
-
-// A full window match.
-lem window_full(hb: list<u8>, nb: list<u8>, p: i32)
-    req 0 <= p &*& p + length(nb) <= length(hb) &*&
-        seg(take(length(nb), drop(p, hb)), 0, length(nb)) == seg(nb, 0, length(nb));
-    ens take(length(nb), drop(p, hb)) == nb;
-{
-    let w = take(length(nb), drop(p, hb));
-    length_drop(p, hb);
-    length_take(length(nb), drop(p, hb));
-    take_length(w);
-    take_length(nb);
-}
-
-// The shift after a left-part mismatch at i < period: the remembered prefix of length n - period at
-// p + period is sound. This is where C's OWED facts (period is a period of nb; crit_pos < period) are used.
-lem window_shift(hb: list<u8>, nb: list<u8>, p: i32, per: i32, i: i32)
-    req 0 <= p &*& p + length(nb) <= length(hb) &*& 0 <= i &*& i < per &*& per <= length(nb) &*&
-        is_period(nb, per) == true &*&
-        seg(take(length(nb), drop(p, hb)), i + 1, length(nb)) == seg(nb, i + 1, length(nb));
-    ens take(length(nb) - per, drop(p + per, hb)) == take(length(nb) - per, nb);
-{
-    let n = length(nb);
-    let w = take(n, drop(p, hb));
-    seg_eq_sub(w, nb, i + 1, n, per, n);
-    seg_sub(drop(p, hb), 0, n, per, n);
-    drop_drop_u8(per, p, hb);
-    length_drop(p, hb);
-    length_take(n, drop(p, hb));
-    length_drop(per, nb);
-    take_length(drop(per, nb));
-}
-
-// ---------------------------------------------------------------------------------------------
-// TwoWaySearcher::next_back. The backward state that `next_back` keeps: C's TwoWay
-// part restricted to what `next_back` reads and writes (the mirror of tw_fwd_ok).
-// cb = crit_pos_back, per = period, e = end, mb = memory_back, lp = long_period. The window is
-// hb[e-n..e]; the remembered suffix is nb[mb..n]. In the short case it uses C's OWED facts
-// (is_period(nb, per), n - cb < per) as hypotheses.
-// ---------------------------------------------------------------------------------------------
-
-fix tw_bwd_ok(cb: i32, per: i32, e: i32, mb: i32, lp: bool, hb: list<u8>, nb: list<u8>) -> bool {
-    1 <= length(nb) && 0 <= cb && cb <= length(nb) && 1 <= per && per <= length(nb) &&
-    0 <= e && e <= length(hb) &&
-    if lp { mb == usize_max_() } else {
-        0 <= mb && mb <= length(nb) &&
-        is_period(nb, per) && length(nb) - cb < per &&
-        (mb == length(nb) || e < length(nb) ||
-         length(nb) <= e && drop(e - length(nb) + mb, take(e, hb)) == drop(mb, nb))
-    }
-}
-
-// C's backward part gives `next_back`'s precondition, in both cases.
-lem two_way_ok_bwd(tw: TwoWaySearcher, hb: list<u8>, nb: list<u8>)
-    req two_way_ok(tw, hb, nb) == true;
-    ens tw_bwd_ok(tw.crit_pos_back, tw.period, tw.end, tw.memory_back, tw.memory == usize_max_(), hb, nb) == true;
-{
-}
-
-// The remembered suffix, seen in the window hb[e-n..e].
-lem window_memory_back(hb: list<u8>, nb: list<u8>, e: i32, mb: i32)
-    req 1 <= length(nb) &*& length(nb) <= e &*& e <= length(hb) &*& 0 <= mb &*& mb <= length(nb) &*&
-        drop(e - length(nb) + mb, take(e, hb)) == drop(mb, nb);
-    ens seg(take(length(nb), drop(e - length(nb), hb)), mb, length(nb)) == seg(nb, mb, length(nb));
-{
-    let n = length(nb);
-    let q = e - n;
-    drop_take_u8(q + mb, e, hb);
-    drop_take_u8(mb, n, drop(q, hb));
-    drop_drop_u8(mb, q, hb);
-    take_take_u8(n - mb, n - mb, drop(q + mb, hb));
-    length_drop(mb, nb);
-    take_length(drop(mb, nb));
-}
-
-// The shift after a right-part mismatch (short period): the remembered suffix nb[per..n] of the window
-// at e - per is sound. The left part nb[0..cb] matched, n - cb < per, and per is a period of nb.
-lem window_shift_back(hb: list<u8>, nb: list<u8>, e: i32, per: i32, cb: i32)
-    req 1 <= per &*& per <= length(nb) &*& length(nb) <= e - per &*& e <= length(hb) &*&
-        0 <= cb &*& cb <= length(nb) &*& length(nb) - cb < per &*& is_period(nb, per) == true &*&
-        seg(take(length(nb), drop(e - length(nb), hb)), 0, cb) == seg(nb, 0, cb);
-    ens drop(e - per - length(nb) + per, take(e - per, hb)) == drop(per, nb);
-{
-    let n = length(nb);
-    let q = e - n;
-    let w = take(n, drop(q, hb));
-    seg_eq_sub(w, nb, 0, cb, 0, n - per);
-    drop_take_u8(q, e - per, hb);
-    take_take_u8(n - per, n, drop(q, hb));
-}
-
-@*/
-
 impl TwoWaySearcher {
-    fn new(needle: &[u8], end: usize) -> TwoWaySearcher
-    //@ req [?f]bytes(needle as *u8, needle.len(), ?nb);
-    /*@
-    ens [f]bytes(needle as *u8, needle.len(), nb) &*&
-        needle.len() <= 0 ||
-        // tw_consts_ok(result, needle.len()), inlined (the fixpoint cannot be declared here)
-        1 <= result.period && result.period <= needle.len() &&
-        0 <= result.crit_pos && result.crit_pos < needle.len() &&
-        0 <= result.crit_pos_back && result.crit_pos_back <= needle.len() &&
-        (if result.memory == usize_max_() {
-            result.memory_back == usize_max_() &&
-            1 <= result.crit_pos && result.crit_pos_back == result.crit_pos &&
-            result.period == (if result.crit_pos < needle.len() - result.crit_pos { needle.len() - result.crit_pos } else { result.crit_pos }) + 1
-        } else {
-            0 <= result.memory && result.memory <= needle.len() - result.period &&
-            0 <= result.memory_back && result.memory_back <= needle.len()
-        }) &&
-        result.position == 0 && result.end == end &&
-        (result.memory == usize_max_() || result.memory == 0 && result.memory_back == needle.len()) &&
-        // tw_short_owed(result, nb), inlined: the OWED part of C (short period).
-        (result.memory == usize_max_() ||
-         is_period(nb, result.period) && result.crit_pos < result.period &&
-         needle.len() - result.crit_pos_back < result.period);
-    @*/
-    /*@
-    safety_proof {
-        assert [?q]lifetime_token(?k);
-        open slice_share::<u8>()(k, _t, needle);
-        let qp = open_u8_slice_share(k, _t, needle as *u8, needle.len(), q);
-        let r = call();
-        close_u8_slice_share(k, needle as *u8, needle.len());
-        close TwoWaySearcher_own(_t, r);
-    }
-    @*/
-    {
+    fn new(needle: &[u8], end: usize) -> TwoWaySearcher {
         let (crit_pos_false, period_false) = TwoWaySearcher::maximal_suffix(needle, false);
         let (crit_pos_true, period_true) = TwoWaySearcher::maximal_suffix(needle, true);
 
@@ -4422,18 +4849,6 @@ impl TwoWaySearcher {
             (crit_pos_true, period_true)
         };
 
-        //@ let n = needle.len();
-        /*@
-        if 0 < n {
-            // Two overlapping read-only views for the `==` below: [f/2] split at crit_pos and
-            // [f/2] split at period and period + crit_pos.
-            open [f/2]bytes(needle as *u8, n, nb);
-            array_split_n(needle as *u8, n, crit_pos);
-            open [f/2]bytes(needle as *u8, n, nb);
-            array_split_n(needle as *u8, n, period);
-            array_split_n(needle as *u8 + period, n - period, crit_pos);
-        }
-        @*/
         // A particularly readable explanation of what's going on here can be found
         // in Crochemore and Rytter's book "Text Algorithms", ch 13. Specifically
         // see the code for "Algorithm CP" on p. 323.
@@ -4444,28 +4859,6 @@ impl TwoWaySearcher {
         // "Algorithm CP2", which is optimized for when the period of the needle
         // is large.
         if needle[..crit_pos] == needle[period..period + crit_pos] {
-            /*@
-            if 0 < n {
-                array_join_n(needle as *u8 + period, crit_pos, n - period - crit_pos);
-                array_join_n(needle as *u8, period, n - period);
-                array_join_n(needle as *u8, crit_pos, n - crit_pos);
-                close [f/2]bytes(needle as *u8, n, nb);
-                close [f/2]bytes(needle as *u8, n, nb);
-            }
-            @*/
-            /*@
-            // OWED: the `==` check glues the suffix's period onto the whole needle; the chosen
-            // maximal suffix beats every earlier place, so crit_pos < period (the short lemma).
-            if 0 < n {
-                if crit_pos_false > crit_pos_true {
-                    period_glue(nb, crit_pos, period);
-                    short_lemma(nb, false, crit_pos, period);
-                } else {
-                    period_glue(nb, crit_pos, period);
-                    short_lemma(nb, true, crit_pos, period);
-                }
-            }
-            @*/
             // short period case -- the period is exact
             // compute a separate critical factorization for the reversed needle
             // x = u' v' where |v'| < period(x).
@@ -4493,15 +4886,6 @@ impl TwoWaySearcher {
                 memory_back: needle.len(),
             }
         } else {
-            /*@
-            if 0 < n {
-                array_join_n(needle as *u8 + period, crit_pos, n - period - crit_pos);
-                array_join_n(needle as *u8, period, n - period);
-                array_join_n(needle as *u8, crit_pos, n - crit_pos);
-                close [f/2]bytes(needle as *u8, n, nb);
-                close [f/2]bytes(needle as *u8, n, nb);
-            }
-            @*/
             // long period case -- we have an approximation to the actual period,
             // and don't use memorization.
             //
@@ -4524,46 +4908,12 @@ impl TwoWaySearcher {
     }
 
     #[inline]
-    fn byteset_create(bytes: &[u8]) -> u64
-    // ASSUMED (README.md): the body, which passes a closure to `fold`, is not verified.
-    // The spec only frames the bytes; byteset contents are not used by C.
-    //@ req [?f]bytes(?p, ?m, ?all) &*& bytes as *u8 == p &*& bytes.len() <= m;
-    //@ ens [f]bytes(p, m, all);
-    /*@
-    safety_proof {
-        assert [?q]lifetime_token(?k);
-        open slice_share::<u8>()(k, _t, bytes);
-        let qp = open_u8_slice_share(k, _t, bytes as *u8, bytes.len(), q);
-        let r = call();
-        close_u8_slice_share(k, bytes as *u8, bytes.len());
-    }
-    @*/
-    //@ assume_correct
-    {
+    fn byteset_create(bytes: &[u8]) -> u64 {
         bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)
     }
 
     #[inline]
-    fn byteset_contains(&self, byte: u8) -> bool
-    // Nothing is said about the result: C does not use the byteset's contents.
-    //@ req [?f](*self).byteset |-> ?bs;
-    //@ ens [f](*self).byteset |-> bs;
-    /*@
-    safety_proof {
-        assert [?q]lifetime_token(?k);
-        open TwoWaySearcher_share(k, _t, self);
-        assert [_]exists::<TwoWaySearcher>(?tw);
-        let fq = open_frac_borrow(k, mk_points_to(self, tw), q);
-        open [fq]mk_points_to::<TwoWaySearcher>(self, tw)();
-        open_points_to(self);
-        let r = call();
-        close_points_to(self, fq);
-        close [fq]mk_points_to::<TwoWaySearcher>(self, tw)();
-        close_frac_borrow(fq, mk_points_to(self, tw));
-        close bool_own(_t, r);
-    }
-    @*/
-    {
+    fn byteset_contains(&self, byte: u8) -> bool {
         (self.byteset >> ((byte & 0x3f) as usize)) & 1 != 0
     }
 
@@ -4573,64 +4923,17 @@ impl TwoWaySearcher {
     // How far we can jump when we encounter a mismatch is all based on the fact
     // that (u, v) is a critical factorization for the needle.
     #[inline]
-    // `next` is overflow-free and in bounds only under C (`needle.len() - 1`,
-    // `self.position + needle_last`, `needle.len() - self.period`), so it cannot meet the generated
-    // safe-fn contract. It is private, and the refinement checker allows a private function to be
-    // `unsafe` in the verified copy (refinement_checker.ml, "We allow private functions to have different
-    // unsafety", verifast#730). So it is declared `unsafe fn` here with the explicit contract below, and
-    // its callers (the StrSearcher Searcher methods) carry the obligation in `unsafe {}` blocks.
-    unsafe fn next<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
+    fn next<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
     where
         S: TwoWayStrategy,
-    /*@
-    req thread_token(currentThread) &*&
-        (*self).crit_pos |-> ?c &*& (*self).crit_pos_back |-> ?cb &*& (*self).period |-> ?per &*&
-        (*self).byteset |-> ?bset &*& (*self).position |-> ?p0 &*& (*self).end |-> ?e0 &*&
-        (*self).memory |-> ?m0 &*& (*self).memory_back |-> ?mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-        [?fh]bytes(haystack as *u8, haystack.len(), ?hb) &*& [?fd]bytes(needle as *u8, needle.len(), ?nb) &*&
-        tw_fwd_ok(c, per, p0, m0, long_period, hb, nb) == true &*&
-        0 <= haystack.len() &*& haystack.len() <= isize::MAX &*& 0 <= needle.len() &*& needle.len() <= isize::MAX;
-    @*/
-    /*@
-    ens thread_token(currentThread) &*&
-        (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-        (*self).byteset |-> bset &*& (*self).position |-> ?p1 &*& (*self).end |-> e0 &*&
-        (*self).memory |-> ?m1 &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-        [fh]bytes(haystack as *u8, haystack.len(), hb) &*& [fd]bytes(needle as *u8, needle.len(), nb) &*&
-        < <S as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*&
-        tw_fwd_ok(c, per, p1, m1, long_period, hb, nb) == true &*& p0 <= p1 &*&
-        // What was returned. A match ends at the new position; a reject is
-        // (p0, p1) and, unless the window no longer fits (p1 == h), comes from an early-rejecting strategy.
-        [_](< <S as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, ?v) &*&
-        match v {
-            tw_match(a, b) => b == a + needle.len() &*& b == p1 &*& take(needle.len(), drop(a, hb)) == nb,
-            tw_reject(a, b) => a == p0 &*& b == p1 &*& if b == haystack.len() { true } else { [_](<S>.tw_early)(true) }
-        };
-    @*/
     {
-        //@ let h = haystack.len();
-        //@ let n = needle.len();
-        //@ bytes_length(haystack as *u8, h);
-        //@ bytes_length(needle as *u8, n);
         // `next()` uses `self.position` as its cursor
         let old_pos = self.position;
         let needle_last = needle.len() - 1;
         'search: loop {
-            /*@
-            inv thread_token(currentThread) &*&
-                (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                (*self).byteset |-> bset &*& (*self).position |-> ?p &*& (*self).end |-> e0 &*&
-                (*self).memory |-> ?m &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-                [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                1 <= n &*& needle_last == n - 1 &*& old_pos == p0 &*&
-                // The two `for` loops' iterators (rustc names them `iter` and `iter_1`).
-                iter |-?-> _ &*& iter_1.iter |-?-> _ &*&
-                tw_fwd_ok(c, per, p, m, long_period, hb, nb) == true &*& p0 <= p;
-            @*/
             // Check that we have room to search in
             // position + needle_last can not overflow if we assume slices
             // are bounded by isize's range.
-            //@ if p + needle_last < h { bytes_open_at(haystack as *u8, h, p + needle_last); }
             let tail_byte = match haystack.get(self.position + needle_last) {
                 Some(&b) => b,
                 None => {
@@ -4638,165 +4941,57 @@ impl TwoWaySearcher {
                     return S::rejecting(old_pos, self.position);
                 }
             };
-            //@ bytes_close_at(haystack as *u8, h, p + needle_last, hb);
 
             if S::use_early_reject() && old_pos != self.position {
                 return S::rejecting(old_pos, self.position);
             }
 
-            // Ref-creation proof for the read-only `&*self` reborrow passed to `byteset_contains`.
-            //@ close_points_to(self);
-            //@ let self_ref = precreate_ref(self);
-            //@ init_ref_readonly(self_ref, 1/2);
-            //@ open_points_to(self_ref);
             // Quickly skip by large portions unrelated to our substring
             if !self.byteset_contains(tail_byte) {
-                //@ close_points_to(self_ref, 1/2);
-                //@ end_ref_readonly(self_ref);
-                //@ open_points_to(self);
                 self.position += needle.len();
                 if !long_period {
                     self.memory = 0;
                 }
                 continue 'search;
             }
-            //@ close_points_to(self_ref, 1/2);
-            //@ end_ref_readonly(self_ref);
-            //@ open_points_to(self);
 
-            //@ let w = take(n, drop(p, hb));
             // See if the right part of the needle matches
             let start =
                 if long_period { self.crit_pos } else { cmp::max(self.crit_pos, self.memory) };
-            // Ghost exit flag: VeriFast re-produces the loop's `ens` at every exit but keeps the exit
-            // values of the locals the loop assigns, so the flag tells the two exits apart afterwards.
-            //@ let mism1 = false;
             for i in start..needle.len() {
-                // A loop specification (VeriFast moves it to the loop head, before `Range::next`). An
-                // invariant here would stay after the binding of `i` and leak the range temporaries
-                // (VeriFast's own test loop_inv_binding.rs, `for_inv_leaks_temporaries`).
-                // `ens` covers both exits: the loop ends (position unchanged, nb[start..n] matched) or a
-                // mismatch re-enters 'search (position grows, so p2 != p).
-                /*@
-                req thread_token(currentThread) &*& iter |-> ?it1 &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> p &*& (*self).end |-> e0 &*&
-                    (*self).memory |-> m &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    1 <= n &*& needle_last == n - 1 &*& old_pos == p0 &*& p + n <= h &*&
-                    it1.end == n &*& start <= it1.start &*& it1.start <= n &*&
-                    tw_fwd_ok(c, per, p, m, long_period, hb, nb) == true &*& p0 <= p &*&
-                    seg(w, start, it1.start) == seg(nb, start, it1.start) &*& !mism1;
-                ens thread_token(currentThread) &*& iter |-> _ &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> ?p2 &*& (*self).end |-> e0 &*&
-                    (*self).memory |-> ?m2 &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    tw_fwd_ok(c, per, p2, m2, long_period, hb, nb) == true &*& p0 <= p2 &*&
-                    if mism1 { true } else { p2 == p && m2 == m && seg(w, start, n) == seg(nb, start, n) };
-                @*/
                 // SAFETY: on every iteration of `'search`, the `haystack.get(self.position + needle_last)`
                 // check returned `Some`, so `self.position + needle_last < haystack.len()`.
                 // Since `i < needle.len()` implies `i <= needle_last`, we have
                 // `self.position + i < haystack.len()`.
                 // Every path that mutates `self.position` below either returns or re-enters `'search`,
                 // which re-runs the check before reaching the loop again.
-                //@ bytes_open_at(needle as *u8, n, i);
-                //@ bytes_open_at(haystack as *u8, h, p + i);
                 if needle[i] != unsafe { *haystack.get_unchecked(self.position + i) } {
-                    //@ bytes_close_at(needle as *u8, n, i, nb);
-                    //@ bytes_close_at(haystack as *u8, h, p + i, hb);
                     self.position += i - self.crit_pos + 1;
                     if !long_period {
                         self.memory = 0;
                     }
-                    //@ mism1 = true;
                     continue 'search;
                 }
-                //@ bytes_close_at(needle as *u8, n, i, nb);
-                //@ bytes_close_at(haystack as *u8, h, p + i, hb);
-                //@ window_nth(hb, p, n, i);
-                //@ seg_eq_snoc(w, nb, start, i);
             }
 
             // See if the left part of the needle matches
             let start = if long_period { 0 } else { self.memory };
-            //@ let mism2 = false;
             for i in (start..self.crit_pos).rev() {
-                // A loop specification, as for the right part. `iter_1` is rustc's name for this
-                // loop's iterator. If start > c the range is empty and the loop ends at once.
-                /*@
-                req thread_token(currentThread) &*& iter_1.iter |-> ?it2 &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> p &*& (*self).end |-> e0 &*&
-                    (*self).memory |-> m &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    1 <= n &*& needle_last == n - 1 &*& old_pos == p0 &*& p + n <= h &*&
-                    // `start_1` is the second `start` (the first is still in scope under its own name).
-                    it2.start == start_1 &*& it2.end <= c &*& (if start_1 <= c { start_1 <= it2.end } else { it2.end == c }) &*&
-                    tw_fwd_ok(c, per, p, m, long_period, hb, nb) == true &*& p0 <= p &*&
-                    seg(w, it2.end, c) == seg(nb, it2.end, c) &*&
-                    seg(w, tw_right_start(c, m, long_period), n) == seg(nb, tw_right_start(c, m, long_period), n) &*& !mism2;
-                ens thread_token(currentThread) &*& iter_1.iter |-> _ &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> ?p3 &*& (*self).end |-> e0 &*&
-                    (*self).memory |-> ?m3 &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    tw_fwd_ok(c, per, p3, m3, long_period, hb, nb) == true &*& p0 <= p3 &*&
-                    if mism2 { true } else { p3 == p && m3 == m && (if start_1 <= c { seg(w, start_1, c) == seg(nb, start_1, c) } else { true }) };
-                @*/
                 // SAFETY: on every iteration of `'search`, the `haystack.get(self.position + needle_last)`
                 // check returned `Some`, so `self.position + needle_last < haystack.len()`.
                 // Since `i < self.crit_pos <= needle.len()`, we have `i <= needle_last`, and thus
                 // `self.position + i <= self.position + needle_last < haystack.len()`.
                 // Every path that mutates `self.position` below either returns or re-enters `'search`,
                 // which re-runs the check before reaching the loop again.
-                // (`i_1` is rustc's name for this loop's `i`.)
-                /*@
-                if i_1 < n {
-                    bytes_open_at(needle as *u8, n, i_1);
-                    bytes_open_at(haystack as *u8, h, p + i_1);
-                }
-                @*/
                 if needle[i] != unsafe { *haystack.get_unchecked(self.position + i) } {
-                    //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                    //@ bytes_close_at(haystack as *u8, h, p + i_1, hb);
-                    /*@
-                    if !long_period {
-                        seg_eq_join(w, nb, i_1 + 1, c, n);
-                        window_shift(hb, nb, p, per, i_1);
-                    }
-                    @*/
                     self.position += self.period;
                     if !long_period {
                         self.memory = needle.len() - self.period;
                     }
-                    //@ mism2 = true;
                     continue 'search;
                 }
-                //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                //@ bytes_close_at(haystack as *u8, h, p + i_1, hb);
-                //@ window_nth(hb, p, n, i_1);
-                //@ seg_eq_cons(w, nb, i_1, c);
             }
 
-            /*@
-            if long_period {
-                seg_eq_join(w, nb, 0, c, n);
-            } else {
-                if m == 0 || h < p + n {
-                } else {
-                    window_memory(hb, nb, p, m);
-                }
-                if c < m {
-                    seg_eq_join(w, nb, 0, m, n);
-                } else {
-                    seg_eq_join(w, nb, m, c, n);
-                    if m != 0 { seg_eq_join(w, nb, 0, m, n); }
-                }
-            }
-            @*/
-            //@ window_full(hb, nb, p);
             // We have found a match!
             let match_pos = self.position;
 
@@ -4823,63 +5018,18 @@ impl TwoWaySearcher {
     // To search in reverse through the haystack, we search forward through
     // a reversed haystack with a reversed needle, matching first u' and then v'.
     #[inline]
-    // As for `next`, `next_back` is safe only under C (`self.end - needle.len() + i`,
-    // `self.end -= self.crit_pos_back - i`, `self.end -= self.period`), so it is `unsafe fn` in the verified
-    // copy with the explicit contract below; the refinement checker allows this for a private function.
-    unsafe fn next_back<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
+    fn next_back<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
     where
         S: TwoWayStrategy,
-    /*@
-    req thread_token(currentThread) &*&
-        (*self).crit_pos |-> ?c &*& (*self).crit_pos_back |-> ?cb &*& (*self).period |-> ?per &*&
-        (*self).byteset |-> ?bset &*& (*self).position |-> ?p0 &*& (*self).end |-> ?e0 &*&
-        (*self).memory |-> ?m0 &*& (*self).memory_back |-> ?mb0 &*& struct_TwoWaySearcher_padding(self) &*&
-        [?fh]bytes(haystack as *u8, haystack.len(), ?hb) &*& [?fd]bytes(needle as *u8, needle.len(), ?nb) &*&
-        tw_bwd_ok(cb, per, e0, mb0, long_period, hb, nb) == true &*&
-        0 <= haystack.len() &*& haystack.len() <= isize::MAX &*& 0 <= needle.len() &*& needle.len() <= isize::MAX;
-    @*/
-    /*@
-    ens thread_token(currentThread) &*&
-        (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-        (*self).byteset |-> bset &*& (*self).position |-> p0 &*& (*self).end |-> ?e1 &*&
-        (*self).memory |-> m0 &*& (*self).memory_back |-> ?mb1 &*& struct_TwoWaySearcher_padding(self) &*&
-        [fh]bytes(haystack as *u8, haystack.len(), hb) &*& [fd]bytes(needle as *u8, needle.len(), nb) &*&
-        < <S as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*&
-        tw_bwd_ok(cb, per, e1, mb1, long_period, hb, nb) == true &*& e1 <= e0 &*&
-        // What was returned (the mirror of `next`'s). A match starts at the new end;
-        // a reject is (e1, e0) and, unless the window no longer fits (e1 == 0), comes from an
-        // early-rejecting strategy.
-        [_](< <S as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, ?v) &*&
-        match v {
-            tw_match(a, b) => b == a + needle.len() &*& a == e1 &*& take(needle.len(), drop(a, hb)) == nb,
-            tw_reject(a, b) => a == e1 &*& b == e0 &*& if a == 0 { true } else { [_](<S>.tw_early)(true) }
-        };
-    @*/
     {
-        //@ let h = haystack.len();
-        //@ let n = needle.len();
-        //@ bytes_length(haystack as *u8, h);
-        //@ bytes_length(needle as *u8, n);
         // `next_back()` uses `self.end` as its cursor -- so that `next()` and `next_back()`
         // are independent.
         let old_end = self.end;
         'search: loop {
-            /*@
-            inv thread_token(currentThread) &*&
-                (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                (*self).byteset |-> bset &*& (*self).position |-> p0 &*& (*self).end |-> ?e &*&
-                (*self).memory |-> m0 &*& (*self).memory_back |-> ?mb &*& struct_TwoWaySearcher_padding(self) &*&
-                [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                old_end == e0 &*&
-                // The two `for` loops' iterators (rustc names them `iter` and `iter_1`).
-                iter.iter |-?-> _ &*& iter_1 |-?-> _ &*&
-                tw_bwd_ok(cb, per, e, mb, long_period, hb, nb) == true &*& e <= e0;
-            @*/
             // Check that we have room to search in
             // end - needle.len() will wrap around when there is no more room,
             // but due to slice length limits it can never wrap all the way back
             // into the length of haystack.
-            //@ if n <= e { bytes_open_at(haystack as *u8, h, e - n); }
             let front_byte = match haystack.get(self.end.wrapping_sub(needle.len())) {
                 Some(&b) => b,
                 None => {
@@ -4887,61 +5037,27 @@ impl TwoWaySearcher {
                     return S::rejecting(0, old_end);
                 }
             };
-            //@ bytes_close_at(haystack as *u8, h, e - n, hb);
 
             if S::use_early_reject() && old_end != self.end {
                 return S::rejecting(self.end, old_end);
             }
 
-            // Ref-creation proof for the read-only `&*self` reborrow passed to `byteset_contains`.
-            //@ close_points_to(self);
-            //@ let self_ref = precreate_ref(self);
-            //@ init_ref_readonly(self_ref, 1/2);
-            //@ open_points_to(self_ref);
             // Quickly skip by large portions unrelated to our substring
             if !self.byteset_contains(front_byte) {
-                //@ close_points_to(self_ref, 1/2);
-                //@ end_ref_readonly(self_ref);
-                //@ open_points_to(self);
                 self.end -= needle.len();
                 if !long_period {
                     self.memory_back = needle.len();
                 }
                 continue 'search;
             }
-            //@ close_points_to(self_ref, 1/2);
-            //@ end_ref_readonly(self_ref);
-            //@ open_points_to(self);
 
-            //@ let w = take(n, drop(e - n, hb));
             // See if the left part of the needle matches
             let crit = if long_period {
                 self.crit_pos_back
             } else {
                 cmp::min(self.crit_pos_back, self.memory_back)
             };
-            // Ghost exit flag, as in `next`.
-            //@ let misl = false;
             for i in (0..crit).rev() {
-                // A loop specification (moved by VeriFast to the loop head), as in `next`.
-                /*@
-                req thread_token(currentThread) &*& iter.iter |-> ?it &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> p0 &*& (*self).end |-> e &*&
-                    (*self).memory |-> m0 &*& (*self).memory_back |-> mb &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    old_end == e0 &*& n <= e &*& 0 <= crit &*& crit <= cb &*&
-                    it.start == 0 &*& 0 <= it.end &*& it.end <= crit &*&
-                    tw_bwd_ok(cb, per, e, mb, long_period, hb, nb) == true &*& e <= e0 &*&
-                    seg(w, it.end, crit) == seg(nb, it.end, crit) &*& !misl;
-                ens thread_token(currentThread) &*& iter.iter |-> _ &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> p0 &*& (*self).end |-> ?e2 &*&
-                    (*self).memory |-> m0 &*& (*self).memory_back |-> ?mb2 &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    tw_bwd_ok(cb, per, e2, mb2, long_period, hb, nb) == true &*& e2 <= e0 &*&
-                    if misl { true } else { e2 == e && mb2 == mb && seg(w, 0, crit) == seg(nb, 0, crit) };
-                @*/
                 // SAFETY: On every iteration of `'search`, `haystack.get(self.end.wrapping_sub(needle.len()))`
                 //   returned `Some`, so `self.end >= needle.len()` and `self.end - needle.len() < haystack.len()`.
                 //   Since `self.end <= haystack.len()` and `i < needle.len()`, we have
@@ -4949,92 +5065,32 @@ impl TwoWaySearcher {
                 //   `haystack.get_unchecked(self.end - needle.len() + i)` is safe.
                 // - The path that mutates `self.end` either re-enters `'search`, which re-runs the checks
                 //   before reaching this loop again, or returns on match, so the invariant holds.
-                //@ bytes_open_at(needle as *u8, n, i);
-                //@ bytes_open_at(haystack as *u8, h, e - n + i);
                 if needle[i] != unsafe { *haystack.get_unchecked(self.end - needle.len() + i) } {
-                    //@ bytes_close_at(needle as *u8, n, i, nb);
-                    //@ bytes_close_at(haystack as *u8, h, e - n + i, hb);
                     self.end -= self.crit_pos_back - i;
                     if !long_period {
                         self.memory_back = needle.len();
                     }
-                    //@ misl = true;
                     continue 'search;
                 }
-                //@ bytes_close_at(needle as *u8, n, i, nb);
-                //@ bytes_close_at(haystack as *u8, h, e - n + i, hb);
-                //@ window_nth(hb, e - n, n, i);
-                //@ seg_eq_cons(w, nb, i, crit);
             }
 
             // See if the right part of the needle matches
             let needle_end = if long_period { needle.len() } else { self.memory_back };
-            //@ let misr = false;
             for i in self.crit_pos_back..needle_end {
-                // A loop specification, as for the left part. `iter_1` is rustc's name for this loop's
-                // iterator and `i_1` for its `i`.
-                /*@
-                req thread_token(currentThread) &*& iter_1 |-> ?itr &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> p0 &*& (*self).end |-> e &*&
-                    (*self).memory |-> m0 &*& (*self).memory_back |-> mb &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    old_end == e0 &*& n <= e &*& 0 <= needle_end &*& needle_end <= n &*&
-                    itr.end == needle_end &*& cb <= itr.start &*&
-                    (if cb <= needle_end { itr.start <= needle_end } else { itr.start == cb }) &*&
-                    tw_bwd_ok(cb, per, e, mb, long_period, hb, nb) == true &*& e <= e0 &*&
-                    seg(w, 0, crit) == seg(nb, 0, crit) &*&
-                    seg(w, cb, itr.start) == seg(nb, cb, itr.start) &*& !misr;
-                ens thread_token(currentThread) &*& iter_1 |-> _ &*&
-                    (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
-                    (*self).byteset |-> bset &*& (*self).position |-> p0 &*& (*self).end |-> ?e3 &*&
-                    (*self).memory |-> m0 &*& (*self).memory_back |-> ?mb3 &*& struct_TwoWaySearcher_padding(self) &*&
-                    [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
-                    tw_bwd_ok(cb, per, e3, mb3, long_period, hb, nb) == true &*& e3 <= e0 &*&
-                    if misr { true } else {
-                        e3 == e && mb3 == mb &&
-                        (if cb <= needle_end { seg(w, cb, needle_end) == seg(nb, cb, needle_end) } else { true })
-                    };
-                @*/
                 // SAFETY: The same `self.end - needle.len() + i < haystack.len()` argument as the
                 // left-part loop applies: the `haystack.get(self.end.wrapping_sub(needle.len()))`
                 // check at the top of `'search` established the bound for this iteration, and
                 // every mutation of `self.end` is followed by `continue 'search` (which re-runs
                 // the check) or a `return` (which exits before any further unsafe access).
-                //@ bytes_open_at(needle as *u8, n, i_1);
-                //@ bytes_open_at(haystack as *u8, h, e - n + i_1);
                 if needle[i] != unsafe { *haystack.get_unchecked(self.end - needle.len() + i) } {
-                    //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                    //@ bytes_close_at(haystack as *u8, h, e - n + i_1, hb);
-                    //@ if !long_period && n <= e - per { window_shift_back(hb, nb, e, per, cb); }
                     self.end -= self.period;
                     if !long_period {
                         self.memory_back = self.period;
                     }
-                    //@ misr = true;
                     continue 'search;
                 }
-                //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                //@ bytes_close_at(haystack as *u8, h, e - n + i_1, hb);
-                //@ window_nth(hb, e - n, n, i_1);
-                //@ seg_eq_snoc(w, nb, cb, i_1);
             }
 
-            /*@
-            if long_period {
-                seg_eq_join(w, nb, 0, cb, n);
-            } else if cb <= mb {
-                if mb < n {
-                    window_memory_back(hb, nb, e, mb);
-                    seg_eq_join(w, nb, cb, mb, n);
-                }
-                seg_eq_join(w, nb, 0, cb, n);
-            } else {
-                window_memory_back(hb, nb, e, mb);
-                seg_eq_join(w, nb, 0, mb, n);
-            }
-            @*/
-            //@ window_full(hb, nb, e - n);
             // We have found a match!
             let match_pos = self.end - needle.len();
             // Note: sub self.period instead of needle.len() to have overlapping matches
@@ -5060,56 +5116,17 @@ impl TwoWaySearcher {
     //
     // For long period cases, the resulting period is not exact (it is too short).
     #[inline]
-    fn maximal_suffix(arr: &[u8], order_greater: bool) -> (usize, usize)
-    //@ req [?f]bytes(arr as *u8, arr.len(), ?bs);
-    /*@
-    ens [f]bytes(arr as *u8, arr.len(), bs) &*& result.1 >= 1 &*& (arr.len() <= 0 || result.0 + result.1 <= arr.len()) &*&
-        // OWED support: the suffix at result.0 has period result.1 and beats every earlier suffix.
-        (arr.len() <= 0 || is_period(drop(result.0, bs), result.1) &&
-            all_in((loses_to)(order_greater, bs, result.0), result.0 - 1, take(result.0, bs)));
-    @*/
-    /*@
-    safety_proof {
-        assert [?q]lifetime_token(?k);
-        open slice_share::<u8>()(k, _t, arr);
-        let qp = open_u8_slice_share(k, _t, arr as *u8, arr.len(), q);
-        let r = call();
-        close_u8_slice_share(k, arr as *u8, arr.len());
-        close_tuple_2_usize_own(_t, r);
-    }
-    @*/
-    {
+    fn maximal_suffix(arr: &[u8], order_greater: bool) -> (usize, usize) {
         let mut left = 0; // Corresponds to i in the paper
         let mut right = 1; // Corresponds to j in the paper
         let mut offset = 0; // Corresponds to k in the paper, but starting at 0
         // to match 0-based indexing.
         let mut period = 1; // Corresponds to p in the paper
-        //@ let n = arr.len();
-        //@ open [f]bytes(arr as *u8, n, bs);
-        //@ if 0 < n { ino_start(bs, order_greater); }
 
-        // Proof rewrite (checked by the refinement checker): std's
-        // `while let Some(&a) = arr.get(right + offset) { .. }` is written as `loop` + `let .. else`,
-        // so that the loop invariant can be placed at the loop head.
-        loop {
-            //@ inv (if n <= 0 { true } else { [f](arr as *u8)[..n] |-> bs }) &*& lifetime_token(func_lft) &*& n == arr.len() &*& 0 <= left &*& left < right &*& 0 <= offset &*& offset < period &*& period <= right - left &*& (n <= 0 && right == 1 && offset == 0 || right <= n) &*& (n <= 0 || ino(order_greater, bs, left, right, offset, period));
-            //@ let i = right + offset;
-            /*@
-            if i < n {
-                array_split(arr as *u8, i);
-                open [f]array::<u8>(arr as *u8 + i, n - i, drop(i, bs));
-            }
-            @*/
-            let Some(&a) = arr.get(right + offset) else { break };
-            /*@
-            close [f]array::<u8>(arr as *u8 + i, n - i, drop(i, bs));
-            @*/
-            //@ array_join::<u8>(arr as *u8);
+        while let Some(&a) = arr.get(right + offset) {
             // `left` will be inbounds when `right` is.
             let b = arr[left + offset];
-            //@ drop_n_plus_one(i, bs);
             if (a < b && !order_greater) || (a > b && order_greater) {
-                //@ ino_arm2(bs, order_greater, left, right, offset, period);
                 // Suffix is smaller, period is entire prefix so far.
                 right += offset + 1;
                 offset = 0;
@@ -5117,16 +5134,12 @@ impl TwoWaySearcher {
             } else if a == b {
                 // Advance through repetition of the current period.
                 if offset + 1 == period {
-                    //@ ino_arm3(bs, order_greater, left, right, offset, period);
                     right += offset + 1;
                     offset = 0;
                 } else {
-                    //@ ino_arm4(bs, order_greater, left, right, offset, period);
                     offset += 1;
                 }
             } else {
-                //@ if order_greater { assert a < b; } else { assert b < a; }
-                //@ ino_arm5(bs, order_greater, left, right, offset, period);
                 // Suffix is larger, start over from current location.
                 left = right;
                 right += 1;
@@ -5134,8 +5147,6 @@ impl TwoWaySearcher {
                 period = 1;
             }
         }
-        //@ if 0 < n { ino_stop(bs, order_greater, left, right, offset, period); }
-        //@ close [f]bytes(arr as *u8, n, bs);
         (left, period)
     }
 
@@ -5151,42 +5162,18 @@ impl TwoWaySearcher {
     // a critical factorization.
     //
     // For long period cases, the resulting period is not exact (it is too short).
-    fn reverse_maximal_suffix(arr: &[u8], known_period: usize, order_greater: bool) -> usize
-    //@ req [?f]bytes(arr as *u8, arr.len(), ?bs);
-    /*@
-    ens [f]bytes(arr as *u8, arr.len(), bs) &*& (arr.len() <= 0 && result == 0 || result < arr.len()) &*&
-        // OWED support: when the needle has period known_period, |v'| = result < known_period.
-        (arr.len() <= 0 || known_period < 1 || arr.len() < known_period || !is_period(bs, known_period) ||
-         result < known_period);
-    @*/
-    /*@
-    safety_proof {
-        assert [?q]lifetime_token(?k);
-        open slice_share::<u8>()(k, _t, arr);
-        let qp = open_u8_slice_share(k, _t, arr as *u8, arr.len(), q);
-        let r = call();
-        close_u8_slice_share(k, arr as *u8, arr.len());
-    }
-    @*/
-    {
+    fn reverse_maximal_suffix(arr: &[u8], known_period: usize, order_greater: bool) -> usize {
         let mut left = 0; // Corresponds to i in the paper
         let mut right = 1; // Corresponds to j in the paper
         let mut offset = 0; // Corresponds to k in the paper, but starting at 0
         // to match 0-based indexing.
         let mut period = 1; // Corresponds to p in the paper
         let n = arr.len();
-        //@ open [f]bytes(arr as *u8, n, bs);
-        //@ length_reverse_(bs);
-        //@ if 0 < n { ino_start(reverse(bs), order_greater); }
 
         while right + offset < n {
-            //@ inv (if n <= 0 { true } else { [f](arr as *u8)[..n] |-> bs }) &*& lifetime_token(func_lft) &*& n == arr.len() &*& 0 <= n &*& 0 <= left &*& left < right &*& right <= n + 1 &*& (n == 0 || left < n) &*& 0 <= offset &*& 1 <= period &*& right + offset < n &*& length(reverse(bs)) == n &*& (n <= 0 || ino(order_greater, reverse(bs), left, right, offset, period));
             let a = arr[n - (1 + right + offset)];
             let b = arr[n - (1 + left + offset)];
-            //@ nth_reverse_(bs, right + offset);
-            //@ nth_reverse_(bs, left + offset);
             if (a < b && !order_greater) || (a > b && order_greater) {
-                //@ ino_arm2(reverse(bs), order_greater, left, right, offset, period);
                 // Suffix is smaller, period is entire prefix so far.
                 right += offset + 1;
                 offset = 0;
@@ -5194,16 +5181,12 @@ impl TwoWaySearcher {
             } else if a == b {
                 // Advance through repetition of the current period.
                 if offset + 1 == period {
-                    //@ ino_arm3(reverse(bs), order_greater, left, right, offset, period);
                     right += offset + 1;
                     offset = 0;
                 } else {
-                    //@ ino_arm4(reverse(bs), order_greater, left, right, offset, period);
                     offset += 1;
                 }
             } else {
-                //@ if order_greater { assert a < b; } else { assert b < a; }
-                //@ ino_arm5(reverse(bs), order_greater, left, right, offset, period);
                 // Suffix is larger, start over from current location.
                 left = right;
                 right += 1;
@@ -5215,86 +5198,35 @@ impl TwoWaySearcher {
             }
         }
         debug_assert!(period <= known_period);
-        /*@
-        if 0 < n && 1 <= known_period && known_period <= n && is_period(bs, known_period) {
-            period_reverse(bs, known_period);
-            short_lemma(reverse(bs), order_greater, left, known_period);
-        }
-        @*/
-        //@ close [f]bytes(arr as *u8, n, bs);
         left
     }
 }
 
 // TwoWayStrategy allows the algorithm to either skip non-matches as quickly
 // as possible, or to work in a mode where it emits Rejects relatively quickly.
-/*@
-// What a strategy's functions return, per strategy, as crate-level type predicates.
-// `<S>.tw_early` is indexed by the strategy, `<Output>.tw_view` by its Output type. Generic code cannot
-// open, close or forge them; only the type_pred_defs below (after the two enums) give their meaning.
-inductive tw_step = tw_match(usize, usize) | tw_reject(usize, usize);
-
-type_pred_decl <Self>.tw_early : pred(bool);
-type_pred_decl <Self>.tw_view : pred(Self, str::pattern::tw_step);
-@*/
 trait TwoWayStrategy {
     type Output;
-    unsafe fn use_early_reject() -> bool;
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& [_](<Self>.tw_early)(result);
-    unsafe fn rejecting(a: usize, b: usize) -> Self::Output;
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& < <Self as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*& [_](< <Self as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, str::pattern::tw_reject(a, b));
-    unsafe fn matching(a: usize, b: usize) -> Self::Output;
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& < <Self as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*& [_](< <Self as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, str::pattern::tw_match(a, b));
+    fn use_early_reject() -> bool;
+    fn rejecting(a: usize, b: usize) -> Self::Output;
+    fn matching(a: usize, b: usize) -> Self::Output;
 }
 
 /// Skip to match intervals as quickly as possible
 enum MatchOnly {}
 
-/*@
-pred mo_early(er: bool) = er == false;
-pred ram_early(er: bool) = er == true;
-pred opt_view(r: std::option::Option<(usize, usize)>, v: tw_step) =
-    match v { tw_match(a, b) => r == std::option::Option::Some(std_tuple_2_::<usize, usize> { 0: a, 1: b }), tw_reject(a, b) => r == std::option::Option::None };
-pred step_view(r: SearchStep, v: tw_step) =
-    match v { tw_match(a, b) => r == SearchStep::Match(a, b), tw_reject(a, b) => r == SearchStep::Reject(a, b) };
-type_pred_def <MatchOnly>.tw_early = mo_early;
-type_pred_def <std::option::Option<(usize, usize)>>.tw_view = opt_view;
-@*/
-
 impl TwoWayStrategy for MatchOnly {
     type Output = Option<(usize, usize)>;
 
     #[inline]
-    unsafe fn use_early_reject() -> bool
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& [_](<MatchOnly>.tw_early)(result);
-    {
-        //@ close mo_early(false);
-        //@ leak mo_early(false);
+    fn use_early_reject() -> bool {
         false
     }
     #[inline]
-    unsafe fn rejecting(_a: usize, _b: usize) -> Self::Output
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_reject(_a, _b));
-    {
-        //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::None);
-        //@ close opt_view(std::option::Option::None, tw_reject(_a, _b));
-        //@ leak opt_view(_, _);
+    fn rejecting(_a: usize, _b: usize) -> Self::Output {
         None
     }
     #[inline]
-    unsafe fn matching(a: usize, b: usize) -> Self::Output
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_match(a, b));
-    {
-        //@ close_tuple_2_usize_own(currentThread, std_tuple_2_::<usize, usize> { 0: a, 1: b });
-        //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::Some(std_tuple_2_::<usize, usize> { 0: a, 1: b }));
-        //@ close opt_view(std::option::Option::Some(std_tuple_2_::<usize, usize> { 0: a, 1: b }), tw_match(a, b));
-        //@ leak opt_view(_, _);
+    fn matching(a: usize, b: usize) -> Self::Output {
         Some((a, b))
     }
 }
@@ -5302,41 +5234,19 @@ impl TwoWayStrategy for MatchOnly {
 /// Emit Rejects regularly
 enum RejectAndMatch {}
 
-/*@
-type_pred_def <RejectAndMatch>.tw_early = ram_early;
-type_pred_def <SearchStep>.tw_view = step_view;
-@*/
-
 impl TwoWayStrategy for RejectAndMatch {
     type Output = SearchStep;
 
     #[inline]
-    unsafe fn use_early_reject() -> bool
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& [_](<RejectAndMatch>.tw_early)(result);
-    {
-        //@ close ram_early(true);
-        //@ leak ram_early(true);
+    fn use_early_reject() -> bool {
         true
     }
     #[inline]
-    unsafe fn rejecting(a: usize, b: usize) -> Self::Output
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_reject(a, b));
-    {
-        //@ close SearchStep_own(currentThread, SearchStep::Reject(a, b));
-        //@ close step_view(SearchStep::Reject(a, b), tw_reject(a, b));
-        //@ leak step_view(_, _);
+    fn rejecting(a: usize, b: usize) -> Self::Output {
         SearchStep::Reject(a, b)
     }
     #[inline]
-    unsafe fn matching(a: usize, b: usize) -> Self::Output
-    //@ req thread_token(currentThread);
-    //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_match(a, b));
-    {
-        //@ close SearchStep_own(currentThread, SearchStep::Match(a, b));
-        //@ close step_view(SearchStep::Match(a, b), tw_match(a, b));
-        //@ leak step_view(_, _);
+    fn matching(a: usize, b: usize) -> Self::Output {
         SearchStep::Match(a, b)
     }
 }

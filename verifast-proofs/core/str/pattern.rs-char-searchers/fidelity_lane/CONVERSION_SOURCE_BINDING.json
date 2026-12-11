@@ -1,0 +1,27 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/scalar_conversion_final.rs": "6ab27c82057484792206e7c30c110caaa518bea60fd9ebe28eff2d338231df4d",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/char_convert.rs": "92ae0b66860f2ba3171d38b29627db3b581c64d0bff226998f1fd27c879bf3c3",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/uint_macros.rs": "9cb30ab5a33edd1a8abfaea91b2c44844ee79fab7641220b2f94cf52568f247f",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/result.rs": "41aa0664f80957fed2fac342b08ccb7ccad4b54a60fce2c46fff5073c5add412",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/ub_checks.rs": "4725b3609e82c31207913adacc6ce50b5ea7bfc335a758040c0dd1f5568e6392",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/char_methods.rs": "82b17addff7c505ce2826db9ba6a441ba742054237cbbb0486cc2f525f4c6be5",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/BITOPS_PORT.rsspec": "ea72cf8920d287717785392dd454b839217be30be62dfbd6c8d32b871f487e1e",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/BITXOR_PORT_ADDITION.rsspec.fragment": "aeae2e9a69694114ee899f202fb63d89cc44dc876f96ae80beae09000c7a34fc",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/upstream/bitops.gh": "8fd65cb11346be6187ec9ddf251813238c15090e1eb6e934d8f6f0bfcb0f240e",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/upstream/nat.gh": "a5f502d14b5640f9b4de28f7c22c63cac7cbef4fcf890bf095032ead528feac4"
+  },
+  "source_bound_bodies": [
+    "char::from_u32_unchecked public method: exact one-call delegation to checked conversion",
+    "u32::wrapping_sub: intrinsic body with receiver parameter exposed",
+    "Result::is_ok: exact matches expression, reference exposed as raw proof parameter",
+    "char_try_from_u32: exact body modulo call to separately checked u32 wrapper"
+  ],
+  "public_conversion_precondition": "is_unicode_scalar_value(i as char)==true; no additional arithmetic hypothesis",
+  "native_receipt": "receipts/scalar_conversion_uniform_runtime/RESULT.json",
+  "arithmetic_facts": "Native proved XOR operand>=0x800 and XOR operand<0x110000 for every Unicode scalar",
+  "new_math_trust": "Exact general bitxor_def port from shipped bitops.gh; not a scalar-specific assumed theorem. Port file also retains encoder lane general primitives.",
+  "optional_ub_check_composition": "Original macro optionally evaluates a pure scalar-validity check and panics only on failure. Native304 proof independently covers both values of checks_enabled, proves any executed check true and proves scalar transmute validity. The source macro panicking path is unreachable under this precondition; no whole-macro MIR refinement pass claimed.",
+  "whole_original_conversion_mir_refinement_pass": false
+}

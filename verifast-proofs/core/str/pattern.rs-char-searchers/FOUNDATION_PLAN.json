@@ -1,0 +1,153 @@
+{
+  "status": "Final mandatory foundation replay plan",
+  "cases": [
+    {
+      "name": "binding_source_binding",
+      "kind": "binding",
+      "script": "fidelity_lane/source_binding.py"
+    },
+    {
+      "name": "binding_iterator_source_binding",
+      "kind": "binding",
+      "script": "fidelity_lane/iterator_source_binding.py"
+    },
+    {
+      "name": "binding_scalar_source_binding",
+      "kind": "binding",
+      "script": "fidelity_lane/scalar_source_binding.py"
+    },
+    {
+      "name": "binding_conversion_source_binding",
+      "kind": "binding",
+      "script": "fidelity_lane/conversion_source_binding.py"
+    },
+    {
+      "name": "binding_reverse_source_binding",
+      "kind": "binding",
+      "script": "fidelity_lane/reverse_source_binding.py"
+    },
+    {
+      "name": "binding_support_source_binding",
+      "kind": "binding",
+      "script": "fidelity_lane/support_source_binding.py"
+    },
+    {
+      "name": "binding_encoder",
+      "kind": "binding",
+      "script": "toolchain/char_encoder/bind_encoder_source.py"
+    },
+    {
+      "name": "accessors",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/accessor_bridge.rs"
+      ],
+      "allow_validations": false
+    },
+    {
+      "name": "iterators",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/iterators_bridge.rs"
+      ],
+      "allow_validations": true
+    },
+    {
+      "name": "scalar_basics",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/scalar_foundations.rs"
+      ],
+      "allow_validations": false
+    },
+    {
+      "name": "scalar_conversion",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/scalar_conversion_final.rs"
+      ],
+      "allow_validations": false
+    },
+    {
+      "name": "encoder",
+      "kind": "native",
+      "inputs": [
+        "toolchain/char_encoder/encoder_concrete.rs"
+      ],
+      "allow_validations": false
+    },
+    {
+      "name": "reverse_callback",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/reverse_closure_bridge.rs"
+      ],
+      "allow_validations": false
+    },
+    {
+      "name": "accessor_refinement",
+      "kind": "refinement",
+      "inputs": [
+        "fidelity_lane/accessor_original.rs",
+        "fidelity_lane/accessor_bridge.rs"
+      ]
+    },
+    {
+      "name": "iterator_subset_refinement",
+      "kind": "refinement",
+      "inputs": [
+        "fidelity_lane/iterators_three_original.rs",
+        "fidelity_lane/iterators_three_verified.rs"
+      ]
+    },
+    {
+      "name": "encoder_refinement",
+      "kind": "refinement",
+      "inputs": [
+        "toolchain/char_encoder/encoder_original.rs",
+        "toolchain/char_encoder/encoder_concrete.rs"
+      ]
+    },
+    {
+      "name": "str_primitives",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/str_primitives.rs"
+      ]
+    },
+    {
+      "name": "numeric_conversions",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/numeric_conversions.rs"
+      ]
+    },
+    {
+      "name": "option_control_flow",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/option_control_flow.rs"
+      ]
+    },
+    {
+      "name": "str_range_checked",
+      "kind": "native",
+      "inputs": [
+        "fidelity_lane/str_range_checked.rs"
+      ]
+    },
+    {
+      "name": "str_range_wrapper_refinement",
+      "kind": "refinement",
+      "inputs": [
+        "fidelity_lane/str_range_checked_original.rs",
+        "fidelity_lane/str_range_checked.rs"
+      ]
+    },
+    {
+      "name": "representation_map",
+      "kind": "binding",
+      "script": "fidelity_lane/representation_map.py"
+    }
+  ]
+}

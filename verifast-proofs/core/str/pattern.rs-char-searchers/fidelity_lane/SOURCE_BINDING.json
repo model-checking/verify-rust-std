@@ -1,0 +1,78 @@
+{
+  "kind": "source binding; not semantic equivalence by itself",
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/str_iter.rs": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/accessor_bridge.rs": "ebf4500c1bed6dfc0dbfaf026bae1af85d44964ca3eba4d885f20c9b683cff30",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/accessor_original.rs": "087005b1ba74de609f403a60e0de57c0073ca9ad3dee43e04586e90549f153c2",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/pattern.rs": "f398ddcfc9e1f30afe5c94ece213cc475a2fffa989f84968869f8f84fc234586",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/original/str/pattern.rs": "fc7b5a29d07f1b219a53f7f57cf8a7299aff21b92bc6bbc876fa1612a493226d",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/str_converts.rs": "ecdc39a4890aff56a75f271e9f11730b905160f6b7e614a822afd43b661cdb74"
+  },
+  "getter_bodies_bound": [
+    "Chars::as_str",
+    "CharIndices::as_str",
+    "CharIndices::offset",
+    "str::from_utf8_unchecked"
+  ],
+  "exact_layout_fields_bound": [
+    "Chars",
+    "CharIndices"
+  ],
+  "original_pattern_restored_byte_exact": true,
+  "eight_adjusted_callsites": [
+    {
+      "line": 476,
+      "source": "let old_len = iter.iter.len();",
+      "replacement": "let old_len = iter.as_str().len();",
+      "bridge": "chars_length_substitution"
+    },
+    {
+      "line": 480,
+      "source": "self.finger += old_len - iter.iter.len();",
+      "replacement": "self.finger += old_len - iter.as_str().len();",
+      "bridge": "chars_length_substitution"
+    },
+    {
+      "line": 543,
+      "source": "let old_len = iter.iter.len();",
+      "replacement": "let old_len = iter.as_str().len();",
+      "bridge": "chars_length_substitution"
+    },
+    {
+      "line": 547,
+      "source": "self.finger_back -= old_len - iter.iter.len();",
+      "replacement": "self.finger_back -= old_len - iter.as_str().len();",
+      "bridge": "chars_length_substitution"
+    },
+    {
+      "line": 752,
+      "source": "let pre_len = s.iter.iter.len();",
+      "replacement": "let pre_len = s.as_str().len();",
+      "bridge": "char_indices_length_substitution"
+    },
+    {
+      "line": 754,
+      "source": "let len = s.iter.iter.len();",
+      "replacement": "let len = s.as_str().len();",
+      "bridge": "char_indices_length_substitution"
+    },
+    {
+      "line": 772,
+      "source": "let pre_len = s.iter.iter.len();",
+      "replacement": "let pre_len = s.as_str().len();",
+      "bridge": "char_indices_length_substitution"
+    },
+    {
+      "line": 774,
+      "source": "let len = s.iter.iter.len();",
+      "replacement": "let len = s.as_str().len();",
+      "bridge": "char_indices_length_substitution"
+    }
+  ],
+  "exposure_adjustments": [
+    "pub(super) field visibility exposed as pub(crate)",
+    "conditional proof method declarations are unsafe; executable getter bodies otherwise pinned",
+    "verified tail expressions become return expressions with ghost cleanup; first getter lifts as_slice result into a fresh local; native refinement separately checked"
+  ]
+}

@@ -1,0 +1,137 @@
+diff --git a/bin/rust/prelude_core.rsspec b/bin/rust/prelude_core.rsspec
+index 2342f53..7cbbb33 100644
+--- a/bin/rust/prelude_core.rsspec
++++ b/bin/rust/prelude_core.rsspec
+@@ -620,6 +620,13 @@ type_pred_def for<T> <[T]>.full_borrow_content = slice_full_borrow_content::<T>;
+ pred_ctor Array_own<T, N>()(t: thread_id_t, v: [T; N]) = foreach(Array_elems::<T, N>(v), own::<T>(t));
+ type_pred_def for<T, N> <[T; N]>.own = Array_own::<T, N>;
+ 
++// A mutable array place is the usual sized product: memory plus element ownership.
++// This is a definition, not an axiom; it uses only existing resource predicates.
++pred_ctor Array_full_borrow_content<T, N>(t: thread_id_t, l: *[T; N])() =
++    *l |-> ?v &*& <[T; N]>.own(t, v);
++type_pred_def for<T, N> <[T; N]>.full_borrow_content = Array_full_borrow_content::<T, N>;
++
++
+ // SOUNDNESS (G306). `init_ref_share` makes a reference from a share. If N is 0, the elements say nothing about the address, so this says it, as for slices.
+ pred_ctor Array_share<T, N>()(k: lifetime_t, t: thread_id_t, l: *[T; N]) =
+     slice_ptr_valid::<T>(l as *T, int_of_const(typeid(N))) == true &*&
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index f7bbffb..e2ba552 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -443,7 +443,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let header =
+       ( Ast.dummy_loc,
+         (Lexer.AngleBracketInclude, header_name, header_path),
+-        [ prelude_path ],
++        (if crateName = "std" then [ prelude_path ]
++         else [ prelude_path; Filename.concat (Filename.dirname Sys.executable_name) "rust/std/lib.rsspec" ]),
+         decls )
+     in
+     [ header ]
+@@ -1981,12 +1982,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     in
+     let vf_ty = Ast.StaticArrayTypeExpr (loc, elem_ty, len_ty) in
+     let size = Ast.SizeofExpr (loc, TypeExpr vf_ty) in
++    (* Use the product interpretation already declared in prelude_core.rsspec.
++       No ownership or memory resources are introduced by translating a type. *)
+     let own tid vs =
+-      Error "Expressing ownership of an array is not yet supported"
++      Ok (Ast.ExprCallExpr (loc, Ast.TypePredExpr (loc, vf_ty, "own"), [ LitPat tid; LitPat vs ]))
+     in
+     let full_bor_content t l =
+-      Error
+-        "Expressing the full borrow content of an array is not yet supported"
++      Ok (Ast.ExprCallExpr (loc, Ast.TypePredExpr (loc, vf_ty, "full_borrow_content"), [ LitPat t; LitPat l ]))
+     in
+     let points_to tid l vid_op =
+       let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
+@@ -1997,27 +1999,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         {
+           size;
+           own;
+-          shr =
+-            (* The shared ownership of an array is that of each of its
+-               elements, at the element's address (`array_share` in
+-               bin/rust/prelude_core.rsspec, as for slices). *)
+-            (fun k t l ->
+-              Ok
+-                (Ast.CoefAsn
+-                   ( loc,
+-                     DummyPat,
+-                     CallExpr
+-                       ( loc,
+-                         "array_share",
+-                         [ elem_ty ],
+-                         [],
+-                         [
+-                           LitPat k;
+-                           LitPat t;
+-                           LitPat (CastExpr (loc, PtrTypeExpr (loc, elem_ty), l));
+-                           LitPat len_expr;
+-                         ],
+-                         Static ) )));
++          (* Array_share also requires slice_ptr_valid, including for N=0. *)
++          shr = (fun k t l ->
++            Ok (Ast.CoefAsn (loc, DummyPat,
++              Ast.ExprCallExpr (loc, Ast.TypePredExpr (loc, vf_ty, "share"), [ LitPat k; LitPat t; LitPat l ]))));
+           full_bor_content;
+           points_to;
+           pointee_fbc = None;
+@@ -4010,7 +3995,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               Ok (`TrRvalueExpr expr)
+           | _ ->
+           let* ty_info = translate_decoded_ty cast_data.ty loc in
+-          let ty = ty_info.vf_ty in
++          (* A transmute's runtime reference value is its pointer, including metadata.
++             MIR erased its lifetime; that placeholder is not a ghost type. Cast to
++             the same pointee pointer. This creates no reference ownership. The
++             exporter's validity gate and all metadata checks remain unchanged. *)
++          let ty = match cast_data.kind, ty_info.vf_ty with
++            | Transmute, Ast.RustRefTypeExpr (l, Ast.InferredTypeExpr _, _, pointee) -> Ast.PtrTypeExpr (l, pointee)
++            | _, ty -> ty
++          in
+           match operand with
+           | `TrOperandCopy expr
+           | `TrOperandMove (expr, _ (*place_is_mutable*))
+@@ -10377,7 +10369,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           | _ -> [])
+       in
+       let body_sigs =
+-        body_sigs |> List.map (function
++        body_sigs |> Util.flatmap (function
+           | ((module_name, fn_name), Ast.Func (l, k, tparams, rt, g, ps, nonghost_callers_only, _, contract, _, None, virt, overrides))
+             when List.mem g inherited_names ->
+             let full_name = if module_name = "" then g else module_name ^ "::" ^ fn_name in
+@@ -10391,10 +10383,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                   Ast.Static )
+             in
+             let suffix = "#generated_contract_follows_from_spec" in
+-            ( (module_name, fn_name ^ suffix),
+-              Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, false,
+-                        Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) )
+-          | body_sig -> body_sig)
++            (* Verify the supplied safety proof against both inherited and generated
++               contracts, using an extra checked prototype/body pair for the latter. *)
++            begin match List.find_opt (function
++              | (_, Ast.Func (_, _, _, _, g', _, _, (_, Some _), _, _, Some _, _, _)) -> g' = g
++              | _ -> false) body_decls with
++            | Some (_, Ast.Func (lu, ku, tpu, rtu, _, psu, ngu, (_, proof), cu, tu, Some _, vu, ou)) ->
++              let call = Ast.CallExpr (lu, full_name,
++                List.map (fun (x, _) -> Ast.IdentTypeExpr (lu, None, x)) tpu, [],
++                List.map (fun (_, x) -> Ast.LitPat (Ast.Var (lu, x))) psu, Ast.Static) in
++              [ ((module_name, fn_name ^ suffix),
++                 Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, false, None, virt, overrides));
++                ((module_name, fn_name ^ suffix),
++                 Ast.Func (lu, ku, tpu, rtu, g ^ suffix, psu, ngu, (None, proof), cu, tu,
++                   Some ([ Ast.ReturnStmt (lu, Some call) ], lu), vu, ou)) ]
++            | _ ->
++              [ ((module_name, fn_name ^ suffix),
++                 Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, false,
++                   Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides)) ]
++            end
++          | body_sig -> [body_sig])
+       in
+       (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
+          trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are

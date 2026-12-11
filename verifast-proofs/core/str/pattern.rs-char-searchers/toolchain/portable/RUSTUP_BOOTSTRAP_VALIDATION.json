@@ -1,0 +1,21 @@
+{
+  "completed_utc": "2026-12-11T05:14:08.570658+00:00",
+  "command": [
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/downloads/rustup-init-1.29.3",
+    "--yes",
+    "--no-modify-path",
+    "--default-toolchain",
+    "none"
+  ],
+  "task_local_environment": {
+    "CARGO_HOME": "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_rustup_test/cargo",
+    "RUSTUP_HOME": "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_rustup_test/rustup",
+    "RUSTUP_DIST_SERVER": "https://static.rust-lang.org",
+    "RUSTUP_UPDATE_ROOT": "https://static.rust-lang.org/rustup"
+  },
+  "exit_code": 0,
+  "installer_sha256": "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
+  "no_toolchain_download_requested": true,
+  "no_modify_path": true,
+  "installed_rustup_sha256": "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
+}

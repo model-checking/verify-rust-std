@@ -1,0 +1,96 @@
+{
+  "completed_utc": "2026-12-11T05:14:08.464968+00:00",
+  "script_sha256": "c537ffae7fb7fdf5a76721bfdfccc4d6687959ea6e606f6de0b373394f96a335",
+  "scope": "All five source-only profiles replayed against local mirror of exact public pinned commit. Full dependency bootstrap/build not repeated by new recipe. Existing native builds separately recorded.",
+  "runs": [
+    {
+      "profile": "pinned",
+      "command": [
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable/build-verifast.sh",
+        "--profile",
+        "pinned",
+        "--source-only",
+        "--source-repo",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/source",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_source_test"
+      ],
+      "exit_code": 0,
+      "seconds": 0.49167379600112326,
+      "output_sha256": "c8f9e81ec95b4b5644266e991bead8ae52c2ef9084bea65c951a2042be65ede9"
+    },
+    {
+      "profile": "ports",
+      "command": [
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable/build-verifast.sh",
+        "--profile",
+        "ports",
+        "--source-only",
+        "--source-repo",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/source",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_source_test"
+      ],
+      "exit_code": 0,
+      "seconds": 0.7187032700021518,
+      "output_sha256": "a63d33887e68a0b33f319d0db4a9eed5ba9f1160ed5dec679cf628b5b08e824d"
+    },
+    {
+      "profile": "derived",
+      "command": [
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable/build-verifast.sh",
+        "--profile",
+        "derived",
+        "--source-only",
+        "--source-repo",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/source",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_source_test"
+      ],
+      "exit_code": 0,
+      "seconds": 1.0207553250002093,
+      "output_sha256": "595b9642b9be1995e94dea20ff57f2c0ff6b0087317e3d3efd8dadde401e68a0"
+    },
+    {
+      "profile": "proofmodes",
+      "command": [
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable/build-verifast.sh",
+        "--profile",
+        "proofmodes",
+        "--source-only",
+        "--source-repo",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/source",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_source_test"
+      ],
+      "exit_code": 0,
+      "seconds": 0.9930548910051584,
+      "output_sha256": "8e5236ba674adfc1af058e247c24ef8a2afcb4d0419e0e9cbdec5e25775dcd11"
+    },
+    {
+      "profile": "array-support",
+      "command": [
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable/build-verifast.sh",
+        "--profile",
+        "array-support",
+        "--source-only",
+        "--source-repo",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/source",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_source_test"
+      ],
+      "exit_code": 0,
+      "seconds": 1.1104012910000165,
+      "output_sha256": "5f5e3777a6ad7dd80a674fc5af96621ee38a6686784bbabfb6deca1ded1ed36f"
+    },
+    {
+      "control": "tracked spec alteration must reject",
+      "command": [
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable/build-verifast.sh",
+        "--profile",
+        "array-support",
+        "--source-only",
+        "--source-repo",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/source",
+        "/workspace/scratch/bffb732bf768/work/challenge20/full/toolchain/portable_source_test"
+      ],
+      "exit_code": 1,
+      "output_sha256": "56c05524d0a7d768626090c7562b8cb11c944356f440706b7c8e047c9497c6fa"
+    }
+  ]
+}

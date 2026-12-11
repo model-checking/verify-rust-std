@@ -1,0 +1,15 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -6698,6 +6698,12 @@
+               ( l,
+                 ManifestTypeExpr (adt_def_loc, PtrType Void),
+                 Select (l, Var (l, "v"), f) )
++        | ConstructedTypeExpr (_, _, []) ->
++            (* A parameter-free enum field has exactly the same type in both
++               instantiations. Lifetime subtyping of its enclosing struct does
++               not change this field's value. Parameterized enums deliberately
++               retain the ordinary upcast path below. *)
++            Select (l, Var (l, "v"), f)
+         | _ ->
+             CallExpr
+               ( l,
