@@ -21,7 +21,7 @@ whole run, file cache included, stayed under 6 GB. Both scripts were also run on
 On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
-assertions on. With `-C debug-assertions=off` added, both tools pass as well (2203 statements); CI does not run that.
+assertions on. With `-C debug-assertions=off` added, both tools pass as well (2270 statements); CI does not run that.
 
 ## What is proved
 
