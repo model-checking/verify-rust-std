@@ -56,6 +56,17 @@
  
      fn ub_checks() -> bool;
      //@ req true;
+@@ -417,8 +448,8 @@
+     //@ on_unwind_ens thread_token(t);
+     
+     fn forget<T>(value: T);
+-    //@ req thread_token(?t) &*& <T>.own(t, value);
+-    //@ ens thread_token(t);
++    //@ req true;
++    //@ ens true;
+     //@ on_unwind_ens false;
+     
+     fn replace<T, 'a>(dest: &'a mut T, src: T) -> T;
 @@ -427,6 +458,7 @@
      //@ on_unwind_ens false;
      

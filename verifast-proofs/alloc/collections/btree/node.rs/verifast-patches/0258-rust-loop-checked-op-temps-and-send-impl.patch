@@ -1,0 +1,64 @@
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -2062,21 +2062,35 @@
+               | _ -> false)
+             | _ -> false
+           in
+-          used |> List.filter_map (fun x ->
+-            match try_assoc x tenv, try_assoc x env with
+-            | Some (RefType t), Some addr ->
+-              if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' then
+-                if is_uninit_local_in_heap real_half addr t h then Some (x, real_half, t, addr)
+-                else Some (x, real_unit, t, addr)
+-              else if is_zst_type t then
+-                None
+-              else if is_uninit_local_in_heap real_half addr t h then
+-                Some (x, real_half, t, addr)
+-              else if is_uninit_local_in_heap real_unit addr t h then
+-                Some (x, real_unit, t, addr)
+-              else
+-                None
+-            | _ -> None)
++          let from_used =
++            used |> List.filter_map (fun x ->
++              match try_assoc x tenv, try_assoc x env with
++              | Some (RefType t), Some addr ->
++                if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' then
++                  if is_uninit_local_in_heap real_half addr t h then Some (x, real_half, t, addr)
++                  else Some (x, real_unit, t, addr)
++                else if is_zst_type t then
++                  None
++                else if is_uninit_local_in_heap real_half addr t h then
++                  Some (x, real_half, t, addr)
++                else if is_uninit_local_in_heap real_unit addr t h then
++                  Some (x, real_unit, t, addr)
++                else
++                  None
++              | _ -> None)
++          in
++          let extra_temps =
++            (tenv |> List.map fst |> list_remove_dups) |> List.filter_map (fun x ->
++              if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' && not (List.mem x used) then
++                match try_assoc x tenv, try_assoc x env with
++                | Some (RefType t), Some addr ->
++                  if is_uninit_local_in_heap real_half addr t h then Some (x, real_half, t, addr)
++                  else if is_uninit_local_in_heap real_unit addr t h then Some (x, real_unit, t, addr)
++                  else None
++                | _ -> None
++              else None)
++          in
++          from_used @ extra_temps
+         else []
+       in
+       let rec consume_loop_temps l temps h env cont =
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -7531,7 +7531,7 @@
+             (* A specialized impl is not a trait witness for the whole ADT.
+                The collection probe only needs a conservative ADT model. *)
+             let supports_generic_impls impls =
+-              not (Args.skip_specless_fns && Option.is_some Args.rust_spec_dir)
++              not (Option.is_some Args.rust_spec_dir)
+               || List.for_all
+                    (fun { trait_impl_cpn; _ } ->
+                      let params = List.map decode_generic_param (TraitImplRd.generics_get_list trait_impl_cpn) in

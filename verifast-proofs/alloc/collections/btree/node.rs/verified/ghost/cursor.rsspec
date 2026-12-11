@@ -208,6 +208,29 @@ lem begin_local_cursor_len<BorrowType, K, V, Type>(p: *btree::node::NodeRef<Borr
     return pair(tag, k);
 }
 
+lem begin_local_cursor_len_frac<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>, fp: real)
+    -> pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>
+    nonghost_callers_only
+    req 0 < fp &*& [fp](*p |-> ?cursor);
+    ens local_cursor_len_guard(p, fst(result), snd(result), fp, ?f_init, cursor) &*&
+        ref_precreated_token(p, fst(result)) &*&
+        [f_init]ref_initialized(fst(result)) &*&
+        [fp / 2](*fst(result) |-> cursor) &*&
+        [_]frac_borrow(snd(result), ref_initialized_(fst(result))) &*&
+        [1/2]lifetime_token(snd(result));
+{
+    let k = begin_lifetime();
+    let tag = precreate_ref(p);
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    borrow(k, ref_initialized_(tag));
+    full_borrow_into_frac(k, ref_initialized_(tag));
+    let f_init = open_frac_borrow(k, ref_initialized_(tag), 1/2);
+    open [f_init]ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close local_cursor_len_guard(p, tag, k, fp, f_init, cursor);
+    return pair(tag, k);
+}
+
 lem end_local_cursor_len<BorrowType, K, V, Type>(
     p: *btree::node::NodeRef<BorrowType, K, V, Type>,
     tag: *btree::node::NodeRef<BorrowType, K, V, Type>,

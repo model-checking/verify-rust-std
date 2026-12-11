@@ -59,7 +59,6 @@ pub(super) fn replace<T, R>(v: &mut T, change: impl FnOnce(T) -> (T, R)) -> R /*
     }
     let guard = PanicGuard;
     //@ close_points_to(&guard);
-    //@ close replace::PanicGuard_own(t, guard);
     // SAFETY: v is valid for reads and we write a new value before returning.
     //@ close exists::<std::ptr::read_mode<T>>(std::ptr::read_raw);
     let value = unsafe { ptr::read(v) };

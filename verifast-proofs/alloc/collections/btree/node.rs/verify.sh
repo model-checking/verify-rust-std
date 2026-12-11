@@ -108,9 +108,14 @@ report_coverage() {
             cat missing-mir.txt >&2
             return 1
         fi
-        comm -23 exported.txt expected.txt > batch-2.txt
-        printf 'Exported bodies outside Batch 1 skipped by VeriFast\n'
-        comm -23 batch-2.txt proved.txt
+        comm -23 exported.txt proved.txt > unproved.txt
+        printf 'VeriFast verified %s of %s exported MIR bodies\n' \
+            "$(comm -12 exported.txt proved.txt | wc -l)" "$(wc -l < exported.txt)"
+        if [[ -s unproved.txt ]]; then
+            printf 'Unproved exported MIR bodies:\n' >&2
+            cat unproved.txt >&2
+            return 1
+        fi
     fi
     [[ ! -s missing.txt ]]
 }
@@ -124,7 +129,7 @@ for debug in on off; do
     refinement_log="refinement-$debug.log"
     vf_ok=true
     refinement_ok=true
-    if ! "$tool/verifast" -target Linux64 -verbose 1 -rust_local_drop -rust_restricted_contracts -skip_specless_fns \
+    if ! "$tool/verifast" -target Linux64 -verbose 1 -rust_local_drop -rust_restricted_contracts \
         -rust_spec_dir "$PWD/specs" -rustc_args "$rust_args" verified/lib.rs > "$vf_log" 2>&1; then
         grep -n -C 3 -E 'error:|warning:' "$vf_log" | tail -n 40 >&2 || tail -n 35 "$vf_log" >&2
         vf_ok=false

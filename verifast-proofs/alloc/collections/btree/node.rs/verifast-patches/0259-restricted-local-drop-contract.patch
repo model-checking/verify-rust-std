@@ -1,0 +1,51 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -235,6 +235,7 @@
+   type adt_def_tr = {
+     loc : Ast.loc;
+     name : string;
++    adt_vis : visibility;
+     tparams : string list;
+     lft_params : string list;
+     (* The fields of the Rust struct, minus those fields F such that that sizeof(F) = 0 && F.ty.OWN = True *)
+@@ -6071,6 +6072,18 @@
+         let* contract_loc, contract_opt = translate_contract ~closure:is_closure contract_cpn in
+         let* is_unsafe = translate_unsafety @@ unsafety_get @@ body_cpn in
+         let is_restricted = D.decode_visibility (visibility_get body_cpn) = D.Restricted in
++        let is_restricted_local_drop =
++          TranslatorArgs.rust_restricted_contracts
++          && is_drop_fn_get body_cpn
++          && List.exists
++               (fun (adt_name, fn) ->
++                 fn = name
++                 && List.exists
++                      (fun (def : Mir.adt_def_tr) ->
++                        def.name = adt_name && def.adt_vis = Mir.Restricted)
++                      body_tr_defs_ctx.adt_defs)
++               body_tr_defs_ctx.local_drops
++        in
+         let* contract_template_opt, contract =
+           if is_unsafe then
+             let* contract =
+@@ -6127,9 +6140,10 @@
+             match contract_opt with
+             | None -> Ok (None, (contract_template, false))
+             | Some (((_, (_, None), _, _), _) as contract)
+-              when TranslatorArgs.rust_restricted_contracts
+-                   && is_restricted
+-                   && not (is_drop_fn_get body_cpn) ->
++              when (TranslatorArgs.rust_restricted_contracts
++                    && is_restricted
++                    && not (is_drop_fn_get body_cpn))
++                   || is_restricted_local_drop ->
+                 Ok (None, contract)
+             | Some contract -> Ok (Some contract_template, contract)
+         in
+@@ -8690,6 +8704,7 @@
+              {
+                loc = def_loc;
+                name;
++               adt_vis = vis;
+                tparams;
+                lft_params;
+                fds_no_zst;

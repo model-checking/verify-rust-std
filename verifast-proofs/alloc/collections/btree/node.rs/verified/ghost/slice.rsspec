@@ -1617,3 +1617,23 @@ lem join_after_write_mid_own<T>(
     close foreach(cons(std::mem::MaybeUninit::new(val), take(len - idx - 1, drop(idx + 1, slots))), initialized_slot_own::<T>(t));
     foreach_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), take(len - idx - 1, drop(idx + 1, slots))));
 }
+
+lem take_drop_cons<T>(xs: list<T>, i: usize, len: usize)
+    req 0 <= i &*& i < len &*& len <= length(xs);
+    ens take(len - i, drop(i, xs)) == cons(nth(i, xs), take(len - (i + 1), drop(i + 1, xs)));
+{
+    drop_n_plus_one(i, xs);
+}
+
+lem drop_slot_update_after<T>(idx: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < length(slots);
+    ens drop(idx + 1, slot_update(idx, val, slots)) == drop(idx + 1, slots) &*&
+        length(slot_update(idx, val, slots)) == length(slots);
+{
+    length_take(idx, slots);
+    length_drop(idx + 1, slots);
+    length_append(take(idx, slots), cons(val, drop(idx + 1, slots)));
+    drop_append(idx + 1, take(idx, slots), cons(val, drop(idx + 1, slots)));
+}
+
+pred leaf_alloc_tag(leaked: bool;) = true;
