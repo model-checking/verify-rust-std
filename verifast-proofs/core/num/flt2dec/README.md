@@ -3,7 +3,7 @@
 `original/num/imp/` holds the library's files from `library/core/src/num/imp/`, unchanged. `verified/num/imp/` is the version that VeriFast
 verifies. The refinement checker shows that the verified version refines the original. `lib.rs` supplies what the files need from the rest of `core`.
 
-**This is a partial solution.** All 12 functions of the challenge are verified, with their real bodies. But 16 helper functions that they call
+**This is a partial solution.** All 12 functions of the challenge are verified, with their real bodies. But 15 helper functions that they call
 are not verified: VeriFast takes them on trust (`-trust_fn`), as described under "What is assumed". The challenge doesn't say that helpers may be
 assumed, so we don't claim the challenge as solved.
 
@@ -28,27 +28,27 @@ The functions are generic over the float type `T`. The proof covers any `T` whos
 function that uses them, is one of the trusted helpers.
 
 ## What is assumed
-1. **16 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
+1. **15 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
    the contract it generates from their signature, which says only what their Rust types say. So the proofs of the 12 rely on these helpers
-   being safe, and on nothing else about them (not on their results). None of the 16 has `unsafe` code in its source, so their safety rests on
-   Rust's type safety and on the safe library functions they call. VeriFast prints the 16 names in every run.
+   being safe, and on nothing else about them (not on their results). None of the 15 has `unsafe` code in its source, so their safety rests on
+   Rust's type safety and on the safe library functions they call. VeriFast prints the 15 names in every run.
 
    | Where | Helpers |
    |---|---|
-   | `bignum` (`Big64x20`) | `add`, `from_u64`, `mul_pow2`, `mul_small` |
+   | `bignum` (`Big64x20`) | `add`, `from_u64`, `mul_pow2` |
    | `diy_float` | `Fp::normalize_to` |
    | `flt2dec` | `decoder::decode`, `round_up` |
    | `strategy::grisu` | `cached_power` |
    | `strategy::dragon` | `div_2pow10`, and 7 one-line wrappers of big-number and `Ordering` operations: `mul_pow10`, `sub`, `cmp`, `ge`, `is_zero`, `order_eq`, `order_lt` |
 
    Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`zip`, `rposition`, `fill`, `all`,
-   `IndexMut` on arrays, `u64::unbounded_shr`, `assert_failed`, the comparison of `Ordering`), and VeriFast can't read a `static` table
-   (`cached_power`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `clone`, `div_rem_upto_16`,
+   `u64::unbounded_shr`, `assert_failed`, the comparison of `Ordering`), and VeriFast can't read a `static` table
+   (`cached_power`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `mul_small`, `clone`, `div_rem_upto_16`,
    and the wrappers of `mul_pow2`, `mul_small` and `cmp_mul_small`.
 2. **Contracts of library functions,** in VeriFast's `bin/rust/std/lib.rsspec`, which VeriFast takes as true: `MaybeUninit::new`,
-   `assume_init`, `[MaybeUninit<T>]::assume_init_mut`, `IndexMut` for `..end` and `start..end` on slices, `[T]::last_mut`,
+   `assume_init`, `[MaybeUninit<T>]::assume_init_mut`, `IndexMut` for `..end` and `start..end` on slices and for `..end` on `[u64; 20]` and `[u8; 3]`, `[T]::last_mut`,
    `IntoIterator for &mut [T]` and `IterMut::next`, `u64::checked_add` and `checked_sub`, and, saying only that they return without touching
-   memory, `u64::leading_zeros` and `carrying_mul`.
+   memory, `u64::leading_zeros` and `carrying_mul` (on `u64` and `u8`).
 3. **Arithmetic may wrap** (`-wrapping_arithmetic`), as in a build without overflow checks, which is how std is shipped.
 4. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
    We looked for uses of them in this proof, by searching the source and reading the compiled code. The ones closest to this proof:
@@ -65,7 +65,7 @@ function that uses them, is one of the trusted helpers.
 - **Builds with debug assertions on.** The refinement check passes with them on and off, but VeriFast verifies only builds with them off. With
   them on, `debug_assert!` makes references that the proof has no ghost code for, and 4 of the 12 don't verify (`format_shortest_opt`,
   `format_exact_opt`, `to_exact_fixed_str` and Dragon's `format_exact`).
-- The 16 helpers (above).
+- The 15 helpers (above).
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), termination, and the absence of panics.
 - The results beyond safety, such as that the digits are correct.
 - **Two functions that are safe in the original are `unsafe` in `verified/`:** `determine_sign` and `round_and_weed`. Their contracts are proved,
@@ -96,16 +96,17 @@ Rust toolchain that this VeriFast uses, which `build-verifast.sh` installs.
 
 `verify.sh` stops with an error unless all of this holds:
 - the nine files of `original/num/imp/` are the library's;
-- VeriFast reports 0 errors, that 16 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
+- VeriFast reports 0 errors, that 15 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
 - the refinement checker finds no errors, with debug assertions on and off, in two steps (`original/` to `original-directives/` to `verified/`);
 - the proof has no `assume` statement and no assumed function body.
 
 The options for VeriFast: `-skip_specless_fns` (functions without a contract aren't verified), `-ignore_unwind_paths` (paths after a panic aren't
 checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumption 4), `-allow_dead_code` (the disabled `debug_assert!`s), and
-`-trust_fn` for each of the 16 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
+`-trust_fn` for each of the 15 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
 
 We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
-all 32 on this VeriFast (204888d5). They are not included here.
+all 32 on VeriFast 204888d5, which is this VeriFast without its last commit (two array `IndexMut` specs and `u8::carrying_mul`).
+They were not run again on this one, and are not included here.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
@@ -113,7 +114,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types |
+| `bin/rust` (specifications, trusted) | 2642 | Contracts of library functions, and rules about Rust's types |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 3354 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut` |
 | `src/refinement_checker` | 2234 | Accepts that private functions become `unsafe`, and compares more than 26.10 does |
@@ -121,7 +122,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
+- **Where it comes from.** The patched `src` and `bin` are those of commit `f99fe0003120b24fdccff8b1229bf617bf5afd68`, which is `204888d5` plus one commit (the trusted specifications for `IndexMut` on `[u64; 20]` and `[u8; 3]` and for `u8::carrying_mul`), of
   https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from
   there.
 

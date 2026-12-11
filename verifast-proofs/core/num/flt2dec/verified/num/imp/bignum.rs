@@ -199,19 +199,83 @@ macro_rules! define_bignum {
 
             /// Multiplies itself by a digit-sized `other` and returns its own
             /// mutable reference.
-            pub fn mul_small(&mut self, other: $ty) -> &mut $name {
+            pub fn mul_small(&mut self, other: $ty) -> &mut $name
+            //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
+            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+            //@ safety_proof { call(); }
+            {
+                //@ open_full_borrow(q, k, <Self>.full_borrow_content(t, self));
+                //@ open <Self>.full_borrow_content(t, self)();
+                //@ Array_to_array(&(*self).base);
+                //@ assert [1]array(?P, ?N, ?vs0);
+                //@ open array(P, N, vs0);
+                //@ points_to_limits(P);
+                //@ open points_to(P, ?v0);
+                //@ to_u8s_(P);
+                //@ from_u8s_(P);
+                //@ close points_to(P, v0);
+                //@ close array(P, N, vs0);
                 let mut sz = self.size;
+                /*@
+                if sz == 0 {
+                    close array(P, 0, nil);
+                    close array(P, 0, nil);
+                } else if sz <= N {
+                    close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    array_split(P, sz);
+                    open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                }
+                @*/
                 let mut carry = 0;
                 for a in &mut self.base[..sz] {
+                    /*@
+                    req iter |-> ?it &*& 0 <= std::slice::IterMut_len(it) &*& std::slice::IterMut_len(it) <= sz &*& sz <= N &*&
+                        std::slice::IterMut_ptr(it) == P + (sz - std::slice::IterMut_len(it)) &*&
+                        if std::slice::IterMut_len(it) == sz && sz != 0 {
+                            [1/2]P[..N] |-> vs0 &*& [1/2]P[..sz] |-> take(sz, vs0) &*& [1/2](P + sz)[..N - sz] |-> drop(sz, vs0)
+                        } else {
+                            P[..sz - std::slice::IterMut_len(it)] |-> ?_ &*& (std::slice::IterMut_ptr(it))[..std::slice::IterMut_len(it)] |-> ?_ &*&
+                            (P + sz)[..N - sz] |-> ?_
+                        };
+                    ens iter |-> ?_ &*& P[..sz] |-> ?_ &*& (P + sz)[..N - sz] |-> ?_ &*& (P + sz)[..0] |-> ?_;
+                    @*/
+                    /*@
+                    if std::slice::IterMut_len(it) == sz {
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_split(P, sz);
+                    }
+                    @*/
+                    //@ open array(std::slice::IterMut_ptr(it), std::slice::IterMut_len(it), _);
                     let (v, c) = (*a).carrying_mul(other, carry);
                     *a = v;
                     carry = c;
+                    //@ close array(std::slice::IterMut_ptr(it) + 1, 0, nil);
+                    //@ close array(std::slice::IterMut_ptr(it), 1, _);
+                    //@ if std::slice::IterMut_len(it) != sz { array_join(P); }
                 }
+                /*@
+                if sz == 0 {
+                    open array(P, 0, _);
+                    open array(P, 0, _);
+                } else {
+                    open array(P + sz, 0, _);
+                    array_join(P);
+                }
+                @*/
                 if carry > 0 {
+                    //@ array_split(P, sz);
+                    //@ open array(P + sz, N - sz, _);
                     self.base[sz] = carry;
+                    //@ close array(P + sz, N - sz, _);
+                    //@ if sz == 0 { open array(P, 0, _); } else { array_join(P); }
                     sz += 1;
                 }
+                //@ array_to_Array(&(*self).base);
                 self.size = sz;
+                //@ close <Self>.full_borrow_content(t, self)();
+                //@ close_full_borrow(<Self>.full_borrow_content(t, self));
                 self
             }
 

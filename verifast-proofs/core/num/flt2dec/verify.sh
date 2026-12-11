@@ -27,7 +27,7 @@ echo "ok: the nine files of original/num/imp/ are those of library/core/src/num/
 # signature (README.md, "What is assumed").
 TRUST=()
 while IFS= read -r FN; do [ -n "$FN" ] && TRUST+=(-trust_fn "$FN"); done < trusted_fns.txt
-[ "${#TRUST[@]}" = 32 ] || stop "trusted_fns.txt should name 16 functions."
+[ "${#TRUST[@]}" = 30 ] || stop "trusted_fns.txt should name 15 functions."
 
 ARGS="--edition 2024 -C target-feature=-neon -C overflow-checks=off${VFTARGET:+ --target $VFTARGET}"
 
@@ -37,7 +37,7 @@ verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_f
   -wrapping_arithmetic -track_raw_ref_mut -allow_dead_code "${TRUST[@]}" verified/lib.rs > "$OUT" 2>&1 \
   || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof."; }
 grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors."
-grep -q '16 functions NOT VERIFIED (-trust_fn)' "$OUT" || stop "VeriFast did not report the 16 trusted functions."
+grep -q '15 functions NOT VERIFIED (-trust_fn)' "$OUT" || stop "VeriFast did not report the 15 trusted functions."
 
 # -skip_specless_fns skips a function without a contract. So each of the 12 functions of the challenge has to be among
 # the functions that VeriFast says it verifies.

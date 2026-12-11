@@ -1108,7 +1108,7 @@ index a1e9a160..087c20b0 100644
  lem close_points_to_slice_at_lft<T>(p: *[T]);
      req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d6..421a6b8f 100644
+index a5d925d6..f5667fcf 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -26,6 +26,13 @@ mod hint {
@@ -1333,7 +1333,7 @@ index a5d925d6..421a6b8f 100644
          fn wrapping_add(self: u64, other: u64) -> u64;
          //@ req true;
          //@ ens true;
-@@ -146,6 +304,17 @@ mod num {
+@@ -146,6 +304,29 @@ mod num {
          //@ ens true;
          //@ on_unwind_ens false;
          
@@ -1348,10 +1348,22 @@ index a5d925d6..421a6b8f 100644
 +        //@ ens true;
 +        //@ on_unwind_ens false;
 +
++    }
++
++    // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big8x3::mul_small`, the u8 instance of the bignum macro): the u64
++    // `carrying_mul` spec above, word for word, with u8. As there: only that it returns, without touching memory. Nothing is
++    // said about the result. std: `carrying_mul` on u8 widens to u16 and cannot overflow or panic.
++    impl u8 {
++
++        fn carrying_mul(self: u8, rhs: u8, carry: u8) -> (u8, u8);
++        //@ req true;
++        //@ ens true;
++        //@ on_unwind_ens false;
++
      }
  
      /*@
-@@ -174,6 +343,12 @@ mod num {
+@@ -174,6 +355,12 @@ mod num {
          //@ ens if self + other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self + other) };
          //@ on_unwind_ens false;
          
@@ -1364,7 +1376,7 @@ index a5d925d6..421a6b8f 100644
          fn unchecked_mul(self: usize, other: usize) -> usize;
          //@ req self * other <= usize::MAX;
          //@ ens result == self * other;
-@@ -184,11 +359,30 @@ mod num {
+@@ -184,11 +371,30 @@ mod num {
          //@ ens result == wrapping_sub_usize(self, other);
          //@ on_unwind_ens false;
          
@@ -1396,7 +1408,7 @@ index a5d925d6..421a6b8f 100644
      }
      
      impl std::cmp::Ord for usize {
-@@ -202,7 +396,13 @@ mod num {
+@@ -202,7 +408,13 @@ mod num {
          //@ req true;
          //@ ens result == if self < other { other } else { self };
          //@ on_unwind_ens false;
@@ -1411,7 +1423,7 @@ index a5d925d6..421a6b8f 100644
      }
      
      mod niche_types {
-@@ -271,9 +471,32 @@ mod num {
+@@ -271,9 +483,32 @@ mod num {
      lem NonZero_usize_limits(nz: NonZero<usize>);
          req true;
          ens 0 < nz.get() &*& nz.get() <= usize::MAX;
@@ -1445,7 +1457,7 @@ index a5d925d6..421a6b8f 100644
  }
  
  mod marker {
-@@ -286,10 +509,11 @@ mod marker {
+@@ -286,10 +521,11 @@ mod marker {
          req true;
          ens <PhantomData<T>>.own(t, marker);
      
@@ -1459,7 +1471,7 @@ index a5d925d6..421a6b8f 100644
      @*/
      
  }
-@@ -301,14 +525,26 @@ mod intrinsics {
+@@ -301,14 +537,26 @@ mod intrinsics {
      //@ ens result == false; // TODO: Also check the case where `ub_checks()` returns `true`. https://github.com/verifast/verifast/issues/931
      //@ on_unwind_ens false;
  
@@ -1487,7 +1499,7 @@ index a5d925d6..421a6b8f 100644
      //@ on_unwind_ens false;
      
      // atomic_points_to(p, v) is like points_to(p, v) but additionally, it guarantees that place *p is not accessed
-@@ -357,6 +593,168 @@ mod intrinsics {
+@@ -357,6 +605,168 @@ mod intrinsics {
      //@ req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
      //@ ens [f]atomic_points_to(dst, 1, inv_);
      //@ on_unwind_ens false;
@@ -1656,7 +1668,7 @@ index a5d925d6..421a6b8f 100644
      
  }
  
-@@ -383,8 +781,17 @@ mod mem {
+@@ -383,8 +793,17 @@ mod mem {
          req true;
          ens align_of_val(x) == std::mem::align_of::<T>();
      
@@ -1675,7 +1687,7 @@ index a5d925d6..421a6b8f 100644
      lem MAX_SLICE_LEN_def<T>();
          req true;
          ens MAX_SLICE_LEN::<T>() == if std::mem::size_of::<T>() == 0 { usize::MAX } else { isize::MAX / std::mem::size_of::<T>() };
-@@ -416,9 +823,15 @@ mod mem {
+@@ -416,9 +835,15 @@ mod mem {
      //@ ens thread_token(t);
      //@ on_unwind_ens thread_token(t);
      
@@ -1693,7 +1705,7 @@ index a5d925d6..421a6b8f 100644
      //@ on_unwind_ens false;
      
      fn replace<T, 'a>(dest: &'a mut T, src: T) -> T;
-@@ -439,17 +852,18 @@ mod mem {
+@@ -439,17 +864,18 @@ mod mem {
          req true;
          ens MaybeUninit::new_maybe_uninit(v).inner() == v;
      
@@ -1716,7 +1728,7 @@ index a5d925d6..421a6b8f 100644
      
      lem open_MaybeUninit_<T>(self: *MaybeUninit<T>);
          req *self |-?-> ?value;
-@@ -475,6 +889,13 @@ mod mem {
+@@ -475,6 +901,13 @@ mod mem {
          req array_at_lft_(?k, self, ?n, ?elems_);
          ens array_at_lft(k, self as *MaybeUninit<T>, n, map(MaybeUninit::new_maybe_uninit, elems_));
      
@@ -1730,7 +1742,7 @@ index a5d925d6..421a6b8f 100644
      lem_auto(std::mem::size_of::<MaybeUninit<T>>()) size_of_MaybeUninit<T: ?Sized>();
          req true;
          ens std::mem::size_of::<MaybeUninit<T>>() == std::mem::size_of::<T>();
-@@ -483,17 +904,100 @@ mod mem {
+@@ -483,17 +916,100 @@ mod mem {
          req true;
          ens std::mem::align_of::<MaybeUninit<T>>() == std::mem::align_of::<T>();
      
@@ -1834,7 +1846,7 @@ index a5d925d6..421a6b8f 100644
      struct Alignment;
      
      //@ fix Alignment::as_nonzero_usize(align: Alignment) -> std::num::NonZero<usize>;
-@@ -505,6 +1009,11 @@ mod mem {
+@@ -505,6 +1021,11 @@ mod mem {
          req is_power_of_2(align) == true;
          ens Alignment::new(align).as_nonzero_usize().get() == align;
      
@@ -1846,7 +1858,7 @@ index a5d925d6..421a6b8f 100644
      lem Alignment_is_power_of_2(align: Alignment);
          req true;
          ens is_power_of_2(align.as_nonzero_usize().get()) == true;
-@@ -522,7 +1031,14 @@ mod mem {
+@@ -522,7 +1043,14 @@ mod mem {
          //@ req true;
          //@ ens result == Alignment::new(std::mem::align_of::<T>());
          //@ on_unwind_ens false;
@@ -1862,7 +1874,7 @@ index a5d925d6..421a6b8f 100644
      }
      
      mod verifast {
-@@ -543,9 +1059,11 @@ mod mem {
+@@ -543,9 +1071,11 @@ mod mem {
  
  mod ptr {
  
@@ -1874,7 +1886,7 @@ index a5d925d6..421a6b8f 100644
          match offset_opt {
              none => // No overlap
                  [?f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-> _ &*&
-@@ -558,11 +1076,16 @@ mod ptr {
+@@ -558,11 +1088,16 @@ mod ptr {
                      ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
                  } else if offset > 0 {
                      // TODO: Require only read access for the part of `src` that does not overlap with `dst`
@@ -1891,7 +1903,7 @@ index a5d925d6..421a6b8f 100644
                      (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..-offset * std::mem::size_of::<T>()] |-> _ &*&
                      ens ((dst + count) as *u8)[..-offset * std::mem::size_of::<T>()] |-?-> drop((count + offset) * std::mem::size_of::<T>(), bs) &*&
                          (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
-@@ -573,8 +1096,9 @@ mod ptr {
+@@ -573,8 +1108,9 @@ mod ptr {
      //@ on_unwind_ens false;
      //@ terminates;
  
@@ -1902,17 +1914,18 @@ index a5d925d6..421a6b8f 100644
      //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
      //@ on_unwind_ens false;
      //@ terminates;
-@@ -585,24 +1109,65 @@ mod ptr {
+@@ -585,24 +1121,65 @@ mod ptr {
      //@ on_unwind_ens false;
      //@ terminates;
  
+-    fn without_provenance_mut<T>(addr: usize) -> *mut T;
 +    // TRUSTED (Ch18 S3). "Creates a pointer with the given address and no provenance." (As without_provenance_mut.)
 +    fn without_provenance<T>(addr: usize) -> *const T;
 +    //@ req true;
 +    //@ ens result == addr as *T;
 +    //@ on_unwind_ens false;
 +
-     fn without_provenance_mut<T>(addr: usize) -> *mut T;
++    fn without_provenance_mut<T>(addr: usize) -> *mut T;
      //@ req true;
      //@ ens result == addr as *T;
      
@@ -1970,7 +1983,7 @@ index a5d925d6..421a6b8f 100644
      fix NonNull::without_provenance<T>(addr: std::num::NonZero<usize>) -> NonNull<T>;
      
      lem_auto(NonNull::without_provenance::<T>(addr).as_ptr()) NonNull_as_ptr_NonNull_without_provenance<T: ?Sized>(addr: std::num::NonZero<usize>);
-@@ -625,9 +1190,20 @@ mod ptr {
+@@ -625,9 +1202,20 @@ mod ptr {
      fix NonNull::as_non_null_ptr<T>(v: NonNull<[T]>) -> NonNull<T> { NonNull::new(v.as_ptr() as *T) }
      fix NonNull::len<T>(v: NonNull<[T]>) -> usize { v.as_ptr().len() }
      
@@ -1992,7 +2005,7 @@ index a5d925d6..421a6b8f 100644
      
      lem NonNull_Sized_as_ptr<T>(v: NonNull<T>);
          req true;
-@@ -664,20 +1240,107 @@ mod ptr {
+@@ -664,20 +1252,107 @@ mod ptr {
          //@ req true;
          //@ ens result == NonNull::without_provenance(addr);
          //@ on_unwind_ens false;
@@ -2105,7 +2118,7 @@ index a5d925d6..421a6b8f 100644
          //@ on_unwind_ens false;
  
          fn as_ptr(self: NonNull<T>) -> *mut T;
-@@ -770,28 +1433,617 @@ mod ptr {
+@@ -770,28 +1445,644 @@ mod ptr {
          //@ req true;
          //@ ens result == Unique::from_non_null(value) &*& result.as_non_null_ptr() == value;
          //@ on_unwind_ens false;
@@ -2660,6 +2673,33 @@ index a5d925d6..421a6b8f 100644
 +
 +    }
 +
++    // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big64x20::mul_small`): `&mut a[..end]` on an ARRAY.
++    // std: `impl<T, I, const N: usize> IndexMut<I> for [T; N] where [T]: IndexMut<I>` is the slice's indexing of the whole
++    // array (`as_mut_slice`, G97, then the slice form above, G122). So: panics unless `end <= N`; if it returns, the result
++    // starts where the array starts and has length `end`. SOUNDNESS, as for both of those: the elements are asked for
++    // because `self` must be a valid reference when the call starts, and they are given back unchanged, also if the call
++    // panics. The caller gets no more permission than it had: the result is a pointer and a length, nothing else.
++    // Written for the two array types Ch28's bignum macro uses (as the `[u8; 4]` spec below is concrete): a spec's parameter
++    // type cannot be `[T; N]` with a type parameter N ("This type expression is not supported in function spec").
++    impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u64; 20] {
++
++        fn index_mut<'a>(self: &'a mut [u64; 20], index: std::ops::RangeTo<usize>) -> &'a mut [u64];
++        //@ req [?f](self as *u64)[..20] |-> ?vs &*& slice_ptr_valid::<u64>(self as *u64, 20) == true;
++        //@ ens [f](self as *u64)[..20] |-> vs &*& index.end <= 20 &*& result as *u64 == self as *u64 &*& result.len() == index.end;
++        //@ on_unwind_ens [f](self as *u64)[..20] |-> vs;
++
++    }
++
++    // The same for `[u8; 3]` (Ch28's test-only `Big8x3`).
++    impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u8; 3] {
++
++        fn index_mut<'a>(self: &'a mut [u8; 3], index: std::ops::RangeTo<usize>) -> &'a mut [u8];
++        //@ req [?f](self as *u8)[..3] |-> ?vs &*& slice_ptr_valid::<u8>(self as *u8, 3) == true;
++        //@ ens [f](self as *u8)[..3] |-> vs &*& index.end <= 3 &*& result as *u8 == self as *u8 &*& result.len() == index.end;
++        //@ on_unwind_ens [f](self as *u8)[..3] |-> vs;
++
++    }
++
 +    // Range indexing of a `[u8; 4]` (`impl<T, I, const N: usize> Index<I> for [T; N] where [T]: Index<I>`:
 +    // the slice's indexing): panics unless the range is within bounds; if it returns, the result is the subslice.
 +    // TRUSTED. The bytes are asked for and given back as for a slice, above (G338).
@@ -2741,7 +2781,7 @@ index a5d925d6..421a6b8f 100644
  
  }
  
-@@ -799,8 +2051,116 @@ mod str {
+@@ -799,8 +2090,116 @@ mod str {
  
      //@ pred str(str: *str; bytes: list<u8>);
  
@@ -2858,7 +2898,7 @@ index a5d925d6..421a6b8f 100644
      struct Utf8Error;
  
      /*@
-@@ -808,6 +2168,18 @@ mod str {
+@@ -808,6 +2207,18 @@ mod str {
      // The string slice that remains to be iterated over (`Chars::as_str`).
      fix Chars::as_str<'a>(chars: Chars<'a>) -> *str;
  
@@ -2877,7 +2917,7 @@ index a5d925d6..421a6b8f 100644
      // The byte range `[start, end)` that index `i` selects in `str::get_unchecked`. Only defined for
      // `Range<usize>`; for other index types it is unspecified, so their calls cannot be verified.
      fix str_slice_index_range<I>(i: I) -> pair<usize, usize>;
-@@ -855,13 +2227,97 @@ mod str {
+@@ -855,13 +2266,97 @@ mod str {
          @*/
          //@ on_unwind_ens false;
  
@@ -2976,7 +3016,7 @@ index a5d925d6..421a6b8f 100644
      impl<'a> std::iter::Iterator for std::str::Chars<'a> {
  
          // Decodes the first UTF-8 sequence of the remaining bytes, which must be valid UTF-8
-@@ -885,6 +2341,115 @@ mod str {
+@@ -885,6 +2380,115 @@ mod str {
  
      }
  
@@ -3092,7 +3132,7 @@ index a5d925d6..421a6b8f 100644
  }
  
  mod char {
-@@ -893,6 +2458,12 @@ mod char {
+@@ -893,6 +2497,12 @@ mod char {
  
          impl char {
  
@@ -3105,7 +3145,7 @@ index a5d925d6..421a6b8f 100644
              // "Returns the number of bytes this char would need if encoded in UTF-8."
              fn len_utf8(self: char) -> usize;
              //@ req true;
-@@ -909,7 +2480,11 @@ mod char {
+@@ -909,7 +2519,11 @@ mod char {
              ens (dst as *u8)[..char_len_utf8(self)] |-> char_utf8(self) &*&
                  (dst as *u8 + char_len_utf8(self))[..dst.len() - char_len_utf8(self)] |-> drop(char_len_utf8(self), bs0) &*&
                  result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
@@ -3118,7 +3158,7 @@ index a5d925d6..421a6b8f 100644
              @*/
              //@ on_unwind_ens false;
  
-@@ -974,12 +2549,13 @@ mod alloc {
+@@ -974,12 +2588,13 @@ mod alloc {
          req true;
          ens Layout::from_size_align(l.size(), l.align()) == l;
      
@@ -3133,7 +3173,7 @@ index a5d925d6..421a6b8f 100644
              result.align() == layout.align();
      
      lem Layout_repeat_some_size_aligned(layout: Layout, n: usize);
-@@ -1034,6 +2610,16 @@ mod alloc {
+@@ -1034,6 +2649,16 @@ mod alloc {
          //@ ens [f](*self |-> l) &*& result == l.align() &*& is_power_of_2(result) == true;
          //@ on_unwind_ens false;
          
@@ -3150,7 +3190,7 @@ index a5d925d6..421a6b8f 100644
          fn alignment<'a>(self: &'a Layout) -> std::mem::Alignment;
          //@ req [?f](*self |-> ?l);
          //@ ens [f](*self |-> l) &*& result == std::mem::Alignment::new(l.align()) &*& result.as_nonzero_usize().get() == l.align();
-@@ -1045,7 +2631,7 @@ mod alloc {
+@@ -1045,7 +2670,7 @@ mod alloc {
              match result {
                  Result::Ok(r) =>
                      l.repeat(n) == some(pair(r.0, r.1)) &*&
@@ -3159,7 +3199,7 @@ index a5d925d6..421a6b8f 100644
                      l.size() <= r.1 &*&
                      r.1 % l.align() == 0 &*&
                      r.1 - l.size() < l.align() &*&
-@@ -1212,7 +2798,11 @@ mod alloc {
+@@ -1212,7 +2837,11 @@ mod alloc {
      //@ terminates;
      
      fn realloc(buffer: *u8, layout: Layout, new_size: usize) -> *u8;
@@ -3172,7 +3212,7 @@ index a5d925d6..421a6b8f 100644
      /*@
      ens
          if result == 0 {
-@@ -1407,13 +2997,14 @@ mod boxed {
+@@ -1407,13 +3036,14 @@ mod boxed {
          //@ on_unwind_ens thread_token(t);
          
          fn from_raw(x: *T) -> Box<T, std::alloc::Global>;
@@ -3189,7 +3229,7 @@ index a5d925d6..421a6b8f 100644
          //@ on_unwind_ens false;
          
      }
-@@ -1432,16 +3023,20 @@ mod boxed {
+@@ -1432,16 +3062,20 @@ mod boxed {
      
          fn leak<'a>(b: Box<T, A>) -> &'a mut T;
          //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
@@ -3213,7 +3253,7 @@ index a5d925d6..421a6b8f 100644
          @*/
          //@ on_unwind_ens false;
      
-@@ -1519,6 +3114,16 @@ mod option {
+@@ -1519,6 +3153,16 @@ mod option {
          req [?f]Option_Some(l) &*& [f](*Option_Some_0_ptr(l) |-> ?v0);
          ens [f](*l |-> Option::Some(v0));
      
@@ -3230,7 +3270,7 @@ index a5d925d6..421a6b8f 100644
      lem init_ref_Option_None<T>(p: *Option<T>, coef: real);
          req ref_init_perm::<Option<T>>(p, ?x) &*& [?f](*x |-> Option::None) &*& 0 < coef &*& coef < 1;
          ens ref_initialized::<Option<T>>(p) &*& ref_end_token(p, x, coef*f) &*& [(1-coef)*f](*x |-> Option::None) &*& [coef*f](*p |-> Option::None);
-@@ -1550,6 +3155,19 @@ mod option {
+@@ -1550,6 +3194,19 @@ mod option {
          //@ ens [f](*self |-> v) &*& result == (v != Option::None);
          //@ on_unwind_ens false;
          
@@ -3250,7 +3290,7 @@ index a5d925d6..421a6b8f 100644
          fn take<'a>(self: &'a mut Option<T>) -> Option<T>;
          //@ req *self |-> ?v;
          //@ ens *self |-> Option::None &*& result == v;
-@@ -1610,6 +3228,12 @@ mod result {
+@@ -1610,6 +3267,12 @@ mod result {
      }
      
      impl<T, E> Result<T, E> {
@@ -3263,7 +3303,7 @@ index a5d925d6..421a6b8f 100644
      
          fn unwrap(self: Result<T, E>) -> T;
          /*@
-@@ -1621,7 +3245,27 @@ mod result {
+@@ -1621,7 +3284,27 @@ mod result {
          @*/
          //@ ens true;
          //@ on_unwind_ens thread_token(t);
@@ -3292,7 +3332,7 @@ index a5d925d6..421a6b8f 100644
      }
  
      impl<T, E> std::ops::Try for std::result::Result<T, E> {
-@@ -1699,9 +3343,10 @@ mod vec {
+@@ -1699,9 +3382,10 @@ mod vec {
      
      /*@
      
@@ -3304,7 +3344,7 @@ index a5d925d6..421a6b8f 100644
      
      lem Vec_separate_buffer<T, A>(self: Vec<T, A>) -> *T;
          req [?f]Vec::<T, A>(self, ?capacity, ?elems);
-@@ -1811,8 +3456,13 @@ mod io {
+@@ -1811,8 +3495,13 @@ mod io {
  mod sync {
      mod atomic {
  
@@ -3318,7 +3358,7 @@ index a5d925d6..421a6b8f 100644
              SeqCst
          }
  
-@@ -1885,14 +3535,18 @@ mod sync {
+@@ -1885,14 +3574,18 @@ mod sync {
              //@ on_unwind_ens false;
  
              fn from_ptr<'a>(ptr: *mut usize) -> &'a AtomicUsize;
@@ -3339,7 +3379,7 @@ index a5d925d6..421a6b8f 100644
                      Ordering::SeqCst => is_AtomicUsize_fetch_add_ghop(?ghop, self, val, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
                  };
              @*/
-@@ -2017,9 +3671,111 @@ mod iter {
+@@ -2017,9 +3710,111 @@ mod iter {
          //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
          //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
          //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
@@ -3453,7 +3493,7 @@ index a5d925d6..421a6b8f 100644
  }
  
  mod fmt {
-@@ -2075,7 +3831,48 @@ mod convert {
+@@ -2075,7 +3870,48 @@ mod convert {
          fn into(self: Self) -> T;
          //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
          //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);

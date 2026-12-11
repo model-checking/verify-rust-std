@@ -1,7 +1,6 @@
 num::imp::bignum::Big64x20::add
 num::imp::bignum::Big64x20::from_u64
 num::imp::bignum::Big64x20::mul_pow2
-num::imp::bignum::Big64x20::mul_small
 num::imp::diy_float::Fp::normalize_to
 num::imp::flt2dec::decoder::decode
 num::imp::flt2dec::round_up
