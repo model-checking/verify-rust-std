@@ -21,6 +21,21 @@ impl<T> Rev<T> {
         Rev { iter }
     }
 
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_inner(&self) -> &T {
+        &self.iter
+    }
+
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_inv_inner(&self) -> &T {
+        &self.iter
+    }
+
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &T {
+        &self.iter
+    }
+
     /// Consumes the `Rev`, returning the inner iterator.
     ///
     /// # Examples

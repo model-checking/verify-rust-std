@@ -42,6 +42,7 @@ where
     ) -> Result<[I::Item; N], array::IntoIter<I::Item, N>> {
         let mut array: [MaybeUninit<I::Item>; N] = [const { MaybeUninit::uninit() }; N];
         let mut initialized = 0;
+        #[cfg(kani)] let _kani_chunk_scope = super::verify_common::register_chunk_scope::<I::Item, N>(&raw mut initialized, (&raw mut array).cast());
 
         let result = self.iter.try_for_each(|element| {
             let idx = initialized;
@@ -254,40 +255,86 @@ impl<I: TrustedLen> SpecAssumeCount for I {
     }
 }
 
+/// These proofs cover `N >= 1`. The `N == 0` case is tracked in rust-lang/rust#153803.
+/// Verification assumes `I::try_for_each` short-circuits on `ControlFlow::Break`.
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, ChunkModel, LargeElem, Padded, SymbolicSlice,
+        UnboundedChunkSliceIter, ValidFill, chunk_reference,
+    };
 
-    // Harnesses for `next_chunk_dropless` for Filter
-    macro_rules! generate_next_chunk_dropless_harness {
-        ($name:ident, $ty:ty) => {
+    fn check_chunk<T: ValidFill, const N: usize, Source>(
+        iter: UnboundedChunkSliceIter<'_, T, T, N, Source>,
+        model: &ChunkModel<T, N>,
+    ) {
+        let len = iter.remaining();
+        let mut filter = Filter::new(iter, |item: &T| {
+            let keep: bool = kani::any();
+            model.record(if keep { Some(item) } else { None });
+            keep
+        });
+        let result = filter.next_chunk_dropless::<N>();
+        model.check(result, len, filter.iter.remaining());
+    }
+
+    macro_rules! check_filled_chunk {
+        ($name:ident, $ty:ty, $n:literal) => {
             #[kani::proof]
             fn $name() {
-                // Use a fixed-size source so the underlying iterator loop is bounded.
-                let values: [$ty; 4] = kani::any();
-                let source: crate::array::IntoIter<$ty, 4> = values.into_iter();
-
-                // Choose each filtering decision nondeterministically.
-                let mut filter = Filter::new(source, |_: &$ty| kani::any());
-
-                // Exercise both the full-chunk and partial-chunk result paths.
-                let _ = filter.next_chunk_dropless::<4>();
+                let model = ChunkModel::<$ty, $n>::new();
+                // SAFETY: ValidFill supplies a valid repeated-byte representation for this type.
+                let mut input = unsafe { SymbolicSlice::<$ty>::any_filled(<$ty>::FILL_BYTE) };
+                let len = input.as_slice().len();
+                if len != 0 {
+                    let index: usize = kani::any();
+                    kani::assume(index < len);
+                    input.poke(index, kani::any());
+                }
+                check_chunk(UnboundedChunkSliceIter::new(input.as_slice(), &model), &model);
             }
         };
     }
 
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_i8, i8);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_i16, i16);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_i32, i32);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_i64, i64);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_i128, i128);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_u8, u8);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_u16, u16);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_u32, u32);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_u64, u64);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_u128, u128);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_array, [u8; 4]);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_bool, bool);
-    generate_next_chunk_dropless_harness!(harness_next_chunk_dropless_unit, ());
+    check_filled_chunk!(check_filter_next_chunk_u8_n1, u8, 1);
+    check_filled_chunk!(check_filter_next_chunk_u8_n2, u8, 2);
+    check_filled_chunk!(check_filter_next_chunk_u8_n4, u8, 4);
+    check_filled_chunk!(check_filter_next_chunk_u8_n8, u8, 8);
+    check_filled_chunk!(check_filter_next_chunk_unit, (), 4);
+    check_filled_chunk!(check_filter_next_chunk_aligned_zst, AlignedZst, 4);
+    check_filled_chunk!(check_filter_next_chunk_bool, bool, 4);
+    check_filled_chunk!(check_filter_next_chunk_nonzero, NonZero<u8>, 4);
+    check_filled_chunk!(check_filter_next_chunk_array3, [u8; 3], 4);
+    check_filled_chunk!(check_filter_next_chunk_padded, Padded, 4);
+    check_filled_chunk!(check_filter_next_chunk_aligned_word, AlignedWord, 4);
+
+    #[kani::proof]
+    fn check_filter_next_chunk_large() {
+        // SAFETY: Every byte is a valid u8.
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(kani::any()) };
+        let model = ChunkModel::<LargeElem, 1>::new();
+        let iter = UnboundedChunkSliceIter::with_projection(
+            input.as_slice(),
+            &model,
+            LargeElem::from_chunk_byte,
+        );
+        check_chunk(iter, &model);
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_ref() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let model = ChunkModel::<&u8, 4>::new();
+        let iter = UnboundedChunkSliceIter::with_projection(input.as_slice(), &model, chunk_reference);
+        check_chunk(iter, &model);
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_distinct_u8() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let model = ChunkModel::<u8, 4>::new();
+        check_chunk(UnboundedChunkSliceIter::new(input.as_slice(), &model), &model);
+    }
 }

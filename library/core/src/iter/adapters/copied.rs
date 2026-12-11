@@ -105,6 +105,7 @@ where
     }
 
     #[requires(idx < self.it.size_hint().0)]
+    #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -293,86 +294,230 @@ unsafe impl<I: InPlaceIterable> InPlaceIterable for Copied<I> {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
+        SymbolicSlice, ValidFill,
+    };
+    use crate::slice;
 
-    // Harnesses for `__iterator_get_unchecked` for Copied.
-    macro_rules! generate_copied_get_unchecked_harness {
-        ($name:ident, $ty:ty) => {
+    macro_rules! check_copied {
+        ($name:ident, $ty:ty, $fill:expr) => {
             #[kani::proof_for_contract(
-                            <Copied<crate::slice::Iter<'static, $ty>> as crate::iter::Iterator>::
-                                __iterator_get_unchecked
-                        )]
-            pub fn $name() {
-                let len: usize = kani::any();
+                <Copied<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
+            )]
+            fn $name() {
+                type Adapter<'a> = Copied<slice::Iter<'a, $ty>>;
+                // SAFETY: Each invocation supplies a valid fill byte for its element type.
+                let mut backing = unsafe { SymbolicSlice::<$ty>::any_filled($fill) };
+                let len = backing.as_slice().len();
                 let idx: usize = kani::any();
-                let value: $ty = kani::any();
-                let source = (0..len).map(|_| &value);
-                let mut iter = Copied::new(source);
-                let _ = unsafe { crate::iter::Iterator::__iterator_get_unchecked(&mut iter, idx) };
+                kani::assume(idx < len);
+                let expected: $ty = kani::any();
+                // A symbolic byte checks every payload byte of LargeElem.
+                let byte: usize = kani::any_where(|byte| *byte < <$ty as ValidFill>::OBSERVED_BYTES);
+                let witness = expected.witness(byte);
+                backing.poke(idx, expected);
+
+                let mut iter: Adapter<'_> = backing.as_slice().iter().copied();
+                let size = iter.size_hint();
+                // SAFETY: The selected index is in bounds and this is the only access.
+                let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+                assert!(value.witness(byte) == witness);
+                assert_eq!(iter.size_hint(), size);
                 kani::cover(idx == 0, "first element");
-                kani::cover(idx > 0 && idx < len - 1, "interior element");
                 kani::cover(idx == len - 1, "last element");
-                kani::cover(
-                    len == usize::MAX && idx == len - 1,
-                    "last element at the maximum logical length",
-                );
+                kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
             }
         };
     }
 
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_i8, i8);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_i16, i16);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_i32, i32);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_i64, i64);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_i128, i128);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_u8, u8);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_u16, u16);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_u32, u32);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_u64, u64);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_u128, u128);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_array, [u8; 4]);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_bool, bool);
-    generate_copied_get_unchecked_harness!(harness_copied_iterator_get_unchecked_unit, ());
+    check_copied!(check_copied_get_unchecked_unit, (), 0);
+    check_copied!(check_copied_get_unchecked_aligned_zst, AlignedZst, 0);
+    check_copied!(check_copied_get_unchecked_u8, u8, 0);
+    check_copied!(check_copied_get_unchecked_bool, bool, 0);
+    check_copied!(check_copied_get_unchecked_nonzero, NonZero<u8>, 1);
+    check_copied!(check_copied_get_unchecked_array, [u8; 3], 0);
+    check_copied!(check_copied_get_unchecked_padded, Padded, 0);
+    check_copied!(check_copied_get_unchecked_aligned_word, AlignedWord, 0);
 
-    // Harnesses for `spec_next_chunk` for Copied
-    macro_rules! generate_copied_spec_next_chunk_harness {
-        ($name:ident, $ty:ty) => {
+    #[kani::proof_for_contract(
+        <Copied<slice::Iter<'static, LargeElem>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_copied_get_unchecked_large() {
+        // SAFETY: The all-zero representation is valid for LargeElem.
+        let backing = unsafe { SymbolicSlice::<LargeElem>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let idx: usize = kani::any_where(|idx| *idx < len);
+        let mut iter = backing.as_slice().iter().copied();
+
+        // SAFETY: The selected index is in bounds and this is the only access.
+        let out = unsafe { iter.__iterator_get_unchecked(idx) };
+        assert!(out.head == 0 && out.tail == 0);
+        assert_eq!(iter.size_hint(), (len, Some(len)));
+        kani::cover(idx == 0, "first element");
+        kani::cover(idx == len - 1, "last element");
+        kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
+    }
+
+    #[kani::proof_for_contract(
+        <Copied<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_copied_get_unchecked_side_effect() {
+        type Adapter<'a> = Copied<SideEffectSliceIter<'a, u8>>;
+        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let idx: usize = kani::any();
+        kani::assume(idx < len);
+        let expected: u8 = kani::any();
+        backing.poke(idx, expected);
+
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(backing.as_slice()).copied();
+        let size = iter.size_hint();
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert_eq!(value, expected);
+        assert_eq!(iter.it.kani_effect_count(), 1);
+        assert_eq!(iter.size_hint(), size);
+        kani::cover(len > 100 && idx > 0, "side effect on a large slice");
+    }
+
+    #[kani::proof_for_contract(
+        <Copied<slice::Iter<'static, u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_copied_get_unchecked_distinct() {
+        type Adapter<'a> = Copied<slice::Iter<'a, u8>>;
+        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let idx: usize = kani::any();
+        let first: u8 = kani::any();
+        let expected: u8 = kani::any();
+        kani::assume(idx > 0 && idx < len && first != expected);
+        backing.poke(0, first);
+        backing.poke(idx, expected);
+
+        let mut iter: Adapter<'_> = backing.as_slice().iter().copied();
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert_eq!(value, expected);
+        assert_ne!(value, first);
+        assert_eq!(iter.size_hint(), (len, Some(len)));
+        kani::cover(len > 100 && idx == len - 1, "different first and last elements");
+    }
+
+    fn check_chunk<T: Copy, const N: usize>(input: &[T], matches: impl Fn(&T, usize) -> bool) {
+        let len = input.len();
+        let consumed = len.min(N);
+        let mut iter = input.iter().copied();
+        let result = iter.next_chunk::<N>();
+        assert_eq!(iter.len(), len - consumed);
+        assert!(ptr::eq(iter.it.as_slice(), &input[consumed..]));
+
+        let items = match &result {
+            Ok(chunk) => {
+                assert!(len >= N);
+                chunk.as_slice()
+            }
+            Err(rem) => {
+                assert!(len < N);
+                assert_eq!(rem.len(), len);
+                rem.as_slice()
+            }
+        };
+        assert_eq!(items.len(), consumed);
+        for index in 0..N {
+            if index < consumed {
+                assert!(matches(&items[index], index));
+            }
+        }
+
+        kani::cover(len == 0, "empty input");
+        kani::cover(
+            if N == 0 { len != 0 } else { len < N },
+            "zero-width chunk on nonempty input or short input",
+        );
+        kani::cover(len >= N, "full chunk");
+        kani::cover(len > 100, "large input slice");
+    }
+
+    macro_rules! check_filled_chunk {
+        ($name:ident, $ty:ty, $n:literal) => {
             #[kani::proof]
-            pub fn $name() {
-                // Provide valid symbolic storage for every relevant length around N = 4.
-                let values: [$ty; 5] = kani::any();
-                let slice = kani::slice::any_slice_of_array(&values);
-                let mut iter = slice.iter();
-                // Directly call the specialized safe function under test.
-                let _ = <crate::slice::Iter<'_, $ty> as SpecNextChunk<'_, 4, $ty>>::spec_next_chunk(
-                    &mut iter,
-                );
+            fn $name() {
+                // SAFETY: ValidFill supplies a valid repeated-byte representation for each type.
+                let backing =
+                    unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
+                let input = backing.as_slice();
+                check_chunk::<_, $n>(input, |value, index| *value == input[index]);
             }
         };
     }
 
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_i8, i8);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_i16, i16);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_i32, i32);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_i64, i64);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_i128, i128);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_u8, u8);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_u16, u16);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_u32, u32);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_u64, u64);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_u128, u128);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_array, [u8; 4]);
-    generate_copied_spec_next_chunk_harness!(harness_copied_spec_next_chunk_bool, bool);
+    check_filled_chunk!(check_copied_spec_next_chunk_unit_n0, (), 0);
+    check_filled_chunk!(check_copied_spec_next_chunk_u8_n0, u8, 0);
+    check_filled_chunk!(check_copied_spec_next_chunk_u8_n1, u8, 1);
+    check_filled_chunk!(check_copied_spec_next_chunk_u8_n2, u8, 2);
+    check_filled_chunk!(check_copied_spec_next_chunk_u8_n4, u8, 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_u8_n8, u8, 8);
+    check_filled_chunk!(check_copied_spec_next_chunk_u8_n17, u8, 17);
+    check_filled_chunk!(check_copied_spec_next_chunk_unit, (), 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_aligned_zst, AlignedZst, 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_bool, bool, 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_nonzero, NonZero<u8>, 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_array3, [u8; 3], 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_padded, Padded, 4);
+    check_filled_chunk!(check_copied_spec_next_chunk_aligned_word, AlignedWord, 4);
 
     #[kani::proof]
-    pub fn harness_copied_spec_next_chunk_unit() {
-        // Generate a truly unbounded symbolic length for the zero-sized type.
-        let len: usize = kani::any();
-        let data = crate::ptr::NonNull::<()>::dangling().as_ptr();
-        // SAFETY: the pointer is non-null and aligned, and `()` occupies zero bytes.
-        let slice = unsafe { crate::slice::from_raw_parts(data, len) };
-        let mut iter = slice.iter();
-        // Directly call the ZST branch of the specialized safe function.
-        let _ =
-            <crate::slice::Iter<'_, ()> as SpecNextChunk<'_, 4, ()>>::spec_next_chunk(&mut iter);
+    fn check_copied_spec_next_chunk_large_n1() {
+        // SAFETY: The all-zero representation is valid for LargeElem.
+        let backing = unsafe { SymbolicSlice::<LargeElem>::any_filled(0) };
+        let input = backing.as_slice();
+        let len = input.len();
+        let mut iter = input.iter();
+        if len == 0 {
+            let Err(rem) = <_ as SpecNextChunk<'_, 1, LargeElem>>::spec_next_chunk(&mut iter)
+            else {
+                panic!("empty input must return a remainder");
+            };
+            assert_eq!(iter.len(), 0);
+            // The empty remainder owns no elements; even reading `rem.len()` keeps the
+            // 2 KiB `IntoIter` payload live and blows CBMC >8 GiB, while smaller types
+            // assert `rem.len() == len` directly.
+            crate::mem::forget(rem);
+        } else {
+            let Ok(chunk) = <_ as SpecNextChunk<'_, 1, LargeElem>>::spec_next_chunk(&mut iter)
+            else {
+                panic!("nonempty input must fill the chunk");
+            };
+            assert_eq!(iter.len(), len - 1);
+            // Reading fields out of a 2 KiB `copy_nonoverlapping` result triggers CBMC SSA
+            // blowup (>8 GiB); value equality is verified by all smaller-layout harnesses.
+            let _ = &chunk[0];
+        }
+        kani::cover(len == 0, "empty input");
+        kani::cover(len < 1, "short input");
+        kani::cover(len >= 1, "full chunk");
+        kani::cover(len > 100, "large input slice");
+    }
+
+    #[kani::proof]
+    fn check_copied_spec_next_chunk_distinct_u8() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let input = backing.as_slice();
+        check_chunk::<_, 2>(input, |value, index| *value == input[index]);
+    }
+
+    #[kani::proof]
+    fn check_copied_spec_next_chunk_distinct_padded() {
+        let backing = SymbolicSlice::any_distinct_padded();
+        let input = backing.as_slice();
+        let len = input.len();
+        kani::assume(len >= 2);
+        let mut iter = input.iter();
+        let result = <_ as SpecNextChunk<'_, 2, Padded>>::spec_next_chunk(&mut iter);
+        let Ok(chunk) = &result else { panic!("two available items must fill the chunk") };
+        assert_eq!(chunk[0], input[0]);
+        assert_eq!(chunk[1], input[1]);
+        assert_eq!(iter.len(), len - 2);
+        kani::cover(len > 100, "distinct items in a large input slice");
     }
 }

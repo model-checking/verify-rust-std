@@ -1,3 +1,5 @@
+#[cfg(kani)]
+use super::verify_common::{KaniFoldProgress, KaniIndexedLoop};
 use crate::array;
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedRandomAccessNoCoerce};
@@ -226,15 +228,18 @@ where
         let inner_len = self.iter.size();
         let mut i = 0;
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
-        #[cfg_attr(
-            kani,
-            kani::loop_invariant(
-                N != 0
-                    && self.iter.size() == inner_len
-                    && i <= inner_len
-                    && i % N == 0
-            )
-        )]
+        #[safety::loop_invariant({
+            let entry = on_entry(self.iter.kani_indexed_token());
+            N != 0
+                && inner_len == entry.remaining
+                && i <= inner_len
+                && i % N == 0
+                && self.iter.kani_indexed_valid(entry, i)
+                && accum.kani_fold_progress(i / N)
+        })]
+        #[cfg_attr(kani, kani::loop_modifies(
+            &raw mut i, &raw mut accum, self.iter.kani_indexed_effects(),
+        ))]
         while inner_len - i >= N {
             let chunk = crate::array::from_fn(|local| {
                 // SAFETY: The method consumes the iterator and the loop condition ensures that
@@ -284,75 +289,311 @@ unsafe impl<I: InPlaceIterable + Iterator, const N: usize> InPlaceIterable for A
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::verify_common::{Padded, SymbolicSlice};
+    use crate::ptr;
 
-    // Harnesses for `next_back_remainder` for ArrayChunks
-    macro_rules! generate_next_back_remainder_harness {
-        ($name:ident, $ty:ty) => {
+    fn verify_remainder_refs<T, const N: usize>(remainder: &[&T], input: &[T], rem: usize) {
+        assert_eq!(remainder.len(), rem);
+        // Upstream `slice::revswap` abstracts slice contents with `loop_invariant(i <= n)`
+        // when `rem >= 2`; exact element identity for `rem < N` is checked directly before
+        // `reverse()` in `write_quota` and `write_rev_range`.
+        if rem <= 1 {
+            for k in 0..N {
+                if k < rem {
+                    assert!(ptr::eq(remainder[k], &input[input.len() - rem + k]));
+                }
+            }
+        }
+    }
+
+    fn verify_next_back_remainder<T, const N: usize>(input: &[T]) {
+        let mut chunks = ArrayChunks::<_, N>::new(input.iter());
+        let rem = input.len() % N;
+        kani::cover(input.len() > 100, "long source slice");
+        kani::cover(rem == 0, "exact number of chunks");
+
+        chunks.next_back_remainder();
+        assert_eq!(chunks.iter.len(), input.len() - rem);
+        verify_remainder_refs::<_, N>(chunks.remainder.as_ref().unwrap().as_slice(), input, rem);
+        chunks.next_back_remainder();
+        assert_eq!(chunks.iter.len(), input.len() - rem);
+        verify_remainder_refs::<_, N>(chunks.remainder.as_ref().unwrap().as_slice(), input, rem);
+    }
+
+    macro_rules! check_remainder {
+        ($name:ident, $ty:ty, $n:literal) => {
             #[kani::proof]
-            #[kani::unwind(5)]
-            // The input length remains unbounded. Kani cannot automatically infer that
-            // `array::write` iterates at most `end % 4 <= 3` times, so `unwind(5)`
-            // bounds loop expansion, not input length; unwinding assertions ensure completeness.
-            pub fn $name() {
-                // Generate an unbounded symbolic length and payload.
-                let end: usize = kani::any();
-                let value: $ty = kani::any();
-                // Construct a valid unbounded exact-size, double-ended iterator.
-                let source = (0..end).map(move |position| (position, value));
-                // The safe constructor establishes N != 0.
-                let mut chunks = ArrayChunks::<_, 4>::new(source);
-                // Exercise the main path, including unwrap_err_unchecked.
-                chunks.next_back_remainder();
-                // Exercise the existing-remainder early-return path.
-                chunks.next_back_remainder();
+            fn $name() {
+                let input = unsafe { SymbolicSlice::<$ty>::any_filled(0) };
+                let slice = input.as_slice();
+                kani::cover(slice.len() % $n > 0, "non-empty remainder");
+                verify_next_back_remainder::<_, $n>(slice);
             }
         };
     }
 
-    generate_next_back_remainder_harness!(harness_next_back_remainder_i8, i8);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_i16, i16);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_i32, i32);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_i64, i64);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_i128, i128);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_u8, u8);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_u16, u16);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_u32, u32);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_u64, u64);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_u128, u128);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_array, [u8; 4]);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_bool, bool);
-    generate_next_back_remainder_harness!(harness_next_back_remainder_unit, ());
-
-    // Harnesses for `fold` for ArrayChunks
-    macro_rules! generate_array_chunks_fold_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            pub fn $name() {
-                // Generate an unbounded symbolic length, payload, and accumulator.
-                let end: usize = kani::any();
-                let value: $ty = kani::any();
-                let init: $ty = kani::any();
-                // Map preserves random access while attaching the symbolic payload.
-                let source = (0..end).map(move |position| (position, value));
-                // The safe constructor establishes the N != 0 invariant.
-                let chunks = ArrayChunks::<_, 4>::new(source);
-                // Directly call the specialized safe function under test.
-                let _ = SpecFold::fold(chunks, init, |accum, _chunk| accum);
-            }
-        };
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_u8_n1() {
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        verify_next_back_remainder::<_, 1>(input.as_slice());
     }
 
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_i8, i8);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_i16, i16);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_i32, i32);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_i64, i64);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_i128, i128);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_u8, u8);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_u16, u16);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_u32, u32);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_u64, u64);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_u128, u128);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_array, [u8; 4]);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_bool, bool);
-    generate_array_chunks_fold_harness!(harness_array_chunks_fold_unit, ());
+    check_remainder!(check_array_chunks_next_back_remainder_u8_n2, u8, 2);
+    check_remainder!(check_array_chunks_next_back_remainder_u8_n4, u8, 4);
+    check_remainder!(check_array_chunks_next_back_remainder_zst, (), 4);
+    check_remainder!(check_array_chunks_next_back_remainder_padded, Padded, 4);
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_array_chunks_next_back_remainder_zero_chunk() {
+        let _ = ArrayChunks::<_, 0>::new(crate::iter::empty::<()>());
+        kani::assert(false, "expected the constructor to reject a zero chunk size");
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_write_quota() {
+        const N: usize = 4;
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let slice = input.as_slice();
+        let quota: usize = kani::any();
+        kani::assume(quota > N);
+        kani::cover(slice.len() > 100 && quota > slice.len(), "quota exceeds both limits");
+        kani::cover(slice.len() < N, "source runs out before the chunk fills");
+        let mut iter = slice.iter();
+        let mut source = iter.by_ref().rev().take(quota);
+        let chunk = source.next_chunk::<N>();
+        assert_eq!(chunk.is_ok(), slice.len() >= N);
+        let prefix: &[_] = match &chunk {
+            Ok(chunk) => chunk,
+            Err(prefix) => prefix.as_slice(),
+        };
+        assert_eq!(prefix.len(), slice.len().min(N));
+        for k in 0..N {
+            if k < prefix.len() {
+                assert!(ptr::eq(prefix[k], &slice[slice.len() - 1 - k]));
+            }
+        }
+        assert_eq!(source.len(), quota.min(slice.len()) - slice.len().min(N));
+        assert_eq!(iter.len(), slice.len().saturating_sub(N));
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_write_range() {
+        let mut source = kani::any::<usize>()..kani::any::<usize>();
+        let start = source.start;
+        let len = source.len();
+        kani::cover(len > 100, "long range source");
+        kani::cover(len < 2, "range source has a partial chunk");
+        let chunk = crate::array::iter_next_chunk::<_, 2>(&mut source);
+        assert_eq!(chunk.is_ok(), len >= 2);
+        let prefix: &[_] = match &chunk {
+            Ok(chunk) => chunk,
+            Err(prefix) => prefix.as_slice(),
+        };
+        assert_eq!(prefix.len(), len.min(2));
+        for k in 0..2 {
+            if k < prefix.len() {
+                assert_eq!(prefix[k], start + k);
+            }
+        }
+        assert_eq!(source.len(), len.saturating_sub(2));
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_write_slice() {
+        let input = unsafe { SymbolicSlice::<Padded>::any_filled(0) };
+        let slice = input.as_slice();
+        let mut source = slice.iter();
+        let len = source.len();
+        kani::cover(len > 100, "long forward source");
+        kani::cover(len < 2, "forward source has a partial chunk");
+        let chunk = crate::array::iter_next_chunk::<_, 2>(&mut source);
+        assert_eq!(chunk.is_ok(), len >= 2);
+        let prefix: &[_] = match &chunk {
+            Ok(chunk) => chunk,
+            Err(prefix) => prefix.as_slice(),
+        };
+        assert_eq!(prefix.len(), len.min(2));
+        for k in 0..2 {
+            if k < prefix.len() {
+                assert!(ptr::eq(prefix[k], &slice[k]));
+            }
+        }
+        assert_eq!(source.len(), len.saturating_sub(2));
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_range() {
+        const N: usize = 4;
+        let (start, end) = (kani::any::<usize>(), kani::any::<usize>());
+        let len = end.saturating_sub(start);
+        let rem = len % N;
+        let mut chunks = (start..end).array_chunks::<N>();
+        chunks.next_back_remainder();
+
+        assert_eq!(chunks.iter.start, start);
+        assert_eq!(chunks.iter.end, end - rem);
+        let remainder = chunks.remainder.as_ref().unwrap().as_slice();
+        assert_eq!(remainder.len(), rem);
+        // `slice::revswap` abstracts contents for `rem >= 2`; exact reversed elements for
+        // `rem < 4` are verified directly before `reverse()` in `write_rev_range`.
+        if rem == 1 {
+            assert_eq!(remainder[0], end - 1);
+        }
+        kani::cover(rem == 0, "exact range chunks");
+        kani::cover(len > 100 && rem == 3, "long range with three leftover elements");
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_write_rev_range() {
+        const N: usize = 4;
+        let (start, end) = (kani::any::<usize>(), kani::any::<usize>());
+        let len = end.saturating_sub(start);
+        let rem = len % N;
+        let mut iter = start..end;
+        let Err(remainder) = iter.by_ref().rev().take(rem).next_chunk::<N>() else {
+            panic!("remainder length is strictly below N");
+        };
+        assert_eq!(iter.start, start);
+        assert_eq!(iter.end, end - rem);
+        let prefix = remainder.as_slice();
+        assert_eq!(prefix.len(), rem);
+        for k in 0..N {
+            if k < rem {
+                assert_eq!(prefix[k], end - 1 - k);
+            }
+        }
+        kani::cover(rem == 0, "empty reversed range remainder");
+        kani::cover(len > 100 && rem == 3, "three reversed range elements");
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_erased() {
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let slice = input.as_slice();
+        kani::cover(slice.len() > 100, "erased source fills the chunk");
+        kani::cover(slice.len() == 1, "erased source returns a partial chunk");
+        let mut iter = slice.iter();
+        let mut source = crate::iter::from_fn(|| iter.next());
+        match source.next_chunk::<2>() {
+            Ok([first, second]) => {
+                assert!(ptr::eq(first, &slice[0]));
+                assert!(ptr::eq(second, &slice[1]));
+            }
+            Err(prefix) => {
+                assert_eq!(prefix.len(), slice.len());
+                if let Some(first) = prefix.as_slice().first() {
+                    assert!(ptr::eq(*first, &slice[0]));
+                }
+            }
+        }
+        assert_eq!(iter.len(), slice.len().saturating_sub(2));
+    }
+
+    mod fold {
+        use super::*;
+        use crate::iter::verify_common::{
+            AlignedWord, AlignedZst, FoldCount, LargeElem, SideEffectSliceIter, TrackedDrop,
+            ValidFill,
+        };
+
+        fn verify_fold<I: Iterator + TrustedRandomAccessNoCoerce, const N: usize>(
+            source: I,
+            len: usize,
+            check: impl Fn(usize, [I::Item; N]),
+        ) {
+            kani::cover(len == 0, "empty input");
+            kani::cover(len >= N && len % N == 0, "one or more complete chunks");
+            kani::cover(len < N && (N == 1 || len > 0), "input shorter than one chunk");
+            kani::cover(len > 100 && (N == 1 || len % N != 0), "long input with its remainder");
+            let count = Iterator::fold(
+                ArrayChunks::<_, N>::new(source),
+                FoldCount(0),
+                |count, chunk| {
+                    assert!(count.0 < len / N);
+                    check(count.0 * N, chunk);
+                    FoldCount(count.0 + 1)
+                },
+            );
+            assert_eq!(count.0, len / N);
+        }
+
+        fn verify_refs<'a, T: 'a, I, const N: usize>(
+            source: I,
+            input: &'a [T],
+        ) where
+            I: Iterator<Item = &'a T> + TrustedRandomAccessNoCoerce,
+        {
+            verify_fold::<_, N>(source, input.len(), |start, chunk| {
+                for offset in 0..N {
+                    assert!(ptr::eq(chunk[offset], &input[start + offset]));
+                }
+            });
+        }
+
+        macro_rules! check_fold {
+            ($name:ident, $ty:ty, $n:literal) => {
+                #[kani::proof]
+                fn $name() {
+                    // SAFETY: ValidFill supplies a valid representation for the element type.
+                    let input =
+                        unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
+                    let slice = input.as_slice();
+                    verify_refs::<_, _, $n>(slice.iter(), slice);
+                }
+            };
+        }
+
+        check_fold!(check_array_chunks_fold_unit, (), 1);
+        check_fold!(check_array_chunks_fold_aligned_zst, AlignedZst, 4);
+        check_fold!(check_array_chunks_fold_u8, u8, 8);
+        check_fold!(check_array_chunks_fold_bool, bool, 2);
+        check_fold!(check_array_chunks_fold_nonzero, NonZero<u8>, 3);
+        check_fold!(check_array_chunks_fold_array3, [u8; 3], 3);
+        check_fold!(check_array_chunks_fold_padded, Padded, 4);
+        check_fold!(check_array_chunks_fold_aligned_word, AlignedWord, 2);
+        check_fold!(check_array_chunks_fold_large, LargeElem, 1);
+        check_fold!(check_array_chunks_fold_drop, TrackedDrop, 4);
+
+        #[kani::proof]
+        fn check_array_chunks_fold_side_effect() {
+            // SAFETY: Every u8 representation is valid.
+            let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+            let slice = input.as_slice();
+            verify_refs::<_, _, 2>(SideEffectSliceIter::new(slice), slice);
+        }
+
+        #[kani::proof]
+        fn check_array_chunks_fold_cloned_drop() {
+            // SAFETY: One is a valid nonzero byte.
+            let input = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
+            let slice = input.as_slice();
+            verify_fold::<_, 2>(slice.iter().cloned(), slice.len(), |i, [first, second]| {
+                assert_eq!(first, slice[i]);
+                assert_eq!(second, slice[i + 1]);
+                drop(first);
+                drop(second);
+            });
+        }
+
+        #[kani::proof]
+        fn check_array_chunks_fold_distinct_u8() {
+            let input = SymbolicSlice::any_distinct_u8();
+            let slice = input.as_slice();
+            verify_fold::<_, 2>(slice.iter(), slice.len(), |i, [first, second]| {
+                assert_eq!(*first, slice[i]);
+                assert_eq!(*second, slice[i + 1]);
+            });
+        }
+
+        #[kani::proof]
+        fn check_array_chunks_fold_range_map() {
+            let (start, end) = (kani::any::<usize>(), kani::any::<usize>());
+            let source = (start..end).map(crate::convert::identity as fn(usize) -> usize);
+            verify_fold::<_, 2>(source, end.saturating_sub(start), |i, [first, second]| {
+                assert_eq!(first, start + i);
+                assert_eq!(second, start + i + 1);
+            });
+        }
+    }
 }

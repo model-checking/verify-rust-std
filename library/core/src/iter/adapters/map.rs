@@ -76,6 +76,12 @@ impl<I, F> Map<I, F> {
     pub(crate) fn into_inner(self) -> I {
         self.iter
     }
+
+    #[cfg(kani)]
+    #[rustc_force_inline]
+    pub(super) fn kani_inner(&self) -> &I {
+        &self.iter
+    }
 }
 
 #[stable(feature = "core_impl_debug", since = "1.9.0")]
@@ -241,50 +247,146 @@ unsafe impl<I: InPlaceIterable, F> InPlaceIterable for Map<I, F> {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
+        SymbolicSlice, TrackedDrop, TrackedDropNoNiche, ValidFill,
+    };
+    use crate::slice;
 
-    // Harnesses for `__iterator_get_unchecked` for Map.
-    macro_rules! generate_map_get_unchecked_harness {
-        ($name:ident, $ty:ty) => {
+    type MapFn<T> = for<'a> fn(&'a T) -> T;
+
+    struct CountCalls<T> {
+        calls: usize,
+        project: MapFn<T>,
+    }
+
+    impl<T> CountCalls<T> {
+        fn new(project: MapFn<T>) -> Self {
+            Self { calls: 0, project }
+        }
+    }
+
+    impl<'a, T> FnOnce<(&'a T,)> for CountCalls<T> {
+        type Output = T;
+
+        extern "rust-call" fn call_once(mut self, args: (&'a T,)) -> T {
+            self.call_mut(args)
+        }
+    }
+
+    impl<'a, T> FnMut<(&'a T,)> for CountCalls<T> {
+        extern "rust-call" fn call_mut(&mut self, (value,): (&'a T,)) -> T {
+            self.calls += 1;
+            (self.project)(value)
+        }
+    }
+
+    macro_rules! check_map {
+        ($name:ident, $ty:ty, $fill:expr) => {
             #[kani::proof_for_contract(
-                                        <Map<
-                                            crate::ops::Range<usize>,
-                                            fn(usize) -> ($ty, usize, usize),
-                                        > as crate::iter::Iterator>::__iterator_get_unchecked
-                                    )]
-            pub fn $name() {
-                let len: usize = kani::any();
+                <Map<slice::Iter<'static, $ty>, CountCalls<$ty>> as Iterator>::__iterator_get_unchecked
+            )]
+            fn $name() {
+                type Adapter<'a> = Map<slice::Iter<'a, $ty>, CountCalls<$ty>>;
+                // SAFETY: Each invocation supplies a valid fill byte for its element type.
+                let mut backing = unsafe { SymbolicSlice::<$ty>::any_filled($fill) };
+                let len = backing.as_slice().len();
                 let idx: usize = kani::any();
-                let value: $ty = kani::any();
-                let initial_calls: usize = kani::any();
-                let mut calls = initial_calls;
-                let mut iter = Map::new(0..len, move |position| {
-                    calls = calls.wrapping_add(1);
-                    (value, position, calls)
-                });
-                let _ = unsafe { crate::iter::Iterator::__iterator_get_unchecked(&mut iter, idx) };
+                kani::assume(idx < len);
+                let expected: $ty = kani::any();
+                // A symbolic byte checks every payload byte of LargeElem.
+                let byte: usize = kani::any_where(|byte| *byte < <$ty as ValidFill>::OBSERVED_BYTES);
+                let witness = expected.witness(byte);
+                backing.poke(idx, expected);
+
+                let mut iter: Adapter<'_> =
+                    backing.as_slice().iter().map(CountCalls::new(<$ty>::clone));
+                let size = iter.size_hint();
+                // SAFETY: The selected index is in bounds and this is the only access.
+                let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+                assert!(value.witness(byte) == witness);
+                assert_eq!(iter.f.calls, 1);
+                assert_eq!(iter.size_hint(), size);
                 kani::cover(idx == 0, "first element");
-                kani::cover(idx > 0 && idx < len - 1, "interior element");
                 kani::cover(idx == len - 1, "last element");
-                kani::cover(initial_calls == usize::MAX, "wrapping closure state");
-                kani::cover(
-                    len == usize::MAX && idx == len - 1,
-                    "last element at the maximum logical length",
-                );
+                kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
             }
         };
     }
 
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_i8, i8);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_i16, i16);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_i32, i32);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_i64, i64);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_i128, i128);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_u8, u8);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_u16, u16);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_u32, u32);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_u64, u64);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_u128, u128);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_array, [u8; 4]);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_bool, bool);
-    generate_map_get_unchecked_harness!(harness_map_get_unchecked_unit, ());
+    check_map!(check_map_get_unchecked_unit, (), 0);
+    check_map!(check_map_get_unchecked_aligned_zst, AlignedZst, 0);
+    check_map!(check_map_get_unchecked_u8, u8, 0);
+    check_map!(check_map_get_unchecked_bool, bool, 0);
+    check_map!(check_map_get_unchecked_nonzero, NonZero<u8>, 1);
+    check_map!(check_map_get_unchecked_array, [u8; 3], 0);
+    check_map!(check_map_get_unchecked_padded, Padded, 0);
+    check_map!(check_map_get_unchecked_aligned_word, AlignedWord, 0);
+    check_map!(check_map_get_unchecked_tracked_drop, TrackedDrop, 1);
+    check_map!(check_map_get_unchecked_drop_no_niche, TrackedDropNoNiche, 0);
+
+    #[kani::proof_for_contract(
+        <Map<slice::Iter<'static, LargeElem>, CountCalls<LargeElem>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_map_get_unchecked_large() {
+        // SAFETY: The all-zero representation is valid for LargeElem.
+        let backing = unsafe { SymbolicSlice::<LargeElem>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let idx: usize = kani::any_where(|idx| *idx < len);
+        let mut iter = backing.as_slice().iter().map(CountCalls::new(LargeElem::clone));
+
+        // SAFETY: The selected index is in bounds and this is the only access.
+        let out = unsafe { iter.__iterator_get_unchecked(idx) };
+        assert!(out.head == 0 && out.tail == 0);
+        assert_eq!(iter.f.calls, 1);
+        assert_eq!(iter.size_hint(), (len, Some(len)));
+        kani::cover(idx == 0, "first element");
+        kani::cover(idx == len - 1, "last element");
+        kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
+    }
+
+    // Spell out MapFn<u8> in this path because Kani resolves the attribute itself.
+    #[kani::proof_for_contract(
+        <Map<slice::Iter<'static, u8>, for<'a> fn(&'a u8) -> u8> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_map_get_unchecked_fn_pointer() {
+        type Adapter<'a> = Map<slice::Iter<'a, u8>, MapFn<u8>>;
+        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let idx: usize = kani::any();
+        kani::assume(idx < len);
+        let expected: u8 = kani::any();
+        backing.poke(idx, expected);
+
+        let project: MapFn<u8> = |value| !*value;
+        let mut iter: Adapter<'_> = backing.as_slice().iter().map(project);
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert_eq!(value, !expected);
+        assert_eq!(iter.size_hint(), (len, Some(len)));
+        kani::cover(len > 100 && idx == len - 1, "function pointer on a large slice");
+    }
+
+    #[kani::proof_for_contract(
+        <Map<SideEffectSliceIter<'static, u8>, CountCalls<u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_map_get_unchecked_side_effect() {
+        type Adapter<'a> = Map<SideEffectSliceIter<'a, u8>, CountCalls<u8>>;
+        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let idx: usize = kani::any();
+        kani::assume(idx < len);
+        let expected: u8 = kani::any();
+        backing.poke(idx, expected);
+
+        let project = CountCalls::new(|value: &u8| !*value);
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(backing.as_slice()).map(project);
+        let size = iter.size_hint();
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert_eq!(value, !expected);
+        assert_eq!(iter.f.calls, 1);
+        assert_eq!(iter.iter.kani_effect_count(), 1);
+        assert_eq!(iter.size_hint(), size);
+        kani::cover(len > 100 && idx > 0, "projection and source effects on a large slice");
+    }
 }

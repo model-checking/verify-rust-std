@@ -656,17 +656,36 @@ mod step_by_spec {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::verify_common::{LargeElem, Padded, SymbolicSlice};
 
-    // Harness for `original_step` for StepBy.
+    macro_rules! check_original_step {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof]
+            fn $name() {
+                // SAFETY: The all-zero representation is valid for each element type.
+                let backing = unsafe { SymbolicSlice::<$ty>::any_filled(0) };
+                let step = kani::any_where(|step: &usize| *step >= 1);
+                let iter = StepBy::new(backing.as_slice().iter(), step);
+                assert!(iter.is_safe());
+                assert_eq!(iter.original_step().get(), step);
+                kani::cover(step == 1, "minimum nonzero step");
+                kani::cover(step == usize::MAX, "maximum step");
+                kani::cover(backing.as_slice().len() > 100, "large input slice");
+            }
+        };
+    }
+
+    check_original_step!(check_step_by_original_step_unit, ());
+    check_original_step!(check_step_by_original_step_u8, u8);
+    check_original_step!(check_step_by_original_step_padded, Padded);
+    check_original_step!(check_step_by_original_step_large, LargeElem);
+
     #[kani::proof]
-    fn harness_step_by_original_step() {
-        // StepBy::new requires a nonzero step.
-        let step = kani::any_where(|step: &usize| *step != 0);
-
-        // The inner iterator is irrelevant to original_step.
-        let step_by = StepBy::new((), step);
-
-        // Call the safe function under test.
-        let _ = step_by.original_step();
+    #[kani::should_panic]
+    fn check_step_by_new_zero_panics() {
+        // SAFETY: The inhabited ZST needs no backing bytes.
+        let backing = unsafe { SymbolicSlice::<()>::any_filled(0) };
+        let _ = StepBy::new(backing.as_slice().iter(), 0);
+        kani::assert(false, "StepBy::new must reject a zero step");
     }
 }

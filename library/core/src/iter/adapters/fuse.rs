@@ -557,44 +557,89 @@ fn and_then_or_clear<T, U>(opt: &mut Option<T>, f: impl FnOnce(&mut T) -> Option
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
+        SymbolicSlice, TrackedDrop,
+    };
+    use crate::{ptr, slice};
 
-    // Harnesses for `__iterator_get_unchecked` for Fuse.
-    macro_rules! generate_fuse_get_unchecked_harness {
-        ($name:ident, $ty:ty) => {
+    macro_rules! check_fuse {
+        ($name:ident, $ty:ty, $fill:expr) => {
             #[kani::proof_for_contract(
-                            <Fuse<
-                                crate::iter::Map<crate::ops::Range<usize>, fn(usize) -> $ty>,
-                            > as crate::iter::Iterator>::__iterator_get_unchecked
+                            <Fuse<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
                         )]
-            pub fn $name() {
-                let len: usize = kani::any();
+            fn $name() {
+                type Adapter<'a> = Fuse<slice::Iter<'a, $ty>>;
+                // SAFETY: Each invocation supplies a valid fill byte for its element type.
+                let backing = unsafe { SymbolicSlice::<$ty>::any_filled($fill) };
+                let slice = backing.as_slice();
+                let len = slice.len();
                 let idx: usize = kani::any();
-                let value: $ty = kani::any();
-                let source = (0..len).map(move |_| value);
-                let mut iter = Fuse { iter: if kani::any() { Some(source) } else { None } };
-                let _ = unsafe { crate::iter::Iterator::__iterator_get_unchecked(&mut iter, idx) };
+                kani::assume(idx < len);
+
+                let mut iter: Adapter<'_> = slice.iter().fuse();
+                let size = iter.size_hint();
+                // SAFETY: The iterator is present and the index is in bounds.
+                let value =
+                    unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+                assert!(ptr::eq(value, &slice[idx]));
+                assert!(iter.iter.is_some());
+                assert_eq!(iter.size_hint(), size);
                 kani::cover(idx == 0, "first element");
-                kani::cover(idx > 0 && idx < len - 1, "interior element");
                 kani::cover(idx == len - 1, "last element");
-                kani::cover(
-                    len == usize::MAX && idx == len - 1,
-                    "last element at the maximum logical length",
-                );
+                kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
             }
         };
     }
 
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_i8, i8);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_i16, i16);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_i32, i32);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_i64, i64);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_i128, i128);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_u8, u8);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_u16, u16);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_u32, u32);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_u64, u64);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_u128, u128);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_array, [u8; 4]);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_bool, bool);
-    generate_fuse_get_unchecked_harness!(harness_fuse_get_unchecked_unit, ());
+    check_fuse!(check_fuse_get_unchecked_unit, (), 0);
+    check_fuse!(check_fuse_get_unchecked_aligned_zst, AlignedZst, 0);
+    check_fuse!(check_fuse_get_unchecked_u8, u8, 0);
+    check_fuse!(check_fuse_get_unchecked_bool, bool, 0);
+    check_fuse!(check_fuse_get_unchecked_nonzero, NonZero<u8>, 1);
+    check_fuse!(check_fuse_get_unchecked_array, [u8; 3], 0);
+    check_fuse!(check_fuse_get_unchecked_padded, Padded, 0);
+    check_fuse!(check_fuse_get_unchecked_aligned_word, AlignedWord, 0);
+    check_fuse!(check_fuse_get_unchecked_large, LargeElem, 0);
+    check_fuse!(check_fuse_get_unchecked_tracked_drop, TrackedDrop, 1);
+
+    #[kani::proof_for_contract(
+        <Fuse<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_fuse_get_unchecked_side_effect() {
+        type Adapter<'a> = Fuse<SideEffectSliceIter<'a, u8>>;
+        let backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let slice = backing.as_slice();
+        let len = slice.len();
+        let idx: usize = kani::any();
+        kani::assume(idx < len);
+
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).fuse();
+        let size = iter.size_hint();
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert!(ptr::eq(value, &slice[idx]));
+        assert!(iter.iter.is_some());
+        assert_eq!(iter.iter.as_ref().unwrap().kani_effect_count(), 1);
+        assert_eq!(iter.size_hint(), size);
+        kani::cover(len > 100 && idx > 0, "side effect on a large slice");
+    }
+
+    #[kani::proof]
+    fn check_fuse_exhausted() {
+        let backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let slice = backing.as_slice();
+        // The general Fuse specialization clears the non-fused iterator after it returns None.
+        let tail = &slice[slice.len().saturating_sub(1)..];
+        let mut iter = SideEffectSliceIter::new(tail).fuse();
+        if !tail.is_empty() {
+            assert!(Iterator::next(&mut iter).is_some());
+        }
+        assert!(iter.iter.is_some());
+        assert!(Iterator::next(&mut iter).is_none());
+        assert!(iter.iter.is_none());
+        assert_eq!(iter.size_hint().0, 0);
+        kani::cover(slice.is_empty(), "initially empty iterator was cleared");
+        kani::cover(slice.len() > 100, "tail was consumed before the iterator was cleared");
+    }
 }

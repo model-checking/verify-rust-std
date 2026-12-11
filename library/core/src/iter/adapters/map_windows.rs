@@ -302,153 +302,377 @@ impl<T, const N: usize> Invariant for Buffer<T, N> {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, LargeElem, Padded, PanickingDrop, SymbolicSlice, TokenDrop,
+        TrackedDropNoNiche,
+    };
+    use crate::num::NonZero;
 
-    fn any_buffer<T: Copy + kani::Arbitrary, const N: usize>() -> (Buffer<T, N>, [T; N]) {
-        // Symbolize a valid starting position for the active window.
+    fn any_start<const N: usize>() -> usize {
+        // Each push advances start or resets it to zero. An arbitrary valid
+        // start represents the window's position after any number of pushes.
         let start = kani::any_where(|start: &usize| *start <= N);
+        kani::cover(start == 0, "window starts at the beginning of storage");
+        kani::cover(start == N, "window occupies the second half");
+        start
+    }
 
-        // Symbolize the values that occupy the active window.
-        let values: [T; N] = kani::any();
-        let mut storage = [[MaybeUninit::uninit(); N]; 2];
+    fn empty_storage<T, const N: usize>() -> [[MaybeUninit<T>; N]; 2] {
+        [[const { MaybeUninit::uninit() }; N], [const { MaybeUninit::uninit() }; N]]
+    }
 
-        // Initialize exactly storage[start .. start + N] without raw pointers.
-        for offset in 0..N {
+    fn initialized_buffer<T, const N: usize>(start: usize, values: [T; N]) -> Buffer<T, N> {
+        let mut storage = empty_storage();
+        // Build the initialized interval with ordinary array indexing, independent of
+        // the pointer arithmetic used by Buffer. Move each value into its only owner.
+        for (offset, value) in values.into_iter().enumerate() {
             let index = start + offset;
             if index < N {
-                storage[0][index].write(values[offset]);
+                storage[0][index].write(value);
             } else {
-                storage[1][index - N].write(values[offset]);
+                storage[1][index - N].write(value);
             }
         }
-
-        (Buffer { buffer: storage, start }, values)
+        Buffer { buffer: storage, start }
     }
 
-    // Harnesses for `as_array_ref` for Buffer
-    macro_rules! generate_buffer_as_array_ref_harness {
-        ($name:ident, $ty:ty, $n:expr) => {
-            #[kani::proof]
-            fn $name() {
-                // Build a symbolic Buffer satisfying its representation invariant.
-                let (buffer, expected) = any_buffer::<$ty, $n>();
+    fn uninitialized_buffer<T, const N: usize>(start: usize) -> ManuallyDrop<Buffer<T, N>> {
+        ManuallyDrop::new(Buffer { buffer: empty_storage(), start })
+    }
 
-                // Call the safe function under test.
+    fn assert_window<T, const N: usize>(
+        buffer: &Buffer<T, N>,
+        expected: &[T; N],
+        equal: impl Fn(&T, &T) -> bool,
+    ) {
+        assert!(buffer.is_safe());
+        let window = buffer.as_array_ref();
+        for index in 0..N {
+            assert!(equal(&window[index], &expected[index]));
+        }
+    }
+
+    macro_rules! check_buffer {
+        ($read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal) => {
+            check_buffer!(
+                $read, $write, $push, $drop, $ty, $n,
+                kani::any::<$ty>, <$ty as PartialEq>::eq
+            );
+        };
+        ($read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal, $element:expr, $equal:expr) => {
+            #[kani::proof]
+            fn $read() {
+                let start = any_start::<$n>();
+                let expected: [$ty; $n] = crate::array::from_fn(|_| ($element)());
+                let buffer = initialized_buffer(start, expected);
+                assert_window(&buffer, &expected, $equal);
+            }
+
+            #[kani::proof]
+            fn $write() {
+                let start = any_start::<$n>();
+                let mut buffer: ManuallyDrop<Buffer<$ty, $n>> = uninitialized_buffer(start);
+                let expected = crate::array::from_fn(|_| ($element)());
+                buffer.as_uninit_array_mut().write(expected);
+                let buffer = ManuallyDrop::into_inner(buffer);
+                assert_eq!(buffer.start, start);
+                assert_window(&buffer, &expected, $equal);
+                drop(buffer);
+            }
+
+            #[kani::proof]
+            fn $push() {
+                let start = any_start::<$n>();
+                let before: [$ty; $n] = crate::array::from_fn(|_| ($element)());
+                let mut buffer = initialized_buffer(start, before);
+                let next = ($element)();
+                buffer.push(next);
+                assert_eq!(buffer.start, if start == $n { 0 } else { start + 1 });
+                assert!(buffer.is_safe());
                 let window = buffer.as_array_ref();
+                for index in 1..$n {
+                    assert!(($equal)(&window[index - 1], &before[index]));
+                }
+                assert!(($equal)(&window[$n - 1], &next));
             }
-        };
-    }
 
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u8_n1, u8, 1);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u8_n2, u8, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u8_n4, u8, 4);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u16, u16, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u32, u32, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u64, u64, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_u128, u128, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_i8, i8, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_i16, i16, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_i32, i32, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_i64, i64, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_i128, i128, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_bool, bool, 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_unit, (), 2);
-    generate_buffer_as_array_ref_harness!(harness_buffer_as_array_ref_array, [u8; 4], 2);
-
-    // Harnesses for `as_uninit_array_mut` for Buffer
-    macro_rules! generate_buffer_as_uninit_array_mut_harness {
-        ($name:ident, $ty:ty, $n:expr) => {
             #[kani::proof]
-            fn $name() {
-                // Build a valid symbolic Buffer without raw pointers.
-                let (mut buffer, _) = any_buffer::<$ty, $n>();
-
-                // Symbolize a fully initialized replacement window.
-                let replacement: [$ty; $n] = kani::any();
-
-                // Write through the safe function's returned MaybeUninit reference.
-                buffer.as_uninit_array_mut().write(replacement);
+            fn $drop() {
+                let start = any_start::<$n>();
+                let values: [$ty; $n] = crate::array::from_fn(|_| ($element)());
+                let buffer = initialized_buffer(start, values);
+                assert!(buffer.is_safe());
+                drop(buffer);
             }
         };
     }
 
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u8_n1, u8, 1);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u8_n2, u8, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u8_n4, u8, 4);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u16, u16, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u32, u32, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u64, u64, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_u128, u128, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_i8, i8, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_i16, i16, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_i32, i32, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_i64, i64, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_i128, i128, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_bool, bool, 2);
-    generate_buffer_as_uninit_array_mut_harness!(harness_buffer_as_uninit_array_mut_unit, (), 2);
-    generate_buffer_as_uninit_array_mut_harness!(
-        harness_buffer_as_uninit_array_mut_array,
-        [u8; 4],
+    fn any_large_elem() -> LargeElem {
+        let mut value: LargeElem = kani::any();
+        value.middle = kani::any();
+        value
+    }
+
+    fn large_fields_match(actual: &LargeElem, expected: &LargeElem) -> bool {
+        actual.head == expected.head
+            && actual.middle[0] == expected.middle[0]
+            && actual.middle[62] == expected.middle[62]
+            && actual.middle[125] == expected.middle[125]
+            && actual.tail == expected.tail
+    }
+
+    check_buffer!(
+        check_map_windows_as_array_ref_unit,
+        check_map_windows_as_uninit_array_mut_unit,
+        check_map_windows_push_unit,
+        check_map_windows_drop_unit,
+        (),
+        4
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_aligned_zst,
+        check_map_windows_as_uninit_array_mut_aligned_zst,
+        check_map_windows_push_aligned_zst,
+        check_map_windows_drop_aligned_zst,
+        AlignedZst,
+        4
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_u8_n1,
+        check_map_windows_as_uninit_array_mut_u8_n1,
+        check_map_windows_push_u8_n1,
+        check_map_windows_drop_u8_n1,
+        u8,
+        1
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_u8_n2,
+        check_map_windows_as_uninit_array_mut_u8_n2,
+        check_map_windows_push_u8_n2,
+        check_map_windows_drop_u8_n2,
+        u8,
         2
     );
+    check_buffer!(
+        check_map_windows_as_array_ref_u8_n4,
+        check_map_windows_as_uninit_array_mut_u8_n4,
+        check_map_windows_push_u8_n4,
+        check_map_windows_drop_u8_n4,
+        u8,
+        4
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_u8_n8,
+        check_map_windows_as_uninit_array_mut_u8_n8,
+        check_map_windows_push_u8_n8,
+        check_map_windows_drop_u8_n8,
+        u8,
+        8
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_bool,
+        check_map_windows_as_uninit_array_mut_bool,
+        check_map_windows_push_bool,
+        check_map_windows_drop_bool,
+        bool,
+        4
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_nonzero,
+        check_map_windows_as_uninit_array_mut_nonzero,
+        check_map_windows_push_nonzero,
+        check_map_windows_drop_nonzero,
+        NonZero<u8>,
+        4
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_array3,
+        check_map_windows_as_uninit_array_mut_array3,
+        check_map_windows_push_array3,
+        check_map_windows_drop_array3,
+        [u8; 3],
+        3
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_array17,
+        check_map_windows_as_uninit_array_mut_array17,
+        check_map_windows_push_array17,
+        check_map_windows_drop_array17,
+        [u8; 17],
+        2
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_padded,
+        check_map_windows_as_uninit_array_mut_padded,
+        check_map_windows_push_padded,
+        check_map_windows_drop_padded,
+        Padded,
+        4
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_aligned_word,
+        check_map_windows_as_uninit_array_mut_aligned_word,
+        check_map_windows_push_aligned_word,
+        check_map_windows_drop_aligned_word,
+        AlignedWord,
+        2
+    );
+    check_buffer!(
+        check_map_windows_as_array_ref_large,
+        check_map_windows_as_uninit_array_mut_large,
+        check_map_windows_push_large,
+        check_map_windows_drop_large,
+        LargeElem,
+        1,
+        any_large_elem,
+        large_fields_match
+    );
 
-    // Harnesses for `push` for Buffer.
-    macro_rules! generate_buffer_push_harness {
-        ($name:ident, $ty:ty, $n:expr) => {
-            #[kani::proof]
-            fn $name() {
-                // Build a valid Buffer with a symbolic active-window position.
-                let (mut buffer, before) = any_buffer::<$ty, $n>();
-                // Symbolize the item appended to the window.
-                let next: $ty = kani::any();
-                // Call the safe function under test.
-                buffer.push(next);
-            }
-        };
+    #[kani::proof]
+    fn check_map_windows_drop_tracked_drop_no_niche() {
+        let start = any_start::<4>();
+        let values: [TrackedDropNoNiche; 4] = kani::any();
+        let buffer = initialized_buffer(start, values);
+        assert!(buffer.is_safe());
+        drop(buffer);
     }
 
-    generate_buffer_push_harness!(harness_buffer_push_u8_n1, u8, 1);
-    generate_buffer_push_harness!(harness_buffer_push_u8_n2, u8, 2);
-    generate_buffer_push_harness!(harness_buffer_push_u8_n4, u8, 4);
-    generate_buffer_push_harness!(harness_buffer_push_u16, u16, 2);
-    generate_buffer_push_harness!(harness_buffer_push_u32, u32, 2);
-    generate_buffer_push_harness!(harness_buffer_push_u64, u64, 2);
-    generate_buffer_push_harness!(harness_buffer_push_u128, u128, 2);
-    generate_buffer_push_harness!(harness_buffer_push_i8, i8, 2);
-    generate_buffer_push_harness!(harness_buffer_push_i16, i16, 2);
-    generate_buffer_push_harness!(harness_buffer_push_i32, i32, 2);
-    generate_buffer_push_harness!(harness_buffer_push_i64, i64, 2);
-    generate_buffer_push_harness!(harness_buffer_push_i128, i128, 2);
-    generate_buffer_push_harness!(harness_buffer_push_bool, bool, 2);
-    generate_buffer_push_harness!(harness_buffer_push_unit, (), 2);
-    generate_buffer_push_harness!(harness_buffer_push_array, [u8; 4], 2);
-
-    // Harnesses for `Drop::drop` for Buffer.
-    macro_rules! generate_buffer_drop_harness {
-        ($name:ident, $ty:ty, $n:expr) => {
-            #[kani::proof]
-            fn $name() {
-                // Build a valid Buffer with a symbolic active-window position.
-                let (buffer, _) = any_buffer::<$ty, $n>();
-
-                // Invoke Buffer::drop through the safe drop function.
-                crate::mem::drop(buffer);
-            }
-        };
+    fn token(id: u8) -> TokenDrop {
+        TokenDrop::new(NonZero::new(id).unwrap())
     }
 
-    generate_buffer_drop_harness!(harness_buffer_drop_u8_n1, u8, 1);
-    generate_buffer_drop_harness!(harness_buffer_drop_u8_n2, u8, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_u8_n4, u8, 4);
-    generate_buffer_drop_harness!(harness_buffer_drop_u16, u16, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_u32, u32, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_u64, u64, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_u128, u128, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_i8, i8, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_i16, i16, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_i32, i32, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_i64, i64, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_i128, i128, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_bool, bool, 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_unit, (), 2);
-    generate_buffer_drop_harness!(harness_buffer_drop_array, [u8; 4], 2);
+    fn assert_tokens(buffer: &Buffer<TokenDrop, 4>, first: u8) {
+        assert!(buffer.is_safe());
+        let window = buffer.as_array_ref();
+        for index in 0..4 {
+            assert_eq!(window[index].id(), first + index as u8);
+        }
+    }
+
+    fn assert_drops(count: usize, mask: usize) {
+        kani::assert(TokenDrop::drop_count() == count, "exact number of token drops");
+        kani::assert(TokenDrop::dropped() == mask, "exact set of dropped tokens");
+    }
+
+    #[kani::proof]
+    fn check_map_windows_push_and_drop_tokens_n4() {
+        let start = any_start::<4>();
+        let mut buffer = initialized_buffer(start, [token(1), token(2), token(3), token(4)]);
+        assert_drops(0, 0);
+        buffer.push(token(5));
+        assert_eq!(buffer.start, if start == 4 { 0 } else { start + 1 });
+        assert_drops(1, 0b00001);
+        assert_tokens(&buffer, 2);
+        drop(buffer);
+        assert_drops(5, 0b11111);
+        TokenDrop::assert_all_dropped();
+    }
+
+    #[kani::proof]
+    fn check_map_windows_as_uninit_and_drop_tokens_n4() {
+        let start = any_start::<4>();
+        let mut buffer = uninitialized_buffer(start);
+        buffer.as_uninit_array_mut().write([token(1), token(2), token(3), token(4)]);
+        let buffer = ManuallyDrop::into_inner(buffer);
+        assert_eq!(buffer.start, start);
+        assert_drops(0, 0);
+        assert_tokens(&buffer, 1);
+        drop(buffer);
+        assert_drops(4, 0b1111);
+        TokenDrop::assert_all_dropped();
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_push_panicking_drop() {
+        let start = any_start::<2>();
+        let mut buffer = initialized_buffer(
+            start,
+            [PanickingDrop(NonZero::<u8>::MIN), PanickingDrop(NonZero::<u8>::MAX)],
+        );
+        kani::assert(buffer.is_safe(), "push starts with a valid window");
+        buffer.push(PanickingDrop(NonZero::<u8>::MIN));
+        kani::assert(false, "push must reach PanickingDrop::drop");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_drop_panicking_drop() {
+        let start = any_start::<2>();
+        let buffer = initialized_buffer(
+            start,
+            [PanickingDrop(NonZero::<u8>::MIN), PanickingDrop(NonZero::<u8>::MAX)],
+        );
+        kani::assert(buffer.is_safe(), "drop starts with a valid window");
+        drop(buffer);
+        kani::assert(false, "dropping the buffer must reach PanickingDrop::drop");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_new_zero_panics() {
+        let _ = MapWindows::<_, _, 0>::new(crate::iter::empty::<u8>(), |_: &[u8; 0]| {});
+        kani::assert(false, "MapWindows::new must reject N = 0");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_new_zst_overflow_panics() {
+        const N: usize = usize::MAX / 2 + 1;
+        let _ = MapWindows::<_, _, N>::new(crate::iter::empty::<()>(), |_: &[(); N]| {});
+        kani::assert(false, "MapWindows::new must reject a ZST window whose doubled size overflows");
+    }
+
+    #[kani::proof]
+    fn check_map_windows_new_and_next_u8() {
+        const N: usize = 4;
+        let backing = SymbolicSlice::any_distinct_u8();
+        let input = backing.as_slice();
+        let len = input.len();
+        let mut source = input.iter();
+        // Feed the actual slice iterator through the ordinary Iterator path of
+        // the window collector, whose first read consumes at most N elements.
+        let iter = crate::iter::from_fn(|| source.next().copied());
+        let mut windows = MapWindows::new(iter, |window: &[u8; N]| *window);
+        assert!(windows.inner.buffer.is_none());
+        for offset in 0..2 {
+            let result = windows.next();
+            assert_eq!(result.is_some(), len >= N + offset);
+            if let Some(window) = result {
+                assert_eq!(windows.inner.buffer.as_ref().unwrap().start, offset);
+                for index in 0..N {
+                    assert!(window[index] == input[offset + index]);
+                }
+            } else {
+                assert!(windows.inner.buffer.is_none());
+            }
+        }
+        kani::cover(len == 0, "empty input never creates a window");
+        kani::cover(len > 0 && len < N, "partial initial window");
+        kani::cover(len == N, "exactly one window");
+        kani::cover(len > 100, "two windows reached on a large input slice");
+    }
+
+    #[kani::proof]
+    fn check_map_windows_new_and_next_unit() {
+        const N: usize = 4;
+        // SAFETY: The inhabited ZST needs no backing bytes.
+        let backing = unsafe { SymbolicSlice::<()>::any_filled(0) };
+        let input = backing.as_slice();
+        let len = input.len();
+        let mut source = input.iter();
+        let iter = crate::iter::from_fn(|| source.next().map(|_| ()));
+        let mut windows = MapWindows::new(iter, |window: &[(); N]| window.len());
+        assert!(windows.inner.buffer.is_none());
+        let has_window = len >= N;
+        assert_eq!(windows.next(), has_window.then_some(N));
+        assert_eq!(
+            windows.inner.buffer.as_ref().map(|buffer| buffer.start),
+            has_window.then_some(0)
+        );
+        kani::cover(len == 0, "empty input never creates a window");
+        kani::cover(len > 0 && len < N, "partial initial window");
+        kani::cover(len == N, "exactly one window");
+        kani::cover(len > 100, "window reached on a large input slice");
+    }
 }

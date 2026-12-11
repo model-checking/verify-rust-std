@@ -90,6 +90,7 @@ where
         }
 
         let mut guard = Guard { array: &mut array, initialized: 0 };
+        #[cfg(kani)] let _kani_chunk_scope = super::verify_common::register_chunk_scope::<B, N>(&raw mut guard.initialized, (&raw mut *guard.array).cast());
 
         let result = self.iter.try_for_each(|element| {
             let idx = guard.initialized;
@@ -214,46 +215,103 @@ unsafe impl<I: InPlaceIterable, F> InPlaceIterable for FilterMap<I, F> {
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
 }
 
+/// These proofs cover `N >= 1`. The `N == 0` case is tracked in rust-lang/rust#153803.
+/// Verification assumes `I::try_for_each` short-circuits on `ControlFlow::Break`.
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, ChunkModel, CountedDrop, LargeElem, Padded, PanickingDrop,
+        SymbolicSlice, TrackedDrop, TrackedDropNoNiche, UnboundedChunkGenIter,
+        UnboundedChunkSliceIter, ValidFill,
+    };
 
-    // Harnesses for `next_chunk` for FilterMap
-    macro_rules! generate_next_chunk_harness {
-        ($name:ident, $ty:ty) => {
+    fn check_generated_chunk<T: ValidFill + kani::Arbitrary, const N: usize>(
+        model: &ChunkModel<T, N>,
+    ) {
+        let len = kani::any();
+        let iter = UnboundedChunkGenIter::new(len, model);
+        let mut filter_map = FilterMap::new(iter, |_| {
+            let item = if kani::any() { Some(kani::any()) } else { None };
+            model.record(item.as_ref());
+            item
+        });
+        let result = filter_map.next_chunk::<N>();
+        model.check(result, len, filter_map.iter.remaining());
+    }
+
+    macro_rules! check_generated {
+        ($name:ident, $ty:ty, $n:literal) => {
             #[kani::proof]
             fn $name() {
-                // Use a fixed-size source so the underlying iterator loop is bounded.
-                let values: [$ty; 4] = kani::any();
-                let source: crate::array::IntoIter<$ty, 4> = values.into_iter();
-
-                // Choose whether each input is mapped to Some or filtered out as None.
-                let mut filter_map =
-                    FilterMap::new(
-                        source,
-                        |element: $ty| {
-                            if kani::any::<bool>() { Some(element) } else { None }
-                        },
-                    );
-
-                // Exercise both the full-chunk and partial-chunk result paths.
-                let _ = filter_map.next_chunk::<4>();
+                check_generated_chunk(&ChunkModel::<$ty, $n>::new());
             }
         };
     }
 
-    generate_next_chunk_harness!(harness_next_chunk_i8, i8);
-    generate_next_chunk_harness!(harness_next_chunk_i16, i16);
-    generate_next_chunk_harness!(harness_next_chunk_i32, i32);
-    generate_next_chunk_harness!(harness_next_chunk_i64, i64);
-    generate_next_chunk_harness!(harness_next_chunk_i128, i128);
-    generate_next_chunk_harness!(harness_next_chunk_u8, u8);
-    generate_next_chunk_harness!(harness_next_chunk_u16, u16);
-    generate_next_chunk_harness!(harness_next_chunk_u32, u32);
-    generate_next_chunk_harness!(harness_next_chunk_u64, u64);
-    generate_next_chunk_harness!(harness_next_chunk_u128, u128);
-    generate_next_chunk_harness!(harness_next_chunk_array, [u8; 4]);
-    generate_next_chunk_harness!(harness_next_chunk_bool, bool);
-    generate_next_chunk_harness!(harness_next_chunk_unit, ());
+    check_generated!(check_filter_map_next_chunk_u8_n1, u8, 1);
+    check_generated!(check_filter_map_next_chunk_u8_n2, u8, 2);
+    check_generated!(check_filter_map_next_chunk_u8_n4, u8, 4);
+    check_generated!(check_filter_map_next_chunk_u8_n8, u8, 8);
+    check_generated!(check_filter_map_next_chunk_unit, (), 4);
+    check_generated!(check_filter_map_next_chunk_aligned_zst, AlignedZst, 4);
+    check_generated!(check_filter_map_next_chunk_bool, bool, 4);
+    check_generated!(check_filter_map_next_chunk_nonzero, NonZero<u8>, 4);
+    check_generated!(check_filter_map_next_chunk_array3, [u8; 3], 4);
+    check_generated!(check_filter_map_next_chunk_padded, Padded, 4);
+    check_generated!(check_filter_map_next_chunk_aligned_word, AlignedWord, 4);
+    check_generated!(check_filter_map_next_chunk_large, LargeElem, 1);
+    check_generated!(check_filter_map_next_chunk_tracked_drop, TrackedDrop, 4);
+    check_generated!(check_filter_map_next_chunk_tracked_drop_no_niche, TrackedDropNoNiche, 4);
+
+    #[kani::proof]
+    fn check_filter_map_next_chunk_distinct_u8() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let slice = input.as_slice();
+        let model = ChunkModel::<u8, 4>::new();
+        let iter = UnboundedChunkSliceIter::new(slice, &model);
+        let mut filter_map = FilterMap::new(iter, |byte| {
+            let item = if kani::any() { Some(byte) } else { None };
+            model.record(item.as_ref());
+            item
+        });
+        let result = filter_map.next_chunk::<4>();
+        model.check(result, slice.len(), filter_map.iter.remaining());
+    }
+
+    #[kani::proof]
+    fn check_filter_map_next_chunk_counted_drop() {
+        let model = ChunkModel::<CountedDrop, 4>::new();
+        let before = CountedDrop::count();
+        check_generated_chunk(&model);
+        // The atomic counter wraps. The result contains at most four values.
+        let dropped = CountedDrop::count().wrapping_sub(before);
+        kani::assert(dropped == model.accepted(), "one drop per accepted value");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_filter_map_next_chunk_panicking_drop() {
+        let model = ChunkModel::<PanickingDrop, 1>::new();
+        let len = kani::any();
+        let iter = UnboundedChunkGenIter::new(len, &model);
+        let mut filter_map = FilterMap::new(iter, |_| {
+            let item = if kani::any() { Some(PanickingDrop(kani::any())) } else { None };
+            model.record(item.as_ref());
+            item
+        });
+        let mut rem = match filter_map.next_chunk::<1>() {
+            Ok(chunk) => chunk.into_iter(),
+            Err(rem) => rem,
+        };
+        let item = rem.next();
+        kani::assert(rem.next().is_none(), "a size-one chunk has at most one item");
+        crate::mem::forget(rem);
+        if let Some(item) = item {
+            kani::cover(len > 100, "panicking destructor on a long source");
+            crate::mem::drop(item);
+            kani::assert(false, "PanickingDrop::drop must panic");
+        }
+    }
 }

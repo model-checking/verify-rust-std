@@ -1095,6 +1095,23 @@ const unsafe fn write<T, const N: usize>(
     len: usize,
 ) {
     let mut guard = Guard { array_mut: to, initialized: 0 };
+    #[safety::loop_invariant(
+        guard.initialized <= len
+            && len <= N
+            && crate::iter::verify_common::KaniWriteIter::kani_write_inv::<N>(
+                &*from,
+                on_entry(crate::iter::verify_common::KaniWriteIter::kani_write_token(&*from)),
+                guard.array_mut,
+                guard.initialized,
+                len,
+            )
+    )]
+    #[cfg_attr(kani, crate::kani::loop_modifies(
+        &raw mut guard.initialized,
+        &raw mut *guard.array_mut,
+        crate::iter::verify_common::KaniWriteIter::kani_write_cursor(&*from),
+        crate::iter::verify_common::KaniWriteIter::kani_write_quota(&*from),
+    ))]
     while guard.initialized < len {
         // SAFETY: caller has guaranteed, from has len items.
         let item = unsafe { from.next().unwrap_unchecked() };

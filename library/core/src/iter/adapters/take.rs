@@ -1,3 +1,7 @@
+#[cfg(kani)]
+use self::verify::KaniForEachProgress;
+#[cfg(kani)]
+use super::verify_common::{KaniFoldProgress, KaniIndexedLoop};
 use crate::cmp;
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedLen, TrustedRandomAccess};
@@ -24,6 +28,26 @@ pub struct Take<I> {
 impl<I> Take<I> {
     pub(in crate::iter) const fn new(iter: I, n: usize) -> Take<I> {
         Take { iter, n }
+    }
+
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_inv_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &I {
+        &self.iter
+    }
+
+    #[cfg(kani)]
+    pub(in crate::iter) const fn kani_write_quota_ptr(&self) -> *mut usize {
+        &raw const self.n as *mut usize
     }
 }
 
@@ -314,7 +338,14 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
     {
         let mut acc = init;
         let end = self.n.min(self.iter.size());
-        #[cfg_attr(kani, kani::loop_invariant(kani::index <= end))]
+        #[safety::loop_invariant({
+            let entry = on_entry(self.iter.kani_indexed_token());
+            kani::index <= end
+                && end <= entry.remaining
+                && self.iter.kani_indexed_valid(entry, kani::index)
+                && acc.kani_fold_progress(kani::index)
+        })]
+        #[cfg_attr(kani, kani::loop_modifies(&raw mut acc, self.iter.kani_indexed_effects()))]
         for i in 0..end {
             // SAFETY: i < end <= self.iter.size() and we discard the iterator at the end
             let val = unsafe { self.iter.__iterator_get_unchecked(i) };
@@ -326,7 +357,16 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
     #[inline]
     fn spec_for_each<F: FnMut(Self::Item)>(mut self, mut f: F) {
         let end = self.n.min(self.iter.size());
-        #[cfg_attr(kani, kani::loop_invariant(kani::index <= end))]
+        #[safety::loop_invariant({
+            let entry = on_entry(self.iter.kani_indexed_token());
+            kani::index <= end
+                && end <= entry.remaining
+                && self.iter.kani_indexed_valid(entry, kani::index)
+                && f.kani_for_each_progress(kani::index)
+        })]
+        #[cfg_attr(kani, kani::loop_modifies(
+            self.iter.kani_indexed_effects(), f.kani_for_each_counter(),
+        ))]
         for i in 0..end {
             // SAFETY: i < end <= self.iter.size() and we discard the iterator at the end
             let val = unsafe { self.iter.__iterator_get_unchecked(i) };
@@ -396,76 +436,229 @@ impl<F: FnMut() -> A, A> ExactSizeIterator for Take<crate::iter::RepeatWith<F>> 
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, FoldCount, LargeElem, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, ValidFill,
+    };
+    use crate::ptr;
 
-    // Harnesses for `spec_fold` for Take.
-    macro_rules! generate_take_spec_fold_harness {
-        ($name:ident, $ty:ty) => {
+    pub(super) trait KaniForEachProgress {
+        fn kani_for_each_progress(&self, completed: usize) -> bool;
+        fn kani_for_each_counter(&self) -> *mut usize;
+    }
+
+    impl<F> KaniForEachProgress for F {
+        default fn kani_for_each_progress(&self, _: usize) -> bool {
+            true
+        }
+
+        default fn kani_for_each_counter(&self) -> *mut usize {
+            ptr::null_mut()
+        }
+    }
+
+    struct CountVisits<F> {
+        visits: *mut usize,
+        check: F,
+    }
+
+    impl<F> KaniForEachProgress for CountVisits<F> {
+        fn kani_for_each_progress(&self, completed: usize) -> bool {
+            // SAFETY: `visits` points to the live stack counter in `verify_for_each`.
+            unsafe { *self.visits == completed }
+        }
+
+        fn kani_for_each_counter(&self) -> *mut usize {
+            self.visits
+        }
+    }
+
+    impl<T, F: Fn(usize, T)> FnOnce<(T,)> for CountVisits<F> {
+        type Output = ();
+
+        extern "rust-call" fn call_once(mut self, (item,): (T,)) {
+            self(item);
+        }
+    }
+
+    impl<T, F: Fn(usize, T)> FnMut<(T,)> for CountVisits<F> {
+        extern "rust-call" fn call_mut(&mut self, (item,): (T,)) {
+            // SAFETY: `visits` points to the live stack counter in `verify_for_each`.
+            let index = unsafe { *self.visits };
+            (self.check)(index, item);
+            unsafe {
+                *self.visits = index + 1;
+            }
+        }
+    }
+
+    fn take_count(len: usize, n: usize) -> usize {
+        kani::cover(n == 0, "zero take count");
+        kani::cover(n < len, "take count below the source length");
+        kani::cover(n == len, "take count equals the source length");
+        kani::cover(n > len, "take count exceeds the source length");
+        kani::cover(n == usize::MAX, "maximum take count");
+        kani::cover(len > 100, "long source slice");
+        n.min(len)
+    }
+
+    fn verify_fold<I: Iterator + TrustedRandomAccess>(
+        source: I,
+        len: usize,
+        check: impl Fn(usize, I::Item),
+    ) {
+        let n = kani::any();
+        let expected = take_count(len, n);
+        let count = source.take(n).fold(FoldCount(0), |count, item| {
+            assert!(count.0 < expected);
+            check(count.0, item);
+            FoldCount(count.0 + 1)
+        });
+        assert_eq!(count.0, expected);
+    }
+
+    fn verify_for_each<I: Iterator + TrustedRandomAccess>(
+        source: I,
+        len: usize,
+        check: impl Fn(usize, I::Item),
+    ) {
+        let n = kani::any();
+        let expected = take_count(len, n);
+        let mut visits = 0;
+        source.take(n).for_each(CountVisits {
+            visits: &raw mut visits,
+            check: |index, item| {
+                assert!(index < expected);
+                check(index, item);
+            },
+        });
+        assert_eq!(visits, expected);
+    }
+
+    macro_rules! check_take {
+        ($fold:ident, $each:ident, $ty:ty) => {
             #[kani::proof]
-            fn $name() {
-                // Symbolize the logical iterator length without an explicit bound.
-                let len: usize = kani::any();
+            fn $fold() {
+                // SAFETY: ValidFill supplies a valid representation for the element type.
+                let input =
+                    unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
+                let slice = input.as_slice();
+                verify_fold(slice.iter(), slice.len(), |i, item| {
+                    assert!(ptr::eq(item, &slice[i]));
+                });
+            }
 
-                // Symbolize the take count independently of the iterator length.
-                let n: usize = kani::any();
-
-                // Map retains TrustedRandomAccess while generalizing the item type.
-                let value: $ty = kani::any();
-                let source = (0..len).map(move |_| value);
-                let taken = Take::new(source, n);
-
-                // Call the specialized safe function under test.
-                SpecTake::spec_fold(taken, (), |(), _item| ());
+            #[kani::proof]
+            fn $each() {
+                // SAFETY: ValidFill supplies a valid representation for the element type.
+                let input =
+                    unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
+                let slice = input.as_slice();
+                verify_for_each(slice.iter(), slice.len(), |i, item| {
+                    assert!(ptr::eq(item, &slice[i]));
+                });
             }
         };
     }
 
-    generate_take_spec_fold_harness!(harness_take_spec_fold_i8, i8);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_i16, i16);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_i32, i32);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_i64, i64);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_i128, i128);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_u8, u8);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_u16, u16);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_u32, u32);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_u64, u64);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_u128, u128);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_bool, bool);
-    generate_take_spec_fold_harness!(harness_take_spec_fold_unit, ());
-    generate_take_spec_fold_harness!(harness_take_spec_fold_array, [u8; 4]);
+    check_take!(check_take_spec_fold_unit, check_take_spec_for_each_unit, ());
+    check_take!(
+        check_take_spec_fold_aligned_zst,
+        check_take_spec_for_each_aligned_zst,
+        AlignedZst
+    );
+    check_take!(check_take_spec_fold_u8, check_take_spec_for_each_u8, u8);
+    check_take!(
+        check_take_spec_fold_bool,
+        check_take_spec_for_each_bool,
+        bool
+    );
+    check_take!(
+        check_take_spec_fold_nonzero,
+        check_take_spec_for_each_nonzero,
+        NonZero<u8>
+    );
+    check_take!(
+        check_take_spec_fold_array3,
+        check_take_spec_for_each_array3,
+        [u8; 3]
+    );
+    check_take!(
+        check_take_spec_fold_padded,
+        check_take_spec_for_each_padded,
+        Padded
+    );
+    check_take!(
+        check_take_spec_fold_aligned_word,
+        check_take_spec_for_each_aligned_word,
+        AlignedWord
+    );
+    check_take!(
+        check_take_spec_fold_large,
+        check_take_spec_for_each_large,
+        LargeElem
+    );
+    check_take!(
+        check_take_spec_fold_drop,
+        check_take_spec_for_each_drop,
+        TrackedDrop
+    );
 
-    // Harnesses for `spec_for_each` for Take.
-    macro_rules! generate_take_spec_for_each_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            fn $name() {
-                // Symbolize the logical iterator length without an explicit bound.
-                let len: usize = kani::any();
-
-                // Symbolize the take count independently of the iterator length.
-                let n: usize = kani::any();
-
-                // Map retains TrustedRandomAccess while generalizing the item type.
-                let value: $ty = kani::any();
-                let source = (0..len).map(move |_| value);
-                let taken = Take::new(source, n);
-
-                // Call the specialized safe function under test.
-                SpecTake::spec_for_each(taken, |_item| ());
-            }
-        };
+    #[kani::proof]
+    fn check_take_spec_fold_side_effect() {
+        // SAFETY: Every u8 representation is valid.
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let slice = input.as_slice();
+        verify_fold(SideEffectSliceIter::new(slice), slice.len(), |i, item| {
+            assert!(ptr::eq(item, &slice[i]));
+        });
     }
 
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_i8, i8);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_i16, i16);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_i32, i32);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_i64, i64);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_i128, i128);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_u8, u8);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_u16, u16);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_u32, u32);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_u64, u64);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_u128, u128);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_bool, bool);
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_unit, ());
-    generate_take_spec_for_each_harness!(harness_take_spec_for_each_array, [u8; 4]);
+    #[kani::proof]
+    fn check_take_spec_for_each_side_effect() {
+        // SAFETY: Every u8 representation is valid.
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let slice = input.as_slice();
+        verify_for_each(SideEffectSliceIter::new(slice), slice.len(), |i, item| {
+            assert!(ptr::eq(item, &slice[i]));
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_fold_cloned_drop() {
+        // SAFETY: One is a valid nonzero byte.
+        let input = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
+        let slice = input.as_slice();
+        verify_fold(slice.iter().cloned(), slice.len(), |i, item| {
+            assert_eq!(item, slice[i]);
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_for_each_cloned_drop() {
+        // SAFETY: One is a valid nonzero byte.
+        let input = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
+        let slice = input.as_slice();
+        verify_for_each(slice.iter().cloned(), slice.len(), |i, item| {
+            assert_eq!(item, slice[i]);
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_fold_distinct_u8() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let slice = input.as_slice();
+        verify_fold(slice.iter(), slice.len(), |i, item| {
+            assert_eq!(*item, slice[i]);
+        });
+    }
+
+    #[kani::proof]
+    fn check_take_spec_for_each_distinct_u8() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let slice = input.as_slice();
+        verify_for_each(slice.iter(), slice.len(), |i, item| {
+            assert_eq!(*item, slice[i]);
+        });
+    }
 }

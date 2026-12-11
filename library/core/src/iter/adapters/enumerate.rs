@@ -326,50 +326,93 @@ impl<I: Default> Default for Enumerate<I> {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
+        SymbolicSlice, TrackedDrop,
+    };
+    use crate::{ptr, slice};
 
-    // Harnesses for `__iterator_get_unchecked` for Enumerate.
-    macro_rules! generate_enumerate_get_unchecked_harness {
-        ($name:ident, $ty:ty) => {
+    macro_rules! check_enumerate {
+        ($name:ident, $ty:ty, $fill:expr $(, $edge:literal)?) => {
             #[kani::proof_for_contract(
-                            <Enumerate<
-                                crate::iter::Map<crate::ops::Range<usize>, fn(usize) -> $ty>,
-                            > as crate::iter::Iterator>::__iterator_get_unchecked
-                        )]
-            pub fn $name() {
-                let count: usize = kani::any();
-                let end: usize = kani::any();
+                <Enumerate<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
+            )]
+            fn $name() {
+                type Adapter<'a> = Enumerate<slice::Iter<'a, $ty>>;
+                // SAFETY: Each invocation supplies a valid fill byte for its element type.
+                let backing = unsafe { SymbolicSlice::<$ty>::any_filled($fill) };
+                let slice = backing.as_slice();
+                let len = slice.len();
+                let prefix: usize = kani::any();
                 let idx: usize = kani::any();
-                let value: $ty = kani::any();
-                let source = (count..end).map(move |_| value);
-                let mut iter = Enumerate { iter: source, count };
-                let _ = unsafe { crate::iter::Iterator::__iterator_get_unchecked(&mut iter, idx) };
-                let len = end - count;
-                kani::cover(count == 0 && idx == 0, "first element");
-                kani::cover(
-                    count > 0 && idx > 0 && idx < len - 1,
-                    "interior element after a prefix",
-                );
-                kani::cover(idx == len - 1, "last element");
-                kani::cover(count == usize::MAX - 1 && idx == 0, "large enumeration offset");
-                kani::cover(
-                    len == usize::MAX && idx == len - 1,
-                    "last element at the maximum logical length",
-                );
+                // This models advancing a finite slice by prefix elements.
+                kani::assume(idx < len.saturating_sub(prefix));
+
+                let mut iter: Adapter<'_> = slice.iter().enumerate();
+                assert_eq!(iter.advance_by(prefix), Ok(()));
+                let old_count = iter.count;
+                let size = iter.size_hint();
+                assert_eq!(old_count, prefix);
+                // SAFETY: The index is in bounds after advancing the prefix.
+                let (count, value) =
+                    unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+                assert_eq!(count, old_count + idx);
+                assert!(ptr::eq(value, &slice[prefix + idx]));
+                assert_eq!(iter.count, old_count);
+                assert_eq!(iter.size_hint(), size);
+                kani::cover(prefix == 0 && idx == 0, "first element");
+                kani::cover(idx == len - prefix - 1, "last element");
+                kani::cover(len > 100 && prefix > 0 && idx > 0, "large slice after a prefix");
+                $(kani::cover(
+                    len == usize::MAX && old_count == usize::MAX - 2 && idx == 1, $edge,
+                );)?
             }
         };
     }
 
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_i8, i8);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_i16, i16);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_i32, i32);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_i64, i64);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_i128, i128);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_u8, u8);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_u16, u16);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_u32, u32);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_u64, u64);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_u128, u128);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_array, [u8; 4]);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_bool, bool);
-    generate_enumerate_get_unchecked_harness!(harness_enumerate_get_unchecked_unit, ());
+    check_enumerate!(check_enumerate_get_unchecked_unit, (), 0, "maximum ZST length");
+    check_enumerate!(
+        check_enumerate_get_unchecked_aligned_zst,
+        AlignedZst,
+        0,
+        "maximum aligned ZST length"
+    );
+    check_enumerate!(check_enumerate_get_unchecked_u8, u8, 0);
+    check_enumerate!(check_enumerate_get_unchecked_bool, bool, 0);
+    check_enumerate!(check_enumerate_get_unchecked_nonzero, NonZero<u8>, 1);
+    check_enumerate!(check_enumerate_get_unchecked_array, [u8; 3], 0);
+    check_enumerate!(check_enumerate_get_unchecked_padded, Padded, 0);
+    check_enumerate!(check_enumerate_get_unchecked_aligned_word, AlignedWord, 0);
+    check_enumerate!(check_enumerate_get_unchecked_large, LargeElem, 0);
+    check_enumerate!(check_enumerate_get_unchecked_tracked_drop, TrackedDrop, 1);
+
+    #[kani::proof_for_contract(
+        <Enumerate<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_enumerate_get_unchecked_side_effect() {
+        type Adapter<'a> = Enumerate<SideEffectSliceIter<'a, u8>>;
+        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let len = backing.as_slice().len();
+        let prefix = usize::from(kani::any::<bool>());
+        let idx: usize = kani::any();
+        kani::assume(idx < len.saturating_sub(prefix));
+        let expected: u8 = kani::any();
+        backing.poke(prefix + idx, expected);
+
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(backing.as_slice()).enumerate();
+        if prefix != 0 {
+            assert!(iter.next().is_some());
+        }
+        let old_count = iter.count;
+        let size = iter.size_hint();
+        let effects = iter.iter.kani_effect_count();
+        let (count, value) =
+            unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert_eq!((count, *value), (prefix + idx, expected));
+        assert_eq!(iter.count, old_count);
+        assert_eq!(iter.size_hint(), size);
+        assert_eq!(iter.iter.kani_effect_count(), effects + 1);
+        kani::cover(len > 100 && old_count > 0 && idx > 0, "side effect after a prefix");
+    }
 }
