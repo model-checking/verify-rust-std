@@ -1,0 +1,17 @@
+// The contract of a core function that split/verified/lib.rs proves for upstream's body, word for word (check.bb compares them).
+// Passed with `-extern_spec std=proved_split.rsspec`. Not trusted text of its own.
+mod slice {
+
+    impl<T> [T] {
+
+        unsafe fn split_at_mut_unchecked<'a>(self: &'a mut [T], mid: usize) -> (&'a mut [T], &'a mut [T]);
+        //@ req thread_token(?t) &*& full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k) &*& mid <= self.len();
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token(k) &*& full_borrow(k, <[T]>.full_borrow_content(t, result.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, result.1)) &*&
+            result.0.len() == mid &*& result.1.len() == self.len() - mid;
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+}
