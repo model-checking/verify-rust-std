@@ -380,8 +380,13 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
 
 impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Internal> {
     /// Unpack a node reference that was packed as `NodeRef::parent`.
-    fn from_internal(node: NonNull<InternalNode<K, V>>, height: usize) -> Self {
-        debug_assert!(height > 0);
+    fn from_internal(node: NonNull<InternalNode<K, V>>, height: usize) -> Self /*@
+        req height > 0;
+    @*//*@
+        ens result.height == height &*& result.node == std::ptr::NonNull::new(node.as_ptr() as *LeafNode<K, V>);
+    @*//*@ on_unwind_ens false; @*/{
+        debug_assert!(height > 0);//~allow_dead_code
+        //@ std::ptr::NonNull_Sized_as_ptr(node);
         NodeRef { height, node: node.cast(), _marker: PhantomData }
     }
 }
@@ -1274,14 +1279,22 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
     /// Unsafely asserts to the compiler the static information that this node is a `Leaf`.
     pub(super) unsafe fn cast_to_leaf_unchecked(
         self,
-    ) -> NodeRef<marker::Mut<'a>, K, V, marker::Leaf> {
-        debug_assert!(self.height == 0);
+    ) -> NodeRef<marker::Mut<'a>, K, V, marker::Leaf> /*@
+        req self.height == 0;
+    @*//*@
+        ens result.height == self.height &*& result.node == self.node;
+    @*//*@ on_unwind_ens false; @*/{
+        debug_assert!(self.height == 0);//~allow_dead_code
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
     }
 
     /// Unsafely asserts to the compiler the static information that this node is an `Internal`.
-    unsafe fn cast_to_internal_unchecked(self) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
-        debug_assert!(self.height > 0);
+    unsafe fn cast_to_internal_unchecked(self) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal> /*@
+        req self.height > 0;
+    @*//*@
+        ens result.height == self.height &*& result.node == self.node;
+    @*//*@ on_unwind_ens false; @*/{
+        debug_assert!(self.height > 0);//~allow_dead_code
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
     }
 }
@@ -2418,34 +2431,100 @@ pub(super) mod marker {
     unsafe { slice.as_mut_ptr().add(idx) },
     slice.len() - idx,
 )))]
-unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) {
+unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) /*@ req thread_token(?t) &*& idx < slice.len() &*& initialized_slice_prefix(t, slice, slice.len() - 1, ?slots) &*& <T>.own(t, val); @*//*@ ens thread_token(t) &*& initialized_slice_prefix(t, slice, slice.len(), append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), take(slice.len() - idx - 1, drop(idx, slots))))); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
     let len = slice.len();
-    debug_assert!(len > idx);
+    debug_assert!(len > idx);//~allow_dead_code
+    //@ open initialized_slice_prefix(t, slice, len - 1, slots);
+    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
+    //@ array_inv::<std::mem::MaybeUninit<T>>();
+    //@ slice_offset(slice_ptr, len, idx);
+    //@ slice_offset(slice_ptr, len, idx + 1);
+    //@ slice_suffix_span(slice_ptr, len, idx);
+    //@ array_split(slice_ptr, idx);
     // ignore-tidy-undocumented-unsafe
     unsafe {
         if len > idx + 1 {
+            //@ prepare_shift(slice_ptr + idx, len - idx, 1, true);
+            //@ assert shift_window((slice_ptr + idx) as *u8, ?bytes, ?gap, ?count, true, false);
+            //@ open shift_window((slice_ptr + idx) as *u8, bytes, gap, count, true, false);
+            //@ if 0 < gap && gap < count { close exists::<i32>(gap); }
             ptr::copy(slice_ptr.add(idx), slice_ptr.add(idx + 1), len - idx - 1);
+            //@ close shift_window((slice_ptr + idx) as *u8, bytes, gap, count, true, true);
+            //@ join_shift_window((slice_ptr + idx) as *u8, bytes, gap, true);
+            //@ btree_restore_shr(slice_ptr + idx, len - idx, 1, drop(idx, slots), bytes);
+            //@ drop_append(1, take(1, drop(idx, slots)), take(len - idx - 1, drop(idx, slots)));
         }
+        //@ if len == idx + 1 { take_0(drop(idx, slots)); drop_length(drop(idx, slots)); }
+        //@ open array(slice_ptr + idx, len - idx, _);
         (*slice_ptr.add(idx)).write(val);
+        //@ close array(slice_ptr + idx, len - idx, cons(std::mem::MaybeUninit::new(val), take(len - idx - 1, drop(idx, slots))));
     }
-}
+    //@ array_join(slice_ptr);
+    //@ close slice_storage(slice, ?after);
+    //@ slice_take_drop(slots, idx, len - 1);
+    //@ let owner = initialized_slot_own::<T>(t);
+    //@ foreach_split(take(len - 1, slots), owner, idx);
+    //@ let shifted = take(len - idx - 1, drop(idx, slots));
+    //@ close initialized_slot_own::<T>(t)(std::mem::MaybeUninit::new(val));
+    //@ close foreach(cons(std::mem::MaybeUninit::new(val), shifted), owner);
+    //@ foreach_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), shifted));
+    //@ take_length(after);
+    //@ close initialized_slice_prefix(t, slice, len, after);
+}//~allow_dead_code
 
 /// Removes and returns a value from a slice of all initialized elements, leaving behind one
 /// trailing uninitialized element.
 ///
 /// # Safety
 /// The slice has more than `idx` elements.
-unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T {
+unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T /*@ req thread_token(?t) &*& idx < slice.len() &*& initialized_slice_prefix(t, slice, slice.len(), ?slots); @*//*@ ens thread_token(t) &*& nth(idx, slots).inner() == some(result) &*& <T>.own(t, result) &*& initialized_slice_prefix(t, slice, slice.len() - 1, append(take(idx, slots), append(drop(idx + 1, slots), drop(slice.len() - 1, slots)))); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
     let len = slice.len();
-    debug_assert!(idx < len);
+    debug_assert!(idx < len);//~allow_dead_code
+    //@ open initialized_slice_prefix(t, slice, len, slots);
+    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
+    //@ array_inv::<std::mem::MaybeUninit<T>>();
+    //@ slice_offset(slice_ptr, len, idx);
+    //@ slice_offset(slice_ptr, len, idx + 1);
+    //@ slice_suffix_span(slice_ptr, len, idx);
+    //@ array_split(slice_ptr, idx);
+    //@ take_length(slots);
+    //@ let owner = initialized_slot_own::<T>(t);
+    //@ foreach_split(slots, owner, idx);
+    //@ drop_n_plus_one(idx, slots);
+    //@ open foreach(drop(idx, slots), owner);
+    //@ open initialized_slot_own::<T>(t)(nth(idx, slots));
     // ignore-tidy-undocumented-unsafe
     unsafe {
+        //@ open array(slice_ptr + idx, len - idx, drop(idx, slots));
+        //@ let tag = precreate_ref(slice_ptr + idx);
+        //@ init_ref_readonly(tag, 1/2);
         let ret = (*slice_ptr.add(idx)).assume_init_read();
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(slice_ptr + idx, _);
+        //@ close array(slice_ptr + idx, len - idx, drop(idx, slots));
+        //@ prepare_shift(slice_ptr + idx, len - idx, 1, false);
+        //@ assert shift_window((slice_ptr + idx) as *u8, ?bytes, ?gap, ?count, false, false);
+        //@ open shift_window((slice_ptr + idx) as *u8, bytes, gap, count, false, false);
+        //@ if 0 < gap && gap < count { close exists::<i32>(gap); }
         ptr::copy(slice_ptr.add(idx + 1), slice_ptr.add(idx), len - idx - 1);
+        //@ close shift_window((slice_ptr + idx) as *u8, bytes, gap, count, false, true);
+        //@ join_shift_window((slice_ptr + idx) as *u8, bytes, gap, false);
+        //@ btree_restore_shl(slice_ptr + idx, len - idx, 1, drop(idx, slots), bytes);
+        //@ drop_shift(idx, 1, slots);
+        //@ drop_shift(idx, len - idx - 1, slots);
+        //@ array_join(slice_ptr);
+        //@ close slice_storage(slice, ?after);
+        //@ length_take(idx, slots);
+        //@ length_drop(idx + 1, slots);
+        //@ take_append(len - 1, take(idx, slots), append(drop(idx + 1, slots), drop(len - 1, slots)));
+        //@ take_append_l(len - idx - 1, drop(idx + 1, slots), drop(len - 1, slots));
+        //@ take_length(drop(idx + 1, slots));
+        //@ foreach_append(take(idx, slots), drop(idx + 1, slots));
+        //@ close initialized_slice_prefix(t, slice, len - 1, after);
         ret
-    }
+    }//~allow_dead_code
 }
 
 /// Shifts the elements in a slice `distance` positions to the left.

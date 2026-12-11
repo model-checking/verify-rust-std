@@ -199,6 +199,31 @@ pred slice_storage<T>(s: *[std::mem::MaybeUninit<T>]; slots: list<std::mem::Mayb
     s.len() <= usize::MAX &*&
     (std::slice::data(s) as pointer).address != 0;
 
+pred_ctor initialized_slot_own<T>(t: thread_id_t)(slot: std::mem::MaybeUninit<T>) =
+    slot.inner() == some(?value) &*& <T>.own(t, value);
+
+pred initialized_slice_prefix<T>(t: thread_id_t, s: *[std::mem::MaybeUninit<T>], n: usize,
+    slots: list<std::mem::MaybeUninit<T>>) =
+    slice_storage(s, slots) &*& n <= s.len() &*& foreach(take(n, slots), initialized_slot_own::<T>(t));
+
+lem slice_take_drop<T>(slots: list<T>, start: usize, end: usize)
+    req 0 <= start &*& start <= end &*& end <= length(slots);
+    ens take(start, take(end, slots)) == take(start, slots) &*&
+        drop(start, take(end, slots)) == take(end - start, drop(start, slots));
+{
+    match slots {
+        nil => { take_0(slots); }
+        cons(slot, rest) => {
+            if start > 0 {
+                slice_take_drop(rest, start - 1, end - 1);
+            } else {
+                take_0(take(end, slots));
+                take_0(slots);
+            }
+        }
+    }
+}
+
 fix disjoint_slice_storage<T>(src: *[std::mem::MaybeUninit<T>], dst: *[std::mem::MaybeUninit<T>]) -> bool {
     std::ptr::copy_disjoint(std::slice::data(src) as pointer, std::slice::data(dst) as pointer,
         src.len() * std::mem::size_of::<T>()) &&

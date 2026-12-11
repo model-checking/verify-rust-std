@@ -70,6 +70,8 @@
      
      /*@
      
+@@ -694,0 +664,1 @@
++        //@ on_unwind_ens false;
 @@ -1453,6 +1422,7 @@
          fn as_mut_ptr<'a>(self: &'a mut Box<T, A>) -> *mut T;
          //@ req Box_minus_contents_in(?f, ?t, ?fs, self, ?alloc_id, ?contents_ptr);

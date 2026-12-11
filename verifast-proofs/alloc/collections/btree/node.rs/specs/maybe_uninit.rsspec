@@ -10,4 +10,11 @@ impl<T> MaybeUninit<T> {
     //@ req true;
     //@ ens result == self as *T;
     //@ on_unwind_ens false;
+
+    // A raw read copies the representation. The caller must transfer any
+    // separate T.own resource before using the result as an owned value.
+    unsafe fn assume_init_read<'a>(self: &'a MaybeUninit<T>) -> T;
+    //@ req [?f](*self |-> ?slot) &*& slot.inner() == some(?value);
+    //@ ens [f](*self |-> slot) &*& result == value;
+    //@ on_unwind_ens false;
 }

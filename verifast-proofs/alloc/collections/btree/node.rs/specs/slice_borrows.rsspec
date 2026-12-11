@@ -8,6 +8,8 @@ mod ops {
 }
 
 mod slice {
+    trait SliceIndex<T> { type Output; }
+
     /*@
     fix data<T>(s: *[T]) -> *T { strip_pointer_metadata(s as pointer) as *T }
     fix origin<T>(s: *[T]) -> *T { ref_origin(data(s)) }
@@ -19,6 +21,23 @@ mod slice {
         (data as pointer).address % std::mem::align_of::<T>() == 0 &&
         n * std::mem::size_of::<T>() <= isize::MAX
     }
+
+    // These capabilities describe the standard sealed SliceIndex implementations.
+    pred slice_index_bounds<T, I, Output>(slice_data: *T, slice_len: usize, index: I; target: *Output);
+
+    lem slice_index_usize<T>(p: *T, n: usize, index: usize);
+        req index < n;
+        ens slice_index_bounds::<T, usize, T>(p, n, index, p + index);
+
+    lem slice_index_range_to<T>(p: *T, n: usize, index: std::ops::RangeTo<usize>);
+        req index.end <= n;
+        ens slice_index_bounds::<T, std::ops::RangeTo<usize>, [T]>(p, n, index, ?target) &*&
+            data(target) == p &*& target.len() == index.end;
+
+    lem slice_index_range<T>(p: *T, n: usize, index: std::ops::Range<usize>);
+        req index.start <= index.end &*& index.end <= n;
+        ens slice_index_bounds::<T, std::ops::Range<usize>, [T]>(p, n, index, ?target) &*&
+            data(target) == p + index.start &*& target.len() == index.end - index.start;
     @*/
 
     fn unsize_shared_array_ref<T, N, 'a>(array: &'a [T; N]) -> &'a [T];
@@ -51,17 +70,28 @@ mod slice {
     /*@
     pred_ctor mutable_region<T>(t: thread_id_t, data: *T, n: usize)() =
         array::<T>(data, n, ?values) &*& foreach(values, own::<T>(t));
+
+    inductive mut_array_storage<T> =
+        raw_mut_array_storage(list<T>) | borrowed_mut_array_storage(thread_id_t, real, lifetime_t);
     @*/
 
     fn unsize_mut_array_ref<T, N, 'a>(array: &'a mut [T; N]) -> &'a mut [T];
     /*@
-    req thread_token(?t) &*& [?q]lifetime_token(?k) &*&
-        full_borrow(k, mutable_region(t, array as *T, int_of_const(typeid(N)))) &*&
-        valid_span(array as *T, int_of_const(typeid(N))) == true;
+    req exists::<bool>(?raw_storage) &*& exists::<mut_array_storage<T>>(?storage) &*&
+        valid_span(array as *T, int_of_const(typeid(N))) == true &*&
+        match storage {
+            raw_mut_array_storage(values) => raw_storage == true &*& array::<T>(array as *T, int_of_const(typeid(N)), values),
+            borrowed_mut_array_storage(t, q, k) => raw_storage == false &*& thread_token(t) &*& [q]lifetime_token(k) &*&
+                full_borrow(k, mutable_region(t, array as *T, int_of_const(typeid(N))))
+        };
     @*/
     /*@
-    ens thread_token(t) &*& [q]lifetime_token(k) &*& data(result) == array as *T &*&
-        result.len() == int_of_const(typeid(N)) &*& full_borrow(k, (<[T]>.full_borrow_content)(t, result));
+    ens data(result) == array as *T &*& result.len() == int_of_const(typeid(N)) &*&
+        match storage {
+            raw_mut_array_storage(values) => array::<T>(data(result), result.len(), values),
+            borrowed_mut_array_storage(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
+                full_borrow(k, (<[T]>.full_borrow_content)(t, result))
+        };
     @*/
     //@ on_unwind_ens false;
 
@@ -89,6 +119,14 @@ mod slice {
         (result as pointer).address == ((data(self) + index) as pointer).address &*&
         full_borrow(k, (<T>.full_borrow_content)(t, result));
     @*/
+    //@ on_unwind_ens false;
+
+    unsafe fn get_unchecked_mut_index<T, I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
+    /*@
+    req data(self)[..self.len()] |-> ?slots &*& valid_span(data(self), self.len()) == true &*&
+        slice_index_bounds::<T, I, <I as std::slice::SliceIndex<[T]>>::Output>(data(self), self.len(), index, ?target);
+    @*/
+    //@ ens data(self)[..self.len()] |-> slots &*& result == target;
     //@ on_unwind_ens false;
 
     // The prepared tag and its init permission are consumed by the shared reborrow.
