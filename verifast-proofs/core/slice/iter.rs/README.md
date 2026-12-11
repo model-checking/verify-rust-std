@@ -48,12 +48,13 @@ undefined behavior for any call that their Rust types allow.
 There is no `assume` and no assumed function body in `verified/`, other than the library's own Kani harnesses (`#[cfg(kani)]`, not compiled).
 
 ## How `original/` differs from the library
-Recorded in `original-iter.rs.diff` and `original-macros.rs.diff`; `verify.sh` stops if there is any other difference.
+Shown in `original-iter.rs.diff` and `original-macros.rs.diff`. `verify.sh` undoes exactly these changes and checks that the result is the
+library's file, byte for byte.
 - **`iter.rs`:** three trait impls that only `core` itself may write (the orphan rule) are left out with `#[cfg(any())]`; `core`'s own impls are
   used. `#[rustc_diagnostic_item = "SliceIter"]` becomes a doc comment.
 - **`macros.rs`:**
   - `iterator!` has a second copy of its arm, for `IterMut`, and one line that sends `IterMut` to it. The copy is the library's arm word for
-    word, except its first line (`@mut`) and its last; `verify.sh` checks this. VeriFast needs the two because `Iter` and `IterMut` have
+    word, except its second line (`@mut struct`); `verify.sh` checks this. The first arm now ends with `};`, as another arm follows. VeriFast needs the two because `Iter` and `IterMut` have
     different contracts.
   - In `Default`, `(& $( $mut_ )? []).into_iter()` is `$name::new(& $( $mut_ )? [])`, the same call inlined.
 

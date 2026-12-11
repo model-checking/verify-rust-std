@@ -15,18 +15,36 @@ trap 'rm -rf "$TMP"' EXIT
 stop() { echo "::error::$1"; exit 1; }
 
 # original/ is the library's iter.rs and iter/macros.rs with the changes listed in README.md ("How original/ differs from the
-# library"). These are exactly the differences recorded in original-iter.rs.diff and original-macros.rs.diff.
+# library"). Undo exactly those changes, and the result must be the library's file, byte for byte. (original-iter.rs.diff and
+# original-macros.rs.diff show the changes for reading; they are not used here.)
 LIB=../../../../library/core/src/slice
-diff $LIB/iter.rs original/slice/iter.rs > "$TMP/d1" || true
-cmp -s "$TMP/d1" original-iter.rs.diff || { diff "$TMP/d1" original-iter.rs.diff; stop "original/slice/iter.rs differs from the library in other ways than original-iter.rs.diff."; }
-diff $LIB/iter/macros.rs original/slice/iter/macros.rs > "$TMP/d2" || true
-cmp -s "$TMP/d2" original-macros.rs.diff || { diff "$TMP/d2" original-macros.rs.diff; stop "original/slice/iter/macros.rs differs from the library in other ways than original-macros.rs.diff."; }
-# The second arm of `iterator!` (for IterMut) is the library's arm, the first one, word for word, except its first line (`@mut`)
-# and its last (no `;`).
-diff <(sed -n '67,504p' original/slice/iter/macros.rs) <(sed -n '508,944p' original/slice/iter/macros.rs) > "$TMP/d3" || true
-[ "$(grep -c '^[<>]' "$TMP/d3")" = 3 ] && grep -q '^> *@mut struct \$name:ident' "$TMP/d3" \
-  || { cat "$TMP/d3"; stop "The IterMut arm of iterator! in original/ is not a copy of the library's arm."; }
-echo "ok: original/ differs from the library only as recorded, and the IterMut arm is the library's"
+ORPHAN='#[cfg(any())] // PREP: orphan rule (core'"'"'s own impl is used)'
+awk -v o="$ORPHAN" '
+  (NR == 21 || NR == 25 || NR == 36) && $0 == o { next }
+  NR == 74 && $0 == "#[doc = \"PREP: rustc_diagnostic_item = SliceIter\"]" { print "#[rustc_diagnostic_item = \"SliceIter\"]"; next }
+  { print }' original/slice/iter.rs > "$TMP/iter.rs"
+cmp "$TMP/iter.rs" $LIB/iter.rs || stop "original/slice/iter.rs differs from the library in other ways than README.md lists."
+
+M=original/slice/iter/macros.rs
+PREP='                $name::new(& $( $mut_ )? []) // PREP: was (& $( $mut_ )? []).into_iter(), the same call inlined'
+UP='                (& $( $mut_ )? []).into_iter()'
+# Lines 65-66: a comment and the line that sends IterMut to the second arm. Line 504: the first arm now ends with `};`, as
+# another arm follows. Lines 505-945: three comments and the second arm.
+awk -v p="$PREP" -v u="$UP" '
+  NR == 66 && index($0, "(struct IterMut -> $($rest:tt)*) => { iterator! {@mut struct IterMut") != 5 { bad = 1 }
+  NR == 65 || NR == 66 || (NR >= 505 && NR <= 945) { next }
+  NR == 501 && $0 == p { print u; next }
+  NR == 504 && $0 == "    };" { print "    }"; next }
+  { print }
+  END { if (bad) exit 1 }' $M > "$TMP/macros.rs" || stop "Line 66 of $M is not the IterMut redirect."
+cmp "$TMP/macros.rs" $LIB/iter/macros.rs || stop "$M differs from the library in other ways than README.md lists."
+
+# The second arm of `iterator!` (lines 508-945, for IterMut) is the first arm (lines 67-504, the library's arm with the PREP
+# line), word for word, except its second line (`@mut struct` for `struct`) and the first arm's `;` at its end.
+awk 'NR >= 67 && NR <= 504 { if (NR == 504) sub(/};$/, "}"); print }' $M > "$TMP/arm1"
+awk 'NR >= 508 && NR <= 945 { if (NR == 509) sub(/@mut struct/, "struct"); print }' $M > "$TMP/arm2"
+cmp "$TMP/arm1" "$TMP/arm2" || stop "The IterMut arm of iterator! in original/ is not a copy of the library's arm."
+echo "ok: original/ is the library's text with only the changes README.md lists, and the IterMut arm is the library's"
 
 SPECS="-extern_spec std=proved_ch17.rsspec -extern_spec std=proved_split.rsspec -extern_spec std=iter_len.rsspec"
 
