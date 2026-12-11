@@ -63,3 +63,7 @@ IterMut::<'a, T>::into_slice
 IterMut::<'a, T>::new
 RChunksExact::<'a, T>::new
 RChunksExactMut::<'a, T>::new
+<slice::iter::ArrayWindows<'a, T, N> as core::iter::Iterator>::next
+<slice::iter::ArrayWindows<'a, T, N> as core::iter::Iterator>::nth
+<slice::iter::ArrayWindows<'a, T, N> as core::iter::DoubleEndedIterator>::next_back
+<slice::iter::ArrayWindows<'a, T, N> as core::iter::DoubleEndedIterator>::nth_back

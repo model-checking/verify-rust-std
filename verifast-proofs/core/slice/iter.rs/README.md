@@ -1,29 +1,29 @@
-# Challenge 18: the iterators of `core::slice` (VeriFast) — PARTIAL, 65 functions
+# Challenge 18: the iterators of `core::slice` (VeriFast) — PARTIAL, 69 functions
 
 `original/` is the library's `slice/iter.rs` and `slice/iter/macros.rs`, with the changes listed below ("How `original/` differs from the
 library"); `verify.sh` checks that there are no others. `verified/` is the copy that VeriFast verifies. The refinement checker shows that
 `verified/` refines `original/`. `lib.rs` supplies what the files need from the rest of `core`.
 
-**This is a partial solution: 65 of the functions in the challenge's tables are verified.** The others are listed under "What is not proved".
+**This is a partial solution: 69 of the functions in the challenge's tables are verified.** The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3147 statements, 0 errors):
+(3228 statements, 0 errors):
 
 | Part | Functions |
 |---|---|
 | 1, `Iter` (16) | `make_slice`, `len`, `is_empty`, `next`, `size_hint`, `count`, `nth`, `advance_by`, `last`, `fold`, `for_each`, `position`, `rposition`, `next_back`, `nth_back`, `advance_back_by` |
 | 1, `IterMut` (15) | the same, except `make_slice`, which `IterMut` doesn't have |
 | 2, unsafe `__iterator_get_unchecked` (8) | `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`: each with a written safety contract |
-| 2, safe (26) | `new` of `Iter`, `IterMut`, `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `IterMut::into_slice`, `as_mut_slice`; `Chunks::next_back`; `ChunksMut::next`, `nth`, `next_back`, `nth_back`; `ChunksExactMut::next_back`, `nth_back`; `RChunks::next`, `next_back`; `RChunksMut::next`, `nth`, `last`, `next_back`, `nth_back`; `RChunksExactMut::next`, `nth`, `next_back`, `nth_back` |
+| 2, safe (30) | `new` of `Iter`, `IterMut`, `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `IterMut::into_slice`, `as_mut_slice`; `Chunks::next_back`; `ChunksMut::next`, `nth`, `next_back`, `nth_back`; `ChunksExactMut::next_back`, `nth_back`; `RChunks::next`, `next_back`; `RChunksMut::next`, `nth`, `last`, `next_back`, `nth_back`; `RChunksExactMut::next`, `nth`, `next_back`, `nth_back`; `ArrayWindows::next`, `nth`, `next_back`, `nth_back` |
 
-`functions.txt` names the 65 as VeriFast does, and `verify.sh` checks that VeriFast verifies each of them. The safe functions are proved free of
+`functions.txt` names the 69 as VeriFast does, and `verify.sh` checks that VeriFast verifies each of them. The safe functions are proved free of
 undefined behavior for any call that their Rust types allow.
 
 ## What is not proved
 - **From the challenge's tables:** `next` and `size_hint` of `SplitN`, `RSplitN`, `SplitNMut` and `RSplitNMut` (`forward_iterator!`);
   `__iterator_get_unchecked` of `ArrayChunks` and `ArrayChunksMut` (no longer in `slice/iter.rs`); `Split::next` and `next_back`;
-  `ChunksExactMut::next` and `nth`; `ArrayWindows::next`, `nth`, `next_back` and `nth_back`.
+  `ChunksExactMut::next` and `nth`.
 - **The results beyond safety.** The contracts don't say that a function returns the right elements; only the refinement check against the
   original does.
 - **Paths after a panic** (`-ignore_unwind_paths`). `new` with chunk size 0 panics, so that case is one of them.
@@ -41,9 +41,18 @@ undefined behavior for any call that their Rust types allow.
      types, by the default `len` over `size_hint`. The file explains the reasoning.
 2. **Contracts of library functions** in VeriFast's `bin/rust/std/lib.rsspec`, and the rules for mutable chunks and raw slices in this VeriFast,
    which VeriFast takes as true.
+   - **`&v[i..]` and `&v[..n]` of a shared slice,** used by the four `ArrayWindows` functions. The patch changes VeriFast's two contracts so
+     that they take either read permission (the old text) or a shared slice with part of its lifetime's token. For the shared case a separate
+     proof checks the library's bodies, with one helper replaced; it isn't part of this PR. That case is only sound where `T` is a type parameter,
+     which VeriFast doesn't check; `ArrayWindows` is generic in `T`.
+   - `double_ended.rsspec`: `DoubleEndedIterator::next_back`, which VeriFast's specifications don't declare, used by `ArrayWindows::nth_back`.
+     It has the contract that VeriFast gives `Iterator::next`, and can't be proved. A `next_back` of this crate without a contract of its own
+     isn't checked.
+   - `ArrayWindows::new` has no contract; what an `ArrayWindows` owns says that `N` is at least 1, as `<[T]>::array_windows` ensures.
 3. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
    `-track_ref_mut` makes VeriFast follow a `&mut` made from another `&mut` or a raw pointer; a raw slice whose memory has been freed is
-   still accepted by `split_at_mut_unchecked` of `*mut [T]`, as by plain pointer `add`.
+   still accepted by `split_at_mut_unchecked` of `*mut [T]`, as by plain pointer `add`. A reference to freed
+   memory is also still accepted when generic code makes it from a raw pointer, and when a dead reference is borrowed again.
 
 There is no `assume` and no assumed function body in `verified/`, other than the library's own Kani harnesses (`#[cfg(kani)]`, not compiled).
 
@@ -67,9 +76,10 @@ bash build-verifast.sh ~/vf-ch18 && PATH=~/vf-ch18/bin:$PATH VFTARGET=aarch64-un
 ```
 
 `.github/workflows/verifast-challenge-18.yml` runs the same two scripts. The options for VeriFast: `-skip_specless_fns`, `-ignore_unwind_paths`,
-`-allow_dead_code`, `-track_ref_mut`, and the three `-extern_spec` files.
+`-allow_dead_code`, `-track_ref_mut`, and the four `-extern_spec` files.
 
-We also planted faults and wrote client programs; VeriFast refused and accepted them as expected on this VeriFast. They are not included here.
+We also planted faults and wrote client programs; VeriFast refused and accepted them as expected. Those for the other 65 functions ran on an
+earlier build (`204888d5`); the 9 faults planted in the four `ArrayWindows` functions were refused on this one. They are not included here.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
@@ -77,16 +87,16 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3354 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `bin/rust` (specifications, trusted) | 2719 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7913 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3455 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does |
 | the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
-  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `03cb6de2fd93f1e41bf2274c3f71622e58992891` of
+  https://github.com/tonygair/verifast (branch `integration/combined-2026-12-11b`), which has the history and the tests.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.

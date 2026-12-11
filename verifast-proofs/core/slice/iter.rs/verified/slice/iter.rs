@@ -4147,16 +4147,14 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item>
-    // No contract in this copy: not checked, not counted (G338).
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let ret = self.v.first_chunk();
         if ret.is_some() {
-            let v = self.v;
-            //@ produce_limits(v);
-            let rest = &v[1..];
-            //@ slice_share_part::<T>(v, rest, 1);
-            self.v = rest;
+            //@ close std::slice::whole_slice::<T>(c.v, std::slice::SharedPart('a, t, q));
+            self.v = &self.v[1..];
         }
         //@ assert *self |-> ?c1;
         //@ close ArrayWindows_own::<'a, T, N>(t, c1);
@@ -4177,19 +4175,18 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
 
     #[inline]
     fn nth(&mut self, n: usize) -> Option<Self::Item>
-    // No contract in this copy: not checked, not counted (G338).
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let idx = n.min(self.v.len());
-        //@ produce_limits(idx);
-        let v = self.v;
-        //@ produce_limits(v);
-        let rest = &v[idx..];
-        //@ slice_share_part::<T>(v, rest, idx);
-        self.v = rest;
+        //@ close std::slice::whole_slice::<T>(c.v, std::slice::SharedPart('a, t, q));
+        self.v = &self.v[idx..];
         //@ assert *self |-> ?c0;
         //@ close ArrayWindows_own::<'a, T, N>(t, c0);
-        self.next()
+        let r = self.next();
+        //@ end_ref_mut_::<Self>();
+        r
     }
 
     #[inline]
@@ -4210,19 +4207,18 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
 impl<'a, T, const N: usize> DoubleEndedIterator for ArrayWindows<'a, T, N> {
     #[inline]
     fn next_back(&mut self) -> Option<&'a [T; N]>
-    // No contract in this copy: not checked, not counted (G338).
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let ret = self.v.last_chunk();
         if ret.is_some() {
-            let rest = &self.v[..{
+            //@ close std::slice::whole_slice::<T>(c.v, std::slice::SharedPart('a, t, q));
+            self.v = &self.v[..{
                 let len = self.v.len();
                 //@ produce_limits(len);
                 len - 1
             }];
-            //@ produce_limits(rest);
-            //@ slice_share_part::<T>(c.v, rest, 0);
-            self.v = rest;
         }
         //@ assert *self |-> ?c1;
         //@ close ArrayWindows_own::<'a, T, N>(t, c1);
@@ -4231,10 +4227,19 @@ impl<'a, T, const N: usize> DoubleEndedIterator for ArrayWindows<'a, T, N> {
     }
 
     #[inline]
-    fn nth_back(&mut self, n: usize) -> Option<&'a [T; N]> {
+    fn nth_back(&mut self, n: usize) -> Option<&'a [T; N]>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
+    {
+        //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let idx = self.v.len().saturating_sub(n);
+        //@ close std::slice::whole_slice::<T>(c.v, std::slice::SharedPart('a, t, q));
         self.v = &self.v[..idx];
-        self.next_back()
+        //@ assert *self |-> ?c0;
+        //@ close ArrayWindows_own::<'a, T, N>(t, c0);
+        let r = self.next_back();
+        //@ end_ref_mut_::<Self>();
+        r
     }
 }
 
