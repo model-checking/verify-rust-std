@@ -105,7 +105,7 @@ checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumptio
 `-trust_fn` for each of the 16 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
 
 We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
-all 32 on our local build with T3. They are not included here.
+all 32 on this VeriFast (204888d5). They are not included here.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
