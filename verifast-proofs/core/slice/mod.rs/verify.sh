@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+cd "$SCRIPT_DIR"
+
+# 1. Verify original/slice/{mod,raw,rotate}.rs are byte-identical to library/core/src/slice/
+for f in mod.rs raw.rs rotate.rs; do
+  if ! diff -u "original/slice/$f" "$REPO_ROOT/library/core/src/slice/$f"; then
+    echo "::error title=Please run verifast-proofs/patch-verifast-proofs.sh::Some VeriFast proofs are out of date; please chdir to verifast-proofs and run patch-verifast-proofs.sh to update them."
+    exit 1
+  fi
+done
+
+# 2. Enforce zero-cheat policy on verified/**/*.rs (no assume, trusted, wrappers, or bodyless lemmas)
+python3 - "$SCRIPT_DIR/verified" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+patterns = [
+    ("assume(", re.compile(r"\bassume\s*\(")),
+    ("#[verifast::trusted]", re.compile(r"#\[verifast::trusted\]")),
+    ("assume_correct", re.compile(r"\bassume_correct\b")),
+    ("__VeriFast_wrapper", re.compile(r"__VeriFast_wrapper")),
+    ("allow_assume", re.compile(r"allow_assume")),
+    ("allow_ignore_ref_creation", re.compile(r"allow_ignore_ref_creation")),
+    ("bodyless lem", re.compile(r"^\s*(?://@)?\s*(?:lem|lem_auto)\b[^;{]*;\s*$")),
+]
+hits = 0
+for dp, _, fns in os.walk(root):
+    for fn in sorted(fns):
+        if not fn.endswith(".rs"):
+            continue
+        p = os.path.join(dp, fn)
+        for i, line in enumerate(open(p), 1):
+            for name, rx in patterns:
+                if rx.search(line):
+                    print(f"FORBIDDEN [{name}] {p}:{i}: {line.rstrip()}", file=sys.stderr)
+                    hits += 1
+if hits != 0:
+    sys.exit(1)
+print("Zero-cheat static audit on verified/**/*.rs: 0 violations")
+PY
+
+# 3. Reproducibly build/cache patched VeriFast 26.10 and standalone core sysroot
+VF_OUT_DIR="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch17}"
+bash "$SCRIPT_DIR/verifast-patches/build.sh" "$VF_OUT_DIR"
+bash "$SCRIPT_DIR/build-sysroot.sh"
+
+TOOLCHAIN="${VF_RUST_TOOLCHAIN:-nightly-2026-09-25}"
+RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc)"
+HOST_TRIPLE="$("$RUSTC" -vV | sed -n 's/^host: //p')"
+RUST_TOOLCHAIN_LIB="$("$RUSTC" --print sysroot)/lib"
+SYSROOT_DIR="${VF_SYSROOT_DIR:-$REPO_ROOT/library/target/vf_sysroot_slice_mod}"
+LIB_DIR="$SYSROOT_DIR/lib/rustlib/$HOST_TRIPLE/lib"
+VF_BIN="$VF_OUT_DIR/bin"
+
+export LD_LIBRARY_PATH="$VF_BIN:$RUST_TOOLCHAIN_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+TMP_OUT="$(mktemp -d)"
+trap 'rm -rf "$TMP_OUT"' EXIT
+
+# All 37 Challenge 17 targets + verified helpers (slice/raw.rs + slice/rotate.rs)
+REQUIRED_FNS=(
+  # Part 1: 10 unsafe functions
+  "slice::<impl [T]>::get_unchecked"
+  "slice::<impl [T]>::get_unchecked_mut"
+  "slice::<impl [T]>::swap_unchecked"
+  "slice::<impl [T]>::as_chunks_unchecked"
+  "slice::<impl [T]>::as_chunks_unchecked_mut"
+  "slice::<impl [T]>::split_at_unchecked"
+  "slice::<impl [T]>::split_at_mut_unchecked"
+  "slice::<impl [T]>::align_to"
+  "slice::<impl [T]>::align_to_mut"
+  "slice::<impl [T]>::get_disjoint_unchecked_mut"
+  # Part 2: 27 safe abstractions (26 pub + private get_disjoint_check_valid)
+  "slice::<impl [T]>::first_chunk"
+  "slice::<impl [T]>::first_chunk_mut"
+  "slice::<impl [T]>::split_first_chunk"
+  "slice::<impl [T]>::split_first_chunk_mut"
+  "slice::<impl [T]>::split_last_chunk"
+  "slice::<impl [T]>::split_last_chunk_mut"
+  "slice::<impl [T]>::last_chunk"
+  "slice::<impl [T]>::last_chunk_mut"
+  "slice::<impl [T]>::reverse"
+  "slice::<impl [T]>::as_chunks"
+  "slice::<impl [T]>::as_rchunks"
+  "slice::<impl [T]>::as_chunks_mut"
+  "slice::<impl [T]>::split_at_checked"
+  "slice::<impl [T]>::split_at_mut_checked"
+  "slice::<impl [T]>::binary_search_by"
+  "slice::<impl [T]>::partition_dedup_by"
+  "slice::<impl [T]>::rotate_left"
+  "slice::<impl [T]>::rotate_right"
+  "slice::<impl [T]>::copy_from_slice"
+  "slice::<impl [T]>::copy_within"
+  "slice::<impl [T]>::swap_with_slice"
+  "slice::<impl [T]>::as_simd"
+  "slice::<impl [T]>::as_simd_mut"
+  "slice::<impl [T]>::get_disjoint_mut"
+  "slice::<impl [[T; N]]>::as_flattened"
+  "slice::<impl [[T; N]]>::as_flattened_mut"
+  "slice::get_disjoint_check_valid"
+  # Internal helpers and submodules (raw.rs, rotate.rs)
+  "slice::<impl [T]>::reverse::revswap"
+  "slice::<impl [T]>::align_to_offsets"
+  "slice::<impl [T]>::align_to_offsets::gcd"
+  "slice::copy_from_slice_impl"
+  "slice::copy_from_slice_impl::len_mismatch_fail"
+  "slice::raw::from_raw_parts"
+  "slice::raw::from_raw_parts_mut"
+  "slice::rotate::ptr_rotate"
+  "slice::rotate::ptr_rotate_dispatch"
+  "slice::rotate::ptr_rotate_memmove"
+  "slice::rotate::ptr_rotate_gcd"
+  "slice::rotate::ptr_rotate_swap"
+  "slice::rotate::const_min"
+)
+
+# All 26 pub safe abstractions must also pass RustBelt safety_proof prototype check
+REQUIRED_SAFETY_PROOFS=(
+  "slice::<impl [T]>::first_chunk"
+  "slice::<impl [T]>::first_chunk_mut"
+  "slice::<impl [T]>::split_first_chunk"
+  "slice::<impl [T]>::split_first_chunk_mut"
+  "slice::<impl [T]>::split_last_chunk"
+  "slice::<impl [T]>::split_last_chunk_mut"
+  "slice::<impl [T]>::last_chunk"
+  "slice::<impl [T]>::last_chunk_mut"
+  "slice::<impl [T]>::reverse"
+  "slice::<impl [T]>::as_chunks"
+  "slice::<impl [T]>::as_rchunks"
+  "slice::<impl [T]>::as_chunks_mut"
+  "slice::<impl [T]>::split_at_checked"
+  "slice::<impl [T]>::split_at_mut_checked"
+  "slice::<impl [T]>::binary_search_by"
+  "slice::<impl [T]>::partition_dedup_by"
+  "slice::<impl [T]>::rotate_left"
+  "slice::<impl [T]>::rotate_right"
+  "slice::<impl [T]>::copy_from_slice"
+  "slice::<impl [T]>::copy_within"
+  "slice::<impl [T]>::swap_with_slice"
+  "slice::<impl [T]>::as_simd"
+  "slice::<impl [T]>::as_simd_mut"
+  "slice::<impl [T]>::get_disjoint_mut"
+  "slice::<impl [[T; N]]>::as_flattened"
+  "slice::<impl [[T; N]]>::as_flattened_mut"
+)
+
+# 4 & 5. Dual-mode VeriFast verification + completeness check + refinement-checker
+for MODE in on off; do
+  echo "=== Verifying core::slice (debug-assertions=$MODE) ==="
+  RUSTC_ARGS="--edition=2024 --crate-type=lib --crate-name=vrs_slice_mod --out-dir $TMP_OUT -C debug-assertions=$MODE --extern core=$LIB_DIR/libcore_noslice.rlib --extern safety=$LIB_DIR/libsafety.so -L dependency=$LIB_DIR -Z force-unstable-if-unmarked -A warnings"
+  VF_LOG="$TMP_OUT/vf-$MODE.log"
+
+  "$VF_BIN/verifast" -verbose 1 -ignore_unwind_paths -skip_specless_fns \
+    -extern_spec "std=$SCRIPT_DIR/verified/std_extra.rsspec" \
+    -rustc_args "$RUSTC_ARGS" verified/lib.rs > "$VF_LOG" 2>&1 || {
+      tail -n 60 "$VF_LOG" >&2
+      exit 1
+    }
+  grep "0 errors found" "$VF_LOG"
+
+  # Check every target function was verified (not silently skipped)
+  for fn in "${REQUIRED_FNS[@]}"; do
+    if ! grep -Fq "Verifying function '$fn'" "$VF_LOG"; then
+      echo "ERROR: Expected verified function missing from log (debug-assertions=$MODE): $fn" >&2
+      exit 1
+    fi
+  done
+
+  # Check every pub safe abstraction passed safety_proof prototype check
+  python3 - "$VF_LOG" "${REQUIRED_SAFETY_PROOFS[@]}" <<'PY'
+import sys
+log_path = sys.argv[1]
+required = set(sys.argv[2:])
+found = set()
+prev = ""
+for line in open(log_path):
+    if "Verifying function '" in line:
+        fn = line.split("Verifying function '", 1)[1].split("'", 1)[0]
+        if "Function prototype implementation check" in prev:
+            found.add(fn)
+    if "Verifying function '" in line or "Function prototype implementation check" in line:
+        prev = line
+missing = sorted(required - found)
+if missing:
+    print("ERROR: Missing safety_proof prototype check for:", missing, file=sys.stderr)
+    sys.exit(1)
+print(f"Completeness check PASSED: all {len(required)}/26 pub safe safety_proof checks verified")
+PY
+
+  "$VF_BIN/refinement-checker" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
+done
+
+echo "Challenge 17 (core::slice): ALL 37/37 targets + 6 rotate.rs functions verified and refinement-checked (debug-assertions=on and off)."

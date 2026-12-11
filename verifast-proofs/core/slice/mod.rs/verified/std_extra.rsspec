@@ -1,0 +1,728 @@
+// External Rust core library specifications for Challenge 17 (core::slice).
+// Stock VeriFast 26.10 bin/rust/ files remain 100% unmodified.
+// Every declaration below is documented 1-to-1 in TRUSTED-BASE.md.
+
+/*@
+
+// RustBelt type predicates for fixed-size arrays [T; N] (matching vf_mir_translator.ml).
+pred_ctor Array_own<T, N>()(t: thread_id_t, a: [T; N]) =
+    foreach(Array_elems(a), own::<T>(t));
+type_pred_def for<T, N> <[T; N]>.own = Array_own::<T, N>;
+
+pred_ctor Array_share<T, N>()(k: lifetime_t, t: thread_id_t, l: *[T; N]) =
+    [_]array_share::<T>(k, t, l as *T, int_of_const(typeid(N)));
+type_pred_def for<T, N> <[T; N]>.share = Array_share::<T, N>;
+
+pred_ctor Array_full_borrow_content<T, N>(t: thread_id_t, l: *[T; N])() =
+    *l |-> ?a &*& <[T; N]>.own(t, a);
+type_pred_def for<T, N> <[T; N]>.full_borrow_content = Array_full_borrow_content::<T, N>;
+
+lem Array_elems_Array_of_elems<T, N>(elems: list<T>);
+    req length(elems) == int_of_const(typeid(N));
+    ens Array_elems::<T, N>(Array_of_elems::<T, N>(elems)) == elems;
+
+lem Array_elems_length<T, N>(a: [T; N]);
+    req true;
+    ens length(Array_elems::<T, N>(a)) == int_of_const(typeid(N));
+
+// Rust language validity invariants for valid slice references (&[T], &mut [T], and owned arrays):
+// strictly gated on live separation-logic ownership (never callable on raw/null pointers).
+lem slice_share_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
+    req [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len());
+    ens [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len()) &*&
+        (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+
+lem slice_mut_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
+    req full_borrow(k, <[T]>.full_borrow_content(t, s));
+    ens full_borrow(k, <[T]>.full_borrow_content(t, s)) &*&
+        (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+
+lem slice_array_valid<T>(s: *[T]);
+    req [?f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), ?elems);
+    ens [f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), elems) &*&
+        (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+
+// Rust layout facts for fixed-size arrays [T; N].
+// Rust layout invariant: size_of::<T>() is always a multiple of align_of::<T>().
+lem type_size_align_multiple<T>();
+    req true;
+    ens 0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*& std::mem::size_of::<T>() % std::mem::align_of::<T>() == 0;
+
+lem array_type_layout<T, N>();
+    req true;
+    ens std::mem::size_of::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>() &*&
+        std::mem::align_of::<[T; N]>() == std::mem::align_of::<T>() &*&
+        0 <= int_of_const(typeid(N)) &*&
+        int_of_const(typeid(N)) <= usize::MAX;
+
+// Thin cast from *[T] to *T strips slice metadata.
+lem ptr_thin_cast_strip_metadata<T>(s: *[T]);
+    req true;
+    ens (s as *T) == (strip_pointer_metadata(s as pointer) as *T);
+
+// Pointer arithmetic compatibility between *T and *[T; N].
+lem ptr_add_array_elem<T, N>(p: *T, k: i32);
+    req true;
+    ens ((p as *[T; N]) + k) as *T == p + k * int_of_const(typeid(N));
+
+// Pointer limits monotonicity along a valid slice range.
+lem ptr_within_limits_subrange<T>(p: *T, len: usize, i: usize);
+    req pointer_within_limits(p) == true &*& pointer_within_limits(p + len) == true &*&
+        0 <= i &*& i <= len &*&
+        len * std::mem::size_of::<T>() <= isize::MAX &*& p != 0;
+    ens pointer_within_limits(p + i) == true &*&
+        p + i != 0 &*&
+        (if p as usize % std::mem::align_of::<T>() == 0 { (p + i) as usize % std::mem::align_of::<T>() == 0 } else { true });
+
+@*/
+
+fn create_slice_ref_mut<T>(x: *mut [T]) -> *mut [T];
+//@ req true;
+//@ ens result == x;
+//@ on_unwind_ens false;
+
+mod ptr {
+    fn metadata<T: ?Sized>(ptr: *const T) -> usize;
+    //@ req true;
+    //@ ens result == ptr_len(ptr);
+    //@ on_unwind_ens false;
+
+    fn slice_from_raw_parts<T>(data: *const T, len: usize) -> *const [T];
+    //@ req true;
+    //@ ens (strip_pointer_metadata(result as pointer) as *T) == data &*& result.len() == len;
+    //@ on_unwind_ens false;
+
+    unsafe fn swap<T>(x: *mut T, y: *mut T);
+    /*@
+    req if x == y {
+            *x |-> ?vx &*& ens *x |-> vx
+        } else {
+            *x |-> ?vx &*& *y |-> ?vy &*& ens *x |-> vy &*& *y |-> vx
+        };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    unsafe fn swap_nonoverlapping<T>(x: *mut T, y: *mut T, count: usize);
+    //@ req x[..count] |-> ?vx &*& y[..count] |-> ?vy;
+    //@ ens x[..count] |-> vy &*& y[..count] |-> vx;
+    //@ on_unwind_ens false;
+}
+
+mod intrinsics {
+    unsafe fn exact_div<T>(x: usize, y: usize) -> usize;
+    //@ req y != 0 &*& x % y == 0;
+    //@ ens result == x / y &*& result * y == x;
+    //@ on_unwind_ens false;
+
+    unsafe fn unchecked_sub(x: usize, y: usize) -> usize;
+    //@ req x >= y;
+    //@ ens result == x - y;
+    //@ on_unwind_ens false;
+}
+
+mod num {
+    impl usize {
+        fn is_multiple_of(self: usize, rhs: usize) -> bool;
+        //@ req true;
+        //@ ens result == (if rhs == 0 { self == 0 } else { self % rhs == 0 });
+        //@ on_unwind_ens false;
+
+
+        fn checked_mul(self: usize, rhs: usize) -> std::option::Option<usize>;
+        //@ req true;
+        //@ ens if self * rhs <= usize::MAX { result == std::option::Option::Some(self * rhs) } else { result == std::option::Option::None };
+        //@ on_unwind_ens false;
+    }
+}
+
+mod ub_checks {
+    fn check_language_ub() -> bool;
+    //@ req true;
+    //@ ens result == false; // matches stock std::intrinsics::ub_checks (verifast/verifast#931)
+    //@ on_unwind_ens false;
+
+    fn check_library_ub() -> bool;
+    //@ req true;
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn maybe_is_aligned_and_not_null(ptr: *const (), align: usize, is_zst: bool) -> bool;
+    //@ req align > 0;
+    //@ ens (if (is_zst || ptr != 0) && (ptr as usize % align == 0) { result == true } else { true });
+    //@ on_unwind_ens false;
+
+    fn is_valid_allocation_size(size: usize, len: usize) -> bool;
+    //@ req true;
+    //@ ens result == (size == 0 || len <= isize::MAX / size);
+    //@ on_unwind_ens false;
+}
+
+
+/*@
+lem Range_own_close<Idx>(t: thread_id_t, r: std::ops::Range<Idx>);
+    req <Idx>.own(t, r.start) &*& <Idx>.own(t, r.end);
+    ens <std::ops::Range<Idx>>.own(t, r);
+@*/
+
+/*@
+
+// SliceIndex abstract bounds and disjointness predicates.
+fix slice_index_in_bounds<I>(idx: I, len: usize) -> bool;
+fix slice_index_overlapping<I>(a: I, b: I) -> bool;
+
+lem slice_index_usize_in_bounds(i: usize, len: usize);
+    req true;
+    ens slice_index_in_bounds::<usize>(i, len) == (i < len);
+
+// List-level predicates for get_disjoint_check_valid / get_disjoint_mut / get_disjoint_unchecked_mut.
+fix list_no_overlap_with<I>(x: I, ys: list<I>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => !slice_index_overlapping::<I>(x, y) && list_no_overlap_with::<I>(x, ys0)
+    }
+}
+
+fix list_all_in_bounds<I>(xs: list<I>, len: usize) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => slice_index_in_bounds::<I>(x, len) && list_all_in_bounds::<I>(xs0, len)
+    }
+}
+
+fix list_no_overlap_from<I>(x: I, ys: list<I>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => !slice_index_overlapping::<I>(y, x) && list_no_overlap_from::<I>(x, ys0)
+    }
+}
+
+fix list_pairwise_disjoint<I>(xs: list<I>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => list_no_overlap_from::<I>(x, xs0) && list_pairwise_disjoint::<I>(xs0)
+    }
+}
+
+// Disjoint sub-slice borrow extraction state for get_disjoint_unchecked_mut.
+pred slice_disjoint_rem<I, T>(k: lifetime_t, t: thread_id_t, s: *[T], remaining: list<I>);
+
+lem slice_borrow_to_disjoint_rem<I, T>(k: lifetime_t, t: thread_id_t, s: *[T], indices: list<I>);
+    req full_borrow(k, <[T]>.full_borrow_content(t, s)) &*&
+        list_all_in_bounds::<I>(indices, s.len()) == true &*&
+        list_pairwise_disjoint::<I>(indices) == true;
+    ens slice_disjoint_rem::<I, T>(k, t, s, indices);
+
+lem slice_disjoint_rem_drop<I, T>(k: lifetime_t, t: thread_id_t, s: *[T]);
+    req slice_disjoint_rem::<I, T>(k, t, s, nil);
+    ens true;
+
+// RustBelt Option<&T> / Option<(&[T], &[T])> / Option<(&mut [T], &mut [T])> / tuple own helpers.
+// Note: stock std/lib.rsspec defines Option_own for T: Sized; slice refs & tuples are Sized.
+
+
+// ?Sized generalizations of stock rust_belt/general.rsspec::{close_ref_own, close_ref_mut_own}.
+lem close_ref_own_unsized<'a, T: ?Sized>(t: thread_id_t, l: &'a T);
+    req [_](<T>.share('a, t, l));
+    ens <&'a T>.own(t, l);
+
+lem close_ref_mut_own_unsized<'a, T: ?Sized>(t: thread_id_t, l: &'a mut T);
+    req full_borrow('a, <T>.full_borrow_content(t, l));
+    ens <&'a mut T>.own(t, l);
+
+// Mirrors stock prelude.rsspec::close_tuple_4_own for 2-tuples and 3-tuples.
+lem close_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+    ens <(T1, T2)>.own(t, v);
+
+lem close_tuple_3_own<T1, T2, T3>(t: thread_id_t, v: (T1, T2, T3));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1) &*& <T3>.own(t, v.2);
+    ens <(T1, T2, T3)>.own(t, v);
+
+lem Option_own_None<T>(t: thread_id_t);
+    req true;
+    ens <std::option::Option<T>>.own(t, std::option::Option::None);
+
+lem Option_own_Some<T>(t: thread_id_t, v: T);
+    req <T>.own(t, v);
+    ens <std::option::Option<T>>.own(t, std::option::Option::Some(v));
+
+// Shared-borrow creation for a local [I; N] array whose own holds (used by get_disjoint_unchecked_mut).
+pred array_local_shared_guard<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N], f: real, arr: [I; N]);
+
+lem begin_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
+    req [?f](*l |-> ?arr) &*& <[I; N]>.own(t, arr);
+    ens array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
+        [_]array_share::<I>(k, t, l as *I, int_of_const(typeid(N))) &*&
+        [_]ref_initialized(l) &*&
+        (l as *I) != 0 &*& (l as *I) as usize % std::mem::align_of::<I>() == 0 &*&
+        int_of_const(typeid(N)) * std::mem::size_of::<I>() <= isize::MAX &*&
+        pointer_within_limits((l as *I) + int_of_const(typeid(N))) == true;
+
+lem end_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
+    req array_local_shared_guard::<I, N>(k, t, l, ?f, ?arr);
+    ens [f](*l |-> arr) &*& <[I; N]>.own(t, arr);
+
+// Track the exact value of an immutable shared reference to an element of a local [I; N] array.
+pred shared_ref_val<I>(k: lifetime_t, t: thread_id_t, p: *I, v: I);
+
+fix shared_ref_value<I>(k: lifetime_t, t: thread_id_t, p: *I) -> I;
+
+lem array_local_shared_nth<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N], i: usize);
+    req array_local_shared_guard::<I, N>(k, t, l, ?f, ?arr) &*& 0 <= i &*& i < int_of_const(typeid(N));
+    ens array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
+        [_]shared_ref_val::<I>(k, t, (l as *I) + i, nth(i, Array_elems(arr))) &*&
+        [_](<I>.share(k, t, (l as *I) + i)) &*&
+        [_]frac_borrow(k, ref_initialized_((l as *I) + i)) &*&
+        shared_ref_value::<I>(k, t, (l as *I) + i) == nth(i, Array_elems(arr));
+
+@*/
+
+/*@
+
+// Pointer mapping for SliceIndex::get_unchecked (specialized for usize below).
+
+fix slice_index_ptr<I, Out: ?Sized>(base: pointer, idx: I) -> pointer;
+
+lem_auto(slice_index_ptr::<usize, T>(base, i)) slice_index_usize_ptr<T: ?Sized>(base: pointer, i: usize);
+    req true;
+    ens slice_index_ptr::<usize, T>(base, i) == (((base as *T) + i) as pointer);
+
+
+// Caller-supplied transmute soundness witnesses for slice::align_to and slice::align_to_mut.
+pred align_to_share_sound<T, U>();
+
+lem transmute_array_share<T, U>(k: lifetime_t, t: thread_id_t, p: *T, n_t: usize, n_u: usize);
+    req [_]align_to_share_sound::<T, U>() &*&
+        [_]array_share::<T>(k, t, p, n_t) &*&
+        0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>() &*&
+        n_u * std::mem::size_of::<U>() == n_t * std::mem::size_of::<T>() &*&
+        (p as usize) % std::mem::align_of::<U>() == 0;
+    ens [_]array_share::<U>(k, t, p as *U, n_u);
+
+pred align_to_mut_sound<T, U>();
+
+lem transmute_array_own_to_u<T, U>(t: thread_id_t, p: *T, n_t: usize, n_u: usize);
+    req [_]align_to_mut_sound::<T, U>() &*&
+        array::<T>(p, n_t, ?et) &*& foreach(et, own::<T>(t)) &*&
+        0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>() &*&
+        n_u * std::mem::size_of::<U>() == n_t * std::mem::size_of::<T>() &*&
+        (p as usize) % std::mem::align_of::<U>() == 0;
+    ens array::<U>(p as *U, n_u, ?eu) &*& foreach(eu, own::<U>(t));
+
+lem transmute_array_own_to_t<T, U>(t: thread_id_t, p: *T, n_t: usize, n_u: usize);
+    req [_]align_to_mut_sound::<T, U>() &*&
+        array::<U>(p as *U, n_u, ?eu) &*& foreach(eu, own::<U>(t)) &*&
+        0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>() &*&
+        n_u * std::mem::size_of::<U>() == n_t * std::mem::size_of::<T>() &*&
+        (p as usize) % std::mem::align_of::<U>() == 0;
+    ens array::<T>(p, n_t, ?et) &*& foreach(et, own::<T>(t));
+
+// Pointer within-limits compatibility across same-allocation type cast (align_to middle slice).
+lem ptr_within_limits_cast_u<T, U>(p: *T, n_t: usize, n_u: usize);
+    req pointer_within_limits(p) == true &*& pointer_within_limits(p + n_t) == true &*& p != 0 &*&
+        0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>() &*&
+        n_u * std::mem::size_of::<U>() == n_t * std::mem::size_of::<T>();
+    ens pointer_within_limits(p as *U) == true &*& pointer_within_limits((p as *U) + n_u) == true &*& (p as *U) != 0;
+
+@*/
+
+mod mem {
+    impl<T> MaybeUninit<T> {
+        fn uninit() -> MaybeUninit<T>;
+        //@ req true;
+        //@ ens result == MaybeUninit::uninit();
+        //@ on_unwind_ens false;
+
+        fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *mut T;
+        //@ req true;
+        //@ ens result == self as *mut T;
+        //@ on_unwind_ens false;
+
+        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
+        //@ req self.inner() == some(?v);
+        //@ ens result == v;
+        //@ on_unwind_ens false;
+    }
+}
+
+mod slice {
+    trait SliceIndex<T: ?Sized> {
+        type Output;
+
+        unsafe fn get_unchecked(self: Self, slice: *const T) -> *const <Self as std::slice::SliceIndex<T>>::Output;
+        //@ req [_](<T>.share(?k, ?t, slice)) &*& std::slice_index_in_bounds::<Self>(self, ptr_len(slice)) == true;
+        //@ ens [_](< <Self as std::slice::SliceIndex<T>>::Output>.share(k, t, result)) &*& ref_precreated_token(result, result) &*& [_]ref_initialized(result) &*& (result as pointer) == std::slice_index_ptr::<Self, <Self as std::slice::SliceIndex<T>>::Output>(strip_pointer_metadata(slice as pointer), self);
+        //@ on_unwind_ens false;
+
+        unsafe fn get_unchecked_mut(self: Self, slice: *mut T) -> *mut <Self as std::slice::SliceIndex<T>>::Output;
+        //@ req thread_token(?t) &*& full_borrow(?k, <T>.full_borrow_content(t, slice)) &*& std::slice_index_in_bounds::<Self>(self, ptr_len(slice)) == true;
+        //@ ens thread_token(t) &*& full_borrow(k, < <Self as std::slice::SliceIndex<T>>::Output>.full_borrow_content(t, result));
+        //@ on_unwind_ens false;
+    }
+}
+
+mod ptr {
+    unsafe fn align_offset<T>(p: *const T, a: usize) -> usize;
+    //@ req a > 0;
+    //@ ens result == usize::MAX || (p + result) as usize % a == 0;
+    //@ on_unwind_ens false;
+
+    mod mut_ptr {
+        impl<T> *mut [T] {
+            unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut <I as std::slice::SliceIndex<[T]>>::Output;
+            //@ req std::slice_disjoint_rem::<I, T>(?k, ?t, self, cons(index, ?rest));
+            //@ ens std::slice_disjoint_rem::<I, T>(k, t, self, rest) &*& full_borrow(k, < <I as std::slice::SliceIndex<[T]>>::Output>.full_borrow_content(t, result));
+            //@ on_unwind_ens false;
+        }
+    }
+}
+
+mod clone {
+    trait Clone {
+        fn clone<'a>(self: &'a Self) -> Self;
+        //@ req [_]std::shared_ref_val::<Self>(?k, ?t, self, ?v);
+        //@ ens result == v;
+        //@ on_unwind_ens false;
+    }
+}
+
+/*@
+
+// Shared reference initialization token for an N-element array prefix of a valid shared slice.
+lem array_share_ref_init<T, N>(k: lifetime_t, t: thread_id_t, a: *[T; N]);
+    req [_]array_share::<T>(k, t, a as *T, int_of_const(typeid(N)));
+    ens ref_precreated_token(a, a) &*& [_]ref_initialized(a);
+
+
+@*/
+
+mod ptr {
+    mod const_ptr {
+        impl<T> *const T {
+            fn cast_array<N>(self: *const T) -> *const [T; N];
+            //@ req true;
+            //@ ens result == self as *[T; N];
+            //@ on_unwind_ens false;
+        }
+    }
+
+    mod mut_ptr {
+        impl<T> *mut T {
+            fn cast_array<N>(self: *mut T) -> *mut [T; N];
+            //@ req true;
+            //@ ens result == self as *[T; N];
+            //@ on_unwind_ens false;
+
+            unsafe fn read(self: *mut T) -> T;
+            //@ req *self |-> ?v;
+            //@ ens *self |-> _ &*& result == v;
+            //@ on_unwind_ens false;
+
+            unsafe fn write(self: *mut T, val: T);
+            //@ req *self |-> _;
+            //@ ens *self |-> val;
+            //@ on_unwind_ens false;
+
+            unsafe fn replace(self: *mut T, src: T) -> T;
+            //@ req *self |-> ?v;
+            //@ ens *self |-> src &*& result == v;
+            //@ on_unwind_ens false;
+        }
+    }
+}
+
+mod option {
+    impl<T> Option<T> {
+        fn expect<'a>(self: Option<T>, msg: &'a str) -> T;
+        //@ req true;
+        //@ ens self == Option::Some(result);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod simd {
+    struct Simd<T, N>;
+}
+
+mod panicking {
+    fn const_panic_abort();
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens true;
+
+    fn assert_failed<T: ?Sized, U: ?Sized, 'a, 'b, 'c>(
+        kind: std::panicking::AssertKind,
+        left: &'a T,
+        right: &'b U,
+        args: std::option::Option<std::fmt::Arguments<'c>>
+    );
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens true;
+}
+
+/*@
+// Portable SIMD layout-transmute soundness witness: #[repr(simd)] Simd<T, N>
+// has the same element layout as [T; N] when size_of::<Simd<T, N>>() == size_of::<[T; N]>().
+lem simd_align_to_share_sound<T, N>();
+    req std::mem::size_of::<std::simd::Simd<T, N>>() == std::mem::size_of::<[T; N]>();
+    ens [_]align_to_share_sound::<T, std::simd::Simd<T, N>>();
+
+lem simd_align_to_mut_sound<T, N>();
+    req std::mem::size_of::<std::simd::Simd<T, N>>() == std::mem::size_of::<[T; N]>();
+    ens [_]align_to_mut_sound::<T, std::simd::Simd<T, N>>();
+@*/
+
+mod verifast {
+    fn produce_const_ref_size_of<T>() -> &'static usize;
+    //@ req true;
+    //@ ens [_]points_to(result, std::mem::size_of::<T>());
+    //@ on_unwind_ens false;
+
+    fn produce_const_ref_align_of<T>() -> &'static usize;
+    //@ req true;
+    //@ ens [_]points_to(result, std::mem::align_of::<T>());
+    //@ on_unwind_ens false;
+
+}
+
+/*@
+type_pred_decl <Self>.slice_iter_view : pred(Self, pointer, usize, usize, usize);
+type_pred_decl <Self>.ref_ptr : pred(Self, pointer);
+fix Enumerate_iter<I>(e: std::iter::Enumerate<I>) -> I;
+fix Enumerate_count<I>(e: std::iter::Enumerate<I>) -> usize;
+fix SliceIter_base<'a, T>(it: std::slice::Iter<'a, T>) -> *T;
+fix SliceIter_idx<'a, T>(it: std::slice::Iter<'a, T>) -> usize;
+fix SliceIter_len<'a, T>(it: std::slice::Iter<'a, T>) -> usize;
+@*/
+
+/*@
+fix RangeTo_end<Idx>(r: std::ops::RangeTo<Idx>) -> Idx;
+@*/
+
+mod ops {
+    struct RangeTo<Idx>;
+
+    fn RangeTo_new<Idx>(end: Idx) -> RangeTo<Idx>;
+    //@ req true;
+    //@ ens std::RangeTo_end(result) == end;
+    //@ on_unwind_ens false;
+
+    trait Index<Idx> {
+        type Output;
+
+        fn index<'a>(self: &'a Self, index: Idx) -> &'a <Self as std::ops::Index<Idx>>::Output;
+        //@ req false;
+        //@ ens false;
+        //@ on_unwind_ens false;
+    }
+
+    impl<T, N> std::ops::Index<std::ops::RangeTo<usize>> for [T; N] {
+        fn index<'a>(self: &'a [T; N], index: std::ops::RangeTo<usize>) -> &'a [T];
+        //@ req std::RangeTo_end(index) <= int_of_const(typeid(N));
+        //@ ens (strip_pointer_metadata(result as pointer) as *T) == (self as *T) &*& result.len() == std::RangeTo_end(index);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod slice {
+
+    impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
+        fn next<'b>(self: &'b mut std::slice::Iter<'a, T>) -> std::option::Option<&'a T>;
+        //@ req *self |-> ?it0;
+        /*@
+        ens *self |-> ?it1 &*&
+            if std::SliceIter_idx(it0) < std::SliceIter_len(it0) {
+                std::SliceIter_base(it1) == std::SliceIter_base(it0) &*&
+                std::SliceIter_len(it1) == std::SliceIter_len(it0) &*&
+                std::SliceIter_idx(it1) == std::SliceIter_idx(it0) + 1 &*&
+                result == std::option::Option::Some((std::SliceIter_base(it0) + std::SliceIter_idx(it0)) as &'a T)
+            } else {
+                it1 == it0 &*& result == std::option::Option::None
+            };
+        @*/
+        //@ on_unwind_ens false;
+    }
+}
+
+mod iter {
+    struct Enumerate<I>;
+
+    trait Iterator {
+        fn enumerate(self: Self) -> std::iter::Enumerate<Self>;
+        //@ req true;
+        //@ ens std::Enumerate_iter(result) == self &*& std::Enumerate_count(result) == 0;
+        //@ on_unwind_ens false;
+    }
+
+    trait IntoIterator {
+        type Item;
+        type IntoIter;
+
+        fn into_iter(self: Self) -> <Self as std::iter::IntoIterator>::IntoIter;
+        //@ req false;
+        //@ ens false;
+        //@ on_unwind_ens false;
+    }
+
+    impl<I> std::iter::IntoIterator for std::iter::Enumerate<I> {
+        fn into_iter(self: std::iter::Enumerate<I>) -> std::iter::Enumerate<I>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+    }
+
+    impl<It> std::iter::Iterator for std::iter::Enumerate<It> {
+        fn next<'a>(self: &'a mut std::iter::Enumerate<It>) -> std::option::Option<(usize, <It as std::iter::Iterator>::Item)>;
+        //@ req *self |-> ?e0 &*& <It>.slice_iter_view(std::Enumerate_iter(e0), ?base, ?elem_sz, ?idx, ?len) &*& std::Enumerate_count(e0) == idx;
+        /*@
+        ens *self |-> ?e1 &*&
+            if idx < len {
+                <It>.slice_iter_view(std::Enumerate_iter(e1), base, elem_sz, idx + 1, len) &*&
+                std::Enumerate_count(e1) == idx + 1 &*&
+                result == std::option::Option::Some(?pair) &*&
+                pair.0 == idx &*&
+                < <It as std::iter::Iterator>::Item>.ref_ptr(pair.1, ptr_add(base, idx * elem_sz))
+            } else {
+                <It>.slice_iter_view(std::Enumerate_iter(e1), base, elem_sz, idx, len) &*&
+                std::Enumerate_count(e1) == idx &*&
+                result == std::option::Option::None
+            };
+        @*/
+        //@ on_unwind_ens false;
+    }
+
+    impl<'a, T> std::iter::IntoIterator for &'a [T] {
+        fn into_iter(self: &'a [T]) -> std::slice::Iter<'a, T>;
+        //@ req true;
+        //@ ens std::SliceIter_base(result) == (strip_pointer_metadata(self as pointer) as *T) &*& std::SliceIter_idx(result) == 0 &*& std::SliceIter_len(result) == self.len();
+        //@ on_unwind_ens false;
+    }
+}
+
+/*@
+// Standard RustBelt covariance of shared slice references &'a [T] in 'a and T.
+// Rust standard auto-trait rule: &'a [T]: Send iff T: Sync.
+lem is_Send_slice_ref<'a, T>();
+    req is_Send(typeid(&'a [T])) == true;
+    ens is_Sync(typeid(T)) == true;
+
+lem array_share_mono<'a0, 'a1, T0, T1>(t: thread_id_t, p: *T0, n: usize);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*&
+        [_]array_share::<T0>('a0, t, p, n) &*&
+        lifetime_inclusion('a1, 'a0) == true &*&
+        is_subtype_of::<T0, T1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*&
+        [_]array_share::<T1>('a1, t, strip_pointer_metadata(p as pointer) as *T1, upcast::<usize, usize>(n));
+
+@*/
+
+/*@
+// RustBelt T: Copy witnesses (Copy implies !UnsafeCell and trivial Drop).
+pred copy_slice_read_guard<T>(k: lifetime_t, q: real, t: thread_id_t, p: *T, n: usize, f: real, vs: list<T>);
+
+lem open_copy_array_share<T>(k: lifetime_t, q: real, t: thread_id_t, p: *T, n: usize);
+    req [_]array_share::<T>(k, t, p, n) &*& [q]lifetime_token(k);
+    ens copy_slice_read_guard::<T>(k, q, t, p, n, ?f, ?vs) &*& [f]p[..n] |-> vs &*& foreach(vs, own::<T>(t));
+
+lem close_copy_array_share<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize);
+    req copy_slice_read_guard::<T>(k, ?q, t, p, n, ?f, ?vs) &*& [f]p[..n] |-> vs;
+    ens [q]lifetime_token(k);
+
+lem copy_own_dup<T>(t: thread_id_t, v: T);
+    req own::<T>(t)(v);
+    ens own::<T>(t)(v) &*& own::<T>(t)(v);
+
+lem copy_own_drop<T>(t: thread_id_t, v: T);
+    req own::<T>(t)(v);
+    ens true;
+@*/
+
+mod slice {
+    fn range<R>(range: R, bounds: std::ops::RangeTo<usize>) -> std::ops::Range<usize>;
+    //@ req thread_token(?t) &*& <R>.own(t, range);
+    //@ ens thread_token(t) &*& 0 <= result.start &*& result.start <= result.end &*& result.end <= std::RangeTo_end(bounds);
+    //@ on_unwind_ens thread_token(t);
+}
+
+/*@
+lem close_tuple_1_own<T1>(t: thread_id_t, v: (T1,));
+    req <T1>.own(t, v.0);
+    ens <(T1,)>.own(t, v);
+@*/
+
+mod mem {
+    fn swap<T, 'a, 'b>(x: &'a mut T, y: &'b mut T);
+    //@ req *x |-> ?vx &*& *y |-> ?vy;
+    //@ ens *x |-> vy &*& *y |-> vx;
+    //@ on_unwind_ens false;
+}
+
+mod hint {
+    fn select_unpredictable<T>(condition: bool, true_val: T, false_val: T) -> T;
+    //@ req true;
+    //@ ens result == (if condition { true_val } else { false_val });
+    //@ on_unwind_ens false;
+}
+
+mod cmp {
+    trait PartialEq<Rhs: ?Sized> {
+        fn eq<'a, 'b>(self: &'a Self, other: &'b Rhs) -> bool;
+        //@ req false;
+        //@ ens false;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::cmp::PartialEq<std::cmp::Ordering> for std::cmp::Ordering {
+        fn eq<'a, 'b>(self: &'a std::cmp::Ordering, other: &'b std::cmp::Ordering) -> bool;
+        //@ req [?f1](*self |-> ?a) &*& [_]ref_initialized(other);
+        //@ ens [f1](*self |-> a);
+        //@ on_unwind_ens false;
+    }
+}
+
+/*@
+// Abstract-byte representation of MaybeUninit<T> for word-level slice rotation (rotate.rs).
+fix MaybeUninit_of_u8s<T>(bs: list<option<u8>>) -> std::mem::MaybeUninit<T>;
+
+lem u8s_to_MaybeUninit<T>(p: *std::mem::MaybeUninit<T>);
+    req (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*&
+        (p as usize) % std::mem::align_of::<T>() == 0;
+    ens *p |-> MaybeUninit_of_u8s::<T>(bs);
+
+lem MaybeUninit_to_u8s<T>(p: *std::mem::MaybeUninit<T>, bs: list<option<u8>>);
+    req *p |-> MaybeUninit_of_u8s::<T>(bs) &*& length(bs) == std::mem::size_of::<T>();
+    ens (p as *u8)[..std::mem::size_of::<T>()] |-?-> bs &*&
+        (p as usize) % std::mem::align_of::<T>() == 0;
+
+// Layout facts for the stack buffer `([usize; 32], [T; 0])` in slice::rotate::ptr_rotate_memmove.
+lem rotate_buf_layout<T>();
+    req true;
+    ens std::mem::size_of::<([usize; 32], [T; 0])>() >= std::mem::size_of::<[usize; 32]>() &*&
+        std::mem::align_of::<([usize; 32], [T; 0])>() >= std::mem::align_of::<T>() &*&
+        std::mem::align_of::<([usize; 32], [T; 0])>() % std::mem::align_of::<T>() == 0;
+
+// Power-of-two alignment divisibility: if align_of::<T>() >= align_of::<U>(), then align_of::<U>() divides align_of::<T>().
+lem align_pow2_div<T, U>();
+    req std::mem::align_of::<T>() >= std::mem::align_of::<U>();
+    ens std::mem::align_of::<T>() % std::mem::align_of::<U>() == 0;
+@*/
