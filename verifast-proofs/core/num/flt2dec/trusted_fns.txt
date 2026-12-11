@@ -7,7 +7,5 @@ num::imp::flt2dec::strategy::dragon::div_2pow10
 num::imp::flt2dec::strategy::dragon::ge__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::is_zero__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::mul_pow10__VeriFast_wrapper
-num::imp::flt2dec::strategy::dragon::order_eq__VeriFast_wrapper
-num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::sub__VeriFast_wrapper
 num::imp::flt2dec::strategy::grisu::cached_power

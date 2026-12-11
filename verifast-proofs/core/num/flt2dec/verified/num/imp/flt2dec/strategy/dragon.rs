@@ -353,8 +353,56 @@ fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ord
     //@ big_mut(t, y);
     r
 }
-fn order_eq__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool { *x == *y }
-fn order_lt__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool { *x < *y }
+fn order_eq__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
+//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]std::cmp::Ordering_share('b, t, x) &*& [_]std::cmp::Ordering_share('b, t, y);
+//@ ens thread_token(t) &*& [q]lifetime_token('b);
+//@ safety_proof { call(); }
+{
+    // `*x == *y` reborrows x and y. A reference is made for each, from a fraction of the memory that the share lends.
+    //@ open Ordering_share('b, t, x);
+    //@ open Ordering_share('b, t, y);
+    //@ let fx = open_frac_borrow('b, Ordering_full_borrow_content(t, x), q/2);
+    //@ let fy = open_frac_borrow('b, Ordering_full_borrow_content(t, y), q/2);
+    //@ open Ordering_full_borrow_content(t, x)();
+    //@ open Ordering_full_borrow_content(t, y)();
+    //@ let px = precreate_ref(x);
+    //@ init_ref_readonly(px, 1/2);
+    //@ let py = precreate_ref(y);
+    //@ init_ref_readonly(py, 1/2);
+    let r = *x == *y;
+    //@ end_ref_readonly(px);
+    //@ end_ref_readonly(py);
+    //@ close [fx]Ordering_full_borrow_content(t, x)();
+    //@ close [fy]Ordering_full_borrow_content(t, y)();
+    //@ close_frac_borrow(fx, Ordering_full_borrow_content(t, x));
+    //@ close_frac_borrow(fy, Ordering_full_borrow_content(t, y));
+    r
+}
+fn order_lt__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
+//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]std::cmp::Ordering_share('b, t, x) &*& [_]std::cmp::Ordering_share('b, t, y);
+//@ ens thread_token(t) &*& [q]lifetime_token('b);
+//@ safety_proof { call(); }
+{
+    // As in order_eq__VeriFast_wrapper.
+    //@ open Ordering_share('b, t, x);
+    //@ open Ordering_share('b, t, y);
+    //@ let fx = open_frac_borrow('b, Ordering_full_borrow_content(t, x), q/2);
+    //@ let fy = open_frac_borrow('b, Ordering_full_borrow_content(t, y), q/2);
+    //@ open Ordering_full_borrow_content(t, x)();
+    //@ open Ordering_full_borrow_content(t, y)();
+    //@ let px = precreate_ref(x);
+    //@ init_ref_readonly(px, 1/2);
+    //@ let py = precreate_ref(y);
+    //@ init_ref_readonly(py, 1/2);
+    let r = *x < *y;
+    //@ end_ref_readonly(px);
+    //@ end_ref_readonly(py);
+    //@ close [fx]Ordering_full_borrow_content(t, x)();
+    //@ close [fy]Ordering_full_borrow_content(t, y)();
+    //@ close_frac_borrow(fx, Ordering_full_borrow_content(t, x));
+    //@ close_frac_borrow(fy, Ordering_full_borrow_content(t, y));
+    r
+}
 
 /// The shortest mode implementation for Dragon.
 pub fn format_shortest<'a>(
