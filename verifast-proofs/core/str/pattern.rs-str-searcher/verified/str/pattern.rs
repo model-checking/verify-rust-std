@@ -1316,6 +1316,36 @@ lem array_join_n(p: *u8, c1: i32, c2: i32)
     array_join(p);
 }
 
+// For `*s.get_unchecked(i)` and `s.get(i)`: the call needs the whole array, and `*` needs the element. So one half of the
+// permission stays the whole array, and the other half is taken apart at i.
+pred elem_rest(p: *u8, n: i32, i: i32, f: real, vs: list<u8>) =
+    [f]p[..i] |-> take(i, vs) &*& [f](p + i + 1)[..n - i - 1] |-> drop(i + 1, vs) &*& length(vs) == n;
+
+lem array_open_elem(p: *u8, n: i32, i: i32)
+    req [?f]p[..n] |-> ?vs &*& 0 < f &*& 0 <= i &*& i < n;
+    ens [f/2]p[..n] |-> vs &*& [f/2](*(p + i) |-> nth(i, vs)) &*& elem_rest(p, n, i, f/2, vs);
+{
+    array_split_n(p, n, i);
+    drop_n_plus_one(i, vs);
+    open [f]array::<u8>(p + i, n - i, drop(i, vs));
+    close elem_rest(p, n, i, f/2, vs);
+    close [f/2]array::<u8>(p + i, n - i, cons(nth(i, vs), drop(i + 1, vs)));
+    array_join_n(p, i, n - i);
+    append_take_drop_n(vs, i);
+}
+
+lem array_close_elem(p: *u8, n: i32, i: i32)
+    req [?h]p[..n] |-> ?vs &*& [h](*(p + i) |-> ?v) &*& elem_rest(p, n, i, h, vs) &*& v == nth(i, vs) &*& 0 <= i &*& i < n;
+    ens [2*h]p[..n] |-> vs;
+{
+    open elem_rest(p, n, i, h, vs);
+    close [h]array::<u8>(p + i, n - i, cons(nth(i, vs), drop(i + 1, vs)));
+    array_join_n(p, i, n - i);
+    drop_n_plus_one(i, vs);
+    append_take_drop_n(vs, i);
+    merge_fractions array::<u8>(p, n, _);
+}
+
 // =============================================================================================
 // The OWED part of C: the critical-factorization facts that `new` establishes.
 // The proof goes in small steps:
@@ -2236,7 +2266,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                 searcher.is_match_fw = !searcher.is_match_fw;
                 let pos = searcher.position;
                 //@ let qp = open_str_arr('a, s0.haystack, hb, qa);
-                //@ array_split_n(s0.haystack as *u8, s0.haystack.len(), pos);
                 //@ utf8_drop_boundary(hb, pos);
                 //@ length_drop(pos, hb);
                 match self.haystack[pos..].chars().next() {
@@ -2418,7 +2447,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                 }
                 //@ assert (*searcher).position |-> ?p0;
                 //@ let qp = open_str_arr('a, s0.haystack, hb, qa);
-                //@ array_split_n(s0.haystack as *u8, s0.haystack.len(), p0);
                 match memchr::memchr(searcher.b, &bytes[searcher.position..]) {
                     Some(i) => {
                         //@ produce_limits(i);
@@ -2525,7 +2553,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                 searcher.is_match_bw = !searcher.is_match_bw;
                 let end = searcher.end;
                 //@ let qp = open_str_arr('a, s0.haystack, hb, qa);
-                //@ array_split_n(s0.haystack as *u8, s0.haystack.len(), end);
                 //@ utf8_take_boundary(hb, end);
                 match self.haystack[..end].chars().next_back() {
                     _ if is_match => SearchStep::Match(end, end),
@@ -2690,7 +2717,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                 let bytes = self.haystack.as_bytes();
                 //@ assert (*searcher).end |-> ?e0;
                 //@ let qp = open_str_arr('a, s0.haystack, hb, qa);
-                //@ array_split_n(s0.haystack as *u8, s0.haystack.len(), e0);
                 match memchr::memrchr(searcher.b, &bytes[..searcher.end]) {
                     Some(i) => {
                         //@ produce_limits(i);
@@ -3193,6 +3219,40 @@ lem bytes_close_at(l: *u8, n: usize, i: i32, bs: list<u8>)
     close [f]bytes(l, n, bs);
 }
 
+// The same for `get` and `get_unchecked`, which also need the whole slice (see array_open_elem).
+lem bytes_open_elem(l: *u8, n: usize, i: i32)
+    req [?f]bytes(l, n, ?bs) &*& 0 < f &*& 0 <= i &*& i < n;
+    ens [f/2]l[..n] |-> bs &*& [f/2](*(l + i) |-> nth(i, bs)) &*& elem_rest(l, n, i, f/2, bs) &*& length(bs) == n;
+{
+    open bytes(l, n, bs);
+    array_open_elem(l, n, i);
+}
+
+lem bytes_close_elem(l: *u8, n: usize, i: i32, bs: list<u8>)
+    req [?h]l[..n] |-> bs &*& [h](*(l + i) |-> nth(i, bs)) &*& elem_rest(l, n, i, h, bs) &*& 0 <= i &*& i < n;
+    ens [2*h]bytes(l, n, bs);
+{
+    array_close_elem(l, n, i);
+    close [2*h]bytes(l, n, bs);
+}
+
+// `bytes` is elems_or_empty for u8.
+lem bytes_to_elems(l: *u8, n: usize)
+    req [?f]bytes(l, n, ?bs);
+    ens [f]std::slice::elems_or_empty::<u8>(l, n, bs);
+{
+    open bytes(l, n, bs);
+    close [f]std::slice::elems_or_empty::<u8>(l, n, bs);
+}
+
+lem elems_to_bytes(l: *u8, n: usize)
+    req [?f]std::slice::elems_or_empty::<u8>(l, n, ?bs);
+    ens [f]bytes(l, n, bs);
+{
+    open std::slice::elems_or_empty::<u8>(l, n, bs);
+    close [f]bytes(l, n, bs);
+}
+
 lem drop_drop_u8(i: i32, j: i32, xs: list<u8>)
     req 0 <= i &*& 0 <= j;
     ens drop(i, drop(j, xs)) == drop(i + j, xs);
@@ -3458,14 +3518,13 @@ impl TwoWaySearcher {
 
         //@ let n = needle.len();
         /*@
+        // Two overlapping read-only views for the `==` below, [f/2] each. The first indexing takes the one that is closed as
+        // elems_or_empty and cuts it at crit_pos. The second takes the other one and cuts it at period and period + crit_pos.
         if 0 < n {
-            // Two overlapping read-only views for the `==` below: [f/2] split at crit_pos and
-            // [f/2] split at period and period + crit_pos.
-            open [f/2]bytes(needle as *u8, n, nb);
-            array_split_n(needle as *u8, n, crit_pos);
-            open [f/2]bytes(needle as *u8, n, nb);
-            array_split_n(needle as *u8, n, period);
-            array_split_n(needle as *u8 + period, n - period, crit_pos);
+            open [f]bytes(needle as *u8, n, nb);
+            close [f/2]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
+        } else {
+            bytes_to_elems(needle as *u8, n);
         }
         @*/
         // A particularly readable explanation of what's going on here can be found
@@ -3515,6 +3574,7 @@ impl TwoWaySearcher {
                     TwoWaySearcher::reverse_maximal_suffix(needle, period, true),
                 );
 
+            //@ open [f]bytes(needle as *u8, n, nb);
             TwoWaySearcher {
                 crit_pos,
                 crit_pos_back,
@@ -3526,6 +3586,14 @@ impl TwoWaySearcher {
                 memory: 0,
                 memory_back: needle.len(),
             }
+            /*@
+            {
+                open [f]bytes(needle as *u8, period, take(period, nb));
+                array_join_n(needle as *u8, period, n - period);
+                append_take_drop_n(nb, period);
+                close [f]bytes(needle as *u8, n, nb);
+            }
+            @*/
         } else {
             /*@
             if 0 < n {
@@ -3561,8 +3629,8 @@ impl TwoWaySearcher {
     fn byteset_create(bytes: &[u8]) -> u64
     // ASSUMED (README.md, T1): the body, which passes a closure to `fold`, is not verified.
     // The spec only frames the bytes; byteset contents are not used by C.
-    //@ req [?f]bytes(?p, ?m, ?all) &*& bytes as *u8 == p &*& bytes.len() <= m;
-    //@ ens [f]bytes(p, m, all);
+    //@ req [?f]bytes(bytes as *u8, bytes.len(), ?all);
+    //@ ens [f]bytes(bytes as *u8, bytes.len(), all);
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
@@ -3664,15 +3732,16 @@ impl TwoWaySearcher {
             // Check that we have room to search in
             // position + needle_last can not overflow if we assume slices
             // are bounded by isize's range.
-            //@ if p + needle_last < h { bytes_open_at(haystack as *u8, h, p + needle_last); }
+            //@ if p + needle_last < h { bytes_open_elem(haystack as *u8, h, p + needle_last); } else { bytes_to_elems(haystack as *u8, h); }
             let tail_byte = match haystack.get(self.position + needle_last) {
                 Some(&b) => b,
                 None => {
+                    //@ elems_to_bytes(haystack as *u8, h);
                     self.position = haystack.len();
                     return S::rejecting(old_pos, self.position);
                 }
             };
-            //@ bytes_close_at(haystack as *u8, h, p + needle_last, hb);
+            //@ bytes_close_elem(haystack as *u8, h, p + needle_last, hb);
 
             if S::use_early_reject() && old_pos != self.position {
                 return S::rejecting(old_pos, self.position);
@@ -3736,10 +3805,10 @@ impl TwoWaySearcher {
                 // Every path that mutates `self.position` below either returns or re-enters `'search`,
                 // which re-runs the check before reaching the loop again.
                 //@ bytes_open_at(needle as *u8, n, i);
-                //@ bytes_open_at(haystack as *u8, h, p + i);
+                //@ bytes_open_elem(haystack as *u8, h, p + i);
                 if needle[i] != unsafe { *haystack.get_unchecked(self.position + i) } {
                     //@ bytes_close_at(needle as *u8, n, i, nb);
-                    //@ bytes_close_at(haystack as *u8, h, p + i, hb);
+                    //@ bytes_close_elem(haystack as *u8, h, p + i, hb);
                     self.position += i - self.crit_pos + 1;
                     if !long_period {
                         self.memory = 0;
@@ -3748,7 +3817,7 @@ impl TwoWaySearcher {
                     continue 'search;
                 }
                 //@ bytes_close_at(needle as *u8, n, i, nb);
-                //@ bytes_close_at(haystack as *u8, h, p + i, hb);
+                //@ bytes_close_elem(haystack as *u8, h, p + i, hb);
                 //@ window_nth(hb, p, n, i);
                 //@ seg_eq_snoc(w, nb, start, i);
             }
@@ -3789,12 +3858,12 @@ impl TwoWaySearcher {
                 /*@
                 if i_1 < n {
                     bytes_open_at(needle as *u8, n, i_1);
-                    bytes_open_at(haystack as *u8, h, p + i_1);
+                    bytes_open_elem(haystack as *u8, h, p + i_1);
                 }
                 @*/
                 if needle[i] != unsafe { *haystack.get_unchecked(self.position + i) } {
                     //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                    //@ bytes_close_at(haystack as *u8, h, p + i_1, hb);
+                    //@ bytes_close_elem(haystack as *u8, h, p + i_1, hb);
                     /*@
                     if !long_period {
                         seg_eq_join(w, nb, i_1 + 1, c, n);
@@ -3809,7 +3878,7 @@ impl TwoWaySearcher {
                     continue 'search;
                 }
                 //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                //@ bytes_close_at(haystack as *u8, h, p + i_1, hb);
+                //@ bytes_close_elem(haystack as *u8, h, p + i_1, hb);
                 //@ window_nth(hb, p, n, i_1);
                 //@ seg_eq_cons(w, nb, i_1, c);
             }
@@ -3917,15 +3986,16 @@ impl TwoWaySearcher {
             // end - needle.len() will wrap around when there is no more room,
             // but due to slice length limits it can never wrap all the way back
             // into the length of haystack.
-            //@ if n <= e { bytes_open_at(haystack as *u8, h, e - n); }
+            //@ if n <= e { bytes_open_elem(haystack as *u8, h, e - n); } else { bytes_to_elems(haystack as *u8, h); }
             let front_byte = match haystack.get(self.end.wrapping_sub(needle.len())) {
                 Some(&b) => b,
                 None => {
+                    //@ elems_to_bytes(haystack as *u8, h);
                     self.end = 0;
                     return S::rejecting(0, old_end);
                 }
             };
-            //@ bytes_close_at(haystack as *u8, h, e - n, hb);
+            //@ bytes_close_elem(haystack as *u8, h, e - n, hb);
 
             if S::use_early_reject() && old_end != self.end {
                 return S::rejecting(self.end, old_end);
@@ -3988,10 +4058,10 @@ impl TwoWaySearcher {
                 // - The path that mutates `self.end` either re-enters `'search`, which re-runs the checks
                 //   before reaching this loop again, or returns on match, so the invariant holds.
                 //@ bytes_open_at(needle as *u8, n, i);
-                //@ bytes_open_at(haystack as *u8, h, e - n + i);
+                //@ bytes_open_elem(haystack as *u8, h, e - n + i);
                 if needle[i] != unsafe { *haystack.get_unchecked(self.end - needle.len() + i) } {
                     //@ bytes_close_at(needle as *u8, n, i, nb);
-                    //@ bytes_close_at(haystack as *u8, h, e - n + i, hb);
+                    //@ bytes_close_elem(haystack as *u8, h, e - n + i, hb);
                     self.end -= self.crit_pos_back - i;
                     if !long_period {
                         self.memory_back = needle.len();
@@ -4000,7 +4070,7 @@ impl TwoWaySearcher {
                     continue 'search;
                 }
                 //@ bytes_close_at(needle as *u8, n, i, nb);
-                //@ bytes_close_at(haystack as *u8, h, e - n + i, hb);
+                //@ bytes_close_elem(haystack as *u8, h, e - n + i, hb);
                 //@ window_nth(hb, e - n, n, i);
                 //@ seg_eq_cons(w, nb, i, crit);
             }
@@ -4040,10 +4110,10 @@ impl TwoWaySearcher {
                 // every mutation of `self.end` is followed by `continue 'search` (which re-runs
                 // the check) or a `return` (which exits before any further unsafe access).
                 //@ bytes_open_at(needle as *u8, n, i_1);
-                //@ bytes_open_at(haystack as *u8, h, e - n + i_1);
+                //@ bytes_open_elem(haystack as *u8, h, e - n + i_1);
                 if needle[i] != unsafe { *haystack.get_unchecked(self.end - needle.len() + i) } {
                     //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                    //@ bytes_close_at(haystack as *u8, h, e - n + i_1, hb);
+                    //@ bytes_close_elem(haystack as *u8, h, e - n + i_1, hb);
                     //@ if !long_period && n <= e - per { window_shift_back(hb, nb, e, per, cb); }
                     self.end -= self.period;
                     if !long_period {
@@ -4053,7 +4123,7 @@ impl TwoWaySearcher {
                     continue 'search;
                 }
                 //@ bytes_close_at(needle as *u8, n, i_1, nb);
-                //@ bytes_close_at(haystack as *u8, h, e - n + i_1, hb);
+                //@ bytes_close_elem(haystack as *u8, h, e - n + i_1, hb);
                 //@ window_nth(hb, e - n, n, i_1);
                 //@ seg_eq_snoc(w, nb, cb, i_1);
             }
@@ -4134,15 +4204,13 @@ impl TwoWaySearcher {
             //@ let i = right + offset;
             /*@
             if i < n {
-                array_split(arr as *u8, i);
-                open [f]array::<u8>(arr as *u8 + i, n - i, drop(i, bs));
+                array_open_elem(arr as *u8, n, i);
+            } else {
+                close [f]std::slice::elems_or_empty::<u8>(arr as *u8, n, bs);
             }
             @*/
-            let Some(&a) = arr.get(right + offset) else { break };
-            /*@
-            close [f]array::<u8>(arr as *u8 + i, n - i, drop(i, bs));
-            @*/
-            //@ array_join::<u8>(arr as *u8);
+            let Some(&a) = arr.get(right + offset) else { /*@ open std::slice::elems_or_empty::<u8>(arr as *u8, n, bs); @*/ break };
+            //@ array_close_elem(arr as *u8, n, i);
             // `left` will be inbounds when `right` is.
             let b = arr[left + offset];
             //@ drop_n_plus_one(i, bs);

@@ -16,7 +16,7 @@ trap 'rm -f "$OUT"' EXIT
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
 # A function that loses its contract is skipped without a message, but then fewer statements are verified. If the proof
 # changes, update this number and the one in README.md.
-grep '^0 errors found (2207 statements verified)' "$OUT" || { cat "$OUT"; false; }
+grep '^0 errors found (2274 statements verified)' "$OUT" || { cat "$OUT"; false; }
 
 # -skip_specless_fns lists the trait methods it skipped. None of them may belong to StrSearcher.
 if grep -E 'skipped|UNCHECKED' "$OUT" | grep 'StrSearcher'; then

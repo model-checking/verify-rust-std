@@ -14,7 +14,7 @@ build it and check everything, on Linux (x86_64) or macOS (arm64), in this folde
 bash build-verifast.sh ~/vf-ch21 && PATH=~/vf-ch21/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2207 statements verified, no refinement errors. `.github/workflows/verifast-challenge-21.yml` runs
+Expected: 0 errors, 2274 statements verified, no refinement errors. `.github/workflows/verifast-challenge-21.yml` runs
 the same two scripts. In a clean Ubuntu 24.04 container with 4 cores and 16 GB, the build took 3.5 minutes (downloads
 included) and the checks took 4 minutes. The whole needs 4.6 GB of disk. The checks use less than 400 MB of memory; the
 whole run, file cache included, stayed under 6 GB. Both scripts were also run on an arm64 Mac.
@@ -114,13 +114,12 @@ nothing else differs from `library/`.
   it, as in Rust. The char searchers are in this file but are skipped here.
 - **VeriFast itself.** The VeriFast version used here has known soundness bugs. We checked this proof against each one
   known to us on 2026-12-07 and found none that it relies on. This does not rule out bugs not yet found.
-  - Most are repaired in our later versions, and the proof passes there unchanged. Part of these repairs is in the later
-    commit named under "Where it comes from"; the others are not published yet.
-  - One bug is that the contracts of some `str` and slice functions do not ask that the memory is still there. The proof
-    has not been changed for this. A test copy passes with stricter contracts for most of the functions that it calls,
-    but not for `get` and `get_unchecked` with an index. The copy is not a proof of the original code, and it fails the
-    refinement check: it calls helper functions in place of `as_bytes` and of one range index, and it loops forever
-    where the original would panic.
+  - Many of them are repaired in this version. One more, found on 2026-12-11, is repaired in it too.
+  - Older versions had a bug where the contracts of some `str` and slice functions did not ask that the memory is still
+    there. This version repairs it, and the proof was changed for it: indexing a `str` or a slice, and `get` and
+    `get_unchecked` with an index, now need permission to read the memory. The lemmas `array_open_elem` and
+    `array_close_elem` (and their `bytes_` forms) lend that permission for the call and take it back. The code is
+    unchanged.
   - The rest we checked by inspection, also of the MIR. Most need something that this code does not have: raw pointers,
     `UnsafeCell`, transmutes, function pointers, statics. Some let a proof use a reference whose memory is gone.
     The code has no raw pointers, and the only unsafe library function that the verified functions call is
@@ -129,7 +128,7 @@ nothing else differs from `library/`.
 ## Flags
 
 - `-skip_specless_fns`: functions without a contract are not verified. VeriFast lists the skipped methods of
-  unsafe traits, and `verify.sh` fails if `StrSearcher` is among them. It also fails unless exactly 2207 statements are
+  unsafe traits, and `verify.sh` fails if `StrSearcher` is among them. It also fails unless exactly 2274 statements are
   verified, because other functions that lose their contract are skipped without a message.
 - `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
   compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.
@@ -146,24 +145,23 @@ offered the changes to them in verifast/verifast#1073. **Whoever accepts this pr
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 1029 | Contracts of library functions, and rules about Rust's types. This proof uses the contracts listed under "Assumptions"; many of the others are for other proofs |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 5297 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 2487 | `str`, associated types, contracts on trait methods, loops, references into enum variants |
-| `src/refinement_checker` | 1186 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 1537 | Support for the above in the verifier, and soundness repairs |
+| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types. This proof uses the contracts listed under "Assumptions"; many of the others are for other proofs |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3405 | `str`, associated types, contracts on trait methods, loops, references into enum variants |
+| `src/refinement_checker` | 2234 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
+| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
 
 - **An `unsafe` trait may promise more than its types say.** This is the change that matters most for the challenge:
   the contracts of `Searcher::next` and the other methods promise char boundaries, as the trait's documentation does.
-- **Why the patch is this large.** The proof also passes with a patch of about 3500 added lines (we did not try to make
-  it smaller still), but that one leaves known soundness bugs open. The rest of the lines are mostly soundness repairs,
+- **Why the patch is this large.** An earlier form of this proof passed with a patch of about 3500 added lines, but that
+  one leaves known soundness bugs open. The rest of the lines are mostly soundness repairs,
   and support for other proofs. We chose the version that has had the most testing over the shortest one.
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies
   the patch, and stops unless the result has the expected Git tree hash. The other downloads (the Rust toolchain,
   VeriFast's package of OCaml and Z3, and one code generator) are pinned by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit
-  `e8b13d3c9813c26e217fbfe4728d6f68b1554db2` of https://github.com/tonygair/verifast, which has the history and the
-  tests. Nothing is downloaded from there. The proof also passes, with the same 2207 statements, on the later commit
-  `a5bf94d8c7a046f75db013242ca5896f52081fa7` there, which repairs more soundness bugs.
+  `b0aab2ebdda010ad7db434b79b2cfdb7a3bb3b6e` of https://github.com/tonygair/verifast (branch
+  `integration/repairs-2026-12-11-g152`), which has the history and the tests. Nothing is downloaded from there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the
