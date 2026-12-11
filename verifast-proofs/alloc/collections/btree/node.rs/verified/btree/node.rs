@@ -540,23 +540,23 @@ fix encodes<T>(vs: list<option<T>>, bs: list<option<u8>>) -> bool {
 }
 
 // An array as bytes, and back, without losing its values.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem array__to_bytes<T>(p: *T)
+    req [?f]array_::<T>(p, ?n, ?vs);
+    ens [f]array_::<u8>(p as *u8, n * std::mem::size_of::<T>(), ?bs) &*& encodes::<T>(vs, bs) == true;
+{
+    open [f]array_::<T>(p, n, vs);
+    if n == 0 {
+        close [f]array_::<u8>(p as *u8, 0, nil);
+    } else {
+        to_u8s_(p);
+        assert [f]array_::<u8>(p as *u8, std::mem::size_of::<T>(), ?bs1);
+        array__to_bytes(p + 1);
+        assert [f]array_::<u8>((p + 1) as *u8, _, ?bs2);
+        array__join(p as *u8);
+        take_append(std::mem::size_of::<T>(), bs1, bs2);
+        drop_append(std::mem::size_of::<T>(), bs1, bs2);
+    }
+}
 
 lem aligned_next<T>(p: *T)
     req p as usize % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p) == true &*& pointer_within_limits(p + 1) == true;
@@ -571,28 +571,28 @@ lem aligned_next<T>(p: *T)
         p as usize / std::mem::align_of::<T>() + std::mem::size_of::<T>() / std::mem::align_of::<T>(), 0);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem bytes_to_array_<T>(p: *T, n: i32, vs: list<option<T>>)
+    req [?f]array_::<u8>(p as *u8, n * std::mem::size_of::<T>(), ?bs) &*& encodes::<T>(vs, bs) == true &*& n == length(vs) &*&
+        n == 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0;
+    ens [f]array_::<T>(p, n, vs);
+{
+    match vs {
+        nil => {
+            open [f]array_::<u8>(_, _, _);
+            close [f]array_::<T>(p, 0, nil);
+        }
+        cons(v, vs0) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            mul_mono_l(1, n, std::mem::size_of::<T>());
+            array__split(p as *u8, std::mem::size_of::<T>());
+            aligned_next(p);
+            assert p as usize != 0; // VeriFast's lemma does not ask for this yet (G317)
+            from_u8s_(p);
+            bytes_to_array_(p + 1, n - 1, vs0);
+            close [f]array_::<T>(p, n, vs);
+        }
+    }
+}
 
 // The elements of an array are aligned and not null, and so is its end. (An empty array says nothing about its address.)
 lem array_aligned<T>(p: *T, i: i32)
@@ -641,65 +641,65 @@ pred part_valid<T>(p: *T, n: i32) = n != 0 || slice_ptr_valid::<T>(p, 0) == true
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
+lem make_part_valid<T>(p: *T, i: i32, n: i32)
+    req [?f]array::<T>(p, ?size, ?vs) &*& 0 <= i &*& i <= size &*& 0 < size;
+    ens [f]array::<T>(p, size, vs) &*& part_valid::<T>(p + i, n);
+{
+    array_aligned(p, i);
+    array_valid(p);
+    open [f]array::<T>(p, size, vs);
+    points_to_limits(p);
+    close [f]array::<T>(p, size, vs);
+    mul_mono_l(0, i, std::mem::size_of::<T>());
+    close part_valid::<T>(p + i, n);
+}
 
 // A shared slice made from a mutable one, for reading only.
 pred slice_ref_readonly_end_token<T>(p: *T, x: *T, n: i32, f: real) =
     ref_origin(p) == ref_origin(x) &*&
     if n <= 0 { true } else { ref_readonly_end_token::<T>(p, x, f) &*& slice_ref_readonly_end_token::<T>(p + 1, x + 1, n - 1, f) };
 
+lem init_slice_ref_readonly<T>(p: *T)
+    req slice_ref_init_perm::<T>(p, ?x, ?n) &*& [?f]array::<T>(x, n, ?vs) &*& 0 <= n;
+    ens slice_ref_readonly_end_token::<T>(p, x, n, f/2) &*& [f/2]array::<T>(x, n, vs) &*& [f/2]array::<T>(p, n, vs) &*&
+        slice_ref_initialized::<T>(p, n);
+{
+    open slice_ref_init_perm::<T>(p, x, n);
+    open [f]array::<T>(x, n, vs);
+    assert pointer_within_limits(ref_origin(p)) == pointer_within_limits(p);
+    assert pointer_within_limits(ref_origin(x)) == pointer_within_limits(x);
+    if n > 0 {
+        init_ref_readonly::<T>(p, 1/2);
+        init_slice_ref_readonly::<T>(p + 1);
+    }
+    close [f/2]array::<T>(x, n, vs);
+    close [f/2]array::<T>(p, n, vs);
+    close slice_ref_initialized::<T>(p, n);
+    close slice_ref_readonly_end_token::<T>(p, x, n, f/2);
+}
 
+lem end_slice_ref_readonly<T>(p: *T)
+    req slice_ref_readonly_end_token::<T>(p, ?x, ?n, ?f) &*& [f]array::<T>(p, n, ?vs) &*& slice_ref_initialized::<T>(p, n) &*& 0 <= n;
+    ens [f]array::<T>(x, n, vs);
+{
+    open slice_ref_readonly_end_token::<T>(p, x, n, f);
+    open slice_ref_initialized::<T>(p, n);
+    open [f]array::<T>(p, n, vs);
+    assert pointer_within_limits(ref_origin(p)) == pointer_within_limits(p);
+    assert pointer_within_limits(ref_origin(x)) == pointer_within_limits(x);
+    if n > 0 {
+        end_ref_readonly::<T>(p);
+        end_slice_ref_readonly::<T>(p + 1);
+    }
+    close [f]array::<T>(x, n, vs);
+}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem length_map_some<T>(xs: list<T>)
+    req true;
+    ens length(map(some, xs)) == length(xs);
+{
+    match xs { nil => {} cons(x, xs0) => { length_map_some(xs0); } }
+}
 
 // What `ptr::copy(p, p + d, c)` needs, for an array of `d + c` elements: the part that is copied, as bytes, and the rest.
 
@@ -770,70 +770,70 @@ pred slice_ref_readonly_end_token<T>(p: *T, x: *T, n: i32, f: real) =
 
 
 // What `ptr::copy(p + d, p, c)` needs, for an array of `d + c` elements: the part that is copied, as bytes, and the rest.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem shl_start<T>(p: *T, d: usize, c: usize)
+    req array::<T>(p, d + c, ?vs) &*& 0 <= d &*& 0 <= c;
+    ens array_::<u8>((p + d) as *u8, c * std::mem::size_of::<T>(), ?bs) &*& encodes::<T>(map(some, drop(d, vs)), bs) == true &*&
+        d + c == 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 &*&
+        d + c == 0 || (p + d) as usize != 0 && (p + d) as usize % std::mem::align_of::<T>() == 0 &*&
+        d == 0 || (p + c) as usize != 0 && (p + c) as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + c) == true &*&
+        if d == 0 {
+            exists::<option<isize>>(some(0))
+        } else if d <= c {
+            exists::<option<isize>>(some(-d)) &*& array_::<u8>(p as *u8, d * std::mem::size_of::<T>(), _)
+        } else {
+            exists::<option<isize>>(none) &*& array_::<u8>(p as *u8, c * std::mem::size_of::<T>(), _) &*& array_::<T>(p + c, d - c, _)
+        };
+{
+    array_aligned(p, c);
+    array_aligned(p, d);
+    array_split(p, d);
+    array_to_array_(p);
+    array_to_array_(p + d);
+    if d == 0 { open array_::<T>(p, 0, _); }
+    array__to_bytes(p + d);
+    if d == 0 {
+        close exists::<option<isize>>(some(0));
+    } else if d <= c {
+        array__to_bytes(p);
+        close exists::<option<isize>>(some(-d));
+    } else {
+        array__split(p, c);
+        array__to_bytes(p);
+        close exists::<option<isize>>(none);
+    }
+}
 
 // And what it leaves.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem shl_end<T>(p: *T, d: usize, c: usize, ws: list<T>)
+    req array_::<u8>(p as *u8, c * std::mem::size_of::<T>(), ?bs) &*& encodes::<T>(map(some, ws), bs) == true &*& length(ws) == c &*&
+        0 <= d &*& 0 <= c &*&
+        c == 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 &*&
+        c == 0 || (p + d) as usize != 0 && (p + d) as usize % std::mem::align_of::<T>() == 0 &*&
+        d == 0 || (p + c) as usize != 0 && (p + c) as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(p + c) == true &*&
+        if d == 0 {
+            true
+        } else if d <= c {
+            array_::<u8>((p + c) as *u8, d * std::mem::size_of::<T>(), _)
+        } else {
+            array_::<u8>((p + d) as *u8, c * std::mem::size_of::<T>(), bs) &*& array_::<T>(p + c, d - c, _)
+        };
+    ens array::<T>(p, c, ws) &*& array_::<T>(p + c, d, _);
+{
+    length_map_some(ws);
+    if d == 0 {
+        close array_::<T>(p + c, 0, nil);
+    } else if d <= c {
+        assert (p + c) as usize != 0;
+        u8s__to_array_(p + c, d);
+    } else {
+        bytes_to_array_(p + d, c, map(some, ws));
+        array__join(p + c);
+    }
+    bytes_to_array_(p, c, map(some, ws));
+    array__to_array(p, ws);
+}
 
 // The address of element `i` of the keys or values has no metadata. (`vals` is the last field, whose address has that of the node's.)
 
@@ -847,6 +847,38 @@ pred slice_ref_readonly_end_token<T>(p: *T, x: *T, n: i32, f: real) =
 
 // Which elements are initialized after moving elements between arrays.
 
+lem inited_weaken<T>(xs: list<MaybeUninit<T>>, n: i32, m: i32)
+    req inited(xs, n) == true &*& m <= n;
+    ens inited(xs, m) == true;
+{
+    match xs { nil => {} cons(x, xs0) => { if m > 0 { inited_weaken(xs0, n - 1, m - 1); } } }
+}
+
+lem inited_take<T>(xs: list<MaybeUninit<T>>, n: i32, m: i32)
+    req inited(xs, n) == true &*& 0 <= n &*& n <= m &*& m <= length(xs);
+    ens inited(take(m, xs), n) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => {
+            if n > 0 { inited_take(xs0, n - 1, m - 1); } else { inited_0(take(m, xs)); }
+        }
+    }
+}
+
+lem inited_drop<T>(xs: list<MaybeUninit<T>>, n: i32, k: i32)
+    req inited(xs, n) == true &*& 0 <= k &*& k <= n;
+    ens inited(drop(k, xs), n - k) == true;
+{
+    match xs { nil => {} cons(x, xs0) => { if k > 0 { inited_drop(xs0, n - 1, k - 1); } } }
+}
+
+lem inited_append<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, m: i32)
+    req inited(xs, length(xs)) == true &*& inited(ys, m) == true &*& 0 <= m;
+    ens inited(append(xs, ys), length(xs) + m) == true;
+{
+    match xs { nil => {} cons(x, xs0) => { inited_append(xs0, ys, m); } }
+}
 
 
 
@@ -855,6 +887,7 @@ pred slice_ref_readonly_end_token<T>(p: *T, x: *T, n: i32, f: real) =
 
 
 
+// A read leaves the list as it was.
 
 
 
@@ -862,24 +895,7 @@ pred slice_ref_readonly_end_token<T>(p: *T, x: *T, n: i32, f: real) =
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// A write into the one slot left in the gap.
 
 
 
@@ -906,18 +922,18 @@ pred area<T>(p: *MaybeUninit<T>, size: i32, n: i32;) =
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
+lem area_join<T>(p: *MaybeUninit<T>)
+    req area::<T>(p, ?i, i) &*& area::<T>(p + i, ?size, ?n);
+    ens area::<T>(p, i + size, i + n);
+{
+    open area(p, i, i);
+    assert array(p, i, ?xs);
+    open area(p + i, size, n);
+    assert array(p + i, size, ?ys);
+    inited_append(xs, ys, n);
+    array_join(p);
+    close area(p, i + size, i + n);
+}
 
 // The same at the end of the initialized part, or past it.
 
@@ -943,15 +959,15 @@ pred area<T>(p: *MaybeUninit<T>, size: i32, n: i32;) =
 
 
 
-
-
-
-
-
-
-
-
-
+lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i32)
+    req inited(xs, a) == true &*& a <= length(xs);
+    ens inited(append(xs, ys), a) == true;
+{
+    match xs {
+        nil => { match ys { nil => {} cons(y, ys0) => {} } }
+        cons(x, xs0) => { if a > 0 { inited_append_l(xs0, ys, a - 1); } }
+    }
+}
 
 // An array with a gap: the first `a` elements are initialized, and `n` elements from index `g` on.
 
@@ -1126,99 +1142,99 @@ pred area<T>(p: *MaybeUninit<T>, size: i32, n: i32;) =
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem children_split<K, V>(parent: *InternalNode<K, V>, i: i32, k: i32, j: i32, es: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req children::<K, V>(?alloc_id, parent, ?h, i, j, es) &*& i <= k &*& k <= j;
+    ens children::<K, V>(alloc_id, parent, h, i, k, es) &*& children::<K, V>(alloc_id, parent, h, k, j, drop(k - i, es));
+{
+    if i < k {
+        open children(alloc_id, parent, h, i, j, es);
+        assert es == cons(?e, ?es0);
+        children_split(parent, i + 1, k, j, es0);
+        close children(alloc_id, parent, h, i, k, es);
+    } else {
+        close children(alloc_id, parent, h, i, k, es);
+    }
+}
 
 // Gives up the links to the parent. The children get the indices from `o` on.
+lem children_to_orphans<K, V>(parent: *InternalNode<K, V>, i: i32, j: i32, o: i32, es: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req children::<K, V>(?alloc_id, parent, ?h, i, j, es);
+    ens orphans::<K, V>(alloc_id, h, o, o + (j - i), es);
+{
+    open children(alloc_id, parent, h, i, j, es);
+    if i < j {
+        assert es == cons(?e, ?es0);
+        children_to_orphans(parent, i + 1, j, o + 1, es0);
+    }
+    close orphans(alloc_id, h, o, o + (j - i), es);
+}
 
+lem orphans_take<K, V>(o: i32, n: i32, m: i32, es: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req orphans::<K, V>(?alloc_id, ?h, o, o + n, es) &*& 0 <= n &*& n <= m;
+    ens orphans::<K, V>(alloc_id, h, o, o + n, take(m, es));
+{
+    open orphans(alloc_id, h, o, o + n, es);
+    if n > 0 {
+        assert es == cons(?e, ?es0);
+        orphans_take(o + 1, n - 1, m - 1, es0);
+    }
+    close orphans(alloc_id, h, o, o + n, take(m, es));
+}
 
+lem orphans_append<K, V>(o: i32, xs: list<MaybeUninit<NonNull<LeafNode<K, V>>>>, n: i32, ys: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req orphans::<K, V>(?alloc_id, ?h, o, o + length(xs), xs) &*& orphans::<K, V>(alloc_id, h, o + length(xs), o + length(xs) + n, ys) &*& 0 <= n;
+    ens orphans::<K, V>(alloc_id, h, o, o + length(xs) + n, append(xs, ys));
+{
+    match xs {
+        nil => { open orphans(alloc_id, h, o, o, nil); }
+        cons(x, xs0) => {
+            open orphans(alloc_id, h, o, o + length(xs), xs);
+            orphans_append(o + 1, xs0, n, ys);
+            close orphans(alloc_id, h, o, o + length(xs) + n, append(xs, ys));
+        }
+    }
+}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem children_join<K, V>(parent: *InternalNode<K, V>, i: i32, k: i32, j: i32, es: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req children::<K, V>(?alloc_id, parent, ?h, i, k, es) &*& children::<K, V>(alloc_id, parent, h, k, j, drop(k - i, es)) &*&
+        i <= k &*& k <= j &*& k - i <= length(es);
+    ens children::<K, V>(alloc_id, parent, h, i, j, es);
+{
+    open children(alloc_id, parent, h, i, k, es);
+    if i < k {
+        assert es == cons(?e, ?es0);
+        children_join(parent, i + 1, k, j, es0);
+        close children(alloc_id, parent, h, i, j, es);
+    }
+}
 
 // The children only depend on their own edges.
+lem children_frame<K, V>(parent: *InternalNode<K, V>, i: i32, j: i32, es: list<MaybeUninit<NonNull<LeafNode<K, V>>>>, ys: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req children::<K, V>(?alloc_id, parent, ?h, i, j, es) &*& i <= j;
+    ens children::<K, V>(alloc_id, parent, h, i, j, append(take(j - i, es), ys));
+{
+    open children(alloc_id, parent, h, i, j, es);
+    if i < j {
+        assert es == cons(?e, ?es0);
+        children_frame(parent, i + 1, j, es0, ys);
+    }
+    close children(alloc_id, parent, h, i, j, append(take(j - i, es), ys));
+}
 
+lem orphans_frame<K, V>(o: i32, xs: list<MaybeUninit<NonNull<LeafNode<K, V>>>>, ys: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req orphans::<K, V>(?alloc_id, ?h, o, o + length(xs), xs);
+    ens orphans::<K, V>(alloc_id, h, o, o + length(xs), append(xs, ys));
+{
+    close orphans::<K, V>(alloc_id, h, o + length(xs), o + length(xs), ys);
+    orphans_append(o, xs, 0, ys);
+}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem drop_take_comm<T>(c: i32, n: i32, xs: list<T>)
+    req 0 <= c &*& c <= n &*& n <= length(xs);
+    ens drop(c, take(n, xs)) == take(n - c, drop(c, xs));
+{
+    match xs { nil => {} cons(x, xs0) => { if c > 0 { drop_take_comm(c - 1, n - 1, xs0); } } }
+}
 
 // Before and after `slice_shr(edges[..m + c], c)`, for `m` edges.
 
@@ -1264,64 +1280,64 @@ pred area<T>(p: *MaybeUninit<T>, size: i32, n: i32;) =
 
 
 // After `slice_remove(area[..n], i)`. Before: `prefix_before(p, n, n)`.
+lem remove_after<T>(p: *MaybeUninit<T>, n: i32, i: i32, ys: list<MaybeUninit<T>>)
+    req array::<MaybeUninit<T>>(p, n - 1, append(take(i, ys), drop(i + 1, ys))) &*& *(p + (n - 1)) |-> ?x &*& area::<T>(p + n, ?m, 0) &*&
+        inited(ys, n) == true &*& length(ys) == n &*& 0 <= i &*& i < n;
+    ens array::<MaybeUninit<T>>(p, n + m, ?xs) &*& inited(xs, n - 1) == true;
+{
+    inited_weaken(ys, n, i);
+    inited_take(ys, i, i);
+    inited_drop(ys, n, i + 1);
+    length_take(i, ys);
+    inited_append(take(i, ys), drop(i + 1, ys), n - 1 - i);
+    close area(p, n - 1, n - 1);
+    open area(p + n, m, 0);
+    assert array(p + n, m, ?zs);
+    points_to_limits(p + (n - 1));
+    close array(p + (n - 1), 1 + m, cons(x, zs));
+    inited_0(cons(x, zs));
+    close area(p + (n - 1), 1 + m, 0);
+    area_join(p);
+    open area(p, n + m, n - 1);
+}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem take_take_min<T>(i: i32, n: i32, xs: list<T>)
+    req 0 <= i &*& i <= n &*& n <= length(xs);
+    ens take(i, take(n, xs)) == take(i, xs);
+{
+    match xs { nil => {} cons(x, xs0) => { if i > 0 { take_take_min(i - 1, n - 1, xs0); } } }
+}
 
 // After `slice_remove(edges[..n + 1], i)`, where child `i` is gone and child `i - 1` is taken out.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem edges_remove_after<K, V>(parent: *InternalNode<K, V>, p: *MaybeUninit<NonNull<LeafNode<K, V>>>, i: i32, n: i32, es: list<MaybeUninit<NonNull<LeafNode<K, V>>>>)
+    req array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p, n, append(take(i, take(n + 1, es)), drop(i + 1, take(n + 1, es)))) &*&
+        *(p + n) |-> ?x &*& array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p + (n + 1), ?m, drop(n + 1, es)) &*&
+        children::<K, V>(?alloc_id, parent, ?h, 0, i - 1, es) &*& children::<K, V>(alloc_id, parent, h, i + 1, n + 1, drop(i + 1, es)) &*&
+        1 <= i &*& i <= n &*& length(es) == n + 1 + m;
+    ens array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p, n + 1 + m, ?es1) &*&
+        children::<K, V>(alloc_id, parent, h, 0, i - 1, es1) &*& orphans::<K, V>(alloc_id, h, i, n, drop(i, es1)) &*&
+        nth(i - 1, es1) == nth(i - 1, es);
+{
+    let xs = take(i, es);
+    let ys = take(n - i, drop(i + 1, es));
+    let zs = cons(x, drop(n + 1, es));
+    take_take_min(i, n + 1, es);
+    drop_take_comm(i + 1, n + 1, es);
+    points_to_limits(p + n);
+    close array(p + n, 1 + m, zs);
+    array_join(p);
+    append_assoc(xs, ys, zs);
+    drop_append(i, xs, append(ys, zs));
+    children_to_orphans(parent, i + 1, n + 1, i, drop(i + 1, es));
+    orphans_take(i, n - i, n - i, drop(i + 1, es));
+    orphans_frame(i, ys, zs);
+    nth_append(xs, append(ys, zs), i - 1);
+    take_append_l(i - 1, xs, append(ys, zs));
+    take_take_min(i - 1, i, es);
+    let es1 = append(xs, append(ys, zs));
+    children_frame(parent, 0, i - 1, es, drop(i - 1, es1));
+    append_take_drop_n(es1, i - 1);
+}
 
 @*/
 
@@ -2141,6 +2157,148 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
         }
     }
 
+    // VF: a copy of `key_area_mut` with `I` = `RangeTo<usize>`. It lends the whole array; the result is the part of it that `index` names.
+    unsafe fn key_area_mut__VeriFast_specialized_RangeTo(&mut self, index: std::ops::RangeTo<usize>) -> &mut [MaybeUninit<K>]
+    //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& 0 <= index.end &*& index.end <= 11;
+    /*@
+    ens *self |-> r &*& leaf_no_keys::<K, V>(_, ?a, r.node.as_ptr(), n) &*&
+        length(Array_elems(n.keys)) == 11 &*& result.len() == index.end &*&
+        (a as *MaybeUninit<K>)[..0] |-> take(0, Array_elems(n.keys)) &*&
+        (result as *MaybeUninit<K>)[..index.end] |-> take(index.end, drop(0, Array_elems(n.keys))) &*&
+        (a as *MaybeUninit<K> + index.end)[..11 - index.end] |-> drop(index.end, Array_elems(n.keys)) &*&
+        slice_mut_ends::<MaybeUninit<K>>(result as *MaybeUninit<K>, a as *MaybeUninit<K> + 0, index.end) &*&
+        part_valid::<MaybeUninit<K>>(result as *MaybeUninit<K>, index.end);
+    @*/
+    {
+        unsafe {
+            let leaf = self.as_leaf_mut();
+            //@ let lf = leaf as *LeafNode<K, V>;
+            //@ LeafNode_limits(lf);
+            //@ open_points_to(lf);
+            //@ array_to_Array(&(*lf).keys);
+            let slice: &mut [MaybeUninit<K>] = &mut leaf.keys;
+            //@ assert ref_mut_end_token::<[MaybeUninit<K>; 11]>(?a, &(*lf).keys);
+            //@ Array_to_array(a);
+            //@ array_valid(a as *MaybeUninit<K>);
+            //@ let start = 0;
+            //@ let cnt = index.end;
+            //@ make_part_valid(a as *MaybeUninit<K>, start, cnt);
+            let res = slice.get_unchecked_mut(index);
+            //@ open part_valid::<MaybeUninit<K>>(a as *MaybeUninit<K> + start, cnt);
+            //@ close part_valid::<MaybeUninit<K>>(res as *MaybeUninit<K>, cnt);
+            //@ close array::<MaybeUninit<K>>(a as *MaybeUninit<K>, 0, nil);
+            //@ close leaf_no_keys::<K, V>(lf, a, r.node.as_ptr(), n);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, Type>>();
+            res
+        }
+    }
+
+    // VF: a copy of `key_area_mut` with `I` = `Range<usize>`. It lends the whole array; the result is the part of it that `index` names.
+    unsafe fn key_area_mut__VeriFast_specialized_Range(&mut self, index: std::ops::Range<usize>) -> &mut [MaybeUninit<K>]
+    //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& 0 <= index.start &*& index.start <= index.end &*& index.end <= 11;
+    /*@
+    ens *self |-> r &*& leaf_no_keys::<K, V>(_, ?a, r.node.as_ptr(), n) &*&
+        length(Array_elems(n.keys)) == 11 &*& result.len() == index.end - index.start &*&
+        (a as *MaybeUninit<K>)[..index.start] |-> take(index.start, Array_elems(n.keys)) &*&
+        (result as *MaybeUninit<K>)[..index.end - index.start] |-> take(index.end - index.start, drop(index.start, Array_elems(n.keys))) &*&
+        (a as *MaybeUninit<K> + index.end)[..11 - index.end] |-> drop(index.end, Array_elems(n.keys)) &*&
+        slice_mut_ends::<MaybeUninit<K>>(result as *MaybeUninit<K>, a as *MaybeUninit<K> + index.start, index.end - index.start) &*&
+        part_valid::<MaybeUninit<K>>(result as *MaybeUninit<K>, index.end - index.start);
+    @*/
+    {
+        unsafe {
+            let leaf = self.as_leaf_mut();
+            //@ let lf = leaf as *LeafNode<K, V>;
+            //@ LeafNode_limits(lf);
+            //@ open_points_to(lf);
+            //@ array_to_Array(&(*lf).keys);
+            let slice: &mut [MaybeUninit<K>] = &mut leaf.keys;
+            //@ assert ref_mut_end_token::<[MaybeUninit<K>; 11]>(?a, &(*lf).keys);
+            //@ Array_to_array(a);
+            //@ array_valid(a as *MaybeUninit<K>);
+            //@ let start = index.start;
+            //@ let cnt = index.end - index.start;
+            //@ make_part_valid(a as *MaybeUninit<K>, start, cnt);
+            let res = slice.get_unchecked_mut(index);
+            //@ open part_valid::<MaybeUninit<K>>(a as *MaybeUninit<K> + start, cnt);
+            //@ close part_valid::<MaybeUninit<K>>(res as *MaybeUninit<K>, cnt);
+            //@ close leaf_no_keys::<K, V>(lf, a, r.node.as_ptr(), n);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, Type>>();
+            res
+        }
+    }
+
+    // VF: a copy of `val_area_mut` with `I` = `RangeTo<usize>`. It lends the whole array; the result is the part of it that `index` names.
+    unsafe fn val_area_mut__VeriFast_specialized_RangeTo(&mut self, index: std::ops::RangeTo<usize>) -> &mut [MaybeUninit<V>]
+    //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& 0 <= index.end &*& index.end <= 11;
+    /*@
+    ens *self |-> r &*& leaf_no_vals::<K, V>(_, ?a, r.node.as_ptr(), n) &*&
+        length(Array_elems(n.vals)) == 11 &*& result.len() == index.end &*&
+        (a as *MaybeUninit<V>)[..0] |-> take(0, Array_elems(n.vals)) &*&
+        (result as *MaybeUninit<V>)[..index.end] |-> take(index.end, drop(0, Array_elems(n.vals))) &*&
+        (a as *MaybeUninit<V> + index.end)[..11 - index.end] |-> drop(index.end, Array_elems(n.vals)) &*&
+        slice_mut_ends::<MaybeUninit<V>>(result as *MaybeUninit<V>, a as *MaybeUninit<V> + 0, index.end) &*&
+        part_valid::<MaybeUninit<V>>(result as *MaybeUninit<V>, index.end);
+    @*/
+    {
+        unsafe {
+            let leaf = self.as_leaf_mut();
+            //@ let lf = leaf as *LeafNode<K, V>;
+            //@ LeafNode_limits(lf);
+            //@ open_points_to(lf);
+            //@ array_to_Array(&(*lf).vals);
+            let slice: &mut [MaybeUninit<V>] = &mut leaf.vals;
+            //@ assert ref_mut_end_token::<[MaybeUninit<V>; 11]>(?a, &(*lf).vals);
+            //@ Array_to_array(a);
+            //@ array_valid(a as *MaybeUninit<V>);
+            //@ let start = 0;
+            //@ let cnt = index.end;
+            //@ make_part_valid(a as *MaybeUninit<V>, start, cnt);
+            let res = slice.get_unchecked_mut(index);
+            //@ open part_valid::<MaybeUninit<V>>(a as *MaybeUninit<V> + start, cnt);
+            //@ close part_valid::<MaybeUninit<V>>(res as *MaybeUninit<V>, cnt);
+            //@ close array::<MaybeUninit<V>>(a as *MaybeUninit<V>, 0, nil);
+            //@ close leaf_no_vals::<K, V>(lf, a, r.node.as_ptr(), n);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, Type>>();
+            res
+        }
+    }
+
+    // VF: a copy of `val_area_mut` with `I` = `Range<usize>`. It lends the whole array; the result is the part of it that `index` names.
+    unsafe fn val_area_mut__VeriFast_specialized_Range(&mut self, index: std::ops::Range<usize>) -> &mut [MaybeUninit<V>]
+    //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& 0 <= index.start &*& index.start <= index.end &*& index.end <= 11;
+    /*@
+    ens *self |-> r &*& leaf_no_vals::<K, V>(_, ?a, r.node.as_ptr(), n) &*&
+        length(Array_elems(n.vals)) == 11 &*& result.len() == index.end - index.start &*&
+        (a as *MaybeUninit<V>)[..index.start] |-> take(index.start, Array_elems(n.vals)) &*&
+        (result as *MaybeUninit<V>)[..index.end - index.start] |-> take(index.end - index.start, drop(index.start, Array_elems(n.vals))) &*&
+        (a as *MaybeUninit<V> + index.end)[..11 - index.end] |-> drop(index.end, Array_elems(n.vals)) &*&
+        slice_mut_ends::<MaybeUninit<V>>(result as *MaybeUninit<V>, a as *MaybeUninit<V> + index.start, index.end - index.start) &*&
+        part_valid::<MaybeUninit<V>>(result as *MaybeUninit<V>, index.end - index.start);
+    @*/
+    {
+        unsafe {
+            let leaf = self.as_leaf_mut();
+            //@ let lf = leaf as *LeafNode<K, V>;
+            //@ LeafNode_limits(lf);
+            //@ open_points_to(lf);
+            //@ array_to_Array(&(*lf).vals);
+            let slice: &mut [MaybeUninit<V>] = &mut leaf.vals;
+            //@ assert ref_mut_end_token::<[MaybeUninit<V>; 11]>(?a, &(*lf).vals);
+            //@ Array_to_array(a);
+            //@ array_valid(a as *MaybeUninit<V>);
+            //@ let start = index.start;
+            //@ let cnt = index.end - index.start;
+            //@ make_part_valid(a as *MaybeUninit<V>, start, cnt);
+            let res = slice.get_unchecked_mut(index);
+            //@ open part_valid::<MaybeUninit<V>>(a as *MaybeUninit<V> + start, cnt);
+            //@ close part_valid::<MaybeUninit<V>>(res as *MaybeUninit<V>, cnt);
+            //@ close leaf_no_vals::<K, V>(lf, a, r.node.as_ptr(), n);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, Type>>();
+            res
+        }
+    }
+
     /// Borrows exclusive access to an element or slice of the node's value storage area.
     ///
     /// # Safety
@@ -2257,6 +2415,79 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
             res
         }
     }
+
+    // VF: a copy of `edge_area_mut` with `I` = `RangeTo<usize>`. It lends the whole array; the result is the part of it that `index` names.
+    unsafe fn edge_area_mut__VeriFast_specialized_RangeTo(&mut self, index: std::ops::RangeTo<usize>) -> &mut [MaybeUninit<BoxedNode<K, V>>]
+    //@ req *self |-> ?r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n &*& 0 <= index.end &*& index.end <= 12;
+    /*@
+    ens *self |-> r &*& internal_no_edges::<K, V>(_, ?a, r.node.as_ptr() as *InternalNode<K, V>, n) &*&
+        length(Array_elems(n.edges)) == 12 &*& result.len() == index.end &*&
+        (a as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..0] |-> take(0, Array_elems(n.edges)) &*&
+        (result as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..index.end] |-> take(index.end, drop(0, Array_elems(n.edges))) &*&
+        (a as *MaybeUninit<NonNull<LeafNode<K, V>>> + index.end)[..12 - index.end] |-> drop(index.end, Array_elems(n.edges)) &*&
+        slice_mut_ends::<MaybeUninit<NonNull<LeafNode<K, V>>>>(result as *MaybeUninit<NonNull<LeafNode<K, V>>>, a as *MaybeUninit<NonNull<LeafNode<K, V>>> + 0, index.end) &*&
+        part_valid::<MaybeUninit<NonNull<LeafNode<K, V>>>>(result as *MaybeUninit<NonNull<LeafNode<K, V>>>, index.end);
+    @*/
+    {
+        unsafe {
+            let node = self.as_internal_mut();
+            //@ let inode = node as *InternalNode<K, V>;
+            //@ InternalNode_limits(inode);
+            //@ open_points_to(inode);
+            //@ close_points_to(&(*inode).data);
+            //@ array_to_Array(&(*inode).edges);
+            let slice: &mut [MaybeUninit<BoxedNode<K, V>>] = &mut node.edges;
+            //@ assert ref_mut_end_token::<[MaybeUninit<NonNull<LeafNode<K, V>>>; 12]>(?a, &(*inode).edges);
+            //@ Array_to_array(a);
+            //@ array_valid(a as *MaybeUninit<NonNull<LeafNode<K, V>>>);
+            //@ let start = 0;
+            //@ let cnt = index.end;
+            //@ make_part_valid(a as *MaybeUninit<NonNull<LeafNode<K, V>>>, start, cnt);
+            let res = slice.get_unchecked_mut(index);
+            //@ open part_valid::<MaybeUninit<NonNull<LeafNode<K, V>>>>(a as *MaybeUninit<NonNull<LeafNode<K, V>>> + start, cnt);
+            //@ close part_valid::<MaybeUninit<NonNull<LeafNode<K, V>>>>(res as *MaybeUninit<NonNull<LeafNode<K, V>>>, cnt);
+            //@ close array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(a as *MaybeUninit<NonNull<LeafNode<K, V>>>, 0, nil);
+            //@ close internal_no_edges::<K, V>(inode, a, r.node.as_ptr() as *InternalNode<K, V>, n);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>();
+            res
+        }
+    }
+
+    // VF: a copy of `edge_area_mut` with `I` = `Range<usize>`. It lends the whole array; the result is the part of it that `index` names.
+    unsafe fn edge_area_mut__VeriFast_specialized_Range(&mut self, index: std::ops::Range<usize>) -> &mut [MaybeUninit<BoxedNode<K, V>>]
+    //@ req *self |-> ?r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n &*& 0 <= index.start &*& index.start <= index.end &*& index.end <= 12;
+    /*@
+    ens *self |-> r &*& internal_no_edges::<K, V>(_, ?a, r.node.as_ptr() as *InternalNode<K, V>, n) &*&
+        length(Array_elems(n.edges)) == 12 &*& result.len() == index.end - index.start &*&
+        (a as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..index.start] |-> take(index.start, Array_elems(n.edges)) &*&
+        (result as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..index.end - index.start] |-> take(index.end - index.start, drop(index.start, Array_elems(n.edges))) &*&
+        (a as *MaybeUninit<NonNull<LeafNode<K, V>>> + index.end)[..12 - index.end] |-> drop(index.end, Array_elems(n.edges)) &*&
+        slice_mut_ends::<MaybeUninit<NonNull<LeafNode<K, V>>>>(result as *MaybeUninit<NonNull<LeafNode<K, V>>>, a as *MaybeUninit<NonNull<LeafNode<K, V>>> + index.start, index.end - index.start) &*&
+        part_valid::<MaybeUninit<NonNull<LeafNode<K, V>>>>(result as *MaybeUninit<NonNull<LeafNode<K, V>>>, index.end - index.start);
+    @*/
+    {
+        unsafe {
+            let node = self.as_internal_mut();
+            //@ let inode = node as *InternalNode<K, V>;
+            //@ InternalNode_limits(inode);
+            //@ open_points_to(inode);
+            //@ close_points_to(&(*inode).data);
+            //@ array_to_Array(&(*inode).edges);
+            let slice: &mut [MaybeUninit<BoxedNode<K, V>>] = &mut node.edges;
+            //@ assert ref_mut_end_token::<[MaybeUninit<NonNull<LeafNode<K, V>>>; 12]>(?a, &(*inode).edges);
+            //@ Array_to_array(a);
+            //@ array_valid(a as *MaybeUninit<NonNull<LeafNode<K, V>>>);
+            //@ let start = index.start;
+            //@ let cnt = index.end - index.start;
+            //@ make_part_valid(a as *MaybeUninit<NonNull<LeafNode<K, V>>>, start, cnt);
+            let res = slice.get_unchecked_mut(index);
+            //@ open part_valid::<MaybeUninit<NonNull<LeafNode<K, V>>>>(a as *MaybeUninit<NonNull<LeafNode<K, V>>> + start, cnt);
+            //@ close part_valid::<MaybeUninit<NonNull<LeafNode<K, V>>>>(res as *MaybeUninit<NonNull<LeafNode<K, V>>>, cnt);
+            //@ close internal_no_edges::<K, V>(inode, a, r.node.as_ptr() as *InternalNode<K, V>, n);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>();
+            res
+        }
+    }
 }
 
 /*@
@@ -2276,6 +2507,9 @@ pred leaf_no_kv<K, V>(lf: *LeafNode<K, V>, ks: *[MaybeUninit<K>; 11], vs: *[Mayb
 // Element `i` of an array of 11 is lent out through `e`, a new reference to the element. The rest of the array is here.
 pred elem_lent<T>(a: *MaybeUninit<T>, i: usize, vs: list<MaybeUninit<T>>, e: *MaybeUninit<T>) =
     a[..i] |-> take(i, vs) &*& a[i + 1..11] |-> drop(i + 1, vs) &*& ref_mut_end_token::<MaybeUninit<T>>(e, a + i);
+
+// The token of a reference that stays in use, put aside so that `end_ref_mut_` finds the one of the newest reference.
+pred ref_kept<T>(p: *T, x: *T) = ref_mut_end_token::<T>(p, x);
 
 // The node without its length, which is behind a second new reference, `len`.
 pred leaf_no_len<K, V>(lf: *LeafNode<K, V>, len: *u16, node: *LeafNode<K, V>, n: LeafNode<K, V>) =
@@ -2357,6 +2591,62 @@ lem end_edge_area_mut<K, V>(e: *MaybeUninit<NonNull<LeafNode<K, V>>>, i: usize)
     close_points_to(inode);
     end_ref_mut(inode);
 }
+
+// The same for a whole array that was lent.
+// Ends a part `r` of the array `a`, from index `i`, and puts the array together again.
+lem unlend<T>(a: *T, i: i32, r: *T)
+    req array::<T>(a, i, ?xs) &*& array::<T>(r, ?c, ?ys) &*& slice_mut_ends::<T>(r, a + i, c) &*& array::<T>(a + (i + c), ?m, ?zs) &*& 0 <= c &*& 0 <= i;
+    ens array::<T>(a, i + c + m, append(xs, append(ys, zs)));
+{
+    end_slice_mut::<T>(r, a + i, c);
+    array_join(a + i);
+    array_join(a);
+}
+
+lem drop_after<T>(c: i32, d: i32, xs: list<T>)
+    req 0 <= c &*& 0 <= d;
+    ens drop(c, drop(d, xs)) == drop(d + c, xs);
+{
+    match xs { nil => {} cons(x, xs0) => { if d > 0 { drop_after(c, d - 1, xs0); } } }
+}
+
+lem end_keys_lent<K, V>(a: *[MaybeUninit<K>; 11])
+    req leaf_no_keys::<K, V>(?lf, a, ?node, ?n) &*& (a as *MaybeUninit<K>)[..11] |-> ?xs;
+    ens *node |-> ?n1 &*& Array_elems(n1.keys) == xs &*& n1.vals == n.vals &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+{
+    open leaf_no_keys::<K, V>(lf, a, node, n);
+    array_to_Array(a);
+    end_ref_mut(a);
+    Array_to_array(&(*lf).keys);
+    close_points_to(lf);
+    end_ref_mut(lf);
+}
+
+lem end_vals_lent<K, V>(a: *[MaybeUninit<V>; 11])
+    req leaf_no_vals::<K, V>(?lf, a, ?node, ?n) &*& (a as *MaybeUninit<V>)[..11] |-> ?xs;
+    ens *node |-> ?n1 &*& Array_elems(n1.vals) == xs &*& n1.keys == n.keys &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+{
+    open leaf_no_vals::<K, V>(lf, a, node, n);
+    array_to_Array(a);
+    end_ref_mut(a);
+    Array_to_array(&(*lf).vals);
+    close_points_to(lf);
+    end_ref_mut(lf);
+}
+
+lem end_edges_lent<K, V>(a: *[MaybeUninit<NonNull<LeafNode<K, V>>>; 12])
+    req internal_no_edges::<K, V>(?inode, a, ?node, ?n) &*& (a as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..12] |-> ?xs;
+    ens *node |-> ?n1 &*& n1.data == n.data &*& Array_elems(n1.edges) == xs;
+{
+    open internal_no_edges::<K, V>(inode, a, node, n);
+    array_to_Array(a);
+    end_ref_mut(a);
+    Array_to_array(&(*inode).edges);
+    open_points_to(&(*inode).data);
+    close_points_to(inode);
+    end_ref_mut(inode);
+}
+
 @*/
 
 impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
@@ -2465,8 +2755,6 @@ unsafe fn steal_left_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ let rpi = rp as *InternalNode<K, V>;
     //@ let le = &(*lpi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let re = &(*rpi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-    //@ thin_edges(lpi, new_left_len + 1);
-    //@ thin_edges(rpi, 0);
     //@ open subtree_rest(alloc_id, lp, h, ql, old_left_len);
     //@ open subtree_rest(alloc_id, rp, h, qr, old_right_len);
     //@ assert array(le, 12, ?les) &*& array(re, 12, ?res);
@@ -2479,32 +2767,38 @@ unsafe fn steal_left_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ close_points_to(rpi);
 
     // Make room for stolen edges.
-    let right_edges = right.edge_area_mut(..new_right_len + 1);
-    //@ open_points_to(rpi);
-    //@ edges_shr_before(re, old_right_len + 1, count);
-    //@ part_valid_nonempty(re, right_edges.len());
+    let right_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..new_right_len + 1);
+    //@ assert internal_no_edges::<K, V>(_, ?a1, rpi, _);
+    //@ Array_to_array(a1);
+    //@ let e1 = a1 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+    //@ edges_shr_before(e1, old_right_len + 1, count);
+    //@ part_valid_nonempty(e1, right_edges.len());
     slice_shr(right_edges, count);
-    //@ edges_shr_after(re, old_right_len + 1, count);
-    //@ close_points_to(rpi);
+    //@ edges_shr_after(e1, old_right_len + 1, count);
+    //@ end_edges_lent::<K, V>(a1);
 
     // Steal edges.
-    move_to_slice(left.edge_area_mut(new_left_len + 1..old_left_len + 1), {
-        let dst_edges = right.edge_area_mut(..count);
-        //@ open_points_to(lpi);
-        //@ open_points_to(rpi);
-        //@ array_split(le, new_left_len + 1);
-        //@ array_split(le + (new_left_len + 1), count);
+    move_to_slice(left.edge_area_mut__VeriFast_specialized_Range(new_left_len + 1..old_left_len + 1), {
+        let dst_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..count);
+        //@ assert internal_no_edges::<K, V>(_, ?a2, lpi, _);
+        //@ Array_to_array(a2);
+        //@ let e2 = a2 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ assert internal_no_edges::<K, V>(_, ?a3, rpi, _);
+        //@ Array_to_array(a3);
+        //@ let e3 = a3 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ array_split(e2, new_left_len + 1);
+        //@ array_split(e2 + (new_left_len + 1), count);
         //@ orphans_take(0, count, count, drop(new_left_len + 1, les));
-        //@ edges_dst_before(re, count);
-        //@ part_valid_nonempty(le + (new_left_len + 1), count);
-        //@ part_valid_nonempty(re, count);
+        //@ edges_dst_before(e3, count);
+        //@ part_valid_nonempty(e2 + (new_left_len + 1), count);
+        //@ part_valid_nonempty(e3, count);
         dst_edges
     });
-    //@ edges_dst_after(re, count, old_right_len + 1, take(count, drop(new_left_len + 1, les)));
-    //@ array_join(le + (new_left_len + 1));
-    //@ array_join(le);
-    //@ close_points_to(lpi);
-    //@ close_points_to(rpi);
+    //@ edges_dst_after(e3, count, old_right_len + 1, take(count, drop(new_left_len + 1, les)));
+    //@ array_join(e2 + (new_left_len + 1));
+    //@ array_join(e2);
+    //@ end_edges_lent::<K, V>(a2);
+    //@ end_edges_lent::<K, V>(a3);
 
     right.correct_childrens_parent_links__VeriFast_specialized_Range(0..new_right_len + 1);
     //@ open_points_to(lpi);
@@ -2550,8 +2844,6 @@ unsafe fn steal_right_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ let rpi = rp as *InternalNode<K, V>;
     //@ let le = &(*lpi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let re = &(*rpi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-    //@ thin_edges(lpi, old_left_len + 1);
-    //@ thin_edges(rpi, 0);
     //@ open subtree_rest(alloc_id, lp, h, ql, old_left_len);
     //@ open subtree_rest(alloc_id, rp, h, qr, old_right_len);
     //@ assert array(le, 12, ?les) &*& array(re, 12, ?res);
@@ -2566,16 +2858,20 @@ unsafe fn steal_right_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ close_points_to(rpi);
 
     // Steal edges.
-    move_to_slice(right.edge_area_mut(..count), {
-        let dst_edges = left.edge_area_mut(old_left_len + 1..new_left_len + 1);
-        //@ open_points_to(lpi);
-        //@ open_points_to(rpi);
-        //@ array_split(re, count);
-        //@ array_split(le, old_left_len + 1);
-        //@ array_split(le + (old_left_len + 1), count);
-        //@ array_to_array_(le + (old_left_len + 1));
-        //@ part_valid_nonempty(re, count);
-        //@ part_valid_nonempty(le + (old_left_len + 1), count);
+    move_to_slice(right.edge_area_mut__VeriFast_specialized_RangeTo(..count), {
+        let dst_edges = left.edge_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len + 1);
+        //@ assert internal_no_edges::<K, V>(_, ?a4, rpi, _);
+        //@ Array_to_array(a4);
+        //@ let e4 = a4 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ assert internal_no_edges::<K, V>(_, ?a5, lpi, _);
+        //@ Array_to_array(a5);
+        //@ let e5 = a5 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ array_split(e4, count);
+        //@ array_split(e5, old_left_len + 1);
+        //@ array_split(e5 + (old_left_len + 1), count);
+        //@ array_to_array_(e5 + (old_left_len + 1));
+        //@ part_valid_nonempty(e4, count);
+        //@ part_valid_nonempty(e5 + (old_left_len + 1), count);
         dst_edges
     });
     //@ let tail = drop(count, drop(old_left_len + 1, les));
@@ -2583,27 +2879,29 @@ unsafe fn steal_right_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ children_frame(lpi, 0, old_left_len + 1, les, append(take(count, res), tail));
     //@ length_take(old_left_len + 1, les);
     //@ drop_append(old_left_len + 1, take(old_left_len + 1, les), append(take(count, res), tail));
-    //@ array_join(re);
-    //@ array_join(le + (old_left_len + 1));
-    //@ array_join(le);
-    //@ assert array(le, 12, ?les1);
-    //@ close_points_to(lpi);
-    //@ close_points_to(rpi);
+    //@ array_join(e4);
+    //@ array_join(e5 + (old_left_len + 1));
+    //@ array_join(e5);
+    //@ assert array(e5, 12, ?les1);
+    //@ end_edges_lent::<K, V>(a5);
+    //@ end_edges_lent::<K, V>(a4);
 
     // Fill gap where stolen edges used to be.
-    let right_edges = right.edge_area_mut(..old_right_len + 1);
-    //@ open_points_to(rpi);
-    //@ array_split(re, old_right_len + 1);
-    //@ part_valid_nonempty(re, right_edges.len());
+    let right_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..old_right_len + 1);
+    //@ assert internal_no_edges::<K, V>(_, ?a6, rpi, _);
+    //@ Array_to_array(a6);
+    //@ let e6 = a6 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+    //@ array_split(e6, old_right_len + 1);
+    //@ part_valid_nonempty(e6, right_edges.len());
     slice_shl(right_edges, count);
-    //@ assert array(re + (new_right_len + 1), count, ?gap);
+    //@ assert array(e6 + (new_right_len + 1), count, ?gap);
     //@ drop_take_comm(count, old_right_len + 1, res);
     //@ orphans_take(0, new_right_len + 1, new_right_len + 1, drop(count, res));
     //@ length_take(new_right_len + 1, drop(count, res));
     //@ orphans_frame(0, take(new_right_len + 1, drop(count, res)), append(gap, drop(old_right_len + 1, res)));
-    //@ array_join(re + (new_right_len + 1));
-    //@ array_join(re);
-    //@ close_points_to(rpi);
+    //@ array_join(e6 + (new_right_len + 1));
+    //@ array_join(e6);
+    //@ end_edges_lent::<K, V>(a6);
 
     left.correct_childrens_parent_links__VeriFast_specialized_Range(old_left_len + 1..new_left_len + 1);
     //@ children_join(lpi, 0, old_left_len + 1, new_left_len + 1, les1);
@@ -2625,26 +2923,37 @@ unsafe fn take_key__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     old_parent_len: usize,
     parent_idx: usize,
 ) -> K
-
-
-
-
-
-
-
-
+/*@
+req *parent_node |-> ?r &*& *r.node.as_ptr() |-> ?n &*&
+    0 <= parent_idx &*& parent_idx < old_parent_len &*& old_parent_len <= 11 &*& inited(Array_elems(n.keys), old_parent_len) == true;
+@*/
+/*@
+ens *parent_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.keys), old_parent_len - 1) == true &*&
+    n1.vals == n.vals &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+@*/
 {
-    //@ let p = r.node.as_ptr();
-    //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-    //@ thin_areas(p, 0);
-    let parent_keys = parent_node.key_area_mut(..old_parent_len);
-    //@ open_points_to(p);
-    //@ prefix_before(&(*p).keys as *MaybeUninit<K>, old_parent_len, old_parent_len);
-    //@ assert array::<MaybeUninit<K>>(&(*p).keys as *MaybeUninit<K>, old_parent_len, ?ks);
+    let parent_keys = parent_node.key_area_mut__VeriFast_specialized_RangeTo(..old_parent_len);
+    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>();
+    //@ open leaf_no_keys::<K, V>(?lf, ?a, _, _);
+    //@ let pr = parent_keys as *MaybeUninit<K>;
+    //@ leak part_valid(pr, _);
+    //@ inited_take(Array_elems(n.keys), old_parent_len, old_parent_len);
+    //@ assert array::<MaybeUninit<K>>(pr, old_parent_len, ?ks);
     //@ inited_nth(ks, old_parent_len, parent_idx);
     let parent_key = slice_remove(parent_keys, parent_idx);
-    //@ remove_after(&(*p).keys as *MaybeUninit<K>, old_parent_len, parent_idx, ks);
-    //@ close_points_to(p);
+    //@ slice_mut_ends_split::<MaybeUninit<K>>(pr, a as *MaybeUninit<K>, old_parent_len, old_parent_len - 1);
+    //@ end_slice_mut::<MaybeUninit<K>>(pr, a as *MaybeUninit<K>, old_parent_len - 1);
+    //@ close array::<MaybeUninit<K>>(pr + (old_parent_len - 1), 1, _);
+    //@ end_slice_mut::<MaybeUninit<K>>(pr + (old_parent_len - 1), a as *MaybeUninit<K> + (old_parent_len - 1), 1);
+    //@ open array::<MaybeUninit<K>>(a as *MaybeUninit<K> + (old_parent_len - 1), 1, _);
+    //@ inited_0(drop(old_parent_len, Array_elems(n.keys)));
+    //@ close area(a as *MaybeUninit<K> + old_parent_len, 11 - old_parent_len, 0);
+    //@ remove_after(a as *MaybeUninit<K>, old_parent_len, parent_idx, ks);
+    //@ array_to_Array(a);
+    //@ end_ref_mut(a);
+    //@ Array_to_array(&(*lf).keys);
+    //@ close_points_to(lf);
+    //@ end_ref_mut(lf);
     parent_key
 }
 
@@ -2654,24 +2963,26 @@ unsafe fn push_key__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     old_left_len: usize,
     parent_key: K,
 )
-
-
-
-
-
-
-
-
+/*@
+req *left_node |-> ?r &*& *r.node.as_ptr() |-> ?n &*&
+    0 <= old_left_len &*& old_left_len < 11 &*& inited(Array_elems(n.keys), old_left_len) == true;
+@*/
+/*@
+ens *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.keys), old_left_len + 1) == true &*&
+    n1.vals == n.vals &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+@*/
 {
     //@ let p = r.node.as_ptr();
-    //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-    //@ thin_areas(p, old_left_len);
-    let left_key = left_node.key_area_mut(old_left_len);
-    //@ open_points_to(p);
-    //@ array_focus(&(*p).keys as *MaybeUninit<K>, old_left_len);
-    left_key.write(parent_key);
-    //@ put_after(&(*p).keys as *MaybeUninit<K>, old_left_len, Array_elems(n.keys), parent_key);
+    //@ open_points_to(p); // for the length of the array
     //@ close_points_to(p);
+    let left_key = left_node.key_area_mut__VeriFast_specialized_usize(old_left_len);
+    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+    //@ assert leaf_no_keys::<K, V>(_, ?a, _, _);
+    //@ close elem_lent::<K>(a as *MaybeUninit<K>, old_left_len, Array_elems(n.keys), left_key);
+    left_key.write(parent_key);
+    //@ end_ref_mut_::<MaybeUninit<K>>();
+    //@ end_key_area_mut::<K, V>(left_key, old_left_len);
+    //@ inited_put(Array_elems(n.keys), old_left_len, parent_key);
 }
 
 // Moves the right node's keys, `src`, behind them.
@@ -2681,31 +2992,34 @@ unsafe fn append_keys__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     old_left_len: usize,
     new_left_len: usize,
 )
-
-
-
-
-
-
-
-
-
-
-
-
+/*@
+req (src as *MaybeUninit<K>)[..src.len()] |-> ?ks &*& inited(ks, src.len()) == true &*& 0 <= src.len() &*&
+    part_valid::<MaybeUninit<K>>(src as *MaybeUninit<K>, src.len()) &*&
+    *left_node |-> ?r &*& *r.node.as_ptr() |-> ?n &*&
+    0 <= old_left_len &*& new_left_len == old_left_len + 1 + src.len() &*& new_left_len <= 11 &*&
+    inited(Array_elems(n.keys), old_left_len + 1) == true;
+@*/
+/*@
+ens (src as *MaybeUninit<K>)[..src.len()] |-> ks &*&
+    *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.keys), new_left_len) == true &*&
+    n1.vals == n.vals &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+@*/
 {
-    //@ let p = r.node.as_ptr();
-    //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-    //@ thin_areas(p, old_left_len + 1);
     move_to_slice(src, {
-        let dst_keys = left_node.key_area_mut(old_left_len + 1..new_left_len);
-        //@ open_points_to(p);
-        //@ make_part_valid(&(*p).keys as *MaybeUninit<K>, old_left_len + 1, src.len());
-        //@ suffix_before(&(*p).keys as *MaybeUninit<K>, old_left_len + 1, src.len());
+        let dst_keys = left_node.key_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len);
+        //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+        //@ assert leaf_no_keys::<K, V>(_, ?a, _, _);
+        //@ let d = dst_keys as *MaybeUninit<K>;
+        //@ array_to_array_(d);
         dst_keys
     });
-    //@ move_src_after(&(*p).keys as *MaybeUninit<K>, old_left_len + 1, src.len());
-    //@ close_points_to(p);
+    //@ unlend::<MaybeUninit<K>>(a as *MaybeUninit<K>, old_left_len + 1, d);
+    //@ let xs = take(old_left_len + 1, Array_elems(n.keys));
+    //@ inited_take(Array_elems(n.keys), old_left_len + 1, old_left_len + 1);
+    //@ inited_append(xs, ks, src.len());
+    //@ append_assoc(xs, ks, drop(new_left_len, Array_elems(n.keys)));
+    //@ inited_append_l(append(xs, ks), drop(new_left_len, Array_elems(n.keys)), new_left_len);
+    //@ end_keys_lent::<K, V>(a);
 }
 
 // The same three for the values.
@@ -2714,26 +3028,33 @@ unsafe fn take_val__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     old_parent_len: usize,
     parent_idx: usize,
 ) -> V
-
-
-
-
-
-
-
-
+/*@
+req *parent_node |-> ?r &*& *r.node.as_ptr() |-> ?n &*&
+    0 <= parent_idx &*& parent_idx < old_parent_len &*& old_parent_len <= 11 &*& inited(Array_elems(n.vals), old_parent_len) == true;
+@*/
+/*@
+ens *parent_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.vals), old_parent_len - 1) == true &*&
+    n1.keys == n.keys &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+@*/
 {
-    //@ let p = r.node.as_ptr();
-    //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-    //@ thin_areas(p, 0);
-    let parent_vals = parent_node.val_area_mut(..old_parent_len);
-    //@ open_points_to(p);
-    //@ prefix_before(&(*p).vals as *MaybeUninit<V>, old_parent_len, old_parent_len);
-    //@ assert array::<MaybeUninit<V>>(&(*p).vals as *MaybeUninit<V>, old_parent_len, ?vs);
+    let parent_vals = parent_node.val_area_mut__VeriFast_specialized_RangeTo(..old_parent_len);
+    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>();
+    //@ assert leaf_no_vals::<K, V>(_, ?a, _, _);
+    //@ let pr = parent_vals as *MaybeUninit<V>;
+    //@ leak part_valid(pr, _);
+    //@ inited_take(Array_elems(n.vals), old_parent_len, old_parent_len);
+    //@ assert array::<MaybeUninit<V>>(pr, old_parent_len, ?vs);
     //@ inited_nth(vs, old_parent_len, parent_idx);
     let parent_val = slice_remove(parent_vals, parent_idx);
-    //@ remove_after(&(*p).vals as *MaybeUninit<V>, old_parent_len, parent_idx, vs);
-    //@ close_points_to(p);
+    //@ slice_mut_ends_split::<MaybeUninit<V>>(pr, a as *MaybeUninit<V>, old_parent_len, old_parent_len - 1);
+    //@ end_slice_mut::<MaybeUninit<V>>(pr, a as *MaybeUninit<V>, old_parent_len - 1);
+    //@ close array::<MaybeUninit<V>>(pr + (old_parent_len - 1), 1, _);
+    //@ end_slice_mut::<MaybeUninit<V>>(pr + (old_parent_len - 1), a as *MaybeUninit<V> + (old_parent_len - 1), 1);
+    //@ open array::<MaybeUninit<V>>(a as *MaybeUninit<V> + (old_parent_len - 1), 1, _);
+    //@ inited_0(drop(old_parent_len, Array_elems(n.vals)));
+    //@ close area(a as *MaybeUninit<V> + old_parent_len, 11 - old_parent_len, 0);
+    //@ remove_after(a as *MaybeUninit<V>, old_parent_len, parent_idx, vs);
+    //@ end_vals_lent::<K, V>(a);
     parent_val
 }
 
@@ -2742,24 +3063,26 @@ unsafe fn push_val__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     old_left_len: usize,
     parent_val: V,
 )
-
-
-
-
-
-
-
-
+/*@
+req *left_node |-> ?r &*& *r.node.as_ptr() |-> ?n &*&
+    0 <= old_left_len &*& old_left_len < 11 &*& inited(Array_elems(n.vals), old_left_len) == true;
+@*/
+/*@
+ens *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.vals), old_left_len + 1) == true &*&
+    n1.keys == n.keys &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+@*/
 {
     //@ let p = r.node.as_ptr();
-    //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-    //@ thin_areas(p, old_left_len);
-    let left_val = left_node.val_area_mut(old_left_len);
-    //@ open_points_to(p);
-    //@ array_focus(&(*p).vals as *MaybeUninit<V>, old_left_len);
-    left_val.write(parent_val);
-    //@ put_after(&(*p).vals as *MaybeUninit<V>, old_left_len, Array_elems(n.vals), parent_val);
+    //@ open_points_to(p); // for the length of the array
     //@ close_points_to(p);
+    let left_val = left_node.val_area_mut__VeriFast_specialized_usize(old_left_len);
+    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+    //@ assert leaf_no_vals::<K, V>(_, ?a, _, _);
+    //@ close elem_lent::<V>(a as *MaybeUninit<V>, old_left_len, Array_elems(n.vals), left_val);
+    left_val.write(parent_val);
+    //@ end_ref_mut_::<MaybeUninit<V>>();
+    //@ end_val_area_mut::<K, V>(left_val, old_left_len);
+    //@ inited_put(Array_elems(n.vals), old_left_len, parent_val);
 }
 
 unsafe fn append_vals__VeriFast_wrapper<'a, K: 'a, V: 'a>(
@@ -2768,31 +3091,34 @@ unsafe fn append_vals__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     old_left_len: usize,
     new_left_len: usize,
 )
-
-
-
-
-
-
-
-
-
-
-
-
+/*@
+req (src as *MaybeUninit<V>)[..src.len()] |-> ?vs &*& inited(vs, src.len()) == true &*& 0 <= src.len() &*&
+    part_valid::<MaybeUninit<V>>(src as *MaybeUninit<V>, src.len()) &*&
+    *left_node |-> ?r &*& *r.node.as_ptr() |-> ?n &*&
+    0 <= old_left_len &*& new_left_len == old_left_len + 1 + src.len() &*& new_left_len <= 11 &*&
+    inited(Array_elems(n.vals), old_left_len + 1) == true;
+@*/
+/*@
+ens (src as *MaybeUninit<V>)[..src.len()] |-> vs &*&
+    *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.vals), new_left_len) == true &*&
+    n1.keys == n.keys &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+@*/
 {
-    //@ let p = r.node.as_ptr();
-    //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-    //@ thin_areas(p, old_left_len + 1);
     move_to_slice(src, {
-        let dst_vals = left_node.val_area_mut(old_left_len + 1..new_left_len);
-        //@ open_points_to(p);
-        //@ make_part_valid(&(*p).vals as *MaybeUninit<V>, old_left_len + 1, src.len());
-        //@ suffix_before(&(*p).vals as *MaybeUninit<V>, old_left_len + 1, src.len());
+        let dst_vals = left_node.val_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len);
+        //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+        //@ assert leaf_no_vals::<K, V>(_, ?a, _, _);
+        //@ let d = dst_vals as *MaybeUninit<V>;
+        //@ array_to_array_(d);
         dst_vals
     });
-    //@ move_src_after(&(*p).vals as *MaybeUninit<V>, old_left_len + 1, src.len());
-    //@ close_points_to(p);
+    //@ unlend::<MaybeUninit<V>>(a as *MaybeUninit<V>, old_left_len + 1, d);
+    //@ let xs = take(old_left_len + 1, Array_elems(n.vals));
+    //@ inited_take(Array_elems(n.vals), old_left_len + 1, old_left_len + 1);
+    //@ inited_append(xs, vs, src.len());
+    //@ append_assoc(xs, vs, drop(new_left_len, Array_elems(n.vals)));
+    //@ inited_append_l(append(xs, vs), drop(new_left_len, Array_elems(n.vals)), new_left_len);
+    //@ end_vals_lent::<K, V>(a);
 }
 
 // Removes the right child's edge from the parent, whose keys and values are already one shorter than its `len`.
@@ -2802,33 +3128,39 @@ unsafe fn remove_edge__VeriFast_wrapper<'a, K: 'a, V: 'a>(
     parent_idx: usize,
     old_parent_len: usize,
 )
-
-
-
-
-
-
-
-
-
-
-
-
-
+/*@
+req *parent_node |-> ?p &*& *(p.node.as_ptr() as *InternalNode<K, V>) |-> ?pn &*&
+    0 <= parent_idx &*& parent_idx < old_parent_len &*& old_parent_len <= 11 &*&
+    nth(parent_idx + 1, Array_elems(pn.edges)).inner() != none &*&
+    children(?alloc_id, p.node.as_ptr() as *InternalNode<K, V>, ?h, 0, parent_idx, Array_elems(pn.edges)) &*&
+    children(alloc_id, p.node.as_ptr() as *InternalNode<K, V>, h, parent_idx + 2, old_parent_len + 1, drop(parent_idx + 2, Array_elems(pn.edges)));
+@*/
+/*@
+ens *parent_node |-> p &*& *(p.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& pn1.data == pn.data &*&
+    nth(parent_idx, Array_elems(pn1.edges)) == nth(parent_idx, Array_elems(pn.edges)) &*& length(Array_elems(pn1.edges)) == 12 &*&
+    children(alloc_id, p.node.as_ptr() as *InternalNode<K, V>, h, 0, parent_idx, Array_elems(pn1.edges)) &*&
+    orphans(alloc_id, h, parent_idx + 1, old_parent_len, drop(parent_idx + 1, Array_elems(pn1.edges)));
+@*/
 {
     //@ let pp = p.node.as_ptr();
     //@ let ppi = pp as *InternalNode<K, V>;
-    //@ let pe = &(*ppi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let es = Array_elems(pn.edges);
-    //@ std::ptr::NonNull_Sized_as_ptr(p.node);
-    //@ thin_edges(ppi, 0);
-    let parent_edges = parent_node.edge_area_mut(..old_parent_len + 1);
-    //@ open_points_to(ppi);
-    //@ array_split(pe, old_parent_len + 1);
+    let parent_edges = parent_node.edge_area_mut__VeriFast_specialized_RangeTo(..old_parent_len + 1);
+    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>>();
+    //@ assert internal_no_edges::<K, V>(_, ?a, _, _);
+    //@ let pe = a as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+    //@ let pr = parent_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+    //@ leak part_valid(pr, _);
+    //@ nth_take(parent_idx + 1, old_parent_len + 1, es);
     //@ match nth(parent_idx + 1, es).inner() { none => {} some(right_child) => {} }
     slice_remove(parent_edges, parent_idx + 1);
+    //@ slice_mut_ends_split::<MaybeUninit<NonNull<LeafNode<K, V>>>>(pr, pe, old_parent_len + 1, old_parent_len);
+    //@ end_slice_mut::<MaybeUninit<NonNull<LeafNode<K, V>>>>(pr, pe, old_parent_len);
+    //@ close array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(pr + old_parent_len, 1, _);
+    //@ end_slice_mut::<MaybeUninit<NonNull<LeafNode<K, V>>>>(pr + old_parent_len, pe + old_parent_len, 1);
+    //@ open array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(pe + old_parent_len, 1, _);
     //@ edges_remove_after(ppi, pe, parent_idx + 1, old_parent_len, es);
-    //@ close_points_to(ppi);
+    //@ end_edges_lent::<K, V>(a);
 }
 
 // Last, the edges of the two nodes themselves. Returns the right node, for deallocation.
@@ -2839,21 +3171,21 @@ unsafe fn merge_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     new_left_len: usize,
     right_len: usize,
 ) -> NonNull<u8>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+/*@
+req 1 <= left_node.height &*& left_node.height == right_node.height &*& new_left_len == old_left_len + 1 + right_len &*&
+    *left_node.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*& ln.len == new_left_len &*&
+    subtree_rest::<K, V>(?alloc_id, left_node.node.as_ptr(), left_node.height, ?ql, old_left_len) &*&
+    *right_node.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*& rn.len == right_len &*& 0 <= old_left_len &*&
+    subtree_rest::<K, V>(alloc_id, right_node.node.as_ptr(), right_node.height, ?qr, right_len) &*&
+    [?q]lifetime_token(alloc_id.lft);
+@*/
+/*@
+ens *left_node.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left_node.node.as_ptr(), left_node.height, ql, new_left_len) &*&
+    result.as_ptr() == right_node.node.as_ptr() as *u8 &*&
+    points_to_at_lft(alloc_id.lft, right_node.node.as_ptr() as *InternalNode<K, V>, _) &*&
+    alloc_block_in(alloc_id, right_node.node.as_ptr() as *u8, Layout::new::<InternalNode<K, V>>()) &*&
+    [q + qr]lifetime_token(alloc_id.lft);
+@*/
 {
     //@ assert *(&left_node) |-> ?left_ &*& *(&right_node) |-> ?right_;
     //@ let h = left_.height;
@@ -2866,8 +3198,6 @@ unsafe fn merge_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ let le = &(*lpi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let re = &(*rpi).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let count = right_len + 1;
-    //@ thin_edges(lpi, old_left_len + 1);
-    //@ thin_edges(rpi, 0);
     //@ open subtree_rest(alloc_id, lp, h, ql, old_left_len);
     //@ open subtree_rest(alloc_id, rp, h, qr, right_len);
     //@ assert array(le, 12, ?les) &*& array(re, 12, ?res);
@@ -2878,16 +3208,14 @@ unsafe fn merge_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ close_points_to(lpi);
     //@ open_points_to(rp);
     //@ close_points_to(rpi);
-    move_to_slice(right_node.edge_area_mut(..right_len + 1), {
-        let dst_edges = left_node.edge_area_mut(old_left_len + 1..new_left_len + 1);
-        //@ open_points_to(lpi);
-        //@ open_points_to(rpi);
-        //@ array_split(re, count);
-        //@ array_split(le, old_left_len + 1);
-        //@ array_split(le + (old_left_len + 1), count);
-        //@ array_to_array_(le + (old_left_len + 1));
-        //@ part_valid_nonempty(re, count);
-        //@ part_valid_nonempty(le + (old_left_len + 1), count);
+    move_to_slice(right_node.edge_area_mut__VeriFast_specialized_RangeTo(..right_len + 1), {
+        let dst_edges = left_node.edge_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len + 1);
+        //@ assert internal_no_edges::<K, V>(_, ?ra, rpi, _);
+        //@ assert internal_no_edges::<K, V>(_, ?la, lpi, _);
+        //@ let rs = ra as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ let ls = la as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ let d = dst_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ array_to_array_(d);
         dst_edges
     });
     //@ let tail = drop(count, drop(old_left_len + 1, les));
@@ -2895,12 +3223,13 @@ unsafe fn merge_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     //@ children_frame(lpi, 0, old_left_len + 1, les, append(take(count, res), tail));
     //@ length_take(old_left_len + 1, les);
     //@ drop_append(old_left_len + 1, take(old_left_len + 1, les), append(take(count, res), tail));
-    //@ array_join(re);
-    //@ array_join(le + (old_left_len + 1));
-    //@ array_join(le);
-    //@ assert array(le, 12, ?les1);
-    //@ close_points_to(lpi);
-    //@ close_points_to(rpi);
+    //@ unlend::<MaybeUninit<NonNull<LeafNode<K, V>>>>(ls, old_left_len + 1, d);
+    //@ assert array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(rs, 0, ?none_) &*& array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(?s, count, _) &*& slice_mut_ends::<MaybeUninit<NonNull<LeafNode<K, V>>>>(s, _, count);
+    //@ unlend::<MaybeUninit<NonNull<LeafNode<K, V>>>>(rs, 0, s);
+    //@ drop_after(count, old_left_len + 1, les);
+    //@ assert array(ls, 12, ?les1);
+    //@ end_edges_lent::<K, V>(la);
+    //@ end_edges_lent::<K, V>(ra);
     //@ close_points_to_at_lft(rpi);
 
     left_node.correct_childrens_parent_links__VeriFast_specialized_Range(old_left_len + 1..new_left_len + 1);
@@ -2941,16 +3270,16 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
 
     // VF: a copy of `correct_childrens_parent_links` with `R` = `Range<usize>`. The refinement checker checks it against the original.
     unsafe fn correct_childrens_parent_links__VeriFast_specialized_Range(&mut self, range: core::ops::Range<usize>)
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req *self |-> ?r &*& 1 <= r.height &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n &*& 0 <= n.data.len &*& n.data.len <= 11 &*&
+        0 <= range.start &*&range.start <= range.end &*& range.end <= n.data.len + 1 &*&
+        orphans::<K, V>(?alloc_id, ?h, range.start, range.end, drop(range.start, Array_elems(n.edges))) &*& [?q]lifetime_token(alloc_id.lft);
+    @*/
+    /*@
+    ens *self |-> r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> n &*&
+        children(alloc_id, r.node.as_ptr() as *InternalNode<K, V>, h, range.start, range.end, drop(range.start, Array_elems(n.edges))) &*&
+        [q]lifetime_token(alloc_id.lft);
+    @*/
     {
         //@ let p = r.node.as_ptr() as *InternalNode<K, V>;
         //@ let start = range.start;
@@ -3440,8 +3769,8 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
 
     /// Unsafely asserts to the compiler the static information that this node is an `Internal`.
     unsafe fn cast_to_internal_unchecked(self) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal>
-
-
+    //@ req 0 < self.height;
+    //@ ens result.height == self.height &*& result.node == self.node;
     {
         debug_assert!(self.height > 0);
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
@@ -4492,19 +4821,19 @@ impl<'a, K, V> BalancingContext<'a, K, V> {
 /*@
 
 // The arguments of the closure in `do_merge`.
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem close_merge_args<'a, K, V>(
+    t: thread_id_t,
+    parent: NodeRef<marker::Mut<'a>, K, V, marker::Internal>,
+    child: NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>)
+    req true;
+    ens <std_tuple_2_<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>>.own(t,
+        std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: parent, 1: child });
+{
+    close <NodeRef<marker::Mut<'a>, K, V, marker::Internal>>.own(t, parent);
+    close <NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>.own(t, child);
+    close_tuple_2_own::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(t,
+        std_tuple_2_::<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>> { 0: parent, 1: child });
+}
 
 // Where an edge of the left or right child ends up in the merged child.
 fix merged_edge_idx(edge_idx: LeftOrRight<usize>, left_len: i32) -> i32 {
@@ -4530,23 +4859,23 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         result: F,
         /*VF*/mut alloc: A,
     ) -> R
-
-
-
-
-
-
-
-
-
+    /*@
+    req thread_token(?t) &*& <F>.own(t, result) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn &*& LeafNode_wf(pn.data) == true &*&
+        0 <= self.parent.idx &*& self.parent.idx < pn.data.len &*&
+        self.left_child.height == self.parent.node.height - 1 &*& self.right_child.height == self.parent.node.height - 1 &*&
+        nth(self.parent.idx, Array_elems(pn.edges)).inner() == some(self.left_child.node) &*&
+        nth(self.parent.idx + 1, Array_elems(pn.edges)).inner() == some(self.right_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, pn.data.len + 1, Array_elems(pn.edges));
+    @*/
     // The right child is gone; the left child is still at its edge. The closure gets the handles, and no access to the nodes.
-
-
-
-
-
-
-
+    /*@
+    ens thread_token(t) &*& <R>.own(t, result) &*& [q]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& LeafNode_wf(pn1.data) == true &*&
+        pn1.data.len == pn.data.len - 1 &*& pn1.data.parent == pn.data.parent &*& pn1.data.parent_idx == pn.data.parent_idx &*&
+        nth(self.parent.idx, Array_elems(pn1.edges)).inner() == some(self.left_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, pn1.data.len + 1, Array_elems(pn1.edges));
+    @*/
     {
         //@ let h = self.left_child.height;
         //@ let i = self.parent.idx;
@@ -4593,7 +4922,6 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         let new_left_len = old_left_len + 1 + right_len;
 
         assert!(new_left_len <= CAPACITY);
-        //@ thin_areas(rp, 0);
 
         // ignore-tidy-undocumented-unsafe
         unsafe {
@@ -4603,23 +4931,23 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 
             let parent_key = take_key__VeriFast_wrapper(&mut parent_node, old_parent_len, parent_idx);
             push_key__VeriFast_wrapper(&mut left_node, old_left_len, parent_key);
-            let right_keys = right_node.key_area_mut(..right_len);
-            //@ open_points_to(rp);
-            //@ make_part_valid(&(*rp).keys as *MaybeUninit<K>, 0, right_len);
-            //@ prefix_before(&(*rp).keys as *MaybeUninit<K>, right_len, right_len);
+            let right_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..right_len);
+            //@ assert leaf_no_keys::<K, V>(_, ?rkeys, rp, _);
+            //@ let r_keys = right_keys as *MaybeUninit<K>;
+            //@ inited_take(Array_elems(rn.keys), right_len, right_len);
             append_keys__VeriFast_wrapper(right_keys, &mut left_node, old_left_len, new_left_len);
-            //@ prefix_after(&(*rp).keys as *MaybeUninit<K>, right_len, right_len);
-            //@ close_points_to(rp);
+            //@ unlend::<MaybeUninit<K>>(rkeys as *MaybeUninit<K>, 0, r_keys);
+            //@ end_keys_lent::<K, V>(rkeys);
 
             let parent_val = take_val__VeriFast_wrapper(&mut parent_node, old_parent_len, parent_idx);
             push_val__VeriFast_wrapper(&mut left_node, old_left_len, parent_val);
-            let right_vals = right_node.val_area_mut(..right_len);
-            //@ open_points_to(rp);
-            //@ make_part_valid(&(*rp).vals as *MaybeUninit<V>, 0, right_len);
-            //@ prefix_before(&(*rp).vals as *MaybeUninit<V>, right_len, right_len);
+            let right_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..right_len);
+            //@ assert leaf_no_vals::<K, V>(_, ?rvals, rp, _);
+            //@ let r_vals = right_vals as *MaybeUninit<V>;
+            //@ inited_take(Array_elems(rn.vals), right_len, right_len);
             append_vals__VeriFast_wrapper(right_vals, &mut left_node, old_left_len, new_left_len);
-            //@ prefix_after(&(*rp).vals as *MaybeUninit<V>, right_len, right_len);
-            //@ close_points_to(rp);
+            //@ unlend::<MaybeUninit<V>>(rvals as *MaybeUninit<V>, 0, r_vals);
+            //@ end_vals_lent::<K, V>(rvals);
 
             //@ open_points_to(pp);
             //@ close_points_to(ppi);
@@ -4681,32 +5009,32 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         mut alloc: A,
     ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>
     // The caller has access to both children, as for `steal_left`. The right child is gone afterwards; the left child is still at its edge.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn &*& LeafNode_wf(pn.data) == true &*&
+        0 <= self.parent.idx &*& self.parent.idx < pn.data.len &*&
+        self.left_child.height == self.parent.node.height - 1 &*& self.right_child.height == self.parent.node.height - 1 &*&
+        nth(self.parent.idx, Array_elems(pn.edges)).inner() == some(self.left_child.node) &*&
+        nth(self.parent.idx + 1, Array_elems(pn.edges)).inner() == some(self.right_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, self.parent.idx, Array_elems(pn.edges)) &*&
+        *self.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*&
+        ln.parent == Option::Some(NonNull::new(self.parent.node.node.as_ptr() as *InternalNode<K, V>)) &*& ln.parent_idx == MaybeUninit::new(self.parent.idx as u16) &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ?ql, ln.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, ?qr, rn.len) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 2, pn.data.len + 1, drop(self.parent.idx + 2, Array_elems(pn.edges)));
+    @*/
+    /*@
+    ens result == self.left_child &*& thread_token(t) &*& [q + qr]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& LeafNode_wf(pn1.data) == true &*&
+        pn1.data.len == pn.data.len - 1 &*& pn1.data.parent == pn.data.parent &*& pn1.data.parent_idx == pn.data.parent_idx &*&
+        nth(self.parent.idx, Array_elems(pn1.edges)).inner() == some(self.left_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, self.parent.idx, Array_elems(pn1.edges)) &*&
+        *self.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len + 1 + rn.len &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ql, ln1.len) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 1, pn1.data.len + 1, drop(self.parent.idx + 1, Array_elems(pn1.edges)));
+    @*/
     {
         //@ let h = self.left_child.height;
         //@ let i = self.parent.idx;
@@ -4747,7 +5075,6 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         let new_left_len = old_left_len + 1 + right_len;
 
         assert!(new_left_len <= CAPACITY);
-        //@ thin_areas(rp, 0);
 
         // ignore-tidy-undocumented-unsafe
         unsafe {
@@ -4757,23 +5084,23 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 
             let parent_key = take_key__VeriFast_wrapper(&mut parent_node, old_parent_len, parent_idx);
             push_key__VeriFast_wrapper(&mut left_node, old_left_len, parent_key);
-            let right_keys = right_node.key_area_mut(..right_len);
-            //@ open_points_to(rp);
-            //@ make_part_valid(&(*rp).keys as *MaybeUninit<K>, 0, right_len);
-            //@ prefix_before(&(*rp).keys as *MaybeUninit<K>, right_len, right_len);
+            let right_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..right_len);
+            //@ assert leaf_no_keys::<K, V>(_, ?rkeys, rp, _);
+            //@ let r_keys = right_keys as *MaybeUninit<K>;
+            //@ inited_take(Array_elems(rn.keys), right_len, right_len);
             append_keys__VeriFast_wrapper(right_keys, &mut left_node, old_left_len, new_left_len);
-            //@ prefix_after(&(*rp).keys as *MaybeUninit<K>, right_len, right_len);
-            //@ close_points_to(rp);
+            //@ unlend::<MaybeUninit<K>>(rkeys as *MaybeUninit<K>, 0, r_keys);
+            //@ end_keys_lent::<K, V>(rkeys);
 
             let parent_val = take_val__VeriFast_wrapper(&mut parent_node, old_parent_len, parent_idx);
             push_val__VeriFast_wrapper(&mut left_node, old_left_len, parent_val);
-            let right_vals = right_node.val_area_mut(..right_len);
-            //@ open_points_to(rp);
-            //@ make_part_valid(&(*rp).vals as *MaybeUninit<V>, 0, right_len);
-            //@ prefix_before(&(*rp).vals as *MaybeUninit<V>, right_len, right_len);
+            let right_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..right_len);
+            //@ assert leaf_no_vals::<K, V>(_, ?rvals, rp, _);
+            //@ let r_vals = right_vals as *MaybeUninit<V>;
+            //@ inited_take(Array_elems(rn.vals), right_len, right_len);
             append_vals__VeriFast_wrapper(right_vals, &mut left_node, old_left_len, new_left_len);
-            //@ prefix_after(&(*rp).vals as *MaybeUninit<V>, right_len, right_len);
-            //@ close_points_to(rp);
+            //@ unlend::<MaybeUninit<V>>(rvals as *MaybeUninit<V>, 0, r_vals);
+            //@ end_vals_lent::<K, V>(rvals);
 
             //@ open_points_to(pp);
             //@ close_points_to(ppi);
@@ -4830,8 +5157,8 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         _parent: NodeRef<marker::Mut<'a>, K, V, marker::Internal>,
         child: NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
     ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>
-
-
+    //@ req true;
+    //@ ens result == child;
     {
         child
     }
@@ -4856,32 +5183,32 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         alloc: A,
     ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>
     // The caller has access to both children, as for `steal_left`. The right child is gone afterwards; the left child is still at its edge.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn &*& LeafNode_wf(pn.data) == true &*&
+        0 <= self.parent.idx &*& self.parent.idx < pn.data.len &*&
+        self.left_child.height == self.parent.node.height - 1 &*& self.right_child.height == self.parent.node.height - 1 &*&
+        nth(self.parent.idx, Array_elems(pn.edges)).inner() == some(self.left_child.node) &*&
+        nth(self.parent.idx + 1, Array_elems(pn.edges)).inner() == some(self.right_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, self.parent.idx, Array_elems(pn.edges)) &*&
+        *self.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*&
+        ln.parent == Option::Some(NonNull::new(self.parent.node.node.as_ptr() as *InternalNode<K, V>)) &*& ln.parent_idx == MaybeUninit::new(self.parent.idx as u16) &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ?ql, ln.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, ?qr, rn.len) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 2, pn.data.len + 1, drop(self.parent.idx + 2, Array_elems(pn.edges)));
+    @*/
+    /*@
+    ens result == self.left_child &*& thread_token(t) &*& [q + qr]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& LeafNode_wf(pn1.data) == true &*&
+        pn1.data.len == pn.data.len - 1 &*& pn1.data.parent == pn.data.parent &*& pn1.data.parent_idx == pn.data.parent_idx &*&
+        nth(self.parent.idx, Array_elems(pn1.edges)).inner() == some(self.left_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, self.parent.idx, Array_elems(pn1.edges)) &*&
+        *self.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len + 1 + rn.len &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ql, ln1.len) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 1, pn1.data.len + 1, drop(self.parent.idx + 1, Array_elems(pn1.edges)));
+    @*/
     {
         self.do_merge__VeriFast_specialized_child(alloc)
     }
@@ -4897,32 +5224,32 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         alloc: A,
     ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge>
     // The caller has access to both children, as for `steal_left`. The right child is gone afterwards; the left child is still at its edge.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn &*& LeafNode_wf(pn.data) == true &*&
+        0 <= self.parent.idx &*& self.parent.idx < pn.data.len &*&
+        self.left_child.height == self.parent.node.height - 1 &*& self.right_child.height == self.parent.node.height - 1 &*&
+        nth(self.parent.idx, Array_elems(pn.edges)).inner() == some(self.left_child.node) &*&
+        nth(self.parent.idx + 1, Array_elems(pn.edges)).inner() == some(self.right_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, self.parent.idx, Array_elems(pn.edges)) &*&
+        *self.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*&
+        ln.parent == Option::Some(NonNull::new(self.parent.node.node.as_ptr() as *InternalNode<K, V>)) &*& ln.parent_idx == MaybeUninit::new(self.parent.idx as u16) &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ?ql, ln.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, ?qr, rn.len) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 2, pn.data.len + 1, drop(self.parent.idx + 2, Array_elems(pn.edges)));
+    @*/
+    /*@
+    ens result.node == self.left_child &*& result.idx == merged_edge_idx(track_edge_idx, ln.len) &*& result.idx <= ln.len + 1 + rn.len &*& thread_token(t) &*& [q + qr]lifetime_token(alloc_id.lft) &*&
+        *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& LeafNode_wf(pn1.data) == true &*&
+        pn1.data.len == pn.data.len - 1 &*& pn1.data.parent == pn.data.parent &*& pn1.data.parent_idx == pn.data.parent_idx &*&
+        nth(self.parent.idx, Array_elems(pn1.edges)).inner() == some(self.left_child.node) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, 0, self.parent.idx, Array_elems(pn1.edges)) &*&
+        *self.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len + 1 + rn.len &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ql, ln1.len) &*&
+        children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 1, pn1.data.len + 1, drop(self.parent.idx + 1, Array_elems(pn1.edges)));
+    @*/
     {
         //@ assert *(&self) |-> ?ctx;
         //@ let lp = ctx.left_child.node.as_ptr();
@@ -5084,6 +5411,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         // ignore-tidy-undocumented-unsafe
         unsafe {
             let left_node = &mut self.left_child;
+            //@ close ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(left_node, &(*self).left_child);
             //@ open_points_to(lp);
             //@ let left_ref = precreate_ref(left_node);
             //@ init_ref_readonly(left_ref, 1/2);
@@ -5091,6 +5419,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
             //@ end_ref_readonly(left_ref);
             //@ close_points_to(lp);
             let right_node = &mut self.right_child;
+            //@ close ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(right_node, &(*self).right_child);
             //@ open_points_to(rp);
             //@ let right_ref = precreate_ref(right_node);
             //@ init_ref_readonly(right_ref, 1/2);
@@ -5106,120 +5435,163 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
             let new_right_len = old_right_len + count;
             //@ std::ptr::NonNull_Sized_as_ptr(ctx.left_child.node);
             //@ std::ptr::NonNull_Sized_as_ptr(ctx.right_child.node);
-            //@ thin_areas(lp, new_left_len + 1);
-            //@ thin_areas(rp, 0);
             let left_len = left_node.len_mut(); // VF: split here and below, to put ghost commands between the two calls
-            //@ open_points_to(lp);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
             *left_len = new_left_len as u16;
-            //@ close_points_to(lp);
+            //@ end_len_mut::<K, V>(left_len);
             let right_len = right_node.len_mut();
-            //@ open_points_to(rp);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
             *right_len = new_right_len as u16;
-            //@ close_points_to(rp);
+            //@ end_len_mut::<K, V>(right_len);
 
             // Move leaf data.
             {
                 // Make room for stolen elements in the right child.
-                let right_keys = right_node.key_area_mut(..new_right_len);
-                //@ open_points_to(rp);
-                //@ shr_before(&(*rp).keys as *MaybeUninit<K>, old_right_len, count);
-                //@ assert array::<MaybeUninit<K>>(&(*rp).keys as *MaybeUninit<K>, new_right_len, ?rk0);
-                //@ part_valid_nonempty(&(*rp).keys as *MaybeUninit<K>, right_keys.len());
+                let right_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..new_right_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_keys::<K, V>(_, ?a11, rp, _);
+                //@ Array_to_array(a11);
+                //@ let e11 = a11 as *MaybeUninit<K>;
+                //@ shr_before(e11, old_right_len, count);
+                //@ assert array::<MaybeUninit<K>>(e11, new_right_len, ?rk0);
+                //@ part_valid_nonempty(e11, right_keys.len());
                 slice_shr(right_keys, count);
-                //@ shr_after(&(*rp).keys as *MaybeUninit<K>, old_right_len, count, rk0);
-                //@ close_points_to(rp);
-                let right_vals = right_node.val_area_mut(..new_right_len);
-                //@ open_points_to(rp);
-                //@ shr_before(&(*rp).vals as *MaybeUninit<V>, old_right_len, count);
-                //@ assert array::<MaybeUninit<V>>(&(*rp).vals as *MaybeUninit<V>, new_right_len, ?rv0);
-                //@ part_valid_nonempty(&(*rp).vals as *MaybeUninit<V>, right_vals.len());
+                //@ shr_after(e11, old_right_len, count, rk0);
+                //@ end_keys_lent::<K, V>(a11);
+                let right_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..new_right_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_vals::<K, V>(_, ?a12, rp, _);
+                //@ Array_to_array(a12);
+                //@ let e12 = a12 as *MaybeUninit<V>;
+                //@ shr_before(e12, old_right_len, count);
+                //@ assert array::<MaybeUninit<V>>(e12, new_right_len, ?rv0);
+                //@ part_valid_nonempty(e12, right_vals.len());
                 slice_shr(right_vals, count);
-                //@ shr_after(&(*rp).vals as *MaybeUninit<V>, old_right_len, count, rv0);
-                //@ close_points_to(rp);
+                //@ shr_after(e12, old_right_len, count, rv0);
+                //@ end_vals_lent::<K, V>(a12);
 
                 // Move elements from the left child to the right one.
                 // VF: a block in the second argument, to put ghost commands there without changing the order of the reborrows
-                move_to_slice(left_node.key_area_mut(new_left_len + 1..old_left_len), {
-                    let dst_keys = right_node.key_area_mut(..count - 1);
-                    //@ open_points_to(lp);
-                    //@ open_points_to(rp);
-                    //@ make_part_valid(&(*lp).keys as *MaybeUninit<K>, new_left_len + 1, count - 1);
-                    //@ make_part_valid(&(*rp).keys as *MaybeUninit<K>, 0, count - 1);
-                    //@ move_src_before(&(*lp).keys as *MaybeUninit<K>, new_left_len + 1, count - 1);
-                    //@ move_dst_before(&(*rp).keys as *MaybeUninit<K>, count - 1, old_right_len);
+                move_to_slice(left_node.key_area_mut__VeriFast_specialized_Range(new_left_len + 1..old_left_len), {
+                    let dst_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..count - 1);
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ assert leaf_no_keys::<K, V>(_, ?a13, lp, _);
+                    //@ Array_to_array(a13);
+                    //@ let e13 = a13 as *MaybeUninit<K>;
+                    //@ assert leaf_no_keys::<K, V>(_, ?a14, rp, _);
+                    //@ Array_to_array(a14);
+                    //@ let e14 = a14 as *MaybeUninit<K>;
+                    //@ make_part_valid(e13, new_left_len + 1, count - 1);
+                    //@ make_part_valid(e14, 0, count - 1);
+                    //@ move_src_before(e13, new_left_len + 1, count - 1);
+                    //@ move_dst_before(e14, count - 1, old_right_len);
                     dst_keys
                 });
-                //@ move_dst_after(&(*rp).keys as *MaybeUninit<K>, count - 1, old_right_len);
-                //@ move_src_after(&(*lp).keys as *MaybeUninit<K>, new_left_len + 1, count - 1);
-                //@ close_points_to(lp);
-                //@ close_points_to(rp);
-                move_to_slice(left_node.val_area_mut(new_left_len + 1..old_left_len), {
-                    let dst_vals = right_node.val_area_mut(..count - 1);
-                    //@ open_points_to(lp);
-                    //@ open_points_to(rp);
-                    //@ make_part_valid(&(*lp).vals as *MaybeUninit<V>, new_left_len + 1, count - 1);
-                    //@ make_part_valid(&(*rp).vals as *MaybeUninit<V>, 0, count - 1);
-                    //@ move_src_before(&(*lp).vals as *MaybeUninit<V>, new_left_len + 1, count - 1);
-                    //@ move_dst_before(&(*rp).vals as *MaybeUninit<V>, count - 1, old_right_len);
+                //@ move_dst_after(e14, count - 1, old_right_len);
+                //@ move_src_after(e13, new_left_len + 1, count - 1);
+                //@ end_keys_lent::<K, V>(a13);
+                //@ end_keys_lent::<K, V>(a14);
+                move_to_slice(left_node.val_area_mut__VeriFast_specialized_Range(new_left_len + 1..old_left_len), {
+                    let dst_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..count - 1);
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ assert leaf_no_vals::<K, V>(_, ?a15, lp, _);
+                    //@ Array_to_array(a15);
+                    //@ let e15 = a15 as *MaybeUninit<V>;
+                    //@ assert leaf_no_vals::<K, V>(_, ?a16, rp, _);
+                    //@ Array_to_array(a16);
+                    //@ let e16 = a16 as *MaybeUninit<V>;
+                    //@ make_part_valid(e15, new_left_len + 1, count - 1);
+                    //@ make_part_valid(e16, 0, count - 1);
+                    //@ move_src_before(e15, new_left_len + 1, count - 1);
+                    //@ move_dst_before(e16, count - 1, old_right_len);
                     dst_vals
                 });
-                //@ move_dst_after(&(*rp).vals as *MaybeUninit<V>, count - 1, old_right_len);
-                //@ move_src_after(&(*lp).vals as *MaybeUninit<V>, new_left_len + 1, count - 1);
-                //@ close_points_to(lp);
-                //@ close_points_to(rp);
+                //@ move_dst_after(e16, count - 1, old_right_len);
+                //@ move_src_after(e15, new_left_len + 1, count - 1);
+                //@ end_vals_lent::<K, V>(a15);
+                //@ end_vals_lent::<K, V>(a16);
 
                 // Move the leftmost stolen pair to the parent.
-                let left_key = left_node.key_area_mut(new_left_len);
-                //@ open_points_to(lp);
-                //@ assert array::<MaybeUninit<K>>(&(*lp).keys as *MaybeUninit<K>, 11, ?lk1);
-                //@ inited_nth(lk1, old_left_len, new_left_len);
-                //@ inited_weaken(lk1, old_left_len, new_left_len);
-                //@ array_focus(&(*lp).keys as *MaybeUninit<K>, new_left_len);
+                //@ open_points_to(lp); // for the length of the array
+                //@ close_points_to(lp);
+                let left_key = left_node.key_area_mut__VeriFast_specialized_usize(new_left_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_keys::<K, V>(_, ?a7, lp, ?n7);
+                //@ close elem_lent::<K>(a7 as *MaybeUninit<K>, new_left_len, Array_elems(n7.keys), left_key);
+                //@ inited_nth(Array_elems(n7.keys), old_left_len, new_left_len);
                 //@ let key_ref = precreate_ref(left_key);
                 //@ init_ref_readonly(key_ref, 1/2);
                 let k = left_key.assume_init_read();
                 //@ end_ref_readonly(key_ref);
-                //@ array_unfocus(&(*lp).keys as *MaybeUninit<K>, new_left_len);
+                //@ put_same(Array_elems(n7.keys), new_left_len);
+                //@ end_key_area_mut::<K, V>(left_key, new_left_len);
+                //@ inited_weaken(Array_elems(n7.keys), old_left_len, new_left_len);
+                //@ open_points_to(lp); // for the length of the array
                 //@ close_points_to(lp);
-                let left_val = left_node.val_area_mut(new_left_len);
-                //@ open_points_to(lp);
-                //@ assert array::<MaybeUninit<V>>(&(*lp).vals as *MaybeUninit<V>, 11, ?lv1);
-                //@ inited_nth(lv1, old_left_len, new_left_len);
-                //@ inited_weaken(lv1, old_left_len, new_left_len);
-                //@ array_focus(&(*lp).vals as *MaybeUninit<V>, new_left_len);
+                let left_val = left_node.val_area_mut__VeriFast_specialized_usize(new_left_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_vals::<K, V>(_, ?a8, lp, ?n8);
+                //@ close elem_lent::<V>(a8 as *MaybeUninit<V>, new_left_len, Array_elems(n8.vals), left_val);
+                //@ inited_nth(Array_elems(n8.vals), old_left_len, new_left_len);
                 //@ let val_ref = precreate_ref(left_val);
                 //@ init_ref_readonly(val_ref, 1/2);
                 let v = left_val.assume_init_read();
                 //@ end_ref_readonly(val_ref);
-                //@ array_unfocus(&(*lp).vals as *MaybeUninit<V>, new_left_len);
-                //@ close_points_to(lp);
+                //@ put_same(Array_elems(n8.vals), new_left_len);
+                //@ end_val_area_mut::<K, V>(left_val, new_left_len);
+                //@ inited_weaken(Array_elems(n8.vals), old_left_len, new_left_len);
                 //@ inited_nth(Array_elems(pn.keys), pn.len, ctx.parent.idx);
                 //@ inited_nth(Array_elems(pn.vals), pn.len, ctx.parent.idx);
                 //@ inited_replace(Array_elems(pn.keys), pn.len, ctx.parent.idx, k);
                 //@ inited_replace(Array_elems(pn.vals), pn.len, ctx.parent.idx, v);
                 //@ close_points_to(&(*self).parent);
+                //@ assert nth(ctx.parent.idx, Array_elems(pn.keys)).inner() == some(?parent_key);
+                //@ assert nth(ctx.parent.idx, Array_elems(pn.vals)).inner() == some(?parent_val);
                 let (k, v) = self.parent.replace_kv(k, v);
+                //@ end_ref_mut_::<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>>();
 
                 // Move parent's key-value pair to the right child.
-                let right_key = right_node.key_area_mut(count - 1);
-                //@ open_points_to(rp);
-                //@ fill_before(&(*rp).keys as *MaybeUninit<K>, count - 1, old_right_len);
+                //@ open_points_to(rp); // for the length of the array
+                //@ close_points_to(rp);
+                let right_key = right_node.key_area_mut__VeriFast_specialized_usize(count - 1);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_keys::<K, V>(_, ?a9, rp, ?n9);
+                //@ close elem_lent::<K>(a9 as *MaybeUninit<K>, count - 1, Array_elems(n9.keys), right_key);
                 right_key.write(k);
-                //@ fill_after(&(*rp).keys as *MaybeUninit<K>, count - 1, old_right_len);
+                //@ end_ref_mut_::<MaybeUninit<K>>();
+                //@ end_key_area_mut::<K, V>(right_key, count - 1);
+                //@ inited_fill(Array_elems(n9.keys), count - 1, old_right_len, parent_key);
+                //@ open_points_to(rp); // for the length of the array
                 //@ close_points_to(rp);
-                let right_val = right_node.val_area_mut(count - 1);
-                //@ open_points_to(rp);
-                //@ fill_before(&(*rp).vals as *MaybeUninit<V>, count - 1, old_right_len);
+                let right_val = right_node.val_area_mut__VeriFast_specialized_usize(count - 1);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_vals::<K, V>(_, ?a10, rp, ?n10);
+                //@ close elem_lent::<V>(a10 as *MaybeUninit<V>, count - 1, Array_elems(n10.vals), right_val);
                 right_val.write(v);
-                //@ fill_after(&(*rp).vals as *MaybeUninit<V>, count - 1, old_right_len);
-                //@ close_points_to(rp);
+                //@ end_ref_mut_::<MaybeUninit<V>>();
+                //@ end_val_area_mut::<K, V>(right_val, count - 1);
+                //@ inited_fill(Array_elems(n10.vals), count - 1, old_right_len, parent_val);
             }
 
             match (left_node.reborrow_mut().force(), right_node.reborrow_mut().force()) {
                 (ForceResult::Internal(mut left), ForceResult::Internal(mut right)) => {
                     steal_left_edges__VeriFast_wrapper(left, right, old_left_len, new_left_len, new_right_len, count);
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(right_node, _);
+                    //@ end_ref_mut(right_node);
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(left_node, _);
+                    //@ end_ref_mut(left_node);
                 }
                 (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(right_node, _);
+                    //@ end_ref_mut(right_node);
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(left_node, _);
+                    //@ end_ref_mut(left_node);
                     //@ open subtree_rest(alloc_id, lp, 0, ql, old_left_len);
                     //@ close subtree_rest(alloc_id, lp, 0, ql, new_left_len);
                     //@ open subtree_rest(alloc_id, rp, 0, qr, old_right_len);
@@ -5266,6 +5638,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         // ignore-tidy-undocumented-unsafe
         unsafe {
             let left_node = &mut self.left_child;
+            //@ close ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(left_node, &(*self).left_child);
             //@ open_points_to(lp);
             //@ let left_ref = precreate_ref(left_node);
             //@ init_ref_readonly(left_ref, 1/2);
@@ -5273,6 +5646,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
             //@ end_ref_readonly(left_ref);
             //@ close_points_to(lp);
             let right_node = &mut self.right_child;
+            //@ close ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(right_node, &(*self).right_child);
             //@ open_points_to(rp);
             //@ let right_ref = precreate_ref(right_node);
             //@ init_ref_readonly(right_ref, 1/2);
@@ -5288,40 +5662,44 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
             let new_right_len = old_right_len - count;
             //@ std::ptr::NonNull_Sized_as_ptr(ctx.left_child.node);
             //@ std::ptr::NonNull_Sized_as_ptr(ctx.right_child.node);
-            //@ thin_areas(lp, old_left_len + 1);
-            //@ thin_areas(rp, 0);
             let left_len = left_node.len_mut(); // VF: split here and below, as in `bulk_steal_left`
-            //@ open_points_to(lp);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
             *left_len = new_left_len as u16;
-            //@ close_points_to(lp);
+            //@ end_len_mut::<K, V>(left_len);
             let right_len = right_node.len_mut();
-            //@ open_points_to(rp);
+            //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
             *right_len = new_right_len as u16;
-            //@ close_points_to(rp);
+            //@ end_len_mut::<K, V>(right_len);
 
             // Move leaf data.
             {
                 // Move the rightmost stolen pair to the parent.
-                let right_key = right_node.key_area_mut(count - 1);
-                //@ open_points_to(rp);
-                //@ inited_nth(Array_elems(rn.keys), old_right_len, count - 1);
-                //@ array_focus(&(*rp).keys as *MaybeUninit<K>, count - 1);
+                //@ open_points_to(rp); // for the length of the array
+                //@ close_points_to(rp);
+                let right_key = right_node.key_area_mut__VeriFast_specialized_usize(count - 1);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_keys::<K, V>(_, ?a17, rp, ?n17);
+                //@ close elem_lent::<K>(a17 as *MaybeUninit<K>, count - 1, Array_elems(n17.keys), right_key);
+                //@ inited_nth(Array_elems(n17.keys), old_right_len, count - 1);
                 //@ let key_ref = precreate_ref(right_key);
                 //@ init_ref_readonly(key_ref, 1/2);
                 let k = right_key.assume_init_read();
                 //@ end_ref_readonly(key_ref);
-                //@ array_unfocus(&(*rp).keys as *MaybeUninit<K>, count - 1);
+                //@ put_same(Array_elems(n17.keys), count - 1);
+                //@ end_key_area_mut::<K, V>(right_key, count - 1);
+                //@ open_points_to(rp); // for the length of the array
                 //@ close_points_to(rp);
-                let right_val = right_node.val_area_mut(count - 1);
-                //@ open_points_to(rp);
-                //@ inited_nth(Array_elems(rn.vals), old_right_len, count - 1);
-                //@ array_focus(&(*rp).vals as *MaybeUninit<V>, count - 1);
+                let right_val = right_node.val_area_mut__VeriFast_specialized_usize(count - 1);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_vals::<K, V>(_, ?a18, rp, ?n18);
+                //@ close elem_lent::<V>(a18 as *MaybeUninit<V>, count - 1, Array_elems(n18.vals), right_val);
+                //@ inited_nth(Array_elems(n18.vals), old_right_len, count - 1);
                 //@ let val_ref = precreate_ref(right_val);
                 //@ init_ref_readonly(val_ref, 1/2);
                 let v = right_val.assume_init_read();
                 //@ end_ref_readonly(val_ref);
-                //@ array_unfocus(&(*rp).vals as *MaybeUninit<V>, count - 1);
-                //@ close_points_to(rp);
+                //@ put_same(Array_elems(n18.vals), count - 1);
+                //@ end_val_area_mut::<K, V>(right_val, count - 1);
                 //@ inited_nth(Array_elems(pn.keys), pn.len, ctx.parent.idx);
                 //@ inited_nth(Array_elems(pn.vals), pn.len, ctx.parent.idx);
                 //@ inited_replace(Array_elems(pn.keys), pn.len, ctx.parent.idx, k);
@@ -5330,75 +5708,114 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
                 //@ assert nth(ctx.parent.idx, Array_elems(pn.keys)).inner() == some(?parent_key);
                 //@ assert nth(ctx.parent.idx, Array_elems(pn.vals)).inner() == some(?parent_val);
                 let (k, v) = self.parent.replace_kv(k, v);
+                //@ end_ref_mut_::<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>>();
 
                 // Move parent's key-value pair to the left child.
-                let left_key = left_node.key_area_mut(old_left_len);
-                //@ open_points_to(lp);
-                //@ array_focus(&(*lp).keys as *MaybeUninit<K>, old_left_len);
+                //@ open_points_to(lp); // for the length of the array
+                //@ close_points_to(lp);
+                let left_key = left_node.key_area_mut__VeriFast_specialized_usize(old_left_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_keys::<K, V>(_, ?a19, lp, ?n19);
+                //@ close elem_lent::<K>(a19 as *MaybeUninit<K>, old_left_len, Array_elems(n19.keys), left_key);
                 left_key.write(k);
-                //@ put_after(&(*lp).keys as *MaybeUninit<K>, old_left_len, Array_elems(ln.keys), parent_key);
+                //@ end_ref_mut_::<MaybeUninit<K>>();
+                //@ end_key_area_mut::<K, V>(left_key, old_left_len);
+                //@ inited_put(Array_elems(n19.keys), old_left_len, parent_key);
+                //@ open_points_to(lp); // for the length of the array
                 //@ close_points_to(lp);
-                let left_val = left_node.val_area_mut(old_left_len);
-                //@ open_points_to(lp);
-                //@ array_focus(&(*lp).vals as *MaybeUninit<V>, old_left_len);
+                let left_val = left_node.val_area_mut__VeriFast_specialized_usize(old_left_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_vals::<K, V>(_, ?a20, lp, ?n20);
+                //@ close elem_lent::<V>(a20 as *MaybeUninit<V>, old_left_len, Array_elems(n20.vals), left_val);
                 left_val.write(v);
-                //@ put_after(&(*lp).vals as *MaybeUninit<V>, old_left_len, Array_elems(ln.vals), parent_val);
-                //@ close_points_to(lp);
+                //@ end_ref_mut_::<MaybeUninit<V>>();
+                //@ end_val_area_mut::<K, V>(left_val, old_left_len);
+                //@ inited_put(Array_elems(n20.vals), old_left_len, parent_val);
 
                 // Move elements from the right child to the left one.
-                move_to_slice(right_node.key_area_mut(..count - 1), {
-                    let dst_keys = left_node.key_area_mut(old_left_len + 1..new_left_len);
-                    //@ open_points_to(lp);
-                    //@ open_points_to(rp);
-                    //@ make_part_valid(&(*rp).keys as *MaybeUninit<K>, 0, count - 1);
-                    //@ make_part_valid(&(*lp).keys as *MaybeUninit<K>, old_left_len + 1, count - 1);
-                    //@ prefix_before(&(*rp).keys as *MaybeUninit<K>, count - 1, old_right_len);
-                    //@ suffix_before(&(*lp).keys as *MaybeUninit<K>, old_left_len + 1, count - 1);
+                move_to_slice(right_node.key_area_mut__VeriFast_specialized_RangeTo(..count - 1), {
+                    let dst_keys = left_node.key_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len);
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ assert leaf_no_keys::<K, V>(_, ?a21, rp, _);
+                    //@ Array_to_array(a21);
+                    //@ let e21 = a21 as *MaybeUninit<K>;
+                    //@ assert leaf_no_keys::<K, V>(_, ?a22, lp, _);
+                    //@ Array_to_array(a22);
+                    //@ let e22 = a22 as *MaybeUninit<K>;
+                    //@ make_part_valid(e21, 0, count - 1);
+                    //@ make_part_valid(e22, old_left_len + 1, count - 1);
+                    //@ prefix_before(e21, count - 1, old_right_len);
+                    //@ suffix_before(e22, old_left_len + 1, count - 1);
                     dst_keys
                 });
-                //@ move_src_after(&(*lp).keys as *MaybeUninit<K>, old_left_len + 1, count - 1);
-                //@ prefix_after(&(*rp).keys as *MaybeUninit<K>, count - 1, old_right_len);
-                //@ close_points_to(lp);
-                //@ close_points_to(rp);
-                move_to_slice(right_node.val_area_mut(..count - 1), {
-                    let dst_vals = left_node.val_area_mut(old_left_len + 1..new_left_len);
-                    //@ open_points_to(lp);
-                    //@ open_points_to(rp);
-                    //@ make_part_valid(&(*rp).vals as *MaybeUninit<V>, 0, count - 1);
-                    //@ make_part_valid(&(*lp).vals as *MaybeUninit<V>, old_left_len + 1, count - 1);
-                    //@ prefix_before(&(*rp).vals as *MaybeUninit<V>, count - 1, old_right_len);
-                    //@ suffix_before(&(*lp).vals as *MaybeUninit<V>, old_left_len + 1, count - 1);
+                //@ move_src_after(e22, old_left_len + 1, count - 1);
+                //@ prefix_after(e21, count - 1, old_right_len);
+                //@ end_keys_lent::<K, V>(a22);
+                //@ end_keys_lent::<K, V>(a21);
+                move_to_slice(right_node.val_area_mut__VeriFast_specialized_RangeTo(..count - 1), {
+                    let dst_vals = left_node.val_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len);
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ assert leaf_no_vals::<K, V>(_, ?a23, rp, _);
+                    //@ Array_to_array(a23);
+                    //@ let e23 = a23 as *MaybeUninit<V>;
+                    //@ assert leaf_no_vals::<K, V>(_, ?a24, lp, _);
+                    //@ Array_to_array(a24);
+                    //@ let e24 = a24 as *MaybeUninit<V>;
+                    //@ make_part_valid(e23, 0, count - 1);
+                    //@ make_part_valid(e24, old_left_len + 1, count - 1);
+                    //@ prefix_before(e23, count - 1, old_right_len);
+                    //@ suffix_before(e24, old_left_len + 1, count - 1);
                     dst_vals
                 });
-                //@ move_src_after(&(*lp).vals as *MaybeUninit<V>, old_left_len + 1, count - 1);
-                //@ prefix_after(&(*rp).vals as *MaybeUninit<V>, count - 1, old_right_len);
-                //@ close_points_to(lp);
-                //@ close_points_to(rp);
+                //@ move_src_after(e24, old_left_len + 1, count - 1);
+                //@ prefix_after(e23, count - 1, old_right_len);
+                //@ end_vals_lent::<K, V>(a24);
+                //@ end_vals_lent::<K, V>(a23);
 
                 // Fill gap where stolen elements used to be.
-                let right_keys = right_node.key_area_mut(..old_right_len);
-                //@ open_points_to(rp);
-                //@ prefix_before(&(*rp).keys as *MaybeUninit<K>, old_right_len, old_right_len);
-                //@ assert array::<MaybeUninit<K>>(&(*rp).keys as *MaybeUninit<K>, old_right_len, ?rk0);
-                //@ part_valid_nonempty(&(*rp).keys as *MaybeUninit<K>, right_keys.len());
+                let right_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..old_right_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_keys::<K, V>(_, ?a25, rp, _);
+                //@ Array_to_array(a25);
+                //@ let e25 = a25 as *MaybeUninit<K>;
+                //@ prefix_before(e25, old_right_len, old_right_len);
+                //@ assert array::<MaybeUninit<K>>(e25, old_right_len, ?rk0);
+                //@ part_valid_nonempty(e25, right_keys.len());
                 slice_shl(right_keys, count);
-                //@ shl_after(&(*rp).keys as *MaybeUninit<K>, old_right_len, count, rk0);
-                //@ close_points_to(rp);
-                let right_vals = right_node.val_area_mut(..old_right_len);
-                //@ open_points_to(rp);
-                //@ prefix_before(&(*rp).vals as *MaybeUninit<V>, old_right_len, old_right_len);
-                //@ assert array::<MaybeUninit<V>>(&(*rp).vals as *MaybeUninit<V>, old_right_len, ?rv0);
-                //@ part_valid_nonempty(&(*rp).vals as *MaybeUninit<V>, right_vals.len());
+                //@ shl_after(e25, old_right_len, count, rk0);
+                //@ end_keys_lent::<K, V>(a25);
+                let right_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..old_right_len);
+                //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                //@ assert leaf_no_vals::<K, V>(_, ?a26, rp, _);
+                //@ Array_to_array(a26);
+                //@ let e26 = a26 as *MaybeUninit<V>;
+                //@ prefix_before(e26, old_right_len, old_right_len);
+                //@ assert array::<MaybeUninit<V>>(e26, old_right_len, ?rv0);
+                //@ part_valid_nonempty(e26, right_vals.len());
                 slice_shl(right_vals, count);
-                //@ shl_after(&(*rp).vals as *MaybeUninit<V>, old_right_len, count, rv0);
-                //@ close_points_to(rp);
+                //@ shl_after(e26, old_right_len, count, rv0);
+                //@ end_vals_lent::<K, V>(a26);
             }
 
             match (left_node.reborrow_mut().force(), right_node.reborrow_mut().force()) {
                 (ForceResult::Internal(mut left), ForceResult::Internal(mut right)) => {
                     steal_right_edges__VeriFast_wrapper(left, right, old_left_len, new_left_len, old_right_len, new_right_len, count);
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(right_node, _);
+                    //@ end_ref_mut(right_node);
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(left_node, _);
+                    //@ end_ref_mut(left_node);
                 }
                 (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(right_node, _);
+                    //@ end_ref_mut(right_node);
+                    //@ open ref_kept::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>(left_node, _);
+                    //@ end_ref_mut(left_node);
                     //@ open subtree_rest(alloc_id, lp, 0, ql, old_left_len);
                     //@ close subtree_rest(alloc_id, lp, 0, ql, new_left_len);
                     //@ open subtree_rest(alloc_id, rp, 0, qr, old_right_len);
@@ -5621,15 +6038,15 @@ unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T)
 /// # Safety
 /// The slice has more than `idx` elements.
 unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T
-
-
-
-
-
-
-
-
-
+/*@
+req (slice as *MaybeUninit<T>)[..slice.len()] |-> ?vs &*& idx < slice.len() &*& slice.len() <= usize::MAX &*&
+    nth(idx, vs).inner() == some(?v);
+@*/
+/*@
+ens result == v &*&
+    (slice as *MaybeUninit<T>)[..slice.len() - 1] |-> append(take(idx, vs), drop(idx + 1, vs)) &*&
+    *(slice as *MaybeUninit<T> + (slice.len() - 1)) |-> ?gap;
+@*/
 {
     //@ array_valid(slice as *MaybeUninit<T>);
     let len = slice.len();
@@ -5725,12 +6142,12 @@ unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize)
 /// of uninitialized elements, leaving behind `src` as all uninitialized.
 /// Works like `dst.copy_from_slice(src)` but does not require `T` to be `Copy`.
 /*VF*/unsafe fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>])
-
-
-
-
-
-
+/*@
+req (src as *MaybeUninit<T>)[..src.len()] |-> ?vs &*& array_::<MaybeUninit<T>>(dst as *MaybeUninit<T>, dst.len(), _) &*&
+    src.len() == dst.len() &*&
+    part_valid::<MaybeUninit<T>>(src as *MaybeUninit<T>, src.len()) &*& part_valid::<MaybeUninit<T>>(dst as *MaybeUninit<T>, dst.len());
+@*/
+//@ ens (src as *MaybeUninit<T>)[..src.len()] |-> vs &*& (dst as *MaybeUninit<T>)[..dst.len()] |-> vs;
 {
     //@ open part_valid(src as *MaybeUninit<T>, _);
     //@ open part_valid(dst as *MaybeUninit<T>, _);

@@ -1,19 +1,20 @@
-# Challenge 4: memory safety of `alloc::collections::btree::node` (VeriFast) — PARTIAL, 22 of 34
+# Challenge 4: memory safety of `alloc::collections::btree::node` (VeriFast) — PARTIAL, 24 of 34
 
 `original/btree/node.rs` is `library/alloc/src/collections/btree/node.rs`, unchanged. `original/btree/mem.rs` is the library's `mem.rs` with one
 line changed (see "How the copies differ"). `with-directives/` is `original/` with directives for the refinement checker. `verified/` is the copy
 that VeriFast verifies. The refinement checker shows that `with-directives/` refines `original/` (directives ignored), and that `verified/`
 refines `with-directives/`.
 
-**This is a partial solution: 22 of the challenge's 34 functions are verified.** The other 12 are listed under "What is not proved".
+**This is a partial solution: 24 of the challenge's 34 functions are verified.** The other 10 are listed under "What is not proved".
 
 ## What is proved
-These 22, with debug assertions on and off:
+These 24, with debug assertions on and off:
 
 | Type | Functions |
 |---|---|
 | `LeafNode` | `new` |
 | `NodeRef` | `as_internal_mut`, `len`, `ascend`, `first_edge`, `last_edge`, `first_kv`, `last_kv`, `as_leaf_mut`, `into_leaf_mut`, `as_leaf_dying`, `push` (for leaves and for inner nodes), `new_internal` |
+| `Handle` | `do_merge`, `merge_tracking_child_edge` |
 | `Handle` | `left_edge`, `right_edge`, `left_kv`, `right_kv`, `descend`, `key_mut`, `into_val_mut`, `into_kv_mut`, `kv_mut` |
 
 Each is free of undefined behavior when its contract is met. `new_internal`, one of the challenge's unbounded functions, is verified for trees of
@@ -21,13 +22,13 @@ any height. The contracts are written for this module's own callers: they ask fo
 kind, `len` within capacity, initialized keys and values up to `len`, parent links), as the module's safety comments do.
 
 ## What is not proved
-- **12 of the challenge's functions:** `into_leaf`, `keys`, `into_kv`, `into_kv_valmut`, `pop_internal_level`, and the unbounded
-  `insert_recursing`, `do_merge`, `merge_tracking_child_edge`, `steal_left`, `steal_right`, `bulk_steal_left` and `bulk_steal_right`. For five of
+- **10 of the challenge's functions:** `into_leaf`, `keys`, `into_kv`, `into_kv_valmut`, `pop_internal_level`, and the unbounded
+  `insert_recursing`, `steal_left`, `steal_right`, `bulk_steal_left` and `bulk_steal_right`. For five of
   them we have contracts that verify but ask for more than std's callers guarantee, so we don't count them; the others need more functions proved
   first.
-- **The verified copy has contracts only where the 22 need them.** It was cut down from our full proof: the other functions of `node.rs` have
-  no contract there, so VeriFast skips them (`-skip_specless_fns`), and none of the 22 can rely on them. `verify.sh` checks that VeriFast names
-  each of the 22 as verified.
+- **The verified copy has contracts only where the 24 need them.** It was cut down from our full proof: the other functions of `node.rs` have
+  no contract there, so VeriFast skips them (`-skip_specless_fns`), and none of the 24 can rely on them. `verify.sh` checks that VeriFast names
+  each of the 24 as verified.
 - **Limits of the contracts.** No caller in std needs these, and none is known to be undefined behavior:
   - `key_mut` and `push`: reading the node's `len` through a raw pointer while the result is in use is not allowed by the contract.
   - `push` for inner nodes: keeping a reference to a value of the pushed subtree across the call is not allowed.
@@ -38,9 +39,11 @@ kind, `len` within capacity, initialized keys and values up to `len`, parent lin
 
 ## Assumptions
 1. **Contracts of library functions** in VeriFast's `bin/rust/std/lib.rsspec` (allocation, `NonNull`, `MaybeUninit`, slices and the step from an
-   array to a slice), which VeriFast takes as true. There is no `assume` and no assumed function in the proof (`verify.sh` checks it).
+   array to a slice), which VeriFast takes as true. `do_merge` and `merge_tracking_child_edge` rely on two for
+   `<[T]>::get_unchecked_mut` with `a..b` and `..b`: the right to use the part moves to a new pointer until the proof ends it. They do not stop an
+   older raw pointer from writing to the slice outside that part meanwhile, which may be undefined behavior. There is no `assume` and no assumed function in the proof (`verify.sh` checks it).
 2. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
-   We looked for uses of them in the 22, by searching the source and reading the compiled code, and found none. That isn't a proof that there
+   We looked for uses of them in the 22, by searching the source and reading the compiled code, and found none (`do_merge` and `merge_tracking_child_edge` were not part of that search). That isn't a proof that there
    are none. The closest: a `&mut` made from a raw pointer, which `-track_ref_mut` makes VeriFast follow for single values (not slices).
 
 ## How the copies differ
@@ -57,8 +60,8 @@ bash build-verifast.sh ~/vf-ch4 && PATH=~/vf-ch4/bin:$PATH VFTARGET=aarch64-unkn
 ```
 
 `.github/workflows/verifast-challenge-4.yml` runs the same two scripts. `verify.sh` stops with an error unless, with debug assertions on and off:
-`original/btree/node.rs` is the library's file and `mem.rs` differs only in the known line; VeriFast reports 0 errors (1125 statements with debug
-assertions on, 1081 off) and that it verified each of the 22; the refinement checker finds no errors in both steps; there is no `assume`.
+`original/btree/node.rs` is the library's file and `mem.rs` differs only in the known line; VeriFast reports 0 errors (2228 statements with debug
+assertions on, 2172 off) and that it verified each of the 24; the refinement checker finds no errors in both steps; there is no `assume`.
 
 The options for VeriFast: `-skip_specless_fns`, `-ignore_unwind_paths`, `-allow_dead_code`, and `-track_ref_mut` (a stricter check of mutable
 references).
@@ -69,16 +72,16 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3354 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `bin/rust` (specifications, trusted) | 2758 | Contracts of library functions, and rules about Rust's types |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7913 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3455 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | The step from an array to a slice, closures, and more comparisons than 26.10 |
 | the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
-  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `337f5baf9ee5d42b1af9e911955060b43ecca3d1` of
+  https://github.com/tonygair/verifast (branch `ch4/strict-slice-rules`), which has the history and the tests.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
