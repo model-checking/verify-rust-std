@@ -1,0 +1,36 @@
+pred<Node, Type> <btree::node::Handle<Node, Type>>.own(t, h) = <Node>.own(t, h.node);
+
+lem btree::node::Handle_drop<Node, Type>()
+    req btree::node::Handle_own::<Node, Type>(?t, ?h);
+    ens <Node>.own(t, h.node);
+{
+    open btree::node::Handle_own::<Node, Type>(t, h);
+}
+
+lem btree::node::Handle_own_mono<Node0, Node1, Type0, Type1>()
+    req type_interp::<Node0>() &*& type_interp::<Node1>() &*&
+        type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        btree::node::Handle_own::<Node0, Type0>(?t, ?h) &*&
+        is_subtype_of::<Node0, Node1>() == true &*& is_subtype_of::<Type0, Type1>() == true;
+    ens type_interp::<Node0>() &*& type_interp::<Node1>() &*&
+        type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        btree::node::Handle_own::<Node1, Type1>(t,
+            btree::node::Handle::<Node1, Type1> { node: upcast(h.node), idx: upcast(h.idx) });
+{
+    open btree::node::Handle_own::<Node0, Type0>(t, h);
+    own_mono::<Node0, Node1>(t, h.node);
+    close btree::node::Handle_own::<Node1, Type1>(t,
+        btree::node::Handle::<Node1, Type1> { node: upcast(h.node), idx: upcast(h.idx) });
+}
+
+lem btree::node::Handle_send<Node, Type>(t1: thread_id_t)
+    req type_interp::<Node>() &*& type_interp::<Type>() &*&
+        is_Send(typeid(btree::node::Handle<Node, Type>)) == true &*&
+        btree::node::Handle_own::<Node, Type>(?t0, ?h);
+    ens type_interp::<Node>() &*& type_interp::<Type>() &*&
+        btree::node::Handle_own::<Node, Type>(t1, h);
+{
+    open btree::node::Handle_own::<Node, Type>(t0, h);
+    Send::send::<Node>(t0, t1, h.node);
+    close btree::node::Handle_own::<Node, Type>(t1, h);
+}

@@ -1,0 +1,319 @@
+diff --git a/src/SExpressionEmitter.ml b/src/SExpressionEmitter.ml
+index d7eaf9b..e1dccf3 100644
+--- a/src/SExpressionEmitter.ml
++++ b/src/SExpressionEmitter.ml
+@@ -229,6 +229,8 @@ let sexpr_of_operator (op : operator) : sexpression =
+     | ShiftRight  -> Symbol ">>"
+     | MinValue t  -> List [Symbol "MinValue"; sexpr_of_type_ t]
+     | MaxValue t  -> List [Symbol "MaxValue"; sexpr_of_type_ t]
++    | RustAddOverflow -> Symbol "RustAddOverflow"
++    | RustSubOverflow -> Symbol "RustSubOverflow"
+ 
+ let sexpr_of_constant_value (c : constant_value) : sexpression =
+   match c with
+diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
+index e55645c..6d01638 100644
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -423,6 +423,7 @@ and
+ and
+   operator =  (* ?operator *)
+   | Add | Sub | PtrDiff | Le | Ge | Lt | Gt | Eq | Neq | And | Or | Xor | Not | Mul | Div | Mod | BitNot | BitAnd | BitXor | BitOr | ShiftLeft | ShiftRight
++  | RustAddOverflow | RustSubOverflow
+   | MinValue of type_ | MaxValue of type_
+ and
+   expr = (* ?expr *)
+diff --git a/src/frontend/ocaml_expr_of_ast.ml b/src/frontend/ocaml_expr_of_ast.ml
+index 959ce64..4ffbff7 100644
+--- a/src/frontend/ocaml_expr_of_ast.ml
++++ b/src/frontend/ocaml_expr_of_ast.ml
+@@ -120,6 +120,8 @@ let of_float_literal_suffix = function
+ let string_of_operator = function
+   Add -> "Add"
+ | Sub -> "Sub"
++| RustAddOverflow -> "RustAddOverflow"
++| RustSubOverflow -> "RustSubOverflow"
+ | PtrDiff -> "PtrDiff"
+ | Le -> "Le"
+ | Ge -> "Ge"
+diff --git a/src/refinement_checker/stringifier.ml b/src/refinement_checker/stringifier.ml
+index 17b4917..d00b1cf 100644
+--- a/src/refinement_checker/stringifier.ml
++++ b/src/refinement_checker/stringifier.ml
+@@ -69,6 +69,8 @@ let string_of_rvalue_ref_data {region; bor_kind; place} =
+ let string_of_bin_op = function
+   | Add -> "+"
+   | Sub -> "-"
++  | AddWithOverflow ty -> Printf.sprintf "AddWithOverflow(%s)" (string_of_ty ty)
++  | SubWithOverflow ty -> Printf.sprintf "SubWithOverflow(%s)" (string_of_ty ty)
+   | Mul -> "*"
+   | Div -> "/"
+   | Rem -> "%"
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 59332b3..4fa162e 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -643,6 +643,8 @@ struct Rvalue {
+                 ge @14: Void;
+                 gt @15: Void;
+                 offset @16: Void;
++                addWithOverflow @17: Ty;
++                subWithOverflow @18: Ty;
+             }
+         }
+         operator @0: BinOp;
+@@ -926,6 +928,7 @@ struct Module {
+ struct VfMir {
+     targetTriple @7: Text;
+     pointerWidth @8: UInt8;
++    preserveOverflowChecks @10: Bool;
+     directives @4: List(Annotation);
+     # Todo @Nima: We are using an inductive list to encode ADT definitions because the total size of `List`s
+     # shoule be determined before initializing them which is not the case for ADT definitions. The standard way to
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index d04fd25..835e609 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -66,7 +66,12 @@ enum PreprocessMode {
+ pub fn run_compiler() -> std::process::ExitCode {
+     rustc_driver::catch_with_exit_code(move || {
+         let mut rustc_args: Vec<_> = std::env::args().collect();
+-        rustc_args.push("-Coverflow_checks=off".to_owned());
++        let preserve_flag = "--vf-rust-mir-exporter:preserve-overflow-checks";
++        let preserve_overflow_checks = rustc_args.iter().any(|arg| arg == preserve_flag);
++        rustc_args.retain(|arg| arg != preserve_flag);
++        if !preserve_overflow_checks {
++            rustc_args.push("-Coverflow_checks=off".to_owned());
++        }
+         // We must pass -Zpolonius so that the borrowck information is computed.
+         //rustc_args.push("-Zpolonius".to_owned());
+         // To have MIR dump annotated with lifetimes
+@@ -101,6 +106,7 @@ pub fn run_compiler() -> std::process::ExitCode {
+         let mut callbacks = CompilerCalls {
+             source_files: Box::leak(Box::new(std::sync::Mutex::new(SourceFiles::new()))),
+             preprocess_mode,
++            preserve_overflow_checks,
+         };
+         // Call the Rust compiler with our callbacks.
+         trace!("Calling the Rust Compiler with args: {:?}", rustc_args);
+@@ -200,6 +206,7 @@ impl rustc_span::source_map::FileLoader for FileLoader {
+ struct CompilerCalls {
+     source_files: &'static std::sync::Mutex<SourceFiles>,
+     preprocess_mode: PreprocessMode,
++    preserve_overflow_checks: bool,
+ }
+ 
+ impl rustc_driver::Callbacks for CompilerCalls {
+@@ -289,7 +296,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
+         vf_mir_capnp_builder.set_ty_aliases(visitor.ty_aliases);
+         vf_mir_capnp_builder.set_trait_impls(visitor.trait_impls);
+         vf_mir_capnp_builder.add_bodies(bodies);
+-        let msg_cpn = vf_mir_capnp_builder.build(compiler);
++        let msg_cpn = vf_mir_capnp_builder.build(compiler, self.preserve_overflow_checks);
+         capnp::serialize::write_message(&mut ::std::io::stdout(), msg_cpn.borrow_inner())
+             .unwrap();
+         Compilation::Stop
+@@ -722,11 +729,13 @@ use rustc_span::RemapPathScopeComponents;
+         pub fn build(
+             mut self,
+             compiler: &Compiler,
++            preserve_overflow_checks: bool,
+         ) -> ::capnp::message::TypedBuilder<vf_mir_cpn::Owned> {
+             let mut msg_cpn = ::capnp::message::TypedBuilder::<vf_mir_cpn::Owned>::new_default();
+             let mut vf_mir_cpn = msg_cpn.init_root();
+             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
+             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
++            vf_mir_cpn.set_preserve_overflow_checks(preserve_overflow_checks);
+             self.encode_trait_impls(&mut vf_mir_cpn);
+             self.encode_mir(vf_mir_cpn);
+             msg_cpn
+@@ -2300,7 +2309,17 @@ use rustc_span::RemapPathScopeComponents;
+                 mir::Rvalue::BinaryOp(bin_op, (operandl, operandr)) => {
+                     let mut bin_op_data_cpn = rvalue_cpn.init_binary_op();
+                     let bin_op_cpn = bin_op_data_cpn.reborrow().init_operator();
+-                    Self::encode_bin_op(*bin_op, bin_op_cpn);
++                    let checked_ty = match bin_op {
++                        mir::BinOp::AddWithOverflow => Some(bin_op_cpn.init_add_with_overflow()),
++                        mir::BinOp::SubWithOverflow => Some(bin_op_cpn.init_sub_with_overflow()),
++                        _ => {
++                            Self::encode_bin_op(*bin_op, bin_op_cpn);
++                            None
++                        },
++                    };
++                    if let Some(ty_cpn) = checked_ty {
++                        Self::encode_ty(tcx, enc_ctx, operandl.ty(enc_ctx.body(), tcx), ty_cpn);
++                    }
+                     let operandl_cpn = bin_op_data_cpn.reborrow().init_operandl();
+                     Self::encode_operand(tcx, enc_ctx, operandl, operandl_cpn);
+                     let operandr_cpn = bin_op_data_cpn.init_operandr();
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 80169b8..eee61be 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -1955,6 +1955,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+ 
+   type body_tr_defs_ctx = {
+     adt_defs : Mir.adt_def_tr list;
++    preserve_overflow_checks : bool;
+     directives : Mir.annot list;
+     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
+   }
+@@ -3119,8 +3120,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let translate_bin_op (bin_op_cpn : BinOpRd.t) =
+       let open BinOpRd in
+       match get bin_op_cpn with
+-      | Add -> Ok Ast.Add
+-      | Sub -> Ok Ast.Sub
++      | Add | AddWithOverflow _ -> Ok Ast.Add
++      | Sub | SubWithOverflow _ -> Ok Ast.Sub
+       | Mul -> Ok Ast.Mul
+       | Div -> Ok Ast.Div
+       | Rem -> Ok Ast.Mod
+@@ -3150,11 +3151,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let open BinaryOpDataRd in
+       let operator_cpn = operator_get bin_op_data_cpn in
+       let* operator = translate_bin_op operator_cpn in
++      let* arithmetic_mode =
++        match BinOpRd.get operator_cpn with
++        | AddWithOverflow ty | SubWithOverflow ty ->
++            let* ty = translate_ty ty loc in
++            begin match ty.vf_ty with
++            | Ast.ManifestTypeExpr (_, Ast.Int _) -> Ok `Checked
++            | _ -> Ast.static_error loc "Overflow-checked MIR operation on a non-integer type" None
++            end
++        | (Add | Sub) when State.body_tr_defs_ctx.preserve_overflow_checks ->
++            Ok `Wrapping
++        | _ -> Ok `Legacy
++      in
+       let operandl_cpn = operandl_get bin_op_data_cpn in
+       let* operandl = translate_operand operandl_cpn loc in
+       let operandr_cpn = operandr_get bin_op_data_cpn in
+       let* operandr = translate_operand operandr_cpn loc in
+-      Ok (operator, operandl, operandr)
++      Ok (operator, arithmetic_mode, operandl, operandr)
+ 
+     let translate_unary_operation (un_op_data_cpn : UnaryOpDataRd.t)
+         (loc : Ast.loc) =
+@@ -3511,12 +3524,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               let fn_name = fn_def_ty_cpn.id.name in
+               Ok (`TrRvalueExpr (Ast.CastExpr (loc, ty, Var (loc, fn_name)))))
+       | BinaryOp bin_op_data_cpn ->
+-          let* operator, operandl, operandr =
++          let* operator, arithmetic_mode, operandl, operandr =
+             translate_binary_operation bin_op_data_cpn loc
+           in
+           let* operandl = tr_operand operandl in
+           let* operandr = tr_operand operandr in
+-          Ok (`TrRvalueBinaryOp (operator, operandl, operandr))
++          Ok (`TrRvalueBinaryOp (operator, arithmetic_mode, operandl, operandr))
+       | UnaryOp un_op_data_cpn ->
+           let* operator, operand =
+             translate_unary_operation un_op_data_cpn loc
+@@ -3664,7 +3677,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                         ref [] )
+                   in
+                   Ok [ block_stmt ])
+-          | `TrRvalueBinaryOp (operator, operandl, operandr) -> (
++          | `TrRvalueBinaryOp (operator, arithmetic_mode, operandl, operandr) -> (
+               let rvalue_binder_stmts, exprl, exprr =
+                 match (operandl, operandr) with
+                 | `TrRvalueExpr exprl, `TrRvalueExpr exprr -> ([], exprl, exprr)
+@@ -3696,23 +3709,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                       Ast.Var (loc, tmp_vl),
+                       Ast.Var (loc, tmp_vr) )
+               in
+-              let assign_stmt =
+-                Ast.ExprStmt
+-                  (Ast.AssignExpr
+-                     ( loc,
+-                       lhs_place,
+-                       (if lhs_place_is_mutable then Mutation
+-                        else Initialization),
+-                       Ast.Operation (loc, operator, [ exprl; exprr ]) ))
++              let open Ast in
++              let assign lhs rhs =
++                ExprStmt (AssignExpr (loc, lhs,
++                  (if lhs_place_is_mutable then Mutation else Initialization), rhs))
++              in
++              let value = Operation (loc, operator, [ exprl; exprr ]) in
++              let stmts =
++                match arithmetic_mode with
++                | `Legacy -> [assign lhs_place value]
++                | `Wrapping -> [assign lhs_place (TruncatingExpr (loc, value))]
++                | `Checked ->
++                    let test = if operator = Add then RustAddOverflow else RustSubOverflow in
++                    let overflow = Operation (loc, test, [exprl; exprr]) in
++                    [
++                      assign (Select (loc, lhs_place, "0")) (TruncatingExpr (loc, value));
++                      assign (Select (loc, lhs_place, "1")) overflow;
++                    ]
+               in
+               match rvalue_binder_stmts with
+-              | [] -> Ok [ assign_stmt ]
++              | [] -> Ok stmts
+               | _ ->
+                   let block_stmt =
+                     Ast.BlockStmt
+                       ( loc,
+                         (*decl list*) [],
+-                        rvalue_binder_stmts @ [ assign_stmt ],
++                        rvalue_binder_stmts @ stmts,
+                         loc,
+                         ref [] )
+                   in
+@@ -8262,7 +8284,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         else bodies_cpn
+       in
+       let body_tr_defs_ctx =
+-        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
++        let preserve_overflow_checks = VfMirRd.VfMir.preserve_overflow_checks_get vf_mir_cpn in
++        { adt_defs; preserve_overflow_checks; directives = vf_mir_translator_directives; fn_specializer }
+       in
+       let* bodies_tr_res =
+         Rocq_writer.rocq_print Args.rocq_writer "Definition bodies := ";
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index e0bff63..c2b664b 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -4707,6 +4707,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       | _ -> static_error l "Keyword 'truncating' applies only to expressions of integer type" None
+       end;
+       (TruncatingExpr (l, w), t, None)
++    | Operation (l, (RustAddOverflow | RustSubOverflow as op), [e1; e2]) ->
++      let w1, w2, t = promote l e1 e2 in
++      begin match t with
++      | Int _ when is_rust -> WOperation (l, op, [w1; w2], t), boolt, None
++      | _ -> static_error l "Expected integer operands for a Rust overflow test" None
++      end
+     | Operation (l, (MinValue tp | MaxValue tp as operator), []) ->
+       (WOperation (l, operator, [], tp), tp, None)
+     | Operation (l, (Eq | Neq as operator), [e1; e2]) -> 
+@@ -8341,7 +8347,16 @@ let check_if_list_is_defined () =
+     in
+     let check_overflow v =
+       match truncating, t with
+-        true, Int (Signed, _) when language <> Java && not fwrapv -> static_error l "Signed integer arithmetic overflow is undefined behavior unless the -fwrapv flag is specified" None
++      | true, Int _ when is_rust && (op = Add || op = Sub) ->
++        let min, max = limits_of_type t in
++        let modulus = ctxt#mk_add (ctxt#mk_sub max min) (ctxt#mk_intlit 1) in
++        let below = ctxt#mk_lt v min and above = ctxt#mk_lt max v in
++        if ctxt#query below then ctxt#mk_add v modulus
++        else if ctxt#query above then ctxt#mk_sub v modulus
++        else if ctxt#query (ctxt#mk_not (ctxt#mk_or below above)) then v
++        else ctxt#mk_ifthenelse below (ctxt#mk_add v modulus)
++          (ctxt#mk_ifthenelse above (ctxt#mk_sub v modulus) v)
++      | true, Int (Signed, _) when language <> Java && not fwrapv -> static_error l "Signed integer arithmetic overflow is undefined behavior unless the -fwrapv flag is specified" None
+       | true, _ -> mk_truncate_term (woperation_type_result_type op t) v
+       | false, _ -> check_overflow0 v
+     in
+@@ -8377,6 +8392,10 @@ let check_if_list_is_defined () =
+       | RealType ->
+         ctxt#mk_real_sub v1 v2
+       end
++    | RustAddOverflow | RustSubOverflow ->
++      let min, max = limits_of_type t in
++      let exact = if op = RustAddOverflow then ctxt#mk_add v1 v2 else ctxt#mk_sub v1 v2 in
++      ctxt#mk_or (ctxt#mk_lt exact min) (ctxt#mk_lt max exact)
+     | PtrDiff -> check_overflow (ctxt#mk_sub (mk_ptr_address v1) (mk_ptr_address v2))
+     | Mul ->
+       begin match t with

@@ -1,0 +1,78 @@
+mod convert {
+    // The standard reference conversions preserve the pointer and its provenance.
+    // The spec matcher binds Source through the trait and checks the pointer argument.
+    impl<T, Source> std::convert::From<Source> for std::ptr::NonNull<T> {
+        fn from(value: *T) -> std::ptr::NonNull<T>;
+        //@ req (value as pointer).address != 0;
+        //@ ens result.as_ptr() == value;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::convert::From<u16> for usize {
+        fn from(value: u16) -> usize;
+        //@ req true;
+        //@ ens result == value as usize;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::convert::Into<usize> for std::num::NonZero<usize> {
+        fn into(self: std::num::NonZero<usize>) -> usize;
+        //@ req true;
+        //@ ens result == self.get();
+        //@ on_unwind_ens false;
+    }
+}
+
+mod num {
+    /*@
+    fix NonZero::is_zero<T>(n: T) -> bool;
+
+    lem_auto(NonZero::is_zero::<usize>(n)) nonzero_usize_is_zero(n: usize);
+        req true;
+        ens NonZero::is_zero::<usize>(n) == (n == 0);
+    @*/
+
+    impl<T> NonZero<T> {
+        fn new(n: T) -> std::option::Option<NonZero<T>>;
+        //@ req true;
+        /*@
+        ens match result {
+            Option::None => NonZero::is_zero(n) == true,
+            Option::Some(v) => v.get() == n &*& NonZero::is_zero(n) == false
+        };
+        @*/
+        //@ on_unwind_ens false;
+    }
+}
+
+mod ops {
+    struct RangeInclusive<Idx> {
+        start: Idx,
+        end: Idx,
+        exhausted: bool,
+    }
+
+    impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
+        fn into_iter(self: RangeInclusive<usize>) -> RangeInclusive<usize>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
+        fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
+        //@ req *self |-> ?old;
+        /*@
+        ens if old.exhausted || old.end < old.start {
+            *self |-> old &*& result == std::option::Option::None
+        } else {
+            *self |-> RangeInclusive::<usize> {
+                start: if old.start == usize::MAX { 0 } else { old.start + 1 },
+                end: old.end,
+                exhausted: old.start == usize::MAX
+            } &*& result == std::option::Option::Some(old.start)
+        };
+        @*/
+        //@ on_unwind_ens false;
+    }
+}

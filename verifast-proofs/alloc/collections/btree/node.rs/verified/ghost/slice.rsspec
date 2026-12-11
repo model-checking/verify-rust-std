@@ -1,0 +1,362 @@
+fix btree_product(x: i32, y: i32) -> i32 { x * y }
+lem btree_distribute(x: i32, y: i32, z: i32)
+    req true;
+    ens btree_product(x, y + z) == x * y + x * z;
+{}
+fix btree_nat_value(n: nat) -> i32 {
+    match n { zero => 0, succ(n0) => btree_nat_value(n0) + 1 }
+}
+lem btree_nat_for_usize(n: usize) -> nat
+    req 0 <= n;
+    ens btree_nat_value(result) == n;
+{
+    let i = 0;
+    let value = zero;
+    while i < n
+        inv 0 <= i &*& i <= n &*& btree_nat_value(value) == i;
+        decreases n - i;
+    {
+        value = succ(value);
+        i = i + 1;
+    }
+    return value;
+}
+lem btree_associate(n: nat, b: i32, c: i32)
+    req true;
+    ens (btree_nat_value(n) * b) * c == btree_nat_value(n) * (b * c);
+{
+    match n {
+        zero => {}
+        succ(n0) => {
+            btree_associate(n0, b, c);
+            btree_distribute(b, btree_nat_value(n0), 1);
+            btree_distribute(c, btree_nat_value(n0) * b, b);
+            btree_distribute(b * c, btree_nat_value(n0), 1);
+        }
+    }
+}
+
+// Pointer arithmetic preserves alignment when the element stride is aligned.
+lem btree_aligned_offset<T>(base: *T, count: usize)
+    req 0 <= count &*& (base as usize) % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(base) == true &*& pointer_within_limits(base + count) == true;
+    ens ((base + count) as usize) % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    is_power_of_2_pos(std::mem::align_of::<T>());
+    assert ((base + count) as usize) == (base as usize) + count * std::mem::size_of::<T>();
+    size_align::<T>();
+    div_rem_nonneg(base as usize, std::mem::align_of::<T>());
+    div_rem_nonneg(std::mem::size_of::<T>(), std::mem::align_of::<T>());
+    let n = btree_nat_for_usize(count);
+    btree_associate(n, std::mem::size_of::<T>() / std::mem::align_of::<T>(), std::mem::align_of::<T>());
+    btree_distribute(std::mem::align_of::<T>(), (base as usize) / std::mem::align_of::<T>(),
+        count * (std::mem::size_of::<T>() / std::mem::align_of::<T>()));
+    div_rem_nonneg_unique((base + count) as usize, std::mem::align_of::<T>(),
+        (base as usize) / std::mem::align_of::<T>() + count * (std::mem::size_of::<T>() / std::mem::align_of::<T>()), 0);
+}
+
+
+fix btree_encoded<T>(values: list<T>, bytes: list<option<u8>>) -> bool {
+    match values {
+        nil => bytes == nil,
+        cons(v, rest) =>
+            length(bytes) == length(values) * std::mem::size_of::<T>() &&
+            of_u8s_::<T>(take(std::mem::size_of::<T>(), bytes)) == some(v) &&
+            btree_encoded(rest, drop(std::mem::size_of::<T>(), bytes))
+    }
+}
+
+lem btree_drop_append_left<T>(n: i32, xs: list<T>, ys: list<T>)
+    req 0 <= n &*& n <= length(xs);
+    ens drop(n, append(xs, ys)) == append(drop(n, xs), ys);
+{
+    match xs {
+        nil => {}
+        cons(x, rest) => {
+            if n != 0 { btree_drop_append_left(n - 1, rest, ys); }
+        }
+    }
+}
+
+lem btree_encoded_length<T>(values: list<T>, bytes: list<option<u8>>)
+    req btree_encoded(values, bytes) == true;
+    ens length(bytes) == length(values) * std::mem::size_of::<T>();
+{
+    match values { nil => {} cons(v, rest) => {} }
+}
+
+lem btree_encoded_append<T>(xs: list<T>, xb: list<option<u8>>, ys: list<T>, yb: list<option<u8>>)
+    req btree_encoded(xs, xb) == true &*& btree_encoded(ys, yb) == true;
+    ens btree_encoded(append(xs, ys), append(xb, yb)) == true;
+{
+    match xs {
+        nil => { assert xb == nil; }
+        cons(x, rest) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            btree_encoded_length(xs, xb);
+            btree_encoded_length(ys, yb);
+            btree_distribute(std::mem::size_of::<T>(), length(xs), length(ys));
+            mul_mono_l(1, length(xs), std::mem::size_of::<T>());
+            take_append_l(std::mem::size_of::<T>(), xb, yb);
+            btree_drop_append_left(std::mem::size_of::<T>(), xb, yb);
+            btree_encoded_append(rest, drop(std::mem::size_of::<T>(), xb), ys, yb);
+            assert length(append(xb, yb)) == length(append(xs, ys)) * std::mem::size_of::<T>();
+            assert of_u8s_::<T>(take(std::mem::size_of::<T>(), append(xb, yb))) == some(x);
+            assert btree_encoded(append(rest, ys), drop(std::mem::size_of::<T>(), append(xb, yb))) == true;
+        }
+    }
+}
+
+lem btree_encoded_split<T>(values: list<T>, bytes: list<option<u8>>, count: i32)
+    req btree_encoded(values, bytes) == true &*& 0 <= count &*& count <= length(values);
+    ens btree_encoded(take(count, values), take(count * std::mem::size_of::<T>(), bytes)) == true &*&
+        btree_encoded(drop(count, values), drop(count * std::mem::size_of::<T>(), bytes)) == true;
+{
+    match values {
+        nil => {}
+        cons(v, rest) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            btree_encoded_length(values, bytes);
+            if count != 0 {
+                mul_mono_l(1, length(values), std::mem::size_of::<T>());
+                mul_mono_l(1, count, std::mem::size_of::<T>());
+                let first = take(std::mem::size_of::<T>(), bytes);
+                let tail = drop(std::mem::size_of::<T>(), bytes);
+                btree_encoded_split(rest, tail, count - 1);
+                append_take_drop_n(bytes, std::mem::size_of::<T>());
+                take_append(count * std::mem::size_of::<T>(), first, tail);
+                drop_append(count * std::mem::size_of::<T>(), first, tail);
+                btree_encoded_append(cons(v, nil), first,
+                    take(count - 1, rest), take((count - 1) * std::mem::size_of::<T>(), tail));
+            }
+        }
+    }
+}
+
+lem btree_values_to_bytes<T>(p: *T, n: i32)
+    req p[..n] |-> ?values &*& p as usize % std::mem::align_of::<T>() == 0;
+    ens (p as *u8)[..n * std::mem::size_of::<T>()] |-?-> ?bytes &*& btree_encoded(values, bytes) == true;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    open array(p, n, values);
+    if n == 0 {
+        close array_::<u8>(p as *u8, 0, nil);
+    } else {
+        to_u8s_(p);
+        array__inv::<u8>();
+        assert (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?first;
+        btree_aligned_offset(p, 1);
+        btree_values_to_bytes(p + 1, n - 1);
+        assert ((p + 1) as *u8)[..(n - 1) * std::mem::size_of::<T>()] |-?-> ?tail_bytes;
+        btree_encoded_append(cons(head(values), nil), first, tail(values), tail_bytes);
+        array__join(p as *u8);
+    }
+}
+
+lem btree_bytes_to_values<T>(p: *T, values: list<T>)
+    req (p as *u8)[..length(values) * std::mem::size_of::<T>()] |-?-> ?bytes &*&
+        btree_encoded(values, bytes) == true &*& p as usize % std::mem::align_of::<T>() == 0;
+    ens p[..length(values)] |-> values;
+{
+    match values {
+        nil => {
+            open array_::<u8>(p as *u8, 0, bytes);
+            close array(p, 0, nil);
+        }
+        cons(v, rest) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            mul_mono_l(1, length(values), std::mem::size_of::<T>());
+            btree_distribute(std::mem::size_of::<T>(), 1, length(rest));
+            array__split(p as *u8, std::mem::size_of::<T>());
+            from_u8s_(p);
+            btree_aligned_offset(p, 1);
+            btree_bytes_to_values(p + 1, rest);
+            close array(p, length(values), values);
+        }
+    }
+}
+
+lem btree_restore_shr<T>(p: *T, n: i32, distance: i32, values: list<T>, bytes: list<option<u8>>)
+    req 0 <= distance &*& distance <= n &*& length(values) == n &*&
+        btree_encoded(values, bytes) == true &*&
+        (p as *u8)[..n * std::mem::size_of::<T>()] |-?-> append(take(distance * std::mem::size_of::<T>(), bytes), take((n - distance) * std::mem::size_of::<T>(), bytes)) &*&
+        p as usize % std::mem::align_of::<T>() == 0;
+    ens p[..n] |-> append(take(distance, values), take(n - distance, values));
+{
+    btree_encoded_split(values, bytes, distance);
+    btree_encoded_split(values, bytes, n - distance);
+    btree_encoded_append(take(distance, values), take(distance * std::mem::size_of::<T>(), bytes), take(n - distance, values), take((n - distance) * std::mem::size_of::<T>(), bytes));
+    btree_bytes_to_values(p, append(take(distance, values), take(n - distance, values)));
+}
+
+
+// The representation of a MaybeUninit slice does not carry ownership of its
+// payloads. Insert and remove move the separate T.own resource across the call.
+pred slice_storage<T>(s: *[std::mem::MaybeUninit<T>]; slots: list<std::mem::MaybeUninit<T>>) =
+    std::slice::data(s)[..s.len()] |-> slots &*&
+    std::slice::valid_span(std::slice::data(s), s.len()) == true &*&
+    s.len() <= usize::MAX &*&
+    (std::slice::data(s) as pointer).address != 0;
+
+lem slice_offset<T>(p: *T, n: usize, i: usize)
+    req std::slice::valid_span(p, n) == true &*& (p as pointer).address != 0 &*& 0 <= i &*& i <= n;
+    ens pointer_within_limits(p + i) == true &*& ((p + i) as pointer).address != 0 &*&
+        ((p + i) as pointer).address % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(0, i, std::mem::size_of::<T>());
+    mul_mono_l(i, n, std::mem::size_of::<T>());
+    btree_aligned_offset(p, i);
+}
+
+fix shift_bytes(bs: list<option<u8>>, gap: i32, right: bool) -> list<option<u8>> {
+    if right {
+        append(take(gap, bs), take(length(bs) - gap, bs))
+    } else {
+        append(drop(gap, bs), drop(length(bs) - gap, bs))
+    }
+}
+
+// Split the extent into exactly the chunks used by ptr::copy. The unmodified
+// gap remains a separate chunk in the disjoint case.
+pred shift_window(p: *u8, bs: list<option<u8>>, gap: i32, count: i32, right: bool, copied: bool;) =
+    if gap == 0 || count == 0 {
+        p[..length(bs)] |-?-> bs
+    } else if gap < count {
+        if right {
+            p[..gap] |-?-> take(gap, bs) &*&
+            (p + gap)[..count] |-?-> (if copied { append(take(gap, bs), take(count - gap, drop(gap, bs))) } else { drop(gap, bs) })
+        } else {
+            p[..count] |-?-> (if copied { append(drop(gap, take(count, bs)), drop(count, bs)) } else { take(count, bs) }) &*&
+            (p + count)[..gap] |-?-> drop(count, bs)
+        }
+    } else {
+        p[..count] |-?-> (if copied && !right { drop(gap, bs) } else { take(count, bs) }) &*&
+        (p + count)[..(gap - count)] |-?-> take(gap - count, drop(count, bs)) &*&
+        (p + gap)[..count] |-?-> (if copied && right { take(count, bs) } else { drop(gap, bs) })
+    };
+
+lem drop_shift<T>(n: i32, m: i32, xs: list<T>)
+    req 0 <= n &*& 0 <= m &*& n + m <= length(xs);
+    ens drop(m, drop(n, xs)) == drop(n + m, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, tail) => {
+            if n > 0 { drop_shift(n - 1, m, tail); }
+        }
+    }
+}
+
+lem split_shift_window(p: *u8, gap: i32, right: bool)
+    req p[..?n] |-?-> ?bs &*& 0 <= gap &*& gap <= n;
+    ens shift_window(p, bs, gap, n - gap, right, false);
+{
+    array__inv::<u8>();
+    let count = n - gap;
+    if 0 < gap && 0 < count {
+        if gap < count {
+            array__split(p, if right { gap } else { count });
+        } else {
+            array__split(p, count);
+            array__split(p + count, gap - count);
+            drop_shift(count, gap - count, bs);
+        }
+    }
+    close shift_window(p, bs, gap, n - gap, right, false);
+}
+
+lem join_shift_window(p: *u8, bs: list<option<u8>>, gap: i32, right: bool)
+    req shift_window(p, bs, gap, length(bs) - gap, right, true) &*& 0 <= gap &*& gap <= length(bs);
+    ens p[..length(bs)] |-?-> shift_bytes(bs, gap, right);
+{
+    open shift_window(p, bs, gap, length(bs) - gap, right, true);
+    let n = length(bs);
+    let count = n - gap;
+    if gap == 0 || count == 0 {
+        take_0(bs);
+        take_length(bs);
+        drop_length(bs);
+        append_nil(bs);
+    } else if gap < count {
+        if right {
+            append_take_drop_n(bs, gap);
+            take_append(count, take(gap, bs), drop(gap, bs));
+        } else {
+            append_take_drop_n(bs, count);
+            btree_drop_append_left(gap, take(count, bs), drop(count, bs));
+        }
+        array__join(p);
+    } else {
+        length_take(count, bs);
+        if right {
+            append_take_drop_n(bs, count);
+            take_append(gap, take(count, bs), drop(count, bs));
+        } else {
+            append_take_drop_n(drop(count, bs), gap - count);
+            drop_shift(count, gap - count, bs);
+        }
+        array__join(p + count);
+        array__join(p);
+        append_assoc(if right { take(count, bs) } else { drop(gap, bs) },
+            take(gap - count, drop(count, bs)), if right { take(count, bs) } else { drop(gap, bs) });
+    }
+}
+
+lem prepare_shift<T>(p: *T, n: usize, distance: usize, right: bool)
+    req p[..n] |-> ?slots &*& std::slice::valid_span(p, n) == true &*& 0 <= distance &*& distance <= n;
+    ens shift_window(p as *u8, ?bs, distance * std::mem::size_of::<T>(),
+                     (n - distance) * std::mem::size_of::<T>(), right, false) &*&
+        length(slots) == n &*& length(bs) == n * std::mem::size_of::<T>() &*&
+        btree_encoded(slots, bs) == true &*&
+        (p + distance) as *u8 == (p as *u8) + distance * std::mem::size_of::<T>() &*&
+        0 <= distance * std::mem::size_of::<T>() &*&
+        0 <= (n - distance) * std::mem::size_of::<T>() &*&
+        (n - distance) * std::mem::size_of::<T>() <= isize::MAX;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    array_inv::<T>();
+    let step = std::mem::size_of::<T>();
+    mul_mono_l(0, distance, step);
+    mul_mono_l(distance, n, step);
+    btree_distribute(step, distance, n - distance);
+    btree_values_to_bytes(p, n);
+    split_shift_window(p as *u8, distance * step, right);
+}
+lem btree_restore_shl<T>(p: *T, n: i32, distance: i32, values: list<T>, bytes: list<option<u8>>)
+    req 0 <= distance &*& distance <= n &*& length(values) == n &*&
+        btree_encoded(values, bytes) == true &*&
+        (p as *u8)[..n * std::mem::size_of::<T>()] |-?->
+            append(drop(distance * std::mem::size_of::<T>(), bytes), drop((n - distance) * std::mem::size_of::<T>(), bytes)) &*&
+        p as usize % std::mem::align_of::<T>() == 0;
+    ens p[..n] |-> append(drop(distance, values), drop(n - distance, values));
+{
+    btree_encoded_split(values, bytes, distance);
+    btree_encoded_split(values, bytes, n - distance);
+    btree_encoded_append(drop(distance, values), drop(distance * std::mem::size_of::<T>(), bytes),
+        drop(n - distance, values), drop((n - distance) * std::mem::size_of::<T>(), bytes));
+    btree_bytes_to_values(p, append(drop(distance, values), drop(n - distance, values)));
+}
+
+lem slice_suffix_span<T>(p: *T, n: usize, i: usize)
+    req std::slice::valid_span(p, n) == true &*& (p as pointer).address != 0 &*& 0 <= i &*& i <= n;
+    ens std::slice::valid_span(p + i, n - i) == true;
+{
+    slice_offset(p, n, i);
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    let step = std::mem::size_of::<T>();
+    mul_mono_l(0, n - i, step);
+    mul_mono_l(n - i, n, step);
+    btree_distribute(step, i, n - i);
+}
+
+lem first_slot<T>(slots: list<T>) -> T
+    req 0 < length(slots);
+    ens take(1, slots) == cons(result, nil);
+{
+    match slots {
+        nil => { assert false; }
+        cons(first, rest) => { return first; }
+    }
+}

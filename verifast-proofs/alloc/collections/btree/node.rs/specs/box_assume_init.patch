@@ -1,0 +1,10 @@
+--- a/std/lib.rsspec
++++ b/std/lib.rsspec
+@@ -1478,6 +1478,7 @@
+         fn assume_init(b: Box<std::mem::MaybeUninit<T>, A>) -> Box<T, A>;
+         //@ req Box_in(?t, b, ?alloc_id, ?value) &*& std::mem::MaybeUninit::inner(value) == some(?value_);
+         //@ ens Box_in(t, result, alloc_id, value_);
++        //@ on_unwind_ens false;
+ 
+     }
+ 

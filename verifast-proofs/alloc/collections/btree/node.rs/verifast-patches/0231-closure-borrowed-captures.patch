@@ -1,0 +1,384 @@
+diff --git a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -462,7 +462,7 @@
+                                             let clause = input[cs.src_pos as usize..].trim_start();
+                                             let inline_contract = closure_specs
+                                                 && start_of_whitespace.byte_pos != start_of_block.byte_pos + 1
+-                                                && ["req ", "ens ", "on_unwind_ens ", "safety_proof ", "terminates;"]
++                                                && ["req ", "ens ", "on_unwind_ens ", "safety_proof ", "terminates;", "capture_lifetimes "]
+                                                     .iter().any(|prefix| clause.starts_with(prefix));
+                                             is_ghost_cmd = match cs.peek() {
+                                                 Some(':'|'~') => false,
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -217,7 +217,7 @@
+         fields : D.aggregate_kind_adt_data_field_info list;
+       }
+     | AggKindTuple
+-    | AggKindClosure of (string * Ast.type_expr list) option
++    | AggKindClosure of (string * Ast.type_expr list * string list) option
+ 
+   type field_def_tr = {
+     name : string;
+@@ -516,12 +516,16 @@
+     let spos, epos = Ast.lexed_loc span in
+     (spos, raw)
+ 
+-  let translate_contract (contract_cpn : ContractRd.t) =
++  let is_capture_binding a =
++    String.starts_with ~prefix:"/*@ capture_lifetimes " (AnnotationRd.raw_get a)
++
++  let translate_contract ?(closure=false) (contract_cpn : ContractRd.t) =
+     let open ContractRd in
+     let span_cpn = span_get contract_cpn in
+     let* loc = translate_span_data span_cpn in
+     let* contract_opt =
+       let annots_cpn = annotations_get_list contract_cpn in
++      let annots_cpn = if closure then List.filter (fun a -> not (is_capture_binding a)) annots_cpn else annots_cpn in
+       if ListAux.is_empty annots_cpn then Ok None
+       else
+         let* annots = ListAux.try_map translate_annotation annots_cpn in
+@@ -823,6 +827,62 @@
+ 
+   let resolve_closure_name id = List.assoc_opt id !closure_names
+ 
++  (* rustc erases reborrow regions in MIR. Distinct reference positions stay
++     distinct in declarations. A use-site lifetime is a proof witness: the
++     field ownership and the token for that witness are checked normally. *)
++  let capture_lifetime i = "'vf_capture" ^ string_of_int i
++  let arg_lifetime i = "'vf_arg" ^ string_of_int i
++  let use_site_bindings : (string * string list) list ref = ref []
++  let enclosing_body = ref ""
++  let erased_ref (ty : D.ty) = match ty.kind with
++    | Ref {region = {id = "'<erased>"}; _} -> true | _ -> false
++  let lifetime_slots name tys = List.mapi (fun i ty ->
++    if erased_ref ty then Some (name i) else None) tys |> List.filter_map Fun.id
++  let capture_regions id captures =
++    let formals = lifetime_slots capture_lifetime captures in
++    if id = !enclosing_body then formals else
++    Option.value (List.assoc_opt id !use_site_bindings) ~default:formals
++
++  let read_capture_binding body =
++    let annotations = ContractRd.annotations_get_list (BodyRd.contract_get body) in
++    let bindings = List.filter is_capture_binding annotations in
++    match bindings with
++    | [] -> Ok None
++    | hd :: rest ->
++        let* loc = translate_span_data (AnnotationRd.span_get hd) in
++        if List.for_all is_capture_binding annotations then
++          Ast.static_error loc "capture_lifetimes needs a closure contract" None;
++        let raw = AnnotationRd.raw_get hd in
++        let prefix = "/*@ capture_lifetimes " and suffix = "; @*/" in
++        if rest <> [] || not (String.ends_with ~suffix raw) then
++          Ast.static_error loc "Expected a single capture_lifetimes clause ending in a semicolon" None;
++        let ids = String.sub raw (String.length prefix)
++          (String.length raw - String.length prefix - String.length suffix)
++          |> String.split_on_char ',' |> List.map String.trim in
++        let is_ident c = match c with 'a'..'z' | 'A'..'Z' | '_' -> true | _ -> false in
++        if not (List.for_all (fun s -> String.length s > 1 && s <> "'_" && s.[0] = '\'' &&
++            is_ident s.[1] && String.for_all (fun c -> is_ident c || c >= '0' && c <= '9')
++              (String.sub s 1 (String.length s - 1))) ids) then
++          Ast.static_error loc "Expected named lifetime witnesses" None;
++        let {D.kind = D.Closure closure} = D.decode_ty (List.hd (BodyRd.inputs_get_list body)) in
++        let _, captures = closure_args closure.substs in
++        if List.length ids <> List.length (lifetime_slots capture_lifetime captures) then
++          Ast.static_error loc "Expected one lifetime witness for each erased reference capture" None;
++        Ok (Some (BodyRd.def_path_get body, ids))
++
++  let bind_ref name (ty : D.ty) : D.ty = match ty.kind with
++    | Ref r when erased_ref ty -> {kind = Ref {r with region = {id = name}}}
++    | _ -> ty
++  let region_arg id : D.generic_arg = {kind = Lifetime {id}}
++  let type_arg ty : D.generic_arg = {kind = Type ty}
++  let capture_arg (ty : D.ty) = match ty.kind with
++    | Ref r when erased_ref ty -> type_arg r.ty | _ -> type_arg ty
++  let closure_inputs body =
++    let inputs = List.map D.decode_ty (BodyRd.inputs_get_list body) in
++    let {D.kind = D.Closure closure} = List.hd inputs in
++    let _, captures = closure_args closure.substs in
++    captures, List.tl inputs
++
+   let implicit_type_name name =
+     if !closure_names <> [] && String.starts_with ~prefix:"impl FnOnce(" name
+     then "ImplFnOnce"
+@@ -1926,7 +1986,7 @@
+     in
+     Ok { Mir.vf_ty; interp }
+ 
+-  and translate_ty (ty_cpn : D.ty) (loc : Ast.loc) =
++  and translate_ty ?(concrete_receiver=false) (ty_cpn : D.ty) (loc : Ast.loc) =
+     let open Ast in
+     let kind_cpn = ty_cpn.kind in
+     match kind_cpn with
+@@ -1951,13 +2011,23 @@
+             Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
+         | Some name ->
+             let parent, captures = closure_args closure_ty_cpn.substs in
+-            let substs = parent @ List.map (fun ty : D.generic_arg -> {kind = Type ty}) captures in
++            let witnesses = capture_regions closure_ty_cpn.def_id captures in
++            let substs = parent @ List.map region_arg witnesses @ List.map capture_arg captures in
++            let bindings = List.combine (lifetime_slots capture_lifetime captures) witnesses in
++            let captures = List.mapi (fun i ty -> if erased_ref ty then
++              bind_ref (List.assoc (capture_lifetime i) bindings) ty else ty) captures in
+             let* ty = translate_adt_ty {id = {name}; kind = StructKind; substs} loc in
++            (* Ordinary values, including results, require the complete opaque
++               ownership. Only the concrete callback signature has separate
++               checked lifetime pre- and postconditions for these fields. *)
++            if witnesses <> [] && not concrete_receiver then Ok ty else
+             let* captures = ListAux.try_map (fun ty -> translate_ty ty loc) captures in
+             let own tid value =
+-              let field_owners = captures |> List.mapi (fun i ty ->
+-                ExprCallExpr (loc, TypePredExpr (loc, ty.Mir.vf_ty, "own"),
+-                  [LitPat tid; LitPat (Select (loc, value, string_of_int i))])) in
++              let* field_owners = captures |> List.mapi (fun i ty -> i, ty) |> ListAux.try_map (fun (i, ty) ->
++                let v = Select (loc, value, string_of_int i) in
++                match ty.Mir.vf_ty with
++                | RustRefTypeExpr _ -> ty.interp.own tid v
++                | _ -> Ok (ExprCallExpr (loc, TypePredExpr (loc, ty.vf_ty, "own"), [LitPat tid; LitPat v]))) in
+               Ok (List.fold_right (fun a b -> Sep (loc, a, b)) field_owners (EmpAsn loc))
+             in
+             Ok {ty with interp = {ty.interp with own}}
+@@ -2024,6 +2094,7 @@
+     val body_imp_loc : Ast.loc
+     val body_tr_defs_ctx : body_tr_defs_ctx
+     val closure_ref_receiver : string option
++    val local_type : string -> D.ty option
+     val is_closure : bool
+   end) =
+   struct
+@@ -2459,13 +2530,32 @@
+         Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "args" @@ fun () ->
+         translate_operands_core true args
+       in
+-      let translate_regular_fn_call ?(args=args) ?(before_call=[]) substs fn_name =
++      let pack_callback_operands () =
++        if !closure_names = [] then Ok [] else
++        List.combine args_cpn args |> ListAux.try_filter_map (fun (operand, value) ->
++          let ty = match D.decode_operand operand with
++            | Copy p | Move p -> (match List.rev p.projection with
++                | [] -> Args.local_type p.local.name
++                | Field f :: _ -> Some f.ty
++                | _ -> None)
++            | _ -> None in
++          match ty with
++          | Some ({kind = Closure c} as ty) when Option.is_some (resolve_closure_name c.def_id) &&
++              List.exists erased_ref (snd (closure_args c.substs)) ->
++              let* ty = translate_decoded_ty ty fn_loc in
++              let Ast.StructTypeExpr (_, Some name, _, _, targs) = ty.vf_ty in
++              Ok (Some (Ast.PureStmt (fn_loc, Ast.Close (fn_loc, None, name ^ "_own", targs, [],
++                [LitPat (Var (fn_loc, "currentThread")); LitPat value], None))))
++          | _ -> Ok None)
++      in
++      let translate_regular_fn_call ?(args=args) ?(before_call=[]) ?(bind_regions=false) substs fn_name =
++        let* packed = if bind_regions then Ok [] else pack_callback_operands () in
+         let targs =
+           substs
+           |> Util.flatmap @@ function
+              | Mir.GenArgType ty -> [ ty.vf_ty ]
+              | Mir.GenArgLifetime region ->
+-                 [ Ast.InferredTypeExpr call_loc ]
++                 [ if bind_regions then vf_ty_arg_of_region call_loc region else Ast.InferredTypeExpr call_loc ]
+              | Mir.GenArgConst ty -> [ ty ]
+         in
+         let* targs =
+@@ -2485,7 +2575,7 @@
+               args,
+               Ast.Static (*method_binding*) )
+         in
+-        Ok (tmp_rvalue_binders @ before_call, FnCallOutcome call_expr)
++        Ok (tmp_rvalue_binders @ packed @ before_call, FnCallOutcome call_expr)
+       in
+       let* callee =
+         Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "func" @@ fun () ->
+@@ -2503,16 +2593,27 @@
+             | ("std::ops::FnOnce::call_once" | "core::ops::FnOnce::call_once"),
+               [{kind = Type {kind = Closure closure}}; {kind = Type {kind = Tuple params}}],
+               [env; tuple] when Option.is_some (resolve_closure_name closure.def_id) ->
+-                let parent, _ = closure_args closure.substs in
++                let parent, captures = closure_args closure.substs in
++                let regions = capture_regions closure.def_id captures @ lifetime_slots arg_lifetime params in
++                let parent = parent @ List.map region_arg regions in
+                 let args = env :: List.mapi (fun i _ ->
+                   Ast.Select (fn_loc, tuple, string_of_int i)) params in
+-                Some (closure.def_id, parent, args)
++                Some (closure, parent, args, env, List.exists erased_ref captures)
+             | _ -> None
+           in
+           match direct_closure with
+-          | Some (name, parent, args) ->
++          | Some (closure, parent, args, env, borrowed) ->
++              let* before_call =
++                if not borrowed then Ok [] else
++                (* The concrete ABI opens the stored field loans. Its caller
++                   supplies and receives the explicit lifetime-token fractions. *)
++                let* ty = translate_decoded_ty D.{kind = Closure closure} fn_loc in
++                let Ast.StructTypeExpr (_, Some name, _, _, targs) = ty.vf_ty in
++                Ok [Ast.PureStmt (fn_loc, Ast.Open (fn_loc, None, name ^ "_fields", targs, [],
++                  [LitPat (Var (fn_loc, "currentThread")); LitPat env], None))]
++              in
+               let* parent = ListAux.try_map (fun arg -> translate_generic_arg arg call_loc) parent in
+-              translate_regular_fn_call ~args parent name
++              translate_regular_fn_call ~args ~before_call ~bind_regions:true parent closure.def_id
+           | None ->
+           let substs_cpn =
+             substs_cpn
+@@ -3346,7 +3447,10 @@
+                 |> List.map D.decode_generic_arg in
+               let* ty = translate_decoded_ty D.{kind = Closure {def_id = id; substs = args}} loc in
+               let Ast.StructTypeExpr (_, _, _, _, targs) = ty.vf_ty in
+-              Ok (Mir.AggKindClosure (Some (name, targs)))
++              let _, captures = closure_args args in
++              let witnesses = capture_regions id captures in
++              let predicate = name ^ (if witnesses = [] then "_own" else "_fields") in
++              Ok (Mir.AggKindClosure (Some (predicate, targs, witnesses)))
+           end
+       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
+       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"
+@@ -3403,8 +3507,12 @@
+             in
+             let ownership =
+               match agg_kind with
+-              | AggKindClosure (Some (name, targs)) ->
+-                  [Ast.PureStmt (loc, Ast.Close (loc, None, name ^ "_own", targs, [],
++              | AggKindClosure (Some (predicate, targs, witnesses)) ->
++                  let live = List.map (fun name ->
++                    let tok = Ast.CallExpr (loc, "lifetime_token", [], [],
++                      [LitPat (Rust_parser.expr_of_lft_param loc name)], Static) in
++                    Ast.PureStmt (loc, Ast.Assert (loc, Ast.CoefAsn (loc, DummyPat, tok)))) witnesses in
++                  live @ [Ast.PureStmt (loc, Ast.Close (loc, None, predicate, targs, [],
+                     [ LitPat (Var (loc, "currentThread")); LitPat lhs_place ], None))]
+               | _ -> []
+             in
+@@ -5178,6 +5286,7 @@
+   let translate_body (body_tr_defs_ctx : body_tr_defs_ctx) (body_cpn : BodyRd.t)
+       =
+     let open BodyRd in
++    enclosing_body := def_path_get body_cpn;
+     drop_lifetime_names := (
+       if not Args.rust_local_drop || not (is_drop_fn_get body_cpn) then []
+       else
+@@ -5259,6 +5368,9 @@
+       let body_tr_defs_ctx = body_tr_defs_ctx
+       let is_closure = is_closure
+       let closure_ref_receiver = match closure_receiver with Some (_, true) -> Some "closure_env" | _ -> None
++      let types = lazy (local_decls_get_list body_cpn |> List.map (fun local ->
++        LocalDeclIdRd.name_get (LocalDeclRd.id_get local), LocalDeclRd.ty_get local))
++      let local_type id = Option.map D.decode_ty (List.assoc_opt id (Lazy.force types))
+     end) in
+     let vdis_cpn = var_debug_info_get_list body_cpn in
+     (* Since var id translation map is empty var debug info contains the plain Mir ids *)
+@@ -5306,6 +5418,12 @@
+             gens
+         in
+         let gens = impl_block_gens @ early_gens @ late_gens in
++        let lifted = if not is_closure then [] else
++          let captures, args = closure_inputs body_cpn in
++          lifetime_slots capture_lifetime captures @ lifetime_slots arg_lifetime args in
++        List.iter (fun name -> if List.mem_assoc name gens then
++          Ast.static_error fn_sig_loc ("Reserved closure lifetime collides with " ^ name) None) lifted;
++        let gens = gens @ List.map (fun name -> name, Hir.GenParamLifetime) lifted in
+         let vf_tparams = List.map (fun (name, _) -> name) gens in
+         let* primed_lft_param_names =
+           ListAux.try_filter_map
+@@ -5344,6 +5462,8 @@
+                | _ -> [])
+         in
+         let inputs = inputs_get_list body_cpn |> List.map D.decode_ty in
++        let inputs = if is_closure then List.hd inputs ::
++          List.mapi (fun i -> bind_ref (arg_lifetime i)) (List.tl inputs) else inputs in
+         Rocq_writer.rocq_print_big_record_field Args.rocq_writer "inputs" begin fun () ->
+           Rocq_writer.rocq_print_small_list Args.rocq_writer @@ fun () ->
+           inputs |> List.iter @@ fun ty ->
+@@ -5392,10 +5512,9 @@
+           ListAux.partitioni (fun idx _ -> idx < arg_count) local_decls
+         in
+         let* param_tys =
+-          ListAux.try_map
+-            (fun (ty_cpn, ({ loc } : Mir.local_decl)) ->
+-              translate_decoded_ty ty_cpn loc)
+-            (List.combine inputs param_decls)
++          List.combine inputs param_decls |> List.mapi (fun i (ty, (decl : Mir.local_decl)) ->
++            translate_decoded_ty ~concrete_receiver:(is_closure && i = 0) ty decl.loc)
++          |> ListAux.try_map Fun.id
+         in
+         let param_decls =
+           List.map2
+@@ -5421,7 +5540,7 @@
+         in
+         let param_decls = param_decls |> List.map (fun (loc, _, id, ty_info) -> (loc, id, ty_info)) in
+         let contract_cpn = contract_get body_cpn in
+-        let* contract_loc, contract_opt = translate_contract contract_cpn in
++        let* contract_loc, contract_opt = translate_contract ~closure:is_closure contract_cpn in
+         let* is_unsafe = translate_unsafety @@ unsafety_get @@ body_cpn in
+         let* contract_template_opt, contract =
+           if is_unsafe then
+@@ -8284,25 +8403,50 @@
+       | Const _ -> Ast.static_error loc "Closure const generics are unsupported" None)
+       |> List.partition_map Fun.id
+     in
++    let cap_lfts = lifetime_slots capture_lifetime captures in
++    let lifetimes = lifetimes @ cap_lfts in
+     let capture_names = List.mapi (fun i _ -> "Capture" ^ string_of_int i) captures in
+-    let* fields = capture_names |> List.mapi (fun i x -> i, x)
+-      |> ListAux.try_map (fun (i, x) ->
+-        let* ty = translate_param_ty x loc in
+-        Ok Mir.{name = string_of_int i; ty; vis = Public; loc})
+-    in
++    let* fields = List.mapi (fun i ty -> i, ty) captures |> ListAux.try_map (fun (i, (ty : D.ty)) ->
++      let param : D.ty = {kind = Param (List.nth capture_names i)} in
++      let field : D.ty = match ty.kind with
++        | Ref r when erased_ref ty -> {kind = Ref {r with ty = param; region = {id = capture_lifetime i}}}
++        | _ -> param in
++      let* ty = translate_decoded_ty field loc in
++      Ok Mir.{name = string_of_int i; ty; vis = Public; loc}) in
+     let tparams = parent_types @ capture_names in
+     let params = lifetimes @ tparams in
+     let targs = List.map (fun x -> IdentTypeExpr (loc, None, x)) params in
+     let struct_ty = StructTypeExpr (loc, Some name, None, [], targs) in
+     let decl = Struct (loc, name, params,
+       Left ([], List.map translate_to_vf_field_def fields, [], false), []) in
++    let field_own = default_struct_own loc fields "t" "v" in
++    let field_decls, field_own = if cap_lfts = [] then [], field_own else
++      let predicate = name ^ "_fields" in
++      let parameters = [IdentTypeExpr (loc, None, "thread_id_t"), "t"; struct_ty, "v"] in
++      [PredFamilyDecl (loc, predicate, params, 0, List.map fst parameters, None, Inductiveness_Inductive);
++       PredFamilyInstanceDecl (loc, predicate, Verifast0.tparams_with_default_bounds_exprs params, [],
++                               parameters, field_own)],
++      CallExpr (loc, predicate, targs, [], [LitPat (Var (loc, "t")); LitPat (Var (loc, "v"))], Static) in
++    let _, args = closure_inputs body in
++    let own_body =
++      (* The stock FnOnce ABI receives ownership but no independent upvar
++         lifetime tokens. Pack actual fractions for that ABI. An erased
++         higher-ranked argument lifetime can only be supplied by a direct
++         call; an unrestricted callable could be invoked at any such lifetime. *)
++      if lifetime_slots arg_lifetime args <> [] then False loc
++      else if cap_lfts = [] then field_own
++      else List.fold_right (fun lft rest ->
++        let token = CallExpr (loc, "lifetime_token", [], [],
++          [LitPat (Rust_parser.expr_of_lft_param loc lft)], Static) in
++        Sep (loc, CoefAsn (loc, VarPat (loc, "q" ^ String.sub lft 1 (String.length lft - 1)),
++                           token), rest)) lifetimes field_own in
+     let own = TypePredDef (loc, params, struct_ty, "own",
+-      Right (["t"; "v"], None, default_struct_own loc fields "t" "v")) in
++      Right (["t"; "v"], None, own_body)) in
+     let* content = gen_adt_full_borrow_content Mir.Struct name tparams lifetimes
+       [Mir.{loc; name; fields}] loc false in
+     let content_alias = TypePredDef (loc, params, struct_ty, "full_borrow_content",
+       Left (loc, name ^ "_full_borrow_content")) in
+-    Ok [decl; own; content; content_alias]
++    Ok (decl :: field_decls @ [own; content; content_alias])
+ 
+   let translate_vf_mir (extern_specs : string list)
+       (vf_mir_cpn : VfMirRd.VfMir.t) =
+@@ -8318,6 +8462,9 @@
+       let closures = List.filter (fun body -> is_closure body && has_spec body) bodies_cpn in
+       closure_names := List.mapi (fun i body ->
+         BodyRd.def_path_get body, "__VeriFastClosure" ^ string_of_int i) closures;
++      let* bindings = ListAux.try_map read_capture_binding closures in
++      use_site_bindings := List.filter_map Fun.id bindings;
++      enclosing_body := "";
+       let* closure_decls = ListAux.try_map closure_decls closures in
+       let closure_decls = List.flatten closure_decls in
+       Rocq_writer.rocq_print Args.rocq_writer "From VeriFast Require Export VfMir.\n\n";

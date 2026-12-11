@@ -1,0 +1,174 @@
+// A Rust cursor value contains only a pointer and a height. Access permissions
+// are kept in the borrow-specific predicates, so copying the value cannot copy
+// access to a node.
+pred<Borrow, K, V, Type> <btree::node::NodeRef<Borrow, K, V, Type>>.own(t, node) =
+    node.node.as_ptr() as usize != 0;
+
+lem btree::node::NodeRef_own_mono<BorrowType0, BorrowType1, K0, K1, V0, V1, Type0, Type1>()
+    req type_interp::<BorrowType0>() &*& type_interp::<BorrowType1>() &*& type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        type_interp::<K0>() &*& type_interp::<K1>() &*&
+        type_interp::<V0>() &*& type_interp::<V1>() &*&
+        btree::node::NodeRef_own::<BorrowType0, K0, V0, Type0>(?t, ?node) &*&
+        is_subtype_of::<BorrowType0, BorrowType1>() == true &*& is_subtype_of::<K0, K1>() == true &*&
+        is_subtype_of::<V0, V1>() == true &*& is_subtype_of::<Type0, Type1>() == true;
+    ens type_interp::<BorrowType0>() &*& type_interp::<BorrowType1>() &*& type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        type_interp::<K0>() &*& type_interp::<K1>() &*&
+        type_interp::<V0>() &*& type_interp::<V1>() &*&
+        btree::node::NodeRef_own::<BorrowType1, K1, V1, Type1>(t,
+            btree::node::NodeRef::<BorrowType1, K1, V1, Type1> { height: upcast(node.height), node: upcast(node.node) });
+{
+    open btree::node::NodeRef_own::<BorrowType0, K0, V0, Type0>(t, node);
+    close btree::node::NodeRef_own::<BorrowType1, K1, V1, Type1>(t,
+        btree::node::NodeRef::<BorrowType1, K1, V1, Type1> { height: upcast(node.height), node: upcast(node.node) });
+}
+
+lem btree::node::NodeRef_drop<B, K, V, N>()
+    req btree::node::NodeRef_own::<B, K, V, N>(?t, ?node);
+    ens true;
+{
+    open btree::node::NodeRef_own::<B, K, V, N>(t, node);
+}
+
+// The shared cursor permission covers its stored pointer and height.
+pred<BorrowType, K, V, Type> <btree::node::NodeRef<BorrowType, K, V, Type>>.share(k, t, p) =
+    [_]exists(?cursor) &*& [_]points_to_shared(k, p, cursor);
+
+lem btree::node::NodeRef_share_mono<BorrowType, K, V, Type>(k: lifetime_t, shorter: lifetime_t, t: thread_id_t,
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    req type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        lifetime_inclusion(shorter, k) == true &*& [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    ens type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(shorter, t, p);
+{
+    open btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    open exists(?cursor);
+    open points_to_shared(k, p, cursor);
+    frac_borrow_mono(k, shorter, mk_points_to(p, cursor));
+    close points_to_shared(shorter, p, cursor);
+    leak points_to_shared(shorter, p, cursor);
+    close exists(cursor);
+    leak exists(cursor);
+    close btree::node::NodeRef_share::<BorrowType, K, V, Type>(shorter, t, p);
+    leak btree::node::NodeRef_share::<BorrowType, K, V, Type>(shorter, t, p);
+}
+
+lem btree::node::NodeRef_share_full<BorrowType, K, V, Type>(k: lifetime_t, t: thread_id_t,
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    req type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& ref_origin(p) == p &*&
+        full_borrow(k, btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p));
+    ens type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+{
+    let content = btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p);
+    open_full_borrow_strong_m_(k, content);
+    open btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p)();
+    close_points_to(p);
+    assert *p |-> ?cursor;
+    {
+        pred restore() = btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
+        close restore();
+        close mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+        produce_lem_ptr_chunk restore_full_borrow_(restore, mk_points_to(p, cursor), content)() {
+            open restore();
+            open mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+            open_points_to(p);
+            close btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(p, cursor));
+    close points_to_shared(k, p, cursor);
+    leak points_to_shared(k, p, cursor);
+    close exists(cursor);
+    leak exists(cursor);
+    close btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    leak btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+}
+
+lem btree::node::init_ref_NodeRef<BorrowType, K, V, Type>(tag: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    req type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(Nlft) &*& ref_init_perm(tag, ?origin) &*&
+        [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(?k, ?t, origin) &*& [?q]lifetime_token(k);
+    ens type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]frac_borrow(k, ref_initialized_(tag)) &*&
+        [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, tag);
+{
+    open btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, origin);
+    open exists(?cursor);
+    open points_to_shared(k, origin, cursor);
+    open_frac_borrow_strong__m(k, mk_points_to(origin, cursor), q);
+    open [?f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(origin, cursor)();
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close [f/2]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag, cursor)();
+    close scaledp(f/2, mk_points_to(tag, cursor))();
+    close sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor)))();
+    {
+        pred restore() = ref_readonly_end_token(tag, origin, f/2) &*& [f/2](*origin |-> cursor);
+        close restore();
+        produce_lem_ptr_chunk restore_frac_borrow(restore,
+            sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor))), f, mk_points_to(origin, cursor))() {
+            open restore();
+            open sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor)))();
+            open ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+            open scaledp(f/2, mk_points_to(tag, cursor))();
+            open [f/2]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag, cursor)();
+            end_ref_readonly(tag);
+            close [f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(origin, cursor)();
+        } {
+            close_frac_borrow_strong__m();
+        }
+    }
+    full_borrow_into_frac_m(k, sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor))));
+    frac_borrow_split(k, ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor)));
+    frac_borrow_implies_scaled(k, f/2, mk_points_to(tag, cursor));
+    close points_to_shared(k, tag, cursor);
+    leak points_to_shared(k, tag, cursor);
+    close exists(cursor);
+    leak exists(cursor);
+    close btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, tag);
+    leak btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, tag);
+}
+
+pred cursor_read_ticket<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>, k: lifetime_t, q: real, f: real,
+    cursor: btree::node::NodeRef<BorrowType, K, V, Type>) =
+    [f]btree::node::struct_NodeRef_padding(p) &*& close_frac_borrow_token(f, mk_points_to(p, cursor), q, k);
+
+lem open_cursor_read<BorrowType, K, V, Type>(k: lifetime_t, t: thread_id_t,
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    nonghost_callers_only
+    req [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p) &*& [?q]lifetime_token(k);
+    ens [?f]((*p).node |-> ?node) &*& [f]((*p).height |-> ?height) &*&
+        cursor_read_ticket(p, k, q, f, btree::node::NodeRef::<BorrowType, K, V, Type> { node: node, height: height });
+{
+    open btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    open exists(?cursor);
+    open points_to_shared(k, p, cursor);
+    let f = open_frac_borrow(k, mk_points_to(p, cursor), q);
+    open [f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+    open_points_to(p);
+    close cursor_read_ticket(p, k, q, f, cursor);
+}
+
+lem close_cursor_read<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    nonghost_callers_only
+    req cursor_read_ticket(p, ?k, ?q, ?f, ?cursor) &*&
+        [f]((*p).node |-> cursor.node) &*& [f]((*p).height |-> cursor.height);
+    ens [q]lifetime_token(k);
+{
+    open cursor_read_ticket(p, k, q, f, cursor);
+    close_points_to(p, f);
+    close [f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+    close_frac_borrow(f, mk_points_to(p, cursor));
+}
+
+// Function application infers the marker of a cursor returned with an elided lifetime.
+lem own_nonnull_cursor<BorrowType, K, V, Type>(t: thread_id_t, cursor: btree::node::NodeRef<BorrowType, K, V, Type>)
+    req cursor.node.as_ptr() as usize != 0;
+    ens btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
+{
+    close btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
+}

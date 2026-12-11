@@ -1,0 +1,19 @@
+/*@
+lem close_tuple_1_own<T>(t: thread_id_t, x: T);
+    req <T>.own(t, x);
+    ens <(T,)>.own(t, std_tuple_1_::<T> {0: x});
+
+lem open_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
+    req <(T, U)>.own(t, std_tuple_2_::<T, U> {0: x, 1: y});
+    ens <T>.own(t, x) &*& <U>.own(t, y);
+
+lem close_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
+    req <T>.own(t, x) &*& <U>.own(t, y);
+    ens <(T, U)>.own(t, std_tuple_2_::<T, U> {0: x, 1: y});
+@*/
+
+/*@
+lem open_u32_own(t: thread_id_t, value: u32);
+    req <u32>.own(t, value);
+    ens true;
+@*/

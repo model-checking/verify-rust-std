@@ -1,0 +1,6 @@
+/*@
+pred_ctor vf_nonnull_read<T>(p: *NonNull<T>)(;) =
+    *p |-> ?value &*& ref_initialized(p);
+pred_ctor NonNull_share<T>()(k: lifetime_t, t: thread_id_t, p: *NonNull<T>) =
+    frac_borrow(k, vf_nonnull_read(p));
+@*/

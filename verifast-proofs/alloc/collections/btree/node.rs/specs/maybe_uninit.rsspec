@@ -1,0 +1,13 @@
+impl<T> MaybeUninit<T> {
+    unsafe fn assume_init_drop<'a>(self: &'a mut MaybeUninit<T>);
+    //@ req thread_token(?t) &*& *self |-> ?m &*& m.inner() == some(?value) &*& <T>.own(t, value);
+    //@ ens thread_token(t) &*& *self |-> MaybeUninit::uninit();
+    //@ on_unwind_ens thread_token(t) &*& *self |-> MaybeUninit::uninit();
+}
+
+impl<T> MaybeUninit<T> {
+    fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *T;
+    //@ req true;
+    //@ ens result == self as *T;
+    //@ on_unwind_ens false;
+}

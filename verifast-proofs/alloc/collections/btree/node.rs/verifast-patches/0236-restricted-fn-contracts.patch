@@ -1,0 +1,104 @@
+diff --git a/src/frontend/verifast0.ml b/src/frontend/verifast0.ml
+index 3f2ac0e..98a13ab 100644
+--- a/src/frontend/verifast0.ml
++++ b/src/frontend/verifast0.ml
+@@ -333,6 +333,7 @@ type _ vfparam =
+ | Vfparam_extern_specs: string list vfparam
+ | Vfparam_rust_spec_dir: string option vfparam
+ | Vfparam_rust_local_drop: bool vfparam
++| Vfparam_rust_restricted_contracts: bool vfparam
+ | Vfparam_externs: string list vfparam
+ | Vfparam_skip_specless_fns: bool vfparam (* Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust. *)
+ | Vfparam_ignore_ref_creation: bool vfparam
+@@ -358,6 +359,7 @@ let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0
+   | Vfparam_extern_specs, Vfparam_extern_specs -> Some a0
+   | Vfparam_rust_spec_dir, Vfparam_rust_spec_dir -> Some a0
+   | Vfparam_rust_local_drop, Vfparam_rust_local_drop -> Some a0
++  | Vfparam_rust_restricted_contracts, Vfparam_rust_restricted_contracts -> Some a0
+   | Vfparam_externs, Vfparam_externs -> Some a0
+   | Vfparam_skip_specless_fns, Vfparam_skip_specless_fns -> Some a0
+   | Vfparam_ignore_ref_creation, Vfparam_ignore_ref_creation -> Some a0
+@@ -392,6 +394,7 @@ let vfparam_info_of: type a. a vfparam -> a vfparam_info = function
+ | Vfparam_extern_specs -> string_list_param
+ | Vfparam_rust_spec_dir -> path_opt_param
+ | Vfparam_rust_local_drop -> BoolParam
++| Vfparam_rust_restricted_contracts -> BoolParam
+ | Vfparam_externs -> string_list_param
+ | Vfparam_skip_specless_fns -> BoolParam
+ | Vfparam_ignore_ref_creation -> BoolParam
+@@ -426,6 +429,7 @@ let vfparams = [
+   "extern_spec", (Vfparam Vfparam_extern_specs, "Format: `foo=path/to/foo.rsspec`. Adds external crate `foo` to the Rust prelude");
+   "rust_spec_dir", (Vfparam Vfparam_rust_spec_dir, "Rust specification directory containing prelude.rsspec and std/lib.rsspec");
+   "rust_local_drop", (Vfparam Vfparam_rust_local_drop, "Use verified local Drop contracts for MIR drops with trivial field cleanup");
++  "rust_restricted_contracts", (Vfparam Vfparam_rust_restricted_contracts, "Verify restricted-visibility Rust functions with explicit custom contracts without requiring a public safety_proof unless one is provided");
+   "extern", (Vfparam Vfparam_externs, "`-extern path/to/externCrate` is equivalent to `-rustc_arg --extern -rustc_arg externCrate=path/to/externCrate/target/debug/libexternCrate.rlib -rustc_arg -L -rustc_arg dependency=path/to/externCrate/target/debug/deps -extern_spec externCrate=path/to/externCrate/spec/lib.rsspec`");
+   "target", (Vfparam Vfparam_data_model, "Target platform of the program being verified. Determines the size of pointer and integer types. Supported targets: " ^ String.concat ", " (List.map fst data_models));
+   "skip_specless_fns", (Vfparam Vfparam_skip_specless_fns, "Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust.");
+diff --git a/src/rust_frontend/rust_fe.ml b/src/rust_frontend/rust_fe.ml
+index 6815b36..528e27e 100644
+--- a/src/rust_frontend/rust_fe.ml
++++ b/src/rust_frontend/rust_fe.ml
+@@ -7,6 +7,7 @@ module type RUST_FE_ARGS = sig
+   val skip_specless_fns : bool
+   val rust_spec_dir : string option
+   val rust_local_drop : bool
++  val rust_restricted_contracts : bool
+   val allow_ignore_ref_creation : bool
+   val ignore_ref_creation : bool
+   val ignore_unwind_paths : bool
+diff --git a/src/rust_frontend/rust_fe.mli b/src/rust_frontend/rust_fe.mli
+index 4b31e22..e654e08 100644
+--- a/src/rust_frontend/rust_fe.mli
++++ b/src/rust_frontend/rust_fe.mli
+@@ -8,6 +8,7 @@ module type RUST_FE_ARGS =
+     val skip_specless_fns : bool
+     val rust_spec_dir : string option
+     val rust_local_drop : bool
++    val rust_restricted_contracts : bool
+     val allow_ignore_ref_creation : bool
+     val ignore_ref_creation : bool
+     val ignore_unwind_paths : bool
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index cb1b12c..032f231 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -332,6 +332,7 @@ module type VF_MIR_TRANSLATOR_ARGS = sig
+   val skip_specless_fns : bool
+   val rust_spec_dir : string option
+   val rust_local_drop : bool
++  val rust_restricted_contracts : bool
+   val allow_ignore_ref_creation : bool
+   val ignore_ref_creation : bool
+   val ignore_unwind_paths : bool
+@@ -5542,6 +5543,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         let contract_cpn = contract_get body_cpn in
+         let* contract_loc, contract_opt = translate_contract ~closure:is_closure contract_cpn in
+         let* is_unsafe = translate_unsafety @@ unsafety_get @@ body_cpn in
++        let is_restricted = D.decode_visibility (visibility_get body_cpn) = D.Restricted in
+         let* contract_template_opt, contract =
+           if is_unsafe then
+             let* contract =
+@@ -5597,6 +5599,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             in
+             match contract_opt with
+             | None -> Ok (None, (contract_template, false))
++            | Some (((_, (_, None), _, _), _) as contract)
++              when TranslatorArgs.rust_restricted_contracts
++                   && is_restricted
++                   && not (is_drop_fn_get body_cpn) ->
++                Ok (None, contract)
+             | Some contract -> Ok (Some contract_template, contract)
+         in
+         let span_cpn = span_get body_cpn in
+diff --git a/src/verifast.ml b/src/verifast.ml
+index 7cc1337..8e4241e 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -4364,6 +4364,7 @@ Qed.
+             let skip_specless_fns = Vfbindings.get Vfparam_skip_specless_fns vfbindings
+             let rust_spec_dir = Vfbindings.get Vfparam_rust_spec_dir vfbindings
+             let rust_local_drop = Vfbindings.get Vfparam_rust_local_drop vfbindings
++            let rust_restricted_contracts = Vfbindings.get Vfparam_rust_restricted_contracts vfbindings
+             let allow_ignore_ref_creation = allow_ignore_ref_creation
+             let ignore_ref_creation = Vfbindings.get Vfparam_ignore_ref_creation vfbindings
+             let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings

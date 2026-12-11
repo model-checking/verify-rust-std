@@ -1,0 +1,100 @@
+--- a/std/lib.rsspec
++++ b/std/lib.rsspec
+@@ -295,6 +295,7 @@
+ }
+ 
+ mod intrinsics {
++    include!{"../intrinsics.rsspec"}
+ 
+     fn ub_checks() -> bool;
+     //@ req true;
+@@ -427,6 +428,7 @@
+     //@ on_unwind_ens false;
+     
+     struct MaybeUninit<T>;
++    include!{"../maybe_uninit.rsspec"}
+     
+     /*@
+     
+@@ -542,43 +544,9 @@
+ }
+ 
+ mod ptr {
++    include!{"../ptr.rsspec"}
+ 
+-    unsafe fn copy<T>(src: *mut T, dst: *mut T, count: usize);
+-    /*@
+-    req exists::<option<isize>>(?offset_opt) &*&
+-        match offset_opt {
+-            none => // No overlap
+-                [?f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-> _ &*&
+-                ens [f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs,
+-            some(offset) =>
+-                dst == src + offset &*&
+-                if offset == 0 {
+-                    // The docs require write access even in this case
+-                    (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*&
+-                    ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
+-                } else if offset > 0 {
+-                    // TODO: Require only read access for the part of `src` that does not overlap with `dst`
+-                    (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& ((src + count) as *u8)[..offset * std::mem::size_of::<T>()] |-> _ &*&
+-                    ens (src as *u8)[..offset * std::mem::size_of::<T>()] |-?-> take(offset * std::mem::size_of::<T>(), bs) &*&
+-                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
+-                } else {
+-                    // TODO: Require only read access for the part of `src` that does not overlap with `dst`
+-                    (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..-offset * std::mem::size_of::<T>()] |-> _ &*&
+-                    ens ((dst + count) as *u8)[..-offset * std::mem::size_of::<T>()] |-?-> drop((count + offset) * std::mem::size_of::<T>(), bs) &*&
+-                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
+-                }
+-        };
+-    @*/
+-    //@ ens true;
+-    //@ on_unwind_ens false;
+-    //@ terminates;
+-
+-    unsafe fn copy_nonoverlapping<T>(src: *mut T, dst: *mut T, count: usize);
+-    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;
+-    //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
+-    //@ on_unwind_ens false;
+-    //@ terminates;
+-    
++    include!{"../ptr_copy.rsspec"}
+     unsafe fn write_bytes<T>(dst: *mut T, val: u8, count: usize);
+     //@ req dst[..count] |-> _ &*& (dst as usize % std::mem::align_of::<T>()) == 0;
+     //@ ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-> repeat(nat_of_int(count * std::mem::size_of::<T>()), val);
+@@ -600,6 +568,7 @@
+     //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
+ 
+     struct NonNull<T>;
++    include!{"../nonnull_share.rsspec"}
+     
+     /*@
+     
+@@ -1453,6 +1422,7 @@
+         fn as_mut_ptr<'a>(self: &'a mut Box<T, A>) -> *mut T;
+         //@ req Box_minus_contents_in(?f, ?t, ?fs, self, ?alloc_id, ?contents_ptr);
+         //@ ens Box_minus_contents_in(f, t, fs, self, alloc_id, contents_ptr) &*& result == contents_ptr;
++        //@ on_unwind_ens false;
+         
+     }
+     
+@@ -1565,10 +1535,7 @@
+         //@ ens result == v;
+         //@ on_unwind_ens false;
+         
+-        fn ok_or<E>(self: Option<T>, err: E) -> std::result::Result<T, E>;
+-        //@ req true;
+-        //@ ens result == match self { Option::None => std::result::Result::Err(err), Option::Some(v) => std::result::Result::Ok(v) };
+-        //@ on_unwind_ens false;
++        include!{"../option.rsspec"}
+         
+         fn unwrap(self: Option<T>) -> T;
+         //@ req true;
+@@ -2079,3 +2046,7 @@
+     }
+     
+ }
++
++include!{"../slice_borrows.rsspec"}
++include!{"../std_helpers.rsspec"}
++include!{"../allocator.rsspec"}

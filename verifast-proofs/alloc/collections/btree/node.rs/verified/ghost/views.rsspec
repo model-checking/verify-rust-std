@@ -1,0 +1,145 @@
+// Allocation ownership is uniform in the height of a subtree. An internal
+// link uses the same allocator id and reduces the height by exactly one.
+pred node_tree<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    if height == 0 {
+        std::alloc::node_allocation(id, p, ?leaf) &*& leaf.len <= node_capacity()
+    } else {
+        std::alloc::node_allocation(id, p as *btree::node::InternalNode<K, V>, ?internal) &*&
+        internal.data.len <= node_capacity() &*&
+        child_trees(id, height - 1, take(internal.data.len + 1, Array_elems(internal.edges)))
+    };
+
+pred child_trees<K, V>(id: std::alloc::alloc_id_t, height: usize,
+    children: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>) =
+    match children {
+        nil => true,
+        cons(edge, rest) => edge.inner() == some(?child) &*&
+            node_tree(id, child.as_ptr(), height) &*& child_trees(id, height, rest)
+    };
+
+pred_ctor tree_borrow_content<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize)() =
+    node_tree(id, p, height);
+
+pred owned_node<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    node_tree(id, p, height);
+
+pred mut_node<K, V>(k: lifetime_t, id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    full_borrow(k, tree_borrow_content(id, p, height));
+
+pred dormant_node<K, V>(active: lifetime_t, lender: lifetime_t, id: std::alloc::alloc_id_t,
+    p: *btree::node::LeafNode<K, V>, height: usize) =
+    end_reborrow_token(active, lender, tree_borrow_content(id, p, height));
+
+// A dying node still owns its allocation. The edge contents may be dangling
+// pointers, so this predicate does not grant access to their allocations.
+pred dying_node<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    if height == 0 {
+        std::alloc::node_allocation(id, p, ?leaf) &*& leaf.len <= node_capacity()
+    } else {
+        std::alloc::node_allocation(id, p as *btree::node::InternalNode<K, V>, ?internal) &*&
+        internal.data.len <= node_capacity()
+    };
+
+pred shared_node_header<K, V>(k: lifetime_t, p: *btree::node::LeafNode<K, V>, len: u16) =
+    [_]points_to_shared(k, &(*p).len, len) &*& len <= node_capacity();
+
+pred shared_node_slots<T>(k: lifetime_t, t: thread_id_t, base: *T, len: usize, slots: list<usize>) =
+    match slots {
+        nil => true,
+        cons(index, rest) => 0 <= index &*& index < len &*&
+            [_](<T>.share)(k, t, base + index) &*& [_]shared_node_slots(k, t, base, len, rest)
+    };
+
+pred immut_node<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>,
+    len: u16, slots: list<usize>) =
+    [_]shared_node_header(k, p, len) &*&
+    [_]shared_node_slots(k, t, ref_origin(&(*p).keys as *K), len, slots) &*&
+    [_]shared_node_slots(k, t, ref_origin(&(*p).vals as *V), len, slots);
+
+// Only a full leaf view can export an array_share of either initialized
+// prefix. Header-only traversal can use an immut_node with an empty slot set.
+pred full_leaf_share<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>, len: u16) =
+    [_]shared_node_header(k, p, len) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+    [_]array_share(k, t, ref_origin(&(*p).keys as *K), len) &*&
+    [_]array_share(k, t, ref_origin(&(*p).vals as *V), len);
+
+pred_ctor val_slot_content<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, index: usize, id: i32)() =
+    logical_slot::<V>(t, p as pointer, index, false, id, _);
+
+pred valmut_node<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>,
+    len: u16, key_slots: list<usize>) =
+    [_]shared_node_header(k, p, len) &*& [_]shared_node_slots(k, t, ref_origin(&(*p).keys as *K), len, key_slots);
+
+pred valmut_slot<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>, index: usize, id: i32) =
+    full_borrow(k, val_slot_content(t, p, index, id));
+
+lem inherit_shared_slots<T>(slots: list<usize>, parent: lifetime_t, child: lifetime_t, t: thread_id_t,
+    base: *T, len: usize)
+    req type_interp::<T>() &*& lifetime_inclusion(child, parent) == true &*&
+        [_]shared_node_slots(parent, t, base, len, slots);
+    ens type_interp::<T>() &*& [_]shared_node_slots(child, t, base, len, slots);
+{
+    match slots {
+        nil => {
+            open shared_node_slots(parent, t, base, len, slots);
+            close shared_node_slots(child, t, base, len, slots);
+            leak shared_node_slots(child, t, base, len, slots);
+        }
+        cons(index, rest) => {
+            open shared_node_slots(parent, t, base, len, slots);
+            share_mono::<T>(parent, child, t, base + index);
+            inherit_shared_slots(rest, parent, child, t, base, len);
+            close shared_node_slots(child, t, base, len, slots);
+            leak shared_node_slots(child, t, base, len, slots);
+        }
+    }
+}
+
+lem inherit_immut_node<K, V>(parent: lifetime_t, child: lifetime_t, t: thread_id_t,
+    p: *btree::node::LeafNode<K, V>, len: u16, slots: list<usize>)
+    req type_interp::<K>() &*& type_interp::<V>() &*& lifetime_inclusion(child, parent) == true &*&
+        [_]immut_node(parent, t, p, len, slots);
+    ens type_interp::<K>() &*& type_interp::<V>() &*& [_]immut_node(child, t, p, len, slots);
+{
+    open immut_node(parent, t, p, len, slots);
+    open shared_node_header(parent, p, len);
+    open points_to_shared(parent, &(*p).len, len);
+    frac_borrow_mono(parent, child, mk_points_to(&(*p).len, len));
+    close points_to_shared(child, &(*p).len, len);
+    leak points_to_shared(child, &(*p).len, len);
+    close shared_node_header(child, p, len);
+    leak shared_node_header(child, p, len);
+    inherit_shared_slots(slots, parent, child, t, ref_origin(&(*p).keys as *K), len);
+    inherit_shared_slots(slots, parent, child, t, ref_origin(&(*p).vals as *V), len);
+    close immut_node(child, t, p, len, slots);
+    leak immut_node(child, t, p, len, slots);
+}
+
+// The shorter lifetime receives exactly the permissions supplied by the
+// lender. A caller that only holds the header passes an empty slot list.
+inductive reborrow_scope = reborrow_scope(lifetime_t, lifetime_t, u16, list<usize>);
+
+pred reborrow_source<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, scope: reborrow_scope) =
+    match scope {
+        reborrow_scope(parent, child, len, slots) => lifetime_inclusion(child, parent) == true &*&
+            type_interp::<K>() &*& type_interp::<V>() &*& [_]immut_node(parent, t, p, len, slots)
+    };
+
+pred reborrow_target<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, scope: reborrow_scope) =
+    match scope {
+        reborrow_scope(parent, child, len, slots) => type_interp::<K>() &*& type_interp::<V>() &*&
+            [_]immut_node(child, t, p, len, slots)
+    };
+
+lem reborrow_immut_view<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, scope: reborrow_scope)
+    req reborrow_source(t, p, scope);
+    ens reborrow_target(t, p, scope);
+{
+    open reborrow_source(t, p, scope);
+    match scope {
+        reborrow_scope(parent, child, len, slots) => {
+            inherit_immut_node(parent, child, t, p, len, slots);
+        }
+    }
+    close reborrow_target(t, p, scope);
+}

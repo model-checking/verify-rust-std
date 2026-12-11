@@ -1,0 +1,45 @@
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 8767772..90fa7a3 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -2172,6 +2172,20 @@ use rustc_span::RemapPathScopeComponents;
+             Self::encode_statement_kind(tcx, enc_ctx, statement.source_info.span, &statement.kind, kind_cpn);
+         }
+ 
++        fn map_external_macro_span(tcx: TyCtxt<'tcx>, span: rustc_span::Span) -> rustc_span::Span {
++            if span.from_expansion() && !span.is_dummy() {
++                let lo = tcx.sess.source_map().lookup_char_pos(span.lo());
++                let is_external = match &lo.file.name {
++                    rustc_span::FileName::Real(real) => real.local_path().is_none(),
++                    _ => true,
++                };
++                if is_external {
++                    return span.source_callsite();
++                }
++            }
++            span
++        }
++
+         fn encode_source_info(
+             tcx: TyCtxt<'tcx>,
+             src_info: &mir::SourceInfo,
+@@ -2179,7 +2193,8 @@ use rustc_span::RemapPathScopeComponents;
+         ) {
+             //debug!("Encoding SourceInfo {:?}", src_info);
+             let span_cpn = src_info_cpn.reborrow().init_span();
+-            Self::encode_span_data(tcx, &src_info.span.data(), span_cpn);
++            let span = Self::map_external_macro_span(tcx, src_info.span);
++            Self::encode_span_data(tcx, &span.data(), span_cpn);
+         }
+ 
+         fn encode_statement_kind(
+@@ -2698,7 +2713,8 @@ use rustc_span::RemapPathScopeComponents;
+             Self::encode_unwind_action(unwind, fn_call_data_cpn.reborrow().init_unwind_action());
+ 
+             let call_span_data_cpn = fn_call_data_cpn.reborrow().init_call_span();
+-            Self::encode_span_data(tcx, &fn_span.data(), call_span_data_cpn);
++            let call_span = Self::map_external_macro_span(tcx, *fn_span);
++            Self::encode_span_data(tcx, &call_span.data(), call_span_data_cpn);
+ 
+             if let Some(func_span) = func_span_opt {
+                 let func_span_hi = func_span.hi();

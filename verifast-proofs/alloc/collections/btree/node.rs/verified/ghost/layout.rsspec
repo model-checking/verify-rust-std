@@ -1,0 +1,66 @@
+
+fix node_capacity() -> usize { 11 }
+
+// An empty node has no live payloads. The MaybeUninit storage may retain bytes
+// from an earlier value, in particular after a move leaves an inactive tail.
+fix empty_leaf<K, V>(leaf: btree::node::LeafNode<K, V>) -> bool {
+    leaf.len == 0 && leaf.parent == std::option::Option::None
+}
+
+fix empty_internal<K, V>(internal: btree::node::InternalNode<K, V>) -> bool {
+    empty_leaf(internal.data)
+}
+
+// Parent access and length access can be framed independently of both arrays.
+pred node_length<K, V>(p: *btree::node::LeafNode<K, V>; len: u16) =
+    (*p).len |-> len &*& len <= node_capacity();
+
+pred node_parent<K, V>(p: *btree::node::LeafNode<K, V>;
+    parent: std::option::Option<std::ptr::NonNull<btree::node::InternalNode<K, V>>>,
+    idx: std::mem::MaybeUninit<u16>) =
+    (*p).parent |-> parent &*& (*p).parent_idx |-> idx &*&
+    if parent == std::option::Option::None {
+        true
+    } else {
+        match idx.inner() {
+            none => false,
+            some(i) => i <= node_capacity()
+        }
+    };
+
+// Only the active prefix has payload permissions. The physical tail is kept
+// as MaybeUninit storage and can hold the stale bytes left by a move.
+pred node_payload<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, len: usize,
+    key_ids: list<i32>, val_ids: list<i32>, keys: list<K>, vals: list<V>) =
+    (*p).keys |-> ?key_storage &*& (*p).vals |-> ?val_storage &*&
+    len <= node_capacity() &*& length(key_ids) == len &*& length(val_ids) == len &*&
+    length(keys) == len &*& length(vals) == len &*&
+    take(len, Array_elems(key_storage)) == map(std::mem::MaybeUninit::new, keys) &*&
+    take(len, Array_elems(val_storage)) == map(std::mem::MaybeUninit::new, vals) &*&
+    slot_permissions(t, p as pointer, 0, true, key_ids, keys) &*&
+    slot_permissions(t, p as pointer, 0, false, val_ids, vals);
+
+// A move can shorten this prefix before a write to the recorded len field.
+// Callers may project a child only from the active prefix.
+pred internal_edges<K, V>(p: *btree::node::InternalNode<K, V>, active: usize,
+    children: list<std::ptr::NonNull<btree::node::LeafNode<K, V>>>;) =
+    (*p).edges |-> ?edge_storage &*& active <= node_capacity() + 1 &*&
+    length(children) == active &*&
+    take(active, Array_elems(edge_storage)) == map(std::mem::MaybeUninit::new, children);
+
+pred relink_edges<K, V>(p: *btree::node::InternalNode<K, V>, recorded_len: u16, active: usize,
+    children: list<std::ptr::NonNull<btree::node::LeafNode<K, V>>>) =
+    node_length(&(*p).data, recorded_len) &*&
+    internal_edges(p, active, children) &*& active <= recorded_len + 1;
+
+// Use this check for each index yielded by a relink iterator. During a merge
+// the edge move leaves a shorter active prefix before len is decremented.
+lem relink_yield_in_bounds<K, V>(p: *btree::node::InternalNode<K, V>, index: usize)
+    req relink_edges(p, ?recorded_len, ?active, ?children) &*& 0 <= index &*& index < active;
+    ens relink_edges(p, recorded_len, active, children) &*& index <= recorded_len &*& index < length(children);
+{
+    open relink_edges(p, recorded_len, active, children);
+    open internal_edges(p, active, children);
+    close internal_edges(p, active, children);
+    close relink_edges(p, recorded_len, active, children);
+}

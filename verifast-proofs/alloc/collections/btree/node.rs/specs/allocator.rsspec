@@ -1,0 +1,65 @@
+mod alloc {
+    /*@
+    // Allocation identity remains attached to the storage after an allocator
+    // value is moved. Access requires a live witness for the same identity.
+    pred node_allocation<T>(id: alloc_id_t, p: *T; value: T) =
+        alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+        points_to_at_lft(id.lft, p, value);
+
+    lem open_node_allocation<A, T>(allocator: A, p: *T)
+        req Allocator::<A>(?t, allocator, ?id) &*& node_allocation(id, p, ?value) &*&
+            [?q]lifetime_token(id.lft);
+        ens Allocator::<A>(t, allocator, id) &*& alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+            *p |-> value &*& close_points_to_at_lft_token(1, id.lft, p, q);
+    {
+        open node_allocation(id, p, value);
+        open_points_to_at_lft(p, q);
+    }
+
+    lem close_node_allocation<A, T>(allocator: A, p: *T)
+        req Allocator::<A>(?t, allocator, ?id) &*& alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+            *p |-> ?value &*& close_points_to_at_lft_token(1, id.lft, p, ?q);
+        ens Allocator::<A>(t, allocator, id) &*& node_allocation(id, p, value) &*&
+            [q]lifetime_token(id.lft);
+    {
+        close_points_to_at_lft(p);
+        close node_allocation(id, p, value);
+    }
+
+    lem open_shared_node_allocation<A, T>(k: lifetime_t, allocator: *A, p: *T)
+        nonghost_callers_only
+        req [_]Allocator_share(k, ?t, allocator, ?id) &*&
+            lifetime_inclusion(k, id.lft) == true &*& [?q]lifetime_token(k) &*&
+            node_allocation(id, p, ?value);
+        ens [_]Allocator_share(k, t, allocator, id) &*&
+            alloc_block_in(id, p as *u8, Layout::new::<T>()) &*& *p |-> value &*&
+            close_points_to_at_lft_token(1, id.lft, p, ?qa) &*& close_lifetime_trade_token(qa, id.lft, q, k);
+    {
+        let qa = lifetime_token_trade(k, q, id.lft);
+        open node_allocation(id, p, value);
+        open_points_to_at_lft(p, qa);
+    }
+
+    lem close_shared_node_allocation<T>(p: *T)
+        nonghost_callers_only
+        req alloc_block_in(?id, p as *u8, Layout::new::<T>()) &*& *p |-> ?value &*&
+            close_points_to_at_lft_token(1, id.lft, p, ?qa) &*& close_lifetime_trade_token(qa, id.lft, ?q, ?k);
+        ens node_allocation(id, p, value) &*& [q]lifetime_token(k);
+    {
+        close_points_to_at_lft(p);
+        lifetime_token_trade_back(qa, id.lft);
+        close node_allocation(id, p, value);
+    }
+
+    lem prepare_node_deallocation<'a, A, T>(allocator: &'a A, p: *T)
+        req Allocator(?t, allocator, ?id) &*& node_allocation(id, p, _) &*& [?q]lifetime_token(id.lft);
+        ens Allocator(t, allocator, id) &*& [q]lifetime_token(id.lft) &*&
+            alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+            array_at_lft_(id.lft, p as *u8, Layout::new::<T>().size(), _);
+    {
+        open node_allocation(id, p, _);
+        open points_to_at_lft::<T>(id.lft, p, _);
+        to_u8s__at_lft(p);
+    }
+    @*/
+}
