@@ -123,7 +123,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit `f99fe0003120b24fdccff8b1229bf617bf5afd68`, which is `204888d5` plus one commit (the trusted specifications for `IndexMut` on `[u64; 20]` and `[u8; 3]` and for `u8::carrying_mul`), of
-  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from
+  https://github.com/tonygair/verifast (branch `integration/ch28-specs-2026-12-11`), which has the history and the tests. Nothing is downloaded from
   there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
