@@ -4,8 +4,19 @@
 prepared (P1 below). `verified/sync/atomic.rs` is the same file with VeriFast annotations. The refinement
 checker shows that `verified/` refines `original/`.
 
-Run: `bash verify.sh` (on x86_64, `VFTARGET=aarch64-unknown-linux-gnu bash verify.sh`, so that the 128-bit
-`from_ptr` methods are compiled).
+## Run
+
+**This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To
+build it and check everything, on Linux (x86_64) or macOS (arm64), in this folder:
+
+```
+bash build-verifast.sh ~/vf-ch7 && PATH=~/vf-ch7/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+```
+
+`VFTARGET` makes sure that the 128-bit `from_ptr` methods are compiled. `.github/workflows/verifast-challenge-7.yml`
+runs the same two scripts. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
+Expected: 0 errors, 686 statements verified, no refinement errors. `verify.sh` checks the code with debug assertions
+on. With `-C debug-assertions=off` added, both tools pass as well (686 statements); CI does not run that.
 
 ## What is proved
 
@@ -28,7 +39,9 @@ Run: `bash verify.sh` (on x86_64, `VFTARGET=aarch64-unknown-linux-gnu bash verif
   too, because an atomic load from read-only memory can be undefined behaviour.
 - **Part 3:** the contracts of the intrinsics they call (A1-A5 below).
 - 29 functions of `atomic.rs`: 14 `from_ptr` methods and 15 helpers. VeriFast also checks 70 lemmas (proof steps,
-  most of them generated). 645 statements, 0 errors. Refinement checker clean.
+  most of them generated; counted on an earlier VeriFast version). 686 statements, 0 errors. Refinement checker
+  clean. `verify.sh` fails unless exactly 686 statements are verified, because a function that loses its contract is
+  skipped without a message.
 
 ## Trust list
 
@@ -39,7 +52,9 @@ Run: `bash verify.sh` (on x86_64, `VFTARGET=aarch64-unknown-linux-gnu bash verif
     Relaxed, Acquire or SeqCst.
   - A3 `atomic_xchg`: needs the full fraction and `inv(val)`; returns `v` with `inv(v)`; any ordering.
   - A4 `atomic_xadd/xsub/and/nand/or/xor/max/min/umax/umin`: need the full fraction on a slot whose
-    invariant is `atomic_inv_true` (every value valid: integers, raw pointers); any ordering.
+    invariant is `atomic_inv_true` (every value valid: integers, raw pointers); any ordering. In this VeriFast,
+    `atomic_and`, `atomic_or` and `atomic_xor` also accept a slot with another invariant if a fact
+    `is_atomic_op_keeps` shows that the operation keeps it; this proof does not use that.
   - A5 `atomic_cxchg/cxchgweak`: need the full fraction and `inv(new)`; return the old value with
     `inv(old)`; the failure ordering is not Release or AcqRel.
   Each precondition is at least std's documented one; postconditions claim nothing beyond the model.
@@ -59,7 +74,30 @@ Run: `bash verify.sh` (on x86_64, `VFTARGET=aarch64-unknown-linux-gnu bash verif
   because they clash with `core`'s items when the file is compiled as its own crate. `verify.sh` checks that
   nothing else differs from `library/`.
 
-## Dependencies
+## The changed VeriFast
 
-This needs a VeriFast with changes that are not yet released (see the PR description). It is therefore not
-yet called from `check-verifast-proofs.sh`.
+Release 26.10 cannot check this file. The patch adds what is missing, and repairs soundness bugs that we found on the
+way. It has not been reviewed by VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073.
+**Whoever accepts this proof also relies on the patch.**
+
+| Part of VeriFast | Lines added | What changes |
+|---|---|---|
+| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types. This proof uses A1-A5 and the basic rules; many of the others are for other proofs |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3354 | Const generic arguments, associated types, contracts on trait methods, loops, references into enum variants |
+| `src/refinement_checker` | 2234 | Compares more than 26.10 does, among it functions with const generic parameters |
+| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+
+- **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the
+  version that has had the most testing over the shortest one.
+- **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies
+  the patch, and stops unless the result has the expected Git tree hash. The other downloads (the Rust toolchain,
+  VeriFast's package of OCaml and Z3, and one code generator) are pinned by SHA-256 or by Git commit.
+- **Where it comes from.** The patched `src` and `bin` are those of commit
+  `204888d5463c80879101abc26e5f24655cd991f9` of https://github.com/tonygair/verifast (branch
+  `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from there. The proof
+  was written on the earlier commit `9054500d` there, and passes unchanged on this one.
+
+The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
+has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the
+workflow can go.

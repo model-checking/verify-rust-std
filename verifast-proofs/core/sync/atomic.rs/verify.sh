@@ -10,7 +10,13 @@ export VFVERSION=26.10
 # after `rustup target add aarch64-unknown-linux-gnu` for the VeriFast Rust toolchain.
 TARGET_ARGS=${VFTARGET:+ --target $VFTARGET}
 
-verifast -rustc_args "--edition 2021$TARGET_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume verified/lib.rs
+OUT=$(mktemp)
+trap 'rm -f "$OUT"' EXIT
+
+verifast -rustc_args "--edition 2021$TARGET_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
+# A function that loses its contract is skipped without a message, but then fewer statements are verified. If the proof
+# changes, update this number and the one in README.md.
+grep '^0 errors found (686 statements verified)' "$OUT" || { cat "$OUT"; false; }
 refinement-checker --rustc-args "--edition 2021$TARGET_ARGS" original/lib.rs verified/lib.rs > /dev/null
 
 # original/sync/atomic.rs is library/core/src/sync/atomic.rs except for 4 rustc_diagnostic_item attribute lines,
