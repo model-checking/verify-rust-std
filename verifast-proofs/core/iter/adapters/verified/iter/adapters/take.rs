@@ -387,7 +387,6 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
         //@ std::iter::iter_borrow_share::<I>(k_sz, t, &self.iter, it_ref);
         //@ open_frac_borrow(k_sz, ref_initialized_(it_ref), 1/2);
         //@ open [?f_sz]ref_initialized_::<I>(it_ref)();
-        //@ std::iter::tra_size_hint_exact::<I>(it0);
         let end = self.n.min(self.iter.size());
         //@ close [f_sz]ref_initialized_::<I>(it_ref)();
         //@ close_frac_borrow(f_sz, ref_initialized_(it_ref));
@@ -435,7 +434,6 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
         //@ std::iter::iter_borrow_share::<I>(k_sz, t, &self.iter, it_ref);
         //@ open_frac_borrow(k_sz, ref_initialized_(it_ref), 1/2);
         //@ open [?f_sz]ref_initialized_::<I>(it_ref)();
-        //@ std::iter::tra_size_hint_exact::<I>(it0);
         let end = self.n.min(self.iter.size());
         //@ close [f_sz]ref_initialized_::<I>(it_ref)();
         //@ close_frac_borrow(f_sz, ref_initialized_(it_ref));

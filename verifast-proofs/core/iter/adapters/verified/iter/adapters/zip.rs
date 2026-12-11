@@ -28,6 +28,11 @@ fix zip_upper_bound<A, B>(s: iter::adapters::zip::Zip<A, B>) -> option<i32> {
 }
 type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.iter_upper_bound = zip_upper_bound::<A, B>;
 
+fix zip_trusted_len_rem<A, B>(s: iter::adapters::zip::Zip<A, B>) -> i32 {
+    if 0 <= s.index && s.index <= s.len && s.len <= usize::MAX { s.len - s.index } else { 0 }
+}
+type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.trusted_len_rem_fn = zip_trusted_len_rem::<A, B>;
+
 pred Zip_state<A, B>(t: thread_id_t, a: A, b: B, idx: usize, len: usize, is_tra: bool) =
     0 <= idx &*& idx <= len &*& len <= usize::MAX &*&
     if !is_tra {
@@ -126,16 +131,54 @@ lem iter::adapters::zip::Zip_send<A, B>(t1: thread_id_t)
     close iter::adapters::zip::Zip_own::<A, B>(t1, v);
 }
 
-pred zip_hint_pre<S>(k: lifetime_t, t: thread_id_t, p: *S, f: real, s_opt: option<S>) =
-    match s_opt {
-        some(s) => [f](*p |-> s),
-        none => [_](<S>.share(k, t, p)) &*& [f]lifetime_token(k),
+inductive zip_hint_mode<S> =
+    | zip_hint_ref(lifetime_t)
+    | zip_hint_val(S, bool, (usize, std::option::Option<usize>));
+
+fix zip_hint_lo<A, B>(a: A, b: B, index: usize, len: usize, is_tra: bool) -> usize {
+    if !is_tra {
+        if iter::iter_size_hint(a).0 <= iter::iter_size_hint(b).0 {
+            iter::iter_size_hint(a).0
+        } else {
+            iter::iter_size_hint(b).0
+        }
+    } else {
+        len - index
+    }
+}
+
+fix zip_hint_hi<A, B>(a: A, b: B, index: usize, len: usize, is_tra: bool) -> std::option::Option<usize> {
+    if !is_tra {
+        std::option::opt_min(iter::iter_size_hint(a).1, iter::iter_size_hint(b).1)
+    } else {
+        std::option::Option::Some(len - index)
+    }
+}
+
+pred zip_state_with_hint_<A, B>(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>, is_tra: bool, h: (usize, std::option::Option<usize>)) =
+    Zip_state::<A, B>(t, s.a, s.b, s.index, s.len, is_tra) &*&
+    h.0 == zip_hint_lo(s.a, s.b, s.index, s.len, is_tra) &*&
+    h.1 == zip_hint_hi(s.a, s.b, s.index, s.len, is_tra);
+
+pred_ctor zip_state_with_hint<A, B>()(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>, is_tra: bool, h: (usize, std::option::Option<usize>)) =
+    zip_state_with_hint_::<A, B>(t, s, is_tra, h);
+
+type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.zip_hint_state = zip_state_with_hint::<A, B>;
+
+pred zip_hint_pre<S>(t: thread_id_t, p: *S, f: real, mode: zip_hint_mode<S>) =
+    match mode {
+        zip_hint_val(s, is_tra, h) =>
+            [f](*p |-> s) &*& <S>.zip_hint_state(t, s, is_tra, h),
+        zip_hint_ref(k) =>
+            [_](<S>.share(k, t, p)) &*& [f]lifetime_token(k),
     };
 
-pred zip_hint_post<S>(k: lifetime_t, t: thread_id_t, p: *S, f: real, s_opt: option<S>) =
-    match s_opt {
-        some(s) => [f](*p |-> s),
-        none => [f]lifetime_token(k),
+pred zip_hint_post<S>(t: thread_id_t, p: *S, f: real, mode: zip_hint_mode<S>) =
+    match mode {
+        zip_hint_val(s, is_tra, h) =>
+            [f](*p |-> s) &*& <S>.zip_hint_state(t, s, is_tra, h),
+        zip_hint_ref(k) =>
+            [f]lifetime_token(k),
     };
 
 fix iter::adapters::zip::ZipImpl::Item_typeid<A, B, S>() -> *_;
@@ -279,15 +322,15 @@ trait ZipImpl<A, B> {
     //@ ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <std::option::Option< <Self as iter::adapters::zip::ZipImpl<A, B>>::Item>>.own(t, result) &*& 0 <= iter::trusted_len_rem(s0) &*& 0 <= iter::trusted_len_rem(s1) &*& match result { Option::None => iter::trusted_len_rem(s0) == 0, Option::Some(v) => iter::trusted_len_rem(s1) >= iter::trusted_len_rem(s0) - 1 };
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1);
     fn size_hint(&self) -> (usize, Option<usize>);
-    //@ req thread_token(?t) &*& zip_hint_pre::<Self>(?k, t, self, ?f, ?s_opt);
-    //@ ens thread_token(t) &*& zip_hint_post::<Self>(k, t, self, f, s_opt) &*& match s_opt { some(s0) => result == iter::iter_size_hint(s0), none => result == iter::ref_size_hint::<Self>(k, t, ref_origin(self)) } &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
-    //@ on_unwind_ens thread_token(t) &*& zip_hint_post::<Self>(k, t, self, f, s_opt);
+    //@ req thread_token(?t) &*& zip_hint_pre::<Self>(t, self, ?f, ?mode);
+    //@ ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode) &*& match mode { zip_hint_val(s0, is_tra, h) => result == h, zip_hint_ref(k) => result == iter::ref_size_hint::<Self>(k, t, ref_origin(self)) } &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode);
     /*@
     safety_proof {
         assert [_](<Self>.share(?k_a, _t, self)) &*& [?q_a]lifetime_token(k_a);
-        close zip_hint_pre::<Self>(k_a, _t, self, q_a, none);
+        close zip_hint_pre::<Self>(_t, self, q_a, zip_hint_ref(k_a));
         let result = call();
-        open zip_hint_post::<Self>(k_a, _t, self, q_a, none);
+        open zip_hint_post::<Self>(_t, self, q_a, zip_hint_ref(k_a));
     }
     @*/
     fn nth(&mut self, n: usize) -> Option<Self::Item>;
@@ -445,22 +488,25 @@ where
     {
         //@ assert self |-> ?s0;
         //@ open <iter::adapters::zip::Zip<A, B>>.own(t, s0);
-        //@ open Zip_state::<A, B>(t, s0.a, s0.b, s0.index, s0.len, ?is_tra0);
+        //@ assert Zip_state::<A, B>(t, s0.a, s0.b, s0.index, s0.len, ?is_tra0);
         let mut accum = init;
         //@ let z_ref = precreate_ref(&self);
         //@ init_ref_readonly(z_ref, 1/2);
-        //@ std::iter::zip_size_hint_eq::<iter::adapters::zip::Zip<A, B>, A, B>(s0, s0.a, s0.b, s0.index, s0.len, is_tra0);
-        //@ std::iter::tra_size_hint_exact::<A>(s0.a);
-        //@ std::iter::tra_size_hint_exact::<B>(s0.b);
-        //@ close zip_hint_pre::<iter::adapters::zip::Zip<A, B>>('static, t, z_ref, 1/2, some(s0));
+        //@ let h_exp = std_tuple_2_::<usize, std::option::Option<usize>> { 0: zip_hint_lo(s0.a, s0.b, s0.index, s0.len, is_tra0), 1: zip_hint_hi(s0.a, s0.b, s0.index, s0.len, is_tra0) };
+        //@ close zip_state_with_hint_::<A, B>(t, s0, is_tra0, h_exp);
+        //@ close zip_state_with_hint::<A, B>()(t, s0, is_tra0, h_exp);
+        //@ close zip_hint_pre::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_val(s0, is_tra0, h_exp));
         let h = ZipImpl::size_hint(&self);
-        //@ open zip_hint_post::<iter::adapters::zip::Zip<A, B>>('static, t, z_ref, 1/2, some(s0));
+        //@ open zip_hint_post::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_val(s0, is_tra0, h_exp));
+        //@ open zip_state_with_hint::<A, B>()(t, s0, is_tra0, h_exp);
+        //@ open zip_state_with_hint_::<A, B>(t, s0, is_tra0, h_exp);
         //@ std::marker::open_tuple_2_own::<usize, std::option::Option<usize>>(t, h);
         //@ open usize_own(t, h.0);
         //@ open <std::option::Option<usize>>.own(t, h.1);
         //@ match h.1 { Option::None => {} Option::Some(u) => { open usize_own(t, u); } }
         let len = h.0;
         //@ end_ref_readonly(z_ref);
+        //@ open Zip_state::<A, B>(t, s0.a, s0.b, s0.index, s0.len, is_tra0);
         /*@
         if !is_tra0 {
             iter::open_tra_own::<A>(t, s0.a);
@@ -529,7 +575,6 @@ where
     //@ ens thread_token(t) &*& <iter::adapters::zip::Zip<A, B>>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {
-        //@ std::iter::tra_size_hint_exact::<A>(a);
         //@ let k_a = begin_lifetime();
         //@ let a_ref = precreate_ref(&a);
         //@ std::iter::iter_borrow_share::<A>(k_a, t, &a, a_ref);
@@ -540,7 +585,6 @@ where
         //@ close_frac_borrow(f_a, ref_initialized_(a_ref));
         //@ end_lifetime(k_a);
         //@ std::iter::iter_unborrow_share::<A>(k_a, t, &a);
-        //@ std::iter::tra_size_hint_exact::<B>(b);
         //@ let k_b = begin_lifetime();
         //@ let b_ref = precreate_ref(&b);
         //@ std::iter::iter_borrow_share::<B>(k_b, t, &b, b_ref);
@@ -583,8 +627,6 @@ where
     {
         //@ open <iter::adapters::zip::Zip<A, B>>.own(t, s0);
         //@ open Zip_state::<A, B>(t, s0.a, s0.b, s0.index, s0.len, ?is_tra);
-        //@ std::iter::zip_size_hint_eq::<iter::adapters::zip::Zip<A, B>, A, B>(s0, s0.a, s0.b, s0.index, s0.len, true);
-        //@ std::iter::trusted_len_size_hint::<iter::adapters::zip::Zip<A, B>>(s0);
         //@ open_points_to(self);
         if self.index < self.len {
             //@ assert std::iter::tra_active::<A>(t, s0.a, ?id_a, ?sz_a);
@@ -601,8 +643,6 @@ where
             };
             //@ close_points_to(self);
             //@ assert *self |-> ?s1_;
-            //@ std::iter::zip_size_hint_eq::<iter::adapters::zip::Zip<A, B>, A, B>(s1_, s1_.a, s1_.b, s1_.index, s1_.len, true);
-            //@ std::iter::trusted_len_size_hint::<iter::adapters::zip::Zip<A, B>>(s1_);
             //@ close Zip_state::<A, B>(t, s1_.a, s1_.b, s1_.index, s1_.len, true);
             //@ close <iter::adapters::zip::Zip<A, B>>.own(t, s1_);
             //@ std::marker::close_tuple_2_own::< <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(t, pair);
@@ -1131,12 +1171,14 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
             //@ inv thread_token(t) &*& self |-> ?s_cur &*& Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false) &*& <Acc>.own(t, accum) &*& f |-> ?f_cur &*& <F>.own(t, f_cur) &*& r_iter |-> _;
             //@ let z_ref = precreate_ref(&self);
             //@ init_ref_readonly(z_ref, 1/2);
-            //@ std::iter::zip_size_hint_eq::<iter::adapters::zip::Zip<A, B>, A, B>(s_cur, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false);
-            //@ std::iter::trusted_len_size_hint::<A>(s_cur.a);
-            //@ std::iter::trusted_len_size_hint::<B>(s_cur.b);
-            //@ close zip_hint_pre::<iter::adapters::zip::Zip<A, B>>('static, t, z_ref, 1/2, some(s_cur));
+            //@ let h_exp = std_tuple_2_::<usize, std::option::Option<usize>> { 0: zip_hint_lo(s_cur.a, s_cur.b, s_cur.index, s_cur.len, false), 1: zip_hint_hi(s_cur.a, s_cur.b, s_cur.index, s_cur.len, false) };
+            //@ close zip_state_with_hint_::<A, B>(t, s_cur, false, h_exp);
+            //@ close zip_state_with_hint::<A, B>()(t, s_cur, false, h_exp);
+            //@ close zip_hint_pre::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_val(s_cur, false, h_exp));
             let h = ZipImpl::size_hint(&self);
-            //@ open zip_hint_post::<iter::adapters::zip::Zip<A, B>>('static, t, z_ref, 1/2, some(s_cur));
+            //@ open zip_hint_post::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_val(s_cur, false, h_exp));
+            //@ open zip_state_with_hint::<A, B>()(t, s_cur, false, h_exp);
+            //@ open zip_state_with_hint_::<A, B>(t, s_cur, false, h_exp);
             //@ std::marker::open_tuple_2_own::<usize, std::option::Option<usize>>(t, h);
             //@ open usize_own(t, h.0);
             //@ open <std::option::Option<usize>>.own(t, h.1);
@@ -1149,6 +1191,8 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                 (usize::MAX, true)
             };
             //@ open Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false);
+            //@ std::iter::trusted_len_size_hint::<A>(t, s_cur.a);
+            //@ std::iter::trusted_len_size_hint::<B>(t, s_cur.b);
             //@ open_points_to(&self);
             let mut r_iter = std::iter::IntoIterator::into_iter(0..upper);
             loop { // for _ in 0..upper {

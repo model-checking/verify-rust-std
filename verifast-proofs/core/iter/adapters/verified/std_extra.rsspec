@@ -6,6 +6,7 @@
 /*@
 type_pred_decl <Self>.iter_upper_bound : fix(Self, option<i32>);
 type_pred_decl <Self>.trusted_len_rem_fn : fix(Self, i32);
+type_pred_decl <Self>.zip_hint_state : pred(thread_id_t, Self, bool, (usize, std::option::Option<usize>));
 @*/
 
 mod verifast {
@@ -188,9 +189,13 @@ mod iter {
     // (may strictly exceed usize::MAX, as required by Zip::spec_fold).
     fix trusted_len_rem<I>(it: I) -> i32 { <I>.trusted_len_rem_fn(it) }
 
-    // Exact random-access element count for TrustedRandomAccessNoCoerce iterators
-    // (equals size_hint().0 and TrustedRandomAccessNoCoerce::size()).
-    fix tra_size<I>(it: I) -> usize;
+    // Pure mathematical size_hint for an iterator state and a shared borrow of it.
+    fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>);
+    fix ref_size_hint<I>(k: lifetime_t, t: thread_id_t, l: *I) -> (usize, std::option::Option<usize>);
+
+    // Exact random-access element count for TrustedRandomAccessNoCoerce iterators:
+    // defined directly as `iter_size_hint(it).0` (matching `TrustedRandomAccessNoCoerce::size`).
+    fix tra_size<I>(it: I) -> usize { iter_size_hint(it).0 }
 
     // Linear separation-logic permission for accessing index `idx` via
     // `Iterator::__iterator_get_unchecked` at most once (TRA Rules 1, 2, 3).
@@ -246,10 +251,6 @@ mod iter {
         req [_]lifetime_dead_token(k) &*& tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz);
         ens [f](*l |-> s) &*& tra_active::<I>(t, s, id, sz);
 
-    // Pure mathematical size_hint for an iterator state and a shared borrow of it.
-    fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>);
-    fix ref_size_hint<I>(k: lifetime_t, t: thread_id_t, l: *I) -> (usize, std::option::Option<usize>);
-
     // Sound borrow/unborrow pair for calling `&self` iterator inspection methods
     // (`size_hint`, `TrustedRandomAccessNoCoerce::size`) on an exclusively owned
     // iterator without interior mutability of its size state.
@@ -268,25 +269,19 @@ mod iter {
         req [_]lifetime_dead_token(k) &*& iter_share_end::<I>(k, t, l, ?f, ?s);
         ens [f](*l |-> s) &*& <I>.own(t, s);
 
-    // TrustedRandomAccessNoCoerce contract (`zip.rs:561`):
-    // `size_hint` of a TRA iterator is exact (`(tra_size(it), Some(tra_size(it)))`).
-    lem tra_size_hint_exact<I>(it: I);
-        req true;
-        ens iter_size_hint(it).0 == tra_size(it)
-            &*& iter_size_hint(it).1 == std::option::Option::Some(tra_size(it))
-            &*& 0 <= tra_size(it) &*& tra_size(it) <= usize::MAX;
-
     // TrustedLen contract (`library/core/src/iter/traits/marker.rs`):
-    // `size_hint` reports exact remaining element count `trusted_len_rem(it)`,
-    // or `(usize::MAX, None)` when strictly more than `usize::MAX` elements remain.
-    lem trusted_len_size_hint<I>(it: I);
-        req true;
-        ens 0 <= trusted_len_rem(it)
+    // `size_hint().1` reports exact remaining element count `trusted_len_rem(it)`,
+    // or `None` when strictly more than `usize::MAX` elements remain.
+    // Ownership-gated on `<I>.own(t, it)` and leaves `iter_size_hint(it).0` unconstrained.
+    lem trusted_len_size_hint<I>(t: thread_id_t, it: I);
+        req <I>.own(t, it);
+        ens <I>.own(t, it)
+            &*& 0 <= trusted_len_rem(it)
             &*& match iter_size_hint(it).1 {
                     Option::Some(u) =>
-                        iter_size_hint(it).0 == u && trusted_len_rem(it) == u && 0 <= u && u <= usize::MAX,
+                        trusted_len_rem(it) == u && 0 <= u && u <= usize::MAX,
                     Option::None =>
-                        iter_size_hint(it).0 == usize::MAX && trusted_len_rem(it) > usize::MAX
+                        trusted_len_rem(it) > usize::MAX
                 };
 
     // TrustedRandomAccess Rule 5 (`zip.rs:592-606`): subtyping coercion and thread transfer
@@ -298,34 +293,6 @@ mod iter {
     lem tra_slot_mono<I0, I1>(t: thread_id_t, id: usize, idx: i32);
         req is_subtype_of::<I0, I1>() == true &*& tra_slot::<I0>(t, id, idx);
         ens tra_slot::<I1>(t, id, idx);
-
-    // Safe-method summary for the 3 specialized `ZipImpl::size_hint` impls
-    // (`zip.rs:258`, `zip.rs:298`, `zip.rs:369`), which contain zero `unsafe` code
-    // and share an identical rustc `def_path` under `#![feature(specialization)]`.
-    fix zip_hint_lo<A, B>(a: A, b: B, index: usize, len: usize, is_tra: bool) -> usize {
-        if !is_tra {
-            if iter_size_hint(a).0 <= iter_size_hint(b).0 {
-                iter_size_hint(a).0
-            } else {
-                iter_size_hint(b).0
-            }
-        } else {
-            len - index
-        }
-    }
-
-    fix zip_hint_hi<A, B>(a: A, b: B, index: usize, len: usize, is_tra: bool) -> std::option::Option<usize> {
-        if !is_tra {
-            std::option::opt_min(iter_size_hint(a).1, iter_size_hint(b).1)
-        } else {
-            std::option::Option::Some(len - index)
-        }
-    }
-
-    lem zip_size_hint_eq<Z, A, B>(z: Z, a: A, b: B, index: usize, len: usize, is_tra: bool);
-        req is_tra == false || (0 <= index && index <= len && len <= usize::MAX);
-        ens iter_size_hint(z).0 == zip_hint_lo(a, b, index, len, is_tra)
-            &*& iter_size_hint(z).1 == zip_hint_hi(a, b, index, len, is_tra);
 
     // Discard an unused linear TRA slot permission when an iterator is dropped early.
     lem tra_slot_discard<I>(t: thread_id_t, id: usize, idx: i32);
@@ -541,9 +508,9 @@ mod slice {
     // Linear borrow pair for calling `ExactSizeIterator::len(&self)` on `self: &mut std::slice::Iter<'a, T>`.
     pred slice_iter_mut_len_end<R, S>(k: lifetime_t, t: thread_id_t, pp: *R, f: real, rv: R, p: *S, s: S);
 
-    lem slice_iter_mut_len_begin<R, S>(k: lifetime_t, t: thread_id_t, pp: *R, p: *S);
+    lem slice_iter_mut_len_begin<R, S>(k: lifetime_t, t: thread_id_t, pp: *R, rv: R, p: *S);
         nonghost_callers_only
-        req [?q]lifetime_token(k) &*& [?f](*pp |-> ?rv) &*& *p |-> ?s &*& <S>.own(t, s);
+        req [?q]lifetime_token(k) &*& [?f](*pp |-> rv) &*& *p |-> ?s &*& <S>.own(t, s);
         ens [q]lifetime_token(k)
             &*& [_](<R>.share(k, t, pp))
             &*& [_]frac_borrow(k, ref_initialized_(pp))
@@ -559,8 +526,8 @@ mod slice {
     // Linear bridge for `<&mut std::slice::Iter<'a, T> as AsRef<[T]>>::as_ref`.
     pred slice_iter_as_ref_held<R, S, T>(pp: *R, f_pp: real, rv: R, p: *S, f_p: real, it: S, res: *[T]);
 
-    lem open_slice_iter_as_ref<R, S, T>(pp: *R, p: *S, tag: *T);
-        req [?f_pp](*pp |-> ?rv) &*& [?f_p](*p |-> ?it);
+    lem open_slice_iter_as_ref<R, S, T>(pp: *R, rv: R, p: *S, tag: *T);
+        req [?f_pp](*pp |-> rv) &*& [?f_p](*p |-> ?it);
         ens std::convert::as_ref_target::<[T]>(pp as pointer, ?res)
             &*& res as *T == slice_iter_ptr::<S, T>(it) &*& res.len() == slice_iter_len::<S>(it)
             &*& slice_iter_as_ref_held::<R, S, T>(pp, f_pp, rv, p, f_p, it, res);

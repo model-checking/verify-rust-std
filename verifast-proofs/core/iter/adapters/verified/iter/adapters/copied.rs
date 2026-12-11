@@ -385,7 +385,7 @@ where
         let mut raw_array = [const { MaybeUninit::uninit() }; N];
 
         //@ let k_len = begin_lifetime();
-        //@ std::slice::slice_iter_mut_len_begin(k_len, t, &self, self as *std::slice::Iter<'a, T>);
+        //@ std::slice::slice_iter_mut_len_begin(k_len, t, &self, self, self as *std::slice::Iter<'a, T>);
         let len = self.len();
         //@ end_lifetime(k_len);
         //@ std::slice::slice_iter_mut_len_finish(k_len, t, &self);
@@ -468,7 +468,7 @@ where
                 //@ array_split::<std::mem::MaybeUninit<T>>(&raw_array as *std::mem::MaybeUninit<T>, len);
                 //@ assert ((&raw_array as *std::mem::MaybeUninit<T>) + len)[..int_of_const(typeid(N)) - len] |-> ?suf_c1;
                 //@ open_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, len);
-                //@ std::slice::open_slice_iter_as_ref(&self, self as *std::slice::Iter<'a, T>, 0 as *T);
+                //@ std::slice::open_slice_iter_as_ref(&self, self, self as *std::slice::Iter<'a, T>, 0 as *T);
                 ptr::copy_nonoverlapping(
                     self.as_ref().as_ptr(),
                     raw_array.as_mut_ptr() as *mut T,
@@ -500,7 +500,7 @@ where
             //@ array_split::<T>(std::slice::slice_iter_ptr::<std::slice::Iter<'a, T>, T>(s0), int_of_const(typeid(N)));
             //@ Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_array);
             //@ open_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, int_of_const(typeid(N)));
-            //@ std::slice::open_slice_iter_as_ref(&self, self as *std::slice::Iter<'a, T>, 0 as *T);
+            //@ std::slice::open_slice_iter_as_ref(&self, self, self as *std::slice::Iter<'a, T>, 0 as *T);
             ptr::copy_nonoverlapping(self.as_ref().as_ptr(), raw_array.as_mut_ptr() as *mut T, N);
             //@ std::slice::close_slice_iter_as_ref(&self, 0 as *T);
             //@ close_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, int_of_const(typeid(N)));

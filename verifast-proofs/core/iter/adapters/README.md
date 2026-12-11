@@ -7,9 +7,9 @@
   - **Unbounded iterator lengths** (`0 <= len <= usize::MAX`, plus unbounded `> usize::MAX` for `TrustedLen` iterators in `Zip::spec_fold`)
   - **Fully generic types (`T`, `I`, `A`, `B`, `F`, `P`) including ZSTs (`size_of::<T>() == 0`), non-`Copy` `Drop` types, and interior mutability**: zero monomorphization
   - **Arbitrary const generic `const N: usize`** (`ArrayChunks`, `Buffer`, `SpecNextChunk`, `Filter::next_chunk_dropless`, `FilterMap::next_chunk`)
-  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`, zero bodyless lemmas in `verified/**/*.rs`**: VeriFast runs **without `-allow_assume` and without `-allow_dead_code`**
-  - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,aliasing.rsspec,rust_belt/*,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec`
-  - **Zero custom `refinement-checker` inliners or ignored clauses:** `02-refinement-checker-upstream-fixes.patch` (+53/-7 lines) includes only upstream fixes (`#1062`, `#1076`), strict `TypeOutlives` checking, tuple reflexivity in `values_equal`, and a 1-line soundness hardening in `main.ml` so modified closures inside `#![feature(specialization)]` impls are always refinement-checked
+  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`, zero `ignore_ref_creation`, zero bodyless lemmas in `verified/**/*.rs`**: VeriFast runs **without `-allow_assume`, without `-allow_dead_code`, and without `-allow_ignore_ref_creation`**
+  - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,aliasing.rsspec,rust_belt/*,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec` (568 lines)
+  - **Zero custom `refinement-checker` inliners or ignored clauses:** `02-refinement-checker-upstream-fixes.patch` (+53/-7 lines) includes only upstream fixes (`#1062`, `#1076`, `#1083`, `#1087`), strict `TypeOutlives` checking, tuple reflexivity in `values_equal`, and a 1-line soundness hardening in `main.ml` so modified closures inside `#![feature(specialization)]` impls are always refinement-checked
   - **Byte-identical `original/iter/adapters/*.rs` copies** (all 13 files, `diff` = 0 against `library/core/src/iter/adapters/`), checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
   - **26/26 automated negative soundness and anti-tampering mutants** in [`../adapters-negative/`](../adapters-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
   - **Zero regressions** on `verifast-proofs/alloc/raw_vec/mod.rs` (1,690 statements + dual `refinement-checker`), `verifast-proofs/alloc/collections/linked_list.rs` (1,543 statements + `refinement-checker`), and `tests/rust/purely_unsafe/arrays.rs` (112 statements)
@@ -18,7 +18,7 @@
 
 ## 1. Challenge 16 Target Coverage (25 / 25 Live Targets + 6 Inner Closures / Drop Guards / Helpers)
 
-Every live target listed in `doc/src/challenges/0016-iter.md` is verified and checked (`31/31`) in `verifast -verbose 1` output by `verify.sh` (`2,398` statements verified under `debug-assertions=on`, `2,349` under `debug-assertions=off`, zero errors, zero dead code).
+Every live target listed in `doc/src/challenges/0016-iter.md` is verified and checked (`31/31`) in `verifast -verbose 1` output by `verify.sh` (`2,396` statements verified under `debug-assertions=on`, `2,347` under `debug-assertions=off`, zero errors, zero dead code).
 
 > **Note on removed upstream targets (`verify-rust-std#687`):** `Cloned::next_unchecked` and `Map::next_unchecked` were removed upstream from `library/core/src/iter/adapters/{cloned,map}.rs` prior to this repository snapshot. All 25 remaining live targets (8 Part 1 + 17 Part 2) are present and verified.
 

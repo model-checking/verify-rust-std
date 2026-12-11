@@ -2,8 +2,8 @@
 # Complete verification script for Challenge 16 (core::iter::adapters).
 # Verifies:
 #   1. Byte-identity of all 13 original/iter/adapters/*.rs files vs library/core/src/iter/adapters/
-#   2. Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero assume(...),
-#      and zero bodyless lemmas in verified/**/*.rs
+#   2. Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero ignore_ref_creation,
+#      zero assume(...), and zero bodyless lemmas in verified/**/*.rs
 #   3. VeriFast (WITHOUT -allow_assume and WITHOUT -allow_dead_code) under BOTH
 #      -C debug-assertions=on AND -C debug-assertions=off
 #   4. Completeness check: all 25 live Challenge 16 targets (8 Part 1 + 17 Part 2) plus all
@@ -42,7 +42,7 @@ done
 echo "OK: All ${#ADAPTER_FILES[@]} files in original/iter/adapters/ are byte-identical to library/core/src/iter/adapters/."
 
 echo "=== 2. Checking zero forbidden directives / zero assume(...) / zero bodyless lemmas in verified/ ==="
-if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]' verified/; then
+if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]|ignore_ref_creation|allow_ignore_ref_creation|-allow_assume|-allow_dead_code' verified/; then
   echo "ERROR: Forbidden directive found in verified/!" >&2
   exit 1
 fi
@@ -62,7 +62,7 @@ for p in sorted(glob.glob("verified/**/*.rs", recursive=True)):
                 count += 1
 if count:
     sys.exit(1)
-print("OK: Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero assume(...), and zero bodyless lemmas in verified/**/*.rs.")
+print("OK: Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero ignore_ref_creation, zero assume(...), and zero bodyless lemmas in verified/**/*.rs.")
 PY
 
 echo "=== 3. Ensuring patched VeriFast 26.10 toolchain and sysroot ==="

@@ -345,7 +345,6 @@ where
         //@ end_lifetime(k_sz);
         //@ std::iter::iter_unborrow_share::<I>(k_sz, t, &self.iter);
         //@ assert self.iter |-> ?it0;
-        //@ std::iter::tra_size_hint_exact::<I>(it0);
         //@ iter::open_tra_own::<I>(t, it0);
         //@ assert std::iter::tra_active::<I>(t, it0, ?tr_id, inner_len);
         let mut i = 0;
