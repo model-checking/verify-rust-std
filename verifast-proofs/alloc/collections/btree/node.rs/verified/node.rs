@@ -98,14 +98,39 @@ impl<K, V> LeafNode<K, V> {
     }
 
     /// Creates a new boxed `LeafNode`.
-    fn new<A: AllocatorClone>(alloc: A) -> Box<Self, A> {
+    fn new<A: AllocatorClone>(alloc: A) -> Box<Self, A> /*@
+        req thread_token(?t) &*& std::alloc::Allocator::<A>(t, alloc, ?id);
+    @*//*@
+        ens thread_token(t) &*& std::boxed::Box_in(t, result, id, ?value) &*& empty_leaf(value) == true;
+    @*//*@ on_unwind_ens thread_token(t); @*/{
+        //@ std::alloc::Allocator_inv::<A>();
         let mut leaf = Box::new_uninit_in(alloc);
+        //@ let contents = std::boxed::Box_separate_contents(&mut leaf);
+        //@ assert [?q]lifetime_token(?k);
+        //@ assert lifetime_inclusion(k, lft_of_type::<A>()) == true;
+        //@ lifetime_inclusion_trans(k, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k, q, id.lft);
+        //@ open_points_to_at_lft(contents, q_alloc);
+        //@ points_to_limits(contents);
+        //@ std::mem::open_MaybeUninit(contents);
+        //@ let data = contents as *LeafNode<K, V>;
 
         // SAFETY: `leaf` points to a `LeafNode`.
         unsafe { LeafNode::init(leaf.as_mut_ptr()) };
         // SAFETY: `leaf` was just initialized.
+        //@ std::mem::MaybeUninit__to_MaybeUninit(&(*data).parent_idx);
+        //@ open LeafNode_keys_(data, _);
+        //@ std::mem::Array__MaybeUninit_to_Array_MaybeUninit(&(*data).keys);
+        //@ open LeafNode_vals_(data, _);
+        //@ std::mem::Array__MaybeUninit_to_Array_MaybeUninit(&(*data).vals);
+        //@ close LeafNode_keys(data, _);
+        //@ close LeafNode_vals(data, _);
+        //@ std::mem::close_MaybeUninit(contents);
+        //@ close_points_to_at_lft(contents);
+        //@ lifetime_token_trade_back(q_alloc, id.lft);
+        //@ std::boxed::Box_unseparate_contents(&mut leaf);
         unsafe { leaf.assume_init() }
-    }
+    }/*@ /* Box::assume_init is infallible after the contents are initialized. */ @*///~allow_dead_code
 }
 
 /// The underlying representation of internal nodes. As with `LeafNode`s, these should be hidden
@@ -287,7 +312,15 @@ unsafe impl<K: Send, V: Send, Type> Send for NodeRef<marker::Owned, K, V, Type> 
 unsafe impl<K: Send, V: Send, Type> Send for NodeRef<marker::Dying, K, V, Type> {}
 
 impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
-    pub(super) fn new_leaf<A: AllocatorClone>(alloc: A) -> Self {
+    pub(super) fn new_leaf<A: AllocatorClone>(alloc: A) -> Self /*@
+        req thread_token(currentThread) &*& std::alloc::Allocator::<A>(currentThread, alloc, ?id);
+    @*//*@
+        ens thread_token(currentThread) &*& result.height == 0 &*&
+            std::alloc::node_allocation(id, result.node.as_ptr(), ?leaf) &*& empty_leaf(leaf) == true;
+    @*//*@
+        // If the allocator's destructor unwinds in from_new_leaf, the raw allocation is leaked.
+        on_unwind_ens thread_token(currentThread) &*& junk();
+    @*/{
         Self::from_new_leaf(LeafNode::new(alloc))
     }
 
@@ -381,8 +414,18 @@ impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Internal> {
 
 impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
     /// Borrows exclusive access to the data of an internal node.
-    fn as_internal_mut(&mut self) -> &mut InternalNode<K, V> {
+    fn as_internal_mut(&mut self) -> &mut InternalNode<K, V> /*@
+        req *self |-> ?cursor &*& *(cursor.node.as_ptr() as *InternalNode<K, V>) |-> ?value;
+    @*//*@
+        ens *self |-> cursor &*& result == cursor.node.as_ptr() as *InternalNode<K, V> &*& *result |-> value;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let tag = precreate_ref(self);
+        //@ init_ref_readonly(tag, 1/2);
+        //@ open_points_to(tag);
         let ptr = Self::as_internal_ptr(self);
+        //@ close_points_to(tag, 1/2);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(self, _);
         // ignore-tidy-undocumented-unsafe
         unsafe { &mut *ptr }
     }
@@ -393,7 +436,13 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     /// The number of edges is `len() + 1`.
     /// Note that, despite being safe, calling this function can have the side effect
     /// of invalidating mutable references that unsafe code has created.
-    pub(super) fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize /*@
+        req [?f](*self |-> ?cursor) &*& [?g]((*cursor.node.as_ptr()).len |-> ?len) &*&
+            [_]frac_borrow(?k, ref_initialized_(self)) &*& [?q]lifetime_token(k);
+    @*//*@
+        ens [f](*self |-> cursor) &*& [g]((*cursor.node.as_ptr()).len |-> len) &*&
+            [q]lifetime_token(k) &*& result == len;
+    @*//*@ on_unwind_ens false; @*/{
         // SAFETY: We only access the `len` field here. If BorrowType is marker::ValMut,
         // there might be outstanding mutable references to values that we must not invalidate.
         unsafe { usize::from((*Self::as_leaf_ptr(self)).len) }
@@ -469,16 +518,21 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     ///
     /// Returns a raw ptr to avoid invalidating other references to this node.
     fn as_leaf_ptr(this: &Self) -> *mut LeafNode<K, V> /*@
-        req [?f]((*this).node |-> ?node);
+        req [?f](*this |-> ?cursor);
     @*//*@
-        ens [f]((*this).node |-> node) &*& result == node.as_ptr();
+        ens [f](*this |-> cursor) &*& result == cursor.node.as_ptr();
     @*//*@ on_unwind_ens false; @*//*@
         safety_proof {
             assert [_]NodeRef_share::<BorrowType, K, V, Type>(?k, currentThread, this);
             open_cursor_read(k, currentThread, this);
+            assert cursor_read_ticket(this, k, ?q, ?f, ?cursor);
+            open cursor_read_ticket(this, k, q, f, cursor);
+            close_points_to(this, f);
             let outcome = call();
             match outcome {
                 returning(r) => {
+                    open_points_to(this);
+                    close cursor_read_ticket(this, k, q, f, cursor);
                     close_cursor_read(this);
                 }
                 unwinding => {}
@@ -488,6 +542,7 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
         // The node must be valid for at least the LeafNode portion.
         // This is not a reference in the NodeRef type because we don't know if
         // it should be unique or shared.
+        //@ open_points_to(this);
         this.node.as_ptr()
     }
 }
@@ -689,15 +744,31 @@ impl<'a, K, V, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     }
 
     /// Borrows exclusive access to the leaf portion of a leaf or internal node.
-    fn as_leaf_mut(&mut self) -> &mut LeafNode<K, V> {
+    fn as_leaf_mut(&mut self) -> &mut LeafNode<K, V> /*@
+        req *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value;
+    @*//*@
+        ens *self |-> cursor &*& result == cursor.node.as_ptr() &*& *result |-> value;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let tag = precreate_ref(self);
+        //@ init_ref_readonly(tag, 1/2);
         let ptr = Self::as_leaf_ptr(self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(self, _);
         // SAFETY: we have exclusive access to the entire node.
         unsafe { &mut *ptr }
     }
 
     /// Offers exclusive access to the leaf portion of a leaf or internal node.
-    fn into_leaf_mut(mut self) -> &'a mut LeafNode<K, V> {
+    fn into_leaf_mut(mut self) -> &'a mut LeafNode<K, V> /*@
+        req *self.node.as_ptr() |-> ?value;
+    @*//*@
+        ens result == self.node.as_ptr() &*& *result |-> value;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let tag = precreate_ref(&self);
+        //@ init_ref_readonly(tag, 1/2);
         let ptr = Self::as_leaf_ptr(&mut self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(&self, _);
         // SAFETY: we have exclusive access to the entire node.
         unsafe { &mut *ptr }
     }
@@ -750,8 +821,16 @@ impl<K, V, Type> NodeRef<marker::DormantMut, K, V, Type> {
 
 impl<K, V, Type> NodeRef<marker::Dying, K, V, Type> {
     /// Borrows exclusive access to the leaf portion of a dying leaf or internal node.
-    fn as_leaf_dying(&mut self) -> &mut LeafNode<K, V> {
+    fn as_leaf_dying(&mut self) -> &mut LeafNode<K, V> /*@
+        req *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value;
+    @*//*@
+        ens *self |-> cursor &*& result == cursor.node.as_ptr() &*& *result |-> value;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let tag = precreate_ref(self);
+        //@ init_ref_readonly(tag, 1/2);
         let ptr = Self::as_leaf_ptr(self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(self, _);
         // SAFETY: we have exclusive access to the entire node.
         unsafe { &mut *ptr }
     }
@@ -806,11 +885,31 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
 impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
     /// # Safety
     /// - The node has more than `idx` initialized elements.
-    unsafe fn into_key_val_mut_at(mut self, idx: usize) -> (&'a K, &'a mut V) {
+    unsafe fn into_key_val_mut_at(mut self, idx: usize) -> (&'a K, &'a mut V) /*@
+        req thread_token(?t) &*& type_interp::<K>() &*& [?q]lifetime_token('a) &*& idx < node_capacity() &*&
+            std::slice::valid_span(key_storage(self.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::valid_span(val_storage(self.node.as_ptr()), node_capacity()) == true &*&
+            ref_precreated_token(key_storage(self.node.as_ptr()) + idx, ?key_tag) &*&
+            [?f]ref_initialized(key_tag) &*& [_]frac_borrow('a, ref_initialized_(key_tag)) &*&
+            [_](<K>.share)('a, t, ref_origin(key_tag as *K)) &*&
+            ref_precreated_token(ref_origin(key_tag as *K), ?key_ref) &*& ref_init_perm(key_ref, ref_origin(key_tag as *K)) &*&
+            std::slice::valid_span(key_tag as *K, 1) == true &*&
+            std::slice::valid_span((val_storage(self.node.as_ptr()) + idx) as *V, 1) == true &*&
+            full_borrow('a, (<V>.full_borrow_content)(t, (val_storage(self.node.as_ptr()) + idx) as *V));
+    @*//*@
+        ens thread_token(t) &*& type_interp::<K>() &*& [q]lifetime_token('a) &*& [f]ref_initialized(key_tag) &*&
+            result.0 == key_ref &*& [_](<K>.share)('a, t, result.0) &*& [_]frac_borrow('a, ref_initialized_(result.0)) &*&
+            (result.1 as pointer).address == ((val_storage(self.node.as_ptr()) + idx) as pointer).address &*&
+            full_borrow('a, (<V>.full_borrow_content)(t, result.1));
+    @*//*@ on_unwind_ens false; @*/{
         // We only create a reference to the one element we are interested in,
         // to avoid aliasing with outstanding references to other elements,
         // in particular, those returned to the caller in earlier iterations.
+        //@ let tag = precreate_ref(&self);
+        //@ init_ref_readonly(tag, 1/2);
         let leaf = Self::as_leaf_ptr(&mut self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(&self, _);
         // ignore-tidy-undocumented-unsafe
         let keys = unsafe { &raw const (*leaf).keys };
         // ignore-tidy-undocumented-unsafe
@@ -819,17 +918,22 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         let keys: *const [_] = keys;
         let vals: *mut [_] = vals;
         // ignore-tidy-undocumented-unsafe
-        let key = unsafe { (&*keys.get_unchecked(idx)).assume_init_ref() };
+        let key = unsafe { (&*keys.get_unchecked(idx)).assume_init_ref/*@::<K, 'a>@*/() };
         // ignore-tidy-undocumented-unsafe
-        let val = unsafe { (&mut *vals.get_unchecked_mut(idx)).assume_init_mut() };
+        let val = unsafe { (&mut *vals.get_unchecked_mut(idx)).assume_init_mut/*@::<V, 'a>@*/() };
         (key, val)
     }
 }
 
 impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     /// Borrows exclusive access to the length of the node.
-    pub(super) fn len_mut(&mut self) -> &mut u16 {
-        &mut self.as_leaf_mut().len
+    pub(super) fn len_mut(&mut self) -> &mut u16 /*@
+        req *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).len) == true;
+    @*//*@
+        ens *self |-> cursor &*& *cursor.node.as_ptr() |-> value &*& result == &(*cursor.node.as_ptr()).len;
+    @*//*@ on_unwind_ens false; @*/{
+        &mut self.as_leaf_mut/*@::<'a, K, V, Type, 'a>@*/().len
     }
 }
 
@@ -854,10 +958,22 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
 impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
     /// Sets the node's link to its parent edge,
     /// without invalidating other references to the node.
-    fn set_parent_link(&mut self, parent: NonNull<InternalNode<K, V>>, parent_idx: usize) {
+    fn set_parent_link(&mut self, parent: NonNull<InternalNode<K, V>>, parent_idx: usize) /*@
+        req *self |-> ?cursor &*& (*cursor.node.as_ptr()).parent |-> _ &*&
+            (*cursor.node.as_ptr()).parent_idx |-> _ &*& parent_idx <= node_capacity();
+    @*//*@
+        ens *self |-> cursor &*& (*cursor.node.as_ptr()).parent |-> std::option::Option::Some(parent) &*&
+            (*cursor.node.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(parent_idx as u16);
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let tag = precreate_ref(self);
+        //@ init_ref_readonly(tag, 1/2);
         let leaf = Self::as_leaf_ptr(self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(self, _);
         // ignore-tidy-undocumented-unsafe
         unsafe { (*leaf).parent = Some(parent) };
+        //@ std::mem::MaybeUninit__to_MaybeUninit(&(*leaf).parent_idx);
+        //@ points_to_limits(&(*leaf).parent_idx);
         // ignore-tidy-undocumented-unsafe
         unsafe { (*leaf).parent_idx.write(parent_idx as u16) };
     }
@@ -865,10 +981,17 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
 
 impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
     /// Clears the root's link to its parent edge.
-    fn clear_parent_link(&mut self) {
+    fn clear_parent_link(&mut self) /*@
+        req thread_token(currentThread) &*& *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value;
+    @*//*@
+        ens thread_token(currentThread) &*& *self |-> cursor &*& *cursor.node.as_ptr() |-> leaf_without_parent(value);
+    @*//*@ on_unwind_ens false; @*/{
+        //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
         let mut root_node = self.borrow_mut();
         let leaf = root_node.as_leaf_mut();
+        //@ open_points_to(leaf);
         leaf.parent = None;
+        //@ close_points_to(leaf);
     }
 }
 
@@ -2329,24 +2452,52 @@ unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T {
 ///
 /// # Safety
 /// The slice has at least `distance` elements.
-unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize) {
+unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
+    req slice_storage(slice, ?slots) &*& distance <= slice.len();
+@*//*@
+    ens slice_storage(slice, append(drop(distance, slots), drop(slice.len() - distance, slots)));
+@*//*@ on_unwind_ens false; @*/{
+    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
+    //@ slice_offset(slice_ptr, slice.len(), distance);
+    //@ prepare_shift(slice_ptr, slice.len(), distance, false);
+    //@ assert shift_window(slice_ptr as *u8, ?bytes, ?gap, ?count, false, false);
+    //@ open shift_window(slice_ptr as *u8, bytes, gap, count, false, false);
+    //@ if 0 < gap && gap < count { close exists::<i32>(gap); }
     // ignore-tidy-undocumented-unsafe
     unsafe {
         ptr::copy(slice_ptr.add(distance), slice_ptr, slice.len() - distance);
     }
+    //@ close shift_window(slice_ptr as *u8, bytes, gap, count, false, true);
+    //@ join_shift_window(slice_ptr as *u8, bytes, gap, false);
+    //@ btree_restore_shl(slice_ptr, slice.len(), distance, slots, bytes);
+    //@ close slice_storage(slice, _);
 }
 
 /// Shifts the elements in a slice `distance` positions to the right.
 ///
 /// # Safety
 /// The slice has at least `distance` elements.
-unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) {
+unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
+    req slice_storage(slice, ?slots) &*& distance <= slice.len();
+@*//*@
+    ens slice_storage(slice, append(take(distance, slots), take(slice.len() - distance, slots)));
+@*//*@ on_unwind_ens false; @*/{
+    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
+    //@ slice_offset(slice_ptr, slice.len(), distance);
+    //@ prepare_shift(slice_ptr, slice.len(), distance, true);
+    //@ assert shift_window(slice_ptr as *u8, ?bytes, ?gap, ?count, true, false);
+    //@ open shift_window(slice_ptr as *u8, bytes, gap, count, true, false);
+    //@ if 0 < gap && gap < count { close exists::<i32>(gap); }
     // ignore-tidy-undocumented-unsafe
     unsafe {
         ptr::copy(slice_ptr, slice_ptr.add(distance), slice.len() - distance);
     }
+    //@ close shift_window(slice_ptr as *u8, bytes, gap, count, true, true);
+    //@ join_shift_window(slice_ptr as *u8, bytes, gap, true);
+    //@ btree_restore_shr(slice_ptr, slice.len(), distance, slots, bytes);
+    //@ close slice_storage(slice, _);
 }
 
 /// Moves all values from a slice of initialized elements to a slice
@@ -2354,12 +2505,34 @@ unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) {
 /// Works like `dst.copy_from_slice(src)` but does not require `T` to be `Copy`.
 #[requires(src.len() == dst.len())]
 #[cfg_attr(kani, kani::modifies(dst))]
-fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) {
+fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) /*@
+    req thread_token(?t) &*& slice_storage(src, ?from) &*& slice_storage(dst, ?to) &*&
+        (if src.len() == dst.len() && src.len() != 0 && std::mem::size_of::<T>() != 0 {
+            disjoint_slice_storage(src, dst)
+        } else { true }) == true;
+@*//*@
+    ens thread_token(t) &*& src.len() == dst.len() &*& slice_storage(src, from) &*& slice_storage(dst, from);
+@*//*@
+    on_unwind_ens thread_token(t) &*& src.len() != dst.len() &*& slice_storage(src, from) &*& slice_storage(dst, to);
+@*/{
     assert!(src.len() == dst.len());
+    //@ open slice_storage(src, from);
+    //@ open slice_storage(dst, to);
+    //@ let sp = std::slice::data(src);
+    //@ let dp = std::slice::data(dst);
+    //@ btree_values_to_bytes(sp, src.len());
+    //@ btree_values_to_bytes(dp, dst.len());
+    //@ assert (sp as *u8)[..src.len() * std::mem::size_of::<T>()] |-?-> ?bytes;
+    //@ assert (dp as *u8)[..dst.len() * std::mem::size_of::<T>()] |-?-> ?old;
     // ignore-tidy-undocumented-unsafe
     unsafe {
         ptr::copy_nonoverlapping(src.as_ptr(), dst.as_mut_ptr(), src.len());
     }
+    //@ if src.len() * std::mem::size_of::<T>() == 0 { empty_slice_bytes_equal(bytes, old); }
+    //@ btree_bytes_to_values(sp, from);
+    //@ btree_bytes_to_values(dp, from);
+    //@ close slice_storage(src, from);
+    //@ close slice_storage(dst, from);
 }
 
 #[cfg(test)]

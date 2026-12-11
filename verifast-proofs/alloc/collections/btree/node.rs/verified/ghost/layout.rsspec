@@ -11,6 +11,24 @@ fix empty_internal<K, V>(internal: btree::node::InternalNode<K, V>) -> bool {
     empty_leaf(internal.data)
 }
 
+fix leaf_without_parent<K, V>(leaf: btree::node::LeafNode<K, V>) -> btree::node::LeafNode<K, V> {
+    btree::node::LeafNode::<K, V> {
+        parent: std::option::Option::None,
+        parent_idx: leaf.parent_idx,
+        len: leaf.len,
+        keys: leaf.keys,
+        vals: leaf.vals,
+    }
+}
+
+fix key_storage<K, V>(leaf: *btree::node::LeafNode<K, V>) -> *std::mem::MaybeUninit<K> {
+    &(*leaf).keys as *std::mem::MaybeUninit<K>
+}
+
+fix val_storage<K, V>(leaf: *btree::node::LeafNode<K, V>) -> *std::mem::MaybeUninit<V> {
+    &(*leaf).vals as *std::mem::MaybeUninit<V>
+}
+
 // Parent access and length access can be framed independently of both arrays.
 pred node_length<K, V>(p: *btree::node::LeafNode<K, V>; len: u16) =
     (*p).len |-> len &*& len <= node_capacity();

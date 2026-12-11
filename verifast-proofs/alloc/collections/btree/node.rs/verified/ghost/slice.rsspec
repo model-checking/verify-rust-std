@@ -199,6 +199,22 @@ pred slice_storage<T>(s: *[std::mem::MaybeUninit<T>]; slots: list<std::mem::Mayb
     s.len() <= usize::MAX &*&
     (std::slice::data(s) as pointer).address != 0;
 
+fix disjoint_slice_storage<T>(src: *[std::mem::MaybeUninit<T>], dst: *[std::mem::MaybeUninit<T>]) -> bool {
+    std::ptr::copy_disjoint(std::slice::data(src) as pointer, std::slice::data(dst) as pointer,
+        src.len() * std::mem::size_of::<T>()) &&
+    (((std::slice::data(src) as pointer).provenance != (std::slice::data(dst) as pointer).provenance) ||
+        std::ptr::copy_span(std::slice::data(src) as pointer, std::slice::data(dst) as pointer,
+            src.len() * std::mem::size_of::<T>()) <= isize::MAX)
+}
+
+lem empty_slice_bytes_equal(first: list<option<u8>>, second: list<option<u8>>)
+    req length(first) == 0 &*& length(second) == 0;
+    ens first == second;
+{
+    match first { nil => {} cons(first_byte, first_tail) => {} }
+    match second { nil => {} cons(second_byte, second_tail) => {} }
+}
+
 lem slice_offset<T>(p: *T, n: usize, i: usize)
     req std::slice::valid_span(p, n) == true &*& (p as pointer).address != 0 &*& 0 <= i &*& i <= n;
     ens pointer_within_limits(p + i) == true &*& ((p + i) as pointer).address != 0 &*&
