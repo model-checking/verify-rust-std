@@ -100,11 +100,25 @@ macro_rules! define_bignum {
             }
 
             /// Makes a bignum from `u64` value.
-            pub fn from_u64(mut v: u64) -> $name {
+            pub fn from_u64(mut v: u64) -> $name
+            //@ req thread_token(?t);
+            //@ ens thread_token(t) &*& <Self>.own(t, result);
+            //@ safety_proof { call(); }
+            {
                 let mut base = [0; $n];
                 let mut sz = 0;
+                //@ array_to_Array(&base);
+                //@ Array_to_array(&base);
+                //@ assert [1]array(?P, ?N, _);
                 while v > 0 {
+                    /*@
+                    req array(P, N, _);
+                    ens array(P, N, _);
+                    @*/
+                    //@ produce_limits(sz);
+                    //@ if sz < N { array_split(P, sz); open array(P + sz, N - sz, _); }
                     base[sz] = v as $ty;
+                    //@ if sz < N { close array(P + sz, N - sz, _); array_join(P); }
                     v = v.unbounded_shr(<$ty>::BITS);
                     sz += 1;
                 }
