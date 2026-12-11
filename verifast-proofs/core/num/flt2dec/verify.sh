@@ -1,0 +1,80 @@
+set -e
+
+export VFVERSION=26.10
+
+# This proof needs VeriFast changes that are not yet in a released VeriFast (see README.md), so it is not yet called from
+# check-verifast-proofs.sh. Put the `bin` directory of the VeriFast named in README.md on the PATH.
+#
+# The proof is for aarch64 without NEON. On another host, run with
+#   VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+# after `rustup target add aarch64-unknown-linux-gnu` for the toolchain of that VeriFast.
+# VeriFast on the whole crate takes about 25 minutes.
+
+cd "$(dirname "$0")"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+stop() { echo "::error::$1"; exit 1; }
+
+# original/num/imp/ holds the library's files, unchanged.
+LIB=../../../../library/core/src/num/imp
+for f in bignum.rs diy_float.rs fmt.rs traits.rs flt2dec/mod.rs flt2dec/decoder.rs flt2dec/estimator.rs \
+         flt2dec/strategy/dragon.rs flt2dec/strategy/grisu.rs; do
+  diff original/num/imp/$f $LIB/$f || stop "original/num/imp/$f differs from library/core/src/num/imp/$f."
+done
+echo "ok: the nine files of original/num/imp/ are those of library/core/src/num/imp/"
+
+# The functions that are NOT verified: VeriFast checks every call to them against the contract it generates from their
+# signature (README.md, "What is assumed").
+TRUST=()
+while IFS= read -r FN; do [ -n "$FN" ] && TRUST+=(-trust_fn "$FN"); done < trusted_fns.txt
+[ "${#TRUST[@]}" = 22 ] || stop "trusted_fns.txt should name 11 functions."
+
+ARGS="--edition 2024 -C target-feature=-neon -C overflow-checks=off${VFTARGET:+ --target $VFTARGET}"
+
+# VeriFast, with debug assertions off (README.md says why only off).
+OUT=$TMP/verifast
+verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_fns -ignore_unwind_paths \
+  -wrapping_arithmetic -track_raw_ref_mut -allow_dead_code "${TRUST[@]}" verified/lib.rs > "$OUT" 2>&1 \
+  || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof."; }
+grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors."
+grep -q '11 functions NOT VERIFIED (-trust_fn)' "$OUT" || stop "VeriFast did not report the 11 trusted functions."
+
+# -skip_specless_fns skips a function without a contract. So each of the 12 functions of the challenge has to be among
+# the functions that VeriFast says it verifies.
+N=0
+while IFS= read -r FN; do
+  grep -qF "Verifying function 'num::imp::flt2dec::$FN'" "$OUT" || stop "Not verified: $FN"
+  if grep -qxF "num::imp::flt2dec::$FN" trusted_fns.txt; then stop "A function of the challenge is trusted: $FN"; fi
+  N=$((N + 1))
+done <<'EOF'
+digits_to_dec_str
+digits_to_exp_str
+to_shortest_str
+to_shortest_exp_str
+to_exact_exp_str
+to_exact_fixed_str
+strategy::grisu::format_shortest_opt
+strategy::grisu::format_shortest
+strategy::grisu::format_exact_opt
+strategy::grisu::format_exact
+strategy::dragon::format_shortest
+strategy::dragon::format_exact
+EOF
+[ "$N" = 12 ] || stop "The list of functions has $N names instead of 12."
+echo "ok: all 12 functions of the challenge are verified"
+
+# Refinement in two steps, with debug assertions on and off. original-directives/ is original/ with six `/*@~mut@*/`
+# directives (README.md); the first step checks that they change nothing.
+for DEBUG in on off; do
+  RUSTC_ARGS="$ARGS -C debug-assertions=$DEBUG"
+  refinement-checker --rustc-args "$RUSTC_ARGS" --ignore-directives original/lib.rs original-directives/lib.rs > "$TMP/rc1" 2>&1 \
+    || { tail -n 20 "$TMP/rc1"; stop "original-directives/ does not refine original/ (debug assertions $DEBUG)."; }
+  grep '^No refinement errors found' "$TMP/rc1" || stop "Step 1: the refinement checker did not report success (debug assertions $DEBUG)."
+  refinement-checker --rustc-args "$RUSTC_ARGS" original-directives/lib.rs verified/lib.rs > "$TMP/rc2" 2>&1 \
+    || { tail -n 20 "$TMP/rc2"; stop "verified/ does not refine original-directives/ (debug assertions $DEBUG)."; }
+  grep '^No refinement errors found' "$TMP/rc2" || stop "Step 2: the refinement checker did not report success (debug assertions $DEBUG)."
+done
+
+if grep -rnE '(^|[^_[:alnum:]])assume\(|assume_correct' verified; then stop "An assume statement or an assumed function."; fi
+echo "ok: no assume statement and no assumed function body"
+echo "ALL CHECKS PASSED"
