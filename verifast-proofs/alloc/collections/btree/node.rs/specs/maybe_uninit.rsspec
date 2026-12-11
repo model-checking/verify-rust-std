@@ -17,4 +17,13 @@ impl<T> MaybeUninit<T> {
     //@ req [?f](*self |-> ?slot) &*& slot.inner() == some(?value);
     //@ ens [f](*self |-> slot) &*& result == value;
     //@ on_unwind_ens false;
+
+    unsafe fn assume_init(self: MaybeUninit<T>) -> T;
+    //@ req self.inner() == some(?value);
+    //@ ens result == value;
+    //@ on_unwind_ens false;
 }
+
+/*@
+fix may_unwind_drop<T: ?Sized>() -> bool;
+@*/

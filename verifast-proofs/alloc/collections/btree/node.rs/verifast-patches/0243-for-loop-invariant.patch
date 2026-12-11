@@ -1,0 +1,292 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -4150,13 +4150,220 @@
+                     let children_stmts =
+                       translate_basic_blocks_to_stmts children []
+                     in
+-                    ( external_predecessor_count + internal_predecessor_count,
+-                      Ast.BlockStmt
+-                        ( loc,
+-                          [],
+-                          Ast.LabelStmt (loc, id) :: (stmts @ children_stmts),
+-                          loc,
+-                          ref [] ) )
++                    let all_stmts = stmts @ children_stmts in
++                    let rec split_at_inv acc = function
++                      | [] -> None
++                      | Ast.PureStmt (_, Ast.InvariantStmt (_, inv)) :: rest ->
++                          Some (List.rev acc, inv, rest)
++                      | s :: ss -> split_at_inv (s :: acc) ss
++                    in
++                    let rec exists_stmt pred ss =
++                      List.exists
++                        (fun s ->
++                          pred s
++                          ||
++                          match s with
++                          | Ast.PureStmt (_, s') | Ast.NonpureStmt (_, _, s') ->
++                              exists_stmt pred [ s' ]
++                          | Ast.IfStmt (_, _, s1, s2) ->
++                              exists_stmt pred s1 || exists_stmt pred s2
++                          | Ast.SwitchStmt (_, _, clauses) ->
++                              List.exists
++                                (function
++                                  | Ast.SwitchStmtClause (_, _, sc)
++                                  | Ast.SwitchStmtDefaultClause (_, sc) ->
++                                      exists_stmt pred sc)
++                                clauses
++                          | Ast.WhileStmt (_, _, _, _, body, final_ss) ->
++                              exists_stmt pred body || exists_stmt pred final_ss
++                          | Ast.BlockStmt (_, _, bs, _, _) -> exists_stmt pred bs
++                          | Ast.TryCatch (_, bs, catches) ->
++                              exists_stmt pred bs
++                              || List.exists
++                                   (fun (_, _, _, sc) -> exists_stmt pred sc)
++                                   catches
++                          | Ast.TryFinally (_, s1, _, s2) ->
++                              exists_stmt pred s1 || exists_stmt pred s2
++                          | _ -> false)
++                        ss
++                    in
++                    let rec collect_labels ss =
++                      List.concat_map
++                        (function
++                          | Ast.LabelStmt (_, lbl) -> [ lbl ]
++                          | Ast.PureStmt (_, s') | Ast.NonpureStmt (_, _, s') ->
++                              collect_labels [ s' ]
++                          | Ast.IfStmt (_, _, s1, s2) ->
++                              collect_labels s1 @ collect_labels s2
++                          | Ast.SwitchStmt (_, _, clauses) ->
++                              List.concat_map
++                                (function
++                                  | Ast.SwitchStmtClause (_, _, sc)
++                                  | Ast.SwitchStmtDefaultClause (_, sc) ->
++                                      collect_labels sc)
++                                clauses
++                          | Ast.WhileStmt (_, _, _, _, body, final_ss) ->
++                              collect_labels body @ collect_labels final_ss
++                          | Ast.BlockStmt (_, _, bs, _, _) -> collect_labels bs
++                          | Ast.TryCatch (_, bs, catches) ->
++                              collect_labels bs
++                              @ List.concat_map
++                                  (fun (_, _, _, sc) -> collect_labels sc)
++                                  catches
++                          | Ast.TryFinally (_, s1, _, s2) ->
++                              collect_labels s1 @ collect_labels s2
++                          | _ -> [])
++                        ss
++                    in
++                    let rec clone_rename ren_labels ren_gotos ss =
++                      let map_lbl map lbl =
++                        match List.assoc_opt lbl map with
++                        | Some lbl' -> lbl'
++                        | None -> lbl
++                      in
++                      List.map
++                        (function
++                          | Ast.LabelStmt (l, lbl) ->
++                              Ast.LabelStmt (l, map_lbl ren_labels lbl)
++                          | Ast.GotoStmt (l, lbl) ->
++                              Ast.GotoStmt (l, map_lbl ren_gotos lbl)
++                          | Ast.PureStmt (l, s') ->
++                              Ast.PureStmt
++                                ( l,
++                                  List.hd
++                                    (clone_rename ren_labels ren_gotos [ s' ]) )
++                          | Ast.NonpureStmt (l, b, s') ->
++                              Ast.NonpureStmt
++                                ( l,
++                                  b,
++                                  List.hd
++                                    (clone_rename ren_labels ren_gotos [ s' ]) )
++                          | Ast.IfStmt (l, e, s1, s2) ->
++                              Ast.IfStmt
++                                ( l,
++                                  e,
++                                  clone_rename ren_labels ren_gotos s1,
++                                  clone_rename ren_labels ren_gotos s2 )
++                          | Ast.SwitchStmt (l, e, clauses) ->
++                              Ast.SwitchStmt
++                                ( l,
++                                  e,
++                                  List.map
++                                    (function
++                                      | Ast.SwitchStmtClause (lc, ec, sc) ->
++                                          Ast.SwitchStmtClause
++                                            ( lc,
++                                              ec,
++                                              clone_rename ren_labels ren_gotos
++                                                sc )
++                                      | Ast.SwitchStmtDefaultClause (lc, sc) ->
++                                          Ast.SwitchStmtDefaultClause
++                                            ( lc,
++                                              clone_rename ren_labels ren_gotos
++                                                sc ))
++                                    clauses )
++                          | Ast.WhileStmt (l, e, spec, dec, body, final_ss) ->
++                              Ast.WhileStmt
++                                ( l,
++                                  e,
++                                  spec,
++                                  dec,
++                                  clone_rename ren_labels ren_gotos body,
++                                  clone_rename ren_labels ren_gotos final_ss )
++                          | Ast.BlockStmt (l, decls, bs, cl, _) ->
++                              Ast.BlockStmt
++                                ( l,
++                                  decls,
++                                  clone_rename ren_labels ren_gotos bs,
++                                  cl,
++                                  ref [] )
++                          | Ast.TryCatch (l, bs, catches) ->
++                              Ast.TryCatch
++                                ( l,
++                                  clone_rename ren_labels ren_gotos bs,
++                                  List.map
++                                    (fun (lc, tp, x, sc) ->
++                                      ( lc,
++                                        tp,
++                                        x,
++                                        clone_rename ren_labels ren_gotos sc ))
++                                    catches )
++                          | Ast.TryFinally (l, s1, lf, s2) ->
++                              Ast.TryFinally
++                                ( l,
++                                  clone_rename ren_labels ren_gotos s1,
++                                  lf,
++                                  clone_rename ren_labels ren_gotos s2 )
++                          | s -> s)
++                        ss
++                    in
++                    begin match
++                      if internal_predecessor_count > 0 then
++                        split_at_inv [] all_stmts
++                      else None
++                    with
++                    | Some (prefix, inv, rest)
++                      when not
++                             (exists_stmt
++                                (function
++                                  | Ast.DeclStmt _ | Ast.InvariantStmt _
++                                  | Ast.SpecStmt _ -> true
++                                  | Ast.GotoStmt (_, lbl) -> lbl = id
++                                  | _ -> false)
++                                prefix)
++                           &&
++                           let prefix_labels = collect_labels prefix in
++                           not
++                             (exists_stmt
++                                (function
++                                  | Ast.GotoStmt (_, lbl) ->
++                                      List.mem lbl prefix_labels
++                                  | _ -> false)
++                                rest) ->
++                        let prefix_labels = collect_labels prefix in
++                        let back_id = id ^ "__for_back" in
++                        let rest_back =
++                          clone_rename [] [ (id, back_id) ] rest
++                          @ [ Ast.LabelStmt (loc, back_id) ]
++                        in
++                        let ren =
++                          List.map
++                            (fun lbl -> (lbl, lbl ^ "__for_rot_" ^ id))
++                            prefix_labels
++                        in
++                        let prefix_rot = clone_rename ren ren prefix in
++                        ( external_predecessor_count,
++                          Ast.BlockStmt
++                            ( loc,
++                              [],
++                              prefix
++                              @ [
++                                  Ast.WhileStmt
++                                    ( loc,
++                                      True loc,
++                                      Some (LoopInv inv),
++                                      None,
++                                      [
++                                        Ast.BlockStmt
++                                          ( loc,
++                                            [],
++                                            rest_back @ prefix_rot,
++                                            loc,
++                                            ref [] );
++                                      ],
++                                      [] );
++                                ],
++                              loc,
++                              ref [] ) )
++                    | _ ->
++                        ( external_predecessor_count + internal_predecessor_count,
++                          Ast.BlockStmt
++                            ( loc,
++                              [],
++                              Ast.LabelStmt (loc, id) :: all_stmts,
++                              loc,
++                              ref [] ) )
++                    end
+               in
+               (predecessor_count, [ stmt ], EncodedTerminator)
+         else
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -1994,12 +1994,41 @@
+       let endBodyLoc = match ss with BlockStmt(_, _, _, closeBraceLoc, _) :: _ -> closeBraceLoc | _-> l in
+       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
+       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
+-      let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
++      let xs_raw = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
++      let loop_temps =
++        if dialect = Some Rust then
++          let used =
++            (xs_raw @ (ss @ final_ss |> List.map stmt_address_taken |> List.flatten))
++            |> list_remove_dups
++          in
++          used |> List.filter_map (fun x ->
++            if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' then
++              match try_assoc x tenv, try_assoc x env with
++              | Some (RefType t), Some addr -> Some (x, t, addr)
++              | _ -> None
++            else None)
++        else []
++      in
++      let rec consume_loop_temps l temps h env cont =
++        match temps with
++        | [] -> cont h
++        | (_, t, addr) :: rest ->
++          consume_c_object_core_core l real_unit_pat addr t h env true true $. fun _ h _ ->
++          consume_loop_temps l rest h env cont
++      in
++      let rec produce_loop_temps l temps h env cont =
++        match temps with
++        | [] -> cont h env
++        | (_, t, addr) :: rest ->
++          produce_c_object l real_unit addr t eval_h Uninitialized false true h env $. fun h env ->
++          produce_loop_temps l rest h env cont
++      in
+       let e = check_condition (pn,ilist) tparams tenv e in
+-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
++      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs_raw in
+       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
+       let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
+       consume_asn rules [] h env ghostenv env p true real_unit $. fun _ h _ _ _ ->
++      consume_loop_temps l loop_temps h env $. fun h ->
+       let lblenv =
+         List.map
+           begin fun (lbl, cont) ->
+@@ -2011,6 +2040,7 @@
+       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env) xs) in
+       let env = bs @ env in
+       produce_asn env [] [] ghostenv env p real_unit None None $. fun h' ghostenv' env' ->
++      produce_loop_temps l loop_temps h' env' $. fun h' env' ->
+       begin fun cont ->
+         match dec with
+           None -> cont None
+@@ -2058,6 +2088,7 @@
+         assert_term dec_check2 h' env''' (expr_loc dec) "Cannot prove that the loop measure remains non-negative." None;
+         cont h'''
+       end $. fun h''' ->
++      consume_loop_temps endBodyLoc loop_temps h''' env $. fun h''' ->
+       check_leaks h''' env endBodyLoc "Loop leaks heap chunks"
+     | WhileStmt (l, e, Some (LoopSpec (pre, post)), dec, ss, final_ss) ->
+       if not pure then begin

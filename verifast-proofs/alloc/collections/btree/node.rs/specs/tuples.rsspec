@@ -16,4 +16,12 @@ lem close_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
 lem open_u32_own(t: thread_id_t, value: u32);
     req <u32>.own(t, value);
     ens true;
+
+lem_auto(Array_elems(Array_of_elems::<T, N>(elems))) Array_elems_of_elems<T: ?Sized, N: ?Sized>(elems: list<T>);
+    req length(elems) == int_of_const(typeid(N));
+    ens Array_elems(Array_of_elems::<T, N>(elems)) == elems;
+
+lem_auto(Array_of_elems::<T, N>(Array_elems(arr))) Array_of_elems_elems<T: ?Sized, N: ?Sized>(arr: [T; N]);
+    req true;
+    ens Array_of_elems::<T, N>(Array_elems(arr)) == arr;
 @*/

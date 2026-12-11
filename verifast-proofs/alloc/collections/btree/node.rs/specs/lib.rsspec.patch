@@ -63,7 +63,8 @@
      //@ req dst[..count] |-> _ &*& (dst as usize % std::mem::align_of::<T>()) == 0;
      //@ ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-> repeat(nat_of_int(count * std::mem::size_of::<T>()), val);
 @@ -600,6 +568,7 @@
-     //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
+-    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
++    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _ &*& std::mem::may_unwind_drop::<T>() == true;
  
      struct NonNull<T>;
 +    include!{"../nonnull_share.rsspec"}
@@ -92,7 +93,76 @@
          
          fn unwrap(self: Option<T>) -> T;
          //@ req true;
-@@ -2079,3 +2046,7 @@
+@@ -2010,14 +1977,65 @@
+ mod iter {
+ 
++    /*@
++    fix range_list(start: usize, end: usize) -> list<usize>;
++
++    lem_auto(range_list(start, end)) range_list_empty(start: usize, end: usize);
++        req end <= start;
++        ens range_list(start, end) == nil;
++
++    lem range_list_cons(start: usize, end: usize);
++        req start < end;
++        ens range_list(start, end) == cons(start, range_list(start + 1, end));
++
++    // Finite yield sequence for verified concrete iterators (Range<usize>,
++    // RangeInclusive<usize>). Constructible only via concrete range lemmas.
++    pred iter_remaining<I, T>(t: thread_id_t, iter: I; rem: list<T>);
++
++    lem range_to_iter_remaining(t: thread_id_t, r: std::ops::Range<usize>);
++        req r.start <= r.end;
++        ens iter_remaining::<std::ops::Range<usize>, usize>(t, r, range_list(r.start, r.end));
++
++    lem range_inclusive_to_iter_remaining(t: thread_id_t, r: std::ops::RangeInclusive<usize>);
++        req !r.exhausted &*& r.start <= r.end;
++        ens iter_remaining::<std::ops::RangeInclusive<usize>, usize>(t, r, range_list(r.start, r.end + 1));
++
++    lem iter_remaining_drop<I, T>(t: thread_id_t, iter: I);
++        req iter_remaining::<I, T>(t, iter, nil);
++        ens <I>.own(t, iter);
++    @*/
++
++    trait IntoIterator {
++        type Item;
++        type IntoIter;
++
++        fn into_iter(self: Self) -> <Self as std::iter::IntoIterator>::IntoIter;
++        //@ req thread_token(?t) &*& iter_remaining::<Self, <Self as std::iter::IntoIterator>::Item>(t, self, ?rem);
++        //@ ens thread_token(t) &*& iter_remaining::< <Self as std::iter::IntoIterator>::IntoIter, <Self as std::iter::IntoIterator>::Item>(t, result, rem);
++        //@ on_unwind_ens false;
++    }
++
++    impl<I> std::iter::IntoIterator for I {
++        fn into_iter(self: I) -> I;
++        //@ req true;
++        //@ ens result == self;
++        //@ on_unwind_ens false;
++    }
++
+     trait Iterator {
+         
+         type Item;
+         
+         fn next<'a>(self: &'a mut Self) -> std::option::Option< <Self as std::iter::Iterator>::Item>;
+-        //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
+-        //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+-        //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
++        //@ req thread_token(?t) &*& *self |-> ?self0 &*& iter_remaining::<Self, <Self as std::iter::Iterator>::Item>(t, self0, ?rem);
++        /*@
++        ens thread_token(t) &*& *self |-> ?self1 &*&
++            match rem {
++                nil => <Self>.own(t, self1) &*& result == std::option::Option::None,
++                cons(x, rest) => iter_remaining::<Self, <Self as std::iter::Iterator>::Item>(t, self1, rest) &*& result == std::option::Option::Some(x)
++            };
++        @*/
++        //@ on_unwind_ens false;
+         
+     }
+     
+ }
+@@ -2079,3 +2097,7 @@
      }
      
  }

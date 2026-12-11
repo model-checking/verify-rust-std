@@ -15,12 +15,19 @@ mod slice {
     fix origin<T>(s: *[T]) -> *T { ref_origin(data(s)) }
     // Projection capability for a live shared slice. Typed access needs a separate array_share.
     pred shared_slice_shape<T>(k: lifetime_t, s: *[T];);
+    // Witness that a raw shared slice was unsized from a ref_initialized array tag.
+    pred raw_shared_slice_init<T>(s: *[T];);
 
     fix valid_span<T>(data: *T, n: usize) -> bool {
         object_pointer_within_limits(data as *u8, n * std::mem::size_of::<T>()) &&
         (data as pointer).address % std::mem::align_of::<T>() == 0 &&
         n * std::mem::size_of::<T>() <= isize::MAX
     }
+
+    // Rust fixed-size arrays [T; N] have size N * size_of::<T>() <= isize::MAX and alignment align_of::<T>().
+    lem points_to_array_valid_span<T, N>(p: *[T; N]);
+        req [?f](*p |-> ?arr);
+        ens [f](*p |-> arr) &*& valid_span(p as *T, int_of_const(typeid(N))) == true;
 
     // These capabilities describe the standard sealed SliceIndex implementations.
     inductive slice_index_view =
@@ -71,7 +78,8 @@ mod slice {
                 [_]shared_slice_shape(k, result),
             shared_array_raw(f) =>
                 [f]ref_initialized(array) &*&
-                valid_span(data(result), result.len()) == true
+                valid_span(data(result), result.len()) == true &*&
+                [_]raw_shared_slice_init(result)
         };
     @*/
     //@ on_unwind_ens false;
@@ -196,7 +204,7 @@ mod slice {
     inductive shared_elem_access<T> =
         shared_elem_borrowed(thread_id_t, real, lifetime_t, *T)
       | shared_elem_uninit(real, lifetime_t)
-      | shared_elem_raw(real, real, T);
+      | shared_elem_raw(real, T);
     @*/
 
     // The prepared tag and its init permission are consumed by the shared reborrow.
@@ -215,9 +223,10 @@ mod slice {
                 [_]shared_slice_shape(k, self) &*&
                 valid_span(origin(self), self.len()) == true &*&
                 [_]frac_borrow(k, ref_initialized_(origin(self) + index)),
-            shared_elem_raw(f, fe, val) =>
+            shared_elem_raw(f, val) =>
+                [_]raw_shared_slice_init(self) &*&
                 valid_span(data(self), self.len()) == true &*&
-                [f](*(data(self) + index) |-> val) &*& [fe]ref_initialized(data(self) + index)
+                [f](*(data(self) + index) |-> val)
         };
     @*/
     /*@
@@ -235,9 +244,10 @@ mod slice {
                 [_]frac_borrow(k, ref_initialized_(result)) &*&
                 [?f_el]ref_initialized(result) &*&
                 close_frac_borrow_token(f_el, ref_initialized_(result), q / 2, k),
-            shared_elem_raw(f, fe, val) =>
+            shared_elem_raw(f, val) =>
                 result == data(self) + index &*&
-                [f](*result |-> val) &*& [fe]ref_initialized(result)
+                [f](*result |-> val) &*&
+                [_]ref_initialized(result)
         };
     @*/
     //@ on_unwind_ens false;

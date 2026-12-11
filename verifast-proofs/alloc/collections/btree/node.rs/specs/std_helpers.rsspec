@@ -56,10 +56,11 @@ mod num {
         fn new(n: T) -> std::option::Option<NonZero<T>>;
         //@ req true;
         /*@
-        ens match result {
-            Option::None => NonZero::is_zero(n) == true,
-            Option::Some(v) => v.get() == n &*& NonZero::is_zero(n) == false
-        };
+        ens if NonZero::is_zero(n) {
+                result == std::option::Option::None
+            } else {
+                result == std::option::Option::Some(?v) &*& v.get() == n
+            };
         @*/
         //@ on_unwind_ens false;
     }
@@ -70,6 +71,13 @@ mod ops {
         start: Idx,
         end: Idx,
         exhausted: bool,
+    }
+
+    impl<Idx> RangeInclusive<Idx> {
+        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+        //@ req true;
+        //@ ens result == RangeInclusive::<Idx> { start, end, exhausted: false };
+        //@ on_unwind_ens false;
     }
 
     impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
@@ -95,4 +103,14 @@ mod ops {
         @*/
         //@ on_unwind_ens false;
     }
+
+    /*@
+    lem range_no_drop_unwind();
+        req true;
+        ens std::mem::may_unwind_drop::<std::ops::Range<usize>>() == false;
+
+    lem range_inclusive_no_drop_unwind();
+        req true;
+        ens std::mem::may_unwind_drop::<std::ops::RangeInclusive<usize>>() == false;
+    @*/
 }

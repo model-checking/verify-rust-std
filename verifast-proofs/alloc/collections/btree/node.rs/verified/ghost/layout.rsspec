@@ -86,3 +86,52 @@ lem relink_yield_in_bounds<K, V>(p: *btree::node::InternalNode<K, V>, index: usi
     close internal_edges(p, active, children);
     close relink_edges(p, recorded_len, active, children);
 }
+
+pred children_parent_fields<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    indices: list<usize>,
+    updated: bool) =
+    match indices {
+        nil => true,
+        cons(i, rest) =>
+            0 <= i &*& i <= len &*& i <= node_capacity() &*&
+            nth(i, edges).inner() == some(?child) &*&
+            (if updated {
+                (*child.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(parent)) &*&
+                (*child.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(i as u16)
+            } else {
+                (*child.as_ptr()).parent |-> _ &*&
+                (*child.as_ptr()).parent_idx |-> _
+            }) &*&
+            children_parent_fields(parent, len, edges, rest, updated)
+    };
+
+lem children_parent_fields_snoc<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    done: list<usize>,
+    i: usize,
+    child: std::ptr::NonNull<btree::node::LeafNode<K, V>>)
+    req children_parent_fields(parent, len, edges, done, true) &*&
+        0 <= i &*& i <= len &*& i <= node_capacity() &*&
+        nth(i, edges).inner() == some(child) &*&
+        (*child.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(parent)) &*&
+        (*child.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(i as u16);
+    ens children_parent_fields(parent, len, edges, append(done, cons(i, nil)), true);
+{
+    match done {
+        nil => {
+            open children_parent_fields(parent, len, edges, nil, true);
+            close children_parent_fields(parent, len, edges, nil, true);
+            close children_parent_fields(parent, len, edges, cons(i, nil), true);
+        }
+        cons(h, t) => {
+            open children_parent_fields(parent, len, edges, cons(h, t), true);
+            children_parent_fields_snoc(parent, len, edges, t, i, child);
+            close children_parent_fields(parent, len, edges, cons(h, append(t, cons(i, nil))), true);
+        }
+    }
+}

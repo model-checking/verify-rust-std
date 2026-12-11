@@ -358,24 +358,109 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
 
 impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
     /// Creates a new internal (height > 0) `NodeRef`
-    fn new_internal<A: AllocatorClone>(child: Root<K, V>, alloc: A) -> Self {
+    fn new_internal<A: AllocatorClone>(child: Root<K, V>, alloc: A) -> Self /*@
+        req thread_token(currentThread) &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            0 <= child.height &*& child.height < usize::MAX &*&
+            (*child.node.as_ptr()).parent |-> _ &*&
+            (*child.node.as_ptr()).parent_idx |-> _;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            result.height == child.height + 1 &*&
+            std::alloc::node_allocation(id, result.node.as_ptr() as *InternalNode<K, V>, ?internal) &*&
+            empty_internal(internal) == true &*&
+            nth(0, Array_elems(internal.edges)).inner() == some(child.node) &*&
+            children_parent_fields(result.node.as_ptr() as *InternalNode<K, V>, 0, Array_elems(internal.edges), cons(0, nil), true);
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            children_parent_fields(?p, 0, ?edges, cons(0, nil), ?updated) &*&
+            nth(0, edges).inner() == some(child.node) &*&
+            (if updated {
+                std::alloc::node_allocation::<InternalNode<K, V>>(id, p, ?contents) &*&
+                Array_elems(contents.edges) == edges
+            } else {
+                true
+            });
+    @*/{//~allow_dead_code
+        //@ std::alloc::Allocator_inv::<A>();
+        //@ close children_parent_fields(0 as *InternalNode<K, V>, 0, cons(std::mem::MaybeUninit::new(child.node), nil), nil, false);
+        //@ close children_parent_fields(0 as *InternalNode<K, V>, 0, cons(std::mem::MaybeUninit::new(child.node), nil), cons(0, nil), false);
         // ignore-tidy-undocumented-unsafe
         let mut new_node = unsafe { InternalNode::new(alloc) };
+        //@ open children_parent_fields(0 as *InternalNode<K, V>, 0, cons(std::mem::MaybeUninit::new(child.node), nil), cons(0, nil), false);
+        //@ open children_parent_fields(0 as *InternalNode<K, V>, 0, cons(std::mem::MaybeUninit::new(child.node), nil), nil, false);
+        //@ let contents = std::boxed::Box_separate_contents(&mut new_node);
+        //@ assert [?q]lifetime_token(?k);
+        //@ assert lifetime_inclusion(k, lft_of_type::<A>()) == true;
+        //@ lifetime_inclusion_trans(k, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k, q, id.lft);
+        //@ open_points_to_at_lft(contents, q_alloc);
+        //@ open InternalNode_edges(contents, _);
+        //@ Array_to_array(&(*contents).edges);
+        //@ open array(edge_storage(contents), node_capacity() + 1, ?init_edges);
         new_node.edges[0].write(child.node);
-        NodeRef::from_new_internal(new_node, NonZero::new(child.height + 1).unwrap())
-    }
+        //@ close array(edge_storage(contents), node_capacity() + 1, cons(std::mem::MaybeUninit::new(child.node), tail(init_edges)));
+        //@ array_to_Array(&(*contents).edges);
+        //@ close InternalNode_edges(contents, _);
+        //@ close_points_to_at_lft(contents);
+        //@ lifetime_token_trade_back(q_alloc, id.lft);
+        //@ std::boxed::Box_unseparate_contents(&mut new_node);
+        //@ assert std::boxed::Box_in(currentThread, _, id, ?new_contents);
+        //@ std::iter::range_list_cons(0, 1);
+        //@ std::iter::range_list_empty(1, 1);
+        //@ close children_parent_fields(0 as *InternalNode<K, V>, 0, Array_elems(new_contents.edges), nil, false);
+        //@ close children_parent_fields(0 as *InternalNode<K, V>, 0, Array_elems(new_contents.edges), cons(0, nil), false);
+        //@ std::num::nonzero_usize_is_zero(child.height + 1);
+        NodeRef::from_new_internal(new_node, NonZero::new(child.height + 1).unwrap())//~allow_dead_code
+    }//~allow_dead_code
 
     /// Creates a new internal (height > 0) `NodeRef` from an existing internal node
     fn from_new_internal<A: AllocatorClone>(
         internal: Box<InternalNode<K, V>, A>,
         height: NonZero<usize>,
-    ) -> Self {
+    ) -> Self /*@
+        req thread_token(currentThread) &*&
+            std::boxed::Box_in(currentThread, internal, ?id, ?contents) &*&
+            height.get() > 0 &*&
+            0 <= contents.data.len &*& contents.data.len <= node_capacity() &*&
+            children_parent_fields(0 as *InternalNode<K, V>, contents.data.len, Array_elems(contents.edges), std::iter::range_list(0, contents.data.len + 1), false);
+    @*//*@
+        ens thread_token(currentThread) &*&
+            result.height == height.get() &*&
+            std::alloc::node_allocation(id, result.node.as_ptr() as *InternalNode<K, V>, contents) &*&
+            children_parent_fields(result.node.as_ptr() as *InternalNode<K, V>, contents.data.len, Array_elems(contents.edges), std::iter::range_list(0, contents.data.len + 1), true);
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            std::alloc::node_allocation(id, ?p, contents) &*&
+            children_parent_fields(p, contents.data.len, Array_elems(contents.edges), std::iter::range_list(0, contents.data.len + 1), true);
+    @*/{//~allow_dead_code
         // The allocator must be dropped, not leaked.  See also `BTreeMap::alloc`.
         let (node, _alloc) = Box::into_non_null_with_allocator(internal);
+        //@ std::alloc::Allocator_inv::<A>();
+        //@ assert [?q]lifetime_token(?k);
+        //@ assert lifetime_inclusion(k, lft_of_type::<A>()) == true;
+        //@ lifetime_inclusion_trans(k, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k, q, id.lft);
+        //@ points_to_at_lft_inv(node.as_ptr());
+        //@ open_points_to_at_lft(node.as_ptr(), q_alloc);
+        //@ points_to_limits(node.as_ptr());
+        //@ open InternalNode_edges(node.as_ptr(), _);
+        //@ open InternalNode_data(node.as_ptr(), _);
+        //@ points_to_limits(&(*node.as_ptr()).edges);
+        //@ open LeafNode_len(&(*node.as_ptr()).data, _);
+        //@ std::ptr::NonNull_Sized_as_ptr(node);
         let mut this = NodeRef { height: height.into(), node: node.cast(), _marker: PhantomData };
+        //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
         this.borrow_mut().correct_all_childrens_parent_links();
-        this
-    }
+        //@ close LeafNode_len(&(*node.as_ptr()).data, _);
+        //@ close InternalNode_data(node.as_ptr(), _);
+        //@ close InternalNode_edges(node.as_ptr(), _);
+        //@ close_points_to_at_lft(node.as_ptr());
+        //@ lifetime_token_trade_back(q_alloc, id.lft);
+        //@ close std::alloc::node_allocation(id, node.as_ptr(), contents);
+        //@ std::alloc::Allocator_to_own(_alloc);
+        this//~allow_dead_code
+    }//~allow_dead_code
 }
 
 impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Internal> {
@@ -582,21 +667,64 @@ impl<BorrowType: marker::BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type>
     })]
     pub(super) fn ascend(
         self,
-    ) -> Result<Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::Edge>, Self> {
+    ) -> Result<Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::Edge>, Self> /*@
+        req thread_token(currentThread) &*&
+            0 <= self.height &*& self.height < usize::MAX &*&
+            [?fp]((*self.node.as_ptr()).parent |-> ?parent_opt) &*&
+            [?fi]((*self.node.as_ptr()).parent_idx |-> ?pidx) &*&
+            match parent_opt {
+                Option::None => true,
+                Option::Some(p_req) => pidx.inner() != none
+            };
+    @*//*@
+        ens thread_token(currentThread) &*&
+            [fp]((*self.node.as_ptr()).parent |-> parent_opt) &*&
+            [fi]((*self.node.as_ptr()).parent_idx |-> pidx) &*&
+            match parent_opt {
+                Option::None =>
+                    result == std::result::Result::Err(self),
+                Option::Some(p) =>
+                    pidx.inner() == some(?idx_u16) &*&
+                    match result {
+                        Result::Ok(edge) =>
+                            edge.node.node == std::ptr::NonNull::new(p.as_ptr() as *LeafNode<K, V>) &*&
+                            edge.node.height == self.height + 1 &*&
+                            edge.idx == idx_u16 as usize,
+                        Result::Err(e_unused) => false
+                    }
+            };
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            std::mem::may_unwind_drop::<NodeRef<BorrowType, K, V, Type>>() == true &*&
+            [fp]((*self.node.as_ptr()).parent |-> parent_opt) &*&
+            [fi]((*self.node.as_ptr()).parent_idx |-> pidx) &*&
+            parent_opt != std::option::Option::None;
+    @*/{
         const {
             assert!(BorrowType::TRAVERSAL_PERMIT);
         }
 
         // We need to use raw pointers to nodes because, if BorrowType is marker::ValMut,
         // there might be outstanding mutable references to values that we must not invalidate.
+        //@ let tag = precreate_ref(&self);
+        //@ init_ref_readonly(tag, 1/2);
         let leaf_ptr: *const _ = Self::as_leaf_ptr(&self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(&self, _);
+        //@ open_points_to(&self);
+        /*@ {
+        match parent_opt {
+            Option::None => {}
+            Option::Some(p_own) => { own_nonnull_cursor(currentThread, self); }
+        }
+        } @*/
         // ignore-tidy-undocumented-unsafe
         unsafe { (*leaf_ptr).parent }
             .as_ref()
-            .map(|parent| Handle {
+            .map(|parent| /*@ capture_lifetimes 'static, 'static; @*//*@ req [?f0](*closure_env.0 |-> ?h) &*& 0 <= h &*& h < usize::MAX &*& [?f1](*closure_env.1 |-> ?lp) &*& [?fi_c]((*lp).parent_idx |-> ?pidx_c) &*& pidx_c.inner() == some(?idx_c) &*& [?f_opt]std::option::Option_Some(?opt_ptr) &*& parent == std::option::Option_Some_0_ptr(opt_ptr) &*& [f_opt](*parent |-> ?p_val); @*//*@ ens [f0](*closure_env.0 |-> h) &*& [f1](*closure_env.1 |-> lp) &*& [fi_c]((*lp).parent_idx |-> pidx_c) &*& [f_opt](*opt_ptr |-> std::option::Option::Some(p_val)) &*& result.node.node == std::ptr::NonNull::new(p_val.as_ptr() as *LeafNode<K, V>) &*& result.node.height == h + 1 &*& result.idx == idx_c as usize; @*//*@ on_unwind_ens false; @*/Handle {
                 node: NodeRef::from_internal(*parent, self.height + 1),
                 // ignore-tidy-undocumented-unsafe
-                idx: unsafe { usize::from((*leaf_ptr).parent_idx.assume_init()) },
+                idx: unsafe {/*@ std::option::close_points_to_Option_Some(opt_ptr); @*/ usize::from((*leaf_ptr).parent_idx.assume_init()) },
                 _marker: PhantomData,
             })
             .ok_or(self)
@@ -824,18 +952,33 @@ impl<'a, K, V, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     // preventing this unsafety.
     unsafe fn reborrow_mut(&mut self) -> NodeRef<marker::Mut<'_>, K, V, Type> /*@
         req (*self).node |-> ?node &*& (*self).height |-> ?height &*&
-            mut_node('a, ?id, node.as_ptr(), height) &*&
-            exists::<lifetime_t>(?active) &*& lifetime_inclusion(active, 'a) == true;
+            exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(?loan) &*&
+            match loan {
+                none => true,
+                some(info) => mut_node('a, snd(info), node.as_ptr(), height) &*&
+                    lifetime_inclusion(fst(info), 'a) == true
+            };
     @*//*@
         ens (*self).node |-> node &*& (*self).height |-> height &*&
             result.node == node &*& result.height == height &*&
-            mut_node(active, id, node.as_ptr(), height) &*& dormant_node(active, 'a, id, node.as_ptr(), height);
+            match loan {
+                none => true,
+                some(info) => mut_node(fst(info), snd(info), node.as_ptr(), height) &*&
+                    dormant_node(fst(info), 'a, snd(info), node.as_ptr(), height)
+            };
     @*//*@ on_unwind_ens false; @*/{
-        //@ open exists(active);
-        //@ open mut_node('a, id, node.as_ptr(), height);
-        //@ reborrow(active, 'a, tree_borrow_content(id, node.as_ptr(), height));
-        //@ close mut_node(active, id, node.as_ptr(), height);
-        //@ close dormant_node(active, 'a, id, node.as_ptr(), height);
+        //@ open exists(loan);
+        /*@ {
+        match loan {
+            none => {}
+            some(info) => {
+                open mut_node('a, snd(info), node.as_ptr(), height);
+                reborrow(fst(info), 'a, tree_borrow_content(snd(info), node.as_ptr(), height));
+                close mut_node(fst(info), snd(info), node.as_ptr(), height);
+                close dormant_node(fst(info), 'a, snd(info), node.as_ptr(), height);
+            }
+        }
+        } @*/
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
     }
 
@@ -1100,16 +1243,45 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
 impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
     /// # Safety
     /// Every item returned by `range` is a valid edge index for the node.
-    unsafe fn correct_childrens_parent_links<R: Iterator<Item = usize>>(&mut self, range: R) {
+    unsafe fn correct_childrens_parent_links<R: Iterator<Item = usize>>(&mut self, range: R) /*@ req thread_token(currentThread) &*& *self |-> ?cursor &*& cursor.node.as_ptr() as usize != 0 &*& cursor.height > 0 &*& [?gl]((*cursor.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& [?fe](*(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) |-> ?edges) &*& std::iter::iter_remaining::<R, usize>(currentThread, range, ?indices) &*& children_parent_fields(0 as *InternalNode<K, V>, len, Array_elems(edges), indices, false); @*//*@ ens thread_token(currentThread) &*& *self |-> cursor &*& [gl]((*cursor.node.as_ptr()).len |-> len) &*& [fe](*(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) |-> edges) &*& children_parent_fields(cursor.node.as_ptr() as *InternalNode<K, V>, len, Array_elems(edges), indices, true); @*//*@ on_unwind_ens std::mem::may_unwind_drop::<R>() == true &*& thread_token(currentThread) &*& *self |-> cursor &*& [gl]((*cursor.node.as_ptr()).len |-> len) &*& [fe](*(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) |-> edges) &*& children_parent_fields(cursor.node.as_ptr() as *InternalNode<K, V>, len, Array_elems(edges), ?done, true) &*& append(done, nil) == indices &*& children_parent_fields(0 as *InternalNode<K, V>, len, Array_elems(edges), nil, false); @*/{//~allow_dead_code
+        //@ let parent = cursor.node.as_ptr() as *InternalNode<K, V>;
+        //@ let done = nil;
+        //@ close children_parent_fields(parent, len, Array_elems(edges), nil, true);
         for i in range {
-            debug_assert!(i <= self.len());
+            /*@
+            inv thread_token(currentThread) &*& *self |-> cursor &*&
+                [gl]((*cursor.node.as_ptr()).len |-> len) &*&
+                [fe](*(&(*parent).edges) |-> edges) &*&
+                iter |-> ?iter_v &*&
+                std::iter::iter_remaining::<R, usize>(currentThread, iter_v, ?rem_tail) &*&
+                append(done, cons(i, rem_tail)) == indices &*&
+                children_parent_fields(parent, len, Array_elems(edges), done, true) &*&
+                children_parent_fields(0 as *InternalNode<K, V>, len, Array_elems(edges), cons(i, rem_tail), false);
+            @*/
+            //@ open children_parent_fields(0 as *InternalNode<K, V>, len, Array_elems(edges), cons(i, rem_tail), false);
+            //@ assert nth(i, Array_elems(edges)).inner() == some(?child);
+            //@ let dbg = begin_debug_cursor_len(self);
+            debug_assert!(i <= self.len());//~allow_dead_code
+            //@ end_debug_cursor_len(self, dbg);
+            //@ open_points_to(self);
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
             // ignore-tidy-undocumented-unsafe
             unsafe { Handle::new_edge(self.reborrow_mut(), i) }.correct_parent_link();
-        }
-    }
+            //@ close_points_to(self);
+            //@ children_parent_fields_snoc(parent, len, Array_elems(edges), done, i, child);
+            //@ append_assoc(done, cons(i, nil), rem_tail);
+            //@ done = append(done, cons(i, nil));
+        }//~allow_dead_code
+        //@ open children_parent_fields(0 as *InternalNode<K, V>, len, Array_elems(edges), nil, false);
+        //@ append_nil(done);
+    }//~allow_dead_code
 
-    fn correct_all_childrens_parent_links(&mut self) {
+    fn correct_all_childrens_parent_links(&mut self) /*@ req thread_token(currentThread) &*& *self |-> ?cursor &*& cursor.node.as_ptr() as usize != 0 &*& cursor.height > 0 &*& [?gl]((*cursor.node.as_ptr()).len |-> ?n) &*& n <= node_capacity() &*& [?fe](*(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) |-> ?edges) &*& children_parent_fields(0 as *InternalNode<K, V>, n, Array_elems(edges), std::iter::range_list(0, n + 1), false); @*//*@ ens thread_token(currentThread) &*& *self |-> cursor &*& [gl]((*cursor.node.as_ptr()).len |-> n) &*& [fe](*(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) |-> edges) &*& children_parent_fields(cursor.node.as_ptr() as *InternalNode<K, V>, n, Array_elems(edges), std::iter::range_list(0, n + 1), true); @*//*@ on_unwind_ens false; @*/{
+        //@ let p_len = begin_local_cursor_len(self);
         let len = self.len();
+        //@ end_local_cursor_len(self, fst(p_len), snd(p_len));
+        //@ std::ops::range_inclusive_no_drop_unwind();
+        //@ std::iter::range_inclusive_to_iter_remaining(currentThread, std::ops::RangeInclusive::<usize> { start: 0, end: len, exhausted: false });
         // ignore-tidy-undocumented-unsafe
         unsafe { self.correct_childrens_parent_links(0..=len) };
     }
@@ -1775,6 +1947,8 @@ impl<'a, K, V, NodeType, HandleType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeT
             result.node.node == node &*& result.node.height == height &*& result.idx == idx &*&
             mut_node(active, id, node.as_ptr(), height) &*& dormant_node(active, 'a, id, node.as_ptr(), height);
     @*//*@ on_unwind_ens false; @*/{
+        //@ open exists(active);
+        //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(some(pair(active, id)));
         // We can't use Handle::new_kv or Handle::new_edge because we don't know our type
         // ignore-tidy-undocumented-unsafe
         Handle { node: unsafe { self.node.reborrow_mut() }, idx: self.idx, _marker: PhantomData }
@@ -1982,10 +2156,27 @@ impl<'a, K, V> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::
         unsafe { &raw mut (*verify::relink_child(&self.node, self.idx)).parent },
         unsafe { &raw mut (*verify::relink_child(&self.node, self.idx)).parent_idx },
     ))]
-    fn correct_parent_link(self) {
+    fn correct_parent_link(self) /*@
+        req self.node.node.as_ptr() as usize != 0 &*& self.node.height > 0 &*& 0 <= self.idx &*& self.idx <= node_capacity() &*&
+            [?fe](*(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) |-> ?edges) &*&
+            nth(self.idx, Array_elems(edges)).inner() == some(?child_ptr) &*&
+            (*child_ptr.as_ptr()).parent |-> _ &*&
+            (*child_ptr.as_ptr()).parent_idx |-> _;
+    @*//*@
+        ens [fe](*(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) |-> edges) &*&
+            (*child_ptr.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(self.node.node.as_ptr() as *InternalNode<K, V>)) &*&
+            (*child_ptr.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(self.idx as u16);
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ let tag = precreate_ref(&self.node);
+        //@ init_ref_readonly(tag, 1/2);
         // Create backpointer without invalidating other references to the node.
         // ignore-tidy-undocumented-unsafe
         let ptr = unsafe { NonNull::new_unchecked(NodeRef::as_internal_ptr(&self.node)) };
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(&self.node, _);
+        //@ std::ptr::NonNull_Sized_as_ptr(ptr);
+        //@ std::ptr::NonNull_new_as_ptr(ptr);
         let idx = self.idx;
         let mut child = self.descend();
         child.set_parent_link(ptr, idx);
@@ -2101,17 +2292,11 @@ impl<BorrowType: marker::BorrowType, K, V>
     /// `edge.descend().ascend().unwrap()` and `node.ascend().unwrap().descend()` should
     /// both, upon success, do nothing.
     pub(super) fn descend(self) -> NodeRef<BorrowType, K, V, marker::LeafOrInternal> /*@
-        req self.node.height > 0 &*& self.idx <= node_capacity() &*&
-            pointer_within_limits(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) == true &*&
-            std::slice::valid_span(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>), node_capacity() + 1) == true &*&
-            [?fe]ref_initialized(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) &*&
-            [?fi]ref_initialized(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) &*&
-            [?f](*(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) |-> ?edge_slot) &*&
-            edge_slot.inner() == some(?child);
+        req self.node.height > 0 &*& 0 <= self.idx &*& self.idx <= node_capacity() &*&
+            [?fe](*(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) |-> ?edges) &*&
+            nth(self.idx, Array_elems(edges)).inner() == some(?child);
     @*//*@
-        ens [fe]ref_initialized(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) &*&
-            [fi]ref_initialized(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) &*&
-            [f](*(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) |-> edge_slot) &*&
+        ens [fe](*(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) |-> edges) &*&
             result.node == child &*& result.height == self.node.height - 1;
     @*//*@ on_unwind_ens false; @*/{
         //@ open_points_to(&self);
@@ -2131,11 +2316,23 @@ impl<BorrowType: marker::BorrowType, K, V>
         let parent_ptr = NodeRef::as_internal_ptr(&self.node);
         //@ end_ref_readonly(tag);
         //@ merge_fractions points_to(&self.node, _);
-        //@ reborrow_ref_(&(*parent_ptr).edges);
-        //@ close exists::<std::slice::shared_array_access>(std::slice::shared_array_raw(fe));
-        //@ close exists::<std::slice::shared_elem_access<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>>(std::slice::shared_elem_raw(f, fi, edge_slot));
+        //@ points_to_limits(&(*parent_ptr).edges);
+        //@ let tag_edges = precreate_ref(&(*parent_ptr).edges);
+        //@ init_ref_readonly(tag_edges, 1/2);
+        //@ std::slice::points_to_array_valid_span(tag_edges);
+        //@ Array_to_array(tag_edges);
+        //@ array_split(tag_edges as *std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>, self.idx);
+        //@ open [fe / 2]array(tag_edges as *std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>> + self.idx, node_capacity() + 1 - self.idx, _);
+        //@ drop_n_plus_one(self.idx, Array_elems(edges));
+        //@ close exists::<std::slice::shared_array_access>(std::slice::shared_array_raw(1));
+        //@ close exists::<std::slice::shared_elem_access<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>>(std::slice::shared_elem_raw(fe / 2, nth(self.idx, Array_elems(edges))));
         // ignore-tidy-undocumented-unsafe
         let node = unsafe { (*parent_ptr).edges.get_unchecked(self.idx).assume_init_read() };
+        //@ close [fe / 2]array(tag_edges as *std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>> + self.idx, node_capacity() + 1 - self.idx, drop(self.idx, Array_elems(edges)));
+        //@ array_join(tag_edges as *std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>);
+        //@ array_to_Array(tag_edges);
+        //@ end_ref_readonly(tag_edges);
+        //@ merge_fractions points_to(&(*parent_ptr).edges, _);
         NodeRef { node, height: self.node.height - 1, _marker: PhantomData }
     }
 }

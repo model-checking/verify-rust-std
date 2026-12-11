@@ -1,0 +1,190 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -819,6 +819,7 @@
+ 
+   (* Closure types are nominal even when their capture tuples agree. *)
+   let closure_names : (string * string) list ref = ref []
++  let direct_only_closures : string list ref = ref []
+ 
+   let closure_args (substs : D.generic_arg list) =
+     match List.rev substs with
+@@ -2501,6 +2502,7 @@
+     type fn_call_result =
+       | FnCallResult of Ast.expr
+       | FnCallOutcome of Ast.expr (* 'returning(result)' or 'unwinding' *)
++      | FnCallStmts of ((Ast.expr -> Ast.stmt) -> Ast.stmt list -> Ast.stmt list)
+ 
+     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
+         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
+@@ -2619,6 +2621,77 @@
+               let* parent = ListAux.try_map (fun arg -> translate_generic_arg arg call_loc) parent in
+               translate_regular_fn_call ~args ~before_call ~bind_regions:true parent closure.def_id
+           | None ->
++          let option_map_closure =
++            match canonicalize_item_name fn_name, substs_cpn, args with
++            | ("std::option::Option::<T>::map" | "std::option::Option::map"),
++              [{kind = Type arg_ty}; {kind = Type _}; {kind = Type {kind = Closure closure}}],
++              [opt; env]
++              when Option.is_some (resolve_closure_name closure.def_id) &&
++                   let _, captures = closure_args closure.substs in
++                   List.for_all (fun (ty : D.ty) -> match ty.kind with D.Ref _ -> true | _ -> false) captures ->
++                let parent, captures = closure_args closure.substs in
++                let arg_regions = List.map (fun _ -> "'<erased>") (lifetime_slots arg_lifetime [arg_ty]) in
++                let regions = capture_regions closure.def_id captures @ arg_regions in
++                let parent = parent @ List.map region_arg regions in
++                Some (opt, env, closure, parent, List.exists erased_ref captures)
++            | _ -> None
++          in
++          match option_map_closure with
++          | Some (opt, env, closure, parent, borrowed) ->
++              let* open_fields =
++                if not borrowed then Ok [] else
++                let* ty = translate_decoded_ty D.{kind = Closure closure} fn_loc in
++                let Ast.StructTypeExpr (_, Some name, _, _, targs) = ty.vf_ty in
++                Ok [Ast.PureStmt (fn_loc, Ast.Open (fn_loc, None, name ^ "_fields", targs, [],
++                  [LitPat (Var (fn_loc, "currentThread")); LitPat env], None))]
++              in
++              let* parent = ListAux.try_map (fun arg -> translate_generic_arg arg call_loc) parent in
++              let* _, FnCallOutcome call_expr =
++                translate_regular_fn_call ~args:[env; Ast.Var (fn_loc, "__opt_v")]
++                  ~before_call:[] ~bind_regions:true parent closure.def_id
++              in
++              let build assignment unwind_stmts =
++                let none_expr = Ast.CallExpr (fn_loc, "std::option::Option::None", [], [], [], Ast.Static) in
++                let some_expr v = Ast.CallExpr (fn_loc, "std::option::Option::Some", [], [], [Ast.LitPat v], Ast.Static) in
++                let some_body =
++                  if TranslatorArgs.ignore_unwind_paths then
++                    open_fields @ [assignment (some_expr call_expr)]
++                  else
++                    open_fields
++                    @ [
++                        Ast.SwitchStmt
++                          ( fn_loc,
++                            call_expr,
++                            [
++                              Ast.SwitchStmtClause
++                                ( fn_loc,
++                                  Ast.CallExpr (fn_loc, "returning", [], [], [Ast.LitPat (Ast.Var (fn_loc, "__result"))], Ast.Static),
++                                  [assignment (some_expr (Ast.Var (fn_loc, "__result")))] );
++                              Ast.SwitchStmtClause
++                                ( fn_loc,
++                                  Ast.CallExpr (fn_loc, "unwinding", [], [], [], Ast.Static),
++                                  unwind_stmts );
++                            ] );
++                      ]
++                in
++                [
++                  Ast.SwitchStmt
++                    ( fn_loc,
++                      opt,
++                      [
++                        Ast.SwitchStmtClause
++                          ( fn_loc,
++                            Ast.CallExpr (fn_loc, "Option::None", [], [], [], Ast.Static),
++                            open_fields @ [assignment none_expr] );
++                        Ast.SwitchStmtClause
++                          ( fn_loc,
++                            Ast.CallExpr (fn_loc, "Option::Some", [], [], [Ast.LitPat (Ast.Var (fn_loc, "__opt_v"))], Ast.Static),
++                            some_body );
++                      ] );
++                ]
++              in
++              Ok (tmp_rvalue_binders, FnCallStmts build)
++          | None ->
+           let substs_cpn =
+             substs_cpn
+             @ List.init fn_def_ty_cpn.late_bound_generic_param_count
+@@ -2999,15 +3072,18 @@
+         | Nothing ->
+             Rocq_writer.rocq_print_ident TranslatorArgs.rocq_writer "None";
+             (*Diverging call*)
+-            let call_expr =
+-              match fn_call_rexpr with
+-              | FnCallResult e -> e
+-              | FnCallOutcome e -> e
+-            in
+-            Ok
+-              ( [ Ast.ExprStmt call_expr ] @ unwind_stmts,
+-                Mir.EncodedTerminator,
+-                [] )
++            begin match fn_call_rexpr with
++            | FnCallResult e | FnCallOutcome e ->
++                Ok
++                  ( [ Ast.ExprStmt e ] @ unwind_stmts,
++                    Mir.EncodedTerminator,
++                    [] )
++            | FnCallStmts build ->
++                Ok
++                  ( build (fun _ -> Ast.NoopStmt loc) unwind_stmts,
++                    Mir.EncodedTerminator,
++                    [] )
++            end
+         | Something ptr_cpn ->
+             let target_cpn = VfMirRd.of_pointer ptr_cpn in
+             let dst_bblock_id = translate_basic_block_id target_cpn in
+@@ -3049,6 +3125,8 @@
+                               CallExpr (loc, "unwinding", [], [], [], Static),
+                               unwind_stmts );
+                         ] )
++              | FnCallStmts build ->
++                  Ast.BlockStmt (loc, [], build assignment unwind_stmts, loc, ref [])
+             in
+             Ok
+               ( [ call_stmt ],
+@@ -3456,7 +3534,8 @@
+               let _, captures = closure_args args in
+               let witnesses = capture_regions id captures in
+               let predicate = name ^ (if witnesses = [] then "_own" else "_fields") in
+-              Ok (Mir.AggKindClosure (Some (predicate, targs, witnesses)))
++              let live_witnesses = if List.mem id !direct_only_closures then [] else witnesses in
++              Ok (Mir.AggKindClosure (Some (predicate, targs, live_witnesses)))
+           end
+       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
+       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"
+@@ -3631,7 +3710,14 @@
+           let (path, line, _), _ = Ast.lexed_loc loc in
+           let is_primitive_ty =
+             match (D.decode_ty (place_ty_get ref_data_cpn)).kind with
+-            | D.Bool | D.Int _ | D.UInt _ | D.Char | D.Float _ -> true
++            | D.Bool | D.Int _ | D.UInt _ | D.Char | D.Float _ | D.RawPtr _ -> true
++            | D.Adt { id = { name }; substs = [{ kind = Type { kind = D.Adt { id = { name = inner }; _ } } }] }
++              when canonicalize_item_name name = "std::option::Option"
++                   && canonicalize_item_name inner = "std::ptr::NonNull" ->
++                begin match place_expr with
++                | Ast.Var (_, id) when String.length id >= 2 && id.[0] = '$' && id.[1] = '_' -> true
++                | _ -> false
++                end
+             | _ -> false
+           in
+           let ignore_ref_creation =
+@@ -8683,7 +8769,11 @@
+     let struct_ty = StructTypeExpr (loc, Some name, None, [], targs) in
+     let decl = Struct (loc, name, params,
+       Left ([], List.map translate_to_vf_field_def fields, [], false), []) in
+-    let field_own = default_struct_own loc fields "t" "v" in
++    let _, args = closure_inputs body in
++    let field_own =
++      if lifetime_slots arg_lifetime args <> [] then True loc
++      else default_struct_own loc fields "t" "v"
++    in
+     let field_decls, field_own = if cap_lfts = [] then [], field_own else
+       let predicate = name ^ "_fields" in
+       let parameters = [IdentTypeExpr (loc, None, "thread_id_t"), "t"; struct_ty, "v"] in
+@@ -8691,7 +8781,6 @@
+        PredFamilyInstanceDecl (loc, predicate, Verifast0.tparams_with_default_bounds_exprs params, [],
+                                parameters, field_own)],
+       CallExpr (loc, predicate, targs, [], [LitPat (Var (loc, "t")); LitPat (Var (loc, "v"))], Static) in
+-    let _, args = closure_inputs body in
+     let own_body =
+       (* The stock FnOnce ABI receives ownership but no independent upvar
+          lifetime tokens. Pack actual fractions for that ABI. An erased
+@@ -8726,6 +8815,9 @@
+       let closures = List.filter (fun body -> is_closure body && has_spec body) bodies_cpn in
+       closure_names := List.mapi (fun i body ->
+         BodyRd.def_path_get body, "__VeriFastClosure" ^ string_of_int i) closures;
++      direct_only_closures := closures |> List.filter_map (fun body ->
++        let _, args = closure_inputs body in
++        if lifetime_slots arg_lifetime args <> [] then Some (BodyRd.def_path_get body) else None);
+       let* bindings = ListAux.try_map read_capture_binding closures in
+       use_site_bindings := List.filter_map Fun.id bindings;
+       enclosing_body := "";
