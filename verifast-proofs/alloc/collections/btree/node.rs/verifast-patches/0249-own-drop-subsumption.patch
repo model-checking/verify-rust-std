@@ -1,0 +1,69 @@
+--- a/src/assertions.ml
++++ b/src/assertions.ml
+@@ -1165,7 +1165,65 @@
+             end
+           | None -> (g, None)
+           in 
+-          if inputParamCount = None then begin cont () end else
++          if inputParamCount = None then begin
++            let try_own_subsumption () =
++              if snd g || not (definitely_equal coef real_unit) || coefpat != real_unit_pat then None else
++              match try_assoc "own" typepreddeclmap, pats, tps0, tps with
++              | Some (_, _, _, own_symb), [t_pat; v_pat], [tp0_t; tp0_v], [tp_t; tp_v] ->
++                  let eval_pat pat tp0 tp =
++                    match pat with
++                    | SrcPat (LitPat e | WCtorPat (_, _, _, _, _, _, _, Some e)) ->
++                        Some (prover_convert_term (eval None env e) tp0 tp)
++                    | TermPat t -> Some (prover_convert_term t tp0 tp)
++                    | _ -> None
++                  in
++                  begin match eval_pat t_pat tp0_t tp_t, eval_pat v_pat tp0_v tp_v with
++                  | Some t_val, Some v_val ->
++                      let alloc_symb_opt =
++                        match try_assoc "std::alloc::Allocator" predfammap with
++                        | Some (_, _, _, _, s, _, _) -> Some s
++                        | None -> None
++                      in
++                      let fnonce_symb_opt =
++                        match try_assoc "std::ops::fn_once_spec" predfammap with
++                        | Some (_, _, _, _, s, _, _) -> Some s
++                        | None -> None
++                      in
++                      let match_own_type ty =
++                        let expected = ctxt#mk_app own_symb [typeid_of_core l typeid_env ty] in
++                        definitely_equal (fst g) expected
++                      in
++                      let rec find acc = function
++                        | [] -> None
++                        | Chunk ((s, true), [ty], c, [t'; v'; _], _) :: rest
++                          when alloc_symb_opt = Some s
++                               && definitely_equal c real_unit
++                               && definitely_equal t' t_val
++                               && definitely_equal v' v_val
++                               && match_own_type ty ->
++                            Some (Chunk (g, [], real_unit, [t_val; v_val], None) :: List.rev_append acc rest)
++                        | Chunk ((s, true), [ty; _; _], c, [t'; v'; _; _; _; on_drop], _) :: rest
++                          when fnonce_symb_opt = Some s
++                               && definitely_equal c real_unit
++                               && definitely_equal t' t_val
++                               && definitely_equal v' v_val
++                               && match_own_type ty ->
++                            Some (Chunk (g, [], real_unit, [t_val; v_val], None)
++                                  :: Chunk ((on_drop, false), [], real_unit, [], None)
++                                  :: List.rev_append acc rest)
++                        | chunk :: rest -> find (chunk :: acc) rest
++                      in
++                      find [] h
++                  | _ -> None
++                  end
++              | _ -> None
++            in
++            match try_own_subsumption () with
++            | Some h' ->
++                with_context (Executing (h', env, l, "Consuming chunk (own subsumption)")) $. fun () ->
++                consume_chunk_core_core h'
++            | None -> cont ()
++          end else
+           begin fun cont' ->
+             let Some inputParamCount = inputParamCount in
+             let rec iter n ts pats tps0 tps =

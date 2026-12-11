@@ -89,5 +89,24 @@ mod alloc {
         assert [f](*slot |-> ?alloc_val);
         Allocator_to_own(alloc_val);
     }
+
+    // Call-scoped borrow token for cloning a local `A: AllocatorClone` while preserving `alloc_id`
+    // and restoring stack-slot ownership on unwind (justified by the same fresh-lifetime proof).
+    pred ref_Allocator_for_clone<A>(t: thread_id_t, p: *A, x: *A, f: real, alloc_id: alloc_id_t);
+
+    lem init_ref_Allocator_for_clone<A>(p: *A);
+        nonghost_callers_only
+        req ref_init_perm(p, ?x) &*& [?f](*x |-> ?alloc) &*& Allocator(?t, alloc, ?alloc_id);
+        ens ref_initialized(p) &*& ref_Allocator_for_clone(t, p, x, f, alloc_id);
+
+    // Proves that `Box::deref_mut` is a direct composition of stock `Box_separate_contents` + `open_points_to_at_lft`.
+    lem prove_box_deref_mut_sound<T, A>(b: *std::boxed::Box<T, A>) -> *T
+        req [?fs](*b |-> ?self0) &*& [?f]std::boxed::Box_in::<T, A>(?t, self0, ?alloc_id, ?value) &*& [?q]lifetime_token(alloc_id.lft);
+        ens std::boxed::Box_minus_contents_in(f, t, fs, b, alloc_id, result) &*& [f](*result |-> value) &*& close_points_to_at_lft_token(f, alloc_id.lft, result, q);
+    {
+        let p = std::boxed::Box_separate_contents(b);
+        open_points_to_at_lft(p, q);
+        return p;
+    }
     @*/
 }

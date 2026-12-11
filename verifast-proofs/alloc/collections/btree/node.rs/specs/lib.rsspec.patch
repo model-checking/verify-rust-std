@@ -58,6 +58,21 @@
      
      /*@
      
+@@ -527,12 +553,12 @@
+     
+     mod verifast {
+     
+-        fn unfreeze<T>(ptr: *T);
++        fn unfreeze<T: ?Sized>(ptr: *T);
+         //@ req [1/2](*ptr |-> ?v);
+         //@ ens *ptr |-> v;
+         //@ on_unwind_ens false;
+         
+-        fn freeze<T>(ptr: *T);
++        fn freeze<T: ?Sized>(ptr: *T);
+         //@ req *ptr |-> _;
+         //@ ens [1/2](*ptr |-> _);
+         //@ on_unwind_ens false;
 @@ -542,43 +568,9 @@
  }
  
@@ -208,15 +223,48 @@
          
          unsafe fn grow<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, old_layout: Layout, new_layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
          /*@
-@@ -1453,6 +1488,7 @@
+@@ -1418,6 +1453,12 @@
+         
+     }
+     
++    /*@
++    inductive box_as_mut_ptr_mode<T, A> =
++        box_as_mut_ptr_separated
++      | box_as_mut_ptr_deref(*Box<T, A>);
++    @*/
++
+     impl<T, A> Box<T, A> {
+     
+         fn new_in(x: T, alloc: A) -> Box<T, A>;
+@@ -1451,8 +1492,25 @@
+         //@ on_unwind_ens thread_token(t);
+         
          fn as_mut_ptr<'a>(self: &'a mut Box<T, A>) -> *mut T;
-         //@ req Box_minus_contents_in(?f, ?t, ?fs, self, ?alloc_id, ?contents_ptr);
-         //@ ens Box_minus_contents_in(f, t, fs, self, alloc_id, contents_ptr) &*& result == contents_ptr;
+-        //@ req Box_minus_contents_in(?f, ?t, ?fs, self, ?alloc_id, ?contents_ptr);
+-        //@ ens Box_minus_contents_in(f, t, fs, self, alloc_id, contents_ptr) &*& result == contents_ptr;
++        /*@
++        req exists::<box_as_mut_ptr_mode<T, A>>(?mode) &*&
++            match mode {
++                box_as_mut_ptr_separated =>
++                    Box_minus_contents_in(?f, ?t, ?fs, self, ?alloc_id, ?contents_ptr) &*&
++                    ens Box_minus_contents_in(f, t, fs, self, alloc_id, contents_ptr) &*& result == contents_ptr
++                        on_unwind_ens false,
++                box_as_mut_ptr_deref(owner_place) =>
++                    *self |-> ?b &*& [?fs](*owner_place |-> b) &*&
++                    [?f]Box_in::<T, A>(?t, b, ?alloc_id, ?value) &*& [?q]lifetime_token(alloc_id.lft) &*&
++                    ens *self |-> b &*&
++                        Box_minus_contents_in(f, t, fs, owner_place, alloc_id, result) &*&
++                        [f](*result |-> value) &*&
++                        close_points_to_at_lft_token(f, alloc_id.lft, result, q)
++                        on_unwind_ens false
++            };
++        @*/
++        //@ ens true;
 +        //@ on_unwind_ens false;
          
      }
      
-@@ -1565,10 +1601,7 @@
+@@ -1565,10 +1623,7 @@
          //@ ens result == v;
          //@ on_unwind_ens false;
          
@@ -228,7 +276,7 @@
          
          fn unwrap(self: Option<T>) -> T;
          //@ req true;
-@@ -1621,6 +1654,23 @@
+@@ -1621,6 +1676,23 @@
          @*/
          //@ ens true;
          //@ on_unwind_ens thread_token(t);
@@ -252,7 +300,7 @@
      
      }
  
-@@ -2009,14 +2059,65 @@
+@@ -2009,14 +2081,65 @@
  
  mod iter {
  
@@ -321,7 +369,7 @@
          
      }
      
-@@ -2079,3 +2180,7 @@
+@@ -2079,3 +2202,7 @@
      }
      
  }

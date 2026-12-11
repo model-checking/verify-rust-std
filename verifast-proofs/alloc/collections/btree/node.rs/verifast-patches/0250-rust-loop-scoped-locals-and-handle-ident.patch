@@ -1,0 +1,133 @@
+--- a/src/frontend/parser.ml
++++ b/src/frontend/parser.ml
+@@ -107,7 +107,7 @@
+   "box_class"; "action"; "handle_pred"; "preserved_by"; "consuming_box_pred"; "consuming_handle_pred"; "perform_action"; "nonghost_callers_only";
+   "create_box"; "above"; "below"; "and_handle"; "and_fresh_handle"; "create_handle"; "create_fresh_handle"; "dispose_box"; 
+   "produce_lem_ptr_chunk"; "dup_lem_ptr_chunk"; "produce_fn_ptr_chunk";
+-  "producing_box_pred"; "producing_handle_pred"; "producing_fresh_handle_pred"; "handle"; "any"; "split_fraction"; "by"; "merge_fractions";
++  "producing_box_pred"; "producing_handle_pred"; "producing_fresh_handle_pred"; (*"handle";*) "any"; "split_fraction"; "by"; "merge_fractions";
+   "unloadable_module"; "decreases"; "forall_"; "import_module"; "require_module"; ".."; "extends"; "permbased";
+   "terminates"; "abstract_type"; "fix_auto"; "typeid"; "activating"; "truncating"; "typedef"; "fn_type"; "lem_type";
+   "type_pred_decl"; "type_pred_def"; "let_lft"; "on_unwind_ens"; "safety_proof"
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -1995,39 +1995,105 @@
+       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
+       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
+       let xs_raw = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
++      let e = check_condition (pn,ilist) tparams tenv e in
++      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs_raw in
++      let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
++      let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
++      consume_asn rules [] h env ghostenv env p true real_unit $. fun _ h _ _ _ ->
+       let loop_temps =
+         if dialect = Some Rust then
+           let used =
+             (xs_raw @ (ss @ final_ss |> List.map stmt_address_taken |> List.flatten))
+             |> list_remove_dups
+           in
++          let rec is_uninit_local_in_heap coef addr tp h =
++            let has_chunk pred_symb target =
++              List.exists (function
++                | Chunk ((g, true), _, c, a :: _, _) ->
++                  g == pred_symb && definitely_equal c coef && definitely_equal a target
++                | _ -> false) h
++            in
++            let has_points_to_ () =
++              match integer__chunk_args tp with
++              | Some _ -> has_chunk (integer___symb ()) addr
++              | None -> has_chunk (generic_points_to__symb ()) addr
++            in
++            match unfold_inferred_type tp with
++            | StaticArrayType (_, _) ->
++              has_chunk (array__symb ()) addr
++            | UnionType un ->
++              (match language, dialect, List.assoc_opt un unionmap with
++              | CLang, Some Rust, Some (_, Some ([], _), _) -> true
++              | _ -> false)
++            | StructType (sn, targs) ->
++              has_chunk (generic_points_to__symb ()) addr ||
++              (match try_assoc sn structmap with
++              | Some (_, tparams, Some (_, fds, _), padding_predsymb_opt, _) ->
++                let tpenv = List.combine tparams targs in
++                let padding_ok =
++                  match language, dialect, fds, padding_predsymb_opt with
++                  | CLang, Some Rust, ([] | [_]), _ -> true
++                  | _, _, _, Some padding_symb -> has_chunk padding_symb addr
++                  | _ -> true
++                in
++                padding_ok &&
++                List.for_all (fun (f, (_, _, t0, _, _)) ->
++                  let t = instantiate_type tpenv t0 in
++                  match t with
++                  | StaticArrayType (_, _) | StructType _ | UnionType _ ->
++                    is_uninit_local_in_heap coef (field_address l env addr sn targs f) t h
++                  | _ ->
++                    match List.assoc (sn, f) field_pred_map with
++                    | _, Some (_, (_, _, _, _, f_symb_, _, _)) -> has_chunk f_symb_ addr
++                    | _ -> false
++                ) fds
++              | _ -> has_points_to_ ())
++            | _ -> has_points_to_ ()
++          in
++          let is_zst_type tp =
++            match unfold_inferred_type tp with
++            | StructType (sn, _) ->
++              (match try_assoc sn structmap with
++              | Some (_, _, Some (_, [], _), _, _) -> true
++              | _ -> false)
++            | UnionType un ->
++              (match List.assoc_opt un unionmap with
++              | Some (_, Some ([], _), _) -> true
++              | _ -> false)
++            | _ -> false
++          in
+           used |> List.filter_map (fun x ->
+-            if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' then
+-              match try_assoc x tenv, try_assoc x env with
+-              | Some (RefType t), Some addr -> Some (x, t, addr)
+-              | _ -> None
+-            else None)
++            match try_assoc x tenv, try_assoc x env with
++            | Some (RefType t), Some addr ->
++              if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' then
++                if is_uninit_local_in_heap real_half addr t h then Some (x, real_half, t, addr)
++                else Some (x, real_unit, t, addr)
++              else if is_zst_type t then
++                None
++              else if is_uninit_local_in_heap real_half addr t h then
++                Some (x, real_half, t, addr)
++              else if is_uninit_local_in_heap real_unit addr t h then
++                Some (x, real_unit, t, addr)
++              else
++                None
++            | _ -> None)
+         else []
+       in
+       let rec consume_loop_temps l temps h env cont =
+         match temps with
+         | [] -> cont h
+-        | (_, t, addr) :: rest ->
+-          consume_c_object_core_core l real_unit_pat addr t h env true true $. fun _ h _ ->
++        | (_, coef, t, addr) :: rest ->
++          let coefpat = if coef == real_unit then real_unit_pat else TermPat coef in
++          consume_c_object_core_core l coefpat addr t h env true true $. fun _ h _ ->
+           consume_loop_temps l rest h env cont
+       in
+       let rec produce_loop_temps l temps h env cont =
+         match temps with
+         | [] -> cont h env
+-        | (_, t, addr) :: rest ->
+-          produce_c_object l real_unit addr t eval_h Uninitialized false true h env $. fun h env ->
++        | (_, coef, t, addr) :: rest ->
++          produce_c_object l coef addr t eval_h Uninitialized false true h env $. fun h env ->
+           produce_loop_temps l rest h env cont
+       in
+-      let e = check_condition (pn,ilist) tparams tenv e in
+-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs_raw in
+-      let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
+-      let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
+-      consume_asn rules [] h env ghostenv env p true real_unit $. fun _ h _ _ _ ->
+       consume_loop_temps l loop_temps h env $. fun h ->
+       let lblenv =
+         List.map

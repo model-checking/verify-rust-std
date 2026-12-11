@@ -182,3 +182,118 @@ lem push_int_drop_lem<K, V, A>(t: thread_id_t,
     std::alloc::Allocator_to_own(alloc);
     close push_int_drop::<K, V, A>(t, info)();
 }
+
+lem children_parent_fields_forget<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    indices: list<usize>)
+    req children_parent_fields(parent, len, edges, indices, true);
+    ens children_parent_fields(0 as *btree::node::InternalNode<K, V>, len, edges, indices, false);
+{
+    match indices {
+        nil => {
+            open children_parent_fields(parent, len, edges, nil, true);
+            close children_parent_fields(0 as *btree::node::InternalNode<K, V>, len, edges, nil, false);
+        }
+        cons(i, rest) => {
+            open children_parent_fields(parent, len, edges, cons(i, rest), true);
+            children_parent_fields_forget(parent, len, edges, rest);
+            close children_parent_fields(0 as *btree::node::InternalNode<K, V>, len, edges, cons(i, rest), false);
+        }
+    }
+}
+
+lem children_parent_fields_split_range<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, c: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= c &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(a, c), updated);
+    ens children_parent_fields(parent, len, edges, std::iter::range_list(a, b), updated) &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(b, c), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        close children_parent_fields(parent, len, edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, c);
+        std::iter::range_list_cons(a, b);
+        open children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, c)), updated);
+        children_parent_fields_split_range(parent, len, edges, a + 1, b, c, updated);
+        close children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+    }
+}
+
+lem children_parent_fields_join_range<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, c: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= c &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(a, b), updated) &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(b, c), updated);
+    ens children_parent_fields(parent, len, edges, std::iter::range_list(a, c), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        open children_parent_fields(parent, len, edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, b);
+        std::iter::range_list_cons(a, c);
+        open children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        children_parent_fields_join_range(parent, len, edges, a + 1, b, c, updated);
+        close children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, c)), updated);
+    }
+}
+
+lem children_parent_fields_weaken_len<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len1: usize, len2: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= len2 + 1 &*&
+        children_parent_fields(parent, len1, edges, std::iter::range_list(a, b), updated);
+    ens children_parent_fields(parent, len2, edges, std::iter::range_list(a, b), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        open children_parent_fields(parent, len1, edges, nil, updated);
+        close children_parent_fields(parent, len2, edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, b);
+        open children_parent_fields(parent, len1, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        children_parent_fields_weaken_len(parent, len1, len2, edges, a + 1, b, updated);
+        close children_parent_fields(parent, len2, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+    }
+}
+
+lem children_parent_fields_move_prefix<K, V>(
+    old_len: usize, new_len: usize, start: usize,
+    old_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    new_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    i: usize, count: usize)
+    req 0 <= start &*& 0 <= i &*& i <= count &*& start + count <= length(old_edges) &*& count <= length(new_edges) &*&
+        count <= new_len + 1 &*& new_len <= node_capacity() &*&
+        take(count, new_edges) == take(count, drop(start, old_edges)) &*&
+        children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, std::iter::range_list(start + i, start + count), false);
+    ens children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, std::iter::range_list(i, count), false);
+{
+    if i == count {
+        std::iter::range_list_empty(start + i, start + count);
+        std::iter::range_list_empty(i, count);
+        open children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, nil, false);
+        close children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, nil, false);
+    } else {
+        std::iter::range_list_cons(start + i, start + count);
+        std::iter::range_list_cons(i, count);
+        open children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, cons(start + i, std::iter::range_list(start + i + 1, start + count)), false);
+        length_drop(start, old_edges);
+        nth_take(i, count, new_edges);
+        nth_take(i, count, drop(start, old_edges));
+        nth_drop(i, start, old_edges);
+        children_parent_fields_move_prefix(old_len, new_len, start, old_edges, new_edges, i + 1, count);
+        close children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, cons(i, std::iter::range_list(i + 1, count)), false);
+    }
+}

@@ -11,6 +11,11 @@ fix copy_disjoint(src: pointer, dst: pointer, bytes: i32) -> bool {
 fix copy_span(src: pointer, dst: pointer, bytes: i32) -> i32 {
     bytes + (if src.address <= dst.address { dst.address - src.address } else { src.address - dst.address })
 }
+
+// Physical byte-address exclusivity: two >1 combined permissions to non-ZST u8 bytes cannot occupy the same address.
+lem u8_points_to__distinct(p: *u8, q: *u8);
+    req [?f1](*p |-?-> ?v1) &*& [?f2](*q |-?-> ?v2) &*& f1 + f2 > 1;
+    ens [f1](*p |-?-> v1) &*& [f2](*q |-?-> v2) &*& (p as pointer).address != (q as pointer).address;
 @*/
 
 unsafe fn copy<T>(src: *T, dst: *T, count: usize);

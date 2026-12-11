@@ -1,0 +1,68 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -3748,6 +3748,8 @@
+                 in
+                 Ok (`TrRvalueAggregate init_stmts_builder))
+ 
++    let ignored_ref_locals : string list ref = ref []
++
+     let translate_rvalue (rvalue_cpn : RvalueRd.t) (loc : Ast.loc) =
+       let open RvalueRd in
+       let tr_operand operand =
+@@ -3797,7 +3799,7 @@
+           let* place_expr, place_is_mutable = translate_place place_cpn loc in
+           let (path, line, _), _ = Ast.lexed_loc loc in
+           let is_primitive_ty =
+-            match (D.decode_ty (place_ty_get ref_data_cpn)).kind with
++            match decoded_place_ty.kind with
+             | D.Bool | D.Int _ | D.UInt _ | D.Char | D.Float _ | D.RawPtr _ -> true
+             | D.Adt { id = { name }; substs = [{ kind = Type { kind = D.Adt { id = { name = inner }; _ } } }] }
+               when canonicalize_item_name name = "std::option::Option"
+@@ -3806,6 +3808,25 @@
+                 | Ast.Var (_, id) when String.length id >= 2 && id.[0] = '$' && id.[1] = '_' -> true
+                 | _ -> false
+                 end
++            | D.Adt { id = { name }; _ }
++              when canonicalize_item_name name = "btree::node::Handle" ->
++                true
++            | _ -> false
++          in
++          let is_shared_ref_cursor_field =
++            not (is_implicit_get ref_data_cpn) &&
++            match decoded_place_ty.kind, place_expr with
++            | D.Adt { id = { name }; _ }, Ast.Select (_, Ast.Deref (_, Ast.Var _), _)
++              when canonicalize_item_name name = "btree::node::NodeRef" ->
++                let raw_local = LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn) in
++                begin match Args.local_type raw_local with
++                | Some { kind = D.Ref { mutability = D.Not; _ } } -> true
++                | _ -> false
++                end
++            | D.Adt { id = { name }; _ }, Ast.Deref (_, Ast.Var (_, id))
++              when canonicalize_item_name name = "btree::node::NodeRef"
++                   && List.mem id !ignored_ref_locals ->
++                true
+             | _ -> false
+           in
+           let ignore_ref_creation =
+@@ -3813,6 +3834,8 @@
+             ||
+             not place_is_mutable && place_does_not_need_drop && is_primitive_ty
+             ||
++            place_does_not_need_drop && is_shared_ref_cursor_field
++            ||
+             (* ignore &mut E for now *)
+             if TranslatorArgs.ignore_ref_creation then true
+             else
+@@ -4054,6 +4077,12 @@
+           in
+           match rhs_rvalue with
+           | `TrRvalueExpr rhs_expr ->
++              begin match lhs_place, rhs_expr with
++              | Ast.Var (_, id), Ast.AddressOf (_, Ast.Select (_, Ast.Deref (_, Ast.Var _), _))
++                when String.length id >= 2 && id.[0] = '$' && id.[1] = '_' ->
++                  ignored_ref_locals := id :: !ignored_ref_locals
++              | _ -> ()
++              end;
+               let assign_stmt =
+                 Ast.ExprStmt
+                   (Ast.AssignExpr
