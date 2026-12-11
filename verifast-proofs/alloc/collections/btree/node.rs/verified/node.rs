@@ -316,6 +316,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
         req thread_token(currentThread) &*& std::alloc::Allocator::<A>(currentThread, alloc, ?id);
     @*//*@
         ens thread_token(currentThread) &*& result.height == 0 &*&
+            NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, result) &*&
             std::alloc::node_allocation(id, result.node.as_ptr(), ?leaf) &*& empty_leaf(leaf) == true;
     @*//*@
         // If the allocator's destructor unwinds in from_new_leaf, the raw allocation is leaked.
@@ -328,9 +329,11 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
         req thread_token(currentThread) &*& std::boxed::Box_in(currentThread, leaf, ?id, ?contents);
     @*//*@
         ens thread_token(currentThread) &*& result.height == 0 &*&
+            NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, result) &*&
             std::alloc::node_allocation(id, result.node.as_ptr(), contents);
     @*//*@
-        on_unwind_ens thread_token(currentThread) &*& std::alloc::node_allocation(id, ?p, contents);
+        on_unwind_ens thread_token(currentThread) &*& std::alloc::node_allocation(id, ?p, contents) &*&
+            NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, _);
     @*//*@
         safety_proof {
             std::boxed::own_to_Box_in(leaf);
@@ -339,10 +342,10 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
             leak LeafNode_own::<K, V>(currentThread, contents);
             match outcome {
                 returning(r) => {
-                    close NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, r);
                     leak std::alloc::node_allocation(id, r.node.as_ptr(), contents);
                 }
                 unwinding => {
+                    open NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, _);
                     leak std::alloc::node_allocation(id, _, contents);
                 }
             }
@@ -352,6 +355,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
         let (node, _alloc) = Box::into_non_null_with_allocator(leaf);
         //@ close std::alloc::node_allocation(id, node.as_ptr(), contents);
         //@ std::alloc::Allocator_to_own(_alloc);
+        //@ close NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, NodeRef::<marker::Owned, K, V, marker::Leaf> { height: 0, node });
         NodeRef { height: 0, node, _marker: PhantomData }
     }
 }
@@ -367,6 +371,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
     @*//*@
         ens thread_token(currentThread) &*&
             result.height == child.height + 1 &*&
+            NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, result) &*&
             std::alloc::node_allocation(id, result.node.as_ptr() as *InternalNode<K, V>, ?internal) &*&
             empty_internal(internal) == true &*&
             nth(0, Array_elems(internal.edges)).inner() == some(child.node) &*&
@@ -377,6 +382,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
             nth(0, edges).inner() == some(child.node) &*&
             (if updated {
                 std::alloc::node_allocation::<InternalNode<K, V>>(id, p, ?contents) &*&
+                NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, _) &*&
                 Array_elems(contents.edges) == edges
             } else {
                 true
@@ -427,11 +433,13 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
     @*//*@
         ens thread_token(currentThread) &*&
             result.height == height.get() &*&
+            NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, result) &*&
             std::alloc::node_allocation(id, result.node.as_ptr() as *InternalNode<K, V>, contents) &*&
             children_parent_fields(result.node.as_ptr() as *InternalNode<K, V>, contents.data.len, Array_elems(contents.edges), std::iter::range_list(0, contents.data.len + 1), true);
     @*//*@
         on_unwind_ens thread_token(currentThread) &*&
             std::alloc::node_allocation(id, ?p, contents) &*&
+            NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, _) &*&
             children_parent_fields(p, contents.data.len, Array_elems(contents.edges), std::iter::range_list(0, contents.data.len + 1), true);
     @*/{//~allow_dead_code
         // The allocator must be dropped, not leaked.  See also `BTreeMap::alloc`.
@@ -459,6 +467,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
         //@ lifetime_token_trade_back(q_alloc, id.lft);
         //@ close std::alloc::node_allocation(id, node.as_ptr(), contents);
         //@ std::alloc::Allocator_to_own(_alloc);
+        //@ close NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, this);
         this//~allow_dead_code
     }//~allow_dead_code
 }
@@ -682,7 +691,8 @@ impl<BorrowType: marker::BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type>
             [fi]((*self.node.as_ptr()).parent_idx |-> pidx) &*&
             match parent_opt {
                 Option::None =>
-                    result == std::result::Result::Err(self),
+                    result == std::result::Result::Err(self) &*&
+                    <NodeRef<BorrowType, K, V, Type>>.own(currentThread, self),
                 Option::Some(p) =>
                     pidx.inner() == some(?idx_u16) &*&
                     match result {
@@ -713,10 +723,7 @@ impl<BorrowType: marker::BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type>
         //@ merge_fractions points_to(&self, _);
         //@ open_points_to(&self);
         /*@ {
-        match parent_opt {
-            Option::None => {}
-            Option::Some(p_own) => { own_nonnull_cursor(currentThread, self); }
-        }
+        own_nonnull_cursor(currentThread, self);
         } @*/
         // ignore-tidy-undocumented-unsafe
         unsafe { (*leaf_ptr).parent }
@@ -881,12 +888,76 @@ impl<K, V> NodeRef<marker::Dying, K, V, marker::LeafOrInternal> {
     pub(super) unsafe fn deallocate_and_ascend<A: AllocatorClone>(
         self,
         alloc: A,
-    ) -> Option<Handle<NodeRef<marker::Dying, K, V, marker::Internal>, marker::Edge>> {
+    ) -> Option<Handle<NodeRef<marker::Dying, K, V, marker::Internal>, marker::Edge>> /*@
+        req thread_token(currentThread) &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            0 <= self.height &*& self.height < usize::MAX &*&
+            (if self.height > 0 {
+                std::alloc::node_allocation(id, self.node.as_ptr() as *InternalNode<K, V>, ?internal) &*&
+                match internal.data.parent {
+                    Option::None => true,
+                    Option::Some(p_req) => internal.data.parent_idx.inner() != none
+                }
+            } else {
+                std::alloc::node_allocation(id, self.node.as_ptr(), ?leaf) &*&
+                match leaf.parent {
+                    Option::None => true,
+                    Option::Some(p_req) => leaf.parent_idx.inner() != none
+                }
+            });
+    @*//*@
+        ens thread_token(currentThread) &*&
+            match result {
+                Option::None => true,
+                Option::Some(edge) => edge.node.height == self.height + 1 &*& edge.node.node.as_ptr() as usize != 0
+            };
+    @*//*@
+        on_unwind_ens thread_token(currentThread);
+    @*/{//~allow_dead_code
+        //@ std::alloc::Allocator_inv::<A>();
+        //@ assert [?q_fn]lifetime_token(?k_fn);
+        //@ lifetime_inclusion_trans(k_fn, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k_fn, q_fn, id.lft);
         let height = self.height;
         let node = self.node;
+        /*@ {
+            if height > 0 {
+                open std::alloc::node_allocation::<InternalNode<K, V>>(id, node.as_ptr() as *InternalNode<K, V>, ?internal);
+                open_points_to_at_lft(node.as_ptr() as *InternalNode<K, V>, q_alloc);
+                open InternalNode_data(node.as_ptr() as *InternalNode<K, V>, _);
+                open LeafNode_parent(&(*(node.as_ptr() as *InternalNode<K, V>)).data, _);
+                open LeafNode_parent_idx(&(*(node.as_ptr() as *InternalNode<K, V>)).data, _);
+            } else {
+                open std::alloc::node_allocation::<LeafNode<K, V>>(id, node.as_ptr(), ?leaf);
+                open_points_to_at_lft(node.as_ptr(), q_alloc);
+                open LeafNode_parent(node.as_ptr(), _);
+                open LeafNode_parent_idx(node.as_ptr(), _);
+            }
+        } @*/
         let ret = self.ascend().ok();
+        /*@ {
+            if height > 0 {
+                close LeafNode_parent(&(*(node.as_ptr() as *InternalNode<K, V>)).data, _);
+                close LeafNode_parent_idx(&(*(node.as_ptr() as *InternalNode<K, V>)).data, _);
+                close InternalNode_data(node.as_ptr() as *InternalNode<K, V>, _);
+                close_points_to_at_lft(node.as_ptr() as *InternalNode<K, V>);
+                open points_to_at_lft::<InternalNode<K, V>>(id.lft, node.as_ptr() as *InternalNode<K, V>, _);
+                to_u8s__at_lft(node.as_ptr() as *InternalNode<K, V>);
+            } else {
+                close LeafNode_parent(node.as_ptr(), _);
+                close LeafNode_parent_idx(node.as_ptr(), _);
+                close_points_to_at_lft(node.as_ptr());
+                open points_to_at_lft::<LeafNode<K, V>>(id.lft, node.as_ptr(), _);
+                to_u8s__at_lft(node.as_ptr());
+            }
+            lifetime_token_trade_back(q_alloc, id.lft);
+        } @*/
+        //@ let alloc_ref = precreate_ref(&alloc);
+        //@ std::ptr::NonNull_Sized_as_ptr(node);
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ std::alloc::init_ref_Allocator_for_deallocate::<A>(alloc_ref);
+            //@ close exists::<std::alloc::deallocate_mode<A>>(std::alloc::deallocate_local_drop(&alloc, 1/2, id));
             alloc.deallocate(
                 node.cast(),
                 if height > 0 {
@@ -896,8 +967,9 @@ impl<K, V> NodeRef<marker::Dying, K, V, marker::LeafOrInternal> {
                 },
             );
         }
+        //@ std::alloc::Allocator_to_own(alloc);
         ret
-    }
+    }//~allow_dead_code
     /// Drops all kvs in this node without deallocating the node itself
     ///
     /// # Safety
@@ -1329,22 +1401,53 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
 
 impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
     /// Returns a new owned tree, with its own root node that is initially empty.
-    pub(super) fn new<A: AllocatorClone>(alloc: A) -> Self {
+    pub(super) fn new<A: AllocatorClone>(alloc: A) -> Self /*@
+        req thread_token(currentThread) &*& std::alloc::Allocator::<A>(currentThread, alloc, ?id);
+    @*//*@
+        ens thread_token(currentThread) &*& result.height == 0 &*&
+            NodeRef_own::<marker::Owned, K, V, marker::LeafOrInternal>(currentThread, result) &*&
+            std::alloc::node_allocation(id, result.node.as_ptr(), ?leaf) &*& empty_leaf(leaf) == true;
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*& junk();
+    @*/{
         NodeRef::new_leaf(alloc).forget_type()
     }
 
     /// Adds a new internal node with a single edge pointing to the previous root node,
     /// make that new node the root node, and return it. This increases the height by 1
     /// and is the opposite of `pop_internal_level`.
-    pub(super) fn push_internal_level<A: AllocatorClone>(
+    pub(super) fn push_internal_level<A: AllocatorClone>(//~allow_dead_code
         &mut self,
         alloc: A,
-    ) -> NodeRef<marker::Mut<'_>, K, V, marker::Internal> {
-        super::mem::take_mut(self, |old_root| NodeRef::new_internal(old_root, alloc).forget_type());
+    ) -> NodeRef<marker::Mut<'_>, K, V, marker::Internal> /*@
+        req thread_token(currentThread) &*& *self |-> ?old_root &*&
+            0 <= old_root.height &*& old_root.height < usize::MAX &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            (*old_root.node.as_ptr()).parent |-> _ &*&
+            (*old_root.node.as_ptr()).parent_idx |-> _;
+    @*//*@
+        ens thread_token(currentThread) &*& *self |-> ?new_root &*&
+            result.node == new_root.node &*& result.height == new_root.height &*&
+            new_root.height == old_root.height + 1 &*&
+            NodeRef_own::<marker::Owned, K, V, marker::LeafOrInternal>(currentThread, new_root) &*&
+            std::alloc::node_allocation(id, new_root.node.as_ptr() as *InternalNode<K, V>, ?internal) &*&
+            empty_internal(internal) == true &*&
+            nth(0, Array_elems(internal.edges)).inner() == some(old_root.node) &*&
+            children_parent_fields(new_root.node.as_ptr() as *InternalNode<K, V>, 0, Array_elems(internal.edges), cons(0, nil), true);
+    @*//*@
+        on_unwind_ens false;
+    @*/{//~allow_dead_code
+        //@ let pinfo = pair(id, old_root);
+        //@ close push_int_cap::<K, V, A>(currentThread, alloc, pinfo);
+        //@ close push_int_pre::<K, V, A>(currentThread, pinfo)(std_tuple_1_::<Root<K, V>> { 0: old_root });
+        //@ let tm_info = pair(pair(push_int_pre::<K, V, A>(currentThread, pinfo), push_int_post::<K, V, A>(currentThread, pinfo)), pair(push_int_unwind::<K, V, A>(currentThread, pinfo), push_int_drop::<K, V, A>(currentThread, pinfo)));
+        super::mem::take_mut(self, |old_root| /*@ fn_once_contract push_int_cap, push_int_pre, push_int_post, push_int_unwind, push_int_drop, push_int_drop_lem; @*//*@ req thread_token(currentThread) &*& std::alloc::Allocator::<A>(currentThread, closure_env.0, ?id_c) &*& 0 <= old_root.height &*& old_root.height < usize::MAX &*& (*old_root.node.as_ptr()).parent |-> _ &*& (*old_root.node.as_ptr()).parent_idx |-> _; @*//*@ ens thread_token(currentThread) &*& result.height == old_root.height + 1 &*& NodeRef_own::<marker::Owned, K, V, marker::LeafOrInternal>(currentThread, result) &*& std::alloc::node_allocation(id_c, result.node.as_ptr() as *InternalNode<K, V>, ?internal_c) &*& empty_internal(internal_c) == true &*& nth(0, Array_elems(internal_c.edges)).inner() == some(old_root.node) &*& children_parent_fields(result.node.as_ptr() as *InternalNode<K, V>, 0, Array_elems(internal_c.edges), cons(0, nil), true); @*//*@ on_unwind_ens thread_token(currentThread) &*& children_parent_fields(?p_u, 0, ?edges_u, cons(0, nil), ?upd_u) &*& nth(0, edges_u).inner() == some(old_root.node) &*& (if upd_u { std::alloc::node_allocation::<InternalNode<K, V>>(id_c, p_u, ?contents_u) &*& NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, _) &*& Array_elems(contents_u.edges) == edges_u } else { true }); @*/NodeRef::new_internal(old_root, alloc).forget_type());
+        //@ open take_mut_post::<Root<K, V>>(currentThread, tm_info)(_);
+        //@ open push_int_post::<K, V, A>(currentThread, pinfo)(_);
 
         // `self.borrow_mut()`, except that we just forgot we're internal now:
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
-    }
+    }//~allow_dead_code
 
     /// Removes the internal root node, using its first child as the new root node.
     /// As it is intended only to be called when the root node has only one child,
@@ -1355,24 +1458,67 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
     /// rooted at the first child of `self`.
     ///
     /// Panics if there is no internal level, i.e., if the root node is a leaf.
-    pub(super) fn pop_internal_level<A: AllocatorClone>(&mut self, alloc: A) {
-        assert!(self.height > 0);
+    pub(super) fn pop_internal_level<A: AllocatorClone>(&mut self, alloc: A) /*@
+        req thread_token(currentThread) &*& *self |-> ?old_root &*&
+            old_root.height > 0 &*&
+            std::alloc::Allocator::<A>(currentThread, alloc, ?id) &*&
+            std::alloc::node_allocation(id, old_root.node.as_ptr() as *InternalNode<K, V>, ?internal) &*&
+            nth(0, Array_elems(internal.edges)).inner() == some(?child_node) &*&
+            *child_node.as_ptr() |-> ?child_leaf;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            *self |-> NodeRef::<marker::Owned, K, V, marker::LeafOrInternal> { height: old_root.height - 1, node: child_node } &*&
+            *child_node.as_ptr() |-> leaf_without_parent(child_leaf);
+    @*//*@
+        on_unwind_ens thread_token(currentThread) &*&
+            *self |-> NodeRef::<marker::Owned, K, V, marker::LeafOrInternal> { height: old_root.height - 1, node: child_node } &*&
+            *child_node.as_ptr() |-> leaf_without_parent(child_leaf);
+    @*/{//~allow_dead_code
+        assert!(self.height > 0);//~allow_dead_code
 
         let top = self.node;
+        //@ std::alloc::Allocator_inv::<A>();
+        //@ assert [?q_fn]lifetime_token(?k_fn);
+        //@ lifetime_inclusion_trans(k_fn, lft_of_type::<A>(), id.lft);
+        //@ let q_alloc = lifetime_token_trade(k_fn, q_fn, id.lft);
 
         // SAFETY: we asserted to be internal.
+        //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
         let mut internal_self = unsafe { self.borrow_mut().cast_to_internal_unchecked() };
         let internal_node = internal_self.as_internal_mut();
+        //@ open std::alloc::node_allocation::<InternalNode<K, V>>(id, internal_node, internal);
+        //@ open_points_to_at_lft(internal_node, q_alloc);
+        //@ open InternalNode_edges(internal_node, _);
+        //@ Array_to_array(&(*internal_node).edges);
+        //@ open array(edge_storage(internal_node), node_capacity() + 1, _);
+        //@ let edge0_tag = precreate_ref(edge_storage(internal_node));
+        //@ init_ref_readonly(edge0_tag, 1/2);
+        //@ open_points_to(self);
         // SAFETY: the first edge is always initialized.
         self.node = unsafe { internal_node.edges[0].assume_init_read() };
+        //@ end_ref_readonly(edge0_tag);
+        //@ merge_fractions points_to(edge_storage(internal_node), _);
+        //@ close array(edge_storage(internal_node), node_capacity() + 1, Array_elems(internal.edges));
+        //@ array_to_Array(&(*internal_node).edges);
+        //@ close InternalNode_edges(internal_node, _);
+        //@ close_points_to_at_lft(internal_node);
+        //@ open points_to_at_lft::<InternalNode<K, V>>(id.lft, internal_node, _);
+        //@ to_u8s__at_lft(internal_node);
+        //@ lifetime_token_trade_back(q_alloc, id.lft);
         self.height -= 1;
+        //@ close_points_to(self);
         self.clear_parent_link();
 
+        //@ let alloc_ref = precreate_ref(&alloc);
+        //@ std::ptr::NonNull_Sized_as_ptr(top);
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ std::alloc::init_ref_Allocator_for_deallocate::<A>(alloc_ref);
+            //@ close exists::<std::alloc::deallocate_mode<A>>(std::alloc::deallocate_local_drop(&alloc, 1/2, id));
             alloc.deallocate(top.cast(), Layout::new::<InternalNode<K, V>>());
         }
-    }
+        //@ std::alloc::Allocator_to_own(alloc);
+    }//~allow_dead_code
 }
 
 impl<K, V, Type> NodeRef<marker::Owned, K, V, Type> {
@@ -1479,52 +1625,97 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Leaf> {
     /// # Safety
     ///
     /// The returned handle has an unbound lifetime.
-    pub(super) unsafe fn push_with_handle<'b>(
+    pub(super) unsafe fn push_with_handle<'b>(//~allow_dead_code
         &mut self,
         key: K,
         val: V,
-    ) -> Handle<NodeRef<marker::Mut<'b>, K, V, marker::Leaf>, marker::KV> {
+    ) -> Handle<NodeRef<marker::Mut<'b>, K, V, marker::Leaf>, marker::KV> /*@
+        req *self |-> ?cursor &*&
+            (*cursor.node.as_ptr()).len |-> ?old_len &*& old_len < node_capacity() &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).len) == true &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*&
+            std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?kslots &*&
+            val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?vslots;
+    @*//*@
+        ens *self |-> cursor &*&
+            (*cursor.node.as_ptr()).len |-> (old_len + 1) as u16 &*&
+            key_storage(cursor.node.as_ptr())[..node_capacity()] |-> slot_update(old_len, std::mem::MaybeUninit::new(key), kslots) &*&
+            val_storage(cursor.node.as_ptr())[..node_capacity()] |-> slot_update(old_len, std::mem::MaybeUninit::new(val), vslots) &*&
+            result.node.node == cursor.node &*& result.node.height == cursor.height &*& result.idx == old_len;
+    @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
         let len = self.len_mut();
         let idx = usize::from(*len);
-        assert!(idx < CAPACITY);
+        assert!(idx < CAPACITY);//~allow_dead_code
         *len += 1;
+        //@ std::slice::slice_index_usize(key_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ std::slice::slice_index_usize(val_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ slice_elem_within_limits(key_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ slice_elem_within_limits(val_storage(cursor.node.as_ptr()), node_capacity(), idx);
         // ignore-tidy-undocumented-unsafe
         unsafe {
             self.key_area_mut(idx).write(key);
+            //@ array_inv::<std::mem::MaybeUninit<K>>();
+            //@ array_join_single(key_storage(cursor.node.as_ptr()), node_capacity(), idx, std::mem::MaybeUninit::new(key), kslots);
             self.val_area_mut(idx).write(val);
+            //@ array_inv::<std::mem::MaybeUninit<V>>();
+            //@ array_join_single(val_storage(cursor.node.as_ptr()), node_capacity(), idx, std::mem::MaybeUninit::new(val), vslots);
             Handle::new_kv(
                 NodeRef { height: self.height, node: self.node, _marker: PhantomData },
                 idx,
             )
         }
-    }
+    }//~allow_dead_code
 
     /// Adds a key-value pair to the end of the node, and returns
     /// the mutable reference of the inserted value.
-    pub(super) fn push(&mut self, key: K, val: V) -> *mut V {
+    pub(super) fn push(&mut self, key: K, val: V) -> *mut V /*@ req *self |-> ?cursor &*& (*cursor.node.as_ptr()).len |-> ?len &*& len < node_capacity() &*& pointer_within_limits(&(*cursor.node.as_ptr()).len) == true &*& pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*& pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*& std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*& std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*& key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?kslots &*& val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?vslots; @*//*@ ens *self |-> cursor &*& (*cursor.node.as_ptr()).len |-> (len + 1) as u16 &*& key_storage(cursor.node.as_ptr())[..node_capacity()] |-> slot_update(len, std::mem::MaybeUninit::new(key), kslots) &*& val_storage(cursor.node.as_ptr())[..len] |-> take(len, slot_update(len, std::mem::MaybeUninit::new(val), vslots)) &*& (val_storage(cursor.node.as_ptr()) + len + 1)[..(node_capacity() - len - 1)] |-> drop(len + 1, slot_update(len, std::mem::MaybeUninit::new(val), vslots)) &*& result == (val_storage(cursor.node.as_ptr()) + len) as *V &*& *result |-> val; @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+        //@ array_inv::<std::mem::MaybeUninit<V>>();
+        //@ nth_slot_update(len, len, std::mem::MaybeUninit::new(val), vslots);
         // SAFETY: The unbound handle is no longer accessible.
         unsafe { self.push_with_handle(key, val).into_val_mut() }
-    }
+    }//~allow_dead_code
 }
 
 impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
     /// Adds a key-value pair, and an edge to go to the right of that pair,
     /// to the end of the node.
-    pub(super) fn push(&mut self, key: K, val: V, edge: Root<K, V>) {
-        assert!(edge.height == self.height - 1);
+    pub(super) fn push(&mut self, key: K, val: V, edge: Root<K, V>) /*@ req *self |-> ?cursor &*& cursor.node.as_ptr() as usize != 0 &*& 0 < cursor.height &*& cursor.height <= usize::MAX &*& edge.height == cursor.height - 1 &*& (*cursor.node.as_ptr()).len |-> ?old_len &*& old_len < node_capacity() &*& pointer_within_limits(&(*cursor.node.as_ptr()).len) == true &*& pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*& pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*& pointer_within_limits(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) == true &*& std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*& std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*& std::slice::valid_span(edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>), node_capacity() + 1) == true &*& key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?kslots &*& val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?vslots &*& edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>)[..node_capacity() + 1] |-> ?eslots &*& (*edge.node.as_ptr()).parent |-> _ &*& (*edge.node.as_ptr()).parent_idx |-> _; @*//*@ ens *self |-> cursor &*& (*cursor.node.as_ptr()).len |-> (old_len + 1) as u16 &*& key_storage(cursor.node.as_ptr())[..node_capacity()] |-> slot_update(old_len, std::mem::MaybeUninit::new(key), kslots) &*& val_storage(cursor.node.as_ptr())[..node_capacity()] |-> slot_update(old_len, std::mem::MaybeUninit::new(val), vslots) &*& edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>)[..node_capacity() + 1] |-> slot_update(old_len + 1, std::mem::MaybeUninit::new(edge.node), eslots) &*& (*edge.node.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(cursor.node.as_ptr() as *InternalNode<K, V>)) &*& (*edge.node.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new((old_len + 1) as u16); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+        assert!(edge.height == self.height - 1);//~allow_dead_code
 
         let len = self.len_mut();
         let idx = usize::from(*len);
-        assert!(idx < CAPACITY);
+        assert!(idx < CAPACITY);//~allow_dead_code
         *len += 1;
+        //@ let ip = cursor.node.as_ptr() as *InternalNode<K, V>;
+        //@ std::slice::slice_index_usize(key_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ std::slice::slice_index_usize(val_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ std::slice::slice_index_usize(edge_storage(ip), node_capacity() + 1, idx + 1);
+        //@ slice_elem_within_limits(key_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ slice_elem_within_limits(val_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ slice_elem_within_limits(edge_storage(ip), node_capacity() + 1, idx + 1);
         // ignore-tidy-undocumented-unsafe
         unsafe {
             self.key_area_mut(idx).write(key);
+            //@ array_inv::<std::mem::MaybeUninit<K>>();
+            //@ array_join_single(key_storage(cursor.node.as_ptr()), node_capacity(), idx, std::mem::MaybeUninit::new(key), kslots);
             self.val_area_mut(idx).write(val);
+            //@ array_inv::<std::mem::MaybeUninit<V>>();
+            //@ array_join_single(val_storage(cursor.node.as_ptr()), node_capacity(), idx, std::mem::MaybeUninit::new(val), vslots);
             self.edge_area_mut(idx + 1).write(edge.node);
+            //@ array_inv::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>();
+            //@ array_join_single(edge_storage(ip), node_capacity() + 1, idx + 1, std::mem::MaybeUninit::new(edge.node), eslots);
+            //@ nth_slot_update(idx + 1, idx + 1, std::mem::MaybeUninit::new(edge.node), eslots);
+            //@ array_to_Array(&(*ip).edges);
+            //@ open_points_to(self);
+            //@ close exists::<option<pair<lifetime_t, std::alloc::alloc_id_t>>>(none);
             Handle::new_edge(self.reborrow_mut(), idx + 1).correct_parent_link();
+            //@ close_points_to(self);
+            //@ Array_to_array(&(*ip).edges);
         }
-    }
+    }//~allow_dead_code
 }
 
 impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Leaf> {
@@ -2069,8 +2260,17 @@ pub(super) enum LeftOrRight<T> {
 /// The goal of the split point is for its key and value to end up in a parent node;
 /// the keys, values and edges to the left of the split point become the left child;
 /// the keys, values and edges to the right of the split point become the right child.
-fn splitpoint(edge_idx: usize) -> (usize, LeftOrRight<usize>) {
-    debug_assert!(edge_idx <= CAPACITY);
+fn splitpoint(edge_idx: usize) -> (usize, LeftOrRight<usize>) /*@
+    req 0 <= edge_idx &*& edge_idx <= node_capacity();
+@*//*@
+    ens 4 <= result.0 &*& result.0 <= 6 &*&
+        match result.1 {
+            LeftOrRight::Left(i) => 0 <= i &*& i <= result.0,
+            LeftOrRight::Right(i) => 0 <= i &*& i <= node_capacity() - result.0 - 1
+        };
+@*//*@ on_unwind_ens false; @*/{
+    debug_assert!(edge_idx <= CAPACITY);//~allow_dead_code
+    //@ if edge_idx < 5 {} else if edge_idx < 6 {} else if edge_idx < 7 {} else { assert node_capacity() == 11; }
     // Rust issue #74834 tries to explain these symmetric rules.
     match edge_idx {
         0..EDGE_IDX_LEFT_OF_CENTER => (KV_IDX_CENTER - 1, LeftOrRight::Left(edge_idx)),
@@ -2690,17 +2890,51 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
 
     /// Removes the key-value pair pointed to by this handle and returns it, along with the edge
     /// that the key-value pair collapsed into.
-    pub(super) fn remove(
+    pub(super) fn remove(//~allow_dead_code
         mut self,
-    ) -> ((K, V), Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>) {
+    ) -> ((K, V), Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>) /*@
+        req (*self.node.node.as_ptr()).len |-> ?len0 &*&
+            0 < len0 &*& len0 <= node_capacity() &*& self.idx < len0 &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).len) == true &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).keys) == true &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).vals) == true &*&
+            std::slice::valid_span(key_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::valid_span(val_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            (key_storage(self.node.node.as_ptr()) as pointer).address != 0 &*&
+            (val_storage(self.node.node.as_ptr()) as pointer).address != 0 &*&
+            key_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?kslots &*&
+            val_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?vslots &*&
+            nth(self.idx, kslots).inner() == some(?rk) &*&
+            nth(self.idx, vslots).inner() == some(?rv);
+    @*//*@
+        ens (*self.node.node.as_ptr()).len |-> (len0 - 1) as u16 &*&
+            (result.0).0 == rk &*& (result.0).1 == rv &*&
+            key_storage(self.node.node.as_ptr())[..node_capacity()] |-> append(append(take(self.idx, take(len0, kslots)), append(drop(self.idx + 1, take(len0, kslots)), drop(len0 - 1, take(len0, kslots)))), drop(len0, kslots)) &*&
+            val_storage(self.node.node.as_ptr())[..node_capacity()] |-> append(append(take(self.idx, take(len0, vslots)), append(drop(self.idx + 1, take(len0, vslots)), drop(len0 - 1, take(len0, vslots)))), drop(len0, vslots)) &*&
+            result.1.node == self.node &*& result.1.idx == self.idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ let lp = self.node.node.as_ptr();
+        //@ let p_len = begin_local_cursor_len(&self.node);
         let old_len = self.node.len();
+        //@ end_local_cursor_len(&self.node, fst(p_len), snd(p_len));
+        //@ array_inv::<std::mem::MaybeUninit<K>>();
+        //@ array_inv::<std::mem::MaybeUninit<V>>();
+        //@ valid_span_prefix(key_storage(lp), node_capacity(), old_len);
+        //@ valid_span_prefix(val_storage(lp), node_capacity(), old_len);
+        //@ std::slice::slice_index_range_to(key_storage(lp), node_capacity(), std::ops::RangeTo::<usize> { end: old_len });
+        //@ std::slice::slice_index_range_to(val_storage(lp), node_capacity(), std::ops::RangeTo::<usize> { end: old_len });
+        //@ nth_take(self.idx, old_len, kslots);
+        //@ nth_take(self.idx, old_len, vslots);
         // ignore-tidy-undocumented-unsafe
         unsafe {
             let k = slice_remove(self.node.key_area_mut(..old_len), self.idx);
+            //@ array_join_subslice(key_storage(lp), node_capacity(), 0, old_len, append(take(self.idx, take(old_len, kslots)), append(drop(self.idx + 1, take(old_len, kslots)), drop(old_len - 1, take(old_len, kslots)))), kslots);
             let v = slice_remove(self.node.val_area_mut(..old_len), self.idx);
+            //@ array_join_subslice(val_storage(lp), node_capacity(), 0, old_len, append(take(self.idx, take(old_len, vslots)), append(drop(self.idx + 1, take(old_len, vslots)), drop(old_len - 1, take(old_len, vslots)))), vslots);
             *self.node.len_mut() = (old_len - 1) as u16;
-            ((k, v), self.left_edge())
-        }
+            ((k, v), self.left_edge())//~allow_dead_code
+        }//~allow_dead_code
     }
 }
 
@@ -3317,11 +3551,9 @@ pub(super) mod marker {
     unsafe { slice.as_mut_ptr().add(idx) },
     slice.len() - idx,
 )))]
-unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) /*@ req thread_token(?t) &*& idx < slice.len() &*& initialized_slice_prefix(t, slice, slice.len() - 1, ?slots) &*& <T>.own(t, val); @*//*@ ens thread_token(t) &*& initialized_slice_prefix(t, slice, slice.len(), append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), take(slice.len() - idx - 1, drop(idx, slots))))); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) /*@ req idx < slice.len() &*& std::slice::data(slice)[..slice.len()] |-> ?slots &*& std::slice::valid_span(std::slice::data(slice), slice.len()) == true &*& slice.len() <= usize::MAX &*& (std::slice::data(slice) as pointer).address != 0; @*//*@ ens std::slice::data(slice)[..slice.len()] |-> append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), take(slice.len() - idx - 1, drop(idx, slots)))); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
     let len = slice.len();
     debug_assert!(len > idx);//~allow_dead_code
-    //@ open initialized_slice_prefix(t, slice, len - 1, slots);
-    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
     //@ array_inv::<std::mem::MaybeUninit<T>>();
     //@ slice_offset(slice_ptr, len, idx);
@@ -3347,16 +3579,6 @@ unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) /*@ 
         //@ close array(slice_ptr + idx, len - idx, cons(std::mem::MaybeUninit::new(val), take(len - idx - 1, drop(idx, slots))));
     }
     //@ array_join(slice_ptr);
-    //@ close slice_storage(slice, ?after);
-    //@ slice_take_drop(slots, idx, len - 1);
-    //@ let owner = initialized_slot_own::<T>(t);
-    //@ foreach_split(take(len - 1, slots), owner, idx);
-    //@ let shifted = take(len - idx - 1, drop(idx, slots));
-    //@ close initialized_slot_own::<T>(t)(std::mem::MaybeUninit::new(val));
-    //@ close foreach(cons(std::mem::MaybeUninit::new(val), shifted), owner);
-    //@ foreach_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), shifted));
-    //@ take_length(after);
-    //@ close initialized_slice_prefix(t, slice, len, after);
 }//~allow_dead_code
 
 /// Removes and returns a value from a slice of all initialized elements, leaving behind one
@@ -3364,23 +3586,16 @@ unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) /*@ 
 ///
 /// # Safety
 /// The slice has more than `idx` elements.
-unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T /*@ req thread_token(?t) &*& idx < slice.len() &*& initialized_slice_prefix(t, slice, slice.len(), ?slots); @*//*@ ens thread_token(t) &*& nth(idx, slots).inner() == some(result) &*& <T>.own(t, result) &*& initialized_slice_prefix(t, slice, slice.len() - 1, append(take(idx, slots), append(drop(idx + 1, slots), drop(slice.len() - 1, slots)))); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T /*@ req idx < slice.len() &*& std::slice::data(slice)[..slice.len()] |-> ?slots &*& std::slice::valid_span(std::slice::data(slice), slice.len()) == true &*& slice.len() <= usize::MAX &*& (std::slice::data(slice) as pointer).address != 0 &*& nth(idx, slots).inner() == some(?val_out); @*//*@ ens result == val_out &*& std::slice::data(slice)[..slice.len()] |-> append(take(idx, slots), append(drop(idx + 1, slots), drop(slice.len() - 1, slots))); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
     let len = slice.len();
     debug_assert!(idx < len);//~allow_dead_code
-    //@ open initialized_slice_prefix(t, slice, len, slots);
-    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
     //@ array_inv::<std::mem::MaybeUninit<T>>();
     //@ slice_offset(slice_ptr, len, idx);
     //@ slice_offset(slice_ptr, len, idx + 1);
     //@ slice_suffix_span(slice_ptr, len, idx);
     //@ array_split(slice_ptr, idx);
-    //@ take_length(slots);
-    //@ let owner = initialized_slot_own::<T>(t);
-    //@ foreach_split(slots, owner, idx);
     //@ drop_n_plus_one(idx, slots);
-    //@ open foreach(drop(idx, slots), owner);
-    //@ open initialized_slot_own::<T>(t)(nth(idx, slots));
     // ignore-tidy-undocumented-unsafe
     unsafe {
         //@ open array(slice_ptr + idx, len - idx, drop(idx, slots));
@@ -3401,14 +3616,6 @@ unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T /*@ req
         //@ drop_shift(idx, 1, slots);
         //@ drop_shift(idx, len - idx - 1, slots);
         //@ array_join(slice_ptr);
-        //@ close slice_storage(slice, ?after);
-        //@ length_take(idx, slots);
-        //@ length_drop(idx + 1, slots);
-        //@ take_append(len - 1, take(idx, slots), append(drop(idx + 1, slots), drop(len - 1, slots)));
-        //@ take_append_l(len - idx - 1, drop(idx + 1, slots), drop(len - 1, slots));
-        //@ take_length(drop(idx + 1, slots));
-        //@ foreach_append(take(idx, slots), drop(idx + 1, slots));
-        //@ close initialized_slice_prefix(t, slice, len - 1, after);
         ret
     }//~allow_dead_code
 }
@@ -3418,11 +3625,14 @@ unsafe fn slice_remove<T>(slice: &mut [MaybeUninit<T>], idx: usize) -> T /*@ req
 /// # Safety
 /// The slice has at least `distance` elements.
 unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
-    req slice_storage(slice, ?slots) &*& distance <= slice.len();
+    req std::slice::data(slice)[..slice.len()] |-> ?slots &*&
+        std::slice::valid_span(std::slice::data(slice), slice.len()) == true &*&
+        slice.len() <= usize::MAX &*&
+        (std::slice::data(slice) as pointer).address != 0 &*&
+        distance <= slice.len();
 @*//*@
-    ens slice_storage(slice, append(drop(distance, slots), drop(slice.len() - distance, slots)));
+    ens std::slice::data(slice)[..slice.len()] |-> append(drop(distance, slots), drop(slice.len() - distance, slots));
 @*//*@ on_unwind_ens false; @*/{
-    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
     //@ slice_offset(slice_ptr, slice.len(), distance);
     //@ prepare_shift(slice_ptr, slice.len(), distance, false);
@@ -3436,7 +3646,6 @@ unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
     //@ close shift_window(slice_ptr as *u8, bytes, gap, count, false, true);
     //@ join_shift_window(slice_ptr as *u8, bytes, gap, false);
     //@ btree_restore_shl(slice_ptr, slice.len(), distance, slots, bytes);
-    //@ close slice_storage(slice, _);
 }
 
 /// Shifts the elements in a slice `distance` positions to the right.
@@ -3444,11 +3653,14 @@ unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
 /// # Safety
 /// The slice has at least `distance` elements.
 unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
-    req slice_storage(slice, ?slots) &*& distance <= slice.len();
+    req std::slice::data(slice)[..slice.len()] |-> ?slots &*&
+        std::slice::valid_span(std::slice::data(slice), slice.len()) == true &*&
+        slice.len() <= usize::MAX &*&
+        (std::slice::data(slice) as pointer).address != 0 &*&
+        distance <= slice.len();
 @*//*@
-    ens slice_storage(slice, append(take(distance, slots), take(slice.len() - distance, slots)));
+    ens std::slice::data(slice)[..slice.len()] |-> append(take(distance, slots), take(slice.len() - distance, slots));
 @*//*@ on_unwind_ens false; @*/{
-    //@ open slice_storage(slice, slots);
     let slice_ptr = slice.as_mut_ptr();
     //@ slice_offset(slice_ptr, slice.len(), distance);
     //@ prepare_shift(slice_ptr, slice.len(), distance, true);
@@ -3462,7 +3674,6 @@ unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
     //@ close shift_window(slice_ptr as *u8, bytes, gap, count, true, true);
     //@ join_shift_window(slice_ptr as *u8, bytes, gap, true);
     //@ btree_restore_shr(slice_ptr, slice.len(), distance, slots, bytes);
-    //@ close slice_storage(slice, _);
 }
 
 /// Moves all values from a slice of initialized elements to a slice
@@ -3471,18 +3682,25 @@ unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) /*@
 #[requires(src.len() == dst.len())]
 #[cfg_attr(kani, kani::modifies(dst))]
 fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) /*@
-    req thread_token(?t) &*& slice_storage(src, ?from) &*& slice_storage(dst, ?to) &*&
+    req std::slice::data(src)[..src.len()] |-> ?from &*&
+        std::slice::valid_span(std::slice::data(src), src.len()) == true &*&
+        src.len() <= usize::MAX &*& (std::slice::data(src) as pointer).address != 0 &*&
+        std::slice::data(dst)[..dst.len()] |-> ?to &*&
+        std::slice::valid_span(std::slice::data(dst), dst.len()) == true &*&
+        dst.len() <= usize::MAX &*& (std::slice::data(dst) as pointer).address != 0 &*&
         (if src.len() == dst.len() && src.len() != 0 && std::mem::size_of::<T>() != 0 {
             disjoint_slice_storage(src, dst)
         } else { true }) == true;
 @*//*@
-    ens thread_token(t) &*& src.len() == dst.len() &*& slice_storage(src, from) &*& slice_storage(dst, from);
+    ens src.len() == dst.len() &*&
+        std::slice::data(src)[..src.len()] |-> from &*&
+        std::slice::data(dst)[..dst.len()] |-> from;
 @*//*@
-    on_unwind_ens thread_token(t) &*& src.len() != dst.len() &*& slice_storage(src, from) &*& slice_storage(dst, to);
+    on_unwind_ens src.len() != dst.len() &*&
+        std::slice::data(src)[..src.len()] |-> from &*&
+        std::slice::data(dst)[..dst.len()] |-> to;
 @*/{
     assert!(src.len() == dst.len());
-    //@ open slice_storage(src, from);
-    //@ open slice_storage(dst, to);
     //@ let sp = std::slice::data(src);
     //@ let dp = std::slice::data(dst);
     //@ btree_values_to_bytes(sp, src.len());
@@ -3496,8 +3714,6 @@ fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) /*@
     //@ if src.len() * std::mem::size_of::<T>() == 0 { empty_slice_bytes_equal(bytes, old); }
     //@ btree_bytes_to_values(sp, from);
     //@ btree_bytes_to_values(dp, from);
-    //@ close slice_storage(src, from);
-    //@ close slice_storage(dst, from);
 }
 
 #[cfg(test)]

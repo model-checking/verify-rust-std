@@ -1,5 +1,32 @@
 use core::{intrinsics, mem, ptr};
 //@ pred <btree::mem::replace::PanicGuard>.own(t, v) = true;
+/*@
+pred take_mut_cap<T, ImplFnOnce>(t: thread_id_t, change: ImplFnOnce, info: pair<pair<pred((T,)), pred(T)>, pair<pred(), pred()>>) =
+    match info { pair(pp, uo) => match pp { pair(pre, post) => match uo { pair(unwind, on_drop) =>
+        std::ops::fn_once_spec::<ImplFnOnce, (T,), T>(t, change, pre, post, unwind, on_drop)
+    } } };
+
+pred_ctor take_mut_pre<T>(t: thread_id_t, info: pair<pair<pred((T,)), pred(T)>, pair<pred(), pred()>>)(args: (T,)) =
+    match info { pair(pp, uo) => match pp { pair(pre, post) => pre(args) } };
+
+pred_ctor take_mut_post<T>(t: thread_id_t, info: pair<pair<pred((T,)), pred(T)>, pair<pred(), pred()>>)(res: (T, ())) =
+    match info { pair(pp, uo) => match pp { pair(pre, post) => post(res.0) &*& res.1 == std_tuple_0_ {} } };
+
+pred_ctor take_mut_unwind<T>(t: thread_id_t, info: pair<pair<pred((T,)), pred(T)>, pair<pred(), pred()>>)() =
+    match info { pair(pp, uo) => match uo { pair(unwind, on_drop) => unwind() } };
+
+pred_ctor take_mut_drop<T>(t: thread_id_t, info: pair<pair<pred((T,)), pred(T)>, pair<pred(), pred()>>)() =
+    match info { pair(pp, uo) => match uo { pair(unwind, on_drop) => on_drop() } };
+
+lem take_mut_drop_lem<T, ImplFnOnce: ?Sized>(t: thread_id_t, info: pair<pair<pred((T,)), pred(T)>, pair<pred(), pred()>>, change: ImplFnOnce)
+    req take_mut_cap::<T, ImplFnOnce>(t, change, info);
+    ens <ImplFnOnce>.own(t, change) &*& take_mut_drop::<T>(t, info)();
+{
+    open take_mut_cap::<T, ImplFnOnce>(t, change, info);
+    std::ops::fn_once_drop::<ImplFnOnce, (T,), T>(t, change);
+    close take_mut_drop::<T>(t, info)();
+}
+@*/
 
 /// This replaces the value behind the `v` unique reference by calling the
 /// relevant function.
@@ -7,16 +34,19 @@ use core::{intrinsics, mem, ptr};
 /// If a panic occurs in the `change` closure, the entire process will be aborted.
 #[allow(dead_code)] // keep as illustration and for future use
 #[inline]
-pub(super) fn take_mut<T>(v: &mut T, change: impl FnOnce(T) -> T) /*@ req thread_token(?t) &*& t == currentThread &*& *v |-> ?before &*& <T>.own(t, before) &*& <ImplFnOnce>.own(t, change); @*//*@ ens thread_token(t) &*& *v |-> ?after &*& <T>.own(t, after) &*& <()>.own(t, result); @*//*@ on_unwind_ens thread_token(t) &*& *v |-> ?after &*& <T>.own(t, after) &*& false; @*//*@ safety_proof { call(); open_tuple_0_own(currentThread); } @*/{//~allow_dead_code
-    replace(v, |value| /*@ req thread_token(?t) &*& t == currentThread &*& <ImplFnOnce>.own(t, closure_env.0) &*& <T>.own(t, value); @*//*@ ens thread_token(t) &*& <T>.own(t, result.0); @*//*@ on_unwind_ens thread_token(t); @*//*@ safety_proof { let outcome = call(); match outcome { returning(r) => { close_tuple_0_own(currentThread); tuple_0_eq(r.1); close_tuple_2_own(currentThread, r.0, r.1); } unwinding => {} } } @*/(change(value), ()))
-}
+pub(super) fn take_mut<T>(v: &mut T, change: impl FnOnce(T) -> T) /*@ req thread_token(?t) &*& t == currentThread &*& *v |-> ?before &*& std::ops::fn_once_spec::<ImplFnOnce, (T,), T>(t, change, ?pre, ?post, ?unwind, ?on_drop) &*& pre(std_tuple_1_::<T> { 0: before }); @*//*@ ens thread_token(t) &*& *v |-> ?after &*& take_mut_post::<T>(t, pair(pair(pre, post), pair(unwind, on_drop)))(std_tuple_2_::<T, ()> { 0: after, 1: result }); @*//*@ on_unwind_ens false; @*//*@ safety_proof { assert *v |-> ?before; std::ops::fn_once_from_own::<ImplFnOnce, (T,), T>(currentThread, change); close_tuple_1_own(currentThread, before); close std::ops::fn_once_own_pre::<(T,)>(currentThread)(std_tuple_1_::<T> { 0: before }); let info = pair(pair(std::ops::fn_once_own_pre::<(T,)>(currentThread), std::ops::fn_once_own_post::<T>(currentThread)), pair(std::ops::fn_once_true, std::ops::fn_once_true)); let outcome = call(); match outcome { returning(r) => { open take_mut_post::<T>(currentThread, info)(_); open std::ops::fn_once_own_post::<T>(currentThread)(_); } unwinding => {} } } @*/{//~allow_dead_code
+    //@ let info = pair(pair(pre, post), pair(unwind, on_drop));
+    //@ close take_mut_cap::<T, ImplFnOnce>(t, change, info);
+    //@ close take_mut_pre::<T>(t, info)(std_tuple_1_::<T> { 0: before });
+    replace(v, |value| /*@ fn_once_contract take_mut_cap, take_mut_pre<T>, take_mut_post<T>, take_mut_unwind<T>, take_mut_drop<T>, take_mut_drop_lem; @*//*@ req thread_token(?t) &*& t == currentThread &*& std::ops::fn_once_spec::<ImplFnOnce, (T,), T>(t, closure_env.0, ?pre0, ?post0, ?unwind0, ?on_drop0) &*& pre0(std_tuple_1_::<T> { 0: value }); @*//*@ ens thread_token(t) &*& post0(result.0) &*& result.1 == std_tuple_0_ {}; @*//*@ on_unwind_ens thread_token(t) &*& unwind0(); @*/(change(value), ()))
+}//~allow_dead_code
 
 /// This replaces the value behind the `v` unique reference by calling the
 /// relevant function, and returns a result obtained along the way.
 ///
 /// If a panic occurs in the `change` closure, the entire process will be aborted.
 #[inline]
-pub(super) fn replace<T, R>(v: &mut T, change: impl FnOnce(T) -> (T, R)) -> R /*@ req thread_token(?t) &*& t == currentThread &*& *v |-> ?before &*& <T>.own(t, before) &*& <ImplFnOnce>.own(t, change); @*//*@ ens thread_token(t) &*& *v |-> ?after &*& <T>.own(t, after) &*& <R>.own(t, result); @*//*@ on_unwind_ens thread_token(t) &*& *v |-> ?after &*& <T>.own(t, after) &*& false; @*/{//~allow_dead_code
+pub(super) fn replace<T, R>(v: &mut T, change: impl FnOnce(T) -> (T, R)) -> R /*@ req thread_token(?t) &*& t == currentThread &*& *v |-> ?before &*& std::ops::fn_once_spec::<ImplFnOnce, (T,), (T, R)>(t, change, ?pre, ?post, ?unwind, ?on_drop) &*& pre(std_tuple_1_::<T> { 0: before }); @*//*@ ens thread_token(t) &*& *v |-> ?after &*& post(std_tuple_2_::<T, R> { 0: after, 1: result }); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
     struct PanicGuard;
     impl Drop for PanicGuard {
         fn drop(&mut self) /*@ req true; @*//*@ ens false; @*//*@ on_unwind_ens false; @*/{
@@ -28,9 +58,7 @@ pub(super) fn replace<T, R>(v: &mut T, change: impl FnOnce(T) -> (T, R)) -> R /*
     //@ close replace::PanicGuard_own(t, guard);
     // SAFETY: v is valid for reads and we write a new value before returning.
     let value = unsafe { ptr::read(v) };
-    //@ close_tuple_1_own(t, value);
     let (new_value, ret) = change(value);
-    //@ open_tuple_2_own(t, new_value, ret);
     // SAFETY: new_value is T and v is valid for writes.
     unsafe {
         ptr::write(v, new_value);

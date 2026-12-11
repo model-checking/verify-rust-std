@@ -423,3 +423,46 @@ lem slice_elem_within_limits<T>(p: *T, n: usize, i: usize)
     btree_distribute(step, i, 1);
     btree_aligned_offset(p, i);
 }
+
+fix slot_update<T>(idx: usize, val: T, slots: list<T>) -> list<T> {
+    append(take(idx, slots), cons(val, drop(idx + 1, slots)))
+}
+
+lem nth_slot_update<T>(i: usize, idx: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < length(slots) &*& 0 <= i &*& i < length(slots);
+    ens nth(i, slot_update(idx, val, slots)) == (if i == idx { val } else { nth(i, slots) }) &*&
+        length(slot_update(idx, val, slots)) == length(slots);
+{
+    length_take(idx, slots);
+    length_drop(idx + 1, slots);
+    if i < idx {
+        nth_append(take(idx, slots), cons(val, drop(idx + 1, slots)), i);
+    } else if i == idx {
+        nth_append_r(take(idx, slots), cons(val, drop(idx + 1, slots)), 0);
+    } else {
+        nth_append_r(take(idx, slots), cons(val, drop(idx + 1, slots)), i - idx);
+        nth_drop(i - idx - 1, idx + 1, slots);
+    }
+}
+
+lem array_join_single<T>(p: *T, n: usize, idx: usize, val: T, slots: list<T>)
+    req length(slots) == n &*& 0 <= idx &*& idx < n &*&
+        p[..idx] |-> take(idx, slots) &*&
+        *(p + idx) |-> val &*&
+        (p + idx + 1)[..(n - idx - 1)] |-> drop(idx + 1, slots);
+    ens p[..n] |-> slot_update(idx, val, slots);
+{
+    close array(p + idx, n - idx, cons(val, drop(idx + 1, slots)));
+    array_join(p);
+}
+
+lem array_join_subslice<T>(p: *T, n: usize, start: usize, end: usize, mid: list<T>, slots: list<T>)
+    req length(slots) == n &*& 0 <= start &*& start <= end &*& end <= n &*& length(mid) == end - start &*&
+        p[..start] |-> take(start, slots) &*&
+        (p + start)[..(end - start)] |-> mid &*&
+        (p + end)[..(n - end)] |-> drop(end, slots);
+    ens p[..n] |-> append(take(start, slots), append(mid, drop(end, slots)));
+{
+    array_join(p + start);
+    array_join(p);
+}

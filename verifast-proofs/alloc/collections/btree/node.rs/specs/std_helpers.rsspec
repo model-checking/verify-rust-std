@@ -63,6 +63,11 @@ mod num {
             };
         @*/
         //@ on_unwind_ens false;
+
+        unsafe fn new_unchecked(n: T) -> NonZero<T>;
+        //@ req !NonZero::is_zero(n);
+        //@ ens result.get() == n;
+        //@ on_unwind_ens false;
     }
 }
 

@@ -1,0 +1,391 @@
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -462,7 +462,7 @@
+                                             let clause = input[cs.src_pos as usize..].trim_start();
+                                             let inline_contract = closure_specs
+                                                 && start_of_whitespace.byte_pos != start_of_block.byte_pos + 1
+-                                                && ["req ", "ens ", "on_unwind_ens ", "safety_proof ", "terminates;", "capture_lifetimes "]
++                                                && ["req ", "ens ", "on_unwind_ens ", "safety_proof ", "terminates;", "capture_lifetimes ", "fn_once_contract "]
+                                                     .iter().any(|prefix| clause.starts_with(prefix));
+                                             is_ghost_cmd = match cs.peek() {
+                                                 Some(':'|'~') => false,
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -217,7 +217,7 @@
+         fields : D.aggregate_kind_adt_data_field_info list;
+       }
+     | AggKindTuple
+-    | AggKindClosure of (string * Ast.type_expr list * string list) option
++    | AggKindClosure of [ `Own of string * Ast.type_expr list * string list | `FnOncePack of string * Ast.type_expr list ] option
+ 
+   type field_def_tr = {
+     name : string;
+@@ -520,13 +520,16 @@
+   let is_capture_binding a =
+     String.starts_with ~prefix:"/*@ capture_lifetimes " (AnnotationRd.raw_get a)
+ 
++  let is_fnonce_contract a =
++    String.starts_with ~prefix:"/*@ fn_once_contract " (AnnotationRd.raw_get a)
++
+   let translate_contract ?(closure=false) (contract_cpn : ContractRd.t) =
+     let open ContractRd in
+     let span_cpn = span_get contract_cpn in
+     let* loc = translate_span_data span_cpn in
+     let* contract_opt =
+       let annots_cpn = annotations_get_list contract_cpn in
+-      let annots_cpn = if closure then List.filter (fun a -> not (is_capture_binding a)) annots_cpn else annots_cpn in
++      let annots_cpn = if closure then List.filter (fun a -> not (is_capture_binding a) && not (is_fnonce_contract a)) annots_cpn else annots_cpn in
+       if ListAux.is_empty annots_cpn then Ok None
+       else
+         let* annots = ListAux.try_map translate_annotation annots_cpn in
+@@ -820,6 +823,20 @@
+   (* Closure types are nominal even when their capture tuples agree. *)
+   let closure_names : (string * string) list ref = ref []
+   let direct_only_closures : string list ref = ref []
++  type fnonce_ref = {
++    ref_name : string;
++    ref_targs : string list option;
++  }
++  type fnonce_contract_info = {
++    cap_pred : fnonce_ref;
++    pre_pred : fnonce_ref;
++    post_pred : fnonce_ref;
++    unwind_pred : fnonce_ref;
++    drop_pred : fnonce_ref;
++    drop_lem : fnonce_ref;
++  }
++  let fnonce_contracts : (string * fnonce_contract_info) list ref = ref []
++  let fnonce_extra_decls : ((string * string) * Ast.decl) list ref = ref []
+ 
+   let closure_args (substs : D.generic_arg list) =
+     match List.rev substs with
+@@ -885,6 +902,74 @@
+     let _, captures = closure_args closure.substs in
+     captures, List.tl inputs
+ 
++  let read_fnonce_contract body =
++    let annotations = ContractRd.annotations_get_list (BodyRd.contract_get body) in
++    let clauses = List.filter is_fnonce_contract annotations in
++    match clauses with
++    | [] -> Ok None
++    | hd :: rest ->
++        let* loc = translate_span_data (AnnotationRd.span_get hd) in
++        if List.for_all (fun a -> is_capture_binding a || is_fnonce_contract a) annotations then
++          Ast.static_error loc "fn_once_contract needs a closure contract" None;
++        let raw = AnnotationRd.raw_get hd in
++        let prefix = "/*@ fn_once_contract " and suffix = "; @*/" in
++        if rest <> [] || not (String.ends_with ~suffix raw) then
++          Ast.static_error loc "Expected a single fn_once_contract clause ending in a semicolon" None;
++        let body_str = String.sub raw (String.length prefix)
++          (String.length raw - String.length prefix - String.length suffix) in
++        let split_top_commas s =
++          let n = String.length s in
++          let rec loop i depth start acc =
++            if i = n then
++              if depth <> 0 then None
++              else Some (List.rev (String.trim (String.sub s start (n - start)) :: acc))
++            else
++              match s.[i] with
++              | '<' -> loop (i + 1) (depth + 1) start acc
++              | '>' -> if depth = 0 then None else loop (i + 1) (depth - 1) start acc
++              | ',' when depth = 0 ->
++                  loop (i + 1) 0 (i + 1) (String.trim (String.sub s start (i - start)) :: acc)
++              | _ -> loop (i + 1) depth start acc
++          in
++          loop 0 0 0 []
++        in
++        let is_path_char c =
++          (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_' || c = ':'
++        in
++        let is_targ_char c = is_path_char c || c = '\'' in
++        let parse_ref s =
++          match String.index_opt s '<' with
++          | None ->
++              if String.length s > 0 && String.for_all is_path_char s then
++                Some { ref_name = s; ref_targs = None }
++              else None
++          | Some idx ->
++              if not (String.ends_with ~suffix:">" s) then None
++              else
++                let ref_name = String.trim (String.sub s 0 idx) in
++                let inside = String.trim (String.sub s (idx + 1) (String.length s - idx - 2)) in
++                let targs =
++                  if inside = "" then []
++                  else inside |> String.split_on_char ',' |> List.map String.trim
++                in
++                if String.length ref_name > 0 && String.for_all is_path_char ref_name
++                   && List.for_all (fun t -> String.length t > 0 && String.for_all is_targ_char t) targs
++                then Some { ref_name; ref_targs = Some targs }
++                else None
++        in
++        match split_top_commas body_str with
++        | Some [s0; s1; s2; s3; s4; s5] -> (
++            match List.map parse_ref [s0; s1; s2; s3; s4; s5] with
++            | [Some cap_pred; Some pre_pred; Some post_pred; Some unwind_pred; Some drop_pred; Some drop_lem] ->
++                let captures, args = closure_inputs body in
++                if lifetime_slots capture_lifetime captures <> [] || lifetime_slots arg_lifetime args <> [] then
++                  Ast.static_error loc "fn_once_contract does not support erased reference captures or arguments" None;
++                Ok (Some (BodyRd.def_path_get body, { cap_pred; pre_pred; post_pred; unwind_pred; drop_pred; drop_lem }))
++            | _ ->
++                Ast.static_error loc "fn_once_contract expects 6 names (optional <T, ...>): cap, pre, post, unwind, on_drop, drop_lem" None)
++        | _ ->
++            Ast.static_error loc "fn_once_contract expects 6 names (optional <T, ...>): cap, pre, post, unwind, on_drop, drop_lem" None
++
+   let implicit_type_name name =
+     if !closure_names <> [] && String.starts_with ~prefix:"impl FnOnce(" name
+     then "ImplFnOnce"
+@@ -2709,17 +2794,6 @@
+           if substs = [] then translate_regular_fn_call [] fn_name
+           else
+             match fn_name with
+-            | ("std::ops::FnOnce::call_once" | "core::ops::FnOnce::call_once")
+-              when Args.is_closure ->
+-                let before_call =
+-                  match substs_cpn, args with
+-                  | [_; {kind = Type {kind = Tuple [_]}}], [_; tuple] ->
+-                      [Ast.PureStmt (fn_loc, Ast.ExprStmt (Ast.CallExpr
+-                        (fn_loc, "close_tuple_1_own", [], [],
+-                         [LitPat (Var (fn_loc, "currentThread")); LitPat (Select (fn_loc, tuple, "0"))], Static)))]
+-                  | _ -> []
+-                in
+-                translate_regular_fn_call ~before_call substs fn_name
+             (* Todo @Nima: For cases where we inline an expression instead of a function call,
+                there is a problem with extending the implementation for clean-up paths *)
+             | "VeriFast_alloc" ->
+@@ -3529,13 +3603,24 @@
+           | Some name ->
+               let args = VfMirRd.AggregateKind.ClosureData.gen_args_get_list closure
+                 |> List.map D.decode_generic_arg in
+-              let* ty = translate_decoded_ty D.{kind = Closure {def_id = id; substs = args}} loc in
+-              let Ast.StructTypeExpr (_, _, _, _, targs) = ty.vf_ty in
+-              let _, captures = closure_args args in
+-              let witnesses = capture_regions id captures in
+-              let predicate = name ^ (if witnesses = [] then "_own" else "_fields") in
+-              let live_witnesses = if List.mem id !direct_only_closures then [] else witnesses in
+-              Ok (Mir.AggKindClosure (Some (predicate, targs, live_witnesses)))
++              let parent, captures = closure_args args in
++              if List.mem_assoc id !fnonce_contracts then begin
++                let* parent_tr = ListAux.try_map (fun arg -> translate_generic_arg arg loc) parent in
++                let parent_targs =
++                  parent_tr |> List.map (function
++                    | Mir.GenArgType ty -> ty.vf_ty
++                    | Mir.GenArgLifetime r -> vf_ty_arg_of_region loc r
++                    | Mir.GenArgConst c -> c)
++                in
++                Ok (Mir.AggKindClosure (Some (`FnOncePack (name ^ "__fn_once_pack", parent_targs))))
++              end else begin
++                let* ty = translate_decoded_ty D.{kind = Closure {def_id = id; substs = args}} loc in
++                let Ast.StructTypeExpr (_, _, _, _, targs) = ty.vf_ty in
++                let witnesses = capture_regions id captures in
++                let predicate = name ^ (if witnesses = [] then "_own" else "_fields") in
++                let live_witnesses = if List.mem id !direct_only_closures then [] else witnesses in
++                Ok (Mir.AggKindClosure (Some (`Own (predicate, targs, live_witnesses))))
++              end
+           end
+       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
+       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"
+@@ -3592,13 +3677,16 @@
+             in
+             let ownership =
+               match agg_kind with
+-              | AggKindClosure (Some (predicate, targs, witnesses)) ->
++              | AggKindClosure (Some (`Own (predicate, targs, witnesses))) ->
+                   let live = List.map (fun name ->
+                     let tok = Ast.CallExpr (loc, "lifetime_token", [], [],
+                       [LitPat (Rust_parser.expr_of_lft_param loc name)], Static) in
+                     Ast.PureStmt (loc, Ast.Assert (loc, Ast.CoefAsn (loc, DummyPat, tok)))) witnesses in
+                   live @ [Ast.PureStmt (loc, Ast.Close (loc, None, predicate, targs, [],
+                     [ LitPat (Var (loc, "currentThread")); LitPat lhs_place ], None))]
++              | AggKindClosure (Some (`FnOncePack (pack_name, parent_targs))) ->
++                  [Ast.PureStmt (loc, Ast.ExprStmt (Ast.CallExpr (loc, pack_name, parent_targs, [],
++                    [ LitPat (Var (loc, "currentThread")); LitPat lhs_place ], Static)))]
+               | _ -> []
+             in
+             tmp_rvalue_binders @ field_init_stmts @ ownership
+@@ -6029,6 +6117,167 @@
+               let body_sig = mk_fn_decl contract_template None in
+               Some (split_name, body_sig)
+         in
++        if is_closure then begin
++          match List.assoc_opt def_path !fnonce_contracts with
++          | None -> ()
++          | Some fc ->
++              let clos_name = List.assoc def_path !closure_names in
++              let mod_name, _ = split_name in
++              let ((_, env_id, env_ty_info) :: arg_params) = param_decls in
++              let clos_ty = env_ty_info.Mir.vf_ty in
++              let Ast.StructTypeExpr (_, Some _, _, _, clos_targs) = clos_ty in
++              let arg_tys = List.map (fun (_, _, ti) -> ti.Mir.vf_ty) arg_params in
++              let tuple_name = TrTyTuple.make_tuple_type_name (List.length arg_tys) in
++              let args_tuple_ty =
++                Ast.StructTypeExpr (loc, Some tuple_name, None, [], arg_tys)
++              in
++              let args_tuple_expr =
++                Ast.CastExpr (loc,
++                  args_tuple_ty,
++                  Ast.InitializerList (loc,
++                    List.mapi (fun i (_, aid, _) -> (Some (loc, string_of_int i), Ast.Var (loc, aid))) arg_params))
++              in
++              let captures, _ = closure_inputs body_cpn in
++              let cap_exprs = List.mapi (fun i _ -> Ast.Select (loc, Ast.Var (loc, env_id), string_of_int i)) captures in
++              let parent_targs_here = List.map (fun (n, _) -> Ast.IdentTypeExpr (loc, None, n)) vf_tparams_with_bounds in
++              let ref_targs r =
++                match r.ref_targs with
++                | None -> parent_targs_here
++                | Some ts -> List.map (fun n -> Ast.IdentTypeExpr (loc, None, n)) ts
++              in
++              let pred_val p tid info =
++                Ast.CallExpr (loc, p.ref_name, ref_targs p, [], [Ast.LitPat tid; Ast.LitPat info], Ast.Static)
++              in
++              let pred_asn p tid info_pat args_pats =
++                Ast.CallExpr (loc, p.ref_name, ref_targs p, [Ast.LitPat tid; info_pat], args_pats, Ast.Static)
++              in
++              let cap_asn tid info_pat args_pats =
++                Ast.CallExpr (loc, fc.cap_pred.ref_name, ref_targs fc.cap_pred, [], Ast.LitPat tid :: (args_pats @ [info_pat]), Ast.Static)
++              in
++              let open_cap tid info args_pats =
++                Ast.PureStmt (loc, Ast.Open (loc, None, fc.cap_pred.ref_name, ref_targs fc.cap_pred, [], Ast.LitPat tid :: (args_pats @ [Ast.LitPat info]), None))
++              in
++              let open_pred p tid info args_pats =
++                Ast.PureStmt (loc, Ast.Open (loc, None, p.ref_name, ref_targs p, [Ast.LitPat tid; Ast.LitPat info], args_pats, None))
++              in
++              let close_pred p tid info args_pats =
++                Ast.PureStmt (loc, Ast.Close (loc, None, p.ref_name, ref_targs p, [Ast.LitPat tid; Ast.LitPat info], args_pats, None))
++              in
++              let tid_var = Ast.Var (loc, "t") in
++              let cur_tid = Ast.Var (loc, "currentThread") in
++              let info_var = Ast.Var (loc, "__vf_fnonce_info") in
++              let info_vpat = Ast.VarPat (loc, "__vf_fnonce_info") in
++              let cap_pats = List.map (fun e -> Ast.LitPat e) cap_exprs in
++              let pack_name = clos_name ^ "__fn_once_pack" in
++              let pack_decl =
++                Ast.Func (
++                  loc, Ast.Lemma (false, None), vf_tparams_with_bounds, None, pack_name,
++                  [(Ast.IdentTypeExpr (loc, None, "thread_id_t"), "t"); (clos_ty, env_id)],
++                  false, (None, None),
++                  Some (
++                    cap_asn tid_var info_vpat cap_pats,
++                    ("result",
++                      Ast.CallExpr (loc, "std::ops::fn_once_spec",
++                        [clos_ty; args_tuple_ty; ret_ty], [],
++                        [Ast.LitPat tid_var; Ast.LitPat (Ast.Var (loc, env_id));
++                         Ast.LitPat (pred_val fc.pre_pred tid_var info_var);
++                         Ast.LitPat (pred_val fc.post_pred tid_var info_var);
++                         Ast.LitPat (pred_val fc.unwind_pred tid_var info_var);
++                         Ast.LitPat (pred_val fc.drop_pred tid_var info_var)], Ast.Static))
++                  ),
++                  false,
++                  Some ([Ast.ExprStmt (Ast.CallExpr (loc, "#assume", [], [], [Ast.LitPat (Ast.False loc)], Ast.Static))], loc),
++                  false, [])
++              in
++              let drop_check_name = clos_name ^ "__fn_once_drop_check" in
++              let drop_check_decl =
++                Ast.Func (
++                  loc, Ast.Lemma (false, None), vf_tparams_with_bounds, None, drop_check_name,
++                  [(Ast.IdentTypeExpr (loc, None, "thread_id_t"), "t"); (clos_ty, env_id)],
++                  false, (None, None),
++                  Some (
++                    cap_asn tid_var info_vpat cap_pats,
++                    ("result",
++                      Ast.Sep (loc,
++                        Ast.CallExpr (loc, clos_name ^ "_own", clos_targs, [],
++                          [Ast.LitPat tid_var; Ast.LitPat (Ast.Var (loc, env_id))], Ast.Static),
++                        pred_asn fc.drop_pred tid_var (Ast.LitPat info_var) []))
++                  ),
++                  false,
++                  Some ([
++                    Ast.ExprStmt (Ast.CallExpr (loc, fc.drop_lem.ref_name, ref_targs fc.drop_lem, [],
++                      Ast.LitPat tid_var :: Ast.LitPat info_var :: cap_pats, Ast.Static));
++                    Ast.Close (loc, None, clos_name ^ "_own", clos_targs, [],
++                      [Ast.LitPat tid_var; Ast.LitPat (Ast.Var (loc, env_id))], None);
++                  ], loc),
++                  false, [])
++              in
++              let call_check_name = clos_name ^ "__fn_once_call_check" in
++              let tt tid = Ast.CallExpr (loc, "thread_token", [], [], [Ast.LitPat tid], Ast.Static) in
++              let call_check_pre =
++                Ast.Sep (loc, tt cur_tid,
++                  Ast.Sep (loc,
++                    cap_asn cur_tid info_vpat cap_pats,
++                    pred_asn fc.pre_pred cur_tid (Ast.LitPat info_var) [Ast.LitPat args_tuple_expr]))
++              in
++              let call_check_post_norm =
++                Ast.Sep (loc, tt cur_tid,
++                  pred_asn fc.post_pred cur_tid (Ast.LitPat info_var) [Ast.LitPat (Ast.Var (loc, "result"))])
++              in
++              let call_check_post_unwind =
++                Ast.Sep (loc, tt cur_tid,
++                  pred_asn fc.unwind_pred cur_tid (Ast.LitPat info_var) [])
++              in
++              let call_check_pre_post =
++                let pp = (call_check_pre, Rust_parser.mk_outcome_post loc call_check_post_norm call_check_post_unwind) in
++                if TranslatorArgs.ignore_unwind_paths then Rust_parser.result_spec_of_outcome_spec pp else pp
++              in
++              let inner_call =
++                Ast.CallExpr (loc, name, parent_targs_here, [],
++                  List.map (fun (_, id) -> Ast.LitPat (Ast.Var (loc, id))) vf_param_decls, Ast.Static)
++              in
++              let call_check_body =
++                [
++                  open_cap cur_tid info_var cap_pats;
++                  open_pred fc.pre_pred cur_tid info_var [Ast.LitPat args_tuple_expr];
++                ] @
++                (if TranslatorArgs.ignore_unwind_paths then
++                  [
++                    Ast.DeclStmt (loc, [(loc, Some ret_ty, "__vf_res", Some inner_call, (ref false, ref None))]);
++                    close_pred fc.post_pred cur_tid info_var [Ast.LitPat (Ast.Var (loc, "__vf_res"))];
++                    Ast.ReturnStmt (loc, Some (Ast.Var (loc, "__vf_res")));
++                  ]
++                else
++                  [
++                    Ast.SwitchStmt (loc, inner_call, [
++                      Ast.SwitchStmtClause (loc,
++                        Ast.CallExpr (loc, "returning", [], [], [Ast.LitPat (Ast.Var (loc, "__vf_res"))], Ast.Static),
++                        [
++                          close_pred fc.post_pred cur_tid info_var [Ast.LitPat (Ast.Var (loc, "__vf_res"))];
++                          Ast.ReturnStmt (loc, Some (Ast.CallExpr (loc, "returning", [], [], [Ast.LitPat (Ast.Var (loc, "__vf_res"))], Ast.Static)));
++                        ]);
++                      Ast.SwitchStmtClause (loc,
++                        Ast.CallExpr (loc, "unwinding", [], [], [], Ast.Static),
++                        [
++                          close_pred fc.unwind_pred cur_tid info_var [];
++                          Ast.ReturnStmt (loc, Some (Ast.CallExpr (loc, "unwinding", [], [], [], Ast.Static)));
++                        ]);
++                    ]);
++                  ])
++              in
++              let call_check_decl =
++                Ast.Func (
++                  loc, Ast.Regular, vf_tparams_with_bounds,
++                  Some (if TranslatorArgs.ignore_unwind_paths then ret_ty else Ast.ConstructedTypeExpr (loc, "fn_outcome", [ret_ty])),
++                  call_check_name, vf_param_decls, false, (None, None),
++                  Some call_check_pre_post, false, Some (call_check_body, loc), false, [])
++              in
++              fnonce_extra_decls :=
++                ((mod_name, pack_name), pack_decl) ::
++                ((mod_name, drop_check_name), drop_check_decl) ::
++                ((mod_name, call_check_name), call_check_decl) ::
++                !fnonce_extra_decls
++        end;
+         Ok
+           ( body_sig_opt,
+             (split_name, body),
+@@ -8820,6 +9069,9 @@
+         if lifetime_slots arg_lifetime args <> [] then Some (BodyRd.def_path_get body) else None);
+       let* bindings = ListAux.try_map read_capture_binding closures in
+       use_site_bindings := List.filter_map Fun.id bindings;
++      let* fn_contracts = ListAux.try_map read_fnonce_contract closures in
++      fnonce_contracts := List.filter_map Fun.id fn_contracts;
++      fnonce_extra_decls := [];
+       enclosing_body := "";
+       let* closure_decls = ListAux.try_map closure_decls closures in
+       let closure_decls = List.flatten closure_decls in
+@@ -9066,7 +9318,7 @@
+          over several calls to `verifast` hence we are sorting them since `rustc` does not keep that order the same.
+       *)
+       let body_sigs = AstAux.sort_decls_lexically body_sigs in
+-      let body_decls = AstAux.sort_decls_lexically body_decls in
++      let body_decls = AstAux.sort_decls_lexically (body_decls @ !fnonce_extra_decls) in
+       let traits_and_body_decls = traits_decls @ List.map snd body_decls in
+       let debug_infos = VF0.DbgInfoRustFe debug_infos in
+       let trait_impl_prototypes =

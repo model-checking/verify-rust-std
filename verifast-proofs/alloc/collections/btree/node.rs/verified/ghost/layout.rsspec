@@ -135,3 +135,50 @@ lem children_parent_fields_snoc<K, V>(
         }
     }
 }
+
+pred push_int_cap<K, V, A>(t: thread_id_t, alloc: A,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>) =
+    std::alloc::Allocator::<A>(t, alloc, fst(info));
+
+pred_ctor push_int_pre<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)(
+    args: (btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>,)) =
+    args.0 == snd(info) &*& 0 <= args.0.height &*& args.0.height < usize::MAX &*&
+    (*args.0.node.as_ptr()).parent |-> _ &*& (*args.0.node.as_ptr()).parent_idx |-> _;
+
+pred_ctor push_int_post<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)(
+    res: btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>) =
+    res.height == snd(info).height + 1 &*&
+    btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>(t, res) &*&
+    std::alloc::node_allocation(fst(info), res.node.as_ptr() as *btree::node::InternalNode<K, V>, ?internal) &*&
+    empty_internal(internal) == true &*&
+    nth(0, Array_elems(internal.edges)).inner() == some(snd(info).node) &*&
+    children_parent_fields(res.node.as_ptr() as *btree::node::InternalNode<K, V>, 0, Array_elems(internal.edges), cons(0, nil), true);
+
+pred_ctor push_int_unwind<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)() =
+    children_parent_fields(?p, 0, ?edges, cons(0, nil), ?updated) &*&
+    nth(0, edges).inner() == some(snd(info).node) &*&
+    (if updated {
+        std::alloc::node_allocation::<btree::node::InternalNode<K, V>>(fst(info), p, ?contents) &*&
+        btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::Internal>(t, _) &*&
+        Array_elems(contents.edges) == edges
+    } else {
+        true
+    });
+
+pred_ctor push_int_drop<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)() =
+    true;
+
+lem push_int_drop_lem<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>,
+    alloc: A)
+    req push_int_cap::<K, V, A>(t, alloc, info);
+    ens <A>.own(t, alloc) &*& push_int_drop::<K, V, A>(t, info)();
+{
+    open push_int_cap::<K, V, A>(t, alloc, info);
+    std::alloc::Allocator_to_own(alloc);
+    close push_int_drop::<K, V, A>(t, info)();
+}

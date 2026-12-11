@@ -61,5 +61,33 @@ mod alloc {
         open points_to_at_lft::<T>(id.lft, p, _);
         to_u8s__at_lft(p);
     }
+
+    // Proves that a call-scoped fresh lifetime around stock `deallocate_borrowed`
+    // validly implements `deallocate_local_drop` on both normal return and unwind.
+    lem prove_deallocate_local_drop_normal_sound<'a, A>(t: thread_id_t, self_ref: *A, slot: *A, f: real, alloc_id: alloc_id_t)
+        nonghost_callers_only
+        req Allocator::<&'a A>(t, self_ref, alloc_id) &*&
+            ref_initialized(self_ref) &*&
+            ref_Allocator_end_token_at_lifetime::<A>(t, self_ref, slot, f, alloc_id, 'a) &*&
+            [1]lifetime_token('a);
+        ens [f](*slot |-> ?alloc_val) &*& Allocator::<A>(t, alloc_val, alloc_id);
+    {
+        leak Allocator::<&'a A>(t, self_ref, alloc_id);
+        end_lifetime('a);
+        end_ref_Allocator_at_lifetime::<A>();
+    }
+
+    lem prove_deallocate_local_drop_unwind_sound<'a, A>(t: thread_id_t, self_ref: *A, slot: *A, f: real, alloc_id: alloc_id_t)
+        nonghost_callers_only
+        req Allocator::<&'a A>(t, self_ref, alloc_id) &*&
+            ref_initialized(self_ref) &*&
+            ref_Allocator_end_token_at_lifetime::<A>(t, self_ref, slot, f, alloc_id, 'a) &*&
+            [1]lifetime_token('a);
+        ens [f](*slot |-> ?alloc_val) &*& <A>.own(t, alloc_val);
+    {
+        prove_deallocate_local_drop_normal_sound::<'a, A>(t, self_ref, slot, f, alloc_id);
+        assert [f](*slot |-> ?alloc_val);
+        Allocator_to_own(alloc_val);
+    }
     @*/
 }

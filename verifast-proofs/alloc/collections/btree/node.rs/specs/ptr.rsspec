@@ -1,9 +1,11 @@
+// Raw bitwise read/write do not transfer semantic <T>.own ownership on their own;
+// callers track logical ownership separately (e.g. mem::replace or raw Handle copies).
 unsafe fn read<T>(src: *const T) -> T;
-//@ req thread_token(?t) &*& *src |-> ?value &*& <T>.own(t, value);
-//@ ens thread_token(t) &*& *src |-?-> none &*& result == value &*& <T>.own(t, result);
+//@ req [?f](*src |-> ?value);
+//@ ens [f](*src |-> value) &*& result == value;
 //@ on_unwind_ens false;
 
 unsafe fn write<T>(dst: *mut T, value: T);
-//@ req thread_token(?t) &*& *dst |-?-> _ &*& <T>.own(t, value);
-//@ ens thread_token(t) &*& *dst |-> value &*& <T>.own(t, value);
+//@ req *dst |-?-> _;
+//@ ens *dst |-> value;
 //@ on_unwind_ens false;

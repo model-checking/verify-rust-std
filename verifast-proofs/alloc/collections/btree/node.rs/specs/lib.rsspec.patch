@@ -1,6 +1,48 @@
 --- a/std/lib.rsspec
 +++ b/std/lib.rsspec
-@@ -295,6 +295,7 @@
+@@ -30,14 +30,38 @@
+ 
+ mod ops {
+ 
++    /*@
++    pred fn_once_spec<F, Args, Out>(
++        t: thread_id_t,
++        f: F,
++        pre: pred(Args),
++        post: pred(Out),
++        unwind: pred(),
++        on_drop: pred());
++
++    pred_ctor fn_once_own_pre<Args>(t: thread_id_t)(args: Args) = <Args>.own(t, args);
++    pred_ctor fn_once_own_post<Out>(t: thread_id_t)(res: Out) = <Out>.own(t, res);
++    pred_ctor fn_once_true()() = true;
++    pred_ctor fn_once_false()() = false;
++
++    lem fn_once_from_own<F: ?Sized, Args: ?Sized, Out: ?Sized>(t: thread_id_t, f: F);
++        req <F>.own(t, f);
++        ens fn_once_spec::<F, Args, Out>(t, f,
++            fn_once_own_pre::<Args>(t), fn_once_own_post::<Out>(t), fn_once_true, fn_once_true);
++
++    lem fn_once_drop<F: ?Sized, Args: ?Sized, Out: ?Sized>(t: thread_id_t, f: F);
++        req fn_once_spec::<F, Args, Out>(t, f, _, _, _, ?on_drop);
++        ens <F>.own(t, f) &*& on_drop();
++    @*/
++
+     trait FnOnce<Args> {
+ 
+         type Output;
+     
+         fn call_once(self: Self, args: Args) -> <Self as std::ops::FnOnce<Args>>::Output;
+-        //@ req thread_token(?t) &*& <Self>.own(t, self) &*& <Args>.own(t, args);
+-        //@ ens thread_token(t) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result);
+-        //@ on_unwind_ens thread_token(t);
++        //@ req thread_token(?t) &*& fn_once_spec::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(t, self, ?pre, ?post, ?unwind, _) &*& pre(args);
++        //@ ens thread_token(t) &*& post(result);
++        //@ on_unwind_ens thread_token(t) &*& unwind();
+         
+     }
+ 
+@@ -295,6 +319,7 @@
  }
  
  mod intrinsics {
@@ -8,7 +50,7 @@
  
      fn ub_checks() -> bool;
      //@ req true;
-@@ -427,6 +428,7 @@
+@@ -427,6 +452,7 @@
      //@ on_unwind_ens false;
      
      struct MaybeUninit<T>;
@@ -16,7 +58,7 @@
      
      /*@
      
-@@ -542,43 +544,9 @@
+@@ -542,43 +568,9 @@
  }
  
  mod ptr {
@@ -62,7 +104,10 @@
      unsafe fn write_bytes<T>(dst: *mut T, val: u8, count: usize);
      //@ req dst[..count] |-> _ &*& (dst as usize % std::mem::align_of::<T>()) == 0;
      //@ ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-> repeat(nat_of_int(count * std::mem::size_of::<T>()), val);
-@@ -600,6 +568,7 @@
+@@ -597,9 +589,10 @@
+     unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
+     //@ req thread_token(?t) &*& *to_drop |-> ?v &*& <T>.own(t, v);
+     //@ ens thread_token(t) &*& *to_drop |-> _;
 -    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
 +    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _ &*& std::mem::may_unwind_drop::<T>() == true;
  
@@ -71,9 +116,99 @@
      
      /*@
      
-@@ -694,0 +664,1 @@
+@@ -692,6 +685,7 @@
+         fn cast<U>(self: NonNull<T>) -> NonNull<U>;
+         //@ req true;
+         //@ ens result == NonNull::new(self.as_ptr() as *U);
 +        //@ on_unwind_ens false;
-@@ -1453,6 +1422,7 @@
+         
+     }
+     
+@@ -1181,17 +1175,24 @@
+         req share_allocator_at_lifetime_end_token::<A>(?t, ?l, ?alloc_id, ?k) &*& [_]lifetime_dead_token(k);
+         ens *l |-> ?alloc &*& Allocator::<A>(t, alloc, alloc_id);
+     
+-    pred ref_Allocator_end_token_at_lifetime<A>(t: thread_id_t, p: *A, x: *A, alloc_id: alloc_id_t, k: lifetime_t);
++    pred ref_Allocator_end_token_at_lifetime<A>(t: thread_id_t, p: *A, x: *A, f: real, alloc_id: alloc_id_t, k: lifetime_t);
+     
+     lem init_ref_Allocator_at_lifetime<'a, A>(p: *A);
+         nonghost_callers_only
+-        req ref_init_perm(p, ?x) &*& *x |-> ?alloc &*& Allocator(?t, alloc, ?alloc_id);
+-        ens ref_initialized(p) &*& Allocator::<&'a A>(t, p, alloc_id) &*& ref_Allocator_end_token_at_lifetime(t, p, x, alloc_id, 'a);
++        req ref_init_perm(p, ?x) &*& [?f](*x |-> ?alloc) &*& Allocator(?t, alloc, ?alloc_id);
++        ens ref_initialized(p) &*& Allocator::<&'a A>(t, p, alloc_id) &*& ref_Allocator_end_token_at_lifetime(t, p, x, f, alloc_id, 'a);
+     
+     lem end_ref_Allocator_at_lifetime<A>();
+         nonghost_callers_only
+-        req ref_Allocator_end_token_at_lifetime::<A>(?t, ?p, ?x, ?alloc_id, ?k) &*& [_]lifetime_dead_token(k) &*& ref_initialized(p);
+-        ens *x |-> ?alloc &*& Allocator::<A>(t, alloc, alloc_id);
++        req ref_Allocator_end_token_at_lifetime::<A>(?t, ?p, ?x, ?f, ?alloc_id, ?k) &*& [_]lifetime_dead_token(k) &*& ref_initialized(p);
++        ens [f](*x |-> ?alloc) &*& Allocator::<A>(t, alloc, alloc_id);
++
++    pred ref_Allocator_for_deallocate<A>(t: thread_id_t, p: *A, x: *A, f: real, alloc_id: alloc_id_t);
++
++    lem init_ref_Allocator_for_deallocate<A>(p: *A);
++        nonghost_callers_only
++        req ref_init_perm(p, ?x) &*& [?f](*x |-> ?alloc) &*& Allocator(?t, alloc, ?alloc_id);
++        ens ref_initialized(p) &*& ref_Allocator_for_deallocate(t, p, x, f, alloc_id);
+     
+     @*/
+ 
+@@ -1250,6 +1251,12 @@
+     
+     @*/
+     
++    /*@
++    inductive deallocate_mode<A> =
++        deallocate_borrowed(alloc_id_t)
++      | deallocate_local_drop(*A, real, alloc_id_t);
++    @*/
++
+     trait Allocator {
+     
+         // Note: for simplicity, this spec for fn `allocate` does not provide access to the extra bytes (at `ptr[layout.size()..]`).
+@@ -1288,9 +1295,37 @@
+         //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
+     
+         unsafe fn deallocate<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, layout: Layout);
+-        //@ req thread_token(?t) &*& Allocator::<&'a Self>(t, self, ?alloc_id) &*& alloc_block_in(alloc_id, ptr.as_ptr(), layout) &*& array_at_lft_(alloc_id.lft, ptr.as_ptr(), layout.size(), _);
+-        //@ ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
+-        //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
++        /*@
++        req thread_token(?t) &*&
++            exists::<deallocate_mode<Self>>(?mode) &*&
++            match mode {
++                deallocate_borrowed(alloc_id) =>
++                    Allocator::<&'a Self>(t, self, alloc_id) &*&
++                    alloc_block_in(alloc_id, ptr.as_ptr(), layout) &*&
++                    array_at_lft_(alloc_id.lft, ptr.as_ptr(), layout.size(), _),
++                deallocate_local_drop(slot, f, alloc_id) =>
++                    ref_initialized(self) &*&
++                    ref_Allocator_for_deallocate::<Self>(t, self, slot, f, alloc_id) &*&
++                    alloc_block_in(alloc_id, ptr.as_ptr(), layout) &*&
++                    array_at_lft_(alloc_id.lft, ptr.as_ptr(), layout.size(), _)
++            };
++        @*/
++        /*@
++        ens thread_token(t) &*&
++            match mode {
++                deallocate_borrowed(alloc_id) => Allocator::<&'a Self>(t, self, alloc_id),
++                deallocate_local_drop(slot, f, alloc_id) =>
++                    [f](*slot |-> ?alloc_val) &*& Allocator::<Self>(t, alloc_val, alloc_id)
++            };
++        @*/
++        /*@
++        on_unwind_ens thread_token(t) &*&
++            match mode {
++                deallocate_borrowed(alloc_id) => Allocator::<&'a Self>(t, self, alloc_id),
++                deallocate_local_drop(slot, f, alloc_id) =>
++                    [f](*slot |-> ?alloc_val) &*& <Self>.own(t, alloc_val)
++            };
++        @*/
+         
+         unsafe fn grow<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, old_layout: Layout, new_layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
+         /*@
+@@ -1453,6 +1488,7 @@
          fn as_mut_ptr<'a>(self: &'a mut Box<T, A>) -> *mut T;
          //@ req Box_minus_contents_in(?f, ?t, ?fs, self, ?alloc_id, ?contents_ptr);
          //@ ens Box_minus_contents_in(f, t, fs, self, alloc_id, contents_ptr) &*& result == contents_ptr;
@@ -81,7 +216,7 @@
          
      }
      
-@@ -1565,10 +1535,7 @@
+@@ -1565,10 +1601,7 @@
          //@ ens result == v;
          //@ on_unwind_ens false;
          
@@ -93,7 +228,32 @@
          
          fn unwrap(self: Option<T>) -> T;
          //@ req true;
-@@ -2010,14 +1977,65 @@
+@@ -1621,6 +1654,23 @@
+         @*/
+         //@ ens true;
+         //@ on_unwind_ens thread_token(t);
++
++        fn ok(self: Result<T, E>) -> std::option::Option<T>;
++        /*@
++        req thread_token(?t) &*&
++            match self {
++                Result::Ok(x) => true,
++                Result::Err(e) => <E>.own(t, e)
++            };
++        @*/
++        /*@
++        ens thread_token(t) &*&
++            match self {
++                Result::Ok(x) => result == std::option::Option::Some(x),
++                Result::Err(e) => result == std::option::Option::None
++            };
++        @*/
++        //@ on_unwind_ens thread_token(t) &*& std::mem::may_unwind_drop::<E>() == true &*& match self { Result::Ok(x) => false, Result::Err(e) => true };
+     
+     }
+ 
+@@ -2009,14 +2059,65 @@
+ 
  mod iter {
  
 +    /*@
@@ -161,8 +321,7 @@
          
      }
      
- }
-@@ -2079,3 +2097,7 @@
+@@ -2079,3 +2180,7 @@
      }
      
  }
