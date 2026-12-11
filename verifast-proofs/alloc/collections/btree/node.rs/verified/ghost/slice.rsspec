@@ -401,3 +401,25 @@ lem first_slot<T>(slots: list<T>) -> T
         cons(first, rest) => { return first; }
     }
 }
+
+lem valid_span_prefix<T>(p: *T, n: usize, m: usize)
+    req std::slice::valid_span(p, n) == true &*& 0 <= m &*& m <= n;
+    ens std::slice::valid_span(p, m) == true;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(0, m, std::mem::size_of::<T>());
+    mul_mono_l(m, n, std::mem::size_of::<T>());
+}
+
+lem slice_elem_within_limits<T>(p: *T, n: usize, i: usize)
+    req std::slice::valid_span(p, n) == true &*& 0 <= i &*& i < n;
+    ens object_pointer_within_limits((p + i) as *u8, std::mem::size_of::<T>()) == true &*&
+        ((p + i) as pointer).address % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    let step = std::mem::size_of::<T>();
+    mul_mono_l(0, i, step);
+    mul_mono_l(i + 1, n, step);
+    btree_distribute(step, i, 1);
+    btree_aligned_offset(p, i);
+}

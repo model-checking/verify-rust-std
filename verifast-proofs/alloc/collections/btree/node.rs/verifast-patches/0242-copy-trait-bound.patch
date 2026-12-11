@@ -1,0 +1,73 @@
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml	2026-12-11 21:57:39.306374778 +0800
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml	2026-12-11 21:57:39.322374465 +0800
+@@ -4604,6 +4604,18 @@
+   let mk_sync_tparam_asn loc tparam =
+     mk_sync_asn loc (IdentTypeExpr (loc, None, tparam))
+ 
++
++  let mk_copy_tparam_asn loc tparam =
++    let open Ast in
++    ExprAsn
++      ( loc,
++        CallExpr
++          ( loc,
++            "is_Copy",
++            [],
++            [],
++            [ LitPat (Typeid (loc, TypeExpr (IdentTypeExpr (loc, None, tparam)))) ],
++            Static ) )
+   let gen_own_asn (adt_defs : Mir.adt_def_tr list) (thread_id : Ast.expr)
+       (loc : Ast.loc) (v : Ast.expr) (ty_info : Mir.ty_info) =
+     let raw_ty = ty_info.vf_ty in
+@@ -4675,7 +4687,7 @@
+ 
+   let gen_contract (adt_defs : Mir.adt_def_tr list) (contract_loc : Ast.loc)
+       (lft_vars : string list) (outlives_clauses : (string * string) list)
+-      (send_tparams : string list) (sync_tparams : string list)
++      (send_tparams : string list) (sync_tparams : string list) ?(copy_tparams : string list = [])
+       (params : (Ast.loc * string * Mir.ty_info) list)
+       (ret : Ast.loc * Mir.ty_info) =
+     let ret_loc, ret_ty = ret in
+@@ -4774,7 +4786,8 @@
+     in
+     let send_asns = send_tparams |> List.map (mk_send_tparam_asn contract_loc) in
+     let sync_asns = sync_tparams |> List.map (mk_sync_tparam_asn contract_loc) in
+-    let pre_lft_tks = pre_lft_tks @ outlives_asns @ send_asns @ sync_asns in
++    let copy_asns = if Option.is_some TranslatorArgs.rust_spec_dir then copy_tparams |> List.map (mk_copy_tparam_asn contract_loc) else [] in
++    let pre_lft_tks = pre_lft_tks @ outlives_asns @ send_asns @ sync_asns @ copy_asns in
+     let post_lft_tks =
+       List.map (fun lft_var -> lft_token_b lit_pat_b lft_var) lft_vars
+     in
+@@ -5268,6 +5281,15 @@
+              [ tparam ]
+          | _ -> [])
+ 
++  let compute_copy_tparams preds =
++    preds
++    |> Util.flatmap (function
++         | `Trait
++             ( ("std::marker::Copy" | "core::marker::Copy"),
++               [ `Type (`Param tparam) ] ) ->
++             [ tparam ]
++         | _ -> [])
++
+   let translate_projection_clause (loc : Ast.loc)
+       (proj_clause_cpn : D.clause_projection) =
+     let* assoc_type_def_id, tparam :: trait_args =
+@@ -5511,6 +5533,7 @@
+         let outlives_clauses = implicit_outlives_clauses @ outlives_clauses in
+         let send_tparams = compute_send_tparams clauses in
+         let sync_tparams = compute_sync_tparams clauses in
++        let copy_tparams = compute_copy_tparams clauses in
+         let arg_count = List.length inputs in
+         let local_decls_cpn = local_decls_get_list body_cpn in
+         let* local_decls =
+@@ -5617,7 +5640,7 @@
+                   self_ty_targs self_lft_args fn_sig_loc
+               else
+                 gen_contract body_tr_defs_ctx.adt_defs fn_sig_loc
+-                  lft_param_names outlives_clauses send_tparams sync_tparams
++                  lft_param_names outlives_clauses send_tparams sync_tparams ~copy_tparams
+                   param_decls
+                   (ret_place_loc, ret_ty_info)
+             in

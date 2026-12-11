@@ -23,47 +23,68 @@ mod slice {
     }
 
     // These capabilities describe the standard sealed SliceIndex implementations.
-    pred slice_index_bounds<T, I, Output>(slice_data: *T, slice_len: usize, index: I; target: *Output);
+    inductive slice_index_view =
+        slice_index_single(usize)
+      | slice_index_subslice(usize, usize);
+
+    pred slice_index_bounds<T, I, Output>(slice_data: *T, slice_len: usize, index: I; target: *Output, view: slice_index_view);
 
     lem slice_index_usize<T>(p: *T, n: usize, index: usize);
         req index < n;
-        ens slice_index_bounds::<T, usize, T>(p, n, index, p + index);
+        ens slice_index_bounds::<T, usize, T>(p, n, index, p + index, slice_index_single(index));
 
     lem slice_index_range_to<T>(p: *T, n: usize, index: std::ops::RangeTo<usize>);
         req index.end <= n;
-        ens slice_index_bounds::<T, std::ops::RangeTo<usize>, [T]>(p, n, index, ?target) &*&
+        ens slice_index_bounds::<T, std::ops::RangeTo<usize>, [T]>(p, n, index, ?target, slice_index_subslice(0, index.end)) &*&
             data(target) == p &*& target.len() == index.end;
 
     lem slice_index_range<T>(p: *T, n: usize, index: std::ops::Range<usize>);
         req index.start <= index.end &*& index.end <= n;
-        ens slice_index_bounds::<T, std::ops::Range<usize>, [T]>(p, n, index, ?target) &*&
+        ens slice_index_bounds::<T, std::ops::Range<usize>, [T]>(p, n, index, ?target, slice_index_subslice(index.start, index.end)) &*&
             data(target) == p + index.start &*& target.len() == index.end - index.start;
+
+    inductive shared_array_access =
+        shared_array_borrowed(lifetime_t, real)
+      | shared_array_raw(real);
     @*/
 
     fn unsize_shared_array_ref<T, N, 'a>(array: &'a [T; N]) -> &'a [T];
     /*@
-    req
-        [_]frac_borrow(?k, ref_initialized_(array)) &*&
-        [?q]lifetime_token(k) &*&
-        valid_span(ref_origin(array as *T), int_of_const(typeid(N))) == true;
+    req exists::<shared_array_access>(?access) &*&
+        match access {
+            shared_array_borrowed(k, q) =>
+                [_]frac_borrow(k, ref_initialized_(array)) &*&
+                [q]lifetime_token(k) &*&
+                valid_span(ref_origin(array as *T), int_of_const(typeid(N))) == true,
+            shared_array_raw(f) =>
+                [f]ref_initialized(array) &*&
+                valid_span(array as *T, int_of_const(typeid(N))) == true
+        };
     @*/
     /*@
-    ens [q]lifetime_token(k) &*& data(result) == array as *T &*&
+    ens data(result) == array as *T &*&
         origin(result) == ref_origin(array as *T) &*& result.len() == int_of_const(typeid(N)) &*&
-        valid_span(origin(result), result.len()) == true &*&
-        [_]shared_slice_shape(k, result);
+        match access {
+            shared_array_borrowed(k, q) =>
+                [q]lifetime_token(k) &*&
+                valid_span(origin(result), result.len()) == true &*&
+                [_]shared_slice_shape(k, result),
+            shared_array_raw(f) =>
+                [f]ref_initialized(array) &*&
+                valid_span(data(result), result.len()) == true
+        };
     @*/
     //@ on_unwind_ens false;
 
     unsafe fn get_unchecked_range_to<T, 'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
     /*@
-    req [?q]lifetime_token('a) &*& [_]shared_slice_shape('a, self) &*&
+    req [_]shared_slice_shape(?k, self) &*& [?q]lifetime_token(k) &*&
         index.end <= self.len() &*& valid_span(origin(self), self.len()) == true;
     @*/
     /*@
-    ens [q]lifetime_token('a) &*& origin(result) == origin(self) &*& result.len() == index.end &*&
+    ens [q]lifetime_token(k) &*& origin(result) == origin(self) &*& result.len() == index.end &*&
         valid_span(origin(result), result.len()) == true &*&
-        [_]shared_slice_shape('a, result);
+        [_]shared_slice_shape(k, result);
     @*/
     //@ on_unwind_ens false;
 
@@ -72,16 +93,19 @@ mod slice {
         array::<T>(data, n, ?values) &*& foreach(values, own::<T>(t));
 
     inductive mut_array_storage<T> =
-        raw_mut_array_storage(list<T>) | borrowed_mut_array_storage(thread_id_t, real, lifetime_t);
+        raw_mut_array_storage(list<T>)
+      | points_to_mut_array_storage(list<T>)
+      | borrowed_mut_array_storage(thread_id_t, real, lifetime_t);
     @*/
 
     fn unsize_mut_array_ref<T, N, 'a>(array: &'a mut [T; N]) -> &'a mut [T];
     /*@
-    req exists::<bool>(?raw_storage) &*& exists::<mut_array_storage<T>>(?storage) &*&
+    req exists::<mut_array_storage<T>>(?storage) &*&
         valid_span(array as *T, int_of_const(typeid(N))) == true &*&
         match storage {
-            raw_mut_array_storage(values) => raw_storage == true &*& array::<T>(array as *T, int_of_const(typeid(N)), values),
-            borrowed_mut_array_storage(t, q, k) => raw_storage == false &*& thread_token(t) &*& [q]lifetime_token(k) &*&
+            raw_mut_array_storage(values) => array::<T>(array as *T, int_of_const(typeid(N)), values),
+            points_to_mut_array_storage(values) => *array |-> ?arr &*& Array_elems(arr) == values,
+            borrowed_mut_array_storage(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
                 full_borrow(k, mutable_region(t, array as *T, int_of_const(typeid(N))))
         };
     @*/
@@ -89,6 +113,7 @@ mod slice {
     ens data(result) == array as *T &*& result.len() == int_of_const(typeid(N)) &*&
         match storage {
             raw_mut_array_storage(values) => array::<T>(data(result), result.len(), values),
+            points_to_mut_array_storage(values) => array::<T>(data(result), result.len(), values),
             borrowed_mut_array_storage(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
                 full_borrow(k, (<[T]>.full_borrow_content)(t, result))
         };
@@ -108,40 +133,112 @@ mod slice {
     @*/
     //@ on_unwind_ens false;
 
+    /*@
+    inductive mut_elem_access<T> =
+        raw_mut_elem(list<T>)
+      | raw_mut_elem_shared(list<T>, *T)
+      | borrowed_mut_elem(thread_id_t, real, lifetime_t);
+    @*/
+
     unsafe fn get_unchecked_mut_usize<T, 'a>(self: &'a mut [T], index: usize) -> &'a mut T;
     /*@
-    req thread_token(?t) &*& [?q]lifetime_token(?k) &*& index < self.len() &*&
+    req exists::<mut_elem_access<T>>(?access) &*& index < self.len() &*&
         valid_span(data(self), self.len()) == true &*&
-        full_borrow(k, (<T>.full_borrow_content)(t, data(self) + index));
+        match access {
+            raw_mut_elem(slots) => data(self)[..self.len()] |-> slots,
+            raw_mut_elem_shared(slots, tag) => data(self)[..self.len()] |-> slots &*&
+                ref_init_perm(tag, data(self) + index),
+            borrowed_mut_elem(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
+                full_borrow(k, (<T>.full_borrow_content)(t, data(self) + index))
+        };
     @*/
     /*@
-    ens thread_token(t) &*& [q]lifetime_token(k) &*&
-        (result as pointer).address == ((data(self) + index) as pointer).address &*&
-        full_borrow(k, (<T>.full_borrow_content)(t, result));
+    ens match access {
+            raw_mut_elem(slots) => result == data(self) + index &*&
+                data(self)[..index] |-> take(index, slots) &*&
+                *result |-> nth(index, slots) &*&
+                (data(self) + index + 1)[..(self.len() - index - 1)] |-> drop(index + 1, slots),
+            raw_mut_elem_shared(slots, tag) => result == data(self) + index &*&
+                data(self)[..index] |-> take(index, slots) &*&
+                [1/2](*result |-> nth(index, slots)) &*&
+                [1/2](*tag |-> nth(index, slots)) &*&
+                ref_readonly_end_token(tag, result, 1/2) &*&
+                ref_initialized(tag) &*&
+                (data(self) + index + 1)[..(self.len() - index - 1)] |-> drop(index + 1, slots),
+            borrowed_mut_elem(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
+                (result as pointer).address == ((data(self) + index) as pointer).address &*&
+                full_borrow(k, (<T>.full_borrow_content)(t, result))
+        };
     @*/
     //@ on_unwind_ens false;
 
     unsafe fn get_unchecked_mut_index<T, I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
     /*@
     req data(self)[..self.len()] |-> ?slots &*& valid_span(data(self), self.len()) == true &*&
-        slice_index_bounds::<T, I, <I as std::slice::SliceIndex<[T]>>::Output>(data(self), self.len(), index, ?target);
+        slice_index_bounds::<T, I, <I as std::slice::SliceIndex<[T]>>::Output>(data(self), self.len(), index, ?target, ?view);
     @*/
-    //@ ens data(self)[..self.len()] |-> slots &*& result == target;
+    /*@
+    ens result == target &*&
+        match view {
+            slice_index_single(idx) =>
+                data(self)[..idx] |-> take(idx, slots) &*&
+                *(data(self) + idx) |-> nth(idx, slots) &*&
+                (data(self) + idx + 1)[..(self.len() - idx - 1)] |-> drop(idx + 1, slots),
+            slice_index_subslice(start, end) =>
+                data(self)[..start] |-> take(start, slots) &*&
+                (data(self) + start)[..(end - start)] |-> take(end - start, drop(start, slots)) &*&
+                (data(self) + end)[..(self.len() - end)] |-> drop(end, slots)
+        };
+    @*/
     //@ on_unwind_ens false;
+
+    /*@
+    inductive shared_elem_access<T> =
+        shared_elem_borrowed(thread_id_t, real, lifetime_t, *T)
+      | shared_elem_uninit(real, lifetime_t)
+      | shared_elem_raw(real, real, T);
+    @*/
 
     // The prepared tag and its init permission are consumed by the shared reborrow.
     unsafe fn get_unchecked_usize<T, 'a>(self: &'a [T], index: usize) -> &'a T;
     /*@
-    req type_interp::<T>() &*& [?q]lifetime_token('a) &*&
-        [_]shared_slice_shape('a, self) &*&
-        [_]array_share('a, ?t, origin(self), self.len()) &*&
-        index < self.len() &*& valid_span(origin(self), self.len()) == true &*&
-        ref_precreated_token(origin(self) + index, ?tag) &*& ref_init_perm(tag, origin(self) + index);
+    req exists::<shared_elem_access<T>>(?access) &*& index < self.len() &*&
+        match access {
+            shared_elem_borrowed(t, q, k, tag) =>
+                type_interp::<T>() &*& [q]lifetime_token(k) &*&
+                [_]shared_slice_shape(k, self) &*&
+                [_]array_share(k, t, origin(self), self.len()) &*&
+                valid_span(origin(self), self.len()) == true &*&
+                ref_precreated_token(origin(self) + index, tag) &*& ref_init_perm(tag, origin(self) + index),
+            shared_elem_uninit(q, k) =>
+                [q]lifetime_token(k) &*&
+                [_]shared_slice_shape(k, self) &*&
+                valid_span(origin(self), self.len()) == true &*&
+                [_]frac_borrow(k, ref_initialized_(origin(self) + index)),
+            shared_elem_raw(f, fe, val) =>
+                valid_span(data(self), self.len()) == true &*&
+                [f](*(data(self) + index) |-> val) &*& [fe]ref_initialized(data(self) + index)
+        };
     @*/
     /*@
-    ens type_interp::<T>() &*& [q]lifetime_token('a) &*& result == tag &*&
-        ref_origin(result) == origin(self) + index &*&
-        [_](<T>.share)('a, t, result) &*& [_]frac_borrow('a, ref_initialized_(result));
+    ens match access {
+            shared_elem_borrowed(t, q, k, tag) =>
+                type_interp::<T>() &*& [q]lifetime_token(k) &*& result == tag &*&
+                ref_origin(result) == origin(self) + index &*&
+                [_](<T>.share)(k, t, result) &*& [_]frac_borrow(k, ref_initialized_(result)),
+            shared_elem_uninit(q, k) =>
+                [q / 2]lifetime_token(k) &*&
+                ref_origin(result) == origin(self) + index &*&
+                (result as pointer).address == ((origin(self) + index) as pointer).address &*&
+                object_pointer_within_limits(result as *u8, std::mem::size_of::<T>()) == true &*&
+                (result as pointer).address % std::mem::align_of::<T>() == 0 &*&
+                [_]frac_borrow(k, ref_initialized_(result)) &*&
+                [?f_el]ref_initialized(result) &*&
+                close_frac_borrow_token(f_el, ref_initialized_(result), q / 2, k),
+            shared_elem_raw(f, fe, val) =>
+                result == data(self) + index &*&
+                [f](*result |-> val) &*& [fe]ref_initialized(result)
+        };
     @*/
     //@ on_unwind_ens false;
 
@@ -153,52 +250,66 @@ mod slice {
 
 mod mem {
 
+    /*@
+    inductive assume_init_mut_mode<T> =
+        assume_init_mut_raw(T)
+      | assume_init_mut_borrowed(thread_id_t, real, lifetime_t);
+    @*/
+
     impl<T> MaybeUninit<T> {
         // The TypeInterp and initialization transition follow init_ref_share.
         unsafe fn assume_init_ref<'a>(self: &'a MaybeUninit<T>) -> &'a T;
         /*@
-        req type_interp::<T>() &*& [?q]lifetime_token('a) &*&
-            [_]frac_borrow('a, ref_initialized_(self)) &*&
-            [_](<T>.share)('a, ?t, ref_origin(self as *T)) &*&
+        req type_interp::<T>() &*&
+            [_]frac_borrow(?k, ref_initialized_(self)) &*& [?q]lifetime_token(k) &*&
+            [_](<T>.share)(k, ?t, ref_origin(self as *T)) &*&
             ref_precreated_token(ref_origin(self as *T), ?tag) &*&
             ref_init_perm(tag, ref_origin(self as *T)) &*&
             object_pointer_within_limits(self as *u8, std::mem::size_of::<T>()) == true &*&
             (self as pointer).address % std::mem::align_of::<T>() == 0;
         @*/
         /*@
-        ens type_interp::<T>() &*& [q]lifetime_token('a) &*& result == tag &*&
+        ens type_interp::<T>() &*& [q]lifetime_token(k) &*& result == tag &*&
             ref_origin(result) == ref_origin(self as *T) &*&
-            [_](<T>.share)('a, t, result) &*& [_]frac_borrow('a, ref_initialized_(result));
+            [_](<T>.share)(k, t, result) &*& [_]frac_borrow(k, ref_initialized_(result));
         @*/
         //@ on_unwind_ens false;
 
         unsafe fn assume_init_mut<'a>(self: &'a mut MaybeUninit<T>) -> &'a mut T;
         /*@
-        req thread_token(?t) &*& [?q]lifetime_token('a) &*& full_borrow('a, (<T>.full_borrow_content)(t, self as *T)) &*&
+        req exists::<assume_init_mut_mode<T>>(?mode) &*&
             object_pointer_within_limits(self as *u8, std::mem::size_of::<T>()) == true &*&
-            (self as pointer).address % std::mem::align_of::<T>() == 0;
+            (self as pointer).address % std::mem::align_of::<T>() == 0 &*&
+            match mode {
+                assume_init_mut_raw(v) => *self |-> ?slot &*& slot.inner() == some(v),
+                assume_init_mut_borrowed(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
+                    full_borrow(k, (<T>.full_borrow_content)(t, self as *T))
+            };
         @*/
         /*@
-        ens thread_token(t) &*& [q]lifetime_token('a) &*& (result as pointer).address == (self as pointer).address &*&
-            full_borrow('a, (<T>.full_borrow_content)(t, result));
+        ens match mode {
+                assume_init_mut_raw(v) => result == self as *T &*& *result |-> v,
+                assume_init_mut_borrowed(t, q, k) => thread_token(t) &*& [q]lifetime_token(k) &*&
+                    (result as pointer).address == (self as pointer).address &*&
+                    full_borrow(k, (<T>.full_borrow_content)(t, result))
+            };
         @*/
         //@ on_unwind_ens false;
     }
 
     unsafe fn assume_init_slice_ref<T, 'a>(self: &'a [MaybeUninit<T>]) -> &'a [T];
     /*@
-    req [?q]lifetime_token('a) &*&
-        [_]std::slice::shared_slice_shape('a, self) &*&
-        [_]array_share('a, ?t, std::slice::origin(self) as *T, self.len()) &*&
+    req [_]std::slice::shared_slice_shape(?k, self) &*& [?q]lifetime_token(k) &*&
+        [_]array_share(k, ?t, std::slice::origin(self) as *T, self.len()) &*&
         object_pointer_within_limits(std::slice::origin(self) as *u8, self.len() * std::mem::size_of::<T>()) == true &*&
         (std::slice::origin(self) as pointer).address % std::mem::align_of::<T>() == 0 &*&
         self.len() * std::mem::size_of::<T>() <= isize::MAX;
 @*/
     /*@
-    ens [q]lifetime_token('a) &*& std::slice::origin(result) == std::slice::origin(self) as *T &*&
-        [_]std::slice::shared_slice_shape('a, result) &*&
+    ens [q]lifetime_token(k) &*& std::slice::origin(result) == std::slice::origin(self) as *T &*&
+        [_]std::slice::shared_slice_shape(k, result) &*&
         result.len() == self.len() &*& std::slice::valid_span(std::slice::origin(result), result.len()) == true &*&
-        [_]array_share('a, t, std::slice::origin(result), result.len());
+        [_]array_share(k, t, std::slice::origin(result), result.len());
     @*/
     //@ on_unwind_ens false;
 }

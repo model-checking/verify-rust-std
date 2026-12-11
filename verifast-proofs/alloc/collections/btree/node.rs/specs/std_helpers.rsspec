@@ -7,6 +7,17 @@ mod cmp {
     }
 }
 
+mod panicking {
+    fn assert_failed<T, U, 'a, 'b, 'c>(
+        kind: std::panicking::AssertKind,
+        left: &'a T,
+        right: &'b U,
+        args: std::option::Option<std::fmt::Arguments<'c>>);
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens true;
+}
+
 mod convert {
     // The standard reference conversions preserve the pointer and its provenance.
     // The spec matcher binds Source through the trait and checks the pointer argument.

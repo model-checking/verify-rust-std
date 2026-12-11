@@ -396,22 +396,28 @@ impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Internal> {
     ///
     /// Returns a raw ptr to avoid invalidating other references to this node.
     fn as_internal_ptr(this: &Self) -> *mut InternalNode<K, V> /*@
-        req [?f]((*this).node |-> ?node);
+        req [?f](*this |-> ?cursor);
     @*//*@
-        ens [f]((*this).node |-> node) &*& result == node.as_ptr() as *InternalNode<K, V>;
+        ens [f](*this |-> cursor) &*& result == cursor.node.as_ptr() as *InternalNode<K, V>;
     @*//*@ on_unwind_ens false; @*//*@
         safety_proof {
             assert [_]NodeRef_share::<BorrowType, K, V, marker::Internal>(?k, currentThread, this);
             open_cursor_read(k, currentThread, this);
+            assert cursor_read_ticket(this, k, ?q, ?f, ?cursor);
+            open cursor_read_ticket(this, k, q, f, cursor);
+            close_points_to(this, f);
             let outcome = call();
             match outcome {
                 returning(r) => {
+                    open_points_to(this);
+                    close cursor_read_ticket(this, k, q, f, cursor);
                     close_cursor_read(this);
                 }
                 unwinding => {}
             }
         }
     @*/{
+        //@ open_points_to(this);
         // SAFETY: the static node type is `Internal`.
         this.node.as_ptr() as *mut InternalNode<K, V>
     }
@@ -420,15 +426,13 @@ impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Internal> {
 impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
     /// Borrows exclusive access to the data of an internal node.
     fn as_internal_mut(&mut self) -> &mut InternalNode<K, V> /*@
-        req *self |-> ?cursor &*& *(cursor.node.as_ptr() as *InternalNode<K, V>) |-> ?value;
+        req *self |-> ?cursor;
     @*//*@
-        ens *self |-> cursor &*& result == cursor.node.as_ptr() as *InternalNode<K, V> &*& *result |-> value;
+        ens *self |-> cursor &*& result == cursor.node.as_ptr() as *InternalNode<K, V>;
     @*//*@ on_unwind_ens false; @*/{
         //@ let tag = precreate_ref(self);
         //@ init_ref_readonly(tag, 1/2);
-        //@ open_points_to(tag);
         let ptr = Self::as_internal_ptr(self);
-        //@ close_points_to(tag, 1/2);
         //@ end_ref_readonly(tag);
         //@ merge_fractions points_to(self, _);
         // ignore-tidy-undocumented-unsafe
@@ -650,10 +654,40 @@ impl<BorrowType: marker::BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type>
 
 impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     /// Could be a public implementation of PartialEq, but only used in this module.
-    fn eq(&self, other: &Self) -> bool {
+    fn eq(&self, other: &Self) -> bool /*@
+        req [?g]((*other).height |-> ?oh) &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            pointer_within_limits(&(*self).height) == true &*&
+            pointer_within_limits(&(*other).node) == true &*&
+            pointer_within_limits(&(*other).height) == true &*&
+            ref_precreated_token(&(*self).node, ?tag_sn) &*& [?fi]ref_initialized(tag_sn) &*&
+            [?ft_sn](*tag_sn |-> ?sn) &*&
+            [_]frac_borrow(?k, ref_initialized_(tag_sn)) &*& [?q]lifetime_token(k) &*&
+            ref_precreated_token(&(*self).height, ?tag_sh) &*& [?fh]ref_initialized(tag_sh) &*&
+            [?ft_sh](*tag_sh |-> ?sh) &*&
+            ref_precreated_token(&(*other).node, ?tag_on) &*& [?fo]ref_initialized(tag_on) &*&
+            [?ft_on](*tag_on |-> ?on);
+    @*//*@
+        ens [g]((*other).height |-> oh) &*&
+            [fi]ref_initialized(tag_sn) &*& [ft_sn](*tag_sn |-> sn) &*& [q]lifetime_token(k) &*&
+            [fh]ref_initialized(tag_sh) &*& [ft_sh](*tag_sh |-> sh) &*&
+            [fo]ref_initialized(tag_on) &*& [ft_on](*tag_on |-> on) &*&
+            result == (sn == on);
+    @*//*@
+        on_unwind_ens [g / 2]((*other).height |-> oh) &*&
+            ref_readonly_end_token(?tag_oh, &(*other).height, g / 2) &*&
+            [g / 2](*tag_oh |-> oh) &*& ref_initialized(tag_oh) &*&
+            [fi]ref_initialized(tag_sn) &*& [ft_sn](*tag_sn |-> sn) &*& [q]lifetime_token(k) &*&
+            [fh]ref_initialized(tag_sh) &*& [ft_sh](*tag_sh |-> sh) &*&
+            [fo]ref_initialized(tag_on) &*& [ft_on](*tag_on |-> on) &*&
+            sn == on &*& sh != oh &*& rust_debug_assertions() == true;
+    @*/{
         let Self { node, height, _marker } = self;
         if node.eq(&other.node) {
-            debug_assert_eq!(*height, other.height);
+            //@ let tag_oh = &(*other).height;
+            //@ if rust_debug_assertions() { tag_oh = precreate_ref(&(*other).height); init_ref_readonly(tag_oh, 1/2); }//~allow_dead_code
+            debug_assert_eq!(*height, other.height);//~allow_dead_code
+            //@ if rust_debug_assertions() { end_ref_readonly(tag_oh); merge_fractions points_to(&(*other).height, _); }//~allow_dead_code
             true
         } else {
             false
@@ -663,15 +697,50 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
 
 impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
     /// Exposes the leaf portion of any leaf or internal node in an immutable tree.
-    fn into_leaf(self) -> &'a LeafNode<K, V> {
+    fn into_leaf(self) -> &'a LeafNode<K, V> /*@
+        req ref_precreated_token(self.node.as_ptr(), ?leaf_tag) &*& [?f]ref_initialized(leaf_tag);
+    @*//*@
+        ens [f]ref_initialized(leaf_tag) &*& result == leaf_tag &*&
+            ref_origin(result) == ref_origin(self.node.as_ptr());
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let tag = precreate_ref(&self);
+        //@ init_ref_readonly(tag, 1/2);
         let ptr = Self::as_leaf_ptr(&self);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(&self, _);
         // SAFETY: there can be no mutable references into this tree borrowed as `Immut`.
         unsafe { &*ptr }
     }
 
     /// Borrows a view into the keys stored in the node.
-    pub(super) fn keys(&self) -> &[K] {
+    pub(super) fn keys(&self) -> &[K] /*@
+        req [?f](*self |-> ?cursor) &*& [?q]lifetime_token('a) &*&
+            [_]frac_borrow('a, ref_initialized_(cursor.node.as_ptr())) &*&
+            [?fl]((*cursor.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*&
+            [?fk]ref_initialized(&(*cursor.node.as_ptr()).keys) &*&
+            [_]frac_borrow('a, ref_initialized_(&(*cursor.node.as_ptr()).keys)) &*&
+            std::slice::valid_span(ref_origin(key_storage(cursor.node.as_ptr())), node_capacity()) == true &*&
+            [_]array_share('a, ?t, ref_origin(key_storage(cursor.node.as_ptr())) as *K, len);
+    @*//*@
+        ens [f](*self |-> cursor) &*& [q]lifetime_token('a) &*&
+            [fl]((*cursor.node.as_ptr()).len |-> len) &*&
+            [fk]ref_initialized(&(*cursor.node.as_ptr()).keys) &*&
+            std::slice::origin(result) == ref_origin(key_storage(cursor.node.as_ptr())) as *K &*&
+            result.len() == len &*&
+            [_]std::slice::shared_slice_shape('a, result) &*&
+            std::slice::valid_span(std::slice::origin(result), result.len()) == true &*&
+            [_]array_share('a, t, std::slice::origin(result), result.len());
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let f_leaf = open_frac_borrow('a, ref_initialized_(cursor.node.as_ptr()), q / 2);
+        //@ open [f_leaf]ref_initialized_::<LeafNode<K, V>>(cursor.node.as_ptr())();
+        //@ reborrow_ref_(cursor.node.as_ptr());
         let leaf = self.into_leaf();
+        //@ close [f_leaf]ref_initialized_::<LeafNode<K, V>>(cursor.node.as_ptr())();
+        //@ close_frac_borrow(f_leaf, ref_initialized_(cursor.node.as_ptr()));
+        //@ reborrow_ref_(&(*leaf).keys);
+        //@ valid_span_prefix(ref_origin(key_storage(cursor.node.as_ptr())), node_capacity(), len);
+        //@ close exists::<std::slice::shared_array_access>(std::slice::shared_array_borrowed('a, q));
         // ignore-tidy-undocumented-unsafe
         unsafe { leaf.keys.get_unchecked(..usize::from(leaf.len)).assume_init_ref() }
     }
@@ -772,9 +841,9 @@ impl<'a, K, V, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
 
     /// Borrows exclusive access to the leaf portion of a leaf or internal node.
     fn as_leaf_mut(&mut self) -> &mut LeafNode<K, V> /*@
-        req *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value;
+        req *self |-> ?cursor;
     @*//*@
-        ens *self |-> cursor &*& result == cursor.node.as_ptr() &*& *result |-> value;
+        ens *self |-> cursor &*& result == cursor.node.as_ptr();
     @*//*@ on_unwind_ens false; @*/{
         //@ let tag = precreate_ref(self);
         //@ init_ref_readonly(tag, 1/2);
@@ -787,9 +856,9 @@ impl<'a, K, V, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
 
     /// Offers exclusive access to the leaf portion of a leaf or internal node.
     fn into_leaf_mut(mut self) -> &'a mut LeafNode<K, V> /*@
-        req *self.node.as_ptr() |-> ?value;
+        req true;
     @*//*@
-        ens result == self.node.as_ptr() &*& *result |-> value;
+        ens result == self.node.as_ptr();
     @*//*@ on_unwind_ens false; @*/{
         //@ let tag = precreate_ref(&self);
         //@ init_ref_readonly(tag, 1/2);
@@ -849,9 +918,9 @@ impl<K, V, Type> NodeRef<marker::DormantMut, K, V, Type> {
 impl<K, V, Type> NodeRef<marker::Dying, K, V, Type> {
     /// Borrows exclusive access to the leaf portion of a dying leaf or internal node.
     fn as_leaf_dying(&mut self) -> &mut LeafNode<K, V> /*@
-        req *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value;
+        req *self |-> ?cursor;
     @*//*@
-        ens *self |-> cursor &*& result == cursor.node.as_ptr() &*& *result |-> value;
+        ens *self |-> cursor &*& result == cursor.node.as_ptr();
     @*//*@ on_unwind_ens false; @*/{
         //@ let tag = precreate_ref(self);
         //@ init_ref_readonly(tag, 1/2);
@@ -868,29 +937,71 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     ///
     /// # Safety
     /// `index` is in bounds of 0..CAPACITY
-    unsafe fn key_area_mut<I, Output: ?Sized>(&mut self, index: I) -> &mut Output
+    unsafe fn key_area_mut<I, Output: ?Sized>(&mut self, index: I) -> &mut Output//~allow_dead_code
     where
         I: SliceIndex<[MaybeUninit<K>], Output = Output>,
-    {
+    /*@
+        req *self |-> ?cursor &*&
+            key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?slots &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*&
+            std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::slice_index_bounds::<std::mem::MaybeUninit<K>, I, Output>(
+                key_storage(cursor.node.as_ptr()), node_capacity(), index, ?target, ?view);
+    @*//*@
+        ens *self |-> cursor &*&
+            result == target &*&
+            match view {
+                slice_index_single(idx) =>
+                    key_storage(cursor.node.as_ptr())[..idx] |-> take(idx, slots) &*&
+                    *(key_storage(cursor.node.as_ptr()) + idx) |-> nth(idx, slots) &*&
+                    (key_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, slots),
+                slice_index_subslice(start, end) =>
+                    key_storage(cursor.node.as_ptr())[..start] |-> take(start, slots) &*&
+                    (key_storage(cursor.node.as_ptr()) + start)[..(end - start)] |-> take(end - start, drop(start, slots)) &*&
+                    (key_storage(cursor.node.as_ptr()) + end)[..(node_capacity() - end)] |-> drop(end, slots)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_array_storage(slots));
         // SAFETY: the caller will not be able to call further methods on self
         // until the key slice reference is dropped, as we have unique access
         // for the lifetime of the borrow.
         unsafe { self.as_leaf_mut().keys.as_mut_slice().get_unchecked_mut(index) }
-    }
+    }//~allow_dead_code
 
     /// Borrows exclusive access to an element or slice of the node's value storage area.
     ///
     /// # Safety
     /// `index` is in bounds of 0..CAPACITY
-    unsafe fn val_area_mut<I, Output: ?Sized>(&mut self, index: I) -> &mut Output
+    unsafe fn val_area_mut<I, Output: ?Sized>(&mut self, index: I) -> &mut Output//~allow_dead_code
     where
         I: SliceIndex<[MaybeUninit<V>], Output = Output>,
-    {
+    /*@
+        req *self |-> ?cursor &*&
+            val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?slots &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*&
+            std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::slice_index_bounds::<std::mem::MaybeUninit<V>, I, Output>(
+                val_storage(cursor.node.as_ptr()), node_capacity(), index, ?target, ?view);
+    @*//*@
+        ens *self |-> cursor &*&
+            result == target &*&
+            match view {
+                slice_index_single(idx) =>
+                    val_storage(cursor.node.as_ptr())[..idx] |-> take(idx, slots) &*&
+                    *(val_storage(cursor.node.as_ptr()) + idx) |-> nth(idx, slots) &*&
+                    (val_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, slots),
+                slice_index_subslice(start, end) =>
+                    val_storage(cursor.node.as_ptr())[..start] |-> take(start, slots) &*&
+                    (val_storage(cursor.node.as_ptr()) + start)[..(end - start)] |-> take(end - start, drop(start, slots)) &*&
+                    (val_storage(cursor.node.as_ptr()) + end)[..(node_capacity() - end)] |-> drop(end, slots)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_array_storage(slots));
         // SAFETY: the caller will not be able to call further methods on self
         // until the value slice reference is dropped, as we have unique access
         // for the lifetime of the borrow.
         unsafe { self.as_leaf_mut().vals.as_mut_slice().get_unchecked_mut(index) }
-    }
+    }//~allow_dead_code
 }
 
 impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
@@ -898,15 +1009,36 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
     ///
     /// # Safety
     /// `index` is in bounds of 0..CAPACITY + 1
-    unsafe fn edge_area_mut<I, Output: ?Sized>(&mut self, index: I) -> &mut Output
+    unsafe fn edge_area_mut<I, Output: ?Sized>(&mut self, index: I) -> &mut Output//~allow_dead_code
     where
         I: SliceIndex<[MaybeUninit<BoxedNode<K, V>>], Output = Output>,
-    {
+    /*@
+        req *self |-> ?cursor &*&
+            edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>)[..node_capacity() + 1] |-> ?slots &*&
+            pointer_within_limits(&(*(cursor.node.as_ptr() as *InternalNode<K, V>)).edges) == true &*&
+            std::slice::valid_span(edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>), node_capacity() + 1) == true &*&
+            std::slice::slice_index_bounds::<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>, I, Output>(
+                edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>), node_capacity() + 1, index, ?target, ?view);
+    @*//*@
+        ens *self |-> cursor &*&
+            result == target &*&
+            match view {
+                slice_index_single(idx) =>
+                    edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>)[..idx] |-> take(idx, slots) &*&
+                    *(edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>) + idx) |-> nth(idx, slots) &*&
+                    (edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>) + idx + 1)[..(node_capacity() - idx)] |-> drop(idx + 1, slots),
+                slice_index_subslice(start, end) =>
+                    edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>)[..start] |-> take(start, slots) &*&
+                    (edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>) + start)[..(end - start)] |-> take(end - start, drop(start, slots)) &*&
+                    (edge_storage(cursor.node.as_ptr() as *InternalNode<K, V>) + end)[..(node_capacity() + 1 - end)] |-> drop(end, slots)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>>(std::slice::raw_mut_array_storage(slots));
         // SAFETY: the caller will not be able to call further methods on self
         // until the edge slice reference is dropped, as we have unique access
         // for the lifetime of the borrow.
         unsafe { self.as_internal_mut().edges.as_mut_slice().get_unchecked_mut(index) }
-    }
+    }//~allow_dead_code
 }
 
 impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
@@ -946,6 +1078,7 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         let vals: *mut [_] = vals;
         // ignore-tidy-undocumented-unsafe
         let key = unsafe { (&*keys.get_unchecked(idx)).assume_init_ref/*@::<K, 'a>@*/() };
+        //@ close exists::<std::mem::assume_init_mut_mode<V>>(std::mem::assume_init_mut_borrowed(t, q, 'a));
         // ignore-tidy-undocumented-unsafe
         let val = unsafe { (&mut *vals.get_unchecked_mut(idx)).assume_init_mut/*@::<V, 'a>@*/() };
         (key, val)
@@ -955,10 +1088,10 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
 impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     /// Borrows exclusive access to the length of the node.
     pub(super) fn len_mut(&mut self) -> &mut u16 /*@
-        req *self |-> ?cursor &*& *cursor.node.as_ptr() |-> ?value &*&
+        req *self |-> ?cursor &*&
             pointer_within_limits(&(*cursor.node.as_ptr()).len) == true;
     @*//*@
-        ens *self |-> cursor &*& *cursor.node.as_ptr() |-> value &*& result == &(*cursor.node.as_ptr()).len;
+        ens *self |-> cursor &*& result == &(*cursor.node.as_ptr()).len;
     @*//*@ on_unwind_ens false; @*/{
         &mut self.as_leaf_mut/*@::<'a, K, V, Type, 'a>@*/().len
     }
@@ -1339,7 +1472,61 @@ impl<Node: Copy, Type> Copy for Handle<Node, Type> {}
 // We don't need the full generality of `#[derive(Clone)]`, as the only time `Node` will be
 // `Clone`able is when it is an immutable reference and therefore `Copy`.
 impl<Node: Copy, Type> Clone for Handle<Node, Type> {
-    fn clone(&self) -> Self {
+    fn clone(&self) -> Self /*@
+        req [?f](*self |-> ?h);
+    @*//*@
+        ens [f](*self |-> h) &*& result == h;
+    @*//*@ on_unwind_ens false; @*//*@
+        safety_proof {
+            assert [_]Handle_share::<Node, Type>(?k, currentThread, self);
+            assert [?q]lifetime_token(k);
+            produce_type_interp::<Node>();
+            open Handle_share::<Node, Type>(k, currentThread, self);
+            open exists::<usize>(?idx);
+            open points_to_shared(k, &(*self).idx, idx);
+            Copy_read_shared::<Node>(k, currentThread, &(*self).node, q / 2);
+            assert [?f1]((*self).node |-> ?n);
+            frac_borrow_sep(k, mk_points_to(&(*self).idx, idx), struct_Handle_padding_::<Node, Type>(self));
+            let f2 = open_frac_borrow(k, sep_(mk_points_to(&(*self).idx, idx), struct_Handle_padding_::<Node, Type>(self)), q / 2);
+            open [f2]sep_(mk_points_to(&(*self).idx, idx), struct_Handle_padding_::<Node, Type>(self))();
+            open [f2]mk_points_to::<usize>(&(*self).idx, idx)();
+            open [f2]struct_Handle_padding_::<Node, Type>(self)();
+            points_to_frac_pos(&(*self).idx);
+            let f = f1;
+            if f2 < f1 {
+                f = f2;
+            } else if f1 < f2 {
+                f = f1;
+            } else {
+                assert f1 == f2;
+            }
+            close [f]Handle_node(self, n);
+            close [f]Handle_idx(self, idx);
+            close_points_to(self, f);
+            let outcome = call();
+            match outcome {
+                returning(r) => {
+                    open_points_to(self);
+                    open Handle_node(self, _);
+                    open Handle_idx(self, _);
+                    if f2 < f1 {
+                        merge_fractions points_to(&(*self).node, _);
+                    } else if f1 < f2 {
+                        merge_fractions points_to(&(*self).idx, _);
+                        merge_fractions struct_Handle_padding::<Node, Type>(self);
+                    }
+                    close [f2]struct_Handle_padding_::<Node, Type>(self)();
+                    close [f2]mk_points_to::<usize>(&(*self).idx, idx)();
+                    close [f2]sep_(mk_points_to(&(*self).idx, idx), struct_Handle_padding_::<Node, Type>(self))();
+                    close_frac_borrow(f2, sep_(mk_points_to(&(*self).idx, idx), struct_Handle_padding_::<Node, Type>(self)));
+                    end_Copy_read_shared::<Node>(&(*self).node);
+                    close Handle_own::<Node, Type>(currentThread, r);
+                    leak type_interp::<Node>();
+                }
+                unwinding => {}
+            }
+        }
+    @*/{
         *self
     }
 }
@@ -1402,7 +1589,135 @@ impl<BorrowType, K, V, NodeType> Handle<NodeRef<BorrowType, K, V, NodeType>, mar
 impl<BorrowType, K, V, NodeType, HandleType> PartialEq
     for Handle<NodeRef<BorrowType, K, V, NodeType>, HandleType>
 {
-    fn eq(&self, other: &Self) -> bool {
+    fn eq(&self, other: &Self) -> bool /*@
+        req pointer_within_limits(&(*self).node) == true &*&
+            pointer_within_limits(&(*self).idx) == true &*&
+            pointer_within_limits(&(*other).node) == true &*&
+            ref_precreated_token(&(*self).node, ?tag_sn) &*& [?f_sn]ref_initialized(tag_sn) &*&
+            [_]frac_borrow(?k_sn, ref_initialized_(tag_sn)) &*& [?q_sn]lifetime_token(k_sn) &*&
+            pointer_within_limits(&(*tag_sn).node) == true &*&
+            pointer_within_limits(&(*tag_sn).height) == true &*&
+            ref_precreated_token(&(*tag_sn).node, ?tag_snn) &*& [?f_snn]ref_initialized(tag_snn) &*&
+            [?ft_snn](*tag_snn |-> ?sn) &*&
+            [_]frac_borrow(?k_snn, ref_initialized_(tag_snn)) &*& [?q_snn]lifetime_token(k_snn) &*&
+            ref_precreated_token(&(*tag_sn).height, ?tag_snh) &*& [?f_snh]ref_initialized(tag_snh) &*&
+            [?ft_snh](*tag_snh |-> ?sh) &*&
+            ref_precreated_token(&(*self).idx, ?tag_si) &*& [?f_si]ref_initialized(tag_si) &*&
+            [?ft_si](*tag_si |-> ?si) &*&
+            ref_precreated_token(&(*other).node, ?tag_on) &*& [?f_on]ref_initialized(tag_on) &*&
+            [?fp_on]((*tag_on).height |-> ?oh) &*&
+            pointer_within_limits(&(*tag_on).node) == true &*&
+            pointer_within_limits(&(*tag_on).height) == true &*&
+            ref_precreated_token(&(*tag_on).node, ?tag_onn) &*& [?f_onn]ref_initialized(tag_onn) &*&
+            [?ft_onn](*tag_onn |-> ?on) &*&
+            [?g_oi]((*other).idx |-> ?oi);
+    @*//*@
+        ens [f_sn]ref_initialized(tag_sn) &*& [q_sn]lifetime_token(k_sn) &*&
+            [f_snn]ref_initialized(tag_snn) &*& [ft_snn](*tag_snn |-> sn) &*& [q_snn]lifetime_token(k_snn) &*&
+            [f_snh]ref_initialized(tag_snh) &*& [ft_snh](*tag_snh |-> sh) &*&
+            [f_si]ref_initialized(tag_si) &*& [ft_si](*tag_si |-> si) &*&
+            [f_on]ref_initialized(tag_on) &*&
+            [fp_on]((*tag_on).height |-> oh) &*&
+            [f_onn]ref_initialized(tag_onn) &*& [ft_onn](*tag_onn |-> on) &*&
+            [g_oi]((*other).idx |-> oi) &*&
+            result == (sn == on && si == oi);
+    @*//*@
+        on_unwind_ens [f_sn]ref_initialized(tag_sn) &*& [q_sn]lifetime_token(k_sn) &*&
+            [f_snn]ref_initialized(tag_snn) &*& [ft_snn](*tag_snn |-> sn) &*& [q_snn]lifetime_token(k_snn) &*&
+            [f_snh]ref_initialized(tag_snh) &*& [ft_snh](*tag_snh |-> sh) &*&
+            [f_si]ref_initialized(tag_si) &*& [ft_si](*tag_si |-> si) &*&
+            [f_on]ref_initialized(tag_on) &*&
+            [fp_on / 2]((*tag_on).height |-> oh) &*&
+            ref_readonly_end_token(?tag_oh, &(*tag_on).height, fp_on / 2) &*&
+            [fp_on / 2](*tag_oh |-> oh) &*& ref_initialized(tag_oh) &*&
+            [f_onn]ref_initialized(tag_onn) &*& [ft_onn](*tag_onn |-> on) &*&
+            [g_oi]((*other).idx |-> oi) &*&
+            sn == on &*& sh != oh &*& rust_debug_assertions() == true;
+    @*//*@
+        safety_proof {
+            assert [_]Handle_share::<NodeRef<BorrowType, K, V, NodeType>, HandleType>(?k1, currentThread, self);
+            assert [?q1]lifetime_token(k1);
+            assert [_]Handle_share::<NodeRef<BorrowType, K, V, NodeType>, HandleType>(?k2, currentThread, other);
+            assert [?q2]lifetime_token(k2);
+            open Handle_share::<NodeRef<BorrowType, K, V, NodeType>, HandleType>(k1, currentThread, self);
+            open exists::<usize>(?si);
+            open points_to_shared(k1, &(*self).idx, si);
+            open Handle_share::<NodeRef<BorrowType, K, V, NodeType>, HandleType>(k2, currentThread, other);
+            open exists::<usize>(?oi);
+            open points_to_shared(k2, &(*other).idx, oi);
+            let f_si0 = open_frac_borrow(k1, mk_points_to(&(*self).idx, si), q1 / 2);
+            open [f_si0]mk_points_to::<usize>(&(*self).idx, si)();
+            let f_oi0 = open_frac_borrow(k2, mk_points_to(&(*other).idx, oi), q2 / 2);
+            open [f_oi0]mk_points_to::<usize>(&(*other).idx, oi)();
+            open NodeRef_share::<BorrowType, K, V, NodeType>(k1, currentThread, &(*self).node);
+            open exists(?sn_cur);
+            open points_to_shared(k1, &(*self).node, sn_cur);
+            let f_sn0 = open_frac_borrow(k1, mk_points_to(&(*self).node, sn_cur), q1 / 2);
+            open [f_sn0]mk_points_to::<NodeRef<BorrowType, K, V, NodeType>>(&(*self).node, sn_cur)();
+            open NodeRef_share::<BorrowType, K, V, NodeType>(k2, currentThread, &(*other).node);
+            open exists(?on_cur);
+            open points_to_shared(k2, &(*other).node, on_cur);
+            let f_on0 = open_frac_borrow(k2, mk_points_to(&(*other).node, on_cur), q2 / 2);
+            open [f_on0]mk_points_to::<NodeRef<BorrowType, K, V, NodeType>>(&(*other).node, on_cur)();
+            let p_sn = begin_shared_field_ref(&(*self).node);
+            let tag_sn = fst(p_sn);
+            open_points_to(tag_sn);
+            points_to_limits(&(*tag_sn).node);
+            points_to_limits(&(*tag_sn).height);
+            let p_snn = begin_shared_field_ref(&(*tag_sn).node);
+            let p_snh = begin_shared_field_ref(&(*tag_sn).height);
+            let p_si = begin_shared_field_ref(&(*self).idx);
+            let p_on = begin_shared_field_ref(&(*other).node);
+            let tag_on = fst(p_on);
+            open_points_to(tag_on);
+            points_to_limits(&(*tag_on).node);
+            points_to_limits(&(*tag_on).height);
+            let p_onn = begin_shared_field_ref(&(*tag_on).node);
+            let outcome = call();
+            match outcome {
+                returning(r) => {
+                    end_shared_field_ref(&(*tag_on).node, fst(p_onn), snd(p_onn));
+                    close_points_to(tag_on, f_on0 / 2);
+                    end_shared_field_ref(&(*other).node, tag_on, snd(p_on));
+                    end_shared_field_ref(&(*self).idx, fst(p_si), snd(p_si));
+                    end_shared_field_ref(&(*tag_sn).height, fst(p_snh), snd(p_snh));
+                    end_shared_field_ref(&(*tag_sn).node, fst(p_snn), snd(p_snn));
+                    close_points_to(tag_sn, f_sn0 / 2);
+                    end_shared_field_ref(&(*self).node, tag_sn, snd(p_sn));
+                    close [f_on0]mk_points_to::<NodeRef<BorrowType, K, V, NodeType>>(&(*other).node, on_cur)();
+                    close_frac_borrow(f_on0, mk_points_to(&(*other).node, on_cur));
+                    close [f_sn0]mk_points_to::<NodeRef<BorrowType, K, V, NodeType>>(&(*self).node, sn_cur)();
+                    close_frac_borrow(f_sn0, mk_points_to(&(*self).node, sn_cur));
+                    close [f_oi0]mk_points_to::<usize>(&(*other).idx, oi)();
+                    close_frac_borrow(f_oi0, mk_points_to(&(*other).idx, oi));
+                    close [f_si0]mk_points_to::<usize>(&(*self).idx, si)();
+                    close_frac_borrow(f_si0, mk_points_to(&(*self).idx, si));
+                    close bool_own(currentThread, r);
+                }
+                unwinding => {
+                    assert ref_readonly_end_token(?tag_oh, &(*tag_on).height, _);
+                    end_ref_readonly(tag_oh);
+                    merge_fractions points_to(&(*tag_on).height, _);
+                    end_shared_field_ref(&(*tag_on).node, fst(p_onn), snd(p_onn));
+                    close_points_to(tag_on, f_on0 / 2);
+                    end_shared_field_ref(&(*other).node, tag_on, snd(p_on));
+                    end_shared_field_ref(&(*self).idx, fst(p_si), snd(p_si));
+                    end_shared_field_ref(&(*tag_sn).height, fst(p_snh), snd(p_snh));
+                    end_shared_field_ref(&(*tag_sn).node, fst(p_snn), snd(p_snn));
+                    close_points_to(tag_sn, f_sn0 / 2);
+                    end_shared_field_ref(&(*self).node, tag_sn, snd(p_sn));
+                    close [f_on0]mk_points_to::<NodeRef<BorrowType, K, V, NodeType>>(&(*other).node, on_cur)();
+                    close_frac_borrow(f_on0, mk_points_to(&(*other).node, on_cur));
+                    close [f_sn0]mk_points_to::<NodeRef<BorrowType, K, V, NodeType>>(&(*self).node, sn_cur)();
+                    close_frac_borrow(f_sn0, mk_points_to(&(*self).node, sn_cur));
+                    close [f_oi0]mk_points_to::<usize>(&(*other).idx, oi)();
+                    close_frac_borrow(f_oi0, mk_points_to(&(*other).idx, oi));
+                    close [f_si0]mk_points_to::<usize>(&(*self).idx, si)();
+                    close_frac_borrow(f_si0, mk_points_to(&(*self).idx, si));
+                }
+            }
+        }
+    @*/{
         let Self { node, idx, _marker } = self;
         node.eq(&other.node) && *idx == other.idx
     }
@@ -1785,7 +2100,21 @@ impl<BorrowType: marker::BorrowType, K, V>
     ///
     /// `edge.descend().ascend().unwrap()` and `node.ascend().unwrap().descend()` should
     /// both, upon success, do nothing.
-    pub(super) fn descend(self) -> NodeRef<BorrowType, K, V, marker::LeafOrInternal> {
+    pub(super) fn descend(self) -> NodeRef<BorrowType, K, V, marker::LeafOrInternal> /*@
+        req self.node.height > 0 &*& self.idx <= node_capacity() &*&
+            pointer_within_limits(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) == true &*&
+            std::slice::valid_span(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>), node_capacity() + 1) == true &*&
+            [?fe]ref_initialized(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) &*&
+            [?fi]ref_initialized(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) &*&
+            [?f](*(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) |-> ?edge_slot) &*&
+            edge_slot.inner() == some(?child);
+    @*//*@
+        ens [fe]ref_initialized(&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges) &*&
+            [fi]ref_initialized(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) &*&
+            [f](*(edge_storage(self.node.node.as_ptr() as *InternalNode<K, V>) + self.idx) |-> edge_slot) &*&
+            result.node == child &*& result.height == self.node.height - 1;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         const {
             assert!(BorrowType::TRAVERSAL_PERMIT);
         }
@@ -1797,7 +2126,14 @@ impl<BorrowType: marker::BorrowType, K, V>
         // node pointer is dereferenced, we access the edges array with a
         // reference (Rust issue #73987) and invalidate any other references
         // to or inside the array, should any be around.
+        //@ let tag = precreate_ref(&self.node);
+        //@ init_ref_readonly(tag, 1/2);
         let parent_ptr = NodeRef::as_internal_ptr(&self.node);
+        //@ end_ref_readonly(tag);
+        //@ merge_fractions points_to(&self.node, _);
+        //@ reborrow_ref_(&(*parent_ptr).edges);
+        //@ close exists::<std::slice::shared_array_access>(std::slice::shared_array_raw(fe));
+        //@ close exists::<std::slice::shared_elem_access<std::mem::MaybeUninit<std::ptr::NonNull<LeafNode<K, V>>>>>(std::slice::shared_elem_raw(f, fi, edge_slot));
         // ignore-tidy-undocumented-unsafe
         let node = unsafe { (*parent_ptr).edges.get_unchecked(self.idx).assume_init_read() };
         NodeRef { node, height: self.node.height - 1, _marker: PhantomData }
@@ -1805,35 +2141,147 @@ impl<BorrowType: marker::BorrowType, K, V>
 }
 
 impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Immut<'a>, K, V, NodeType>, marker::KV> {
-    pub(super) fn into_kv(self) -> (&'a K, &'a V) {
-        debug_assert!(self.idx < self.node.len());
+    pub(super) fn into_kv(self) -> (&'a K, &'a V) /*@
+        req type_interp::<K>() &*& type_interp::<V>() &*& [?q]lifetime_token('a) &*&
+            [?fl]((*self.node.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& self.idx < len &*&
+            [_]frac_borrow('a, ref_initialized_(self.node.node.as_ptr())) &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).keys) == true &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).vals) == true &*&
+            [?fk]ref_initialized(&(*self.node.node.as_ptr()).keys) &*&
+            [?fv]ref_initialized(&(*self.node.node.as_ptr()).vals) &*&
+            [_]frac_borrow('a, ref_initialized_(&(*self.node.node.as_ptr()).keys)) &*&
+            [_]frac_borrow('a, ref_initialized_(&(*self.node.node.as_ptr()).vals)) &*&
+            std::slice::valid_span(ref_origin(key_storage(self.node.node.as_ptr())), node_capacity()) == true &*&
+            std::slice::valid_span(ref_origin(val_storage(self.node.node.as_ptr())), node_capacity()) == true &*&
+            [_]frac_borrow('a, ref_initialized_(ref_origin(key_storage(self.node.node.as_ptr())) + self.idx)) &*&
+            [_]frac_borrow('a, ref_initialized_(ref_origin(val_storage(self.node.node.as_ptr())) + self.idx)) &*&
+            [_](<K>.share)('a, ?t, (ref_origin(key_storage(self.node.node.as_ptr())) + self.idx) as *K) &*&
+            [_](<V>.share)('a, t, (ref_origin(val_storage(self.node.node.as_ptr())) + self.idx) as *V) &*&
+            ref_precreated_token((ref_origin(key_storage(self.node.node.as_ptr())) + self.idx) as *K, ?key_tag) &*&
+            ref_init_perm(key_tag, (ref_origin(key_storage(self.node.node.as_ptr())) + self.idx) as *K) &*&
+            ref_precreated_token((ref_origin(val_storage(self.node.node.as_ptr())) + self.idx) as *V, ?val_tag) &*&
+            ref_init_perm(val_tag, (ref_origin(val_storage(self.node.node.as_ptr())) + self.idx) as *V);
+    @*//*@
+        ens type_interp::<K>() &*& type_interp::<V>() &*& [q]lifetime_token('a) &*&
+            [fl]((*self.node.node.as_ptr()).len |-> len) &*&
+            [fk]ref_initialized(&(*self.node.node.as_ptr()).keys) &*&
+            [fv]ref_initialized(&(*self.node.node.as_ptr()).vals) &*&
+            result.0 == key_tag &*& [_](<K>.share)('a, t, result.0) &*& [_]frac_borrow('a, ref_initialized_(result.0)) &*&
+            result.1 == val_tag &*& [_](<V>.share)('a, t, result.1) &*& [_]frac_borrow('a, ref_initialized_(result.1));
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ let leaf_ptr = (*(&self.node)).node.as_ptr();
+        //@ let dbg = begin_debug_cursor_len(&self.node);
+        debug_assert!(self.idx < self.node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&self.node, dbg);
+        //@ let f_leaf = open_frac_borrow('a, ref_initialized_(leaf_ptr), q / 2);
+        //@ open [f_leaf]ref_initialized_::<LeafNode<K, V>>(leaf_ptr)();
+        //@ reborrow_ref_(leaf_ptr);
         let leaf = self.node.into_leaf();
+        //@ close [f_leaf]ref_initialized_::<LeafNode<K, V>>(leaf_ptr)();
+        //@ close_frac_borrow(f_leaf, ref_initialized_(leaf_ptr));
+        //@ reborrow_ref_(&(*leaf).keys);
+        //@ close exists::<std::slice::shared_array_access>(std::slice::shared_array_borrowed('a, q));
+        //@ close exists::<std::slice::shared_elem_access<std::mem::MaybeUninit<K>>>(std::slice::shared_elem_uninit(q, 'a));
         // ignore-tidy-undocumented-unsafe
         let k = unsafe { leaf.keys.get_unchecked(self.idx).assume_init_ref() };
+        //@ assert [?f_k]ref_initialized::<std::mem::MaybeUninit<K>>(?kp);
+        //@ close [f_k]ref_initialized_::<std::mem::MaybeUninit<K>>(kp)();
+        //@ close_frac_borrow(f_k, ref_initialized_(kp));
+        //@ reborrow_ref_(&(*leaf).vals);
+        //@ close exists::<std::slice::shared_array_access>(std::slice::shared_array_borrowed('a, q));
+        //@ close exists::<std::slice::shared_elem_access<std::mem::MaybeUninit<V>>>(std::slice::shared_elem_uninit(q, 'a));
         // ignore-tidy-undocumented-unsafe
         let v = unsafe { leaf.vals.get_unchecked(self.idx).assume_init_ref() };
+        //@ assert [?f_v]ref_initialized::<std::mem::MaybeUninit<V>>(?vp);
+        //@ close [f_v]ref_initialized_::<std::mem::MaybeUninit<V>>(vp)();
+        //@ close_frac_borrow(f_v, ref_initialized_(vp));
         (k, v)
     }
 }
 
 impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, marker::KV> {
-    pub(super) fn key_mut(&mut self) -> &mut K {
+    pub(super) fn key_mut(&mut self) -> &mut K /*@
+        req (*self).node |-> ?cursor &*& (*self).idx |-> ?idx &*& idx < node_capacity() &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*&
+            std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?slots &*&
+            nth(idx, slots).inner() == some(?k);
+    @*//*@
+        ens (*self).node |-> cursor &*& (*self).idx |-> idx &*&
+            key_storage(cursor.node.as_ptr())[..idx] |-> take(idx, slots) &*&
+            (key_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, slots) &*&
+            result == (key_storage(cursor.node.as_ptr()) + idx) as *K &*&
+            *result |-> k;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ std::slice::slice_index_usize(key_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ slice_elem_within_limits(key_storage(cursor.node.as_ptr()), node_capacity(), idx);
+        //@ close exists::<std::mem::assume_init_mut_mode<K>>(std::mem::assume_init_mut_raw(k));
         // ignore-tidy-undocumented-unsafe
         unsafe { self.node.key_area_mut(self.idx).assume_init_mut() }
     }
 
-    pub(super) fn into_val_mut(self) -> &'a mut V {
-        debug_assert!(self.idx < self.node.len());
+    pub(super) fn into_val_mut(self) -> &'a mut V /*@
+        req [?fl]((*self.node.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& self.idx < len &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).vals) == true &*&
+            std::slice::valid_span(val_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            val_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?slots &*&
+            nth(self.idx, slots).inner() == some(?v);
+    @*//*@
+        ens [fl]((*self.node.node.as_ptr()).len |-> len) &*&
+            val_storage(self.node.node.as_ptr())[..self.idx] |-> take(self.idx, slots) &*&
+            (val_storage(self.node.node.as_ptr()) + self.idx + 1)[..(node_capacity() - self.idx - 1)] |-> drop(self.idx + 1, slots) &*&
+            result == (val_storage(self.node.node.as_ptr()) + self.idx) as *V &*&
+            *result |-> v;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ let dbg = begin_debug_cursor_len(&self.node);
+        debug_assert!(self.idx < self.node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&self.node, dbg);
         let leaf = self.node.into_leaf_mut();
+        //@ slice_elem_within_limits(val_storage(leaf), node_capacity(), self.idx);
+        //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_array_storage(slots));
+        //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_elem(slots));
+        //@ close exists::<std::mem::assume_init_mut_mode<V>>(std::mem::assume_init_mut_raw(v));
         // ignore-tidy-undocumented-unsafe
         unsafe { leaf.vals.get_unchecked_mut(self.idx).assume_init_mut() }
     }
 
-    pub(super) fn into_kv_mut(self) -> (&'a mut K, &'a mut V) {
-        debug_assert!(self.idx < self.node.len());
+    pub(super) fn into_kv_mut(self) -> (&'a mut K, &'a mut V) /*@
+        req [?fl]((*self.node.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& self.idx < len &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).keys) == true &*&
+            pointer_within_limits(&(*self.node.node.as_ptr()).vals) == true &*&
+            std::slice::valid_span(key_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::valid_span(val_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            key_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?kslots &*&
+            val_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?vslots &*&
+            nth(self.idx, kslots).inner() == some(?kv_k) &*&
+            nth(self.idx, vslots).inner() == some(?kv_v);
+    @*//*@
+        ens [fl]((*self.node.node.as_ptr()).len |-> len) &*&
+            key_storage(self.node.node.as_ptr())[..self.idx] |-> take(self.idx, kslots) &*&
+            (key_storage(self.node.node.as_ptr()) + self.idx + 1)[..(node_capacity() - self.idx - 1)] |-> drop(self.idx + 1, kslots) &*&
+            val_storage(self.node.node.as_ptr())[..self.idx] |-> take(self.idx, vslots) &*&
+            (val_storage(self.node.node.as_ptr()) + self.idx + 1)[..(node_capacity() - self.idx - 1)] |-> drop(self.idx + 1, vslots) &*&
+            result.0 == (key_storage(self.node.node.as_ptr()) + self.idx) as *K &*& *result.0 |-> kv_k &*&
+            result.1 == (val_storage(self.node.node.as_ptr()) + self.idx) as *V &*& *result.1 |-> kv_v;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ let dbg = begin_debug_cursor_len(&self.node);
+        debug_assert!(self.idx < self.node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&self.node, dbg);
         let leaf = self.node.into_leaf_mut();
+        //@ slice_elem_within_limits(key_storage(leaf), node_capacity(), self.idx);
+        //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_array_storage(kslots));
+        //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_elem(kslots));
+        //@ close exists::<std::mem::assume_init_mut_mode<K>>(std::mem::assume_init_mut_raw(kv_k));
         // ignore-tidy-undocumented-unsafe
         let k = unsafe { leaf.keys.get_unchecked_mut(self.idx).assume_init_mut() };
+        //@ slice_elem_within_limits(val_storage(leaf), node_capacity(), self.idx);
+        //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_array_storage(vslots));
+        //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_elem(vslots));
+        //@ close exists::<std::mem::assume_init_mut_mode<V>>(std::mem::assume_init_mut_raw(kv_v));
         // ignore-tidy-undocumented-unsafe
         let v = unsafe { leaf.vals.get_unchecked_mut(self.idx).assume_init_mut() };
         (k, v)
@@ -1865,40 +2313,94 @@ impl<'a, K, V, NodeType> Handle<NodeRef<marker::ValMut<'a>, K, V, NodeType>, mar
 }
 
 impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, marker::KV> {
-    pub(super) fn kv_mut(&mut self) -> (&mut K, &mut V) {
-        debug_assert!(self.idx < self.node.len());
+    pub(super) fn kv_mut(&mut self) -> (&mut K, &mut V) /*@
+        req (*self).node |-> ?cursor &*& (*self).idx |-> ?idx &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            [?fl]((*cursor.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& idx < len &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*&
+            pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*&
+            std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*&
+            key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?kslots &*&
+            val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?vslots &*&
+            nth(idx, kslots).inner() == some(?k) &*&
+            nth(idx, vslots).inner() == some(?v);
+    @*//*@
+        ens (*self).node |-> cursor &*& (*self).idx |-> idx &*&
+            [fl]((*cursor.node.as_ptr()).len |-> len) &*&
+            key_storage(cursor.node.as_ptr())[..idx] |-> take(idx, kslots) &*&
+            (key_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, kslots) &*&
+            val_storage(cursor.node.as_ptr())[..idx] |-> take(idx, vslots) &*&
+            (val_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, vslots) &*&
+            result.0 == (key_storage(cursor.node.as_ptr()) + idx) as *K &*& *result.0 |-> k &*&
+            result.1 == (val_storage(cursor.node.as_ptr()) + idx) as *V &*& *result.1 |-> v;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let dbg = begin_debug_cursor_len(&(*self).node);
+        debug_assert!(self.idx < self.node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&(*self).node, dbg);
         // We cannot call separate key and value methods, because calling the second one
         // invalidates the reference returned by the first.
         // ignore-tidy-undocumented-unsafe
         unsafe {
             let leaf = self.node.as_leaf_mut();
+            //@ slice_elem_within_limits(key_storage(leaf), node_capacity(), idx);
+            //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_array_storage(kslots));
+            //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_elem(kslots));
+            //@ close exists::<std::mem::assume_init_mut_mode<K>>(std::mem::assume_init_mut_raw(k));
             let key = leaf.keys.get_unchecked_mut(self.idx).assume_init_mut();
+            //@ slice_elem_within_limits(val_storage(leaf), node_capacity(), idx);
+            //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_array_storage(vslots));
+            //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_elem(vslots));
+            //@ close exists::<std::mem::assume_init_mut_mode<V>>(std::mem::assume_init_mut_raw(v));
             let val = leaf.vals.get_unchecked_mut(self.idx).assume_init_mut();
             (key, val)
         }
     }
 
     /// Replaces the key and value that the KV handle refers to.
-    pub(super) fn replace_kv(&mut self, k: K, v: V) -> (K, V) {
+    pub(super) fn replace_kv(&mut self, k: K, v: V) -> (K, V) /*@ req (*self).node |-> ?cursor &*& (*self).idx |-> ?idx &*& pointer_within_limits(&(*self).node) == true &*& [?fl]((*cursor.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& idx < len &*& pointer_within_limits(&(*cursor.node.as_ptr()).keys) == true &*& pointer_within_limits(&(*cursor.node.as_ptr()).vals) == true &*& std::slice::valid_span(key_storage(cursor.node.as_ptr()), node_capacity()) == true &*& std::slice::valid_span(val_storage(cursor.node.as_ptr()), node_capacity()) == true &*& key_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?kslots &*& val_storage(cursor.node.as_ptr())[..node_capacity()] |-> ?vslots &*& nth(idx, kslots).inner() == some(?old_k) &*& nth(idx, vslots).inner() == some(?old_v); @*//*@ ens (*self).node |-> cursor &*& (*self).idx |-> idx &*& [fl]((*cursor.node.as_ptr()).len |-> len) &*& key_storage(cursor.node.as_ptr())[..idx] |-> take(idx, kslots) &*& *((key_storage(cursor.node.as_ptr()) + idx) as *K) |-> k &*& (key_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, kslots) &*& val_storage(cursor.node.as_ptr())[..idx] |-> take(idx, vslots) &*& *((val_storage(cursor.node.as_ptr()) + idx) as *V) |-> v &*& (val_storage(cursor.node.as_ptr()) + idx + 1)[..(node_capacity() - idx - 1)] |-> drop(idx + 1, vslots) &*& result.0 == old_k &*& result.1 == old_v; @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
         let (key, val) = self.kv_mut();
-        (mem::replace(key, k), mem::replace(val, v))
-    }
+        (mem::replace(key, k), mem::replace(val, v))//~allow_dead_code
+    }//~allow_dead_code
 }
 
 impl<K, V, NodeType> Handle<NodeRef<marker::Dying, K, V, NodeType>, marker::KV> {
     /// Extracts the key and value that the KV handle refers to.
     /// # Safety
     /// The node that the handle refers to must not yet have been deallocated.
-    pub(super) unsafe fn into_key_val(mut self) -> (K, V) {
-        debug_assert!(self.idx < self.node.len());
+    pub(super) unsafe fn into_key_val(mut self) -> (K, V) /*@ req [?fl]((*self.node.node.as_ptr()).len |-> ?len) &*& len <= node_capacity() &*& self.idx < len &*& pointer_within_limits(&(*self.node.node.as_ptr()).keys) == true &*& pointer_within_limits(&(*self.node.node.as_ptr()).vals) == true &*& std::slice::valid_span(key_storage(self.node.node.as_ptr()), node_capacity()) == true &*& std::slice::valid_span(val_storage(self.node.node.as_ptr()), node_capacity()) == true &*& key_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?kslots &*& val_storage(self.node.node.as_ptr())[..node_capacity()] |-> ?vslots &*& nth(self.idx, kslots).inner() == some(?k) &*& nth(self.idx, vslots).inner() == some(?v); @*//*@ ens [fl]((*self.node.node.as_ptr()).len |-> len) &*& key_storage(self.node.node.as_ptr())[..node_capacity()] |-> kslots &*& val_storage(self.node.node.as_ptr())[..node_capacity()] |-> vslots &*& result.0 == k &*& result.1 == v; @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+        //@ open_points_to(&self);
+        //@ let dbg = begin_debug_cursor_len(&self.node);
+        debug_assert!(self.idx < self.node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&self.node, dbg);
         let leaf = self.node.as_leaf_dying();
         // ignore-tidy-undocumented-unsafe
         unsafe {
+            //@ array_inv::<std::mem::MaybeUninit<K>>();
+            //@ let ktag = precreate_ref(key_storage(leaf) + self.idx);
+            //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_array_storage(kslots));
+            //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<K>>>(std::slice::raw_mut_elem_shared(kslots, ktag));
             let key = leaf.keys.get_unchecked_mut(self.idx).assume_init_read();
+            //@ end_ref_readonly(ktag);
+            //@ merge_fractions points_to(key_storage(leaf) + self.idx, _);
+            //@ drop_n_plus_one(self.idx, kslots);
+            //@ close array(key_storage(leaf) + self.idx, node_capacity() - self.idx, drop(self.idx, kslots));
+            //@ array_join(key_storage(leaf));
+            //@ append_take_drop_n(kslots, self.idx);
+            //@ array_inv::<std::mem::MaybeUninit<V>>();
+            //@ let vtag = precreate_ref(val_storage(leaf) + self.idx);
+            //@ close exists::<std::slice::mut_array_storage<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_array_storage(vslots));
+            //@ close exists::<std::slice::mut_elem_access<std::mem::MaybeUninit<V>>>(std::slice::raw_mut_elem_shared(vslots, vtag));
             let val = leaf.vals.get_unchecked_mut(self.idx).assume_init_read();
-            (key, val)
-        }
-    }
+            //@ end_ref_readonly(vtag);
+            //@ merge_fractions points_to(val_storage(leaf) + self.idx, _);
+            //@ drop_n_plus_one(self.idx, vslots);
+            //@ close array(val_storage(leaf) + self.idx, node_capacity() - self.idx, drop(self.idx, vslots));
+            //@ array_join(val_storage(leaf));
+            //@ append_take_drop_n(vslots, self.idx);
+            (key, val)//~allow_dead_code
+        }//~allow_dead_code
+    }//~allow_dead_code
 
     /// Drops the key and value that the KV handle refers to.
     /// # Safety

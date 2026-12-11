@@ -297,3 +297,49 @@ lem end_debug_cursor_len<BorrowType, K, V, Type>(
         }
     }
 }
+
+pred shared_field_ref_guard<T>(p: *T, tag: *T, k: lifetime_t, fp: real, f_init: real, v: T) =
+    [fp / 2](*p |-> v) &*&
+    ref_readonly_end_token(tag, p, fp / 2) &*&
+    close_frac_borrow_token(f_init, ref_initialized_(tag), 1/2, k) &*&
+    borrow_end_token(k, ref_initialized_(tag));
+
+lem begin_shared_field_ref<T>(p: *T) -> pair<*T, lifetime_t>
+    nonghost_callers_only
+    req [?fp](*p |-> ?v);
+    ens shared_field_ref_guard(p, fst(result), snd(result), fp, ?f_init, v) &*&
+        ref_precreated_token(p, fst(result)) &*&
+        [f_init]ref_initialized(fst(result)) &*&
+        [fp / 2](*fst(result) |-> v) &*&
+        [_]frac_borrow(snd(result), ref_initialized_(fst(result))) &*&
+        [1/2]lifetime_token(snd(result));
+{
+    let k = begin_lifetime();
+    let tag = precreate_ref(p);
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<T>(tag)();
+    borrow(k, ref_initialized_(tag));
+    full_borrow_into_frac(k, ref_initialized_(tag));
+    let f_init = open_frac_borrow(k, ref_initialized_(tag), 1/2);
+    open [f_init]ref_initialized_::<T>(tag)();
+    close shared_field_ref_guard(p, tag, k, fp, f_init, v);
+    return pair(tag, k);
+}
+
+lem end_shared_field_ref<T>(p: *T, tag: *T, k: lifetime_t)
+    nonghost_callers_only
+    req shared_field_ref_guard(p, tag, k, ?fp, ?f_init, ?v) &*&
+        [f_init]ref_initialized(tag) &*&
+        [fp / 2](*tag |-> v) &*&
+        [1/2]lifetime_token(k);
+    ens [fp](*p |-> v);
+{
+    open shared_field_ref_guard(p, tag, k, fp, f_init, v);
+    close [f_init]ref_initialized_::<T>(tag)();
+    close_frac_borrow(f_init, ref_initialized_(tag));
+    end_lifetime(k);
+    borrow_end(k, ref_initialized_(tag));
+    open ref_initialized_::<T>(tag)();
+    end_ref_readonly(tag);
+    merge_fractions points_to(p, _);
+}

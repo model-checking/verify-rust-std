@@ -29,6 +29,10 @@ fix val_storage<K, V>(leaf: *btree::node::LeafNode<K, V>) -> *std::mem::MaybeUni
     &(*leaf).vals as *std::mem::MaybeUninit<V>
 }
 
+fix edge_storage<K, V>(internal: *btree::node::InternalNode<K, V>) -> *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>> {
+    &(*internal).edges as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>
+}
+
 // Parent access and length access can be framed independently of both arrays.
 pred node_length<K, V>(p: *btree::node::LeafNode<K, V>; len: u16) =
     (*p).len |-> len &*& len <= node_capacity();

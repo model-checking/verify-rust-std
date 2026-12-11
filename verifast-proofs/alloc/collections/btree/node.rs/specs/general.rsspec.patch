@@ -1,0 +1,25 @@
+--- a/rust_belt/general.rsspec
++++ b/rust_belt/general.rsspec
+@@ -331,6 +331,22 @@
+ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
+     req type_interp::<T>() &*& is_Sync(typeid(T)) == true &*& [_](<T>.share)(k, t0, l);
+     ens type_interp::<T>() &*& [_](<T>.share)(k, t1, l);
++
++// Standard RustBelt Copy semantic invariant: a Copy type has no interior mutability
++// (UnsafeCell is !Copy) and its ownership invariant is duplicable on bitwise read.
++fix is_Copy(t: *_) -> bool;
++
++pred close_copy_read_token<T>(f: real, p: *T, v: T, q: real, k: lifetime_t);
++
++lem Copy_read_shared<T>(k: lifetime_t, t: thread_id_t, p: *T, q: real);
++    req type_interp::<T>() &*& is_Copy(typeid(T)) == true &*&
++        [_](<T>.share)(k, t, p) &*& [q]lifetime_token(k);
++    ens type_interp::<T>() &*& [?f](*p |-> ?v) &*& (<T>.own)(t, v) &*&
++        close_copy_read_token(f, p, v, q, k);
++
++lem end_Copy_read_shared<T>(p: *T);
++    req close_copy_read_token(?f, p, ?v, ?q, ?k) &*& [f](*p |-> v);
++    ens [q]lifetime_token(k);
+ 
+ fix typeid_of_lft(k: lifetime_t) -> *_;
+ fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter
