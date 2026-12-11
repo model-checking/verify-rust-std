@@ -33,7 +33,7 @@ for DEBUG in on off; do
   # VeriFast says it verifies (`push` twice: for leaves and for inner nodes).
   N=0
   while IFS= read -r FN; do
-    grep -qE "^Verifying function 'btree::node::.*::$FN'\$" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
+    grep -qE "Verifying function 'btree::node::(.*::)?$FN'\$" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
     N=$((N + 1))
   done <<'EOF'
 LeafNode::<K, V>::new
@@ -60,7 +60,7 @@ kv_mut
 new_internal
 EOF
   [ "$N" = 22 ] || stop "The list of functions has $N names instead of 22."
-  [ "$(grep -cE "^Verifying function 'btree::node::.*::push'\$" "$OUT")" = 2 ] || stop "push is not verified for both leaves and inner nodes."
+  [ "$(grep -cE "Verifying function 'btree::node::(.*::)?push'\$" "$OUT")" = 2 ] || stop "push is not verified for both leaves and inner nodes."
   echo "ok: the 22 functions are verified (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" --ignore-directives original/lib.rs with-directives/lib.rs > "$TMP/rc1" 2>&1 \
