@@ -1,3 +1,12 @@
+mod cmp {
+    impl<T> std::cmp::PartialEq<std::ptr::NonNull<T>> for std::ptr::NonNull<T> {
+        fn eq<'a, 'b>(self: &'a std::ptr::NonNull<T>, other: &'b std::ptr::NonNull<T>) -> bool;
+        //@ req [?f](*self |-> ?a) &*& [?g](*other |-> ?b);
+        //@ ens [f](*self |-> a) &*& [g](*other |-> b) &*& result == (a == b);
+        //@ on_unwind_ens false;
+    }
+}
+
 mod convert {
     // The standard reference conversions preserve the pointer and its provenance.
     // The spec matcher binds Source through the trait and checks the pointer argument.

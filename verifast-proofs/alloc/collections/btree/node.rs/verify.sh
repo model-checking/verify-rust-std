@@ -126,7 +126,7 @@ for debug in on off; do
     refinement_ok=true
     if ! "$tool/verifast" -target Linux64 -verbose 1 -rust_local_drop -rust_restricted_contracts -skip_specless_fns \
         -rust_spec_dir "$PWD/specs" -rustc_args "$rust_args" verified/lib.rs > "$vf_log" 2>&1; then
-        tail -n 35 "$vf_log" >&2
+        grep -n -C 3 -E 'error:|warning:' "$vf_log" | tail -n 40 >&2 || tail -n 35 "$vf_log" >&2
         vf_ok=false
     fi
     if grep -Ei 'inconsistent.*axiom|axiom.*inconsistent' "$vf_log" >&2; then

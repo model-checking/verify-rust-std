@@ -598,29 +598,51 @@ impl<BorrowType: marker::BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type>
             .ok_or(self)
     }
 
-    pub(super) fn first_edge(self) -> Handle<Self, marker::Edge> {
+    pub(super) fn first_edge(self) -> Handle<Self, marker::Edge> /*@
+        req [?g]((*self.node.as_ptr()).len |-> ?len);
+    @*//*@
+        ens [g]((*self.node.as_ptr()).len |-> len) &*& result.node == self &*& result.idx == 0;
+    @*//*@ on_unwind_ens false; @*/{
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self, 0) }
     }
 
-    pub(super) fn last_edge(self) -> Handle<Self, marker::Edge> {
+    pub(super) fn last_edge(self) -> Handle<Self, marker::Edge> /*@
+        req [?g]((*self.node.as_ptr()).len |-> ?n);
+    @*//*@
+        ens [g]((*self.node.as_ptr()).len |-> n) &*& result.node == self &*& result.idx == n;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let p = begin_local_cursor_len(&self);
         let len = self.len();
+        //@ end_local_cursor_len(&self, fst(p), snd(p));
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self, len) }
     }
 
     /// Note that `self` must be nonempty.
-    pub(super) fn first_kv(self) -> Handle<Self, marker::KV> {
+    pub(super) fn first_kv(self) -> Handle<Self, marker::KV> /*@
+        req [?g]((*self.node.as_ptr()).len |-> ?n) &*& n > 0;
+    @*//*@
+        ens [g]((*self.node.as_ptr()).len |-> n) &*& result.node == self &*& result.idx == 0;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let p = begin_local_cursor_len(&self);
         let len = self.len();
-        assert!(len > 0);
+        //@ end_local_cursor_len(&self, fst(p), snd(p));
+        assert!(len > 0);//~allow_dead_code
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_kv(self, 0) }
     }
 
     /// Note that `self` must be nonempty.
-    pub(super) fn last_kv(self) -> Handle<Self, marker::KV> {
+    pub(super) fn last_kv(self) -> Handle<Self, marker::KV> /*@
+        req [?g]((*self.node.as_ptr()).len |-> ?n) &*& n > 0;
+    @*//*@
+        ens [g]((*self.node.as_ptr()).len |-> n) &*& result.node == self &*& result.idx == n - 1;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let p = begin_local_cursor_len(&self);
         let len = self.len();
-        assert!(len > 0);
+        //@ end_local_cursor_len(&self, fst(p), snd(p));
+        assert!(len > 0);//~allow_dead_code
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_kv(self, len - 1) }
     }
@@ -811,15 +833,15 @@ impl<K, V, Type> NodeRef<marker::DormantMut, K, V, Type> {
     /// The reborrow must have ended, i.e., the reference returned by `new` and
     /// all pointers and references derived from it, must not be used anymore.
     pub(super) unsafe fn awaken<'a>(self) -> NodeRef<marker::Mut<'a>, K, V, Type> /*@
-        req dormant_node(?previous, 'a, ?id, self.node.as_ptr(), self.height) &*&
+        req dormant_node(?previous, ?lender, ?id, self.node.as_ptr(), self.height) &*&
             [_]lifetime_dead_token(previous);
     @*//*@
         ens result.node == self.node &*& result.height == self.height &*&
-            mut_node('a, id, result.node.as_ptr(), result.height);
+            mut_node(lender, id, result.node.as_ptr(), result.height);
     @*//*@ on_unwind_ens false; @*/{
-        //@ open dormant_node(previous, 'a, id, self.node.as_ptr(), self.height);
-        //@ end_reborrow(previous, 'a, tree_borrow_content(id, self.node.as_ptr(), self.height));
-        //@ close mut_node('a, id, self.node.as_ptr(), self.height);
+        //@ open dormant_node(previous, lender, id, self.node.as_ptr(), self.height);
+        //@ end_reborrow(previous, lender, tree_borrow_content(id, self.node.as_ptr(), self.height));
+        //@ close mut_node(lender, id, self.node.as_ptr(), self.height);
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
     }
 }
@@ -1332,7 +1354,11 @@ impl<Node, Type> Handle<Node, Type> {
     }
 
     /// Returns the position of this handle in the node.
-    pub(super) fn idx(&self) -> usize {
+    pub(super) fn idx(&self) -> usize /*@
+        req [?f]((*self).idx |-> ?idx);
+    @*//*@
+        ens [f]((*self).idx |-> idx) &*& result == idx;
+    @*//*@ on_unwind_ens false; @*/{
         self.idx
     }
 }
@@ -1340,18 +1366,34 @@ impl<Node, Type> Handle<Node, Type> {
 impl<BorrowType, K, V, NodeType> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::KV> {
     /// Creates a new handle to a key-value pair in `node`.
     /// Unsafe because the caller must ensure that `idx < node.len()`.
-    pub(super) unsafe fn new_kv(node: NodeRef<BorrowType, K, V, NodeType>, idx: usize) -> Self {
-        debug_assert!(idx < node.len());
+    pub(super) unsafe fn new_kv(node: NodeRef<BorrowType, K, V, NodeType>, idx: usize) -> Self /*@
+        req [?g]((*node.node.as_ptr()).len |-> ?len) &*& idx < len;
+    @*//*@
+        ens [g]((*node.node.as_ptr()).len |-> len) &*& result.node == node &*& result.idx == idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let dbg = begin_debug_cursor_len(&node);
+        debug_assert!(idx < node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&node, dbg);
 
         Handle { node, idx, _marker: PhantomData }
     }
 
-    pub(super) fn left_edge(self) -> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::Edge> {
+    pub(super) fn left_edge(self) -> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::Edge> /*@
+        req [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx <= len;
+    @*//*@
+        ens [g]((*self.node.node.as_ptr()).len |-> len) &*& result.node == self.node &*& result.idx == self.idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.node, self.idx) }
     }
 
-    pub(super) fn right_edge(self) -> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::Edge> {
+    pub(super) fn right_edge(self) -> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::Edge> /*@
+        req [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx < len;
+    @*//*@
+        ens [g]((*self.node.node.as_ptr()).len |-> len) &*& result.node == self.node &*& result.idx == self.idx + 1;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.node, self.idx + 1) }
     }
@@ -1372,7 +1414,29 @@ impl<BorrowType, K, V, NodeType, HandleType>
     /// Temporarily takes out another immutable handle on the same location.
     pub(super) fn reborrow(
         &self,
-    ) -> Handle<NodeRef<marker::Immut<'_>, K, V, NodeType>, HandleType> {
+    ) -> Handle<NodeRef<marker::Immut<'_>, K, V, NodeType>, HandleType> /*@
+        req thread_token(currentThread) &*&
+            [?f]((*self).node.node |-> ?node) &*& [f]((*self).node.height |-> ?height) &*&
+            [f]((*self).idx |-> ?idx) &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            [?f_init]ref_initialized(&(*self).node) &*&
+            exists::<option<reborrow_scope>>(?view) &*&
+            match view {
+                none => true,
+                some(scope) => reborrow_source::<K, V>(currentThread, node.as_ptr(), scope)
+            };
+    @*//*@
+        ens thread_token(currentThread) &*&
+            [f]((*self).node.node |-> node) &*& [f]((*self).node.height |-> height) &*&
+            [f]((*self).idx |-> idx) &*&
+            [f_init]ref_initialized(&(*self).node) &*&
+            result.node.node == node &*& result.node.height == height &*& result.idx == idx &*&
+            match view {
+                none => true,
+                some(scope) => reborrow_target::<K, V>(currentThread, result.node.node.as_ptr(), scope)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ reborrow_ref_(&(*self).node);
         // We can't use Handle::new_kv or Handle::new_edge because we don't know our type
         Handle { node: self.node.reborrow(), idx: self.idx, _marker: PhantomData }
     }
@@ -1386,7 +1450,16 @@ impl<'a, K, V, NodeType, HandleType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeT
     /// For details, see `NodeRef::reborrow_mut`.
     pub(super) unsafe fn reborrow_mut(
         &mut self,
-    ) -> Handle<NodeRef<marker::Mut<'_>, K, V, NodeType>, HandleType> {
+    ) -> Handle<NodeRef<marker::Mut<'_>, K, V, NodeType>, HandleType> /*@
+        req (*self).node.node |-> ?node &*& (*self).node.height |-> ?height &*& (*self).idx |-> ?idx &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            mut_node('a, ?id, node.as_ptr(), height) &*&
+            exists::<lifetime_t>(?active) &*& lifetime_inclusion(active, 'a) == true;
+    @*//*@
+        ens (*self).node.node |-> node &*& (*self).node.height |-> height &*& (*self).idx |-> idx &*&
+            result.node.node == node &*& result.node.height == height &*& result.idx == idx &*&
+            mut_node(active, id, node.as_ptr(), height) &*& dormant_node(active, 'a, id, node.as_ptr(), height);
+    @*//*@ on_unwind_ens false; @*/{
         // We can't use Handle::new_kv or Handle::new_edge because we don't know our type
         // ignore-tidy-undocumented-unsafe
         Handle { node: unsafe { self.node.reborrow_mut() }, idx: self.idx, _marker: PhantomData }
@@ -1397,7 +1470,18 @@ impl<'a, K, V, NodeType, HandleType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeT
     /// See `DormantMutRef` for more details.
     pub(super) fn dormant(
         &self,
-    ) -> Handle<NodeRef<marker::DormantMut, K, V, NodeType>, HandleType> {
+    ) -> Handle<NodeRef<marker::DormantMut, K, V, NodeType>, HandleType> /*@
+        req [?f]((*self).node.node |-> ?node) &*& [f]((*self).node.height |-> ?height) &*&
+            [f]((*self).idx |-> ?idx) &*& node.as_ptr() as usize != 0 &*&
+            pointer_within_limits(&(*self).node) == true &*&
+            [?f_init]ref_initialized(&(*self).node);
+    @*//*@
+        ens [f]((*self).node.node |-> node) &*& [f]((*self).node.height |-> height) &*&
+            [f]((*self).idx |-> idx) &*&
+            [f_init]ref_initialized(&(*self).node) &*&
+            result.node.node == node &*& result.node.height == height &*& result.idx == idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ reborrow_ref_(&(*self).node);
         Handle { node: self.node.dormant(), idx: self.idx, _marker: PhantomData }
     }
 }
@@ -1411,7 +1495,15 @@ impl<K, V, NodeType, HandleType> Handle<NodeRef<marker::DormantMut, K, V, NodeTy
     /// all pointers and references derived from it, must not be used anymore.
     pub(super) unsafe fn awaken<'a>(
         self,
-    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, HandleType> {
+    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, HandleType> /*@
+        req dormant_node(?previous, ?lender, ?id, self.node.node.as_ptr(), self.node.height) &*&
+            [_]lifetime_dead_token(previous);
+    @*//*@
+        ens result.node.node == self.node.node &*& result.node.height == self.node.height &*&
+            result.idx == self.idx &*&
+            mut_node(lender, id, result.node.node.as_ptr(), result.node.height);
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         Handle { node: unsafe { self.node.awaken() }, idx: self.idx, _marker: PhantomData }
     }
@@ -1420,15 +1512,31 @@ impl<K, V, NodeType, HandleType> Handle<NodeRef<marker::DormantMut, K, V, NodeTy
 impl<BorrowType, K, V, NodeType> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::Edge> {
     /// Creates a new handle to an edge in `node`.
     /// Unsafe because the caller must ensure that `idx <= node.len()`.
-    pub(super) unsafe fn new_edge(node: NodeRef<BorrowType, K, V, NodeType>, idx: usize) -> Self {
-        debug_assert!(idx <= node.len());
+    pub(super) unsafe fn new_edge(node: NodeRef<BorrowType, K, V, NodeType>, idx: usize) -> Self /*@
+        req [?g]((*node.node.as_ptr()).len |-> ?len) &*& idx <= len;
+    @*//*@
+        ens [g]((*node.node.as_ptr()).len |-> len) &*& result.node == node &*& result.idx == idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ let dbg = begin_debug_cursor_len(&node);
+        debug_assert!(idx <= node.len());//~allow_dead_code
+        //@ end_debug_cursor_len(&node, dbg);
 
         Handle { node, idx, _marker: PhantomData }
     }
 
     pub(super) fn left_kv(
         self,
-    ) -> Result<Handle<NodeRef<BorrowType, K, V, NodeType>, marker::KV>, Self> {
+    ) -> Result<Handle<NodeRef<BorrowType, K, V, NodeType>, marker::KV>, Self> /*@
+        req [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx <= len;
+    @*//*@
+        ens [g]((*self.node.node.as_ptr()).len |-> len) &*&
+            if self.idx > 0 {
+                result == std::result::Result::Ok(Handle::<NodeRef<BorrowType, K, V, NodeType>, marker::KV> { node: self.node, idx: self.idx - 1 })
+            } else {
+                result == std::result::Result::Err(self)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         if self.idx > 0 {
             // ignore-tidy-undocumented-unsafe
             Ok(unsafe { Handle::new_kv(self.node, self.idx - 1) })
@@ -1439,11 +1547,24 @@ impl<BorrowType, K, V, NodeType> Handle<NodeRef<BorrowType, K, V, NodeType>, mar
 
     pub(super) fn right_kv(
         self,
-    ) -> Result<Handle<NodeRef<BorrowType, K, V, NodeType>, marker::KV>, Self> {
+    ) -> Result<Handle<NodeRef<BorrowType, K, V, NodeType>, marker::KV>, Self> /*@
+        req [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx <= len;
+    @*//*@
+        ens [g]((*self.node.node.as_ptr()).len |-> len) &*&
+            if self.idx < len {
+                result == std::result::Result::Ok(Handle::<NodeRef<BorrowType, K, V, NodeType>, marker::KV> { node: self.node, idx: self.idx })
+            } else {
+                result == std::result::Result::Err(self)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
+        //@ let p = begin_local_cursor_len(&self.node);
         if self.idx < self.node.len() {
+            //@ end_local_cursor_len(&self.node, fst(p), snd(p));
             // ignore-tidy-undocumented-unsafe
             Ok(unsafe { Handle::new_kv(self.node, self.idx) })
         } else {
+            //@ end_local_cursor_len(&self.node, fst(p), snd(p));
             Err(self)
         }
     }
@@ -1720,7 +1841,24 @@ impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>
 }
 
 impl<'a, K, V, NodeType> Handle<NodeRef<marker::ValMut<'a>, K, V, NodeType>, marker::KV> {
-    pub(super) fn into_kv_valmut(self) -> (&'a K, &'a mut V) {
+    pub(super) fn into_kv_valmut(self) -> (&'a K, &'a mut V) /*@
+        req thread_token(?t) &*& type_interp::<K>() &*& [?q]lifetime_token('a) &*& self.idx < node_capacity() &*&
+            std::slice::valid_span(key_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            std::slice::valid_span(val_storage(self.node.node.as_ptr()), node_capacity()) == true &*&
+            ref_precreated_token(key_storage(self.node.node.as_ptr()) + self.idx, ?key_tag) &*&
+            [?f]ref_initialized(key_tag) &*& [_]frac_borrow('a, ref_initialized_(key_tag)) &*&
+            [_](<K>.share)('a, t, ref_origin(key_tag as *K)) &*&
+            ref_precreated_token(ref_origin(key_tag as *K), ?key_ref) &*& ref_init_perm(key_ref, ref_origin(key_tag as *K)) &*&
+            std::slice::valid_span(key_tag as *K, 1) == true &*&
+            std::slice::valid_span((val_storage(self.node.node.as_ptr()) + self.idx) as *V, 1) == true &*&
+            full_borrow('a, (<V>.full_borrow_content)(t, (val_storage(self.node.node.as_ptr()) + self.idx) as *V));
+    @*//*@
+        ens thread_token(t) &*& type_interp::<K>() &*& [q]lifetime_token('a) &*& [f]ref_initialized(key_tag) &*&
+            result.0 == key_ref &*& [_](<K>.share)('a, t, result.0) &*& [_]frac_borrow('a, ref_initialized_(result.0)) &*&
+            (result.1 as pointer).address == ((val_storage(self.node.node.as_ptr()) + self.idx) as pointer).address &*&
+            full_borrow('a, (<V>.full_borrow_content)(t, result.1));
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe { self.node.into_key_val_mut_at(self.idx) }
     }
@@ -2257,7 +2395,17 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 impl<BorrowType, K, V> Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge> {
     pub(super) fn forget_node_type(
         self,
-    ) -> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::Edge> {
+    ) -> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::Edge> /*@
+        req thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::Leaf>(currentThread, self.node) &*&
+            [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx <= len;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::LeafOrInternal>(currentThread, result.node) &*&
+            [g]((*self.node.node.as_ptr()).len |-> len) &*&
+            result.node.node == self.node.node &*& result.node.height == self.node.height &*& result.idx == self.idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.node.forget_type(), self.idx) }
     }
@@ -2266,7 +2414,17 @@ impl<BorrowType, K, V> Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::E
 impl<BorrowType, K, V> Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::Edge> {
     pub(super) fn forget_node_type(
         self,
-    ) -> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::Edge> {
+    ) -> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::Edge> /*@
+        req thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::Internal>(currentThread, self.node) &*&
+            [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx <= len;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::LeafOrInternal>(currentThread, result.node) &*&
+            [g]((*self.node.node.as_ptr()).len |-> len) &*&
+            result.node.node == self.node.node &*& result.node.height == self.node.height &*& result.idx == self.idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.node.forget_type(), self.idx) }
     }
@@ -2275,7 +2433,17 @@ impl<BorrowType, K, V> Handle<NodeRef<BorrowType, K, V, marker::Internal>, marke
 impl<BorrowType, K, V> Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::KV> {
     pub(super) fn forget_node_type(
         self,
-    ) -> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::KV> {
+    ) -> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::KV> /*@
+        req thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::Leaf>(currentThread, self.node) &*&
+            [?g]((*self.node.node.as_ptr()).len |-> ?len) &*& self.idx < len;
+    @*//*@
+        ens thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::LeafOrInternal>(currentThread, result.node) &*&
+            [g]((*self.node.node.as_ptr()).len |-> len) &*&
+            result.node.node == self.node.node &*& result.node.height == self.node.height &*& result.idx == self.idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_kv(self.node.forget_type(), self.idx) }
     }
@@ -2288,7 +2456,19 @@ impl<BorrowType, K, V, Type> Handle<NodeRef<BorrowType, K, V, marker::LeafOrInte
     ) -> ForceResult<
         Handle<NodeRef<BorrowType, K, V, marker::Leaf>, Type>,
         Handle<NodeRef<BorrowType, K, V, marker::Internal>, Type>,
-    > {
+    > /*@
+        req thread_token(currentThread) &*&
+            NodeRef_own::<BorrowType, K, V, marker::LeafOrInternal>(currentThread, self.node);
+    @*//*@
+        ens thread_token(currentThread) &*&
+            match result {
+                ForceResult::Leaf(h) => self.node.height == 0 &*& h.node.node == self.node.node &*& h.node.height == 0 &*& h.idx == self.idx &*&
+                    NodeRef_own::<BorrowType, K, V, marker::Leaf>(currentThread, h.node),
+                ForceResult::Internal(h) => self.node.height != 0 &*& h.node.node == self.node.node &*& h.node.height == self.node.height &*& h.idx == self.idx &*&
+                    NodeRef_own::<BorrowType, K, V, marker::Internal>(currentThread, h.node)
+            };
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         match self.node.force() {
             ForceResult::Leaf(node) => {
                 ForceResult::Leaf(Handle { node, idx: self.idx, _marker: PhantomData })
@@ -2304,7 +2484,12 @@ impl<'a, K, V, Type> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInterna
     /// Unsafely asserts to the compiler the static information that the handle's node is a `Leaf`.
     pub(super) unsafe fn cast_to_leaf_unchecked(
         self,
-    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, Type> {
+    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, Type> /*@
+        req self.node.height == 0;
+    @*//*@
+        ens result.node.node == self.node.node &*& result.node.height == 0 &*& result.idx == self.idx;
+    @*//*@ on_unwind_ens false; @*/{
+        //@ open_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         let node = unsafe { self.node.cast_to_leaf_unchecked() };
         Handle { node, idx: self.idx, _marker: PhantomData }
@@ -2374,15 +2559,17 @@ pub(super) struct SplitResult<'a, K, V, NodeType> {
 }
 
 impl<'a, K, V> SplitResult<'a, K, V, marker::Leaf> {
-    pub(super) fn forget_node_type(self) -> SplitResult<'a, K, V, marker::LeafOrInternal> {
-        SplitResult { left: self.left.forget_type(), kv: self.kv, right: self.right.forget_type() }
-    }
+    pub(super) fn forget_node_type(self) -> SplitResult<'a, K, V, marker::LeafOrInternal> /*@ req thread_token(currentThread) &*& NodeRef_own::<marker::Mut<'a>, K, V, marker::Leaf>(currentThread, self.left) &*& NodeRef_own::<marker::Owned, K, V, marker::Leaf>(currentThread, self.right); @*//*@ ens thread_token(currentThread) &*& result.left.node == self.left.node &*& result.left.height == self.left.height &*& result.kv == self.kv &*& result.right.node == self.right.node &*& result.right.height == self.right.height &*& NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, result.left) &*& NodeRef_own::<marker::Owned, K, V, marker::LeafOrInternal>(currentThread, result.right); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+        //@ open_points_to(&self);
+        SplitResult { left: self.left.forget_type(), kv: self.kv, right: self.right.forget_type() }//~allow_dead_code
+    }//~allow_dead_code
 }
 
 impl<'a, K, V> SplitResult<'a, K, V, marker::Internal> {
-    pub(super) fn forget_node_type(self) -> SplitResult<'a, K, V, marker::LeafOrInternal> {
-        SplitResult { left: self.left.forget_type(), kv: self.kv, right: self.right.forget_type() }
-    }
+    pub(super) fn forget_node_type(self) -> SplitResult<'a, K, V, marker::LeafOrInternal> /*@ req thread_token(currentThread) &*& NodeRef_own::<marker::Mut<'a>, K, V, marker::Internal>(currentThread, self.left) &*& NodeRef_own::<marker::Owned, K, V, marker::Internal>(currentThread, self.right); @*//*@ ens thread_token(currentThread) &*& result.left.node == self.left.node &*& result.left.height == self.left.height &*& result.kv == self.kv &*& result.right.node == self.right.node &*& result.right.height == self.right.height &*& NodeRef_own::<marker::Mut<'a>, K, V, marker::LeafOrInternal>(currentThread, result.left) &*& NodeRef_own::<marker::Owned, K, V, marker::LeafOrInternal>(currentThread, result.right); @*//*@ on_unwind_ens false; @*/{//~allow_dead_code
+        //@ open_points_to(&self);
+        SplitResult { left: self.left.forget_type(), kv: self.kv, right: self.right.forget_type() }//~allow_dead_code
+    }//~allow_dead_code
 }
 
 pub(super) mod marker {

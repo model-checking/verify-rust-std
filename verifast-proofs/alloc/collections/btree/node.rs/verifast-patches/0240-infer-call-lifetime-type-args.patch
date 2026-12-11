@@ -1,0 +1,43 @@
+--- a/src/verify_expr.ml	2026-12-11 21:35:20.638572889 +0800
++++ b/src/verify_expr.ml	2026-12-11 21:35:20.646572732 +0800
+@@ -2152,7 +2152,7 @@
+     cont h
+ 
+   let is_lifetime tp =
+-    match tp with
++    match unfold_inferred_type tp with
+       StaticLifetime -> true
+     | GhostTypeParam x when String.starts_with ~prefix:"'" x -> true
+     | _ -> false
+@@ -2171,15 +2171,6 @@
+       | Some tpenv -> tpenv
+     in
+     let tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+-    if dialect = Some Rust then
+-      List.iter begin fun (x, tp) ->
+-        if String.starts_with ~prefix:"'" x then begin
+-          if not (is_lifetime tp || unify tp StaticLifetime) then
+-            static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
+-        end else
+-          if is_lifetime tp then
+-             static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
+-      end tpenv;
+     let ys: string list = List.map (function (p, t) -> p) ps in
+     begin fun cont ->
+       let rec iter h env ts pats ps =
+@@ -2233,6 +2224,15 @@
+       in
+       iter h env [] pats ps
+     end $. fun h env ts ->
++    if dialect = Some Rust then
++      List.iter begin fun (x, tp) ->
++        if String.starts_with ~prefix:"'" x then begin
++          if not (is_lifetime tp || unify tp StaticLifetime) then
++            static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
++        end else
++          if is_lifetime tp then
++             static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
++      end tpenv;
+     let targ_typeid_env = typeid_env_of_tpenv l env tpenv in
+     let funenv = funenv @ targ_typeid_env in
+     let Some env' = zip ys ts in

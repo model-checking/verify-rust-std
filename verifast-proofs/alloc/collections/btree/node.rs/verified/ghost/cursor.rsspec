@@ -172,3 +172,128 @@ lem own_nonnull_cursor<BorrowType, K, V, Type>(t: thread_id_t, cursor: btree::no
 {
     close btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
 }
+
+pred local_cursor_len_guard<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tag: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    k: lifetime_t,
+    fp: real,
+    f_init: real,
+    cursor: btree::node::NodeRef<BorrowType, K, V, Type>) =
+    [fp / 2](*p |-> cursor) &*&
+    ref_readonly_end_token(tag, p, fp / 2) &*&
+    close_frac_borrow_token(f_init, ref_initialized_(tag), 1/2, k) &*&
+    borrow_end_token(k, ref_initialized_(tag));
+
+lem begin_local_cursor_len<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    -> pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>
+    nonghost_callers_only
+    req [?fp](*p |-> ?cursor);
+    ens local_cursor_len_guard(p, fst(result), snd(result), fp, ?f_init, cursor) &*&
+        ref_precreated_token(p, fst(result)) &*&
+        [f_init]ref_initialized(fst(result)) &*&
+        [fp / 2](*fst(result) |-> cursor) &*&
+        [_]frac_borrow(snd(result), ref_initialized_(fst(result))) &*&
+        [1/2]lifetime_token(snd(result));
+{
+    let k = begin_lifetime();
+    let tag = precreate_ref(p);
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    borrow(k, ref_initialized_(tag));
+    full_borrow_into_frac(k, ref_initialized_(tag));
+    let f_init = open_frac_borrow(k, ref_initialized_(tag), 1/2);
+    open [f_init]ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close local_cursor_len_guard(p, tag, k, fp, f_init, cursor);
+    return pair(tag, k);
+}
+
+lem end_local_cursor_len<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tag: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    k: lifetime_t)
+    nonghost_callers_only
+    req local_cursor_len_guard(p, tag, k, ?fp, ?f_init, ?cursor) &*&
+        [f_init]ref_initialized(tag) &*&
+        [fp / 2](*tag |-> cursor) &*&
+        [1/2]lifetime_token(k);
+    ens [fp](*p |-> cursor);
+{
+    open local_cursor_len_guard(p, tag, k, fp, f_init, cursor);
+    close [f_init]ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close_frac_borrow(f_init, ref_initialized_(tag));
+    end_lifetime(k);
+    borrow_end(k, ref_initialized_(tag));
+    open ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    end_ref_readonly(tag);
+    merge_fractions points_to(p, _);
+}
+
+pred debug_cursor_len_state<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tk: option<pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>>,
+    fp: real,
+    f_init: real,
+    cursor: btree::node::NodeRef<BorrowType, K, V, Type>) =
+    if rust_debug_assertions() {
+        local_cursor_len_guard(p, ?tag, ?k, fp, f_init, cursor) &*& tk == some(pair(tag, k))
+    } else {
+        tk == none &*& [fp](*p |-> cursor)
+    };
+
+lem begin_debug_cursor_len<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    -> option<pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>>
+    nonghost_callers_only
+    req [?fp](*p |-> ?cursor);
+    ens debug_cursor_len_state(p, result, fp, ?f_init, cursor) &*&
+        if rust_debug_assertions() {
+            result == some(?tk) &*&
+            ref_precreated_token(p, fst(tk)) &*&
+            [f_init]ref_initialized(fst(tk)) &*&
+            [fp / 2](*fst(tk) |-> cursor) &*&
+            [_]frac_borrow(snd(tk), ref_initialized_(fst(tk))) &*&
+            [1/2]lifetime_token(snd(tk))
+        } else {
+            result == none
+        };
+{
+    if rust_debug_assertions() {
+        let tk = begin_local_cursor_len(p);//~allow_dead_code
+        match tk {//~allow_dead_code
+            pair(tag, k) => {//~allow_dead_code
+                assert local_cursor_len_guard(p, tag, k, fp, ?f_init, cursor);//~allow_dead_code
+                close debug_cursor_len_state(p, some(pair(tag, k)), fp, f_init, cursor);//~allow_dead_code
+                return some(pair(tag, k));//~allow_dead_code
+            }
+        }
+    } else {
+        close debug_cursor_len_state(p, none, fp, 1, cursor);//~allow_dead_code
+        return none;//~allow_dead_code
+    }
+}
+
+lem end_debug_cursor_len<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tk: option<pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>>)
+    nonghost_callers_only
+    req debug_cursor_len_state(p, tk, ?fp, ?f_init, ?cursor) &*&
+        if rust_debug_assertions() {
+            tk == some(?p_tk) &*&
+            [f_init]ref_initialized(fst(p_tk)) &*&
+            [fp / 2](*fst(p_tk) |-> cursor) &*&
+            [1/2]lifetime_token(snd(p_tk))
+        } else {
+            tk == none
+        };
+    ens [fp](*p |-> cursor);
+{
+    open debug_cursor_len_state(p, tk, fp, f_init, cursor);
+    if rust_debug_assertions() {
+        match tk {//~allow_dead_code
+            some(p_tk) => {//~allow_dead_code
+                end_local_cursor_len(p, fst(p_tk), snd(p_tk));//~allow_dead_code
+            }
+            none => {}
+        }
+    }
+}

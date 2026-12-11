@@ -1,0 +1,83 @@
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 5b64f0c..faca7fb 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -943,6 +943,7 @@ struct VfMir {
+     targetTriple @7: Text;
+     pointerWidth @8: UInt8;
+     preserveOverflowChecks @10: Bool;
++    debugAssertions @11: Bool;
+     directives @4: List(Annotation);
+     # Todo @Nima: We are using an inductive list to encode ADT definitions because the total size of `List`s
+     # shoule be determined before initializing them which is not the case for ADT definitions. The standard way to
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 3c16ac3..9c1962b 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -750,6 +750,7 @@ use rustc_span::RemapPathScopeComponents;
+             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
+             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
+             vf_mir_cpn.set_preserve_overflow_checks(preserve_overflow_checks);
++            vf_mir_cpn.set_debug_assertions(compiler.sess.opts.debug_assertions);
+             self.encode_trait_impls(&mut vf_mir_cpn);
+             self.encode_mir(vf_mir_cpn, closure_specs);
+             msg_cpn
+@@ -1365,6 +1366,15 @@ use rustc_span::RemapPathScopeComponents;
+                 body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
+                     Self::encode_clause(enc_ctx, clause, clause_cpn);
+                 });
++            } else if is_closure && closure_specs {
++                if let Some(parent_did) = tcx.generics_of(def_id).parent {
++                    if let Some(impl_did) = tcx.impl_of_assoc(parent_did) {
++                        let impl_clauses = tcx.clauses_of(impl_did).clauses;
++                        body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
++                            Self::encode_clause(enc_ctx, clause, clause_cpn);
++                        });
++                    }
++                }
+             }
+ 
+             if !is_closure {
+@@ -1802,7 +1812,8 @@ use rustc_span::RemapPathScopeComponents;
+             }
+             let local_span_start = local_decl.source_info.span.data().lo;
+             let mut_annot_end = local_span_start - rustc_span::BytePos(1);
+-            let has_mut_annot = enc_ctx.mut_annots.contains(&mut_annot_end);
++            let has_mut_annot = enc_ctx.mut_annots.contains(&local_span_start)
++                || enc_ctx.mut_annots.contains(&mut_annot_end);
+             if has_mut_annot {
+                 trace!("Found mut annotation for {:?} at {:?}", local_decl, mut_annot_end);
+                 return mir::Mutability::Mut;
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 91d19e8..d1980ad 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -8732,7 +8732,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+          currently generate toplevel VF declarations with paths as names. However, to properly resolve names inside those declarations,
+          they need to be inside appropriate `ModuleDecl`s. `modularize_decl` does this. TODO: Generate the declarations inside the right
+          module declarations from the start. This will become necessary once we want to take real `use` items into account inside annotations.*)
++      let debug_assertions_decl =
++        let loc = Ast.dummy_loc in
++        let body_expr =
++          if VfMirRd.VfMir.debug_assertions_get vf_mir_cpn then Ast.True loc else Ast.False loc
++        in
++        Ast.Func
++          ( loc,
++            Ast.Fixpoint,
++            [],
++            Some (Ast.ManifestTypeExpr (loc, Ast.Bool)),
++            "rust_debug_assertions",
++            [],
++            false,
++            (None, None),
++            None,
++            false,
++            Some ([ Ast.ReturnStmt (loc, Some body_expr) ], loc),
++            false,
++            [] )
++      in
+       let decls =
++        debug_assertions_decl ::
+         closure_decls @
+         List.map
+           (modularize_decl module_imports_map)
