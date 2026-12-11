@@ -1,0 +1,176 @@
+{
+  "base_commit": "f76012fb518703b1d98e243ac4f487f16877cfcb",
+  "stage_trees": [
+    {
+      "stage": "release",
+      "tree": "d7e55e183ecabfdb0a79cfe600fd0f2419124926"
+    },
+    {
+      "stage": "00-verifast-26.10.patch",
+      "tree": "039758d8fd49043f56b9897420372aa285fa2542"
+    },
+    {
+      "stage": "10-parameter_free_enum_variance.patch",
+      "tree": "c88e5afaf7ba073ca3d3610ac7829eb5cd40a9c4"
+    },
+    {
+      "stage": "20-closure_annotation_routing.patch",
+      "tree": "3d54c4a6550694988904031c94b462db5b028e6b"
+    },
+    {
+      "stage": "30-slice_iter_contract.patch",
+      "tree": "ab8652c76d298a5274ac7c05b48aa9a458040720"
+    }
+  ],
+  "final_tree": "ab8652c76d298a5274ac7c05b48aa9a458040720",
+  "component_source_matches": [
+    {
+      "source": "src/rust_frontend/vf_mir_translator/vf_mir_translator.ml",
+      "sha256": "9fd17ba2fa83b03ecdf0e6fa3a5039dabe6433d76616af28745fbf52cb8f9a9a",
+      "matches_executed_component_source": true,
+      "executed_component_source": "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/native/a3_closure/tool_source/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml"
+    },
+    {
+      "source": "src/rust_frontend/vf_mir_exporter/src/lib.rs",
+      "sha256": "d7101086dd25764c221ee31b09d8ca9de2c477692e3b82e244e6e94bfe3e906b",
+      "matches_executed_component_source": true,
+      "executed_component_source": "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/upstream/closure_support/source/src/rust_frontend/vf_mir_exporter/src/lib.rs"
+    },
+    {
+      "source": "bin/rust/std/lib.rsspec",
+      "sha256": "f1254164df03c71a066cd09cf5b20b6a15c1f26396f5cb2615735d071e5ae92f",
+      "matches_executed_component_source": true,
+      "executed_component_source": "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/integration/runtime/bin/rust/std/lib.rsspec"
+    }
+  ],
+  "runtime_spec_files": [
+    {
+      "path": "bin/rust/counting.rsspec",
+      "sha256": "67c22244b47af891ffe5c21641fb26ea55fd0cf38381e60f9e723a5e0c714258",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/aliasing.rsspec",
+      "sha256": "cacb8eefc049c7b404d1104ea51df644df68ab693437cffeb811e40fc562ee5c",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/prelude_core_core.rsspec",
+      "sha256": "d9c6a848b46bfc432d16074fd0535f712c546570b65405153d45de9c33e1838c",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/ptr_rels.rsspec",
+      "sha256": "506fdb20e30f49565face1e2d40a636afa92760e0c7c621dddcf940cc30972cf",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/listex.rsspec",
+      "sha256": "7e4bb22a0207b97d76e47c2e4bafecbd4e1770299c0721fe61e3b9cbd3e2fd36",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/nat.rsspec",
+      "sha256": "c26a8e7ec30843c60d7915cde0ab7d2cf9408eaa9c9c4916b0c463b7aac894ec",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/ghost_cells.rsspec",
+      "sha256": "fef7475f2ad6d79e1904b23a234d3aa8b3befc7300bc15231d93fd6b53a52227",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/list.rsspec",
+      "sha256": "27f6020a56262544ca8fabd636999c7cfae551be578769d7be9e7ceb1c70d97e",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/mask.rsspec",
+      "sha256": "ff0d295ffcc268df404605a2d3be944e53447d8774d83cb0f8bf8c9ea5adbf8f",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/prelude.rsspec",
+      "sha256": "2a5895c336841224af58c54e2782dcf578a0420c1f87a48e24a3c51152c32dc8",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/prelude_core.rsspec",
+      "sha256": "3de563cc580fef04e28e2134de7c8022dc4117e0ecf6c985da1e5e1c6a0bca10",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rust_belt/points_to_at_lifetime.rsspec",
+      "sha256": "dd27384b6c17b733c8e36487ed82574fdf290ac5bc4e4becd24076dbebfffe4b",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rust_belt/aliasing.rsspec",
+      "sha256": "0e1d8cc59e823afe83c6be5088d41de7ad7fd6ec844204e6a06ec715f9bf128e",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rust_belt/lifetime_logic.rsspec",
+      "sha256": "8a7fc4b53660ce433ef4db1a975d7af957c82ceaec6d29387a9533437c363cf8",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rust_belt/lem_aux.rsspec",
+      "sha256": "b4a3a831fbc4e15d6b3bf5d67c616cf94d51a7c753d5ef72e07fb4def65a9278",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rust_belt/general.rsspec",
+      "sha256": "a7fd37ffb1a96ce0af85e06db67a9ad78868d9308d85c43fec26fe05a277ea1c",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/VfMir.v",
+      "sha256": "2a7ddc5523bd0a51f05f63b2470181aa696d218eb55f88753015a6eed9909b48",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/SymexSoundness.v",
+      "sha256": "9687a78ee47966a2ca80ee2cd1e33aa3481dac69c3b006670791479375ac81c5",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/Values.v",
+      "sha256": "520cd2d3149d92e7dbd43fe931248b9a45ad3a0c90e605291942cc4ab19302ca",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/AxSem.v",
+      "sha256": "50cc4a083579ae2745817cacf42720f8d4d32dd28be6fc4ca9f135a9cd548ac8",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/Annotations.v",
+      "sha256": "64e5a842eb6e9c406919cb0bbe61c61f965e645a23a9474eaf3dadee342e6f59",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/SymbolicExecution.v",
+      "sha256": "2a8a2aeb97479e077350c7dee3cfc05a069a18a4c5af7ca3f1faf44a9f82c201",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/LogicalHeaps.v",
+      "sha256": "a87d20c188ef071cbf90b1a2b67550da20313e640c5af6e67f5e6766b23c4468",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/rocq/Makefile",
+      "sha256": "36cb0fb3c51355f3f5b670abb30b46117c3f63f9577eaab1034ddf0f89f0e5ff",
+      "matches_executed_runtime": true
+    },
+    {
+      "path": "bin/rust/std/lib.rsspec",
+      "sha256": "f1254164df03c71a066cd09cf5b20b6a15c1f26396f5cb2615735d071e5ae92f",
+      "matches_executed_runtime": true
+    }
+  ],
+  "seconds": 0.3723826410005131,
+  "network_used": false,
+  "fresh_build_performed": false
+}

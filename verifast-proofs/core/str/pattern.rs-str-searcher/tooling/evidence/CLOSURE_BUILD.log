@@ -1,0 +1,44 @@
+   Compiling proc-macro2 v1.0.75
+   Compiling unicode-ident v1.0.12
+   Compiling once_cell v1.19.0
+   Compiling capnp v0.18.10 (/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/upstream/closure_support/source/src/rust_frontend/vf_mir_exporter/capnproto-rust/capnp)
+   Compiling log v0.4.20
+   Compiling lazy_static v1.4.0
+   Compiling cfg-if v1.0.0
+   Compiling overload v0.1.1
+   Compiling pin-project-lite v0.2.13
+   Compiling nu-ansi-term v0.46.0
+   Compiling sharded-slab v0.1.7
+   Compiling smallvec v1.11.2
+   Compiling tracing-core v0.1.32
+   Compiling thread_local v1.1.7
+warning: use of deprecated module `std::u64`: all constants in this module replaced by associated constants on the type
+  --> capnproto-rust/capnp/src/private/arena.rs:24:11
+   |
+24 | use core::u64;
+   |           ^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated constant `std::i32::MAX`: replaced by the `MAX` associated constant on this type
+    --> capnproto-rust/capnp/src/private/layout.rs:3197:30
+     |
+3197 |                 ::core::i32::MAX,
+     |                              ^^^
+
+   Compiling tracing-log v0.2.0
+   Compiling tracing-subscriber v0.3.18
+   Compiling quote v1.0.35
+   Compiling syn v2.0.48
+warning: use of deprecated associated function `core::num::<impl i32>::max_value`: replaced by the `MAX` associated constant on this type
+   --> capnproto-rust/capnp/src/message.rs:511:37
+    |
+511 |                 nesting_limit: i32::max_value(),
+    |                                     ^^^^^^^^^
+
+   Compiling capnpc v0.18.0 (/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/upstream/closure_support/source/src/rust_frontend/vf_mir_exporter/capnproto-rust/capnpc)
+warning: `capnp` (lib) generated 3 warnings
+   Compiling vf_mir_exporter v0.1.0 (/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/upstream/closure_support/source/src/rust_frontend/vf_mir_exporter)
+   Compiling tracing-attributes v0.1.27
+   Compiling tracing v0.1.40
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.55s
