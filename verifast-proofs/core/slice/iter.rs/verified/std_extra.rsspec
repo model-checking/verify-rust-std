@@ -252,11 +252,6 @@ mod slice {
     }
 
     /*@
-    // Wide-to-thin pointer cast tautology for slices: casting `*[T]` to `*T` strips the length metadata.
-    lem_auto(s as *T) slice_as_thin_ptr<T: ?Sized>(s: *[T]);
-        req true;
-        ens (s as *T) == (strip_pointer_metadata(s as pointer) as *T);
-
     // RustBelt shared-reference covariance axiom complementing general.rsspec::own_mono (verifast#610).
     lem share_sub<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0);
         req type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T0>.share(k, t, l)) &*& is_subtype_of::<T0, T1>() == true;

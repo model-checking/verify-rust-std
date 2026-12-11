@@ -327,15 +327,61 @@ pub mod iter {
         }
     }
 
+    /*@
+    pred opt_ref_init<T>(p: *T, has_ri: bool, f: real) =
+        if has_ri { [f]ref_initialized(p) } else { f == 0 };
+
+    pred opt_ref_init_cleanup<T>(k: lifetime_t, q: real, has_ri: bool, p: *T) =
+        if has_ri { true } else { [?f_sr]ref_initialized(p) &*& close_frac_borrow_token(f_sr, ref_initialized_(p), q, k) &*& [_]frac_borrow(k, ref_initialized_(p)) };
+
+    pred opt_size_hint_post<T>(k: lifetime_t, t: thread_id_t, p: *T, has_ri: bool, r: (usize, std::option::Option<usize>)) =
+        if has_ri { [_](<T>.size_hint_post(k, t, p, r)) } else { true };
+    @*/
+
     #[stable(feature = "rust1", since = "1.0.0")]
     pub trait ExactSizeIterator: Iterator + Sized {
         #[stable(feature = "rust1", since = "1.0.0")]
         fn len(&self) -> usize
-        //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
-        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<Self>.size_hint_post(k, t, self, std_tuple_2_::<usize, std::option::Option<usize>> { 0: result, 1: std::option::Option::Some(result) }));
-        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+        where
+            Self: Sized,
+        //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k) &*& opt_ref_init::<Self>(self, ?has_ri, ?f_ri);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& opt_ref_init::<Self>(self, has_ri, f_ri) &*& opt_size_hint_post::<Self>(k, t, self, has_ri, std_tuple_2_::<usize, std::option::Option<usize>> { 0: result, 1: std::option::Option::Some(result) });
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k) &*& opt_ref_init::<Self>(self, has_ri, f_ri);
+        /*@
+        safety_proof {
+            close opt_ref_init::<Self>(self, false, 0);
+            let r = call();
+            open opt_ref_init::<Self>(self, false, 0);
+            open opt_size_hint_post::<Self>(_, _t, self, false, _);
+            close usize_own(_t, r);
+        }
+        @*/
         {
-            let (lower, upper) = Iterator::size_hint(self); //~ignore_ref_creation
+            //@ open opt_ref_init::<Self>(self, has_ri, f_ri);
+            /*@
+            if has_ri {
+                reborrow_ref_::<Self>(self);
+            } else {
+                produce_type_interp::<Self>();
+                let self_ref = precreate_ref(self);
+                init_ref_share::<Self>(k, t, self_ref);
+                leak type_interp::<Self>();
+                open_frac_borrow(k, ref_initialized_(self_ref), q/2);
+                open [?f_sr]ref_initialized_::<Self>(self_ref)();
+                close opt_ref_init_cleanup::<Self>(k, q/2, false, self_ref);
+            }
+            @*/
+            //@ assert ref_precreated_token(self, ?target_ref);
+            //@ if !has_ri { open opt_ref_init_cleanup::<Self>(k, q/2, false, target_ref); }
+            let (lower, upper) = Iterator::size_hint(unsafe { &*(self as *const Self) });
+            /*@
+            if !has_ri {
+                assert [?f_sr2]ref_initialized::<Self>(target_ref);
+                close [f_sr2]ref_initialized_::<Self>(target_ref)();
+                close_frac_borrow(f_sr2, ref_initialized_(target_ref));
+            }
+            @*/
+            //@ close opt_ref_init::<Self>(self, has_ri, f_ri);
             //@ std::open_tuple_2_own::<usize, std::option::Option<usize>>(t, std_tuple_2_::<usize, std::option::Option<usize>> { 0: lower, 1: upper });
             //@ open usize_own(t, lower);
             //@ open <std::option::Option<usize>>.own(t, upper);
@@ -357,6 +403,7 @@ pub mod iter {
                 }
                 Option::None => core::panicking::panic("ExactSizeIterator::len mismatch"),
             };
+            //@ close opt_size_hint_post::<Self>(k, t, self, has_ri, std_tuple_2_::<usize, std::option::Option<usize>> { 0: res, 1: std::option::Option::Some(res) });
             res
         }
 

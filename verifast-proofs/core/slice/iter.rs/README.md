@@ -7,7 +7,7 @@
   - **Unbounded slice lengths** (all `0 <= len <= usize::MAX` and `len * size_of::<T>() <= isize::MAX`, no loop unrolling or length bounds)
   - **Fully generic `T` (including ZSTs `size_of::<T>() == 0`)**: zero monomorphization
   - **Arbitrary const generic `const N: usize`** (`ArrayWindows<'a, T, N>`)
-  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`**: VeriFast runs **without `-allow_assume`**
+  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`, zero `ignore_ref_creation`**: VeriFast runs **without `-allow_assume`, without `-allow_dead_code`, and without `-allow_ignore_ref_creation`** (full Tree Borrows reference-creation checking enabled)
   - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec`
   - **Zero custom `refinement-checker` inliners:** all 5 `Option::map_or` sites and all 4 `ExactSizeIterator::len` sites are verified verbatim
   - **Byte-identical `original/` copies** of `library/core/src/slice/iter.rs` and `library/core/src/slice/iter/macros.rs`, checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
@@ -18,7 +18,7 @@
 
 ## 1. Challenge 18 Target Coverage (94 / 94 Targets + `Iter::as_slice` + `IterMut::as_slice` + Supporting Functions)
 
-Every target listed in `doc/src/challenges/0018-slice-iter.md`, plus both public `Iter::as_slice` and `IterMut::as_slice` wrappers, is verified and explicitly checked (`96/96`) in `verifast -verbose 1` output by `verify.sh` (`5308` statements verified, zero errors, zero inconsistency warnings).
+Every target listed in `doc/src/challenges/0018-slice-iter.md`, plus both public `Iter::as_slice` and `IterMut::as_slice` wrappers, is verified and explicitly checked (`96/96`) in `verifast -verbose 1` output by `verify.sh` (`5573` statements verified, zero errors, zero inconsistency warnings).
 
 > **Note on `ArrayChunks` and `ArrayChunksMut`:** Upstream Rust removed `ArrayChunks` and `ArrayChunksMut` from `library/core/src/slice/iter.rs` prior to this repository's snapshot. `ArrayWindows` is present and fully verified (arbitrary `const N: usize`, `__iterator_get_unchecked`, `next`, `nth`, `next_back`, `nth_back`).
 

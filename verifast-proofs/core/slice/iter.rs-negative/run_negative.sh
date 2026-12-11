@@ -64,7 +64,7 @@ PY
   local out="$work/out.log"
   local rc=0
   if [ "$tool" = "verifast" ]; then
-    (cd "$work" && "$VERIFAST_BIN" -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$out" 2>&1) || rc=$?
+    (cd "$work" && "$VERIFAST_BIN" -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths verified/lib.rs > "$out" 2>&1) || rc=$?
   else
     (cd "$work" && "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$out" 2>&1) || rc=$?
   fi
@@ -174,7 +174,7 @@ src = src.replace(old, new, 1)
 '
 
 run_mutant "M14_split_next_closure_ub" "verifast" "verified/slice/iter.rs" '
-old = "            let r = (self.pred)(x); //~ignore_ref_creation"
+old = "            let r = (self.pred)(unsafe { &*(x as *const T) });"
 new = "            let r = unsafe { *core::ptr::null::<bool>() };"
 assert src.count(old) == 2
 src = src.replace(old, new, 1)
@@ -195,7 +195,7 @@ src = src.replace(old, new, 1)
 '
 
 run_mutant "M17_generic_splitn_closure_null_deref_ub" "verifast" "verified/slice/iter.rs" '
-old = "                self.count\n            }, {\n                //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();"
+old = "                self_ref.count\n            }, {\n                //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();"
 new = "                unsafe { *core::ptr::null::<usize>() }\n            }, {\n                //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
@@ -235,8 +235,8 @@ src = src.replace(old, new, 1)
 '
 
 run_mutant "R05_closure_body_tamper" "refinement-checker" "verified/slice/iter.rs" '
-old = "            let r = (self.pred)(x); //~ignore_ref_creation"
-new = "            let r = !(self.pred)(x); //~ignore_ref_creation"
+old = "            let r = (self.pred)(unsafe { &*(x as *const T) });"
+new = "            let r = !(self.pred)(unsafe { &*(x as *const T) });"
 assert src.count(old) == 2
 src = src.replace(old, new, 1)
 '

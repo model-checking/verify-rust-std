@@ -325,7 +325,10 @@ pub mod iter {
     #[stable(feature = "rust1", since = "1.0.0")]
     pub trait ExactSizeIterator: Iterator + Sized {
         #[stable(feature = "rust1", since = "1.0.0")]
-        fn len(&self) -> usize {
+        fn len(&self) -> usize
+        where
+            Self: Sized,
+        {
             let (lower, upper) = Iterator::size_hint(self);
             match upper {
                 Option::Some(u) => {

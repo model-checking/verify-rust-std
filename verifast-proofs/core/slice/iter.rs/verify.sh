@@ -2,8 +2,8 @@
 # Complete verification script for Challenge 18 (core::slice::iter).
 # Verifies:
 #   1. Byte-identity of original/slice/iter.rs and original/slice/iter/macros.rs vs library/core/src/slice/
-#   2. Zero assume_correct, zero __VeriFast_wrapper, zero VeriFast assume(...) in verified/
-#   3. VeriFast (WITHOUT -allow_assume) under BOTH -C debug-assertions=on AND -C debug-assertions=off
+#   2. Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero VeriFast assume(...), zero ignore_ref_creation, zero bodyless lemmas in verified/
+#   3. VeriFast (WITHOUT -allow_assume, WITHOUT -allow_dead_code, WITHOUT -allow_ignore_ref_creation) under BOTH -C debug-assertions=on AND -C debug-assertions=off
 #   4. Completeness check: all 96 targets (94 Challenge 18 + Iter::as_slice + IterMut::as_slice) appear in VeriFast -verbose 1 output
 #   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
 set -euo pipefail
@@ -24,16 +24,27 @@ if ! diff -u "$REPO_ROOT/library/core/src/slice/iter/macros.rs" original/slice/i
 fi
 echo "OK: original/slice/iter.rs and original/slice/iter/macros.rs are byte-identical to library/core/src/slice/."
 
-echo "=== 2. Checking zero forbidden directives / zero assume(...) in verified/ ==="
-if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]' verified/; then
-  echo "ERROR: Forbidden directive (assume_correct, __VeriFast_wrapper, or #[verifast::trusted]) found in verified/!" >&2
+echo "=== 2. Checking zero forbidden directives / zero assume(...) / zero ignore_ref_creation / zero bodyless lemmas in verified/ ==="
+if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]|ignore_ref_creation|allow_ignore_ref_creation|allow_assume|allow_dead_code' verified/; then
+  echo "ERROR: Forbidden directive found in verified/!" >&2
   exit 1
 fi
 if grep -rn '\bassume(' verified/ | grep -v 'kani::assume('; then
   echo "ERROR: VeriFast assume(...) found in verified/!" >&2
   exit 1
 fi
-echo "OK: Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero VeriFast assume(...) in verified/."
+python3 - <<'PY'
+import glob, re, sys
+bad = []
+for path in sorted(glob.glob("verified/**/*.rs", recursive=True)):
+    text = open(path).read()
+    for m in re.finditer(r'(?m)^\s*(?://@\s*)?lem(?:_auto(?:\([^)]*\))?)?\s+[A-Za-z0-9_:<>]+[^;{]*;\s*(?:\n\s*(?://@\s*)?(?:nonghost_callers_only|req|ens|decreases)[^;{]*;)*\s*(?=\n\s*(?://@\s*)?(?:lem|pred|fix|inductive|@\*\/|$))', text):
+        bad.append((path, text[:m.start()].count("\n") + 1, m.group(0).splitlines()[0].strip()))
+if bad:
+    print("ERROR: Bodyless lemma(s) found in verified/**/*.rs:", bad, file=sys.stderr)
+    sys.exit(1)
+PY
+echo "OK: Zero forbidden directives, zero assume(...), zero ignore_ref_creation, zero bodyless lemmas in verified/."
 
 echo "=== 3. Ensuring patched VeriFast 26.10 toolchain and sysroot ==="
 VF_CH18_HOME="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch18}"
@@ -58,8 +69,8 @@ trap 'rm -f "$TMPLOG"' EXIT
 
 for DBG in on off; do
   RUSTC_ARGS="$BASE_RUSTC_ARGS -C debug-assertions=$DBG"
-  echo "=== 4. Running VeriFast (WITHOUT -allow_assume, -C debug-assertions=$DBG) ==="
-  "$VERIFAST_BIN" -verbose 1 -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths -allow_ignore_ref_creation verified/lib.rs > "$TMPLOG" 2>&1 || {
+  echo "=== 4. Running VeriFast (WITHOUT -allow_assume / -allow_ignore_ref_creation, -C debug-assertions=$DBG) ==="
+  "$VERIFAST_BIN" -verbose 1 -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths verified/lib.rs > "$TMPLOG" 2>&1 || {
     if grep -q "error:" "$TMPLOG"; then
       grep -n -C 4 "error:" "$TMPLOG" | head -n 40 >&2
     else

@@ -14,11 +14,11 @@ macro_rules! if_zst {
         if T::IS_ZST {
             // SAFETY: for ZSTs, the pointer is storing a provenance-free length,
             // so consuming and updating it as a `usize` is fine.
-            let $len = unsafe { &mut *(&raw mut $this.end_or_len).cast::<usize>() }; //~ignore_ref_creation
+            let $len = unsafe { &mut *(&raw mut $this.end_or_len).cast::<usize>() };
             $zst_body
         } else {
             // SAFETY: for non-ZSTs, the type invariant ensures it cannot be null
-            let $end = unsafe { &mut *(&raw mut $this.end_or_len).cast::<NonNull<T>>() }; //~ignore_ref_creation
+            let $end = unsafe { &mut *(&raw mut $this.end_or_len).cast::<NonNull<T>>() };
             $other_body
         }
     }};
@@ -41,7 +41,7 @@ macro_rules! is_empty {
     ($self: ident) => {
         if_zst!($self,
             len => len == 0,
-            end => $self.ptr == end, //~ignore_ref_creation
+            end => $self.ptr == end,
         )
     };
 }
@@ -83,15 +83,28 @@ macro_rules! iterator {
             #[safety::ensures(|_| self.is_safe())]
             unsafe fn next_back_unchecked(&mut self) -> &'a T
             //@ req (*self).ptr |-> ?ptr0 &*& (*self).end_or_len |-> ?eol0 &*& [_]array_share::<T>('a, ?t, ptr0.as_ptr(), ?it_len) &*& iter_valid::<T>(ptr0, eol0, it_len) == true &*& 0 < it_len;
-            //@ ens (*self).ptr |-> ptr0 &*& (*self).end_or_len |-> ?eol1 &*& [_]array_share::<T>('a, t, ptr0.as_ptr(), it_len - 1) &*& iter_valid::<T>(ptr0, eol1, it_len - 1) == true &*& [_](<T>.share('a, t, result));
+            //@ ens (*self).ptr |-> ptr0 &*& (*self).end_or_len |-> ?eol1 &*& [_]array_share::<T>('a, t, ptr0.as_ptr(), it_len - 1) &*& iter_valid::<T>(ptr0, eol1, it_len - 1) == true &*& [_](<T>.share('a, t, result)) &*& [_]frac_borrow('a, ref_initialized_(result));
             //@ on_unwind_ens false;
             {
+                //@ assert lifetime_token(?flft);
                 // SAFETY: the caller promised it's not empty, so
                 // the offsetting is in-bounds and there's an element to return.
                 unsafe {
                     let nn = self.pre_dec_end/*@::<'a, T, 'a>@*/(1);
                     //@ open array_share::<T>('a, t, nn.as_ptr(), 1);
-                    nn.as_ref() //~ignore_ref_creation
+                    //@ let q = lifetime_token_trade(flft, 1, 'a);
+                    //@ produce_type_interp::<T>();
+                    //@ let r_ref = precreate_ref(nn.as_ptr());
+                    //@ init_ref_share::<T>('a, t, r_ref);
+                    //@ leak type_interp::<T>();
+                    //@ open_frac_borrow('a, ref_initialized_(r_ref), q/2);
+                    //@ open [?f_r]ref_initialized_::<T>(r_ref)();
+                    let r = &*(nn.as_ref() as *const T);
+                    //@ close [f_r]ref_initialized_::<T>(r_ref)();
+                    //@ close_frac_borrow(f_r, ref_initialized_(r_ref));
+                    //@ lifetime_token_trade_back(q, 'a);
+                    //@ frac_borrow_mono('a, flft, ref_initialized_(r_ref));
+                    r
                 }
             }
 
@@ -227,7 +240,9 @@ macro_rules! iterator {
                 //@ open_frac_borrow(k, Iter_shared::<'_0, T>(self, s), q);
                 //@ open [?f]Iter_shared::<'_0, T>(self, s)();
                 //@ points_to_limits(&(*self).ptr);
+                //@ if std::mem::size_of::<T>() > 0 { let _pr = precreate_ref(&(*self).ptr); init_ref_readonly(_pr, 1/2); }
                 let r = is_empty!(self);
+                //@ if std::mem::size_of::<T>() > 0 { assert ref_readonly_end_token(?_pr, &(*self).ptr, _); end_ref_readonly(_pr); }
                 //@ close [f]slice::iter::Iter_ptr::<'_0, T>(self, _);
                 //@ close [f]Iter_shared::<'_0, T>(self, s)();
                 //@ close_frac_borrow(f, Iter_shared::<'_0, T>(self, s));
@@ -242,7 +257,7 @@ macro_rules! iterator {
             #[inline]
             fn next(&mut self) -> Option<&'a T>
             //@ req thread_token(?t) &*& *self |-> ?self0 &*& Iter_own_len::<'a, T>(t, self0, ?len0);
-            //@ ens thread_token(t) &*& *self |-> ?self1 &*& if len0 == 0 { Iter_own_len::<'a, T>(t, self1, 0) &*& result == std::option::Option::None } else { Iter_own_len::<'a, T>(t, self1, len0 - 1) &*& result == std::option::Option::Some(?r) &*& [_](<T>.share('a, t, r)) };
+            //@ ens thread_token(t) &*& *self |-> ?self1 &*& if len0 == 0 { Iter_own_len::<'a, T>(t, self1, 0) &*& result == std::option::Option::None } else { Iter_own_len::<'a, T>(t, self1, len0 - 1) &*& result == std::option::Option::Some(?r) &*& [_](<T>.share('a, t, r)) &*& [_]frac_borrow('a, ref_initialized_(r)) };
             //@ on_unwind_ens false;
             /*@
             safety_proof {
@@ -264,6 +279,7 @@ macro_rules! iterator {
             }
             @*/
             {
+                //@ assert lifetime_token(?flft);
                 // intentionally not using the helpers because this is
                 // one of the most mono'd things in the library.
                 //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
@@ -293,7 +309,7 @@ macro_rules! iterator {
                         // SAFETY: by type invariant, the `end_or_len` field is always
                         // non-null for a non-ZST pointee.  (This transmute ensures we
                         // get `!nonnull` metadata on the load of the field.)
-                        if ptr == crate::intrinsics::transmute::<*const T, NonNull<T>>(end_or_len) { //~ignore_ref_creation
+                        if ptr == crate::intrinsics::transmute::<*const T, NonNull<T>>(end_or_len) {
                             //@ close Iter_own_len::<'a, T>(t, self0, 0);
                             //@ close_points_to(self);
                             return None;
@@ -310,7 +326,19 @@ macro_rules! iterator {
                     // SAFETY: Now that we know it wasn't empty and we've moved past
                     // the first one (to avoid giving a duplicate `&mut` next time),
                     // we can give out a reference to it.
-                    Some({ptr}.as_ref()) //~ignore_ref_creation
+                    //@ let q = lifetime_token_trade(flft, 1, 'a);
+                    //@ produce_type_interp::<T>();
+                    //@ let r_ref = precreate_ref(ptr.as_ptr());
+                    //@ init_ref_share::<T>('a, t, r_ref);
+                    //@ leak type_interp::<T>();
+                    //@ open_frac_borrow('a, ref_initialized_(r_ref), q/2);
+                    //@ open [?f_r]ref_initialized_::<T>(r_ref)();
+                    let res = Some(&*({ptr}.as_ref() as *const T));
+                    //@ close [f_r]ref_initialized_::<T>(r_ref)();
+                    //@ close_frac_borrow(f_r, ref_initialized_(r_ref));
+                    //@ lifetime_token_trade_back(q, 'a);
+                    //@ frac_borrow_mono('a, flft, ref_initialized_(r_ref));
+                    res
                 }
             }
 
@@ -400,6 +428,7 @@ macro_rules! iterator {
                     return None;
                 }
                 // SAFETY: We are in bounds. `post_inc_start` does the right thing even for ZSTs.
+                //@ assert lifetime_token(?flft);
                 unsafe {
                     self.post_inc_start/*@::<'a, T, 'a>@*/(n);
                     let nn = self.post_inc_start/*@::<'a, T, 'a>@*/(1);
@@ -407,10 +436,22 @@ macro_rules! iterator {
                     //@ close_points_to(self);
                     //@ assert *self |-> ?self1;
                     //@ close_Iter_own_with_len::<'a, T>(t, self1, it_len - n - 1);
-                    let r = nn.as_ref(); //~ignore_ref_creation
+                    //@ let q = lifetime_token_trade(flft, 1, 'a);
+                    //@ produce_type_interp::<T>();
+                    //@ let r_ref = precreate_ref(nn.as_ptr());
+                    //@ init_ref_share::<T>('a, t, r_ref);
+                    //@ leak type_interp::<T>();
+                    //@ open_frac_borrow('a, ref_initialized_(r_ref), q/2);
+                    //@ open [?f_r]ref_initialized_::<T>(r_ref)();
+                    let r = &*(nn.as_ref() as *const T);
                     //@ close_ref_own::<'a, T>(r);
                     //@ close <std::option::Option<&'a T>>.own(t, std::option::Option::Some(r));
-                    Some(r) //~ignore_ref_creation
+                    let res = Some(&*r);
+                    //@ close [f_r]ref_initialized_::<T>(r_ref)();
+                    //@ close_frac_borrow(f_r, ref_initialized_(r_ref));
+                    //@ lifetime_token_trade_back(q, 'a);
+                    //@ frac_borrow_mono('a, flft, ref_initialized_(r_ref));
+                    res
                 }
             }
 
@@ -499,8 +540,9 @@ macro_rules! iterator {
                 let mut acc = init;
                 let mut i = 0;
                 let n = len!(self);
+                //@ assert lifetime_token(?flft);
                 loop {
-                    /*@ inv thread_token(t) &*& 0 <= i &*& i < it_len &*& n == it_len &*&
+                    /*@ inv thread_token(t) &*& lifetime_token(flft) &*& 0 <= i &*& i < it_len &*& n == it_len &*&
                             [1/2](*(&self)).ptr |-> self0.ptr &*& [1/2](*(&self)).end_or_len |-> self0.end_or_len &*&
                             [_]array_share::<T>('a, t, self0.ptr.as_ptr(), it_len) &*&
                             iter_valid::<T>(self0.ptr, self0.end_or_len, it_len) == true &*&
@@ -511,9 +553,19 @@ macro_rules! iterator {
                     //@ if std::mem::size_of::<T>() > 0 { iter_valid_adv::<T>(self0.ptr, self0.end_or_len, it_len, i); } else { std::ptr::NonNull_Sized_as_ptr(self0.ptr); }
                     // SAFETY: the loop iterates `i in 0..len`, which always is in bounds of
                     // the slice allocation
-                    //@ close_ref_own::<'a, T>(self0.ptr.as_ptr() + i);
-                    //@ std::close_tuple_2_own::<B, &'a T>(t, std_tuple_2_::<B, &'a T> { 0: acc, 1: self0.ptr.as_ptr() + i });
-                    acc = f(acc, unsafe { &*self.ptr.add(i).as_ptr() }); //~ignore_ref_creation
+                    //@ let q = lifetime_token_trade(flft, 1, 'a);
+                    //@ produce_type_interp::<T>();
+                    //@ let x_ref = precreate_ref(self0.ptr.as_ptr() + i);
+                    //@ init_ref_share::<T>('a, t, x_ref);
+                    //@ leak type_interp::<T>();
+                    //@ open_frac_borrow('a, ref_initialized_(x_ref), q/2);
+                    //@ open [?f_x]ref_initialized_::<T>(x_ref)();
+                    //@ close_ref_own::<'a, T>(x_ref);
+                    //@ std::close_tuple_2_own::<B, &'a T>(t, std_tuple_2_::<B, &'a T> { 0: acc, 1: x_ref });
+                    acc = f(acc, unsafe { &*self.ptr.add(i).as_ptr() });
+                    //@ close [f_x]ref_initialized_::<T>(x_ref)();
+                    //@ close_frac_borrow(f_x, ref_initialized_(x_ref));
+                    //@ lifetime_token_trade_back(q, 'a);
                     // SAFETY: `i` can't overflow since it'll only reach usize::MAX if the
                     // slice had that length, in which case we'll break out of the loop
                     // after the increment
@@ -542,14 +594,21 @@ macro_rules! iterator {
                 //@ open <slice::iter::Iter<'a, T>>.own(t, ?self0);
                 //@ assert [_]array_share::<T>('a, t, self0.ptr.as_ptr(), ?it_len0);
                 //@ close Iter_own_len::<'a, T>(t, self0, it_len0);
+                //@ assert lifetime_token(?flft);
                 loop {
-                    /*@ inv thread_token(t) &*& *(&self) |-> ?cur_s &*& Iter_own_len::<'a, T>(t, cur_s, ?cur_len) &*&
+                    /*@ inv thread_token(t) &*& lifetime_token(flft) &*& *(&self) |-> ?cur_s &*& Iter_own_len::<'a, T>(t, cur_s, ?cur_len) &*&
                             *(&f) |-> ?cur_f &*& <F>.own(t, cur_f); @*/
                     match self.next/*@::<'a, T, 'a>@*/() {
                         Some(x) => {
+                            //@ let q = lifetime_token_trade(flft, 1, 'a);
+                            //@ open_frac_borrow('a, ref_initialized_(x), q/2);
+                            //@ open [?f_x]ref_initialized_::<T>(x)();
                             //@ close_ref_own::<'a, T>(x);
                             //@ std::verifast::close_tuple_1_own::<&'a T>(t, std_tuple_1_::<&'a T> { 0: x });
-                            f(x); //~ignore_ref_creation
+                            f(x);
+                            //@ close [f_x]ref_initialized_::<T>(x)();
+                            //@ close_frac_borrow(f_x, ref_initialized_(x));
+                            //@ lifetime_token_trade_back(q, 'a);
                             //@ open_tuple_0_own(t);
                         }
                         _ => break,
@@ -664,15 +723,22 @@ macro_rules! iterator {
                 //@ close Iter_own_len::<'a, T>(t, self0, len0);
                 //@ close_points_to(self);
                 let mut i = 0;
+                //@ assert lifetime_token(?flft);
                 loop {
-                    /*@ inv thread_token(t) &*& 0 <= i &*& i <= len0 &*& n == len0 &*& len0 <= usize::MAX &*&
+                    /*@ inv thread_token(t) &*& lifetime_token(flft) &*& 0 <= i &*& i <= len0 &*& n == len0 &*& len0 <= usize::MAX &*&
                             *self |-> ?cur_s &*& Iter_own_len::<'a, T>(t, cur_s, len0 - i) &*&
                             *(&predicate) |-> ?cur_p &*& <P>.own(t, cur_p); @*/
                     match self.next/*@::<'a, T, 'a>@*/() {
                         Some(x) => {
+                            //@ let q = lifetime_token_trade(flft, 1, 'a);
+                            //@ open_frac_borrow('a, ref_initialized_(x), q/2);
+                            //@ open [?f_x]ref_initialized_::<T>(x)();
                             //@ close_ref_own::<'a, T>(x);
                             //@ std::verifast::close_tuple_1_own::<&'a T>(t, std_tuple_1_::<&'a T> { 0: x });
-                            let cond = predicate(x); //~ignore_ref_creation
+                            let cond = predicate(x);
+                            //@ close [f_x]ref_initialized_::<T>(x)();
+                            //@ close_frac_borrow(f_x, ref_initialized_(x));
+                            //@ lifetime_token_trade_back(q, 'a);
                             //@ open bool_own(t, cond);
                             if cond {
                                 // SAFETY: we are guaranteed to be in bounds by the loop invariant:
@@ -728,16 +794,23 @@ macro_rules! iterator {
                 //@ close Iter_own_len::<'a, T>(t, self0, len0);
                 //@ close_points_to(self);
                 let mut i = n;
+                //@ assert lifetime_token(?flft);
                 loop {
-                    /*@ inv thread_token(t) &*& 0 <= i &*& i <= len0 &*& n == len0 &*& len0 <= usize::MAX &*&
+                    /*@ inv thread_token(t) &*& lifetime_token(flft) &*& 0 <= i &*& i <= len0 &*& n == len0 &*& len0 <= usize::MAX &*&
                             *self |-> ?cur_s &*& Iter_own_len::<'a, T>(t, cur_s, i) &*&
                             *(&predicate) |-> ?cur_p &*& <P>.own(t, cur_p); @*/
                     match self.next_back/*@::<'a, T, 'a>@*/() {
                         Some(x) => {
                             i -= 1;
+                            //@ let q = lifetime_token_trade(flft, 1, 'a);
+                            //@ open_frac_borrow('a, ref_initialized_(x), q/2);
+                            //@ open [?f_x]ref_initialized_::<T>(x)();
                             //@ close_ref_own::<'a, T>(x);
                             //@ std::verifast::close_tuple_1_own::<&'a T>(t, std_tuple_1_::<&'a T> { 0: x });
-                            let cond = predicate(x); //~ignore_ref_creation
+                            let cond = predicate(x);
+                            //@ close [f_x]ref_initialized_::<T>(x)();
+                            //@ close_frac_borrow(f_x, ref_initialized_(x));
+                            //@ lifetime_token_trade_back(q, 'a);
                             //@ open bool_own(t, cond);
                             if cond {
                                 // SAFETY: `i` must be lower than `n` since it starts at `n`
@@ -758,9 +831,10 @@ macro_rules! iterator {
             #[safety::requires(idx < len!(self))]
             unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> &'a T
             //@ req (*self).ptr |-> ?ptr0 &*& (*self).end_or_len |-> ?eol0 &*& [_]array_share::<T>('a, ?t, ptr0.as_ptr(), ?it_len) &*& iter_valid::<T>(ptr0, eol0, it_len) == true &*& 0 <= idx &*& idx < it_len;
-            //@ ens (*self).ptr |-> ptr0 &*& (*self).end_or_len |-> eol0 &*& [_](<T>.share('a, t, result)) &*& result == ptr0.as_ptr() + idx;
+            //@ ens (*self).ptr |-> ptr0 &*& (*self).end_or_len |-> eol0 &*& [_](<T>.share('a, t, result)) &*& ref_origin(result) == ref_origin(ptr0.as_ptr() + idx);
             //@ on_unwind_ens false;
             {
+                //@ assert lifetime_token(?flft);
                 //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
                 //@ array_share_split::<T>('a, t, ptr0.as_ptr(), it_len, idx);
                 //@ leak array_share::<T>('a, t, ptr0.as_ptr(), idx);
@@ -768,6 +842,13 @@ macro_rules! iterator {
                 //@ close slice_ptr_valid::<T>(ptr0.as_ptr(), it_len);
                 //@ open slice_ptr_valid::<T>(ptr0.as_ptr(), it_len);
                 //@ ptr_range_split_limits::<T>(ptr0.as_ptr(), it_len, idx);
+                //@ let q = lifetime_token_trade(flft, 1, 'a);
+                //@ produce_type_interp::<T>();
+                //@ let r_ref = precreate_ref(ptr0.as_ptr() + idx);
+                //@ init_ref_share::<T>('a, t, r_ref);
+                //@ leak type_interp::<T>();
+                //@ open_frac_borrow('a, ref_initialized_(r_ref), q/2);
+                //@ open [?f_r]ref_initialized_::<T>(r_ref)();
                 // SAFETY: the caller must guarantee that `i` is in bounds of
                 // the underlying slice, so `i` cannot overflow an `isize`, and
                 // the returned references is guaranteed to refer to an element
@@ -778,7 +859,12 @@ macro_rules! iterator {
                 // that will access this subslice are called, so it is valid
                 // for the returned reference to be mutable in the case of
                 // `IterMut`
-                unsafe { & * self.ptr.as_ptr().add(idx) } //~ignore_ref_creation
+                let r = unsafe { & * self.ptr.as_ptr().add(idx) };
+                //@ close [f_r]ref_initialized_::<T>(r_ref)();
+                //@ close_frac_borrow(f_r, ref_initialized_(r_ref));
+                //@ lifetime_token_trade_back(q, 'a);
+                //@ frac_borrow_mono('a, flft, ref_initialized_(r_ref));
+                r
             }
 
             $($extra)*
@@ -789,7 +875,7 @@ macro_rules! iterator {
             #[inline]
             fn next_back(&mut self) -> Option<&'a T>
             //@ req thread_token(?t) &*& *self |-> ?self0 &*& Iter_own_len::<'a, T>(t, self0, ?len0);
-            //@ ens thread_token(t) &*& *self |-> ?self1 &*& if len0 == 0 { Iter_own_len::<'a, T>(t, self1, 0) &*& result == std::option::Option::None } else { Iter_own_len::<'a, T>(t, self1, len0 - 1) &*& result == std::option::Option::Some(?r) &*& [_](<T>.share('a, t, r)) };
+            //@ ens thread_token(t) &*& *self |-> ?self1 &*& if len0 == 0 { Iter_own_len::<'a, T>(t, self1, 0) &*& result == std::option::Option::None } else { Iter_own_len::<'a, T>(t, self1, len0 - 1) &*& result == std::option::Option::Some(?r) &*& [_](<T>.share('a, t, r)) &*& [_]frac_borrow('a, ref_initialized_(r)) };
             //@ on_unwind_ens false;
             /*@
             safety_proof {
@@ -821,18 +907,29 @@ macro_rules! iterator {
                 // is safe since we check if the iterator is empty first.
                 unsafe {
                     //@ points_to_limits(&(*self).ptr);
+                    //@ if std::mem::size_of::<T>() > 0 { let _pr = precreate_ref(&(*self).ptr); init_ref_readonly(_pr, 1/2); }
                     if is_empty!(self) {
+                        //@ if std::mem::size_of::<T>() > 0 { assert ref_readonly_end_token(?_pr, &(*self).ptr, _); end_ref_readonly(_pr); }
                         //@ close slice::iter::Iter_ptr::<'a, T>(self, _);
                         //@ close Iter_own_len::<'a, T>(t, self0, 0);
                         //@ close_points_to(self);
                         None
                     } else {
+                        //@ if std::mem::size_of::<T>() > 0 { assert ref_readonly_end_token(?_pr, &(*self).ptr, _); end_ref_readonly(_pr); }
+                        //@ assert lifetime_token(?flft);
                         //@ close slice::iter::Iter_ptr::<'a, T>(self, _);
                         let r = self.next_back_unchecked/*@::<'a, T, 'a>@*/();
                         //@ close_points_to(self);
                         //@ assert *self |-> ?self1;
                         //@ close Iter_own_len::<'a, T>(t, self1, len0 - 1);
-                        Some(r) //~ignore_ref_creation
+                        //@ let q = lifetime_token_trade(flft, 1, 'a);
+                        //@ open_frac_borrow('a, ref_initialized_(r), q/2);
+                        //@ open [?f_r]ref_initialized_::<T>(r)();
+                        let res = Some(&*r);
+                        //@ close [f_r]ref_initialized_::<T>(r)();
+                        //@ close_frac_borrow(f_r, ref_initialized_(r));
+                        //@ lifetime_token_trade_back(q, 'a);
+                        res
                     }
                 }
             }
@@ -867,15 +964,23 @@ macro_rules! iterator {
                     return None;
                 }
                 // SAFETY: We are in bounds. `pre_dec_end` does the right thing even for ZSTs.
+                //@ assert lifetime_token(?flft);
                 unsafe {
                     self.pre_dec_end/*@::<'a, T, 'a>@*/(n);
                     let r = self.next_back_unchecked/*@::<'a, T, 'a>@*/();
                     //@ close_points_to(self);
                     //@ assert *self |-> ?self1;
                     //@ close_Iter_own_with_len::<'a, T>(t, self1, it_len - n - 1);
+                    //@ let q = lifetime_token_trade(flft, 1, 'a);
+                    //@ open_frac_borrow('a, ref_initialized_(r), q/2);
+                    //@ open [?f_r]ref_initialized_::<T>(r)();
                     //@ close_ref_own::<'a, T>(r);
                     //@ close <std::option::Option<&'a T>>.own(t, std::option::Option::Some(r));
-                    Some(r) //~ignore_ref_creation
+                    let res = Some(&*r);
+                    //@ close [f_r]ref_initialized_::<T>(r)();
+                    //@ close_frac_borrow(f_r, ref_initialized_(r));
+                    //@ lifetime_token_trade_back(q, 'a);
+                    res
                 }
             }
 
@@ -969,7 +1074,7 @@ macro_rules! iterator {
                     //@ let q = lifetime_token_trade(flft, 1, 'a);
                     //@ array_fbc_1_to_elem_fb::<T>('a, t, nn.as_ptr());
                     //@ lifetime_token_trade_back(q, 'a);
-                    nn.as_mut() //~ignore_ref_creation
+                    nn.as_mut()
                 }
             }
 
@@ -1105,7 +1210,9 @@ macro_rules! iterator {
                 //@ open_frac_borrow(k, IterMut_shared::<'_0, T>(self, s), q);
                 //@ open [?f]IterMut_shared::<'_0, T>(self, s)();
                 //@ points_to_limits(&(*self).ptr);
+                //@ if std::mem::size_of::<T>() > 0 { let _pr = precreate_ref(&(*self).ptr); init_ref_readonly(_pr, 1/2); }
                 let r = is_empty!(self);
+                //@ if std::mem::size_of::<T>() > 0 { assert ref_readonly_end_token(?_pr, &(*self).ptr, _); end_ref_readonly(_pr); }
                 //@ close [f]slice::iter::IterMut_ptr::<'_0, T>(self, _);
                 //@ close [f]IterMut_shared::<'_0, T>(self, s)();
                 //@ close_frac_borrow(f, IterMut_shared::<'_0, T>(self, s));
@@ -1192,7 +1299,7 @@ macro_rules! iterator {
                     // SAFETY: Now that we know it wasn't empty and we've moved past
                     // the first one (to avoid giving a duplicate `&mut` next time),
                     // we can give out a reference to it.
-                    Some({ptr}.as_mut()) //~ignore_ref_creation
+                    Some({ptr}.as_mut())
                 }
             }
 
@@ -1303,10 +1410,10 @@ macro_rules! iterator {
                     //@ assert *self |-> ?self1;
                     //@ open mut_arr::<'a, T>(t, self1.ptr.as_ptr(), it_len - n - 1);
                     //@ close_IterMut_own_with_len::<'a, T>(t, self1, it_len - n - 1);
-                    let r = nn.as_mut(); //~ignore_ref_creation
+                    let r = nn.as_mut();
                     //@ close_ref_mut_own::<'a, T>(t, r);
                     //@ close <std::option::Option<&'a mut T>>.own(t, std::option::Option::Some(r));
-                    Some(r) //~ignore_ref_creation
+                    Some(r)
                 }
             }
 
@@ -1418,7 +1525,7 @@ macro_rules! iterator {
                     // the slice allocation
                     //@ close_ref_mut_own::<'a, T>(t, self0.ptr.as_ptr() + i);
                     //@ std::close_tuple_2_own::<B, &'a mut T>(t, std_tuple_2_::<B, &'a mut T> { 0: acc, 1: self0.ptr.as_ptr() + i });
-                    acc = f(acc, unsafe { &mut *self.ptr.add(i).as_ptr() }); //~ignore_ref_creation
+                    acc = f(acc, unsafe { &mut *self.ptr.add(i).as_ptr() });
                     // SAFETY: `i` can't overflow since it'll only reach usize::MAX if the
                     // slice had that length, in which case we'll break out of the loop
                     // after the increment
@@ -1454,7 +1561,7 @@ macro_rules! iterator {
                         Some(x) => {
                             //@ close_ref_mut_own::<'a, T>(t, x);
                             //@ std::verifast::close_tuple_1_own::<&'a mut T>(t, std_tuple_1_::<&'a mut T> { 0: x });
-                            f(x); //~ignore_ref_creation
+                            f(x);
                             //@ open_tuple_0_own(t);
                         }
                         _ => break,
@@ -1563,7 +1670,7 @@ macro_rules! iterator {
                         Some(x) => {
                             //@ close_ref_mut_own::<'a, T>(t, x);
                             //@ std::verifast::close_tuple_1_own::<&'a mut T>(t, std_tuple_1_::<&'a mut T> { 0: x });
-                            let cond = predicate(x); //~ignore_ref_creation
+                            let cond = predicate(x);
                             //@ open bool_own(t, cond);
                             if cond {
                                 // SAFETY: we are guaranteed to be in bounds by the loop invariant:
@@ -1623,7 +1730,7 @@ macro_rules! iterator {
                             i -= 1;
                             //@ close_ref_mut_own::<'a, T>(t, x);
                             //@ std::verifast::close_tuple_1_own::<&'a mut T>(t, std_tuple_1_::<&'a mut T> { 0: x });
-                            let cond = predicate(x); //~ignore_ref_creation
+                            let cond = predicate(x);
                             //@ open bool_own(t, cond);
                             if cond {
                                 // SAFETY: `i` must be lower than `n` since it starts at `n`
@@ -1649,7 +1756,7 @@ macro_rules! iterator {
                 //@ close slice_ptr_valid::<T>(ptr0.as_ptr(), it_len);
                 //@ open slice_ptr_valid::<T>(ptr0.as_ptr(), it_len);
                 //@ ptr_range_split_limits::<T>(ptr0.as_ptr(), it_len, idx);
-                unsafe { &mut * self.ptr.as_ptr().add(idx) } //~ignore_ref_creation
+                unsafe { &mut * self.ptr.as_ptr().add(idx) }
             }
 
             $($extra)*
@@ -1688,12 +1795,15 @@ macro_rules! iterator {
                 //@ if std::mem::size_of::<T>() > 0 { iter_valid_offset_from::<T>(self0.ptr, self0.end_or_len, len0); }
                 unsafe {
                     //@ points_to_limits(&(*self).ptr);
+                    //@ if std::mem::size_of::<T>() > 0 { let _pr = precreate_ref(&(*self).ptr); init_ref_readonly(_pr, 1/2); }
                     if is_empty!(self) {
+                        //@ if std::mem::size_of::<T>() > 0 { assert ref_readonly_end_token(?_pr, &(*self).ptr, _); end_ref_readonly(_pr); }
                         //@ close slice::iter::IterMut_ptr::<'a, T>(self, _);
                         //@ close IterMut_own_len::<'a, T>(t, self0, 0);
                         //@ close_points_to(self);
                         None
                     } else {
+                        //@ if std::mem::size_of::<T>() > 0 { assert ref_readonly_end_token(?_pr, &(*self).ptr, _); end_ref_readonly(_pr); }
                         //@ close slice::iter::IterMut_ptr::<'a, T>(self, _);
                         //@ close mut_arr::<'a, T>(t, self0.ptr.as_ptr(), len0);
                         let r = self.next_back_unchecked/*@::<'a, T, 'a>@*/();
@@ -1701,7 +1811,7 @@ macro_rules! iterator {
                         //@ close_points_to(self);
                         //@ assert *self |-> ?self1;
                         //@ close IterMut_own_len::<'a, T>(t, self1, len0 - 1);
-                        Some(r) //~ignore_ref_creation
+                        Some(r)
                     }
                 }
             }
@@ -1751,7 +1861,7 @@ macro_rules! iterator {
                     //@ close_IterMut_own_with_len::<'a, T>(t, self1, it_len - n - 1);
                     //@ close_ref_mut_own::<'a, T>(t, r);
                     //@ close <std::option::Option<&'a mut T>>.own(t, std::option::Option::Some(r));
-                    Some(r) //~ignore_ref_creation
+                    Some(r)
                 }
             }
 
@@ -1846,8 +1956,16 @@ macro_rules! forward_iterator {
             //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
                 //@ open slice::iter::SplitN_share::<'a, T, P>()(k, t, self);
+                //@ produce_type_interp::<slice::iter::GenericSplitN<slice::iter::Split<'a, T, P>>>();
+                //@ let inner_ref = precreate_ref(&(*self).inner);
+                //@ init_ref_share::<slice::iter::GenericSplitN<slice::iter::Split<'a, T, P>>>(k, t, inner_ref);
+                //@ leak type_interp::<slice::iter::GenericSplitN<slice::iter::Split<'a, T, P>>>();
+                //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
+                //@ open [?f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::Split<'a, T, P>>>(inner_ref)();
                 //@ let_lft 'k = k;
-                let r = self.inner.size_hint/*@::<&'a [T], slice::iter::Split<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a [T], slice::iter::Split<'a, T, P>, 'k>@*/();
+                //@ close [f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::Split<'a, T, P>>>(inner_ref)();
+                //@ close_frac_borrow(f_in, ref_initialized_(inner_ref));
                 //@ close slice::iter::SplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
                 //@ leak slice::iter::SplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
                 r
@@ -1889,8 +2007,16 @@ macro_rules! forward_iterator {
             //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
                 //@ open slice::iter::RSplitN_share::<'a, T, P>()(k, t, self);
+                //@ produce_type_interp::<slice::iter::GenericSplitN<slice::iter::RSplit<'a, T, P>>>();
+                //@ let inner_ref = precreate_ref(&(*self).inner);
+                //@ init_ref_share::<slice::iter::GenericSplitN<slice::iter::RSplit<'a, T, P>>>(k, t, inner_ref);
+                //@ leak type_interp::<slice::iter::GenericSplitN<slice::iter::RSplit<'a, T, P>>>();
+                //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
+                //@ open [?f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::RSplit<'a, T, P>>>(inner_ref)();
                 //@ let_lft 'k = k;
-                let r = self.inner.size_hint/*@::<&'a [T], slice::iter::RSplit<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a [T], slice::iter::RSplit<'a, T, P>, 'k>@*/();
+                //@ close [f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::RSplit<'a, T, P>>>(inner_ref)();
+                //@ close_frac_borrow(f_in, ref_initialized_(inner_ref));
                 //@ close slice::iter::RSplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
                 //@ leak slice::iter::RSplitN_size_hint_post::<'a, T, P>()(k, t, self, r);
                 r
@@ -1932,8 +2058,16 @@ macro_rules! forward_iterator {
             //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
                 //@ open slice::iter::SplitNMut_share::<'a, T, P>()(k, t, self);
+                //@ produce_type_interp::<slice::iter::GenericSplitN<slice::iter::SplitMut<'a, T, P>>>();
+                //@ let inner_ref = precreate_ref(&(*self).inner);
+                //@ init_ref_share::<slice::iter::GenericSplitN<slice::iter::SplitMut<'a, T, P>>>(k, t, inner_ref);
+                //@ leak type_interp::<slice::iter::GenericSplitN<slice::iter::SplitMut<'a, T, P>>>();
+                //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
+                //@ open [?f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::SplitMut<'a, T, P>>>(inner_ref)();
                 //@ let_lft 'k = k;
-                let r = self.inner.size_hint/*@::<&'a mut [T], slice::iter::SplitMut<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a mut [T], slice::iter::SplitMut<'a, T, P>, 'k>@*/();
+                //@ close [f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::SplitMut<'a, T, P>>>(inner_ref)();
+                //@ close_frac_borrow(f_in, ref_initialized_(inner_ref));
                 //@ close slice::iter::SplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
                 //@ leak slice::iter::SplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
                 r
@@ -1975,8 +2109,16 @@ macro_rules! forward_iterator {
             //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
             {
                 //@ open slice::iter::RSplitNMut_share::<'a, T, P>()(k, t, self);
+                //@ produce_type_interp::<slice::iter::GenericSplitN<slice::iter::RSplitMut<'a, T, P>>>();
+                //@ let inner_ref = precreate_ref(&(*self).inner);
+                //@ init_ref_share::<slice::iter::GenericSplitN<slice::iter::RSplitMut<'a, T, P>>>(k, t, inner_ref);
+                //@ leak type_interp::<slice::iter::GenericSplitN<slice::iter::RSplitMut<'a, T, P>>>();
+                //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
+                //@ open [?f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::RSplitMut<'a, T, P>>>(inner_ref)();
                 //@ let_lft 'k = k;
-                let r = self.inner.size_hint/*@::<&'a mut [T], slice::iter::RSplitMut<'a, T, P>, 'k>@*/(); //~ignore_ref_creation
+                let r = self.inner.size_hint/*@::<&'a mut [T], slice::iter::RSplitMut<'a, T, P>, 'k>@*/();
+                //@ close [f_in]ref_initialized_::<slice::iter::GenericSplitN<slice::iter::RSplitMut<'a, T, P>>>(inner_ref)();
+                //@ close_frac_borrow(f_in, ref_initialized_(inner_ref));
                 //@ close slice::iter::RSplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
                 //@ leak slice::iter::RSplitNMut_size_hint_post::<'a, T, P>()(k, t, self, r);
                 r

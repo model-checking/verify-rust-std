@@ -1043,8 +1043,17 @@ impl<'a, T> Iter<'a, T> {
     //@ on_unwind_ens false;
     {
         //@ assert thread_token(t);
+        //@ produce_type_interp::<slice::iter::Iter<'a, T>>();
+        //@ let self_ref = precreate_ref(self);
+        //@ init_ref_share::<slice::iter::Iter<'a, T>>(k, t, self_ref);
+        //@ leak type_interp::<slice::iter::Iter<'a, T>>();
+        //@ open_frac_borrow(k, ref_initialized_(self_ref), q/2);
+        //@ open [?f_ri]ref_initialized_::<slice::iter::Iter<'a, T>>(self_ref)();
         //@ let_lft 'k = k;
-        self.make_slice/*@::<'a, T, 'k>@*/() //~ignore_ref_creation
+        let r = unsafe { &*(self as *const Self) }.make_slice/*@::<'a, T, 'k>@*/();
+        //@ close [f_ri]ref_initialized_::<slice::iter::Iter<'a, T>>(self_ref)();
+        //@ close_frac_borrow(f_ri, ref_initialized_(self_ref));
+        r
     }
 }
 
@@ -1483,17 +1492,25 @@ impl<'a, T> IterMut<'a, T> {
     //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result));
     //@ on_unwind_ens false;
     {
-        //@ open slice::iter::IterMut_share::<'a, T>()(k, t, self);
+        //@ produce_type_interp::<slice::iter::IterMut<'a, T>>();
+        //@ let self_ref = precreate_ref(self);
+        //@ init_ref_share::<slice::iter::IterMut<'a, T>>(k, t, self_ref);
+        //@ leak type_interp::<slice::iter::IterMut<'a, T>>();
+        //@ open slice::iter::IterMut_share::<'a, T>()(k, t, self_ref);
         //@ assert [_]exists::<slice::iter::IterMut<'a, T>>(?s);
         //@ assert [_]array_share::<T>(k, t, s.ptr.as_ptr(), ?it_len);
-        //@ open_frac_borrow(k, IterMut_shared::<'a, T>(self, s), q);
-        //@ open [?f]IterMut_shared::<'a, T>(self, s)();
+        //@ open_frac_borrow(k, IterMut_shared::<'a, T>(self_ref, s), q/2);
+        //@ open [?f]IterMut_shared::<'a, T>(self_ref, s)();
+        //@ open_frac_borrow(k, ref_initialized_(self_ref), q/2);
+        //@ open [?f_ri]ref_initialized_::<slice::iter::IterMut<'a, T>>(self_ref)();
         // SAFETY: `make_slice` returns `&'a [T]`, which this method immediately
         // shortens to `&'_ [T]` tied to `&self`, preventing aliasing `&mut` access.
         //@ let_lft 'k = k;
-        let r = unsafe { self.make_slice/*@::<'a, T, 'k>@*/() }; //~ignore_ref_creation
-        //@ close [f]IterMut_shared::<'a, T>(self, s)();
-        //@ close_frac_borrow(f, IterMut_shared::<'a, T>(self, s));
+        let r = unsafe { (&*(self as *const Self)).make_slice/*@::<'a, T, 'k>@*/() };
+        //@ close [f_ri]ref_initialized_::<slice::iter::IterMut<'a, T>>(self_ref)();
+        //@ close_frac_borrow(f_ri, ref_initialized_(self_ref));
+        //@ close [f]IterMut_shared::<'a, T>(self_ref, s)();
+        //@ close_frac_borrow(f, IterMut_shared::<'a, T>(self_ref, s));
         r
     }
 
@@ -1927,11 +1944,19 @@ where
             //@ open_points_to(closure_env);
             //@ std::verifast::open_tuple_1_own::<&'cl_lft mut P>(_t, cl0);
             //@ std::verifast::open_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
-            //@ open_full_borrow(q_cl/2, 'cl_lft, <P>.full_borrow_content(_t, cl0.0));
+            //@ open_full_borrow(q_cl/4, 'cl_lft, <P>.full_borrow_content(_t, cl0.0));
             //@ open_full_borrow_content::<P>(_t, cl0.0);
-            //@ close_ref_own::<'cl_lft, T>(x);
-            //@ std::verifast::close_tuple_1_own::<&'cl_lft T>(_t, std_tuple_1_::<&'cl_lft T> { 0: x });
-            let r = (self.pred)(x); //~ignore_ref_creation
+            //@ produce_type_interp::<T>();
+            //@ let x_ref = precreate_ref(x);
+            //@ init_ref_share::<T>('cl_lft, _t, x_ref);
+            //@ leak type_interp::<T>();
+            //@ open_frac_borrow('cl_lft, ref_initialized_(x_ref), q_cl/4);
+            //@ open [?f_x]ref_initialized_::<T>(x_ref)();
+            //@ close_ref_own::<'cl_lft, T>(x_ref);
+            //@ std::verifast::close_tuple_1_own::<&'cl_lft T>(_t, std_tuple_1_::<&'cl_lft T> { 0: x_ref });
+            let r = (self.pred)(unsafe { &*(x as *const T) });
+            //@ close [f_x]ref_initialized_::<T>(x_ref)();
+            //@ close_frac_borrow(f_x, ref_initialized_(x_ref));
             //@ close_full_borrow_content::<P>(_t, cl0.0);
             //@ close_full_borrow(<P>.full_borrow_content(_t, cl0.0));
             //@ close_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
@@ -2018,11 +2043,19 @@ where
             //@ open_points_to(closure_env);
             //@ std::verifast::open_tuple_1_own::<&'cl_lft mut P>(_t, cl0);
             //@ std::verifast::open_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
-            //@ open_full_borrow(q_cl/2, 'cl_lft, <P>.full_borrow_content(_t, cl0.0));
+            //@ open_full_borrow(q_cl/4, 'cl_lft, <P>.full_borrow_content(_t, cl0.0));
             //@ open_full_borrow_content::<P>(_t, cl0.0);
-            //@ close_ref_own::<'cl_lft, T>(x);
-            //@ std::verifast::close_tuple_1_own::<&'cl_lft T>(_t, std_tuple_1_::<&'cl_lft T> { 0: x });
-            let r = (self.pred)(x); //~ignore_ref_creation
+            //@ produce_type_interp::<T>();
+            //@ let x_ref = precreate_ref(x);
+            //@ init_ref_share::<T>('cl_lft, _t, x_ref);
+            //@ leak type_interp::<T>();
+            //@ open_frac_borrow('cl_lft, ref_initialized_(x_ref), q_cl/4);
+            //@ open [?f_x]ref_initialized_::<T>(x_ref)();
+            //@ close_ref_own::<'cl_lft, T>(x_ref);
+            //@ std::verifast::close_tuple_1_own::<&'cl_lft T>(_t, std_tuple_1_::<&'cl_lft T> { 0: x_ref });
+            let r = (self.pred)(unsafe { &*(x as *const T) });
+            //@ close [f_x]ref_initialized_::<T>(x_ref)();
+            //@ close_frac_borrow(f_x, ref_initialized_(x_ref));
             //@ close_full_borrow_content::<P>(_t, cl0.0);
             //@ close_full_borrow(<P>.full_borrow_content(_t, cl0.0));
             //@ close_ref_mut_own::<'cl_lft, P>(_t, cl0.0);
@@ -3328,18 +3361,33 @@ impl<T, I: SplitIter<Item = T>> Iterator for GenericSplitN<I> {
     {
         //@ open slice::iter::GenericSplitN_share::<I>()(k, t, self);
         //@ assert [_]exists::<usize>(?c);
+        //@ produce_type_interp::<I>();
+        //@ let iter_ref = precreate_ref(&(*self).iter);
+        //@ init_ref_share::<I>(k, t, iter_ref);
+        //@ leak type_interp::<I>();
+        //@ open_frac_borrow(k, ref_initialized_(iter_ref), q/2);
+        //@ open [?f_it]ref_initialized_::<I>(iter_ref)();
         //@ let_lft 'k = k;
-        let (lower, upper_opt) = self.iter.size_hint/*@::<I, 'k>@*/(); //~ignore_ref_creation
+        let (lower, upper_opt) = self.iter.size_hint/*@::<I, 'k>@*/();
+        //@ close [f_it]ref_initialized_::<I>(iter_ref)();
+        //@ close_frac_borrow(f_it, ref_initialized_(iter_ref));
         //@ std::open_tuple_2_own::<usize, std::option::Option<usize>>(t, std_tuple_2_::<usize, std::option::Option<usize>> { 0: lower, 1: upper_opt });
         //@ open usize_own(t, lower);
-        //@ open_frac_borrow(k, GenericSplitN_shared::<I>(self, c), q);
+        //@ open_frac_borrow(k, GenericSplitN_shared::<I>(self, c), q/2);
         //@ open [?f]GenericSplitN_shared::<I>(self, c)();
         //@ close usize_own(t, c);
-        //@ close_ref_own::<'k, slice::iter::GenericSplitN<I>>(self);
-        //@ std::verifast::close_tuple_1_own::<&'k slice::iter::GenericSplitN<I>>(t, std_tuple_1_::<&'k slice::iter::GenericSplitN<I>> { 0: self });
+        //@ produce_type_interp::<slice::iter::GenericSplitN<I>>();
+        //@ let self_ref_g = precreate_ref(self);
+        //@ init_ref_share::<slice::iter::GenericSplitN<I>>(k, t, self_ref_g);
+        //@ leak type_interp::<slice::iter::GenericSplitN<I>>();
+        //@ open_frac_borrow(k, ref_initialized_(self_ref_g), q/2);
+        //@ open [?f_sr]ref_initialized_::<slice::iter::GenericSplitN<I>>(self_ref_g)();
+        let self_ref = unsafe { &*(self as *const Self) };
+        //@ close_ref_own::<'k, slice::iter::GenericSplitN<I>>(self_ref_g);
+        //@ std::verifast::close_tuple_1_own::<&'k slice::iter::GenericSplitN<I>>(t, std_tuple_1_::<&'k slice::iter::GenericSplitN<I>> { 0: self_ref_g });
         let r = (
             cmp::min(self.count, lower),
-            Some(upper_opt.map_or/*@::<usize, usize, std_tuple_1_<&'k slice::iter::GenericSplitN<I>>>@*/(self.count, |upper| cmp::min({ //~ignore_ref_creation
+            Some(upper_opt.map_or/*@::<usize, usize, std_tuple_1_<&'k slice::iter::GenericSplitN<I>>>@*/(self.count, |upper| cmp::min({
                 //@ assert <std_tuple_1_<&'cl_lft slice::iter::GenericSplitN<I>>>.own(_t, ?cl_env);
                 //@ std::verifast::open_tuple_1_own::<&'cl_lft slice::iter::GenericSplitN<I>>(_t, cl_env);
                 //@ std::verifast::open_ref_own::<'cl_lft, slice::iter::GenericSplitN<I>>(_t, cl_env.0);
@@ -3348,13 +3396,15 @@ impl<T, I: SplitIter<Item = T>> Iterator for GenericSplitN<I> {
                 //@ assert [?q_cl]lifetime_token('cl_lft);
                 //@ open_frac_borrow('cl_lft, GenericSplitN_shared::<I>(cl_env.0, c_cl), q_cl);
                 //@ open [?f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();
-                self.count
+                self_ref.count
             }, {
                 //@ close [f_cl]GenericSplitN_shared::<I>(cl_env.0, c_cl)();
                 //@ close_frac_borrow(f_cl, GenericSplitN_shared::<I>(cl_env.0, c_cl));
                 upper
-            }))), //~ignore_ref_creation
+            }))),
         );
+        //@ close [f_sr]ref_initialized_::<slice::iter::GenericSplitN<I>>(self_ref_g)();
+        //@ close_frac_borrow(f_sr, ref_initialized_(self_ref_g));
         //@ close [f]GenericSplitN_shared::<I>(self, c)();
         //@ close_frac_borrow(f, GenericSplitN_shared::<I>(self, c));
         //@ close usize_own(t, r.0);
@@ -5106,7 +5156,7 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::ChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *head }; //~ignore_ref_creation
+            let r = unsafe { &mut *head };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -5190,7 +5240,7 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::ChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *chunk }; //~ignore_ref_creation
+            let r = unsafe { &mut *chunk };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -5315,7 +5365,7 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::ChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *tail }; //~ignore_ref_creation
+            let r = unsafe { &mut *tail };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -5351,7 +5401,10 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
         //@ leak slice::iter::ChunksMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::ChunksMut<'a, T>>(self_ref)();
+        //@ close iter::opt_ref_init::<slice::iter::ChunksMut<'a, T>>(self_ref, true, q_ri/2);
         let len = self.len();
+        //@ open iter::opt_ref_init::<slice::iter::ChunksMut<'a, T>>(self_ref, true, q_ri/2);
+        //@ open iter::opt_size_hint_post::<slice::iter::ChunksMut<'a, T>>(k_sh, t, self_ref, true, _);
         //@ close [q_ri]ref_initialized_::<slice::iter::ChunksMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
         //@ open slice::iter::ChunksMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
@@ -5398,7 +5451,7 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::ChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *nth_back }; //~ignore_ref_creation
+            let r = unsafe { &mut *nth_back };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -5948,8 +6001,8 @@ impl<'a, T> Iterator for ChunksExactMut<'a, T> {
         //@ array_fbc_to_slice_fb::<T>('a, t, v);
         //@ open slice_ptr_valid::<T>(base, v.len());
         // SAFETY: we have `&mut self`, so are allowed to temporarily materialize a mut slice
-        let opt = unsafe { &mut *self.v }.split_at_mut_checked(self.chunk_size); //~ignore_ref_creation
-        let self_v = &mut self.v; //~ignore_ref_creation
+        let opt = unsafe { &mut *self.v }.split_at_mut_checked(self.chunk_size);
+        let self_v = &mut self.v;
         match opt {
             Some(pair) => {
                 let (chunk, rest) = pair;
@@ -6147,7 +6200,7 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::ChunksExactMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *tail }; //~ignore_ref_creation
+            let r = unsafe { &mut *tail };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -6183,7 +6236,10 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
         //@ leak slice::iter::ChunksExactMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::ChunksExactMut<'a, T>>(self_ref)();
+        //@ close iter::opt_ref_init::<slice::iter::ChunksExactMut<'a, T>>(self_ref, true, q_ri/2);
         let len = self.len();
+        //@ open iter::opt_ref_init::<slice::iter::ChunksExactMut<'a, T>>(self_ref, true, q_ri/2);
+        //@ open iter::opt_size_hint_post::<slice::iter::ChunksExactMut<'a, T>>(k_sh, t, self_ref, true, _);
         //@ close [q_ri]ref_initialized_::<slice::iter::ChunksExactMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
         //@ open slice::iter::ChunksExactMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
@@ -6229,7 +6285,7 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::ChunksExactMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *nth_back }; //~ignore_ref_creation
+            let r = unsafe { &mut *nth_back };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -6433,7 +6489,7 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
         (*self).v |-> v &*&
         shared_slice_valid::<'a, T>(t, v) &*&
         [_](<[T; N]>.share('a, t, result)) &*&
-        (result as *T) == (v as *T) + idx;
+        ref_origin(result) == ref_origin(((v as *T) + idx) as *[T; N]);
     @*/
     //@ on_unwind_ens false;
     {
@@ -6444,11 +6500,20 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
         //@ close slice_ptr_valid::<T>(base, v.len());
         //@ subslice_array_share::<'a, T, N>(t, v, idx, (base + idx) as *[T; N]);
         //@ close shared_slice_valid::<'a, T>(t, v);
+        //@ produce_type_interp::<[T; N]>();
+        //@ let arr_ref = precreate_ref((base + idx) as *[T; N]);
+        //@ init_ref_share::<[T; N]>('a, t, arr_ref);
+        //@ leak type_interp::<[T; N]>();
+        //@ open_frac_borrow('a, ref_initialized_(arr_ref), q/2);
+        //@ open [?f_ar]ref_initialized_::<[T; N]>(arr_ref)();
         // SAFETY: since the caller guarantees that `idx` is in bounds,
         // which means that `idx` cannot overflow an `isize`, and the
         // "slice" created by `cast_array` is a subslice of `self.v`
         // thus is guaranteed to be valid for the lifetime `'a` of `self.v`.
-        unsafe { &*self.v.as_ptr().add(idx).cast_array() } //~ignore_ref_creation
+        let r = unsafe { &*self.v.as_ptr().add(idx).cast_array() };
+        //@ close [f_ar]ref_initialized_::<[T; N]>(arr_ref)();
+        //@ close_frac_borrow(f_ar, ref_initialized_(arr_ref));
+        r
     }
 }
 
@@ -7044,7 +7109,7 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *chunk }; //~ignore_ref_creation
+            let r = unsafe { &mut *chunk };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -7130,7 +7195,7 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *chunk }; //~ignore_ref_creation
+            let r = unsafe { &mut *chunk };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -7172,7 +7237,7 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
             let end = if rem == 0 { self.chunk_size } else { rem };
             //@ rem_chunksz_le_len(v.len(), cs);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *self.v.get_unchecked_mut(0..end) }; //~ignore_ref_creation
+            let r = unsafe { &mut *self.v.get_unchecked_mut(0..end) };
             //@ array_fbc_split::<T>('a, t, base, v.len(), end);
             //@ leak full_borrow('a, array_fbc::<T>(t, base + end, v.len() - end));
             //@ array_fbc_to_slice_fb::<T>('a, t, r);
@@ -7272,7 +7337,7 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *head }; //~ignore_ref_creation
+            let r = unsafe { &mut *head };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -7308,7 +7373,10 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
         //@ leak slice::iter::RChunksMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::RChunksMut<'a, T>>(self_ref)();
+        //@ close iter::opt_ref_init::<slice::iter::RChunksMut<'a, T>>(self_ref, true, q_ri/2);
         let len = self.len();
+        //@ open iter::opt_ref_init::<slice::iter::RChunksMut<'a, T>>(self_ref, true, q_ri/2);
+        //@ open iter::opt_size_hint_post::<slice::iter::RChunksMut<'a, T>>(k_sh, t, self_ref, true, _);
         //@ close [q_ri]ref_initialized_::<slice::iter::RChunksMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
         //@ open slice::iter::RChunksMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
@@ -7354,7 +7422,7 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *nth_back }; //~ignore_ref_creation
+            let r = unsafe { &mut *nth_back };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -7930,7 +7998,7 @@ impl<'a, T> Iterator for RChunksExactMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksExactMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *tail }; //~ignore_ref_creation
+            let r = unsafe { &mut *tail };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -8105,7 +8173,7 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksExactMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *head }; //~ignore_ref_creation
+            let r = unsafe { &mut *head };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)
@@ -8141,7 +8209,10 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
         //@ leak slice::iter::RChunksExactMut_share::<'a, T>()(k_sh, t, self_ref);
         //@ let q_ri = open_frac_borrow(k_sr, ref_initialized_(self_ref), 1/2);
         //@ open [q_ri]ref_initialized_::<slice::iter::RChunksExactMut<'a, T>>(self_ref)();
+        //@ close iter::opt_ref_init::<slice::iter::RChunksExactMut<'a, T>>(self_ref, true, q_ri/2);
         let len = self.len();
+        //@ open iter::opt_ref_init::<slice::iter::RChunksExactMut<'a, T>>(self_ref, true, q_ri/2);
+        //@ open iter::opt_size_hint_post::<slice::iter::RChunksExactMut<'a, T>>(k_sh, t, self_ref, true, _);
         //@ close [q_ri]ref_initialized_::<slice::iter::RChunksExactMut<'a, T>>(self_ref)();
         //@ close_frac_borrow(q_ri, ref_initialized_(self_ref));
         //@ open slice::iter::RChunksExactMut_size_hint_post::<'a, T>()(k_sh, t, self_ref, _);
@@ -8191,7 +8262,7 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
             //@ assert *self |-> ?self1;
             //@ close <slice::iter::RChunksExactMut<'a, T>>.own(t, self1);
             // SAFETY: Nothing else points to or will point to the contents of this slice.
-            let r = unsafe { &mut *nth_back }; //~ignore_ref_creation
+            let r = unsafe { &mut *nth_back };
             //@ std::slice::close_slice_ref_mut_own::<'a, T>(t, r);
             //@ close <std::option::Option<&'a mut [T]>>.own(t, std::option::Option::Some(r));
             Some(r)

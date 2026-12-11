@@ -25,3 +25,6 @@ popd
 pushd core/slice/iter.rs
   patch_proof
 popd
+pushd core/slice/iter.rs-negative
+  patch_proof
+popd
