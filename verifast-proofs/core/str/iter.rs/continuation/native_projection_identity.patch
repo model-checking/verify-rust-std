@@ -1,0 +1,166 @@
+diff --git a/src/frontend/verifast0.ml b/src/frontend/verifast0.ml
+index fbf282d..06c7934 100644
+--- a/src/frontend/verifast0.ml
++++ b/src/frontend/verifast0.ml
+@@ -353,6 +353,7 @@ type _ vfparam =
+ | Vfparam_trusted_fns: string list vfparam (* In Rust, the paths of functions without an explicit spec that are not verified but can be called by their generated contracts. *)
+ | Vfparam_track_raw_ref_mut: bool vfparam (* In Rust, a `&mut` made through a raw pointer gets the permission, until it is ended (trial for G235). *)
+ | Vfparam_track_ref_mut: bool vfparam (* The same, and also for a `&mut` made from a `&mut` (second trial for G235). *)
++| Vfparam_native_projection_identity: bool vfparam (* Restricted Rust projection support: reject nominal type erasure. *)
+ 
+ let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0 a0 p ->
+   (* if Obj.magic p0 = Obj.magic p then Some (Obj.magic a0) else None *)
+@@ -380,6 +381,7 @@ let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0
+   | Vfparam_trusted_fns, Vfparam_trusted_fns -> Some a0
+   | Vfparam_track_raw_ref_mut, Vfparam_track_raw_ref_mut -> Some a0
+   | Vfparam_track_ref_mut, Vfparam_track_ref_mut -> Some a0
++  | Vfparam_native_projection_identity, Vfparam_native_projection_identity -> Some a0
+   | _ -> None
+ 
+ type _ vfparam_info =
+@@ -416,6 +418,7 @@ let vfparam_info_of: type a. a vfparam -> a vfparam_info = function
+ | Vfparam_trusted_fns -> string_list_param
+ | Vfparam_track_raw_ref_mut -> BoolParam
+ | Vfparam_track_ref_mut -> BoolParam
++| Vfparam_native_projection_identity -> BoolParam
+ 
+ let default_vfarg: type ta. ta vfparam -> ta = fun p ->
+   match vfparam_info_of p with
+@@ -453,6 +456,7 @@ let vfparams = [
+   "trust_fn", (Vfparam Vfparam_trusted_fns, "In Rust, with -skip_specless_fns: `-trust_fn path::of::function` (can be repeated) allows calls of this safe function, which has no explicit spec and is NOT VERIFIED, by the contract generated for its signature. That it satisfies this contract is trusted.");
+   "track_raw_ref_mut", (Vfparam Vfparam_track_raw_ref_mut, "In Rust, `&mut E`, where E is a single value (not a slice or str) reached through a raw pointer, needs the permission for E, which then belongs to the new reference until end_ref_mut. VeriFast calls end_ref_mut itself where a local variable that holds the reference and is only used in place goes out of scope. The same for `&mut *p`, where p is a raw pointer to a slice, but there the proof has to end the reference (end_slice_mut). A trial for G235: other ways to make a `&mut` are still not checked.");
+   "track_ref_mut", (Vfparam Vfparam_track_ref_mut, "In Rust: -track_raw_ref_mut, and the same for a single value reached through a `&mut`, unless that `&mut` has no other use. A second trial for G235: `&mut` of a local variable, a slice reached through a `&mut`, and raw pointers made from a `&mut` are still not checked.");
++  "native_projection_identity", (Vfparam Vfparam_native_projection_identity, "In Rust: enable necessary structural Send/Sync implications for opaque projected fields. Reject UnsafeCell/ManuallyDrop type erasure and const projection arguments; do not normalize away native nominal identity.");
+ ]
+ 
+ type vfbinding = Vfbinding: 'a vfparam * 'a -> vfbinding
+diff --git a/src/rust_frontend/rust_fe.ml b/src/rust_frontend/rust_fe.ml
+index 50043d2..1e5f11e 100644
+--- a/src/rust_frontend/rust_fe.ml
++++ b/src/rust_frontend/rust_fe.ml
+@@ -12,6 +12,7 @@ module type RUST_FE_ARGS = sig
+   val trusted_fns : string list
+   val track_raw_ref_mut : bool
+   val track_ref_mut : bool
++  val native_projection_identity : bool
+   val rocq_writer : Rocq_writer.rocq_writer
+ end
+ 
+@@ -244,7 +245,8 @@ module Make (Args : RUST_FE_ARGS) = struct
+       let arithmetic = if Args.wrapping_arithmetic then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort" else "" in
+       let trusted = match List.length (List.sort_uniq compare Args.trusted_fns) with 0 -> "" | n -> Printf.sprintf "; %d functions NOT VERIFIED (-trust_fn)" n in
+       (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s%s" targetTriple data_model_name arithmetic trusted);
+-      VfMirTr.translate_vf_mir extern_specs vf_mir_rd
++      (try VfMirTr.translate_vf_mir extern_specs vf_mir_rd with
++       | VfMirTr.NativeProjectionIdentityUnsupported (loc, message) -> Ast.static_error loc message None)
+     | Error einfo ->
+         let gen_emsg = "Rust frontend failed to generate VF MIR: " in
+         let desc =
+diff --git a/src/rust_frontend/rust_fe.mli b/src/rust_frontend/rust_fe.mli
+index df39eb2..e5ff234 100644
+--- a/src/rust_frontend/rust_fe.mli
++++ b/src/rust_frontend/rust_fe.mli
+@@ -13,6 +13,7 @@ module type RUST_FE_ARGS =
+     val trusted_fns : string list
+     val track_raw_ref_mut : bool
+   val track_ref_mut : bool
++  val native_projection_identity : bool
+     val rocq_writer : Rocq_writer.rocq_writer
+   end
+ module Make :
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index cff74f5..cc3160d 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -364,11 +364,16 @@ module type VF_MIR_TRANSLATOR_ARGS = sig
+   val trusted_fns : string list
+   val track_raw_ref_mut : bool
+   val track_ref_mut : bool
++  val native_projection_identity : bool
+   val rocq_writer : Rocq_writer.rocq_writer
+ end
+ 
+ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+   open Ocaml_aux
++  (* A hard profile rejection must not be swallowed by best-effort projection
++     equality registration, which catches Ast.StaticError for unsupported types. *)
++  exception NativeProjectionIdentityUnsupported of Ast.loc * string
++
+   module VfMirAnnotParser = Vf_mir_annot_parser.Make (Args)
+   module VfMirCapnpAlias = Vf_mir_capnp_alias
+   module VfMirRd = VfMirCapnpAlias.VfMirRd
+@@ -870,6 +875,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     | StructKind | UnionKind -> (
+         match def_path, substs_cpn with
+         | ("std::cell::UnsafeCell" | "std::mem::ManuallyDrop"), [ arg_cpn ] ->
++            if Args.native_projection_identity then
++              raise (NativeProjectionIdentityUnsupported
++                (loc, Printf.sprintf "-native_projection_identity rejects nominal type erasure of %s" def_path));
+             let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
+             Ok arg_ty
+         | _ ->
+@@ -1140,6 +1148,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+ 
+   and translate_alias_ty ({kind; def_id; args}: D.ty_kind_alias_ty) loc =
+     let open Ast in
++    if Args.native_projection_identity &&
++       List.exists (fun (arg : D.generic_arg) -> match arg.kind with Const _ -> true | _ -> false) args then
++      raise (NativeProjectionIdentityUnsupported
++        (loc, "-native_projection_identity rejects const arguments omitted by ProjectionTypeExpr"));
+     let self_ty, args =
+       match args with
+       | {kind=Type self_ty}::args -> self_ty, args
+@@ -8490,6 +8502,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                 ]
+             else []
+           in
++          (* In this opt-in profile no translated type may erase UnsafeCell or
++             ManuallyDrop, including inside concrete projection equalities and
++             generic arguments. Unresolved projections retain their opaque
++             native identity. For an ADT with no explicit auto-trait impl,
++             native structural Send/Sync therefore implies the corresponding
++             trait of each direct projected field. No converse is introduced.
++             The existing alias/UnsafeCell guards on full definitions below
++             remain unchanged. *)
++          let opaque_projection_fields =
++            if not Args.native_projection_identity then [] else
++            fds |> List.filter_map (fun fd ->
++              match fd.Mir.ty.Mir.vf_ty with
++              | Ast.ProjectionTypeExpr _ as ty -> Some ty
++              | _ -> None)
++          in
+           let send_lemmas =
+             let mk_send_lemma rhs =
+               let post =
+@@ -8546,7 +8573,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               in
+               let rhs_conjuncts =
+                 List.map (mk_send_tparam_expr def_loc) send_tparams @
+-                List.map (mk_sync_tparam_expr def_loc) sync_tparams
++                List.map (mk_sync_tparam_expr def_loc) sync_tparams @
++                (if send_impls = [] then List.map (mk_send_expr def_loc) opaque_projection_fields else [])
+               in
+               if rhs_conjuncts = [] then [] else
+               [mk_send_lemma (List.fold_left (fun e e1 -> Ast.Operation (def_loc, And, [e; e1])) (mk_send_expr def_loc structTypeExpr) rhs_conjuncts)]
+@@ -8599,7 +8627,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                   tparams
+               in
+               let rhs_conjuncts =
+-                List.map (mk_sync_tparam_expr def_loc) sync_tparams
++                List.map (mk_sync_tparam_expr def_loc) sync_tparams @
++                (if sync_impls = [] then List.map (mk_sync_expr def_loc) opaque_projection_fields else [])
+               in
+               if rhs_conjuncts = [] then [] else
+               [mk_sync_lemma (List.fold_left (fun e e1 -> Ast.Operation (def_loc, And, [e; e1])) (mk_sync_expr def_loc structTypeExpr) rhs_conjuncts)]
+diff --git a/src/verifast.ml b/src/verifast.ml
+index 529055b..171b3cd 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -4855,6 +4855,7 @@ Qed.
+             let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
+             let trusted_fns = Vfbindings.get Vfparam_trusted_fns vfbindings
+             let track_ref_mut = Vfbindings.get Vfparam_track_ref_mut vfbindings
++            let native_projection_identity = Vfbindings.get Vfparam_native_projection_identity vfbindings
+             let track_raw_ref_mut = track_ref_mut || Vfbindings.get Vfparam_track_raw_ref_mut vfbindings
+             let rocq_writer = rocq_writer
+           end

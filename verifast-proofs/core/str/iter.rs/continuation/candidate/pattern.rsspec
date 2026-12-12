@@ -1,0 +1,158 @@
+// Explicit correctness assumption for the source-aligned external Pattern module.
+mod pattern {
+
+    /*@
+
+    // IMPORTED PATTERN-MODULE CONTRACT. The official Challenge 22 allows
+    // safety and functional correctness assumptions for pattern.rs.
+    // This state is opaque and consumed as a unit: ordinary ownership and
+    // history cannot be detached and recombined for another incarnation.
+    pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
+
+    // Destructive cancellation. There is intentionally no inverse formation law.
+    lem Searcher_state_cancel<'a, S>(t: thread_id_t, s: S, h: *str, hb: list<u8>, front: usize, back: usize);
+        req Searcher_state::<'a, S>(t, s, h, hb, front, back);
+        ens <S>.own(t, s);
+
+    // Preserve the module refinement only under the actual native Send fact.
+    lem Searcher_state_send<'a, S>(t0: thread_id_t, t1: thread_id_t, s: S, h: *str, hb: list<u8>, front: usize, back: usize);
+        req type_interp::<S>() &*& is_Send(typeid(S)) == true &*& Searcher_state::<'a, S>(t0, s, h, hb, front, back);
+        ens type_interp::<S>() &*& Searcher_state::<'a, S>(t1, s, h, hb, front, back);
+
+    // A shared observation includes the ordinary Rust type share. The observation
+    // only records immutable Searcher::haystack identity, never freezes S's bits.
+    pred Searcher_observation<'a, S>(k: lifetime_t, t: thread_id_t, p: *S; h: *str, hb: list<u8>);
+    // The full borrow owns the real native slot and real interpreter. Its
+    // restoration obligation recovers the actual final S after shared use.
+    pred_ctor Searcher_refined_slot<'a, S>(t: thread_id_t, p: *S, h: *str, hb: list<u8>, front: usize, back: usize)() =
+        type_interp::<S>() &*& *p |-> ?s &*& Searcher_state::<'a, S>(t, s, h, hb, front, back);
+
+    // IMPORTED module law, not a proved ghost body.
+    lem Searcher_share_refinement<'a, S>(k: lifetime_t, t: thread_id_t, p: *S, h: *str, hb: list<u8>, front: usize, back: usize);
+        req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, Searcher_refined_slot::<'a, S>(t, p, h, hb, front, back));
+        ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_](<S>.share(k, t, p)) &*& [_]Searcher_observation::<'a, S>(k, t, ref_origin(p), h, hb);
+
+    lem Searcher_shared_mono<'a, S>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, p: *S);
+        req lifetime_inclusion(k1, k) == true &*& [_](<S>.share(k, t, p)) &*& [_]Searcher_observation::<'a, S>(k, t, ref_origin(p), ?h, ?hb);
+        ens [_](<S>.share(k1, t, p)) &*& [_]Searcher_observation::<'a, S>(k1, t, ref_origin(p), h, hb);
+
+    lem Searcher_shared_sync<'a, S>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, p: *S);
+        req is_Sync(typeid(S)) == true &*& [_](<S>.share(k, t0, p)) &*& [_]Searcher_observation::<'a, S>(k, t0, ref_origin(p), ?h, ?hb);
+        ens [_](<S>.share(k, t1, p)) &*& [_]Searcher_observation::<'a, S>(k, t1, ref_origin(p), h, hb);
+
+    // Scoped native reference initialization supplied by the correct Pattern
+    // module. Requires a genuine initialization permission and live module view.
+    // No interpreter, initialized reference, or memory is made from equality.
+    lem Searcher_shared_init_ref<'a, S>(k: lifetime_t, t: thread_id_t, p: *S);
+        req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [?q]lifetime_token(k) &*& [_](<S>.share(k, t, x)) &*& [_]Searcher_observation::<'a, S>(k, t, ref_origin(x), ?h, ?hb);
+        ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_](<S>.share(k, t, p)) &*& [_]Searcher_observation::<'a, S>(k, t, ref_origin(p), h, hb) &*& [_]frac_borrow(k, ref_initialized_(p));
+
+    pred Searcher_access<'a, 'b, S>(shared: bool, t: thread_id_t, p: *S, h: *str, hb: list<u8>, front: usize, back: usize, qborrow: real) =
+        if shared { [qborrow]lifetime_token('b) &*& [_]frac_borrow('b, ref_initialized_(p)) &*& [_](<S>.share('b, t, p)) &*& [_]Searcher_observation::<'a, S>('b, t, ref_origin(p), h, hb) }
+               else { Searcher_ref::<'a, S>(t, p, h, hb, front, back) };
+
+    // `p` is a shared reference to a searcher in that state. Abstract, because the searcher may have an UnsafeCell, so that `haystack`
+    // can change its value: then nobody else may read or write it as long as `p` is in use, and only `haystack` may use `p`.
+    pred Searcher_ref<'a, S>(t: thread_id_t, p: *S, haystack: *str, hb: list<u8>, front: usize, back: usize);
+    pred Searcher_ref_end_token<'a, S>(p: *S, x: *S);
+
+    // As init_ref_readonly, whose `*p |-> _` also says that `p` is within limits.
+    lem init_ref_Searcher<'a, S>(p: *S);
+        nonghost_callers_only
+        req ref_init_perm(p, ?x) &*& *x |-> ?s &*& Searcher_state::<'a, S>(?t, s, ?haystack, ?hb, ?front, ?back);
+        ens ref_initialized(p) &*& pointer_within_limits(p) == true &*& Searcher_ref::<'a, S>(t, p, haystack, hb, front, back) &*& Searcher_ref_end_token::<'a, S>(p, x);
+
+    // The searcher's value need not be what it was.
+    lem end_ref_Searcher<'a, S>(p: *S);
+        nonghost_callers_only
+        req ref_initialized(p) &*& Searcher_ref::<'a, S>(?t, p, ?haystack, ?hb, ?front, ?back) &*& Searcher_ref_end_token::<'a, S>(p, ?x);
+        ens *x |-> ?s &*& Searcher_state::<'a, S>(t, s, haystack, hb, front, back);
+
+    // True only if `S: DoubleEndedSearcher` and keeps that trait's conditions: then `next()` and `next_back()` "can not walk past
+    // each other". The docs say this of `next` and `next_back`; that it also holds for `next_match` and `next_match_back` is our reading.
+    // It is a safe marker trait, so an impl need not keep the conditions, and VeriFast does not check them.
+    fix is_double_ended(searcher_typeid: *_) -> bool;
+
+    @*/
+
+    trait Pattern {
+
+        type Searcher<'a>;
+
+        // "The returned searcher must search the provided `haystack`. In particular, Searcher::haystack() must return
+        // the same string slice passed to this method." Nothing has been matched yet. This is the unsafe Pattern contract in the explicitly compiled PR832 module.
+        // Implementations of that external module are assumed correct, including same-haystack construction.
+        fn into_searcher<'a>(self: Self, haystack: &'a str) -> <Self as ch22_pattern::pattern::Pattern<'a>>::Searcher;
+        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(haystack as *u8, haystack.len(), hb)) &*& is_valid_utf8(hb) == true;
+        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_state::<'a, <Self as ch22_pattern::pattern::Pattern<'a>>::Searcher>(t, result, haystack, hb, 0, haystack.len());
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+
+    }
+
+    trait Searcher<'a> {
+
+        // "Getter for the underlying string to be searched in. Will always return the same &str." Only on the thread that owns
+        // the searcher, and as long as the string is there: an impl may count its calls in an Rc<Cell<u32>> or in a Cell of its own,
+        // and it may read the string.
+        fn haystack<'b>(self: &'b Self) -> &'a str;
+        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& exists::<bool>(?shared) &*& Searcher_access::<'a, 'b, Self>(shared, t, self, ?haystack, ?hb, ?front, ?back, ?qb);
+        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& (if shared { [qb]lifetime_token('b) &*& [_]frac_borrow('b, ref_initialized_(self)) &*& [_](<Self>.share('b, t, self)) &*& [_]Searcher_observation::<'a, Self>('b, t, ref_origin(self), haystack, hb) } else { Searcher_ref::<'a, Self>(t, self, haystack, hb, front, back) }) &*& result == haystack;
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& (if shared { [qb]lifetime_token('b) &*& [_]frac_borrow('b, ref_initialized_(self)) &*& [_](<Self>.share('b, t, self)) &*& [_]Searcher_observation::<'a, Self>('b, t, ref_origin(self), haystack, hb) } else { Searcher_ref::<'a, Self>(t, self, haystack, hb, front, back) });
+
+        // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
+        // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
+        // previously consumed portions of the haystack." Backward matches count as consumed only for a
+        // double-ended searcher. So otherwise `back` must still be the end: there was no backward match, or only empty ones at the end.
+        fn next_match<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
+        /*@
+        req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
+            back == haystack.len() || is_double_ended(typeid(Self));
+        @*/
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
+            match result {
+                Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
+                Option::Some(r) =>
+                    Searcher_state::<'a, Self>(t, s1, haystack, hb, r.1, back) &*&
+                    front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
+                    is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
+            };
+        @*/
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s_unwind &*& Searcher_state::<'a, Self>(t, s_unwind, haystack, hb, front, back);
+
+    }
+
+    trait ReverseSearcher<'a> {
+
+        // As `Searcher::next_match`, from the back.
+        fn next_match_back<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
+        /*@
+        req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
+            front == 0 || is_double_ended(typeid(Self));
+        @*/
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
+            match result {
+                Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
+                Option::Some(r) =>
+                    Searcher_state::<'a, Self>(t, s1, haystack, hb, front, r.0) &*&
+                    front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
+                    is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
+            };
+        @*/
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s_unwind &*& Searcher_state::<'a, Self>(t, s_unwind, haystack, hb, front, back);
+
+    }
+    /*@
+    // EXPLICIT EXTRA MODULE LAW. Native compiler evidence of the marker bound
+    // is checked by the separate source shim; this semantic implication is imported.
+    // Only the assumed-correct module's live opaque state admits this law.
+    // A bare safe marker bound without that instance refinement does not suffice.
+    pred DoubleEnded_contract<'a, S>() = is_double_ended(typeid(S)) == true;
+    @*/
+    fn require_double_ended_contract<'a, S>();
+    //@ req thread_token(?t) &*& Searcher_state::<'a, S>(t, ?s, ?h, ?hb, ?front, ?back);
+    //@ ens thread_token(t) &*& Searcher_state::<'a, S>(t, s, h, hb, front, back) &*& DoubleEnded_contract::<'a, S>();
+    //@ on_unwind_ens false;
+
+}

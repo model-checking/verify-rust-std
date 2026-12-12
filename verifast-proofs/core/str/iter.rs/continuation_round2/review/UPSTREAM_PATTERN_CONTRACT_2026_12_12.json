@@ -1,0 +1,220 @@
+{
+  "schema_version": 2,
+  "status": "PINNED_AND_CURRENT_CONTRACT_MAPPED_WITH_EXPLICIT_GAPS",
+  "observed_date": "2026-12-12",
+  "pinned_target": {
+    "commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+    "pattern_rs_sha256": "f398ddcfc9e1f30afe5c94ece213cc475a2fffa989f84968869f8f84fc234586",
+    "note": "The pinned pattern.rs already declares unsafe Pattern and guarantees same-haystack construction. Current documentation corroborates rather than postdates this target.",
+    "unsafe_pattern_line": 113,
+    "same_haystack_guarantee_lines": [
+      120,
+      125
+    ],
+    "double_ended_documented_lines": [
+      398,
+      419
+    ]
+  },
+  "current_upstream_sources": [
+    {
+      "id": "U1",
+      "url": "https://doc.rust-lang.org/nightly/std/str/pattern/trait.Pattern.html",
+      "object": "unsafe trait Pattern and into_searcher guarantees",
+      "observed_fact": "Pattern is unsafe; implementers must uphold into_searcher guarantees; the returned Searcher must search the provided haystack and haystack() must return the same string slice.",
+      "quote_under_25_words": "Searcher::haystack() must return the same string slice passed to this method."
+    },
+    {
+      "id": "U2",
+      "url": "https://doc.rust-lang.org/nightly/core/str/pattern/trait.Searcher.html",
+      "object": "unsafe trait Searcher",
+      "observed_fact": "haystack() is stable; forward SearchStep ranges are adjacent, non-overlapping, cover the haystack and lie on UTF-8 boundaries.",
+      "quote_under_25_words": "Will always return the same &str."
+    },
+    {
+      "id": "U3",
+      "url": "https://doc.rust-lang.org/stable/core/str/pattern/trait.ReverseSearcher.html",
+      "object": "unsafe trait ReverseSearcher",
+      "observed_fact": "Reverse SearchStep ranges are adjacent, non-overlapping, cover the haystack and lie on UTF-8 boundaries."
+    },
+    {
+      "id": "U4",
+      "url": "https://doc.rust-lang.org/nightly/core/str/pattern/trait.DoubleEndedSearcher.html",
+      "object": "DoubleEndedSearcher behavioral contract",
+      "observed_fact": "The marker documents reverse-order agreement and non-crossing for next()/next_back(); optimized next_match()/next_match_back() are not named explicitly."
+    },
+    {
+      "id": "U5",
+      "url": "https://github.com/model-checking/verify-rust-std/issues/753",
+      "object": "Verify Rust Std issue 753",
+      "observed_fact": "Verify Rust Std issue #753 records the Rust safety-contract change; that change is already present in the pinned target."
+    },
+    {
+      "id": "C22",
+      "url": "https://model-checking.github.io/verify-rust-std/challenges/0022-str-iter.html",
+      "object": "Challenge 22 assumption boundary",
+      "observed_fact": "The challenge permits assuming safety and functional correctness of pattern.rs while requiring the str::iter targets for arbitrary string lengths."
+    },
+    {
+      "id": "U6",
+      "url": "https://github.com/rust-lang/rust/issues/164904",
+      "object": "Searcher contract gap used by str::split",
+      "observed_fact": "Rust issue #164904 discusses Searcher contract preconditions relied on by safe str::split and references rust-lang/rust#165681."
+    },
+    {
+      "id": "U7",
+      "url": "https://github.com/rust-lang/rust/issues/158265",
+      "object": "safe custom Pattern cross-haystack unsoundness",
+      "observed_fact": "Rust issue #158265 reports a formerly safe custom Pattern cross-haystack contract gap; #165681 makes custom Pattern implementation unsafe. The issue status is not proof of this submission."
+    }
+  ],
+  "classification_vocabulary": {
+    "current_unsafe_trait_contract": "Safety/guarantee text present in the pinned target and corroborated by current upstream documentation.",
+    "documented_behavioral_contract": "Documented functional behavior needed by consumers; not a body proof in this package.",
+    "proof_lifecycle_resource_law": "A law of the VeriFast module/ownership interpretation; not directly entailed by Pattern prose.",
+    "challenge_permitted_module_contract": "A functional interface imported under Challenge 22's pattern.rs assumption.",
+    "cross_tool_certificate": "An admitted wrapper tied to a separate recorded model-checker certificate."
+  },
+  "mapped_items": {
+    "Searcher_state_cancel": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [],
+      "review_consequence": "Must be accepted as a sound cancellation law for the selected module predicate; current Pattern docs do not prove it."
+    },
+    "Searcher_state_send": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [],
+      "review_consequence": "Depends on native Send and the proof's linear package; not a Pattern behavioral guarantee."
+    },
+    "Searcher_share_refinement": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "The same-haystack observation is explicit in the pinned target; the borrow-to-share construction remains a proof-model law."
+    },
+    "Searcher_shared_mono": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Lifetime restriction is a reference/resource law, while the observation content is supported by current upstream guarantees."
+    },
+    "Searcher_shared_sync": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Requires native Sync plus preservation of the observation; it is not directly stated by Pattern."
+    },
+    "Searcher_shared_init_ref": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Reference initialization/relocation is a proof-model law; exact haystack identity is documented in the pinned target."
+    },
+    "require_double_ended_contract": {
+      "classification": "documented_behavioral_contract",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U4"
+      ],
+      "review_consequence": "The marker explicitly constrains direct next()/next_back() history; the proof also needs joint non-crossing for optimized next_match()/next_match_back(), which is an imported interpretation requiring source or trait-level justification."
+    },
+    "Pattern::into_searcher": {
+      "classification": "current_unsafe_trait_contract",
+      "direct_upstream_entailment": true,
+      "source_ids": [
+        "U1",
+        "U5",
+        "U6",
+        "U7",
+        "C22"
+      ],
+      "review_consequence": "The pinned source already makes same-haystack construction an unsafe-trait obligation; the proof still imports the module contract under the challenge's pattern.rs allowance."
+    },
+    "Searcher::haystack": {
+      "classification": "current_unsafe_trait_contract",
+      "direct_upstream_entailment": true,
+      "source_ids": [
+        "U1",
+        "U2",
+        "U5",
+        "U6",
+        "U7"
+      ],
+      "review_consequence": "Stable exact haystack identity is directly documented and is also present in the pinned target."
+    },
+    "Searcher::next_match": {
+      "classification": "challenge_permitted_module_contract",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U2",
+        "C22"
+      ],
+      "review_consequence": "Individual range, UTF-8-boundary and directional-order facts are documented; the full imported joint front/back history after mixed calls is not directly established by those method docs."
+    },
+    "ReverseSearcher::next_match_back": {
+      "classification": "challenge_permitted_module_contract",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U3",
+        "C22"
+      ],
+      "review_consequence": "Individual range, UTF-8-boundary and directional-order facts are documented; the full imported joint front/back history after mixed calls is not directly established by those method docs."
+    },
+    "init_ref_Searcher": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Exclusive-reference formation is a proof-model operation."
+    },
+    "end_ref_Searcher": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Exclusive-reference recovery is a proof-model operation."
+    },
+    "Searcher_observation_rebind": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Only transports the pointer-keyed haystack observation between already-live same-origin aliases at the nonghost remainder site. Native sharing and initialized borrowing are established separately; this semantic rebind remains imported."
+    }
+  },
+  "net_review_delta": {
+    "corroborated_at_pinned_target": [
+      "The pinned Pattern trait is unsafe and its into_searcher contract requires the supplied haystack.",
+      "The pinned Searcher and ReverseSearcher docs state individual range and UTF-8-boundary guarantees.",
+      "The pinned DoubleEndedSearcher docs constrain direct next()/next_back() non-crossing; current docs corroborate this."
+    ],
+    "still_requires_justification": [
+      "Six imported VeriFast lifecycle/resource laws and exclusive-reference laws.",
+      "The optimized mixed-direction joint-window interpretation used by L7.",
+      "The repaired native-projection tool and source-refinement boundary.",
+      "The fixed32 cross-tool wrapper bridge and repository PR CI.",
+      "The imported same-origin Searcher observation rebind at the nonghost remainder path, separate from native initialized-reference sharing."
+    ]
+  },
+  "core_imported_law_count": 8
+}

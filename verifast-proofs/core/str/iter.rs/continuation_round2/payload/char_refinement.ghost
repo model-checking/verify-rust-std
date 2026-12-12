@@ -1,0 +1,144 @@
+/*@
+// Concrete instance refinement. The envelope is justified by the actual
+// native cursors; it is not a detachable token of historical claims.
+pred Char_refined_state<'a>(t: thread_id_t, s: CharSearcher<'a>, h: *str,
+        hb: list<u8>, front: usize, back: usize) =
+    [_]str_bytes('a, h, hb) &*& s.haystack == h &*&
+    char_searcher_ok(s, hb) == true &*&
+    front <= s.finger &*& s.finger_back <= back &*& back <= length(hb) &*&
+    is_char_boundary(hb, front) == true &*& is_char_boundary(hb, back) == true;
+
+pred_ctor Char_refined_slot<'a>(t: thread_id_t, p: *CharSearcher<'a>, h: *str,
+        hb: list<u8>, front: usize, back: usize)() =
+    type_interp::<CharSearcher<'a>>() &*& *p |-> ?s &*&
+    Char_refined_state::<'a>(t, s, h, hb, front, back);
+
+// This constructive view is indexed by the real reference, not merely its
+// origin. The exact known native value is retained by a readonly borrow.
+pred Char_refined_view<'a>(k: lifetime_t, t: thread_id_t, p: *CharSearcher<'a>,
+        h: *str, hb: list<u8>) =
+    [_]exists::<CharSearcher<'a>>(?s) &*&
+    [_]frac_borrow(k, mk_points_to(p, s)) &*&
+    [_]str_bytes('a, h, hb) &*& s.haystack == h;
+
+lem Char_refined_cancel<'a>(t: thread_id_t, s: CharSearcher<'a>, h: *str,
+        hb: list<u8>, front: usize, back: usize)
+    req Char_refined_state::<'a>(t, s, h, hb, front, back);
+    ens CharSearcher_own::<'a>(t, s);
+{
+    open Char_refined_state::<'a>(t, s, h, hb, front, back);
+    close CharSearcher_own::<'a>(t, s);
+}
+
+// For this concrete native representation, the physical cursors themselves
+// justify capture. This is not a generic ownership-to-history rule.
+lem Char_refined_capture<'a>(t: thread_id_t, s: CharSearcher<'a>)
+    req CharSearcher_own::<'a>(t, s);
+    ens Char_refined_state::<'a>(t, s, s.haystack, ?hb, s.finger, s.finger_back);
+{
+    open CharSearcher_own::<'a>(t, s);
+    assert [_]str_bytes('a, s.haystack, ?hb);
+    close Char_refined_state::<'a>(t, s, s.haystack, hb, s.finger, s.finger_back);
+}
+
+lem Char_refined_send<'a>(t0: thread_id_t, t1: thread_id_t, s: CharSearcher<'a>,
+        h: *str, hb: list<u8>, front: usize, back: usize)
+    req type_interp::<CharSearcher<'a>>() &*& is_Send(typeid(CharSearcher<'a>)) == true &*&
+        Char_refined_state::<'a>(t0, s, h, hb, front, back);
+    ens type_interp::<CharSearcher<'a>>() &*& Char_refined_state::<'a>(t1, s, h, hb, front, back);
+{
+    open Char_refined_state::<'a>(t0, s, h, hb, front, back);
+    close Char_refined_state::<'a>(t1, s, h, hb, front, back);
+}
+
+lem Char_refined_share<'a>(k: lifetime_t, t: thread_id_t, p: *CharSearcher<'a>,
+        h: *str, hb: list<u8>, front: usize, back: usize)
+    req atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*&
+        full_borrow(k, Char_refined_slot::<'a>(t, p, h, hb, front, back));
+    ens atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*&
+        [_]CharSearcher_share::<'a>(k, t, p) &*& [_]Char_refined_view::<'a>(k, t, p, h, hb);
+{
+    open_full_borrow_strong_m_(k, Char_refined_slot::<'a>(t, p, h, hb, front, back));
+    open Char_refined_slot::<'a>(t, p, h, hb, front, back)();
+    assert *p |-> ?s;
+    open Char_refined_state::<'a>(t, s, h, hb, front, back);
+    close Char_refined_state::<'a>(t, s, h, hb, front, back);
+    close mk_points_to::<CharSearcher<'a>>(p, s)();
+    {
+        pred Ctx() = type_interp::<CharSearcher<'a>>() &*& Char_refined_state::<'a>(t, s, h, hb, front, back);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(p, s), Char_refined_slot::<'a>(t, p, h, hb, front, back))() {
+            open Ctx();
+            open mk_points_to::<CharSearcher<'a>>(p, s)();
+            close Char_refined_slot::<'a>(t, p, h, hb, front, back)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(p, s));
+    close exists::<CharSearcher<'a>>(s);
+    leak exists::<CharSearcher<'a>>(s);
+    close CharSearcher_share::<'a>(k, t, p);
+    leak CharSearcher_share::<'a>(k, t, p);
+    close Char_refined_view::<'a>(k, t, p, h, hb);
+    leak Char_refined_view::<'a>(k, t, p, h, hb);
+}
+
+lem Char_refined_view_mono<'a>(k: lifetime_t, k1: lifetime_t, t: thread_id_t,
+        p: *CharSearcher<'a>, h: *str, hb: list<u8>)
+    req lifetime_inclusion(k1, k) == true &*& [_]CharSearcher_share::<'a>(k, t, p) &*&
+        [_]Char_refined_view::<'a>(k, t, p, h, hb);
+    ens [_]CharSearcher_share::<'a>(k1, t, p) &*& [_]Char_refined_view::<'a>(k1, t, p, h, hb);
+{
+    open Char_refined_view::<'a>(k, t, p, h, hb);
+    assert [_]exists::<CharSearcher<'a>>(?s);
+    frac_borrow_mono(k, k1, mk_points_to(p, s));
+    CharSearcher_share_mono::<'a>(k, k1, t, p);
+    close Char_refined_view::<'a>(k1, t, p, h, hb);
+    leak Char_refined_view::<'a>(k1, t, p, h, hb);
+}
+
+lem Char_refined_view_sync<'a>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t,
+        p: *CharSearcher<'a>, h: *str, hb: list<u8>)
+    req is_Sync(typeid(CharSearcher<'a>)) == true &*& [_]CharSearcher_share::<'a>(k, t0, p) &*&
+        [_]Char_refined_view::<'a>(k, t0, p, h, hb);
+    ens [_]CharSearcher_share::<'a>(k, t1, p) &*& [_]Char_refined_view::<'a>(k, t1, p, h, hb);
+{
+    open Char_refined_view::<'a>(k, t0, p, h, hb);
+    CharSearcher_sync::<'a>(k, t0, t1, p);
+    close Char_refined_view::<'a>(k, t1, p, h, hb);
+    leak Char_refined_view::<'a>(k, t1, p, h, hb);
+}
+
+lem Char_refined_init_ref<'a>(k: lifetime_t, t: thread_id_t, p: *CharSearcher<'a>,
+        h: *str, hb: list<u8>)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [?q]lifetime_token(k) &*&
+        [_]CharSearcher_share::<'a>(k, t, x) &*& [_]Char_refined_view::<'a>(k, t, x, h, hb);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*&
+        [_]CharSearcher_share::<'a>(k, t, p) &*& [_]Char_refined_view::<'a>(k, t, p, h, hb) &*&
+        [_]frac_borrow(k, ref_initialized_(p));
+{
+    open Char_refined_view::<'a>(k, t, x, h, hb);
+    assert [_]exists::<CharSearcher<'a>>(?s);
+    open_frac_borrow_for_init_ref_lemma(mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharSearcher<'a>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharSearcher<'a>>(p, s)();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s);
+        close Ctx();
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<CharSearcher<'a>>(Ctx, fr, mk_points_to(p, s), p, mk_points_to(x, s))() {
+            open Ctx();
+            open [fr/2]mk_points_to::<CharSearcher<'a>>(p, s)();
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharSearcher<'a>>(x, s)();
+        } {
+            close_frac_borrow_for_init_ref_lemma::<CharSearcher<'a>>();
+        }
+    }
+    close CharSearcher_share::<'a>(k, t, p);
+    leak CharSearcher_share::<'a>(k, t, p);
+    close Char_refined_view::<'a>(k, t, p, h, hb);
+    leak Char_refined_view::<'a>(k, t, p, h, hb);
+}
+@*/
