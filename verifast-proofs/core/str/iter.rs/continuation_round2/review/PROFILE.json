@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "name": "CH22_R3_PRIMARY_REVIEW_HARDENING",
+  "files": {
+    "../PROFILE.json": "2405868a0351521e4759fefa505ecdf80a39f072ccf75bf5625f15d5780955b3",
+    "../verify_round2.py": "b53472cc99c712fe33a25fad3371f93cfae7350213e496a9a536c949f9dbc883",
+    "../payload/PINS.json": "dd1d698fd899b4a1a6ac9fae05d1d17f945abea8c91e7107b0da52c921dc4dd0",
+    "../payload/reproduce.py": "f597851c4b4848f33e3ea5f8a52eeac3660793ee7f2eccdc552d50629fbfe063",
+    "../payload/generic_direct/pattern.rsspec": "cc144e29220eb25a376b5efd292f939b88ceaf8e1b7c25d8d346955c7efe915a",
+    "../payload/generic_direct/main/verified/str/iter.rs": "d3de963a0c17f7f05e4166f2b8bf567ad1f31029e574031f69f82b870d8d8193",
+    "../payload/generic_direct/main/verified/str/validations.rs": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
+    "../../continuation/PROFILE.json": "b008f57e2bd7ade04a44b32da2af497420cabe19918c7339bea071e889b3303f",
+    "../../continuation/verify.py": "0d95a00e7d4c01ef82bd3398dda545a244e6e0f008a8c04b7a40201c2aa122d6",
+    "../../../../../../.github/workflows/verifast-challenge-22-continuation-round2.yml": "f011d34dc1119dfa7b68e531daff5d67c70319cad8dcf7f3f737ba58873fea2c",
+    "ASSUMPTION_LEDGER.json": "b4199b132cde7f6153a1b44d39edda52bbb379aebc7b724ceb30abce8d1d6211",
+    "TARGET_COVERAGE.csv": "19b429c1e83bd257bb4e4b1fd3a6346024747541e7b4c2bb7a03716f38f3833b"
+  },
+  "expected_lifecycle_calls": {
+    "Searcher_state_cancel": 3,
+    "Searcher_state_send": 9,
+    "Searcher_share_refinement": 3,
+    "Searcher_shared_mono": 1,
+    "Searcher_shared_sync": 1,
+    "Searcher_shared_init_ref": 2
+  },
+  "expected_lifecycle_lines": {
+    "Searcher_state_cancel": [
+      5188,
+      5212,
+      5236
+    ],
+    "Searcher_state_send": [
+      5197,
+      5221,
+      5245,
+      5269,
+      5293,
+      5317,
+      5341,
+      5365,
+      5389
+    ],
+    "Searcher_share_refinement": [
+      5511,
+      5687,
+      5802
+    ],
+    "Searcher_shared_mono": [
+      5478
+    ],
+    "Searcher_shared_sync": [
+      5495
+    ],
+    "Searcher_shared_init_ref": [
+      2795,
+      5578
+    ]
+  },
+  "expected_double_ended_calls": 6,
+  "expected_double_ended_lines": [
+    1990,
+    2067,
+    2345,
+    2406,
+    2684,
+    2745
+  ],
+  "expected_exclusive_reference_calls": {
+    "init_ref_Searcher": 9,
+    "end_ref_Searcher": 18
+  },
+  "expected_explicit_assume_correct": [
+    {
+      "path": "../payload/generic_direct/main/verified/str/iter.rs",
+      "lines": [
+        853
+      ]
+    },
+    {
+      "path": "../payload/generic_direct/main/verified/str/validations.rs",
+      "lines": [
+        50,
+        109,
+        172
+      ]
+    }
+  ],
+  "prohibited_primary_tokens": [
+    "#assume false",
+    "native_multichar_field_variance",
+    "full_native_field_profile",
+    "native_share_field_variance"
+  ],
+  "primary_scan_roots": [
+    "../payload/generic_direct",
+    "../payload/reproduce.py",
+    "../verify_round2.py",
+    "../../continuation/candidate",
+    "../../continuation/clients",
+    "../../continuation/verify.py",
+    "../../continuation/build_tools.py",
+    "../../../../../../.github/workflows/verifast-challenge-22-continuation-round2.yml"
+  ],
+  "target_count": 16,
+  "target_verified_functions": [
+    "str::iter::<str::iter::Chars<'a> as core::iter::Iterator>::next",
+    "str::iter::<str::iter::Chars<'a> as core::iter::Iterator>::advance_by",
+    "str::iter::<str::iter::Chars<'a> as core::iter::DoubleEndedIterator>::next_back",
+    "str::iter::Chars::<'a>::as_str",
+    "str::iter::SplitInternal::<'a, P>::get_end",
+    "str::iter::SplitInternal::<'a, P>::next",
+    "str::iter::SplitInternal::<'a, P>::next_inclusive",
+    "str::iter::SplitInternal::<'a, P>::next_back",
+    "str::iter::SplitInternal::<'a, P>::next_back_inclusive",
+    "str::iter::SplitInternal::<'a, P>::remainder",
+    "str::iter::MatchIndicesInternal::<'a, P>::next",
+    "str::iter::MatchIndicesInternal::<'a, P>::next_back",
+    "str::iter::MatchesInternal::<'a, P>::next",
+    "str::iter::MatchesInternal::<'a, P>::next_back",
+    "str::iter::SplitAsciiWhitespace::<'a>::remainder",
+    "str::iter::<str::iter::Bytes<'_> as core::iter::Iterator>::__iterator_get_unchecked"
+  ],
+  "expected_counts": {
+    "main": 2404,
+    "generic_with_clients": 2511
+  },
+  "expected_profile_flags": {
+    "seven_imported_Pattern_laws_remain": true,
+    "native_fieldwise_profile_included": false
+  },
+  "self_files": {
+    "review_gate.py": "2ff27194d537abb398cd44f03ad67fb712ddf8760b94317865fc3afddcafa26d",
+    "review_controls.py": "1684c0c64aa0401ff7cd1cad1fa1f1e05313210946d98aefceaed76c80650c8a",
+    "ASSUMPTION_LEDGER.md": "926ec5470945a9b7f42b3b6844ca58108e729676b35297b258a5e8a685475ad6",
+    "PRIMARY_CLAIM.md": "b9fb306810f9697d34710be4b0b517667b6fc84f170c0bdab427883734ae49da",
+    "SUBMISSION_CHECKLIST.md": "90460588dee9005a1ed26607e9279509b79192ace6899c988fc73058f1e78266",
+    "DRAFT_PULL_REQUEST.md": "8fab7261c5bbbd30e0b25d9b8d1e5c0112bf5a73872a6574253b789c2e54d116"
+  },
+  "required_pattern_contract_fragments": [
+    "fn into_searcher<'a>(self: Self, haystack: &'a str)",
+    "fn haystack<'b>(self: &'b Self) -> &'a str;",
+    "fn next_match<'b>(self: &'b mut Self)",
+    "fn next_match_back<'b>(self: &'b mut Self)"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "base_builder_sha256": "6e39e244e0d80283dc90bafe9929753c2f4857357cf1d5600908ea5bcf730cbc",
+  "base_patch_sha256": "4d23e900914d5d75d3958c15d51dcf28c916fb1581c0aa958126bb2c91458565",
+  "base_release_commit": "f76012fb518703b1d98e243ac4f487f16877cfcb",
+  "base_patched_tree": "8236d9cabd0430ce7883958f1b3b435208147d2d",
+  "repaired_commit": "204888d5463c80879101abc26e5f24655cd991f9",
+  "projection_patch_sha256": "5fb1c91608c8cc14cfb0991bac35cad01e522f108f76f00b7a3b4a5d9fc5bd0e",
+  "projection_tree": "9fa567161bcd3fd85da088e38b33bec03c31fcb8",
+  "runtime": {
+    "rust/prelude_core_core.rsspec": "d9c6a848b46bfc432d16074fd0535f712c546570b65405153d45de9c33e1838c",
+    "rust/ghost_cells.rsspec": "fef7475f2ad6d79e1904b23a234d3aa8b3befc7300bc15231d93fd6b53a52227",
+    "rust/listex.rsspec": "7e4bb22a0207b97d76e47c2e4bafecbd4e1770299c0721fe61e3b9cbd3e2fd36",
+    "rust/prelude_core.rsspec": "35e5ac0c2006724605fda4850c0137408ef147ab84618330086743cb37b3101f",
+    "rust/ptr_rels.rsspec": "506fdb20e30f49565face1e2d40a636afa92760e0c7c621dddcf940cc30972cf",
+    "rust/aliasing.rsspec": "1f047f0abdd8f638b1f2e5074b1bdaab750a679858a696582011ceae28525f66",
+    "rust/mask.rsspec": "ff0d295ffcc268df404605a2d3be944e53447d8774d83cb0f8bf8c9ea5adbf8f",
+    "rust/counting.rsspec": "67c22244b47af891ffe5c21641fb26ea55fd0cf38381e60f9e723a5e0c714258",
+    "rust/prelude.rsspec": "dc9f3e50dee66b387390b165707ff80fc2ae2e0dc3dea7cb9b222609454c4e27",
+    "rust/nat.rsspec": "c26a8e7ec30843c60d7915cde0ab7d2cf9408eaa9c9c4916b0c463b7aac894ec",
+    "rust/list.rsspec": "27f6020a56262544ca8fabd636999c7cfae551be578769d7be9e7ceb1c70d97e",
+    "rust/rust_belt/general.rsspec": "d390b0b2e56e6fe6ea9dfa89b723d38c149ccd46f61d209482a43688edd0b31f",
+    "rust/rust_belt/lem_aux.rsspec": "1f4762aa18f139a8dfa70d4612ccb6c443ad19450cb7c715c06a6ef2e88bfb31",
+    "rust/rust_belt/lifetime_logic.rsspec": "cce30bf85d3e81bd084d632626143d39df5092facefe92f706a54db64556ec7f",
+    "rust/rust_belt/points_to_at_lifetime.rsspec": "87a65d44336c87754eb778b67a79747a56617871598aed341008634901487b17",
+    "rust/rust_belt/aliasing.rsspec": "0e1d8cc59e823afe83c6be5088d41de7ad7fd6ec844204e6a06ec715f9bf128e",
+    "rust/std/lib.rsspec": "98a67f8077a110133af1d14326269659a4888012c659bd0fdd799f349575110f"
+  },
+  "kani_commit": "87c87010eda7797d7fa14033ca68bcbe17184a63",
+  "kani_charon_commit": "e21fb23e3c936e3a8bcfc13c63d076bd539e4601",
+  "cbmc_url": "https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-22.04-cbmc-6.11.0-Linux.deb",
+  "cbmc_sha256": "de9fa1cc4cf51c493e708a1c7608b192ad4956717b684d9c4501e22fd22d88a0"
+}

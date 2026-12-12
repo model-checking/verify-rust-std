@@ -1,0 +1,17 @@
+book_target,implementation,pinned_native_target,verified_function,main_on,main_off,mapping_note
+next,Chars,next,str::iter::<str::iter::Chars<'a> as core::iter::Iterator>::next,PASS,PASS,
+advance_by,Chars,advance_by,str::iter::<str::iter::Chars<'a> as core::iter::Iterator>::advance_by,PASS,PASS,
+next_back,Chars,next_back,str::iter::<str::iter::Chars<'a> as core::iter::DoubleEndedIterator>::next_back,PASS,PASS,
+as_str,Chars,as_str,str::iter::Chars::<'a>::as_str,PASS,PASS,
+get_end,SplitInternal,get_end,"str::iter::SplitInternal::<'a, P>::get_end",PASS,PASS,
+next,SplitInternal,next,"str::iter::SplitInternal::<'a, P>::next",PASS,PASS,
+next_inclusive,SplitInternal,next_inclusive,"str::iter::SplitInternal::<'a, P>::next_inclusive",PASS,PASS,
+next_match_back,SplitInternal,next_back,"str::iter::SplitInternal::<'a, P>::next_back",PASS,PASS,Book label differs. Pinned SplitInternal::next_back calls matcher.next_match_back and is the checked reverse-split body.
+next_back_inclusive,SplitInternal,next_back_inclusive,"str::iter::SplitInternal::<'a, P>::next_back_inclusive",PASS,PASS,
+remainder,SplitInternal,remainder,"str::iter::SplitInternal::<'a, P>::remainder",PASS,PASS,
+next,MatchIndicesInternal,next,"str::iter::MatchIndicesInternal::<'a, P>::next",PASS,PASS,
+next_back,MatchIndicesInternal,next_back,"str::iter::MatchIndicesInternal::<'a, P>::next_back",PASS,PASS,
+next,MatchesInternal,next,"str::iter::MatchesInternal::<'a, P>::next",PASS,PASS,
+next_back,MatchesInternal,next_back,"str::iter::MatchesInternal::<'a, P>::next_back",PASS,PASS,
+remainder,SplitAsciiWhitespace,remainder,str::iter::SplitAsciiWhitespace::<'a>::remainder,PASS,PASS,
+__iterator_get_unchecked,Bytes,__iterator_get_unchecked,str::iter::<str::iter::Bytes<'_> as core::iter::Iterator>::__iterator_get_unchecked,PASS,PASS,

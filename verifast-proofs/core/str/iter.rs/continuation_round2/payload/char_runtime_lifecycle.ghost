@@ -1,0 +1,109 @@
+/*@
+// Mask-preserving application of the already checked sharing view shift.
+lem Char_refined_share_runtime<'a>(k: lifetime_t, t: thread_id_t, p: *CharSearcher<'a>,
+        h: *str, hb: list<u8>, front: usize, back: usize)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& full_borrow(k, Char_refined_slot::<'a>(t, p, h, hb, front, back));
+    ens [q]lifetime_token(k) &*& [_]CharSearcher_share::<'a>(k, t, p) &*& [_]Char_refined_view::<'a>(k, t, p, h, hb);
+{
+    {
+    pred Pre() = [q]lifetime_token(k) &*& full_borrow(k, Char_refined_slot::<'a>(t, p, h, hb, front, back));
+    pred Post() = [q]lifetime_token(k) &*& [_]CharSearcher_share::<'a>(k, t, p) &*& [_]Char_refined_view::<'a>(k, t, p, h, hb);
+    close Pre();
+    produce_lem_ptr_chunk atomic_block(Pre, Post)() {
+        open Pre();
+        Char_refined_share::<'a>(k, t, p, h, hb, front, back);
+        close Post();
+    } {
+        perform_atomically();
+    }
+    open Post();
+    }
+}
+
+// The runtime form constructs the same initialized native alias using the
+// standard strong fractional-borrow rule. No atomic mask is fabricated.
+lem Char_refined_init_ref_runtime<'a>(k: lifetime_t, t: thread_id_t, p: *CharSearcher<'a>,
+        h: *str, hb: list<u8>)
+    nonghost_callers_only
+    req ref_init_perm(p, ?x) &*& [?q]lifetime_token(k) &*&
+        [_]CharSearcher_share::<'a>(k, t, x) &*& [_]Char_refined_view::<'a>(k, t, x, h, hb);
+    ens [q]lifetime_token(k) &*& [_]CharSearcher_share::<'a>(k, t, p) &*&
+        [_]Char_refined_view::<'a>(k, t, p, h, hb) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open Char_refined_view::<'a>(k, t, x, h, hb);
+    assert [_]exists::<CharSearcher<'a>>(?s);
+    open_frac_borrow_strong_(k, mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharSearcher<'a>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharSearcher<'a>>(p, s)();
+    close [fr/2]ref_initialized_::<CharSearcher<'a>>(p)();
+    close [fr/2]sep_(mk_points_to(p, s), ref_initialized_(p))();
+    close scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p)))();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s) &*& [1-fr/2]ref_initialized(p);
+        close Ctx();
+        produce_lem_ptr_chunk restore_frac_borrow(Ctx, scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p))), fr, mk_points_to(x, s))() {
+            open Ctx();
+            open scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p)))();
+            open [fr/2]sep_(mk_points_to(p, s), ref_initialized_(p))();
+            open [fr/2]ref_initialized_::<CharSearcher<'a>>(p)();
+            open [fr/2]mk_points_to::<CharSearcher<'a>>(p, s)();
+            merge_fractions ref_initialized::<CharSearcher<'a>>(p);
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharSearcher<'a>>(x, s)();
+        } {
+            close_frac_borrow_strong_();
+        }
+    }
+    full_borrow_into_frac(k, scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p))));
+    frac_borrow_implies_scaled(k, fr/2, sep_(mk_points_to(p, s), ref_initialized_(p)));
+    frac_borrow_split(k, mk_points_to(p, s), ref_initialized_(p));
+    close CharSearcher_share::<'a>(k, t, p);
+    leak CharSearcher_share::<'a>(k, t, p);
+    close Char_refined_view::<'a>(k, t, p, h, hb);
+    leak Char_refined_view::<'a>(k, t, p, h, hb);
+}
+
+// The same construction works for any mask containing the lifetime namespace.
+lem Char_refined_init_ref_m<'a>(k: lifetime_t, t: thread_id_t, p: *CharSearcher<'a>,
+        h: *str, hb: list<u8>)
+    req atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& ref_init_perm(p, ?x) &*& [?q]lifetime_token(k) &*&
+        [_]CharSearcher_share::<'a>(k, t, x) &*& [_]Char_refined_view::<'a>(k, t, x, h, hb);
+    ens atomic_mask(mask) &*& [q]lifetime_token(k) &*& [_]CharSearcher_share::<'a>(k, t, p) &*&
+        [_]Char_refined_view::<'a>(k, t, p, h, hb) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open Char_refined_view::<'a>(k, t, x, h, hb);
+    assert [_]exists::<CharSearcher<'a>>(?s);
+    open_frac_borrow_strong__m(k, mk_points_to(x, s), q);
+    open [?fr]mk_points_to::<CharSearcher<'a>>(x, s)();
+    init_ref_readonly(p, 1/2);
+    close [fr/2]mk_points_to::<CharSearcher<'a>>(p, s)();
+    close [fr/2]ref_initialized_::<CharSearcher<'a>>(p)();
+    close [fr/2]sep_(mk_points_to(p, s), ref_initialized_(p))();
+    close scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p)))();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, fr/2) &*& [fr/2](*x |-> s) &*& [1-fr/2]ref_initialized(p);
+        close Ctx();
+        produce_lem_ptr_chunk restore_frac_borrow(Ctx, scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p))), fr, mk_points_to(x, s))() {
+            open Ctx();
+            open scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p)))();
+            open [fr/2]sep_(mk_points_to(p, s), ref_initialized_(p))();
+            open [fr/2]ref_initialized_::<CharSearcher<'a>>(p)();
+            open [fr/2]mk_points_to::<CharSearcher<'a>>(p, s)();
+            merge_fractions ref_initialized::<CharSearcher<'a>>(p);
+            end_ref_readonly(p);
+            close [fr]mk_points_to::<CharSearcher<'a>>(x, s)();
+        } {
+            close_frac_borrow_strong__m();
+        }
+    }
+    full_borrow_into_frac_m(k, scaledp(fr/2, sep_(mk_points_to(p, s), ref_initialized_(p))));
+    frac_borrow_implies_scaled(k, fr/2, sep_(mk_points_to(p, s), ref_initialized_(p)));
+    frac_borrow_split(k, mk_points_to(p, s), ref_initialized_(p));
+    close CharSearcher_share::<'a>(k, t, p);
+    leak CharSearcher_share::<'a>(k, t, p);
+    close Char_refined_view::<'a>(k, t, p, h, hb);
+    leak Char_refined_view::<'a>(k, t, p, h, hb);
+}
+@*/

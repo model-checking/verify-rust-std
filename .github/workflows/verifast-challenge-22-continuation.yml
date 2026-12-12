@@ -1,0 +1,53 @@
+name: Challenge 22 continuation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'library/core/src/str/iter.rs'
+      - 'library/core/src/str/pattern.rs'
+      - 'verifast-proofs/core/str/iter.rs/**'
+      - '.github/workflows/verifast-challenge-22-continuation.yml'
+  push:
+    paths:
+      - 'library/core/src/str/iter.rs'
+      - 'library/core/src/str/pattern.rs'
+      - 'verifast-proofs/core/str/iter.rs/**'
+      - '.github/workflows/verifast-challenge-22-continuation.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/core/str/iter.rs/continuation
+
+jobs:
+  continuation:
+    name: Native bodies, callers, fresh kernel and refinement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bind proof to repository sources
+        run: python3 verify.py --source-only
+      - name: Build pinned tools
+        run: python3 build_tools.py --output "$RUNNER_TEMP/ch22-tools"
+      - name: Verify the continuation
+        run: python3 verify.py --tools "$RUNNER_TEMP/ch22-tools" --output "$RUNNER_TEMP/ch22-results"
+      - name: Preserve build and proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: challenge-22-continuation-evidence
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/ch22-tools/*.json
+            ${{ runner.temp }}/ch22-tools/*.log
+            ${{ runner.temp }}/ch22-results
