@@ -1,0 +1,2897 @@
+// === cursor.rsspec ===
+// A Rust cursor value contains only a pointer and a height. Access permissions
+// are kept in the borrow-specific predicates, so copying the value cannot copy
+// access to a node.
+pred<Borrow, K, V, Type> <btree::node::NodeRef<Borrow, K, V, Type>>.own(t, node) =
+    node.node.as_ptr() as usize != 0;
+
+lem btree::node::NodeRef_own_mono<BorrowType0, BorrowType1, K0, K1, V0, V1, Type0, Type1>()
+    req type_interp::<BorrowType0>() &*& type_interp::<BorrowType1>() &*& type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        type_interp::<K0>() &*& type_interp::<K1>() &*&
+        type_interp::<V0>() &*& type_interp::<V1>() &*&
+        btree::node::NodeRef_own::<BorrowType0, K0, V0, Type0>(?t, ?node) &*&
+        is_subtype_of::<BorrowType0, BorrowType1>() == true &*& is_subtype_of::<K0, K1>() == true &*&
+        is_subtype_of::<V0, V1>() == true &*& is_subtype_of::<Type0, Type1>() == true;
+    ens type_interp::<BorrowType0>() &*& type_interp::<BorrowType1>() &*& type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        type_interp::<K0>() &*& type_interp::<K1>() &*&
+        type_interp::<V0>() &*& type_interp::<V1>() &*&
+        btree::node::NodeRef_own::<BorrowType1, K1, V1, Type1>(t,
+            btree::node::NodeRef::<BorrowType1, K1, V1, Type1> { height: upcast(node.height), node: upcast(node.node) });
+{
+    open btree::node::NodeRef_own::<BorrowType0, K0, V0, Type0>(t, node);
+    close btree::node::NodeRef_own::<BorrowType1, K1, V1, Type1>(t,
+        btree::node::NodeRef::<BorrowType1, K1, V1, Type1> { height: upcast(node.height), node: upcast(node.node) });
+}
+
+lem btree::node::NodeRef_drop<B, K, V, N>()
+    req btree::node::NodeRef_own::<B, K, V, N>(?t, ?node);
+    ens true;
+{
+    open btree::node::NodeRef_own::<B, K, V, N>(t, node);
+}
+
+// The shared cursor permission covers its stored pointer and height.
+pred<BorrowType, K, V, Type> <btree::node::NodeRef<BorrowType, K, V, Type>>.share(k, t, p) =
+    [_]exists(?cursor) &*& [_]points_to_shared(k, p, cursor);
+
+lem btree::node::NodeRef_share_mono<BorrowType, K, V, Type>(k: lifetime_t, shorter: lifetime_t, t: thread_id_t,
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    req type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        lifetime_inclusion(shorter, k) == true &*& [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    ens type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(shorter, t, p);
+{
+    open btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    open exists(?cursor);
+    open points_to_shared(k, p, cursor);
+    frac_borrow_mono(k, shorter, mk_points_to(p, cursor));
+    close points_to_shared(shorter, p, cursor);
+    leak points_to_shared(shorter, p, cursor);
+    close exists(cursor);
+    leak exists(cursor);
+    close btree::node::NodeRef_share::<BorrowType, K, V, Type>(shorter, t, p);
+    leak btree::node::NodeRef_share::<BorrowType, K, V, Type>(shorter, t, p);
+}
+
+lem btree::node::NodeRef_share_full<BorrowType, K, V, Type>(k: lifetime_t, t: thread_id_t,
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    req type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& ref_origin(p) == p &*&
+        full_borrow(k, btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p));
+    ens type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+{
+    let content = btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p);
+    open_full_borrow_strong_m_(k, content);
+    open btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p)();
+    close_points_to(p);
+    assert *p |-> ?cursor;
+    {
+        pred restore() = btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
+        close restore();
+        close mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+        produce_lem_ptr_chunk restore_full_borrow_(restore, mk_points_to(p, cursor), content)() {
+            open restore();
+            open mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+            open_points_to(p);
+            close btree::node::NodeRef_full_borrow_content::<BorrowType, K, V, Type>(t, p)();
+        } {
+            close_full_borrow_strong_m_();
+        }
+    }
+    full_borrow_into_frac_m(k, mk_points_to(p, cursor));
+    close points_to_shared(k, p, cursor);
+    leak points_to_shared(k, p, cursor);
+    close exists(cursor);
+    leak exists(cursor);
+    close btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    leak btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+}
+
+lem btree::node::init_ref_NodeRef<BorrowType, K, V, Type>(tag: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    req type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(Nlft) &*& ref_init_perm(tag, ?origin) &*&
+        [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(?k, ?t, origin) &*& [?q]lifetime_token(k);
+    ens type_interp::<BorrowType>() &*& type_interp::<K>() &*& type_interp::<V>() &*& type_interp::<Type>() &*&
+        atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]frac_borrow(k, ref_initialized_(tag)) &*&
+        [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, tag);
+{
+    open btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, origin);
+    open exists(?cursor);
+    open points_to_shared(k, origin, cursor);
+    open_frac_borrow_strong__m(k, mk_points_to(origin, cursor), q);
+    open [?f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(origin, cursor)();
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close [f/2]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag, cursor)();
+    close scaledp(f/2, mk_points_to(tag, cursor))();
+    close sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor)))();
+    {
+        pred restore() = ref_readonly_end_token(tag, origin, f/2) &*& [f/2](*origin |-> cursor);
+        close restore();
+        produce_lem_ptr_chunk restore_frac_borrow(restore,
+            sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor))), f, mk_points_to(origin, cursor))() {
+            open restore();
+            open sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor)))();
+            open ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+            open scaledp(f/2, mk_points_to(tag, cursor))();
+            open [f/2]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag, cursor)();
+            end_ref_readonly(tag);
+            close [f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(origin, cursor)();
+        } {
+            close_frac_borrow_strong__m();
+        }
+    }
+    full_borrow_into_frac_m(k, sep_(ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor))));
+    frac_borrow_split(k, ref_initialized_(tag), scaledp(f/2, mk_points_to(tag, cursor)));
+    frac_borrow_implies_scaled(k, f/2, mk_points_to(tag, cursor));
+    close points_to_shared(k, tag, cursor);
+    leak points_to_shared(k, tag, cursor);
+    close exists(cursor);
+    leak exists(cursor);
+    close btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, tag);
+    leak btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, tag);
+}
+
+pred cursor_read_ticket<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>, k: lifetime_t, q: real, f: real,
+    cursor: btree::node::NodeRef<BorrowType, K, V, Type>) =
+    [f]btree::node::struct_NodeRef_padding(p) &*& close_frac_borrow_token(f, mk_points_to(p, cursor), q, k);
+
+lem open_cursor_read<BorrowType, K, V, Type>(k: lifetime_t, t: thread_id_t,
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    nonghost_callers_only
+    req [_]btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p) &*& [?q]lifetime_token(k);
+    ens [?f]((*p).node |-> ?node) &*& [f]((*p).height |-> ?height) &*&
+        cursor_read_ticket(p, k, q, f, btree::node::NodeRef::<BorrowType, K, V, Type> { node: node, height: height });
+{
+    open btree::node::NodeRef_share::<BorrowType, K, V, Type>(k, t, p);
+    open exists(?cursor);
+    open points_to_shared(k, p, cursor);
+    let f = open_frac_borrow(k, mk_points_to(p, cursor), q);
+    open [f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+    open_points_to(p);
+    close cursor_read_ticket(p, k, q, f, cursor);
+}
+
+lem close_cursor_read<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    nonghost_callers_only
+    req cursor_read_ticket(p, ?k, ?q, ?f, ?cursor) &*&
+        [f]((*p).node |-> cursor.node) &*& [f]((*p).height |-> cursor.height);
+    ens [q]lifetime_token(k);
+{
+    open cursor_read_ticket(p, k, q, f, cursor);
+    close_points_to(p, f);
+    close [f]mk_points_to::<btree::node::NodeRef<BorrowType, K, V, Type>>(p, cursor)();
+    close_frac_borrow(f, mk_points_to(p, cursor));
+}
+
+// Function application infers the marker of a cursor returned with an elided lifetime.
+lem own_nonnull_cursor<BorrowType, K, V, Type>(t: thread_id_t, cursor: btree::node::NodeRef<BorrowType, K, V, Type>)
+    req cursor.node.as_ptr() as usize != 0;
+    ens btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
+{
+    close btree::node::NodeRef_own::<BorrowType, K, V, Type>(t, cursor);
+}
+
+pred local_cursor_len_guard<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tag: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    k: lifetime_t,
+    fp: real,
+    f_init: real,
+    cursor: btree::node::NodeRef<BorrowType, K, V, Type>) =
+    [fp / 2](*p |-> cursor) &*&
+    ref_readonly_end_token(tag, p, fp / 2) &*&
+    close_frac_borrow_token(f_init, ref_initialized_(tag), 1/2, k) &*&
+    borrow_end_token(k, ref_initialized_(tag));
+
+lem begin_local_cursor_len<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    -> pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>
+    nonghost_callers_only
+    req [?fp](*p |-> ?cursor);
+    ens local_cursor_len_guard(p, fst(result), snd(result), fp, ?f_init, cursor) &*&
+        ref_precreated_token(p, fst(result)) &*&
+        [f_init]ref_initialized(fst(result)) &*&
+        [fp / 2](*fst(result) |-> cursor) &*&
+        [_]frac_borrow(snd(result), ref_initialized_(fst(result))) &*&
+        [1/2]lifetime_token(snd(result));
+{
+    let k = begin_lifetime();
+    let tag = precreate_ref(p);
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    borrow(k, ref_initialized_(tag));
+    full_borrow_into_frac(k, ref_initialized_(tag));
+    let f_init = open_frac_borrow(k, ref_initialized_(tag), 1/2);
+    open [f_init]ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close local_cursor_len_guard(p, tag, k, fp, f_init, cursor);
+    return pair(tag, k);
+}
+
+lem begin_local_cursor_len_frac<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>, fp: real)
+    -> pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>
+    nonghost_callers_only
+    req 0 < fp &*& [fp](*p |-> ?cursor);
+    ens local_cursor_len_guard(p, fst(result), snd(result), fp, ?f_init, cursor) &*&
+        ref_precreated_token(p, fst(result)) &*&
+        [f_init]ref_initialized(fst(result)) &*&
+        [fp / 2](*fst(result) |-> cursor) &*&
+        [_]frac_borrow(snd(result), ref_initialized_(fst(result))) &*&
+        [1/2]lifetime_token(snd(result));
+{
+    let k = begin_lifetime();
+    let tag = precreate_ref(p);
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    borrow(k, ref_initialized_(tag));
+    full_borrow_into_frac(k, ref_initialized_(tag));
+    let f_init = open_frac_borrow(k, ref_initialized_(tag), 1/2);
+    open [f_init]ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close local_cursor_len_guard(p, tag, k, fp, f_init, cursor);
+    return pair(tag, k);
+}
+
+lem end_local_cursor_len<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tag: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    k: lifetime_t)
+    nonghost_callers_only
+    req local_cursor_len_guard(p, tag, k, ?fp, ?f_init, ?cursor) &*&
+        [f_init]ref_initialized(tag) &*&
+        [fp / 2](*tag |-> cursor) &*&
+        [1/2]lifetime_token(k);
+    ens [fp](*p |-> cursor);
+{
+    open local_cursor_len_guard(p, tag, k, fp, f_init, cursor);
+    close [f_init]ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    close_frac_borrow(f_init, ref_initialized_(tag));
+    end_lifetime(k);
+    borrow_end(k, ref_initialized_(tag));
+    open ref_initialized_::<btree::node::NodeRef<BorrowType, K, V, Type>>(tag)();
+    end_ref_readonly(tag);
+    merge_fractions points_to(p, _);
+}
+
+pred debug_cursor_len_state<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tk: option<pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>>,
+    fp: real,
+    f_init: real,
+    cursor: btree::node::NodeRef<BorrowType, K, V, Type>) =
+    if rust_debug_assertions() {
+        local_cursor_len_guard(p, ?tag, ?k, fp, f_init, cursor) &*& tk == some(pair(tag, k))
+    } else {
+        tk == none &*& [fp](*p |-> cursor)
+    };
+
+lem begin_debug_cursor_len<BorrowType, K, V, Type>(p: *btree::node::NodeRef<BorrowType, K, V, Type>)
+    -> option<pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>>
+    nonghost_callers_only
+    req [?fp](*p |-> ?cursor);
+    ens debug_cursor_len_state(p, result, fp, ?f_init, cursor) &*&
+        if rust_debug_assertions() {
+            result == some(?tk) &*&
+            ref_precreated_token(p, fst(tk)) &*&
+            [f_init]ref_initialized(fst(tk)) &*&
+            [fp / 2](*fst(tk) |-> cursor) &*&
+            [_]frac_borrow(snd(tk), ref_initialized_(fst(tk))) &*&
+            [1/2]lifetime_token(snd(tk))
+        } else {
+            result == none
+        };
+{
+    if rust_debug_assertions() {
+        let tk = begin_local_cursor_len(p);//~allow_dead_code
+        match tk {//~allow_dead_code
+            pair(tag, k) => {//~allow_dead_code
+                assert local_cursor_len_guard(p, tag, k, fp, ?f_init, cursor);//~allow_dead_code
+                close debug_cursor_len_state(p, some(pair(tag, k)), fp, f_init, cursor);//~allow_dead_code
+                return some(pair(tag, k));//~allow_dead_code
+            }
+        }
+    } else {
+        close debug_cursor_len_state(p, none, fp, 1, cursor);//~allow_dead_code
+        return none;//~allow_dead_code
+    }
+}
+
+lem end_debug_cursor_len<BorrowType, K, V, Type>(
+    p: *btree::node::NodeRef<BorrowType, K, V, Type>,
+    tk: option<pair<*btree::node::NodeRef<BorrowType, K, V, Type>, lifetime_t>>)
+    nonghost_callers_only
+    req debug_cursor_len_state(p, tk, ?fp, ?f_init, ?cursor) &*&
+        if rust_debug_assertions() {
+            tk == some(?p_tk) &*&
+            [f_init]ref_initialized(fst(p_tk)) &*&
+            [fp / 2](*fst(p_tk) |-> cursor) &*&
+            [1/2]lifetime_token(snd(p_tk))
+        } else {
+            tk == none
+        };
+    ens [fp](*p |-> cursor);
+{
+    open debug_cursor_len_state(p, tk, fp, f_init, cursor);
+    if rust_debug_assertions() {
+        match tk {//~allow_dead_code
+            some(p_tk) => {//~allow_dead_code
+                end_local_cursor_len(p, fst(p_tk), snd(p_tk));//~allow_dead_code
+            }
+            none => {}
+        }
+    }
+}
+
+pred shared_field_ref_guard<T>(p: *T, tag: *T, k: lifetime_t, fp: real, f_init: real, v: T) =
+    [fp / 2](*p |-> v) &*&
+    ref_readonly_end_token(tag, p, fp / 2) &*&
+    close_frac_borrow_token(f_init, ref_initialized_(tag), 1/2, k) &*&
+    borrow_end_token(k, ref_initialized_(tag));
+
+lem begin_shared_field_ref<T>(p: *T) -> pair<*T, lifetime_t>
+    nonghost_callers_only
+    req [?fp](*p |-> ?v);
+    ens shared_field_ref_guard(p, fst(result), snd(result), fp, ?f_init, v) &*&
+        ref_precreated_token(p, fst(result)) &*&
+        [f_init]ref_initialized(fst(result)) &*&
+        [fp / 2](*fst(result) |-> v) &*&
+        [_]frac_borrow(snd(result), ref_initialized_(fst(result))) &*&
+        [1/2]lifetime_token(snd(result));
+{
+    let k = begin_lifetime();
+    let tag = precreate_ref(p);
+    init_ref_readonly(tag, 1/2);
+    close ref_initialized_::<T>(tag)();
+    borrow(k, ref_initialized_(tag));
+    full_borrow_into_frac(k, ref_initialized_(tag));
+    let f_init = open_frac_borrow(k, ref_initialized_(tag), 1/2);
+    open [f_init]ref_initialized_::<T>(tag)();
+    close shared_field_ref_guard(p, tag, k, fp, f_init, v);
+    return pair(tag, k);
+}
+
+lem end_shared_field_ref<T>(p: *T, tag: *T, k: lifetime_t)
+    nonghost_callers_only
+    req shared_field_ref_guard(p, tag, k, ?fp, ?f_init, ?v) &*&
+        [f_init]ref_initialized(tag) &*&
+        [fp / 2](*tag |-> v) &*&
+        [1/2]lifetime_token(k);
+    ens [fp](*p |-> v);
+{
+    open shared_field_ref_guard(p, tag, k, fp, f_init, v);
+    close [f_init]ref_initialized_::<T>(tag)();
+    close_frac_borrow(f_init, ref_initialized_(tag));
+    end_lifetime(k);
+    borrow_end(k, ref_initialized_(tag));
+    open ref_initialized_::<T>(tag)();
+    end_ref_readonly(tag);
+    merge_fractions points_to(p, _);
+}
+
+// === handle.rsspec ===
+pred<Node, Type> <btree::node::Handle<Node, Type>>.own(t, h) = <Node>.own(t, h.node);
+
+lem btree::node::Handle_drop<Node, Type>()
+    req btree::node::Handle_own::<Node, Type>(?t, ?h);
+    ens <Node>.own(t, h.node);
+{
+    open btree::node::Handle_own::<Node, Type>(t, h);
+}
+
+lem btree::node::Handle_own_mono<Node0, Node1, Type0, Type1>()
+    req type_interp::<Node0>() &*& type_interp::<Node1>() &*&
+        type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        btree::node::Handle_own::<Node0, Type0>(?t, ?h) &*&
+        is_subtype_of::<Node0, Node1>() == true &*& is_subtype_of::<Type0, Type1>() == true;
+    ens type_interp::<Node0>() &*& type_interp::<Node1>() &*&
+        type_interp::<Type0>() &*& type_interp::<Type1>() &*&
+        btree::node::Handle_own::<Node1, Type1>(t,
+            btree::node::Handle::<Node1, Type1> { node: upcast(h.node), idx: upcast(h.idx) });
+{
+    open btree::node::Handle_own::<Node0, Type0>(t, h);
+    own_mono::<Node0, Node1>(t, h.node);
+    close btree::node::Handle_own::<Node1, Type1>(t,
+        btree::node::Handle::<Node1, Type1> { node: upcast(h.node), idx: upcast(h.idx) });
+}
+
+lem btree::node::Handle_send<Node, Type>(t1: thread_id_t)
+    req type_interp::<Node>() &*& type_interp::<Type>() &*&
+        is_Send(typeid(btree::node::Handle<Node, Type>)) == true &*&
+        btree::node::Handle_own::<Node, Type>(?t0, ?h);
+    ens type_interp::<Node>() &*& type_interp::<Type>() &*&
+        btree::node::Handle_own::<Node, Type>(t1, h);
+{
+    open btree::node::Handle_own::<Node, Type>(t0, h);
+    Send::send::<Node>(t0, t1, h.node);
+    close btree::node::Handle_own::<Node, Type>(t1, h);
+}
+
+pred_ctor btree::node::struct_Handle_padding_<Node, Type>(p: *btree::node::Handle<Node, Type>)(;) =
+    btree::node::struct_Handle_padding::<Node, Type>(p);
+
+pred<Node, Type> <btree::node::Handle<Node, Type>>.share(k, t, p) =
+    [_](<Node>.share)(k, t, &(*p).node) &*&
+    [_]exists::<usize>(?idx) &*& [_]points_to_shared(k, &(*p).idx, idx) &*&
+    [_]frac_borrow(k, btree::node::struct_Handle_padding_::<Node, Type>(p)) &*&
+    pointer_within_limits(&(*p).node) == true &*&
+    pointer_within_limits(&(*p).idx) == true;
+
+lem btree::node::Handle_share_mono<Node, Type>(k: lifetime_t, k1: lifetime_t, t: thread_id_t,
+    l: *btree::node::Handle<Node, Type>)
+    req type_interp::<Node>() &*& type_interp::<Type>() &*&
+        lifetime_inclusion(k1, k) == true &*& [_]btree::node::Handle_share::<Node, Type>(k, t, l);
+    ens type_interp::<Node>() &*& type_interp::<Type>() &*&
+        [_]btree::node::Handle_share::<Node, Type>(k1, t, l);
+{
+    open btree::node::Handle_share::<Node, Type>(k, t, l);
+    open exists::<usize>(?idx);
+    open points_to_shared(k, &(*l).idx, idx);
+    share_mono::<Node>(k, k1, t, &(*l).node);
+    frac_borrow_mono(k, k1, mk_points_to(&(*l).idx, idx));
+    frac_borrow_mono(k, k1, btree::node::struct_Handle_padding_::<Node, Type>(l));
+    close points_to_shared(k1, &(*l).idx, idx);
+    leak points_to_shared(k1, &(*l).idx, idx);
+    close exists::<usize>(idx);
+    leak exists::<usize>(idx);
+    close btree::node::Handle_share::<Node, Type>(k1, t, l);
+    leak btree::node::Handle_share::<Node, Type>(k1, t, l);
+}
+
+lem btree::node::Handle_share_full<Node, Type>(k: lifetime_t, t: thread_id_t,
+    l: *btree::node::Handle<Node, Type>)
+    req atomic_mask(MaskTop) &*& type_interp::<Node>() &*& type_interp::<Type>() &*&
+        full_borrow(k, btree::node::Handle_full_borrow_content::<Node, Type>(t, l)) &*& [?q]lifetime_token(k);
+    ens atomic_mask(MaskTop) &*& type_interp::<Node>() &*& type_interp::<Type>() &*&
+        [_]btree::node::Handle_share::<Node, Type>(k, t, l) &*& [q]lifetime_token(k);
+{
+    let klong = open_full_borrow_strong_m(k, btree::node::Handle_full_borrow_content::<Node, Type>(t, l), q);
+    open btree::node::Handle_full_borrow_content::<Node, Type>(t, l)();
+    open btree::node::Handle_node(l, _);
+    open btree::node::Handle_idx(l, ?idx0);
+    open btree::node::Handle_own::<Node, Type>(_, _);
+    points_to_limits(&(*l).node);
+    points_to_limits(&(*l).idx);
+    close btree::node::struct_Handle_padding_::<Node, Type>(l)();
+    close_full_borrow_content::<Node>(t, &(*l).node);
+    close mk_points_to::<usize>(&(*l).idx, idx0)();
+    close sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0))();
+    close sep(btree::node::struct_Handle_padding_::<Node, Type>(l),
+        sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0)))();
+    produce_lem_ptr_chunk full_borrow_convert_strong(True,
+        sep(btree::node::struct_Handle_padding_::<Node, Type>(l),
+            sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0))),
+        klong, btree::node::Handle_full_borrow_content::<Node, Type>(t, l))() {
+        open sep(btree::node::struct_Handle_padding_::<Node, Type>(l),
+            sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0)))();
+        open btree::node::struct_Handle_padding_::<Node, Type>(l)();
+        open sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0))();
+        open_full_borrow_content(t, &(*l).node);
+        open mk_points_to::<usize>(&(*l).idx, idx0)();
+        close btree::node::Handle_node(l, ?node);
+        close btree::node::Handle_idx(l, idx0);
+        close btree::node::Handle_own::<Node, Type>(t, btree::node::Handle::<Node, Type> { node, idx: idx0 });
+        close btree::node::Handle_full_borrow_content::<Node, Type>(t, l)();
+    } {
+        close_full_borrow_strong_m(klong, btree::node::Handle_full_borrow_content::<Node, Type>(t, l),
+            sep(btree::node::struct_Handle_padding_::<Node, Type>(l),
+                sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0))));
+    }
+    full_borrow_mono(klong, k, sep(btree::node::struct_Handle_padding_::<Node, Type>(l),
+        sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0))));
+    full_borrow_split_m(k, btree::node::struct_Handle_padding_::<Node, Type>(l),
+        sep(<Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0)));
+    full_borrow_split_m(k, <Node>.full_borrow_content(t, &(*l).node), mk_points_to(&(*l).idx, idx0));
+    share_full_borrow_m::<Node>(k, t, &(*l).node);
+    full_borrow_into_frac_m(k, mk_points_to(&(*l).idx, idx0));
+    full_borrow_into_frac_m(k, btree::node::struct_Handle_padding_::<Node, Type>(l));
+    close points_to_shared(k, &(*l).idx, idx0);
+    leak points_to_shared(k, &(*l).idx, idx0);
+    close exists::<usize>(idx0);
+    leak exists::<usize>(idx0);
+    close btree::node::Handle_share::<Node, Type>(k, t, l);
+    leak btree::node::Handle_share::<Node, Type>(k, t, l);
+}
+
+lem btree::node::init_ref_Handle<Node, Type>(p: *btree::node::Handle<Node, Type>)
+    req type_interp::<Node>() &*& type_interp::<Type>() &*& atomic_mask(Nlft) &*&
+        ref_init_perm(p, ?x) &*& [_]btree::node::Handle_share::<Node, Type>(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens type_interp::<Node>() &*& type_interp::<Type>() &*& atomic_mask(Nlft) &*&
+        [q]lifetime_token(k) &*& [_]btree::node::Handle_share::<Node, Type>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open btree::node::Handle_share::<Node, Type>(k, t, x);
+    open exists::<usize>(?idx);
+    open points_to_shared(k, &(*x).idx, idx);
+    btree::node::open_ref_init_perm_Handle(p);
+    {
+        let k1 = open_frac_borrow_strong_m(k, btree::node::struct_Handle_padding_::<Node, Type>(x), q);
+        open [?fr]btree::node::struct_Handle_padding_::<Node, Type>(x)();
+        btree::node::init_ref_padding_Handle(p, 1/2);
+        {
+            pred Ctx() = ref_padding_end_token(p, x, fr/2) &*& [fr/2]btree::node::struct_Handle_padding::<Node, Type>(x);
+            produce_lem_ptr_chunk frac_borrow_convert_strong(Ctx,
+                sep(scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p)), ref_padding_initialized_(p)),
+                k1, fr, btree::node::struct_Handle_padding_::<Node, Type>(x))() {
+                open Ctx();
+                open sep(scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p)), ref_padding_initialized_(p))();
+                open scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p))();
+                open btree::node::struct_Handle_padding_::<Node, Type>(p)();
+                open ref_padding_initialized_::<btree::node::Handle<Node, Type>>(p)();
+                btree::node::end_ref_padding_Handle(p);
+                close [fr]btree::node::struct_Handle_padding_::<Node, Type>(x)();
+            } {
+                close Ctx();
+                close [fr/2]btree::node::struct_Handle_padding_::<Node, Type>(p)();
+                close scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p))();
+                close ref_padding_initialized_::<btree::node::Handle<Node, Type>>(p)();
+                close sep(scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p)), ref_padding_initialized_(p))();
+                close_frac_borrow_strong_m();
+            }
+        }
+        full_borrow_mono(k1, k, sep(scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p)), ref_padding_initialized_(p)));
+        full_borrow_split_m(k, scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p)), ref_padding_initialized_(p));
+        full_borrow_into_frac_m(k, scaledp(fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p)));
+        full_borrow_into_frac_m(k, ref_padding_initialized_(p));
+        frac_borrow_implies_scaled(k, fr/2, btree::node::struct_Handle_padding_::<Node, Type>(p));
+    }
+    {
+        open_frac_borrow_strong__m(k, mk_points_to(&(*x).idx, idx), q);
+        open [?f_idx]mk_points_to::<usize>(&(*x).idx, idx)();
+        init_ref_readonly(&(*p).idx, 1/2);
+        close ref_initialized_::<usize>(&(*p).idx)();
+        close [f_idx/2]mk_points_to::<usize>(&(*p).idx, idx)();
+        close scaledp(f_idx/2, mk_points_to(&(*p).idx, idx))();
+        close sep_(ref_initialized_(&(*p).idx), scaledp(f_idx/2, mk_points_to(&(*p).idx, idx)))();
+        {
+            pred restore() = ref_readonly_end_token(&(*p).idx, &(*x).idx, f_idx/2) &*& [f_idx/2]((*x).idx |-> idx);
+            close restore();
+            produce_lem_ptr_chunk restore_frac_borrow(restore,
+                sep_(ref_initialized_(&(*p).idx), scaledp(f_idx/2, mk_points_to(&(*p).idx, idx))),
+                f_idx, mk_points_to(&(*x).idx, idx))() {
+                open restore();
+                open sep_(ref_initialized_(&(*p).idx), scaledp(f_idx/2, mk_points_to(&(*p).idx, idx)))();
+                open ref_initialized_::<usize>(&(*p).idx)();
+                open scaledp(f_idx/2, mk_points_to(&(*p).idx, idx))();
+                open [f_idx/2]mk_points_to::<usize>(&(*p).idx, idx)();
+                end_ref_readonly(&(*p).idx);
+                close [f_idx]mk_points_to::<usize>(&(*x).idx, idx)();
+            } {
+                close_frac_borrow_strong__m();
+            }
+        }
+        full_borrow_into_frac_m(k, sep_(ref_initialized_(&(*p).idx), scaledp(f_idx/2, mk_points_to(&(*p).idx, idx))));
+        frac_borrow_split(k, ref_initialized_(&(*p).idx), scaledp(f_idx/2, mk_points_to(&(*p).idx, idx)));
+        frac_borrow_implies_scaled(k, f_idx/2, mk_points_to(&(*p).idx, idx));
+        close points_to_shared(k, &(*p).idx, idx);
+        leak points_to_shared(k, &(*p).idx, idx);
+    }
+    init_ref_share_m(k, t, &(*p).node);
+    note(pointer_within_limits(ref_origin(&(*p).node)));
+    note(pointer_within_limits(ref_origin(&(*p).idx)));
+    close exists::<usize>(idx);
+    leak exists::<usize>(idx);
+    close btree::node::Handle_share::<Node, Type>(k, t, p);
+    leak btree::node::Handle_share::<Node, Type>(k, t, p);
+    frac_borrow_sep(k, ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx));
+    frac_borrow_sep(k, ref_padding_initialized_(p), sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx)));
+    produce_lem_ptr_chunk implies_frac(sep_(ref_padding_initialized_(p), sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx))), ref_initialized_(p))() {
+        open [?f]sep_(ref_padding_initialized_(p), sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx)))();
+        open ref_padding_initialized_::<btree::node::Handle<Node, Type>>(p)();
+        open [f]sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx))();
+        open ref_initialized_::<Node>(&(*p).node)();
+        open ref_initialized_::<usize>(&(*p).idx)();
+        btree::node::close_ref_initialized_Handle(p);
+        close [f]ref_initialized_::<btree::node::Handle<Node, Type>>(p)();
+    } {
+        produce_lem_ptr_chunk implies_frac(ref_initialized_(p), sep_(ref_padding_initialized_(p), sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx))))() {
+            open [?f]ref_initialized_::<btree::node::Handle<Node, Type>>(p)();
+            btree::node::open_ref_initialized_Handle(p);
+            close [f]ref_padding_initialized_::<btree::node::Handle<Node, Type>>(p)();
+            close [f]ref_initialized_::<Node>(&(*p).node)();
+            close [f]ref_initialized_::<usize>(&(*p).idx)();
+            close [f]sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx))();
+            close [f]sep_(ref_padding_initialized_(p), sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx)))();
+        } {
+            frac_borrow_implies(k, sep_(ref_padding_initialized_(p), sep_(ref_initialized_(&(*p).node), ref_initialized_(&(*p).idx))), ref_initialized_(p));
+        }
+    }
+}
+
+lem btree::node::Handle_sync<Node, Type>(t1: thread_id_t)
+    req type_interp::<Node>() &*& type_interp::<Type>() &*&
+        is_Sync(typeid(btree::node::Handle<Node, Type>)) == true &*&
+        [_]btree::node::Handle_share::<Node, Type>(?k, ?t0, ?l);
+    ens type_interp::<Node>() &*& type_interp::<Type>() &*&
+        [_]btree::node::Handle_share::<Node, Type>(k, t1, l);
+{
+    open btree::node::Handle_share::<Node, Type>(k, t0, l);
+    Sync::sync::<Node>(k, t0, t1, &(*l).node);
+    close btree::node::Handle_share::<Node, Type>(k, t1, l);
+    leak btree::node::Handle_share::<Node, Type>(k, t1, l);
+}
+
+lem points_to_frac_pos<T>(p: *T)
+    req [?f](*p |-> ?v);
+    ens [f](*p |-> v) &*& 0 < f;
+{}
+
+// === layout.rsspec ===
+
+fix node_capacity() -> usize { 11 }
+
+// An empty node has no live payloads. The MaybeUninit storage may retain bytes
+// from an earlier value, in particular after a move leaves an inactive tail.
+fix empty_leaf<K, V>(leaf: btree::node::LeafNode<K, V>) -> bool {
+    leaf.len == 0 && leaf.parent == std::option::Option::None
+}
+
+fix empty_internal<K, V>(internal: btree::node::InternalNode<K, V>) -> bool {
+    empty_leaf(internal.data)
+}
+
+fix leaf_without_parent<K, V>(leaf: btree::node::LeafNode<K, V>) -> btree::node::LeafNode<K, V> {
+    btree::node::LeafNode::<K, V> {
+        parent: std::option::Option::None,
+        parent_idx: leaf.parent_idx,
+        len: leaf.len,
+        keys: leaf.keys,
+        vals: leaf.vals,
+    }
+}
+
+fix key_storage<K, V>(leaf: *btree::node::LeafNode<K, V>) -> *std::mem::MaybeUninit<K> {
+    &(*leaf).keys as *std::mem::MaybeUninit<K>
+}
+
+fix val_storage<K, V>(leaf: *btree::node::LeafNode<K, V>) -> *std::mem::MaybeUninit<V> {
+    &(*leaf).vals as *std::mem::MaybeUninit<V>
+}
+
+fix edge_storage<K, V>(internal: *btree::node::InternalNode<K, V>) -> *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>> {
+    &(*internal).edges as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>
+}
+
+// Parent access and length access can be framed independently of both arrays.
+pred node_length<K, V>(p: *btree::node::LeafNode<K, V>; len: u16) =
+    (*p).len |-> len &*& len <= node_capacity();
+
+pred node_parent<K, V>(p: *btree::node::LeafNode<K, V>;
+    parent: std::option::Option<std::ptr::NonNull<btree::node::InternalNode<K, V>>>,
+    idx: std::mem::MaybeUninit<u16>) =
+    (*p).parent |-> parent &*& (*p).parent_idx |-> idx &*&
+    if parent == std::option::Option::None {
+        true
+    } else {
+        match idx.inner() {
+            none => false,
+            some(i) => i <= node_capacity()
+        }
+    };
+
+// Only the active prefix has payload permissions. The physical tail is kept
+// as MaybeUninit storage and can hold the stale bytes left by a move.
+pred node_payload<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, len: usize,
+    key_ids: list<i32>, val_ids: list<i32>, keys: list<K>, vals: list<V>) =
+    (*p).keys |-> ?key_storage &*& (*p).vals |-> ?val_storage &*&
+    len <= node_capacity() &*& length(key_ids) == len &*& length(val_ids) == len &*&
+    length(keys) == len &*& length(vals) == len &*&
+    take(len, Array_elems(key_storage)) == map(std::mem::MaybeUninit::new, keys) &*&
+    take(len, Array_elems(val_storage)) == map(std::mem::MaybeUninit::new, vals) &*&
+    slot_permissions(t, p as pointer, 0, true, key_ids, keys) &*&
+    slot_permissions(t, p as pointer, 0, false, val_ids, vals);
+
+// A move can shorten this prefix before a write to the recorded len field.
+// Callers may project a child only from the active prefix.
+pred internal_edges<K, V>(p: *btree::node::InternalNode<K, V>, active: usize,
+    children: list<std::ptr::NonNull<btree::node::LeafNode<K, V>>>;) =
+    (*p).edges |-> ?edge_storage &*& active <= node_capacity() + 1 &*&
+    length(children) == active &*&
+    take(active, Array_elems(edge_storage)) == map(std::mem::MaybeUninit::new, children);
+
+pred relink_edges<K, V>(p: *btree::node::InternalNode<K, V>, recorded_len: u16, active: usize,
+    children: list<std::ptr::NonNull<btree::node::LeafNode<K, V>>>) =
+    node_length(&(*p).data, recorded_len) &*&
+    internal_edges(p, active, children) &*& active <= recorded_len + 1;
+
+// Use this check for each index yielded by a relink iterator. During a merge
+// the edge move leaves a shorter active prefix before len is decremented.
+lem relink_yield_in_bounds<K, V>(p: *btree::node::InternalNode<K, V>, index: usize)
+    req relink_edges(p, ?recorded_len, ?active, ?children) &*& 0 <= index &*& index < active;
+    ens relink_edges(p, recorded_len, active, children) &*& index <= recorded_len &*& index < length(children);
+{
+    open relink_edges(p, recorded_len, active, children);
+    open internal_edges(p, active, children);
+    close internal_edges(p, active, children);
+    close relink_edges(p, recorded_len, active, children);
+}
+
+pred children_parent_fields<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    indices: list<usize>,
+    updated: bool) =
+    match indices {
+        nil => true,
+        cons(i, rest) =>
+            0 <= i &*& i <= len &*& i <= node_capacity() &*&
+            nth(i, edges).inner() == some(?child) &*&
+            (if updated {
+                (*child.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(parent)) &*&
+                (*child.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(i as u16)
+            } else {
+                (*child.as_ptr()).parent |-> _ &*&
+                (*child.as_ptr()).parent_idx |-> _
+            }) &*&
+            children_parent_fields(parent, len, edges, rest, updated)
+    };
+
+lem children_parent_fields_snoc<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    done: list<usize>,
+    i: usize,
+    child: std::ptr::NonNull<btree::node::LeafNode<K, V>>)
+    req children_parent_fields(parent, len, edges, done, true) &*&
+        0 <= i &*& i <= len &*& i <= node_capacity() &*&
+        nth(i, edges).inner() == some(child) &*&
+        (*child.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(parent)) &*&
+        (*child.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(i as u16);
+    ens children_parent_fields(parent, len, edges, append(done, cons(i, nil)), true);
+{
+    match done {
+        nil => {
+            open children_parent_fields(parent, len, edges, nil, true);
+            close children_parent_fields(parent, len, edges, nil, true);
+            close children_parent_fields(parent, len, edges, cons(i, nil), true);
+        }
+        cons(h, t) => {
+            open children_parent_fields(parent, len, edges, cons(h, t), true);
+            children_parent_fields_snoc(parent, len, edges, t, i, child);
+            close children_parent_fields(parent, len, edges, cons(h, append(t, cons(i, nil))), true);
+        }
+    }
+}
+
+pred push_int_cap<K, V, A>(t: thread_id_t, alloc: A,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>) =
+    std::alloc::Allocator::<A>(t, alloc, fst(info));
+
+pred_ctor push_int_pre<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)(
+    args: (btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>,)) =
+    args.0 == snd(info) &*& 0 <= args.0.height &*& args.0.height < usize::MAX &*&
+    (*args.0.node.as_ptr()).parent |-> _ &*& (*args.0.node.as_ptr()).parent_idx |-> _;
+
+pred_ctor push_int_post<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)(
+    res: btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>) =
+    res.height == snd(info).height + 1 &*&
+    btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>(t, res) &*&
+    std::alloc::node_allocation(fst(info), res.node.as_ptr() as *btree::node::InternalNode<K, V>, ?internal) &*&
+    empty_internal(internal) == true &*&
+    nth(0, Array_elems(internal.edges)).inner() == some(snd(info).node) &*&
+    children_parent_fields(res.node.as_ptr() as *btree::node::InternalNode<K, V>, 0, Array_elems(internal.edges), cons(0, nil), true);
+
+pred_ctor push_int_unwind<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)() =
+    children_parent_fields(?p, 0, ?edges, cons(0, nil), ?updated) &*&
+    nth(0, edges).inner() == some(snd(info).node) &*&
+    (if updated {
+        std::alloc::node_allocation::<btree::node::InternalNode<K, V>>(fst(info), p, ?contents) &*&
+        btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::Internal>(t, _) &*&
+        Array_elems(contents.edges) == edges
+    } else {
+        true
+    });
+
+pred_ctor push_int_drop<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>)() =
+    true;
+
+lem push_int_drop_lem<K, V, A>(t: thread_id_t,
+    info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>,
+    alloc: A)
+    req push_int_cap::<K, V, A>(t, alloc, info);
+    ens <A>.own(t, alloc) &*& push_int_drop::<K, V, A>(t, info)();
+{
+    open push_int_cap::<K, V, A>(t, alloc, info);
+    std::alloc::Allocator_to_own(alloc);
+    close push_int_drop::<K, V, A>(t, info)();
+}
+
+lem children_parent_fields_forget<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    indices: list<usize>)
+    req children_parent_fields(parent, len, edges, indices, true);
+    ens children_parent_fields(0 as *btree::node::InternalNode<K, V>, len, edges, indices, false);
+{
+    match indices {
+        nil => {
+            open children_parent_fields(parent, len, edges, nil, true);
+            close children_parent_fields(0 as *btree::node::InternalNode<K, V>, len, edges, nil, false);
+        }
+        cons(i, rest) => {
+            open children_parent_fields(parent, len, edges, cons(i, rest), true);
+            children_parent_fields_forget(parent, len, edges, rest);
+            close children_parent_fields(0 as *btree::node::InternalNode<K, V>, len, edges, cons(i, rest), false);
+        }
+    }
+}
+
+lem children_parent_fields_split_range<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, c: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= c &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(a, c), updated);
+    ens children_parent_fields(parent, len, edges, std::iter::range_list(a, b), updated) &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(b, c), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        close children_parent_fields(parent, len, edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, c);
+        std::iter::range_list_cons(a, b);
+        open children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, c)), updated);
+        children_parent_fields_split_range(parent, len, edges, a + 1, b, c, updated);
+        close children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+    }
+}
+
+lem children_parent_fields_join_range<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, c: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= c &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(a, b), updated) &*&
+        children_parent_fields(parent, len, edges, std::iter::range_list(b, c), updated);
+    ens children_parent_fields(parent, len, edges, std::iter::range_list(a, c), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        open children_parent_fields(parent, len, edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, b);
+        std::iter::range_list_cons(a, c);
+        open children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        children_parent_fields_join_range(parent, len, edges, a + 1, b, c, updated);
+        close children_parent_fields(parent, len, edges, cons(a, std::iter::range_list(a + 1, c)), updated);
+    }
+}
+
+lem children_parent_fields_weaken_len<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len1: usize, len2: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= len2 + 1 &*&
+        children_parent_fields(parent, len1, edges, std::iter::range_list(a, b), updated);
+    ens children_parent_fields(parent, len2, edges, std::iter::range_list(a, b), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        open children_parent_fields(parent, len1, edges, nil, updated);
+        close children_parent_fields(parent, len2, edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, b);
+        open children_parent_fields(parent, len1, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        children_parent_fields_weaken_len(parent, len1, len2, edges, a + 1, b, updated);
+        close children_parent_fields(parent, len2, edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+    }
+}
+
+lem children_parent_fields_move_prefix<K, V>(
+    old_len: usize, new_len: usize, start: usize,
+    old_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    new_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    i: usize, count: usize)
+    req 0 <= start &*& 0 <= i &*& i <= count &*& start + count <= length(old_edges) &*& count <= length(new_edges) &*&
+        count <= new_len + 1 &*& new_len <= node_capacity() &*&
+        take(count, new_edges) == take(count, drop(start, old_edges)) &*&
+        children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, std::iter::range_list(start + i, start + count), false);
+    ens children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, std::iter::range_list(i, count), false);
+{
+    if i == count {
+        std::iter::range_list_empty(start + i, start + count);
+        std::iter::range_list_empty(i, count);
+        open children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, nil, false);
+        close children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, nil, false);
+    } else {
+        std::iter::range_list_cons(start + i, start + count);
+        std::iter::range_list_cons(i, count);
+        open children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, cons(start + i, std::iter::range_list(start + i + 1, start + count)), false);
+        length_drop(start, old_edges);
+        nth_take(i, count, new_edges);
+        nth_take(i, count, drop(start, old_edges));
+        nth_drop(i, start, old_edges);
+        children_parent_fields_move_prefix(old_len, new_len, start, old_edges, new_edges, i + 1, count);
+        close children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, cons(i, std::iter::range_list(i + 1, count)), false);
+    }
+}
+
+// === slice.rsspec ===
+fix btree_product(x: i32, y: i32) -> i32 { x * y }
+lem btree_distribute(x: i32, y: i32, z: i32)
+    req true;
+    ens btree_product(x, y + z) == x * y + x * z;
+{}
+fix btree_nat_value(n: nat) -> i32 {
+    match n { zero => 0, succ(n0) => btree_nat_value(n0) + 1 }
+}
+lem btree_nat_for_usize(n: usize) -> nat
+    req 0 <= n;
+    ens btree_nat_value(result) == n;
+{
+    let i = 0;
+    let value = zero;
+    while i < n
+        inv 0 <= i &*& i <= n &*& btree_nat_value(value) == i;
+        decreases n - i;
+    {
+        value = succ(value);
+        i = i + 1;
+    }
+    return value;
+}
+lem btree_associate(n: nat, b: i32, c: i32)
+    req true;
+    ens (btree_nat_value(n) * b) * c == btree_nat_value(n) * (b * c);
+{
+    match n {
+        zero => {}
+        succ(n0) => {
+            btree_associate(n0, b, c);
+            btree_distribute(b, btree_nat_value(n0), 1);
+            btree_distribute(c, btree_nat_value(n0) * b, b);
+            btree_distribute(b * c, btree_nat_value(n0), 1);
+        }
+    }
+}
+
+// Pointer arithmetic preserves alignment when the element stride is aligned.
+lem btree_aligned_offset<T>(base: *T, count: usize)
+    req 0 <= count &*& (base as usize) % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(base) == true &*& pointer_within_limits(base + count) == true;
+    ens ((base + count) as usize) % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    is_power_of_2_pos(std::mem::align_of::<T>());
+    assert ((base + count) as usize) == (base as usize) + count * std::mem::size_of::<T>();
+    size_align::<T>();
+    div_rem_nonneg(base as usize, std::mem::align_of::<T>());
+    div_rem_nonneg(std::mem::size_of::<T>(), std::mem::align_of::<T>());
+    let n = btree_nat_for_usize(count);
+    btree_associate(n, std::mem::size_of::<T>() / std::mem::align_of::<T>(), std::mem::align_of::<T>());
+    btree_distribute(std::mem::align_of::<T>(), (base as usize) / std::mem::align_of::<T>(),
+        count * (std::mem::size_of::<T>() / std::mem::align_of::<T>()));
+    div_rem_nonneg_unique((base + count) as usize, std::mem::align_of::<T>(),
+        (base as usize) / std::mem::align_of::<T>() + count * (std::mem::size_of::<T>() / std::mem::align_of::<T>()), 0);
+}
+
+
+fix btree_encoded<T>(values: list<T>, bytes: list<option<u8>>) -> bool {
+    match values {
+        nil => bytes == nil,
+        cons(v, rest) =>
+            length(bytes) == length(values) * std::mem::size_of::<T>() &&
+            of_u8s_::<T>(take(std::mem::size_of::<T>(), bytes)) == some(v) &&
+            btree_encoded(rest, drop(std::mem::size_of::<T>(), bytes))
+    }
+}
+
+lem btree_drop_append_left<T>(n: i32, xs: list<T>, ys: list<T>)
+    req 0 <= n &*& n <= length(xs);
+    ens drop(n, append(xs, ys)) == append(drop(n, xs), ys);
+{
+    match xs {
+        nil => {}
+        cons(x, rest) => {
+            if n != 0 { btree_drop_append_left(n - 1, rest, ys); }
+        }
+    }
+}
+
+lem btree_encoded_length<T>(values: list<T>, bytes: list<option<u8>>)
+    req btree_encoded(values, bytes) == true;
+    ens length(bytes) == length(values) * std::mem::size_of::<T>();
+{
+    match values { nil => {} cons(v, rest) => {} }
+}
+
+lem btree_encoded_append<T>(xs: list<T>, xb: list<option<u8>>, ys: list<T>, yb: list<option<u8>>)
+    req btree_encoded(xs, xb) == true &*& btree_encoded(ys, yb) == true;
+    ens btree_encoded(append(xs, ys), append(xb, yb)) == true;
+{
+    match xs {
+        nil => { assert xb == nil; }
+        cons(x, rest) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            btree_encoded_length(xs, xb);
+            btree_encoded_length(ys, yb);
+            btree_distribute(std::mem::size_of::<T>(), length(xs), length(ys));
+            mul_mono_l(1, length(xs), std::mem::size_of::<T>());
+            take_append_l(std::mem::size_of::<T>(), xb, yb);
+            btree_drop_append_left(std::mem::size_of::<T>(), xb, yb);
+            btree_encoded_append(rest, drop(std::mem::size_of::<T>(), xb), ys, yb);
+            assert length(append(xb, yb)) == length(append(xs, ys)) * std::mem::size_of::<T>();
+            assert of_u8s_::<T>(take(std::mem::size_of::<T>(), append(xb, yb))) == some(x);
+            assert btree_encoded(append(rest, ys), drop(std::mem::size_of::<T>(), append(xb, yb))) == true;
+        }
+    }
+}
+
+lem btree_encoded_split<T>(values: list<T>, bytes: list<option<u8>>, count: i32)
+    req btree_encoded(values, bytes) == true &*& 0 <= count &*& count <= length(values);
+    ens btree_encoded(take(count, values), take(count * std::mem::size_of::<T>(), bytes)) == true &*&
+        btree_encoded(drop(count, values), drop(count * std::mem::size_of::<T>(), bytes)) == true;
+{
+    match values {
+        nil => {}
+        cons(v, rest) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            btree_encoded_length(values, bytes);
+            if count != 0 {
+                mul_mono_l(1, length(values), std::mem::size_of::<T>());
+                mul_mono_l(1, count, std::mem::size_of::<T>());
+                let first = take(std::mem::size_of::<T>(), bytes);
+                let tail = drop(std::mem::size_of::<T>(), bytes);
+                btree_encoded_split(rest, tail, count - 1);
+                append_take_drop_n(bytes, std::mem::size_of::<T>());
+                take_append(count * std::mem::size_of::<T>(), first, tail);
+                drop_append(count * std::mem::size_of::<T>(), first, tail);
+                btree_encoded_append(cons(v, nil), first,
+                    take(count - 1, rest), take((count - 1) * std::mem::size_of::<T>(), tail));
+            }
+        }
+    }
+}
+
+lem btree_values_to_bytes<T>(p: *T, n: i32)
+    req p[..n] |-> ?values &*& p as usize % std::mem::align_of::<T>() == 0;
+    ens (p as *u8)[..n * std::mem::size_of::<T>()] |-?-> ?bytes &*& btree_encoded(values, bytes) == true;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    open array(p, n, values);
+    if n == 0 {
+        close array_::<u8>(p as *u8, 0, nil);
+    } else {
+        to_u8s_(p);
+        array__inv::<u8>();
+        assert (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?first;
+        btree_aligned_offset(p, 1);
+        btree_values_to_bytes(p + 1, n - 1);
+        assert ((p + 1) as *u8)[..(n - 1) * std::mem::size_of::<T>()] |-?-> ?tail_bytes;
+        btree_encoded_append(cons(head(values), nil), first, tail(values), tail_bytes);
+        array__join(p as *u8);
+    }
+}
+
+lem btree_bytes_to_values<T>(p: *T, values: list<T>)
+    req (p as *u8)[..length(values) * std::mem::size_of::<T>()] |-?-> ?bytes &*&
+        btree_encoded(values, bytes) == true &*& p as usize % std::mem::align_of::<T>() == 0;
+    ens p[..length(values)] |-> values;
+{
+    match values {
+        nil => {
+            open array_::<u8>(p as *u8, 0, bytes);
+            close array(p, 0, nil);
+        }
+        cons(v, rest) => {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            mul_mono_l(1, length(values), std::mem::size_of::<T>());
+            btree_distribute(std::mem::size_of::<T>(), 1, length(rest));
+            array__split(p as *u8, std::mem::size_of::<T>());
+            from_u8s_(p);
+            btree_aligned_offset(p, 1);
+            btree_bytes_to_values(p + 1, rest);
+            close array(p, length(values), values);
+        }
+    }
+}
+
+lem btree_restore_shr<T>(p: *T, n: i32, distance: i32, values: list<T>, bytes: list<option<u8>>)
+    req 0 <= distance &*& distance <= n &*& length(values) == n &*&
+        btree_encoded(values, bytes) == true &*&
+        (p as *u8)[..n * std::mem::size_of::<T>()] |-?-> append(take(distance * std::mem::size_of::<T>(), bytes), take((n - distance) * std::mem::size_of::<T>(), bytes)) &*&
+        p as usize % std::mem::align_of::<T>() == 0;
+    ens p[..n] |-> append(take(distance, values), take(n - distance, values));
+{
+    btree_encoded_split(values, bytes, distance);
+    btree_encoded_split(values, bytes, n - distance);
+    btree_encoded_append(take(distance, values), take(distance * std::mem::size_of::<T>(), bytes), take(n - distance, values), take((n - distance) * std::mem::size_of::<T>(), bytes));
+    btree_bytes_to_values(p, append(take(distance, values), take(n - distance, values)));
+}
+
+
+// The representation of a MaybeUninit slice does not carry ownership of its
+// payloads. Insert and remove move the separate T.own resource across the call.
+pred slice_storage<T>(s: *[std::mem::MaybeUninit<T>]; slots: list<std::mem::MaybeUninit<T>>) =
+    std::slice::data(s)[..s.len()] |-> slots &*&
+    std::slice::valid_span(std::slice::data(s), s.len()) == true &*&
+    s.len() <= usize::MAX &*&
+    (std::slice::data(s) as pointer).address != 0;
+
+pred_ctor initialized_slot_own<T>(t: thread_id_t)(slot: std::mem::MaybeUninit<T>) =
+    slot.inner() == some(?value) &*& <T>.own(t, value);
+
+pred initialized_slice_prefix<T>(t: thread_id_t, s: *[std::mem::MaybeUninit<T>], n: usize,
+    slots: list<std::mem::MaybeUninit<T>>) =
+    slice_storage(s, slots) &*& n <= s.len() &*& foreach(take(n, slots), initialized_slot_own::<T>(t));
+
+lem slice_take_drop<T>(slots: list<T>, start: usize, end: usize)
+    req 0 <= start &*& start <= end &*& end <= length(slots);
+    ens take(start, take(end, slots)) == take(start, slots) &*&
+        drop(start, take(end, slots)) == take(end - start, drop(start, slots));
+{
+    match slots {
+        nil => { take_0(slots); }
+        cons(slot, rest) => {
+            if start > 0 {
+                slice_take_drop(rest, start - 1, end - 1);
+            } else {
+                take_0(take(end, slots));
+                take_0(slots);
+            }
+        }
+    }
+}
+
+fix disjoint_slice_storage<T>(src: *[std::mem::MaybeUninit<T>], dst: *[std::mem::MaybeUninit<T>]) -> bool {
+    std::ptr::copy_disjoint(std::slice::data(src) as pointer, std::slice::data(dst) as pointer,
+        src.len() * std::mem::size_of::<T>())
+}
+
+pred move_disjoint_ok<T>(sp: *std::mem::MaybeUninit<T>, dp: *std::mem::MaybeUninit<T>, n: usize) =
+    (if n != 0 && std::mem::size_of::<T>() != 0 {
+        std::ptr::copy_disjoint(sp as pointer, dp as pointer, n * std::mem::size_of::<T>())
+    } else { true }) == true;
+
+lem empty_slice_bytes_equal(first: list<option<u8>>, second: list<option<u8>>)
+    req length(first) == 0 &*& length(second) == 0;
+    ens first == second;
+{
+    match first { nil => {} cons(first_byte, first_tail) => {} }
+    match second { nil => {} cons(second_byte, second_tail) => {} }
+}
+
+lem slice_offset<T>(p: *T, n: usize, i: usize)
+    req std::slice::valid_span(p, n) == true &*& (p as pointer).address != 0 &*& 0 <= i &*& i <= n;
+    ens pointer_within_limits(p + i) == true &*& ((p + i) as pointer).address != 0 &*&
+        ((p + i) as pointer).address % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(0, i, std::mem::size_of::<T>());
+    mul_mono_l(i, n, std::mem::size_of::<T>());
+    btree_aligned_offset(p, i);
+}
+
+fix shift_bytes(bs: list<option<u8>>, gap: i32, right: bool) -> list<option<u8>> {
+    if right {
+        append(take(gap, bs), take(length(bs) - gap, bs))
+    } else {
+        append(drop(gap, bs), drop(length(bs) - gap, bs))
+    }
+}
+
+// Split the extent into exactly the chunks used by ptr::copy. The unmodified
+// gap remains a separate chunk in the disjoint case.
+pred shift_window(p: *u8, bs: list<option<u8>>, gap: i32, count: i32, right: bool, copied: bool;) =
+    if gap == 0 || count == 0 {
+        p[..length(bs)] |-?-> bs
+    } else if gap < count {
+        if right {
+            p[..gap] |-?-> take(gap, bs) &*&
+            (p + gap)[..count] |-?-> (if copied { append(take(gap, bs), take(count - gap, drop(gap, bs))) } else { drop(gap, bs) })
+        } else {
+            p[..count] |-?-> (if copied { append(drop(gap, take(count, bs)), drop(count, bs)) } else { take(count, bs) }) &*&
+            (p + count)[..gap] |-?-> drop(count, bs)
+        }
+    } else {
+        p[..count] |-?-> (if copied && !right { drop(gap, bs) } else { take(count, bs) }) &*&
+        (p + count)[..(gap - count)] |-?-> take(gap - count, drop(count, bs)) &*&
+        (p + gap)[..count] |-?-> (if copied && right { take(count, bs) } else { drop(gap, bs) })
+    };
+
+lem drop_shift<T>(n: i32, m: i32, xs: list<T>)
+    req 0 <= n &*& 0 <= m &*& n + m <= length(xs);
+    ens drop(m, drop(n, xs)) == drop(n + m, xs);
+{
+    match xs {
+        nil => {}
+        cons(x, tail) => {
+            if n > 0 { drop_shift(n - 1, m, tail); }
+        }
+    }
+}
+
+lem split_shift_window(p: *u8, gap: i32, right: bool)
+    req p[..?n] |-?-> ?bs &*& 0 <= gap &*& gap <= n;
+    ens shift_window(p, bs, gap, n - gap, right, false);
+{
+    array__inv::<u8>();
+    let count = n - gap;
+    if 0 < gap && 0 < count {
+        if gap < count {
+            array__split(p, if right { gap } else { count });
+        } else {
+            array__split(p, count);
+            array__split(p + count, gap - count);
+            drop_shift(count, gap - count, bs);
+        }
+    }
+    close shift_window(p, bs, gap, n - gap, right, false);
+}
+
+lem join_shift_window(p: *u8, bs: list<option<u8>>, gap: i32, right: bool)
+    req shift_window(p, bs, gap, length(bs) - gap, right, true) &*& 0 <= gap &*& gap <= length(bs);
+    ens p[..length(bs)] |-?-> shift_bytes(bs, gap, right);
+{
+    open shift_window(p, bs, gap, length(bs) - gap, right, true);
+    let n = length(bs);
+    let count = n - gap;
+    if gap == 0 || count == 0 {
+        take_0(bs);
+        take_length(bs);
+        drop_length(bs);
+        append_nil(bs);
+    } else if gap < count {
+        if right {
+            append_take_drop_n(bs, gap);
+            take_append(count, take(gap, bs), drop(gap, bs));
+        } else {
+            append_take_drop_n(bs, count);
+            btree_drop_append_left(gap, take(count, bs), drop(count, bs));
+        }
+        array__join(p);
+    } else {
+        length_take(count, bs);
+        if right {
+            append_take_drop_n(bs, count);
+            take_append(gap, take(count, bs), drop(count, bs));
+        } else {
+            append_take_drop_n(drop(count, bs), gap - count);
+            drop_shift(count, gap - count, bs);
+        }
+        array__join(p + count);
+        array__join(p);
+        append_assoc(if right { take(count, bs) } else { drop(gap, bs) },
+            take(gap - count, drop(count, bs)), if right { take(count, bs) } else { drop(gap, bs) });
+    }
+}
+
+lem prepare_shift<T>(p: *T, n: usize, distance: usize, right: bool)
+    req p[..n] |-> ?slots &*& std::slice::valid_span(p, n) == true &*& 0 <= distance &*& distance <= n;
+    ens shift_window(p as *u8, ?bs, distance * std::mem::size_of::<T>(),
+                     (n - distance) * std::mem::size_of::<T>(), right, false) &*&
+        length(slots) == n &*& length(bs) == n * std::mem::size_of::<T>() &*&
+        btree_encoded(slots, bs) == true &*&
+        (p + distance) as *u8 == (p as *u8) + distance * std::mem::size_of::<T>() &*&
+        0 <= distance * std::mem::size_of::<T>() &*&
+        0 <= (n - distance) * std::mem::size_of::<T>() &*&
+        (n - distance) * std::mem::size_of::<T>() <= isize::MAX;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    array_inv::<T>();
+    let step = std::mem::size_of::<T>();
+    mul_mono_l(0, distance, step);
+    mul_mono_l(distance, n, step);
+    btree_distribute(step, distance, n - distance);
+    btree_values_to_bytes(p, n);
+    split_shift_window(p as *u8, distance * step, right);
+}
+lem btree_restore_shl<T>(p: *T, n: i32, distance: i32, values: list<T>, bytes: list<option<u8>>)
+    req 0 <= distance &*& distance <= n &*& length(values) == n &*&
+        btree_encoded(values, bytes) == true &*&
+        (p as *u8)[..n * std::mem::size_of::<T>()] |-?->
+            append(drop(distance * std::mem::size_of::<T>(), bytes), drop((n - distance) * std::mem::size_of::<T>(), bytes)) &*&
+        p as usize % std::mem::align_of::<T>() == 0;
+    ens p[..n] |-> append(drop(distance, values), drop(n - distance, values));
+{
+    btree_encoded_split(values, bytes, distance);
+    btree_encoded_split(values, bytes, n - distance);
+    btree_encoded_append(drop(distance, values), drop(distance * std::mem::size_of::<T>(), bytes),
+        drop(n - distance, values), drop((n - distance) * std::mem::size_of::<T>(), bytes));
+    btree_bytes_to_values(p, append(drop(distance, values), drop(n - distance, values)));
+}
+
+lem slice_suffix_span<T>(p: *T, n: usize, i: usize)
+    req std::slice::valid_span(p, n) == true &*& (p as pointer).address != 0 &*& 0 <= i &*& i <= n;
+    ens std::slice::valid_span(p + i, n - i) == true;
+{
+    slice_offset(p, n, i);
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    let step = std::mem::size_of::<T>();
+    mul_mono_l(0, n - i, step);
+    mul_mono_l(n - i, n, step);
+    btree_distribute(step, i, n - i);
+}
+
+lem first_slot<T>(slots: list<T>) -> T
+    req 0 < length(slots);
+    ens take(1, slots) == cons(result, nil);
+{
+    match slots {
+        nil => { assert false; }
+        cons(first, rest) => { return first; }
+    }
+}
+
+lem valid_span_prefix<T>(p: *T, n: usize, m: usize)
+    req std::slice::valid_span(p, n) == true &*& 0 <= m &*& m <= n;
+    ens std::slice::valid_span(p, m) == true;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(0, m, std::mem::size_of::<T>());
+    mul_mono_l(m, n, std::mem::size_of::<T>());
+}
+
+lem slice_elem_within_limits<T>(p: *T, n: usize, i: usize)
+    req std::slice::valid_span(p, n) == true &*& 0 <= i &*& i < n;
+    ens object_pointer_within_limits((p + i) as *u8, std::mem::size_of::<T>()) == true &*&
+        ((p + i) as pointer).address % std::mem::align_of::<T>() == 0;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    let step = std::mem::size_of::<T>();
+    mul_mono_l(0, i, step);
+    mul_mono_l(i + 1, n, step);
+    btree_distribute(step, i, 1);
+    btree_aligned_offset(p, i);
+}
+
+fix slot_update<T>(idx: usize, val: T, slots: list<T>) -> list<T> {
+    append(take(idx, slots), cons(val, drop(idx + 1, slots)))
+}
+
+lem nth_slot_update<T>(i: usize, idx: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < length(slots) &*& 0 <= i &*& i < length(slots);
+    ens nth(i, slot_update(idx, val, slots)) == (if i == idx { val } else { nth(i, slots) }) &*&
+        length(slot_update(idx, val, slots)) == length(slots);
+{
+    length_take(idx, slots);
+    length_drop(idx + 1, slots);
+    if i < idx {
+        nth_append(take(idx, slots), cons(val, drop(idx + 1, slots)), i);
+    } else if i == idx {
+        nth_append_r(take(idx, slots), cons(val, drop(idx + 1, slots)), 0);
+    } else {
+        nth_append_r(take(idx, slots), cons(val, drop(idx + 1, slots)), i - idx);
+        nth_drop(i - idx - 1, idx + 1, slots);
+    }
+}
+
+lem slot_update_noop<T>(idx: usize, slots: list<T>)
+    req 0 <= idx &*& idx < length(slots);
+    ens slot_update(idx, nth(idx, slots), slots) == slots;
+{
+    drop_n_plus_one(idx, slots);
+    append_take_drop_n(slots, idx);
+}
+
+lem array_join_single<T>(p: *T, n: usize, idx: usize, val: T, slots: list<T>)
+    req length(slots) == n &*& 0 <= idx &*& idx < n &*&
+        p[..idx] |-> take(idx, slots) &*&
+        *(p + idx) |-> val &*&
+        (p + idx + 1)[..(n - idx - 1)] |-> drop(idx + 1, slots);
+    ens p[..n] |-> slot_update(idx, val, slots);
+{
+    close array(p + idx, n - idx, cons(val, drop(idx + 1, slots)));
+    array_join(p);
+}
+
+lem array_join_exact<T>(p: *T, n1: usize, n2: usize)
+    req p[..n1] |-> ?xs &*& (p + n1)[..n2] |-> ?ys;
+    ens p[..(n1 + n2)] |-> append(xs, ys);
+{
+    if n1 == 0 {
+        open array(p, 0, xs);
+    } else {
+        array_join(p);
+    }
+}
+
+lem array_join_subslice<T>(p: *T, n: usize, start: usize, end: usize, mid: list<T>, slots: list<T>)
+    req length(slots) == n &*& 0 <= start &*& start <= end &*& end <= n &*& length(mid) == end - start &*&
+        p[..start] |-> take(start, slots) &*&
+        (p + start)[..(end - start)] |-> mid &*&
+        (p + end)[..(n - end)] |-> drop(end, slots);
+    ens p[..n] |-> append(take(start, slots), append(mid, drop(end, slots)));
+{
+    array_join_exact(p + start, end - start, n - end);
+    array_join_exact(p, start, n - start);
+}
+
+lem slice_subslice_span<T>(p: *T, n: usize, start: usize, end: usize)
+    req std::slice::valid_span(p, n) == true &*& (p as pointer).address != 0 &*&
+        0 <= start &*& start <= end &*& end <= n;
+    ens std::slice::valid_span(p + start, end - start) == true &*& ((p + start) as pointer).address != 0;
+{
+    slice_suffix_span(p, n, start);
+    valid_span_prefix(p + start, n - start, end - start);
+    slice_offset(p, n, start);
+}
+
+lem arrays_copy_disjoint<T>(p: *T, q: *T, n: usize)
+    req p[..n] |-> ?xs &*& q[..n] |-> ?ys &*&
+        std::slice::valid_span(p, n) == true &*& std::slice::valid_span(q, n) == true &*&
+        0 < n &*& 0 < std::mem::size_of::<T>();
+    ens p[..n] |-> xs &*& q[..n] |-> ys &*&
+        std::ptr::copy_disjoint(p as pointer, q as pointer, n * std::mem::size_of::<T>()) == true;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(1, n, std::mem::size_of::<T>());
+    let bytes = n * std::mem::size_of::<T>();
+    if !std::ptr::copy_disjoint(p as pointer, q as pointer, bytes) {
+        btree_values_to_bytes(p, n);
+        btree_values_to_bytes(q, n);
+        if (p as pointer).address <= (q as pointer).address {
+            let off = (q as pointer).address - (p as pointer).address;
+            array__split(p as *u8, off);
+            open array_::<u8>((p as *u8) + off, bytes - off, _);
+            open array_::<u8>(q as *u8, bytes, _);
+            std::ptr::u8_points_to__distinct((p as *u8) + off, q as *u8);
+            assert false;
+        } else {
+            let off = (p as pointer).address - (q as pointer).address;
+            array__split(q as *u8, off);
+            open array_::<u8>((q as *u8) + off, bytes - off, _);
+            open array_::<u8>(p as *u8, bytes, _);
+            std::ptr::u8_points_to__distinct((q as *u8) + off, p as *u8);
+            assert false;
+        }
+    }
+}
+
+lem prove_subslice_array_disjoint<T, N>(src: *std::mem::MaybeUninit<T>, src_n: usize, start: usize, end: usize, dst: *[std::mem::MaybeUninit<T>; N])
+    req src[..src_n] |-> ?svals &*& *dst |-> ?darr &*&
+        std::slice::valid_span(src, src_n) == true &*&
+        std::slice::valid_span(dst as *std::mem::MaybeUninit<T>, int_of_const(typeid(N))) == true &*&
+        (src as pointer).address != 0 &*& ((dst as *std::mem::MaybeUninit<T>) as pointer).address != 0 &*&
+        0 <= start &*& start <= end &*& end <= src_n &*& end - start <= int_of_const(typeid(N));
+    ens src[..src_n] |-> svals &*& *dst |-> darr &*&
+        move_disjoint_ok::<T>(src + start, dst as *std::mem::MaybeUninit<T>, end - start);
+{
+    let cnt = end - start;
+    if cnt != 0 && std::mem::size_of::<T>() != 0 {
+        std::alloc::is_valid_layout_size_of_align_of::<std::mem::MaybeUninit<T>>();
+        slice_subslice_span(src, src_n, start, end);
+        valid_span_prefix(dst as *std::mem::MaybeUninit<T>, int_of_const(typeid(N)), cnt);
+        array_split(src, start);
+        array_split(src + start, cnt);
+        Array_to_array(dst);
+        array_split(dst as *std::mem::MaybeUninit<T>, cnt);
+        arrays_copy_disjoint(src + start, dst as *std::mem::MaybeUninit<T>, cnt);
+        array_join_exact(dst as *std::mem::MaybeUninit<T>, cnt, int_of_const(typeid(N)) - cnt);
+        array_to_Array(dst);
+        array_join_exact(src + start, cnt, src_n - end);
+        array_join_exact(src, start, src_n - start);
+        append_take_drop_n(drop(start, svals), cnt);
+        append_take_drop_n(svals, start);
+        append_take_drop_n(Array_elems(darr), cnt);
+    }
+    close move_disjoint_ok::<T>(src + start, dst as *std::mem::MaybeUninit<T>, cnt);
+}
+
+fix slot_insert<T>(idx: usize, new_len: usize, val: T, slots: list<T>) -> list<T> {
+    append(append(take(idx, take(new_len, slots)), cons(val, take(new_len - idx - 1, drop(idx, take(new_len, slots))))), drop(new_len, slots))
+}
+
+lem take_slot_insert<T>(idx: usize, new_len: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < new_len &*& new_len <= length(slots);
+    ens length(slot_insert(idx, new_len, val, slots)) == length(slots) &*&
+        take(new_len, slot_insert(idx, new_len, val, slots)) ==
+            append(take(idx, take(new_len - 1, slots)), cons(val, drop(idx, take(new_len - 1, slots))));
+{
+    let old_len = new_len - 1;
+    let pref = take(new_len, slots);
+    length_take(new_len, slots);
+    length_drop(new_len, slots);
+    length_take(idx, pref);
+    length_drop(idx, pref);
+    length_take(old_len - idx, drop(idx, pref));
+    slice_take_drop(slots, old_len, new_len);
+    slice_take_drop(slots, idx, new_len);
+    slice_take_drop(slots, idx, old_len);
+    slice_take_drop(pref, idx, old_len);
+    let mid = append(take(idx, pref), cons(val, take(old_len - idx, drop(idx, pref))));
+    length_append(take(idx, pref), cons(val, take(old_len - idx, drop(idx, pref))));
+    take_append_l(new_len, mid, drop(new_len, slots));
+    take_length(mid);
+}
+
+lem nth_slot_insert<T>(i: usize, idx: usize, new_len: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < new_len &*& new_len <= length(slots) &*& 0 <= i &*& i < length(slots);
+    ens nth(i, slot_insert(idx, new_len, val, slots)) ==
+            (if i < idx { nth(i, slots) } else if i == idx { val } else if i < new_len { nth(i - 1, slots) } else { nth(i, slots) });
+{
+    let pref = take(new_len, slots);
+    length_take(new_len, slots);
+    length_drop(new_len, slots);
+    length_take(idx, pref);
+    length_drop(idx, pref);
+    length_take(new_len - idx - 1, drop(idx, pref));
+    let tail_part = cons(val, take(new_len - idx - 1, drop(idx, pref)));
+    let mid = append(take(idx, pref), tail_part);
+    length_append(take(idx, pref), tail_part);
+    if i < new_len {
+        nth_append(mid, drop(new_len, slots), i);
+        if i < idx {
+            nth_append(take(idx, pref), tail_part, i);
+            nth_take(i, idx, pref);
+            nth_take(i, new_len, slots);
+        } else if i == idx {
+            nth_append_r(take(idx, pref), tail_part, 0);
+        } else {
+            nth_append_r(take(idx, pref), tail_part, i - idx);
+            nth_take(i - idx - 1, new_len - idx - 1, drop(idx, pref));
+            nth_drop(i - idx - 1, idx, pref);
+            nth_take(i - 1, new_len, slots);
+        }
+    } else {
+        nth_append_r(mid, drop(new_len, slots), i - new_len);
+        nth_drop(i - new_len, new_len, slots);
+    }
+}
+
+lem foreach_split_at<T>(xs: list<T>, i: usize, p: pred(T))
+    req foreach(xs, p) &*& 0 <= i &*& i <= length(xs);
+    ens foreach(take(i, xs), p) &*& foreach(drop(i, xs), p);
+{
+    if i == 0 {
+        take_0(xs);
+        close foreach(nil, p);
+    } else {
+        match xs {
+            nil => {}
+            cons(x, rest) => {
+                open foreach(xs, p);
+                foreach_split_at(rest, i - 1, p);
+                close foreach(take(i, xs), p);
+            }
+        }
+    }
+}
+
+lem foreach_extract_at<T>(xs: list<T>, i: usize, p: pred(T))
+    req foreach(xs, p) &*& 0 <= i &*& i < length(xs);
+    ens foreach(take(i, xs), p) &*& p(nth(i, xs)) &*& foreach(drop(i + 1, xs), p);
+{
+    foreach_split_at(xs, i, p);
+    drop_n_plus_one(i, xs);
+    open foreach(drop(i, xs), p);
+}
+
+lem foreach_insert_at<T>(xs: list<T>, i: usize, val: T, p: pred(T))
+    req foreach(xs, p) &*& p(val) &*& 0 <= i &*& i <= length(xs);
+    ens foreach(append(take(i, xs), cons(val, drop(i, xs))), p);
+{
+    foreach_split_at(xs, i, p);
+    close foreach(cons(val, drop(i, xs)), p);
+    foreach_append(take(i, xs), cons(val, drop(i, xs)));
+}
+
+lem children_parent_fields_after_insert<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    old_len: usize, idx: usize,
+    edge_ptr: std::ptr::NonNull<btree::node::LeafNode<K, V>>,
+    old_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, updated: bool, shifted: bool)
+    req 0 <= idx &*& idx <= old_len &*& old_len < node_capacity() &*& length(old_edges) == node_capacity() + 1 &*&
+        0 <= a &*& a <= b &*& b <= old_len + 1 &*&
+        (if shifted { idx + 1 <= a && !updated } else { b <= idx + 1 }) &*&
+        children_parent_fields(parent, old_len, old_edges, std::iter::range_list(a, b), updated);
+    ens children_parent_fields(parent, old_len + 1,
+            slot_insert(idx + 1, old_len + 2, std::mem::MaybeUninit::new(edge_ptr), old_edges),
+            std::iter::range_list(if shifted { a + 1 } else { a }, if shifted { b + 1 } else { b }),
+            updated);
+{
+    let new_edges = slot_insert(idx + 1, old_len + 2, std::mem::MaybeUninit::new(edge_ptr), old_edges);
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        std::iter::range_list_empty(if shifted { a + 1 } else { a }, if shifted { b + 1 } else { b });
+        open children_parent_fields(parent, old_len, old_edges, nil, updated);
+        close children_parent_fields(parent, old_len + 1, new_edges, nil, updated);
+    } else if !shifted {
+        std::iter::range_list_cons(a, b);
+        open children_parent_fields(parent, old_len, old_edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        nth_slot_insert(a, idx + 1, old_len + 2, std::mem::MaybeUninit::new(edge_ptr), old_edges);
+        children_parent_fields_after_insert(parent, old_len, idx, edge_ptr, old_edges, a + 1, b, updated, false);
+        close children_parent_fields(parent, old_len + 1, new_edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+    } else {
+        std::iter::range_list_cons(a, b);
+        std::iter::range_list_cons(a + 1, b + 1);
+        open children_parent_fields(parent, old_len, old_edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        nth_slot_insert(a + 1, idx + 1, old_len + 2, std::mem::MaybeUninit::new(edge_ptr), old_edges);
+        children_parent_fields_after_insert(parent, old_len, idx, edge_ptr, old_edges, a + 1, b, updated, true);
+        close children_parent_fields(parent, old_len + 1, new_edges, cons(a + 1, std::iter::range_list(a + 2, b + 1)), updated);
+    }
+}
+
+pred leaf_data_valid<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>,
+    len: usize,
+    kslots: list<std::mem::MaybeUninit<K>>,
+    vslots: list<std::mem::MaybeUninit<V>>) =
+    lp as usize != 0 &*&
+    (*lp).len |-> ?len_u16 &*& len == len_u16 as usize &*&
+    0 <= len &*& len <= node_capacity() &*&
+    pointer_within_limits(&(*lp).len) == true &*&
+    pointer_within_limits(&(*lp).keys) == true &*&
+    pointer_within_limits(&(*lp).vals) == true &*&
+    std::slice::valid_span(key_storage(lp), node_capacity()) == true &*&
+    std::slice::valid_span(val_storage(lp), node_capacity()) == true &*&
+    (key_storage(lp) as pointer).address != 0 &*&
+    (val_storage(lp) as pointer).address != 0 &*&
+    key_storage(lp)[..node_capacity()] |-> kslots &*&
+    val_storage(lp)[..node_capacity()] |-> vslots &*&
+    foreach(take(len, kslots), initialized_slot_own::<K>(t)) &*&
+    foreach(take(len, vslots), initialized_slot_own::<V>(t));
+
+pred internal_node_valid<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>,
+    len: usize,
+    kslots: list<std::mem::MaybeUninit<K>>,
+    vslots: list<std::mem::MaybeUninit<V>>,
+    eslots: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>) =
+    leaf_data_valid::<K, V>(t, lp, len, kslots, vslots) &*&
+    pointer_within_limits(&(*(lp as *btree::node::InternalNode<K, V>)).edges) == true &*&
+    std::slice::valid_span(edge_storage(lp as *btree::node::InternalNode<K, V>), node_capacity() + 1) == true &*&
+    (edge_storage(lp as *btree::node::InternalNode<K, V>) as pointer).address != 0 &*&
+    edge_storage(lp as *btree::node::InternalNode<K, V>)[..node_capacity() + 1] |-> eslots;
+
+pred children_parent_fields_except<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    hole: usize) =
+    0 <= hole &*& hole <= len &*& len <= node_capacity() &*&
+    children_parent_fields(parent, len, edges, std::iter::range_list(0, hole), true) &*&
+    children_parent_fields(parent, len, edges, std::iter::range_list(hole + 1, len + 1), true);
+
+pred owned_node_alloc<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize,
+    len: usize,
+    parent: std::option::Option<std::ptr::NonNull<btree::node::InternalNode<K, V>>>,
+    parent_idx: std::mem::MaybeUninit<u16>) =
+    p as usize != 0 &*&
+    if height == 0 {
+        std::alloc::node_allocation::<btree::node::LeafNode<K, V>>(id, p, ?leaf) &*&
+        len == leaf.len as usize &*& 0 <= len &*& len <= node_capacity() &*&
+        parent == leaf.parent &*& parent_idx == leaf.parent_idx &*&
+        foreach(take(len, Array_elems(leaf.keys)), initialized_slot_own::<K>(t)) &*&
+        foreach(take(len, Array_elems(leaf.vals)), initialized_slot_own::<V>(t))
+    } else {
+        std::alloc::node_allocation::<btree::node::InternalNode<K, V>>(id, p as *btree::node::InternalNode<K, V>, ?internal) &*&
+        len == internal.data.len as usize &*& 0 <= len &*& len <= node_capacity() &*&
+        parent == internal.data.parent &*& parent_idx == internal.data.parent_idx &*&
+        foreach(take(len, Array_elems(internal.data.keys)), initialized_slot_own::<K>(t)) &*&
+        foreach(take(len, Array_elems(internal.data.vals)), initialized_slot_own::<V>(t)) &*&
+        exists::<option<usize>>(?attached_idx) &*&
+        match attached_idx {
+            none =>
+                children_parent_fields(p as *btree::node::InternalNode<K, V>, len, Array_elems(internal.edges), std::iter::range_list(0, len + 1), true),
+            some(aidx) =>
+                0 <= aidx &*& aidx <= len &*&
+                children_parent_fields_except(p as *btree::node::InternalNode<K, V>, len, Array_elems(internal.edges), aidx) &*&
+                nth(aidx, Array_elems(internal.edges)).inner() == some(?child_nn) &*&
+                owned_node_alloc::<K, V>(t, id, child_nn.as_ptr(), height - 1, _, std::option::Option::Some(std::ptr::NonNull::new(p as *btree::node::InternalNode<K, V>)), std::mem::MaybeUninit::new(aidx as u16))
+        }
+    };
+
+pred owned_node_alloc_minus_parent<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize, len: usize, q: real) =
+    p as usize != 0 &*& 0 <= len &*& len <= node_capacity() &*&
+    if height == 0 {
+        std::alloc::alloc_block_in(id, p as *u8, std::alloc::Layout::new::<btree::node::LeafNode<K, V>>()) &*&
+        close_points_to_at_lft_token(1, id.lft, p, q) &*&
+        btree::node::struct_LeafNode_padding(p) &*&
+        btree::node::LeafNode_len(p, ?len_u16) &*& len == len_u16 as usize &*&
+        btree::node::LeafNode_keys(p, ?keys) &*&
+        btree::node::LeafNode_vals(p, ?vals) &*&
+        foreach(take(len, Array_elems(keys)), initialized_slot_own::<K>(t)) &*&
+        foreach(take(len, Array_elems(vals)), initialized_slot_own::<V>(t))
+    } else {
+        std::alloc::alloc_block_in(id, p as *u8, std::alloc::Layout::new::<btree::node::InternalNode<K, V>>()) &*&
+        close_points_to_at_lft_token(1, id.lft, p as *btree::node::InternalNode<K, V>, q) &*&
+        btree::node::struct_InternalNode_padding(p as *btree::node::InternalNode<K, V>) &*&
+        btree::node::struct_LeafNode_padding(&(*(p as *btree::node::InternalNode<K, V>)).data) &*&
+        btree::node::LeafNode_len(&(*(p as *btree::node::InternalNode<K, V>)).data, ?len_u16) &*& len == len_u16 as usize &*&
+        btree::node::LeafNode_keys(&(*(p as *btree::node::InternalNode<K, V>)).data, ?keys) &*&
+        btree::node::LeafNode_vals(&(*(p as *btree::node::InternalNode<K, V>)).data, ?vals) &*&
+        btree::node::InternalNode_edges(p as *btree::node::InternalNode<K, V>, ?edges) &*&
+        foreach(take(len, Array_elems(keys)), initialized_slot_own::<K>(t)) &*&
+        foreach(take(len, Array_elems(vals)), initialized_slot_own::<V>(t)) &*&
+        exists::<option<usize>>(?attached_idx) &*&
+        match attached_idx {
+            none =>
+                children_parent_fields(p as *btree::node::InternalNode<K, V>, len, Array_elems(edges), std::iter::range_list(0, len + 1), true),
+            some(aidx) =>
+                0 <= aidx &*& aidx <= len &*&
+                children_parent_fields_except(p as *btree::node::InternalNode<K, V>, len, Array_elems(edges), aidx) &*&
+                nth(aidx, Array_elems(edges)).inner() == some(?child_nn) &*&
+                owned_node_alloc::<K, V>(t, id, child_nn.as_ptr(), height - 1, _, std::option::Option::Some(std::ptr::NonNull::new(p as *btree::node::InternalNode<K, V>)), std::mem::MaybeUninit::new(aidx as u16))
+        }
+    };
+
+lem open_owned_node_alloc_parent<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize, q: real)
+    nonghost_callers_only
+    req owned_node_alloc::<K, V>(t, id, p, height, ?len, ?parent, ?pidx) &*& [q]lifetime_token(id.lft);
+    ens owned_node_alloc_minus_parent::<K, V>(t, id, p, height, len, q) &*&
+        (*p).parent |-> parent &*& (*p).parent_idx |-> pidx;
+{
+    open owned_node_alloc::<K, V>(t, id, p, height, len, parent, pidx);
+    if height == 0 {
+        open std::alloc::node_allocation::<btree::node::LeafNode<K, V>>(id, p, _);
+        open_points_to_at_lft(p, q);
+        open btree::node::LeafNode_parent(p, _);
+        open btree::node::LeafNode_parent_idx(p, _);
+        close owned_node_alloc_minus_parent::<K, V>(t, id, p, 0, len, q);
+    } else {
+        open std::alloc::node_allocation::<btree::node::InternalNode<K, V>>(id, p as *btree::node::InternalNode<K, V>, _);
+        open_points_to_at_lft(p as *btree::node::InternalNode<K, V>, q);
+        open btree::node::InternalNode_data(p as *btree::node::InternalNode<K, V>, _);
+        open btree::node::LeafNode_parent(&(*(p as *btree::node::InternalNode<K, V>)).data, _);
+        open btree::node::LeafNode_parent_idx(&(*(p as *btree::node::InternalNode<K, V>)).data, _);
+        close owned_node_alloc_minus_parent::<K, V>(t, id, p, height, len, q);
+    }
+}
+
+lem close_owned_node_alloc_parent<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize)
+    nonghost_callers_only
+    req owned_node_alloc_minus_parent::<K, V>(t, id, p, height, ?len, ?q) &*&
+        (*p).parent |-> ?parent &*& (*p).parent_idx |-> ?pidx;
+    ens owned_node_alloc::<K, V>(t, id, p, height, len, parent, pidx) &*& [q]lifetime_token(id.lft);
+{
+    open owned_node_alloc_minus_parent::<K, V>(t, id, p, height, len, q);
+    if height == 0 {
+        close btree::node::LeafNode_parent(p, _);
+        close btree::node::LeafNode_parent_idx(p, _);
+        close_points_to_at_lft(p);
+        close std::alloc::node_allocation::<btree::node::LeafNode<K, V>>(id, p, _);
+        close owned_node_alloc::<K, V>(t, id, p, 0, len, parent, pidx);
+    } else {
+        close btree::node::LeafNode_parent(&(*(p as *btree::node::InternalNode<K, V>)).data, _);
+        close btree::node::LeafNode_parent_idx(&(*(p as *btree::node::InternalNode<K, V>)).data, _);
+        close btree::node::InternalNode_data(p as *btree::node::InternalNode<K, V>, _);
+        close_points_to_at_lft(p as *btree::node::InternalNode<K, V>);
+        close std::alloc::node_allocation::<btree::node::InternalNode<K, V>>(id, p as *btree::node::InternalNode<K, V>, _);
+        close owned_node_alloc::<K, V>(t, id, p, height, len, parent, pidx);
+    }
+}
+
+lem foreach_slot_insert_own<T>(t: thread_id_t, idx: usize, old_len: usize, val: T, slots: list<std::mem::MaybeUninit<T>>)
+    req 0 <= idx &*& idx <= old_len &*& old_len < length(slots) &*&
+        foreach(take(old_len, slots), initialized_slot_own::<T>(t)) &*&
+        <T>.own(t, val);
+    ens foreach(take(old_len + 1, slot_insert(idx, old_len + 1, std::mem::MaybeUninit::new(val), slots)), initialized_slot_own::<T>(t));
+{
+    take_slot_insert(idx, old_len + 1, std::mem::MaybeUninit::new(val), slots);
+    length_take(old_len, slots);
+    close initialized_slot_own::<T>(t)(std::mem::MaybeUninit::new(val));
+    foreach_insert_at(take(old_len, slots), idx, std::mem::MaybeUninit::new(val), initialized_slot_own::<T>(t));
+}
+pred ancestor_chain<K, V>(t: thread_id_t, child: *btree::node::LeafNode<K, V>, height: usize,
+    root_node: *btree::node::LeafNode<K, V>, root_height: usize) =
+    child as usize != 0 &*&
+    0 <= height &*& height < usize::MAX &*&
+    (*child).parent |-> ?parent_opt &*&
+    (*child).parent_idx |-> ?pidx &*&
+    match parent_opt {
+        Option::None =>
+            root_node == child &*& root_height == height,
+        Option::Some(parent_nn) =>
+            pidx.inner() == some(?idx_u16) &*& pidx == std::mem::MaybeUninit::new(idx_u16) &*&
+            internal_node_valid::<K, V>(t, parent_nn.as_ptr() as *btree::node::LeafNode<K, V>, ?plen, ?pk, ?pv, ?pe) &*&
+            0 <= plen &*& plen <= node_capacity() &*&
+            0 <= idx_u16 &*& idx_u16 as usize <= plen &*&
+            nth(idx_u16 as usize, pe).inner() == some(std::ptr::NonNull::new(child)) &*&
+            children_parent_fields_except(parent_nn.as_ptr(), plen, pe, idx_u16 as usize) &*&
+            ancestor_chain::<K, V>(t, parent_nn.as_ptr() as *btree::node::LeafNode<K, V>, height + 1, root_node, root_height)
+    };
+
+lem children_parent_fields_fill_hole<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    len: usize,
+    edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    hole: usize,
+    child: std::ptr::NonNull<btree::node::LeafNode<K, V>>)
+    req 0 <= hole &*& hole <= len &*& len <= node_capacity() &*&
+        nth(hole, edges).inner() == some(child) &*&
+        children_parent_fields_except(parent, len, edges, hole) &*&
+        (*child.as_ptr()).parent |-> std::option::Option::Some(std::ptr::NonNull::new(parent)) &*&
+        (*child.as_ptr()).parent_idx |-> std::mem::MaybeUninit::new(hole as u16);
+    ens children_parent_fields(parent, len, edges, std::iter::range_list(0, len + 1), true);
+{
+    open children_parent_fields_except(parent, len, edges, hole);
+    std::iter::range_list_cons(hole, len + 1);
+    close children_parent_fields(parent, len, edges, std::iter::range_list(hole, len + 1), true);
+    children_parent_fields_join_range(parent, len, edges, 0, hole, len + 1, true);
+}
+
+// Opening a split allocation keeps the allocator lifetime fraction tied up
+// in this token. The parent link, storage and live slots can then be framed
+// independently, including while a higher level is itself being split.
+pred leaf_storage_open<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>) =
+    std::alloc::alloc_block_in(id, p as *u8, std::alloc::Layout::new::<btree::node::LeafNode<K, V>>()) &*&
+    close_points_to_at_lft_token(1, id.lft, p, _) &*& btree::node::struct_LeafNode_padding(p);
+
+pred internal_storage_open<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::InternalNode<K, V>) =
+    std::alloc::alloc_block_in(id, p as *u8, std::alloc::Layout::new::<btree::node::InternalNode<K, V>>()) &*&
+    close_points_to_at_lft_token(1, id.lft, p, _) &*& btree::node::struct_InternalNode_padding(p) &*&
+    btree::node::struct_LeafNode_padding(&(*p).data);
+
+lem expose_leaf<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, q: real)
+    nonghost_callers_only
+    req std::alloc::node_allocation(id, p, ?leaf) &*& [q]lifetime_token(id.lft);
+    ens leaf_storage_open(id, p) &*& p as usize != 0 &*&
+        (*p).parent |-> leaf.parent &*& (*p).parent_idx |-> leaf.parent_idx &*&
+        (*p).len |-> leaf.len &*& pointer_within_limits(&(*p).len) == true &*&
+        pointer_within_limits(&(*p).keys) == true &*& pointer_within_limits(&(*p).vals) == true &*&
+        std::slice::valid_span(key_storage(p), node_capacity()) == true &*&
+        std::slice::valid_span(val_storage(p), node_capacity()) == true &*&
+        (key_storage(p) as pointer).address != 0 &*& (val_storage(p) as pointer).address != 0 &*&
+        key_storage(p)[..node_capacity()] |-> Array_elems(leaf.keys) &*&
+        val_storage(p)[..node_capacity()] |-> Array_elems(leaf.vals);
+{
+    open std::alloc::node_allocation(id, p, leaf);
+    open_points_to_at_lft(p, q);
+    points_to_limits(p);
+    open btree::node::LeafNode_parent(p, _);
+    open btree::node::LeafNode_parent_idx(p, _);
+    open btree::node::LeafNode_len(p, _);
+    open btree::node::LeafNode_keys(p, _);
+    open btree::node::LeafNode_vals(p, _);
+    points_to_limits(&(*p).len);
+    points_to_limits(&(*p).keys);
+    points_to_limits(&(*p).vals);
+    std::slice::points_to_array_valid_span(&(*p).keys);
+    std::slice::points_to_array_valid_span(&(*p).vals);
+    Array_to_array(&(*p).keys);
+    Array_to_array(&(*p).vals);
+    close leaf_storage_open(id, p);
+}
+
+lem expose_internal<K, V>(id: std::alloc::alloc_id_t, ip: *btree::node::InternalNode<K, V>, q: real)
+    nonghost_callers_only
+    req std::alloc::node_allocation(id, ip, ?n) &*& [q]lifetime_token(id.lft);
+    ens internal_storage_open(id, ip) &*& ip as usize != 0 &*&
+        (*(&(*ip).data)).parent |-> n.data.parent &*& (*(&(*ip).data)).parent_idx |-> n.data.parent_idx &*&
+        (*(&(*ip).data)).len |-> n.data.len &*& pointer_within_limits(&(*ip).data.len) == true &*&
+        pointer_within_limits(&(*ip).data.keys) == true &*& pointer_within_limits(&(*ip).data.vals) == true &*&
+        pointer_within_limits(&(*ip).edges) == true &*&
+        std::slice::valid_span(key_storage(&(*ip).data), node_capacity()) == true &*&
+        std::slice::valid_span(val_storage(&(*ip).data), node_capacity()) == true &*&
+        std::slice::valid_span(edge_storage(ip), node_capacity() + 1) == true &*&
+        (key_storage(&(*ip).data) as pointer).address != 0 &*& (val_storage(&(*ip).data) as pointer).address != 0 &*&
+        (edge_storage(ip) as pointer).address != 0 &*&
+        key_storage(&(*ip).data)[..node_capacity()] |-> Array_elems(n.data.keys) &*&
+        val_storage(&(*ip).data)[..node_capacity()] |-> Array_elems(n.data.vals) &*&
+        edge_storage(ip)[..node_capacity() + 1] |-> Array_elems(n.edges);
+{
+    open std::alloc::node_allocation(id, ip, n);
+    open_points_to_at_lft(ip, q);
+    points_to_limits(ip);
+    open btree::node::InternalNode_data(ip, _);
+    open btree::node::InternalNode_edges(ip, _);
+    points_to_limits(&(*ip).data);
+    points_to_limits(&(*ip).edges);
+    open btree::node::LeafNode_parent(&(*ip).data, _);
+    open btree::node::LeafNode_parent_idx(&(*ip).data, _);
+    open btree::node::LeafNode_len(&(*ip).data, _);
+    open btree::node::LeafNode_keys(&(*ip).data, _);
+    open btree::node::LeafNode_vals(&(*ip).data, _);
+    points_to_limits(&(*ip).data.len);
+    points_to_limits(&(*ip).data.keys);
+    points_to_limits(&(*ip).data.vals);
+    std::slice::points_to_array_valid_span(&(*ip).data.keys);
+    std::slice::points_to_array_valid_span(&(*ip).data.vals);
+    std::slice::points_to_array_valid_span(&(*ip).edges);
+    Array_to_array(&(*ip).data.keys);
+    Array_to_array(&(*ip).data.vals);
+    Array_to_array(&(*ip).edges);
+    close internal_storage_open(id, ip);
+}
+
+pred sibling_internal<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>) =
+    internal_node_valid(t, p, ?len, _, _, ?es) &*&
+    children_parent_fields(p as *btree::node::InternalNode<K, V>, len, es, std::iter::range_list(0, len + 1), true);
+
+// The edge before the inserted KV and the new edge are adjacent, even
+// when splitpoint sends both to the right half.
+pred joined_pair<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>,
+    left: *btree::node::LeafNode<K, V>, right: *btree::node::LeafNode<K, V>) =
+    p as usize != 0 &*& pointer_within_limits(p as *btree::node::InternalNode<K, V>) == true &*&
+    internal_node_valid(t, p, ?len, _, _, ?es) &*&
+    exists::<usize>(?i) &*& 0 <= i &*& i < len &*& len <= node_capacity() &*&
+    nth(i, es).inner() == some(std::ptr::NonNull::new(left)) &*&
+    nth(i + 1, es).inner() == some(std::ptr::NonNull::new(right)) &*&
+    children_parent_fields(p as *btree::node::InternalNode<K, V>, len, es, std::iter::range_list(0, len + 1), true);
+
+pred split_branch<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t,
+    l: *btree::node::LeafNode<K, V>, r: *btree::node::LeafNode<K, V>,
+    below_l: *btree::node::LeafNode<K, V>, below_r: *btree::node::LeafNode<K, V>, go_right: bool) =
+    internal_storage_open(id, r as *btree::node::InternalNode<K, V>) &*&
+    sibling_internal(t, if go_right { l } else { r }) &*&
+    joined_pair(t, if go_right { r } else { l }, below_l, below_r);
+
+// A stack of split pairs, indexed by the actual first split. Only the
+// sibling's data is here. The selected leaf's data stays with the handle.
+pred split_path<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t,
+    orig: *btree::node::LeafNode<K, V>, fresh: *btree::node::LeafNode<K, V>,
+    target: *btree::node::LeafNode<K, V>, h: usize,
+    l: *btree::node::LeafNode<K, V>, r: *btree::node::LeafNode<K, V>, go_right: bool) =
+    0 <= h &*& h < usize::MAX &*& l as usize != 0 &*& r as usize != 0 &*& pointer_within_limits(l) == true &*& pointer_within_limits(r) == true &*&
+
+    if h == 0 {
+        orig == l &*& fresh == r &*& target == (if go_right { r } else { l }) &*&
+        leaf_storage_open(id, r) &*& leaf_data_valid(t, if go_right { l } else { r }, _, _, _)
+    } else {
+        split_branch(t, id, l, r, ?below_l, ?below_r, go_right) &*&
+        split_path(t, id, orig, fresh, target, h - 1, below_l, below_r, _)
+    };
+
+pred split_storage<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, h: usize, fresh: *btree::node::LeafNode<K, V>) =
+
+    if h == 0 {
+        leaf_storage_open::<K, V>(id, fresh) &*& leaf_data_valid::<K, V>(t, _, _, _, _)
+    } else {
+        internal_storage_open::<K, V>(id, _) &*& sibling_internal::<K, V>(t, _) &*&
+        split_storage::<K, V>(t, id, h - 1, fresh)
+    };
+
+lem connect_pair<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, h: usize,
+    l: *btree::node::LeafNode<K, V>, r: *btree::node::LeafNode<K, V>, right: bool)
+    req joined_pair(t, p, l, r) &*& ancestor_chain(t, p, h + 1, ?root, ?rh) &*&
+        0 <= h &*& h < usize::MAX &*& l as usize != 0 &*& r as usize != 0 &*& pointer_within_limits(l) == true &*& pointer_within_limits(r) == true;
+    ens ancestor_chain(t, if right { r } else { l }, h, root, rh);
+{
+    open joined_pair(t, p, l, r);
+    open exists::<usize>(?i);
+    assert internal_node_valid(t, p, ?n, _, _, ?es);
+    let ip = p as *btree::node::InternalNode<K, V>;
+    let j = if right { i + 1 } else { i };
+    let child = if right { r } else { l };
+    if right {} else {}
+    std::ptr::NonNull_as_ptr_new(child);
+    std::ptr::NonNull_as_ptr_new(ip);
+    assert nth(j, es).inner() == some(std::ptr::NonNull::new(child));
+    children_parent_fields_split_range(ip, n, es, 0, j, n + 1, true);
+    std::iter::range_list_cons(j, n + 1);
+    open children_parent_fields(ip, n, es, cons(j, std::iter::range_list(j + 1, n + 1)), true);
+    close children_parent_fields_except(ip, n, es, j);
+    close ancestor_chain(t, child, h, root, rh);
+}
+
+lem connect_path<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, h: usize,
+    l: *btree::node::LeafNode<K, V>, r: *btree::node::LeafNode<K, V>, p: *btree::node::LeafNode<K, V>)
+    req split_path(t, id, ?orig, ?fresh, ?target, h, l, r, ?right) &*&
+        joined_pair(t, p, l, r) &*& ancestor_chain(t, p, h + 1, ?root, ?rh);
+    ens ancestor_chain(t, target, 0, root, rh) &*& split_storage::<K, V>(t, id, h, fresh);
+{
+    open split_path(t, id, orig, fresh, target, h, l, r, right);
+    connect_pair(t, p, h, l, r, right);
+
+    if h == 0 {
+        close split_storage::<K, V>(t, id, 0, fresh);
+    } else {
+        open split_branch(t, id, l, r, ?bl, ?br, right);
+        connect_path(t, id, h - 1, bl, br, if right { r } else { l });
+        close split_storage::<K, V>(t, id, h, fresh);
+    }
+}
+inductive split_root_info<K, V> = split_root_info_ctor(
+    std::alloc::alloc_id_t,
+    *btree::node::LeafNode<K, V>,
+    usize,
+    i32,
+    pred(),
+    pred(),
+    pred());
+
+pred_ctor split_root_arg_valid<K, V, 'a>(t: thread_id_t, info: split_root_info<K, V>)(
+    args: (btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>,)) =
+    match info {
+        split_root_info_ctor(id, root_node, root_height, rid, ctx, post_ctx, unwind_ctx) =>
+            ctx() &*&
+            args.0.left.node.as_ptr() == root_node &*&
+            args.0.left.height == root_height &*&
+            (*root_node).parent |-> std::option::Option::None &*&
+            (*root_node).parent_idx |-> ?p_idx_unused &*&
+            <K>.own(t, args.0.kv.0) &*& <V>.own(t, args.0.kv.1) &*&
+            args.0.right.height == root_height &*&
+            btree::node::NodeRef_own::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>(t, args.0.right) &*&
+            (*args.0.right.node.as_ptr()).parent |-> std::option::Option::None &*&
+            (*args.0.right.node.as_ptr()).parent_idx |-> _ &*&
+            [1/2]ghost_cell(rid, args.0.right.node.as_ptr())
+    };
+
+
+inductive insert_unwind_phase =
+    ins_u_clean
+  | ins_u_leaf_insert
+  | ins_u_int_insert(usize)
+  | ins_u_split_root
+  | ins_u_after_split_root;
+
+pred node_valid<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize) =
+    if height == 0 {
+        leaf_data_valid::<K, V>(t, lp, len, _, _)
+    } else {
+        internal_node_valid::<K, V>(t, lp, len, _, _, ?eslots) &*&
+        children_parent_fields(lp as *btree::node::InternalNode<K, V>, len, eslots, std::iter::range_list(0, len + 1), true)
+    };
+
+pred node_internal_rest<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize) =
+    if height == 0 {
+        true
+    } else {
+        pointer_within_limits(&(*(lp as *btree::node::InternalNode<K, V>)).edges) == true &*&
+        std::slice::valid_span(edge_storage(lp as *btree::node::InternalNode<K, V>), node_capacity() + 1) == true &*&
+        (edge_storage(lp as *btree::node::InternalNode<K, V>) as pointer).address != 0 &*&
+        edge_storage(lp as *btree::node::InternalNode<K, V>)[..node_capacity() + 1] |-> ?eslots &*&
+        children_parent_fields(lp as *btree::node::InternalNode<K, V>, len, eslots, std::iter::range_list(0, len + 1), true)
+    };
+
+lem open_node_valid_leaf<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize)
+    req node_valid::<K, V>(t, lp, height, len);
+    ens leaf_data_valid::<K, V>(t, lp, len, _, _) &*& node_internal_rest::<K, V>(t, lp, height, len);
+{
+    open node_valid::<K, V>(t, lp, height, len);
+    if height != 0 {
+        open internal_node_valid::<K, V>(t, lp, len, _, _, _);
+    }
+    close node_internal_rest::<K, V>(t, lp, height, len);
+}
+
+lem close_node_valid_leaf<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize)
+    req leaf_data_valid::<K, V>(t, lp, len, _, _) &*& node_internal_rest::<K, V>(t, lp, height, len);
+    ens node_valid::<K, V>(t, lp, height, len);
+{
+    open node_internal_rest::<K, V>(t, lp, height, len);
+    if height != 0 {
+        close internal_node_valid::<K, V>(t, lp, len, _, _, _);
+    }
+    close node_valid::<K, V>(t, lp, height, len);
+}
+
+pred node_valid_minus_len<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize) =
+    lp as usize != 0 &*& 0 <= len &*& len <= node_capacity() &*&
+    pointer_within_limits(&(*lp).len) == true &*&
+    pointer_within_limits(&(*lp).keys) == true &*&
+    pointer_within_limits(&(*lp).vals) == true &*&
+    std::slice::valid_span(key_storage(lp), node_capacity()) == true &*&
+    std::slice::valid_span(val_storage(lp), node_capacity()) == true &*&
+    (key_storage(lp) as pointer).address != 0 &*&
+    (val_storage(lp) as pointer).address != 0 &*&
+    key_storage(lp)[..node_capacity()] |-> ?kslots &*&
+    val_storage(lp)[..node_capacity()] |-> ?vslots &*&
+    foreach(take(len, kslots), initialized_slot_own::<K>(t)) &*&
+    foreach(take(len, vslots), initialized_slot_own::<V>(t)) &*&
+    if height == 0 {
+        true
+    } else {
+        pointer_within_limits(&(*(lp as *btree::node::InternalNode<K, V>)).edges) == true &*&
+        std::slice::valid_span(edge_storage(lp as *btree::node::InternalNode<K, V>), node_capacity() + 1) == true &*&
+        (edge_storage(lp as *btree::node::InternalNode<K, V>) as pointer).address != 0 &*&
+        edge_storage(lp as *btree::node::InternalNode<K, V>)[..node_capacity() + 1] |-> ?eslots &*&
+        children_parent_fields(lp as *btree::node::InternalNode<K, V>, len, eslots, std::iter::range_list(0, len + 1), true)
+    };
+
+lem open_node_valid_len<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize)
+    req node_valid::<K, V>(t, lp, height, len);
+    ens (*lp).len |-> len as u16 &*& 0 <= len &*& len <= node_capacity() &*&
+        node_valid_minus_len::<K, V>(t, lp, height, len);
+{
+    open node_valid::<K, V>(t, lp, height, len);
+    if height == 0 {
+        open leaf_data_valid::<K, V>(t, lp, len, _, _);
+    } else {
+        open internal_node_valid::<K, V>(t, lp, len, _, _, _);
+        open leaf_data_valid::<K, V>(t, lp, len, _, _);
+    }
+    close node_valid_minus_len::<K, V>(t, lp, height, len);
+}
+
+lem close_node_valid_len<K, V>(t: thread_id_t, lp: *btree::node::LeafNode<K, V>, height: usize, len: usize)
+    req (*lp).len |-> len as u16 &*& node_valid_minus_len::<K, V>(t, lp, height, len);
+    ens node_valid::<K, V>(t, lp, height, len);
+{
+    open node_valid_minus_len::<K, V>(t, lp, height, len);
+    close leaf_data_valid::<K, V>(t, lp, len, _, _);
+    if height != 0 {
+        close internal_node_valid::<K, V>(t, lp, len, _, _, _);
+    }
+    close node_valid::<K, V>(t, lp, height, len);
+}
+
+pred choose_parent_info<K, V>(
+    parent_opt: std::option::Option<std::ptr::NonNull<btree::node::InternalNode<K, V>>>,
+    pidx: std::mem::MaybeUninit<u16>,
+    gl: real, plen: u16, fe: real,
+    edges: [std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>; 12]) =
+    match parent_opt {
+        Option::None => true,
+        Option::Some(p_nn) =>
+            pidx.inner() == some(?idx_u16) &*&
+            [gl]((*(p_nn.as_ptr() as *btree::node::LeafNode<K, V>)).len |-> plen) &*&
+            plen <= node_capacity() &*& (idx_u16 as usize) <= plen &*&
+            [fe](*(&(*p_nn.as_ptr()).edges) |-> edges) &*&
+            (if idx_u16 > 0 {
+                nth((idx_u16 as usize) - 1, Array_elems(edges)).inner() != none
+            } else if plen > 0 {
+                nth(1, Array_elems(edges)).inner() != none
+            } else {
+                true
+            })
+    };
+
+lem prove_subslice_subslice_disjoint<T>(
+    src: *std::mem::MaybeUninit<T>, src_n: usize, s_start: usize, s_end: usize,
+    dst: *std::mem::MaybeUninit<T>, dst_n: usize, d_start: usize, d_end: usize)
+    req src[..src_n] |-> ?svals &*& dst[..dst_n] |-> ?dvals &*&
+        std::slice::valid_span(src, src_n) == true &*& std::slice::valid_span(dst, dst_n) == true &*&
+        (src as pointer).address != 0 &*& (dst as pointer).address != 0 &*&
+        0 <= s_start &*& s_start <= s_end &*& s_end <= src_n &*&
+        0 <= d_start &*& d_start <= d_end &*& d_end <= dst_n &*&
+        s_end - s_start == d_end - d_start;
+    ens src[..src_n] |-> svals &*& dst[..dst_n] |-> dvals &*&
+        move_disjoint_ok::<T>(src + s_start, dst + d_start, s_end - s_start);
+{
+    let cnt = s_end - s_start;
+    if cnt != 0 && std::mem::size_of::<T>() != 0 {
+        std::alloc::is_valid_layout_size_of_align_of::<std::mem::MaybeUninit<T>>();
+        slice_subslice_span(src, src_n, s_start, s_end);
+        slice_subslice_span(dst, dst_n, d_start, d_end);
+        array_split(src, s_start);
+        array_split(src + s_start, cnt);
+        array_split(dst, d_start);
+        array_split(dst + d_start, cnt);
+        arrays_copy_disjoint(src + s_start, dst + d_start, cnt);
+        array_join_exact(dst + d_start, cnt, dst_n - d_end);
+        array_join_exact(dst, d_start, dst_n - d_start);
+        array_join_exact(src + s_start, cnt, src_n - s_end);
+        array_join_exact(src, s_start, src_n - s_start);
+        append_take_drop_n(drop(s_start, svals), cnt);
+        append_take_drop_n(svals, s_start);
+        append_take_drop_n(drop(d_start, dvals), cnt);
+        append_take_drop_n(dvals, d_start);
+    }
+    close move_disjoint_ok::<T>(src + s_start, dst + d_start, cnt);
+}
+
+fix slot_overwrite<T>(d_start: usize, d_end: usize, mid: list<T>, dst: list<T>) -> list<T> {
+    append(take(d_start, dst), append(mid, drop(d_end, dst)))
+}
+
+lem take_drop_slot_overwrite<T>(d_start: usize, d_end: usize, mid: list<T>, dst: list<T>, a: usize, b: usize)
+    req 0 <= d_start &*& d_start <= d_end &*& d_end <= length(dst) &*& length(mid) == d_end - d_start &*&
+        0 <= a &*& a <= b &*& b <= length(dst);
+    ens length(slot_overwrite(d_start, d_end, mid, dst)) == length(dst) &*&
+        (if b <= d_start {
+            take(b - a, drop(a, slot_overwrite(d_start, d_end, mid, dst))) == take(b - a, drop(a, dst))
+        } else if d_start <= a && b <= d_end {
+            take(b - a, drop(a, slot_overwrite(d_start, d_end, mid, dst))) == take(b - a, drop(a - d_start, mid))
+        } else if d_end <= a {
+            take(b - a, drop(a, slot_overwrite(d_start, d_end, mid, dst))) == take(b - a, drop(a, dst))
+        } else { true });
+{
+    let res = slot_overwrite(d_start, d_end, mid, dst);
+    let tail_part = append(mid, drop(d_end, dst));
+    length_take(d_start, dst);
+    length_drop(d_end, dst);
+    length_append(mid, drop(d_end, dst));
+    length_append(take(d_start, dst), tail_part);
+    if b <= d_start {
+        btree_drop_append_left(a, take(d_start, dst), tail_part);
+        length_drop(a, take(d_start, dst));
+        take_append_l(b - a, drop(a, take(d_start, dst)), tail_part);
+        slice_take_drop(dst, a, d_start);
+        slice_take_drop(drop(a, dst), b - a, d_start - a);
+    } else if d_start <= a && b <= d_end {
+        drop_append(a, take(d_start, dst), tail_part);
+        btree_drop_append_left(a - d_start, mid, drop(d_end, dst));
+        length_drop(a - d_start, mid);
+        take_append_l(b - a, drop(a - d_start, mid), drop(d_end, dst));
+    } else if d_end <= a {
+        drop_append(a, take(d_start, dst), tail_part);
+        drop_append(a - d_start, mid, drop(d_end, dst));
+        drop_shift(d_end, a - d_end, dst);
+    }
+}
+
+lem take_slot_overwrite_exact<T>(d_start: usize, d_end: usize, mid: list<T>, dst: list<T>)
+    req 0 <= d_start &*& d_start <= d_end &*& d_end <= length(dst) &*& length(mid) == d_end - d_start;
+    ens take(d_end, slot_overwrite(d_start, d_end, mid, dst)) == append(take(d_start, dst), mid);
+{
+    length_take(d_start, dst);
+    append_assoc(take(d_start, dst), mid, drop(d_end, dst));
+    length_append(take(d_start, dst), mid);
+    take_append_l(d_end, append(take(d_start, dst), mid), drop(d_end, dst));
+    take_length(append(take(d_start, dst), mid));
+}
+
+lem take_slot_overwrite_ge<T>(n: usize, d_start: usize, d_end: usize, mid: list<T>, dst: list<T>)
+    req 0 <= d_start &*& d_start <= d_end &*& d_end <= n &*& n <= length(dst) &*& length(mid) == d_end - d_start;
+    ens take(n, slot_overwrite(d_start, d_end, mid, dst)) ==
+        append(take(d_start, dst), append(mid, take(n - d_end, drop(d_end, dst))));
+{
+    length_take(d_start, dst);
+    append_assoc(take(d_start, dst), mid, drop(d_end, dst));
+    length_append(take(d_start, dst), mid);
+    take_append(n, append(take(d_start, dst), mid), drop(d_end, dst));
+    append_assoc(take(d_start, dst), mid, take(n - d_end, drop(d_end, dst)));
+}
+
+lem take_slot_update<T>(n: usize, idx: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < n &*& n <= length(slots);
+    ens take(n, slot_update(idx, val, slots)) ==
+        append(take(idx, slots), cons(val, take(n - idx - 1, drop(idx + 1, slots))));
+{
+    length_take(idx, slots);
+    take_append(n, take(idx, slots), cons(val, drop(idx + 1, slots)));
+}
+
+lem take_slot_update_end<T>(idx: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < length(slots);
+    ens take(idx + 1, slot_update(idx, val, slots)) == append(take(idx, slots), cons(val, nil));
+{
+    take_slot_update(idx + 1, idx, val, slots);
+    take_0(drop(idx + 1, slots));
+}
+
+lem children_parent_fields_reindex<K, V>(
+    old_len: usize, new_len: usize, s_start: usize, d_start: usize,
+    old_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    new_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    count: usize)
+    req 0 <= s_start &*& 0 <= d_start &*& 0 <= count &*&
+        s_start + count <= length(old_edges) &*& d_start + count <= length(new_edges) &*&
+        d_start + count <= new_len + 1 &*& new_len <= node_capacity() &*&
+        take(count, drop(d_start, new_edges)) == take(count, drop(s_start, old_edges)) &*&
+        children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, std::iter::range_list(s_start, s_start + count), false);
+    ens children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, std::iter::range_list(d_start, d_start + count), false);
+{
+    if count == 0 {
+        std::iter::range_list_empty(s_start, s_start);
+        std::iter::range_list_empty(d_start, d_start);
+        open children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges, nil, false);
+        close children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges, nil, false);
+    } else {
+        std::iter::range_list_cons(s_start, s_start + count);
+        std::iter::range_list_cons(d_start, d_start + count);
+        open children_parent_fields(0 as *btree::node::InternalNode<K, V>, old_len, old_edges,
+            cons(s_start, std::iter::range_list(s_start + 1, s_start + count)), false);
+        length_drop(s_start, old_edges);
+        length_drop(d_start, new_edges);
+        nth_take(0, count, drop(d_start, new_edges));
+        nth_take(0, count, drop(s_start, old_edges));
+        nth_drop(0, d_start, new_edges);
+        nth_drop(0, s_start, old_edges);
+        drop_n_plus_one(s_start, old_edges);
+        drop_n_plus_one(d_start, new_edges);
+        children_parent_fields_reindex(old_len, new_len, s_start + 1, d_start + 1, old_edges, new_edges, count - 1);
+        close children_parent_fields(0 as *btree::node::InternalNode<K, V>, new_len, new_edges,
+            cons(d_start, std::iter::range_list(d_start + 1, d_start + count)), false);
+    }
+}
+
+lem children_parent_fields_preserve<K, V>(
+    parent: *btree::node::InternalNode<K, V>,
+    old_len: usize, new_len: usize,
+    old_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    new_edges: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>,
+    a: usize, b: usize, updated: bool)
+    req 0 <= a &*& a <= b &*& b <= length(old_edges) &*& b <= length(new_edges) &*&
+        b <= new_len + 1 &*& new_len <= node_capacity() &*&
+        take(b - a, drop(a, new_edges)) == take(b - a, drop(a, old_edges)) &*&
+        children_parent_fields(parent, old_len, old_edges, std::iter::range_list(a, b), updated);
+    ens children_parent_fields(parent, new_len, new_edges, std::iter::range_list(a, b), updated);
+{
+    if a == b {
+        std::iter::range_list_empty(a, b);
+        open children_parent_fields(parent, old_len, old_edges, nil, updated);
+        close children_parent_fields(parent, new_len, new_edges, nil, updated);
+    } else {
+        std::iter::range_list_cons(a, b);
+        open children_parent_fields(parent, old_len, old_edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+        length_drop(a, old_edges);
+        length_drop(a, new_edges);
+        nth_take(0, b - a, drop(a, new_edges));
+        nth_take(0, b - a, drop(a, old_edges));
+        nth_drop(0, a, new_edges);
+        nth_drop(0, a, old_edges);
+        drop_n_plus_one(a, old_edges);
+        drop_n_plus_one(a, new_edges);
+        children_parent_fields_preserve(parent, old_len, new_len, old_edges, new_edges, a + 1, b, updated);
+        close children_parent_fields(parent, new_len, new_edges, cons(a, std::iter::range_list(a + 1, b)), updated);
+    }
+}
+
+lem take_drop_after_remove<T>(len: usize, idx: usize, slots: list<T>)
+    req 0 <= idx &*& idx < len &*& len <= length(slots);
+    ens length(append(append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))), drop(len, slots))) == length(slots) &*&
+        take(len - 1, append(append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))), drop(len, slots))) ==
+            append(take(idx, slots), take(len - idx - 1, drop(idx + 1, slots))) &*&
+        take(len - idx - 1, drop(idx, append(append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))), drop(len, slots)))) ==
+            take(len - idx - 1, drop(idx + 1, slots)) &*&
+        take(idx, append(append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))), drop(len, slots))) ==
+            take(idx, slots);
+{
+    let pref = take(len, slots);
+    let a = take(idx, pref);
+    let b = drop(idx + 1, pref);
+    let c = drop(len - 1, pref);
+    let mid = append(a, append(b, c));
+    let full = append(mid, drop(len, slots));
+    length_take(len, slots);
+    length_drop(len, slots);
+    length_take(idx, pref);
+    length_drop(idx + 1, pref);
+    length_drop(len - 1, pref);
+    length_append(b, c);
+    length_append(a, append(b, c));
+    length_append(mid, drop(len, slots));
+    slice_take_drop(slots, idx, len);
+    slice_take_drop(slots, idx + 1, len);
+    append_assoc(a, b, c);
+    length_append(a, b);
+    take_append_l(len - 1, mid, drop(len, slots));
+    take_append_l(len - 1, append(a, b), c);
+    take_length(append(a, b));
+    take_append_l(idx, mid, drop(len, slots));
+    take_append_l(idx, a, append(b, c));
+    take_length(a);
+    btree_drop_append_left(idx, mid, drop(len, slots));
+    drop_append(idx, a, append(b, c));
+    btree_drop_append_left(0, append(b, c), drop(len, slots));
+    take_append_l(len - idx - 1, append(b, c), drop(len, slots));
+    take_append_l(len - idx - 1, b, c);
+    take_length(b);
+}
+
+lem take_drop_after_shr<T>(n: usize, dist: usize, slots: list<T>)
+    req 0 <= dist &*& dist <= n &*& n <= length(slots);
+    ens length(append(append(take(dist, take(n, slots)), take(n - dist, take(n, slots))), drop(n, slots))) == length(slots) &*&
+        take(n - dist, drop(dist, append(append(take(dist, take(n, slots)), take(n - dist, take(n, slots))), drop(n, slots)))) ==
+            take(n - dist, slots);
+{
+    let pref = take(n, slots);
+    let a = take(dist, pref);
+    let b = take(n - dist, pref);
+    let mid = append(a, b);
+    length_take(n, slots);
+    length_drop(n, slots);
+    length_take(dist, pref);
+    length_take(n - dist, pref);
+    length_append(a, b);
+    length_append(mid, drop(n, slots));
+    slice_take_drop(slots, n - dist, n);
+    btree_drop_append_left(dist, mid, drop(n, slots));
+    drop_append(dist, a, b);
+    take_append_l(n - dist, b, drop(n, slots));
+    take_length(b);
+}
+
+lem take_after_shl<T>(n: usize, dist: usize, slots: list<T>)
+    req 0 <= dist &*& dist <= n &*& n <= length(slots);
+    ens length(append(append(drop(dist, take(n, slots)), drop(n - dist, take(n, slots))), drop(n, slots))) == length(slots) &*&
+        take(n - dist, append(append(drop(dist, take(n, slots)), drop(n - dist, take(n, slots))), drop(n, slots))) ==
+            take(n - dist, drop(dist, slots));
+{
+    let pref = take(n, slots);
+    let a = drop(dist, pref);
+    let b = drop(n - dist, pref);
+    let mid = append(a, b);
+    length_take(n, slots);
+    length_drop(n, slots);
+    length_drop(dist, pref);
+    length_drop(n - dist, pref);
+    length_append(a, b);
+    length_append(mid, drop(n, slots));
+    slice_take_drop(slots, dist, n);
+    take_append_l(n - dist, mid, drop(n, slots));
+    take_append_l(n - dist, a, b);
+    take_length(a);
+}
+
+pred merge_right_alloc<K, V>(t: thread_id_t, id: std::alloc::alloc_id_t, r_lp: *btree::node::LeafNode<K, V>, height: usize, rlen: usize) =
+    r_lp as usize != 0 &*& 0 <= rlen &*& rlen <= node_capacity() &*&
+    if height == 0 {
+        std::alloc::node_allocation::<btree::node::LeafNode<K, V>>(id, r_lp, ?rleaf) &*&
+        rlen == rleaf.len as usize &*&
+        foreach(take(rlen, Array_elems(rleaf.keys)), initialized_slot_own::<K>(t)) &*&
+        foreach(take(rlen, Array_elems(rleaf.vals)), initialized_slot_own::<V>(t))
+    } else {
+        std::alloc::node_allocation::<btree::node::InternalNode<K, V>>(id, r_lp as *btree::node::InternalNode<K, V>, ?rint) &*&
+        rlen == rint.data.len as usize &*&
+        foreach(take(rlen, Array_elems(rint.data.keys)), initialized_slot_own::<K>(t)) &*&
+        foreach(take(rlen, Array_elems(rint.data.vals)), initialized_slot_own::<V>(t)) &*&
+        children_parent_fields(r_lp as *btree::node::InternalNode<K, V>, rlen, Array_elems(rint.edges), std::iter::range_list(0, rlen + 1), true)
+    };
+
+pred merge_parent_cap<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>) = true;
+
+pred_ctor merge_parent_pre<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>)(
+    args: (btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>,
+           btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)) =
+    args.0 == info;
+
+pred_ctor merge_parent_post<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>)(
+    res: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>) =
+    res == info;
+
+pred_ctor merge_parent_unwind<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>)() =
+    false;
+
+pred_ctor merge_parent_drop<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>)() =
+    true;
+
+lem merge_parent_drop_lem<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>)
+    req merge_parent_cap::<'a, K, V>(t, info);
+    ens merge_parent_drop::<'a, K, V>(t, info)();
+{
+    open merge_parent_cap::<'a, K, V>(t, info);
+    close merge_parent_drop::<'a, K, V>(t, info)();
+}
+
+pred merge_child_cap<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>) = true;
+
+pred_ctor merge_child_pre<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)(
+    args: (btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>,
+           btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)) =
+    args.1 == info;
+
+pred_ctor merge_child_post<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)(
+    res: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>) =
+    res == info;
+
+pred_ctor merge_child_unwind<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)() =
+    false;
+
+pred_ctor merge_child_drop<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)() =
+    true;
+
+lem merge_child_drop_lem<'a, K, V>(t: thread_id_t, info: btree::node::NodeRef<btree::node::marker::Mut<'a>, K, V, btree::node::marker::LeafOrInternal>)
+    req merge_child_cap::<'a, K, V>(t, info);
+    ens merge_child_drop::<'a, K, V>(t, info)();
+{
+    open merge_child_cap::<'a, K, V>(t, info);
+    close merge_child_drop::<'a, K, V>(t, info)();
+}
+
+lem foreach_slot_update_own<T>(t: thread_id_t, n: usize, idx: usize, val: T, slots: list<std::mem::MaybeUninit<T>>)
+    req 0 <= idx &*& idx < n &*& n <= length(slots) &*&
+        foreach(take(n, slots), initialized_slot_own::<T>(t)) &*&
+        <T>.own(t, val);
+    ens nth(idx, slots).inner() == some(?old_v) &*& <T>.own(t, old_v) &*&
+        foreach(take(n, slot_update(idx, std::mem::MaybeUninit::new(val), slots)), initialized_slot_own::<T>(t));
+{
+    length_take(n, slots);
+    foreach_extract_at(take(n, slots), idx, initialized_slot_own::<T>(t));
+    nth_take(idx, n, slots);
+    open initialized_slot_own::<T>(t)(nth(idx, slots));
+    slice_take_drop(slots, idx, n);
+    slice_take_drop(slots, idx + 1, n);
+    close initialized_slot_own::<T>(t)(std::mem::MaybeUninit::new(val));
+    close foreach(cons(std::mem::MaybeUninit::new(val), take(n - idx - 1, drop(idx + 1, slots))), initialized_slot_own::<T>(t));
+    foreach_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), take(n - idx - 1, drop(idx + 1, slots))));
+    take_slot_update(n, idx, std::mem::MaybeUninit::new(val), slots);
+}
+
+lem foreach_after_remove_own<T>(t: thread_id_t, len: usize, idx: usize, slots: list<std::mem::MaybeUninit<T>>)
+    req 0 <= idx &*& idx < len &*& len <= length(slots) &*&
+        foreach(take(len, slots), initialized_slot_own::<T>(t));
+    ens nth(idx, slots).inner() == some(?old_v) &*& <T>.own(t, old_v) &*&
+        foreach(take(len - 1, append(append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))), drop(len, slots))), initialized_slot_own::<T>(t));
+{
+    length_take(len, slots);
+    foreach_extract_at(take(len, slots), idx, initialized_slot_own::<T>(t));
+    nth_take(idx, len, slots);
+    open initialized_slot_own::<T>(t)(nth(idx, slots));
+    slice_take_drop(slots, idx, len);
+    slice_take_drop(slots, idx + 1, len);
+    foreach_append(take(idx, slots), take(len - idx - 1, drop(idx + 1, slots)));
+    take_drop_after_remove(len, idx, slots);
+}
+
+lem join_after_src_move<T>(p: *T, n: usize, s_start: usize, s_end: usize, slots: list<T>)
+    req 0 <= s_start &*& s_start <= s_end &*& s_end <= n &*& length(slots) == n &*&
+        p[..s_start] |-> take(s_start, slots) &*&
+        (p + s_start)[..(s_end - s_start)] |-> take(s_end - s_start, drop(s_start, slots)) &*&
+        (p + s_end)[..(n - s_end)] |-> drop(s_end, slots);
+    ens p[..n] |-> slots;
+{
+    array_join_subslice(p, n, s_start, s_end, take(s_end - s_start, drop(s_start, slots)), slots);
+    drop_shift(s_start, s_end - s_start, slots);
+    append_take_drop_n(drop(s_start, slots), s_end - s_start);
+    append_take_drop_n(slots, s_start);
+}
+
+lem join_after_remove_own<T>(t: thread_id_t, p: *std::mem::MaybeUninit<T>, n: usize, len: usize, idx: usize, slots: list<std::mem::MaybeUninit<T>>)
+    req 0 <= idx &*& idx < len &*& len <= n &*& length(slots) == n &*&
+        p[..0] |-> take(0, slots) &*&
+        (p + 0)[..len] |-> append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))) &*&
+        (p + len)[..(n - len)] |-> drop(len, slots) &*&
+        foreach(take(len - 1, append(append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))), drop(len, slots))), initialized_slot_own::<T>(t));
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        foreach(take(len - 1, next), initialized_slot_own::<T>(t));
+{
+    let mid = append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots))));
+    array_join_subslice(p, n, 0, len, mid, slots);
+    take_0(slots);
+    take_drop_after_remove(len, idx, slots);
+}
+
+lem join_after_remove_edges<T>(p: *T, n: usize, len: usize, idx: usize, slots: list<T>)
+    req 0 <= idx &*& idx < len &*& len <= n &*& length(slots) == n &*&
+        p[..0] |-> take(0, slots) &*&
+        (p + 0)[..len] |-> append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots)))) &*&
+        (p + len)[..(n - len)] |-> drop(len, slots);
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        take(idx, next) == take(idx, slots) &*&
+        take(len - idx - 1, drop(idx, next)) == take(len - idx - 1, drop(idx + 1, slots));
+{
+    let mid = append(take(idx, take(len, slots)), append(drop(idx + 1, take(len, slots)), drop(len - 1, take(len, slots))));
+    array_join_subslice(p, n, 0, len, mid, slots);
+    take_0(slots);
+    take_drop_after_remove(len, idx, slots);
+}
+
+lem join_after_shr<T>(p: *T, n: usize, m: usize, dist: usize, slots: list<T>)
+    req 0 <= dist &*& dist <= m &*& m <= n &*& length(slots) == n &*&
+        p[..0] |-> take(0, slots) &*&
+        (p + 0)[..m] |-> append(take(dist, take(m, slots)), take(m - dist, take(m, slots))) &*&
+        (p + m)[..(n - m)] |-> drop(m, slots);
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        take(m - dist, drop(dist, next)) == take(m - dist, slots);
+{
+    let mid = append(take(dist, take(m, slots)), take(m - dist, take(m, slots)));
+    array_join_subslice(p, n, 0, m, mid, slots);
+    take_0(slots);
+    take_drop_after_shr(m, dist, slots);
+}
+
+lem join_after_shl<T>(p: *T, n: usize, m: usize, dist: usize, slots: list<T>)
+    req 0 <= dist &*& dist <= m &*& m <= n &*& length(slots) == n &*&
+        p[..0] |-> take(0, slots) &*&
+        (p + 0)[..m] |-> append(drop(dist, take(m, slots)), drop(m - dist, take(m, slots))) &*&
+        (p + m)[..(n - m)] |-> drop(m, slots);
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        take(m - dist, next) == take(m - dist, drop(dist, slots));
+{
+    let mid = append(drop(dist, take(m, slots)), drop(m - dist, take(m, slots)));
+    array_join_subslice(p, n, 0, m, mid, slots);
+    take_0(slots);
+    take_after_shl(m, dist, slots);
+}
+
+lem join_after_overwrite_append_own<T>(
+    t: thread_id_t, p: *std::mem::MaybeUninit<T>, n: usize, d_start: usize, d_end: usize,
+    mid: list<std::mem::MaybeUninit<T>>, dst: list<std::mem::MaybeUninit<T>>)
+    req 0 <= d_start &*& d_start <= d_end &*& d_end <= n &*& length(dst) == n &*&
+        length(mid) == d_end - d_start &*&
+        p[..d_start] |-> take(d_start, dst) &*&
+        (p + d_start)[..(d_end - d_start)] |-> mid &*&
+        (p + d_end)[..(n - d_end)] |-> drop(d_end, dst) &*&
+        foreach(take(d_start, dst), initialized_slot_own::<T>(t)) &*&
+        foreach(mid, initialized_slot_own::<T>(t));
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        foreach(take(d_end, next), initialized_slot_own::<T>(t));
+{
+    array_join_subslice(p, n, d_start, d_end, mid, dst);
+    take_drop_slot_overwrite(d_start, d_end, mid, dst, 0, d_start);
+    take_slot_overwrite_exact(d_start, d_end, mid, dst);
+    foreach_append(take(d_start, dst), mid);
+}
+
+lem join_after_overwrite_prefix_with_tail<T>(
+    p: *T, n: usize, d_end: usize, tail_a: usize, tail_b: usize,
+    mid: list<T>, dst: list<T>)
+    req 0 <= d_end &*& d_end <= tail_a &*& tail_a <= tail_b &*& tail_b <= n &*&
+        length(dst) == n &*& length(mid) == d_end &*&
+        p[..0] |-> take(0, dst) &*&
+        (p + 0)[..d_end] |-> mid &*&
+        (p + d_end)[..(n - d_end)] |-> drop(d_end, dst);
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        take(d_end, next) == mid &*&
+        take(tail_b - tail_a, drop(tail_a, next)) == take(tail_b - tail_a, drop(tail_a, dst));
+{
+    array_join_subslice(p, n, 0, d_end, mid, dst);
+    take_slot_overwrite_exact(0, d_end, mid, dst);
+    take_drop_slot_overwrite(0, d_end, mid, dst, tail_a, tail_b);
+    take_0(dst);
+}
+
+lem join_after_overwrite_edges<T>(
+    p: *T, n: usize, d_start: usize, d_end: usize,
+    mid: list<T>, dst: list<T>)
+    req 0 <= d_start &*& d_start <= d_end &*& d_end <= n &*&
+        length(dst) == n &*& length(mid) == d_end - d_start &*&
+        p[..d_start] |-> take(d_start, dst) &*&
+        (p + d_start)[..(d_end - d_start)] |-> mid &*&
+        (p + d_end)[..(n - d_end)] |-> drop(d_end, dst);
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        take(d_start, next) == take(d_start, dst) &*&
+        take(d_end - d_start, drop(d_start, next)) == mid;
+{
+    array_join_subslice(p, n, d_start, d_end, mid, dst);
+    take_drop_slot_overwrite(d_start, d_end, mid, dst, 0, d_start);
+    take_drop_slot_overwrite(d_start, d_end, mid, dst, d_start, d_end);
+    take_length(mid);
+}
+
+lem join_after_write_end_own<T>(
+    t: thread_id_t, p: *std::mem::MaybeUninit<T>, n: usize, idx: usize, val: T,
+    slots: list<std::mem::MaybeUninit<T>>)
+    req 0 <= idx &*& idx < n &*& length(slots) == n &*&
+        p[..idx] |-> take(idx, slots) &*&
+        *(p + idx) |-> std::mem::MaybeUninit::new(val) &*&
+        (p + idx + 1)[..(n - idx - 1)] |-> drop(idx + 1, slots) &*&
+        foreach(take(idx, slots), initialized_slot_own::<T>(t)) &*&
+        <T>.own(t, val);
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        foreach(take(idx + 1, next), initialized_slot_own::<T>(t));
+{
+    array_join_single(p, n, idx, std::mem::MaybeUninit::new(val), slots);
+    take_slot_update_end(idx, std::mem::MaybeUninit::new(val), slots);
+    length_take(idx, slots);
+    length_drop(idx + 1, slots);
+    length_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), drop(idx + 1, slots)));
+    close initialized_slot_own::<T>(t)(std::mem::MaybeUninit::new(val));
+    close foreach(nil, initialized_slot_own::<T>(t));
+    close foreach(cons(std::mem::MaybeUninit::new(val), nil), initialized_slot_own::<T>(t));
+    foreach_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), nil));
+}
+
+lem join_after_write_mid_own<T>(
+    t: thread_id_t, p: *std::mem::MaybeUninit<T>, n: usize, len: usize, idx: usize, val: T,
+    slots: list<std::mem::MaybeUninit<T>>)
+    req 0 <= idx &*& idx < len &*& len <= n &*& length(slots) == n &*&
+        p[..idx] |-> take(idx, slots) &*&
+        *(p + idx) |-> std::mem::MaybeUninit::new(val) &*&
+        (p + idx + 1)[..(n - idx - 1)] |-> drop(idx + 1, slots) &*&
+        foreach(take(idx, slots), initialized_slot_own::<T>(t)) &*&
+        <T>.own(t, val) &*&
+        foreach(take(len - idx - 1, drop(idx + 1, slots)), initialized_slot_own::<T>(t));
+    ens p[..n] |-> ?next &*& length(next) == n &*&
+        foreach(take(len, next), initialized_slot_own::<T>(t));
+{
+    array_join_single(p, n, idx, std::mem::MaybeUninit::new(val), slots);
+    take_slot_update(len, idx, std::mem::MaybeUninit::new(val), slots);
+    length_take(idx, slots);
+    length_drop(idx + 1, slots);
+    length_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), drop(idx + 1, slots)));
+    close initialized_slot_own::<T>(t)(std::mem::MaybeUninit::new(val));
+    close foreach(cons(std::mem::MaybeUninit::new(val), take(len - idx - 1, drop(idx + 1, slots))), initialized_slot_own::<T>(t));
+    foreach_append(take(idx, slots), cons(std::mem::MaybeUninit::new(val), take(len - idx - 1, drop(idx + 1, slots))));
+}
+
+lem take_drop_cons<T>(xs: list<T>, i: usize, len: usize)
+    req 0 <= i &*& i < len &*& len <= length(xs);
+    ens take(len - i, drop(i, xs)) == cons(nth(i, xs), take(len - (i + 1), drop(i + 1, xs)));
+{
+    drop_n_plus_one(i, xs);
+}
+
+lem drop_slot_update_after<T>(idx: usize, val: T, slots: list<T>)
+    req 0 <= idx &*& idx < length(slots);
+    ens drop(idx + 1, slot_update(idx, val, slots)) == drop(idx + 1, slots) &*&
+        length(slot_update(idx, val, slots)) == length(slots);
+{
+    length_take(idx, slots);
+    length_drop(idx + 1, slots);
+    length_append(take(idx, slots), cons(val, drop(idx + 1, slots)));
+    drop_append(idx + 1, take(idx, slots), cons(val, drop(idx + 1, slots)));
+}
+
+pred leaf_alloc_tag(leaked: bool;) = true;
+
+// === slots.rsspec ===
+// Each entry in the node's slot list identifies one key and one value. The
+// cell id is carried along when the slot is lent. Two slots of a ZST can
+// have the same address and still have different cell ids.
+inductive slot_location = slot_location(pointer, usize, bool);
+
+pred logical_slot<T>(t: thread_id_t, node: pointer, index: usize, key: bool, id: i32, value: T) =
+    ghost_cell::<pair<slot_location, T>>(id, ?entry) &*&
+    fst(entry) == slot_location(node, index, key) &*& value == snd(entry) &*& <T>.own(t, value);
+
+pred slot_permissions<T>(t: thread_id_t, node: pointer, index: usize, key: bool,
+    ids: list<i32>, values: list<T>) =
+    match ids {
+        nil => values == nil,
+        cons(id, rest) => logical_slot::<T>(t, node, index, key, id, ?value) &*&
+            slot_permissions::<T>(t, node, index + 1, key, rest, ?tail) &*& values == cons(value, tail)
+    };
+
+lem split_slot_permissions<T>(t: thread_id_t, node: pointer, first: usize, key: bool, ids: list<i32>, count: usize)
+    req slot_permissions::<T>(t, node, first, key, ids, ?values) &*& 0 <= count &*& count <= length(ids) &*&
+        first + length(ids) <= usize::MAX;
+    ens slot_permissions::<T>(t, node, first, key, take(count, ids), take(count, values)) &*&
+        slot_permissions::<T>(t, node, first + count, key, drop(count, ids), drop(count, values)) &*&
+        length(values) == length(ids);
+{
+    open slot_permissions::<T>(t, node, first, key, ids, values);
+    match ids {
+        nil => {
+            close slot_permissions::<T>(t, node, first, key, nil, nil);
+            close slot_permissions::<T>(t, node, first, key, nil, nil);
+        }
+        cons(id, tail) => {
+            assert values == cons(?v, ?vs);
+            if count == 0 {
+                split_slot_permissions::<T>(t, node, first + 1, key, tail, 0);
+                open slot_permissions::<T>(t, node, first + 1, key, nil, nil);
+                close slot_permissions::<T>(t, node, first, key, ids, values);
+                close slot_permissions::<T>(t, node, first, key, nil, nil);
+            } else {
+                split_slot_permissions::<T>(t, node, first + 1, key, tail, count - 1);
+                close slot_permissions::<T>(t, node, first, key, take(count, ids), take(count, values));
+            }
+        }
+    }
+}
+
+lem join_slot_permissions<T>(t: thread_id_t, node: pointer, first: usize, key: bool, before: list<i32>, after: list<i32>)
+    req slot_permissions::<T>(t, node, first, key, before, ?values) &*&
+        slot_permissions::<T>(t, node, first + length(before), key, after, ?tail) &*&
+        first + length(before) + length(after) <= usize::MAX;
+    ens slot_permissions::<T>(t, node, first, key, append(before, after), append(values, tail));
+{
+    open slot_permissions::<T>(t, node, first, key, before, values);
+    match before {
+        nil => {}
+        cons(id, rest) => {
+            join_slot_permissions::<T>(t, node, first + 1, key, rest, after);
+            close slot_permissions::<T>(t, node, first, key, append(before, after), append(values, tail));
+        }
+    }
+}
+
+// === views.rsspec ===
+// Allocation ownership is uniform in the height of a subtree. An internal
+// link uses the same allocator id and reduces the height by exactly one.
+pred node_tree<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    if height == 0 {
+        std::alloc::node_allocation(id, p, ?leaf) &*& leaf.len <= node_capacity()
+    } else {
+        std::alloc::node_allocation(id, p as *btree::node::InternalNode<K, V>, ?internal) &*&
+        internal.data.len <= node_capacity() &*&
+        child_trees(id, height - 1, take(internal.data.len + 1, Array_elems(internal.edges)))
+    };
+
+pred child_trees<K, V>(id: std::alloc::alloc_id_t, height: usize,
+    children: list<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>) =
+    match children {
+        nil => true,
+        cons(edge, rest) => edge.inner() == some(?child) &*&
+            node_tree(id, child.as_ptr(), height) &*& child_trees(id, height, rest)
+    };
+
+pred_ctor tree_borrow_content<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize)() =
+    node_tree(id, p, height);
+
+pred owned_node<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    node_tree(id, p, height);
+
+pred mut_node<K, V>(k: lifetime_t, id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    full_borrow(k, tree_borrow_content(id, p, height));
+
+pred dormant_node<K, V>(active: lifetime_t, lender: lifetime_t, id: std::alloc::alloc_id_t,
+    p: *btree::node::LeafNode<K, V>, height: usize) =
+    end_reborrow_token(active, lender, tree_borrow_content(id, p, height));
+
+// A dying node still owns its allocation. The edge contents may be dangling
+// pointers, so this predicate does not grant access to their allocations.
+pred dying_node<K, V>(id: std::alloc::alloc_id_t, p: *btree::node::LeafNode<K, V>, height: usize) =
+    if height == 0 {
+        std::alloc::node_allocation(id, p, ?leaf) &*& leaf.len <= node_capacity()
+    } else {
+        std::alloc::node_allocation(id, p as *btree::node::InternalNode<K, V>, ?internal) &*&
+        internal.data.len <= node_capacity()
+    };
+
+pred shared_node_header<K, V>(k: lifetime_t, p: *btree::node::LeafNode<K, V>, len: u16) =
+    [_]points_to_shared(k, &(*p).len, len) &*& len <= node_capacity();
+
+pred shared_node_slots<T>(k: lifetime_t, t: thread_id_t, base: *T, len: usize, slots: list<usize>) =
+    match slots {
+        nil => true,
+        cons(index, rest) => 0 <= index &*& index < len &*&
+            [_](<T>.share)(k, t, base + index) &*& [_]shared_node_slots(k, t, base, len, rest)
+    };
+
+pred immut_node<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>,
+    len: u16, slots: list<usize>) =
+    [_]shared_node_header(k, p, len) &*&
+    [_]shared_node_slots(k, t, ref_origin(&(*p).keys as *K), len, slots) &*&
+    [_]shared_node_slots(k, t, ref_origin(&(*p).vals as *V), len, slots);
+
+// Only a full leaf view can export an array_share of either initialized
+// prefix. Header-only traversal can use an immut_node with an empty slot set.
+pred full_leaf_share<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>, len: u16) =
+    [_]shared_node_header(k, p, len) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+    [_]array_share(k, t, ref_origin(&(*p).keys as *K), len) &*&
+    [_]array_share(k, t, ref_origin(&(*p).vals as *V), len);
+
+pred_ctor val_slot_content<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, index: usize, id: i32)() =
+    logical_slot::<V>(t, p as pointer, index, false, id, _);
+
+pred valmut_node<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>,
+    len: u16, key_slots: list<usize>) =
+    [_]shared_node_header(k, p, len) &*& [_]shared_node_slots(k, t, ref_origin(&(*p).keys as *K), len, key_slots);
+
+pred valmut_slot<K, V>(k: lifetime_t, t: thread_id_t, p: *btree::node::LeafNode<K, V>, index: usize, id: i32) =
+    full_borrow(k, val_slot_content(t, p, index, id));
+
+lem inherit_shared_slots<T>(slots: list<usize>, parent: lifetime_t, child: lifetime_t, t: thread_id_t,
+    base: *T, len: usize)
+    req type_interp::<T>() &*& lifetime_inclusion(child, parent) == true &*&
+        [_]shared_node_slots(parent, t, base, len, slots);
+    ens type_interp::<T>() &*& [_]shared_node_slots(child, t, base, len, slots);
+{
+    match slots {
+        nil => {
+            open shared_node_slots(parent, t, base, len, slots);
+            close shared_node_slots(child, t, base, len, slots);
+            leak shared_node_slots(child, t, base, len, slots);
+        }
+        cons(index, rest) => {
+            open shared_node_slots(parent, t, base, len, slots);
+            share_mono::<T>(parent, child, t, base + index);
+            inherit_shared_slots(rest, parent, child, t, base, len);
+            close shared_node_slots(child, t, base, len, slots);
+            leak shared_node_slots(child, t, base, len, slots);
+        }
+    }
+}
+
+lem inherit_immut_node<K, V>(parent: lifetime_t, child: lifetime_t, t: thread_id_t,
+    p: *btree::node::LeafNode<K, V>, len: u16, slots: list<usize>)
+    req type_interp::<K>() &*& type_interp::<V>() &*& lifetime_inclusion(child, parent) == true &*&
+        [_]immut_node(parent, t, p, len, slots);
+    ens type_interp::<K>() &*& type_interp::<V>() &*& [_]immut_node(child, t, p, len, slots);
+{
+    open immut_node(parent, t, p, len, slots);
+    open shared_node_header(parent, p, len);
+    open points_to_shared(parent, &(*p).len, len);
+    frac_borrow_mono(parent, child, mk_points_to(&(*p).len, len));
+    close points_to_shared(child, &(*p).len, len);
+    leak points_to_shared(child, &(*p).len, len);
+    close shared_node_header(child, p, len);
+    leak shared_node_header(child, p, len);
+    inherit_shared_slots(slots, parent, child, t, ref_origin(&(*p).keys as *K), len);
+    inherit_shared_slots(slots, parent, child, t, ref_origin(&(*p).vals as *V), len);
+    close immut_node(child, t, p, len, slots);
+    leak immut_node(child, t, p, len, slots);
+}
+
+// The shorter lifetime receives exactly the permissions supplied by the
+// lender. A caller that only holds the header passes an empty slot list.
+inductive reborrow_scope = reborrow_scope(lifetime_t, lifetime_t, u16, list<usize>);
+
+pred reborrow_source<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, scope: reborrow_scope) =
+    match scope {
+        reborrow_scope(parent, child, len, slots) => lifetime_inclusion(child, parent) == true &*&
+            type_interp::<K>() &*& type_interp::<V>() &*& [_]immut_node(parent, t, p, len, slots)
+    };
+
+pred reborrow_target<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, scope: reborrow_scope) =
+    match scope {
+        reborrow_scope(parent, child, len, slots) => type_interp::<K>() &*& type_interp::<V>() &*&
+            [_]immut_node(child, t, p, len, slots)
+    };
+
+lem reborrow_immut_view<K, V>(t: thread_id_t, p: *btree::node::LeafNode<K, V>, scope: reborrow_scope)
+    req reborrow_source(t, p, scope);
+    ens reborrow_target(t, p, scope);
+{
+    open reborrow_source(t, p, scope);
+    match scope {
+        reborrow_scope(parent, child, len, slots) => {
+            inherit_immut_node(parent, child, t, p, len, slots);
+        }
+    }
+    close reborrow_target(t, p, scope);
+}

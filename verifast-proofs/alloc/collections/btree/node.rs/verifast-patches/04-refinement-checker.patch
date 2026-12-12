@@ -1,0 +1,452 @@
+diff --git a/src/refinement_checker/main.ml b/src/refinement_checker/main.ml
+index 296680a..18156df 100644
+--- a/src/refinement_checker/main.ml
++++ b/src/refinement_checker/main.ml
+@@ -25,6 +25,9 @@ let original_path, verified_path =
+         | "--ignore-directives" :: args ->
+           ignore_directives := true;
+           process_args args
++        | "--check-unwind" :: args ->
++          check_unwind := true;
++          process_args args
+         | "--verbose" :: value :: args ->
+             verbosity :=
+               begin match int_of_string_opt value with
+@@ -39,12 +42,13 @@ let original_path, verified_path =
+     | [ original_path; verified_path ] -> (original_path, verified_path)
+     | _ ->
+         print_endline
+-          "Usage: refinement_checker [--ignore-directives] [--verbose N] [--rustc-args ARGS] [--] <original_path> \
++          "Usage: refinement_checker [--ignore-directives] [--check-unwind] [--verbose N] [--rustc-args ARGS] [--] <original_path> \
+            <verified_path>\n\n\
+            Checks that each behavior of each function in the original path is \
+            also exhibited by the corresponding function in the verified path\n\n
+            Options:\n\
+-               --ignore-directives     Ignore /*@~mut@*/ directives";
++               --ignore-directives     Ignore /*@~mut@*/ directives\n\
++               --check-unwind          Compare cleanup paths without call inlining";
+         exit 1
+   in
+   process_args (List.tl (Array.to_list Sys.argv))
+@@ -136,14 +140,15 @@ let original_checked_spans = ref []
+ let verified_checked_spans = ref wrapper_fn_spans
+ 
+ let check_body_refines_body def_path body verified_body =
+-  if bodies_are_identical def_path body verified_body then begin
++  if not !check_unwind && bodies_are_identical def_path body verified_body then begin
+     if !verbosity >= verbosity_body then
+       Printf.printf "Function bodies for %s are identical\n" def_path
+   end else (
+     if !verbosity >= verbosity_body then
+       Printf.printf
+         "Function bodies for %s are different; checking refinement...\n" def_path;
+-    check_body_refines_body original_bodies verified_bodies def_path body verified_body;
++    (try check_body_refines_body original_bodies verified_bodies def_path body verified_body
++     with Failure msg when !check_unwind -> error (def_path ^ ": " ^ msg));
+     push original_checked_spans (decode_body_span body);
+     push verified_checked_spans (decode_body_span verified_body))
+ 
+@@ -288,7 +293,7 @@ let check_bodies () =
+   |> List.iter @@ fun (def_path, body) ->
+      match List.assoc_opt def_path verified_bodies with
+      | None ->
+-        if body.visibility = Restricted then
++        if not !check_unwind && body.visibility = Restricted then
+           () (* If a private function of the original program does not appear in the verified program,
+                 it must be the case that all calls of that function were inlined. *)
+         else
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+index 77c3c28..2b633d7 100644
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -8,6 +8,7 @@ let verbosity_body = 0
+ let verbosity_call = 1
+ let verbosity_basic_block = 2
+ let verbosity_stmt = 3
++let check_unwind = ref false
+ 
+ exception RefinementCheckFailure of string
+ 
+@@ -317,7 +318,7 @@ type term =
+ | Tuple of term list
+ | StructValue of term list
+ | EnumValue of string * term list
+-| Closure of term list
++| Closure of string * gen_arg list * term list
+ | FnDef of string * gen_arg list
+ | ScalarInt of literal_const_expr
+ | StaticPtr of string
+@@ -337,7 +338,7 @@ let rec string_of_term = function
+ | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
+ | ConstPtr bytes -> Printf.sprintf "ConstPtr %s" bytes
+ | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+-| Closure ts -> Printf.sprintf "Closure %s" (string_of_terms ts)
++| Closure (name, _, ts) -> Printf.sprintf "Closure %s %s" name (string_of_terms ts)
+ | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
+ | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
+ | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
+@@ -362,7 +363,11 @@ let string_of_local_var_state = function
+ 
+ let eval_mir_const genv mir_const_cpn =
+   match mir_const_cpn with
+-    Ty mir_ty_const_cpn -> failwith "Using typesystem constant expressions as MIR constant operands is not yet supported"
++    Ty {const; _} ->
++      begin match decode_const_expr genv const with
++        LiteralConstExpr literal -> ScalarInt literal
++      | ParamConstExpr _ -> failwith "Symbolic typesystem constant as a MIR operand is not yet supported"
++      end
+   | Val mir_val_const_cpn ->
+     let ty = decode_ty genv mir_val_const_cpn.ty in
+     let mir_const_value_cpn = mir_val_const_cpn.const_value in
+@@ -443,6 +448,7 @@ let fns_to_be_inlined: (string * body) list =
+                 lhs_place=local "contents_ptr";
+                 rhs_rvalue=Cast {
+                   kind=PtrToPtr;
++                  is_unsize=false;
+                   operand=Copy {
+                     local={name="self"};
+                     projection=[
+@@ -473,6 +479,7 @@ let fns_to_be_inlined: (string * body) list =
+                 lhs_place=local "contents_ptr2";
+                 rhs_rvalue=Cast {
+                   kind=PtrToPtr;
++                  is_unsize=false;
+                   operand=Copy {
+                     local={name="self"};
+                     projection=[
+@@ -544,6 +551,7 @@ let fns_to_be_inlined: (string * body) list =
+               };
+               target={index=Stdint.Uint32.of_int 2};
+               unwind_action=Cleanup {index=Stdint.Uint32.of_int 4};
++              place_ty={kind=Param "A"};
+             };
+             source_info={span}
+           };
+@@ -568,6 +576,7 @@ let fns_to_be_inlined: (string * body) list =
+               };
+               target={index=Stdint.Uint32.of_int 4};
+               unwind_action=Terminate;
++              place_ty={kind=Param "A"};
+             };
+             source_info={span}
+           };
+@@ -659,6 +668,7 @@ let fns_to_be_inlined: (string * body) list =
+               lhs_place=local "result";
+               rhs_rvalue=Cast {
+                 kind=PtrToPtr;
++                is_unsize=false;
+                 operand=Copy {
+                   local={name="b"};
+                   projection=[
+@@ -1599,6 +1609,7 @@ type command =
+ | LoadLocal of local_decl_id (* Push the value of the specified local variable onto the operand stack *)
+ | Deref (* Pop a value from the top of the operand stack, which is an address, and push the value at that address *)
+ | Field of int (* Pop a value from the top of the operand stack, which is an aggregate value, and push the specified field of the aggregate value *)
++| ReadArrayElement of Vf_mir_decoder.ty
+ | BoxAsPtr (* Pop a value from the top of the operand stack, which is a Box, and push a pointer to the contents of the Box *)
+ | Downcast of int (* Pop a value from the top of the operand stack, which is an enum value, and push the specified variant of the enum value *)
+ | Constant of const_operand (* Push a constant operand onto the operand stack *)
+@@ -1621,6 +1632,7 @@ let string_of_command c =
+   | LoadLocal {name} -> Printf.sprintf "LoadLocal %s" name
+   | Deref -> "Deref"
+   | Field i -> Printf.sprintf "Field %d" i
++  | ReadArrayElement _ -> "ReadArrayElement"
+   | BoxAsPtr -> "BoxAsPtr"
+   | Downcast i -> Printf.sprintf "Downcast %d" i
+   | Constant {const} -> Printf.sprintf "Constant %s" (string_of_mir_const const)
+@@ -1637,10 +1649,12 @@ let string_of_command c =
+ 
+ let commands_for_loading_place {local; projection}: command list =
+   let proj_cmds =
+-    projection |> List.map @@ function
+-      (Deref: place_elem) -> (Deref: command)
+-    | Field {index} -> Field (Stdint.Uint32.to_int index)
+-    | Downcast index -> Downcast (Stdint.Uint32.to_int index)
++    projection |> List.concat_map @@ function
++      (Deref: place_elem) -> [(Deref: command)]
++    | Field {index} -> [Field (Stdint.Uint32.to_int index)]
++    | Downcast index -> [Downcast (Stdint.Uint32.to_int index)]
++    | ArrayIndex {index_local; elem_ty} -> [LoadLocal index_local; ReadArrayElement elem_ty]
++    | _ -> failwith "Unsupported projection when loading a place"
+   in
+   LoadLocal local::proj_cmds
+ 
+@@ -1738,7 +1752,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+       | [Field {index}] ->
+         load_from_local place.local fallback @@ fun v ->
+         begin match v with
+-          Closure vs -> cont (List.nth vs (Stdint.Uint32.to_int index))
++          Closure (_, _, vs) -> cont (List.nth vs (Stdint.Uint32.to_int index))
+         | _ -> fallback "Field projections"
+         end
+       | _ -> fallback "Place projections"
+@@ -1759,6 +1773,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+       eval_operand operand fallback (fun v -> eval_operands operands fallback (fun vs -> cont (v::vs)))
+   in
+   let inline_call0 funcName generic_params substs call (body: body) =
++    if !check_unwind then error "Unwind comparison does not support inlining calls";
+     let {args; destination; target; unwind_action} = call in
+     let args = args |> List.map @@ fun arg ->
+       eval_operand arg (fun msg -> failwith (msg ^ " are not yet supported as arguments of inlined calls")) (fun v -> v)
+@@ -1831,6 +1846,8 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+         inline_call0 closureName genericParams closureGenArgs call body
+       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
+         inline_call funcName substs call (List.assoc funcName bodies)
++      else if !check_unwind then
++        done_ ()
+       else begin match List.assoc_opt funcName fns_to_be_inlined with
+         Some body -> inline_call funcName substs call body
+       | None -> done_ ()
+@@ -1850,6 +1867,24 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+           end
+       | Address _ -> failwith "The scenario where the result variable's address is taken is not yet supported for inlined calls"
+       end
++    | SwitchInt {discr=Copy {local; projection=[]}; values; targets} when !check_unwind && opnds = [] ->
++      (* A cleanup block may test a drop flag already assigned on this path. *)
++      let path = {lv_caller=i_bb#id.bb_caller; lv_name=local.name} in
++      begin match List.assoc_opt path env with
++        Some (Value (ScalarInt (BoolValue value))) ->
++          let cases, [], [otherwise] = Stringifier.zip_with_remainder values targets in
++          let flag = Stdint.Uint128.of_int (if value then 1 else 0) in
++          let target = match List.find_opt (fun (v, _) -> decode_uint128 v = flag) cases with
++            | Some (_, target) -> target
++            | None -> otherwise
++          in
++          let index = Stdint.Uint32.to_int target.index in
++          if index = i_bb#id.bb_index || List.mem index i_bb#predecessors then done_ ()
++          else
++            let target = i_bb#sibling index in
++            process_commands bodies env [] target 0 target#commands
++      | _ -> done_ ()
++      end
+     | Goto {index} when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) -> (* Non-looping jump *)
+       assert (opnds = []);
+       let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
+@@ -1895,7 +1930,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+         StructValue vs -> cont env (List.nth vs index::opnds)
+       | EnumValue (variant_id, vs) -> cont env (List.nth vs index::opnds)
+       | Tuple vs -> cont env (List.nth vs index::opnds)
+-      | Closure vs -> cont env (List.nth vs index::opnds)
++      | Closure (_, _, vs) -> cont env (List.nth vs index::opnds)
+       | _ -> cont env (FieldTerm (v, index)::opnds)
+       end
+     | Aggregate (Adt {adt_kind=StructKind; adt_id={name}}, n) ->
+@@ -1907,13 +1942,16 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+     | Aggregate (Tuple, n) ->
+       let vs, opnds = popn n opnds in
+       cont env (Tuple vs::opnds)
+-    | Aggregate (Closure _, n) ->
++    | Aggregate (Closure {closure_id; gen_args}, n) ->
+       let vs, opnds = popn n opnds in
+-      cont env (Closure vs::opnds)
+-    | RawPtr raw_ptr_data ->
+-      begin match raw_ptr_data.place.projection with
++      cont env (Closure (closure_id, List.map (decode_gen_arg i_bb#genv) gen_args, vs)::opnds)
++    | RawPtr {kind; place}
++      when kind = FakeForPtrMetadata || (kind = RawMut && place.kind = MutableRef) ->
++      (* Keep the existing reference-to-pointer coercion used in reservation
++         lowering. Match other raw borrows with their kind and place intact. *)
++      begin match place.projection with
+         [Deref] ->
+-          let placeLocalPath = {lv_caller=i_bb#id.bb_caller; lv_name=raw_ptr_data.place.local.name} in
++          let placeLocalPath = {lv_caller=i_bb#id.bb_caller; lv_name=place.local.name} in
+           begin match List.assoc placeLocalPath env with
+             Value placeValue ->
+             cont env (placeValue::opnds)
+@@ -1951,6 +1989,13 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
+       | Address a1, Address a2 when values_equal env0 env1 a1 a2 -> true
+       | _ -> false
+       end
++  | Closure (name0, args0, ts0), Closure (name1, args1, ts1) ->
++      name0 = name1 && args0 = args1 &&
++      List.length ts0 = List.length ts1 &&
++      List.for_all2 (values_equal env0 env1) ts0 ts1
++  | Tuple ts0, Tuple ts1 ->
++      List.length ts0 = List.length ts1 &&
++      List.for_all2 (values_equal env0 env1) ts0 ts1
+   | _, _ -> v0 = v1
+ 
+ let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_elem) =
+@@ -1962,6 +2007,8 @@ let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_
+       if fieldIndex0 <> fieldIndex1 then failwith "Field indices do not match"
+   | BoxAsNonNull _, BoxAsNonNull _ -> ()
+   | Index, Index -> failwith "PlaceElement::Index not supported"
++  | ArrayIndex index0, ArrayIndex index1 ->
++      if index0.elem_ty <> index1.elem_ty then failwith "Array element types do not match"
+   | ConstantIndex, ConstantIndex -> failwith "PlaceElement::ConstantIndex not supported"
+   | Subslice, Subslice -> failwith "PlaceElement::Subslice not supported"
+   | Downcast variant_idx0, Downcast variant_idx1 ->
+@@ -1990,7 +2037,17 @@ let check_place_refines_place (env0: env) caller0 place0 (env1: env) caller1 pla
+   let placeProjection1 = place1.projection in
+   if List.length placeProjection0 <> List.length placeProjection1 then
+     failwith "The two place expressions have a different number of projection elements";
+-  List.iter2 check_place_element_refines_place_element placeProjection0 placeProjection1;
++  List.iter2 (fun elem0 elem1 ->
++    check_place_element_refines_place_element elem0 elem1;
++    match elem0, elem1 with
++      ArrayIndex index0, ArrayIndex index1 ->
++        let path0 = {lv_caller=caller0; lv_name=index0.index_local.name} in
++        let path1 = {lv_caller=caller1; lv_name=index1.index_local.name} in
++        begin match List.assoc_opt path0 env0, List.assoc_opt path1 env1 with
++          Some (Value v0), Some (Value v1) when values_equal env0 env1 v0 v1 -> ()
++        | _ -> failwith "Array indices do not match"
++        end
++    | _ -> ()) placeProjection0 placeProjection1;
+   match placeLocalState0, placeLocalState1 with
+     Some (Address a1), Some (Address a2) ->
+       if not (values_equal env0 env1 a1 a2) then failwith "The addresses of the two places are not equal";
+@@ -2058,7 +2115,10 @@ let check_aggregate_kind_refines_aggregate_kind genv0 (aggregate_kind0: aggregat
+     let union_active_field_idx1 = adt_data1.union_active_field in
+     if union_active_field_idx0 <> union_active_field_idx1 then failwith "Aggregate::Adt: union active field indices do not match";
+     ()
+-  | Closure _, Closure _ -> failwith "Aggregate::Closure not supported"
++  | Closure c0, Closure c1 ->
++    if c0.closure_id <> c1.closure_id ||
++       List.map (decode_gen_arg genv0) c0.gen_args <> List.map (decode_gen_arg genv1) c1.gen_args
++    then failwith "Aggregate::Closure: closure identities do not match"
+   | Coroutine, Coroutine -> failwith "Aggregate::Coroutine not supported"
+   | CoroutineClosure, CoroutineClosure -> failwith "Aggregate::CoroutineClosure not supported"
+   | RawPtr, RawPtr -> failwith "Aggregate::RawPtr not supported"
+@@ -2298,10 +2358,12 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+   let unsafety1 = body1.unsafety in
+   (* We allow private functions to have different unsafety *)
+   if visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
+-  let generics0 = List.map decode_generic_param_def body0.impl_block_generics in
+-  let generics1 = List.map decode_generic_param_def body1.impl_block_generics in
+-  let generics0 = generics0 @ List.map decode_hir_generic_param body0.hir_generics.params in
+-  let generics1 = generics1 @ List.map decode_hir_generic_param body1.hir_generics.params in
++  let generics (body : body) =
++    if body.def_kind = Closure then List.map decode_generic_param_def body.generics
++    else List.map decode_generic_param_def body.impl_block_generics @
++      List.map decode_hir_generic_param body.hir_generics.params
++  in
++  let generics0 = generics body0 and generics1 = generics body1 in
+   if List.length generics0 <> List.length generics1 then failwith "The two functions have a different number of generic parameters";
+   let lft_params0, generics0 = List.partition (fun (_, kind) -> kind = Lifetime) generics0 in
+   let lft_params1, generics1 = List.partition (fun (_, kind) -> kind = Lifetime) generics1 in
+@@ -2481,6 +2543,18 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+         if opnds1 <> [] then failwith "opnds1 <> [] at terminator";
+         let terminatorKind0 = terminator0.kind in
+         let terminatorKind1 = terminator1.kind in
++        let check_unwind_actions env0 env1 action0 action1 =
++          if !check_unwind then
++            match action0, action1 with
++            | Cleanup bb0, Cleanup bb1 ->
++              check_basic_block_refines_basic_block
++                env0 (i_bb0#sibling (Stdint.Uint32.to_int bb0.index))
++                env1 (i_bb1#sibling (Stdint.Uint32.to_int bb1.index))
++            | Continue, Continue | Terminate, Terminate | Unreachable, Unreachable -> ()
++            | _ ->
++              error ("Unwind actions do not match: " ^ Stringifier.string_of_unwind_action action0
++                     ^ " vs " ^ Stringifier.string_of_unwind_action action1)
++        in
+         match (terminatorKind0, terminatorKind1) with
+           (Goto bb_id0, Goto bb_id1) ->
+             let bb_idx0 = Stdint.Uint32.to_int @@ bb_id0.index in
+@@ -2513,7 +2587,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+             let retVal1 = List.assoc {lv_caller=None; lv_name=locals1.(0).id.name} env1 in
+             if retVal0 <> retVal1 then
+               error (Printf.sprintf "In function %s, at basic block %s in the original crate and basic block %s in the verified crate, the return values %s and %s are not equal" def_path i_bb0#to_string i_bb1#to_string (string_of_local_var_state retVal0) (string_of_local_var_state retVal1))
+-        | _, Unreachable -> ()
++        | Unreachable, Unreachable -> ()
++        | _, Unreachable when not !check_unwind -> ()
+         | (Call call0, Call call1) ->
+           let func0 = call0.func in
+           let func1 = call1.func in
+@@ -2523,6 +2598,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+           List.combine args0 args1 |> List.iteri (fun i (arg0, arg1) ->
+             check_operand_refines_operand (i + 1) i_bb0#genv env0 span0 caller0 arg0 i_bb1#genv env1 span1 caller1 arg1
+           );
++          check_unwind_actions env0 env1 call0.unwind_action call1.unwind_action;
+           let dest0 = call0.destination in
+           let dest1 = call1.destination in
+           begin match call0.target, call1.target with
+@@ -2545,18 +2621,22 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+               check_basic_block_refines_basic_block env0 (i_bb0#sibling dest0bbidx) env1 (i_bb1#sibling dest1bbidx)
+             end
+           end
+-          (* TODO: Check that unwindAction0 refines unwindAction1 *)
+         | Drop drop_data0, Drop drop_data1 ->
+           let env0, env1 =
+             match check_place_refines_place env0 caller0 drop_data0.place env1 caller1 drop_data1.place with
+               Local x0, Local x1 ->
+               if List.assoc x0 env0 <> List.assoc x1 env1 then error "The two drop terminators drop different values";
+               List.remove_assoc x0 env0, List.remove_assoc x1 env1
++            | LocalProjection x0, LocalProjection x1 ->
++              begin match List.assoc_opt x0 env0, List.assoc_opt x1 env1 with
++                Some (Value v0), Some (Value v1) when values_equal env0 env1 v0 v1 -> env0, env1
++              | _ -> error "The two drop terminators drop projections of different values"
++              end
+             | Nonlocal, Nonlocal -> env0, env1
+           in
+           let i_bb_target0 = i_bb0#sibling (Stdint.Uint32.to_int drop_data0.target.index) in
+           let i_bb_target1 = i_bb1#sibling (Stdint.Uint32.to_int drop_data1.target.index) in
+-          (* Todo: follow unwind path *)
++          check_unwind_actions env0 env1 drop_data0.unwind_action drop_data1.unwind_action;
+           check_basic_block_refines_basic_block env0 i_bb_target0 env1 i_bb_target1
+         | TailCall, TailCall -> error "TailCall not supported"
+         | Assert assert0, Assert assert1 ->
+@@ -2564,7 +2644,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+           if assert0.expected <> assert1.expected then error "The two assert terminators expect different values";
+           let i_bb_target0 = i_bb0#sibling (Stdint.Uint32.to_int assert0.target.index) in
+           let i_bb_target1 = i_bb1#sibling (Stdint.Uint32.to_int assert1.target.index) in
+-          (* Todo: follow unwind path *)
++          check_unwind_actions env0 env1 assert0.unwind_action assert1.unwind_action;
+           check_basic_block_refines_basic_block env0 i_bb_target0 env1 i_bb_target1
+         | Yield, Yield -> error "Yield not supported"
+         | CoroutineDrop, CoroutineDrop -> error "CoroutineDrop not supported"
+@@ -2633,6 +2713,12 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+             let v, opnds0, opnds1 = consume_operand opnds0 opnds1 in
+             let v = fresh_symbol () in
+             cont env0 (v::opnds0) env1 (v::opnds1)
++        | ReadArrayElement ty0, ReadArrayElement ty1 ->
++            if decode_ty i_bb0#genv ty0 <> decode_ty i_bb1#genv ty1 then
++              error "ReadArrayElement: The element types do not match";
++            let _, opnds0, opnds1 = consume_operands 2 opnds0 opnds1 in
++            let v = fresh_symbol () in
++            cont env0 (v::opnds0) env1 (v::opnds1)
+         | BoxAsPtr, BoxAsPtr ->
+             let v, opnds0, opnds1 = consume_operand opnds0 opnds1 in
+             let v = fresh_symbol () in
+@@ -2655,7 +2741,18 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+               let v = fresh_symbol () in
+               cont env0 (v::opnds0) env1 (v::opnds1)
+             end
+-        | RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> error "RawPtr: not yet supported"
++        | RawPtr raw0, RawPtr raw1 ->
++            if raw0.kind = Unknown || raw1.kind = Unknown then
++              error "RawPtr: The exporter did not provide the raw pointer kind";
++            if raw0.kind <> raw1.kind || raw0.mutability <> raw1.mutability then
++              error "RawPtr: The pointer kinds do not match";
++            begin match check_place_refines_place env0 caller0 raw0.place env1 caller1 raw1.place with
++              (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) ->
++                local_address_taken x0 x1
++            | Nonlocal, Nonlocal ->
++                let address = fresh_symbol () in
++                cont env0 (address::opnds0) env1 (address::opnds1)
++            end
+         | Cast ty0, Cast ty1 ->
+             let v, opnds0, opnds1 = consume_operand opnds0 opnds1 in
+             if decode_ty i_bb0#genv ty0 <> decode_ty i_bb1#genv ty1 then
+diff --git a/src/refinement_checker/stringifier.ml b/src/refinement_checker/stringifier.ml
+index 17b4917..83a921f 100644
+--- a/src/refinement_checker/stringifier.ml
++++ b/src/refinement_checker/stringifier.ml
+@@ -26,6 +26,8 @@ let string_of_place {local; projection; local_is_mutable} =
+       iter (Printf.sprintf "box_as_NonNull(%s)" inner) rest
+     | Index::rest ->
+       iter (Printf.sprintf "%s[?]" inner) rest
++    | ArrayIndex {index_local}::rest ->
++      iter (Printf.sprintf "%s[%s]" inner index_local.name) rest
+     | ConstantIndex::rest ->
+       iter (Printf.sprintf "%s[constant ?]" inner) rest
+     | Subslice::rest ->
+@@ -69,6 +71,8 @@ let string_of_rvalue_ref_data {region; bor_kind; place} =
+ let string_of_bin_op = function
+   | Add -> "+"
+   | Sub -> "-"
++  | AddWithOverflow ty -> Printf.sprintf "AddWithOverflow(%s)" (string_of_ty ty)
++  | SubWithOverflow ty -> Printf.sprintf "SubWithOverflow(%s)" (string_of_ty ty)
+   | Mul -> "*"
+   | Div -> "/"
+   | Rem -> "%"
