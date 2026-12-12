@@ -6,11 +6,18 @@ destination=${1:?Pass a tool installation directory}
 mkdir -p -- "$destination"
 destination=$(cd -- "$destination" && pwd -P)
 build_dir=$(mktemp -d)
-trap 'rm -rf -- "$build_dir"' EXIT
+vfdeps_link=""
+cleanup() {
+    if [[ -n "$vfdeps_link" ]]; then
+        rm -f -- "$vfdeps_link"
+    fi
+    rm -rf -- "$build_dir"
+}
+trap cleanup EXIT
 
 pin=f76012fb518703b1d98e243ac4f487f16877cfcb
 nightly=nightly-2026-09-25
-jobs=${VERIFAST_BUILD_JOBS:-2}
+jobs=${VERIFAST_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
 offline=${VERIFAST_OFFLINE:-0}
 source_dir="$build_dir/verifast"
 cargo_args=(--locked)
@@ -20,7 +27,8 @@ if [[ $offline == 1 ]]; then
     : "${VERIFAST_DECODER_BIN:?Offline build requires the cached capnpc-ocaml-decoder bin directory}"
     cargo_args+=(--offline)
 else
-    rustup toolchain install "$nightly" --profile minimal --component rustc-dev --component llvm-tools-preview
+    rustup toolchain install "$nightly" --profile minimal \
+        --component rustc-dev --component llvm-tools-preview --component rust-src
 fi
 
 mkdir "$source_dir"
@@ -54,25 +62,36 @@ for patch in "$patch_dir"/[0-9]*.patch; do
 done
 
 . ./config.sh
-deps=${VERIFAST_DEPS:-"$build_dir/$VFDEPS_NAME"}
+vfdeps_prefix="/tmp/$VFDEPS_NAME"
+deps=${VERIFAST_DEPS:-"$vfdeps_prefix"}
 if [[ ! -x "$deps/bin/dune" ]]; then
     test "$offline" != 1
     test -z "${VERIFAST_DEPS:-}"
+    deps="$build_dir/$VFDEPS_NAME"
     archive="$build_dir/$VFDEPS_NAME-linux.txz"
     curl -fLsS --retry 3 "https://github.com/verifast/vfdeps/releases/download/25.01/$VFDEPS_NAME-linux.txz" -o "$archive"
     printf '8d022c93d51a1d13ec1e782d767c60462405f6865d5ee416f82d6234e93ee580  %s\n' "$archive" |
         sha256sum --check
     tar -xf "$archive" -C "$build_dir"
 fi
+# The upstream Linux vfdeps archive hardcodes /tmp/$VFDEPS_NAME in OCaml and findlib configs.
+if [[ "$deps" != "$vfdeps_prefix" && ! -e "$vfdeps_prefix" && ! -L "$vfdeps_prefix" ]]; then
+    ln -s -- "$deps" "$vfdeps_prefix"
+    vfdeps_link="$vfdeps_prefix"
+    deps="$vfdeps_prefix"
+fi
 
 decoder_bin=${VERIFAST_DECODER_BIN:-"$build_dir/decoder/bin"}
 if [[ ! -d $decoder_bin ]]; then
     test "$offline" != 1
     test -z "${VERIFAST_DECODER_BIN:-}"
-    cargo +stable install --locked --root "$build_dir/decoder" \
+    cargo +"$nightly" install --locked --root "$build_dir/decoder" \
         --git https://github.com/btj/capnpc-ocaml-decoder --rev 2d6606d9b59cd0c88a66729f3f076c10c0c8e0b2
 fi
 export PATH="$decoder_bin:$deps/bin:$PATH"
+export OCAMLLIB="$deps/lib/ocaml"
+export OCAMLFIND_CONF="$deps/etc/findlib.conf"
+export CAPNP="$deps/bin/capnp"
 export CAPNP_INC_DIR="$deps/include" CAPNP_INCLUDE="$deps/include"
 export LIBRARY_PATH="$deps/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export LD_LIBRARY_PATH="$deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

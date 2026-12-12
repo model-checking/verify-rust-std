@@ -7021,9 +7021,8 @@ mod verify {
     fn harness_niche_types_leaf_ops() {
         let alloc = TrackingAllocator::default();
         let len = kani::any_where(|n: &usize| (1..=3).contains(n));
-        let mut leaf = NodeRef::<marker::Owned, NonZero<u8>, NonZero<u16>, marker::Leaf>::new_leaf(
-            &alloc,
-        );
+        let mut leaf =
+            NodeRef::<marker::Owned, NonZero<u8>, NonZero<u16>, marker::Leaf>::new_leaf(&alloc);
         for i in 0..3 {
             if i < len {
                 let k = NonZero::new(kani::any_where(|x: &u8| *x != 0)).unwrap();
@@ -7092,7 +7091,8 @@ mod verify {
         assert_eq!((*zv1, *zv2), (11, 22));
 
         // SAFETY: `first` is initialized in `leaf_v`.
-        let ((removed_k, ()), edge) = unsafe { Handle::new_kv(leaf_v.borrow_mut(), first) }.remove();
+        let ((removed_k, ()), edge) =
+            unsafe { Handle::new_kv(leaf_v.borrow_mut(), first) }.remove();
         assert_eq!(removed_k, expected_first);
         assert_eq!(edge.into_node().len(), LEN - 1);
 
@@ -7429,16 +7429,10 @@ mod verify {
             (empty_leaf::<u8, u8>(), empty_leaf::<u8, u8>(), empty_leaf::<u8, u8>());
         let (mut rg0, mut rg1, mut rg2) =
             (empty_leaf::<u8, u8>(), empty_leaf::<u8, u8>(), empty_leaf::<u8, u8>());
-        let left_edges = [
-            NonNull::from_mut(&mut lg0),
-            NonNull::from_mut(&mut lg1),
-            NonNull::from_mut(&mut lg2),
-        ];
-        let right_edges = [
-            NonNull::from_mut(&mut rg0),
-            NonNull::from_mut(&mut rg1),
-            NonNull::from_mut(&mut rg2),
-        ];
+        let left_edges =
+            [NonNull::from_mut(&mut lg0), NonNull::from_mut(&mut lg1), NonNull::from_mut(&mut lg2)];
+        let right_edges =
+            [NonNull::from_mut(&mut rg0), NonNull::from_mut(&mut rg1), NonNull::from_mut(&mut rg2)];
         let mut left_int = empty_internal::<u8, u8>();
         let left_nn = NonNull::from_mut(&mut left_int);
 
@@ -7532,11 +7526,8 @@ mod verify {
             NonNull::from_mut(&mut lg2),
             NonNull::from_mut(&mut lg3),
         ];
-        let right_edges = [
-            NonNull::from_mut(&mut rg0),
-            NonNull::from_mut(&mut rg1),
-            NonNull::from_mut(&mut rg2),
-        ];
+        let right_edges =
+            [NonNull::from_mut(&mut rg0), NonNull::from_mut(&mut rg1), NonNull::from_mut(&mut rg2)];
         let mut left_int = empty_internal::<u8, u8>();
         let mut right_int = empty_internal::<u8, u8>();
         let left_nn = NonNull::from_mut(&mut left_int);
@@ -7633,11 +7624,8 @@ mod verify {
             empty_leaf::<u8, u8>(),
             empty_leaf::<u8, u8>(),
         );
-        let left_edges = [
-            NonNull::from_mut(&mut lg0),
-            NonNull::from_mut(&mut lg1),
-            NonNull::from_mut(&mut lg2),
-        ];
+        let left_edges =
+            [NonNull::from_mut(&mut lg0), NonNull::from_mut(&mut lg1), NonNull::from_mut(&mut lg2)];
         let right_edges = [
             NonNull::from_mut(&mut rg0),
             NonNull::from_mut(&mut rg1),
@@ -7732,8 +7720,7 @@ mod verify {
         let root_leaf = OwnedLeaf::from_new_leaf(Box::new(leaf_for_insertion(CAPACITY)));
         let orig_leaf_ptr = root_leaf.node;
         let mut root_opt: Option<Root<u8, u8>> = Some(root_leaf.forget_type());
-        let (root_init, mut dormant_root) =
-            super::super::borrow::DormantMutRef::new(&mut root_opt);
+        let (root_init, mut dormant_root) = super::super::borrow::DormantMutRef::new(&mut root_opt);
         let ForceResult::Leaf(leaf_mut) = root_init.as_mut().unwrap().borrow_mut().force() else {
             panic!("initial root is a leaf");
         };
@@ -7813,8 +7800,7 @@ mod verify {
             assert_edge_child(parent_view, i, orig_edges[i]);
         }
         // SAFETY: `CHILD_IDX + 1 <= PARENT_LEN + 1` holds the newly allocated right sibling leaf.
-        let new_right_ptr =
-            unsafe { Handle::new_edge(parent_view, CHILD_IDX + 1) }.descend().node;
+        let new_right_ptr = unsafe { Handle::new_edge(parent_view, CHILD_IDX + 1) }.descend().node;
         assert_ne!(new_right_ptr, orig_edges[CHILD_IDX]);
         assert_edge_child(parent_view, CHILD_IDX + 1, new_right_ptr);
         for i in (CHILD_IDX + 2)..=(PARENT_LEN + 1) {
@@ -7837,11 +7823,17 @@ mod verify {
         match case {
             0 => {
                 check_insert_recursing_root_split::<EDGE_IDX_LEFT_OF_CENTER>();
-                kani::cover(true, "insert_recursing splits leaf root left-of-center via push_internal_level");
+                kani::cover(
+                    true,
+                    "insert_recursing splits leaf root left-of-center via push_internal_level",
+                );
             }
             1 => {
                 check_insert_recursing_root_split::<EDGE_IDX_RIGHT_OF_CENTER>();
-                kani::cover(true, "insert_recursing splits leaf root right-of-center via push_internal_level");
+                kani::cover(
+                    true,
+                    "insert_recursing splits leaf root right-of-center via push_internal_level",
+                );
             }
             2 => {
                 check_insert_recursing_parent_fit::<2, 1, EDGE_IDX_LEFT_OF_CENTER>();
