@@ -114,6 +114,10 @@ def main() -> dict:
          "Double-ended source mapping changed")
     need(mapped["require_double_ended_contract"]["direct_upstream_entailment"] is False,
          "Optimized double-ended law overclaimed")
+    need("Searcher_observation_rebind" in mapped, "Observation rebind mapping missing")
+    need(mapped["Searcher_observation_rebind"]["classification"] == "proof_lifecycle_resource_law" and
+         mapped["Searcher_observation_rebind"]["direct_upstream_entailment"] is False,
+         "Observation rebind law overclaimed")
     for optimized in ("Searcher::next_match", "ReverseSearcher::next_match_back"):
         need(mapped[optimized]["direct_upstream_entailment"] is False,
              f"Optimized joint-window contract overclaimed: {optimized}")
@@ -130,6 +134,8 @@ def main() -> dict:
          "Pinned same-haystack guarantee missing")
     need(ledger["seventh_imported_semantic_law"]["direct_upstream_entailment"] is False,
          "Ledger overclaims optimized double-ended law")
+    need(ledger["core_imported_law_count"] == contract["core_imported_law_count"] == 8,
+         "Combined core imported-law count changed")
 
     # Exact six named lifecycle laws and their dependency footprint.
     lifecycle_entries = ledger["six_imported_lifecycle_laws"]
@@ -167,6 +173,16 @@ def main() -> dict:
         need(hits == entry["primary_call_lines"], f"Call footprint changed for {symbol}")
         need(len(hits) == entry["primary_call_count"] == profile["expected_exclusive_reference_calls"][symbol],
              f"Call count changed for {symbol}")
+    rebind = other["Searcher_observation_rebind"]
+    need(rebind["classification"] == "proof_lifecycle_resource_law" and
+         rebind["direct_upstream_entailment"] is False,
+         "Observation rebind ledger overclaimed")
+    need(declaration_line(spec_lines, rebind["symbol"]) == rebind["declaration_line"],
+         "Observation rebind declaration changed")
+    rebind_hits = line_hits(main_src, rebind["symbol"])
+    need(rebind_hits == rebind["primary_call_lines"] == profile["expected_semantic_rebind_lines"] and
+         len(rebind_hits) == rebind["primary_call_count"] == profile["expected_semantic_rebind_calls"] == 1,
+         "Observation rebind call footprint changed")
     for signature in profile["required_pattern_contract_fragments"]:
         need(signature in spec_text, f"Required Pattern contract fragment missing: {signature}")
 
@@ -236,6 +252,8 @@ def main() -> dict:
         "main_source_sha256": sha(main_src),
         "primary_files_scanned": len(set(scanned)),
         "six_lifecycle_laws": lifecycle,
+        "core_imported_law_count": 8,
+        "semantic_rebind_calls": rebind_hits,
         "double_ended_law": de,
         "other_pattern_contract_categories": sorted({entry["category"] for entry in other.values()}),
         "explicit_assume_correct_bodies": 4,

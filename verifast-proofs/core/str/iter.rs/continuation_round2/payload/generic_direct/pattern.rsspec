@@ -41,12 +41,27 @@ mod pattern {
         req is_Sync(typeid(S)) == true &*& [_](<S>.share(k, t0, p)) &*& [_]Searcher_observation::<'a, S>(k, t0, p, ?h, ?hb);
         ens [_](<S>.share(k, t1, p)) &*& [_]Searcher_observation::<'a, S>(k, t1, p, h, hb);
 
-    // Scoped native reference initialization supplied by the correct Pattern
-    // module. Requires a genuine initialization permission and live module view.
-    // No interpreter, initialized reference, or memory is made from equality.
+    // Ghost-hook fallback: the generic SplitInternal share initializer cannot
+    // lawfully produce type_interp<S> in ghost context. This original imported
+    // law remains at exactly that one call site; it still carries physical
+    // sharing and observation transport there.
     lem Searcher_shared_init_ref<'a, S>(k: lifetime_t, t: thread_id_t, p: *S);
         req atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& ref_init_perm(p, ?x) &*& [?q]lifetime_token(k) &*& [_](<S>.share(k, t, x)) &*& [_]Searcher_observation::<'a, S>(k, t, x, ?h, ?hb);
         ens atomic_mask(mask) &*& [q]lifetime_token(k) &*& [_](<S>.share(k, t, p)) &*& [_]Searcher_observation::<'a, S>(k, t, p, h, hb) &*& [_]frac_borrow(k, ref_initialized_(p));
+
+    // EXPERIMENT: at the nonghost remainder site, native init_ref_share_m proves the physical share and
+    // initialized-reference borrow. The only imported law left is semantic
+    // transport of the module observation between live aliases, requiring
+    // origin equality AND both native shares AND an initialized target borrow.
+    // Neither origin equality nor the imported law can create physical access.
+    lem Searcher_observation_rebind<'a, S>(k: lifetime_t, t: thread_id_t, p: *S, x: *S, h: *str, hb: list<u8>);
+        req atomic_mask(?mask) &*& ref_origin(p) == ref_origin(x) &*& [?q]lifetime_token(k) &*&
+            [_](<S>.share(k, t, x)) &*& [_]Searcher_observation::<'a, S>(k, t, x, h, hb) &*&
+            [_](<S>.share(k, t, p)) &*& [_]frac_borrow(k, ref_initialized_(p));
+        ens atomic_mask(mask) &*& [q]lifetime_token(k) &*&
+            [_](<S>.share(k, t, x)) &*& [_]Searcher_observation::<'a, S>(k, t, x, h, hb) &*&
+            [_](<S>.share(k, t, p)) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+            [_]Searcher_observation::<'a, S>(k, t, p, h, hb);
 
     pred Searcher_access<'a, 'b, S>(shared: bool, t: thread_id_t, p: *S, h: *str, hb: list<u8>, front: usize, back: usize, qborrow: real) =
         if shared { [qborrow]lifetime_token('b) &*& [_]frac_borrow('b, ref_initialized_(p)) &*& [_](<S>.share('b, t, p)) &*& [_]Searcher_observation::<'a, S>('b, t, p, h, hb) }

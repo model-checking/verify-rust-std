@@ -1,11 +1,11 @@
 {
   "schema_version": 2,
-  "status": "PRIMARY_BOUNDARY_EXPLICIT_AND_PINNED_CONTRACT_MAPPED",
+  "status": "PRIMARY_BOUNDARY_EXPLICIT_AND_PINNED_CONTRACT_MAPPED_WITH_PARTIAL_NATIVE_L6",
   "source": {
     "pattern_spec": "payload/generic_direct/pattern.rsspec",
-    "pattern_spec_sha256": "cc144e29220eb25a376b5efd292f939b88ceaf8e1b7c25d8d346955c7efe915a",
+    "pattern_spec_sha256": "d32679f87c752b4804ba11ba80e000d8f0b5a839bd90bb0f7de63f4ef2857bd7",
     "main_verified_source": "payload/generic_direct/main/verified/str/iter.rs",
-    "main_verified_source_sha256": "d3de963a0c17f7f05e4166f2b8bf567ad1f31029e574031f69f82b870d8d8193",
+    "main_verified_source_sha256": "ecde6c78d13e894b90d66a13fede9511d942af963f265d4fe5a2772ddf40bdbf",
     "challenge_assumption_basis": "Challenge 22 assumption 2 permits assuming safety and functional correctness of library/core/src/str/pattern.rs."
   },
   "opaque_module_predicates": [
@@ -26,17 +26,17 @@
     },
     {
       "symbol": "Searcher_access",
-      "line": 51,
+      "line": 66,
       "role": "Dispatches shared versus exclusive access."
     },
     {
       "symbol": "Searcher_ref",
-      "line": 57,
+      "line": 72,
       "role": "Exclusive reference view allowing interior mutation."
     },
     {
       "symbol": "Searcher_ref_end_token",
-      "line": 58,
+      "line": 73,
       "role": "Restoration token for exclusive reference access."
     }
   ],
@@ -46,9 +46,9 @@
       "symbol": "Searcher_state_cancel",
       "declaration_line": 13,
       "primary_call_lines": [
-        5188,
-        5212,
-        5236
+        5192,
+        5216,
+        5240
       ],
       "primary_call_count": 3,
       "meaning": "Destructively cancel the opaque module refinement into native ownership.",
@@ -62,15 +62,15 @@
       "symbol": "Searcher_state_send",
       "declaration_line": 18,
       "primary_call_lines": [
-        5197,
-        5221,
-        5245,
-        5269,
-        5293,
-        5317,
-        5341,
-        5365,
-        5389
+        5201,
+        5225,
+        5249,
+        5273,
+        5297,
+        5321,
+        5345,
+        5369,
+        5393
       ],
       "primary_call_count": 9,
       "meaning": "Move the opaque refinement between threads only under the native Send fact.",
@@ -84,9 +84,9 @@
       "symbol": "Searcher_share_refinement",
       "declaration_line": 32,
       "primary_call_lines": [
-        5511,
-        5687,
-        5802
+        5515,
+        5691,
+        5806
       ],
       "primary_call_count": 3,
       "meaning": "Turn a full borrow of the refined slot into native sharing plus an observation.",
@@ -103,7 +103,7 @@
       "symbol": "Searcher_shared_mono",
       "declaration_line": 36,
       "primary_call_lines": [
-        5478
+        5482
       ],
       "primary_call_count": 1,
       "meaning": "Restrict a shared observation to a shorter included lifetime.",
@@ -120,7 +120,7 @@
       "symbol": "Searcher_shared_sync",
       "declaration_line": 40,
       "primary_call_lines": [
-        5495
+        5499
       ],
       "primary_call_count": 1,
       "meaning": "Move a shared observation between threads only under the native Sync fact.",
@@ -135,14 +135,13 @@
     {
       "id": "L6",
       "symbol": "Searcher_shared_init_ref",
-      "declaration_line": 47,
+      "declaration_line": 48,
       "primary_call_lines": [
-        2795,
-        5578
+        5582
       ],
-      "primary_call_count": 2,
-      "meaning": "Transport sharing and the observation to a genuinely initialized reference.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "primary_call_count": 1,
+      "meaning": "Full sharing-and-observation transport retained only at the ghost SplitInternal share-initialization hook.",
+      "basis": "Imported Pattern-module full initialization law at one ghost hook; the nonghost remainder hook uses native init_ref_share_m for physical access and a separate semantic observation rebind.",
       "classification": "proof_lifecycle_resource_law",
       "direct_upstream_entailment": false,
       "semantic_payload_source_ids": [
@@ -154,7 +153,7 @@
   "seventh_imported_semantic_law": {
     "id": "L7",
     "symbol": "require_double_ended_contract",
-    "declaration_line": 154,
+    "declaration_line": 169,
     "primary_call_lines": [
       1990,
       2067,
@@ -175,17 +174,17 @@
   "other_imported_pattern_contracts": [
     {
       "symbol": "init_ref_Searcher",
-      "declaration_line": 61,
+      "declaration_line": 76,
       "primary_call_lines": [
-        3093,
-        3155,
-        3233,
-        3356,
-        3482,
-        4133,
-        4230,
-        4357,
-        4452
+        3097,
+        3159,
+        3237,
+        3360,
+        3486,
+        4137,
+        4234,
+        4361,
+        4456
       ],
       "primary_call_count": 9,
       "category": "exclusive-reference lifecycle",
@@ -198,26 +197,26 @@
     },
     {
       "symbol": "end_ref_Searcher",
-      "declaration_line": 67,
+      "declaration_line": 82,
       "primary_call_lines": [
-        2925,
-        2966,
-        3011,
-        3100,
-        3161,
-        3239,
-        3362,
-        3488,
-        4017,
-        4050,
-        4137,
-        4152,
-        4234,
-        4249,
-        4361,
-        4376,
-        4456,
-        4471
+        2929,
+        2970,
+        3015,
+        3104,
+        3165,
+        3243,
+        3366,
+        3492,
+        4021,
+        4054,
+        4141,
+        4156,
+        4238,
+        4253,
+        4365,
+        4380,
+        4460,
+        4475
       ],
       "primary_call_count": 18,
       "category": "exclusive-reference lifecycle",
@@ -230,7 +229,7 @@
     },
     {
       "symbol": "Pattern::into_searcher",
-      "declaration_line": 86,
+      "declaration_line": 101,
       "category": "constructor contract",
       "classification": "current_unsafe_trait_contract",
       "direct_upstream_entailment": true,
@@ -242,7 +241,7 @@
     },
     {
       "symbol": "Searcher::haystack",
-      "declaration_line": 98,
+      "declaration_line": 113,
       "category": "getter contract",
       "classification": "current_unsafe_trait_contract",
       "direct_upstream_entailment": true,
@@ -254,7 +253,7 @@
     },
     {
       "symbol": "Searcher::next_match",
-      "declaration_line": 107,
+      "declaration_line": 122,
       "category": "forward directional-match contract",
       "classification": "challenge_permitted_module_contract",
       "direct_upstream_entailment": false,
@@ -266,7 +265,7 @@
     },
     {
       "symbol": "ReverseSearcher::next_match_back",
-      "declaration_line": 129,
+      "declaration_line": 144,
       "category": "reverse directional-match contract",
       "classification": "challenge_permitted_module_contract",
       "direct_upstream_entailment": false,
@@ -275,6 +274,22 @@
         "C22"
       ],
       "contract_scope": "Individual documented bounds/order plus imported joint-window history."
+    },
+    {
+      "symbol": "Searcher_observation_rebind",
+      "declaration_line": 57,
+      "primary_call_lines": [
+        2798
+      ],
+      "primary_call_count": 1,
+      "category": "semantic observation rebind after native reference initialization",
+      "basis": "Imported semantic observation transport at the nonghost remainder initializer only; native init_ref_share_m proves the physical share and initialized-reference borrow. Not directly entailed by pinned Pattern prose.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ]
     }
   ],
   "explicit_assume_correct_bodies": [
@@ -317,10 +332,11 @@
   ],
   "current_upstream_contract_evidence": {
     "mapping_file": "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json",
-    "mapping_sha256": "afbb4baff65acdcc9eea7cc1dac620cb7652900df881e3c67fe3f22416b58cb8",
+    "mapping_sha256": "29b5fed4323fb200aa7677b2387a08dd61d55863408f4038ce276ca0898e34f7",
     "observation_date": "2026-12-12",
     "bitemporal_rule": "Pinned pattern.rs already contains unsafe Pattern and same-haystack guarantees; current docs corroborate. Neither source directly proves lifecycle resources or optimized mixed-match L7.",
     "safety_history_file": "UPSTREAM_PATTERN_SAFETY_HISTORY.md",
     "safety_history_sha256": "09538c99147c9ba57920ba23f69ffe155dd1351612804e1c289137b111bb33d2"
-  }
+  },
+  "core_imported_law_count": 8
 }

@@ -11,9 +11,9 @@ The primary verifier checks the 16 target slots under the exact imported `patter
 | L3 | `Searcher_share_refinement` | 3 | Imported borrow-to-share construction |
 | L4 | `Searcher_shared_mono` | 1 | Imported lifetime restriction |
 | L5 | `Searcher_shared_sync` | 1 | Imported under native Sync fact |
-| L6 | `Searcher_shared_init_ref` | 2 | Imported physical/semantic reference transport |
+| L6 | `Searcher_shared_init_ref` | 1 | Full physical/semantic reference transport remains imported at the ghost initializer |
 
-These laws are not direct consequences of the Rust trait prose. The existing native reference-initialization rule may cover part of L6, but the pointer-keyed observation transport remains a separate obligation.
+At the nonghost shared-`remainder` path, VeriFast's native `init_ref_share_m` now establishes physical sharing and the initialized-reference borrow. A separate imported `Searcher_observation_rebind` is called once to transport the pointer-keyed haystack observation between already-live same-origin aliases. This is a genuine narrowing at that path, **not** a discharge of L6 at the ghost initializer. None of these resource laws follows directly from Rust trait prose.
 
 ## L7 and other imported contracts
 
@@ -25,4 +25,4 @@ These laws are not direct consequences of the Rust trait prose. The existing nat
 
 Three `validations.rs` bodies use the challenge-permitted correctness assumption. The fourth `assume_correct` is the fixed32 wrapper tied to the R1 Kani certificate. The callback field-variance experiment (including its internal `#assume false`) is excluded from the primary workflow.
 
-The main profile records 2,404 statements and the composed-client profile 2,511, in each debug mode. This is an unbounded verifier result **conditional on the declared interface**; it is not acceptance, a universal Pattern body proof, or a reward decision.
+The six original lifecycle laws, L7, and observation rebind make eight named imported core laws. The modified partial-L6 proof separately passed a fork R2 run at 2,408 main and 2,515 composed-client statements in each debug mode. The combined R4-plus-partial-L6 tree still needs its own hosted run; the verifier result remains **conditional on the declared interface**, not acceptance, a universal Pattern body proof, or a reward decision.

@@ -60,14 +60,14 @@ def main():
     if a.preflight_only:cmd+=['--preflight-only']
     start=time.monotonic();log=out/'generic_driver.log'
     with log.open('wb')as f:cp=subprocess.run(cmd,cwd=HERE,env=env,stdout=f,stderr=subprocess.STDOUT)
-    record={'status':'RUNNING','repository':source,'profile_sha256':sha(HERE/'PROFILE.json'),'tools_receipt_sha256':sha(tools_dir/'TOOLS.json'),'prior_gates':prior,'command':cmd,'exit_code':cp.returncode,'seconds':time.monotonic()-start,'driver_log_sha256':sha(log),'scope':'R2 generic direct-reference observation repair only; separate native fieldwise/Char profiles are not run here.','remote_CI_executed':env.get('GITHUB_ACTIONS')=='true','challenge_acceptance_claim':False,'seven_imported_Pattern_laws_remain':True}
+    record={'status':'RUNNING','repository':source,'profile_sha256':sha(HERE/'PROFILE.json'),'tools_receipt_sha256':sha(tools_dir/'TOOLS.json'),'prior_gates':prior,'command':cmd,'exit_code':cp.returncode,'seconds':time.monotonic()-start,'driver_log_sha256':sha(log),'scope':'R2 generic direct-reference observation repair only; separate native fieldwise/Char profiles are not run here.','remote_CI_executed':env.get('GITHUB_ACTIONS')=='true','challenge_acceptance_claim':False,'imported_Pattern_core_laws_count':8}
     try:
         need(cp.returncode==0,'R2 portable runner failed; inspect retained driver log')
         if a.preflight_only:
             record['status']='PASS_R2_REPOSITORY_PREFLIGHT_NO_NEW_PROOF_RUN';record['preflight_receipt_sha256']=sha(out/'generic/PREFLIGHT_RECEIPT.json')
         else:
             result=load(out/'generic/RECEIPT.json');need(result['status']=='PASS' and result['kind']=='generic','R2 generic runner incomplete');records={x['name']:x for x in result['records']};need(set(records)==set(profile['required_gate_names']),'Missing or unexpected R2 gate')
-            for name,count in [('main_on',2404),('main_off',2404),('generic_on',2511),('generic_off',2511)]:need(records[name]['status']=='PASS' and records[name]['exit_code']==0 and records[name]['statements']==[count],'R2 positive gate differs: '+name)
+            for name,count in [('main_on',2408),('main_off',2408),('generic_on',2515),('generic_off',2515)]:need(records[name]['status']=='PASS' and records[name]['exit_code']==0 and records[name]['statements']==[count],'R2 positive gate differs: '+name)
             for name in profile['required_rejections']:need(records[name]['status']=='PASS' and records[name]['exit_code']!=0 and records[name]['expected_error'],'R2 rejection gate incomplete: '+name)
             for item in result['records']:
                 need(item['status']=='PASS','R2 command failed: '+item['name']);need(sha(out/'generic'/(item['name']+'.log'))==item['log_sha256'],'R2 log changed: '+item['name'])

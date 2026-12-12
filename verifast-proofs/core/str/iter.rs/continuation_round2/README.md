@@ -4,15 +4,15 @@ This is a separate repository integration for the repaired generic profile. It p
 
 The new Pattern observation is indexed by the actual reference. Moving an observation to an initialized alias requires the explicit shared-reference initialization law under a mask containing `Nlft`, plus the checked atomic transport in `SplitInternal::remainder`. Equality of reference origins alone no longer transports this resource. The new rejection control verifies that distinction.
 
-The positive gates check 2,404 statements for the main proof and 2,511 for the main proof plus nine composed clients, each with debug assertions on and off. The larger total includes the main proof. Four semantic rejection controls, guarded kernel/macro normalizations and both normalized main refinements are required. The exact immutable source and coverage pins are in `payload/PINS.json` and `payload/PORTABLE_INPUTS.json`.
+The positive gates check 2,408 statements for the main proof and 2,515 for the main proof plus nine composed clients, each with debug assertions on and off. The larger total includes the main proof. Four semantic rejection controls, guarded kernel/macro normalizations and both normalized main refinements are required. The exact immutable source and coverage pins are in `payload/PINS.json` and `payload/PORTABLE_INPUTS.json`.
 
-Seven Pattern-module laws remain imported. This repair improves the precision and realizability of their observation/initialization boundary; it is not a universal proof of all Pattern implementations. The three existing UTF-8 assumptions, the checked fixed32 bridge, the repaired projection tool profile and compiler/refinement boundaries remain explicit. This workflow does not claim to run the separate native fieldwise 1,314 profile or the concrete Char profile.
+Six original lifecycle laws plus L7 and a semantic observation-rebind law remain imported (eight core laws). The nonghost remainder path now uses native initialized-reference sharing for physical access, while the ghost initializer retains full L6. This is not a universal proof of all Pattern implementations. The three existing UTF-8 assumptions, the checked fixed32 bridge, the repaired projection tool profile and compiler/refinement boundaries remain explicit. This workflow does not claim to run the separate native fieldwise 1,314 profile or the concrete Char profile.
 
 ## Repository and prerequisite gates
 
 `verify_round2.py` binds the actual repository `library/core/src/str/iter.rs` and `pattern.rs` bytes, the unchanged R1 profile/tool pins/runner and all 40 portable R2 files. It requires a completed R1 run with its original frontend controls, semantic controls, main/client proofs, refinements and two exact fixed32 Kani harnesses. The R1 kernel source must be byte-identical to the kernel used by R2. The R2 normalizer retains its archived pinned certificate; the separate prerequisite also proves that exact kernel source in the R1 run.
 
-The new workflow first runs the R1 builder and verifier, then this R2 driver. The existing R1 workflow remains an independent historical gate. This arrangement does not silently reinterpret its 2,399/2,506 counts as the new 2,404/2,511 counts.
+The new workflow first runs the R1 builder and verifier, then this R2 driver. The existing R1 workflow remains an independent historical gate. This arrangement does not silently reinterpret its 2,399/2,506 counts as the new 2,408/2,515 counts.
 
 For a local run with already built pinned tools and a completed R1 result:
 

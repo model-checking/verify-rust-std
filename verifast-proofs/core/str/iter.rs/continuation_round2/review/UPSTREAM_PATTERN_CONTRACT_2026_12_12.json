@@ -191,6 +191,15 @@
         "U2"
       ],
       "review_consequence": "Exclusive-reference recovery is a proof-model operation."
+    },
+    "Searcher_observation_rebind": {
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ],
+      "review_consequence": "Only transports the pointer-keyed haystack observation between already-live same-origin aliases at the nonghost remainder site. Native sharing and initialized borrowing are established separately; this semantic rebind remains imported."
     }
   },
   "net_review_delta": {
@@ -203,7 +212,9 @@
       "Six imported VeriFast lifecycle/resource laws and exclusive-reference laws.",
       "The optimized mixed-direction joint-window interpretation used by L7.",
       "The repaired native-projection tool and source-refinement boundary.",
-      "The fixed32 cross-tool wrapper bridge and repository PR CI."
+      "The fixed32 cross-tool wrapper bridge and repository PR CI.",
+      "The imported same-origin Searcher observation rebind at the nonghost remainder path, separate from native initialized-reference sharing."
     ]
-  }
+  },
+  "core_imported_law_count": 8
 }

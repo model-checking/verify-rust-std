@@ -9,7 +9,7 @@ The proof targets commit `f94155ef2983580c9c012740b75793df2922d2e5` and changes 
 | Pinned `DoubleEndedSearcher`; current docs U4 | Direct `next()`/`next_back()` reverse-order and non-crossing conditions | Optimized `next_match()`/`next_match_back()` are not named verbatim. L7 remains imported. |
 | Challenge 22 (C22) | Allows assuming `pattern.rs` function safety and correctness | It does not itself body-prove the six lifecycle/resource laws. |
 
-Six imported lifecycle laws (L1–L6) and exclusive-reference operations remain proof-model assumptions. L7 is a separate semantic bridge for optimized mixed-direction calls. The main 16-target verifier result is conditional on this exact interface, not a universal proof of every external `Pattern` implementation.
+Six original lifecycle laws (L1–L6) and exclusive-reference operations remain proof-model assumptions; full L6 is still used at one ghost initializer. At the nonghost shared-`remainder` path, native `init_ref_share_m` proves physical sharing and initialized borrowing, while a separately imported observation-rebind law transports only the same-haystack observation. L7 remains a semantic bridge for optimized mixed-direction calls. These are eight named imported core laws (six original, L7, rebind); current Rust documentation does not body-prove the resource mechanics or the optimized joint-window law. The main 16-target verifier result is conditional on this exact interface, not a universal proof of every external `Pattern` implementation.
 
 See `UPSTREAM_PATTERN_CONTRACT_2026_12_12.json` for the item-by-item map and `UPSTREAM_PATTERN_SAFETY_HISTORY.md` for the chronology.
 

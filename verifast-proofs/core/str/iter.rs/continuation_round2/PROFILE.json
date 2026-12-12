@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "name": "R2_GENERIC_DIRECT_REFERENCE_REPAIR",
+  "name": "R2_GENERIC_L6_PARTIAL_NATIVE_INIT_EXPERIMENT",
   "base_repository_head": "26185199514a861e1ad9ff53779ec4ea687f3edc",
   "r1_patch_sha256": "8ea15ce33eb45af0a92dc1809ca6465df1ec1d702b09fba6e36a76d5f38ee35b",
   "files": {
@@ -17,7 +17,7 @@
     "payload/generic_direct/proof/original/str/iter.rs": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
     "payload/generic_direct/proof/original/str/validations.rs": "05ab34cf5b448d94f6ec62a6950409bc72df15bf38aa5c982ec59bdbe3801068",
     "payload/generic_direct/proof/original/str/mod.rs": "bd86738bd028729ef73455b8edac2779839cc63bdaeee37818042b9129474410",
-    "payload/generic_direct/proof/verified/str/iter.rs": "d3de963a0c17f7f05e4166f2b8bf567ad1f31029e574031f69f82b870d8d8193",
+    "payload/generic_direct/proof/verified/str/iter.rs": "ecde6c78d13e894b90d66a13fede9511d942af963f265d4fe5a2772ddf40bdbf",
     "payload/generic_direct/proof/verified/str/validations.rs": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
     "payload/generic_direct/proof/verified/str/mod.rs": "40c555838b1ae4a23d7fa584d86c968dfa66d1de7074aaa3739957a8f8528920",
     "payload/generic_direct/proof/verified/str/composed_clients.rs": "fdaf2f024ff15c2a9dc8584cd58b8b6d3a06bfe9710346932b549b911c1403b3",
@@ -27,11 +27,11 @@
     "payload/generic_direct/main/original/str/iter.rs": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
     "payload/generic_direct/main/original/str/validations.rs": "05ab34cf5b448d94f6ec62a6950409bc72df15bf38aa5c982ec59bdbe3801068",
     "payload/generic_direct/main/original/str/mod.rs": "bd86738bd028729ef73455b8edac2779839cc63bdaeee37818042b9129474410",
-    "payload/generic_direct/main/verified/str/iter.rs": "d3de963a0c17f7f05e4166f2b8bf567ad1f31029e574031f69f82b870d8d8193",
+    "payload/generic_direct/main/verified/str/iter.rs": "ecde6c78d13e894b90d66a13fede9511d942af963f265d4fe5a2772ddf40bdbf",
     "payload/generic_direct/main/verified/str/validations.rs": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
     "payload/generic_direct/main/verified/str/mod.rs": "ba90b92a02536dc51ba7a07b6a0cdb439c752aef9dd0bfdb614cb28a625d8e89",
     "payload/generic_direct/main/verified/str/composed_clients.rs": "fdaf2f024ff15c2a9dc8584cd58b8b6d3a06bfe9710346932b549b911c1403b3",
-    "payload/generic_direct/pattern.rsspec": "cc144e29220eb25a376b5efd292f939b88ceaf8e1b7c25d8d346955c7efe915a",
+    "payload/generic_direct/pattern.rsspec": "d32679f87c752b4804ba11ba80e000d8f0b5a839bd90bb0f7de63f4ef2857bd7",
     "payload/generic_direct/normalize_macros.py": "7f79e6de355542e45852e523eef5c209813dacd6cf3d849e6c05131adc9ef8cf",
     "payload/generic_direct/normalize_bridge.py": "9e17fffa27982b1efee372def6d70f03fc231ae1b8db8fef5964b75a63414c58",
     "payload/generic_direct/pattern_crate/pattern.rs": "730bc220860ba2be9a2b25b660106341d81e1b8594543fe7c4c03af3f6338bf6",
@@ -42,11 +42,11 @@
     "payload/pattern_crate/pattern.rs": "fc7b5a29d07f1b219a53f7f57cf8a7299aff21b92bc6bbc876fa1612a493226d",
     "payload/inputs/pattern_native.rs": "f398ddcfc9e1f30afe5c94ece213cc475a2fffa989f84968869f8f84fc234586",
     "payload/native_source_guard.py": "bb7243a66d78fbe7ae8a1e194f3fe8605162be6cd36b0cbd9d727873f11781b8",
-    "payload/PINS.json": "dd1d698fd899b4a1a6ac9fae05d1d17f945abea8c91e7107b0da52c921dc4dd0",
+    "payload/PINS.json": "dbfd398a1ed1dcb18405e67474f87fbb4682f84df7d69243e443ac4b0e47e64f",
     "payload/reproduce.py": "f597851c4b4848f33e3ea5f8a52eeac3660793ee7f2eccdc552d50629fbfe063",
-    "payload/PORTABLE_INPUTS.json": "51e3911862929fd447ad8b8865324d888505fa181975ca9f57ab336ec591390a",
-    "verify_round2.py": "b53472cc99c712fe33a25fad3371f93cfae7350213e496a9a536c949f9dbc883",
-    "README.md": "aadd786bc0de916f98924905abc19063841abc244959bb608d2d8e8a8f77b7b2"
+    "payload/PORTABLE_INPUTS.json": "8add09287de9d4f3994edb60fc46a3f78961419fa9f1fa8bc259847b7d044144",
+    "verify_round2.py": "abf67cb2285f41915dc8f668de3a30e125be01cb42c7d2e713fe0f315087c909",
+    "README.md": "e3e62cff11fa06ad3010dbe1c38a8c8fe10af9608f6e575e939a9cb636b4a3cf"
   },
   "r1_required_files": {
     "PROFILE.json": "b008f57e2bd7ade04a44b32da2af497420cabe19918c7339bea071e889b3303f",
@@ -79,6 +79,7 @@
     "origin_equality_without_transport",
     "false_after_composed_result"
   ],
-  "seven_imported_Pattern_laws_remain": true,
-  "native_fieldwise_profile_included": false
+  "imported_Pattern_core_laws_count": 8,
+  "native_fieldwise_profile_included": false,
+  "partial_native_l6_remainder_only": true
 }

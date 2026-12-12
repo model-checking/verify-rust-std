@@ -2,17 +2,17 @@
   "schema_version": 2,
   "name": "CH22_R4_CORRECTED_PINNED_PATTERN_MAPPING",
   "files": {
-    "../PROFILE.json": "2405868a0351521e4759fefa505ecdf80a39f072ccf75bf5625f15d5780955b3",
-    "../verify_round2.py": "b53472cc99c712fe33a25fad3371f93cfae7350213e496a9a536c949f9dbc883",
-    "../payload/PINS.json": "dd1d698fd899b4a1a6ac9fae05d1d17f945abea8c91e7107b0da52c921dc4dd0",
+    "../PROFILE.json": "67e884b7cc98df8f68ab8af71bb456eb9be7e091c271552b0f893c2038f51601",
+    "../verify_round2.py": "abf67cb2285f41915dc8f668de3a30e125be01cb42c7d2e713fe0f315087c909",
+    "../payload/PINS.json": "dbfd398a1ed1dcb18405e67474f87fbb4682f84df7d69243e443ac4b0e47e64f",
     "../payload/reproduce.py": "f597851c4b4848f33e3ea5f8a52eeac3660793ee7f2eccdc552d50629fbfe063",
-    "../payload/generic_direct/pattern.rsspec": "cc144e29220eb25a376b5efd292f939b88ceaf8e1b7c25d8d346955c7efe915a",
-    "../payload/generic_direct/main/verified/str/iter.rs": "d3de963a0c17f7f05e4166f2b8bf567ad1f31029e574031f69f82b870d8d8193",
+    "../payload/generic_direct/pattern.rsspec": "d32679f87c752b4804ba11ba80e000d8f0b5a839bd90bb0f7de63f4ef2857bd7",
+    "../payload/generic_direct/main/verified/str/iter.rs": "ecde6c78d13e894b90d66a13fede9511d942af963f265d4fe5a2772ddf40bdbf",
     "../payload/generic_direct/main/verified/str/validations.rs": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
     "../../continuation/PROFILE.json": "b008f57e2bd7ade04a44b32da2af497420cabe19918c7339bea071e889b3303f",
     "../../continuation/verify.py": "0d95a00e7d4c01ef82bd3398dda545a244e6e0f008a8c04b7a40201c2aa122d6",
     "../../../../../../.github/workflows/verifast-challenge-22-continuation-round2.yml": "f011d34dc1119dfa7b68e531daff5d67c70319cad8dcf7f3f737ba58873fea2c",
-    "ASSUMPTION_LEDGER.json": "1a8f1cf529449d625dfea9f74c609103bf963f3132f39af639cc1ce15eee0869",
+    "ASSUMPTION_LEDGER.json": "7669c1e22618381c4cff6e679e31dcfee2eba195e4a4416762827359b7a1cfd6",
     "TARGET_COVERAGE.csv": "19b429c1e83bd257bb4e4b1fd3a6346024747541e7b4c2bb7a03716f38f3833b"
   },
   "expected_lifecycle_calls": {
@@ -21,39 +21,38 @@
     "Searcher_share_refinement": 3,
     "Searcher_shared_mono": 1,
     "Searcher_shared_sync": 1,
-    "Searcher_shared_init_ref": 2
+    "Searcher_shared_init_ref": 1
   },
   "expected_lifecycle_lines": {
     "Searcher_state_cancel": [
-      5188,
-      5212,
-      5236
+      5192,
+      5216,
+      5240
     ],
     "Searcher_state_send": [
-      5197,
-      5221,
-      5245,
-      5269,
-      5293,
-      5317,
-      5341,
-      5365,
-      5389
+      5201,
+      5225,
+      5249,
+      5273,
+      5297,
+      5321,
+      5345,
+      5369,
+      5393
     ],
     "Searcher_share_refinement": [
-      5511,
-      5687,
-      5802
+      5515,
+      5691,
+      5806
     ],
     "Searcher_shared_mono": [
-      5478
+      5482
     ],
     "Searcher_shared_sync": [
-      5495
+      5499
     ],
     "Searcher_shared_init_ref": [
-      2795,
-      5578
+      5582
     ]
   },
   "expected_double_ended_calls": 6,
@@ -121,22 +120,23 @@
     "str::iter::<str::iter::Bytes<'_> as core::iter::Iterator>::__iterator_get_unchecked"
   ],
   "expected_counts": {
-    "main": 2404,
-    "generic_with_clients": 2511
+    "main": 2408,
+    "generic_with_clients": 2515
   },
   "expected_profile_flags": {
-    "seven_imported_Pattern_laws_remain": true,
-    "native_fieldwise_profile_included": false
+    "native_fieldwise_profile_included": false,
+    "imported_Pattern_core_laws_count": 8,
+    "partial_native_l6_remainder_only": true
   },
   "self_files": {
-    "review_gate.py": "b0a496aab1711272bd1c32b290000eb29c6294b8137d3a738b24c7307c5a5da0",
+    "review_gate.py": "71c0afac26db4ddae243a49cadc21907ee93e4ddf796f642cddad33cc21162fa",
     "review_controls.py": "b77a6445259a54080e23cccbd1b0dccb715ac789cd9b5f34110a7f82e0690daa",
-    "ASSUMPTION_LEDGER.md": "a9039634ad1372b75d9de3cbec6f370d44d954a15c0993bb88ad4bdd0aebf9cf",
-    "PRIMARY_CLAIM.md": "e55f744add24def3f9e4a0268f8359e16d568e95cdd2b24cc6c786f2a8453552",
-    "SUBMISSION_CHECKLIST.md": "f60acadb300f68d452eba4b251a029932b9f20c234d1200441d27a0bc5fffcd5",
-    "DRAFT_PULL_REQUEST.md": "de6eddc3b940a817dbc0fb442bc7839a006dd7fdd3b88090b148e09da8fd8c70",
-    "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json": "afbb4baff65acdcc9eea7cc1dac620cb7652900df881e3c67fe3f22416b58cb8",
-    "UPSTREAM_PATTERN_CONTRACT_2026_12_12.md": "823072e3a65cbbba8ea5e73a47fdd1dfd28bfc7827189296f4cdea62eac77087",
+    "ASSUMPTION_LEDGER.md": "86ff6846daf75c61f0950353051de5c64aa10911a4473213b6be658e009bd4bc",
+    "PRIMARY_CLAIM.md": "a941c0dc94a5cbc966436d4b510fbc2764b455efa2e65321f04e3cb2e8eb9ee5",
+    "SUBMISSION_CHECKLIST.md": "8179c5f4b57204c55bc858e146dec91ca2b8a11f947b8fcb1f9446dc10e06e20",
+    "DRAFT_PULL_REQUEST.md": "c8dd13d84dd4997ce7ec311908bbbdfecb0f8fb75788dbb2464b051481fa4c53",
+    "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json": "29b5fed4323fb200aa7677b2387a08dd61d55863408f4038ce276ca0898e34f7",
+    "UPSTREAM_PATTERN_CONTRACT_2026_12_12.md": "c69fd2c43199256f41a232f9dab7c3a3ca1f50d269b19d526c2132dbe7669b63",
     "UPSTREAM_PATTERN_SAFETY_HISTORY.md": "09538c99147c9ba57920ba23f69ffe155dd1351612804e1c289137b111bb33d2"
   },
   "required_pattern_contract_fragments": [
@@ -158,6 +158,11 @@
       "U7"
     ],
     "lifecycle_direct_upstream_entailment_count": 0,
-    "optimized_joint_history_direct_upstream_entailment": false
-  }
+    "optimized_joint_history_direct_upstream_entailment": false,
+    "core_imported_law_count": 8
+  },
+  "expected_semantic_rebind_calls": 1,
+  "expected_semantic_rebind_lines": [
+    2798
+  ]
 }
