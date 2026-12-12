@@ -1,0 +1,14 @@
+{
+  "pinned_tool_commit": "bce5ba5c5319dce2664406b6dce8f31c27fbe6c2",
+  "files": {
+    "upstream/bitops.gh": "8fd65cb11346be6187ec9ddf251813238c15090e1eb6e934d8f6f0bfcb0f240e",
+    "upstream/nat.gh": "a5f502d14b5640f9b4de28f7c22c63cac7cbef4fcf890bf095032ead528feac4"
+  },
+  "bodyless_ported_laws": [
+    "bitor_def",
+    "shiftright_def",
+    "bitand_pow_nat"
+  ],
+  "independent_fixed_width_checks": "receipts/z3/RESULT.json",
+  "native_encoder_theorem_is_assumed": false
+}

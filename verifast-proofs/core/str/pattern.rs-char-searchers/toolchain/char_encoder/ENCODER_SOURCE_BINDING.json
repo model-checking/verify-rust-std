@@ -1,0 +1,48 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/char_encoder/encoder_concrete.rs": "232a75a00c0f0efae40d92678c555c27e0ae6d7f3a653158031ee12cc8cc3720",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/char_encoder/encoder_original.rs": "abebcbd92aab7091f48e6501969aa942f80b6803f4f4d655219bad343d68be7e",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/char_encoder/sources/char_methods.rs": "82b17addff7c505ce2826db9ba6a441ba742054237cbbb0486cc2f525f4c6be5",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/char_encoder/sources/char_mod.rs": "0da840d0b52b397e4a486609362c562c5e96ed0c0d7efa56dcefc276c8f163d8",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/toolchain/char_encoder/sources/str_converts.rs": "ecdc39a4890aff56a75f271e9f11730b905160f6b7e614a822afd43b661cdb74"
+  },
+  "primary_sources": {
+    "char_methods.rs": {
+      "url": "https://raw.githubusercontent.com/model-checking/verify-rust-std/f94155ef2983580c9c012740b75793df2922d2e5/library/core/src/char/methods.rs",
+      "bytes": 98341,
+      "sha256": "82b17addff7c505ce2826db9ba6a441ba742054237cbbb0486cc2f525f4c6be5",
+      "retrieved_utc": "2026-12-11T04:27:38.222691+00:00"
+    },
+    "char_mod.rs": {
+      "url": "https://raw.githubusercontent.com/model-checking/verify-rust-std/f94155ef2983580c9c012740b75793df2922d2e5/library/core/src/char/mod.rs",
+      "sha256": "0da840d0b52b397e4a486609362c562c5e96ed0c0d7efa56dcefc276c8f163d8",
+      "bytes": 21735
+    },
+    "str_converts.rs": {
+      "url": "https://raw.githubusercontent.com/model-checking/verify-rust-std/f94155ef2983580c9c012740b75793df2922d2e5/library/core/src/str/converts.rs",
+      "bytes": 8175,
+      "sha256": "ecdc39a4890aff56a75f271e9f11730b905160f6b7e614a822afd43b661cdb74",
+      "retrieved_utc": "2026-12-11T04:14:58.767223+00:00"
+    }
+  },
+  "bound_bodies": [
+    "const fn len_utf8(",
+    "pub const unsafe fn encode_utf8_raw_unchecked(",
+    "pub const unsafe fn from_utf8_unchecked_mut(",
+    "char::encode_utf8; alpha-renaming self to value in standalone proof entry",
+    "char::encode_utf8_raw; two as_mut_ptr expressions lifted to fresh locals; native refinement checked separately"
+  ],
+  "proof_precondition": "Allocated mutable byte buffer of length at least char_len_utf8(value), with value a Unicode scalar. A 4-byte buffer satisfies the length requirement for every scalar.",
+  "proved_postcondition": "Exact source encoder bytes, unchanged buffer tail, returned data pointer and encoded length, is_valid_utf8 of output, lead-byte sequence length equals encoded length, and no unwind within the precondition.",
+  "projection_transforms": [
+    "Ghost annotations removed in original projection.",
+    "Core path qualification slice::from_raw_parts_mut becomes core::slice::from_raw_parts_mut.",
+    "Public safe source functions become unsafe standalone proof entries so sufficient-buffer partial contracts may be stated. Runtime bodies remain source-bound.",
+    "char::encode_utf8 receiver self is alpha-renamed to value.",
+    "Local const_panic macro preserves invocation but uses panic!(first_message); its branch is unreachable under the proved sufficient-buffer precondition. Short-buffer behavior is not claimed."
+  ],
+  "local_assumptions_count": 0,
+  "arithmetic_TCB": "Three generic bit-operations laws ported verbatim in meaning from pinned VeriFast bitops.gh. No encoder or UTF-8 property is assumed; see ARITHMETIC_TCB.md.",
+  "native_refinement_scope": "Projection against proof unit; checks fresh-local lifting. This does not claim whole-crate refinement or out-of-precondition panic-expansion equivalence."
+}

@@ -1,0 +1,18 @@
+/*@
+fix Z_not(z:Z)->Z {
+ match z {Zsign(b)=>Zsign(!b),Zdigit(z0,b)=>Zdigit(Z_not(z0),!b)}
+}
+fix Z_xor(z1:Z,z2:Z)->Z {
+ match z1 {
+  Zsign(b1)=>if b1 {Z_not(z2)} else {z2},
+  Zdigit(z10,b10)=>match z2 {
+   Zsign(b2)=>if b2 {Z_not(z1)} else {z1},
+   Zdigit(z20,b20)=>Zdigit(Z_xor(z10,z20),b10!=b20)
+  }
+ }
+}
+// Exact additional primitive from the same shipped bitops.gh.
+lem bitxor_def(x1:i32,z1:Z,x2:i32,z2:Z);
+ req x1==int_of_Z(z1) &*& x2==int_of_Z(z2);
+ ens (x1^x2)==int_of_Z(Z_xor(z1,z2));
+@*/
