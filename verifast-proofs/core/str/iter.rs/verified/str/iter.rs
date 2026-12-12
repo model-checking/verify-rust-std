@@ -1635,16 +1635,16 @@ pub(super) struct SplitInternal<'a, P: Pattern> {
 // Challenge 22: the searcher calls. `P::Searcher<'a>` implements `Searcher<'a>` only because of the bound in trait Pattern, and VeriFast does not support a
 // direct call for such a type. In these fns the bound is a where-clause. Each contract is that of the fn it calls. The refinement checker inlines them.
 unsafe fn haystack__VeriFast_wrapper<'a, 'b, S: Searcher<'a>>(s: &'b S) -> &'a str
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(s) &*& std::str::pattern::Searcher_ref::<'a, S>(t, s, ?haystack, ?hb, ?front, ?back);
-//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(s) &*& std::str::pattern::Searcher_ref::<'a, S>(t, s, haystack, hb, front, back) &*& result == haystack;
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(s) &*& [?f]std::str::pattern::Searcher_ref::<'a, S>(t, s, ?id, ?haystack, ?hb, ?front, ?back);
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(s) &*& [f]std::str::pattern::Searcher_ref::<'a, S>(t, s, id, haystack, hb, front, back) &*& result == haystack;
 {
     Searcher::haystack/*@::<S, 'a, 'b>@*/(&*s)
 }
 
 // For the fns with `P::Searcher<'a>: ReverseSearcher<'a>`. There both that bound and trait Pattern's give Searcher<'a>, and VeriFast can't tell which is used.
 unsafe fn haystack_rev__VeriFast_wrapper<'a, 'b, S: ReverseSearcher<'a>>(s: &'b S) -> &'a str
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(s) &*& std::str::pattern::Searcher_ref::<'a, S>(t, s, ?haystack, ?hb, ?front, ?back);
-//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(s) &*& std::str::pattern::Searcher_ref::<'a, S>(t, s, haystack, hb, front, back) &*& result == haystack;
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(s) &*& [?f]std::str::pattern::Searcher_ref::<'a, S>(t, s, ?id, ?haystack, ?hb, ?front, ?back);
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(s) &*& [f]std::str::pattern::Searcher_ref::<'a, S>(t, s, id, haystack, hb, front, back) &*& result == haystack;
 {
     Searcher::haystack/*@::<S, 'a, 'b>@*/(&*s)
 }
@@ -1699,13 +1699,25 @@ pred SplitInternal_inv<'a, P>(t: thread_id_t, s: SplitInternal<'a, P>, haystack:
     s.start <= front &*& back <= s.end &*& s.start <= s.end &*& s.end <= haystack.len() &*&
     is_char_boundary(hb, s.start) == true &*& is_char_boundary(hb, s.end) == true;
 
-// The same behind a shared reference `p`. The searcher can have an UnsafeCell, so nobody else may use it as long as `p` is in use (Searcher_ref).
-pred SplitInternal_ref<'a, P>(t: thread_id_t, p: *SplitInternal<'a, P>, f: real, start: usize, end: usize, allow_trailing_empty: bool, finished: bool, haystack: *str, hb: list<u8>, front: usize, back: usize) =
+// The same behind a shared reference `p`: a part `f` of the fields and of the searcher's reference (Searcher_ref). Other users of the
+// same `&` may hold other parts, on this thread, or on another one if the searcher is Sync (SplitInternal_ref_sync).
+pred SplitInternal_ref<'a, P>(t: thread_id_t, p: *SplitInternal<'a, P>, f: real, id: i32, start: usize, end: usize, allow_trailing_empty: bool, finished: bool, haystack: *str, hb: list<u8>, front: usize, back: usize) =
     [f](*p).start |-> start &*& [f](*p).end |-> end &*& [f](*p).allow_trailing_empty |-> allow_trailing_empty &*& [f](*p).finished |-> finished &*&
-    std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*p).matcher, haystack, hb, front, back) &*&
+    [f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*p).matcher, id, haystack, hb, front, back) &*&
     pointer_within_limits(&(*p).matcher) == true &*& [_]str_utf8('a, haystack, hb) &*&
     start <= front &*& back <= end &*& start <= end &*& end <= haystack.len() &*&
     is_char_boundary(hb, start) == true &*& is_char_boundary(hb, end) == true;
+
+// Proved from Searcher_ref_sync: if the searcher is Sync, a part may be used on another thread.
+lem SplitInternal_ref_sync<'a, P>(t0: thread_id_t, t1: thread_id_t, p: *SplitInternal<'a, P>)
+    req is_Sync(typeid(<P as std::str::pattern::Pattern<'a>>::Searcher)) == true &*&
+        SplitInternal_ref::<'a, P>(t0, p, ?f, ?id, ?start, ?end, ?allow, ?finished, ?haystack, ?hb, ?front, ?back);
+    ens SplitInternal_ref::<'a, P>(t1, p, f, id, start, end, allow, finished, haystack, hb, front, back);
+{
+    open SplitInternal_ref::<'a, P>(t0, p, f, id, start, end, allow, finished, haystack, hb, front, back);
+    std::str::pattern::Searcher_ref_sync::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t0, t1, &(*p).matcher);
+    close SplitInternal_ref::<'a, P>(t1, p, f, id, start, end, allow, finished, haystack, hb, front, back);
+}
 
 @*/
 
@@ -1739,12 +1751,15 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
             self.finished = true;
 
             if self.allow_trailing_empty || self.end - self.start > 0 {
-                //@ let rm = precreate_ref(&(*self).matcher);
+                //@ let sx = &(*self).matcher;
+                //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+                //@ let rm = precreate_ref(sx);
                 //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
                 //@ let qp = open_str_utf8('a, hay, hb, q/2); // haystack needs the other half
                 // SAFETY: `self.start` and `self.end` always lie on unicode boundaries.
                 let string = unsafe { haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher).get_unchecked(self.start..self.end) };
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_str_utf8_parts('a, hay, hb, s0.start, s0.end);
                 //@ str_window_share('a, t, hay, hb, s0.start, s0.end, string);
                 //@ close Shared_ref_own::<'a, str>()(t, string);
@@ -1783,10 +1798,13 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
             return None;
         }
 
-        //@ let rm = precreate_ref(&(*self).matcher);
+        //@ let sx = &(*self).matcher;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let haystack = haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher);
         //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+        //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
         match next_match__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.matcher) {
             // SAFETY: `Searcher` guarantees that:
             // - `a` and `b` lie on unicode boundaries.
@@ -1835,10 +1853,13 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
             return None;
         }
 
-        //@ let rm = precreate_ref(&(*self).matcher);
+        //@ let sx = &(*self).matcher;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let haystack = haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher);
         //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+        //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
         match next_match__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.matcher) {
             // SAFETY: `Searcher` guarantees that:
             // - `b` lies on unicode boundary.
@@ -1919,10 +1940,13 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
         //@ assert SplitInternal_inv::<'a, P>(t, ?s3, hay, hb, front, ?back3);
         //@ open SplitInternal_inv::<'a, P>(t, s3, hay, hb, front, back3);
         //@ open_points_to(self);
-        //@ let rm = precreate_ref(&(*self).matcher);
+        //@ let sx = &(*self).matcher;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let haystack = haystack_rev__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher);
         //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+        //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
         match next_match_back__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.matcher) {
             // SAFETY: `Searcher` guarantees that:
             // - `a` and `b` lie on unicode boundaries.
@@ -2009,10 +2033,13 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
         //@ assert SplitInternal_inv::<'a, P>(t, ?s3, hay, hb, front, ?back3);
         //@ open SplitInternal_inv::<'a, P>(t, s3, hay, hb, front, back3);
         //@ open_points_to(self);
-        //@ let rm = precreate_ref(&(*self).matcher);
+        //@ let sx = &(*self).matcher;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let haystack = haystack_rev__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher);
         //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+        //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
         match next_match_back__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.matcher) {
             // SAFETY: `Searcher` guarantees that:
             // - `b` lies on unicode boundary.
@@ -2054,21 +2081,22 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
     }
 
     #[inline]
+    // Any part of the shared iterator will do, so several users of one `&` can call it, on one thread or, for a Sync searcher, on several.
     unsafe fn remainder(&self) -> Option<&'a str>
     /*@
     req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(self) &*&
-        SplitInternal_ref::<'a, P>(t, self, ?f, ?start, ?end, ?allow, ?finished, ?hay, ?hb, ?front, ?back);
+        SplitInternal_ref::<'a, P>(t, self, ?f, ?id, ?start, ?end, ?allow, ?finished, ?hay, ?hb, ?front, ?back);
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(self) &*&
-        SplitInternal_ref::<'a, P>(t, self, f, start, end, allow, finished, hay, hb, front, back) &*&
+        SplitInternal_ref::<'a, P>(t, self, f, id, start, end, allow, finished, hay, hb, front, back) &*&
         <std::option::Option<&'a str>>.own(t, result);
     @*/
     {
-        //@ open SplitInternal_ref::<'a, P>(t, self, f, start, end, allow, finished, hay, hb, front, back);
+        //@ open SplitInternal_ref::<'a, P>(t, self, f, id, start, end, allow, finished, hay, hb, front, back);
         // `Self::get_end` doesn't change `self.start`
         if self.finished {
-            //@ close SplitInternal_ref::<'a, P>(t, self, f, start, end, allow, finished, hay, hb, front, back);
+            //@ close SplitInternal_ref::<'a, P>(t, self, f, id, start, end, allow, finished, hay, hb, front, back);
             //@ close <std::option::Option<&'a str>>.own(t, std::option::Option::None);
             return None;
         }
@@ -2083,7 +2111,7 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
         //@ str_window_share('a, t, hay, hb, start, end, elt);
         //@ close Shared_ref_own::<'a, str>()(t, elt);
         //@ close <std::option::Option<&'a str>>.own(t, std::option::Option::Some(elt));
-        //@ close SplitInternal_ref::<'a, P>(t, self, f, start, end, allow, finished, hay, hb, front, back);
+        //@ close SplitInternal_ref::<'a, P>(t, self, f, id, start, end, allow, finished, hay, hb, front, back);
         Some(elt)
     }
 }
@@ -2373,12 +2401,12 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
     unsafe fn next__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> (usize, &'a str)
     /*@
     req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
+        [?f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?id, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
         0 <= x.0 &*& x.0 <= x.1 &*& x.1 <= hay.len() &*& is_char_boundary(hb, x.0) == true &*& is_char_boundary(hb, x.1) == true;
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, hay, hb, front, back) &*&
+        [f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, id, hay, hb, front, back) &*&
         <(usize, &'a str)>.own(t, result);
     @*/
     {
@@ -2409,12 +2437,15 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
         //@ open_points_to(self);
         // SAFETY: `Searcher` guarantees that `start` and `end` lie on unicode boundaries.
         let r = next_match__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.0);
-        //@ let rm = precreate_ref(&(*self).0);
+        //@ let sx = &(*self).0;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let m = &self.0; // where the original's closure captures it
         match r {
             None => {
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, front, back);
@@ -2424,6 +2455,7 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
             Some(x) => {
                 let y = Self::next__VeriFast_closure/*@::<'a, P, 'a>@*/(&*m, x);
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, x.1, back);
@@ -2439,12 +2471,12 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
         P::Searcher<'a>: ReverseSearcher<'a>,
     /*@
     req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
+        [?f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?id, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
         0 <= x.0 &*& x.0 <= x.1 &*& x.1 <= hay.len() &*& is_char_boundary(hb, x.0) == true &*& is_char_boundary(hb, x.1) == true;
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, hay, hb, front, back) &*&
+        [f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, id, hay, hb, front, back) &*&
         <(usize, &'a str)>.own(t, result);
     @*/
     {
@@ -2477,12 +2509,15 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
         //@ open_points_to(self);
         // SAFETY: `Searcher` guarantees that `start` and `end` lie on unicode boundaries.
         let r = next_match_back__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.0);
-        //@ let rm = precreate_ref(&(*self).0);
+        //@ let sx = &(*self).0;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let m = &self.0; // where the original's closure captures it
         match r {
             None => {
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, front, back);
@@ -2492,6 +2527,7 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
             Some(x) => {
                 let y = Self::next_back__VeriFast_closure/*@::<'a, P, 'a>@*/(&*m, x);
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, front, x.0);
@@ -2541,12 +2577,12 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
     unsafe fn next__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> &'a str
     /*@
     req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
+        [?f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?id, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
         0 <= x.0 &*& x.0 <= x.1 &*& x.1 <= hay.len() &*& is_char_boundary(hb, x.0) == true &*& is_char_boundary(hb, x.1) == true;
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, hay, hb, front, back) &*&
+        [f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, id, hay, hb, front, back) &*&
         <&'a str>.own(t, result);
     @*/
     {
@@ -2575,12 +2611,15 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
         //@ open_points_to(self);
         // SAFETY: `Searcher` guarantees that `start` and `end` lie on unicode boundaries.
         let r = next_match__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.0);
-        //@ let rm = precreate_ref(&(*self).0);
+        //@ let sx = &(*self).0;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let m = &self.0; // where the original's closure captures it
         match r {
             None => {
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, front, back);
@@ -2590,6 +2629,7 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
             Some(x) => {
                 let y = Self::next__VeriFast_closure/*@::<'a, P, 'a>@*/(&*m, x);
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, x.1, back);
@@ -2605,12 +2645,12 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
         P::Searcher<'a>: ReverseSearcher<'a>,
     /*@
     req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
+        [?f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, ?id, ?hay, ?hb, ?front, ?back) &*& [_]str_utf8('a, hay, hb) &*&
         0 <= x.0 &*& x.0 <= x.1 &*& x.1 <= hay.len() &*& is_char_boundary(hb, x.0) == true &*& is_char_boundary(hb, x.1) == true;
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(m) &*&
-        std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, hay, hb, front, back) &*&
+        [f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, id, hay, hb, front, back) &*&
         <&'a str>.own(t, result);
     @*/
     {
@@ -2641,12 +2681,15 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
         //@ open_points_to(self);
         // SAFETY: `Searcher` guarantees that `start` and `end` lie on unicode boundaries.
         let r = next_match_back__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&mut self.0);
-        //@ let rm = precreate_ref(&(*self).0);
+        //@ let sx = &(*self).0;
+        //@ std::str::pattern::share_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+        //@ let rm = precreate_ref(sx);
         //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
         let m = &self.0; // where the original's closure captures it
         match r {
             None => {
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, front, back);
@@ -2656,6 +2699,7 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
             Some(x) => {
                 let y = Self::next_back__VeriFast_closure/*@::<'a, P, 'a>@*/(&*m, x);
                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
                 //@ close Searcher_inv::<'a, P>(t, s1.0, hay, hb, front, x.0);
