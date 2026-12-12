@@ -1,24 +1,19 @@
-# Challenge 22 primary submission checklist
+# Challenge 22 submission checklist
 
-## Complete locally
+## Source and proof evidence
 
-- Exact R1 source-only binding passes.
-- Exact R2 source-only binding passes.
-- Six lifecycle laws, one double-ended semantic law, other imported Pattern contracts, and four explicit `assume_correct` bodies are enumerated and hash-bound.
-- The callback field-variance experiment is excluded from the mandatory workflow and the 2,404/2,511 primary claim.
-- All 16 target mappings are frozen against the recorded main coverage list.
-- The primary workflow runs the static review gate and its mutation controls before building tools.
-- The R1, R2, and R3 patches apply in order to the pinned source baseline in the local patch-stack reconstruction.
+- R1 and R2 exact native-source bindings passed on predecessor commit `47a9651e`.
+- [R1](https://github.com/latenights054/verify-rust-std/actions/runs/48967852666) and [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48967852687) hosted workflows passed, including full R2 generic verification.
+- The 16 target mappings, 2,404/2,511 statement counts, four semantic rejections, and source refinements remain pinned.
+- No `library/` code or theorem source is modified by the corrected R4 review layer.
 
-## Requires external completion
+## Review-layer gates
 
-- Run the workflow on the actual repository/PR runner with network access and accepted tool provisioning.
-- Review whether the external Pattern specification faithfully stays inside the challenge's `pattern.rs` assumption allowance.
-- Review the repaired native-projection frontend and the fixed32 Kani bridge as declared trust/tool boundaries.
-- Obtain maintainer/committee acceptance, merge, and any award decision.
+- Re-run R1/R2 source-only checks, the corrected source/assumption gate, and all mutation controls on this delta.
+- Run hosted CI on the corrected commit before claiming its own remote pass.
+- Review L1–L6 resource laws, L7 optimized mixed-history interpretation, exclusive-reference operations, repaired tool and fixed32 bridge.
+- Preserve Tony/#832 and reused #826 attribution; keep the callback experiment outside the primary workflow.
 
-## Not part of the primary claim
+## External completion
 
-- The optional callback field-variance verifier extension.
-- A universal body proof of every Pattern/Searcher implementation.
-- Soundness of the verifier, compiler, model checker, or source normalizers.
+- Obtain maintainer/committee approval and merge. Award allocation is not established by a green run.

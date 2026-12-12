@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "status": "PRIMARY_BOUNDARY_EXPLICIT",
+  "schema_version": 2,
+  "status": "PRIMARY_BOUNDARY_EXPLICIT_AND_PINNED_CONTRACT_MAPPED",
   "source": {
     "pattern_spec": "payload/generic_direct/pattern.rsspec",
     "pattern_spec_sha256": "cc144e29220eb25a376b5efd292f939b88ceaf8e1b7c25d8d346955c7efe915a",
@@ -52,7 +52,10 @@
       ],
       "primary_call_count": 3,
       "meaning": "Destructively cancel the opaque module refinement into native ownership.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies."
+      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": []
     },
     {
       "id": "L2",
@@ -71,7 +74,10 @@
       ],
       "primary_call_count": 9,
       "meaning": "Move the opaque refinement between threads only under the native Send fact.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies."
+      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": []
     },
     {
       "id": "L3",
@@ -84,7 +90,13 @@
       ],
       "primary_call_count": 3,
       "meaning": "Turn a full borrow of the refined slot into native sharing plus an observation.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies."
+      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ]
     },
     {
       "id": "L4",
@@ -95,7 +107,13 @@
       ],
       "primary_call_count": 1,
       "meaning": "Restrict a shared observation to a shorter included lifetime.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies."
+      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ]
     },
     {
       "id": "L5",
@@ -106,7 +124,13 @@
       ],
       "primary_call_count": 1,
       "meaning": "Move a shared observation between threads only under the native Sync fact.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies."
+      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ]
     },
     {
       "id": "L6",
@@ -118,7 +142,13 @@
       ],
       "primary_call_count": 2,
       "meaning": "Transport sharing and the observation to a genuinely initialized reference.",
-      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies."
+      "basis": "Imported Pattern-module functional-correctness interface; concrete Char counterparts are supplementary evidence, not universal bodies.",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "semantic_payload_source_ids": [
+        "U1",
+        "U2"
+      ]
     }
   ],
   "seventh_imported_semantic_law": {
@@ -135,7 +165,12 @@
     ],
     "primary_call_count": 6,
     "meaning": "For a live assumed-correct searcher whose type carries DoubleEndedSearcher, expose the non-crossing joint-history fact used by double-ended iterator wrappers.",
-    "basis": "Behavioral condition documented by pattern.rs; imported because a bare marker bound is not itself a mechanized proof."
+    "basis": "Pinned DoubleEndedSearcher docs explicitly constrain next()/next_back(); optimized mixed-match joint history is an imported interpretation, not directly documented verbatim.",
+    "classification": "documented_behavioral_contract",
+    "direct_upstream_entailment": false,
+    "source_ids": [
+      "U4"
+    ]
   },
   "other_imported_pattern_contracts": [
     {
@@ -153,7 +188,13 @@
         4452
       ],
       "primary_call_count": 9,
-      "category": "exclusive-reference lifecycle"
+      "category": "exclusive-reference lifecycle",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U1",
+        "U2"
+      ]
     },
     {
       "symbol": "end_ref_Searcher",
@@ -179,27 +220,61 @@
         4471
       ],
       "primary_call_count": 18,
-      "category": "exclusive-reference lifecycle"
+      "category": "exclusive-reference lifecycle",
+      "classification": "proof_lifecycle_resource_law",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U1",
+        "U2"
+      ]
     },
     {
       "symbol": "Pattern::into_searcher",
       "declaration_line": 86,
-      "category": "constructor contract"
+      "category": "constructor contract",
+      "classification": "current_unsafe_trait_contract",
+      "direct_upstream_entailment": true,
+      "source_ids": [
+        "U1",
+        "U5",
+        "C22"
+      ]
     },
     {
       "symbol": "Searcher::haystack",
       "declaration_line": 98,
-      "category": "getter contract"
+      "category": "getter contract",
+      "classification": "current_unsafe_trait_contract",
+      "direct_upstream_entailment": true,
+      "source_ids": [
+        "U1",
+        "U2",
+        "U5"
+      ]
     },
     {
       "symbol": "Searcher::next_match",
       "declaration_line": 107,
-      "category": "forward directional-match contract"
+      "category": "forward directional-match contract",
+      "classification": "challenge_permitted_module_contract",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U2",
+        "C22"
+      ],
+      "contract_scope": "Individual documented bounds/order plus imported joint-window history."
     },
     {
       "symbol": "ReverseSearcher::next_match_back",
       "declaration_line": 129,
-      "category": "reverse directional-match contract"
+      "category": "reverse directional-match contract",
+      "classification": "challenge_permitted_module_contract",
+      "direct_upstream_entailment": false,
+      "source_ids": [
+        "U3",
+        "C22"
+      ],
+      "contract_scope": "Individual documented bounds/order plus imported joint-window history."
     }
   ],
   "explicit_assume_correct_bodies": [
@@ -239,5 +314,13 @@
     "Soundness of VeriFast, rustc, Kani, CBMC, or the custom projection frontend.",
     "Remote GitHub Actions completion for this patch stack.",
     "Maintainer or committee acceptance, merge, or award."
-  ]
+  ],
+  "current_upstream_contract_evidence": {
+    "mapping_file": "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json",
+    "mapping_sha256": "afbb4baff65acdcc9eea7cc1dac620cb7652900df881e3c67fe3f22416b58cb8",
+    "observation_date": "2026-12-12",
+    "bitemporal_rule": "Pinned pattern.rs already contains unsafe Pattern and same-haystack guarantees; current docs corroborate. Neither source directly proves lifecycle resources or optimized mixed-match L7.",
+    "safety_history_file": "UPSTREAM_PATTERN_SAFETY_HISTORY.md",
+    "safety_history_sha256": "09538c99147c9ba57920ba23f69ffe155dd1351612804e1c289137b111bb33d2"
+  }
 }

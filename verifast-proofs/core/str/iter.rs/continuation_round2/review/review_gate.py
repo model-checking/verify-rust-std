@@ -63,8 +63,10 @@ def main() -> dict:
     need(REPO is not None, "Run inside a repository tree containing library/core/src/str/iter.rs")
     profile_path = HERE / "PROFILE.json"
     ledger_path = HERE / "ASSUMPTION_LEDGER.json"
+    contract_path = HERE / "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json"
     profile = json.loads(profile_path.read_text())
     ledger = json.loads(ledger_path.read_text())
+    contract = json.loads(contract_path.read_text())
 
     for relative, expected in profile.get("self_files", {}).items():
         need(sha(HERE / relative) == expected, f"Changed review file: {relative}")
@@ -88,6 +90,46 @@ def main() -> dict:
     # The human-readable ledger must bind the same exact sources.
     need(ledger["source"]["pattern_spec_sha256"] == sha(spec), "Ledger Pattern spec hash differs")
     need(ledger["source"]["main_verified_source_sha256"] == sha(main_src), "Ledger main source hash differs")
+    need(ledger["current_upstream_contract_evidence"]["mapping_sha256"] == sha(contract_path),
+         "Ledger current-contract mapping hash differs")
+    need(contract["status"] == "PINNED_AND_CURRENT_CONTRACT_MAPPED_WITH_EXPLICIT_GAPS",
+         "Current-contract mapping status changed")
+    sources = {item["id"]: item for item in contract["current_upstream_sources"]}
+    need({"U1", "U2", "U3", "U4", "U5", "U6", "U7", "C22"}.issubset(sources),
+         "Current-contract source set incomplete")
+    need("same string slice" in sources["U1"]["observed_fact"], "Missing same-haystack contract")
+    need("same &str" in sources["U2"]["observed_fact"] or "stable" in sources["U2"]["observed_fact"],
+         "Missing stable-haystack contract")
+    mapped = contract["mapped_items"]
+    for symbol in profile["expected_lifecycle_calls"]:
+        need(symbol in mapped, f"Lifecycle mapping missing: {symbol}")
+        need(mapped[symbol]["classification"] == "proof_lifecycle_resource_law",
+             f"Lifecycle classification changed: {symbol}")
+        need(mapped[symbol]["direct_upstream_entailment"] is False,
+             f"Lifecycle law overclaimed: {symbol}")
+    need("require_double_ended_contract" in mapped, "Double-ended mapping missing")
+    need(mapped["require_double_ended_contract"]["classification"] == "documented_behavioral_contract",
+         "Double-ended classification changed")
+    need(mapped["require_double_ended_contract"]["source_ids"] == ["U4"],
+         "Double-ended source mapping changed")
+    need(mapped["require_double_ended_contract"]["direct_upstream_entailment"] is False,
+         "Optimized double-ended law overclaimed")
+    for optimized in ("Searcher::next_match", "ReverseSearcher::next_match_back"):
+        need(mapped[optimized]["direct_upstream_entailment"] is False,
+             f"Optimized joint-window contract overclaimed: {optimized}")
+    need(mapped["Pattern::into_searcher"]["source_ids"] == ["U1", "U5", "U6", "U7", "C22"],
+         "Pattern constructor source mapping changed")
+    need(mapped["Searcher::haystack"]["source_ids"] == ["U1", "U2", "U5", "U6", "U7"],
+         "Searcher haystack source mapping changed")
+    need(contract["pinned_target"]["pattern_rs_sha256"] == sha(REPO / "library/core/src/str/pattern.rs"),
+         "Pinned Pattern source hash changed")
+    pinned_lines = (REPO / "library/core/src/str/pattern.rs").read_text(encoding="utf-8").splitlines()
+    need(pinned_lines[112].strip() == "pub unsafe trait Pattern: Sized {",
+         "Pinned unsafe Pattern declaration missing")
+    need("same string slice passed to this method" in " ".join(pinned_lines[119:125]),
+         "Pinned same-haystack guarantee missing")
+    need(ledger["seventh_imported_semantic_law"]["direct_upstream_entailment"] is False,
+         "Ledger overclaims optimized double-ended law")
 
     # Exact six named lifecycle laws and their dependency footprint.
     lifecycle_entries = ledger["six_imported_lifecycle_laws"]
@@ -185,6 +227,11 @@ def main() -> dict:
         "repository_tree_scope": "R1+R2 primary repository profile",
         "review_profile_sha256": sha(profile_path),
         "assumption_ledger_sha256": sha(ledger_path),
+        "upstream_contract_mapping_sha256": sha(contract_path),
+        "current_upstream_contract_sources": sorted(sources),
+        "lifecycle_laws_directly_entailed_by_upstream": 0,
+        "pinned_pattern_contract_corroborated_by_current_upstream": True,
+        "optimized_joint_history_directly_entailed_by_docs": False,
         "pattern_spec_sha256": sha(spec),
         "main_source_sha256": sha(main_src),
         "primary_files_scanned": len(set(scanned)),

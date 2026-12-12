@@ -32,8 +32,21 @@ def run_gate(repo: Path) -> subprocess.CompletedProcess[str]:
 def update_profile_hash(repo: Path, relative_key: str, actual_path: Path) -> None:
     profile_path = repo / "verifast-proofs/core/str/iter.rs/continuation_round2/review/PROFILE.json"
     profile = json.loads(profile_path.read_text())
-    profile["files"][relative_key] = sha(actual_path)
+    if relative_key in profile.get("self_files", {}):
+        profile["self_files"][relative_key] = sha(actual_path)
+    else:
+        profile["files"][relative_key] = sha(actual_path)
     profile_path.write_text(json.dumps(profile, indent=2) + "\n")
+
+
+def update_mapping_hash(repo: Path, mapping_path: Path) -> None:
+    update_profile_hash(repo, "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json", mapping_path)
+    review = repo / "verifast-proofs/core/str/iter.rs/continuation_round2/review"
+    ledger_path = review / "ASSUMPTION_LEDGER.json"
+    ledger = json.loads(ledger_path.read_text())
+    ledger["current_upstream_contract_evidence"]["mapping_sha256"] = sha(mapping_path)
+    ledger_path.write_text(json.dumps(ledger, indent=2) + "\n")
+    update_profile_hash(repo, "ASSUMPTION_LEDGER.json", ledger_path)
 
 
 def main() -> None:
@@ -49,7 +62,9 @@ def main() -> None:
     cases = []
     with tempfile.TemporaryDirectory(prefix="ch22-review-controls-") as temp:
         root = Path(temp)
-        for name in ["callback_workflow_leak", "main_false_assumption", "target_row_removed"]:
+        for name in ["callback_workflow_leak", "main_false_assumption", "target_row_removed",
+                     "same_haystack_mapping_removed", "lifecycle_overclaimed", "double_ended_mapping_removed",
+                     "optimized_match_overclaimed", "pinned_target_rebased"]:
             dst = root / name
             shutil.copytree(REPO, dst, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
             review = dst / "verifast-proofs/core/str/iter.rs/continuation_round2/review"
@@ -68,12 +83,32 @@ def main() -> None:
                 ledger_path.write_text(json.dumps(ledger, indent=2) + "\n")
                 update_profile_hash(dst, "ASSUMPTION_LEDGER.json", ledger_path)
                 expected = "Prohibited primary token '#assume false'"
-            else:
+            elif name == "target_row_removed":
                 target = review / "TARGET_COVERAGE.csv"
                 lines = target.read_text().splitlines()
                 target.write_text("\n".join(lines[:-1]) + "\n")
                 update_profile_hash(dst, "TARGET_COVERAGE.csv", target)
                 expected = "Target count changed"
+            else:
+                target = review / "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json"
+                mapping = json.loads(target.read_text())
+                if name == "same_haystack_mapping_removed":
+                    next(x for x in mapping["current_upstream_sources"] if x["id"] == "U1")["observed_fact"] = "Constructor text removed"
+                    expected = "Missing same-haystack contract"
+                elif name == "lifecycle_overclaimed":
+                    mapping["mapped_items"]["Searcher_state_cancel"]["direct_upstream_entailment"] = True
+                    expected = "Lifecycle law overclaimed"
+                elif name == "double_ended_mapping_removed":
+                    del mapping["mapped_items"]["require_double_ended_contract"]
+                    expected = "Double-ended mapping missing"
+                elif name == "optimized_match_overclaimed":
+                    mapping["mapped_items"]["require_double_ended_contract"]["direct_upstream_entailment"] = True
+                    expected = "Optimized double-ended law overclaimed"
+                else:
+                    mapping["pinned_target"]["pattern_rs_sha256"] = "0" * 64
+                    expected = "Pinned Pattern source hash changed"
+                target.write_text(json.dumps(mapping, indent=2) + "\n")
+                update_mapping_hash(dst, target)
             proc = run_gate(dst)
             combined = proc.stdout + proc.stderr
             need(proc.returncode != 0, f"Mutation unexpectedly passed: {name}")
