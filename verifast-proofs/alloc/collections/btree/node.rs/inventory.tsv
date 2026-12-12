@@ -1,8 +1,8 @@
 body	source	status	notes
-btree::borrow::DormantMutRef::<'_, T>::awaken	borrow.rs	verified	DormantMutRef lifetime restoration (generalized content pred)
-btree::borrow::DormantMutRef::<'_, T>::new	borrow.rs	verified	DormantMutRef creation + safe API safety_proof
-btree::borrow::DormantMutRef::<'_, T>::reborrow	borrow.rs	verified	DormantMutRef mutable reborrow (generalized content pred)
-btree::borrow::DormantMutRef::<'_, T>::reborrow_shared	borrow.rs	verified	DormantMutRef shared reborrow
+btree::borrow::DormantMutRef::<'_, T>::awaken	borrow.rs	verified	DormantMutRef lifetime restoration with address-bound dormant_content
+btree::borrow::DormantMutRef::<'_, T>::new	borrow.rs	verified	DormantMutRef creation + safe API safety_proof with address-bound dormant_content
+btree::borrow::DormantMutRef::<'_, T>::reborrow	borrow.rs	verified	DormantMutRef mutable reborrow with address-bound dormant_content
+btree::borrow::DormantMutRef::<'_, T>::reborrow_shared	borrow.rs	verified	DormantMutRef shared reborrow with address-bound dormant_content
 btree::mem::replace	mem.rs	verified	In-place replace with PanicGuard abort-on-unwind
 <btree::mem::replace::PanicGuard as std::ops::Drop>::drop	mem.rs	verified	Abort guard on panic during btree::mem::replace
 btree::mem::take_mut	mem.rs	verified	In-place FnOnce mutation via btree::mem::replace

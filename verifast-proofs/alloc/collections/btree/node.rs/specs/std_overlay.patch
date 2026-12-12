@@ -1,6 +1,86 @@
+diff --git a/prelude.rsspec b/prelude.rsspec
+index e7e07fe..de8d163 100644
+--- a/prelude.rsspec
++++ b/prelude.rsspec
+@@ -53,3 +53,30 @@ fn_type main_full(mainModule: i32) = fn();
+     on_unwind_ens thread_token(currentThread);
+ 
+ @*/
++/*@
++lem close_tuple_1_own<T>(t: thread_id_t, x: T);
++    req <T>.own(t, x);
++    ens <(T,)>.own(t, std_tuple_1_::<T> {0: x});
++
++lem open_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
++    req <(T, U)>.own(t, std_tuple_2_::<T, U> {0: x, 1: y});
++    ens <T>.own(t, x) &*& <U>.own(t, y);
++
++lem close_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
++    req <T>.own(t, x) &*& <U>.own(t, y);
++    ens <(T, U)>.own(t, std_tuple_2_::<T, U> {0: x, 1: y});
++@*/
++
++/*@
++lem open_u32_own(t: thread_id_t, value: u32);
++    req <u32>.own(t, value);
++    ens true;
++
++lem_auto(Array_elems(Array_of_elems::<T, N>(elems))) Array_elems_of_elems<T: ?Sized, N: ?Sized>(elems: list<T>);
++    req length(elems) == int_of_const(typeid(N));
++    ens Array_elems(Array_of_elems::<T, N>(elems)) == elems;
++
++lem_auto(Array_of_elems::<T, N>(Array_elems(arr))) Array_of_elems_elems<T: ?Sized, N: ?Sized>(arr: [T; N]);
++    req true;
++    ens Array_of_elems::<T, N>(Array_elems(arr)) == arr;
++@*/
+diff --git a/prelude_core.rsspec b/prelude_core.rsspec
+index 34d3057..f3a0d29 100644
+--- a/prelude_core.rsspec
++++ b/prelude_core.rsspec
+@@ -111,11 +111,6 @@ fix ptr_add_strip_metadata(p: pointer, offset: i32) -> pointer {
+ }
+ 
+ fix field_ptr_provenance(p: pointer, structTypeid: *_, fieldOffset: i32) -> pointer_provenance;
+-fix field_ptr_provenance_parent(pr: pointer_provenance, fieldOffset: i32) -> pointer;
+-
+-lem_auto(field_ptr_provenance(p, structTypeid, fieldOffset)) field_ptr_provenance_injective(p: pointer, structTypeid: *_, fieldOffset: i32);
+-    req true;
+-    ens field_ptr_provenance_parent(field_ptr_provenance(p, structTypeid, fieldOffset), fieldOffset) == p;
+ 
+ fix field_ptr(p: pointer, structTypeid: *_, fieldOffset: i32) -> pointer {
+     pointer_ctor(field_ptr_provenance(p, structTypeid, fieldOffset), p.address + fieldOffset, pointer_metadata_none)
+diff --git a/rust_belt/general.rsspec b/rust_belt/general.rsspec
+index 6c60c0e..e67f3db 100644
+--- a/rust_belt/general.rsspec
++++ b/rust_belt/general.rsspec
+@@ -332,6 +332,22 @@ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
+     req type_interp::<T>() &*& is_Sync(typeid(T)) == true &*& [_](<T>.share)(k, t0, l);
+     ens type_interp::<T>() &*& [_](<T>.share)(k, t1, l);
+ 
++// Standard RustBelt Copy semantic invariant: a Copy type has no interior mutability
++// (UnsafeCell is !Copy) and its ownership invariant is duplicable on bitwise read.
++fix is_Copy(t: *_) -> bool;
++
++pred close_copy_read_token<T>(f: real, p: *T, v: T, q: real, k: lifetime_t);
++
++lem Copy_read_shared<T>(k: lifetime_t, t: thread_id_t, p: *T, q: real);
++    req type_interp::<T>() &*& is_Copy(typeid(T)) == true &*&
++        [_](<T>.share)(k, t, p) &*& [q]lifetime_token(k);
++    ens type_interp::<T>() &*& [?f](*p |-> ?v) &*& (<T>.own)(t, v) &*&
++        close_copy_read_token(f, p, v, q, k);
++
++lem end_Copy_read_shared<T>(p: *T);
++    req close_copy_read_token(?f, p, ?v, ?q, ?k) &*& [f](*p |-> v);
++    ens [q]lifetime_token(k);
++
+ fix typeid_of_lft(k: lifetime_t) -> *_;
+ fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter
+ 
+diff --git a/std/lib.rsspec b/std/lib.rsspec
+index a5d925d..790b214 100644
 --- a/std/lib.rsspec
 +++ b/std/lib.rsspec
-@@ -30,14 +30,44 @@
+@@ -30,14 +30,48 @@ mod hint {
  
  mod ops {
  
@@ -11,7 +91,11 @@
 +        pre: pred(Args),
 +        post: pred(Out),
 +        unwind: pred(),
-+        on_drop: pred());
++        on_drop: pred(),
++        recover_own: bool);
++
++    // Terminal MIR drop permission. No elimination rule yields callable ownership.
++    pred drop_ready<T>(t: thread_id_t, v: T);
 +
 +    pred fn_once_outcome<Out>(post: pred(Out), unwind: pred(), outcome: option<Out>) =
 +        match outcome {
@@ -27,10 +111,10 @@
 +    lem fn_once_from_own<F: ?Sized, Args: ?Sized, Out: ?Sized>(t: thread_id_t, f: F);
 +        req <F>.own(t, f);
 +        ens fn_once_spec::<F, Args, Out>(t, f,
-+            fn_once_own_pre::<Args>(t), fn_once_own_post::<Out>(t), fn_once_true, fn_once_true);
++            fn_once_own_pre::<Args>(t), fn_once_own_post::<Out>(t), fn_once_true, fn_once_true, true);
 +
 +    lem fn_once_drop<F: ?Sized, Args: ?Sized, Out: ?Sized>(t: thread_id_t, f: F);
-+        req fn_once_spec::<F, Args, Out>(t, f, _, _, _, ?on_drop);
++        req fn_once_spec::<F, Args, Out>(t, f, _, _, _, ?on_drop, true);
 +        ens <F>.own(t, f) &*& on_drop();
 +    @*/
 +
@@ -42,21 +126,25 @@
 -        //@ req thread_token(?t) &*& <Self>.own(t, self) &*& <Args>.own(t, args);
 -        //@ ens thread_token(t) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result);
 -        //@ on_unwind_ens thread_token(t);
-+        //@ req thread_token(?t) &*& fn_once_spec::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(t, self, ?pre, ?post, ?unwind, _) &*& pre(args);
++        //@ req thread_token(?t) &*& fn_once_spec::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(t, self, ?pre, ?post, ?unwind, _, _) &*& pre(args);
 +        //@ ens thread_token(t) &*& fn_once_outcome::< <Self as std::ops::FnOnce<Args>>::Output>(post, unwind, some(result));
 +        //@ on_unwind_ens thread_token(t) &*& fn_once_outcome::< <Self as std::ops::FnOnce<Args>>::Output>(post, unwind, none);
          
      }
  
-@@ -295,6 +325,7 @@
+@@ -295,6 +329,11 @@ mod marker {
  }
  
  mod intrinsics {
-+    include!{"../intrinsics.rsspec"}
++    fn abort() -> !;
++    //@ req true;
++    //@ ens false;
++    //@ on_unwind_ens false;
++    //@ terminates;
  
      fn ub_checks() -> bool;
      //@ req true;
-@@ -417,8 +448,8 @@
+@@ -417,8 +456,8 @@ mod mem {
      //@ on_unwind_ens thread_token(t);
      
      fn forget<T>(value: T);
@@ -67,15 +155,43 @@
      //@ on_unwind_ens false;
      
      fn replace<T, 'a>(dest: &'a mut T, src: T) -> T;
-@@ -427,6 +458,7 @@
+@@ -427,6 +466,35 @@ mod mem {
      //@ on_unwind_ens false;
      
      struct MaybeUninit<T>;
-+    include!{"../maybe_uninit.rsspec"}
++    impl<T> MaybeUninit<T> {
++        unsafe fn assume_init_drop<'a>(self: &'a mut MaybeUninit<T>);
++        //@ req thread_token(?t) &*& *self |-> ?m &*& m.inner() == some(?value) &*& <T>.own(t, value);
++        //@ ens thread_token(t) &*& *self |-> MaybeUninit::uninit();
++        //@ on_unwind_ens thread_token(t) &*& *self |-> MaybeUninit::uninit();
++    }
++
++    impl<T> MaybeUninit<T> {
++        fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *T;
++        //@ req true;
++        //@ ens result == self as *T;
++        //@ on_unwind_ens false;
++
++        // A raw read copies the representation. The caller must transfer any
++        // separate T.own resource before using the result as an owned value.
++        unsafe fn assume_init_read<'a>(self: &'a MaybeUninit<T>) -> T;
++        //@ req [?f](*self |-> ?slot) &*& slot.inner() == some(?value);
++        //@ ens [f](*self |-> slot) &*& result == value;
++        //@ on_unwind_ens false;
++
++        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
++        //@ req self.inner() == some(?value);
++        //@ ens result == value;
++        //@ on_unwind_ens false;
++    }
++
++    /*@
++    fix may_unwind_drop<T: ?Sized>() -> bool;
++    @*/
      
      /*@
      
-@@ -527,12 +559,12 @@
+@@ -527,12 +595,12 @@ mod mem {
      
      mod verifast {
      
@@ -90,14 +206,30 @@
          //@ req *ptr |-> _;
          //@ ens [1/2](*ptr |-> _);
          //@ on_unwind_ens false;
-@@ -542,43 +574,9 @@
+@@ -542,43 +610,127 @@ mod mem {
  }
  
  mod ptr {
-+    include!{"../ptr.rsspec"}
++    /*@
++    inductive read_mode<T> =
++        read_raw
++      | read_temp_ref(*T);
++
++    lem prove_read_temp_ref_sound<T>(src: *T, orig: *T, f: real)
++        nonghost_callers_only
++        req [f](*src |-> ?value) &*&
++            ref_readonly_end_token(src, orig, f) &*& ref_initialized(src);
++        ens [f](*orig |-> value);
++    {
++        end_ref_readonly(src);
++    }
++    @*/
  
 -    unsafe fn copy<T>(src: *mut T, dst: *mut T, count: usize);
--    /*@
++    // Raw bitwise read/write do not transfer semantic <T>.own ownership on their own;
++    // callers track logical ownership separately (e.g. mem::replace or raw Handle copies).
++    unsafe fn read<T>(src: *const T) -> T;
+     /*@
 -    req exists::<option<isize>>(?offset_opt) &*&
 -        match offset_opt {
 -            none => // No overlap
@@ -120,35 +252,136 @@
 -                    ens ((dst + count) as *u8)[..-offset * std::mem::size_of::<T>()] |-?-> drop((count + offset) * std::mem::size_of::<T>(), bs) &*&
 -                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
 -                }
--        };
--    @*/
--    //@ ens true;
--    //@ on_unwind_ens false;
--    //@ terminates;
--
++    req exists::<read_mode<T>>(?mode) &*&
++        match mode {
++            read_raw => [?f](*src |-> ?value) &*& ens [f](*src |-> value) &*& result == value on_unwind_ens false,
++            read_temp_ref(orig) =>
++                ref_readonly_end_token(src, orig, ?f) &*&
++                [f](*src |-> ?value) &*&
++                ref_initialized(src) &*&
++                ens [f](*orig |-> value) &*& result == value on_unwind_ens false
++        };
++    @*/
++    //@ ens true;
++    //@ on_unwind_ens false;
++
++    unsafe fn write<T>(dst: *mut T, value: T);
++    //@ req *dst |-?-> _;
++    //@ ens *dst |-> value;
++    //@ on_unwind_ens false;
++
++    // Byte predicates carry optional bytes. The contracts copy raw representation,
++    // including uninitialized bytes, and confer no ownership of a T value.
++    // Ghost arithmetic is unbounded. For an element-aligned gap, copy_span is (count + distance) * size.
++
++    /*@
++
++    fix copy_disjoint(src: pointer, dst: pointer, bytes: i32) -> bool {
++        src.address + bytes <= dst.address || dst.address + bytes <= src.address
++    }
++
++    fix copy_span(src: pointer, dst: pointer, bytes: i32) -> i32 {
++        bytes + (if src.address <= dst.address { dst.address - src.address } else { src.address - dst.address })
++    }
++
++    // Physical byte-address exclusivity: two >1 combined permissions to non-ZST u8 bytes cannot occupy the same address.
++    lem u8_points_to__distinct(p: *u8, q: *u8);
++        req [?f1](*p |-?-> ?v1) &*& [?f2](*q |-?-> ?v2) &*& f1 + f2 > 1;
++        ens [f1](*p |-?-> v1) &*& [f2](*q |-?-> v2) &*& (p as pointer).address != (q as pointer).address;
++    @*/
++
++    unsafe fn copy<T>(src: *T, dst: *T, count: usize);
++    /*@
++    req (src as pointer).address != 0 &*& (dst as pointer).address != 0 &*&
++        (std::mem::align_of::<T>() == 1 || (src as pointer).address % std::mem::align_of::<T>() == 0) == true &*&
++        (std::mem::align_of::<T>() == 1 || (dst as pointer).address % std::mem::align_of::<T>() == 0) == true &*&
++        if count == 0 || std::mem::size_of::<T>() == 0 {
++            true
++        } else {
++            count * std::mem::size_of::<T>() <= isize::MAX &*&
++            (((src as pointer).provenance != (dst as pointer).provenance) ||
++                copy_span(src as pointer, dst as pointer, (count * std::mem::size_of::<T>())) <= isize::MAX) == true &*&
++            if copy_disjoint(src as pointer, dst as pointer, (count * std::mem::size_of::<T>())) {
++                [?f](src as *u8)[..(count * std::mem::size_of::<T>())] |-?-> ?bs &*&
++                (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> _ &*&
++                ens [f](src as *u8)[..(count * std::mem::size_of::<T>())] |-?-> bs &*&
++                    (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> bs
++                    on_unwind_ens false
++            } else if (src as pointer).address < (dst as pointer).address {
++                exists::<i32>(?gap) &*& 0 < gap &*& gap < (count * std::mem::size_of::<T>()) &*&
++                (src as *u8) + gap == (dst as *u8) &*&
++                [?f](src as *u8)[..gap] |-?-> ?prefix &*&
++                (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> ?old &*&
++                ens [f](src as *u8)[..gap] |-?-> prefix &*&
++                    (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> append(prefix, take((count * std::mem::size_of::<T>()) - gap, old))
++                    on_unwind_ens false
++            } else if (dst as pointer).address < (src as pointer).address {
++                exists::<i32>(?gap) &*& 0 < gap &*& gap < (count * std::mem::size_of::<T>()) &*&
++                (dst as *u8) + gap == (src as *u8) &*&
++                (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> ?old &*&
++                [?f]((dst as *u8) + (count * std::mem::size_of::<T>()))[..gap] |-?-> ?suffix &*&
++                ens (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> append(drop(gap, old), suffix) &*&
++                    [f]((dst as *u8) + (count * std::mem::size_of::<T>()))[..gap] |-?-> suffix
++                    on_unwind_ens false
++            } else {
++                src == dst &*& (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> ?bs &*&
++                ens (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> bs
++                    on_unwind_ens false
++            }
+         };
+     @*/
+     //@ ens true;
+     //@ on_unwind_ens false;
+     //@ terminates;
+ 
 -    unsafe fn copy_nonoverlapping<T>(src: *mut T, dst: *mut T, count: usize);
 -    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;
 -    //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
--    //@ on_unwind_ens false;
--    //@ terminates;
++    unsafe fn copy_nonoverlapping<T>(src: *T, dst: *T, count: usize);
++    /*@
++    req (src as pointer).address != 0 &*& (dst as pointer).address != 0 &*&
++        (std::mem::align_of::<T>() == 1 || (src as pointer).address % std::mem::align_of::<T>() == 0) == true &*&
++        (std::mem::align_of::<T>() == 1 || (dst as pointer).address % std::mem::align_of::<T>() == 0) == true &*&
++        if count == 0 || std::mem::size_of::<T>() == 0 {
++            true
++        } else {
++            count * std::mem::size_of::<T>() <= isize::MAX &*&
++            copy_disjoint(src as pointer, dst as pointer, (count * std::mem::size_of::<T>())) == true &*&
++            [?f](src as *u8)[..(count * std::mem::size_of::<T>())] |-?-> ?bs &*&
++            (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> _ &*&
++            ens [f](src as *u8)[..(count * std::mem::size_of::<T>())] |-?-> bs &*&
++                (dst as *u8)[..(count * std::mem::size_of::<T>())] |-?-> bs
++                    on_unwind_ens false
++        };
++    @*/
++    //@ ens true;
+     //@ on_unwind_ens false;
+     //@ terminates;
 -    
-+    include!{"../ptr_copy.rsspec"}
      unsafe fn write_bytes<T>(dst: *mut T, val: u8, count: usize);
      //@ req dst[..count] |-> _ &*& (dst as usize % std::mem::align_of::<T>()) == 0;
      //@ ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-> repeat(nat_of_int(count * std::mem::size_of::<T>()), val);
-@@ -597,9 +595,10 @@
+@@ -595,11 +747,17 @@ mod ptr {
+     //@ on_unwind_ens false;
+ 
      unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
-     //@ req thread_token(?t) &*& *to_drop |-> ?v &*& <T>.own(t, v);
+-    //@ req thread_token(?t) &*& *to_drop |-> ?v &*& <T>.own(t, v);
++    //@ req thread_token(?t) &*& *to_drop |-> ?v &*& std::ops::drop_ready::<T>(t, v);
      //@ ens thread_token(t) &*& *to_drop |-> _;
 -    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
 +    //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _ &*& std::mem::may_unwind_drop::<T>() == true;
  
      struct NonNull<T>;
-+    include!{"../nonnull_share.rsspec"}
++    /*@
++    pred_ctor vf_nonnull_read<T>(p: *NonNull<T>)(;) =
++        *p |-> ?value &*& ref_initialized(p);
++    pred_ctor NonNull_share<T>()(k: lifetime_t, t: thread_id_t, p: *NonNull<T>) =
++        frac_borrow(k, vf_nonnull_read(p));
++    @*/
      
      /*@
      
-@@ -692,6 +691,7 @@
+@@ -692,6 +850,7 @@ mod ptr {
          fn cast<U>(self: NonNull<T>) -> NonNull<U>;
          //@ req true;
          //@ ens result == NonNull::new(self.as_ptr() as *U);
@@ -156,7 +389,7 @@
          
      }
      
-@@ -1181,17 +1181,24 @@
+@@ -1181,17 +1340,24 @@ mod alloc {
          req share_allocator_at_lifetime_end_token::<A>(?t, ?l, ?alloc_id, ?k) &*& [_]lifetime_dead_token(k);
          ens *l |-> ?alloc &*& Allocator::<A>(t, alloc, alloc_id);
      
@@ -186,7 +419,7 @@
      
      @*/
  
-@@ -1250,6 +1257,12 @@
+@@ -1250,6 +1416,12 @@ mod alloc {
      
      @*/
      
@@ -199,7 +432,7 @@
      trait Allocator {
      
          // Note: for simplicity, this spec for fn `allocate` does not provide access to the extra bytes (at `ptr[layout.size()..]`).
-@@ -1288,9 +1301,37 @@
+@@ -1288,9 +1460,37 @@ mod alloc {
          //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
      
          unsafe fn deallocate<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, layout: Layout);
@@ -240,7 +473,7 @@
          
          unsafe fn grow<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, old_layout: Layout, new_layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
          /*@
-@@ -1418,6 +1459,12 @@
+@@ -1418,6 +1618,12 @@ mod boxed {
          
      }
      
@@ -253,7 +486,7 @@
      impl<T, A> Box<T, A> {
      
          fn new_in(x: T, alloc: A) -> Box<T, A>;
-@@ -1451,8 +1498,25 @@
+@@ -1451,8 +1657,25 @@ mod boxed {
          //@ on_unwind_ens thread_token(t);
          
          fn as_mut_ptr<'a>(self: &'a mut Box<T, A>) -> *mut T;
@@ -281,19 +514,66 @@
          
      }
      
-@@ -1565,10 +1629,7 @@
+@@ -1478,6 +1701,7 @@ mod boxed {
+         fn assume_init(b: Box<std::mem::MaybeUninit<T>, A>) -> Box<T, A>;
+         //@ req Box_in(?t, b, ?alloc_id, ?value) &*& std::mem::MaybeUninit::inner(value) == some(?value_);
+         //@ ens Box_in(t, result, alloc_id, value_);
++        //@ on_unwind_ens false;
+ 
+     }
+ 
+@@ -1565,10 +1789,47 @@ mod option {
          //@ ens result == v;
          //@ on_unwind_ens false;
          
 -        fn ok_or<E>(self: Option<T>, err: E) -> std::result::Result<T, E>;
 -        //@ req true;
 -        //@ ens result == match self { Option::None => std::result::Result::Err(err), Option::Some(v) => std::result::Result::Ok(v) };
--        //@ on_unwind_ens false;
-+        include!{"../option.rsspec"}
++        fn as_ref<'a>(self: &'a Option<T>) -> Option<&'a T>;
++        //@ req [?f](*self |-> ?opt);
++        /*@
++        ens match opt {
++                Option::None => [f](*self |-> Option::None) &*& result == Option::None,
++                Option::Some(v) => [f]Option_Some(self) &*& [f](*Option_Some_0_ptr(self) |-> v) &*& result == Option::Some(Option_Some_0_ptr(self))
++            };
++        @*/
+         //@ on_unwind_ens false;
++
++        fn as_mut<'a>(self: &'a mut Option<T>) -> Option<&'a mut T>;
++        //@ req *self |-> ?opt;
++        /*@
++        ens match opt {
++                Option::None => *self |-> Option::None &*& result == Option::None,
++                Option::Some(v) => Option_Some(self) &*& *Option_Some_0_ptr(self) |-> v &*& result == Option::Some(Option_Some_0_ptr(self))
++            };
++        @*/
++        //@ on_unwind_ens false;
++
++        fn map<U, F>(self: Option<T>, f: F) -> Option<U>;
++        //@ req thread_token(?t) &*& <Option<T>>.own(t, self) &*& <F>.own(t, f);
++        //@ ens thread_token(t) &*& <Option<U>>.own(t, result);
++        //@ on_unwind_ens thread_token(t);
++
++        fn ok_or<E>(self: Option<T>, err: E) -> std::result::Result<T, E>;
++        /*@
++        req thread_token(?t) &*&
++            match self {
++                Option::None => true,
++                Option::Some(v) => <E>.own(t, err)
++            };
++        @*/
++        /*@
++        ens thread_token(t) &*&
++            result == match self {
++                Option::None => std::result::Result::Err(err),
++                Option::Some(v) => std::result::Result::Ok(v)
++            };
++        @*/
++        //@ on_unwind_ens self != Option::None &*& std::mem::may_unwind_drop::<E>() == true &*& thread_token(t);
          
          fn unwrap(self: Option<T>) -> T;
          //@ req true;
-@@ -1621,6 +1682,23 @@
+@@ -1621,6 +1882,23 @@ mod result {
          @*/
          //@ ens true;
          //@ on_unwind_ens thread_token(t);
@@ -317,7 +597,7 @@
      
      }
  
-@@ -2009,14 +2087,65 @@
+@@ -2009,14 +2287,65 @@ mod time {
  
  mod iter {
  
@@ -386,7 +666,7 @@
          
      }
      
-@@ -2032,6 +2161,11 @@
+@@ -2032,6 +2361,11 @@ mod fmt {
          //@ req thread_token(?t) &*& [_](msg as *u8)[..msg.len()] |-> ?cs;
          //@ ens thread_token(t) &*& <Arguments<'a>>.own(t, result);
          //@ on_unwind_ens false;
@@ -398,7 +678,7 @@
      
      }
  
-@@ -2048,7 +2182,7 @@
+@@ -2048,7 +2382,7 @@ mod panicking {
      fn panic<'a>(msg: &'a str);
      //@ req [?f](msg as *u8)[..msg.len()] |-> ?cs;
      //@ ens false;
@@ -407,11 +687,9 @@
  
      fn panic_fmt<'a>(args: std::fmt::Arguments<'a>);
      //@ req thread_token(?t) &*& <std::fmt::Arguments<'a>>.own(t, args);
-@@ -2079,3 +2213,7 @@
+@@ -2079,3 +2413,5 @@ mod convert {
      }
      
  }
 +
-+include!{"../slice_borrows.rsspec"}
-+include!{"../std_helpers.rsspec"}
-+include!{"../allocator.rsspec"}
++include!{"../std_extra.rsspec"}

@@ -1,3 +1,4 @@
+// === slice_borrows ===
 // Stock slices use array_share, with one lifetime-indexed <T>.share per element.
 // A transparent MaybeUninit projection requires an already established,
 // initialized T view of the storage at the same origin. Uninitialized tail
@@ -377,4 +378,296 @@ mod cell {
         //@ ens thread_token(t) &*& [q]lifetime_token('a);
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
     }
+}
+
+
+// === std_helpers ===
+mod cmp {
+    impl<T> std::cmp::PartialEq<std::ptr::NonNull<T>> for std::ptr::NonNull<T> {
+        fn eq<'a, 'b>(self: &'a std::ptr::NonNull<T>, other: &'b std::ptr::NonNull<T>) -> bool;
+        //@ req [?f](*self |-> ?a) &*& [?g](*other |-> ?b);
+        //@ ens [f](*self |-> a) &*& [g](*other |-> b) &*& result == (a == b);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod panicking {
+    fn assert_failed<T, U, 'a, 'b, 'c>(
+        kind: std::panicking::AssertKind,
+        left: &'a T,
+        right: &'b U,
+        args: std::option::Option<std::fmt::Arguments<'c>>);
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens true;
+}
+
+mod convert {
+    // The standard reference conversions preserve the pointer and its provenance.
+    // The spec matcher binds Source through the trait and checks the pointer argument.
+    impl<T, Source> std::convert::From<Source> for std::ptr::NonNull<T> {
+        fn from(value: *T) -> std::ptr::NonNull<T>;
+        //@ req (value as pointer).address != 0;
+        //@ ens result.as_ptr() == value;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::convert::From<u16> for usize {
+        fn from(value: u16) -> usize;
+        //@ req true;
+        //@ ens result == value as usize;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::convert::Into<usize> for std::num::NonZero<usize> {
+        fn into(self: std::num::NonZero<usize>) -> usize;
+        //@ req true;
+        //@ ens result == self.get();
+        //@ on_unwind_ens false;
+    }
+}
+
+mod num {
+    /*@
+    fix NonZero::is_zero<T>(n: T) -> bool;
+
+    lem_auto(NonZero::is_zero::<usize>(n)) nonzero_usize_is_zero(n: usize);
+        req true;
+        ens NonZero::is_zero::<usize>(n) == (n == 0);
+    @*/
+
+    impl<T> NonZero<T> {
+        fn new(n: T) -> std::option::Option<NonZero<T>>;
+        //@ req true;
+        /*@
+        ens if NonZero::is_zero(n) {
+                result == std::option::Option::None
+            } else {
+                result == std::option::Option::Some(?v) &*& v.get() == n
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+        unsafe fn new_unchecked(n: T) -> NonZero<T>;
+        //@ req !NonZero::is_zero(n);
+        //@ ens result.get() == n;
+        //@ on_unwind_ens false;
+    }
+}
+
+mod ops {
+    struct RangeInclusive<Idx> {
+        start: Idx,
+        end: Idx,
+        exhausted: bool,
+    }
+
+    impl<Idx> RangeInclusive<Idx> {
+        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+        //@ req true;
+        //@ ens result == RangeInclusive::<Idx> { start, end, exhausted: false };
+        //@ on_unwind_ens false;
+    }
+
+    impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
+        fn into_iter(self: RangeInclusive<usize>) -> RangeInclusive<usize>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+    }
+
+    impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
+        fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
+        //@ req *self |-> ?old;
+        /*@
+        ens if old.exhausted || old.end < old.start {
+            *self |-> old &*& result == std::option::Option::None
+        } else {
+            *self |-> RangeInclusive::<usize> {
+                start: if old.start == usize::MAX { 0 } else { old.start + 1 },
+                end: old.end,
+                exhausted: old.start == usize::MAX
+            } &*& result == std::option::Option::Some(old.start)
+        };
+        @*/
+        //@ on_unwind_ens false;
+    }
+
+    /*@
+    lem range_no_drop_unwind();
+        req true;
+        ens std::mem::may_unwind_drop::<std::ops::Range<usize>>() == false;
+
+    lem range_inclusive_no_drop_unwind();
+        req true;
+        ens std::mem::may_unwind_drop::<std::ops::RangeInclusive<usize>>() == false;
+    @*/
+}
+
+mod clone {
+    /*@
+    inductive clone_mode<T> =
+        clone_allocator_local(*T, real, std::alloc::alloc_id_t)
+      // Open a live fraction of the shared borrow for this call.
+      // close_Allocator_ref turns the same share into the borrowed clone case.
+      | clone_allocator_shared(lifetime_t, real, std::alloc::alloc_id_t)
+      | clone_allocator_borrowed(std::alloc::alloc_id_t);
+    @*/
+
+    trait Clone {
+        fn clone<'a>(self: &'a Self) -> Self;
+        /*@
+        req thread_token(?t) &*&
+            exists::<clone_mode<Self>>(?mode) &*&
+            match mode {
+                clone_allocator_local(slot, f, alloc_id) =>
+                    ref_initialized(self) &*&
+                    std::alloc::ref_Allocator_for_clone::<Self>(t, self, slot, f, alloc_id),
+                clone_allocator_shared(k, live, alloc_id) =>
+                    [_]std::alloc::Allocator_share(k, t, self, alloc_id) &*& 0 < live &*& [live]lifetime_token(k),
+                clone_allocator_borrowed(alloc_id) =>
+                    std::alloc::Allocator::<&'a Self>(t, self, alloc_id)
+            };
+        @*/
+        /*@
+        ens thread_token(t) &*&
+            match mode {
+                clone_allocator_local(slot, f, alloc_id) =>
+                    [f](*slot |-> ?alloc_val) &*&
+                    std::alloc::Allocator::<Self>(t, alloc_val, alloc_id) &*&
+                    std::alloc::Allocator::<Self>(t, result, alloc_id),
+                clone_allocator_shared(k, live, alloc_id) =>
+                    [_]std::alloc::Allocator_share(k, t, self, alloc_id) &*& 0 < live &*& [live]lifetime_token(k) &*& std::alloc::Allocator::<Self>(t, result, alloc_id),
+                clone_allocator_borrowed(alloc_id) =>
+                    std::alloc::Allocator::<&'a Self>(t, self, alloc_id) &*&
+                    std::alloc::Allocator::<Self>(t, result, alloc_id)
+            };
+        @*/
+        /*@
+        on_unwind_ens thread_token(t) &*&
+            match mode {
+                clone_allocator_local(slot, f, alloc_id) =>
+                    [f](*slot |-> ?alloc_val) &*& <Self>.own(t, alloc_val) &*& exists::<bool>(true),
+                clone_allocator_shared(k, live, alloc_id) =>
+                    [_]std::alloc::Allocator_share(k, t, self, alloc_id) &*& 0 < live &*& [live]lifetime_token(k),
+                clone_allocator_borrowed(alloc_id) =>
+                    std::alloc::Allocator::<&'a Self>(t, self, alloc_id)
+            };
+        @*/
+    }
+}
+
+
+// === allocator ===
+mod alloc {
+    /*@
+    // Allocation identity remains attached to the storage after an allocator
+    // value is moved. Access requires a live witness for the same identity.
+    pred node_allocation<T>(id: alloc_id_t, p: *T; value: T) =
+        alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+        points_to_at_lft(id.lft, p, value);
+
+    lem open_node_allocation<A, T>(allocator: A, p: *T)
+        req Allocator::<A>(?t, allocator, ?id) &*& node_allocation(id, p, ?value) &*&
+            [?q]lifetime_token(id.lft);
+        ens Allocator::<A>(t, allocator, id) &*& alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+            *p |-> value &*& close_points_to_at_lft_token(1, id.lft, p, q);
+    {
+        open node_allocation(id, p, value);
+        open_points_to_at_lft(p, q);
+    }
+
+    lem close_node_allocation<A, T>(allocator: A, p: *T)
+        req Allocator::<A>(?t, allocator, ?id) &*& alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+            *p |-> ?value &*& close_points_to_at_lft_token(1, id.lft, p, ?q);
+        ens Allocator::<A>(t, allocator, id) &*& node_allocation(id, p, value) &*&
+            [q]lifetime_token(id.lft);
+    {
+        close_points_to_at_lft(p);
+        close node_allocation(id, p, value);
+    }
+
+    lem open_shared_node_allocation<A, T>(k: lifetime_t, allocator: *A, p: *T)
+        nonghost_callers_only
+        req [_]Allocator_share(k, ?t, allocator, ?id) &*&
+            lifetime_inclusion(k, id.lft) == true &*& [?q]lifetime_token(k) &*&
+            node_allocation(id, p, ?value);
+        ens [_]Allocator_share(k, t, allocator, id) &*&
+            alloc_block_in(id, p as *u8, Layout::new::<T>()) &*& *p |-> value &*&
+            close_points_to_at_lft_token(1, id.lft, p, ?qa) &*& close_lifetime_trade_token(qa, id.lft, q, k);
+    {
+        let qa = lifetime_token_trade(k, q, id.lft);
+        open node_allocation(id, p, value);
+        open_points_to_at_lft(p, qa);
+    }
+
+    lem close_shared_node_allocation<T>(p: *T)
+        nonghost_callers_only
+        req alloc_block_in(?id, p as *u8, Layout::new::<T>()) &*& *p |-> ?value &*&
+            close_points_to_at_lft_token(1, id.lft, p, ?qa) &*& close_lifetime_trade_token(qa, id.lft, ?q, ?k);
+        ens node_allocation(id, p, value) &*& [q]lifetime_token(k);
+    {
+        close_points_to_at_lft(p);
+        lifetime_token_trade_back(qa, id.lft);
+        close node_allocation(id, p, value);
+    }
+
+    lem prepare_node_deallocation<'a, A, T>(allocator: &'a A, p: *T)
+        req Allocator(?t, allocator, ?id) &*& node_allocation(id, p, _) &*& [?q]lifetime_token(id.lft);
+        ens Allocator(t, allocator, id) &*& [q]lifetime_token(id.lft) &*&
+            alloc_block_in(id, p as *u8, Layout::new::<T>()) &*&
+            array_at_lft_(id.lft, p as *u8, Layout::new::<T>().size(), _);
+    {
+        open node_allocation(id, p, _);
+        open points_to_at_lft::<T>(id.lft, p, _);
+        to_u8s__at_lft(p);
+    }
+
+    // Proves that a call-scoped fresh lifetime around stock `deallocate_borrowed`
+    // validly implements `deallocate_local_drop` on both normal return and unwind.
+    lem prove_deallocate_local_drop_normal_sound<'a, A>(t: thread_id_t, self_ref: *A, slot: *A, f: real, alloc_id: alloc_id_t)
+        nonghost_callers_only
+        req Allocator::<&'a A>(t, self_ref, alloc_id) &*&
+            ref_initialized(self_ref) &*&
+            ref_Allocator_end_token_at_lifetime::<A>(t, self_ref, slot, f, alloc_id, 'a) &*&
+            [1]lifetime_token('a);
+        ens [f](*slot |-> ?alloc_val) &*& Allocator::<A>(t, alloc_val, alloc_id);
+    {
+        leak Allocator::<&'a A>(t, self_ref, alloc_id);
+        end_lifetime('a);
+        end_ref_Allocator_at_lifetime::<A>();
+    }
+
+    lem prove_deallocate_local_drop_unwind_sound<'a, A>(t: thread_id_t, self_ref: *A, slot: *A, f: real, alloc_id: alloc_id_t)
+        nonghost_callers_only
+        req Allocator::<&'a A>(t, self_ref, alloc_id) &*&
+            ref_initialized(self_ref) &*&
+            ref_Allocator_end_token_at_lifetime::<A>(t, self_ref, slot, f, alloc_id, 'a) &*&
+            [1]lifetime_token('a);
+        ens [f](*slot |-> ?alloc_val) &*& <A>.own(t, alloc_val);
+    {
+        prove_deallocate_local_drop_normal_sound::<'a, A>(t, self_ref, slot, f, alloc_id);
+        assert [f](*slot |-> ?alloc_val);
+        Allocator_to_own(alloc_val);
+    }
+
+    // Call-scoped borrow token for cloning a local `A: AllocatorClone` while preserving `alloc_id`
+    // and restoring stack-slot ownership on unwind (justified by the same fresh-lifetime proof).
+    pred ref_Allocator_for_clone<A>(t: thread_id_t, p: *A, x: *A, f: real, alloc_id: alloc_id_t);
+
+    lem init_ref_Allocator_for_clone<A>(p: *A);
+        nonghost_callers_only
+        req ref_init_perm(p, ?x) &*& [?f](*x |-> ?alloc) &*& Allocator(?t, alloc, ?alloc_id);
+        ens ref_initialized(p) &*& ref_Allocator_for_clone(t, p, x, f, alloc_id);
+
+    // Proves that `Box::deref_mut` is a direct composition of stock `Box_separate_contents` + `open_points_to_at_lft`.
+    lem prove_box_deref_mut_sound<T, A>(b: *std::boxed::Box<T, A>) -> *T
+        req [?fs](*b |-> ?self0) &*& [?f]std::boxed::Box_in::<T, A>(?t, self0, ?alloc_id, ?value) &*& [?q]lifetime_token(alloc_id.lft);
+        ens std::boxed::Box_minus_contents_in(f, t, fs, b, alloc_id, result) &*& [f](*result |-> value) &*& close_points_to_at_lft_token(f, alloc_id.lft, result, q);
+    {
+        let p = std::boxed::Box_separate_contents(b);
+        open_points_to_at_lft(p, q);
+        return p;
+    }
+    @*/
 }

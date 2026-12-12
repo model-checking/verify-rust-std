@@ -12,9 +12,9 @@ See each proof's accompanying README for a tour of the proof and applicable cave
 
 ## Maintaining the proofs
 
-For LinkedList and RawVec, use `cd verifast-proofs && ./patch-verifast-proofs.sh` to refresh
-the snapshots after a diff failure. For B-tree nodes, review the source and
-comparison diffs together using the [B-tree instructions](alloc/collections/btree/node.rs/README.md#maintaining-the-comparison).
+For LinkedList, RawVec, and B-tree nodes, use `cd verifast-proofs && ./patch-verifast-proofs.sh`
+to refresh the snapshots after a diff failure (see the
+[B-tree instructions](alloc/collections/btree/node.rs/README.md#maintaining-against-upstream-library-changes)).
 
 ## `-skip_specless_fns`
 

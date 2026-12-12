@@ -1,5 +1,0 @@
-fn abort() -> !;
-//@ req true;
-//@ ens false;
-//@ on_unwind_ens false;
-//@ terminates;
