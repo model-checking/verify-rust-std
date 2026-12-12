@@ -6,7 +6,7 @@ This is an attributed continuation of Anthony (Tony) Gair's [PR #832](https://gi
 
 ## Result
 
-The generic VeriFast profile checks all 16 Challenge 22 target slots for arbitrary string lengths under the declared external `pattern.rs` interface: 2,404 main statements and 2,511 with composed clients in each debug mode. The primary workflow includes source binding, tool build, R1/fixed32 prerequisite, R2 proof and refinements, semantic rejection controls, and the review mutation gate. Fresh fork runs on predecessor commit `47a9651e` passed: [R1](https://github.com/latenights054/verify-rust-std/actions/runs/48967852666) and [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48967852687). The corrected R4 review-only delta has not yet had its own hosted run.
+The generic VeriFast profile checks all 16 Challenge 22 target slots for arbitrary string lengths under the declared external `pattern.rs` interface: 2,404 main statements and 2,511 with composed clients in each debug mode. The primary workflow includes source binding, tool build, R1/fixed32 prerequisite, R2 proof and refinements, semantic rejection controls, and the review mutation gate. The proof-identical corrected R4 commit `37d0c7d2` passed fresh fork [R1](https://github.com/latenights054/verify-rust-std/actions/runs/48971025784) and [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48971025779) workflows, with evidence artifacts uploaded.
 
 ## Pattern boundary
 
@@ -20,7 +20,7 @@ The callback field-variance research extension is not used in the primary workfl
 2. Is the repaired native-projection tool profile acceptable under the repository tool rules?
 3. Is the recorded fixed32 Kani bridge acceptable?
 
-The corrected R4 gate adds metadata and overclaim mutations without weakening the direct false-assumption control. Hosted CI on this corrected commit, maintainer acceptance, merge and any award remain separate events.
+The corrected R4 gate adds metadata and overclaim mutations without weakening the direct false-assumption control. These fork runs do not replace required checks on the upstream PR head; maintainer acceptance, merge and any award remain separate events.
 
 Resolves #279.
 
