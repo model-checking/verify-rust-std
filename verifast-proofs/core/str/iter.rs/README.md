@@ -4,8 +4,7 @@
 checker shows that the verified version refines the original. `lib.rs` and `str/mod.rs` supply what the file needs from the rest of `core`.
 
 ## What is proved
-All 16 functions of the challenge, for strings of any length. For one of them, `SplitInternal::remainder`, the contract is narrower than its use in
-`core` (see "What is not proved"):
+All 16 functions of the challenge, for strings of any length:
 
 | Type | Functions |
 |---|---|
@@ -20,14 +19,18 @@ The challenge's table has a `next_match_back` for `SplitInternal`. The file has 
 Each function is free of undefined behavior if its contract is met. `Chars` stays an iterator over valid UTF-8, and the strings that are returned lie
 on character boundaries.
 
+`SplitInternal::remainder` takes `&self`, and its contract asks for any part of the shared iterator, not for sole use of it. So several users of
+one `&Split` may call it, on one thread, or on several threads if the searcher is `Sync`. The lemma `SplitInternal_ref_sync` (proved) moves a part to
+another thread. Ending the shared use needs every part back, on the thread that started it.
+
 ## What is not proved
 - **The results beyond safety.** The contract of `advance_by` doesn't promise that it skips the right number of characters, or say when the result is
   `Ok`. That rests only on the comparison with the original code by the refinement checker. We planted six wrong counts, such as counting two characters
   instead of one: VeriFast accepted all six, and the refinement checker refused all six.
-- **`SplitInternal::remainder` on a shared iterator.** It takes `&self`, but its contract asks for sole use of the searcher inside. So the proof doesn't
-  cover several users of one `&Split` that call `remainder`, on one thread or on several. We therefore don't count this function as done. A general
-  contract would need VeriFast to know reliably which types may be shared between threads, and one known bug there isn't fixed: it can accept a generic
-  type with an `UnsafeCell` inside as `Sync`. This proof doesn't use that property.
+- **Callers of `SplitInternal::remainder` on another thread** need the fact `is_Sync(typeid(<P as Pattern<'a>>::Searcher))`. VeriFast doesn't derive
+  it from a Rust bound on an associated type (`P::Searcher<'a>: Sync`), nor for core's concrete searchers, so such a caller has to state it in its
+  own contract. This limits the callers that can be proved, not `remainder`'s contract. That the fact is never true of a type that isn't `Sync` rests
+  on the VeriFast used (see "The changed VeriFast"), which gives `UnsafeCell<T>` a type of its own.
 - What happens while unwinding after a panic, termination, and the absence of panics.
 - Functions without a contract, such as the public `next` of `Split`, which calls the verified one.
 
@@ -48,7 +51,7 @@ on character boundaries.
    that it wraps, as in a build without overflow checks.
 6. **VeriFast and its refinement checker.** This VeriFast has soundness bugs that aren't fixed. On 2026-12-07 we knew of 68 in the version that this proof
    then used (`48221f74`): at least 42 are in upstream VeriFast too, and at least 9 came with our own changes. The version used now (see "The changed
-   VeriFast") repairs some of them, and the proof passes on it unchanged. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
+   VeriFast") repairs some of them; the shared `remainder` needs the local additions named there. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
    it rests on searches of the source and the compiled code (MIR), and for some bugs only on reading. The ones closest to this proof:
    - **Lifetimes that VeriFast chooses itself** (from our changes). It can choose one that the called function may then end, and from that anything can be
      proved. This proof probably uses the choice, but we found no place where such a lifetime is ended.
@@ -99,7 +102,7 @@ bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-un
 
 `verify.sh` stops with an error unless all of this holds, with debug assertions on and off:
 - `original/str/iter.rs` is the library's file.
-- VeriFast reports 0 errors (1453 statements verified), and that it verified each of the 16 functions.
+- VeriFast reports 0 errors (1487 statements verified), and that it verified each of the 16 functions.
 - The refinement checker finds no errors.
 - Only the three functions of `validations.rs` are assumed.
 
@@ -115,7 +118,10 @@ The proof is for aarch64 with `-C target-feature=-neon`. We ran `verify.sh` on a
 
 We also planted faults, one at a time, with our previous VeriFast version (`4242e5b6`): 46 false postconditions, changed pieces of code and wrong uses of a
 contract, and 14 mistakes with mutable pointers. VeriFast refused all 60. Without `-track_ref_mut` it accepts the 14. These runs weren't repeated in full with
-the versions named in this file, and aren't included here.
+the versions named in this file, and aren't included here. For the shared `remainder` we planted 8 more, with the VeriFast it now needs: a
+postcondition that always says `None`, giving back a larger part, giving back a part with another `id`, moving a part to another thread without
+`is_Sync`, returning the string from its start, using a part that belongs to another thread, leaving out an `unshare_Searcher` in `next`, and
+leaving out the `finished` check. `verify.sh` refused all 8; VeriFast refused the first 7, and the refinement checker refused the last.
 
 ## The changed VeriFast
 Release 26.10 cannot check this file. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been reviewed by
@@ -136,21 +142,31 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
   by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
   https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from there.
-  This proof was written on the earlier commit `48221f74` there, and passes unchanged on this one.
+  This proof was written on the earlier commit `48221f74` there. Without the shared `remainder` it passes unchanged on this one; with it, see the
+  next paragraph.
+
+**Not yet in the patch (local version).** The proof of the shared `remainder` needs two more changes that `verifast-26.10.patch` and
+`build-verifast.sh` don't have yet. (1) `UnsafeCell<T>` as a type of its own, not as `T` (branch `ucell/stage3`, commit
+`942df694`). (2) The rules for shared searchers in `bin/rust/std/lib.rsspec`, marked `TRUSTED (approved by Tony 2026-12-12)`. They were
+checked with a copy of that build plus these rules. The patch, its tree hash and the commit named above have to be brought up to date before this
+version can be checked from this folder alone.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof can
 be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
 
 ## The library rules that the proof needs
-VeriFast takes these as true without a proof. The list has every rule that the proof needs and that stock VeriFast lacks or has with another text: 35.
-It was measured on an earlier version of this proof and of VeriFast, by taking all such rules out and putting back only what the proof asks for. Changes inside VeriFast itself and changed definitions
-aren't covered by it.
+VeriFast takes these as true without a proof. The list has every rule that the proof needs and that stock VeriFast lacks or has with another text: 38.
+It was measured on an earlier version of this proof and of VeriFast, by taking all such rules out and putting back only what the proof asks for. The
+three rules for shared searchers (`share_Searcher`, `unshare_Searcher`, `Searcher_ref_sync`) were added to it by hand, and `haystack`,
+`init_ref_Searcher` and `end_ref_Searcher` have a new text; that measurement wasn't repeated. Changes inside VeriFast itself and changed
+definitions aren't covered by it. The four abstract predicates behind the searcher rules (`Searcher_shared`, `Searcher_shared_end_token`,
+`Searcher_ref`, `Searcher_ref_end_token`) have no rules of their own beyond those listed.
 
 | Group | Rules |
 |---|---|
 | New, for `advance_by` (8) | `slice::Iter::next`, `as_chunks`, `into_iter` for `[bool; 32]`, `map` and `sum` on that iterator, `close_NonZero_usize_own`, `closure_is_verified`, `close_closure_own` |
 | Slices and their iterators (6) | `[T]::iter`, `Iter::as_slice`, `Iter::len`, `Iter::advance_by`, `Iter::__iterator_get_unchecked`, `byte_iter_slice_Iter` |
-| Patterns (6) | `into_searcher`, `haystack`, `next_match`, `next_match_back`, `init_ref_Searcher`, `end_ref_Searcher` |
+| Patterns (9) | `into_searcher`, `haystack`, `next_match`, `next_match_back`, `init_ref_Searcher`, `end_ref_Searcher`, `share_Searcher`, `unshare_Searcher`, `Searcher_ref_sync` |
 | Other library functions (4) | `str::is_empty`, `char::from_u32_unchecked`, `unwrap_unchecked`, `NonZero::new` |
 | Lemmas about memory and ownership (8) | `size_of_array_in_memory`, `array_to_Array`, `Array_elems_Array_of_elems`, `points_to_upcast`, `points_to_downcast`, `frac_borrow_implies_scaled`, `Iter_upcast`, `close_tuple_2_own` |
 | Stock VeriFast's own (3) | `next` for `Range<usize>` (same text), `points_to_limits` and `Array_to_array` (made stricter) |
