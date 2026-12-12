@@ -2,17 +2,17 @@
   "schema_version": 2,
   "name": "CH22_R4_CORRECTED_PINNED_PATTERN_MAPPING",
   "files": {
-    "../PROFILE.json": "67e884b7cc98df8f68ab8af71bb456eb9be7e091c271552b0f893c2038f51601",
+    "../PROFILE.json": "825af723b9954a93f2f66c8c4ae1fb5aa0cd0c59263ee546103d296264da1ef6",
     "../verify_round2.py": "abf67cb2285f41915dc8f668de3a30e125be01cb42c7d2e713fe0f315087c909",
     "../payload/PINS.json": "dbfd398a1ed1dcb18405e67474f87fbb4682f84df7d69243e443ac4b0e47e64f",
-    "../payload/reproduce.py": "f597851c4b4848f33e3ea5f8a52eeac3660793ee7f2eccdc552d50629fbfe063",
+    "../payload/reproduce.py": "0de50d85ff34e3cb69bc8c1e849b2fbea65f9ddd48321491445b8d12e04c7f9c",
     "../payload/generic_direct/pattern.rsspec": "d32679f87c752b4804ba11ba80e000d8f0b5a839bd90bb0f7de63f4ef2857bd7",
     "../payload/generic_direct/main/verified/str/iter.rs": "ecde6c78d13e894b90d66a13fede9511d942af963f265d4fe5a2772ddf40bdbf",
     "../payload/generic_direct/main/verified/str/validations.rs": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
     "../../continuation/PROFILE.json": "b008f57e2bd7ade04a44b32da2af497420cabe19918c7339bea071e889b3303f",
     "../../continuation/verify.py": "0d95a00e7d4c01ef82bd3398dda545a244e6e0f008a8c04b7a40201c2aa122d6",
     "../../../../../../.github/workflows/verifast-challenge-22-continuation-round2.yml": "f011d34dc1119dfa7b68e531daff5d67c70319cad8dcf7f3f737ba58873fea2c",
-    "ASSUMPTION_LEDGER.json": "7669c1e22618381c4cff6e679e31dcfee2eba195e4a4416762827359b7a1cfd6",
+    "ASSUMPTION_LEDGER.json": "7976126328fbaa91a975bd016378949df388f3999182339af149282ae1dae5bc",
     "TARGET_COVERAGE.csv": "19b429c1e83bd257bb4e4b1fd3a6346024747541e7b4c2bb7a03716f38f3833b"
   },
   "expected_lifecycle_calls": {
@@ -129,12 +129,12 @@
     "partial_native_l6_remainder_only": true
   },
   "self_files": {
-    "review_gate.py": "71c0afac26db4ddae243a49cadc21907ee93e4ddf796f642cddad33cc21162fa",
+    "review_gate.py": "1bf71cd6c4f5151dd19346b85e2279e85dea02c38d48a4e5b7eeab4f4c97fb62",
     "review_controls.py": "b77a6445259a54080e23cccbd1b0dccb715ac789cd9b5f34110a7f82e0690daa",
     "ASSUMPTION_LEDGER.md": "86ff6846daf75c61f0950353051de5c64aa10911a4473213b6be658e009bd4bc",
-    "PRIMARY_CLAIM.md": "a941c0dc94a5cbc966436d4b510fbc2764b455efa2e65321f04e3cb2e8eb9ee5",
-    "SUBMISSION_CHECKLIST.md": "8179c5f4b57204c55bc858e146dec91ca2b8a11f947b8fcb1f9446dc10e06e20",
-    "DRAFT_PULL_REQUEST.md": "c8dd13d84dd4997ce7ec311908bbbdfecb0f8fb75788dbb2464b051481fa4c53",
+    "PRIMARY_CLAIM.md": "92c53010f7bb295c52e5e5cd42917811d4a2c294f86767cdecf371dfa7db9571",
+    "SUBMISSION_CHECKLIST.md": "6766ee8632a6bea1e570a403da4115b9c15e027c6fea83e54d1e44c2a548f814",
+    "DRAFT_PULL_REQUEST.md": "0c3b52b34906bba5451a260e180189edd47af12d85a7f311a7755441e5721285",
     "UPSTREAM_PATTERN_CONTRACT_2026_12_12.json": "29b5fed4323fb200aa7677b2387a08dd61d55863408f4038ce276ca0898e34f7",
     "UPSTREAM_PATTERN_CONTRACT_2026_12_12.md": "c69fd2c43199256f41a232f9dab7c3a3ca1f50d269b19d526c2132dbe7669b63",
     "UPSTREAM_PATTERN_SAFETY_HISTORY.md": "09538c99147c9ba57920ba23f69ffe155dd1351612804e1c289137b111bb33d2"

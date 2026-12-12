@@ -1,4 +1,4 @@
-# Challenge 22: generic `str::iter` safety proof (16 targets), explicit Pattern boundary
+# Challenge 22: extend VeriFast `str::iter` proof to all 16 targets
 
 ## Relationship and attribution
 
@@ -6,7 +6,9 @@ This is an attributed continuation of Anthony (Tony) Gair's [PR #832](https://gi
 
 ## Result
 
-The generic VeriFast profile checks all 16 Challenge 22 target slots for arbitrary string lengths under the declared external `pattern.rs` interface. The modified partial-L6 proof recorded 2,408 main statements and 2,515 with composed clients in each debug mode. The primary workflow includes source binding, tool build, R1/fixed32 prerequisite, R2 proof and refinements, semantic rejection controls, and the review mutation gate. Corrected R4 separately passed fork [R1](https://github.com/latenights054/verify-rust-std/actions/runs/48971025784) and [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48971025779) workflows; partial L6 separately passed fork [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48976083074). This **combined tree** still needs its own hosted run and upstream PR checks.
+The generic VeriFast profile checks all 16 Challenge 22 target slots for arbitrary string lengths under the declared external `pattern.rs` interface. On combined commit `dd4b3022`, fresh fork [R1](https://github.com/latenights054/verify-rust-std/actions/runs/48978230621) and [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48978230584) passed. R2 recorded 2,408 main statements and 2,515 with composed clients in both debug modes, four semantic negative-control rejections, eight review-gate mutation rejections, and both source refinements. The workflow builds pinned tools and replays the R1/fixed32 prerequisite. The eventual upstream PR head must pass its own required checks.
+
+The challenge book names one `SplitInternal` slot `next_match_back`; the pinned source calls it `next_back`. `review/TARGET_COVERAGE.csv` records the correspondence.
 
 ## Pattern boundary
 
@@ -14,13 +16,15 @@ The exact imported interface is listed in `review/ASSUMPTION_LEDGER.json`; `revi
 
 The callback field-variance research extension is not used in the primary workflow or the statement counts. No `library/` runtime source is changed.
 
+The tool build includes Tony's unreleased VeriFast 26.10 repair (described in [#832](https://github.com/model-checking/verify-rust-std/pull/832) as not yet reviewed by VeriFast maintainers) and this continuation's opt-in native-projection patch. Exact source pins and frontend controls do not establish global tool soundness or settle patched-tool eligibility; the repair discussion is tracked in [VeriFast #1073](https://github.com/verifast/verifast/issues/1073).
+
 ## Review requests
 
 1. Does this exact Pattern module/resource interface fit Challenge 22's permitted `pattern.rs` assumption, especially the remaining ghost L6, semantic observation rebind, and L7?
-2. Is the repaired native-projection tool profile acceptable under the repository tool rules?
+2. Does the unreleased VeriFast repair plus opt-in native-projection patch meet the repository's accepted-and-integrated-tool rule, or require a separate tool application?
 3. Is the recorded fixed32 Kani bridge acceptable?
 
-The corrected R4 gate adds metadata and overclaim mutations without weakening the direct false-assumption control. The separate fork runs do not certify this combined tree and do not replace required checks on the upstream PR head; maintainer acceptance, merge and any award remain separate events.
+The corrected R4 gate adds metadata and overclaim mutations without weakening the direct false-assumption control. Fork runs do not replace required checks on the upstream PR head; maintainer acceptance, merge and any award remain separate events.
 
 Resolves #279.
 

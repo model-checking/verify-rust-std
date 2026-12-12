@@ -26,10 +26,10 @@ python3 verify_round2.py \
 
 Add `--preflight-only` to check the sources, tools, prerequisites and complete portable input set without running a new proof. The command writes only to a fresh output directory. It uses the binary's resolved executable path and the unchanged source-build provenance checks in the portable R2 runner.
 
-`payload/reproduce.py` is the frozen standalone generic runner. It is included unchanged. Its complete preflight also binds the concrete Char source files in the portable input set, although this repository driver invokes only `--kind generic`.
+`payload/reproduce.py` is the source-pinned standalone generic runner. This revision changes its receipt wording only; its verifier commands, preflight, and pass/fail criteria are unchanged. Its complete preflight also binds the concrete Char source files in the portable input set, although this repository driver invokes only `--kind generic`.
 
 ## Integration status
 
 This additive patch targets public PR head `26185199514a861e1ad9ff53779ec4ea687f3edc` after the historical 56-file R1 continuation patch. It changes no library source and no R1 profile or workflow. Local integration validation, execution status and exact patch hashes are delivered in the separate `ROUND2_INTEGRATION_VALIDATION.json` receipt.
 
-A successful local run is not a remote GitHub Actions run, maintainer acceptance or complete challenge closure. The default all-fresh remote workflow has not been executed as part of this local integration work.
+The combined proof/review tree at `dd4b3022` passed hosted fork [R1](https://github.com/latenights054/verify-rust-std/actions/runs/48978230621) and [R2](https://github.com/latenights054/verify-rust-std/actions/runs/48978230584); R2 recorded both debug modes, rejection controls and refinements. Fork CI is not a substitute for checks on the eventual upstream PR head, maintainer acceptance or challenge closure.

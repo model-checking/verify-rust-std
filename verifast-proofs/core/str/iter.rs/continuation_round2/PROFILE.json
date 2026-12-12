@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "name": "R2_GENERIC_L6_PARTIAL_NATIVE_INIT_EXPERIMENT",
+  "name": "R2_GENERIC_PARTIAL_NATIVE_INIT",
   "base_repository_head": "26185199514a861e1ad9ff53779ec4ea687f3edc",
   "r1_patch_sha256": "8ea15ce33eb45af0a92dc1809ca6465df1ec1d702b09fba6e36a76d5f38ee35b",
   "files": {
@@ -43,10 +43,10 @@
     "payload/inputs/pattern_native.rs": "f398ddcfc9e1f30afe5c94ece213cc475a2fffa989f84968869f8f84fc234586",
     "payload/native_source_guard.py": "bb7243a66d78fbe7ae8a1e194f3fe8605162be6cd36b0cbd9d727873f11781b8",
     "payload/PINS.json": "dbfd398a1ed1dcb18405e67474f87fbb4682f84df7d69243e443ac4b0e47e64f",
-    "payload/reproduce.py": "f597851c4b4848f33e3ea5f8a52eeac3660793ee7f2eccdc552d50629fbfe063",
-    "payload/PORTABLE_INPUTS.json": "8add09287de9d4f3994edb60fc46a3f78961419fa9f1fa8bc259847b7d044144",
+    "payload/reproduce.py": "0de50d85ff34e3cb69bc8c1e849b2fbea65f9ddd48321491445b8d12e04c7f9c",
+    "payload/PORTABLE_INPUTS.json": "ac77bc65a05243baacd53b5b0212d17b95c01275cae181d48aba36dff377fdec",
     "verify_round2.py": "abf67cb2285f41915dc8f668de3a30e125be01cb42c7d2e713fe0f315087c909",
-    "README.md": "e3e62cff11fa06ad3010dbe1c38a8c8fe10af9608f6e575e939a9cb636b4a3cf"
+    "README.md": "ecee864e1b440cf44f48cef5292da825971e0fc666b947954781fdb7452fb7ea"
   },
   "r1_required_files": {
     "PROFILE.json": "b008f57e2bd7ade04a44b32da2af497420cabe19918c7339bea071e889b3303f",

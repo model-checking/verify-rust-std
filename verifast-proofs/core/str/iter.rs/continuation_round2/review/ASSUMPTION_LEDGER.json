@@ -327,7 +327,7 @@
   "not_claimed": [
     "A body proof of every Pattern/Searcher implementation.",
     "Soundness of VeriFast, rustc, Kani, CBMC, or the custom projection frontend.",
-    "Remote GitHub Actions completion for this patch stack.",
+    "Passing checks on the eventual upstream PR head; the combined fork run is recorded separately.",
     "Maintainer or committee acceptance, merge, or award."
   ],
   "current_upstream_contract_evidence": {

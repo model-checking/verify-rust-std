@@ -134,6 +134,6 @@ def main():
     require(preflight()==identity,'Inputs changed during verification')
     summary={'status':'PASS','kind':a.kind,'identity':identity,'pins_sha256':sha(HERE/'PINS.json'),'records':records,
              'positive_no_focus':True,'positive_no_global_allow_dead_code':True,'track_ref_mut':True,
-             'generic_scope':'Seven module laws remain imported. Direct-reference observations require real explicit transport.'}
+             'generic_scope':'Eight core Pattern laws remain imported (six lifecycle, L7, and observation rebind). Direct-reference observations require real explicit transport.'}
     (out/'RECEIPT.json').write_text(json.dumps(summary,indent=2)+'\n');print('PASS',a.kind)
 if __name__=='__main__':main()

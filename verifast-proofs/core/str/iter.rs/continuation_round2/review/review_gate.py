@@ -163,7 +163,7 @@ def main() -> dict:
     need(len(de_hits) == profile["expected_double_ended_calls"] == de_entry["primary_call_count"],
          "Double-ended law call count changed")
 
-    # Other imported Pattern contracts are explicit, not hidden under the shorthand 'seven'.
+    # Other imported Pattern contracts are explicit, not hidden under the eight-core-law count.
     other = {entry["symbol"]: entry for entry in ledger["other_imported_pattern_contracts"]}
     for symbol in ["init_ref_Searcher", "end_ref_Searcher"]:
         entry = other[symbol]
