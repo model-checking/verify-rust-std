@@ -237,13 +237,13 @@ where
 pub(crate) mod verify_common {
     use crate::ffi::c_void;
     use crate::iter::{Map, Rev, Take, TrustedRandomAccess, TrustedRandomAccessNoCoerce};
-    use crate::kani;
     use crate::mem::{align_of, size_of};
     use crate::num::NonZero;
     use crate::ops::Range;
     use crate::ptr::{self, NonNull};
-    use crate::slice;
-    use crate::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use crate::sync::atomic::AtomicUsize;
+    use crate::sync::atomic::Ordering::Relaxed;
+    use crate::{kani, slice};
 
     // With --object-bits 12, CBMC has a signed 52-bit object offset.
     pub(crate) const MAX_SYMBOLIC_BYTES: usize = (1usize << 51) - 1;
@@ -396,13 +396,7 @@ pub(crate) mod verify_common {
 
     impl kani::Arbitrary for LargeElem {
         fn any() -> Self {
-            Self {
-                head: kani::any(),
-                pad_4: 0,
-                pad_8: 0,
-                middle: [0; 126],
-                tail: kani::any(),
-            }
+            Self { head: kani::any(), pad_4: 0, pad_8: 0, middle: [0; 126], tail: kani::any() }
         }
     }
 
@@ -489,7 +483,10 @@ pub(crate) mod verify_common {
         }
 
         pub(crate) fn assert_all_dropped() {
-            kani::assert(Self::dropped() == ISSUED_TOKENS.load(Relaxed), "each issued token was dropped");
+            kani::assert(
+                Self::dropped() == ISSUED_TOKENS.load(Relaxed),
+                "each issued token was dropped",
+            );
         }
     }
 
@@ -710,11 +707,7 @@ pub(crate) mod verify_common {
         }
 
         fn kani_token_for_len(&self, remaining: usize) -> KaniIterToken {
-            KaniIterToken {
-                remaining,
-                effects: self.effects,
-                front: ptr::null(),
-            }
+            KaniIterToken { remaining, effects: self.effects, front: ptr::null() }
         }
 
         fn kani_iter_valid(&self, token: KaniIterToken) -> bool {
@@ -1002,9 +995,9 @@ pub(crate) mod verify_common {
             let (rev, quota) = self.kani_write_inv_parts();
             len <= limit
                 && quota == limit - written
-                && rev.kani_write_inv_inner().kani_write_progress(
-                    front, back, available, written, len, true,
-                )
+                && rev
+                    .kani_write_inv_inner()
+                    .kani_write_progress(front, back, available, written, len, true)
                 && slice::Iter::kani_write_prefix::<N>(front, back, to, written, true)
         }
 
@@ -1081,7 +1074,8 @@ pub(crate) mod verify_common {
     ) -> ChunkScopeGuard {
         // SAFETY: Verification uses one thread. Save the previous registration for nested scopes.
         unsafe {
-            let previous = ChunkScopeGuard { init: CHUNK_INIT, array: CHUNK_ARRAY, active: CHUNK_ACTIVE };
+            let previous =
+                ChunkScopeGuard { init: CHUNK_INIT, array: CHUNK_ARRAY, active: CHUNK_ACTIVE };
             CHUNK_INIT = init;
             CHUNK_ARRAY = arr.cast();
             CHUNK_ACTIVE = true;
@@ -1109,8 +1103,11 @@ pub(crate) mod verify_common {
 
         /// Check the slot's validity and payload without first reading it as `Self`.
         /// Both pointers must be in bounds. This is only called by the loop invariant.
-        unsafe fn slot_matches(slot: *const Self, expected: *const Self::Witness, byte: usize)
-        -> bool;
+        unsafe fn slot_matches(
+            slot: *const Self,
+            expected: *const Self::Witness,
+            byte: usize,
+        ) -> bool;
     }
 
     macro_rules! chunk_byte_fill {
@@ -1179,7 +1176,11 @@ pub(crate) mod verify_common {
             (self.tag as u8, self.val)
         }
 
-        unsafe fn slot_matches(slot: *const Self, expected: *const Self::Witness, _: usize) -> bool {
+        unsafe fn slot_matches(
+            slot: *const Self,
+            expected: *const Self::Witness,
+            _: usize,
+        ) -> bool {
             let tag = unsafe { *(slot as *const u8) };
             unsafe { tag <= 1 && tag == (*expected).0 && (*slot).val == (*expected).1 }
         }
@@ -1251,7 +1252,11 @@ pub(crate) mod verify_common {
             *self
         }
 
-        unsafe fn slot_matches(slot: *const Self, expected: *const Self::Witness, _: usize) -> bool {
+        unsafe fn slot_matches(
+            slot: *const Self,
+            expected: *const Self::Witness,
+            _: usize,
+        ) -> bool {
             // Check the entire pointer representation by identity, retaining its provenance.
             let pointer = unsafe { *(slot as *const *const u8) };
             pointer == unsafe { *expected }
@@ -1325,7 +1330,10 @@ pub(crate) mod verify_common {
                 }
                 Err(mut rem) => {
                     kani::assert(remaining == 0, "partial chunk exhausts the source");
-                    kani::assert(state.accepted < N && rem.len() == state.accepted, "partial length");
+                    kani::assert(
+                        state.accepted < N && rem.len() == state.accepted,
+                        "partial length",
+                    );
                     kani::cover(len > 0 && rem.len() == 0, "all inputs rejected");
                     kani::cover(
                         rem.len() > 0 || (N == 1 && len > 100),
@@ -1365,7 +1373,9 @@ pub(crate) mod verify_common {
             return false;
         }
         let init = unsafe { *init };
-        if !(init < N && init <= pos && init == unsafe { (*model).accepted }
+        if !(init < N
+            && init <= pos
+            && init == unsafe { (*model).accepted }
             && pos == unsafe { (*model).seen })
         {
             return false;
@@ -1402,7 +1412,8 @@ pub(crate) mod verify_common {
 
         fn try_for_each<R: Try<Output = ()>>(&mut self, mut f: impl FnMut(usize) -> R) -> R {
             // SAFETY: The adapter has registered the live index and buffer for this Out and N.
-            let (init, array) = unsafe { (CHUNK_INIT, CHUNK_ARRAY.cast::<[MaybeUninit<Out>; N]>()) };
+            let (init, array) =
+                unsafe { (CHUNK_INIT, CHUNK_ARRAY.cast::<[MaybeUninit<Out>; N]>()) };
             let model = self.model.state.get();
             let byte = self.model.byte;
             let len = self.len;

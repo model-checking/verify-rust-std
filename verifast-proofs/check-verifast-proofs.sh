@@ -18,3 +18,5 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+bash core/iter/adapters/zip.rs/verify.sh

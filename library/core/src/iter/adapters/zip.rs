@@ -754,7 +754,9 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
-    use crate::iter::verify_common::{PanickingDrop, SideEffectSliceIter, SymbolicSlice, TrackedDrop};
+    use crate::iter::verify_common::{
+        PanickingDrop, SideEffectSliceIter, SymbolicSlice, TrackedDrop,
+    };
     use crate::{mem, ptr};
 
     mod unchecked {
@@ -1050,10 +1052,7 @@ mod verify {
         fn symbolic_pair<T: ValidFill, U: ValidFill>() -> (SymbolicSlice<T>, SymbolicSlice<U>) {
             // SAFETY: Each fill byte is valid for its corresponding element type.
             unsafe {
-                (
-                    SymbolicSlice::any_filled(T::FILL_BYTE),
-                    SymbolicSlice::any_filled(U::FILL_BYTE),
-                )
+                (SymbolicSlice::any_filled(T::FILL_BYTE), SymbolicSlice::any_filled(U::FILL_BYTE))
             }
         }
 
@@ -1068,10 +1067,7 @@ mod verify {
             zip.len = kani::any_where(|len| *len <= capacity);
             zip.index = kani::any_where(|index| *index <= zip.len);
             kani::cover(zip.len < capacity, "a shortened zip");
-            kani::cover(
-                zip.index > 0 && zip.index < zip.len,
-                "nonzero index with items left",
-            );
+            kani::cover(zip.index > 0 && zip.index < zip.len, "nonzero index with items left");
             kani::cover(zip.index == zip.len && zip.index > 0, "exhausted at a nonzero index");
             zip
         }
@@ -1187,13 +1183,7 @@ mod verify {
             AlignedZst,
             AlignedZst
         );
-        check_zip_pair!(
-            check_zip_fold_u8,
-            check_zip_fold_no_coerce_u8,
-            check_zip_next_u8,
-            u8,
-            u8
-        );
+        check_zip_pair!(check_zip_fold_u8, check_zip_fold_no_coerce_u8, check_zip_next_u8, u8, u8);
         check_zip_pair!(
             check_zip_fold_bool,
             check_zip_fold_no_coerce_bool,
@@ -1275,10 +1265,8 @@ mod verify {
         fn check_zip_fold_cloned_drop() {
             let (a, b) = symbolic_pair::<TrackedDrop, TrackedDrop>();
             let (a, b) = (a.as_slice(), b.as_slice());
-            let zip = indexed_zip(
-                SideEffectSliceIter::new(a).cloned(),
-                SideEffectSliceIter::new(b),
-            );
+            let zip =
+                indexed_zip(SideEffectSliceIter::new(a).cloned(), SideEffectSliceIter::new(b));
             verify_indexed_fold(zip, |i, left, right| {
                 assert_eq!(left, a[i]);
                 assert!(ptr::eq(right, &b[i]));
@@ -1289,10 +1277,8 @@ mod verify {
         fn check_zip_next_cloned_drop() {
             let (a, b) = symbolic_pair::<TrackedDrop, TrackedDrop>();
             let (a, b) = (a.as_slice(), b.as_slice());
-            let zip = indexed_zip(
-                SideEffectSliceIter::new(a).cloned(),
-                SideEffectSliceIter::new(b),
-            );
+            let zip =
+                indexed_zip(SideEffectSliceIter::new(a).cloned(), SideEffectSliceIter::new(b));
             verify_next(zip, |i, left, right| {
                 assert_eq!(left, a[i]);
                 assert!(ptr::eq(right, &b[i]));
@@ -1304,10 +1290,7 @@ mod verify {
             let a = SymbolicSlice::any_distinct_u8();
             let b = SymbolicSlice::any_distinct_u8();
             let (a, b) = (a.as_slice(), b.as_slice());
-            kani::cover(
-                a.len() > 100 && b.len() > 100 && a[0] != b[0],
-                "different source bytes",
-            );
+            kani::cover(a.len() > 100 && b.len() > 100 && a[0] != b[0], "different source bytes");
             verify_indexed_fold(indexed_zip(a.iter(), b.iter()), |i, left, right| {
                 assert_eq!(*left, a[i]);
                 assert_eq!(*right, b[i]);
@@ -1375,8 +1358,10 @@ mod verify {
     {
         let shortest = a.len().min(b.len());
         // The separate short-side probes cover the debug assertion with mixed effects.
-        kani::assume((!A::MAY_HAVE_SIDE_EFFECT || B::MAY_HAVE_SIDE_EFFECT || a.len() >= b.len())
-            && (!B::MAY_HAVE_SIDE_EFFECT || A::MAY_HAVE_SIDE_EFFECT || b.len() >= a.len()));
+        kani::assume(
+            (!A::MAY_HAVE_SIDE_EFFECT || B::MAY_HAVE_SIDE_EFFECT || a.len() >= b.len())
+                && (!B::MAY_HAVE_SIDE_EFFECT || A::MAY_HAVE_SIDE_EFFECT || b.len() >= a.len()),
+        );
         if kani::any() {
             let _ = Iterator::next(&mut zip);
         }
@@ -1427,14 +1412,26 @@ mod verify {
 
     check_zip_effects!(check_zip_nth_pure, check_zip_next_back_pure, <[u8]>::iter, <[u8]>::iter);
     check_zip_effects!(
-        check_zip_nth_left, check_zip_next_back_left, SideEffectSliceIter::new, <[u8]>::iter, left
+        check_zip_nth_left,
+        check_zip_next_back_left,
+        SideEffectSliceIter::new,
+        <[u8]>::iter,
+        left
     );
     check_zip_effects!(
-        check_zip_nth_right, check_zip_next_back_right, <[u8]>::iter, SideEffectSliceIter::new, right
+        check_zip_nth_right,
+        check_zip_next_back_right,
+        <[u8]>::iter,
+        SideEffectSliceIter::new,
+        right
     );
     check_zip_effects!(
-        check_zip_nth_both, check_zip_next_back_both, SideEffectSliceIter::new, SideEffectSliceIter::new,
-        left, right
+        check_zip_nth_both,
+        check_zip_next_back_both,
+        SideEffectSliceIter::new,
+        SideEffectSliceIter::new,
+        left,
+        right
     );
 
     #[kani::proof]
@@ -1488,7 +1485,9 @@ mod verify {
     unsafe fn short_side_inputs<T>(fill: u8) -> (SymbolicSlice<T>, SymbolicSlice<T>) {
         let short = unsafe { SymbolicSlice::<T>::any_filled(fill) };
         let long = unsafe { SymbolicSlice::<T>::any_filled(fill) };
-        kani::assume(!short.as_slice().is_empty() && short.as_slice().len() < long.as_slice().len());
+        kani::assume(
+            !short.as_slice().is_empty() && short.as_slice().len() < long.as_slice().len(),
+        );
         kani::cover(short.as_slice().len() > 100, "unequal nonempty lengths above 100");
         (short, long)
     }
@@ -1511,7 +1510,8 @@ mod verify {
     #[kani::should_panic]
     fn check_zip_next_back_panicking_drop() {
         let (short, long) = unsafe { short_side_inputs::<NonZero<u8>>(1) };
-        let source = SideEffectSliceIter::with_projection(long.as_slice(), |value| PanickingDrop(*value));
+        let source =
+            SideEffectSliceIter::with_projection(long.as_slice(), |value| PanickingDrop(*value));
         let mut zip = source.zip(short.as_slice().iter());
         mem::forget(DoubleEndedIterator::next_back(&mut zip));
         kani::assert(false, "expected PanickingDrop in the trim loop");

@@ -355,8 +355,14 @@ mod verify {
     macro_rules! check_buffer {
         ($read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal) => {
             check_buffer!(
-                $read, $write, $push, $drop, $ty, $n,
-                kani::any::<$ty>, <$ty as PartialEq>::eq
+                $read,
+                $write,
+                $push,
+                $drop,
+                $ty,
+                $n,
+                kani::any::<$ty>,
+                <$ty as PartialEq>::eq
             );
         };
         ($read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal, $element:expr, $equal:expr) => {
@@ -620,7 +626,10 @@ mod verify {
     fn check_map_windows_new_zst_overflow_panics() {
         const N: usize = usize::MAX / 2 + 1;
         let _ = MapWindows::<_, _, N>::new(crate::iter::empty::<()>(), |_: &[(); N]| {});
-        kani::assert(false, "MapWindows::new must reject a ZST window whose doubled size overflows");
+        kani::assert(
+            false,
+            "MapWindows::new must reject a ZST window whose doubled size overflows",
+        );
     }
 
     #[kani::proof]

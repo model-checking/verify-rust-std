@@ -90,7 +90,11 @@ where
         }
 
         let mut guard = Guard { array: &mut array, initialized: 0 };
-        #[cfg(kani)] let _kani_chunk_scope = super::verify_common::register_chunk_scope::<B, N>(&raw mut guard.initialized, (&raw mut *guard.array).cast());
+        #[cfg(kani)]
+        let _kani_chunk_scope = super::verify_common::register_chunk_scope::<B, N>(
+            &raw mut guard.initialized,
+            (&raw mut *guard.array).cast(),
+        );
 
         let result = self.iter.try_for_each(|element| {
             let idx = guard.initialized;

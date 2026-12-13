@@ -226,7 +226,8 @@ impl<'a, T> Iter<'a, T> {
                 self.end_or_len as usize == remaining
             } else {
                 // The token's remaining elements start at the original front cursor.
-                self.end_or_len == unsafe { crate::intrinsics::arith_offset(start, remaining as isize) }
+                self.end_or_len
+                    == unsafe { crate::intrinsics::arith_offset(start, remaining as isize) }
             }
     }
 

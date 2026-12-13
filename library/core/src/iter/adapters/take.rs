@@ -562,47 +562,19 @@ mod verify {
     }
 
     check_take!(check_take_spec_fold_unit, check_take_spec_for_each_unit, ());
-    check_take!(
-        check_take_spec_fold_aligned_zst,
-        check_take_spec_for_each_aligned_zst,
-        AlignedZst
-    );
+    check_take!(check_take_spec_fold_aligned_zst, check_take_spec_for_each_aligned_zst, AlignedZst);
     check_take!(check_take_spec_fold_u8, check_take_spec_for_each_u8, u8);
-    check_take!(
-        check_take_spec_fold_bool,
-        check_take_spec_for_each_bool,
-        bool
-    );
-    check_take!(
-        check_take_spec_fold_nonzero,
-        check_take_spec_for_each_nonzero,
-        NonZero<u8>
-    );
-    check_take!(
-        check_take_spec_fold_array3,
-        check_take_spec_for_each_array3,
-        [u8; 3]
-    );
-    check_take!(
-        check_take_spec_fold_padded,
-        check_take_spec_for_each_padded,
-        Padded
-    );
+    check_take!(check_take_spec_fold_bool, check_take_spec_for_each_bool, bool);
+    check_take!(check_take_spec_fold_nonzero, check_take_spec_for_each_nonzero, NonZero<u8>);
+    check_take!(check_take_spec_fold_array3, check_take_spec_for_each_array3, [u8; 3]);
+    check_take!(check_take_spec_fold_padded, check_take_spec_for_each_padded, Padded);
     check_take!(
         check_take_spec_fold_aligned_word,
         check_take_spec_for_each_aligned_word,
         AlignedWord
     );
-    check_take!(
-        check_take_spec_fold_large,
-        check_take_spec_for_each_large,
-        LargeElem
-    );
-    check_take!(
-        check_take_spec_fold_drop,
-        check_take_spec_for_each_drop,
-        TrackedDrop
-    );
+    check_take!(check_take_spec_fold_large, check_take_spec_for_each_large, LargeElem);
+    check_take!(check_take_spec_fold_drop, check_take_spec_for_each_drop, TrackedDrop);
 
     #[kani::proof]
     fn check_take_spec_fold_side_effect() {

@@ -42,7 +42,11 @@ where
     ) -> Result<[I::Item; N], array::IntoIter<I::Item, N>> {
         let mut array: [MaybeUninit<I::Item>; N] = [const { MaybeUninit::uninit() }; N];
         let mut initialized = 0;
-        #[cfg(kani)] let _kani_chunk_scope = super::verify_common::register_chunk_scope::<I::Item, N>(&raw mut initialized, (&raw mut array).cast());
+        #[cfg(kani)]
+        let _kani_chunk_scope = super::verify_common::register_chunk_scope::<I::Item, N>(
+            &raw mut initialized,
+            (&raw mut array).cast(),
+        );
 
         let result = self.iter.try_for_each(|element| {
             let idx = initialized;
@@ -327,7 +331,8 @@ mod verify {
     fn check_filter_next_chunk_ref() {
         let input = SymbolicSlice::any_distinct_u8();
         let model = ChunkModel::<&u8, 4>::new();
-        let iter = UnboundedChunkSliceIter::with_projection(input.as_slice(), &model, chunk_reference);
+        let iter =
+            UnboundedChunkSliceIter::with_projection(input.as_slice(), &model, chunk_reference);
         check_chunk(iter, &model);
     }
 

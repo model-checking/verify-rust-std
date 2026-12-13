@@ -506,22 +506,17 @@ mod verify {
             kani::cover(len >= N && len % N == 0, "one or more complete chunks");
             kani::cover(len < N && (N == 1 || len > 0), "input shorter than one chunk");
             kani::cover(len > 100 && (N == 1 || len % N != 0), "long input with its remainder");
-            let count = Iterator::fold(
-                ArrayChunks::<_, N>::new(source),
-                FoldCount(0),
-                |count, chunk| {
+            let count =
+                Iterator::fold(ArrayChunks::<_, N>::new(source), FoldCount(0), |count, chunk| {
                     assert!(count.0 < len / N);
                     check(count.0 * N, chunk);
                     FoldCount(count.0 + 1)
-                },
-            );
+                });
             assert_eq!(count.0, len / N);
         }
 
-        fn verify_refs<'a, T: 'a, I, const N: usize>(
-            source: I,
-            input: &'a [T],
-        ) where
+        fn verify_refs<'a, T: 'a, I, const N: usize>(source: I, input: &'a [T])
+        where
             I: Iterator<Item = &'a T> + TrustedRandomAccessNoCoerce,
         {
             verify_fold::<_, N>(source, input.len(), |start, chunk| {
