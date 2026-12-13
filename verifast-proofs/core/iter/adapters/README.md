@@ -11,7 +11,7 @@
   - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,aliasing.rsspec,rust_belt/*,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec` (574 lines)
   - **Zero custom `refinement-checker` inliners or ignored clauses:** `02-refinement-checker-upstream-fixes.patch` (+53/-7 lines) includes only upstream fixes (`#1062`, `#1076`, `#1083`, `#1087`), strict `TypeOutlives` checking, tuple reflexivity in `values_equal`, and a 1-line soundness hardening in `main.ml` so modified closures inside `#![feature(specialization)]` impls are always refinement-checked
   - **Byte-identical `original/iter/adapters/*.rs` copies** (all 13 files, `diff` = 0 against `library/core/src/iter/adapters/`), checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
-  - **30/30 automated negative soundness and anti-tampering mutants** in [`../adapters-negative/`](../adapters-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
+  - **31/31 automated negative soundness and anti-tampering mutants** in [`../adapters-negative/`](../adapters-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
   - **Zero regressions** on `verifast-proofs/alloc/raw_vec/mod.rs` (1,690 statements + dual `refinement-checker`), `verifast-proofs/alloc/collections/linked_list.rs` (1,543 statements + `refinement-checker`), and `tests/rust/purely_unsafe/arrays.rs` (112 statements)
 
 ---
@@ -70,7 +70,7 @@ All 8 live unsafe random-access contracts enforce the strictly linear `TrustedRa
 
 ---
 
-## 3. Negative Soundness and Anti-Tampering Test Suite (30 / 30 Rejected)
+## 3. Negative Soundness and Anti-Tampering Test Suite (31 / 31 Rejected)
 
 Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../adapters-negative/verify.sh`:
 
@@ -100,6 +100,7 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../adapters
 | `M22_len_is_function_of_iter_value` | VeriFast | `ArrayChunks` assumes `len()` equals `iter_size_hint` of the value | Rejected (`len` result unconstrained) |
 | `M23_spec_fold_needs_trusted_len_bound` | VeriFast | `Zip::spec_fold` precondition drops `[_]trusted_len::<A>()` | Rejected (`zip_hint_tl` needs both witnesses) |
 | `M24_spec_fold_count_off_by_one` | VeriFast | `Zip::spec_fold` loop invariant lets the tokens cover one iteration fewer than remain | Rejected (`next_counted` needs `1 <= n`) |
+| `M25_take_spec_fold_needs_tra_bound` | VeriFast | `Take::spec_fold` (`I: TrustedRandomAccess`) without the `[_]trusted_random_access::<I>()` precondition | Rejected (`open_tra_own` needs the bound) |
 | `R01_step_by_body_tamper` | `refinement-checker` | Tamper `StepBy::original_step` to add `2` instead of `1` | Rejected (MIR mismatch) |
 | `R02_closure_body_tamper` | `refinement-checker` | Tamper `ArrayChunks::SpecFold::fold::{closure#0}` `i + local` to `i` | Rejected (MIR mismatch) |
 | `R03_drop_impl_tamper` | `refinement-checker` | Tamper `Buffer::drop` `cast_slice(N)` to `cast_slice(0)` | Rejected (const mismatch) |

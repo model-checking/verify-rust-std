@@ -819,7 +819,7 @@ pub mod iter {
     }
 
     lem open_tra_own<I>(t: thread_id_t, it: I)
-        req <I>.own(t, it);
+        req [_]std::iter::trusted_random_access::<I>() &*& <I>.own(t, it);
         ens std::iter::tra_active::<I>(t, it, ?id, tra_size(it))
             &*& 0 <= tra_size(it) &*& tra_size(it) <= usize::MAX
             &*& tra_slots::<I>(t, id, 0, tra_size(it));

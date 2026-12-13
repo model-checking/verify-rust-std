@@ -439,7 +439,7 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
     where
         Self: Sized,
         F: FnMut(B, Self::Item) -> B,
-    //@ req thread_token(?t) &*& <iter::adapters::take::Take<I>>.own(t, self) &*& <B>.own(t, init) &*& <F>.own(t, f);
+    //@ req thread_token(?t) &*& <iter::adapters::take::Take<I>>.own(t, self) &*& [_]std::iter::trusted_random_access::<I>() &*& <B>.own(t, init) &*& <F>.own(t, f);
     //@ ens thread_token(t) &*& <B>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {
@@ -488,7 +488,7 @@ impl<I: Iterator + TrustedRandomAccess> SpecTake for Take<I> {
 
     #[inline]
     fn spec_for_each<F: FnMut(Self::Item)>(mut self, mut f: F)
-    //@ req thread_token(?t) &*& <iter::adapters::take::Take<I>>.own(t, self) &*& <F>.own(t, f);
+    //@ req thread_token(?t) &*& <iter::adapters::take::Take<I>>.own(t, self) &*& [_]std::iter::trusted_random_access::<I>() &*& <F>.own(t, f);
     //@ ens thread_token(t);
     //@ on_unwind_ens thread_token(t);
     {

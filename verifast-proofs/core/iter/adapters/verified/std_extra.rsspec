@@ -216,8 +216,14 @@ mod iter {
     // cannot be invoked (enforcing TRA Rules 1-5 in `zip.rs:864-885`).
     pred tra_active<I>(t: thread_id_t, it: I, id: usize, sz: usize);
 
+    // `I: TrustedRandomAccessNoCoerce` (`library/core/src/iter/adapters/zip.rs`; implied by
+    // `I: TrustedRandomAccess`). Like `trusted_len`: VeriFast turns only `Send` and `Sync` bounds into
+    // ghost facts, so a function whose impl has the bound states it in its precondition. This predicate
+    // has no body and no lemma produces it, so `open_tra_own` applies only to iterators with the bound.
+    pred trusted_random_access<I>();
+
     lem open_tra_own<I>(t: thread_id_t, it: I);
-        req <I>.own(t, it);
+        req [_]trusted_random_access::<I>() &*& <I>.own(t, it);
         ens tra_active::<I>(t, it, ?id, tra_size(it))
             &*& 0 <= tra_size(it) &*& tra_size(it) <= usize::MAX
             &*& tra_slots::<I>(t, id, 0, tra_size(it));

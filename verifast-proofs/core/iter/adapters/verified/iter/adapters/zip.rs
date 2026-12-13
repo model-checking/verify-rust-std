@@ -155,8 +155,11 @@ fix zip_hint_hi<A, B>(a: A, b: B, index: usize, len: usize, is_tra: bool) -> std
     }
 }
 
+// `zip_hint_val` describes only the `TrustedRandomAccessNoCoerce` bodies, so it needs the bound for
+// `A` and `B` (`trusted_random_access`, see `open_tra_own`).
 pred zip_state_with_hint_<A, B>(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>, is_tra: bool, h: (usize, std::option::Option<usize>)) =
     Zip_state::<A, B>(t, s.a, s.b, s.index, s.len, is_tra) &*&
+    [_]std::iter::trusted_random_access::<A>() &*& [_]std::iter::trusted_random_access::<B>() &*&
     h.0 == zip_hint_lo(s.a, s.b, s.index, s.len, is_tra) &*&
     h.1 == zip_hint_hi(s.a, s.b, s.index, s.len, is_tra);
 
@@ -512,7 +515,7 @@ where
     fn fold<Acc, F>(mut self, init: Acc, mut f: F) -> Acc
     where
         F: FnMut(Acc, Self::Item) -> Acc,
-    //@ req thread_token(?t) &*& <iter::adapters::zip::Zip<A, B>>.own(t, self) &*& <Acc>.own(t, init) &*& <F>.own(t, f);
+    //@ req thread_token(?t) &*& <iter::adapters::zip::Zip<A, B>>.own(t, self) &*& [_]std::iter::trusted_random_access::<A>() &*& [_]std::iter::trusted_random_access::<B>() &*& <Acc>.own(t, init) &*& <F>.own(t, f);
     //@ ens thread_token(t) &*& <Acc>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {
@@ -601,7 +604,7 @@ where
     B: TrustedRandomAccess + Iterator,
 {
     fn new(a: A, b: B) -> Self
-    //@ req thread_token(?t) &*& <A>.own(t, a) &*& <B>.own(t, b);
+    //@ req thread_token(?t) &*& <A>.own(t, a) &*& <B>.own(t, b) &*& [_]std::iter::trusted_random_access::<A>() &*& [_]std::iter::trusted_random_access::<B>();
     //@ ens thread_token(t) &*& <iter::adapters::zip::Zip<A, B>>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {

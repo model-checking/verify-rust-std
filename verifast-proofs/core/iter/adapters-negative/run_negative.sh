@@ -80,7 +80,7 @@ PY
   fi
 }
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (24 mutants across all 13 adapters) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (25 mutants across all 13 adapters) ==="
 
 run_mutant "M01_cloned_get_unchecked_oob" "verifast" "verified/iter/adapters/cloned.rs" '
 old = "let r = unsafe { try_get_unchecked(&mut self.it, idx) };"
@@ -259,6 +259,13 @@ src = src.replace(old, new, 1)
 '
 
 echo ""
+run_mutant "M25_take_spec_fold_needs_tra_bound" "verifast" "verified/iter/adapters/take.rs" '
+old = "<iter::adapters::take::Take<I>>.own(t, self) &*& [_]std::iter::trusted_random_access::<I>() &*& <B>.own(t, init)"
+new = "<iter::adapters::take::Take<I>>.own(t, self) &*& <B>.own(t, init)"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
 echo "=== LAYER 2: refinement-checker Anti-Tampering Mutants (6 mutants) ==="
 
 run_mutant "R01_step_by_body_tamper" "refinement-checker" "verified/iter/adapters/step_by.rs" '

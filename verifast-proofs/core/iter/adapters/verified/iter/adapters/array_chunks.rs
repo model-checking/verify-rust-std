@@ -333,7 +333,7 @@ where
     where
         Self: Sized,
         F: FnMut(B, Self::Item) -> B,
-    //@ req thread_token(?t) &*& <iter::adapters::array_chunks::ArrayChunks<I, N>>.own(t, self) &*& <B>.own(t, init) &*& <F>.own(t, f);
+    //@ req thread_token(?t) &*& <iter::adapters::array_chunks::ArrayChunks<I, N>>.own(t, self) &*& [_]std::iter::trusted_random_access::<I>() &*& <B>.own(t, init) &*& <F>.own(t, f);
     //@ ens thread_token(t) &*& <B>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {
