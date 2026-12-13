@@ -65,11 +65,15 @@ All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f1687
 
 ---
 
+### 3.5 `03-slice-metadata-bounds.patch` (19 diff lines): Range of the Length of a Real Slice Pointer
+- `src/verifast1.ml`, `assume_bounds`: VeriFast already assumes `min <= v <= max` for every non-ghost value `v` of an integer type (parameters, call results, values loaded from memory) and `pointer_within_limits(v)` for every non-ghost pointer. The patch adds, for a non-ghost value `v` of type `*[T]`, `&[T]`, `*str` or `&str`, `0 <= ptr_len(v) <= usize::MAX`: such a value is a real fat pointer and its length metadata is a `usize`. Ghost values (lemma parameters, `let` in ghost code) get no such assumption, so a ghost-made slice pointer with an out-of-range length stays possible and cannot be used to derive the facts for a real one.
+- Needed because the translator turns `slice.len()` into the ghost term `ptr_len(slice)` without range facts, so `slice.len() - rem` in the four exact-chunk constructors could not be proved free of overflow. Before this patch the proof took the range (and more) from a trusted lemma on `<[T]>.share`, which was inconsistent (Section 6, caveat 6).
+
 ## 4. 1-to-1 Audit of `verified/std_extra.rsspec` (External Core/Std Specs and Bodyless Lemmas)
 
-All external contracts and RustBelt axioms missing from stock VeriFast `26.10` `bin/rust/std/lib.rsspec` are isolated in `verified/std_extra.rsspec` (343 lines).
+All external contracts and RustBelt axioms missing from stock VeriFast `26.10` `bin/rust/std/lib.rsspec` are isolated in `verified/std_extra.rsspec` (346 lines).
 
-### 4.1 Bodyless Lemmas (20 `lem` + 5 Defining `lem_auto` Equations; 0 in `verified/lib.rs` or `verified/slice/`)
+### 4.1 Bodyless Lemmas (19 `lem` + 5 Defining `lem_auto` Equations + 1 Uninterpreted `fix`; 0 in `verified/lib.rs` or `verified/slice/`)
 
 | Lemma(s) | Category | Soundness Justification |
 |---|---|---|
@@ -80,7 +84,7 @@ All external contracts and RustBelt axioms missing from stock VeriFast `26.10` `
 | `share_sub`, `is_subtype_of_layout` (2) | RustBelt subtyping covariance | Complements stock `general.rsspec:346` `own_mono` (`verifast#610`). In Rust, subtyping varies only lifetimes, preserving `size_of`, `align_of`, and `.share` covariance. |
 | `is_Send_slice_ref`, `is_Send_slice_mut_ref`, `is_Sync_slice_ref` (3) | Standard `core::marker` trait laws | Direct statements of Rust's `impl<T: ?Sized + Sync> Send for &[T]`, `impl<T: ?Sized + Send> Send for &mut [T]`, and `impl<T: ?Sized + Sync> Sync for &[T]` from `library/core/src/marker.rs` (missing for `?Sized` `[T]` in stock `general.rsspec`). |
 | `close_slice_ref_own`, `close_slice_ref_mut_own` (2) | `?Sized` slice reference ownership | Direct `[T]` specializations of stock `general.rsspec:190-196` `close_ref_own`/`close_ref_mut_own` (which require `T: Sized`). |
-| `slice_share_inv`, `slice_mut_ref_inv` (2) | Rust slice reference validity invariant (`verifast#1050`) | Every valid Rust `&'a [T]` / `&'a mut [T]` reference has non-null, `align_of::<T>()`-aligned data pointer, `len * size_of::<T>() <= isize::MAX`, and `pointer_within_limits` at both ends. |
+| `slice_ref_valid_inv` (1) and the uninterpreted `fix std::ptr::ref_valid<T>(p: *T) -> bool` | Rust reference validity invariant (`verifast#1050`) | Every real Rust `&'a [T]` / `&'a mut [T]` has a non-null, `align_of::<T>()`-aligned data pointer, `len * size_of::<T>() <= isize::MAX`, and `pointer_within_limits` at both ends; `slice_ref_valid_inv` states exactly that for a pointer `l` with `ref_valid::<[T]>(l)`. `ref_valid` has no definition, so ghost code cannot establish it: it is ensured only by specs of real (non-ghost) calls: `NonNull::from_ref` / `NonNull::from_mut` for their argument, and `[T]::split_at_unchecked` / `split_at_mut_unchecked` for the two references they return (Section 6, caveat 6). No spec requires it. An earlier version derived the same facts from `[_](<[T]>.share('a, t, l))`; stock `prelude_core.rsspec` lets ghost code close that chunk for any empty slice pointer (`array_share(.., 0) = true`), so that lemma made `false` derivable. |
 | `pointer_metadata_as_usize_slice`, `slice_index_range_{Range,RangeFrom,RangeTo}`, `upcast_usize_refl` (5 `lem_auto`) | Defining equations | Definitional reduction rules for slice length metadata, `Range`/`RangeFrom`/`RangeTo` index extraction, and `upcast::<usize, usize>(x) == x`. |
 
 ### 4.2 External Core/Std Function Contracts (`verified/std_extra.rsspec`)
@@ -91,8 +95,8 @@ All function specifications in `verified/std_extra.rsspec` directly mirror the d
 - `option::Option::map_or`
 - `ptr::{without_provenance, transmute_ptr_to_nonnull, nonnull_eq}`
 - `*mut [T]::{split_at_mut, split_at_mut_unchecked, get_unchecked_mut}`
-- `NonNull::{add, sub, offset_from_unsigned, from_ref, from_mut}`
-- `slice::from_raw_parts`, `[T]::{split_at_unchecked, split_at_mut_unchecked, split_at_mut_checked, first_chunk, last_chunk, get_unchecked, Index::index}`
+- `NonNull::{add, sub, offset_from_unsigned, from_ref, from_mut}` (`from_ref` / `from_mut` also ensure `ref_valid::<T>(r)`: the argument is a real reference)
+- `slice::from_raw_parts`, `[T]::{split_at_unchecked, split_at_mut_unchecked, split_at_mut_checked, first_chunk, last_chunk, get_unchecked, Index::index}` (`split_at_unchecked` / `split_at_mut_unchecked` also ensure `ref_valid::<[T]>` for both results: they are real references)
 
 ---
 
@@ -113,3 +117,4 @@ All function specifications in `verified/std_extra.rsspec` directly mirror the d
 3. **`ArrayChunks` / `ArrayChunksMut`:** Not present in this repository's `library/core/src/slice/iter.rs` snapshot (removed upstream); `ArrayWindows` is present and fully verified.
 4. **Private `IterMut::make_slice`:** Annotated `unsafe fn` in `verified/slice/iter/macros.rs` (permitted for private functions by upstream `refinement-checker`) because returning `&'a [T]` from `&self` is only sound via its private callers (`pub fn IterMut::as_slice(&self) -> &[T]`, which is verified safe).
 5. **External crate harness (`original/lib.rs` / `verified/lib.rs`):** Because `core::slice::iter` is compiled standalone against `libcore_noiter.rlib`, minimal crate-root trait/helper declarations live in `original/lib.rs` and `verified/lib.rs` (checked equal by `refinement-checker`).
+6. **Slice reference validity (`verifast#1050`):** VeriFast 26.10's `<[T]>.share` / `<[T]>.full_borrow_content` do not carry the validity invariant of a `&[T]` / `&mut [T]` (non-null, aligned, `len * size_of::<T>() <= isize::MAX`, within the address space). `Iter::new` and `IterMut::new` keep their generated-equivalent specs and obtain the facts from the real call `NonNull::from_ref` / `NonNull::from_mut` (`ref_valid`, Section 4.1). `ChunksExact::new`, `ChunksExactMut::new`, `RChunksExact::new` and `RChunksExactMut::new` also keep their generated-equivalent specs: they get `0 <= slice.len() <= usize::MAX` from `03-slice-metadata-bounds.patch` (Section 3.5; `slice` is a parameter, so a non-ghost value), the facts `split_at_mut_unchecked` requires from the proven lemma `slice_fbc_len_facts` (stock `array_inv` behind the full borrow), and the validity facts of the two halves from the `ref_valid` that `split_at_unchecked` / `split_at_mut_unchecked` ensure. For this, the precondition of `[T]::split_at_unchecked` is now its documented safety condition `mid <= self.len()` only. `Split` keeps the facts in its `own` / `share` predicates (`shared_slice_valid`), like `Chunks`, `Windows` and the other slice iterators.

@@ -11,7 +11,7 @@
   - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec`
   - **Zero custom `refinement-checker` inliners:** all 5 `Option::map_or` sites and all 4 `ExactSizeIterator::len` sites are verified verbatim
   - **Byte-identical `original/` copies** of `library/core/src/slice/iter.rs` and `library/core/src/slice/iter/macros.rs`, checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
-  - **23/23 automated negative soundness and anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
+  - **27/27 automated negative soundness and anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
   - **Zero regressions** on all existing `verifast-proofs/alloc/` proofs (`linked_list.rs`, `linked_list.rs-negative`, `raw_vec/mod.rs`)
 
 ---
@@ -76,7 +76,7 @@ Accordingly, in `verified/slice/iter/macros.rs` and `verified/slice/iter.rs`:
 
 ---
 
-## 3. Negative Soundness and Anti-Tampering Test Suite (23 / 23 Rejected)
+## 3. Negative Soundness and Anti-Tampering Test Suite (27 / 27 Rejected)
 
 Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../iter.rs-negative/verify.sh`:
 
@@ -99,6 +99,10 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../iter.rs-
 | `M15_iter_mut_as_slice_lifetime_escape` | VeriFast | `IterMut::as_slice` returns `&'a [T]` instead of `&[T]` | Rejected (missing `'a` share) |
 | `M16_chunks_mut_size_hint_wrong_len` | VeriFast | `ChunksMut::size_hint` returns `(1, Some(1))` on empty slice | Rejected (`size_hint_post` check) |
 | `M17_generic_splitn_closure_null_deref_ub` | VeriFast | Inject null-pointer dereference UB inside `GenericSplitN::size_hint`'s closure | Rejected (null deref) |
+| `M18_forged_empty_slice_validity` | VeriFast | Ghost lemma closes `<[T]>.share` for an empty slice at address 0 and asks for its validity facts (`ens false`) | Rejected (no `ref_valid` for a ghost-made pointer) |
+| `M19_chunks_exact_new_validity_of_input_slice` | VeriFast | `ChunksExact::new` asks for the validity facts of its input slice, which no real call has returned | Rejected (cannot prove `ref_valid`) |
+| `M20_iter_new_validity_before_from_ref` | VeriFast | `Iter::new` asks for the validity facts before the `NonNull::from_ref` call | Rejected (cannot prove `ref_valid`) |
+| `M21_ghost_slice_len_bound` | VeriFast | Ghost lemma claims `l.len() <= usize::MAX` for a slice pointer parameter of a lemma | Rejected (`03-slice-metadata-bounds.patch` bounds only non-ghost values) |
 | `R01_macro_iter_body_tamper` | `refinement-checker` | Tamper `Iter::count` inside `iterator!` macro to return `0` | Rejected (MIR mismatch) |
 | `R02_macro_fwd_body_tamper` | `refinement-checker` | Tamper `SplitNMut::next` inside `forward_iterator!` to return `None` | Rejected (MIR mismatch) |
 | `R03_macro_trait_impl_tamper` | `refinement-checker` | Add `T: Copy` bound to `TrustedLen` inside `iterator!` | Rejected (clause count mismatch) |

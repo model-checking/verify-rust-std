@@ -70,6 +70,47 @@ pred shared_slice_valid<'a, T>(t: thread_id_t, s: *const [T]) =
     slice_ptr_valid::<T>(strip_pointer_metadata(s as pointer) as *T, s.len()) &*&
     (s as *T) == (strip_pointer_metadata(s as pointer) as *T);
 
+// Proven (not trusted): the facts of the stock `array_inv` for the elements behind a full borrow of a
+// slice, which `split_at_mut_unchecked` requires.
+lem slice_fbc_len_facts<T>(k: lifetime_t, t: thread_id_t, s: *[T])
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& full_borrow(k, <[T]>.full_borrow_content(t, s));
+    ens [q]lifetime_token(k) &*& full_borrow(k, <[T]>.full_borrow_content(t, s)) &*& 0 <= s.len() &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
+{
+    open_full_borrow(q, k, <[T]>.full_borrow_content(t, s));
+    open slice_full_borrow_content::<T>(t, s)();
+    close slice_full_borrow_content::<T>(t, s)();
+    close_full_borrow(<[T]>.full_borrow_content(t, s));
+}
+
+lem shared_slice_valid_facts<'a, T>(t: thread_id_t, s: *const [T])
+    req [?f]shared_slice_valid::<'a, T>(t, s);
+    ens [f]shared_slice_valid::<'a, T>(t, s) &*& [_](<[T]>.share('a, t, s)) &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*& (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        ((strip_pointer_metadata(s as pointer) as *T) as usize) % std::mem::align_of::<T>() == 0 &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true &*&
+        (s as *T) == (strip_pointer_metadata(s as pointer) as *T);
+{
+    open [f]shared_slice_valid::<'a, T>(t, s);
+    open [f]slice_ptr_valid::<T>(strip_pointer_metadata(s as pointer) as *T, s.len());
+    close [f]slice_ptr_valid::<T>(strip_pointer_metadata(s as pointer) as *T, s.len());
+    close [f]shared_slice_valid::<'a, T>(t, s);
+}
+
+lem shared_slice_valid_dup<'a, T>(t: thread_id_t, s: *const [T])
+    req [?f]shared_slice_valid::<'a, T>(t, s);
+    ens [f]shared_slice_valid::<'a, T>(t, s) &*& shared_slice_valid::<'a, T>(t, s);
+{
+    shared_slice_valid_facts::<'a, T>(t, s);
+    close slice_ptr_valid::<T>(strip_pointer_metadata(s as pointer) as *T, s.len());
+    close shared_slice_valid::<'a, T>(t, s);
+}
+
 lem ptr_range_split_limits<T>(ptr: *T, len: usize, mid: usize)
     req 0 <= mid &*& mid <= len &*& len * std::mem::size_of::<T>() <= isize::MAX &*&
         pointer_within_limits(ptr) == true &*& pointer_within_limits(ptr + len) == true;
@@ -989,10 +1030,10 @@ impl<'a, T> Iter<'a, T> {
     @*/
     {
         //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
-        //@ std::slice::slice_share_inv::<'a, T>(t, slice);
         //@ open slice_share::<T>()('a, t, slice);
         let len = slice.len();
         let ptr: NonNull<T> = NonNull::from_ref(slice).cast();
+        //@ std::slice::slice_ref_valid_inv::<T>(slice);
         // SAFETY: Similar to `IterMut::new`.
         unsafe {
             let end_or_len = if T::IS_ZST {
@@ -1367,12 +1408,12 @@ impl<'a, T> IterMut<'a, T> {
     {
         //@ assert lifetime_token(?flft);
         //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
-        //@ std::slice::slice_mut_ref_inv::<'a, T>(t, slice);
         //@ let q = lifetime_token_trade(flft, 1, 'a);
         //@ slice_fb_to_array_fbc::<T>('a, t, slice);
         //@ lifetime_token_trade_back(q, 'a);
         let len = slice.len();
         let ptr: NonNull<T> = NonNull::from_mut(slice).cast();
+        //@ std::slice::slice_ref_valid_inv::<T>(slice);
         // SAFETY: There are several things here:
         //
         // `ptr` has been obtained by `slice.as_ptr()` where `slice` is a valid
@@ -1697,13 +1738,14 @@ where
 
 /*@
 pred<'a, T, P> <slice::iter::Split<'a, T, P>>.own(t, s) =
-    [_](<[T]>.share('a, t, s.v)) &*& <P>.own(t, s.`pred`);
+    shared_slice_valid::<'a, T>(t, s.v) &*& <P>.own(t, s.`pred`);
 
 lem slice::iter::Split_drop<'a, T, P>()
     req slice::iter::Split_own::<'a, T, P>(?t, ?s);
     ens <P>.own(t, s.`pred`);
 {
     open slice::iter::Split_own::<'a, T, P>(t, s);
+    leak shared_slice_valid::<'a, T>(t, s.v);
 }
 
 lem slice::iter::Split_own_mono<'a0, 'a1, T0, T1, P0, P1>()
@@ -1714,13 +1756,7 @@ lem slice::iter::Split_own_mono<'a0, 'a1, T0, T1, P0, P1>()
         slice::iter::Split_own::<'a1, T1, P1>(t, slice::iter::Split::<'a1, T1, P1> { v: v.v as *[T1], `pred`: upcast(v.`pred`), finished: upcast(v.finished) });
 {
     open slice::iter::Split_own::<'a0, T0, P0>(t, v);
-    std::slice::slice_share_inv::<'a0, T0>(t, v.v);
-    let base = strip_pointer_metadata(v.v as pointer) as *T0;
-    open slice_share::<T0>()('a0, t, v.v);
-    std::slice::is_subtype_of_layout::<T0, T1>();
-    array_share_mono_sub::<T0, T1>('a0, 'a1, t, base, v.v.len());
-    close slice_share::<T1>()('a1, t, v.v as *[T1]);
-    leak slice_share::<T1>()('a1, t, v.v as *[T1]);
+    shared_slice_valid_mono::<'a0, 'a1, T0, T1>(t, v.v);
     own_mono::<P0, P1>(t, v.`pred`);
     close slice::iter::Split_own::<'a1, T1, P1>(t, slice::iter::Split::<'a1, T1, P1> { v: v.v as *[T1], `pred`: upcast(v.`pred`), finished: upcast(v.finished) });
 }
@@ -1731,12 +1767,7 @@ lem slice::iter::Split_send<'a, T, P>(t1: thread_id_t)
 {
     open slice::iter::Split_own::<'a, T, P>(t0, v);
     std::slice::is_Send_slice_ref::<'a, T>();
-    std::slice::slice_share_inv::<'a, T>(t0, v.v);
-    let base = strip_pointer_metadata(v.v as pointer) as *T;
-    open slice_share::<T>()('a, t0, v.v);
-    array_share_sync::<T>('a, t0, t1, base, v.v.len());
-    close slice_share::<T>()('a, t1, v.v);
-    leak slice_share::<T>()('a, t1, v.v);
+    shared_slice_valid_sync::<'a, T>(t0, t1, v.v);
     Send::send::<P>(t0, t1, v.`pred`);
     close slice::iter::Split_own::<'a, T, P>(t1, v);
 }
@@ -1750,7 +1781,7 @@ pred_ctor Split_vf_init<'a, T, P>(p: *slice::iter::Split<'a, T, P>)(;) =
 pred<'a, T, P> <slice::iter::Split<'a, T, P>>.share(k, t, l) =
     [_]exists::<*const [T]>(?v) &*& [_]exists::<bool>(?fin) &*&
     [_]frac_borrow(k, Split_vf_shared::<'a, T, P>(l, v, fin)) &*&
-    [_](<[T]>.share('a, t, v)) &*&
+    [_]shared_slice_valid::<'a, T>(t, v) &*&
     [_](<P>.share(k, t, &(*l).`pred`)) &*&
     pointer_within_limits(&(*l).`pred`) == true;
 
@@ -1767,7 +1798,7 @@ lem slice::iter::Split_share_mono<'a, T, P>(k: lifetime_t, k1: lifetime_t, t: th
 }
 
 pred_ctor Split_vf_restore<'a, T>(t: thread_id_t, v: *const [T])() =
-    [_](<[T]>.share('a, t, v));
+    [_]shared_slice_valid::<'a, T>(t, v);
 
 lem slice::iter::Split_share_full<'a, T, P>(k: lifetime_t, t: thread_id_t, l: *slice::iter::Split<'a, T, P>)
     req type_interp::<T>() &*& type_interp::<P>() &*& atomic_mask(MaskTop) &*& full_borrow(k, slice::iter::Split_full_borrow_content::<'a, T, P>(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
@@ -1776,6 +1807,7 @@ lem slice::iter::Split_share_full<'a, T, P>(k: lifetime_t, t: thread_id_t, l: *s
     open_full_borrow_strong_m_(k, slice::iter::Split_full_borrow_content::<'a, T, P>(t, l));
     open slice::iter::Split_full_borrow_content::<'a, T, P>(t, l)();
     open slice::iter::Split_own::<'a, T, P>(t, ?s);
+    leak shared_slice_valid::<'a, T>(t, s.v);
     open_points_to(l);
     points_to_limits(&(*l).`pred`);
     close Split_vf_shared::<'a, T, P>(l, s.v, s.finished)();
@@ -1788,6 +1820,7 @@ lem slice::iter::Split_share_full<'a, T, P>(k: lifetime_t, t: thread_id_t, l: *s
         open_full_borrow_content::<P>(t, &(*l).`pred`);
         close_points_to(l);
         assert *l |-> ?s1;
+        shared_slice_valid_dup::<'a, T>(t, s.v);
         close slice::iter::Split_own::<'a, T, P>(t, s1);
         close slice::iter::Split_full_borrow_content::<'a, T, P>(t, l)();
     } {
@@ -1812,12 +1845,15 @@ lem slice::iter::Split_sync<'a, T, P>(t1: thread_id_t)
     open slice::iter::Split_share::<'a, T, P>()(k, t0, l);
     assert [_]exists::<*const [T]>(?v) &*& [_]exists::<bool>(?fin);
     std::slice::is_Sync_slice_ref::<'a, T>();
-    std::slice::slice_share_inv::<'a, T>(t0, v);
+    shared_slice_valid_facts::<'a, T>(t0, v);
     let base = strip_pointer_metadata(v as pointer) as *T;
     open slice_share::<T>()('a, t0, v);
     array_share_sync::<T>('a, t0, t1, base, v.len());
     close slice_share::<T>()('a, t1, v);
     leak slice_share::<T>()('a, t1, v);
+    close slice_ptr_valid::<T>(base, v.len());
+    close shared_slice_valid::<'a, T>(t1, v);
+    leak shared_slice_valid::<'a, T>(t1, v);
     Sync::sync::<P>(k, t0, t1, &(*l).`pred`);
     close slice::iter::Split_share::<'a, T, P>()(k, t1, l);
     leak slice::iter::Split_share::<'a, T, P>()(k, t1, l);
@@ -1905,9 +1941,9 @@ where
 
     #[inline]
     fn next(&mut self) -> Option<&'a [T]>
-    //@ req thread_token(?t) &*& (*self).v |-> ?v0 &*& (*self).finished |-> ?fin0 &*& [_](<[T]>.share('a, t, v0)) &*& full_borrow(?k, <P>.full_borrow_content(t, &(*self).`pred`)) &*& [?q]lifetime_token(k) &*& pointer_within_limits(&(*self).`pred`) == true;
-    //@ ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& [_](<[T]>.share('a, t, v1)) &*& [q]lifetime_token(k) &*& <std::option::Option<&'a [T]>>.own(t, result);
-    //@ on_unwind_ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& [_](<[T]>.share('a, t, v1)) &*& [q]lifetime_token(k);
+    //@ req thread_token(?t) &*& (*self).v |-> ?v0 &*& (*self).finished |-> ?fin0 &*& shared_slice_valid::<'a, T>(t, v0) &*& full_borrow(?k, <P>.full_borrow_content(t, &(*self).`pred`)) &*& [?q]lifetime_token(k) &*& pointer_within_limits(&(*self).`pred`) == true;
+    //@ ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& shared_slice_valid::<'a, T>(t, v1) &*& [q]lifetime_token(k) &*& <std::option::Option<&'a [T]>>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& shared_slice_valid::<'a, T>(t, v1) &*& [q]lifetime_token(k);
     /*@
     safety_proof {
         open slice::iter::Split_own::<'a, T, P>(_t, ?self0);
@@ -1932,7 +1968,7 @@ where
             return None;
         }
 
-        //@ std::slice::slice_share_inv::<'a, T>(t, v0);
+        //@ shared_slice_valid_facts::<'a, T>(t, v0);
         //@ let_lft 'k = k;
         //@ close_ref_mut_own::<'k, P>(t, &(*self).`pred`);
         //@ std::verifast::close_tuple_1_own::<&'k mut P>(t, std_tuple_1_::<&'k mut P> { 0: &(*self).`pred` });
@@ -1978,6 +2014,10 @@ where
                     unsafe { (self.v.get_unchecked(..idx), self.v.get_unchecked(idx + 1..)) };
                 let ret = Some(left);
                 self.v = right;
+                //@ open shared_slice_valid::<'a, T>(t, v0);
+                //@ ptr_subrange_valid::<T>(strip_pointer_metadata(v0 as pointer) as *T, v0.len(), idx + 1, v0.len() - (idx + 1));
+                //@ open slice_ptr_valid::<T>(strip_pointer_metadata(v0 as pointer) as *T, v0.len());
+                //@ close shared_slice_valid::<'a, T>(t, right);
                 //@ std::slice::close_slice_ref_own::<'a, T>(t, left);
                 //@ close <std::option::Option<&'a [T]>>.own(t, ret);
                 ret
@@ -2004,9 +2044,9 @@ where
 {
     #[inline]
     fn next_back(&mut self) -> Option<&'a [T]>
-    //@ req thread_token(?t) &*& (*self).v |-> ?v0 &*& (*self).finished |-> ?fin0 &*& [_](<[T]>.share('a, t, v0)) &*& full_borrow(?k, <P>.full_borrow_content(t, &(*self).`pred`)) &*& [?q]lifetime_token(k) &*& pointer_within_limits(&(*self).`pred`) == true;
-    //@ ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& [_](<[T]>.share('a, t, v1)) &*& [q]lifetime_token(k) &*& <std::option::Option<&'a [T]>>.own(t, result);
-    //@ on_unwind_ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& [_](<[T]>.share('a, t, v1)) &*& [q]lifetime_token(k);
+    //@ req thread_token(?t) &*& (*self).v |-> ?v0 &*& (*self).finished |-> ?fin0 &*& shared_slice_valid::<'a, T>(t, v0) &*& full_borrow(?k, <P>.full_borrow_content(t, &(*self).`pred`)) &*& [?q]lifetime_token(k) &*& pointer_within_limits(&(*self).`pred`) == true;
+    //@ ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& shared_slice_valid::<'a, T>(t, v1) &*& [q]lifetime_token(k) &*& <std::option::Option<&'a [T]>>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& (*self).v |-> ?v1 &*& (*self).finished |-> ?fin1 &*& shared_slice_valid::<'a, T>(t, v1) &*& [q]lifetime_token(k);
     /*@
     safety_proof {
         open slice::iter::Split_own::<'a, T, P>(_t, ?self0);
@@ -2031,7 +2071,7 @@ where
             return None;
         }
 
-        //@ std::slice::slice_share_inv::<'a, T>(t, v0);
+        //@ shared_slice_valid_facts::<'a, T>(t, v0);
         //@ let_lft 'k = k;
         //@ close_ref_mut_own::<'k, P>(t, &(*self).`pred`);
         //@ std::verifast::close_tuple_1_own::<&'k mut P>(t, std_tuple_1_::<&'k mut P> { 0: &(*self).`pred` });
@@ -2077,6 +2117,10 @@ where
                     unsafe { (self.v.get_unchecked(..idx), self.v.get_unchecked(idx + 1..)) };
                 let ret = Some(right);
                 self.v = left;
+                //@ open shared_slice_valid::<'a, T>(t, v0);
+                //@ ptr_subrange_valid::<T>(strip_pointer_metadata(v0 as pointer) as *T, v0.len(), 0, idx);
+                //@ open slice_ptr_valid::<T>(strip_pointer_metadata(v0 as pointer) as *T, v0.len());
+                //@ close shared_slice_valid::<'a, T>(t, left);
                 //@ std::slice::close_slice_ref_own::<'a, T>(t, right);
                 //@ close <std::option::Option<&'a [T]>>.own(t, ret);
                 ret
@@ -2091,8 +2135,8 @@ where
 {
     #[inline]
     fn finish(&mut self) -> Option<&'a [T]>
-    //@ req thread_token(?t) &*& (*self).v |-> ?v0 &*& (*self).finished |-> ?fin0 &*& [_](<[T]>.share('a, t, v0));
-    //@ ens thread_token(t) &*& (*self).v |-> v0 &*& (*self).finished |-> true &*& [_](<[T]>.share('a, t, v0)) &*& <std::option::Option<&'a [T]>>.own(t, result);
+    //@ req thread_token(?t) &*& (*self).v |-> ?v0 &*& (*self).finished |-> ?fin0 &*& shared_slice_valid::<'a, T>(t, v0);
+    //@ ens thread_token(t) &*& (*self).v |-> v0 &*& (*self).finished |-> true &*& shared_slice_valid::<'a, T>(t, v0) &*& <std::option::Option<&'a [T]>>.own(t, result);
     //@ on_unwind_ens false;
     /*@
     safety_proof {
@@ -2110,6 +2154,7 @@ where
             None
         } else {
             self.finished = true;
+            //@ shared_slice_valid_facts::<'a, T>(t, v0);
             //@ std::slice::close_slice_ref_own::<'a, T>(t, v0);
             //@ close <std::option::Option<&'a [T]>>.own(t, std::option::Option::Some(v0));
             Some(self.v)
@@ -5563,19 +5608,17 @@ impl<'a, T> ChunksExact<'a, T> {
     //@ on_unwind_ens thread_token(t);
     {
         //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
-        //@ std::slice::slice_share_inv::<'a, T>(t, slice);
-        //@ let base = strip_pointer_metadata(slice as pointer) as *T;
         let rem = slice.len() % chunk_size;
         //@ div_rem_nonneg(slice.len(), chunk_size);
         //@ mul_mono_l(0, slice.len() / chunk_size, chunk_size);
         let fst_len = slice.len() - rem;
         //@ div_rem_nonneg_unique(fst_len, chunk_size, slice.len() / chunk_size, 0);
-        //@ close slice_ptr_valid::<T>(base, slice.len());
-        //@ ptr_subrange_valid::<T>(base, slice.len(), 0, fst_len);
-        //@ ptr_subrange_valid::<T>(base, slice.len(), fst_len, slice.len() - fst_len);
-        //@ open slice_ptr_valid::<T>(base, slice.len());
         // SAFETY: 0 <= fst_len <= slice.len() by construction above
         let (fst, snd) = unsafe { slice.split_at_unchecked(fst_len) };
+        //@ std::slice::slice_ref_valid_inv::<T>(fst);
+        //@ close slice_ptr_valid::<T>(strip_pointer_metadata(fst as pointer) as *T, fst.len());
+        //@ std::slice::slice_ref_valid_inv::<T>(snd);
+        //@ close slice_ptr_valid::<T>(strip_pointer_metadata(snd as pointer) as *T, snd.len());
         //@ close shared_slice_valid::<'a, T>(t, fst);
         //@ close shared_slice_valid::<'a, T>(t, snd);
         let r = Self { v: fst, rem: snd, chunk_size };
@@ -5949,21 +5992,21 @@ impl<'a, T> ChunksExactMut<'a, T> {
     //@ on_unwind_ens thread_token(t);
     {
         //@ assert lifetime_token(?flft);
-        //@ std::slice::slice_mut_ref_inv::<'a, T>(t, slice);
-        //@ let base = strip_pointer_metadata(slice as pointer) as *T;
+        //@ let q = lifetime_token_trade(flft, 1, 'a);
+        //@ slice_fbc_len_facts::<T>('a, t, slice);
+        //@ lifetime_token_trade_back(q, 'a);
         let rem = slice.len() % chunk_size;
         //@ div_rem_nonneg(slice.len(), chunk_size);
         //@ mul_mono_l(0, slice.len() / chunk_size, chunk_size);
         let fst_len = slice.len() - rem;
         //@ div_rem_nonneg_unique(fst_len, chunk_size, slice.len() / chunk_size, 0);
-        //@ let q = lifetime_token_trade(flft, 1, 'a);
-        //@ close slice_ptr_valid::<T>(base, slice.len());
-        //@ ptr_subrange_valid::<T>(base, slice.len(), 0, fst_len);
-        //@ open slice_ptr_valid::<T>(base, slice.len());
+        //@ let q1 = lifetime_token_trade(flft, 1, 'a);
         // SAFETY: 0 <= fst_len <= slice.len() by construction above
         let (fst, snd) = unsafe { slice.split_at_mut_unchecked(fst_len) };
         //@ slice_fb_to_array_fbc::<T>('a, t, fst);
-        //@ lifetime_token_trade_back(q, 'a);
+        //@ lifetime_token_trade_back(q1, 'a);
+        //@ std::slice::slice_ref_valid_inv::<T>(fst);
+        //@ close slice_ptr_valid::<T>(strip_pointer_metadata(fst as pointer) as *T, fst.len());
         //@ close mut_slice_valid::<'a, T>(t, fst);
         let r = Self { v: fst, rem: snd, chunk_size, _marker: PhantomData };
         //@ close <slice::iter::ChunksExactMut<'a, T>>.own(t, r);
@@ -7534,18 +7577,16 @@ impl<'a, T> RChunksExact<'a, T> {
     //@ on_unwind_ens thread_token(t);
     {
         //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
-        //@ std::slice::slice_share_inv::<'a, T>(t, slice);
-        //@ let base = strip_pointer_metadata(slice as pointer) as *T;
         let rem = slice.len() % chunk_size;
         //@ div_rem_nonneg(slice.len(), chunk_size);
         //@ mul_mono_l(0, slice.len() / chunk_size, chunk_size);
         //@ div_rem_nonneg_unique(slice.len() - rem, chunk_size, slice.len() / chunk_size, 0);
-        //@ close slice_ptr_valid::<T>(base, slice.len());
-        //@ ptr_subrange_valid::<T>(base, slice.len(), 0, rem);
-        //@ ptr_subrange_valid::<T>(base, slice.len(), rem, slice.len() - rem);
-        //@ open slice_ptr_valid::<T>(base, slice.len());
         // SAFETY: 0 <= rem <= slice.len() by construction above
         let (fst, snd) = unsafe { slice.split_at_unchecked(rem) };
+        //@ std::slice::slice_ref_valid_inv::<T>(fst);
+        //@ close slice_ptr_valid::<T>(strip_pointer_metadata(fst as pointer) as *T, fst.len());
+        //@ std::slice::slice_ref_valid_inv::<T>(snd);
+        //@ close slice_ptr_valid::<T>(strip_pointer_metadata(snd as pointer) as *T, snd.len());
         //@ close shared_slice_valid::<'a, T>(t, snd);
         //@ close shared_slice_valid::<'a, T>(t, fst);
         let r = Self { v: snd, rem: fst, chunk_size };
@@ -7926,20 +7967,20 @@ impl<'a, T> RChunksExactMut<'a, T> {
     //@ on_unwind_ens thread_token(t);
     {
         //@ assert lifetime_token(?flft);
-        //@ std::slice::slice_mut_ref_inv::<'a, T>(t, slice);
-        //@ let base = strip_pointer_metadata(slice as pointer) as *T;
+        //@ let q = lifetime_token_trade(flft, 1, 'a);
+        //@ slice_fbc_len_facts::<T>('a, t, slice);
+        //@ lifetime_token_trade_back(q, 'a);
         let rem = slice.len() % chunk_size;
         //@ div_rem_nonneg(slice.len(), chunk_size);
         //@ mul_mono_l(0, slice.len() / chunk_size, chunk_size);
         //@ div_rem_nonneg_unique(slice.len() - rem, chunk_size, slice.len() / chunk_size, 0);
-        //@ let q = lifetime_token_trade(flft, 1, 'a);
-        //@ close slice_ptr_valid::<T>(base, slice.len());
-        //@ ptr_subrange_valid::<T>(base, slice.len(), rem, slice.len() - rem);
-        //@ open slice_ptr_valid::<T>(base, slice.len());
+        //@ let q1 = lifetime_token_trade(flft, 1, 'a);
         // SAFETY: 0 <= rem <= slice.len() by construction above
         let (fst, snd) = unsafe { slice.split_at_mut_unchecked(rem) };
         //@ slice_fb_to_array_fbc::<T>('a, t, snd);
-        //@ lifetime_token_trade_back(q, 'a);
+        //@ lifetime_token_trade_back(q1, 'a);
+        //@ std::slice::slice_ref_valid_inv::<T>(snd);
+        //@ close slice_ptr_valid::<T>(strip_pointer_metadata(snd as pointer) as *T, snd.len());
         //@ close mut_slice_valid::<'a, T>(t, snd);
         let r = Self { v: snd, rem: fst, chunk_size };
         //@ close <slice::iter::RChunksExactMut<'a, T>>.own(t, r);

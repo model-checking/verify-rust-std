@@ -80,7 +80,7 @@ PY
   fi
 }
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (17 mutants) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (21 mutants) ==="
 
 run_mutant "M01_iter_next_off_by_one" "verifast" "verified/slice/iter/macros.rs" '
 old = "                        self.ptr = ptr.add(1);\n                    }\n                    //@ close_points_to(self);"
@@ -202,6 +202,34 @@ src = src.replace(old, new, 1)
 '
 
 echo ""
+run_mutant "M18_forged_empty_slice_validity" "verifast" "verified/slice/iter.rs" '
+old = "lem shared_slice_valid_dup<\x27a, T>("
+new = "lem forged_empty_slice_validity<\x27a, T>(t: thread_id_t, l: *[T])\n    req l.len() == 0 &*& (strip_pointer_metadata(l as pointer) as *T) == 0;\n    ens false;\n{\n    close array_share::<T>(\x27a, t, strip_pointer_metadata(l as pointer) as *T, 0);\n    close slice_share::<T>()(\x27a, t, l);\n    leak slice_share::<T>()(\x27a, t, l);\n    std::slice::slice_ref_valid_inv::<T>(l);\n}\n\n" + old
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M19_chunks_exact_new_validity_of_input_slice" "verifast" "verified/slice/iter.rs" '
+old = "        let (fst, snd) = unsafe { slice.split_at_unchecked(fst_len) };\n        //@ std::slice::slice_ref_valid_inv::<T>(fst);\n"
+new = "        //@ std::slice::slice_ref_valid_inv::<T>(slice);\n        let (fst, snd) = unsafe { slice.split_at_unchecked(fst_len) };\n        //@ std::slice::slice_ref_valid_inv::<T>(fst);\n"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M20_iter_new_validity_before_from_ref" "verifast" "verified/slice/iter.rs" '
+old = "        let ptr: NonNull<T> = NonNull::from_ref(slice).cast();\n        //@ std::slice::slice_ref_valid_inv::<T>(slice);\n"
+new = "        //@ std::slice::slice_ref_valid_inv::<T>(slice);\n        let ptr: NonNull<T> = NonNull::from_ref(slice).cast();\n"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M21_ghost_slice_len_bound" "verifast" "verified/slice/iter.rs" '
+old = "lem shared_slice_valid_dup<\x27a, T>("
+new = "lem ghost_slice_len_bound<T>(l: *[T])\n    req true;\n    ens l.len() <= usize::MAX;\n{\n}\n\n" + old
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
 echo "=== LAYER 2: refinement-checker Anti-Tampering Mutants (6 mutants) ==="
 
 run_mutant "R01_macro_iter_body_tamper" "refinement-checker" "verified/slice/iter/macros.rs" '
