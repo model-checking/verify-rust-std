@@ -71,7 +71,7 @@ All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f1687
 
 ## 4. 1-to-1 Audit of `verified/std_extra.rsspec` (External Core/Std Specs and Bodyless Lemmas)
 
-All external contracts and RustBelt axioms missing from stock VeriFast `26.10` `bin/rust/std/lib.rsspec` are isolated in `verified/std_extra.rsspec` (346 lines).
+All external contracts and RustBelt axioms missing from stock VeriFast `26.10` `bin/rust/std/lib.rsspec` are isolated in `verified/std_extra.rsspec` (348 lines).
 
 ### 4.1 Bodyless Lemmas (19 `lem` + 5 Defining `lem_auto` Equations + 1 Uninterpreted `fix`; 0 in `verified/lib.rs` or `verified/slice/`)
 

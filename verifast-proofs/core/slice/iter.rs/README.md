@@ -18,7 +18,7 @@
 
 ## 1. Challenge 18 Target Coverage (94 / 94 Targets + `Iter::as_slice` + `IterMut::as_slice` + Supporting Functions)
 
-Every target listed in `doc/src/challenges/0018-slice-iter.md`, plus both public `Iter::as_slice` and `IterMut::as_slice` wrappers, is verified and explicitly checked (`96/96`) in `verifast -verbose 1` output by `verify.sh` (`5573` statements verified, zero errors, zero inconsistency warnings).
+Every target listed in `doc/src/challenges/0018-slice-iter.md`, plus both public `Iter::as_slice` and `IterMut::as_slice` wrappers, is verified and explicitly checked (`96/96`) in `verifast -verbose 1` output by `verify.sh` (`5584` statements verified, zero errors, zero inconsistency warnings).
 
 > **Note on `ArrayChunks` and `ArrayChunksMut`:** Upstream Rust removed `ArrayChunks` and `ArrayChunksMut` from `library/core/src/slice/iter.rs` prior to this repository's snapshot. `ArrayWindows` is present and fully verified (arbitrary `const N: usize`, `__iterator_get_unchecked`, `next`, `nth`, `next_back`, `nth_back`).
 
