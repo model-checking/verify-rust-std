@@ -724,6 +724,26 @@ lem chunks_to_bytes(q: *[u8; 32], n: i32)
     }
 }
 
+// The chunks as `[T]::iter` asks for them (G338), and back.
+lem array_to_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]p[..n] |-> ?vs;
+    ens [f]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    if n == 0 { open [f]array::<T>(p, 0, vs); }
+    close [f]std::slice::elems_or_empty::<T>(p, n, vs);
+}
+
+lem chunks_or_empty_join(q: *[u8; 32], n: i32, p: *u8)
+    req [?f]std::slice::elems_or_empty::<[u8; 32]>(q, n, ?cs) &*& q as *u8 == p &*& 0 <= n &*& [f](p + n * 32)[..?k] |-> ?rest;
+    ens [f]p[..n * 32 + k] |-> append(chunk_bytes(cs), rest);
+{
+    open std::slice::elems_or_empty::<[u8; 32]>(q, n, cs);
+    if n != 0 {
+        chunks_to_bytes(q, n);
+        array_join(p);
+    }
+}
+
 // Shows that the bytes from k on are still there, for a call of a method of slice::Iter.
 lem lend_rest(p: *u8, k: i32)
     req [?f]p[..?n] |-> ?bs &*& 0 <= k &*& k <= n;
@@ -893,8 +913,19 @@ impl<'a> Iterator for Chars<'a> {
             //@ init_ref_readonly(r0, 1/2);
             // Half of the access to the bytes is for `as_slice`, and half for `as_chunks`.
             //@ close std::slice::elems_alive::<u8>(p, n, std::slice::ReadAccess(qp/2, bs));
+            // `iter` on the chunks asks for them too (G338). Of the other half, a quarter stays bytes for `as_chunks`, and a
+            // quarter is shown as the `n / 32` chunks of 32 bytes that `as_chunks` returns.
+            //@ close std::slice::elems_alive::<u8>(p, n, std::slice::ReadAccess(qp/4, bs));
+            //@ div_rem_nonneg(n, 32);
+            //@ let n32 = n / 32;
+            //@ let q32 = p as *[u8; 32];
+            //@ array_split(p, n32 * 32);
+            //@ bytes_to_chunks(q32, n32);
+            //@ array_to_elems_or_empty(q32, n32);
+            //@ open std::slice::elems_alive::<u8>(p, n, std::slice::ReadAccess(qp/4, bs));
             let mut chunks = self.iter.as_slice().as_chunks::<CHUNK_SIZE>().0.iter();
             //@ open std::slice::elems_alive::<u8>(p, n, _);
+            //@ chunks_or_empty_join(q32, n32, p);
             //@ end_ref_readonly(r0);
             let mut bytes_skipped: usize = 0;
 
@@ -1920,9 +1951,23 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
             let r = self.next_back();
             //@ end_ref_mut_::<SplitInternal<'a, P>>();
             if let Some(elt) = r {
+                // `is_empty` asks for the bytes of `elt` (G338). They are shared for `'a`, whose token the contract holds.
+                //@ open <std::option::Option<&'a str>>.own(t, r);
+                //@ open Shared_ref_own::<'a, str>()(t, elt);
+                //@ str_share_to_str_utf8('a, t, elt, q);
+                //@ close Shared_ref_own::<'a, str>()(t, elt);
+                //@ close <std::option::Option<&'a str>>.own(t, r);
+                //@ assert [_]str_utf8('a, elt, ?eb);
+                //@ let qe = open_str_utf8('a, elt, eb, q);
                 if !elt.is_empty() {
+                    //@ open str_utf8_token('a, elt, eb, qe, q);
+                    //@ close [qe]mk_array::<u8>(elt as *u8, elt.len(), eb)();
+                    //@ close_frac_borrow(qe, mk_array(elt as *u8, elt.len(), eb));
                     return Some(elt);
                 }
+                //@ open str_utf8_token('a, elt, eb, qe, q);
+                //@ close [qe]mk_array::<u8>(elt as *u8, elt.len(), eb)();
+                //@ close_frac_borrow(qe, mk_array(elt as *u8, elt.len(), eb));
             }
             //@ leak <std::option::Option<&'a str>>.own(t, _);
             //@ open_points_to(self);
@@ -2013,9 +2058,23 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
             let r = self.next_back_inclusive();
             //@ end_ref_mut_::<SplitInternal<'a, P>>();
             if let Some(elt) = r {
+                // `is_empty` asks for the bytes of `elt` (G338). They are shared for `'a`, whose token the contract holds.
+                //@ open <std::option::Option<&'a str>>.own(t, r);
+                //@ open Shared_ref_own::<'a, str>()(t, elt);
+                //@ str_share_to_str_utf8('a, t, elt, q);
+                //@ close Shared_ref_own::<'a, str>()(t, elt);
+                //@ close <std::option::Option<&'a str>>.own(t, r);
+                //@ assert [_]str_utf8('a, elt, ?eb);
+                //@ let qe = open_str_utf8('a, elt, eb, q);
                 if !elt.is_empty() {
+                    //@ open str_utf8_token('a, elt, eb, qe, q);
+                    //@ close [qe]mk_array::<u8>(elt as *u8, elt.len(), eb)();
+                    //@ close_frac_borrow(qe, mk_array(elt as *u8, elt.len(), eb));
                     return Some(elt);
                 }
+                //@ open str_utf8_token('a, elt, eb, qe, q);
+                //@ close [qe]mk_array::<u8>(elt as *u8, elt.len(), eb)();
+                //@ close_frac_borrow(qe, mk_array(elt as *u8, elt.len(), eb));
             }
             //@ leak <std::option::Option<&'a str>>.own(t, _);
             //@ open_points_to(self);
