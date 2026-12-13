@@ -1,0 +1,33 @@
+{
+  "base_archive_sha256": "7c6dc92828de97142b519359b24a19f0e6ffa1b160d4d29c3c1e4cb65ba78dd6",
+  "base_commit": "c4b40d56ae6268422b56c8c5ab66d0aded177dc0",
+  "base_file_count": 3750,
+  "base_manifest_sha256": "36839e9d28976bb9603f3308cf8cafcaf9166f8bbf7293b42b9a7e9c1d187569",
+  "base_tree": "0a762c5a1ca65dfcd316364892109b59fcaa6566",
+  "no_semantic_compatibility_patches": true,
+  "origin_git": "https://github.com/tonygair/verifast.git",
+  "original_complete_base_commit_not_proven": true,
+  "overlay": {
+    "src/frontend/lexer.ml": "433725e868d6137d5eb09645e842ea6facea5b0d84014d77e01a60fd963815cd",
+    "src/refinement_checker/dune": "f1605e102f97dd49695582dc0b69d7af1301e556d6a6acaf32e1e92e703736a8",
+    "src/refinement_checker/refinement_checker.ml": "bf6cb4cef7b55167ee96a856c0b77091a46917c866b24f211f3fd03a0c60a737",
+    "src/refinement_checker/stringifier.ml": "56020e6a9d9ed630ff4485927932189d7e6b37de2ec7cbf1adf70581cabac4e7",
+    "src/rust_frontend/rust_fe.ml": "6ef92f08586a130c7d5e8403de630f11457c028dd7430175e850f7d3aaa7f408",
+    "src/rust_frontend/vf_mir/vf_mir.capnp": "dea49a24a45de82a81d054d2bf063da266938ecb45e661c94e3d93b9b79029a5",
+    "src/rust_frontend/vf_mir_constants/dune": "503f26813e908ce0cf3b623a1e8413eb3d4e0055582c80c60500eec2cab3e162",
+    "src/rust_frontend/vf_mir_constants/vf_mir_constants.ml": "c0dee57d6e7fb0f42fbbf65a5b7aed126e30df083a067b08c53789ff9ac1b2b4",
+    "src/rust_frontend/vf_mir_exporter/src/lib.rs": "b56042683fec473ac5f1480f743f6690f4845f2d0a3a9b4d437063ddb26a2672",
+    "src/rust_frontend/vf_mir_exporter/src/preprocessor.rs": "eab246b20ad3b07322320349e7c488281f00d2ead828d22f06718c4ee693941a",
+    "src/rust_frontend/vf_mir_translator/dune": "8986a84aaa757fed559866a30b662a47f47bdebb2641218b83be280646597054",
+    "src/rust_frontend/vf_mir_translator/rust_parser.ml": "ec7369d698df95f10211c41bc802fb4c5d8b0088cb4f7cdec6f22c6a5aef4757",
+    "src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml": "ff4aeaef0bf6797caf558349d20511cdc274518b794a7a2f7e9ae6e614e56b94",
+    "src/rust_frontend/vf_mir_translator/vf_mir_translator.ml": "a01f046c4d8a824d67f9ac91da512733dc332f1a887899e2254d5fb774519831",
+    "src/verifast.ml": "3952ca3505a729d39274a21e228df3a29fe6d5efae83fea5b23772245c6a7c4b",
+    "src/verifast1.ml": "ff4e9ef79353af825c2bf4fbf7d5a8c4decb6ab7a287e87f4d84bd2a9c5c2512",
+    "src/verify_expr.ml": "f15536691fb1e0d45ccfaad91ec6f37b18b5a3085954222704e959888db1dcaa"
+  },
+  "shared_source_modified": false,
+  "source": "<historical local path omitted>",
+  "source_class": "compatible historical base plus exact selected snapshots plus unwind correspondence V2",
+  "strengthening_patch_sha256": "1b656f48db0b0a9a44e7bc895956929f03b9b1094307a0c7fe6507e63aa7c418"
+}

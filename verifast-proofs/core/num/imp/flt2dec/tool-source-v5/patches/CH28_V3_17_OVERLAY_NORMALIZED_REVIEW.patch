@@ -1,0 +1,2214 @@
+diff --git a/src/frontend/lexer.ml b/src/frontend/lexer.ml
+index 5cf367c..a36a32c 100644
+--- a/src/frontend/lexer.ml
++++ b/src/frontend/lexer.ml
+@@ -681,7 +681,23 @@ let make_lexer_core keywords ghostKeywords startpos text reportRange inComment i
+         | '`' -> text_junk (); Some (Ident (get_string ()))
+         | _ -> error "Backquote expected."
+       in
+-      iter ()
++      let native_mir_local () =
++        (* Rust ghost code may name an existing MIR local. Ordinary typed
++           lookup still resolves the identifier; this creates no storage. *)
++        text_junk ();
++        store '$';
++        if text_peek () <> '_' then error "Expected native MIR local identifier $_<digits>.";
++        text_junk ();
++        store '_';
++        let rec digits seen_digit =
++          match text_peek () with
++          | '0'..'9' as c -> text_junk (); store c; digits true
++          | '`' when seen_digit -> text_junk (); Some (Ident (get_string ()))
++          | _ -> error "Expected native MIR local identifier $_<digits>."
++        in
++        digits false
++      in
++      if Hashtbl.mem kwd_table "'a" && text_peek () = '$' then native_mir_local () else iter ()
+     | '/' -> start_token(); text_junk (); maybe_comment ()
+     | '\000' ->
+       if !eof_emitted then None else begin
+diff --git a/src/refinement_checker/dune b/src/refinement_checker/dune
+index b68a6a5..54b9d5d 100644
+--- a/src/refinement_checker/dune
++++ b/src/refinement_checker/dune
+@@ -1,3 +1,3 @@
+ (executable
+  (name main)
+- (libraries str json stdint threads vfconfig capnp capnp.unix vf_mir vf_mir_decoder perf))
++ (libraries str json stdint threads vfconfig capnp capnp.unix vf_mir vf_mir_decoder vf_mir_constants perf))
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+index 07474e6..e16042e 100644
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -202,6 +202,7 @@ type generic_env = {
+   lifetimes: (string * region) list;
+   types: (string * ty) list;
+   consts: (string * const_expr) list;
++  constant_domain: int; (* 0 = original exporter process, 1 = verified exporter process *)
+ }
+ 
+ let string_of_genv genv =
+@@ -212,6 +213,7 @@ let string_of_genv genv =
+ 
+ let decode_lifetime genv: Vf_mir_decoder.region -> region = function
+   {id="'<erased>"} -> Region "'<erased>"
++| {id="'static"} -> Region "'static" (* A fixed language lifetime, not a generic parameter. *)
+ | {id} ->
+   try List.assoc id genv.lifetimes
+   with Not_found -> failwith (Printf.sprintf "No such lifetime: %s (known lifetimes: %s)" id (String.concat ", " (List.map fst genv.lifetimes)))
+@@ -344,6 +346,10 @@ type term =
+ | ScalarInt of literal_const_expr
+ | StaticPtr of string
+ | ConstPtr of ty * allocation (* The type of the constant pointer and the memory it points to, with that which the pointers in it point to *)
++| CanonicalBytePtr of ty * int * Stdint.Uint64.t * string * bool * bool
++  (* Type, exporter domain, actual AllocId, bytes, original immutable/shared_ref bits.
++     IDs are compared only through the injective correspondence below. *)
++| IntegerAggregateConstant of ty * string list (* typed by-value integer leaves, no pointer/allocation identity *)
+ | SliceConstant of ty * string
+ | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
+ | FieldTerm of term * int
+@@ -361,7 +367,11 @@ let rec string_of_term = function
+ | FnDef (fn, genArgs) -> Printf.sprintf "FnDef %s [%s]" fn (String.concat "; " (List.map string_of_gen_arg genArgs))
+ | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
+ | ConstPtr (ty, {bytes; pointers}) -> Printf.sprintf "ConstPtr (%s) %s with %d pointers inside" (string_of_ty ty) bytes (List.length pointers)
++| CanonicalBytePtr (ty, domain, id, bytes, immutable, shared_ref) ->
++    Printf.sprintf "CanonicalBytePtr (%s) domain=%d id=%s bytes=%S flags=%b/%b"
++      (string_of_ty ty) domain (Stdint.Uint64.to_string id) bytes immutable shared_ref
+ | StaticPtr def_id -> Printf.sprintf "StaticPtr %s" def_id
++| IntegerAggregateConstant (ty, bytes) -> Printf.sprintf "IntegerAggregateConstant (%s) [%s]" (string_of_ty ty) (String.concat ";" (List.map (Printf.sprintf "%S") bytes))
+ | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+ | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
+ | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
+@@ -410,6 +420,77 @@ let rec check_allocation_is_comparable ({has_partial_pointers; pointers}: alloca
+ (* The def paths of the consts and const blocks that are declared inside a fn, in either crate. Set by main.ml. *)
+ let nested_consts: (string, unit) Hashtbl.t = Hashtbl.create 100
+ 
++(* These tables live for the complete pair of exported crates, including all
++   checked bodies and loop rechecks. Equal bytes alone never establish equality:
++   the exporter must certify membership in rustc's canonical CTFE byte pool,
++   and this relation preserves the actual allocation identity in both directions. *)
++let canonical_byte_ids_by_content = Hashtbl.create 16
++let canonical_byte_contents_by_id = Hashtbl.create 16
++let canonical_byte_id_pairs = Hashtbl.create 16
++let canonical_byte_id_pairs_reverse = Hashtbl.create 16
++
++let register_canonical_byte_id domain id bytes =
++  if domain <> 0 && domain <> 1 then failwith "Invalid byte-allocation exporter domain";
++  begin match Hashtbl.find_opt canonical_byte_ids_by_content (domain, bytes) with
++  | Some old when old <> id -> failwith "Inconsistent canonical byte-pool identity for equal bytes"
++  | _ -> Hashtbl.replace canonical_byte_ids_by_content (domain, bytes) id
++  end;
++  begin match Hashtbl.find_opt canonical_byte_contents_by_id (domain, id) with
++  | Some old when old <> bytes -> failwith "Inconsistent canonical byte-allocation contents"
++  | _ -> Hashtbl.replace canonical_byte_contents_by_id (domain, id) bytes
++  end
++
++let canonical_byte_ids_equal domain0 id0 domain1 id1 =
++  if domain0 = domain1 then id0 = id1 else
++  let id0, id1 = if domain0 = 0 && domain1 = 1 then id0, id1
++    else if domain0 = 1 && domain1 = 0 then id1, id0
++    else failwith "Invalid byte-allocation exporter domains" in
++  match Hashtbl.find_opt canonical_byte_id_pairs id0,
++        Hashtbl.find_opt canonical_byte_id_pairs_reverse id1 with
++  | None, None ->
++      Hashtbl.add canonical_byte_id_pairs id0 id1;
++      Hashtbl.add canonical_byte_id_pairs_reverse id1 id0;
++      true
++  | Some old1, Some old0 -> old1 = id1 && old0 = id0
++  | _ -> false
++
++let bounded_canonical_byte_pointer genv ty (pointer: pointer) =
++  match ty, pointer.provenance.alloc with
++  | Ref (_, Array (UInt (FixedWidth 0), LiteralConstExpr (USizeValue (_, n))), Not), Memory alloc
++    when pointer.allocation_metadata_version = 1
++      && pointer.allocation_id <> Stdint.Uint64.zero
++      && pointer.offset = Stdint.Uint64.zero
++      && pointer.allocation_immutable
++      && pointer.allocation_alignment = Stdint.Uint64.one
++      && pointer.canonical_byte_pool
++      && String.length alloc.bytes > 0 && String.length alloc.bytes <= 16
++      && n = Stdint.Uint64.of_int (String.length alloc.bytes)
++      && String.length alloc.initialized = String.length alloc.bytes
++      && String.for_all (fun b -> b = '\001') alloc.initialized
++      && alloc.pointers = [] && not alloc.has_partial_pointers ->
++      register_canonical_byte_id genv.constant_domain pointer.allocation_id alloc.bytes;
++      Some (CanonicalBytePtr (ty, genv.constant_domain, pointer.allocation_id,
++        alloc.bytes, pointer.provenance.immutable, pointer.provenance.shared_ref))
++  | _ -> None
++
++(* A named static has stable item identity, unlike anonymous CTFE memory.
++   Certificate v2 comes only from the actual immutable, non-TLS, non-foreign
++   static declaration whose complete type is the shared reference's pointee.
++   Its initializer and identity are checked by main.ml's existing item checks. *)
++let bounded_named_static_pointer ty (pointer: pointer) =
++  match ty, pointer.provenance.alloc with
++  | Ref (_, Array (UInt (FixedWidth 3), LiteralConstExpr (USizeValue (_, n))), Not), Static def_id
++    when pointer.allocation_metadata_version = 2
++      && pointer.allocation_id <> Stdint.Uint64.zero
++      && pointer.offset = Stdint.Uint64.zero
++      && pointer.allocation_immutable
++      && pointer.allocation_alignment = Stdint.Uint64.of_int 8
++      && not pointer.canonical_byte_pool
++      && Stdint.Uint64.compare n Stdint.Uint64.one >= 0
++      && Stdint.Uint64.compare n (Stdint.Uint64.of_int 16) <= 0 ->
++      Some (StaticPtr def_id)
++  | _ -> None
++
+ let eval_mir_const genv mir_const_cpn =
+   match mir_const_cpn with
+     Ty {const} ->
+@@ -425,9 +506,15 @@ let eval_mir_const genv mir_const_cpn =
+       Scalar scalar_cpn ->
+       begin match scalar_cpn with
+         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
+-      | Ptr {provenance; offset} ->
++      | Ptr ({provenance; offset} as pointer) ->
++        let bounded_pointer = match bounded_named_static_pointer ty pointer with
++          Some term -> Some term
++        | None -> bounded_canonical_byte_pointer genv ty pointer in
++        begin match bounded_pointer with
++        | Some term -> term
++        | None ->
+         assert (offset = Stdint.Uint64.zero);
+-        assert (provenance.immutable);
++        if not provenance.immutable then failwith ("Unsupported mutable constant pointer of type " ^ string_of_ty ty);
+         assert (provenance.shared_ref);
+         match provenance.alloc with
+           Function -> failwith "TODO: GlobalAlloc::Function"
+@@ -435,6 +522,7 @@ let eval_mir_const genv mir_const_cpn =
+         | Static def_id -> StaticPtr def_id
+         | Memory alloc -> check_allocation_is_comparable alloc; ConstPtr (ty, alloc)
+         | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
++        end
+       end
+     | ZeroSized ->
+       begin match ty with
+@@ -451,6 +539,16 @@ let eval_mir_const genv mir_const_cpn =
+       | _ -> failwith (Printf.sprintf "Zero-sized constants of type %s are not yet supported" (string_of_ty ty))
+       end
+     | Slice bytes -> SliceConstant (ty, bytes)
++    | Indirect indirect ->
++      begin try
++        let value = Vf_mir_constants.decode mir_val_const_cpn.ty indirect in
++        IntegerAggregateConstant (ty, Vf_mir_constants.leaf_bytes value)
++      with Vf_mir_constants.Unsupported reason ->
++        failwith (Printf.sprintf
++          "Unsupported MIR indirect constant layout: type=%s allocation_id=%s offset_bytes=%s metadata_version=%d reason=%s"
++          (string_of_ty ty) (Stdint.Uint64.to_string indirect.allocation_id)
++          (Stdint.Uint64.to_string indirect.offset_bytes) indirect.metadata_version reason)
++      end
+     end
+   | Unevaluated {def; args; ty} when (try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false) ->
+     (* Soundness: a promoted const is an expression in the fn's own body, such as `X::A` in `&X::A`, with a body of its own that is
+@@ -2193,7 +2291,7 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
+     let genv =
+       let rec iter lifetimes types consts (generic_params: generic_param_def list) substs =
+         match generic_params, substs with
+-          [], [] -> {lifetimes; types; consts}
++          [], [] -> {lifetimes; types; consts; constant_domain=i_bb#genv.constant_domain}
+         | {name; kind=Lifetime}::generic_params, Lifetime lifetime::substs ->
+           iter ((name, lifetime)::lifetimes) types consts generic_params substs
+         | {name; kind=Type}::generic_params, Type ty::substs ->
+@@ -2374,6 +2472,10 @@ let local_address_taken path0 path1 =
+ 
+ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
+   match v0, v1 with
++  | CanonicalBytePtr (ty0, domain0, id0, bytes0, immutable0, shared_ref0),
++    CanonicalBytePtr (ty1, domain1, id1, bytes1, immutable1, shared_ref1) ->
++      ty0 = ty1 && bytes0 = bytes1 && immutable0 = immutable1 && shared_ref0 = shared_ref1
++      && canonical_byte_ids_equal domain0 id0 domain1 id1
+   | AddressOfNonMutLocal (_, lv_path0), AddressOfNonMutLocal (_, lv_path1) ->
+       begin match List.assoc lv_path0 env0, List.assoc lv_path1 env1 with
+         Value v0, Value v1 when values_equal env0 env1 v0 v1 ->
+@@ -2386,10 +2488,18 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
+   | StructValue (ty0, vs0), StructValue (ty1, vs1) -> ty0 = ty1 && value_lists_equal env0 env1 vs0 vs1
+   | Closure (id0, args0, vs0), Closure (id1, args1, vs1) -> id0 = id1 && args0 = args1 && value_lists_equal env0 env1 vs0 vs1
+   | EnumValue (ty0, variant0, vs0), EnumValue (ty1, variant1, vs1) -> ty0 = ty1 && variant0 = variant1 && value_lists_equal env0 env1 vs0 vs1
++  | FieldTerm (v0, i0), FieldTerm (v1, i1)
++  | DowncastTerm (v0, i0), DowncastTerm (v1, i1) -> i0 = i1 && values_equal env0 env1 v0 v1
++  | RepeatTerm (v0, n0), RepeatTerm (v1, n1) -> n0 = n1 && values_equal env0 env1 v0 v1
+   | _, _ -> v0 = v1
+ and value_lists_equal env0 env1 vs0 vs1 =
+   List.length vs0 = List.length vs1 && List.for_all2 (values_equal env0 env1) vs0 vs1
+ 
++let local_states_equal env0 env1 state0 state1 =
++  match state0, state1 with
++  | Value v0, Value v1 | Address v0, Address v1 -> values_equal env0 env1 v0 v1
++  | _ -> false
++
+ let check_place_element_refines_place_element index_locals_equal (elem0: place_elem) (elem1: place_elem) =
+   match elem0, elem1 with
+   | Index ({local=local0}: place_elem_index_data), Index ({local=local1}: place_elem_index_data) ->
+@@ -2470,7 +2580,7 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
+   | Constant const_operand_cpn0, Constant const_operand_cpn1 ->
+     let term0 = eval_const_operand genv0 const_operand_cpn0 in
+     let term1 = eval_const_operand genv1 const_operand_cpn1 in
+-    if term0 <> term1 then failwith (Printf.sprintf "The constants %s at %s and %s at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_term term1) (string_of_span span1))
++    if not (values_equal env0 env1 term0 term1) then failwith (Printf.sprintf "The constants %s at %s and %s at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_term term1) (string_of_span span1))
+   | RuntimeChecks checks0, RuntimeChecks checks1 ->
+     begin match checks0, checks1 with
+     | UbChecks, UbChecks -> ()
+@@ -2506,7 +2616,11 @@ let check_aggregate_kind_refines_aggregate_kind genv0 (aggregate_kind0: aggregat
+   | Closure _, Closure _ -> failwith "Aggregate::Closure not supported"
+   | Coroutine, Coroutine -> failwith "Aggregate::Coroutine not supported"
+   | CoroutineClosure, CoroutineClosure -> failwith "Aggregate::CoroutineClosure not supported"
+-  | RawPtr, RawPtr -> failwith "Aggregate::RawPtr not supported"
++  | RawPtr raw0, RawPtr raw1 ->
++      let ty0 = decode_ty genv0 raw0.pointee_ty in
++      let ty1 = decode_ty genv1 raw1.pointee_ty in
++      if ty0 <> ty1 then failwith "Aggregate::RawPtr: pointee types do not match";
++      if raw0.mutability <> raw1.mutability then failwith "Aggregate::RawPtr: mutabilities do not match"
+   | _ -> failwith "Aggregate kinds do not match"
+       
+ let check_aggregate_refines_aggregate genv0 env0 span0 caller0 aggregate0 genv1 env1 span1 caller1 aggregate1 =
+@@ -2772,7 +2886,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+   let root_genv0, root_genv1 =
+     let rec iter lifetimes0 lifetimes1 types0 types1 consts0 consts1 generics0 generics1 =
+       match generics0, generics1 with
+-        [], [] -> {lifetimes=lifetimes0; types=types0; consts=consts0}, {lifetimes=lifetimes1; types=types1; consts=consts1}
++        [], [] -> {lifetimes=lifetimes0; types=types0; consts=consts0; constant_domain=0}, {lifetimes=lifetimes1; types=types1; consts=consts1; constant_domain=1}
+       | (name0, Lifetime)::generics0, (name1, Lifetime)::generics1 ->
+         iter ((name0, Region name0)::lifetimes0) ((name1, Region name0)::lifetimes1) types0 types1 consts0 consts1 generics0 generics1
+       | (name0, Type)::generics0, (name1, Type)::generics1 ->
+@@ -2993,7 +3107,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+         | (Return, Return) ->
+             let retVal0 = List.assoc {lv_caller=None; lv_name=locals0.(0).id.name} env0 in
+             let retVal1 = List.assoc {lv_caller=None; lv_name=locals1.(0).id.name} env1 in
+-            if retVal0 <> retVal1 then
++            if not (local_states_equal env0 env1 retVal0 retVal1) then
+               error (Printf.sprintf "In function %s, at basic block %s in the original crate and basic block %s in the verified crate, the return values %s and %s are not equal" def_path i_bb0#to_string i_bb1#to_string (string_of_local_var_state retVal0) (string_of_local_var_state retVal1))
+         | _, Unreachable -> ()
+         | (Call call0, Call call1) ->
+diff --git a/src/refinement_checker/stringifier.ml b/src/refinement_checker/stringifier.ml
+index 487ed93..f9e6060 100644
+--- a/src/refinement_checker/stringifier.ml
++++ b/src/refinement_checker/stringifier.ml
+@@ -47,6 +47,9 @@ let string_of_const_value ({kind}: ty) = function
+   | Scalar (Int {data; size}) -> Printf.sprintf "%su%d" (string_of_uint128 data) size
+   | Scalar (Ptr {provenance; offset}) -> "ptr"
+   | Slice _ -> "slice"
++  | Indirect c -> Printf.sprintf "Indirect (%s; allocation=%s; offset=%s; layout_version=%d)"
++      c.type_debug (Stdint.Uint64.to_string c.allocation_id)
++      (Stdint.Uint64.to_string c.offset_bytes) c.layout_version
+   | ZeroSized ->
+     match kind with
+       | Tuple _ -> "()"
+@@ -98,6 +101,7 @@ let string_of_aggregate_kind = function
+       | UnionKind -> Printf.sprintf "%s::%s" adt_id.name variant_id
+     end
+   | Closure {closure_id} -> Printf.sprintf "closure(%s)" closure_id
++  | RawPtr _ -> "raw_pointer_aggregate"
+ 
+ let string_of_rvalue = function
+   | Use operand -> string_of_operand operand
+diff --git a/src/rust_frontend/rust_fe.ml b/src/rust_frontend/rust_fe.ml
+index 07426dd..00b093c 100644
+--- a/src/rust_frontend/rust_fe.ml
++++ b/src/rust_frontend/rust_fe.ml
+@@ -226,11 +226,19 @@ module Make (Args : RUST_FE_ARGS) = struct
+ 
+   let parse_rs_file (rustc_args : string list) (extern_specs : string list) (rs_file_path : string) =
+     Perf.init_windows_error_mode ();
+-    (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows. *)
+-    if Args.wrapping_arithmetic && not Args.ignore_unwind_paths then
+-      raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths: in a build with overflow checks, an overflow panics, and the unwinding from there is not verified");
+     match get_vf_mir_rd rustc_args rs_file_path with
+     | Ok vf_mir_rd ->
++      (* Wrapping with unwind preservation is valid only for the actual
++         compiler session that exported these bodies. Old/missing metadata
++         remains rejected; no MIR assertion or cleanup edge is discarded. *)
++      let semantics = VfMirRd.VfMir.compilation_semantics_get vf_mir_rd in
++      let certified_release_unwind =
++        VfMirRd.CompilationSemantics.version_get semantics = 1 &&
++        not (VfMirRd.CompilationSemantics.overflow_checks_get semantics) &&
++        VfMirRd.CompilationSemantics.panic_unwind_get semantics
++      in
++      if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && not certified_release_unwind then
++        raise (Parser.CompilationError "-wrapping_arithmetic with unwind preservation requires version-1 actual-session metadata certifying overflow checks off and panic=unwind");
+       let targetTriple = VfMirRd.VfMir.target_triple_get vf_mir_rd in
+       let pointerWidth = VfMirRd.VfMir.pointer_width_get vf_mir_rd in
+       let Some data_model = Args.data_model_opt in
+@@ -238,7 +246,13 @@ module Make (Args : RUST_FE_ARGS) = struct
+       if pointerWidth <> 8 * (1 lsl data_model.ptr_width) then
+         raise (Parser.CompilationError (Printf.sprintf "C target %s does not match rustc target %s; specify a matching C target using the -target command-line option" data_model_name targetTriple));
+       (* This changes what a successful run claims, so it is part of the success message. *)
+-      let arithmetic = if Args.wrapping_arithmetic then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort" else "" in
++      let arithmetic =
++        if not Args.wrapping_arithmetic then "" else
++        if not Args.ignore_unwind_paths then
++          "; certified release arithmetic: overflow checks off, wrapping integer operations, exported unwind paths retained"
++        else
++          "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort"
++      in
+       (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s" targetTriple data_model_name arithmetic);
+       VfMirTr.translate_vf_mir extern_specs vf_mir_rd
+     | Error einfo ->
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 305307e..59a1509 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -543,6 +543,16 @@ struct CtfeProvenance {
+ struct Pointer {
+     provenance @0: CtfeProvenance;
+     offset @1: UInt64;
++    # Version 1 records actual scalar Memory-allocation facts. Zero means absent.
++    # Kept outside CtfeProvenance so existing recursive-allocation comparisons
++    # do not accidentally compare process-local AllocId numbers across exports.
++    allocationMetadataVersion @2: UInt16;
++    allocationId @3: UInt64;
++    allocationImmutable @4: Bool;
++    allocationAlignment @5: UInt64;
++    # True only if this exact ID is rustc's CTFE_ALLOC_SALT byte-pool ID,
++    # not merely if its bytes equal those of a pool allocation.
++    canonicalBytePool @6: Bool;
+ }
+ 
+ struct Scalar {
+@@ -552,12 +562,37 @@ struct Scalar {
+     }
+ }
+ 
++struct ConstantLayout {
++    enum Kind { unsupportedKind @0; integerKind @1; tupleKind @2; arrayKind @3; }
++    struct Field { offsetBytes @0: UInt64; layout @1: ConstantLayout; }
++    sizeBytes @0: UInt64;
++    alignment @1: UInt64;
++    kind @2: Kind;
++    signed @3: Bool;
++    fields @4: List(Field);
++}
++
++struct IndirectConstant {
++    # Diagnostic transport only: no arbitrary aggregate interpretation is implied.
++    allocation @0: GlobalAlloc;
++    allocationId @1: UInt64;
++    offsetBytes @2: UInt64;
++    allocationImmutable @3: Bool;
++    allocationAlignment @4: UInt64;
++    metadataVersion @5: UInt16;
++    typeDebug @6: Text;
++    typedLayout @7: ConstantLayout;
++    littleEndian @8: Bool;
++    layoutVersion @9: UInt16;
++    pointerBytes @10: UInt16;
++}
++
+ struct ConstValue {
+     union {
+         scalar @0: Scalar;
+         zeroSized @2: Void;
+         slice @1: Data;
+-        indirect @3: Void; # TODO: Elaborate
++        indirect @3: IndirectConstant;
+     }
+ }
+ 
+@@ -617,6 +652,10 @@ struct AggregateKind {
+         closureId @0: Text;
+         genArgs @1: List(GenericArg);
+     }
++    struct RawPtrData {
++        pointeeTy @0: Ty;
++        mutability @1: Mutability;
++    }
+     union {
+         array @0: Ty; #Elements type
+         tuple @1: Void;
+@@ -624,7 +663,7 @@ struct AggregateKind {
+         closure @3: ClosureData;
+         coroutine @4: Void;
+         coroutineClosure @5: Void;
+-        rawPtr @6: Void; # Create a raw pointer from a thin pointer and metadata (length or vtable)
++        rawPtr @6: RawPtrData; # Preserve pointee and mutability; only slice metadata is supported by the translator
+     }
+ }
+ 
+@@ -1106,6 +1145,35 @@ struct ConstBody {
+     constText @1: Text; # As NestedItem.bodyText
+ }
+ 
++# Bounded certificate for the exact external core FullDecoded::Finite(Decoded)
++# whole-storage niche representation. A version of zero grants no permission.
++struct NativeFullDecodedNiche {
++    version @0: UInt16;
++    enumName @1: Text;
++    payloadName @2: Text;
++    enumSize @3: UInt64;
++    enumAlign @4: UInt64;
++    payloadSize @5: UInt64;
++    payloadAlign @6: UInt64;
++    payloadOffset @7: UInt64;
++    untaggedVariant @8: UInt32;
++    nicheFirstVariant @9: UInt32;
++    nicheLastVariant @10: UInt32;
++    nicheStart @11: UInt64;
++    nicheOffset @12: UInt64;
++    nicheScalarBits @13: UInt16;
++    payloadValidStart @14: UInt64;
++    payloadValidEnd @15: UInt64;
++    enumFromCore @16: Bool;
++    payloadFromCore @17: Bool;
++    shapeChecked @18: Bool;
++    mantOffset @19: UInt64;
++    minusOffset @20: UInt64;
++    plusOffset @21: UInt64;
++    expOffset @22: UInt64;
++    inclusiveOffset @23: UInt64;
++}
++
+ struct VfMir {
+     targetTriple @7: Text;
+     pointerWidth @8: UInt8;
+@@ -1138,6 +1206,8 @@ struct VfMir {
+     readFiles @19: List(ReadFile);
+     constBodies @20: List(ConstBody);
+     externItems @21: List(ExternItem);
++    nativeFullDecodedNiche @22: NativeFullDecodedNiche;
++    compilationSemantics @23: CompilationSemantics;
+ }
+ 
+ # An item that the message refers to by its path. For the refinement checker: the path does not say which version of a crate the item is
+@@ -1169,3 +1239,11 @@ struct RootName {
+ }
+ #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
+ #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.
++
++# Actual rustc session semantics, not an inference from requested command flags.
++# Version zero (including an absent field from an older exporter) is unsupported.
++struct CompilationSemantics {
++    version @0: UInt16;
++    overflowChecks @1: Bool;
++    panicUnwind @2: Bool;
++}
+diff --git a/src/rust_frontend/vf_mir_constants/dune b/src/rust_frontend/vf_mir_constants/dune
+new file mode 100644
+index 0000000..e5626ed
+--- /dev/null
++++ b/src/rust_frontend/vf_mir_constants/dune
+@@ -0,0 +1,3 @@
++(library
++ (name vf_mir_constants)
++ (libraries stdint vf_mir_decoder))
+diff --git a/src/rust_frontend/vf_mir_constants/vf_mir_constants.ml b/src/rust_frontend/vf_mir_constants/vf_mir_constants.ml
+new file mode 100644
+index 0000000..9f73622
+--- /dev/null
++++ b/src/rust_frontend/vf_mir_constants/vf_mir_constants.ml
+@@ -0,0 +1,91 @@
++(* Bounded by-value constant decoding. This module never accepts a pointer type
++   and never assigns an identity to, or erases identity from, Scalar::Ptr. *)
++module D = Vf_mir_decoder
++exception Unsupported of string
++let reject s = raise (Unsupported s)
++let require b s = if not b then reject s
++
++type value =
++  | IntegerValue of D.ty * bool * string
++  | TupleValue of D.ty * value list
++  | ArrayValue of D.ty * value list
++
++let bounded_u64 name maximum x =
++  require (Stdint.Uint64.compare x (Stdint.Uint64.of_int maximum) <= 0) (name ^ " is out of bounds");
++  Stdint.Uint64.to_int x
++let pow2 n = n > 0 && n land (n - 1) = 0
++let integer_shape (ty: D.ty) =
++  match ty.kind with
++  | Int k -> true, (match k with I8 -> 1 | I16 -> 2 | I32 -> 4 | I64 | ISize -> 8 | I128 -> 16)
++  | UInt k -> false, (match k with U8 -> 1 | U16 -> 2 | U32 -> 4 | U64 | USize -> 8 | U128 -> 16)
++  | _ -> reject "noninteger leaf type"
++let array_count (n: D.ty_const) =
++  match n.kind with
++  | Value {ty={kind=UInt USize}; val_tree=Leaf {data={h; l}; size=8}; _}
++    when Stdint.Uint64.compare h Stdint.Uint64.zero = 0 ->
++      let n = bounded_u64 "array count" 16 l in
++      require (n > 0) "empty arrays are outside the bounded aggregate rule"; n
++  | _ -> reject "array length is not a literal target-sized usize"
++
++let decode (ty: D.ty) (c: D.indirect_constant) =
++  require (c.metadata_version = 1 && c.layout_version = 1) "missing/unsupported allocation or typed-layout metadata";
++  require (c.little_endian && c.pointer_bytes = 8) "only exported little-endian 64-bit target layouts are supported";
++  require c.allocation_immutable "aggregate allocation is mutable";
++  require (Stdint.Uint64.compare c.allocation_id Stdint.Uint64.zero <> 0) "missing allocation ID";
++  require (Stdint.Uint64.compare c.offset_bytes Stdint.Uint64.zero = 0) "nonzero aggregate allocation offset is unsupported";
++  let allocation = match c.allocation with Memory a -> a | _ -> reject "aggregate allocation is not memory" in
++  let n = String.length allocation.bytes in
++  require (n > 0 && n <= 1024) "allocation byte length exceeds the bounded aggregate rule";
++  require (String.length allocation.initialized = n && String.for_all ((=) '\001') allocation.initialized) "aggregate allocation is not fully initialized";
++  require (allocation.pointers = [] && not allocation.has_partial_pointers) "aggregate allocation has pointer provenance";
++  begin match ty.kind with Tuple _ | Array _ -> () | _ -> reject "root constant is not an integer tuple or array" end;
++  let root_size = bounded_u64 "root size" 1024 c.typed_layout.size_bytes in
++  let root_align = bounded_u64 "root alignment" 16 c.typed_layout.alignment in
++  let allocation_align = bounded_u64 "allocation alignment" 16 c.allocation_alignment in
++  require (root_size = n) "root layout does not cover exactly the allocation";
++  require (pow2 root_align && pow2 allocation_align && allocation_align >= root_align) "invalid root/allocation alignment";
++  let budget = ref 64 in
++  let rec walk depth base (ty: D.ty) (layout: D.constant_layout) =
++    require (depth <= 4 && !budget > 0) "aggregate tree exceeds depth/node bound";
++    decr budget;
++    let size = bounded_u64 "field size" 1024 layout.size_bytes in
++    let align = bounded_u64 "field alignment" 16 layout.alignment in
++    require (size > 0 && pow2 align && size mod align = 0 && base mod align = 0 && base + size <= n) "invalid field bounds/alignment";
++    let fields = layout.fields in
++    match ty.kind, layout.kind with
++    | (Int _ | UInt _), IntegerKind ->
++        let signed, width = integer_shape ty in
++        require (layout.signed = signed && size = width && fields = []) "integer layout/type mismatch";
++        IntegerValue (ty, signed, String.sub allocation.bytes base width)
++    | Tuple types, TupleKind ->
++        require (List.length types > 0 && List.length types <= 8 && List.length fields = List.length types) "tuple field-count/type mismatch";
++        require (not layout.signed) "aggregate signed flag is invalid";
++        let occupied = ref [] in
++        let values = List.map2 (fun child_ty (field: D.constant_layout_field) ->
++          let off = bounded_u64 "tuple field offset" 1024 field.offset_bytes in
++          let child_size = bounded_u64 "tuple field size" 1024 field.layout.size_bytes in
++          let child_align = bounded_u64 "tuple field alignment" 16 field.layout.alignment in
++          require (off + child_size <= size && child_align <= align && pow2 child_align && off mod child_align = 0) "tuple field is outside/aligned inconsistently with parent";
++          require (List.for_all (fun (a,b) -> off + child_size <= a || b <= off) !occupied) "tuple field ranges overlap";
++          occupied := (off, off + child_size) :: !occupied;
++          walk (depth + 1) (base + off) child_ty field.layout) types fields in
++        TupleValue (ty, values)
++    | Array {elem_ty; size=count}, ArrayKind ->
++        let count = array_count count in
++        require (List.length fields = count && not layout.signed) "array count/type mismatch";
++        let first = List.hd fields in
++        let stride = bounded_u64 "array element size" 1024 first.layout.size_bytes in
++        let elem_align = bounded_u64 "array element alignment" 16 first.layout.alignment in
++        require (stride > 0 && size = count * stride && align = elem_align) "array stride/size/alignment mismatch";
++        let values = List.mapi (fun i (field: D.constant_layout_field) ->
++          let off = bounded_u64 "array field offset" 1024 field.offset_bytes in
++          require (off = i * stride && field.layout = first.layout) "array fields do not have uniform layout/stride";
++          walk (depth + 1) (base + off) elem_ty field.layout) fields in
++        ArrayValue (ty, values)
++    | _ -> reject "typed layout shape does not match the constant type"
++  in
++  walk 0 0 ty c.typed_layout
++
++let rec leaf_bytes = function
++  | IntegerValue (_, _, bytes) -> [bytes]
++  | TupleValue (_, values) | ArrayValue (_, values) -> List.concat_map leaf_bytes values
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 122a433..6cab6ab 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -1114,6 +1114,12 @@ use rustc_span::RemapPathScopeComponents;
+             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
+             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
+             let tcx = self.tcx;
++            {
++                let mut semantics = vf_mir_cpn.reborrow().init_compilation_semantics();
++                semantics.set_version(1);
++                semantics.set_overflow_checks(tcx.sess.overflow_checks());
++                semantics.set_panic_unwind(tcx.sess.panic_strategy().unwinds());
++            }
+             vf_mir_cpn.fill_std_lookalikes(&Self::std_lookalikes(tcx), |span_cpn, span| {
+                 Self::encode_span_data(tcx, &span.data(), span_cpn);
+             });
+@@ -2100,6 +2106,10 @@ use rustc_span::RemapPathScopeComponents;
+             // Encode traits (consumes annotations)
+             self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
+ 
++            // Assign annotations to the innermost containing body. A function's span also
++            // contains its nested closure/function bodies; draining all annotations of the
++            // parent would leave those bodies' ghost tags without their commands.
++            let body_spans: Vec<_> = self.bodies.iter().map(|(body, _)| body.span.data()).collect();
+             vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
+                 Self::encode_span_data(
+                     self.tcx,
+@@ -2107,13 +2117,14 @@ use rustc_span::RemapPathScopeComponents;
+                     body_cpn.reborrow().init_fn_sig_span(),
+                 );
+                 let body_span = body.span.data();
++                let nested_body_spans: Vec<_> = body_spans.iter().filter(|nested| {
++                    body_span.contains(**nested)
++                        && (body_span.lo != nested.lo || body_span.hi != nested.hi)
++                }).collect();
+                 let in_body = |annot: &Box<GhostRange>| {
+-                    body_span.contains(
+-                        annot
+-                            .span()
+-                            .expect("Dummy annot found during serialization")
+-                            .data(),
+-                    )
++                    let annot_span = annot.span().expect("Dummy annot found during serialization").data();
++                    body_span.contains(annot_span)
++                        && !nested_body_spans.iter().any(|nested| nested.contains(annot_span))
+                 };
+                 // Every instance of a function defined inside a macro has the same body span (inside
+                 // the macro definition), so each instance gets its own copy of the annotations there;
+@@ -2187,6 +2198,13 @@ use rustc_span::RemapPathScopeComponents;
+                 Self::encode_annotation(self.tcx, &gh_decl_b, gh_decl_b_cpn);
+             });
+ 
++            // External ADTs deliberately have no local AdtDef. Export only this
++            // independently checked, bounded representation certificate.
++            Self::encode_native_full_decoded_niche(
++                self.tcx, &req_adt_defs,
++                vf_mir_cpn.reborrow().init_native_full_decoded_niche(),
++            );
++
+             // Encode Required Definitions
+             let mut adt_defs_cpn = vf_mir_cpn.init_adt_defs();
+             let mut encoded_adt_defs = Vec::new();
+@@ -2330,6 +2348,92 @@ use rustc_span::RemapPathScopeComponents;
+             }
+         }
+ 
++        /// This is not a generic niche-layout permission. Both native identities,
++        /// all field types, and every layout property are checked before version=1.
++        /// No tag-apart certificate is emitted: the bool niche overlaps the payload.
++        fn encode_native_full_decoded_niche(
++            tcx: TyCtxt<'tcx>, req_adts: &[ty::AdtDef<'tcx>],
++            mut out: crate::vf_mir_capnp::native_full_decoded_niche::Builder<'_>,
++        ) {
++            use rustc_index::Idx;
++            const ENUM: &str = "std::num::imp::flt2dec::decoder::FullDecoded";
++            const PAYLOAD: &str = "std::num::imp::flt2dec::decoder::Decoded";
++            let is_core = |d: hir::def_id::DefId| {
++                !d.is_local() && tcx.crate_name(d.krate).as_str() == "core"
++            };
++            let Some(adt) = req_adts.iter().find(|a| {
++                is_core(a.did()) && super::item_path(tcx, a.did()) == "core::num::imp::flt2dec::decoder::FullDecoded"
++            }) else { return; };
++            if !adt.is_enum() || adt.has_dtor(tcx)
++                || tcx.generics_of(adt.did()).count() != 0
++                || adt.variants().len() != 4 { return; }
++            for (i, variant) in adt.variants().iter().enumerate() {
++                if variant.name.as_str() != ["Nan", "Infinite", "Zero", "Finite"][i]
++                    || variant.fields.len() != if i == 3 { 1 } else { 0 }
++                { return; }
++            }
++            let field = adt.variants().iter().nth(3).unwrap().fields.iter().next().unwrap();
++            let payload_ty = tcx.type_of(field.did).skip_binder();
++            let ty::TyKind::Adt(payload, args) = payload_ty.kind() else { return; };
++            if !args.is_empty() || !is_core(payload.did())
++                || super::item_path(tcx, payload.did()) != "core::num::imp::flt2dec::decoder::Decoded"
++                || !payload.is_struct() || payload.has_dtor(tcx)
++                || tcx.generics_of(payload.did()).count() != 0
++                || payload.non_enum_variant().fields.len() != 5 { return; }
++            for (i, field) in payload.non_enum_variant().fields.iter().enumerate() {
++                if field.name.as_str() != ["mant", "minus", "plus", "exp", "inclusive"][i]
++                { return; }
++                let ft = tcx.type_of(field.did).skip_binder();
++                let valid = match (i, ft.kind()) {
++                    (0..=2, ty::TyKind::Uint(ty::UintTy::U64)) => true,
++                    (3, ty::TyKind::Int(ty::IntTy::I16)) => true,
++                    (4, ty::TyKind::Bool) => true,
++                    _ => false,
++                };
++                if !valid { return; }
++            }
++            let enum_ty = tcx.type_of(adt.did()).skip_binder();
++            let env = ty::TypingEnv::fully_monomorphized();
++            let Ok(el) = tcx.layout_of(env.as_query_input(enum_ty)) else { return; };
++            let Ok(pl) = tcx.layout_of(env.as_query_input(payload_ty)) else { return; };
++            let rustc_abi::Variants::Multiple {
++                tag, tag_encoding: rustc_abi::TagEncoding::Niche {
++                    untagged_variant, niche_variants, niche_start,
++                }, tag_field, variants,
++            } = &el.variants else { return; };
++            let Some(niche) = pl.largest_niche else { return; };
++            let u8prim = rustc_abi::Primitive::Int(rustc_abi::Integer::I8, false);
++            let finite = &variants[*untagged_variant];
++            let offsets: Vec<u64> = (0..5).map(|i| pl.fields.offset(i).bytes()).collect();
++            if untagged_variant.index() != 3 || niche_variants.start.index() != 0
++                || niche_variants.last.index() != 2 || *niche_start != 2
++                || el.size.bytes() != 32 || pl.size != el.size
++                || el.align.abi.bytes() != 8 || pl.align.abi != el.align.abi
++                || finite.field_offsets.len() != 1
++                || finite.field_offsets.iter().next().unwrap().bytes() != 0
++                || finite.size != el.size || offsets != [0, 8, 16, 24, 26]
++                || niche.offset.bytes() != offsets[4]
++                || el.fields.offset(tag_field.index()) != niche.offset
++                || niche.value != u8prim || tag.primitive() != u8prim
++                || niche.valid_range.start != 0 || niche.valid_range.end != 1
++            { return; }
++            out.set_enum_name(ENUM); out.set_payload_name(PAYLOAD);
++            out.set_enum_size(el.size.bytes()); out.set_enum_align(el.align.abi.bytes());
++            out.set_payload_size(pl.size.bytes()); out.set_payload_align(pl.align.abi.bytes());
++            out.set_payload_offset(finite.field_offsets.iter().next().unwrap().bytes());
++            out.set_untagged_variant(untagged_variant.index() as u32);
++            out.set_niche_first_variant(niche_variants.start.index() as u32);
++            out.set_niche_last_variant(niche_variants.last.index() as u32);
++            out.set_niche_start(*niche_start as u64); out.set_niche_offset(niche.offset.bytes());
++            out.set_niche_scalar_bits(8); out.set_payload_valid_start(niche.valid_range.start as u64);
++            out.set_payload_valid_end(niche.valid_range.end as u64);
++            out.set_enum_from_core(true); out.set_payload_from_core(true); out.set_shape_checked(true);
++            out.set_mant_offset(offsets[0]); out.set_minus_offset(offsets[1]);
++            out.set_plus_offset(offsets[2]); out.set_exp_offset(offsets[3]);
++            out.set_inclusive_offset(offsets[4]);
++            out.set_version(1); // Commit only after every check and field above.
++        }
++
+         fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
+             match adt_kind {
+                 ty::AdtKind::Struct => adt_kind_cpn.set_struct_kind(()),
+@@ -3862,7 +3966,11 @@ use rustc_span::RemapPathScopeComponents;
+                 }
+                 mir::AggregateKind::Coroutine(_def_id, _substs) => agg_kind_cpn.set_coroutine(()),
+                 mir::AggregateKind::CoroutineClosure(_def_id, _substs) => agg_kind_cpn.set_coroutine_closure(()),
+-                mir::AggregateKind::RawPtr(_ty, _mutability) => agg_kind_cpn.set_raw_ptr(()),
++                mir::AggregateKind::RawPtr(ty, mutability) => {
++                    let mut raw = agg_kind_cpn.init_raw_ptr();
++                    Self::encode_ty(enc_ctx.tcx, enc_ctx, *ty, raw.reborrow().init_pointee_ty());
++                    Self::encode_mutability(*mutability, raw.reborrow().init_mutability());
++                }
+             }
+         }
+ 
+@@ -4404,6 +4512,51 @@ use rustc_span::RemapPathScopeComponents;
+             provenance_cpn.set_shared_ref(provenance.shared_ref());
+         }
+ 
++        fn encode_integer_aggregate_layout(
++            tcx: TyCtxt<'tcx>,
++            ty: ty::Ty<'tcx>,
++            mut out: crate::vf_mir_capnp::constant_layout::Builder<'_>,
++            depth: usize,
++            budget: &mut usize,
++        ) -> bool {
++            use crate::vf_mir_capnp::constant_layout::Kind;
++            if depth > 4 || *budget == 0 { return false; }
++            *budget -= 1;
++            if !matches!(ty.kind(), ty::Int(_) | ty::Uint(_) | ty::Tuple(_) | ty::Array(_, _)) { return false; }
++            let Ok(layout) = tcx.layout_of(ty::TypingEnv::fully_monomorphized().as_query_input(ty)) else { return false; };
++            if layout.size.bytes() == 0 || layout.size.bytes() > 1024 { return false; }
++            out.set_size_bytes(layout.size.bytes());
++            out.set_alignment(layout.align.abi.bytes());
++            let children: Vec<ty::Ty<'tcx>> = match ty.kind() {
++                ty::Int(_) | ty::Uint(_) => {
++                    out.set_kind(Kind::IntegerKind);
++                    out.set_signed(matches!(ty.kind(), ty::Int(_)));
++                    return matches!(layout.size.bytes(), 1 | 2 | 4 | 8 | 16);
++                }
++                ty::Tuple(types) if !types.is_empty() && types.len() <= 8 => {
++                    out.set_kind(Kind::TupleKind);
++                    types.iter().collect()
++                }
++                ty::Array(elem, _) => {
++                    let rustc_abi::FieldsShape::Array {count, ..} = layout.fields else { return false; };
++                    if count == 0 || count > 16 { return false; }
++                    out.set_kind(Kind::ArrayKind);
++                    vec![*elem; count as usize]
++                }
++                _ => return false,
++            };
++            if children.len() > *budget { return false; }
++            let mut fields = out.init_fields(children.len());
++            for (i, child_ty) in children.into_iter().enumerate() {
++                let mut field = fields.reborrow().get(i);
++                // FieldsShape::offset uses declared field indices, including
++                // rustc's actual tuple field reordering and array stride.
++                field.set_offset_bytes(layout.fields.offset(i).bytes());
++                if !Self::encode_integer_aggregate_layout(tcx, child_ty, field.init_layout(), depth + 1, budget) { return false; }
++            }
++            true
++        }
++
+         fn encode_const_value(
+             tcx: TyCtxt<'tcx>,
+             ty: ty::Ty<'tcx>,
+@@ -4411,6 +4564,7 @@ use rustc_span::RemapPathScopeComponents;
+             mut const_value_cpn: const_value_cpn::Builder<'_>,
+         ) {
+             use mir::ConstValue as CV;
++            use rustc_middle::ty::consts::ConstExt;
+             match const_value {
+                 // Used only for types with `layout::abi::Scalar` ABI and ZSTs.
+                 CV::Scalar(rustc_middle::mir::interpret::Scalar::Int(scalar_int)) => {
+@@ -4426,6 +4580,62 @@ use rustc_span::RemapPathScopeComponents;
+                     let (prov, offset) = pointer.prov_and_relative_offset();
+                     Self::encode_provenance(tcx, prov, scalar_ptr_cpn.reborrow().init_provenance());
+                     scalar_ptr_cpn.set_offset(offset.bits());
++                    // Provenance's immutable/shared_ref bits are intentionally
++                    // left unchanged. Direct byte literals do not set them;
++                    // report the allocation facts independently instead.
++                    // Certificate v2 is separate from the v1 anonymous-memory
++                    // facts. Preserve rustc's provenance flags and the named
++                    // Static DefId: no equal-byte allocation matching is used.
++                    if let rustc_middle::mir::interpret::GlobalAlloc::Static(def_id) = tcx.global_alloc(prov.alloc_id()) {
++                        if let ty::Ref(_, pointee, rustc_hir::Mutability::Not) = ty.kind() {
++                            let static_ty = tcx.normalize_erasing_regions(
++                                ty::TypingEnv::fully_monomorphized(), tcx.type_of(def_id).instantiate_identity());
++                            if *pointee == static_ty
++                                && tcx.static_mutability(def_id) == Some(rustc_hir::Mutability::Not)
++                                && !tcx.is_thread_local_static(def_id)
++                                && !tcx.is_foreign_item(def_id)
++                                && offset == rustc_abi::Size::ZERO
++                            {
++                                if let ty::Array(elem, len) = pointee.kind() {
++                                    if matches!(elem.kind(), ty::Uint(ty::UintTy::U64))
++                                        && len.try_to_target_usize(tcx).is_some_and(|n| n >= 1 && n <= 16)
++                                    {
++                                        if let Ok(layout) = tcx.layout_of(ty::TypingEnv::fully_monomorphized().as_query_input(*pointee)) {
++                                            if layout.align.abi.bytes() == 8 {
++                                                scalar_ptr_cpn.set_allocation_metadata_version(2);
++                                                scalar_ptr_cpn.set_allocation_id(prov.alloc_id().0.get());
++                                                scalar_ptr_cpn.set_allocation_immutable(true);
++                                                scalar_ptr_cpn.set_allocation_alignment(layout.align.abi.bytes());
++                                            }
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                    if let rustc_middle::mir::interpret::GlobalAlloc::Memory(allocation) = tcx.global_alloc(prov.alloc_id()) {
++                        let allocation = allocation.inner();
++                        scalar_ptr_cpn.set_allocation_metadata_version(1);
++                        scalar_ptr_cpn.set_allocation_id(prov.alloc_id().0.get());
++                        scalar_ptr_cpn.set_allocation_immutable(allocation.mutability == rustc_hir::Mutability::Not);
++                        scalar_ptr_cpn.set_allocation_alignment(allocation.align.bytes());
++                        let size = allocation.size().bytes_usize();
++                        if size > 0 && size <= 16
++                            && allocation.mutability == rustc_hir::Mutability::Not
++                            && allocation.align == rustc_abi::Align::ONE
++                            && (0..size).all(|i| allocation.init_mask().get(rustc_abi::Size::from_bytes(i)))
++                            && (0..size).all(|i| allocation.provenance().get_byte(rustc_abi::Size::from_bytes(i), &tcx).is_none())
++                        {
++                            let bytes = allocation.get_bytes_unchecked(AllocRange {
++                                start: rustc_abi::Size::ZERO,
++                                size: allocation.size(),
++                            });
++                            // This identity test excludes equal-content allocations
++                            // created outside rustc's canonical literal pool.
++                            let canonical_id = tcx.allocate_bytes_dedup(bytes, rustc_middle::mir::interpret::CTFE_ALLOC_SALT);
++                            scalar_ptr_cpn.set_canonical_byte_pool(canonical_id == prov.alloc_id());
++                        }
++                    }
+                 }
+                 CV::ZeroSized => {
+                     trace!("mir::ConstValue::ZeroSized for type {:?}", ty);
+@@ -4440,7 +4650,27 @@ use rustc_span::RemapPathScopeComponents;
+                     });
+                     const_value_cpn.set_slice(bytes);
+                 }
+-                CV::Indirect { alloc_id, offset } => const_value_cpn.set_indirect(()),
++                CV::Indirect { alloc_id, offset } => {
++                    // Preserve the actual backing object and byte offset for
++                    // precise diagnostics. Consumers still reject unsupported
++                    // aggregate layouts; no fresh value or default is substituted.
++                    let mut indirect_cpn = const_value_cpn.init_indirect();
++                    indirect_cpn.set_allocation_id(alloc_id.0.get());
++                    indirect_cpn.set_offset_bytes(offset.bytes());
++                    indirect_cpn.set_type_debug(&format!("{:?}", ty));
++                    indirect_cpn.set_little_endian(tcx.data_layout.endian == rustc_abi::Endian::Little);
++                    indirect_cpn.set_pointer_bytes(tcx.data_layout.pointer_size().bytes() as u16);
++                    let mut layout_budget = 64;
++                    if Self::encode_integer_aggregate_layout(tcx, ty, indirect_cpn.reborrow().init_typed_layout(), 0, &mut layout_budget) {
++                        indirect_cpn.set_layout_version(1);
++                    }
++                    Self::encode_alloc_id(tcx, *alloc_id, indirect_cpn.reborrow().init_allocation());
++                    if let rustc_middle::mir::interpret::GlobalAlloc::Memory(allocation) = tcx.global_alloc(*alloc_id) {
++                        indirect_cpn.set_metadata_version(1);
++                        indirect_cpn.set_allocation_immutable(allocation.inner().mutability == rustc_hir::Mutability::Not);
++                        indirect_cpn.set_allocation_alignment(allocation.inner().align.bytes());
++                    }
++                }
+             }
+         }
+ 
+diff --git a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+index 9dd56d7..5d4303f 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -566,7 +566,8 @@ pub fn preprocess(
+                                         cs.pos.byte_pos -= 3;
+                                         cs.pos.column -= 3;
+                                         let start = cs.pos;
+-                                        let in_fn_body = fn_body_brace_depth != -1;
++                                        // A nested function header is not a statement in its enclosing body.
++                                        let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                         if !read_only {
+                                             if in_fn_body {
+                                                 let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
+@@ -746,7 +747,8 @@ pub fn preprocess(
+                                         cs.pos.column -= 3;
+                                         cs.pos.byte_pos -= 3;
+                                         is_ghost_range = true;
+-                                        ghost_range.in_fn_body = fn_body_brace_depth != -1;
++                                        // Preserve nested-header contracts as header annotations.
++                                        ghost_range.in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                         ghost_range.start = cs.pos;
+                                         if ghost_range.in_fn_body {
+                                             is_ghost_cmd = match cs.peek() {
+diff --git a/src/rust_frontend/vf_mir_translator/dune b/src/rust_frontend/vf_mir_translator/dune
+index a57a591..c90413c 100644
+--- a/src/rust_frontend/vf_mir_translator/dune
++++ b/src/rust_frontend/vf_mir_translator/dune
+@@ -2,4 +2,4 @@
+  (name vf_mir_translator)
+  (preprocess
+   (pps ppx_parser))
+- (libraries stdint capnp frontend vf_mir vf_mir_decoder))
++ (libraries stdint capnp frontend vf_mir vf_mir_decoder vf_mir_constants))
+diff --git a/src/rust_frontend/vf_mir_translator/rust_parser.ml b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+index af7c400..a531921 100644
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -1189,6 +1189,10 @@ and parse_decl = function%parser
+ | [ (l, Kwd "fn"); [%let d = parse_func_rest Regular] ] -> [d]
+ | [ (_, Kwd "unsafe"); (l, Kwd "fn"); [%let d = parse_func_rest Regular] ] -> [d]
+ | [ (_, Kwd "struct"); (l, Ident sn); parse_type_params as tparams;
++    [%let own_pred_is_explicit = function%parser
++       [ (_, Ident "own") ] -> true
++     | [ ] -> false
++    ];
+     [%let body = function%parser
+        [ (_, Kwd ";") ] -> Either.Right (Either.Left true)
+      | [ (_, Kwd "{"); [%let fds = rep_comma_ parse_struct_field]; (_, Kwd "}") ] ->
+@@ -1228,11 +1232,13 @@ and parse_decl = function%parser
+   let func_tparams = tparams_with_default_bounds_exprs tparams in
+   [
+     Struct (l, sn, tparams, body, []);
+-    TypedefDecl (l, structTypeExpr, sn, tparams);
+-    if tparams = [] then
+-      PredFamilyDecl (l, sn ^ "_own", [], 0, own_paramTypes, None, Inductiveness_Inductive)
+-    else
+-      Func (l, Fixpoint, func_tparams, Some (PredTypeExpr (l, own_paramTypes, None)), sn ^ "_own", [], false, (None, None), None, false, None, false, []);
++    TypedefDecl (l, structTypeExpr, sn, tparams)
++  ] @ (if own_pred_is_explicit then [] else [
++        if tparams = [] then
++          PredFamilyDecl (l, sn ^ "_own", [], 0, own_paramTypes, None, Inductiveness_Inductive)
++        else
++          Func (l, Fixpoint, func_tparams, Some (PredTypeExpr (l, own_paramTypes, None)), sn ^ "_own", [], false, (None, None), None, false, None, false, [])
++      ]) @ [
+     TypePredDef (l, tparams, structTypeExpr, "own", Left (l, sn ^ "_own"));
+     Func (l, Fixpoint, func_tparams, Some (PredTypeExpr (l, [], None)), sn ^ "_full_borrow_content", fbc_paramTypes, false, (None, None), None, false, None, false, []);
+     TypePredDef (l, tparams, structTypeExpr, "full_borrow_content", Left (l, sn ^ "_full_borrow_content"))
+@@ -1300,4 +1306,11 @@ let parse_ghost_use_decl_or_decl_batch = function%parser
+   ] -> ds
+ 
+ let parse_use_decls = function%parser
+-  [ [%let imports = rep parse_use_decl] ] -> List.flatten imports
+\ No newline at end of file
++  [ [%let imports = rep parse_use_decl] ] -> List.flatten imports
++
++(* Explicit body-local proof executed only immediately before a real MIR unwind return.
++   The statements remain ordinary checked ghost statements; this is not a contract. *)
++let parse_unwind_cleanup = function%parser
++  [ (l, Kwd "/*@"); (_, Ident "unwind_cleanup"); (_, Kwd "{");
++    parse_stmts as ss; (lc, Kwd "}"); (_, Kwd "@*/") ] ->
++    PureStmt (l, BlockStmt (l, [], ss, lc, ref []))
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+index c575614..e283249 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+@@ -56,6 +56,13 @@ module Make (Args : VF_MIR_ANNOT_PARSER_ARGS) = struct
+       Lexer.Stream.Error msg -> raise (Lexer.ParseException (Lexed (loc()), msg))
+     | Lexer.Stream.Failure -> raise (Lexer.ParseException (Lexed (loc()), "Parse error"))
+ 
++  let parse_unwind_cleanup (annot : src_pos * string) =
++    let loc, ts = token_stream_from_annot annot in
++    try ts |> Parser.noop_preprocessor |> parse_fully Rust_parser.parse_unwind_cleanup
++    with
++      Lexer.Stream.Error msg -> raise (Lexer.ParseException (Lexed (loc()), msg))
++    | Lexer.Stream.Failure -> raise (Lexer.ParseException (Lexed (loc()), "Invalid unwind_cleanup annotation"))
++
+   let parse_ghost_stmt (annot : src_pos * string) =
+     let loc, ts = token_stream_from_annot annot in
+     try
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 7150dd3..cad1a5e 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -244,6 +244,7 @@ module Mir = struct
+       }
+     | AggKindTuple
+     | AggKindClosure of Ast.type_expr
++    | AggKindSliceRawPtr of ty_info
+ 
+   type field_def_tr = {
+     name : string;
+@@ -520,15 +521,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let open ContractRd in
+     let span_cpn = span_get contract_cpn in
+     let* loc = translate_span_data span_cpn in
+-    let* contract_opt =
+-      let annots_cpn = annotations_get_list contract_cpn in
+-      if ListAux.is_empty annots_cpn then Ok None
+-      else
+-        let* annots = ListAux.try_map translate_annotation annots_cpn in
+-        let annots = List.map translate_annot_to_vf_parser_inp annots in
+-        Ok (Some (VfMirAnnotParser.parse_func_contract loc annots))
++    let annots_cpn = annotations_get_list contract_cpn in
++    let* annots = ListAux.try_map translate_annotation annots_cpn in
++    let is_unwind_cleanup { Mir.raw; _ } =
++      let raw = String.trim raw in
++      let raw =
++        if String.starts_with ~prefix:"/*@" raw || String.starts_with ~prefix:"//@" raw
++        then String.trim (String.sub raw 3 (String.length raw - 3)) else raw
++      in
++      String.starts_with ~prefix:"unwind_cleanup" raw
++    in
++    let cleanups, annots = List.partition is_unwind_cleanup annots in
++    let unwind_cleanup = match cleanups with
++      | [] -> []
++      | [a] ->
++          if Args.ignore_unwind_paths then
++            Ast.static_error a.span "unwind_cleanup requires actual unwind paths to be verified." None;
++          [VfMirAnnotParser.parse_unwind_cleanup (translate_annot_to_vf_parser_inp a)]
++      | a :: _ -> Ast.static_error a.span "At most one separate unwind_cleanup annotation is allowed per function body." None
+     in
+-    Ok (loc, contract_opt)
++    let contract_opt =
++      if annots = [] then None else
++      Some (VfMirAnnotParser.parse_func_contract loc (List.map translate_annot_to_vf_parser_inp annots))
++    in
++    Ok (loc, contract_opt, unwind_cleanup)
+ 
+   let translate_ghost_stmt (gs_cpn : AnnotationRd.t) =
+     let open AnnotationRd in
+@@ -920,12 +936,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         let targs =
+           targs
+           |> List.map @@ function
+-             | Mir.GenArgLifetime _ ->
+-                 raise
+-                   (Ast.StaticError
+-                      ( loc,
+-                        "Lifetime arguments are not yet supported here",
+-                        None ))
++             | Mir.GenArgLifetime name -> vf_ty_arg_of_region loc name
+              | Mir.GenArgType arg_ty -> arg_ty.vf_ty
+              | Mir.GenArgConst ty_expr -> ty_expr
+         in
+@@ -936,14 +947,27 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             (ExprCallExpr
+                (loc, TypePredExpr (loc, vf_ty, "own"), [ LitPat tid; LitPat v ]))
+         in
++        (* CH28 explicit native Part and FullDecoded interpretations only. Their exact enum declarations,
++           field-derived ownership and borrow predicates are supplied by the isolated
++           specification profile. Other enums retain their previous unsupported gate. *)
++        let has_explicit_ch28_borrow_model =
++          name = "std::num::imp::fmt::Part" ||
++          name = "std::num::imp::flt2dec::decoder::FullDecoded"
++        in
+         let shr lft tid l =
+-          Error
+-            "Expressing shared ownership of an enum value is not yet supported"
++          if has_explicit_ch28_borrow_model then
++            (type_pred_ty_interp vf_ty loc).shr lft tid l
++          else
++            Error
++              "Expressing shared ownership of an enum value is not yet supported"
+         in
+         let full_bor_content tid l =
+-          Error
+-            "Expressing the full borrow content of an enum value is not yet \
+-             supported"
++          if has_explicit_ch28_borrow_model then
++            (type_pred_ty_interp vf_ty loc).full_bor_content tid l
++          else
++            Error
++              "Expressing the full borrow content of an enum value is not yet \
++               supported"
+         in
+         (* Todo: Nested structs *)
+         let points_to tid l vid_op =
+@@ -1527,6 +1551,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+ 
+   and translate_fn_name (name : string) (substs_cpn : D.generic_arg list) =
+     match (name, substs_cpn) with
++    | ("<[std::mem::MaybeUninit<T>]>::assume_init_ref", [{ kind = Type _ }]) ->
++        (* Exact pinned native method identity. The normal call pipeline retains
++           its actual T, late-bound lifetime and source-backed sharing contract. *)
++        "std::mem::slice_assume_init_ref"
++    | ("<[std::mem::MaybeUninit<T>]>::assume_init_mut", [{ kind = Type _ }]) ->
++        (* The exact native method identity, retaining T, the call lifetime,
++           and the declared initialized-storage/owner contract. *)
++        "std::mem::slice_assume_init_mut"
+     | ( ("std::ops::Deref::deref"|"core::ops::Deref::deref"),
+         [
+           {
+@@ -2171,6 +2203,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     val ghost_stmts : Ast.stmt list
+     val body_imp_loc : Ast.loc
+     val body_tr_defs_ctx : body_tr_defs_ctx
++    val local_decls_cpn : LocalDeclRd.t list
++    val unwind_cleanup : Ast.stmt list
+   end) =
+   struct
+     module State = struct
+@@ -2360,7 +2394,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                requires a points-to chunk for element i, which a chunk for `P` provides only if
+                `i` is in bounds. *)
+             let e1, _ = iter elems in
+-            let elem_ty, index_expr =
++            let _elem_ty, index_expr =
+               match elem with
+               | Index (local, elem_ty) -> (elem_ty, Ast.Var (loc, local))
+               | ConstantIndex (offset, from_end, elem_ty) ->
+@@ -2374,7 +2408,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                           offset_expr ] ) )
+                 else (elem_ty, offset_expr)
+             in
+-            let elem_ptr = Ast.CastExpr (loc, PtrTypeExpr (loc, elem_ty), Ast.AddressOf (loc, e1)) in
++            (* A dedicated native projection marker preserves the checked source
++               element type, including named lifetimes, instead of rechecking the
++               erased MIR elem_ty. Ordinary raw-pointer indexing stays unchanged. *)
++            let elem_ptr = Ast.CallExpr
++              (loc, "#rust_array_element_pointer", [], [],
++               [ LitPat (Ast.AddressOf (loc, e1)) ], Static) in
+             (* `ReadArray` (rather than `Deref (elem_ptr + i)`) so that VeriFast can take the
+                element from an `array` chunk (and update it on a write), as for C arrays. *)
+             (Ast.ReadArray (loc, elem_ptr, index_expr), true)
+@@ -2433,6 +2472,92 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+ 
+     let translate_unit_constant (loc : Ast.loc) = Ok `TrUnitConstant
+ 
++    let integer_aggregate_initializer value loc =
++      let rec value_expr = function
++      | Vf_mir_constants.IntegerValue (ty_cpn, signed, bytes) ->
++          let* ty = translate_decoded_ty ty_cpn loc in
++          let raw = ref Big_int.zero_big_int in
++          for i = String.length bytes - 1 downto 0 do
++            raw := Big_int.add_big_int (Big_int.mult_int_big_int 256 !raw) (Big_int.big_int_of_int (Char.code bytes.[i]))
++          done;
++          let value =
++            if signed && Char.code bytes.[String.length bytes - 1] land 128 <> 0 then
++              Big_int.sub_big_int !raw (Big_int.shift_left_big_int Big_int.unit_big_int (8 * String.length bytes))
++            else !raw
++          in
++          Ok (Ast.CastExpr (loc, ty.vf_ty, Ast.IntLit (loc, value, true, not signed, Ast.LLSuffix)))
++      | Vf_mir_constants.TupleValue (ty_cpn, values) ->
++          let* ty = translate_decoded_ty ty_cpn loc in
++          let* fields = ListAux.try_map value_expr values in
++          Ok (Ast.CastExpr (loc, ty.vf_ty, Ast.InitializerList (loc,
++            List.mapi (fun i e -> Some (loc, string_of_int i), e) fields)))
++      | Vf_mir_constants.ArrayValue _ ->
++          Ast.static_error loc "Nested array aggregate values are not supported by the bounded initializer." None
++      in
++      let rec plan = function
++      | Vf_mir_constants.IntegerValue _ as value ->
++          let* expr = value_expr value in
++          Ok (fun lhs mutable_place -> [Ast.ExprStmt (Ast.AssignExpr (loc, lhs,
++            (if mutable_place then Ast.Mutation else Ast.Initialization), expr))])
++      | Vf_mir_constants.TupleValue (_, values) ->
++          let* plans = ListAux.try_map plan values in
++          Ok (fun lhs mutable_place -> List.concat (List.mapi
++            (fun i init -> init (Ast.Select (loc, lhs, string_of_int i)) mutable_place) plans))
++      | Vf_mir_constants.ArrayValue ({kind=Array {elem_ty; _}}, values) ->
++          let* elem_ty = translate_decoded_ty elem_ty loc in
++          let* exprs = ListAux.try_map value_expr values in
++          Ok (fun lhs mutable_place ->
++            let writes = List.mapi (fun i expr -> Ast.ExprStmt (Ast.AssignExpr (loc,
++              Ast.ReadArray (loc, Ast.Deref (loc, Ast.AddressOf (loc, lhs)),
++                Ast.IntLit (loc, Big_int.big_int_of_int i, true, false, Ast.NoLSuffix)),
++              (if mutable_place then Ast.Mutation else Ast.Initialization), expr))) exprs in
++            let ptr = Ast.CallExpr (loc, "#rust_array_element_pointer", [], [],
++              [Ast.LitPat (Ast.AddressOf (loc, lhs))], Ast.Static) in
++            let values = Ast.CallExpr (loc, "#list", [], [], List.map (fun e -> Ast.LitPat e) exprs, Ast.Static) in
++            (* Element initialization auto-opens array_ into real element chunks.
++               Read their actual fraction, then fold those chunks back, from the
++               final element to the first. Every fold is an ordinary checked close. *)
++            let fraction_name = TrName.make_tmp_var_name "aggregate_fraction" in
++            let capture_fraction = Ast.Assert (loc, Ast.CoefAsn (loc,
++              Ast.VarPat (loc, fraction_name), Ast.CallExpr (loc, "points_to_", [elem_ty.vf_ty], [],
++                [Ast.LitPat ptr; Ast.DummyPat], Ast.Static))) in
++            let count = List.length exprs in
++            let end_ptr = Ast.Operation (loc, Ast.Add,
++              [ptr; Ast.IntLit (loc, Big_int.big_int_of_int count, true, false, Ast.NoLSuffix)]) in
++            let zero = Ast.IntLit (loc, Big_int.zero_big_int, true, false, Ast.NoLSuffix) in
++            let coefficient = Some (Ast.LitPat (Ast.Var (loc, fraction_name))) in
++            (* The remaining zero-length array_ initially carries an unknown list.
++               Opening its actual definition proves that list is nil. *)
++            let normalize_empty_tail = [
++              Ast.Open (loc, None, "array_", [elem_ty.vf_ty], [],
++                [Ast.LitPat end_ptr; Ast.LitPat zero; Ast.DummyPat], coefficient);
++              Ast.Close (loc, None, "array_", [elem_ty.vf_ty], [],
++                [Ast.LitPat end_ptr; Ast.LitPat zero;
++                 Ast.LitPat (Ast.CallExpr (loc, "#list", [], [], [], Ast.Static))], coefficient)
++            ] in
++            let folds = List.init count (fun step ->
++              let i = count - 1 - step in
++              let offset = Ast.IntLit (loc, Big_int.big_int_of_int i, true, false, Ast.NoLSuffix) in
++              let element_ptr = Ast.Operation (loc, Ast.Add, [ptr; offset]) in
++              let tail_values = List.init (count - i) (fun j ->
++                Ast.LitPat (Ast.CallExpr (loc, "some", [elem_ty.vf_ty], [],
++                  [Ast.LitPat (List.nth exprs (i + j))], Ast.Static))) in
++              Ast.Close (loc, None, "array_", [elem_ty.vf_ty], [],
++                [Ast.LitPat element_ptr;
++                 Ast.LitPat (Ast.IntLit (loc, Big_int.big_int_of_int (count - i), true, false, Ast.NoLSuffix));
++                 Ast.LitPat (Ast.CallExpr (loc, "#list", [], [], tail_values, Ast.Static))],
++                Some (Ast.LitPat (Ast.Var (loc, fraction_name))))) in
++            (* This existing checked lemma consumes precisely the resulting fully
++               initialized array_; no pointer, storage, or owner is manufactured. *)
++            let initialized_view = Ast.ExprStmt (Ast.CallExpr
++              (loc, "array__to_array", [elem_ty.vf_ty], [], [Ast.LitPat ptr; Ast.LitPat values], Ast.Static)) in
++            writes @ [Ast.PureStmt (loc, Ast.BlockStmt (loc, [],
++              capture_fraction :: normalize_empty_tail @ folds @ [initialized_view], loc, ref []))])
++      | Vf_mir_constants.ArrayValue _ -> assert false
++      in
++      let* init = plan value in
++      Ok (fun (lhs, mutable_place) -> init lhs mutable_place)
++
+     let translate_const_value (cv_cpn : D.const_value) (ty_cpn : D.ty)
+         (loc : Ast.loc) =
+       let open ConstValueRd in
+@@ -2457,6 +2582,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               Ok (`TrTypedConstantScalar (Ast.CastExpr (loc, ty, InitializerList (loc, []))))
+           | _ -> failwith "Todo: ConstValue::ZeroSized")
+       | Slice _ -> failwith "Todo: ConstValue::Slice"
++      | Indirect indirect ->
++          begin try
++            begin match TranslatorArgs.data_model_opt with
++              Some {ptr_width=3; _} -> ()
++            | _ -> raise (Vf_mir_constants.Unsupported "verifier target is not the supported 64-bit model")
++            end;
++            let value = Vf_mir_constants.decode ty_cpn indirect in
++            let* init = integer_aggregate_initializer value loc in
++            Ok (`TrTypedConstantAggregate init)
++          with Vf_mir_constants.Unsupported reason ->
++            let bytes, initialized, pointers, partial = match indirect.allocation with
++              | Memory allocation ->
++                  String.length allocation.bytes,
++                  String.fold_left (fun n b -> n + if b = '\001' then 1 else 0) 0 allocation.initialized,
++                  List.length allocation.pointers, allocation.has_partial_pointers
++              | _ -> -1, -1, -1, true
++            in
++            Ast.static_error loc
++              (Printf.sprintf
++                "Unsupported MIR indirect constant layout: type=%s metadata_version=%d allocation_id=%s offset_bytes=%s allocation_bytes=%d initialized_bytes=%d allocation_immutable=%b alignment=%s pointers=%d partial_pointers=%b reason=%s"
++                indirect.type_debug indirect.metadata_version
++                (Stdint.Uint64.to_string indirect.allocation_id)
++                (Stdint.Uint64.to_string indirect.offset_bytes)
++                bytes initialized indirect.allocation_immutable
++                (Stdint.Uint64.to_string indirect.allocation_alignment) pointers partial reason) None
++          end
+ 
+     let translate_mir_ty_const (ty_const_cpn : VfMirRd.MirConst.TyData.t)
+         (loc : Ast.loc) =
+@@ -2585,6 +2736,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             Ast.static_error loc
+               "Function items as operands are not yet supported" None
+         | `TrTypedConstantScalar expr -> Ok expr
++        | `TrTypedConstantAggregate _ ->
++            Ast.static_error loc "Bounded integer aggregate constants require a direct MIR Use assignment." None
+       in
+       let* oprs =
+         if is_variable_length then
+@@ -3062,7 +3215,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let open UnwindActionRd in
+       match get unwind_action_cpn with
+       | Continue ->
+-          ( [
++          ( Args.unwind_cleanup @ [
+               Ast.ReturnStmt
+                 (loc, Some (Ast.CallExpr (loc, "unwinding", [], [], [], Static)));
+             ],
+@@ -3449,7 +3602,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               target :: fail_targets )
+       | UnwindResume ->
+           Ok
+-            ( [
++            ( Args.unwind_cleanup @ [
+                 Ast.ReturnStmt
+                   ( loc,
+                     Some (Ast.CallExpr (loc, "unwinding", [], [], [], Static))
+@@ -3493,7 +3646,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       | Ne -> Ok Ast.Neq
+       | Ge -> Ok Ast.Ge
+       | Gt -> Ok Ast.Gt
+-      | Offset -> failwith "Todo: BinOp::Offset"
++      | Offset -> Ok Ast.Add (* translate_rvalue retains the Offset tag for mandatory checks. *)
+       (* `intrinsics::unchecked_{add,sub,mul}`: overflow is UB, so unlike for the plain operators, which wrap or panic,
+          it is checked also under -disable_overflow_check. *)
+       | AddUnchecked -> Ok (Ast.Unchecked Ast.Add)
+@@ -3562,7 +3715,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           Ok (Mir.AggKindClosure vf_ty)
+       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
+       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"
+-      | RawPtr -> failwith "Todo: AggregateKind::RawPtr"
++      | RawPtr raw ->
++          begin match (D.decode_ty (AggregateKindRd.RawPtrData.pointee_ty_get raw)).kind with
++          | Slice elem_ty ->
++              let* elem_ty = translate_decoded_ty elem_ty loc in
++              Ok (Mir.AggKindSliceRawPtr elem_ty)
++          | _ -> Ast.static_error loc "RawPtr aggregate: only slice pointees are supported" None
++          end
+       | Undefined _ -> Error (`TrAggregateKind "Unknown AggregateKind")
+ 
+     (* Soundness (G225): `P = []` writes no elements, but P has to be aligned. A read of P, which is empty, checks just that. *)
+@@ -3579,6 +3738,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let agg_kind_cpn = aggregate_kind_get agg_data_cpn in
+       let* agg_kind = translate_aggregate_kind agg_kind_cpn loc in
+       match agg_kind with
++      | AggKindSliceRawPtr elem_ty ->
++          begin match operand_exprs with
++          | [data; len] ->
++              let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
++                let pointer_ty = Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])) in
++                let expr = Ast.CallExpr
++                  (loc, "ptr_unsize_array", [elem_ty.vf_ty], [],
++                    [Ast.LitPat (Ast.CastExpr (loc, pointer_ty, data)); Ast.LitPat len], Ast.Static) in
++                tmp_rvalue_binders @ [Ast.ExprStmt (Ast.AssignExpr
++                  (loc, lhs_place, (if lhs_place_is_mutable then Ast.Mutation else Ast.Initialization), expr))]
++              in
++              Ok (`TrRvalueAggregate init_stmts_builder)
++          | _ -> Ast.static_error loc "RawPtr slice aggregate requires data and length" None
++          end
+       | AggKindArray elem_ty ->
+           let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+             if operand_exprs = [] then write_empty_array loc lhs_place else
+@@ -3702,6 +3875,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         | `TrTypedConstantRvalueBinderBuilder rvalue_binder_builder ->
+             Ok (`TrRvalueRvalueBinderBuilder rvalue_binder_builder)
+         | `TrUnitConstant -> Ok `TrRvalueUnitConstant
++        | `TrTypedConstantAggregate init -> Ok (`TrRvalueAggregate init)
+         | `TrTypedConstantFn _ ->
+             Error (`TrRvalue "Invalid operand translation for Rvalue")
+       in
+@@ -3764,10 +3938,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               None;
+           let* place_expr, place_is_mutable = translate_place place_cpn loc in
+           let (path, line, _), _ = Ast.lexed_loc loc in
++          (* Immutable native FullDecoded locals and their exact Finite(Decoded)
++             payload projection use the existing explicit shared-reference protocol.
++             The old no-drop shortcut skips the initialized child prepared by the
++             proof. create_ref consumes that token; no permission is manufactured. *)
++          let explicit_native_readonly_local =
++            let full_name = "std::num::imp::flt2dec::decoder::FullDecoded" in
++            let decoded_name = "std::num::imp::flt2dec::decoder::Decoded" in
++            let projection = PlaceRd.projection_get_list place_cpn in
++            let place_ty = decode_ty (D.decode_ty (place_ty_get ref_data_cpn)) in
++            let base_is_native_full =
++              let raw_id = LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn) in
++              List.exists (fun decl ->
++                LocalDeclIdRd.name_get (LocalDeclRd.id_get decl) = raw_id
++                && match decode_ty (D.decode_ty (LocalDeclRd.ty_get decl)) with
++                   | `Adt (name, _, _) -> name = full_name
++                   | _ -> false) Args.local_decls_cpn
++            in
++            bor_kind = Shared && not place_is_mutable && place_does_not_need_drop
++            && match place_ty, projection with
++               | `Adt (name, _, _), [] -> name = full_name
++               | `Adt (name, _, _), [downcast; field] when name = decoded_name && base_is_native_full ->
++                   begin match PlaceElementRd.get downcast, PlaceElementRd.get field with
++                   | Downcast v, Field f ->
++                       v = Stdint.Uint32.of_int 3
++                       && PlaceElementRd.FieldData.index_get f = Stdint.Uint32.zero
++                   | _ -> false
++                   end
++               | _ -> false
++          in
+           let ignore_ref_creation =
+             bor_kind = Mut
+             ||
+-            not place_is_mutable && place_does_not_need_drop
++            (not place_is_mutable && place_does_not_need_drop && not explicit_native_readonly_local)
+             ||
+             (* ignore &mut E for now *)
+             if TranslatorArgs.ignore_ref_creation then true
+@@ -3993,6 +4196,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                 | _ -> cast_expr
+               in
+               Ok (`TrRvalueExpr cast_expr)
++          | `TrTypedConstantAggregate _ ->
++              Ast.static_error loc "Casting bounded aggregate constants is unsupported." None
+           | `TrTypedConstantRvalueBinderBuilder rvalue_binder_builder ->
+               failwith "Todo: Rvalue::Cast"
+               (*Todo @Nima: We need a better design (refactor) for passing different results of operand translation*)
+@@ -4006,7 +4211,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           in
+           let* operandl = tr_operand operandl in
+           let* operandr = tr_operand operandr in
+-          Ok (`TrRvalueBinaryOp (operator, operandl, operandr))
++          let is_offset = match BinOpRd.get (BinaryOpDataRd.operator_get bin_op_data_cpn) with
++            | Offset -> true | _ -> false in
++          Ok (`TrRvalueBinaryOp (is_offset, operator, operandl, operandr))
+       | UnaryOp un_op_data_cpn
+         when (match UnOpRd.get (UnaryOpDataRd.operator_get un_op_data_cpn) with
+               | PtrMetadata -> true
+@@ -4141,25 +4348,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                        lhs_place,
+                        (if lhs_place_is_mutable then Mutation
+                         else Initialization),
+-                       if operator = Ast.Sub && TranslatorArgs.wrapping_arithmetic then
+-                         (* `0 - expr`, with 0 of the operand's type (see verifast1.ml) *)
+-                         TruncatingExpr (loc, CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static))
++                       if operator = Ast.Sub then
++                         if TranslatorArgs.wrapping_arithmetic then
++                           TruncatingExpr (loc, CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static))
++                         else
++                           (* Native signed integer negation retains the operand type;
++                              the ordinary typed subtraction overflow check still runs. *)
++                           CallExpr (loc, "#rust_checked_neg", [], [], [ LitPat expr ], Static)
+                        else
+-                       Ast.Operation
+-                         ( loc,
+-                           operator,
+-                           match operator with
+-                           | Sub ->
+-                               [
+-                                 IntLit
+-                                   ( loc,
+-                                     Big_int.zero_big_int,
+-                                     true,
+-                                     false,
+-                                     NoLSuffix );
+-                                 expr;
+-                               ]
+-                           | _ -> [ expr ] ) ))
++                         Ast.Operation (loc, operator, [ expr ]) ))
+               in
+               match rvalue_binder_stmts with
+               | [] -> Ok [ assign_stmt ]
+@@ -4173,7 +4370,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                         ref [] )
+                   in
+                   Ok [ block_stmt ])
+-          | `TrRvalueBinaryOp (operator, operandl, operandr) -> (
++          | `TrRvalueBinaryOp (is_offset, operator, operandl, operandr) -> (
+               let rvalue_binder_stmts, exprl, exprr =
+                 match (operandl, operandr) with
+                 | `TrRvalueExpr exprl, `TrRvalueExpr exprr -> ([], exprl, exprr)
+@@ -4223,17 +4420,38 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                        (* -wrapping_arithmetic: MIR's Add, Sub, Mul, Shl and Shr wrap around (or mask the shift
+                           amount). A build with overflow checks panics instead: see -ignore_unwind_paths in rust_fe.ml. The Unchecked
+                           operators are UB on overflow and keep their checks. *)
+-                       | Ast.Add | Sub | Mul | ShiftRight when TranslatorArgs.wrapping_arithmetic -> Ast.TruncatingExpr (loc, e)
++                       | Ast.Add | Sub | Mul | ShiftRight when not is_offset && TranslatorArgs.wrapping_arithmetic -> Ast.TruncatingExpr (loc, e)
+                        | _ -> e ))
+               in
+-              match rvalue_binder_stmts with
++              let offset_checks =
++                if not is_offset then [] else
++                (* MIR Offset has in-bounds, non-wrapping semantics. Do not silently use the
++                   weaker raw-add path: prove the starting pointer is within its provenance
++                   bounds and the mathematically scaled byte displacement fits isize.
++                   Explicitly check the resulting pointer against the same bounds, even if
++                   the user has disabled the backend's ordinary arithmetic overflow checks.
++                   This retains the inherited provenance/allocation model, not a new aliasing claim. *)
++                let bytes = Ast.Operation (loc, Ast.Mul,
++                  [exprr; Ast.SizeofExpr (loc, Ast.Deref (loc, exprl))]) in
++                let min = Ast.Operation (loc, Ast.MinValue (Ast.Int (Ast.Signed, Ast.PtrRank)), []) in
++                let max = Ast.Operation (loc, Ast.MaxValue (Ast.Int (Ast.Signed, Ast.PtrRank)), []) in
++                List.map (fun assertion -> Ast.PureStmt (loc, Ast.Assert (loc, assertion)))
++                  [Ast.Operation (loc, Ast.Eq,
++                     [Ast.CallExpr (loc, "pointer_within_limits", [], [], [Ast.LitPat exprl], Ast.Static); Ast.True loc]);
++                   Ast.Operation (loc, Ast.Le, [min; bytes]);
++                   Ast.Operation (loc, Ast.Le, [bytes; max]);
++                   Ast.Operation (loc, Ast.Eq,
++                     [Ast.CallExpr (loc, "pointer_within_limits", [], [],
++                       [Ast.LitPat (Ast.Operation (loc, Ast.Add, [exprl; exprr]))], Ast.Static); Ast.True loc])]
++              in
++              match rvalue_binder_stmts @ offset_checks with
+               | [] -> Ok [ assign_stmt ]
+-              | _ ->
++              | prefix ->
+                   let block_stmt =
+                     Ast.BlockStmt
+                       ( loc,
+                         (*decl list*) [],
+-                        rvalue_binder_stmts @ [ assign_stmt ],
++                        prefix @ [ assign_stmt ],
+                         loc,
+                         ref [] )
+                   in
+@@ -5470,7 +5688,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     Ok (params, loc)
+ 
+   let translate_trait_required_fn (adt_defs : Mir.adt_def_tr list)
+-      (trait_name : string) (required_fn_cpn : TraitRd.RequiredFn.t) =
++      (trait_name : string) (trait_is_unsafe : bool) (required_fn_cpn : TraitRd.RequiredFn.t) =
+     let open TraitRd.RequiredFn in
+     let name = name_get required_fn_cpn in
+     let* loc = translate_span_data (name_span_get required_fn_cpn) in
+@@ -5583,7 +5801,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+          verifying a function that has the explicit spec and whose body only
+          calls a function that has the generated contract. Implementations in
+          this crate are, in addition, checked against the explicit spec, as for
+-         unsafe required functions. *)
++         unsafe required functions.
++
++         An implementation of an UNSAFE trait is an `unsafe impl`: its author
++         promises to keep the trait's documented rules, and unsafe code may rely
++         on them. So there, the postcondition may say more than the generated
++         contract's (G152). An implementation in this crate is checked against it;
++         one in another crate is trusted to keep it, as it is in Rust. The
++         precondition must still give what the generated contract requires: the
++         check then ends after the call. *)
+       if nonghost_callers_only || fn_type_clause <> None || safetyProof <> None
+       then
+         Ast.static_error loc
+@@ -5609,7 +5835,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         mk_func
+           (fn_name ^ "#spec_follows_from_generated_contract")
+           false None pre_post terminates
+-          (Some ([ Ast.ReturnStmt (loc, Some (call gen_fn_name)) ], loc))
++          (Some
++             ( (if trait_is_unsafe then
++                  [
++                    Ast.ExprStmt (call gen_fn_name);
++                    Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "#assume", [], [], [ LitPat (False loc) ], Static)));
++                  ]
++                else [ Ast.ReturnStmt (loc, Some (call gen_fn_name)) ]),
++               loc ))
+       in
+       (* Conversely, the function is safe, so safe code, which may be outside this crate, can call it, and is only known to
+          satisfy the generated contract's precondition. An implementation in this crate is checked only against the explicit
+@@ -5699,7 +5932,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+              [] )
+     in
+     let* required_fn_decls =
+-      ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
++      ListAux.try_map (translate_trait_required_fn adt_defs name (TraitRd.is_unsafe_get trait_cpn)) required_fns
+     in
+     Ok (assoc_type_typeid_decls @ assoc_type_sized_decls @ List.flatten required_fn_decls)
+ 
+@@ -5795,11 +6028,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           Ok ty.vf_ty
+       | Const const_cpn -> assert false
+     in
++    (* Bounded higher-ranked callback rule: one source binder, one occurrence
++       in the first shared-reference argument, and no inferred lifetime in RHS.
++       Repeated binders/RHS-dependent lifetimes stay on the existing path. *)
++    let rec inferred_count n = function
++      | Ast.InferredTypeExpr _ -> n + 1
++      | te -> Ast.type_expr_fold_open inferred_count n te
++    in
++    let one_bound_callback =
++      List.length proj_clause_cpn.bound_regions = 1
++      && trait_name = "std::ops::FnOnce" && assoc_type_name = "Output"
++      && inferred_count 0 rhs = 0
++      && List.fold_left inferred_count 0 trait_args = 1
++      && match trait_args with
++         | [Ast.StructTypeExpr (_, Some "std_tuple_2_", None, [],
++               [Ast.RustRefTypeExpr (_, Ast.InferredTypeExpr _, Ast.Shared, _); _])]
++         | [Ast.StructTypeExpr (_, Some "std_tuple_3_", None, [],
++               [Ast.RustRefTypeExpr (_, Ast.InferredTypeExpr _, Ast.Shared, _); _; _])] -> true
++         | _ -> false
++    in
+     Ok
+       (Ast.ExprStmt
+          (CallExpr
+             ( loc,
+-              "#register_type_projection_equality",
++              (if one_bound_callback then "#register_one_bound_callback_projection_equality"
++               else "#register_type_projection_equality"),
+               [
+                 ProjectionTypeExpr
+                   (loc, tparam, trait_name, trait_args, assoc_type_name);
+@@ -5855,6 +6108,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let open BodyRd in
+     let var_id_trs_map_ref = ref [] in
+     let* fn_sig_loc = translate_span_data (fn_sig_span_get body_cpn) in
++    let* contract_loc, contract_opt, unwind_cleanup = translate_contract (contract_get body_cpn) in
+     let ghost_stmts_cpn = ghost_stmts_get_list body_cpn in
+     let* ghost_stmts = ListAux.try_map translate_ghost_stmt ghost_stmts_cpn in
+     let* ghost_stmts =
+@@ -5902,6 +6156,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let ghost_stmts = ghost_stmts
+       let body_imp_loc = imp_loc
+       let body_tr_defs_ctx = body_tr_defs_ctx
++      let local_decls_cpn = BodyRd.local_decls_get_list body_cpn
++      let unwind_cleanup = unwind_cleanup
+     end) in
+     let vdis_cpn = var_debug_info_get_list body_cpn in
+     (* Since var id translation map is empty var debug info contains the plain Mir ids *)
+@@ -6057,7 +6313,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         in
+         let param_decls = param_decls |> List.map (fun (loc, _, id, ty_info) -> (loc, id, ty_info)) in
+         let contract_cpn = contract_get body_cpn in
+-        let* contract_loc, contract_opt = translate_contract contract_cpn in
+         let* is_unsafe = translate_unsafety @@ unsafety_get @@ body_cpn in
+         let* contract_template_opt, contract =
+           if is_unsafe then
+@@ -6253,7 +6508,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let body_is_verified body_cpn =
+       (* A contract that does not parse is reported when the body itself is translated. *)
+       match translate_contract (BodyRd.contract_get body_cpn) with
+-      | Ok (_, Some (_, assume_correct)) -> not assume_correct
++      | Ok (_, Some (_, assume_correct), _) -> not assume_correct
+       | _ -> true
+       | exception _ -> true
+     in
+@@ -6683,6 +6938,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               ( l,
+                 ManifestTypeExpr (adt_def_loc, PtrType Void),
+                 Select (l, Var (l, "v"), f) )
++        | ConstructedTypeExpr (_, _, []) ->
++            (* A parameter-free enum field has exactly the same type in both
++               instantiations. Lifetime subtyping of its enclosing struct does
++               not change this field's value. Parameterized enums deliberately
++               retain the ordinary upcast path below. *)
++            Select (l, Var (l, "v"), f)
+         | _ ->
+             CallExpr
+               ( l,
+@@ -9681,6 +9942,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         in
+         iter (Hashtbl.find_all fn_specialisations_table trait_fn)
+       in
++      (* A separate namespace is essential: #variant_ would accidentally admit
++         generic physical tag splitting for this overlapping bool niche. *)
++      let native_niche_decls =
++        let c = VfMirRd.VfMir.native_full_decoded_niche_get vf_mir_cpn in
++        let open VfMirRd.NativeFullDecodedNiche in
++        let enum_name = "std::num::imp::flt2dec::decoder::FullDecoded" in
++        let payload_name = "std::num::imp::flt2dec::decoder::Decoded" in
++        let u64eq x n = x = Stdint.Uint64.of_int n in
++        let u32eq x n = x = Stdint.Uint32.of_int n in
++        let eligible =
++          version_get c = 1 && enum_name_get c = enum_name && payload_name_get c = payload_name
++          && enum_from_core_get c && payload_from_core_get c && shape_checked_get c
++          && u64eq (enum_size_get c) 32 && u64eq (payload_size_get c) 32
++          && u64eq (enum_align_get c) 8 && u64eq (payload_align_get c) 8
++          && u64eq (payload_offset_get c) 0 && u32eq (untagged_variant_get c) 3
++          && u32eq (niche_first_variant_get c) 0 && u32eq (niche_last_variant_get c) 2
++          && u64eq (niche_start_get c) 2 && u64eq (niche_offset_get c) 26
++          && niche_scalar_bits_get c = 8 && u64eq (payload_valid_start_get c) 0
++          && u64eq (payload_valid_end_get c) 1
++          && u64eq (mant_offset_get c) 0 && u64eq (minus_offset_get c) 8
++          && u64eq (plus_offset_get c) 16 && u64eq (exp_offset_get c) 24
++          && u64eq (inclusive_offset_get c) 26
++        in
++        if not eligible then [] else
++        let l = Ast.dummy_loc in
++        let enum_ptr = Ast.PtrTypeExpr (l, Ast.ConstructedTypeExpr (l, enum_name, [])) in
++        let payload_ptr = Ast.PtrTypeExpr (l, Ast.ConstructedTypeExpr (l, payload_name, [])) in
++        [Ast.Func (l, Ast.Fixpoint, [], Some payload_ptr,
++           enum_name ^ "#niche_readonly_variant_3_field_ptr_0", [(enum_ptr, "p")],
++           false, (None, None), None, false,
++           Some ([Ast.ReturnStmt (l, Some (Ast.CastExpr (l, payload_ptr, Ast.Var (l, "p"))))], l),
++           false, [])]
++      in
+       let adt_defs_cpn = VfMirRd.VfMir.adt_defs_get vf_mir_cpn in
+       let* adt_defs_cpn = CapnpAux.ind_list_get_list adt_defs_cpn in
+       let* adt_defs =
+@@ -9776,6 +10070,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           if Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn))
+           then Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn)) else None)
+       in
++      let skipped_unsafe_fn_names =
++        bodies_cpn |> List.filter_map (fun body_cpn ->
++          let name = TrName.translate_def_path (BodyRd.def_path_get body_cpn) in
++          match translate_unsafety (BodyRd.unsafety_get body_cpn) with
++          | Ok true when List.mem name skipped_specless_body_names -> Some name
++          | _ -> None)
++      in
+       let bodies_cpn =
+         if Args.skip_specless_fns then
+           List.filter
+@@ -10048,12 +10349,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let inherited_names =
+         trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
+       in
+-      (* A safe default method of a safe trait, with an explicit spec. Its body is checked against the spec, but safe code, possibly in
+-         another crate, can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
+-         translate_trait_required_fn), the explicit spec must follow from the generated contract (G155). We check this by verifying
+-         a function that has the explicit spec and calls one that has the generated contract. A spec that does not mention the token
+-         of an elided lifetime (that of `&self`) gets it: the lifetime is alive. An override of a method of an unsafe trait is an
+-         `unsafe impl`, so it is not checked here. *)
++      (* A safe default method with an explicit spec. Its body is checked against the spec, but safe code, possibly in another crate,
++         can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
++         translate_trait_required_fn), the explicit spec must follow from the generated contract (G155); if the trait is unsafe, only
++         its precondition must (G152). We check this by verifying a function that has the explicit spec and calls one that has the
++         generated contract. A spec that does not mention the token of an elided lifetime (that of `&self`) gets it: the lifetime
++         is alive. *)
+       let default_fn_checks =
+         let trait_of_fn g =
+           traits_cpn |> List.find_opt (fun trait_cpn ->
+@@ -10063,7 +10364,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         in
+         body_decls |> Util.flatmap (function
+           | ((module_name, fn_name), Ast.Func (l, k, tparams, rt, g, ps, nonghost_callers_only, _, Some (pre, (result_var, post)), terminates, Some _, virt, overrides))
+-            when (match trait_of_fn g with Some trait_cpn -> not (TraitRd.is_unsafe_get trait_cpn) | None -> false) ->
++            when trait_of_fn g <> None ->
++            let trait_is_unsafe = match trait_of_fn g with Some trait_cpn -> TraitRd.is_unsafe_get trait_cpn | None -> false in
+             body_sigs |> Util.flatmap (function
+               | (_, Ast.Func (l0, k0, tparams0, rt0, g0, ps0, ngco0, _, gen_contract, _, None, virt0, overrides0)) when g0 = g ->
+                 let gen_suffix = "#generated_contract" in
+@@ -10103,7 +10405,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                     Ast.Func (l0, k0, tparams0, rt0, g ^ gen_suffix, ps0, ngco0, (None, None), gen_contract, false, None, virt0, overrides0) );
+                   ( (module_name, fn_name ^ suffix),
+                     Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, terminates,
+-                              Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) );
++                              Some
++                                ( (if trait_is_unsafe then
++                                     [
++                                       Ast.ExprStmt call;
++                                       Ast.PureStmt (l, ExprStmt (CallExpr (l, "#assume", [], [], [ LitPat (False l) ], Static)));
++                                     ]
++                                   else [ Ast.ReturnStmt (l, Some call) ]),
++                                  l ),
++                              virt, overrides) );
+                 ]
+               | _ -> [])
+           | _ -> [])
+@@ -10137,6 +10447,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       if skipped_inherited <> [] then
+         Printf.printf "%d impls of specified trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
+           (List.length skipped_inherited) (String.concat ", " skipped_inherited);
++      (* Of these, list those for which generic code can rely on a promise that nobody checked: the contract of a fn of an unsafe trait
++         (G152), or of an unsafe fn, can promise more than the fn's type. For a skipped safe fn of a safe trait, the trait fn's contract
++         follows from the generated contract, and so from semantic typing. *)
++      let unsafe_traits =
++        traits_cpn |> List.filter_map (fun trait_cpn -> if TraitRd.is_unsafe_get trait_cpn then Some (TraitRd.name_get trait_cpn) else None)
++      in
++      let skipped_promises =
++        let of_unsafe_trait g =
++          trait_impls |> List.exists (fun { of_trait; items } ->
++            List.mem of_trait unsafe_traits &&
++            items |> List.exists (fun ({ def_id } : D.trait_impl_item) -> TrName.translate_def_path def_id = g))
++        in
++        skipped_inherited |> List.filter (fun g -> of_unsafe_trait g || List.mem g skipped_external || List.mem g skipped_unsafe_fn_names)
++      in
++      if skipped_promises <> [] then
++        Printf.printf "WARNING: %d UNCHECKED implementations: generic code relies on a promise in the trait fn's contract that nobody checked for %s\n%!"
++          (List.length skipped_promises) (String.concat ", " skipped_promises);
+       let decls =
+         List.map (modularize_decl module_imports_map) ty_alias_decls
+         @ List.map (modularize_trait_decl module_imports_map) traits_decls
+@@ -10165,7 +10492,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         @ [ Rust_parser.closure_id_struct_decl ]
+         @ List.map
+           (modularize_decl module_imports_map)
+-          (adt_decls @ aux_decls
++          (adt_decls @ aux_decls @ native_niche_decls
+          @ adts_full_bor_content_preds @ adts_proof_obligs)
+         @ ghost_decls
+         @ List.map
+diff --git a/src/verifast.ml b/src/verifast.ml
+index dd5421b..9b8f5d6 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -254,7 +254,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         [] -> ()
+       | PureStmt _ :: rest -> check_block_declarations rest
+       | DeclStmt _ :: rest -> check_block_declarations rest
+-      | ExprStmt (CallExpr (_, "#register_type_projection_equality", _, _, _, _)) :: rest -> check_block_declarations rest
++      | ExprStmt (CallExpr (_, ("#register_type_projection_equality" | "#register_one_bound_callback_projection_equality"), _, _, _, _)) :: rest -> check_block_declarations rest
+       | ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", _, _, _, _)) :: rest -> check_block_declarations rest
+       | _ :: rest -> check_after_initial_declarations rest
+     in
+@@ -355,8 +355,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       (* The fn body's function lifetime token, if the invariant does not mention the function lifetime: claimed at
+          its loop-head fraction, so that calls in the loop body can use it (e.g. for the erased lifetime of a reborrow
+          `&mut *self`; see verify_call). Sound for the same reason: it only adds `[f]lifetime_token(func_lft)`. *)
+-      (match !function_lifetime with
+-         Some (_, func_lft) when not (List.exists (fun (y, t) -> t == func_lft && List.mem y !in_asns) env) ->
++      (match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
++         Some (y, func_lft) when not (List.mem y !in_asns) ->
+          let symb = get_pred_symb "lifetime_token" in
+          begin match h |> List.find_map (function Chunk ((g, true), _, coef, [k], _) when g == symb && definitely_equal k func_lft -> Some coef | _ -> None) with
+            Some coef -> [(func_lft, loop_token_marker, coef)]
+@@ -717,13 +717,47 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let w = check_expr_t (pn,ilist) tparams tenv e Bool in
+       assume (ev w) $. fun () ->
+       cont h env
+-    | ExprStmt (CallExpr (l, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
++    | ExprStmt (CallExpr (l, ("#register_type_projection_equality" | "#register_one_bound_callback_projection_equality" as registration), [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
+       let tp = check_pure_type (pn,ilist) tparams Real tp in
+-      (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type).
+-         The typeid equality asserted below is then one instance (a fresh placeholder typeid per lifetime) of the clause,
+-         which holds for all lifetimes. *)
+       let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs in
+-      ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
++      if registration = "#register_one_bound_callback_projection_equality" then begin
++        (* This command is emitted only from the actual in-scope higher-ranked
++           FnOnce::Output clause, with exactly one source late-bound lifetime.
++           Quantify just that reference-lifetime typeid slot. Self, all other
++           argument types/lifetimes and the concrete RHS stay fixed. *)
++        let rec no_inferred t =
++          match unfold_inferred_type t with
++          | InferredType _ -> false
++          | RustRefType (k, _, t) -> no_inferred k && no_inferred t
++          | PtrType t | Slice t | ArrayType t | InlineFuncType t | RefType t -> no_inferred t
++          | StructType (_, ts) | InductiveType (_, ts) | ObjType (_, ts) -> List.for_all no_inferred ts
++          | StaticArrayType (t, n) | PureFuncType (t, n) -> no_inferred t && no_inferred n
++          | PredType (_, ts, _, _) -> List.for_all no_inferred ts
++          | ProjectionType (t, _, ts, _) -> no_inferred t && List.for_all no_inferred ts
++          | _ -> true
++        in
++        let bound_name = "'#callback_lifetime" in
++        let quantified_args = match traitArgs with
++          | [StructType (tuple_name, RustRefType (InferredType _, Shared, target) :: others)]
++            when ((tuple_name = "std_tuple_2_" && List.length others = 1)
++                  || (tuple_name = "std_tuple_3_" && List.length others = 2))
++                 && traitName = "std::ops::FnOnce" && assocTypeName = "Output"
++                 && no_inferred target && List.for_all no_inferred others && no_inferred tp ->
++              [StructType (tuple_name, RustRefType (GhostTypeParam bound_name, Shared, target) :: others)]
++          | _ -> static_error l "Unsupported higher-ranked callback projection shape." None
++        in
++        (* Rust lifetime generic parameters use the lifetime type-ID representation:
++           the type_info_type_node sort, as for existing parametric GAT equalities. *)
++        let tn = type_info_type_node in
++        ctxt#begin_formal;
++        let env' = (bound_name ^ "_typeid", ctxt#mk_bound 0 tn) :: env in
++        let lhs = typeid_of_type_projection traitName (List.map (typeid_of_core l env') quantified_args) assocTypeName (List.assoc (x ^ "_typeid") env) in
++        let rhs = typeid_of_core l env tp in
++        ctxt#end_formal;
++        ctxt#assume_forall "one source-bound callback lifetime" [lhs] [tn] (ctxt#mk_eq lhs rhs)
++      end else
++        (* The original monomorphic/unsupported-HRTB path is unchanged. *)
++        ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
+       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
+       cont h env
+     | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::tp::params, [], [], Static)) when dialect = Some Rust && params <> [] ->
+@@ -856,6 +890,55 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       consume_chunk rules h env ghostenv [] [] l (generic_points_to_symb (), true) [pointeeType] real_unit dummypat (Some 1) [TermPat pointerTerm; SrcPat DummyPat] $. fun _ h coef [_; value] _ _ _ _ ->
+       check_array_lengths l h env pointeeType;
+       produce_c_object l coef pointerTerm pointeeType eval_h (Term value) false true h env cont
++    | ExprStmt (CallExpr (l, ("open_niche_payload_read" | "close_niche_payload_read" as cmd), targs, [], args, Static)) when dialect = Some Rust ->
++      (* Bounded whole-storage representation loan. The validated native payload
++         occupies the entire enum; there are no separately owned physical tag bytes.
++         Exact constructor/value matching is checked, never assumed as a branch.
++         Close must return the same payload and coefficient recorded by the ticket. *)
++      require_pure ();
++      let e, value_expr = match (targs, args) with
++        ([], [LitPat e; LitPat v]) -> e, v
++      | _ -> static_error l (cmd ^ " expects no type arguments and two arguments (enum pointer, original payload value).") None
++      in
++      let w, tp = check_expr (pn,ilist) tparams tenv e in
++      let i = match tp with
++        PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) -> i
++      | _ -> static_error l (cmd ^ " requires a pointer to the certified native FullDecoded enum.") None
++      in
++      let field_ptr_name = i ^ "#niche_readonly_variant_3_field_ptr_0" in
++      if i <> "std::num::imp::flt2dec::decoder::FullDecoded"
++          || not (List.mem_assoc field_ptr_name purefuncmap) then
++        static_error l (cmd ^ " requires the exact exporter-certified native FullDecoded whole-payload niche layout.") None;
++      let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
++      let expected_names = List.map (fun name -> i ^ "::" ^ name) ["Nan"; "Infinite"; "Zero"; "Finite"] in
++      let actual_names = List.map (fun (_, (full_name, _)) -> full_name) ctormap in
++      if actual_names <> expected_names then
++        static_error l "The native FullDecoded model has different constructor identities or order." None;
++      let payload_tp = StructType ("std::num::imp::flt2dec::decoder::Decoded", []) in
++      let ctorsymb = match ctormap with
++        [(_, (_, (_, _, _, [], _))); (_, (_, (_, _, _, [], _))); (_, (_, (_, _, _, [], _)));
++         (_, (_, (_, _, _, [(_, pt)], cs)))] when pt = payload_tp -> cs
++      | _ -> static_error l "The native FullDecoded model does not have the certified Finite(Decoded) shape." None
++      in
++      let value_w = check_expr_t (pn,ilist) tparams tenv value_expr payload_tp in
++      let enum_tp = InductiveType (i, []) in
++      let ticket_symb = get_pred_symb "niche_payload_read_ticket" in
++      eval_h h env w $. fun h env p ->
++      eval_h h env value_w $. fun h env original_value ->
++      let q = mk_app (get_pure_func_symb field_ptr_name) [p] in
++      let enum_value = mk_app ctorsymb [original_value] in
++      if cmd = "open_niche_payload_read" then
++        with_context (Executing (h, env, l, "Consuming exact Finite payload representation")) $. fun () ->
++        consume_points_to_chunk rules h env ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo (TermPat enum_value) $. fun _ h coef _ _ _ _ ->
++        produce_points_to_chunk l h payload_tp coef q original_value $. fun h ->
++        produce_chunk h (ticket_symb, true) [enum_tp; payload_tp] coef None [p; q; original_value] None $. fun h ->
++        cont h env
++      else
++        with_context (Executing (h, env, l, "Restoring exact Finite payload representation")) $. fun () ->
++        consume_chunk rules h env ghostenv env [] l (ticket_symb, true) [enum_tp; payload_tp] real_unit dummypat None [TermPat p; TermPat q; TermPat original_value] $. fun _ h coef _ _ _ _ _ ->
++        consume_points_to_chunk rules h env ghostenv env [] l payload_tp real_unit (TermPat coef) q RegularPointsTo (TermPat original_value) $. fun _ h _ _ _ _ _ ->
++        produce_points_to_chunk l h enum_tp coef p enum_value $. fun h ->
++        cont h env
+     | ExprStmt (CallExpr (l, ("open_enum_variant" | "close_enum_variant" as cmd), targs, [], args, Static)) when dialect = Some Rust ->
+       (* PROTOTYPE (enum variant places).
+          open_enum_variant(p): [f]*p |-> V_i(x_0, .., x_n)  ~~>  [f]enum_variant::<E>(p, i) &*& [f]*E#variant_i_field_ptr_j(p) |-> x_j (each j)
+@@ -3637,8 +3720,6 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         (false, RealFuncInfo (gs, g, terminates), g::gs, lems, [])
+     in
+     let env = [(current_thread_name, get_unique_var_symb current_thread_name current_thread_type)] @ penv @ env in
+-    (* One name for all paths: the types of locals are shared by the paths. *)
+-    let func_lft_type_name = unique_function_lifetime_name () in
+     let _ =
+       check_focus l closeBraceLoc $. fun () ->
+       check_should_fail () $. fun () ->
+@@ -3711,7 +3792,6 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+               consume_chunk rules h env [] [] [] l (lifetime_token_pred_symb, true) [] real_unit real_unit_pat (Some 1) [TermPat func_lft] $. fun _ h _ _ _ _ _ _ ->
+               cont h
+             in
+-            with_function_lifetime func_lft_type_name func_lft @@ fun () ->
+             cont h tenv env ghostenv consume_func_lft_token
+           end else
+             cont h tenv env ghostenv (fun h cont -> cont h)
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index 47cfb34..a22358f 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -2184,23 +2184,6 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     let bounds = lookup_tparam_bounds x in
+     tparam_bounds_table := (x, {bounds with sized = true}) :: !tparam_bounds_table
+   
+-  (* SOUNDNESS (G356): the function lifetime of the Rust function or lemma being verified, with the name that it has in types. It is not looked up
+-     by the name of its ghost variable, since ghost code can have other variables with such a name. The name in types is different for each
+-     function (a local lemma is verified inside another function), and cannot be written in the source, because of the '@'. *)
+-  let function_lifetime: (string * termnode) option ref = ref None
+-
+-  let function_lifetime_count = ref 0
+-
+-  let unique_function_lifetime_name () =
+-    incr function_lifetime_count;
+-    Printf.sprintf "'func_lft@fn%d" !function_lifetime_count
+-
+-  (* Executes the rest of the path (`cont` returns when all its branches are done). *)
+-  let with_function_lifetime name func_lft cont =
+-    let function_lifetime0 = !function_lifetime in
+-    function_lifetime := Some (name, func_lft);
+-    Fun.protect ~finally:(fun () -> function_lifetime := function_lifetime0) cont
+-
+   (* Region: check_pure_type: checks validity of type expressions *)
+   (* The lifetimes of the TiedLifetimeTypeExprs in the generic arguments of the call being checked *)
+   let tied_lifetimes: (string, type_) Hashtbl.t = Hashtbl.create 4
+@@ -3682,11 +3665,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     if proverType = proverType0 then e else ProverTypeConversion (proverType, proverType0, e)
+   
+   let box e t t0 =
+-    match unfold_inferred_type t0 with GhostTypeParam _ -> convert_provertype_expr e (provertype_of_type t) ProverInductive | _ -> e
++    match unfold_inferred_type t0 with
++      GhostTypeParam _ | BoundedGhostTypeParam _ -> convert_provertype_expr e (provertype_of_type t) ProverInductive
++    | _ -> e
+   
+   let unbox e t0 t =
+     match unfold_inferred_type t0 with
+-      GhostTypeParam _ ->
++      GhostTypeParam _ | BoundedGhostTypeParam _ ->
+       begin match unfold_inferred_type t with
+         InferredType _ -> Unbox (e, t)
+       | _ -> convert_provertype_expr e ProverInductive (provertype_of_type t)
+@@ -5109,6 +5094,24 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     | Operation (l, Not, [e]) -> 
+       let w = checkcon e in
+       (WOperation (l, Not, [w], boolt), boolt, None)
++    | Operation (l, BitAnd, [e1; e2]) when is_rust ->
++      let (w1, t1, _) as c1 = check e1 in
++      let (w2, t2, _) as c2 = check e2 in
++      begin match t1, t2 with
++        Bool, Bool -> (WOperation (l, BitAnd, [w1; w2], Bool), Bool, None)
++      | Int (_, _), Int (_, _) when inAnnotation = Some true ->
++          (* Ghost arithmetic remains mathematical int. Preserve each resolved
++             source integer type in an identity Upcast so bounded bit facts
++             can check the original bounds; checkt otherwise erases this. *)
++          let preserve w t = if t = intType then w else Upcast (w, t, intType) in
++          (WOperation (l, BitAnd, [preserve w1 t1; preserve w2 t2], intType), intType, None)
++      | _ ->
++          let w1, w2, t = promote_checkdone l e1 e2 c1 c2 in
++          begin match t with
++            Int (_, _) -> (WOperation (l, BitAnd, [w1; w2], t), t, None)
++          | _ -> static_error l "Arguments must be of integral type." None
++          end
++      end
+     | Operation (l, (BitAnd|BitOr|BitXor|Mod as operator), [e1; e2]) ->
+       let (w1, w2, t) = promote l e1 e2 in
+       begin match t with
+@@ -5396,9 +5399,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let (w_addr, t_addr, _) = check (AddressOf (l, e_enum)) in
+       begin match unfold_inferred_type t_addr with
+         PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) ->
+-        let g = Printf.sprintf "%s#variant_%s_field_ptr_%s" i (string_of_big_int ctor_index) (string_of_big_int arg_index) in
+-        if not (List.mem_assoc g purefuncmap) then
+-          static_error l "Taking the address of a field of an enum variant is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche); this enum's layout may store the tag inside a field." None;
++        let direct_g = Printf.sprintf "%s#variant_%s_field_ptr_%s" i (string_of_big_int ctor_index) (string_of_big_int arg_index) in
++        let niche_g = Printf.sprintf "%s#niche_readonly_variant_%s_field_ptr_%s" i (string_of_big_int ctor_index) (string_of_big_int arg_index) in
++        let g =
++          if List.mem_assoc direct_g purefuncmap then direct_g
++          else if i = "std::num::imp::flt2dec::decoder::FullDecoded"
++              && eq_big_int ctor_index (big_int_of_int 3) && eq_big_int arg_index (big_int_of_int 0)
++              && List.mem_assoc niche_g purefuncmap then niche_g
++          else static_error l "Taking the address of this enum field requires a disjoint-tag layout or the exact certified native FullDecoded whole-payload readonly niche layout." None
++        in
+         let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+         let (_, (_, (_, _, _, param_names_types, _))) = List.nth ctormap (int_of_big_int ctor_index) in
+         let (_, tp) = List.nth param_names_types (int_of_big_int arg_index) in
+@@ -5445,14 +5454,30 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         None -> (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
+       | Some w_addr -> (WFunCall (l, "#inductive_discriminant_at", [t], w_addr::w::discrExprs, Static), discrTp, None)
+       end
+-    | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
+-      (* Emitted by the Rust frontend for `-e` under -wrapping_arithmetic. Rust has no integer promotion: -e has e's type. *)
++    | CallExpr (l, "#rust_array_element_pointer", [], [], [LitPat e], Static) when is_rust ->
++      (* Used only for native MIR array/slice projections. Derive the element
++         type from the checked place; reuse ordinary casts for metadata removal.
++         ReadArray and the separately translated bounds assertion remain intact. *)
++      let w, t, _ = check e in
++      begin match t with
++      | PtrType (Slice tp | StaticArrayType (tp, _))
++      | RustRefType (_, _, (Slice tp | StaticArrayType (tp, _))) ->
++          check (CastExpr (l, ManifestTypeExpr (l, PtrType tp), TypedExpr (w, t)))
++      | _ -> static_error l "Native array projection requires an array or slice place" None
++      end
++    | CallExpr (l, ("#rust_neg" | "#rust_checked_neg" as neg_kind), [], [], [LitPat e], Static) when is_rust ->
++      (* Native Rust integer -e has e's type. In checked mode this is an ordinary
++         WOperation, so the existing signed result-range assertion is retained.
++         The wrapping frontend alone supplies the TruncatingExpr wrapper. *)
+       let (w, t, _) = check e in
+       begin match unfold_inferred_type t with
+-        Int (Signed, _) -> ()
++        Int (Signed, _) ->
++          (WOperation (l, Sub, [WIntLit (l, zero_big_int); w], t), t, None)
++      | _ when neg_kind = "#rust_checked_neg" ->
++          (* Preserve the old noninteger checked lowering, including floating point. *)
++          check (Operation (l, Sub, [IntLit (l, zero_big_int, true, false, NoLSuffix); TypedExpr (w, t)]))
+       | _ -> static_error l "The operand of a negation must be of a signed integer type" None
+-      end;
+-      (WOperation (l, Sub, [WIntLit (l, zero_big_int); w], t), t, None)
++      end
+     | CallExpr (l, "#inductive_projection", [], [], [LitPat e; LitPat (WIntLit (_, ctor_index) as i1); LitPat (WIntLit (_, arg_index) as i2)], Static) ->
+       let w, t, _ = check e in
+       let InductiveType (i, targs) = t in
+@@ -8892,8 +8917,8 @@ let check_if_list_is_defined () =
+       CLang, Some assert_term ->
+       let width =
+         match t with
+-          Int (Signed, k) -> ctxt#mk_sub (ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)) (ctxt#mk_intlit 1)
+-        | Int (Unsigned, k) -> ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)
++          Int (Signed, k) when not is_rust -> ctxt#mk_sub (ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)) (ctxt#mk_intlit 1)
++        | Int (_, k) -> ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)
+       in
+       assert_term l (ctxt#mk_le (ctxt#mk_intlit 0) v) "Shifting by a negative amount has undefined behavior." None;
+       assert_term l (ctxt#mk_lt v width) "Shifting by an amount greater than or equal to the width of the operand has undefined behavior." None
+@@ -9224,6 +9249,11 @@ let check_if_list_is_defined () =
+       cont state (ctxt#mk_ifthenelse v1 v2 v3) (* Only sound if e2 and e3 are side-effect-free *)
+     | WOperation (l, MinValue tp, [], _) -> cont state (fst (limits_of_type tp))
+     | WOperation (l, MaxValue tp, [], _) -> cont state (snd (limits_of_type tp))
++    | WOperation (l, BitAnd, [e1; e2], Bool) when is_rust ->
++      (* MIR Boolean BitAnd is eager, including signed-division panic guards.
++         Read both operands and retain their obligations before combining them. *)
++      evs state [e1; e2] $. fun state [v1; v2] ->
++      cont state (ctxt#mk_and v1 v2)
+     | WOperation (l, BitAnd, [e1; WOperation (_, BitNot, [e2], _)], _) ->
+       ev state e1 $. fun state v1 -> ev state e2 $. fun state v2 ->
+       cont state (ctxt#mk_app bitwise_and_symbol [v1; ctxt#mk_app bitwise_not_symbol [v2]])
+@@ -9296,8 +9326,8 @@ let check_if_list_is_defined () =
+           assume_bounds v t;
+           t
+       in
+-      if ass_term <> None then begin
+-        assume_eq_bounded_op t;
++      begin
++        if ass_term <> None then assume_eq_bounded_op t;
+         (* `x & m`, for a constant m >= 0, lies in [0, m] whatever the sign of x: the bits of the result are a
+            subset of those of m. The constant may be either operand. In Rust, a MIR constant arrives as a cast of
+            a literal to the operand type (e.g. `(u8)63`), which evaluates to the literal when it is within the
+@@ -9309,14 +9339,46 @@ let check_if_list_is_defined () =
+             when le_big_int zero_big_int i && is_within_limits i tp -> Some i
+           | _ -> None
+         in
+-        let assume_mask_bounds vx vm i =
++        let source_operand_type e =
++          if ass_term <> None then t else
++          match e with Upcast (_, tp, _) -> tp | _ -> t
++        in
++        let assume_mask_bounds vx vm i mask_type =
+           ctxt#assert_term (ctxt#mk_and (ctxt#mk_le int_zero_term v) (ctxt#mk_le v vm));
+-          if eq_big_int i unit_big_int then
+-            ctxt#assert_term (ctxt#mk_eq (ctxt#mk_mod vx (ctxt#mk_intlit 2)) v)
++          (* For a nonnegative operand and a low-bit mask m = 2^k - 1,
++             x & m is exactly the remainder modulo 2^k. Keep the actual bitand
++             term; signed negative operands must not use truncating remainder.
++             Extend the inherited mask-one case only for Rust runtime integer
++             literals that fit the concrete operand type. *)
++          let modulus = add_big_int i unit_big_int in
++          let rec is_power_of_two n =
++            eq_big_int n unit_big_int ||
++            (gt_big_int n unit_big_int &&
++             let q, r = quomod_big_int n (big_int_of_int 2) in
++             eq_big_int r zero_big_int && is_power_of_two q)
++          in
++          let eligible_mask = eq_big_int i unit_big_int ||
++            (is_rust && is_within_limits i mask_type && is_power_of_two modulus)
++          in
++          if eligible_mask && ctxt#query (ctxt#mk_le int_zero_term vx) then
++            ctxt#assert_term (ctxt#mk_eq (ctxt#mk_mod vx (term_of_big_int modulus)) v)
++        in
++        (* Ghost integer annotations do not imply machine bounds. Admit this
++           same concrete-operator fact only after proving the actual operand
++           nonnegative and within its source integer type, and the mask fits.
++           Do not equate arbitrary ghost operations with bounded bitvectors. *)
++        let allow_mask_fact e vx i =
++          if ass_term <> None then true else
++          let source_type = source_operand_type e in
++          match source_type with
++            Int (_, _) when is_rust && is_within_limits i source_type ->
++              let _, hi = limits_of_type source_type in
++              ctxt#query (ctxt#mk_and (ctxt#mk_le int_zero_term vx) (ctxt#mk_le vx hi))
++          | _ -> false
+         in
+         begin match op, nonneg_int_lit e2, nonneg_int_lit e1 with
+-          BitAnd, Some i, _ -> assume_mask_bounds v1 v2 i
+-        | BitAnd, None, Some i -> assume_mask_bounds v2 v1 i
++          BitAnd, Some i, _ when allow_mask_fact e1 v1 i -> assume_mask_bounds v1 v2 i (source_operand_type e1)
++        | BitAnd, None, Some i when allow_mask_fact e2 v2 i -> assume_mask_bounds v2 v1 i (source_operand_type e2)
+         | _ -> ()
+         end
+       end;
+@@ -9325,7 +9387,7 @@ let check_if_list_is_defined () =
+       evs state [e1; e2] $. fun state [v1; v2] ->
+       check_shift_amount ass_term l t v2;
+       begin match language, t, ass_term with
+-        CLang, Int (Signed, _), Some assert_term ->
++        CLang, Int (Signed, _), Some assert_term when not is_rust ->
+         begin match e1 with
+           Upcast (_, Int (Unsigned, _), _) -> ()
+         | _ ->
+@@ -9339,6 +9401,40 @@ let check_if_list_is_defined () =
+       | _ when ass_term <> None -> assume_bounds v t
+       | _ -> ()
+       end;
++      (* Rust integer right shift by an in-range constant is floor division by
++         2^amount. Keep the existing symbolic shift term, and expose its exact
++         Euclidean quotient interval. Signed shifts are arithmetic, including
++         negative operands; C retains its original signed-negative guard. This
++         adds no facts for symbolic amounts or out-of-width shifts. In Rust
++         ghost code, integer annotations imply no limits: require a separately
++         proved nonnegative operand and concrete source-type upper bound. *)
++      let bounded_ghost_operand =
++        match t with
++          Int (_, _) when is_rust && ass_term = None && is_within_limits zero_big_int t ->
++            let _, hi = limits_of_type t in
++            ctxt#query (ctxt#mk_and (ctxt#mk_le int_zero_term v1) (ctxt#mk_le v1 hi))
++        | _ -> false
++      in
++      if is_rust && (ass_term <> None || bounded_ghost_operand) then begin
++        let literal_amount = match e2 with
++          WIntLit (_, i) -> Some i
++        | CastExpr (_, ManifestTypeExpr (_, (Int (_, _) as tp)), WIntLit (_, i))
++          when is_within_limits i tp -> Some i
++        | _ -> None
++        in
++        begin match t, literal_amount with
++          Int (signedness, rank), Some amount
++          when le_big_int zero_big_int amount && lt_big_int amount (big_int_of_int 128) ->
++          let width = ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term rank) in
++          if (signedness = Signed || ctxt#query (ctxt#mk_le int_zero_term v1))
++             && ctxt#query (ctxt#mk_lt v2 width) then begin
++            let divisor = term_of_big_int (power_int_positive_big_int 2 amount) in
++            ctxt#assert_term (ctxt#mk_le (ctxt#mk_mul divisor v) v1);
++            ctxt#assert_term (ctxt#mk_lt v1 (ctxt#mk_mul divisor (ctxt#mk_add v (ctxt#mk_intlit 1))))
++          end
++        | _ -> ()
++        end
++      end;
+       cont state v
+     | TruncatingExpr (l, WOperation (lo, (ShiftLeft|ShiftRight as op), ([e1; e2] as es), (Int (signedness, k) as t))) when is_rust && wrapping_arithmetic && ass_term <> None ->
+       (* Rust masks a shift amount that is negative or too large. Nothing is said about the value then (nor for a negative
+diff --git a/src/verify_expr.ml b/src/verify_expr.ml
+index 4f9b0eb..1183787 100644
+--- a/src/verify_expr.ml
++++ b/src/verify_expr.ml
+@@ -341,7 +341,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     begin match body with
+       Some (ss, closeBraceLoc) ->
+       let rec iter = function
+-        ExprStmt (CallExpr (_, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
++        ExprStmt (CallExpr (_, ("#register_type_projection_equality" | "#register_one_bound_callback_projection_equality"), [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
+         (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type). *)
+         let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams1 te Ghost allow_inferred_types) traitArgs in
+         let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
+@@ -2371,6 +2371,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         match from_params with
+           Some c -> Some c
+         | None ->
++          let func_lft_name = "'__vf_func_lft" in
+           (* The function lifetime is not a type of the caller, so it is used only for a lifetime parameter that does
+              not occur in the result type, through which it could escape the call, nor inside the pointee type of a
+              parameter (e.g. 'y in `other: &'b &'y [u8]`): there it is part of the type of a chunk the callee requires
+@@ -2385,8 +2386,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+             (match tr with Some t -> occurs x t | None -> false) ||
+             List.exists (fun (_, t) -> occurs_in_pointee t) ps
+           in
+-          match !function_lifetime with
+-            Some (func_lft_name, func_lft) when not occurs_in_signature && not (List.mem func_lft_name !used) && holds func_lft ->
++          if occurs_in_signature || List.mem func_lft_name !used then None else
++          match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
++            Some (_, func_lft) when holds func_lft ->
+             extra_env := (func_lft_name ^ "_typeid", mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) :: !extra_env;
+             Some func_lft_name
+           | _ -> None
