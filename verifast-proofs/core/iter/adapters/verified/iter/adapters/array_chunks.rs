@@ -224,14 +224,20 @@ where
         // iterator to know how many remaining elements there are.
         //@ let k_len = begin_lifetime();
         //@ let it_ref = precreate_ref(&(*self).iter);
-        //@ std::iter::iter_borrow_share::<I>(k_len, t, &(*self).iter, it_ref);
+        //@ close_full_borrow_content::<I>(t, &(*self).iter);
+        //@ borrow(k_len, <I>.full_borrow_content(t, &(*self).iter));
+        //@ produce_type_interp::<I>();
+        //@ share_full_borrow::<I>(k_len, t, &(*self).iter);
+        //@ init_ref_share::<I>(k_len, t, it_ref);
+        //@ leak type_interp::<I>();
         //@ open_frac_borrow(k_len, ref_initialized_(it_ref), 1/2);
         //@ open [?f_it]ref_initialized_::<I>(it_ref)();
         let iter_len = self.iter.len();
         //@ close [f_it]ref_initialized_::<I>(it_ref)();
         //@ close_frac_borrow(f_it, ref_initialized_(it_ref));
         //@ end_lifetime(k_len);
-        //@ std::iter::iter_unborrow_share::<I>(k_len, t, &(*self).iter);
+        //@ borrow_end(k_len, <I>.full_borrow_content(t, &(*self).iter));
+        //@ open_full_borrow_content::<I>(t, &(*self).iter);
         //@ div_rem_nonneg(iter_len, int_of_const(typeid(N)));
         let rem = iter_len % N;
 
@@ -334,19 +340,21 @@ where
         //@ open <iter::adapters::array_chunks::ArrayChunks<I, N>>.own(t, self);
         //@ open_points_to(&self);
         let mut accum = init;
+        //@ assert self.iter |-> ?it0;
+        //@ iter::open_tra_own::<I>(t, it0);
+        //@ assert std::iter::tra_active::<I>(t, it0, ?tr_id, ?tr_sz);
         //@ let k_sz = begin_lifetime();
         //@ let it_ref = precreate_ref(&self.iter);
-        //@ std::iter::iter_borrow_share::<I>(k_sz, t, &self.iter, it_ref);
+        //@ std::iter::tra_active_borrow_share::<I>(k_sz, t, &self.iter, it_ref);
         //@ open_frac_borrow(k_sz, ref_initialized_(it_ref), 1/2);
         //@ open [?f_sz]ref_initialized_::<I>(it_ref)();
         let inner_len = self.iter.size();
         //@ close [f_sz]ref_initialized_::<I>(it_ref)();
         //@ close_frac_borrow(f_sz, ref_initialized_(it_ref));
         //@ end_lifetime(k_sz);
-        //@ std::iter::iter_unborrow_share::<I>(k_sz, t, &self.iter);
-        //@ assert self.iter |-> ?it0;
-        //@ iter::open_tra_own::<I>(t, it0);
-        //@ assert std::iter::tra_active::<I>(t, it0, ?tr_id, inner_len);
+        //@ std::iter::tra_active_size_hint::<I>(k_sz, t, &self.iter);
+        //@ std::iter::tra_active_unborrow_share::<I>(k_sz, t, &self.iter);
+        //@ assert std::iter::tra_active::<I>(t, it0, tr_id, inner_len);
         let mut i = 0;
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
         loop {

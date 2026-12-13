@@ -201,7 +201,13 @@ where
             // it is filtered reduces branching and dependencies in the loop.
             //@ let k_el = begin_lifetime();
             //@ let el_ref = precreate_ref(&element);
-            //@ std::iter::iter_borrow_share::< <I as iter::Iterator>::Item>(k_el, t_cl, &element, el_ref);
+            //@ std::iter::immut_local_own::< <I as iter::Iterator>::Item>(&element);
+            //@ close_full_borrow_content::< <I as iter::Iterator>::Item>(t_cl, &element);
+            //@ borrow(k_el, < <I as iter::Iterator>::Item>.full_borrow_content(t_cl, &element));
+            //@ produce_type_interp::< <I as iter::Iterator>::Item>();
+            //@ share_full_borrow::< <I as iter::Iterator>::Item>(k_el, t_cl, &element);
+            //@ init_ref_share::< <I as iter::Iterator>::Item>(k_el, t_cl, el_ref);
+            //@ leak type_interp::< <I as iter::Iterator>::Item>();
             //@ open_frac_borrow(k_el, ref_initialized_(el_ref), 1/2);
             //@ open [?f_el]ref_initialized_::< <I as iter::Iterator>::Item>(el_ref)();
             {
@@ -214,7 +220,9 @@ where
             //@ close [f_el]ref_initialized_::< <I as iter::Iterator>::Item>(el_ref)();
             //@ close_frac_borrow(f_el, ref_initialized_(el_ref));
             //@ end_lifetime(k_el);
-            //@ std::iter::iter_unborrow_share::< <I as iter::Iterator>::Item>(k_el, t_cl, &element);
+            //@ borrow_end(k_el, < <I as iter::Iterator>::Item>.full_borrow_content(t_cl, &element));
+            //@ open_full_borrow_content::< <I as iter::Iterator>::Item>(t_cl, &element);
+            //@ std::iter::immut_local_unown::< <I as iter::Iterator>::Item>(&element);
             //@ assert [?f_ev](*(&element) |-> ?elem_v);
             //@ assert *f0.0 |-> ?k_after;
             // SAFETY: Loop conditions ensure the index is in bounds.

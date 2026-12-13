@@ -323,7 +323,7 @@ trait ZipImpl<A, B> {
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1);
     fn size_hint(&self) -> (usize, Option<usize>);
     //@ req thread_token(?t) &*& zip_hint_pre::<Self>(t, self, ?f, ?mode);
-    //@ ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode) &*& match mode { zip_hint_val(s0, is_tra, h) => result == h, zip_hint_ref(k) => result == iter::ref_size_hint::<Self>(k, t, ref_origin(self)) } &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
+    //@ ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode) &*& match mode { zip_hint_val(s0, is_tra, h) => result == h, zip_hint_ref(k) => [_](<Self>.size_hint_post(k, t, ref_origin(self), result)) } &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode);
     /*@
     safety_proof {
@@ -575,38 +575,42 @@ where
     //@ ens thread_token(t) &*& <iter::adapters::zip::Zip<A, B>>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {
+        //@ assert [?fa](a |-> ?a0) &*& [?fb](b |-> ?b0);
+        //@ iter::open_tra_own::<A>(t, a0);
+        //@ assert std::iter::tra_active::<A>(t, a0, ?id_a, ?sz_a);
+        //@ iter::open_tra_own::<B>(t, b0);
+        //@ assert std::iter::tra_active::<B>(t, b0, ?id_b, ?sz_b);
         //@ let k_a = begin_lifetime();
         //@ let a_ref = precreate_ref(&a);
-        //@ std::iter::iter_borrow_share::<A>(k_a, t, &a, a_ref);
+        //@ std::iter::tra_active_borrow_share::<A>(k_a, t, &a, a_ref);
         //@ open_frac_borrow(k_a, ref_initialized_(a_ref), 1/2);
         //@ open [?f_a]ref_initialized_::<A>(a_ref)();
         let sa = a.size();
         //@ close [f_a]ref_initialized_::<A>(a_ref)();
         //@ close_frac_borrow(f_a, ref_initialized_(a_ref));
         //@ end_lifetime(k_a);
-        //@ std::iter::iter_unborrow_share::<A>(k_a, t, &a);
+        //@ std::iter::tra_active_size_hint::<A>(k_a, t, &a);
+        //@ std::iter::tra_active_unborrow_share::<A>(k_a, t, &a);
         //@ let k_b = begin_lifetime();
         //@ let b_ref = precreate_ref(&b);
-        //@ std::iter::iter_borrow_share::<B>(k_b, t, &b, b_ref);
+        //@ std::iter::tra_active_borrow_share::<B>(k_b, t, &b, b_ref);
         //@ open_frac_borrow(k_b, ref_initialized_(b_ref), 1/2);
         //@ open [?f_b]ref_initialized_::<B>(b_ref)();
         let sb = b.size();
         //@ close [f_b]ref_initialized_::<B>(b_ref)();
         //@ close_frac_borrow(f_b, ref_initialized_(b_ref));
         //@ end_lifetime(k_b);
-        //@ std::iter::iter_unborrow_share::<B>(k_b, t, &b);
+        //@ std::iter::tra_active_size_hint::<B>(k_b, t, &b);
+        //@ std::iter::tra_active_unborrow_share::<B>(k_b, t, &b);
         let len = cmp::min(sa, sb);
-        //@ assert [?fa](a |-> ?a0) &*& [?fb](b |-> ?b0);
-        //@ iter::open_tra_own::<A>(t, a0);
-        //@ assert std::iter::tra_active::<A>(t, a0, ?id_a, sa);
+        //@ assert std::iter::tra_active::<A>(t, a0, id_a, sa);
         //@ iter::tra_slots_split_at::<A>(t, id_a, 0, len, sa);
         /*@
         if !(len == sb && len < sa) {
             iter::tra_slots_discard::<A>(t, id_a, len, sa);
         }
         @*/
-        //@ iter::open_tra_own::<B>(t, b0);
-        //@ assert std::iter::tra_active::<B>(t, b0, ?id_b, sb);
+        //@ assert std::iter::tra_active::<B>(t, b0, id_b, sb);
         //@ iter::tra_slots_split_at::<B>(t, id_b, 0, len, sb);
         /*@
         if !(len == sa && len < sb) {
@@ -761,6 +765,7 @@ where
                 //@ close [f_a]ref_initialized_::<A>(a_ref)();
                 //@ close_frac_borrow(f_a, ref_initialized_(a_ref));
                 //@ end_lifetime(k_a);
+                //@ std::iter::tra_active_size_hint::<A>(k_a, t, &(*self).a);
                 //@ std::iter::tra_active_unborrow_share::<A>(k_a, t, &(*self).a);
                 //@ let k_b = begin_lifetime();
                 //@ let b_ref = precreate_ref(&(*self).b);
@@ -771,6 +776,7 @@ where
                 //@ close [f_b]ref_initialized_::<B>(b_ref)();
                 //@ close_frac_borrow(f_b, ref_initialized_(b_ref));
                 //@ end_lifetime(k_b);
+                //@ std::iter::tra_active_size_hint::<B>(k_b, t, &(*self).b);
                 //@ std::iter::tra_active_unborrow_share::<B>(k_b, t, &(*self).b);
                 // This condition can and must only be true on the first `next_back` call,
                 // otherwise we will break the restriction on calls to `self.next_back()`
@@ -831,6 +837,7 @@ where
                         //@ close [f_ca]ref_initialized_::<A>(ca_ref)(); //~allow_dead_code
                         //@ close_frac_borrow(f_ca, ref_initialized_(ca_ref)); //~allow_dead_code
                         //@ end_lifetime(k_ca); //~allow_dead_code
+                        //@ std::iter::tra_active_size_hint::<A>(k_ca, t, &(*self).a); //~allow_dead_code
                         //@ std::iter::tra_active_unborrow_share::<A>(k_ca, t, &(*self).a); //~allow_dead_code
                         //@ let k_cb = begin_lifetime(); //~allow_dead_code
                         //@ let cb_ref = precreate_ref(&(*self).b); //~allow_dead_code
@@ -841,6 +848,7 @@ where
                         //@ close [f_cb]ref_initialized_::<B>(cb_ref)(); //~allow_dead_code
                         //@ close_frac_borrow(f_cb, ref_initialized_(cb_ref)); //~allow_dead_code
                         //@ end_lifetime(k_cb); //~allow_dead_code
+                        //@ std::iter::tra_active_size_hint::<B>(k_cb, t, &(*self).b); //~allow_dead_code
                         //@ std::iter::tra_active_unborrow_share::<B>(k_cb, t, &(*self).b); //~allow_dead_code
                         match (&left_sz, &right_sz) { //~allow_dead_code
                             (left_val, right_val) => { //~allow_dead_code
@@ -1063,7 +1071,7 @@ pub unsafe trait TrustedRandomAccessNoCoerce: Sized {
     where
         Self: Iterator,
     //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
-    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == iter::ref_size_hint::<Self>(k, t, ref_origin(self)).0 &*& 0 <= result &*& result <= usize::MAX;
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<Self>.size_hint_post(k, t, ref_origin(self), ?h)) &*& result == h.0 &*& 0 <= result &*& result <= usize::MAX;
     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
     {
         //@ produce_type_interp::<Self>();

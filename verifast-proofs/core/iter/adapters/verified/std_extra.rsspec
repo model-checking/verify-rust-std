@@ -7,6 +7,9 @@
 type_pred_decl <Self>.iter_upper_bound : fix(Self, option<i32>);
 type_pred_decl <Self>.trusted_len_rem_fn : fix(Self, i32);
 type_pred_decl <Self>.zip_hint_state : pred(thread_id_t, Self, bool, (usize, std::option::Option<usize>));
+// What a call of `size_hint` through a shared borrow at `k` returned. Abstract for a generic iterator:
+// `size_hint` may return different results on different calls (for example if it updates a `Cell`).
+type_pred_decl <Self>.size_hint_post : pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
 @*/
 
 mod verifast {
@@ -189,9 +192,8 @@ mod iter {
     // (may strictly exceed usize::MAX, as required by Zip::spec_fold).
     fix trusted_len_rem<I>(it: I) -> i32 { <I>.trusted_len_rem_fn(it) }
 
-    // Pure mathematical size_hint for an iterator state and a shared borrow of it.
+    // Pure mathematical size_hint for an iterator state.
     fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>);
-    fix ref_size_hint<I>(k: lifetime_t, t: thread_id_t, l: *I) -> (usize, std::option::Option<usize>);
 
     // Exact random-access element count for TrustedRandomAccessNoCoerce iterators:
     // defined directly as `iter_size_hint(it).0` (matching `TrustedRandomAccessNoCoerce::size`).
@@ -242,32 +244,36 @@ mod iter {
         req [?q]lifetime_token(k) &*& [?f](*l |-> ?s) &*& tra_active::<I>(t, s, ?id, ?sz) &*& ref_init_perm(p, l);
         ens [q]lifetime_token(k) &*& [_](<I>.share(k, t, p))
             &*& [_]frac_borrow(k, ref_initialized_(p))
-            &*& tra_active_share_end::<I>(k, t, l, f, s, id, sz)
-            &*& ref_size_hint::<I>(k, t, ref_origin(l)).0 == sz
-            &*& ref_size_hint::<I>(k, t, ref_origin(l)).1 == std::option::Option::Some(sz);
+            &*& tra_active_share_end::<I>(k, t, l, f, s, id, sz);
+
+    // TRA contract ("`size_hint` must be exact"): a `size_hint` result observed through a shared
+    // borrow of a `tra_active` iterator (taken by `tra_active_borrow_share`) is `(sz, Some(sz))`.
+    lem tra_active_size_hint<I>(k: lifetime_t, t: thread_id_t, l: *I);
+        req tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz) &*& [_](<I>.size_hint_post(k, t, ref_origin(l), ?r));
+        ens tra_active_share_end::<I>(k, t, l, f, s, id, sz) &*& r.0 == sz &*& r.1 == std::option::Option::Some(sz);
 
     lem tra_active_unborrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I);
         nonghost_callers_only
         req [_]lifetime_dead_token(k) &*& tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz);
         ens [f](*l |-> s) &*& tra_active::<I>(t, s, id, sz);
 
-    // Sound borrow/unborrow pair for calling `&self` iterator inspection methods
-    // (`size_hint`, `TrustedRandomAccessNoCoerce::size`) on an exclusively owned
-    // iterator without interior mutability of its size state.
-    pred iter_share_end<I>(k: lifetime_t, t: thread_id_t, l: *I, f: real, s: I);
+    // VeriFast gives a function only half of the points-to chunk of an immutable local (`let x`, or a
+    // parameter without `mut`) and never produces the other half: see `is_const_var` in `verifast.ml`
+    // and `const_params` in `verify_expr.ml`. The function owns such a local outright, so this pair
+    // gives back the whole chunk for a while, for example to share the local with the stock RustBelt
+    // idiom. Use it only with `l == &x` for such a local `x`. MIR never writes to `x` after its
+    // initialization, so no write can meet the restored half.
+    pred immut_local_token<T>(l: *T);
 
-    lem iter_borrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I, p: *I);
+    lem immut_local_own<T>(l: *T);
         nonghost_callers_only
-        req [?q]lifetime_token(k) &*& [?f](*l |-> ?s) &*& <I>.own(t, s) &*& ref_init_perm(p, l);
-        ens [q]lifetime_token(k) &*& [_](<I>.share(k, t, p))
-            &*& [_]frac_borrow(k, ref_initialized_(p))
-            &*& iter_share_end::<I>(k, t, l, f, s)
-            &*& ref_size_hint::<I>(k, t, ref_origin(l)) == iter_size_hint(s);
+        req [1/2](*l |-> ?v);
+        ens *l |-> v &*& immut_local_token::<T>(l);
 
-    lem iter_unborrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I);
+    lem immut_local_unown<T>(l: *T);
         nonghost_callers_only
-        req [_]lifetime_dead_token(k) &*& iter_share_end::<I>(k, t, l, ?f, ?s);
-        ens [f](*l |-> s) &*& <I>.own(t, s);
+        req immut_local_token::<T>(l) &*& *l |-> ?v;
+        ens [1/2](*l |-> v);
 
     // TrustedLen contract (`library/core/src/iter/traits/marker.rs`):
     // `size_hint().1` reports exact remaining element count `trusted_len_rem(it)`,
@@ -514,14 +520,14 @@ mod slice {
         ens [q]lifetime_token(k)
             &*& [_](<R>.share(k, t, pp))
             &*& [_]frac_borrow(k, ref_initialized_(pp))
-            &*& std::iter::ref_size_hint::<R>(k, t, ref_origin(pp)).0 == slice_iter_len::<S>(s)
             &*& 0 <= slice_iter_len::<S>(s) &*& slice_iter_len::<S>(s) <= usize::MAX
             &*& slice_iter_mut_len_end::<R, S>(k, t, pp, f, rv, p, s);
 
     lem slice_iter_mut_len_finish<R, S>(k: lifetime_t, t: thread_id_t, pp: *R);
         nonghost_callers_only
-        req [_]lifetime_dead_token(k) &*& slice_iter_mut_len_end::<R, S>(k, t, pp, ?f, ?rv, ?p, ?s);
-        ens [f](*pp |-> rv) &*& *p |-> s &*& <S>.own(t, s);
+        req [_]lifetime_dead_token(k) &*& slice_iter_mut_len_end::<R, S>(k, t, pp, ?f, ?rv, ?p, ?s)
+            &*& [_](<R>.size_hint_post(k, t, ref_origin(pp), ?r));
+        ens [f](*pp |-> rv) &*& *p |-> s &*& <S>.own(t, s) &*& r.0 == slice_iter_len::<S>(s);
 
     // Linear bridge for `<&mut std::slice::Iter<'a, T> as AsRef<[T]>>::as_ref`.
     pred slice_iter_as_ref_held<R, S, T>(pp: *R, f_pp: real, rv: R, p: *S, f_p: real, it: S, res: *[T]);

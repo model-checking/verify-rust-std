@@ -80,7 +80,7 @@ PY
   fi
 }
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (20 mutants across all 13 adapters) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (22 mutants across all 13 adapters) ==="
 
 run_mutant "M01_cloned_get_unchecked_oob" "verifast" "verified/iter/adapters/cloned.rs" '
 old = "let r = unsafe { try_get_unchecked(&mut self.it, idx) };"
@@ -218,6 +218,28 @@ src = src.replace(old, new, 1)
 run_mutant "M20_map_windows_drop_uninit_slice" "verifast" "verified/iter/adapters/map_windows.rs" '
 old = "self.buffer_mut_ptr().add(self.start).cast::<T>().cast_slice(N);"
 new = "self.buffer_mut_ptr().add(self.start).cast::<T>().cast_slice(N + 1);"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M21_shared_borrow_keeps_iter_value" "verifast" "verified/iter/adapters/array_chunks.rs" '
+old = "        //@ let it_ref = precreate_ref(&(*self).iter);\n"
+new = old + "        //@ assert (*self).iter |-> ?it_before;\n"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+old = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ div_rem_nonneg("
+new = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ assert (*self).iter |-> it_before;\n        //@ div_rem_nonneg("
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M22_len_is_function_of_iter_value" "verifast" "verified/iter/adapters/array_chunks.rs" '
+old = "        //@ let it_ref = precreate_ref(&(*self).iter);\n"
+new = old + "        //@ assert (*self).iter |-> ?it_before;\n"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+old = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ div_rem_nonneg("
+new = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ assert iter_len == iter::iter_size_hint(it_before).0;\n        //@ div_rem_nonneg("
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '

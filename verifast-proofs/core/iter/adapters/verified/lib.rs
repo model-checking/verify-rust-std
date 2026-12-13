@@ -791,7 +791,6 @@ pub mod iter {
     fix trusted_len_rem<I>(it: I) -> i32 { std::iter::trusted_len_rem(it) }
     fix tra_size<I>(it: I) -> usize { std::iter::tra_size(it) }
     fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>) { std::iter::iter_size_hint(it) }
-    fix ref_size_hint<I>(k: lifetime_t, t: thread_id_t, l: *I) -> (usize, std::option::Option<usize>) { std::iter::ref_size_hint(k, t, l) }
 
     pred tra_slot<I>(t: thread_id_t, id: usize, idx: i32) =
         std::iter::tra_slot::<I>(t, id, idx);
@@ -929,7 +928,7 @@ pub mod iter {
 
         fn size_hint(&self) -> (usize, Option<usize>);
         //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
-        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == iter::ref_size_hint::<Self>(k, t, ref_origin(self)) &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<Self>.size_hint_post(k, t, ref_origin(self), result)) &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
 
         fn count(self) -> usize
@@ -1247,7 +1246,7 @@ pub mod iter {
     pub trait ExactSizeIterator: Iterator + Sized {
         fn len(&self) -> usize
         //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [_]frac_borrow(k, ref_initialized_(self)) &*& [?q]lifetime_token(k);
-        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == iter::ref_size_hint::<Self>(k, t, ref_origin(self)).0 &*& 0 <= result &*& result <= usize::MAX;
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<Self>.size_hint_post(k, t, ref_origin(self), ?h)) &*& result == h.0 &*& 0 <= result &*& result <= usize::MAX;
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
         {
             let sh = self.size_hint();
