@@ -170,7 +170,7 @@ where
     #[doc(hidden)]
     // Subtraction-based bound (avoids `idx + self.n` overflow in the contract,
     // matching the overflow-safe form used for `Zip::get_unchecked`).
-    #[cfg_attr(kani, kani::requires(self.n <= self.iter.size_hint().0 && idx < self.iter.size_hint().0 - self.n))]
+    #[safety::requires(self.n <= self.iter.size_hint().0 && idx < self.iter.size_hint().0 - self.n)]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
