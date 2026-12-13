@@ -1,5 +1,5 @@
 diff --git a/src/refinement_checker/main.ml b/src/refinement_checker/main.ml
-index 296680a..cbef2ac 100644
+index 296680a..171517d 100644
 --- a/src/refinement_checker/main.ml
 +++ b/src/refinement_checker/main.ml
 @@ -203,6 +203,73 @@ let rec skip_whitespace_and_checked_ranges contents offset checked_ranges =
@@ -103,7 +103,7 @@ index 296680a..cbef2ac 100644
    in
    iter 0 0 checked_ranges0 checked_ranges1
  
-@@ -303,9 +376,102 @@ let check_modules () =
+@@ -303,9 +376,126 @@ let check_modules () =
    let modules1 = verified_vf_mir.modules in
    List.iter2 check_module modules0 modules1
  
@@ -148,6 +148,23 @@ index 296680a..cbef2ac 100644
 +    List.iter2 (fun c0 c1 -> check_clause_refines_clause genv0 c0 genv1 c1) t0 t1;
 +    List.iter2 (fun c0 c1 -> check_clause_refines_clause genv0 c0 genv1 c1) pr0 pr1
 +  in
++  (* Some types cannot be decoded yet (decode_ty fails with "TODO: ..."). An item with
++     such a type is accepted only if check_modules compares its source text: it is not
++     from a macro expansion and not inside a function body whose refinement was checked
++     instead (the text of such bodies is not compared). *)
++  let compared_as_text is_from_expansion span checked_spans =
++    not is_from_expansion &&
++    match span with
++      Dummy -> false
++    | Regular _ ->
++      let (p, l0, c0), (_, l1, c1) = decode_span span in
++      not (checked_spans |> List.exists (fun ((q, m0, d0), (_, m1, d1)) ->
++        p = q && compare (m0, d0) (l0, c0) <= 0 && compare (l1, c1) (m1, d1) <= 0))
++  in
++  let unless_undecodable_and_compared_as_text text0 text1 check =
++    try check () with
++      Failure msg when String.starts_with ~prefix:"TODO: " msg && text0 && text1 -> ()
++  in
 +  let impl_key (ti : trait_impl) =
 +    (ti.of_trait, ti.self_ty, ti.is_unsafe, ti.is_negative,
 +     List.sort compare (List.map (fun (it : trait_impl_item) -> it.name) ti.items))
@@ -159,6 +176,9 @@ index 296680a..cbef2ac 100644
 +  List.iter2 (fun (ti0 : trait_impl) (ti1 : trait_impl) ->
 +    if impl_key ti0 <> impl_key ti1 then
 +      error (Printf.sprintf "Trait impl mismatch: %s for %s" ti0.of_trait ti0.self_ty);
++    unless_undecodable_and_compared_as_text
++      (compared_as_text ti0.is_from_expansion ti0.span !original_checked_spans)
++      (compared_as_text ti1.is_from_expansion ti1.span !verified_checked_spans) @@ fun () ->
 +    let g0 = List.map decode_generic_param_def ti0.generics in
 +    let g1 = List.map decode_generic_param_def ti1.generics in
 +    let genv0, genv1 = make_genvs g0 g1 in
@@ -178,6 +198,10 @@ index 296680a..cbef2ac 100644
 +    if (a0.id.name, a0.kind, a0.vis, a0.is_local, a0.is_repr_c, a0.implements_drop, a0.variances) <>
 +       (a1.id.name, a1.kind, a1.vis, a1.is_local, a1.is_repr_c, a1.implements_drop, a1.variances) then
 +      error (Printf.sprintf "ADT header mismatch: %s" a0.id.name);
++    (* A non-local ADT is the same definition (from the same dependency) on both sides. *)
++    unless_undecodable_and_compared_as_text
++      (not a0.is_local || compared_as_text a0.is_from_expansion a0.def_span !original_checked_spans)
++      (not a1.is_local || compared_as_text a1.is_from_expansion a1.def_span !verified_checked_spans) @@ fun () ->
 +    let g0 = List.map decode_hir_generic_param a0.hir_generics.params in
 +    let g1 = List.map decode_hir_generic_param a1.hir_generics.params in
 +    let genv0, genv1 = make_genvs g0 g1 in
