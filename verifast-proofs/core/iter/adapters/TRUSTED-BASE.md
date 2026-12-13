@@ -68,7 +68,7 @@ All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f1687
 
 ---
 
-## 4. 1-to-1 Audit of `verified/std_extra.rsspec` (576 lines; 44 Bodyless Lemmas: 43 `lem` + 1 `lem_auto`, 0 in `verified/**/*.rs`)
+## 4. 1-to-1 Audit of `verified/std_extra.rsspec` (582 lines; 44 Bodyless Lemmas: 43 `lem` + 1 `lem_auto`, 0 in `verified/**/*.rs`)
 
 ### 4.1 Bodyless Lemmas (44 Total)
 
