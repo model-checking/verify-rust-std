@@ -408,7 +408,7 @@ index 4e237a6..3a6c7fc 100644
                        { kind = Type (List.assoc x env.type_env) }
                in
 diff --git a/src/verifast.ml b/src/verifast.ml
-index 2b64679..33e7180 100644
+index 2b64679..3a808e0 100644
 --- a/src/verifast.ml
 +++ b/src/verifast.ml
 @@ -1047,7 +1047,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
@@ -425,7 +425,7 @@ index 2b64679..33e7180 100644
                match body_opt with
                  Some (_, fds, _) ->
 -                e = None || not (List.for_all can_treat_field_purely fds)
-+                (e = None && dialect <> Some Rust) || not (List.for_all can_treat_field_purely fds)
++                (e = None && (dialect <> Some Rust || fds = [])) || not (List.for_all can_treat_field_purely fds)
                | _ -> false
                ->
              produce_object (RefType t)
@@ -550,3 +550,15 @@ index b26182a..8a81846 100644
        | _ ->
        match try_pointee_pred_symb0 elemTp with
          Some (_, _, _, arrayPredSymb, _, _, _, _, _, _, _, uninitArrayPredSymb) ->
+diff --git a/tests/rust/safe_abstraction/ref_cell.rs b/tests/rust/safe_abstraction/ref_cell.rs
+index d7f333c..362bc6e 100644
+--- a/tests/rust/safe_abstraction/ref_cell.rs
++++ b/tests/rust/safe_abstraction/ref_cell.rs
+@@ -233,6 +233,7 @@ impl<T> RefCell<T> {
+         // Return a RefMut object that will reset the mutably_borrowed flag when dropped
+         //@ assert full_borrow(?kv, <T>.full_borrow_content(_t, &(*ref_origin(this)).value));
+         //@ close exists(kv);
++        //@ leak exists(kv);
+         let r = RefMut { refcell: this };
+         //@ close RefMut_own::<'a, T>(_t, r);
+         r
