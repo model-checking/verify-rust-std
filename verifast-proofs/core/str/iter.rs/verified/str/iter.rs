@@ -932,18 +932,20 @@ impl<'a> Iterator for Chars<'a> {
             //@ init_ref_readonly(r0, 1/2);
             // Half of the access to the bytes is for `as_slice`, and half for `as_chunks`.
             //@ close std::slice::elems_alive::<u8>(p, n, std::slice::ReadAccess(qp/2, bs));
-            // `iter` on the chunks asks for them too (G338). Of the other half, a quarter stays bytes for `as_chunks`, and a
-            // quarter is shown as the `n / 32` chunks of 32 bytes that `as_chunks` returns.
-            //@ close std::slice::elems_alive::<u8>(p, n, std::slice::ReadAccess(qp/4, bs));
+            let chunks_and_rest = self.iter.as_slice().as_chunks::<CHUNK_SIZE>();
+            //@ open std::slice::elems_alive::<u8>(p, n, _);
+            // `iter` on the chunks asks for evidence that they are alive (G338): the bytes, shown as the `n / 32` chunks of 32
+            // bytes that `as_chunks` returned, and back.
             //@ div_rem_nonneg(n, 32);
-            //@ let n32 = n / 32;
-            //@ let q32 = p as *[u8; 32];
+            //@ let n32 = chunks_and_rest.0.len();
+            //@ let q32 = chunks_and_rest.0 as *[u8; 32];
             //@ array_split(p, n32 * 32);
             //@ bytes_to_chunks(q32, n32);
             //@ array_to_elems_or_empty(q32, n32);
-            //@ open std::slice::elems_alive::<u8>(p, n, std::slice::ReadAccess(qp/4, bs));
-            let mut chunks = self.iter.as_slice().as_chunks::<CHUNK_SIZE>().0.iter();
-            //@ open std::slice::elems_alive::<u8>(p, n, _);
+            //@ assert [qp]std::slice::elems_or_empty::<[u8; 32]>(q32, n32, ?chs);
+            //@ close std::slice::slice_alive::<[u8; 32]>(chunks_and_rest.0, std::slice::SliceRead(qp, chs));
+            let mut chunks = chunks_and_rest.0.iter();
+            //@ open std::slice::slice_alive::<[u8; 32]>(chunks_and_rest.0, _);
             //@ chunks_or_empty_join(q32, n32, p);
             //@ end_ref_readonly(r0);
             let mut bytes_skipped: usize = 0;

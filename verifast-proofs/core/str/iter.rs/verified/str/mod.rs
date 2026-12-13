@@ -19,9 +19,12 @@ pub(crate) fn chars<'a>(s: &'a str) -> iter::Chars<'a>
     //@ str::iter::str_share_to_str_utf8('a, t, s, q);
     //@ assert [_]str::iter::str_utf8('a, s, ?sb);
     //@ let qs = str::iter::open_str_utf8('a, s, sb, q);
-    //@ str::iter::array_lend_elems_or_empty(s as *u8, s.len());
-    let iter = s.as_bytes().iter/*@::<u8, 'a>@*/();
-    //@ str::iter::elems_or_empty_return(s as *u8, s.len());
+    let bytes = s.as_bytes();
+    //@ str::iter::array_lend_elems_or_empty(bytes as *u8, bytes.len());
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceRead(qs/2, sb));
+    let iter = bytes.iter/*@::<u8, 'a>@*/();
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
+    //@ str::iter::elems_or_empty_return(bytes as *u8, bytes.len());
     //@ open str::iter::str_utf8_token('a, s, sb, qs, q);
     //@ close [qs]mk_array::<u8>(s as *u8, s.len(), sb)();
     //@ close_frac_borrow(qs, mk_array(s as *u8, s.len(), sb));
