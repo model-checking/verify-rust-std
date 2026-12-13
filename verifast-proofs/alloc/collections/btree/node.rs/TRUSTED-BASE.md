@@ -75,10 +75,10 @@ Every declaration in `verified/std_extra.rsspec` is actively used by the proof a
    - `NonZero::{new, new_unchecked}` (with `is_nonzero::<usize>(n) == (n != 0)`).
    - `RangeTo`, `RangeFrom`, `RangeFull`, `RangeInclusive::{new, into_iter, next}`.
    - `IndexMut<RangeTo<usize>> for [T; N]` (requires `0 <= index.end <= N`), `[T; N]::as_mut_slice`.
-   - `Clone::clone` (scoped to `Allocator` cloning used when propagating `A: Allocator + Clone` in `insert_recursing`), `Option::as_ref`, `Result::ok`, `NonNull::eq`.
+   - `Clone::clone` (scoped to `Allocator` cloning used when propagating `A: Allocator + Clone` in `insert_recursing`), `Option::as_ref`, `Result::ok`, `NonNull::eq` (compares the addresses, like the real `eq`, not the provenance).
 4. **Slice & Raw-Slice-Pointer Indexing Contracts (lines 273-438):**
    - `slice_index_start`, `slice_index_end`, `slice_index_is_elem` for `usize`, `Range<usize>`, `RangeTo<usize>`, `RangeFrom<usize>`, `RangeFull`.
-   - `[T]::get_unchecked`, `[T]::get_unchecked_mut`, `*const [T]::get_unchecked`, `*mut [T]::get_unchecked_mut`: require exact Rust bounds `0 <= start <= end <= self.len()` and return pointer/metadata at `self + start` with length `end - start`.
+   - `[T]::get_unchecked`, `[T]::get_unchecked_mut`, `*const [T]::get_unchecked`, `*mut [T]::get_unchecked_mut`: require exact Rust bounds `0 <= start <= end <= self.len()` and return pointer/metadata at `self + start` with length `end - start`. The `[T]` versions also require the whole slice (`[?f]self[..self.len()] |-> ?vs`). The raw-slice-pointer versions, whose safety condition is that `self` is dereferenceable, are limited to element indices and require the points-to of the accessed element, which they give back.
 5. **Fractional `Allocator` Borrow Helper (lines 448-462):**
    - `init_ref_Allocator_at_lifetime_frac` / `end_ref_Allocator_at_lifetime_frac`: fractional-permission variant of stock VeriFast's `std::alloc::Allocator` reference-creation lemma, used when passing `&'a A` into node allocation helpers while retaining the remaining fraction of `*alloc`.
 
