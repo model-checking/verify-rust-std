@@ -733,6 +733,25 @@ lem array_to_elems_or_empty<T>(p: *T, n: i32)
     close [f]std::slice::elems_or_empty::<T>(p, n, vs);
 }
 
+// Half of a read permission, as `[T]::iter` asks for it (G338), and back.
+lem array_lend_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]p[..n] |-> ?vs;
+    ens [f/2]p[..n] |-> vs &*& [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    match vs { nil => {} cons(v0, vs0) => {} }
+    close [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+}
+
+lem elems_or_empty_return<T>(p: *T, n: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, n, ?vs) &*& [?g]p[..n] |-> vs;
+    ens [f + g]p[..n] |-> vs;
+{
+    open std::slice::elems_or_empty::<T>(p, n, vs);
+    if n == 0 {
+        close [f]array::<T>(p, 0, nil);
+    }
+}
+
 lem chunks_or_empty_join(q: *[u8; 32], n: i32, p: *u8)
     req [?f]std::slice::elems_or_empty::<[u8; 32]>(q, n, ?cs) &*& q as *u8 == p &*& 0 <= n &*& [f](p + n * 32)[..?k] |-> ?rest;
     ens [f]p[..n * 32 + k] |-> append(chunk_bytes(cs), rest);

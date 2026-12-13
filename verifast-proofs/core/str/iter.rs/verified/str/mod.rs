@@ -15,7 +15,16 @@ pub(crate) fn chars<'a>(s: &'a str) -> iter::Chars<'a>
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]str_share('a, t, s);
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <str::iter::Chars<'a>>.own(t, result);
 {
+    // `iter` asks for the bytes (G338). They are shared for `'a`, whose token the contract holds.
+    //@ str::iter::str_share_to_str_utf8('a, t, s, q);
+    //@ assert [_]str::iter::str_utf8('a, s, ?sb);
+    //@ let qs = str::iter::open_str_utf8('a, s, sb, q);
+    //@ str::iter::array_lend_elems_or_empty(s as *u8, s.len());
     let iter = s.as_bytes().iter/*@::<u8, 'a>@*/();
+    //@ str::iter::elems_or_empty_return(s as *u8, s.len());
+    //@ open str::iter::str_utf8_token('a, s, sb, qs, q);
+    //@ close [qs]mk_array::<u8>(s as *u8, s.len(), sb)();
+    //@ close_frac_borrow(qs, mk_array(s as *u8, s.len(), sb));
     //@ str::iter::str_share_to_utf8_slice('a, t, s, std::slice::Iter::as_slice::<'a, u8>(iter), q);
     //@ close <str::iter::Chars<'a>>.own(t, str::iter::Chars::<'a> { iter });
     iter::Chars { iter }
