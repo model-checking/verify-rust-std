@@ -4,6 +4,10 @@ This proposal covers the 12 flt2dec, Grisu, and Dragon targets in [Challenge 28]
 
 The selected local run checked **5,857 statements** in one combined unit, passed strict source comparison, and matched 13 source controls, 11 round-up controls, and two positive baselines. This is a safety proof under explicit library and tool models, not a proof of decimal correctness or of the verifier. See [the trust ledger](IMPORT_TRUST_LEDGER.md) and [reverse-scan certificates](certificates/README.md).
 
+## Reviewer supplement
+
+The [reviewer bundle](reviewer/README.md) adds an exact source map, a named verification census and scratch replays of the strengthened imports. These supplemental checks are distinct from the existing [hosted CH28 gate](https://github.com/model-checking/verify-rust-std/actions/runs/49069186573). The selected proof, model and workflow inputs are unchanged.
+
 ## Replay
 
 The [CH28 workflow](../../../../../.github/workflows/verifast-ch28-strict-native.yml) acquires pinned public source, Rust components and tool dependencies. It then builds the exporter, verifier and comparator and runs the exact proof and controls in a network-isolated Ubuntu job. It uses `strict-native-selection.json` and `strict-native-coverage.csv`. `selection.json` and `promoted-selection.json` are frozen provenance and acquisition inputs; their older receipt and runner references are historical, not required downloads for this workflow. The source-control expectations preserve the fixture hashes and expected exits; machine-local historical logs are not part of this proposal.

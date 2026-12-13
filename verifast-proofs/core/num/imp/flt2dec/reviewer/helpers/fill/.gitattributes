@@ -1,0 +1,2 @@
+# The replay checks the original input bytes.
+*.rs -text

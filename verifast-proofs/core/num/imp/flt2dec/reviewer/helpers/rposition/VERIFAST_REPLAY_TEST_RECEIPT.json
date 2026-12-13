@@ -1,0 +1,74 @@
+{
+  "comparator": "Validated separate gate baseline; not rerun here",
+  "compiler_profile": "--edition 2024 -C target-feature=-neon --target aarch64-unknown-linux-gnu -C panic=unwind -C debug-assertions=off -C overflow-checks=off",
+  "head": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "input_binding_after_sha256": "c7e21dfb59706d49e8d573c05ba908898d38da552d79b1750ada6661fe84f81c",
+  "input_binding_sha256": "c7e21dfb59706d49e8d573c05ba908898d38da552d79b1750ada6661fe84f81c",
+  "network_interfaces": [
+    "lo"
+  ],
+  "positive_and_negative_results": [
+    {
+      "case": "positive",
+      "exit": 0,
+      "matched": true,
+      "model_sha256": "513a717f0286d6673165e65783471c2e0ee5f52740d471c0923ee324e8a35b5b",
+      "proof_sha256": "fd1ff2f1b8990c6b15e9785f43048b3f0540ff50bb6e43eb93264e6c4604fd26",
+      "result": {
+        "release_unwind_qualifier": true,
+        "verified_statements": 5857
+      },
+      "stderr_sha256": "6d3dbbd15a851274cbc3c8d67bea96861301123d887d86e54bff2d498f9e91d3",
+      "stdout_sha256": "1ede910d8285c01aa3ce611c17366738352cedd8383fd33cbee37491ef77f049"
+    },
+    {
+      "case": "without_iter_length",
+      "exit": 1,
+      "matched": true,
+      "model_sha256": "90f9675bb9bc41e1ceeb8eeb1f4f86c52d3679a275cfcf2dbb81535a07543159",
+      "proof_sha256": "fd1ff2f1b8990c6b15e9785f43048b3f0540ff50bb6e43eb93264e6c4604fd26",
+      "result": {
+        "error": "Cannot prove condition. (Cannot prove i0 < ptr_len(d).)",
+        "error_line": 7012
+      },
+      "stderr_sha256": "87a5c8d66be4a66d69adf94152facb70f9a4a700e08c016eda7a15c68acee282",
+      "stdout_sha256": "1f01d1a6fcb643f9ece58962898d5742a258ac2d4eb84a78b837b670a7f5d12a"
+    },
+    {
+      "case": "without_reported_index",
+      "exit": 1,
+      "matched": true,
+      "model_sha256": "2f029f2ddeade39f07cfc307a9941174bbb17df70428191897a8e340da60d6d8",
+      "proof_sha256": "fd1ff2f1b8990c6b15e9785f43048b3f0540ff50bb6e43eb93264e6c4604fd26",
+      "result": {
+        "error": "Cannot prove condition. (Cannot prove i < ptr_len(d).)",
+        "error_line": 7012
+      },
+      "stderr_sha256": "189608b824ca916b70e123739d92f241364bb8792f35f244cd35548d92c3d565",
+      "stdout_sha256": "526ab78647c7c9275dedf24b1a476db85931141a6344bd8fbe189a6ca4b0e01c"
+    },
+    {
+      "case": "beyond_baseline",
+      "exit": 1,
+      "matched": true,
+      "model_sha256": "513a717f0286d6673165e65783471c2e0ee5f52740d471c0923ee324e8a35b5b",
+      "proof_sha256": "8524d381e588dccd263984ecec5324b5621186776f96958f9383f4e76468540b",
+      "result": {
+        "error": "Assertion might not hold. (Cannot prove 0_ < (ptr_len(d) - 1).)",
+        "error_line": 7127
+      },
+      "stderr_sha256": "6e598f334afa6cd4cb2c281f7a1d4688a28e584d84dede5fb945da6ece55f934",
+      "stdout_sha256": "74425f3d8e6e8887cfd60efa887f6de1b38adbff39440851ac4eb87caad87189"
+    }
+  ],
+  "runtime_binaries_sha256": {
+    "libz3.so": "1837668dc531d14b3a4fffc0b690b77929d29c41868f98a89686f5ff64da95ea",
+    "refinement-checker": "3b03fada6cabd8fc0e38ec8936821b76e1b1fbbf74e4c8bb2a8ee2f54adf7125",
+    "verifast": "9ae5d4cdf3d03eac0f483e0cfdaed46663a1ab8545a3011dbb60dfa4571fcd39",
+    "vf-rust-mir-exporter": "6775e33b6120edca4f2f88c9ce219ec3b9c028609fe88d4bd2fc7249fd594b52"
+  },
+  "source_built_input_receipt_sha256": "5b33101c2adeed3b9982021f47238bf15d7bc603244cb1866e5a440959d03269",
+  "status": "PASS_PR850_RPOSITION_POSITIVE_AND_THREE_ABLATIONS",
+  "target_program_executed": false,
+  "verifast_replayed": true
+}

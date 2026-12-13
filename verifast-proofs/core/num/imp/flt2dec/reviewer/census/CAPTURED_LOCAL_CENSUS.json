@@ -1,0 +1,83 @@
+{
+  "commit": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "named_targets": [
+    {
+      "event_count": 1,
+      "source_line": 517,
+      "target": "flt2dec::digits_to_dec_str",
+      "verified_function_event": "digits_to_dec_str"
+    },
+    {
+      "event_count": 1,
+      "source_line": 962,
+      "target": "flt2dec::digits_to_exp_str",
+      "verified_function_event": "digits_to_exp_str"
+    },
+    {
+      "event_count": 1,
+      "source_line": 1200,
+      "target": "flt2dec::to_shortest_str",
+      "verified_function_event": "to_shortest_str"
+    },
+    {
+      "event_count": 1,
+      "source_line": 1536,
+      "target": "flt2dec::to_shortest_exp_str",
+      "verified_function_event": "to_shortest_exp_str"
+    },
+    {
+      "event_count": 1,
+      "source_line": 1838,
+      "target": "flt2dec::to_exact_exp_str",
+      "verified_function_event": "to_exact_exp_str"
+    },
+    {
+      "event_count": 1,
+      "source_line": 2220,
+      "target": "flt2dec::to_exact_fixed_str",
+      "verified_function_event": "to_exact_fixed_str"
+    },
+    {
+      "event_count": 1,
+      "source_line": 3042,
+      "target": "grisu::format_exact_opt",
+      "verified_function_event": "format_exact_opt"
+    },
+    {
+      "event_count": 1,
+      "source_line": 3659,
+      "target": "grisu::format_exact",
+      "verified_function_event": "format_exact"
+    },
+    {
+      "event_count": 1,
+      "source_line": 3766,
+      "target": "grisu::format_shortest_opt",
+      "verified_function_event": "format_shortest_opt"
+    },
+    {
+      "event_count": 1,
+      "source_line": 4432,
+      "target": "grisu::format_shortest",
+      "verified_function_event": "format_shortest"
+    },
+    {
+      "event_count": 1,
+      "source_line": 5076,
+      "target": "dragon::format_exact",
+      "verified_function_event": "dragon_exact_body::format_exact"
+    },
+    {
+      "event_count": 1,
+      "source_line": 6122,
+      "target": "dragon::format_shortest",
+      "verified_function_event": "dragon_shortest_body::format_shortest"
+    }
+  ],
+  "proof_sha256": "fd1ff2f1b8990c6b15e9785f43048b3f0540ff50bb6e43eb93264e6c4604fd26",
+  "scope": "Named body events plus a successful combined proof. Not independent per-function runs or proof of imported contracts. Local verbose replay, not hosted CI.",
+  "selection_sha256": "0b5bbe4dc7122a5d99fb1b073970b8dcb938dac7960e4bdfce3b68e99216c247",
+  "statements_in_combined_unit": 5857,
+  "status": "PASS_LOCAL_EXACT_UNIT_WITH_12_NAMED_FUNCTION_EVENTS",
+  "stdout_sha256": "19eb5cfb4fdc468a7ac7728343b53c4ed5a86c84a420dee1ca60507fbf8a35eb"
+}

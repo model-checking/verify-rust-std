@@ -1,0 +1,21 @@
+{
+  "status": "PASS_EXACT_850_IS_ZERO_POSITIVE_CASE_ONLY",
+  "head": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "source_sha256": "fd1ff2f1b8990c6b15e9785f43048b3f0540ff50bb6e43eb93264e6c4604fd26",
+  "built_tool_sha256": {
+    "libz3.so": "1837668dc531d14b3a4fffc0b690b77929d29c41868f98a89686f5ff64da95ea",
+    "refinement-checker": "3b03fada6cabd8fc0e38ec8936821b76e1b1fbbf74e4c8bb2a8ee2f54adf7125",
+    "verifast": "9ae5d4cdf3d03eac0f483e0cfdaed46663a1ab8545a3011dbb60dfa4571fcd39",
+    "vf-rust-mir-exporter": "6775e33b6120edca4f2f88c9ce219ec3b9c028609fe88d4bd2fc7249fd594b52"
+  },
+  "cases": {
+    "selected": {
+      "exit": 0,
+      "model_sha256": "513a717f0286d6673165e65783471c2e0ee5f52740d471c0923ee324e8a35b5b",
+      "matched": "0 errors found (5857 statements verified)",
+      "stdout_sha256": "1ede910d8285c01aa3ce611c17366738352cedd8383fd33cbee37491ef77f049",
+      "stderr_sha256": "977e9cd8ccd1768c50f566332696079223340bc4b491ab50ea5f4632f720d0ab"
+    }
+  },
+  "scope": "one normal ghost postcondition; no executable source changes or target execution"
+}

@@ -1,0 +1,1 @@
+define void @_RNvNtNtCs5ZhkG3cinP0_4core5slice5index16slice_index_fail(i64 noundef %0, i64 noundef %1, i64 noundef %2, ptr noalias nofree noundef readonly align 8 captures(address, read_provenance) dereferenceable(24) %3) unnamed_addr #20 !dbg !14694 !guid !14695 {

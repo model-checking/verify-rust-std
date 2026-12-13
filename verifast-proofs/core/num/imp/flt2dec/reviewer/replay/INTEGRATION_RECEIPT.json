@@ -1,0 +1,110 @@
+{
+  "census": {
+    "local_transcript_sha256": "611e2c46d9b3878236d8e3436d5f74d278a7fb6bf7fdf443db3cfa2bc5d85891",
+    "named_targets": [
+      {
+        "event_count": 1,
+        "source_line": 517,
+        "target": "flt2dec::digits_to_dec_str",
+        "verified_function_event": "digits_to_dec_str"
+      },
+      {
+        "event_count": 1,
+        "source_line": 962,
+        "target": "flt2dec::digits_to_exp_str",
+        "verified_function_event": "digits_to_exp_str"
+      },
+      {
+        "event_count": 1,
+        "source_line": 1200,
+        "target": "flt2dec::to_shortest_str",
+        "verified_function_event": "to_shortest_str"
+      },
+      {
+        "event_count": 1,
+        "source_line": 1536,
+        "target": "flt2dec::to_shortest_exp_str",
+        "verified_function_event": "to_shortest_exp_str"
+      },
+      {
+        "event_count": 1,
+        "source_line": 1838,
+        "target": "flt2dec::to_exact_exp_str",
+        "verified_function_event": "to_exact_exp_str"
+      },
+      {
+        "event_count": 1,
+        "source_line": 2220,
+        "target": "flt2dec::to_exact_fixed_str",
+        "verified_function_event": "to_exact_fixed_str"
+      },
+      {
+        "event_count": 1,
+        "source_line": 3042,
+        "target": "grisu::format_exact_opt",
+        "verified_function_event": "format_exact_opt"
+      },
+      {
+        "event_count": 1,
+        "source_line": 3659,
+        "target": "grisu::format_exact",
+        "verified_function_event": "format_exact"
+      },
+      {
+        "event_count": 1,
+        "source_line": 3766,
+        "target": "grisu::format_shortest_opt",
+        "verified_function_event": "format_shortest_opt"
+      },
+      {
+        "event_count": 1,
+        "source_line": 4432,
+        "target": "grisu::format_shortest",
+        "verified_function_event": "format_shortest"
+      },
+      {
+        "event_count": 1,
+        "source_line": 5076,
+        "target": "dragon::format_exact",
+        "verified_function_event": "dragon_exact_body::format_exact"
+      },
+      {
+        "event_count": 1,
+        "source_line": 6122,
+        "target": "dragon::format_shortest",
+        "verified_function_event": "dragon_shortest_body::format_shortest"
+      }
+    ],
+    "receipt_sha256": "862ea8ebd2c9e6a3118bff5a5abdc5ed3d31c27bda070e280e4923d250c79a26",
+    "replay_gate_binding_sha256": "602c53b2f201592041220bfb4fffde17582dfb86a73cf4da8cab5d75fddc80a1"
+  },
+  "commit": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "primary": {
+    "gate_status": "PASS_STRICT_5857_COMPARATOR_SOURCE13_ROUND11_PLUS2",
+    "receipt_sha256": "1f09f93f3e491195b1960ad691ad5751b482d74b4b695bcfbe23d3d498e18818",
+    "round_cases": 11,
+    "selected_runtime_binaries_sha256": {
+      "libz3.so": "1837668dc531d14b3a4fffc0b690b77929d29c41868f98a89686f5ff64da95ea",
+      "refinement-checker": "3b03fada6cabd8fc0e38ec8936821b76e1b1fbbf74e4c8bb2a8ee2f54adf7125",
+      "verifast": "9c30c1582ecd70c567f0a34b69ff08c4f4ee74c6ae79f5bcc9c5334009ea4648",
+      "vf-rust-mir-exporter": "fdfbb24719bdaa00f3f711b1c5dcad678f59b3ee398b4e47c7afbf19f201fcd2"
+    },
+    "separate_round_baselines": 2,
+    "source_cases": 13,
+    "strict_comparator": "PASS",
+    "verified_statements": 5857
+  },
+  "schema": "ch28.pr850.reviewer-integration.v1",
+  "scope": "Clean detached Git checkout fetched from public fork, reused independently acquired hash-pinned public inputs, fresh offline build and verification, new verbose replay. Local result, not hosted.",
+  "source_map": {
+    "compiler_platform_lexer": "2.17.2",
+    "explicit_adaptations": 2,
+    "helper_bodies_checked": 7,
+    "identical_bodies": 10,
+    "native_snapshots": 5,
+    "receipt_sha256": "ab77ab809a39b0b52734b3a5b59b2e47966035220695d65871bcb3d1b4a0d8a0",
+    "target_signatures_checked": 12
+  },
+  "status": "PASS_CLEAN_PUBLIC_CHECKOUT_SOURCE_BUILD_COMPARATOR_CONTROLS_AND_CENSUS",
+  "tree": "6046e815ac9447b59abbf60c3c8dc99c7d458df2"
+}

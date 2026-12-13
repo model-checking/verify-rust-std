@@ -1,0 +1,92 @@
+{
+  "checked_from_disposable_copy": true,
+  "default_result": {
+    "arithmetic_replay": {
+      "cuts": {
+        "empty_end_is_zero_count": "SAT premises; UNSAT negation",
+        "initial_phi_and_nuw_distance": "SAT premises; UNSAT negation",
+        "inlined_signed_decrement_and_suffix": "SAT premises; UNSAT negation",
+        "positive_decrement_and_unsigned_assume": "SAT premises; UNSAT negation",
+        "positive_predecessor_cannot_be_null_sentinel": "SAT premises; UNSAT negation",
+        "skip_phi_or_empty_exit": "SAT premises; UNSAT negation"
+      },
+      "z3_version": "5.3.1"
+    },
+    "compiler_rerun": false,
+    "lean": {
+      "kernel_replayed": false,
+      "sources": 3
+    },
+    "model_observations": {
+      "checkout_and_ablation_inputs_reconstructed": false,
+      "historical_negative_replays": 3,
+      "historical_positive_replay": "captured",
+      "verifast_rerun": false
+    },
+    "native_extract_hash_and_structure": {
+      "o0_candidate": "1dba162c852040e635d58fc4ebdda6ec0dcfb920244cd9f5dbd87f23e55350f5",
+      "o0_original": "c9e0f89f00ff7a2928de625c72a879aa3cd03fa849f3409eb165bcfaa1f54ff2",
+      "o2_candidate": "2f6abb947a7dfbbe6b62933a228eb4ceb0e9d673c9b8a9a3502d2b0201dfafe3",
+      "o2_original": "2aab7dbdc8e21525881e90ef3318478bb1b113159ba98cbc9ce19fde6df1f057"
+    },
+    "public_head": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+    "target_program_executed": false
+  },
+  "exact_public_checkout_sha": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "kit_inputs_sha256": {
+    "README.md": "830d2e1a64ac393f7d300553036c6b89cea09ff2784b677ec5693702b0bdfb59",
+    "lean/ArbitraryCallback.lean": "2bf14fe2df5effa9e0ef70a4352074caa36d8561bfd27aae167aa80e6fa40298",
+    "lean/ExactCallbackBridge.lean": "d512404dac5a443ad0b6593a8b07864045cdb2ae52476429f469eff87d1303c4",
+    "lean/ReverseScan.lean": "1366a1a401d9925878e6bd4b643e131584ca5996a4e067e78171a14ac658a9b6",
+    "native/o0_candidate_extract.ll": "1dba162c852040e635d58fc4ebdda6ec0dcfb920244cd9f5dbd87f23e55350f5",
+    "native/o0_original_extract.ll": "c9e0f89f00ff7a2928de625c72a879aa3cd03fa849f3409eb165bcfaa1f54ff2",
+    "native/o2_candidate_extract.ll": "2f6abb947a7dfbbe6b62933a228eb4ceb0e9d673c9b8a9a3502d2b0201dfafe3",
+    "native/o2_original_extract.ll": "2aab7dbdc8e21525881e90ef3318478bb1b113159ba98cbc9ce19fde6df1f057",
+    "observations.json": "584c4ea3dcc0e3571f3cf39c6e1bb11df60bc6fd6c6890ae0cc055295c28104d",
+    "verify.py": "6a59442df71a2150b676025593c0a9a7c58849a84fb6637b48334a63f5db746f"
+  },
+  "negative_self_checks": {
+    "changed_historical_endpoint_rejected": true,
+    "modified_native_capture_rejected": true
+  },
+  "privacy_scan": "All kit input files checked for historical host paths and common GitHub credential prefix",
+  "status": "PASS_RPOSITION_CLEAN_COPY_REPLAY",
+  "with_exact_checkout_and_lean": {
+    "arithmetic_replay": {
+      "cuts": {
+        "empty_end_is_zero_count": "SAT premises; UNSAT negation",
+        "initial_phi_and_nuw_distance": "SAT premises; UNSAT negation",
+        "inlined_signed_decrement_and_suffix": "SAT premises; UNSAT negation",
+        "positive_decrement_and_unsigned_assume": "SAT premises; UNSAT negation",
+        "positive_predecessor_cannot_be_null_sentinel": "SAT premises; UNSAT negation",
+        "skip_phi_or_empty_exit": "SAT premises; UNSAT negation"
+      },
+      "z3_version": "5.3.1"
+    },
+    "compiler_rerun": false,
+    "lean": {
+      "axiom_reports": {
+        "ArbitraryCallback.lean": 2,
+        "ExactCallbackBridge.lean": 3,
+        "ReverseScan.lean": 9
+      },
+      "kernel_replayed": true,
+      "release": "4.34.1",
+      "sources": 3
+    },
+    "model_observations": {
+      "checkout_and_ablation_inputs_reconstructed": true,
+      "historical_negative_replays": 3,
+      "historical_positive_replay": "captured",
+      "verifast_rerun": false
+    },
+    "native_extract_hash_and_structure": {
+      "o0_candidate": "1dba162c852040e635d58fc4ebdda6ec0dcfb920244cd9f5dbd87f23e55350f5",
+      "o0_original": "c9e0f89f00ff7a2928de625c72a879aa3cd03fa849f3409eb165bcfaa1f54ff2",
+      "o2_candidate": "2f6abb947a7dfbbe6b62933a228eb4ceb0e9d673c9b8a9a3502d2b0201dfafe3",
+      "o2_original": "2aab7dbdc8e21525881e90ef3318478bb1b113159ba98cbc9ce19fde6df1f057"
+    },
+    "public_head": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+    "target_program_executed": false
+  }
+}

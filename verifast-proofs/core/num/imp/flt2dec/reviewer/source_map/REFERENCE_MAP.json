@@ -1,0 +1,461 @@
+{
+  "adapted_target_bodies": 2,
+  "base": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "head": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "helpers": {
+    "div_2pow10": {
+      "diffs": [],
+      "native_body_token_sha256": "f4779aa1712dacdfdd67b536ad052943d74e2212666f37cf072fbbb87545c5d4",
+      "native_declaration_line": 96,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/dragon.rs",
+      "native_signature_sha256": "02dc5d809a8aa14dce87909c577acd1d61afdfb9b57d313fbf069bf84afba805",
+      "reference_body_token_sha256": "f4779aa1712dacdfdd67b536ad052943d74e2212666f37cf072fbbb87545c5d4",
+      "reference_declaration_line": 1034,
+      "reference_signature_sha256": "02dc5d809a8aa14dce87909c577acd1d61afdfb9b57d313fbf069bf84afba805",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "estimate_scaling_factor": {
+      "diffs": [],
+      "native_body_token_sha256": "05bbcf07daa4e652c7635c999087386f130b76c4c1a3074a54167a3ef4b32cba",
+      "native_declaration_line": 8,
+      "native_path": "library/core/src/num/imp/flt2dec/estimator.rs",
+      "native_signature_sha256": "cc6b39a1f733d13d9a80fec0bb7c73ab482d7683cb34181557716e2fc562dbc6",
+      "reference_body_token_sha256": "05bbcf07daa4e652c7635c999087386f130b76c4c1a3074a54167a3ef4b32cba",
+      "reference_declaration_line": 1399,
+      "reference_signature_sha256": "cc6b39a1f733d13d9a80fec0bb7c73ab482d7683cb34181557716e2fc562dbc6",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "fp_mul": {
+      "applied_receiver_rename": {
+        "Self": "Fp",
+        "self": "input"
+      },
+      "diffs": [],
+      "mapped_signature_checked": true,
+      "native_body_token_sha256": "dfa7bb8d24d0c4ef48e8b7d7cae69e184eff4b9b216a3e17d0942a5dae12d17c",
+      "native_declaration_line": 24,
+      "native_name": "mul",
+      "native_path": "library/core/src/num/imp/diy_float.rs",
+      "native_signature_sha256": "ac0946f459663d4662d06de745cee88074dee23cd11a220919c6bfbee6e24af2",
+      "reference_body_token_sha256": "dfa7bb8d24d0c4ef48e8b7d7cae69e184eff4b9b216a3e17d0942a5dae12d17c",
+      "reference_declaration_line": 1376,
+      "reference_signature_sha256": "ac0946f459663d4662d06de745cee88074dee23cd11a220919c6bfbee6e24af2",
+      "same_body_tokens": true
+    },
+    "fp_normalize": {
+      "applied_receiver_rename": {
+        "Self": "Fp",
+        "self": "input"
+      },
+      "diffs": [],
+      "mapped_signature_checked": true,
+      "native_body_token_sha256": "72a3a106e9fd63b201d504de73c6e929804436fa6817839d010013e3cc74d96e",
+      "native_declaration_line": 32,
+      "native_name": "normalize",
+      "native_path": "library/core/src/num/imp/diy_float.rs",
+      "native_signature_sha256": "28f3564b13b184af595b05c0c242ce367aa0f87ff54ee75bc509f3474a06f177",
+      "reference_body_token_sha256": "72a3a106e9fd63b201d504de73c6e929804436fa6817839d010013e3cc74d96e",
+      "reference_declaration_line": 1383,
+      "reference_signature_sha256": "28f3564b13b184af595b05c0c242ce367aa0f87ff54ee75bc509f3474a06f177",
+      "same_body_tokens": true
+    },
+    "fp_normalize_to": {
+      "applied_receiver_rename": {
+        "Self": "Fp",
+        "self": "input"
+      },
+      "diffs": [],
+      "mapped_signature_checked": true,
+      "native_body_token_sha256": "2be85d1b07f9a57a6a4bc4d31010604506de56473471221c35488b80b3b137a5",
+      "native_declaration_line": 42,
+      "native_name": "normalize_to",
+      "native_path": "library/core/src/num/imp/diy_float.rs",
+      "native_signature_sha256": "6c6af0b48d19d59ba84d0a35f9a3cd17602efb04f95ce7e47079c302316236c4",
+      "reference_body_token_sha256": "2be85d1b07f9a57a6a4bc4d31010604506de56473471221c35488b80b3b137a5",
+      "reference_declaration_line": 1391,
+      "reference_signature_sha256": "6c6af0b48d19d59ba84d0a35f9a3cd17602efb04f95ce7e47079c302316236c4",
+      "same_body_tokens": true
+    },
+    "mul_pow10": {
+      "diffs": [],
+      "native_body_token_sha256": "fc545a7902a385e26e18a1349920bb7a6844c05f15921f8d4f32a6339437e94a",
+      "native_declaration_line": 64,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/dragon.rs",
+      "native_signature_sha256": "810133866e027a7c12c50d430f6c104cdfc7c9a855fbcc77f9b5266f1d5e271c",
+      "reference_body_token_sha256": "fc545a7902a385e26e18a1349920bb7a6844c05f15921f8d4f32a6339437e94a",
+      "reference_declaration_line": 1460,
+      "reference_signature_sha256": "810133866e027a7c12c50d430f6c104cdfc7c9a855fbcc77f9b5266f1d5e271c",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "round_up": {
+      "diffs": [],
+      "native_body_token_sha256": "e04a2d177570c9c0fd58c82db0fcd3b09acd89e8aa9e87663bf50add0f3ae60e",
+      "native_declaration_line": 148,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "d3d976252e91d76131626f337a3da3b68e2b706b762ef0060bec5796366fdf59",
+      "reference_body_token_sha256": "e04a2d177570c9c0fd58c82db0fcd3b09acd89e8aa9e87663bf50add0f3ae60e",
+      "reference_declaration_line": 1496,
+      "reference_signature_sha256": "d3d976252e91d76131626f337a3da3b68e2b706b762ef0060bec5796366fdf59",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    }
+  },
+  "identical_target_bodies": 10,
+  "lexer_version": "2.21.0",
+  "limits": "Whitespace/comments removed; exact body/token map and named helper wrappers. Not Rust name/type resolution or a native semantic-equivalence theorem.",
+  "native_snapshots": [
+    {
+      "path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "sha256": "12147c66681b7a50ada03ec9ba3d0e73b46913ab3c3f99d781db9d90b046828a",
+      "snapshot": "verifast-proofs/core/num/imp/flt2dec/selected_native/library/core/src/num/imp/flt2dec/mod.rs"
+    },
+    {
+      "path": "library/core/src/num/imp/flt2dec/strategy/grisu.rs",
+      "sha256": "5e07cae11009a17a3376801bf2111e625baba0f9d6e1fee9ee977691fbfebb32",
+      "snapshot": "verifast-proofs/core/num/imp/flt2dec/selected_native/library/core/src/num/imp/flt2dec/strategy/grisu.rs"
+    },
+    {
+      "path": "library/core/src/num/imp/flt2dec/strategy/dragon.rs",
+      "sha256": "d71a024ed2a5215e3c847a89203e992e713942177cd04ffabc1b6981a7b40dfa",
+      "snapshot": "verifast-proofs/core/num/imp/flt2dec/selected_native/library/core/src/num/imp/flt2dec/strategy/dragon.rs"
+    },
+    {
+      "path": "library/core/src/num/imp/diy_float.rs",
+      "sha256": "c5e5a8dadcd5395fa40ecfd412c9358b0bb1eb74260e9075495d37fc1bbf2633",
+      "snapshot": "verifast-proofs/core/num/imp/flt2dec/selected_native/library/core/src/num/imp/diy_float.rs"
+    },
+    {
+      "path": "library/core/src/num/imp/flt2dec/estimator.rs",
+      "sha256": "2d109735cfff1317afd02e093012ee4d4c3b5bf39431da45f6afe99002b0f9b5",
+      "snapshot": "verifast-proofs/core/num/imp/flt2dec/selected_native/library/core/src/num/imp/flt2dec/estimator.rs"
+    }
+  ],
+  "reference_sha256": "936348ef44b08eaf0f30b05953ee299c052233035b2eccf8cb7548aa805063a9",
+  "schema": "ch28.pr850.source-map.v1",
+  "selection_sha256": "0b5bbe4dc7122a5d99fb1b073970b8dcb938dac7960e4bdfce3b68e99216c247",
+  "status": "PASS_EXACT_PINNED_SOURCE_BODY_MAP",
+  "targets": {
+    "dragon::format_exact": {
+      "diffs": [],
+      "native_body_token_sha256": "81d125deab061a4e0d84242fb0cb6487539a150357fc98c3926a1abe4f52d870",
+      "native_declaration_line": 296,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/dragon.rs",
+      "native_signature_sha256": "6c642d39ef580fbc5690f12fb64376882080bf8d9efbad616c620d7429d60ca2",
+      "reference_body_token_sha256": "81d125deab061a4e0d84242fb0cb6487539a150357fc98c3926a1abe4f52d870",
+      "reference_declaration_line": 1044,
+      "reference_signature_sha256": "6c642d39ef580fbc5690f12fb64376882080bf8d9efbad616c620d7429d60ca2",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "dragon::format_shortest": {
+      "diffs": [],
+      "native_body_token_sha256": "e5fe31d4654d29e49470e68937c1e58bd55d6aa9ba7e7538a479f0ff7b2f0846",
+      "native_declaration_line": 136,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/dragon.rs",
+      "native_signature_sha256": "18e31f82165621856276181c53c0290631394907fa33bc34f99bbe47c6cacf74",
+      "reference_body_token_sha256": "e5fe31d4654d29e49470e68937c1e58bd55d6aa9ba7e7538a479f0ff7b2f0846",
+      "reference_declaration_line": 1212,
+      "reference_signature_sha256": "18e31f82165621856276181c53c0290631394907fa33bc34f99bbe47c6cacf74",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "flt2dec::digits_to_dec_str": {
+      "diffs": [],
+      "native_body_token_sha256": "8c1ee1f3c8d3eeb07d69fe16bac55b9daed05f5cfeb1cf8bc2c9254c0011721b",
+      "native_declaration_line": 177,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "6f1bb43c9d8078cc1677d2c0df6e9fbb1ab2184d6997f8d4163c1abad1d32497",
+      "reference_body_token_sha256": "8c1ee1f3c8d3eeb07d69fe16bac55b9daed05f5cfeb1cf8bc2c9254c0011721b",
+      "reference_declaration_line": 13,
+      "reference_signature_sha256": "6f1bb43c9d8078cc1677d2c0df6e9fbb1ab2184d6997f8d4163c1abad1d32497",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "flt2dec::digits_to_exp_str": {
+      "diffs": [],
+      "native_body_token_sha256": "b9e2ca7308d600f6dfa1bf2dbb02b6fdc9c4cd59911ad8c6ac0eef67683d9910",
+      "native_declaration_line": 258,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "fa4b68c75ffc3f0cb5e61ab8fd41c90a13e683497281d4f2b58b724df59b50db",
+      "reference_body_token_sha256": "b9e2ca7308d600f6dfa1bf2dbb02b6fdc9c4cd59911ad8c6ac0eef67683d9910",
+      "reference_declaration_line": 102,
+      "reference_signature_sha256": "fa4b68c75ffc3f0cb5e61ab8fd41c90a13e683497281d4f2b58b724df59b50db",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "flt2dec::to_exact_exp_str": {
+      "diffs": [],
+      "native_body_token_sha256": "dd08b2f86b21a7df0688372e5cb70e9ee3f5ed077e2b3e5776c61c9ca8ca5b89",
+      "native_declaration_line": 525,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "da905c7fb0f1270557d70397f8f886c1a510192ba18131d936f8a15eddc6dc4b",
+      "reference_body_token_sha256": "dd08b2f86b21a7df0688372e5cb70e9ee3f5ed077e2b3e5776c61c9ca8ca5b89",
+      "reference_declaration_line": 259,
+      "reference_signature_sha256": "da905c7fb0f1270557d70397f8f886c1a510192ba18131d936f8a15eddc6dc4b",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "flt2dec::to_exact_fixed_str": {
+      "diffs": [],
+      "native_body_token_sha256": "93b8bfeac0353f5f523e39f48d2634db3872ee00380f66d64c5e1731c505e9f2",
+      "native_declaration_line": 603,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "222a3e3970e6d2442fb4afbd94d52c41b36f0ccf5f238baee40ffe4ecae4868e",
+      "reference_body_token_sha256": "93b8bfeac0353f5f523e39f48d2634db3872ee00380f66d64c5e1731c505e9f2",
+      "reference_declaration_line": 322,
+      "reference_signature_sha256": "222a3e3970e6d2442fb4afbd94d52c41b36f0ccf5f238baee40ffe4ecae4868e",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "flt2dec::to_shortest_exp_str": {
+      "diffs": [],
+      "native_body_token_sha256": "ea67c72719aa44eed7b4893d78a2264e220a43a55245f060054ba935d35e442f",
+      "native_declaration_line": 431,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "6cb3f0122bcbb1748659440823146105db283a25736827fffbdbb8bc9657ecbf",
+      "reference_body_token_sha256": "ea67c72719aa44eed7b4893d78a2264e220a43a55245f060054ba935d35e442f",
+      "reference_declaration_line": 206,
+      "reference_signature_sha256": "6cb3f0122bcbb1748659440823146105db283a25736827fffbdbb8bc9657ecbf",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "flt2dec::to_shortest_str": {
+      "diffs": [],
+      "native_body_token_sha256": "f27949d76f6bf823f7d35b2f2fb6bc14afc0c159364a219f5955b4e73ee00d81",
+      "native_declaration_line": 357,
+      "native_path": "library/core/src/num/imp/flt2dec/mod.rs",
+      "native_signature_sha256": "2ac08a8bed23cb33adea892441b9eacae2280a61c720f181799f7cbda98425f4",
+      "reference_body_token_sha256": "f27949d76f6bf823f7d35b2f2fb6bc14afc0c159364a219f5955b4e73ee00d81",
+      "reference_declaration_line": 152,
+      "reference_signature_sha256": "2ac08a8bed23cb33adea892441b9eacae2280a61c720f181799f7cbda98425f4",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "grisu::format_exact": {
+      "diffs": [],
+      "native_body_token_sha256": "4534ef15374aea219b62cc43eff38fb489e1df43093234da0358c6cfe1ffe40b",
+      "native_declaration_line": 765,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/grisu.rs",
+      "native_signature_sha256": "6c642d39ef580fbc5690f12fb64376882080bf8d9efbad616c620d7429d60ca2",
+      "reference_body_token_sha256": "4534ef15374aea219b62cc43eff38fb489e1df43093234da0358c6cfe1ffe40b",
+      "reference_declaration_line": 705,
+      "reference_signature_sha256": "6c642d39ef580fbc5690f12fb64376882080bf8d9efbad616c620d7429d60ca2",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "grisu::format_exact_opt": {
+      "diffs": [
+        {
+          "from": [],
+          "native_line": 483,
+          "reference_line": 417,
+          "to": [
+            "fp_normalize",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "normalize",
+            "("
+          ],
+          "native_line": 483,
+          "reference_line": 417,
+          "to": []
+        },
+        {
+          "from": [],
+          "native_line": 485,
+          "reference_line": 419,
+          "to": [
+            "fp_mul",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "mul",
+            "("
+          ],
+          "native_line": 485,
+          "reference_line": 419,
+          "to": [
+            ","
+          ]
+        }
+      ],
+      "native_body_token_sha256": "203cb420763dc9b497011c3e070d87a6e38fa5092a6bf80bb81c7942924e3f78",
+      "native_declaration_line": 473,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/grisu.rs",
+      "native_signature_sha256": "4d78111edf4f84ba31606552012b732a95c73d112c7c4d2b6641b2f1a8200abf",
+      "reference_body_token_sha256": "21a81d1df7518bbcbea2686c290b39c9313cc7651dc1124cf8a79d8687f51d9e",
+      "reference_declaration_line": 407,
+      "reference_signature_sha256": "4d78111edf4f84ba31606552012b732a95c73d112c7c4d2b6641b2f1a8200abf",
+      "same_body_tokens": false,
+      "signature_tokens_match_checked": true
+    },
+    "grisu::format_shortest": {
+      "diffs": [],
+      "native_body_token_sha256": "bb793b00e09907ba067d631bc63f1c623c759929133298477166d4350081e8e4",
+      "native_declaration_line": 456,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/grisu.rs",
+      "native_signature_sha256": "18e31f82165621856276181c53c0290631394907fa33bc34f99bbe47c6cacf74",
+      "reference_body_token_sha256": "bb793b00e09907ba067d631bc63f1c623c759929133298477166d4350081e8e4",
+      "reference_declaration_line": 1007,
+      "reference_signature_sha256": "18e31f82165621856276181c53c0290631394907fa33bc34f99bbe47c6cacf74",
+      "same_body_tokens": true,
+      "signature_tokens_match_checked": true
+    },
+    "grisu::format_shortest_opt": {
+      "diffs": [
+        {
+          "from": [],
+          "native_line": 180,
+          "reference_line": 733,
+          "to": [
+            "fp_normalize",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "normalize",
+            "("
+          ],
+          "native_line": 180,
+          "reference_line": 733,
+          "to": []
+        },
+        {
+          "from": [],
+          "native_line": 181,
+          "reference_line": 734,
+          "to": [
+            "crate",
+            "::",
+            "dependency_helpers",
+            "::",
+            "fp_normalize_to",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "normalize_to",
+            "("
+          ],
+          "native_line": 181,
+          "reference_line": 734,
+          "to": [
+            ","
+          ]
+        },
+        {
+          "from": [],
+          "native_line": 182,
+          "reference_line": 735,
+          "to": [
+            "crate",
+            "::",
+            "dependency_helpers",
+            "::",
+            "fp_normalize_to",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "normalize_to",
+            "("
+          ],
+          "native_line": 182,
+          "reference_line": 735,
+          "to": [
+            ","
+          ]
+        },
+        {
+          "from": [],
+          "native_line": 201,
+          "reference_line": 754,
+          "to": [
+            "fp_mul",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "mul",
+            "("
+          ],
+          "native_line": 201,
+          "reference_line": 754,
+          "to": [
+            ","
+          ]
+        },
+        {
+          "from": [],
+          "native_line": 202,
+          "reference_line": 755,
+          "to": [
+            "fp_mul",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "mul",
+            "("
+          ],
+          "native_line": 202,
+          "reference_line": 755,
+          "to": [
+            ","
+          ]
+        },
+        {
+          "from": [],
+          "native_line": 203,
+          "reference_line": 756,
+          "to": [
+            "fp_mul",
+            "("
+          ]
+        },
+        {
+          "from": [
+            ".",
+            "mul",
+            "("
+          ],
+          "native_line": 203,
+          "reference_line": 756,
+          "to": [
+            ","
+          ]
+        }
+      ],
+      "native_body_token_sha256": "0b2acf330ec21510df2ba4b8fee11279d06cc7dcf00a6b9e4b6384377bdb021a",
+      "native_declaration_line": 167,
+      "native_path": "library/core/src/num/imp/flt2dec/strategy/grisu.rs",
+      "native_signature_sha256": "0b30383db145c296d82422696e8bf88de8fcc2fbdc42bcfe88b9e71c433e2958",
+      "reference_body_token_sha256": "d803140398d817b91ef440390aefb7d820447f3f84b2b95423237966df668646",
+      "reference_declaration_line": 720,
+      "reference_signature_sha256": "0b30383db145c296d82422696e8bf88de8fcc2fbdc42bcfe88b9e71c433e2958",
+      "same_body_tokens": false,
+      "signature_tokens_match_checked": true
+    }
+  },
+  "tree": "6046e815ac9447b59abbf60c3c8dc99c7d458df2"
+}
