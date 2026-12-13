@@ -33,9 +33,9 @@ Every single hunk in `02-refinement-checker-upstream-fixes.patch` is listed belo
 
 ---
 
-## 3. 1-to-1 Audit of `01-verifast-frontend-and-core.patch` (+2,112 / -293 lines, 3,509 diff lines)
+## 3. 1-to-1 Audit of `01-verifast-frontend-and-core.patch` (+2,186 / -298 lines, 3,622 diff lines)
 
-All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f16877cfcb`) with zero regressions on existing `verify-rust-std` VeriFast proofs (`alloc/collections/linked_list.rs`: 1,543 statements + `refinement-checker`; `alloc/raw_vec/mod.rs`: 1,690 statements + dual `refinement-checker`) and `tests/rust/purely_unsafe/arrays.rs` (112 statements). Changes fall into 6 upstream-PR-ready components:
+All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f16877cfcb`) with zero regressions on existing `verify-rust-std` VeriFast proofs (`alloc/collections/linked_list.rs`: 1,543 statements + `refinement-checker`; `alloc/raw_vec/mod.rs`: 1,690 statements + dual `refinement-checker`) and `tests/rust/purely_unsafe/arrays.rs` (112 statements), and with no regressions in VeriFast's own test suites (§3.6). Changes fall into 6 upstream-PR-ready components:
 
 ### 3.1 Const Generics, `[T; N]` Arrays, and Rust ZST Struct Soundness (`verifast1.ml`, `verifast.ml`, `assertions.ml`, `vf_mir_translator.ml`)
 - **Upstream PRs submitted:** `verifast/verifast#1084` (ZST/opaque struct `0 <= sizeof(S)` soundness fix), `verifast/verifast#1086` (nested struct/array `points_to` auto-open/close).
@@ -53,7 +53,7 @@ All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f1687
 - **Upstream PRs submitted:** `verifast/verifast#1085` (`-extern_spec` `std/lib.rsspec` header deps), `verifast/verifast#1086` (generic `produce_fn_ptr_chunk`), `verifast/verifast#1087` (`AddWithOverflow`/`SubWithOverflow`/`MulWithOverflow`).
 - `vf_mir.capnp` (+23) and `vf_mir_exporter/src/lib.rs` (+246/-47): Export `TypeOutlives` clauses, `ConstArgHasType` clauses, `Trait.isPublic`, `TraitImplItem.assocTy`, `BinOp::{AddUnchecked..ShrUnchecked, AddWithOverflow..MulWithOverflow}`, `AggregateKind::RawPtr`, `offset_of!` const evaluation (`Option::Some.0`), `const { ... }` inline const blocks, and closure body ghost annotations.
 - `src/rust_frontend/vf_mir_exporter/src/preprocessor.rs` (+2/-1) and `rust_parser.ml` (+5/-4): Support `let_lft` and `SliceTypeExpr` in `impl` headers.
-- `src/verify_expr.ml` (+48/-4): Support `produce_fn_ptr_chunk` with generic function type parameters and `ft_typeid_env` instantiation (for `TryForEachFn` and `FromFn` closures).
+- `src/verify_expr.ml` (+65/-6, of which +17/-2 are the §3.6 `leftpad.rs` fix): Support `produce_fn_ptr_chunk` with generic function type parameters and `ft_typeid_env` instantiation (for `TryForEachFn` and `FromFn` closures).
 - `src/rust_frontend/vf_mir_translator/vf_mir_translator.ml`:
   - `parse_header` deps fix: allow `-extern_spec std=verified/std_extra.rsspec` to extend stock `bin/rust/std/lib.rsspec` with 0 lines patched in `bin/rust/*`.
   - Standard core intrinsics/methods: `*const/*mut T::{cast, cast_init, cast_slice, byte_add}`, `[T]::{as_ptr, as_mut_ptr, get_unchecked_mut, reverse}`, array-to-slice `PointerCoercion(Unsize)`, `AddWithOverflow`/`SubWithOverflow`/`MulWithOverflow`, `AddUnchecked..ShrUnchecked`, `mem::needs_drop`, `SizedTypeProperties::{IS_ZST, LAYOUT, MAX_SLICE_LEN}`, `intrinsics::offset_of`, `MaybeUninit::uninit`, and `Drop` impls with renamed parameters (`fn drop(&mut self)`).
@@ -65,6 +65,19 @@ All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f1687
 
 ### 3.5 Verified Closures and Unforgeable `closure_fn` Binding (`vf_mir_translator.ml`)
 - Translates verified closure MIR bodies (`filter::next_chunk_dropless::{closure#0}`, `filter_map::next_chunk::{closure#0}`, `array_chunks::fold::{closure#0}`) as VeriFast functions and binds each constructed closure value to its verified body function pointer via `std::verifast::bind_closure` (`closure_fn<F>(f, fn_ptr)`), ensuring `Iterator::try_for_each` and `core::array::from_fn` invoke the exact symbolically verified closure body.
+
+### 3.6 No Regressions in VeriFast's Own Test Suites (`vf_mir_translator.ml`, `verifast1.ml`, `verify_expr.ml`, `assertions.ml`)
+With this patch set, VeriFast 26.10's own Rust test suite (`tests/rust/testsuite.mysh`) reports `0 failed processes`, the same as stock 26.10. Every test of the root C/Java suite (`testsuite.mysh`) passes as well (`examples/helloproc` needs `ocaml` on `PATH`). An earlier version of this patch failed 14 tests of the Rust suite. All 14 were fail-closed (a correct program rejected), not unsoundness. These changes fix them:
+
+| Test(s) | Cause | Change | Why it is sound |
+|---|---|---|---|
+| `rc_u32.rs`, `arc_u32.rs`, `btree_node.rs` | `compute_trait_impl_prototypes` asserted that a `Drop` / `Deref` / `DerefMut` impl's item list is exactly `["drop"]` / `["Target"; "deref"]` / `["deref_mut"]`. Associated types are now filtered out of that list, and `-skip_specless_fns` can remove the function itself. | Assert that every remaining item is the expected function (`List.for_all`). | Relaxes an internal assertion only; the prototypes generated are unchanged. |
+| `arc.rs` | The ZST size fix (§3.1) treated the opaque `std::sync::atomic::Atomic<T>` as possibly zero-sized, so `ArcInner` lost its `0 < size_of` fact. | `Atomic<T>` is definitely non-ZST. | `Atomic<T>` requires `T: AtomicPrimitive`, and every atomic primitive has a non-zero size. Same fix as in upstream PR `verifast/verifast#1084`. |
+| `safe_abstraction/vec/verified` | Associated-type export (§3.2) raised `StaticError` on types with lifetime arguments, such as `Cow<'_, [T]>`. | Impls without associated types are skipped; a `StaticError` is handled like any other type that cannot be translated. | Only skips optional `TypeProjDef` facts. Fewer facts can make verification fail, never succeed. Same fix as in upstream PR `verifast/verifast#1088`. |
+| `leftpad.rs` | Marking address-taken locals also ran over ghost code (`buf[..p]` in an assertion), so `buf` was moved to memory and could no longer be read in a pure context. | Ghost code does not mark locals as address-taken. | Ghost code cannot take a real address; this restores the stock behaviour for ghost code. |
+| `std_thread.rs` and 6 tutorial tests | Without `-skip_specless_fns`, every closure was verified as a function, even one without a contract (for example the closure inside the `assume_correct` function `spawn` in `std_thread.rs`). | Only closures with a contract are verified as functions, which is what this patch already did under `-skip_specless_fns`. | Contract-less closures are handled as by stock 26.10. All closures that Challenge 16 verifies have contracts. |
+| `public_fields.rs` | The field-by-field drop of a local of a `Drop`-less struct produced `drop_in_place(&raw pair.x)`, but the local `pair` is a single `points_to` chunk. | Structs with a public field get the stock whole-value drop. | This is stock 26.10's drop. VeriFast does not accept a user-defined `.own` for a struct with public fields, so its `.own` is the default field-wise one. The adapter structs of Challenge 16 have no public fields. |
+| `btree_node.rs` | A `[T; N]` value written to memory is a whole `points_to<[T; N]>` chunk, but `array_to_array_` wants an `array<T>` chunk at the same address. | When an `array<T>(p, ..)` chunk is wanted and normal matching finds none, a whole-array chunk `[f]points_to<[T; N]>(p, v)` is replaced by `[f]array<T>(p, N, Array_elems(v))`. | This is the stock prelude lemma `Array_to_array<T, N>` (`[?f](*p \|-> ?array)` gives `[f](p as *T)[..N] \|-> Array_elems(array)`), applied automatically with the same fraction. |
 
 ---
 
