@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Negative soundness and anti-tampering regression suite for Challenge 17 (core::slice).
-# Injects 16 genuine UB/safety bugs (must be rejected by VeriFast, not rustc) and
+# Injects 24 genuine UB/soundness bugs (must be rejected by VeriFast, not rustc) and
 # 5 code-tampering bugs (must be rejected by refinement-checker, not rustc).
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -42,11 +42,11 @@ import tempfile
 
 pos_dir, vf_bin, lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 
-# Each mutant: (id, mode, rel_file, old_snippet, new_snippet, occurrence_index_or_None)
+# Each mutant: (id, mode, rel_file, old_snippet, new_snippet, occurrence_index_or_None[, expected_error_substring])
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 16 VeriFast UB/soundness mutants ---
+    # --- 24 VeriFast UB/soundness mutants ---
     (
         "vf_01_split_at_unchecked_oob",
         "vf",
@@ -175,6 +175,95 @@ MUTANTS = [
         "                    ptr::swap_nonoverlapping(mid.sub(right), mid.add(1), right);",
         None,
     ),
+    # Soundness: the slice validity lemmas must not turn a ghost-closed empty `array_share` at address 0 into `false`;
+    # they require `std::ptr::ref_valid`, which ghost code cannot produce.
+    (
+        'vf_17_forged_empty_share_validity',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_empty_share_validity<T>(k: lifetime_t, t: thread_id_t, s: *[T])\n    req s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0;\n    ens false;\n{\n    close array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, 0);\n    leak array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, 0);\n    std::slice_share_valid::<T>(k, t, s);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        "ref_valid",
+    ),
+    # Soundness: the slice validity lemmas must not turn a ghost-closed empty `array` at address 0 into `false`;
+    # they require `std::ptr::ref_valid`, which ghost code cannot produce.
+    (
+        'vf_18_forged_empty_array_validity',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_empty_array_validity<T>(k: lifetime_t, t: thread_id_t, s: *[T])\n    req s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0;\n    ens false;\n{\n    close array::<T>(strip_pointer_metadata(s as pointer) as *T, 0, nil);\n    std::slice_array_valid::<T>(s);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        "ref_valid",
+    ),
+    # Soundness: the slice validity lemmas must not turn a full borrow of an empty slice at address 0 (obtainable with `borrow`) into `false`;
+    # they require `std::ptr::ref_valid`, which ghost code cannot produce.
+    (
+        'vf_19_forged_empty_borrow_validity',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_empty_borrow_validity<T>(k: lifetime_t, t: thread_id_t, s: *[T])\n    req s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0 &*& full_borrow(k, <[T]>.full_borrow_content(t, s));\n    ens false;\n{\n    std::slice_mut_valid::<T>(k, t, s);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        "ref_valid",
+    ),
+    # Soundness: a local array's ownership must not come back while a share of it for a live
+    # lifetime (here 'static) is still around; `end_local_array_share` requires `[_]lifetime_dead_token(k)`.
+    (
+        'vf_20_local_share_end_while_alive',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem local_share_end_while_alive<N>(t: thread_id_t, l: *[u8; N])\n    req std::ptr::ref_valid::<[u8; N]>(l) == true &*& *l |-> ?arr &*& <[u8; N]>.own(t, arr);\n    ens *l |-> arr &*& <[u8; N]>.own(t, arr) &*& [_]array_share::<u8>('static, t, l as *u8, int_of_const(typeid(N)));\n{\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<u8, N>('static, t, l);\n    std::end_local_array_share::<u8, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        'lifetime_dead_token',
+    ),
+    # Soundness: the byte -> `MaybeUninit<T>` conversion must not mint `*p |-> _` chunks for a ZST
+    # out of an empty byte range (twice at the same address); it requires `0 < size_of::<T>()`.
+    (
+        'vf_21_zst_maybe_uninit_twice',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem zst_maybe_uninit_twice<T>(p: *std::mem::MaybeUninit<T>)\n    req std::mem::size_of::<T>() == 0 &*& (p as usize) % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p as *u8) == true;\n    ens *p |-> _ &*& *p |-> _;\n{\n    close array_::<u8>(p as *u8, 0, nil);\n    std::u8s_to_MaybeUninit::<T>(p);\n    close array_::<u8>(p as *u8, 0, nil);\n    std::u8s_to_MaybeUninit::<T>(p);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        'Cannot prove',
+    ),
+    # Soundness: the value pinned by `array_local_shared_nth` is the referent's value only while the lifetime is
+    # alive, so `Clone::clone` (like `is_in_bounds` / `is_overlapping`) requires a fraction of its token.
+    (
+        'vf_22_disjoint_clone_without_live_lifetime',
+        "vf",
+        "verified/slice/mod.rs",
+        "std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*& lifetime_token(k_idx) &*&\n",
+        "std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*&\n",
+        None,
+        'lifetime_token',
+    ),
+    # Soundness: an empty (or ZST) array share can be closed at any address, so the reference-initialization lemma
+    # must not accept address 0; it requires a non-null, aligned address.
+    (
+        'vf_23_forged_null_array_ref',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_null_array_ref<T, N>(k: lifetime_t, t: thread_id_t, a: *[T; N])\n    req int_of_const(typeid(N)) == 0 &*& (a as *T) == 0;\n    ens [_]ref_initialized(a) &*& (a as *T) == 0;\n{\n    close array_share::<T>(k, t, a as *T, 0);\n    leak array_share::<T>(k, t, a as *T, 0);\n    std::array_share_ref_init::<T, N>(k, t, a);\n    leak ref_precreated_token(a, a);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        'Cannot prove',
+    ),
+    # Soundness: stock `array_to_Array` builds `*l |-> arr` for an empty `[I; 0]` at any address within limits, also a
+    # misaligned one, so the local-array share lemma (which ensures an aligned address and `ref_initialized`) requires
+    # `std::ptr::ref_valid` for `l`.
+    (
+        'vf_24_forged_misaligned_local_share',
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_misaligned_local_share<I, N>(t: thread_id_t, l: *[I; N])\n    req int_of_const(typeid(N)) == 0 &*& pointer_within_limits(l as *I) == true &*& (l as *I) != 0 &*&\n        (l as *I) as usize % std::mem::align_of::<I>() != 0;\n    ens false;\n{\n    close array::<I>(l as *I, 0, nil);\n    array_to_Array::<I, N>(l);\n    std::Array_elems_Array_of_elems::<I, N>(nil);\n    close foreach(nil, own::<I>(t));\n    close std::Array_own::<I, N>()(t, Array_of_elems::<I, N>(nil));\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<I, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        'ref_valid',
+    ),
     # --- 5 refinement-checker anti-tampering mutants ---
     (
         "rc_01_revswap_index_tamper",
@@ -231,7 +320,7 @@ def apply_mutation(path, old, new, occ):
     open(path, "w").write(text)
 
 def run_mutant(spec):
-    mid, mode, rel_file, old, new, occ = spec
+    mid, mode, rel_file, old, new, occ, *expect = spec
     work = tempfile.mkdtemp(prefix=f"ch17_neg_{mid}_")
     try:
         shutil.copytree(os.path.join(pos_dir, "original"), os.path.join(work, "original"))
@@ -282,6 +371,8 @@ def run_mutant(spec):
             if "error:" not in combined:
                 return (mid, False, f"NO VERIFAST ERROR MESSAGE:\n{combined[-500:]}")
             err_line = next((l.strip() for l in combined.splitlines() if "error:" in l), "")
+            if expect and expect[0] not in err_line:
+                return (mid, False, f"REJECTED FOR THE WRONG REASON (expected {expect[0]!r}): {err_line}")
             return (mid, True, err_line)
         else:
             err_line = next((l.strip() for l in combined.splitlines() if l.strip()), f"exit {proc.returncode}")
@@ -304,5 +395,5 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (16 VeriFast UB + 5 refinement-checker anti-tampering).")
+print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (24 VeriFast UB/soundness + 5 refinement-checker anti-tampering).")
 PY

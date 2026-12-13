@@ -365,6 +365,7 @@ impl<T> [T] {
             None
         } else {
             //@ std::array_type_layout::<T, N>();
+            //@ std::slice_share_valid::<T>(k, t, self);
             //@ let p = strip_pointer_metadata(self as pointer) as *T;
             //@ array_share_split::<T>(k, t, p, self.len(), int_of_const(typeid(N)));
             //@ std::array_share_ref_init::<T, N>(k, t, p as *[T; N]);
@@ -482,6 +483,7 @@ impl<T> [T] {
     @*/
     {
         let Some((first, tail)) = self.split_at_checked(N) else { return None };
+        //@ std::slice_share_valid::<T>(k, t, self);
         //@ std::array_share_ref_init::<T, N>(k, t, (strip_pointer_metadata(first as pointer) as *T) as *[T; N]);
 
         // SAFETY: We explicitly check for the correct number of elements,
@@ -618,6 +620,8 @@ impl<T> [T] {
     {
         let Some(index) = self.len().checked_sub(N) else { return None };
         let (init, last) = self.split_at(index);
+        //@ std::slice_share_valid::<T>(k, t, self);
+        //@ slice_suffix_valid::<T>(self, index, last);
         //@ std::array_share_ref_init::<T, N>(k, t, (strip_pointer_metadata(last as pointer) as *T) as *[T; N]);
 
         // SAFETY: We explicitly check for the correct number of elements,
@@ -739,6 +743,8 @@ impl<T> [T] {
         // FIXME(const-hack): Without const traits, we need this instead of `get`.
         let Some(index) = self.len().checked_sub(N) else { return None };
         let (_, last) = self.split_at(index);
+        //@ std::slice_share_valid::<T>(k, t, self);
+        //@ slice_suffix_valid::<T>(self, index, last);
         //@ std::array_share_ref_init::<T, N>(k, t, (strip_pointer_metadata(last as pointer) as *T) as *[T; N]);
 
         // SAFETY: We explicitly check for the correct number of elements,
@@ -5646,7 +5652,7 @@ impl<T> [T] {
         } else {
             //@ mul_mono_l(1, std::mem::size_of::<T>(), self.len());
             let (left, rest) = self.split_at(offset);
-            //@ std::slice_share_valid::<T>(k, t, rest);
+            //@ slice_suffix_valid::<T>(self, offset, rest);
             let (us_len, ts_len) = rest.align_to_offsets::<U>();
             //@ let rp = strip_pointer_metadata(rest as pointer) as *T;
             //@ let mid_t_len = rest.len() - ts_len;
@@ -5781,7 +5787,7 @@ impl<T> [T] {
             //@ mul_mono_l(1, std::mem::size_of::<T>(), self.len());
             let (left, rest) = self.split_at_mut(offset);
             //@ if offset == self.len() { slice_full_borrow_split_empty::<T>(k, q, t, self, left, rest); }
-            //@ std::slice_mut_valid::<T>(k, t, rest);
+            //@ slice_suffix_valid::<T>(self, offset, rest);
             let (us_len, ts_len) = rest.align_to_offsets::<U>();
             let rest_len = rest.len();
             let mut_ptr = rest.as_mut_ptr();
@@ -6445,7 +6451,7 @@ impl<T> [T] {
                 inv iter |-> ?iter_ &*&
                     0 <= iter_.start &*& iter_.start <= int_of_const(typeid(N)) &*&
                     iter_.end == int_of_const(typeid(N)) &*&
-                    std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*&
+                    std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*& lifetime_token(k_idx) &*&
                     [_]array_share::<I>(k_idx, t, &indices as *I, int_of_const(typeid(N))) &*&
                     [_]ref_initialized(&indices) &*&
                     std::slice_disjoint_rem::<I, T>('a, t, slice, drop(iter_.start, elems)) &*&
@@ -6475,8 +6481,8 @@ impl<T> [T] {
             }
             //@ drop_length_nil::<I>(elems);
             //@ std::slice_disjoint_rem_drop::<I, T>('a, t, slice);
-            //@ std::end_local_array_share::<I, N>(k_idx, t, &indices);
             //@ end_lifetime(k_idx);
+            //@ std::end_local_array_share::<I, N>(k_idx, t, &indices);
             //@ open array_::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base + int_of_const(typeid(N)), 0, _);
             //@ assert array::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base, int_of_const(typeid(N)), ?final_elems);
             //@ array_to_Array::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output, N>(arr_ptr);
@@ -7177,8 +7183,8 @@ ens thread_token(t) &*&
                 //@ std::array_local_shared_nth::<I, N>(k, t, indices, i);
                 if !idx.is_in_bounds(len) {
                     //@ open slice_iter_view_impl::<'static, I>()(_, _, _, _, _);
-                    //@ std::end_local_array_share::<I, N>(k, t, indices);
                     //@ end_lifetime(k);
+                    //@ std::end_local_array_share::<I, N>(k, t, indices);
                     //@ borrow_end(k, ref_initialized_(indices));
                     //@ open ref_initialized_::<[I; N]>(indices)();
                     //@ end_ref_readonly(indices);
@@ -7207,8 +7213,8 @@ ens thread_token(t) &*&
                             //@ std::array_local_shared_nth::<I, N>(k, t, indices, j);
                             if idx.is_overlapping(idx2) {
                                 //@ open slice_iter_view_impl::<'static, I>()(_, _, _, _, _);
-                                //@ std::end_local_array_share::<I, N>(k, t, indices);
                                 //@ end_lifetime(k);
+                                //@ std::end_local_array_share::<I, N>(k, t, indices);
                                 //@ borrow_end(k, ref_initialized_(indices));
                                 //@ open ref_initialized_::<[I; N]>(indices)();
                                 //@ end_ref_readonly(indices);
@@ -7227,8 +7233,8 @@ ens thread_token(t) &*&
             }
         }
     }
-    //@ std::end_local_array_share::<I, N>(k, t, indices);
     //@ end_lifetime(k);
+    //@ std::end_local_array_share::<I, N>(k, t, indices);
     //@ borrow_end(k, ref_initialized_(indices));
     //@ open ref_initialized_::<[I; N]>(indices)();
     //@ end_ref_readonly(indices);
@@ -7283,8 +7289,8 @@ pub impl(self) unsafe trait GetDisjointMutIndex: Clone {
     /// Returns `true` if `self` is in bounds for `len` slice elements.
     #[unstable(feature = "get_disjoint_mut_helpers", issue = "none")]
     fn is_in_bounds(&self, len: usize) -> bool;
-    //@ req [_](<Self>.share(?k, ?t, self));
-    //@ ens result == std::slice_index_in_bounds::<Self>(std::shared_ref_value::<Self>(k, t, self), len);
+    //@ req [_](<Self>.share(?k, ?t, self)) &*& [?q]lifetime_token(k);
+    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<Self>(std::shared_ref_value::<Self>(k, t, self), len);
     //@ on_unwind_ens false;
 
     /// Returns `true` if `self` overlaps with `other`.
@@ -7293,8 +7299,12 @@ pub impl(self) unsafe trait GetDisjointMutIndex: Clone {
     /// but do consider them to overlap in the middle.
     #[unstable(feature = "get_disjoint_mut_helpers", issue = "none")]
     fn is_overlapping(&self, other: &Self) -> bool;
-    //@ req [_](<Self>.share(?k1, ?t, self)) &*& [_](<Self>.share(?k2, t, other));
-    //@ ens result == std::slice_index_overlapping::<Self>(std::shared_ref_value::<Self>(k1, t, self), std::shared_ref_value::<Self>(k2, t, other));
+    // Both elided lifetimes are distinct in the signature, so VeriFast's check of this spec against the generated one
+    // rejects a precondition that puts both shares at one lifetime, and a caller cannot supply two tokens of one
+    // lifetime (precise fractional chunks merge). The result is therefore specified only when both shares are at the
+    // lifetime `k1` whose token is supplied, so that the pinned `shared_ref_value`s are still the referents' values.
+    //@ req [_](<Self>.share(?k1, ?t, self)) &*& [_](<Self>.share(?k2, t, other)) &*& [?q]lifetime_token(k1);
+    //@ ens [q]lifetime_token(k1) &*& if k2 == k1 { result == std::slice_index_overlapping::<Self>(std::shared_ref_value::<Self>(k1, t, self), std::shared_ref_value::<Self>(k1, t, other)) } else { true };
     //@ on_unwind_ens false;
 }
 

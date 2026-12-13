@@ -25,10 +25,15 @@ lem Array_elems_length<T, N>(a: [T; N]);
     req true;
     ens length(Array_elems::<T, N>(a)) == int_of_const(typeid(N));
 
-// Rust language validity invariants for valid slice references (&[T], &mut [T], and owned arrays):
-// strictly gated on live separation-logic ownership (never callable on raw/null pointers).
+// Rust's validity invariant of a slice reference (&[T], &mut [T]; verifast#1050). Each lemma requires
+// `std::ptr::ref_valid::<[T]>(s)`, which is uninterpreted and is produced only by patched VeriFast
+// (verifast-patches/03-rust-slice-ref-param-validity.patch) for the `&[T]` / `&mut [T]` / `&[T; N]` / `&mut [T; N]`
+// parameters of a non-ghost function and for the addresses of its parameters whose address is taken. Ghost code
+// cannot call a non-ghost function or take the address of a ghost variable, so it cannot obtain `ref_valid` for a
+// pointer it made up: the ownership chunks alone do not suffice, because `[_]array_share(k, t, p, 0)`
+// and `array(p, 0, nil)` can be closed for any `p` (including address 0), which made `false` derivable.
 lem slice_share_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
-    req [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len());
+    req std::ptr::ref_valid::<[T]>(s) == true &*& [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len());
     ens [_]array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len()) &*&
         (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
         (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
@@ -39,7 +44,7 @@ lem slice_share_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
         pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
 
 lem slice_mut_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
-    req full_borrow(k, <[T]>.full_borrow_content(t, s));
+    req std::ptr::ref_valid::<[T]>(s) == true &*& full_borrow(k, <[T]>.full_borrow_content(t, s));
     ens full_borrow(k, <[T]>.full_borrow_content(t, s)) &*&
         (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
         (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
@@ -50,7 +55,7 @@ lem slice_mut_valid<T>(k: lifetime_t, t: thread_id_t, s: *[T]);
         pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true;
 
 lem slice_array_valid<T>(s: *[T]);
-    req [?f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), ?elems);
+    req std::ptr::ref_valid::<[T]>(s) == true &*& [?f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), ?elems);
     ens [f]array::<T>(strip_pointer_metadata(s as pointer) as *T, s.len(), elems) &*&
         (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
         (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
@@ -94,12 +99,15 @@ lem ptr_within_limits_subrange<T>(p: *T, len: usize, i: usize);
 
 @*/
 
-fn create_slice_ref_mut<T>(x: *mut [T]) -> *mut [T];
-//@ req true;
-//@ ens result == x;
-//@ on_unwind_ens false;
-
 mod ptr {
+    /*@
+    // Uninterpreted: `ref_valid::<T>(p)` means that `p` is the value of a real Rust reference `&T` / `&mut T`.
+    // Patched VeriFast (verifast-patches/03-rust-slice-ref-param-validity.patch) assumes
+    // `ref_valid::<[T]>(p)` for every `&[T]` / `&mut [T]` parameter `p` of a non-ghost function; nothing
+    // else produces it (see `std::slice_share_valid`).
+    fix ref_valid<T>(p: *T) -> bool;
+    @*/
+
     fn metadata<T: ?Sized>(ptr: *const T) -> usize;
     //@ req true;
     //@ ens result == ptr_len(ptr);
@@ -265,12 +273,19 @@ lem Option_own_Some<T>(t: thread_id_t, v: T);
     req <T>.own(t, v);
     ens <std::option::Option<T>>.own(t, std::option::Option::Some(v));
 
-// Shared-borrow creation for a local [I; N] array whose own holds (used by get_disjoint_unchecked_mut).
+// Shared-borrow creation for a local [I; N] array whose own holds (used by get_disjoint_unchecked_mut and
+// get_disjoint_check_valid). The share is for a live lifetime `k` (`begin` needs a fraction of its token), and the
+// array's ownership comes back only once `k` has ended (`end` needs `[_]lifetime_dead_token(k)`): the shares and
+// the pinned `shared_ref_value`s produced for `k` outlive the guard, so `k` must be dead before the array can be
+// owned (and mutated) again. `begin` derives an aligned address and `ref_initialized`, so it needs
+// `std::ptr::ref_valid` for `l` (patch 03 assumes it for `&[I; N]` parameters and for parameters whose address is
+// taken): for `N == 0` the points-to chunk alone can be built with the stock `array_to_Array` at any address within
+// limits, also a misaligned one.
 pred array_local_shared_guard<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N], f: real, arr: [I; N]);
 
 lem begin_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
-    req [?f](*l |-> ?arr) &*& <[I; N]>.own(t, arr);
-    ens array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
+    req std::ptr::ref_valid::<[I; N]>(l) == true &*& [?q]lifetime_token(k) &*& [?f](*l |-> ?arr) &*& <[I; N]>.own(t, arr);
+    ens [q]lifetime_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
         [_]array_share::<I>(k, t, l as *I, int_of_const(typeid(N))) &*&
         [_]ref_initialized(l) &*&
         (l as *I) != 0 &*& (l as *I) as usize % std::mem::align_of::<I>() == 0 &*&
@@ -278,10 +293,12 @@ lem begin_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
         pointer_within_limits((l as *I) + int_of_const(typeid(N))) == true;
 
 lem end_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
-    req array_local_shared_guard::<I, N>(k, t, l, ?f, ?arr);
+    req [_]lifetime_dead_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, ?f, ?arr);
     ens [f](*l |-> arr) &*& <[I; N]>.own(t, arr);
 
-// Track the exact value of an immutable shared reference to an element of a local [I; N] array.
+// Track the exact value of an immutable shared reference to an element of a local [I; N] array. The pinned value is
+// the referent's value only while `k` is alive, so every contract that reads it (`Clone::clone`,
+// `GetDisjointMutIndex::{is_in_bounds, is_overlapping}`) also requires a fraction of `k`'s lifetime token.
 pred shared_ref_val<I>(k: lifetime_t, t: thread_id_t, p: *I, v: I);
 
 fix shared_ref_value<I>(k: lifetime_t, t: thread_id_t, p: *I) -> I;
@@ -399,17 +416,21 @@ mod ptr {
 mod clone {
     trait Clone {
         fn clone<'a>(self: &'a Self) -> Self;
-        //@ req [_]std::shared_ref_val::<Self>(?k, ?t, self, ?v);
-        //@ ens result == v;
+        // `shared_ref_val` chunks outlive `k`; the live token ensures that `v` is still the referent's value.
+        //@ req [_]std::shared_ref_val::<Self>(?k, ?t, self, ?v) &*& [?q]lifetime_token(k);
+        //@ ens [q]lifetime_token(k) &*& result == v;
         //@ on_unwind_ens false;
     }
 }
 
 /*@
 
-// Shared reference initialization token for an N-element array prefix of a valid shared slice.
+// Shared reference initialization token for an N-element array prefix of a valid shared slice. The address must be
+// non-null and aligned (callers get this from `slice_share_valid` / `slice_suffix_valid`): for `N == 0` or a ZST `T`
+// the share alone can be closed at any address, including 0.
 lem array_share_ref_init<T, N>(k: lifetime_t, t: thread_id_t, a: *[T; N]);
-    req [_]array_share::<T>(k, t, a as *T, int_of_const(typeid(N)));
+    req [_]array_share::<T>(k, t, a as *T, int_of_const(typeid(N))) &*&
+        (a as *T) != 0 &*& (a as *T) as usize % std::mem::align_of::<T>() == 0;
     ens ref_precreated_token(a, a) &*& [_]ref_initialized(a);
 
 
@@ -704,13 +725,15 @@ mod cmp {
 // Abstract-byte representation of MaybeUninit<T> for word-level slice rotation (rotate.rs).
 fix MaybeUninit_of_u8s<T>(bs: list<option<u8>>) -> std::mem::MaybeUninit<T>;
 
+// `0 < size_of::<T>()`: for a ZST the byte range is empty, so the precondition could be closed at any address
+// and the lemma would hand out arbitrarily many `*p |-> _` chunks. (Used only with T = usize, in rotate.rs.)
 lem u8s_to_MaybeUninit<T>(p: *std::mem::MaybeUninit<T>);
-    req (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*&
+    req 0 < std::mem::size_of::<T>() &*& (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*&
         (p as usize) % std::mem::align_of::<T>() == 0;
     ens *p |-> MaybeUninit_of_u8s::<T>(bs);
 
 lem MaybeUninit_to_u8s<T>(p: *std::mem::MaybeUninit<T>, bs: list<option<u8>>);
-    req *p |-> MaybeUninit_of_u8s::<T>(bs) &*& length(bs) == std::mem::size_of::<T>();
+    req 0 < std::mem::size_of::<T>() &*& *p |-> MaybeUninit_of_u8s::<T>(bs) &*& length(bs) == std::mem::size_of::<T>();
     ens (p as *u8)[..std::mem::size_of::<T>()] |-?-> bs &*&
         (p as usize) % std::mem::align_of::<T>() == 0;
 

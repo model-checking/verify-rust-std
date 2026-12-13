@@ -68,7 +68,7 @@ All 26 `pub` safe functions pass both body verification and VeriFast's RustBelt 
 cd verifast-proofs/core/slice/mod.rs
 bash verify.sh
 
-# Negative suite (16 VeriFast UB mutants + 5 refinement-checker anti-tampering mutants)
+# Negative suite (24 VeriFast UB/soundness mutants + 5 refinement-checker anti-tampering mutants)
 cd ../mod.rs-negative
 bash verify.sh
 ```

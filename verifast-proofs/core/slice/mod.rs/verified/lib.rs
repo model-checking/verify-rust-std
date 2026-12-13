@@ -612,6 +612,32 @@ lem foreach_append_one_own<T>(t: thread_id_t, xs: list<T>, x: T)
 }
 
 
+// The validity facts of the suffix `r` of a valid slice `s` (the second half of `s.split_at(mid)` /
+// `s.split_at_mut(mid)`), derived from those of `s` (as given by `std::slice_share_valid` etc.).
+lem slice_suffix_valid<T>(s: *[T], mid: usize, r: *[T])
+    req (strip_pointer_metadata(s as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(s as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= s.len() &*& s.len() <= usize::MAX &*&
+        s.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(s as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(s as pointer) as *T) + s.len()) == true &*&
+        0 <= mid &*& mid <= s.len() &*&
+        (strip_pointer_metadata(r as pointer) as *T) == (strip_pointer_metadata(s as pointer) as *T) + mid &*&
+        r.len() == s.len() - mid;
+    ens (strip_pointer_metadata(r as pointer) as *T) != 0 &*&
+        (strip_pointer_metadata(r as pointer) as *T) as usize % std::mem::align_of::<T>() == 0 &*&
+        0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*&
+        0 <= r.len() &*& r.len() <= usize::MAX &*&
+        r.len() * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(strip_pointer_metadata(r as pointer) as *T) == true &*&
+        pointer_within_limits((strip_pointer_metadata(r as pointer) as *T) + r.len()) == true;
+{
+    let sp = strip_pointer_metadata(s as pointer) as *T;
+    std::ptr_within_limits_subrange::<T>(sp, s.len(), mid);
+    mul_mono_l(s.len() - mid, s.len(), std::mem::size_of::<T>());
+}
+
 lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])
     req [?f]array_share::<T>('a, t, strip_pointer_metadata(s as pointer) as *T, s.len());
     ens <&'a [T]>.own(t, s);
