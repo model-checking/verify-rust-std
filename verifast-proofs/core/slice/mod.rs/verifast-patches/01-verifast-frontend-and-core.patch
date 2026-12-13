@@ -769,7 +769,7 @@ index e27eee3..c7f81a7 100644
    ds
  | [ (l, Kwd "mod"); (lx, Ident x); (_, Kwd "{");
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..099a780 100644
+index 4e237a6..069e99d 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -412,10 +412,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
@@ -2026,7 +2026,7 @@ index 4e237a6..099a780 100644
                      D.trait_impl_item)
                  ->
                    let trait_fn_name =
-@@ -7710,12 +8210,131 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7710,21 +8210,158 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    in
                    (canonicalize_item_name trait_fn_name, specializer)))
  
@@ -2080,11 +2080,27 @@ index 4e237a6..099a780 100644
 +                        if name = "'_" || name = "" then None else Some name
 +                    | Type | Const -> Some name)
 +           in
++           let has_assoc_ty =
++             List.exists
++               (fun (it : D.trait_impl_item) ->
++                 match it.assoc_ty with D.Nothing -> false | D.Something _ -> true)
++               items
++           in
++           (* Some types (e.g. enums with lifetime arguments, like Cow<'_, [T]>)
++              make the translator raise instead of returning an Error. *)
++           let try_translate_ty t =
++             match translate_decoded_ty t limpl with
++             | Ok tr -> Some tr
++             | Error _ -> None
++             | exception Ast.StaticError _ -> None
++           in
++           if not has_assoc_ty then []
++           else
 +           match (gen_args : D.generic_arg list) with
 +           | { kind = D.Type self_ty_d } :: rest_args -> (
-+               match translate_decoded_ty self_ty_d limpl with
-+               | Error _ -> []
-+               | Ok self_ty_tr ->
++               match try_translate_ty self_ty_d with
++               | None -> []
++               | Some self_ty_tr ->
 +                   let rest_tes_opt =
 +                     List.fold_right
 +                       (fun (ga : D.generic_arg) acc ->
@@ -2093,9 +2109,9 @@ index 4e237a6..099a780 100644
 +                         | Some tes -> (
 +                             match ga with
 +                             | { kind = D.Type t } -> (
-+                                 match translate_decoded_ty t limpl with
-+                                 | Ok tr -> Some (tr.vf_ty :: tes)
-+                                 | Error _ -> None)
++                                 match try_translate_ty t with
++                                 | Some tr -> Some (tr.vf_ty :: tes)
++                                 | None -> None)
 +                             | { kind = D.Lifetime r } ->
 +                                 Some (vf_ty_arg_of_region limpl r.id :: tes)
 +                             | { kind = D.Const _ } -> None))
@@ -2114,9 +2130,9 @@ index 4e237a6..099a780 100644
 +                              match it.assoc_ty with
 +                              | D.Nothing -> None
 +                              | D.Something rhs_d -> (
-+                                  match translate_decoded_ty rhs_d limpl with
-+                                  | Error _ -> None
-+                                  | Ok rhs_tr ->
++                                  match try_translate_ty rhs_d with
++                                  | None -> None
++                                  | Some rhs_tr ->
 +                                      let rhs_idents = te_free_idents [] rhs_tr.vf_ty in
 +                                      let rhs_tparams_bound =
 +                                        List.for_all
@@ -2159,9 +2175,23 @@ index 4e237a6..099a780 100644
 +                    assoc_ty = D.Nothing && ((not Args.skip_specless_fns) || Hashtbl.mem kept_body_ids def_id))
 +             |> List.map (fun ({ name; _ } : D.trait_impl_item) -> name)
             in
++           (* [items] holds only the impl's functions (associated types are
++              filtered out above), minus the ones dropped by -skip_specless_fns. *)
             if of_trait = "std::ops::Drop" then (
-              assert (items = [ "drop" ]);
-@@ -7913,6 +8532,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+-             assert (items = [ "drop" ]);
++             assert (List.for_all (fun x -> x = "drop") items);
+              [] (* drop is safe *))
+            else if of_trait = "std::ops::Deref" then (
+-             assert (items = [ "Target"; "deref" ]);
++             assert (List.for_all (fun x -> x = "deref") items);
+              [] (* Deref is safe *))
+            else if of_trait = "std::ops::DerefMut" then (
+-             assert (items = [ "deref_mut" ]);
++             assert (List.for_all (fun x -> x = "deref_mut") items);
+              [] (* DerefMut is safe *))
+            else if of_trait = "std::clone::Clone" then []
+              (* clone is safe *)
+@@ -7913,6 +8550,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 3)) -> {kind = Type {kind=Int I64}}
      | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 4)) -> {kind = Type {kind=Int I128}}
      | Ast.ManifestTypeExpr (_, Int (Signed, PtrRank)) -> {kind = Type {kind=Int ISize}}
@@ -2190,7 +2220,7 @@ index 4e237a6..099a780 100644
      | te -> Ast.static_error (Ast.type_expr_loc te) "This type expression is not supported in function specializations" None
  
    let translate_vf_mir (extern_specs : string list)
-@@ -7972,7 +8613,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7972,7 +8631,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      if String.starts_with ~prefix:"'" x then
                        { kind = Lifetime { id = List.assoc x env.lifetime_env } }
                      else
@@ -2201,7 +2231,7 @@ index 4e237a6..099a780 100644
                in
                Some (g_specialized, substs')
          in
-@@ -8031,6 +8674,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8031,6 +8692,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        in
        let fn_specialisations_table = Hashtbl.create 10 in
        Hashtbl.add_seq fn_specialisations_table (List.to_seq fn_specialisations);
@@ -2210,7 +2240,7 @@ index 4e237a6..099a780 100644
        let fn_specializer trait_fn substs =
          let trait_fn = canonicalize_item_name trait_fn in
          let rec iter = function
-@@ -8038,7 +8683,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8038,7 +8701,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          | f::fs ->
            match f substs with
              None -> iter fs
@@ -2224,7 +2254,7 @@ index 4e237a6..099a780 100644
          in
          iter (Hashtbl.find_all fn_specialisations_table trait_fn)
        in
-@@ -8082,6 +8732,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8082,6 +8750,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let* traits_cpn =
          CapnpAux.ind_list_get_list (VfMirRd.VfMir.traits_get vf_mir_cpn)
        in
@@ -2243,7 +2273,7 @@ index 4e237a6..099a780 100644
        let* traits_decls =
          ListAux.try_map
            (translate_trait adt_defs Args.skip_specless_fns)
-@@ -8095,6 +8757,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8095,6 +8775,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 BodyRd.DefKind.get (BodyRd.def_kind_get body_cpn)
                 <> BodyRd.DefKind.Closure)
        in
@@ -2251,7 +2281,7 @@ index 4e237a6..099a780 100644
        (* It's okay to ignore closure bodies so long as we crash when we encounter closure types as function call generic arguments. *)
        let bodies_cpn =
          if Args.skip_specless_fns then
-@@ -8106,6 +8769,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8106,6 +8787,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              bodies_cpn
          else bodies_cpn
        in
@@ -2265,7 +2295,7 @@ index 4e237a6..099a780 100644
        let body_tr_defs_ctx =
          { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
        in
-@@ -8128,8 +8798,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8128,8 +8816,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let body_decls = AstAux.sort_decls_lexically body_decls in
        let traits_and_body_decls = traits_decls @ List.map snd body_decls in
        let debug_infos = VF0.DbgInfoRustFe debug_infos in
@@ -2278,7 +2308,7 @@ index 4e237a6..099a780 100644
        in
        (* Hack: for structs, functions, and other item-likes inside modules we
           currently generate toplevel VF declarations with paths as names. However, to properly resolve names inside those declarations,
-@@ -8140,6 +8813,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8140,6 +8831,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            (modularize_decl module_imports_map)
            (ty_alias_decls @ traits_decls @ trait_impl_prototypes @ adt_decls @ aux_decls
           @ adts_full_bor_content_preds @ adts_proof_obligs)
@@ -2311,7 +2341,7 @@ index 2b64679..15afdc9 100644
                ->
              produce_object (RefType t)
 diff --git a/src/verifast1.ml b/src/verifast1.ml
-index e0bff63..5f5006a 100644
+index e0bff63..9bb9c56 100644
 --- a/src/verifast1.ml
 +++ b/src/verifast1.ml
 @@ -677,7 +677,26 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
@@ -2713,7 +2743,7 @@ index e0bff63..5f5006a 100644
        typeid_term
      end
    | tp -> static_error l (Printf.sprintf "%sTaking the typeid of type '%s' is not yet supported" (msg ()) (string_of_type tp)) None
-@@ -6516,7 +6707,27 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6516,7 +6707,29 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      in
      let packed = List.mem Packed attrs in
      let repr_c = dialect <> Some Rust || List.mem ReprC attrs in
@@ -2721,6 +2751,8 @@ index e0bff63..5f5006a 100644
 +    let rust_type_definitely_inhabited_non_zst = function
 +      | Bool | Int _ | RustChar | Float | Double | LongDouble | PtrType _ -> true
 +      | StructType (("std::ptr::NonNull" | "std::num::NonZero" | "std::alloc::Layout" | "std::ptr::Alignment"), _) -> true
++      (* Atomic<T> requires T: AtomicPrimitive (bool, integers, raw pointers); none of these is a ZST. *)
++      | StructType ("std::sync::atomic::Atomic", _) -> true
 +      | _ -> false
 +    in
 +    let rec rust_type_definitely_non_zst seen = function
@@ -2742,7 +2774,7 @@ index e0bff63..5f5006a 100644
      match body_opt with
      | Some (_, fmap, _) ->
        let rec offset_iter fields current is_first =
-@@ -6612,6 +6823,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6612,6 +6825,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      | _ -> ()
      end
  
@@ -2768,7 +2800,7 @@ index e0bff63..5f5006a 100644
    let () = if fno_strict_aliasing && List.mem_assoc "has_type" purefuncmap then begin
      ctxt#begin_formal;
      let p = ctxt#mk_bound 0 ctxt#type_inductive in
-@@ -7695,11 +7925,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -7695,11 +7927,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
              let (_, pred_tparams, nbIndices, pts, predSymb, inputParamCount, inductiveness) = List.assoc rhs predfammap in
              predSymb
            | PureFuncType _ ->
@@ -2782,7 +2814,7 @@ index e0bff63..5f5006a 100644
          ctxt#begin_formal;
          let targs_env = List.mapi (fun i x -> (x ^ "_typeid", ctxt#mk_bound i ctxt#type_inductive)) tparams in
          let targs = List.map snd targs_env in
-@@ -8311,7 +8541,18 @@ let check_if_list_is_defined () =
+@@ -8311,7 +8543,18 @@ let check_if_list_is_defined () =
  
    let check_shift_amount ass_term l t v =
      match language, ass_term with
@@ -2802,7 +2834,7 @@ index e0bff63..5f5006a 100644
        let width =
          match t with
            Int (Signed, k) -> ctxt#mk_sub (ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)) (ctxt#mk_intlit 1)
-@@ -8441,18 +8682,32 @@ let check_if_list_is_defined () =
+@@ -8441,18 +8684,32 @@ let check_if_list_is_defined () =
        ctxt#mk_mod v1 v2
      | ShiftLeft ->
        begin match language, t, ass_term with
@@ -2837,7 +2869,7 @@ index e0bff63..5f5006a 100644
      | _ -> static_error l "This operator is not supported in this position." None
      end
  
-@@ -8694,8 +8949,10 @@ let check_if_list_is_defined () =
+@@ -8694,8 +8951,10 @@ let check_if_list_is_defined () =
      | WOperation (l, ShiftRight, [e1; e2], t) ->
        evs state [e1; e2] $. fun state [v1; v2] ->
        check_shift_amount ass_term l t v2;
