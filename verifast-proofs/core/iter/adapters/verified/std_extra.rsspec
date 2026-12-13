@@ -5,8 +5,12 @@
 
 /*@
 type_pred_decl <Self>.iter_upper_bound : fix(Self, option<i32>);
-type_pred_decl <Self>.trusted_len_rem_fn : fix(Self, i32);
 type_pred_decl <Self>.zip_hint_state : pred(thread_id_t, Self, bool, (usize, std::option::Option<usize>));
+// Pre- and postcondition of the `zip_hint_tl` mode of `ZipImpl::size_hint` (`zip.rs`).
+type_pred_decl <Self>.zip_hint_tl_pre : pred(thread_id_t, Self);
+type_pred_decl <Self>.zip_hint_tl_post : pred(thread_id_t, Self, (usize, std::option::Option<usize>));
+// `<I>.trusted_len_owned(t, v, n)`: see `std::iter::trusted_len_owned_end` below.
+type_pred_decl <Self>.trusted_len_owned : pred(thread_id_t, Self, i32);
 // What a call of `size_hint` through a shared borrow at `k` returned. Abstract for a generic iterator:
 // `size_hint` may return different results on different calls (for example if it updates a `Cell`).
 type_pred_decl <Self>.size_hint_post : pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
@@ -188,10 +192,6 @@ mod cmp {
 
 mod iter {
     /*@
-    // Unbounded mathematical remaining element count for TrustedLen iterators
-    // (may strictly exceed usize::MAX, as required by Zip::spec_fold).
-    fix trusted_len_rem<I>(it: I) -> i32 { <I>.trusted_len_rem_fn(it) }
-
     // Pure mathematical size_hint for an iterator state.
     fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>);
 
@@ -275,20 +275,22 @@ mod iter {
         req immut_local_token::<T>(l) &*& *l |-> ?v;
         ens [1/2](*l |-> v);
 
-    // TrustedLen contract (`library/core/src/iter/traits/marker.rs`):
-    // `size_hint().1` reports exact remaining element count `trusted_len_rem(it)`,
-    // or `None` when strictly more than `usize::MAX` elements remain.
-    // Ownership-gated on `<I>.own(t, it)` and leaves `iter_size_hint(it).0` unconstrained.
-    lem trusted_len_size_hint<I>(t: thread_id_t, it: I);
-        req <I>.own(t, it);
-        ens <I>.own(t, it)
-            &*& 0 <= trusted_len_rem(it)
-            &*& match iter_size_hint(it).1 {
-                    Option::Some(u) =>
-                        trusted_len_rem(it) == u && 0 <= u && u <= usize::MAX,
-                    Option::None =>
-                        trusted_len_rem(it) > usize::MAX
-                };
+    // `I: TrustedLen` (`library/core/src/iter/traits/marker.rs`). VeriFast turns only `Send` and `Sync`
+    // bounds into ghost facts, so a function whose impl has the bound `I: TrustedLen` states it in its
+    // precondition. This predicate has no body and no lemma produces it.
+    pred trusted_len<I>();
+
+    // `<I>.trusted_len_owned(t, v, n)` is `<I>.own(t, v)` together with the `TrustedLen` guarantee
+    // that the next `n` calls of `next` on this iterator return `Some`. It holds the ownership, so the
+    // iterator can only be used through `next` (in mode `iter::next_counted`, `lib.rs`) until
+    // `trusted_len_owned_end` gives the ownership back. This is what makes the count valid for
+    // `&mut I`, whose value stays the same while `next` advances `*I`: advancing `*I` needs the
+    // ownership. Produced only by the `zip_hint_tl` mode of `ZipImpl::size_hint` (`zip.rs`), which
+    // requires `[_]trusted_len::<A>()` and `[_]trusted_len::<B>()`. A type whose `next` is verified
+    // defines it (`take.rs`), and its definition must agree with this lemma.
+    lem trusted_len_owned_end<I>(t: thread_id_t, v: I);
+        req <I>.trusted_len_owned(t, v, ?n);
+        ens <I>.own(t, v);
 
     // TrustedRandomAccess Rule 5 (`zip.rs:592-606`): subtyping coercion and thread transfer
     // preserve linear slot permissions (`tra_active_mono` / `tra_active_send` preserve `id` & `sz`).

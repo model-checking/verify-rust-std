@@ -28,11 +28,6 @@ fix zip_upper_bound<A, B>(s: iter::adapters::zip::Zip<A, B>) -> option<i32> {
 }
 type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.iter_upper_bound = zip_upper_bound::<A, B>;
 
-fix zip_trusted_len_rem<A, B>(s: iter::adapters::zip::Zip<A, B>) -> i32 {
-    if 0 <= s.index && s.index <= s.len && s.len <= usize::MAX { s.len - s.index } else { 0 }
-}
-type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.trusted_len_rem_fn = zip_trusted_len_rem::<A, B>;
-
 pred Zip_state<A, B>(t: thread_id_t, a: A, b: B, idx: usize, len: usize, is_tra: bool) =
     0 <= idx &*& idx <= len &*& len <= usize::MAX &*&
     if !is_tra {
@@ -131,9 +126,14 @@ lem iter::adapters::zip::Zip_send<A, B>(t1: thread_id_t)
     close iter::adapters::zip::Zip_own::<A, B>(t1, v);
 }
 
+// Modes of `ZipImpl::size_hint`. `zip_hint_ref` is the safe use. `zip_hint_val` describes the
+// `TrustedRandomAccess` bodies. `zip_hint_tl` is used by the `TrustedLen` `spec_fold`: it turns the
+// ownership of `a` and `b` into `<_>.trusted_len_owned` tokens that carry the `TrustedLen` guarantee for
+// the returned upper bound (see `zip_tl_post_`).
 inductive zip_hint_mode<S> =
     | zip_hint_ref(lifetime_t)
-    | zip_hint_val(S, bool, (usize, std::option::Option<usize>));
+    | zip_hint_val(S, bool, (usize, std::option::Option<usize>))
+    | zip_hint_tl(S);
 
 fix zip_hint_lo<A, B>(a: A, b: B, index: usize, len: usize, is_tra: bool) -> usize {
     if !is_tra {
@@ -165,12 +165,42 @@ pred_ctor zip_state_with_hint<A, B>()(t: thread_id_t, s: iter::adapters::zip::Zi
 
 type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.zip_hint_state = zip_state_with_hint::<A, B>;
 
+// `zip_hint_tl` requires the bounds `A: TrustedLen` and `B: TrustedLen` as ghost facts.
+pred zip_tl_pre_<A, B>(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>) =
+    Zip_state::<A, B>(t, s.a, s.b, s.index, s.len, false) &*&
+    [_]std::iter::trusted_len::<A>() &*& [_]std::iter::trusted_len::<B>();
+
+pred_ctor zip_tl_pre<A, B>()(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>) =
+    zip_tl_pre_::<A, B>(t, s);
+
+type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.zip_hint_tl_pre = zip_tl_pre::<A, B>;
+
+// After `size_hint` returned `h`: by the `TrustedLen` contract, `next` on `a` and on `b` returns `Some`
+// at least `u` more times if `h.1 == Some(u)`, and more than `usize::MAX` times if `h.1 == None`.
+// This holds for every body that can run here. The general body (`self.a.size_hint()` and
+// `self.b.size_hint()`, combined with `min`) gets exact upper bounds from `TrustedLen`. The
+// `TrustedRandomAccessNoCoerce` body returns `min(a.size(), b.size())`, at most each exact count.
+// The `TrustedRandomAccess` body returns `len - index`, which is 0 in the state `Zip_state(.., false)`.
+pred zip_tl_post_<A, B>(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>, h: (usize, std::option::Option<usize>)) =
+    <A>.trusted_len_owned(t, s.a, ?na) &*& <B>.trusted_len_owned(t, s.b, ?nb) &*&
+    match h.1 {
+        Option::Some(u) => u <= na && u <= nb,
+        Option::None => usize::MAX < na && usize::MAX < nb
+    };
+
+pred_ctor zip_tl_post<A, B>()(t: thread_id_t, s: iter::adapters::zip::Zip<A, B>, h: (usize, std::option::Option<usize>)) =
+    zip_tl_post_::<A, B>(t, s, h);
+
+type_pred_def for<A, B> <iter::adapters::zip::Zip<A, B>>.zip_hint_tl_post = zip_tl_post::<A, B>;
+
 pred zip_hint_pre<S>(t: thread_id_t, p: *S, f: real, mode: zip_hint_mode<S>) =
     match mode {
         zip_hint_val(s, is_tra, h) =>
             [f](*p |-> s) &*& <S>.zip_hint_state(t, s, is_tra, h),
         zip_hint_ref(k) =>
             [_](<S>.share(k, t, p)) &*& [f]lifetime_token(k),
+        zip_hint_tl(s) =>
+            [f](*p |-> s) &*& <S>.zip_hint_tl_pre(t, s),
     };
 
 pred zip_hint_post<S>(t: thread_id_t, p: *S, f: real, mode: zip_hint_mode<S>) =
@@ -179,6 +209,8 @@ pred zip_hint_post<S>(t: thread_id_t, p: *S, f: real, mode: zip_hint_mode<S>) =
             [f](*p |-> s) &*& <S>.zip_hint_state(t, s, is_tra, h),
         zip_hint_ref(k) =>
             [f]lifetime_token(k),
+        zip_hint_tl(s) =>
+            [f](*p |-> s),
     };
 
 fix iter::adapters::zip::ZipImpl::Item_typeid<A, B, S>() -> *_;
@@ -194,7 +226,9 @@ impl<A: Iterator, B: Iterator> Zip<A, B> {
     {
         loop {
             //@ inv thread_token(t) &*& *self |-> ?s_cur &*& <iter::adapters::zip::Zip<A, B>>.own(t, s_cur) &*& 0 <= n &*& n <= usize::MAX &*& x |-> _;
+            //@ close iter::next_pre::<iter::adapters::zip::Zip<A, B>>(t, s_cur, iter::next_plain);
             let opt = Iterator::next(self);
+            //@ open iter::next_post::<iter::adapters::zip::Zip<A, B>, (<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>(t, s_cur, _, iter::next_plain, opt);
             //@ open <std::option::Option<(<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>>.own(t, opt);
             if let Some(mut x) = opt {
                 if n == 0 {
@@ -259,11 +293,7 @@ where
     type Item = (A::Item, B::Item);
 
     #[inline]
-    fn next(&mut self) -> Option<Self::Item>
-    //@ req thread_token(?t) &*& *self |-> ?s0 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s0);
-    //@ ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s1) &*& <std::option::Option<(<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>>.own(t, result) &*& 0 <= iter::trusted_len_rem(s0) &*& 0 <= iter::trusted_len_rem(s1) &*& match result { Option::None => iter::trusted_len_rem(s0) == 0, Option::Some(v) => iter::trusted_len_rem(s1) >= iter::trusted_len_rem(s0) - 1 };
-    //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s1);
-    {
+    fn next(&mut self) -> Option<Self::Item> {
         ZipImpl::next(self)
     }
 
@@ -319,11 +349,11 @@ trait ZipImpl<A, B> {
     fn new(a: A, b: B) -> Self;
     fn next(&mut self) -> Option<Self::Item>;
     //@ req thread_token(?t) &*& *self |-> ?s0 &*& <Self>.own(t, s0);
-    //@ ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <std::option::Option< <Self as iter::adapters::zip::ZipImpl<A, B>>::Item>>.own(t, result) &*& 0 <= iter::trusted_len_rem(s0) &*& 0 <= iter::trusted_len_rem(s1) &*& match result { Option::None => iter::trusted_len_rem(s0) == 0, Option::Some(v) => iter::trusted_len_rem(s1) >= iter::trusted_len_rem(s0) - 1 };
+    //@ ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <std::option::Option< <Self as iter::adapters::zip::ZipImpl<A, B>>::Item>>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1);
     fn size_hint(&self) -> (usize, Option<usize>);
     //@ req thread_token(?t) &*& zip_hint_pre::<Self>(t, self, ?f, ?mode);
-    //@ ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode) &*& match mode { zip_hint_val(s0, is_tra, h) => result == h, zip_hint_ref(k) => [_](<Self>.size_hint_post(k, t, ref_origin(self), result)) } &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
+    //@ ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode) &*& match mode { zip_hint_val(s0, is_tra, h) => result == h, zip_hint_ref(k) => [_](<Self>.size_hint_post(k, t, ref_origin(self), result)), zip_hint_tl(s0) => <Self>.zip_hint_tl_post(t, s0, result) } &*& 0 <= result.0 &*& result.0 <= usize::MAX &*& <(usize, std::option::Option<usize>)>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& zip_hint_post::<Self>(t, self, f, mode);
     /*@
     safety_proof {
@@ -626,7 +656,7 @@ where
     #[inline]
     fn next(&mut self) -> Option<(A::Item, B::Item)>
     //@ req thread_token(?t) &*& *self |-> ?s0 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s0);
-    //@ ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s1) &*& <std::option::Option<(<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>>.own(t, result) &*& 0 <= iter::trusted_len_rem(s0) &*& 0 <= iter::trusted_len_rem(s1) &*& match result { Option::None => iter::trusted_len_rem(s0) == 0, Option::Some(v) => iter::trusted_len_rem(s1) >= iter::trusted_len_rem(s0) - 1 };
+    //@ ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s1) &*& <std::option::Option<(<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::zip::Zip<A, B>>.own(t, s1);
     {
         //@ open <iter::adapters::zip::Zip<A, B>>.own(t, s0);
@@ -1170,23 +1200,24 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
     fn spec_fold<Acc, F>(mut self, init: Acc, mut f: F) -> Acc
     where
         F: FnMut(Acc, Self::Item) -> Acc,
-    //@ req thread_token(?t) &*& Zip_state::<A, B>(t, self.a, self.b, self.index, self.len, false) &*& <Acc>.own(t, init) &*& <F>.own(t, f);
+    //@ req thread_token(?t) &*& Zip_state::<A, B>(t, self.a, self.b, self.index, self.len, false) &*& [_]std::iter::trusted_len::<A>() &*& [_]std::iter::trusted_len::<B>() &*& <Acc>.own(t, init) &*& <F>.own(t, f);
     //@ ens thread_token(t) &*& <Acc>.own(t, result);
     //@ on_unwind_ens thread_token(t);
     {
         let mut accum = init;
         loop {
-            //@ inv thread_token(t) &*& self |-> ?s_cur &*& Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false) &*& <Acc>.own(t, accum) &*& f |-> ?f_cur &*& <F>.own(t, f_cur) &*& r_iter |-> _;
+            //@ inv thread_token(t) &*& self |-> ?s_cur &*& Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false) &*& [_]std::iter::trusted_len::<A>() &*& [_]std::iter::trusted_len::<B>() &*& <Acc>.own(t, accum) &*& f |-> ?f_cur &*& <F>.own(t, f_cur) &*& r_iter |-> _;
             //@ let z_ref = precreate_ref(&self);
             //@ init_ref_readonly(z_ref, 1/2);
-            //@ let h_exp = std_tuple_2_::<usize, std::option::Option<usize>> { 0: zip_hint_lo(s_cur.a, s_cur.b, s_cur.index, s_cur.len, false), 1: zip_hint_hi(s_cur.a, s_cur.b, s_cur.index, s_cur.len, false) };
-            //@ close zip_state_with_hint_::<A, B>(t, s_cur, false, h_exp);
-            //@ close zip_state_with_hint::<A, B>()(t, s_cur, false, h_exp);
-            //@ close zip_hint_pre::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_val(s_cur, false, h_exp));
+            //@ open Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false);
+            //@ close Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false);
+            //@ close zip_tl_pre_::<A, B>(t, s_cur);
+            //@ close zip_tl_pre::<A, B>()(t, s_cur);
+            //@ close zip_hint_pre::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_tl(s_cur));
             let h = ZipImpl::size_hint(&self);
-            //@ open zip_hint_post::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_val(s_cur, false, h_exp));
-            //@ open zip_state_with_hint::<A, B>()(t, s_cur, false, h_exp);
-            //@ open zip_state_with_hint_::<A, B>(t, s_cur, false, h_exp);
+            //@ open zip_hint_post::<iter::adapters::zip::Zip<A, B>>(t, z_ref, 1/2, zip_hint_tl(s_cur));
+            //@ open zip_tl_post::<A, B>()(t, s_cur, h);
+            //@ open zip_tl_post_::<A, B>(t, s_cur, h);
             //@ std::marker::open_tuple_2_own::<usize, std::option::Option<usize>>(t, h);
             //@ open usize_own(t, h.0);
             //@ open <std::option::Option<usize>>.own(t, h.1);
@@ -1198,23 +1229,24 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                 // Per TrustedLen contract a None upper bound means more than usize::MAX items
                 (usize::MAX, true)
             };
-            //@ open Zip_state::<A, B>(t, s_cur.a, s_cur.b, s_cur.index, s_cur.len, false);
-            //@ std::iter::trusted_len_size_hint::<A>(t, s_cur.a);
-            //@ std::iter::trusted_len_size_hint::<B>(t, s_cur.b);
             //@ open_points_to(&self);
             let mut r_iter = std::iter::IntoIterator::into_iter(0..upper);
             loop { // for _ in 0..upper {
-                //@ inv r_iter |-> ?r_iter_ &*& 0 <= r_iter_.start &*& r_iter_.start <= r_iter_.end &*& r_iter_.end == upper &*& thread_token(t) &*& self.a |-> ?a_cur &*& <A>.own(t, a_cur) &*& iter::trusted_len_rem(a_cur) >= upper - r_iter_.start &*& self.b |-> ?b_cur &*& <B>.own(t, b_cur) &*& iter::trusted_len_rem(b_cur) >= upper - r_iter_.start &*& self.index |-> 0 &*& self.len |-> 0 &*& <Acc>.own(t, accum) &*& f |-> ?f_in &*& <F>.own(t, f_in);
+                //@ inv r_iter |-> ?r_iter_ &*& 0 <= r_iter_.start &*& r_iter_.start <= r_iter_.end &*& r_iter_.end == upper &*& thread_token(t) &*& self.a |-> ?a_cur &*& <A>.trusted_len_owned(t, a_cur, ?na) &*& upper - r_iter_.start <= na &*& self.b |-> ?b_cur &*& <B>.trusted_len_owned(t, b_cur, ?nb) &*& upper - r_iter_.start <= nb &*& self.index |-> 0 &*& self.len |-> 0 &*& <Acc>.own(t, accum) &*& f |-> ?f_in &*& <F>.own(t, f_in);
                 let r_iter_ref = &mut r_iter;
                 match std::iter::Iterator::next(r_iter_ref) {
                     None => break,
                     Some(_) => {
+                        //@ close iter::next_pre::<A>(t, a_cur, iter::next_counted(na));
                         let opt_a = self.a.next();
+                        //@ open iter::next_post::<A, <A as iter::Iterator>::Item>(t, a_cur, _, iter::next_counted(na), opt_a);
                         //@ open <std::option::Option< <A as iter::Iterator>::Item>>.own(t, opt_a);
                         // SAFETY: TrustedLen guarantees that at least `upper` many items are available
                         // therefore we know they can't be None
                         let val_a = unsafe { opt_a.unwrap_unchecked() };
+                        //@ close iter::next_pre::<B>(t, b_cur, iter::next_counted(nb));
                         let opt_b = self.b.next();
+                        //@ open iter::next_post::<B, <B as iter::Iterator>::Item>(t, b_cur, _, iter::next_counted(nb), opt_b);
                         //@ open <std::option::Option< <B as iter::Iterator>::Item>>.own(t, opt_b);
                         let val_b = unsafe { opt_b.unwrap_unchecked() };
                         let pair = (val_a, val_b);
@@ -1224,6 +1256,9 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                     }
                 }
             }
+            //@ assert self.a |-> ?a_end &*& self.b |-> ?b_end;
+            //@ std::iter::trusted_len_owned_end::<A>(t, a_end);
+            //@ std::iter::trusted_len_owned_end::<B>(t, b_end);
             if !more {
                 break;
             }

@@ -713,7 +713,9 @@ pub mod array {
             if !(i < N) {
                 break;
             }
+            //@ close iter::next_pre::<I>(t, si, iter::next_plain);
             let opt = iter.next();
+            //@ open iter::next_post::<I, T>(t, si, _, iter::next_plain, opt);
             //@ open <std::option::Option<T>>.own(t, opt);
             match opt {
                 Some(x) => {
@@ -788,7 +790,6 @@ pub mod iter {
     }
 
     /*@
-    fix trusted_len_rem<I>(it: I) -> i32 { std::iter::trusted_len_rem(it) }
     fix tra_size<I>(it: I) -> usize { std::iter::tra_size(it) }
     fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>) { std::iter::iter_size_hint(it) }
 
@@ -903,6 +904,37 @@ pub mod iter {
         }
     }
 
+    // Modes of `Iterator::next`. `next_plain` is the safe use. `next_counted(n)` takes the iterator as a
+    // `<I>.trusted_len_owned` token with `n >= 1` (see `std_extra.rsspec`); by the `TrustedLen` contract the
+    // call returns `Some` and leaves a token for `n - 1`.
+    inductive next_mode = next_plain | next_counted(i32);
+
+    // For matching on a `next_mode` outside this module.
+    fix next_mode_counted(m: next_mode) -> bool { match m { next_plain => false, next_counted(n) => true } }
+    fix next_mode_count(m: next_mode) -> i32 { match m { next_plain => 0, next_counted(n) => n } }
+
+    pred next_pre<I>(t: thread_id_t, s0: I, m: next_mode) =
+        match m {
+            next_plain => <I>.own(t, s0),
+            next_counted(n) => <I>.trusted_len_owned(t, s0, n) &*& 1 <= n
+        };
+
+    pred next_post<I, T>(t: thread_id_t, s0: I, s1: I, m: next_mode, r: std::option::Option<T>) =
+        match m {
+            next_plain =>
+                <I>.own(t, s1) &*&
+                match r {
+                    Option::None => true,
+                    Option::Some(v) => array::upper_bound_step(<I>.iter_upper_bound(s0), <I>.iter_upper_bound(s1)) == true
+                },
+            next_counted(n) =>
+                <I>.trusted_len_owned(t, s1, n - 1) &*&
+                match r {
+                    Option::None => false,
+                    Option::Some(v) => true
+                }
+        };
+
     pred next_back_pre<I>(t: thread_id_t, s: I, is_tra: bool, id: usize, sz: usize) =
         if !is_tra {
             <I>.own(t, s)
@@ -922,9 +954,16 @@ pub mod iter {
         type Item;
 
         fn next(&mut self) -> Option<Self::Item>;
-        //@ req thread_token(?t) &*& *self |-> ?s0 &*& <Self>.own(t, s0);
-        //@ ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <std::option::Option< <Self as iter::Iterator>::Item>>.own(t, result) &*& 0 <= iter::trusted_len_rem(s0) &*& 0 <= iter::trusted_len_rem(s1) &*& match result { Option::None => iter::trusted_len_rem(s0) == 0, Option::Some(v) => iter::trusted_len_rem(s1) >= iter::trusted_len_rem(s0) - 1 && array::upper_bound_step(<Self>.iter_upper_bound(s0), <Self>.iter_upper_bound(s1)) };
+        //@ req thread_token(?t) &*& *self |-> ?s0 &*& iter::next_pre::<Self>(t, s0, ?m);
+        //@ ens thread_token(t) &*& *self |-> ?s1 &*& iter::next_post::<Self, <Self as iter::Iterator>::Item>(t, s0, s1, m, result) &*& <std::option::Option< <Self as iter::Iterator>::Item>>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <Self>.own(t, s1);
+        /*@
+        safety_proof {
+            close iter::next_pre::<Self>(_t, _v0_self, iter::next_plain);
+            let result = call();
+            open iter::next_post::<Self, <Self as iter::Iterator>::Item>(_t, _v0_self, _, iter::next_plain, result);
+        }
+        @*/
 
         fn size_hint(&self) -> (usize, Option<usize>);
         //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
@@ -958,7 +997,9 @@ pub mod iter {
                 match std::iter::Iterator::next(r_iter_ref) {
                     None => break,
                     Some(i) => {
+                        //@ close iter::next_pre::<Self>(t, si, iter::next_plain);
                         let opt = self.next();
+                        //@ open iter::next_post::<Self, <Self as iter::Iterator>::Item>(t, si, _, iter::next_plain, opt);
                         //@ open <std::option::Option< <Self as iter::Iterator>::Item>>.own(t, opt);
                         if let Some(v) = opt {
                             std::mem::drop(v);

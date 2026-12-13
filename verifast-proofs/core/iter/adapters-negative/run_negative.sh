@@ -80,7 +80,7 @@ PY
   fi
 }
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (22 mutants across all 13 adapters) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (24 mutants across all 13 adapters) ==="
 
 run_mutant "M01_cloned_get_unchecked_oob" "verifast" "verified/iter/adapters/cloned.rs" '
 old = "let r = unsafe { try_get_unchecked(&mut self.it, idx) };"
@@ -240,6 +240,20 @@ assert src.count(old) == 1
 src = src.replace(old, new, 1)
 old = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ div_rem_nonneg("
 new = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ assert iter_len == iter::iter_size_hint(it_before).0;\n        //@ div_rem_nonneg("
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M23_spec_fold_needs_trusted_len_bound" "verifast" "verified/iter/adapters/zip.rs" '
+old = "&*& [_]std::iter::trusted_len::<A>() &*& [_]std::iter::trusted_len::<B>() &*& <Acc>.own(t, init)"
+new = "&*& [_]std::iter::trusted_len::<B>() &*& <Acc>.own(t, init)"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+'
+
+run_mutant "M24_spec_fold_count_off_by_one" "verifast" "verified/iter/adapters/zip.rs" '
+old = "upper - r_iter_.start <= na"
+new = "upper - r_iter_.start - 1 <= na"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '

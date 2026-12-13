@@ -25,17 +25,80 @@ fix take_upper_bound<I>(s: iter::adapters::take::Take<I>) -> option<i32> {
 }
 type_pred_def for<I> <iter::adapters::take::Take<I>>.iter_upper_bound = take_upper_bound::<I>;
 
-fix take_trusted_len_rem<I>(s: iter::adapters::take::Take<I>) -> i32 {
-    if iter::trusted_len_rem(s.iter) <= s.n {
-        if 0 <= iter::trusted_len_rem(s.iter) { iter::trusted_len_rem(s.iter) } else { 0 }
-    } else {
-        if 0 <= s.n { s.n } else { 0 }
-    }
-}
-type_pred_def for<I> <iter::adapters::take::Take<I>>.trusted_len_rem_fn = take_trusted_len_rem::<I>;
-
 pred<I> <iter::adapters::take::Take<I>>.own(t, s) =
     <I>.own(t, s.iter) &*& 0 <= s.n &*& s.n <= usize::MAX;
+
+// `Take<I>: TrustedLen` needs `I: TrustedLen`. The next `n` calls of `Take::next` return `Some` if
+// the next `n` calls of `I::next` do and `n <= s.n`.
+pred take_tl_owned_<I>(t: thread_id_t, s: iter::adapters::take::Take<I>, n: i32) =
+    <I>.trusted_len_owned(t, s.iter, ?k) &*& 0 <= s.n &*& s.n <= usize::MAX &*& n <= k &*& n <= s.n;
+
+pred_ctor take_tl_owned<I>()(t: thread_id_t, s: iter::adapters::take::Take<I>, n: i32) =
+    take_tl_owned_::<I>(t, s, n);
+
+type_pred_def for<I> <iter::adapters::take::Take<I>>.trusted_len_owned = take_tl_owned::<I>;
+
+// What `Take::next` in mode `m` keeps while it calls `self.iter.next()` in mode `mi`; `n0` is `self.n`
+// before the call.
+pred take_next_frame(n0: i32, m: iter::next_mode, mi: iter::next_mode) =
+    if !iter::next_mode_counted(m) {
+        mi == iter::next_plain
+    } else {
+        iter::next_mode_counted(mi) == true &*&
+        iter::next_mode_count(m) <= iter::next_mode_count(mi) &*& iter::next_mode_count(m) <= n0
+    };
+
+lem take_next_enter<I>(t: thread_id_t, s0: iter::adapters::take::Take<I>, m: iter::next_mode)
+    req iter::next_pre::<iter::adapters::take::Take<I>>(t, s0, m) &*& s0.n != 0;
+    ens iter::next_pre::<I>(t, s0.iter, ?mi) &*& take_next_frame(s0.n, m, mi) &*& 0 < s0.n &*& s0.n <= usize::MAX;
+{
+    open iter::next_pre::<iter::adapters::take::Take<I>>(t, s0, m);
+    if !iter::next_mode_counted(m) {
+        open <iter::adapters::take::Take<I>>.own(t, s0);
+        close iter::next_pre::<I>(t, s0.iter, iter::next_plain);
+        close take_next_frame(s0.n, m, iter::next_plain);
+    } else {
+        let n = iter::next_mode_count(m);
+        open take_tl_owned::<I>()(t, s0, n);
+        open take_tl_owned_::<I>(t, s0, n);
+        assert <I>.trusted_len_owned(t, s0.iter, ?k);
+        close iter::next_pre::<I>(t, s0.iter, iter::next_counted(k));
+        close take_next_frame(s0.n, m, iter::next_counted(k));
+    }
+}
+
+lem take_next_exit<I, T>(t: thread_id_t, s0: iter::adapters::take::Take<I>, it1: I, m: iter::next_mode, mi: iter::next_mode, r: std::option::Option<T>)
+    req take_next_frame(s0.n, m, mi) &*& iter::next_post::<I, T>(t, s0.iter, it1, mi, r) &*& 0 < s0.n &*& s0.n <= usize::MAX;
+    ens iter::next_post::<iter::adapters::take::Take<I>, T>(t, s0, iter::adapters::take::Take::<I> { iter: it1, n: s0.n - 1 }, m, r);
+{
+    let s1 = iter::adapters::take::Take::<I> { iter: it1, n: s0.n - 1 };
+    open take_next_frame(s0.n, m, mi);
+    open iter::next_post::<I, T>(t, s0.iter, it1, mi, r);
+    if !iter::next_mode_counted(m) {
+        close <iter::adapters::take::Take<I>>.own(t, s1);
+        close iter::next_post::<iter::adapters::take::Take<I>, T>(t, s0, s1, m, r);
+    } else {
+        let n = iter::next_mode_count(m);
+        close take_tl_owned_::<I>(t, s1, n - 1);
+        close take_tl_owned::<I>()(t, s1, n - 1);
+        close iter::next_post::<iter::adapters::take::Take<I>, T>(t, s0, s1, m, r);
+    }
+}
+
+lem take_next_none<I, T>(t: thread_id_t, s0: iter::adapters::take::Take<I>, m: iter::next_mode)
+    req iter::next_pre::<iter::adapters::take::Take<I>>(t, s0, m) &*& s0.n == 0;
+    ens iter::next_post::<iter::adapters::take::Take<I>, T>(t, s0, s0, m, std::option::Option::None);
+{
+    open iter::next_pre::<iter::adapters::take::Take<I>>(t, s0, m);
+    if !iter::next_mode_counted(m) {
+        close iter::next_post::<iter::adapters::take::Take<I>, T>(t, s0, s0, m, std::option::Option::None);
+    } else {
+        let n = iter::next_mode_count(m);
+        open take_tl_owned::<I>()(t, s0, n);
+        open take_tl_owned_::<I>(t, s0, n);
+        assert false;
+    }
+}
 
 lem iter::adapters::take::Take_drop<I>()
     req iter::adapters::take::Take_own::<I>(?t, ?s);
@@ -86,21 +149,23 @@ where
 
     #[inline]
     fn next(&mut self) -> Option<<I as Iterator>::Item>
-    //@ req thread_token(?t) &*& *self |-> ?s0 &*& <iter::adapters::take::Take<I>>.own(t, s0);
-    //@ ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::take::Take<I>>.own(t, s1) &*& <std::option::Option< <I as iter::Iterator>::Item>>.own(t, result) &*& 0 <= iter::trusted_len_rem(s0) &*& 0 <= iter::trusted_len_rem(s1) &*& match result { Option::None => iter::trusted_len_rem(s0) == 0, Option::Some(v) => iter::trusted_len_rem(s1) >= iter::trusted_len_rem(s0) - 1 && array::upper_bound_step(<iter::adapters::take::Take<I>>.iter_upper_bound(s0), <iter::adapters::take::Take<I>>.iter_upper_bound(s1)) };
+    //@ req thread_token(?t) &*& *self |-> ?s0 &*& iter::next_pre::<iter::adapters::take::Take<I>>(t, s0, ?m);
+    //@ ens thread_token(t) &*& *self |-> ?s1 &*& iter::next_post::<iter::adapters::take::Take<I>, <I as iter::Iterator>::Item>(t, s0, s1, m, result) &*& <std::option::Option< <I as iter::Iterator>::Item>>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <iter::adapters::take::Take<I>>.own(t, s1);
     {
-        //@ open <iter::adapters::take::Take<I>>.own(t, s0);
         //@ open_points_to(self);
         if self.n != 0 {
+            //@ take_next_enter::<I>(t, s0, m);
+            //@ assert take_next_frame(s0.n, m, ?mi);
             self.n -= 1;
             let opt = self.iter.next();
+            //@ assert (*self).iter |-> ?it1;
+            //@ take_next_exit::<I, <I as iter::Iterator>::Item>(t, s0, it1, m, mi, opt);
             //@ close_points_to(self);
-            //@ close <iter::adapters::take::Take<I>>.own(t, *self);
             opt
         } else {
+            //@ take_next_none::<I, <I as iter::Iterator>::Item>(t, s0, m);
             //@ close_points_to(self);
-            //@ close <iter::adapters::take::Take<I>>.own(t, *self);
             let res = None;
             //@ close <std::option::Option< <I as iter::Iterator>::Item>>.own(t, res);
             res
