@@ -30,7 +30,9 @@ another thread. Ending the shared use needs every part back, on the thread that 
 - **Callers of `SplitInternal::remainder` on another thread** need the fact `is_Sync(typeid(<P as Pattern<'a>>::Searcher))`. VeriFast doesn't derive
   it from a Rust bound on an associated type (`P::Searcher<'a>: Sync`), nor for core's concrete searchers, so such a caller has to state it in its
   own contract. This limits the callers that can be proved, not `remainder`'s contract. That the fact is never true of a type that isn't `Sync` rests
-  on the VeriFast used (see "The changed VeriFast"), which gives `UnsafeCell<T>` a type of its own.
+  on the VeriFast used (see "The changed VeriFast"), which gives `UnsafeCell<T>` and `ManuallyDrop<T>` types of their own. An earlier version, with
+  only the first, could be made to state it for a type that isn't `Sync`: two trait bounds that differ only by a `ManuallyDrop` made VeriFast treat
+  the searcher's type as `u8`. This version refuses that route, and two rounds of attacks on it found no other. That is testing, not a proof.
 - What happens while unwinding after a panic, termination, and the absence of panics.
 - Functions without a contract, such as the public `next` of `Split`, which calls the verified one.
 
@@ -51,7 +53,7 @@ another thread. Ending the shared use needs every part back, on the thread that 
    that it wraps, as in a build without overflow checks.
 6. **VeriFast and its refinement checker.** This VeriFast has soundness bugs that aren't fixed. On 2026-12-07 we knew of 68 in the version that this proof
    then used (`48221f74`): at least 42 are in upstream VeriFast too, and at least 9 came with our own changes. The version used now (see "The changed
-   VeriFast") repairs some of them; the shared `remainder` needs the local additions named there. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
+   VeriFast") repairs some of them, and adds what the shared `remainder` needs. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
    it rests on searches of the source and the compiled code (MIR), and for some bugs only on reading. The ones closest to this proof:
    - **Lifetimes that VeriFast chooses itself** (from our changes). It can choose one that the called function may then end, and from that anything can be
      proved. This proof probably uses the choice, but we found no place where such a lifetime is ended.
@@ -118,7 +120,7 @@ The proof is for aarch64 with `-C target-feature=-neon`. We ran `verify.sh` on a
 
 We also planted faults, one at a time, with our previous VeriFast version (`4242e5b6`): 46 false postconditions, changed pieces of code and wrong uses of a
 contract, and 14 mistakes with mutable pointers. VeriFast refused all 60. Without `-track_ref_mut` it accepts the 14. These runs weren't repeated in full with
-the versions named in this file, and aren't included here. For the shared `remainder` we planted 8 more, with the VeriFast it now needs: a
+the versions named in this file, and aren't included here. For the shared `remainder` we planted 8 more, with an earlier build that had the same searcher rules but only the `UnsafeCell` change: a
 postcondition that always says `None`, giving back a larger part, giving back a part with another `id`, moving a part to another thread without
 `is_Sync`, returning the string from its start, using a part that belongs to another thread, leaving out an `unshare_Searcher` in `next`, and
 leaving out the `finished` check. `verify.sh` refused all 8; VeriFast refused the first 7, and the refinement checker refused the last.
@@ -129,27 +131,27 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3354 | `str`, associated types, contracts on trait methods, loops, references into enum variants |
+| `bin/rust` (specifications, trusted) | 2670 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7720 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3414 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own |
 | `src/refinement_checker` | 2234 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+| the rest of `src` | 2887 | Support for the above in the verifier, and soundness repairs |
 
 - **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the version that has had the most
   testing over the shortest one.
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless the
   result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and one code generator) are pinned
   by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
-  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from there.
-  This proof was written on the earlier commit `48221f74` there. Without the shared `remainder` it passes unchanged on this one; with it, see the
-  next paragraph.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `8905059340ad6eb2b798275f6a328bb7e84d6761` of
+  https://github.com/tonygair/verifast (branch `integration/ch22-remainder-2026-12-13`), which has the history and the tests. Nothing is downloaded
+  from there. It is `204888d5` (branch `integration/repairs-2026-12-11`, which the other challenge PRs use) plus two things that the shared
+  `remainder` needs:
+  - `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, not as `T` (branch `ucell/stage5`, commit `65932442`), so that `is_Sync` is not
+    true of a searcher that has a cell;
+  - the rules for shared searchers in `bin/rust/std/lib.rsspec`, marked `TRUSTED, approved by Tony 2026-12-12`, with the test of the searcher
+    rules brought up to date.
 
-**Not yet in the patch (local version).** The proof of the shared `remainder` needs two more changes that `verifast-26.10.patch` and
-`build-verifast.sh` don't have yet. (1) `UnsafeCell<T>` as a type of its own, not as `T` (branch `ucell/stage3`, commit
-`942df694`). (2) The rules for shared searchers in `bin/rust/std/lib.rsspec`, marked `TRUSTED (approved by Tony 2026-12-12)`. They were
-checked with a copy of that build plus these rules. The patch, its tree hash and the commit named above have to be brought up to date before this
-version can be checked from this folder alone.
+  This proof was written on the earlier commit `48221f74` there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof can
 be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
