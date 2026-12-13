@@ -88,6 +88,9 @@ This is every difference in the code, found by comparing both versions without c
   (`…__VeriFast_closure`).
 - **Outside `iter.rs`:** in `lib.rs`, `Copied::__iterator_get_unchecked` stores the reference and the value in variables. In `str/mod.rs`, `chars` stores the
   slice iterator in a variable first.
+- **Two statement splits for G338** (see "G338: closed in this build"): in `Chars::advance_by`, the result of `as_chunks` is stored in a variable
+  before `.0.iter()`; in `chars` (`str/mod.rs`), `s.as_bytes()` is stored in a variable before `.iter()`. Ghost code can then show that the slice
+  passed to `iter` is alive, which it cannot do for a temporary made inside the call.
 
 The refinement checker accepts all of these: it compares what the compiled functions do, not their text.
 
@@ -104,7 +107,7 @@ bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-un
 
 `verify.sh` stops with an error unless all of this holds, with debug assertions on and off:
 - `original/str/iter.rs` is the library's file.
-- VeriFast reports 0 errors (1487 statements verified), and that it verified each of the 16 functions.
+- VeriFast reports 0 errors (1552 statements verified), and that it verified each of the 16 functions.
 - The refinement checker finds no errors.
 - Only the three functions of `validations.rs` are assumed.
 
@@ -120,10 +123,13 @@ The proof is for aarch64 with `-C target-feature=-neon`. We ran `verify.sh` on a
 
 We also planted faults, one at a time, with our previous VeriFast version (`4242e5b6`): 46 false postconditions, changed pieces of code and wrong uses of a
 contract, and 14 mistakes with mutable pointers. VeriFast refused all 60. Without `-track_ref_mut` it accepts the 14. These runs weren't repeated in full with
-the versions named in this file, and aren't included here. For the shared `remainder` we planted 8 more, with an earlier build that had the same searcher rules but only the `UnsafeCell` change: a
+the versions named in this file, and aren't included here. For the shared `remainder` we planted 8 more: a
 postcondition that always says `None`, giving back a larger part, giving back a part with another `id`, moving a part to another thread without
 `is_Sync`, returning the string from its start, using a part that belongs to another thread, leaving out an `unshare_Searcher` in `next`, and
-leaving out the `finished` check. `verify.sh` refused all 8; VeriFast refused the first 7, and the refinement checker refused the last.
+leaving out the `finished` check. We first ran them with an earlier build that had the same searcher rules but only the `UnsafeCell` change, and
+again with the VeriFast used now (`c81e9c06`) on this version of the proof. For the second run they were planted again from our notes, so three of
+them (the fourth, seventh and eighth) may differ a little from the first. Both times `verify.sh` refused all 8: VeriFast refused 7, and the refinement
+checker the other one.
 
 ## The changed VeriFast
 Release 26.10 cannot check this file. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been reviewed by
@@ -131,9 +137,9 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2670 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
+| `bin/rust` (specifications, trusted) | 2684 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7720 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3414 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own |
+| `src/rust_frontend/vf_mir_translator` | 3437 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, `is_empty` on the temporary slice made for a length |
 | `src/refinement_checker` | 2234 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
 | the rest of `src` | 2887 | Support for the above in the verifier, and soundness repairs |
 
@@ -142,8 +148,8 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless the
   result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and one code generator) are pinned
   by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `8905059340ad6eb2b798275f6a328bb7e84d6761` of
-  https://github.com/tonygair/verifast (branch `integration/ch22-remainder-2026-12-13`), which has the history and the tests. Nothing is downloaded
+- **Where it comes from.** The patched `src` and `bin` are those of commit `c81e9c06b7ebf20735d15044615d11e972dd43b2` of
+  https://github.com/tonygair/verifast (branch `integration/ch22-g338-2026-12-13`), which has the history and the tests. Nothing is downloaded
   from there. It is `204888d5` (branch `integration/repairs-2026-12-11`, which the other challenge PRs use) plus two things that the shared
   `remainder` needs:
   - `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, not as `T` (branch `ucell/stage5`, commit `65932442`), so that `is_Sync` is not
@@ -151,10 +157,33 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
   - the rules for shared searchers in `bin/rust/std/lib.rsspec`, marked `TRUSTED, approved by Tony 2026-12-12`, with the test of the searcher
     rules brought up to date.
 
-  This proof was written on the earlier commit `48221f74` there.
+  That was commit `89050593` (branch `integration/ch22-remainder-2026-12-13`), which this proof used before. `c81e9c06` adds the G338 repair
+  (next section) on top of it. VeriFast's tests (`tests/rust`) pass on it: 1431, none failing. This proof was written on the earlier commit
+  `48221f74` there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof can
 be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
+
+### G338: closed in this build
+G338 is a soundness hole that we found in our VeriFast and in upstream VeriFast: the contracts of `[T]::is_empty`, `[T]::iter`, `str::is_empty` and
+`str::as_bytes` asked for nothing, so VeriFast accepted calling them on a reference to freed memory, which is undefined behaviour in Rust. In this
+build they ask for evidence that the slice or string is alive, and a reproducer that VeriFast used to accept is now refused. Ch22 calls three of
+them; it now shows that the memory is alive at each call with ghost steps (proved lemmas, no new `assume`), and with the two statement splits
+listed under "How the verified version differs".
+
+The repair adds these trusted items. Each is marked in the source and was approved by Tony 2026-12-13:
+- **Stricter contracts** for `[T]::is_empty`, `[T]::iter`, `str::is_empty` and `str::as_bytes`: the caller must show that it can read the slice or
+  string, and gets that permission back. (`[T]::is_empty` and `[T]::iter` take it in the form of the next item.) Approved by Tony 2026-12-13.
+- **The count of `as_chunks`:** its result has `self.len() / N` chunks, as the standard library documents. `Chars::advance_by` needs it to show
+  that the chunks are alive. Approved by Tony 2026-12-13.
+- **`slice_alive`** (for `[T]::is_empty` and `[T]::iter`): the evidence is either permission to read the elements, or the slice's share at a
+  lifetime together with a part of that lifetime's token, which is what any safe function given a `&[T]` holds. Approved by Tony 2026-12-13.
+- **`create_slice_ref_for_len` gives the pointer:** the temporary slice that VeriFast makes to take a length now has the same address as the
+  original, not only the same length. It gives no permission by itself. Approved by Tony 2026-12-13.
+- **A change to the translator:** `is_empty` called on that temporary slice is read as "its length is 0", as `len` already is. This relies on the
+  MIR exporter's check that such a temporary is used only for its length. Approved by Tony 2026-12-13.
+
+These items weren't in the measured list of rules in the next section.
 
 ## The library rules that the proof needs
 VeriFast takes these as true without a proof. The list has every rule that the proof needs and that stock VeriFast lacks or has with another text: 38.
