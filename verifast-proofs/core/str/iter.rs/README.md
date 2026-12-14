@@ -264,6 +264,24 @@ The repair adds these trusted items. Each is marked in the source and was approv
 
 These items weren't in the measured list of rules in the next section.
 
+## Rules that VeriFast itself marks as unchecked
+This proof uses five rules whose soundness VeriFast's own library marks as open. The mark means that nobody has checked the rule, not that it is wrong.
+
+| Rule | The mark | Where it is used |
+|---|---|---|
+| `reborrow_slice_ref`, in `bin/rust/aliasing.rsspec` | `//@ req true; // TODO` | 4 functions: `chars`, `Chars::advance_by`, `Chars::as_str`, `SplitAsciiWhitespace::remainder` |
+| `reborrow_str_ref`, same file | `//@ req true; // TODO` | 18 functions: `chars`, `split_internal`, `matches_internal`; `Chars::as_str`; `get_end`, `next`, `next_inclusive`, `next_back`, `next_back_inclusive` and `remainder` of `SplitInternal`; `next` and `next_back` of `MatchesInternal`; the closures of `next` and `next_back` of `MatchIndicesInternal` and `MatchesInternal`; our two wrappers of `haystack` |
+| `frac_borrow_split`, in `bin/rust/rust_belt/lifetime_logic.rsspec` | `// Not in RustBelt; TODO: check soundness!` | our lemma `bytes_window`, which gives the share of a part of a string |
+| `open_frac_borrow_for_init_ref_lemma` and `close_frac_borrow_for_init_ref_lemma`, same file | `// Lemmas for proving init_ref_S proof obligations. Not in RustBelt; TODO: check soundness!` | our lemmas `init_ref_Chars` and `init_ref_SplitAsciiWhitespace`, for shared references to these two types |
+
+- **The two reborrow rules** don't appear in the proof by name: VeriFast inserts a call where the code takes a new shared reference to a slice or `str`
+  from an existing one. We found the functions in VeriFast's log of the whole-file run. The rules say that the new reference equals the old one, and that
+  this doesn't panic. They ask for nothing, so VeriFast doesn't check here that the memory is still there. They give no permission to read it. So we rely
+  on the old reference being valid, and for that on the compiler's borrow checker. That is an argument, not a machine-checked proof.
+- **The other three** are called in the proof. `frac_borrow_split` says that who shares two things for a lifetime shares each of them. The pair opens a
+  share for a moment, to set up a new reference to the shared value, and then shares both. We rely on these rules being true as stated. We have no
+  machine-checked proof of them.
+
 ## The library rules that the proof needs
 VeriFast takes these as true without a proof. The list has every rule that the proof needs and that stock VeriFast lacks or has with another text: 38.
 It was measured on an earlier version of this proof and of VeriFast, by taking all such rules out and putting back only what the proof asks for. The
