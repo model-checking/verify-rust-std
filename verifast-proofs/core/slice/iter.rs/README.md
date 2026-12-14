@@ -132,7 +132,7 @@ Together that is 12210 added and 999 removed lines, in 45 files.
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `3c140df6ce6f74eda54ed4bc79297e8741b8ad6f` of
+- **Where it comes from.** The patched `src` and `bin` are those of commit `39bb7fca42590ace7ff6d5d9760a87fda6e54eb4` of
   https://github.com/tonygair/verifast (branch `ch18-minimal`). The tests there are still mostly those of the full patch, so the ones for the
   features that are left out fail.
 
