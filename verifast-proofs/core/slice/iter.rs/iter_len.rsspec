@@ -1,4 +1,4 @@
-// Approved by Tony on 7 December, 23:30, for Challenge 18's proof only (the text at ObVault 2c7f2507). `self.len()` in a method with `&mut self` of an ExactSizeIterator S. Rust takes the `len` of the type `&mut S`
+// For Challenge 18's proof only. `self.len()` in a method with `&mut self` of an ExactSizeIterator S. Rust takes the `len` of the type `&mut S`
 // for it, whose body in core is `(**self).len()`. The types that use it here have the default `len`, whose body in core is
 //     let (lower, upper) = self.size_hint();
 //     assert_eq!(upper, Some(lower));
@@ -7,7 +7,7 @@
 // - `<S>.exact_len(it, n)`: n is that number;
 // - `<S>.len_limits(it)`: the slice's length is in the range of usize. `size_hint` reads it. (For zero-sized elements nothing else in the proof says so.)
 // TRUSTED: that this is what `size_hint` of S does. VeriFast doesn't check that: with a wrong `exact_len` or `len_limits` one could prove something false.
-// bodies/len proves it for copies of the bodies, and bodies.bb compares those copies and the two definitions with verified/ and upstream.
+// A separate proof, which isn't part of this folder, shows it for copies of the bodies.
 
 /*@
 

@@ -1,5 +1,5 @@
-// The contract of a core function that split/verified/lib.rs proves for upstream's body, word for word (check.bb compares them).
-// Passed with `-extern_spec std=proved_split.rsspec`. Not trusted text of its own.
+// The contract of a core function that a separate proof, which isn't part of this folder, proves for upstream's body.
+// Passed with `-extern_spec std=proved_split.rsspec`. In this folder it is an ASSUMPTION: nothing here checks it.
 mod slice {
 
     impl<T> [T] {

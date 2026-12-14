@@ -108,27 +108,33 @@ like `verify.sh` above, makes wrong variants of `verified/` by one small edit ea
 Every case runs with debug assertions on and off. With `JOBS=4` the 58 cases take about a minute. The script is not called from
 `check-verifast-proofs-negative.sh`, which uses the released VeriFast; the workflow above runs it.
 
-Earlier we also planted faults and wrote client programs. Those for the other 65 functions ran on an earlier build (`204888d5`); the 9 faults planted in
-the four `ArrayWindows` functions, and the 7 planted in `ChunksExactMut::__iterator_get_unchecked` (with a client that meets its contract from a
-`ChunksExactMut` it owns), were refused on this build. Those faults and the client programs are not included; the variants above are new, written
-against this build, and the script runs them all.
+Earlier we also planted other faults and wrote client programs. Those ran on earlier builds of our VeriFast, not on this one, and are not included. The variants above
+are new, and the script runs them all on this build.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
-reviewed by VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073. **Whoever accepts this proof also relies on the patch.**
+reviewed by VeriFast's maintainers; we offered the changes to them, in a larger form, in verifast/verifast#1073. **Whoever accepts this proof also relies
+on the patch.**
+
+This patch is a cut-down version of our full one, so that there is less to review. It holds what this proof needs: the features that the proof uses, and the
+soundness repairs that could matter for it. Features that the proof doesn't use, and repairs for those, are left out. So it isn't meant as a general
+VeriFast: for another proof, use the full patch or a released VeriFast.
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2719 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7913 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3455 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
-| `src/refinement_checker` | 2234 | Compares more than 26.10 does |
-| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+| `bin/rust` (specifications, trusted) | 722 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 5433 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 2381 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `src/refinement_checker` | 1380 | Compares more than 26.10 does |
+| the rest of `src` | 2294 | Support for the above in the verifier, and soundness repairs |
+
+Together that is 12210 added and 999 removed lines, in 45 files.
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `03cb6de2fd93f1e41bf2274c3f71622e58992891` of
-  https://github.com/tonygair/verifast (branch `integration/combined-2026-12-11b`), which has the history and the tests.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `3c140df6ce6f74eda54ed4bc79297e8741b8ad6f` of
+  https://github.com/tonygair/verifast (branch `ch18-minimal`). The tests there are still mostly those of the full patch, so the ones for the
+  features that are left out fail.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
