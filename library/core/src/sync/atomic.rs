@@ -5510,10 +5510,7 @@ mod verify {
     }
 
     compare_exchange_op_mod!(check_atomic_compare_exchange, atomic_compare_exchange);
-    compare_exchange_op_mod!(
-        check_atomic_compare_exchange_weak,
-        atomic_compare_exchange_weak
-    );
+    compare_exchange_op_mod!(check_atomic_compare_exchange_weak, atomic_compare_exchange_weak);
 
     // Part 2 (optional): safe atomic abstractions and ordering contracts.
     // Check the frame of each public method carrying a modifies(self) contract.
@@ -5650,10 +5647,7 @@ mod verify {
                     let storage = <$atomic>::new($gen);
                     let _ =
                         storage.compare_exchange_weak($gen, $gen, any_ordering(), any_load_order());
-                    kani::cover(
-                        true,
-                        "safe atomic weak compare-exchange: reached after call",
-                    );
+                    kani::cover(true, "safe atomic weak compare-exchange: reached after call");
                 }
             }
         };
@@ -5691,18 +5685,8 @@ mod verify {
                     if should_update { Some(new) } else { None }
                 });
                 assert!(calls > 0);
-                assert_eq!(
-                    result,
-                    if should_update {
-                        Ok(initial)
-                    } else {
-                        Err(initial)
-                    }
-                );
-                assert_eq!(
-                    storage.load(Relaxed),
-                    if should_update { new } else { initial }
-                );
+                assert_eq!(result, if should_update { Ok(initial) } else { Err(initial) });
+                assert_eq!(storage.load(Relaxed), if should_update { new } else { initial });
                 kani::cover(result.is_ok(), "safe atomic update: Some branch completed");
                 kani::cover(result.is_err(), "safe atomic update: None branch completed");
                 kani::cover(true, "safe atomic update: reached after call");
@@ -5823,18 +5807,10 @@ mod verify {
             compare_exchange_weak,
             AcqRel
         );
-        safe_update_panics_harness!(
-            fetch_update_panics_on_release,
-            fetch_update,
-            Release,
-            |_| None
-        );
-        safe_update_panics_harness!(
-            fetch_update_panics_on_acqrel,
-            fetch_update,
-            AcqRel,
-            |_| None
-        );
+        safe_update_panics_harness!(fetch_update_panics_on_release, fetch_update, Release, |_| {
+            None
+        });
+        safe_update_panics_harness!(fetch_update_panics_on_acqrel, fetch_update, AcqRel, |_| None);
         safe_update_panics_harness!(try_update_panics_on_release, try_update, Release, |_| None);
         safe_update_panics_harness!(try_update_panics_on_acqrel, try_update, AcqRel, |_| None);
         safe_update_panics_harness!(update_panics_on_release, update, Release, |x| x);

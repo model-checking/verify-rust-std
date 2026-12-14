@@ -5177,11 +5177,7 @@ mod verify {
         ($wrapper:ident, $intrinsic:ident) => {
             #[allow(dead_code)]
             #[cfg_attr(kani, kani::modifies(dst))]
-            #[requires(
-                ORD_FAIL == AtomicOrdering::Relaxed
-                    || ORD_FAIL == AtomicOrdering::Acquire
-                    || ORD_FAIL == AtomicOrdering::SeqCst
-            )]
+            #[requires(ORD_FAIL != AtomicOrdering::Release && ORD_FAIL != AtomicOrdering::AcqRel)]
             #[requires(ub_checks::can_dereference(dst.cast_const()))]
             #[requires(ub_checks::can_write(dst))]
             unsafe fn $wrapper<
@@ -5426,16 +5422,8 @@ mod verify {
     }
     atomic_extremum_orders!(check_atomic_max, atomic_max_wrapper, atomic_signed_types);
     atomic_extremum_orders!(check_atomic_min, atomic_min_wrapper, atomic_signed_types);
-    atomic_extremum_orders!(
-        check_atomic_umax,
-        atomic_umax_wrapper,
-        atomic_unsigned_types
-    );
-    atomic_extremum_orders!(
-        check_atomic_umin,
-        atomic_umin_wrapper,
-        atomic_unsigned_types
-    );
+    atomic_extremum_orders!(check_atomic_umax, atomic_umax_wrapper, atomic_unsigned_types);
+    atomic_extremum_orders!(check_atomic_umin, atomic_umin_wrapper, atomic_unsigned_types);
 
     // Compare exchange uses all integer/pointer T types for every legal
     // success/failure ordering pair. Failure orderings are exactly the three
@@ -5464,10 +5452,7 @@ mod verify {
                         $wrapper::<*mut u8, { $succ }, { $fail }>(&raw mut dst, old, new)
                     };
                 }
-                kani::cover(
-                    true,
-                    "atomic intrinsic compare-exchange: reached after call",
-                );
+                kani::cover(true, "atomic intrinsic compare-exchange: reached after call");
             }
         };
     }
