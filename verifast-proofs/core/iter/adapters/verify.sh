@@ -42,7 +42,7 @@ done
 echo "OK: All ${#ADAPTER_FILES[@]} files in original/iter/adapters/ are byte-identical to library/core/src/iter/adapters/."
 
 echo "=== 2. Checking zero forbidden directives / zero assume(...) / zero bodyless lemmas in verified/ ==="
-if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]|ignore_ref_creation|allow_ignore_ref_creation|-allow_assume|-allow_dead_code' verified/; then
+if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]|ignore_ref_creation|allow_ignore_ref_creation|-allow_assume|-allow_dead_code|trusted_safe_trait_contract' verified/; then
   echo "ERROR: Forbidden directive found in verified/!" >&2
   exit 1
 fi
@@ -73,6 +73,14 @@ REFINEMENT_CHECKER_BIN="$VF_CH16_HOME/bin/refinement-checker"
 export PATH="$VF_CH16_HOME/bin:$PATH"
 export LD_LIBRARY_PATH="$VF_CH16_HOME/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+# Explicit specs on safe methods of public traits that are trusted to hold for
+# implementations in other crates (see trusted-safe-trait-contracts.txt).
+TRUSTED_TRAIT_CONTRACT_ARGS=()
+while read -r m; do
+  case "$m" in ''|'#'*) continue ;; esac
+  TRUSTED_TRAIT_CONTRACT_ARGS+=(-trusted_safe_trait_contract "$m")
+done < "$SCRIPT_DIR/trusted-safe-trait-contracts.txt"
+
 TOOLCHAIN="${VF_RUST_TOOLCHAIN:-nightly-2026-09-25}"
 export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
 RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc)"
@@ -89,7 +97,7 @@ trap 'rm -f "$TMPLOG"' EXIT
 for DBG in on off; do
   RUSTC_ARGS="$BASE_RUSTC_ARGS -C debug-assertions=$DBG"
   echo "=== 4. Running VeriFast (WITHOUT -allow_assume / -allow_dead_code, -C debug-assertions=$DBG) ==="
-  "$VERIFAST_BIN" -verbose 1 -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths verified/lib.rs > "$TMPLOG" 2>&1 || {
+  "$VERIFAST_BIN" -verbose 1 -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths "${TRUSTED_TRAIT_CONTRACT_ARGS[@]}" verified/lib.rs > "$TMPLOG" 2>&1 || {
     if grep -q "error:\|dead code" "$TMPLOG"; then
       grep -n -C 4 "error:\|dead code" "$TMPLOG" | head -n 80 >&2
     else

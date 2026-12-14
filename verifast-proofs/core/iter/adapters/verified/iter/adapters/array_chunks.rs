@@ -252,7 +252,7 @@ where
             // SAFETY: `unwrap_err` always succeeds because x % N < N for all x.
             remainder = unsafe {
                 self.iter
-                    .by_ref()
+                    .by_ref/*@::<I, 'rem>@*/()
                     .rev/*@::<&'rem mut I>@*/()
                     .take/*@::<iter::Rev<&'rem mut I>>@*/(rem)
                     .next_chunk()

@@ -1024,12 +1024,12 @@ pub mod iter {
             self.next()
         }
 
-        fn by_ref(&mut self) -> &mut Self
+        fn by_ref<'a>(&'a mut self) -> &'a mut Self
         where
             Self: Sized,
-        //@ req true;
-        //@ ens result == self;
-        //@ on_unwind_ens false;
+        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <&'a mut Self>.own(t, self);
+        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <&'a mut Self>.own(t, result);
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
         {
             self
         }

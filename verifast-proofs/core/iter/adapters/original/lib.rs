@@ -399,7 +399,7 @@ pub mod iter {
             self.next()
         }
 
-        fn by_ref(&mut self) -> &mut Self
+        fn by_ref<'a>(&'a mut self) -> &'a mut Self
         where
             Self: Sized,
         {
