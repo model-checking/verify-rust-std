@@ -121,8 +121,8 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit `289a36c97d813ced8fa62a00473ab4784bac3c9c` of
-  https://github.com/tonygair/verifast (branch `fix/drop-contract-unwind`), which has the history and the tests. Its last two changes make VeriFast
-  use the contract of a guard's own `drop` after a panic too. The second run needs that for `insert_tail`.
+  https://github.com/tonygair/verifast (branch `fix/drop-contract-unwind`), which has the history and the tests. Its last three changes are for the
+  second run: loops that have something to drop after a panic, the contract of a guard's own `drop` after a panic, and drops that can panic.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
