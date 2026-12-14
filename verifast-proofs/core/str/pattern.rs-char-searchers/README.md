@@ -14,11 +14,11 @@ build it and check everything, on Linux (x86_64) or macOS (arm64), in this folde
 bash build-verifast.sh ~/vf-ch20 && PATH=~/vf-ch20/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2395 statements verified, no refinement errors. `.github/workflows/verifast-challenge-20.yml` runs
+Expected: 0 errors, 2401 statements verified, no refinement errors. `.github/workflows/verifast-challenge-20.yml` runs
 the same two scripts. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
-assertions on. With `-C debug-assertions=off` added, both tools pass as well (2391 statements); CI does not run that.
+assertions on. With `-C debug-assertions=off` added, both tools pass as well (2397 statements); CI does not run that.
 
 ## What is proved
 
@@ -65,9 +65,15 @@ these changes.
   used for `&&str`, whose searcher is of another kind. Proved are the inner `MultiCharEqPattern::into_searcher` and, for each
   wrapper, a lemma (`CharArraySearcher_create` and so on) that wrapping a searcher that satisfies `C` gives one
   that satisfies `C`. That the macro's one line does just this is by reading.
-- **The four `MultiCharEq::matches` bodies** (closure, `[char; N]`, `&[char; N]`, `&[char]`). They have no
+- **Three of the four `MultiCharEq::matches` bodies** (`[char; N]`, `&[char; N]`, `&[char]`). They have no
   contract of their own and are skipped. The searchers rely on the contract of the trait method, which says only
-  that the pattern stays valid. The bodies are safe code: `(*self)(c)` and `self.contains(&c)`.
+  that the pattern stays valid. The bodies are safe code: `self.contains(&c)`. VeriFast has no specification of
+  `<[char]>::contains`, and for these `Self` types it cannot generate the contract that an explicit contract on a
+  safe function has to follow from (an `&mut [char; N]` crashes the generator; for the two reference types it states
+  the ownership of the pointee in another form than the trait's contract). The fourth body, the closure's `(*self)(c)`,
+  is proved: its contract is the trait's. `FnMut::call_mut` may change the closure's state (the new owned value
+  `v1` is any one) and its panics are ignored here (`-ignore_unwind_paths`). It uses `close_tuple_1_own`, a lemma of
+  VeriFast's library without a proof, like `close_tuple_2_own` below.
 - What happens while unwinding after a panic (`-ignore_unwind_paths`).
 - Termination, and the absence of panics.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
@@ -145,7 +151,7 @@ differs from `library/`.
 - `-skip_specless_fns`: functions without a contract are not verified. VeriFast lists the skipped methods of
   unsafe traits, and `verify.sh` fails if one of the six searchers is among them, except the hand-written `Debug::fmt`
   of `CharPredicateSearcher`, which this version lists and which is not part of the challenge. It also fails unless
-  exactly 2395 statements are verified, because other functions that lose their contract are skipped without a message.
+  exactly 2401 statements are verified, because other functions that lose their contract are skipped without a message.
 - `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
   compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.
 - `-allow_assume`: allows the `assume(false)` above.

@@ -1621,7 +1621,12 @@ where
     F: FnMut(char) -> bool,
 {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
+    fn matches(&mut self, c: char) -> bool
+    // The closure may change its own state (`v1` is any owned value) and may panic.
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <F>.own(t, v0) &*& char_own(t, c);
+    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
+    {
+        //@ close_tuple_1_own::<char>(t, std_tuple_1_::<char> { 0: c });
         (*self)(c)
     }
 }
