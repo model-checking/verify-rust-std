@@ -15,21 +15,21 @@ This document provides a 1-to-1 audit of every tool patch, external specificatio
 
 ## 2. 1-to-1 Audit of `02-refinement-checker.patch` (382 diff lines, 0 custom inliners)
 
-Stock VeriFast `26.10` `refinement-checker` cannot run even on `original/lib.rs` against `original/lib.rs` (byte-identical files) because `core::slice::iter` uses `&raw mut` inside `macro_rules! iterator!` (hitting `RawPtr: not yet supported`, upstream `verifast/verifast#1040` / PR `#1062`), const generic `ArrayWindows<'a, T, const N: usize>` (hitting `Clause kind not supported` and `MirConst::Ty(N)`, upstream PR `#1076`), and associated-type `<Self as Iterator>::Item` (hitting `TODO: Alias`).
+Stock VeriFast `26.10` `refinement-checker` cannot run even on `original/lib.rs` against `original/lib.rs` (byte-identical files) because `core::slice::iter` uses `&raw mut` inside `macro_rules! iterator!` (hitting `RawPtr: not yet supported`, upstream `verifast/verifast#1040` / PR `#1062`), const generic `ArrayWindows<'a, T, const N: usize>` (hitting `Clause kind not supported` and `MirConst::Ty(N)`, upstream PRs `#1076` and `#1048`), and associated-type `<Self as Iterator>::Item` (hitting `TODO: Alias`).
 
 Every single hunk in `02-refinement-checker.patch` is listed below:
 
 | File | Hunk / Change | Lines | Upstream Status / Soundness Justification |
 |---|---|---|---|
 | `src/refinement_checker/refinement_checker.ml` | `Alias` type variant + `decode_ty` | +3/-1 | Pure structural decoder replacing `failwith "TODO: Alias"` for `<Self as Iterator>::Item`. Compares `kind`, `def_id`, and decoded `args` for exact equality. |
-| `src/refinement_checker/refinement_checker.ml` | `TyConstTerm` + `eval_mir_const (Ty _)` | +5/-1 | Upstream PR `verifast/verifast#1076`. Decodes const generic operands (`N` in `ArrayWindows<'a, T, const N: usize>`) through `genv` so both bodies must use the identical const generic parameter. |
+| `src/refinement_checker/refinement_checker.ml` | `TyConstTerm` + `eval_mir_const (Ty _)` | +5/-1 | The same approach as upstream PR `verifast/verifast#1048` (not the same lines). Decodes const generic operands (`N` in `ArrayWindows<'a, T, const N: usize>`) through `genv` so both bodies must use the identical const generic parameter. |
 | `src/refinement_checker/refinement_checker.ml` | `Tuple` structural equality in `values_equal` | +2/-0 | Upstream PR `verifast/verifast#1083`. Compares tuple terms element-wise via `values_equal` so symbolically equal elements compare equal inside tuples. |
 | `src/refinement_checker/refinement_checker.ml` | `RawPtr _` pattern match in `check_aggregate_kind_refines_aggregate_kind` | +1/-1 | Schema update matching `AggregateKind::rawPtr @6: Ty` in `vf_mir.capnp` (still rejects unsupported raw-ptr aggregates). |
-| `src/refinement_checker/refinement_checker.ml` | `collect_generics` for `DefKind.Closure` | +15/-4 | Upstream bugfix: closure MIR bodies inherit their enclosing function's `impl_block_generics` and `hir_generics`. Without this, `refinement-checker` crashes on any generic function containing a closure (`No such type parameter`). Strengthens checking by verifying the closure's MIR body (verified by mutant `R05_closure_body_tamper`). |
+| `src/refinement_checker/refinement_checker.ml` | `collect_generics` for `DefKind.Closure` | +15/-4 | Same change as upstream PR `verifast/verifast#1083`: closure MIR bodies inherit their enclosing function's `impl_block_generics` and `hir_generics`. Without this, `refinement-checker` crashes on any generic function containing a closure (`No such type parameter`). Strengthens checking by verifying the closure's MIR body (verified by mutant `R05_closure_body_tamper`). |
 | `src/refinement_checker/refinement_checker.ml` | Bind `"Self"` in `root_genv0`/`root_genv1` | +1/-1 | Required for verifying default trait methods (`ExactSizeIterator::len`) whose signature mentions `Self`. |
-| `src/refinement_checker/refinement_checker.ml` | Ignored-clause count equality (`ConstArgHasType`) | +1/-1 | Upstream PR `verifast/verifast#1076`. Unexported `ConstArgHasType` clauses appear as `Ignored` in both crates; requires exact count equality (verified by `R03_macro_trait_impl_tamper`). |
+| `src/refinement_checker/refinement_checker.ml` | Ignored-clause count equality (`ConstArgHasType`) | +1/-1 | Same change as upstream PR `verifast/verifast#1048`. Unexported `ConstArgHasType` clauses appear as `Ignored` in both crates; requires exact count equality (verified by `R03_macro_trait_impl_tamper`). |
 | `src/refinement_checker/refinement_checker.ml` | `RawPtr` rvalue checking (`&raw const`/`&raw mut`) | +9/-1 | Upstream Issue `#1040` / PR `#1062` (which explicitly cites `core::slice::iter`'s `if_zst!`). Checks mutability equality and `check_place_refines_place` identically to `Rvalue::Ref`. |
-| `src/refinement_checker/stringifier.ml` | `AddUnchecked..ShrUnchecked` | +5/-0 | Diagnostic stringifier for unchecked binary operators added to `vf_mir.capnp`. |
+| `src/refinement_checker/stringifier.ml` | `AddUnchecked..ShrUnchecked` | +5/-0 | Same change as upstream PR `verifast/verifast#1063`. Diagnostic stringifier for unchecked binary operators added to `vf_mir.capnp`. |
 | `src/refinement_checker/main.ml` | `try_skip_macro_rules` + `check_trait_impls_and_adts` | +197/-7 | Rust `macro_rules!` does not substitute `$name` inside `//@` ghost comments, so `verified/slice/iter/macros.rs` splits private crate-local `iterator!` (2 arms) and `forward_iterator!` (4 arms). Skips raw source comparison strictly for private crate-local `macro_rules!` definitions (rejects `#[macro_export]`, verified by `R04_macro_export_rejected`), and hardens checking via `check_trait_impls_and_adts ()`, which verifies exact equality of the non-closure MIR body set, alpha-equivalent equality of every `trait_impl` (trait, self type, unsafety, negativity, generics, generic args, clauses, items; verified by `R03`), and alpha-equivalent equality of every `adt_def` (variants, fields, visibilities, `repr(C)`, `Drop`, variances, clauses). All expanded MIR bodies are checked by `check_bodies ()` (verified by `R01`, `R02`). |
 
 ---
@@ -38,7 +38,7 @@ Every single hunk in `02-refinement-checker.patch` is listed below:
 
 All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f16877cfcb`) and are grouped into 4 upstream-PR-ready components:
 
-### 3.1 Const Generics and `[T; N]` Arrays (Upstream PRs `#1048`, `#1057`, `#1074`, `#1076`)
+### 3.1 Const Generics and `[T; N]` Arrays (Upstream PRs `#1048`, `#1074`, `#1076`)
 - `src/verifast1.ml`: `sizeof([T; N]) == N * sizeof(T)` and `alignof([T; N]) == alignof(T)` axioms for `array_typeid(t, n)`; generic predicate constructor type-parameter instantiation on index parameters (`ts0`).
 - `src/verifast.ml`: Predicate constructor type-argument inference (`infer_predctor_lifetime_targs`) and scoped `TypeWithTypeidDecl` statement support (`let_lft 'k = k;`).
 - `src/rust_frontend/vf_mir_translator/vf_mir_translator.ml`: Const generic parameter `[T; N]` translation (`int_of_const(typeid(N))`), `const_param_value_types` range assumptions (`0 <= N <= usize::MAX`), treating const params as `Sized` so array lemmas apply, `<[T; N]>.own`/`.share`/`.full_borrow_content` delegation to `Array_*`, `Const` matching in `match_gen_args` and `subst_const`.
@@ -69,6 +69,8 @@ All changes target pinned VeriFast `26.10` (`f76012fb518703b1d98e243ac4f487f1687
 ---
 
 ### 3.5 `03-slice-metadata-bounds.patch` (19 diff lines): Range of the Length of a Real Slice Pointer
+Upstream PR `verifast/verifast#1107` makes the same change to `src/verifast1.ml`, line for line.
+
 - `src/verifast1.ml`, `assume_bounds`: VeriFast already assumes `min <= v <= max` for every non-ghost value `v` of an integer type (parameters, call results, values loaded from memory) and `pointer_within_limits(v)` for every non-ghost pointer. The patch adds, for a non-ghost value `v` of type `*[T]`, `&[T]`, `*str` or `&str`, `0 <= ptr_len(v) <= usize::MAX`: such a value is a real fat pointer and its length metadata is a `usize`. Ghost values (lemma parameters, `let` in ghost code) get no such assumption, so a ghost-made slice pointer with an out-of-range length stays possible and cannot be used to derive the facts for a real one.
 - Needed because the translator turns `slice.len()` into the ghost term `ptr_len(slice)` without range facts, so `slice.len() - rem` in the four exact-chunk constructors could not be proved free of overflow. Before this patch the proof took the range (and more) from a trusted lemma on `<[T]>.share`, which was inconsistent (Section 6, caveat 6).
 
