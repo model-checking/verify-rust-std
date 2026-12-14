@@ -45,6 +45,15 @@ Every call in the standard library meets these contracts. Other callers might no
    (`share_Freeze_begin`, `share_Freeze_end`, `init_ref_frozen`), which VeriFast takes as true. `swap_if_less` and `insert_tail`, and so their
    callers, rest on these.
 2. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
+3. **Two rules of VeriFast's library that are marked as unchecked**, both already in release 26.10 and unchanged by the patch.
+   - `frac_borrow_sep` in `bin/rust/rust_belt/lifetime_logic.rsspec`. The proof calls it by name, once, in the lemma `frozen_seg_ref`, to
+     join the borrow for the first element of a frozen slice with the one for the rest. The comment above it reads: "Not in RustBelt; TODO: check soundness!". We rely on the
+     rule being true as VeriFast states it. The mark says that nobody has checked it, and we have not either. That is not a claim that it is wrong.
+   - `reborrow_slice_ref` in `bin/rust/aliasing.rsspec`. It does not appear in the proof by name: VeriFast inserts a call wherever the code takes a new
+     shared reference to a slice from an existing shared reference. `small_sort_general_with_scratch`, `sort8_stable` and `bidirectional_merge` use it.
+     It says that the new reference equals the old one, and that this does not panic. It asks for nothing (`req true; // TODO`), so VeriFast
+     does not check here that the memory is still there. It gives no permission to read it. So we rely on the old reference being valid, which nothing here checks.
+     The mark says that nobody has checked the rule, and we have not either. That is not a claim that it is wrong.
 
 There is no `assume` and no assumed function body in `verified/`; the one `assume` is the library's own call of `intrinsics::assume`.
 
