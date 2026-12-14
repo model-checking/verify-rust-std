@@ -1,0 +1,197 @@
+//! Collection types.
+
+// Note: This module is also included in the alloctests crate using #[path] to
+// run the tests. See the comment there for an explanation why this is the case.
+
+#![stable(feature = "rust1", since = "1.0.0")]
+
+#[cfg(not(no_global_oom_handling))]
+pub mod vec_deque;
+
+#[cfg(not(test))]
+use core::fmt::Display;
+
+#[cfg(not(no_global_oom_handling))]
+#[stable(feature = "rust1", since = "1.0.0")]
+#[doc(no_inline)]
+#[cfg(not(test))]
+pub use vec_deque::VecDeque;
+
+#[cfg(not(test))]
+use crate::alloc::{Layout, LayoutError};
+
+/// The error type for `try_reserve` methods.
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[stable(feature = "try_reserve", since = "1.57.0")]
+#[cfg(not(test))]
+pub struct TryReserveError {
+    kind: TryReserveErrorKind,
+}
+
+/*@
+pred <TryReserveError>.own(t, e) = <TryReserveErrorKind>.own(t, e.kind);
+lem TryReserveError_drop()
+    req TryReserveError_own(?t, ?e);
+    ens <TryReserveErrorKind>.own(t, e.kind);
+{
+    open TryReserveError_own(t, e);
+}
+lem TryReserveError_send(t1: thread_id_t)
+    req TryReserveError_own(?t0, ?e);
+    ens TryReserveError_own(t1, e);
+{
+    open TryReserveError_own(t0, e);
+    open <TryReserveErrorKind>.own(t0, e.kind);
+    match e.kind {
+        TryReserveErrorKind::CapacityOverflow => {}
+        TryReserveErrorKind::AllocError(layout, unit) => {
+            leak <std::alloc::Layout>.own(t0, layout);
+            std::alloc::close_Layout_own(t1, layout);
+            tuple_0_eq(unit);
+            open_tuple_0_own(t0);
+            close_tuple_0_own(t1);
+        }
+    }
+    close <TryReserveErrorKind>.own(t1, e.kind);
+    close TryReserveError_own(t1, e);
+}
+@*/
+
+
+#[cfg(test)]
+pub use realalloc::collections::TryReserveError;
+
+#[cfg(not(test))]
+impl TryReserveError {
+    /// Details about the allocation that caused the error
+    #[inline]
+    #[must_use]
+    #[unstable(
+        feature = "try_reserve_kind",
+        reason = "Uncertain how much info should be exposed",
+        issue = "48043"
+    )]
+    #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    pub const fn kind(&self) -> TryReserveErrorKind
+    /*@
+    req thread_token(currentThread) &*& exists(?snapshot) &*& if snapshot {
+        [?f](*self |-> ?e) &*& <TryReserveError>.own(currentThread, e) &*&
+        ens [f](*self |-> e) &*& <TryReserveError>.own(currentThread, e) &*& thread_token(currentThread) &*& <TryReserveErrorKind>.own(currentThread, result) on_unwind_ens false
+    } else {
+        [?q]lifetime_token(?k) &*& [_]TryReserveError_share(k, currentThread, self) &*& ens [q]lifetime_token(k) &*& thread_token(currentThread) &*& <TryReserveErrorKind>.own(currentThread, result) on_unwind_ens false
+    };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+    /*@ safety_proof { close exists(false); call(); } @*/
+    //@ assume_correct
+    {
+        self.kind.clone()
+    }
+}
+
+/// Details of the allocation that caused a `TryReserveError`
+#[derive(PartialEq, Eq, Debug)]
+#[unstable(
+    feature = "try_reserve_kind",
+    reason = "Uncertain how much info should be exposed",
+    issue = "48043"
+)]
+#[cfg(not(test))]
+pub enum TryReserveErrorKind {
+    /// Error due to the computed capacity exceeding the collection's maximum
+    /// (usually `isize::MAX` bytes).
+    CapacityOverflow,
+
+    /// The memory allocator returned an error
+    AllocError {
+        /// The layout of allocation request that failed
+        layout: Layout,
+
+        #[doc(hidden)]
+        #[unstable(
+            feature = "container_error_extra",
+            issue = "none",
+            reason = "\
+            Enable exposing the allocator’s custom error value \
+            if an associated type is added in the future: \
+            https://github.com/rust-lang/wg-allocators/issues/23"
+        )]
+        non_exhaustive: (),
+    },
+}
+
+#[unstable(
+    feature = "try_reserve_kind",
+    reason = "Uncertain how much info should be exposed",
+    issue = "48043"
+)]
+#[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+#[cfg(not(test))]
+const impl Clone for TryReserveErrorKind {
+    fn clone(&self) -> Self {
+        match self {
+            TryReserveErrorKind::CapacityOverflow => TryReserveErrorKind::CapacityOverflow,
+            TryReserveErrorKind::AllocError { layout, non_exhaustive: () } => {
+                TryReserveErrorKind::AllocError { layout: *layout, non_exhaustive: () }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub use realalloc::collections::TryReserveErrorKind;
+
+#[unstable(
+    feature = "try_reserve_kind",
+    reason = "Uncertain how much info should be exposed",
+    issue = "48043"
+)]
+#[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg(not(test))]
+const impl From<TryReserveErrorKind> for TryReserveError {
+    #[inline]
+    fn from(kind: TryReserveErrorKind) -> Self
+    //@ req thread_token(?t) &*& t == currentThread &*& <TryReserveErrorKind>.own(t, kind);
+    //@ ens thread_token(t) &*& <TryReserveError>.own(t, result) &*& result.kind == kind;
+    //@ on_unwind_ens false;
+    {
+        //@ close <TryReserveError>.own(t, TryReserveError { kind });
+        Self { kind }
+    }
+}
+
+#[unstable(feature = "try_reserve_kind", issue = "48043")]
+#[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg(not(test))]
+const impl From<LayoutError> for TryReserveErrorKind {
+    /// Always evaluates to [`TryReserveErrorKind::CapacityOverflow`].
+    #[inline]
+    fn from(_: LayoutError) -> Self {
+        TryReserveErrorKind::CapacityOverflow
+    }
+}
+
+#[stable(feature = "try_reserve", since = "1.57.0")]
+#[cfg(not(test))]
+impl Display for TryReserveError {
+    fn fmt(
+        &self,
+        fmt: &mut core::fmt::Formatter<'_>,
+    ) -> core::result::Result<(), core::fmt::Error> {
+        fmt.write_str("memory allocation failed")?;
+        let reason = match self.kind {
+            TryReserveErrorKind::CapacityOverflow => {
+                " because the computed capacity exceeded the collection's maximum"
+            }
+            TryReserveErrorKind::AllocError { .. } => {
+                " because the memory allocator returned an error"
+            }
+        };
+        fmt.write_str(reason)
+    }
+}
+
+#[stable(feature = "try_reserve", since = "1.57.0")]
+#[cfg(not(test))]
+impl core::error::Error for TryReserveError {}
