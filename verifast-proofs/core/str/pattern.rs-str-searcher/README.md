@@ -73,7 +73,7 @@ Paths after a panic are checked, with `-C panic=unwind`, for every function with
 | `TwoWaySearcher::byteset_contains`, `maximal_suffix` | never | |
 | `TwoWayStrategy`: `use_early_reject`, `rejecting`, `matching`, in both implementations | never | |
 | `TwoWaySearcher::reverse_maximal_suffix` | only if `known_period` is 0 or not a period of the needle (its `debug_assert!`). `TwoWaySearcher::new`, its only caller, always passes one | permission to read the needle is back |
-| `TwoWaySearcher::new` | not excluded, for a non-empty needle: only at a range indexing, or in `byteset_create` (T1) | no searcher was made; permission to read the needle is back |
+| `TwoWaySearcher::new` | **for an empty needle it does** (by reading the code: it then indexes `needle[1..1]`), but `StrSearcher::new`, its only caller, never passes one. For other needles not excluded: only at a range indexing, or in `byteset_create` (T1) | no searcher was made; permission to read the needle is back |
 | `StrSearcher::new`, `<&str as Pattern>::into_searcher` | not excluded, for a needle of two or more bytes: only in `TwoWaySearcher::new`. Never for a shorter needle | no searcher was made; all permissions are back |
 | `next_reject`, `next_reject_back`, and the default bodies of `next_match`, `next_match_back` | only if the searcher's own `next` or `next_back` does. So `next_reject` and `next_reject_back` of `StrSearcher`, which are these defaults, never panic **if** the four open claims below hold | the searcher satisfies its invariant, with the same haystack; all permissions are back |
 | `TwoWaySearcher::byteset_create` | **assumed** (T1), not proved: if it panicked, permission to read the bytes would be back | |
@@ -191,6 +191,15 @@ nothing else differs from `library/`.
   is used to get the bytes of a shared `&str` when a searcher is created; the other two are used for shared
   references to a `TwoWaySearcher`. We have an informal argument for them, and no
   machine-checked proof.
+- **Two rules whose precondition is an open TODO**: `reborrow_str_ref` and `reborrow_slice_ref` in `bin/rust/aliasing.rsspec`,
+  both already in release 26.10. They do not appear in the proof by name: VeriFast inserts a call wherever the code takes
+  a new shared reference to a `str` or a slice from an existing shared reference, mostly for a method call such as
+  `needle.len()` or `self.haystack.as_bytes()`. `next`, `next_match`, `next_back` and `next_match_back` of `StrSearcher` use
+  both; `TwoWaySearcher::next` and `next_back` and `reverse_maximal_suffix` use the one for slices.
+  - They say that the new reference equals the old one, and that this does not panic. They ask for nothing (`req true; // TODO`),
+    so VeriFast does not check here that the memory is still there. They give no permission to read it.
+  - So we rely on the old reference being valid. For that we rest on the compiler's borrow checker, and on the code making no
+    reference from a raw pointer (see "VeriFast itself" below). That is an argument, not a machine-checked proof.
 - **Other rules without a proof.** Like every VeriFast proof for Rust, this one uses the basic rules of VeriFast's
   library for lifetimes, references, arrays and lists. The patch adds one that this proof calls, `close_tuple_2_own`: a
   pair is owned if both of its parts are. It is used for the pair `(usize, usize)`.
