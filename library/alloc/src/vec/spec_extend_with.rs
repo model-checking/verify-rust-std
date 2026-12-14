@@ -18,6 +18,8 @@ impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // SAFETY: Since `reserve` guarantees `self.len() + n` <= `capacity`, this
         // pointer is always within bounds, and valid for writes for the next `n` items.
         let mut ptr = unsafe { self.as_mut_ptr().add(self.len()) };
+        // Kani-only bindings capture the initial write target and guard length slot
+        // for the unbounded loop contract below.
         #[cfg(kani)]
         let initial_ptr = ptr;
         #[cfg(kani)]
@@ -37,11 +39,17 @@ impl<T: Clone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         #[cfg_attr(kani, kani::loop_invariant(
             kani::index < n
                 && initial_len <= usize::MAX - n
+                // SAFETY: `observed_len` points to `local_len.local_len` on the current stack frame.
                 && unsafe { *observed_len == initial_len + kani::index }
                 && ptr == initial_ptr.wrapping_add(kani::index)
-                && (witness >= kani::index || unsafe {
-                    crate::vec::verify::matches_extension(initial_ptr.wrapping_add(witness), &value)
-                })
+                && (witness >= kani::index
+                    // SAFETY: `witness < kani::index < n`, so slot `witness` was already written.
+                    || unsafe {
+                        crate::vec::verify::matches_extension(
+                            initial_ptr.wrapping_add(witness),
+                            &value,
+                        )
+                    })
         ))]
         #[cfg_attr(kani, kani::loop_modifies(&raw mut ptr, observed_len, writable_tail))]
         for _ in 1..n {
@@ -99,6 +107,7 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // SAFETY: Since `reserve` guarantees `self.len() + n` <= `capacity`, this
         // pointer is always within bounds, and valid for writes for the next `n` items.
         let ptr = unsafe { self.as_mut_ptr().add(self.len()) };
+        // Kani-only bindings name the writable tail slice and witness slot for the loop contract.
         #[cfg(kani)]
         let writable_tail = ptr::slice_from_raw_parts_mut(ptr, n);
         #[cfg(kani)]
@@ -111,9 +120,11 @@ impl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> {
         // https://llvm.org/docs/Vectorizers.html#inductions
         #[cfg_attr(kani, kani::loop_invariant(
             i <= n && self.len <= usize::MAX - n
-                && (witness >= i || unsafe {
-                    crate::vec::verify::matches_extension(ptr.wrapping_add(witness), &value)
-                })
+                && (witness >= i
+                    // SAFETY: `witness < i <= n`, so slot `witness` was initialized in an earlier iteration.
+                    || unsafe {
+                        crate::vec::verify::matches_extension(ptr.wrapping_add(witness), &value)
+                    })
         ))]
         #[cfg_attr(kani, kani::loop_modifies(&raw mut i, writable_tail))]
         while i < n {

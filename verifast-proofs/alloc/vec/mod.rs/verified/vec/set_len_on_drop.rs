@@ -135,6 +135,7 @@ impl<'a> SetLenOnDrop<'a> {
 
     #[inline]
     pub(super) fn increment_len(&mut self, increment: usize) {
+        // Kani-only hook to record the guard's local length slot for unbounded loop contracts.
         #[cfg(kani)]
         crate::vec::verify::observe_set_len_on_drop(&mut self.local_len);
         self.local_len += increment;

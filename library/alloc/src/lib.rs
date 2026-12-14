@@ -159,7 +159,6 @@
 #![feature(panic_internals)]
 #![feature(pattern)]
 #![feature(pin_coerce_unsized_trait)]
-#![feature(proc_macro_hygiene)]
 #![feature(ptr_alignment_type)]
 #![feature(ptr_cast_array)]
 #![feature(ptr_metadata)]
@@ -197,6 +196,7 @@
 //
 // Language features:
 // tidy-alphabetical-start
+#![cfg_attr(kani, feature(proc_macro_hygiene))]
 #![feature(allocator_internals)]
 #![feature(allow_internal_unstable)]
 #![feature(cfg_sanitize)]
