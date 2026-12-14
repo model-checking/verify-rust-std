@@ -1050,3 +1050,827 @@ unsafe fn replace_ascii(utf8_bytes: &[u8], from: u8, to: u8) -> String {
     // SAFETY: We replaced ascii with ascii on valid utf8 strings.
     unsafe { String::from_utf8_unchecked(result) }
 }
+
+#[allow(unexpected_cfgs)]
+mod verify_str_iter {
+    #[cfg(kani)]
+    mod proofs {
+        use core::iter::TrustedRandomAccessNoCoerce;
+        use core::kani;
+        use core::str::iter_verify_support as iv;
+        use core::str::pattern::{SearchStep, verify as pv};
+
+        use crate::alloc::{Layout, alloc};
+        use crate::boxed::Box;
+
+        /// Matches `--cbmc-args --object-bits 12` in `scripts/run-kani.sh`.
+        /// CBMC reserves the top `CBMC_OBJECT_BITS` bits of a 64-bit pointer for the
+        /// object ID, leaving `usize::BITS - CBMC_OBJECT_BITS` (52) offset bits.
+        /// Computing the one-past-the-end pointer `ptr.add(len)` inside `slice::Iter`
+        /// overflows CBMC's 52-bit offset field at `len == 1usize << 52`
+        /// (`Offset result address must equal original pointer address plus offset`),
+        /// whereas `len == CBMC_MAX_OBJECT_LEN` succeeds and is covered below.
+        /// (Rust's theoretical slice ceiling is `isize::MAX == (1usize << 63) - 1`;
+        /// this CBMC `--object-bits` ceiling is flagged for maintainer sign-off.)
+        const CBMC_OBJECT_BITS: u32 = 12;
+        const CBMC_MAX_OBJECT_LEN: usize = (1usize << (usize::BITS - CBMC_OBJECT_BITS)) - 1;
+
+        /// Allocates an arbitrary-length (`0..=CBMC_MAX_OBJECT_LEN`), fully initialized,
+        /// valid UTF-8 byte buffer using only public `alloc` APIs (`alloc` + `write_bytes` +
+        /// `Box::from_raw`). Every byte starts filled with an arbitrary symbolic ASCII byte
+        /// (`0x00..=0x7F`, valid 1-byte UTF-8) and callers overwrite inspected positions with
+        /// arbitrary Unicode scalar values (`1..=4` UTF-8 bytes). Fully compatible with
+        /// `-Z uninit-checks` and `-Z valid-value-checks` and automatically freed on drop.
+        fn new_ascii_box(len: usize) -> Box<[u8]> {
+            kani::assume(len <= CBMC_MAX_OBJECT_LEN);
+            if len == 0 {
+                return Box::default();
+            }
+            let bg: u8 = kani::any();
+            kani::assume(bg < 0x80);
+            let layout = Layout::array::<u8>(len).unwrap();
+            // SAFETY: `len > 0` and `len <= CBMC_MAX_OBJECT_LEN < isize::MAX`.
+            let ptr = unsafe { alloc(layout) };
+            kani::assume(!ptr.is_null());
+            // SAFETY: `ptr` was allocated via the global allocator with `Layout::array::<u8>(len)`;
+            // initializing all `len` bytes to `bg < 0x80` produces a valid ASCII UTF-8 buffer.
+            unsafe {
+                core::ptr::write_bytes(ptr, bg, len);
+                Box::from_raw(core::ptr::slice_from_raw_parts_mut(ptr, len))
+            }
+        }
+
+        fn poke_char(buf: &mut [u8], pos: usize, ch: char) -> usize {
+            let mut enc = [0u8; 4];
+            let bytes = ch.encode_utf8(&mut enc).as_bytes();
+            let w = bytes.len();
+            debug_assert!(pos + w <= buf.len());
+            let dst = buf.as_mut_ptr();
+            // SAFETY: callers guarantee `pos + w <= buf.len()` and `w <= 4`.
+            unsafe {
+                dst.add(pos).write(bytes[0]);
+                if w > 1 {
+                    dst.add(pos + 1).write(bytes[1]);
+                }
+                if w > 2 {
+                    dst.add(pos + 2).write(bytes[2]);
+                }
+                if w > 3 {
+                    dst.add(pos + 3).write(bytes[3]);
+                }
+            }
+            w
+        }
+
+        /// Constructs a valid UTF-8 `Box<[u8]>` of symbolic length `0..=CBMC_MAX_OBJECT_LEN`
+        /// with a symbolic ASCII background (`0x00..=0x7F`) and up to four non-overlapping
+        /// arbitrary RFC 3629 Unicode scalar values (`1..=4` UTF-8 bytes each) placed at
+        /// arbitrary symbolic offsets. Multi-character valid UTF-8 strings such as `"abc"`
+        /// and `"aé中🦀"` are directly reachable (verified by `kani::cover` in
+        /// `check_split_internal_base_case`). Because every target iterator step inspects
+        /// at most four haystack indices via `is_char_boundary`, four independent arbitrary
+        /// scalars over an arbitrary ASCII background realize every observable combination
+        /// of byte classes (ASCII, ASCII whitespace, multi-byte leads, continuation bytes).
+        fn new_symbolic_utf8_str() -> Box<[u8]> {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let mut cursor = 0usize;
+            let mut k = 0usize;
+            while k < 4 {
+                if cursor < len && kani::any() {
+                    let p: usize = kani::any();
+                    kani::assume(p >= cursor && p < len);
+                    let (bytes, w) = any_valid_utf8_bytes(len - p);
+                    poke_raw_utf8(&mut buf, p, bytes, w);
+                    cursor = p + w;
+                }
+                k += 1;
+            }
+            buf
+        }
+
+        #[inline(always)]
+        const fn is_cont(b: u8) -> bool {
+            (b & 0xC0) == 0x80
+        }
+
+        /// Generates an arbitrary valid RFC 3629 UTF-8 sequence of width `1..=4`
+        /// (`<= max_width`) directly from raw bytes, avoiding `char::encode_utf8`
+        /// bit-blasting inside searcher refinement harnesses while covering every
+        /// valid Unicode scalar value (`U+0000..=U+D7FF`, `U+E000..=U+10FFFF`).
+        fn any_valid_utf8_bytes(max_width: usize) -> ([u8; 4], usize) {
+            let b0: u8 = kani::any();
+            let b1: u8 = kani::any();
+            let b2: u8 = kani::any();
+            let b3: u8 = kani::any();
+            if b0 < 0x80 {
+                kani::assume(max_width >= 1);
+                ([b0, 0, 0, 0], 1)
+            } else if b0 >= 0xC2 && b0 <= 0xDF {
+                kani::assume(max_width >= 2 && is_cont(b1));
+                ([b0, b1, 0, 0], 2)
+            } else if b0 >= 0xE0 && b0 <= 0xEF {
+                let valid_b1 = (b0 == 0xE0 && b1 >= 0xA0 && b1 <= 0xBF)
+                    || (b0 >= 0xE1 && b0 <= 0xEC && is_cont(b1))
+                    || (b0 == 0xED && b1 >= 0x80 && b1 <= 0x9F)
+                    || (b0 >= 0xEE && b0 <= 0xEF && is_cont(b1));
+                kani::assume(max_width >= 3 && valid_b1 && is_cont(b2));
+                ([b0, b1, b2, 0], 3)
+            } else {
+                let valid_b1 = (b0 == 0xF0 && b1 >= 0x90 && b1 <= 0xBF)
+                    || (b0 >= 0xF1 && b0 <= 0xF3 && is_cont(b1))
+                    || (b0 == 0xF4 && b1 >= 0x80 && b1 <= 0x8F);
+                kani::assume(
+                    max_width >= 4
+                        && b0 >= 0xF0
+                        && b0 <= 0xF4
+                        && valid_b1
+                        && is_cont(b2)
+                        && is_cont(b3),
+                );
+                ([b0, b1, b2, b3], 4)
+            }
+        }
+
+        fn poke_raw_utf8(buf: &mut [u8], pos: usize, bytes: [u8; 4], w: usize) {
+            debug_assert!(pos + w <= buf.len());
+            let dst = buf.as_mut_ptr();
+            // SAFETY: callers guarantee `pos + w <= buf.len()` and `w <= 4`.
+            unsafe {
+                dst.add(pos).write(bytes[0]);
+                if w > 1 {
+                    dst.add(pos + 1).write(bytes[1]);
+                }
+                if w > 2 {
+                    dst.add(pos + 2).write(bytes[2]);
+                }
+                if w > 3 {
+                    dst.add(pos + 3).write(bytes[3]);
+                }
+            }
+        }
+
+        /// Constructs a valid UTF-8 `Box<[u8]>` and an arbitrary reachable character-boundary
+        /// window `0 <= front <= back <= len` with an arbitrary valid UTF-8 character placed
+        /// at `front` whenever `front < back` (returning its byte width `0..=4`).
+        fn new_utf8_window_front() -> (Box<[u8]>, usize, usize, usize) {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let front: usize = kani::any();
+            let back: usize = kani::any();
+            kani::assume(front <= back && back <= len);
+            let width = if front < back {
+                let (bytes, w) = any_valid_utf8_bytes(back - front);
+                poke_raw_utf8(&mut buf, front, bytes, w);
+                w
+            } else {
+                0
+            };
+            (buf, front, back, width)
+        }
+
+        /// Constructs a valid UTF-8 `Box<[u8]>` and an arbitrary reachable character-boundary
+        /// window `0 <= front <= back <= len` with an arbitrary valid UTF-8 character placed
+        /// ending at `back` whenever `front < back` (returning its byte width `0..=4`).
+        fn new_utf8_window_back() -> (Box<[u8]>, usize, usize, usize) {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let front: usize = kani::any();
+            let back: usize = kani::any();
+            kani::assume(front <= back && back <= len);
+            let width = if front < back {
+                let (bytes, w) = any_valid_utf8_bytes(back - front);
+                poke_raw_utf8(&mut buf, back - w, bytes, w);
+                w
+            } else {
+                0
+            };
+            (buf, front, back, width)
+        }
+
+        // =========================================================================
+        // Mandatory Challenge 22 targets (15/16 here + `Chars::advance_by` in `core::str::iter`)
+        // =========================================================================
+
+        // Note on state-space completeness for `Chars::{next, next_back, as_str}`:
+        // `Chars<'a>` stores solely `iter: slice::Iter<'a, u8>` with no auxiliary fields.
+        // Every reachable mid-iteration state after arbitrary `next`/`next_back`/`advance_by`
+        // steps is therefore identically `sub.chars()` for the remaining valid UTF-8 `&str`
+        // subslice `sub`, so quantifying over all valid UTF-8 `&str` covers all reachable states.
+        #[kani::proof]
+        fn check_chars_next() {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let expected = if len > 0 {
+                let ch: char = kani::any();
+                kani::assume(ch.len_utf8() <= len);
+                let w = poke_char(&mut buf, 0, ch);
+                if w < len {
+                    let c2: char = kani::any();
+                    if w + c2.len_utf8() <= len {
+                        poke_char(&mut buf, w, c2);
+                    }
+                }
+                Some(ch)
+            } else {
+                None
+            };
+            // SAFETY: `buf` is valid UTF-8 by construction (ASCII + `char::encode_utf8`).
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let mut chars = s.chars();
+            let ch = chars.next();
+            assert_eq!(ch, expected);
+            match ch {
+                Some(c) => {
+                    let u = c as u32;
+                    assert!(u <= 0x10FFFF && !(0xD800..=0xDFFF).contains(&u));
+                    assert_eq!(chars.as_str().len(), len - c.len_utf8());
+                }
+                None => assert_eq!(len, 0),
+            }
+            kani::cover(ch.is_some() && len > 4096, "chars.next Some len > 4096");
+            kani::cover(
+                ch.is_some() && len == CBMC_MAX_OBJECT_LEN,
+                "chars.next Some at CBMC_MAX_OBJECT_LEN",
+            );
+            kani::cover(matches!(ch, Some(c) if c.len_utf8() == 4), "chars.next 4-byte UTF-8");
+            kani::cover(ch.is_none(), "chars.next None");
+        }
+
+        #[kani::proof]
+        fn check_chars_next_back() {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let expected = if len > 0 {
+                let ch: char = kani::any();
+                let w = ch.len_utf8();
+                kani::assume(w <= len);
+                poke_char(&mut buf, len - w, ch);
+                Some(ch)
+            } else {
+                None
+            };
+            // SAFETY: `buf` is valid UTF-8 by construction (ASCII + `char::encode_utf8`).
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let mut chars = s.chars();
+            let ch = chars.next_back();
+            assert_eq!(ch, expected);
+            match ch {
+                Some(c) => {
+                    let u = c as u32;
+                    assert!(u <= 0x10FFFF && !(0xD800..=0xDFFF).contains(&u));
+                    assert_eq!(chars.as_str().len(), len - c.len_utf8());
+                }
+                None => assert_eq!(len, 0),
+            }
+            kani::cover(ch.is_some() && len > 4096, "chars.next_back Some len > 4096");
+            kani::cover(
+                ch.is_some() && len == CBMC_MAX_OBJECT_LEN,
+                "chars.next_back Some at CBMC_MAX_OBJECT_LEN",
+            );
+            kani::cover(matches!(ch, Some(c) if c.len_utf8() == 4), "chars.next_back 4-byte UTF-8");
+            kani::cover(ch.is_none(), "chars.next_back None");
+        }
+
+        #[kani::proof]
+        fn check_chars_as_str() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let mut chars = s.chars();
+            let view = chars.as_str();
+            iv::assert_valid_subslice(s, view);
+            assert_eq!(view.as_ptr(), s.as_ptr());
+            assert_eq!(view.len(), len);
+            if chars.next().is_some() {
+                iv::assert_valid_subslice(s, chars.as_str());
+            }
+            kani::cover(len == 0, "chars.as_str empty");
+            kani::cover(len > 4096, "chars.as_str len > 4096");
+            kani::cover(len == CBMC_MAX_OBJECT_LEN, "chars.as_str at CBMC_MAX_OBJECT_LEN");
+        }
+
+        #[kani::proof_for_contract(core::str::Bytes::__iterator_get_unchecked)]
+        fn check_bytes_iterator_get_unchecked() {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let lo: usize = kani::any();
+            let hi: usize = kani::any();
+            kani::assume(lo <= hi && hi <= len);
+            let idx: usize = kani::any();
+            let sub_len = hi - lo;
+            if idx < sub_len {
+                // Place an arbitrary UTF-8 char covering `lo + idx` (and optionally straddling
+                // `lo` so mid-multibyte `!s.is_char_boundary(lo)` cursors are reachable!).
+                let abs_idx = lo + idx;
+                let ch: char = kani::any();
+                let w = ch.len_utf8();
+                let off: usize = kani::any();
+                kani::assume(off < w && abs_idx >= off && abs_idx - off + w <= len);
+                poke_char(&mut buf, abs_idx - off, ch);
+            }
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let mut bytes = iv::bytes_from_subslice(&s.as_bytes()[lo..hi]);
+            let b = unsafe { bytes.__iterator_get_unchecked(idx) };
+            assert_eq!(b, s.as_bytes()[lo + idx]);
+            kani::cover(idx < sub_len && len > 4096, "bytes.__iterator_get_unchecked len > 4096");
+            kani::cover(
+                idx < sub_len && lo > 0 && !s.is_char_boundary(lo),
+                "bytes.__iterator_get_unchecked mid-multibyte cursor",
+            );
+            kani::cover(
+                idx < sub_len && len == CBMC_MAX_OBJECT_LEN,
+                "bytes.__iterator_get_unchecked at CBMC_MAX_OBJECT_LEN",
+            );
+        }
+
+        #[kani::proof]
+        fn check_split_internal_base_case() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            iv::check_split_internal_base_case_on(s);
+            let b = s.as_bytes();
+            let mb = "aé中🦀".as_bytes();
+            kani::cover(len == 0, "base_case empty str");
+            kani::cover(
+                len == 3 && b[0] == b'a' && b[1] == b'b' && b[2] == b'c',
+                "base_case haystack can be \"abc\"",
+            );
+            kani::cover(
+                len == 10
+                    && b[0] == mb[0]
+                    && b[1] == mb[1]
+                    && b[2] == mb[2]
+                    && b[3] == mb[3]
+                    && b[4] == mb[4]
+                    && b[5] == mb[5]
+                    && b[6] == mb[6]
+                    && b[7] == mb[7]
+                    && b[8] == mb[8]
+                    && b[9] == mb[9],
+                "base_case haystack can be 4-scalar multi-byte UTF-8",
+            );
+            kani::cover(len > 4096, "base_case len > 4096");
+            kani::cover(len == CBMC_MAX_OBJECT_LEN, "base_case at CBMC_MAX_OBJECT_LEN");
+        }
+
+        #[kani::proof]
+        fn check_split_internal_get_end() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_split_internal_get_end_on(s);
+            kani::cover(res.is_some() && len > 4096, "get_end Some len > 4096");
+            kani::cover(res.is_none(), "get_end None");
+        }
+
+        #[kani::proof]
+        fn check_split_internal_next() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let (res, finished) = iv::check_split_internal_next_on(s);
+            kani::cover(res.is_some() && !finished && len > 4096, "split.next match len > 4096");
+            kani::cover(
+                res.is_some() && !finished && len == CBMC_MAX_OBJECT_LEN,
+                "split.next match at CBMC_MAX_OBJECT_LEN",
+            );
+            kani::cover(res.is_some() && finished, "split.next trailing");
+            kani::cover(res.is_none(), "split.next None");
+        }
+
+        #[kani::proof]
+        fn check_split_internal_next_inclusive() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let (res, finished) = iv::check_split_internal_next_inclusive_on(s);
+            kani::cover(
+                res.is_some() && !finished && len > 4096,
+                "split.next_inclusive match len > 4096",
+            );
+            kani::cover(res.is_some() && finished, "split.next_inclusive trailing");
+            kani::cover(res.is_none(), "split.next_inclusive None");
+        }
+
+        // Covers the `next_match_back | SplitInternal` entry in `0022-str-iter.md`
+        // (the actual `SplitInternal` method is `SplitInternal::next_back`).
+        #[kani::proof]
+        fn check_split_internal_next_back() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let (res, finished) = iv::check_split_internal_next_back_on(s);
+            kani::cover(
+                res.is_some() && !finished && len > 4096,
+                "split.next_back match len > 4096",
+            );
+            kani::cover(res.is_some() && finished, "split.next_back final");
+            kani::cover(res.is_none(), "split.next_back None");
+        }
+
+        #[kani::proof]
+        fn check_split_internal_next_back_inclusive() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let (res, finished) = iv::check_split_internal_next_back_inclusive_on(s);
+            kani::cover(
+                res.is_some() && !finished && len > 4096,
+                "split.next_back_inclusive match len > 4096",
+            );
+            kani::cover(res.is_some() && finished, "split.next_back_inclusive final");
+            kani::cover(res.is_none(), "split.next_back_inclusive None");
+        }
+
+        #[kani::proof]
+        fn check_split_internal_remainder() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_split_internal_remainder_on(s);
+            kani::cover(res.is_some() && len > 4096, "split.remainder Some len > 4096");
+            kani::cover(res.is_none(), "split.remainder None");
+        }
+
+        #[kani::proof]
+        fn check_match_indices_internal_next() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_match_indices_internal_next_on(s);
+            kani::cover(res.is_some() && len > 4096, "match_indices.next Some len > 4096");
+            kani::cover(res.is_none(), "match_indices.next None");
+        }
+
+        #[kani::proof]
+        fn check_match_indices_internal_next_back() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_match_indices_internal_next_back_on(s);
+            kani::cover(res.is_some() && len > 4096, "match_indices.next_back Some len > 4096");
+            kani::cover(res.is_none(), "match_indices.next_back None");
+        }
+
+        #[kani::proof]
+        fn check_matches_internal_next() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_matches_internal_next_on(s);
+            kani::cover(res.is_some() && len > 4096, "matches.next Some len > 4096");
+            kani::cover(res.is_none(), "matches.next None");
+        }
+
+        #[kani::proof]
+        fn check_matches_internal_next_back() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_matches_internal_next_back_on(s);
+            kani::cover(res.is_some() && len > 4096, "matches.next_back Some len > 4096");
+            kani::cover(res.is_none(), "matches.next_back None");
+        }
+
+        #[kani::proof]
+        fn check_split_ascii_whitespace_remainder() {
+            let buf = new_symbolic_utf8_str();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let s = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = iv::check_split_ascii_whitespace_remainder_on(s);
+            kani::cover(
+                res.is_some() && len > 4096,
+                "split_ascii_whitespace.remainder Some > 4096",
+            );
+            kani::cover(res.is_none(), "split_ascii_whitespace.remainder None");
+        }
+
+        // =========================================================================
+        // Arbitrary-reachable-state concrete searcher refinement harnesses
+        // (9 harnesses, zero stubs, zero `#[kani::unwind]`, full `0..=CBMC_MAX_OBJECT_LEN`)
+        // =========================================================================
+        //
+        // Note on Challenge 22 Assumptions 1 & 2 (`doc/src/challenges/0022-str-iter.md`):
+        // The 9 refinement harnesses below prove `CharSearcher::{next, next_back}`,
+        // `CharSliceSearcher::{next, next_back}`, `CharArraySearcher<'_, 2>::{next, next_back}`,
+        // `StrSearcher` (`EmptyNeedle` `{next, next_back}`), and `StrSearcher` (`ByteNeedle`
+        // `next_back`) satisfy every `SymbolicSearcher` postcondition and preserve internal
+        // invariants from arbitrary reachable states across `0..=CBMC_MAX_OBJECT_LEN` with
+        // zero stubs and zero `#[kani::unwind]`.
+        // `StrSearcherImpl::TwoWay` (`needle.len() >= 2`), `ByteNeedle::next`
+        // (`ceil_char_boundary` loop), `EmptyNeedle::{next_match, next_match_back}` (unbounded
+        // `loop`), and the `slice::memchr`/`memrchr`-backed `next_match`/`next_match_back`
+        // search loops are left to Challenge 22 Assumptions 1 (`core::slice`) and 2
+        // (`core::str::pattern`).
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `CharSearcher::{haystack, next}` for arbitrary Unicode `char` (`1..=4` byte
+        /// UTF-8) meets `SymbolicSearcher` forward postconditions and preserves invariants
+        /// from any arbitrary reachable state `0 <= front <= back <= len`.
+        #[kani::proof]
+        fn check_refinement_char_searcher_fwd() {
+            let needle: char = kani::any();
+            let (buf, front, back, expected) = new_utf8_window_front();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step = pv::check_refinement_char_searcher_fwd_on(h, needle, front, back, expected);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _))
+                    && front > 0
+                    && back < len
+                    && needle.len_utf8() == 4
+                    && len > 4096,
+                "CharSearcher::next mid-state 4-byte match len > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && front > 0,
+                "CharSearcher::next mid-state reject",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Done) && front > 0,
+                "CharSearcher::next mid-state done",
+            );
+        }
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `CharSearcher::{haystack, next_back}` for arbitrary Unicode `char` (`1..=4`
+        /// byte UTF-8) meets `SymbolicSearcher` reverse postconditions and preserves
+        /// invariants from any arbitrary reachable state `0 <= front <= back <= len`.
+        #[kani::proof]
+        fn check_refinement_char_searcher_bwd() {
+            let needle: char = kani::any();
+            let (buf, front, back, expected) = new_utf8_window_back();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step = pv::check_refinement_char_searcher_bwd_on(h, needle, front, back, expected);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _))
+                    && front > 0
+                    && back < len
+                    && needle.len_utf8() == 4
+                    && len > 4096,
+                "CharSearcher::next_back mid-state 4-byte match len > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && back < len,
+                "CharSearcher::next_back mid-state reject",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Done) && front > 0,
+                "CharSearcher::next_back mid-state done",
+            );
+        }
+
+        /// Unbounded supplementary refinement harness (zero stubs, zero unwind): proves
+        /// `CharSliceSearcher::{haystack, next}` for a fixed-length 2-`char` slice pattern
+        /// (`&[char; 2]`) meets `SymbolicSearcher` forward postconditions and preserves
+        /// invariants from any arbitrary reachable state `0 <= front <= back <= len`.
+        #[kani::proof]
+        fn check_refinement_char_slice_searcher_fwd() {
+            let pat_arr: [char; 2] = kani::any();
+            let pat: &[char] = &pat_arr[..];
+
+            let (buf, front, back, expected) = new_utf8_window_front();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step =
+                pv::check_refinement_char_slice_searcher_fwd_on(h, pat, front, back, expected);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && front > 0 && back < len && len > 4096,
+                "CharSliceSearcher::next mid-state match len > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && front > 0,
+                "CharSliceSearcher::next mid-state reject",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Done) && front > 0,
+                "CharSliceSearcher::next mid-state done",
+            );
+        }
+
+        /// Unbounded supplementary refinement harness (zero stubs, zero unwind): proves
+        /// `CharSliceSearcher::{haystack, next_back}` for a fixed-length 2-`char` slice pattern
+        /// (`&[char; 2]`) meets `SymbolicSearcher` reverse postconditions and preserves
+        /// invariants from any arbitrary reachable state `0 <= front <= back <= len`.
+        #[kani::proof]
+        fn check_refinement_char_slice_searcher_bwd() {
+            let pat_arr: [char; 2] = kani::any();
+            let pat: &[char] = &pat_arr[..];
+
+            let (buf, front, back, expected) = new_utf8_window_back();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step =
+                pv::check_refinement_char_slice_searcher_bwd_on(h, pat, front, back, expected);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && front > 0 && back < len && len > 4096,
+                "CharSliceSearcher::next_back mid-state match len > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && back < len,
+                "CharSliceSearcher::next_back mid-state reject",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Done) && front > 0,
+                "CharSliceSearcher::next_back mid-state done",
+            );
+        }
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `CharArraySearcher<'_, 2>::{haystack, next}` meets `SymbolicSearcher`
+        /// forward postconditions and preserves invariants from any arbitrary
+        /// reachable state `0 <= front <= back <= len`.
+        #[kani::proof]
+        fn check_refinement_char_array_searcher_fwd() {
+            let pat: [char; 2] = kani::any();
+            let (buf, front, back, expected) = new_utf8_window_front();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step =
+                pv::check_refinement_char_array_searcher_fwd_on(h, pat, front, back, expected);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && front > 0 && back < len && len > 4096,
+                "CharArraySearcher::next mid-state match len > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && front > 0,
+                "CharArraySearcher::next mid-state reject",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Done) && front > 0,
+                "CharArraySearcher::next mid-state done",
+            );
+        }
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `CharArraySearcher<'_, 2>::{haystack, next_back}` meets `SymbolicSearcher`
+        /// reverse postconditions and preserves invariants from any arbitrary
+        /// reachable state `0 <= front <= back <= len`.
+        #[kani::proof]
+        fn check_refinement_char_array_searcher_bwd() {
+            let pat: [char; 2] = kani::any();
+            let (buf, front, back, expected) = new_utf8_window_back();
+            let len = buf.len();
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step =
+                pv::check_refinement_char_array_searcher_bwd_on(h, pat, front, back, expected);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && front > 0 && back < len && len > 4096,
+                "CharArraySearcher::next_back mid-state match len > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && back < len,
+                "CharArraySearcher::next_back mid-state reject",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Done) && front > 0,
+                "CharArraySearcher::next_back mid-state done",
+            );
+        }
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `StrSearcher` (`EmptyNeedle` `""`) forward `haystack` + `next` meet
+        /// `SymbolicSearcher` postconditions from any arbitrary reachable forward state
+        /// `(pos, is_match_fw, is_finished)`.
+        #[kani::proof]
+        fn check_refinement_str_searcher_empty_fwd() {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let pos: usize = kani::any();
+            kani::assume(pos <= len);
+            let expected = if pos < len {
+                let (bytes, w) = any_valid_utf8_bytes(len - pos);
+                poke_raw_utf8(&mut buf, pos, bytes, w);
+                w
+            } else {
+                0
+            };
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let is_match_fw: bool = kani::any();
+            let is_finished: bool = kani::any();
+            let step = pv::check_refinement_str_searcher_empty_fwd_on(
+                h,
+                pos,
+                is_match_fw,
+                is_finished,
+                expected,
+            );
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && pos > 0 && len > 4096,
+                "StrSearcher Empty fwd mid-state match > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && pos > 0 && len > 4096,
+                "StrSearcher Empty fwd mid-state reject > 4096",
+            );
+            kani::cover(matches!(step, SearchStep::Done), "StrSearcher Empty fwd done");
+        }
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `StrSearcher` (`EmptyNeedle` `""`) reverse `haystack` + `next_back`
+        /// meet `SymbolicSearcher` postconditions from any arbitrary reachable reverse
+        /// state `(end, is_match_bw, is_finished)`.
+        #[kani::proof]
+        fn check_refinement_str_searcher_empty_bwd() {
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let end: usize = kani::any();
+            kani::assume(end <= len);
+            let expected = if end > 0 {
+                let (bytes, w) = any_valid_utf8_bytes(end);
+                poke_raw_utf8(&mut buf, end - w, bytes, w);
+                w
+            } else {
+                0
+            };
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let is_match_bw: bool = kani::any();
+            let is_finished: bool = kani::any();
+            let step = pv::check_refinement_str_searcher_empty_bwd_on(
+                h,
+                end,
+                is_match_bw,
+                is_finished,
+                expected,
+            );
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && end < len && len > 4096,
+                "StrSearcher Empty bwd mid-state match > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && end < len && len > 4096,
+                "StrSearcher Empty bwd mid-state reject > 4096",
+            );
+            kani::cover(matches!(step, SearchStep::Done), "StrSearcher Empty bwd done");
+        }
+
+        /// Unbounded refinement harness (zero stubs, zero unwind): proves
+        /// `StrSearcher` (`ByteNeedle`, arbitrary 1-byte ASCII `&str`) reverse
+        /// `haystack` + `next_back` meet `SymbolicSearcher` postconditions and prove
+        /// `is_char_boundary(a) && is_char_boundary(b)` directly from valid UTF-8
+        /// from any arbitrary reachable reverse cursor `0 <= end <= len`.
+        #[kani::proof]
+        fn check_refinement_str_searcher_byte_bwd() {
+            let b_byte: u8 = kani::any();
+            kani::assume(b_byte < 0x80);
+            let ndl_arr = [b_byte];
+            // SAFETY: `b_byte < 0x80` is valid 1-byte ASCII UTF-8.
+            let ndl = unsafe { core::str::from_utf8_unchecked(&ndl_arr) };
+
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let end: usize = kani::any();
+            kani::assume(end <= len);
+            if end > 0 {
+                let (bytes, w) = any_valid_utf8_bytes(end);
+                poke_raw_utf8(&mut buf, end - w, bytes, w);
+            }
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let step = pv::check_refinement_str_searcher_byte_bwd_on(h, ndl, end);
+
+            kani::cover(
+                matches!(step, SearchStep::Match(_, _)) && end < len && len > 4096,
+                "StrSearcher Byte bwd mid-state match > 4096",
+            );
+            kani::cover(
+                matches!(step, SearchStep::Reject(_, _)) && end < len && len > 4096,
+                "StrSearcher Byte bwd mid-state reject > 4096",
+            );
+            kani::cover(matches!(step, SearchStep::Done), "StrSearcher Byte bwd done");
+        }
+    }
+}

@@ -41,6 +41,9 @@ pub use iter::LinesAny;
 pub use iter::SplitAsciiWhitespace;
 #[stable(feature = "split_inclusive", since = "1.51.0")]
 pub use iter::SplitInclusive;
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+pub use iter::verify_support as iter_verify_support;
 #[stable(feature = "rust1", since = "1.0.0")]
 pub use iter::{Bytes, CharIndices, Chars, Lines, SplitWhitespace};
 #[stable(feature = "str_escape", since = "1.34.0")]

@@ -108,6 +108,34 @@ impl<'a, T> Iter<'a, T> {
         }
     }
 
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_raw_bounds(&self) -> (*const T, *const T) {
+        // Pure raw-pointer projection (no function calls) exclusive to Kani loop invariants.
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let ptr: *const T = unsafe { crate::intrinsics::transmute_unchecked(self.ptr) };
+        (ptr, self.end_or_len)
+    }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) fn kani_raw_bounds_non_inv(&self) -> (*const T, *const T) {
+        // Dedicated non-invariant accessor so `kani_raw_bounds` stays exclusive to
+        // loop-invariant closures (avoiding DFCC signature clashes).
+        let ptr: *const T = unsafe { crate::intrinsics::transmute_unchecked(self.ptr) };
+        (ptr, self.end_or_len)
+    }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) fn kani_ptr_raw(&self) -> *const *const T {
+        // `NonNull<T>` is `#[repr(transparent)]` over `*const T`. Taking `&raw const self.ptr`
+        // avoids any `#[repr(Rust)]` field-offset assumption on `Iter`, while returning a
+        // scalar `*const *const T` avoids CBMC's struct-havoc value-set loss on `NonNull<T>`
+        // (kani#4993) without a mutable pointer cast (`-Z valid-value-checks`).
+        (&raw const self.ptr).cast::<*const T>()
+    }
+
     /// Views the underlying data as a subslice of the original data.
     ///
     /// # Examples
