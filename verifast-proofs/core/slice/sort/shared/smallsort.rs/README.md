@@ -117,9 +117,9 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
-  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests.
-  One change to `vf_mir_translator.ml` isn't there yet: VeriFast accepts a loop specification in a `for` or `while` loop that has something to drop
-  after a panic. Nothing in this proof needs it so far.
+  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests, plus one later change to
+  `vf_mir_translator.ml`: commit `4e6401e8` on branch `fix/find-blocks-unwind-loops`. With it, VeriFast accepts a loop specification in a `for` or
+  `while` loop that has something to drop after a panic. The second run needs it.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
