@@ -23,6 +23,54 @@ on character boundaries.
 one `&Split` may call it, on one thread, or on several threads if the searcher is `Sync`. The lemma `SplitInternal_ref_sync` (proved) moves a part to
 another thread. Ending the shared use needs every part back, on the thread that started it.
 
+## Panics
+Panic checking was first published for this proof in model-checking/verify-rust-std#849. What follows was done separately, without reading that work.
+
+VeriFast checks every path after a panic (no `-ignore_unwind_paths`): none of the 16 functions has undefined behavior there. "User code" is the
+pattern's searcher (`haystack`, `next_match`, `next_match_back`). Stack overflow, running out of memory and aborts aren't covered.
+
+| Function | Can it panic? | State after the panic |
+|---|---|---|
+| `Chars::next`, `next_back`, `as_str` | Never | |
+| `SplitAsciiWhitespace::remainder` | Never | |
+| `Bytes::__iterator_get_unchecked` | Never, if its safety contract is met | |
+| `Chars::advance_by` | Not proved that it can't, with overflow checks on: the sum of 32 `bool`s, or `remainder -= …`. By reading it can't: the sum is at most 32, and `remainder` is more than 32 there | Proved: the iterator is what it was before the call, and can be used again |
+| `SplitInternal::get_end` | Only if `haystack` does | `start` and `end` as before, on char boundaries. `finished` is set, so the last piece is lost |
+| `SplitInternal::next`, `next_inclusive` | Only if user code does | `start` and `end` as before, on char boundaries. `finished` is set only if the panic came from `get_end`; the last piece is lost then |
+| `SplitInternal::next_back`, `next_back_inclusive` | Only if user code does | `start` as before, `finished` not set. `end` as before, or moved inwards to a char boundary if the first of the two searches was done |
+| `SplitInternal::remainder` | Only if `haystack` does | No field changed |
+| `MatchIndicesInternal`, `MatchesInternal`: `next`, `next_back` | Only if user code does | If `haystack` panics after a match was found, that match is lost |
+
+- **"Never"** holds with debug assertions on and off, and with overflow checks on: VeriFast proves that nothing overflows in any function but
+  `advance_by`.
+- **"Only if user code does"** is shown with a hypothesis, as VeriFast can't say where a panic comes from. In a copy of the proof the four functions
+  that call the searcher are assumed never to panic. VeriFast then proves that none of the other functions does.
+- **Using the iterator again is proved only for `Chars`.** Two clients in `str/mod.rs` show it: one describes what is left after `advance_by` panics,
+  the other starts from that and calls `next`, `next_back` and `advance_by` again. VeriFast has no contract for `catch_unwind`, so the catch itself
+  is modelled.
+- **For the ten pattern functions it isn't proved.** VeriFast's contracts of the searcher's methods say nothing about a panic, so the permission to
+  use the searcher, and the thread's and the lifetime's tokens, are lost there. What the table says about the iterator's own fields is proved.
+
+Library functions that we take never to panic. VeriFast's library already says so, except of the last three, where this proof adds it. Lines are in
+`library/core/src`:
+
+| Function | Evidence |
+|---|---|
+| `slice::Iter`: `as_slice`, `len`, `next`, `advance_by`, `__iterator_get_unchecked` | `slice/iter.rs:140`, `slice/iter/macros.rs:151`, `166`, `250`, `423` |
+| `[T]::iter`, `is_empty`, `as_chunks` (it panics only for chunks of 0) | `slice/mod.rs:1068`, `142`, `1430` |
+| `str`: `len`, `is_empty`, `as_bytes`, `get_unchecked`; `from_utf8_unchecked` | `str/mod.rs:155`, `175`, `515`, `701`; `str/converts.rs:178` |
+| `char::from_u32_unchecked`, `unwrap_unchecked` of `Option` and `Result`, `NonZero::new` | `char/convert.rs:32`, `option.rs:1128`, `result.rs:1643`, `num/nonzero.rs:523` |
+| `into_iter` of `[bool; 32]`, `next` of `Range<usize>`, `?` on an `Option` | `array/iter.rs:63`, `iter/range.rs`, `option.rs:2875`, `2889` |
+| `next_code_point` | `str/validations.rs:37`. Also proved, for the iterator used here: `next_code_point_slice_iter__VeriFast_wrapper` has the same body |
+| `next_code_point_reverse` | `str/validations.rs:80`, by reading: `next_back` (`slice/iter/macros.rs:443`), `unwrap_unchecked`, shifts by constants and bit operations |
+| `utf8_char_width` | `str/validations.rs:283`, by reading: the index is a `u8` and the table has 256 entries |
+
+We planted seven faults on the paths after a panic, and VeriFast refused each for the expected reason: a claim that `next_match` can't panic; the same for
+`sum`; `end` broken before a call that can panic and repaired after it; permission to the bytes lost when `sum` panics; a contract that gives
+the searcher back twice over; a claim that `finished` isn't set after a panic in `get_end`; and a claim that `next_back` never moves `end`. We also
+asked for `false` at the normal exit of the contracts of 25 functions, at the panic exit of the 19 of them that can panic, and at 22 single panic
+sites. VeriFast refused all of them (with debug assertions on), so none of these contracts holds for lack of a path.
+
 ## What is not proved
 - **The results beyond safety.** The contract of `advance_by` doesn't promise that it skips the right number of characters, or say when the result is
   `Ok`. That rests only on the comparison with the original code by the refinement checker. We planted six wrong counts, such as counting two characters
@@ -41,13 +89,15 @@ another thread. Ending the shared use needs every part back, on the thread that 
 - **That a searcher is double-ended** (`is_double_ended`). The library states this of no type either. The eight of the ten that search (all but
   `get_end` and `remainder`) need it when the other end has already moved: `next` and `next_inclusive` after a match was taken from the back,
   `next_back` and `next_back_inclusive` after one was taken from the front. An iterator that is used from one end only doesn't need it.
-- What happens while unwinding after a panic, termination, and the absence of panics.
+- **After a panic in user code:** that a `Split`, `MatchIndices` or `Matches` iterator can be used again (see "Panics").
+- **That `advance_by` never panics** with overflow checks on. VeriFast's contract of `sum` says nothing about the value, and that it may panic.
+- Termination.
 - Functions without a contract, such as the public `next` of `Split`, which calls the verified one.
 
 ## Assumptions
 1. **Three functions of `validations.rs`** (`assume_correct`): `Chars::next` relies on `next_code_point`, `Chars::next_back` on `next_code_point_reverse`,
    and `Chars::advance_by` on `utf8_char_width`. VeriFast takes their contracts as true and doesn't check their bodies. The challenge allows this (its
-   assumption 3). There is no `assume` elsewhere.
+   assumption 3). There is no `assume` elsewhere. Their contracts now also say that they never panic (see "Panics" for the evidence).
 2. **Contracts of library functions,** in VeriFast's `bin/rust/std/lib.rsspec`.
    - The challenge allows assuming `slice` and `pattern.rs`. That covers the rules for `slice::Iter`, `as_chunks` and the searchers.
    - Not on its list, and needed only by `advance_by`: `into_iter`, `map` and `sum` for an array of 32 `bool`s, and that a `NonZero<usize>` may be
@@ -61,8 +111,10 @@ another thread. Ending the shared use needs every part back, on the thread that 
    - `is_honest_pattern`, for all ten functions, through `into_searcher`. `split_internal` and `matches_internal` in `str/mod.rs`, which show that the
      invariants can be met, ask for it too.
    - `is_double_ended`, for the eight that search, if both ends are used.
-5. **Subtraction in `advance_by` may wrap** (`-wrapping_arithmetic`). The proof doesn't show that `remainder` never goes below zero. It covers the case
-   that it wraps, as in a build without overflow checks.
+5. **Subtraction in `advance_by`.** The proof doesn't show that `remainder` never goes below zero. Two runs cover what happens if it does. With
+   `-wrapping_arithmetic` it wraps, as in a build without overflow checks. The run with the paths after a panic (`-disable_overflow_check`) doesn't check
+   that one subtraction. With overflow checks on it would panic right after `sum`, where the state is the same as when `sum` itself panics, which is
+   covered; that last step is by reading.
 6. **VeriFast and its refinement checker.** This VeriFast has soundness bugs that aren't fixed. On 2026-12-07 we knew of 68 in the version that this proof
    then used (`48221f74`): at least 42 are in upstream VeriFast too, and at least 9 came with our own changes. The version used now (see "The changed
    VeriFast") repairs some of them, and adds what the shared `remainder` needs. We looked for uses of them in this proof and found none. That isn't a proof that there are none:
@@ -76,7 +128,7 @@ another thread. Ending the shared use needs every part back, on the thread that 
    - **The refinement checker** doesn't see every difference in how references are borrowed, moved or turned into raw pointers, so a mistake in the
      original could be missing in the copy. We compared those steps in the compiled code of both versions.
 
-   None of this covers the bodies of library functions, what happens after a panic, or bugs that nobody has found yet.
+   None of this covers the bodies of library functions, or bugs that nobody has found yet.
 
 ## How the verified version differs
 This is every difference in the code, found by comparing both versions without comments and annotations:
@@ -103,6 +155,8 @@ This is every difference in the code, found by comparing both versions without c
 - **Two statement splits for G338** (see "G338: closed in this build"): in `Chars::advance_by`, the result of `as_chunks` is stored in a variable
   before `.0.iter()`; in `chars` (`str/mod.rs`), `s.as_bytes()` is stored in a variable before `.iter()`. Ghost code can then show that the slice
   passed to `iter` is alive, which it cannot do for a temporary made inside the call.
+- **For the panic checks:** in `validations.rs`, `utf8_first_byte` is an `unsafe fn` (its contract asks that the shift is in range), and there is a copy of
+  `next_code_point` for `slice::Iter`, which nothing calls. In `str/mod.rs` there are two clients of `Chars`, which nothing calls.
 
 The refinement checker accepts all of these: it compares what the compiled functions do, not their text.
 
@@ -117,7 +171,32 @@ bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-un
 `.github/workflows/verifast-challenge-22.yml` runs the same two scripts. `verify.sh` needs the Rust toolchain that this VeriFast uses,
 `nightly-2026-09-25`, which `build-verifast.sh` installs. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
-`verify.sh` stops with an error unless all of this holds, with debug assertions on and off:
+**`verify.sh` is not updated for the panic checks yet, and it refuses this version**: it still passes `-ignore_unwind_paths`, with which VeriFast
+doesn't accept the new `safety_proof`s. Until it is, the CI workflow fails too. These are the commands that we ran instead, in this folder, with
+VeriFast `c81e9c06`, on an Apple Silicon Mac, with `D` as `on` and as `off`. All of them pass:
+
+```
+A="--edition 2024 -C target-feature=-neon -C panic=unwind -C debug-assertions=$D --extern safety=<the compiled safety-stub>"
+O="-skip_specless_fns -allow_assume -allow_dead_code -track_ref_mut"
+verifast -rustc_args "$A" $O -disable_overflow_check verified/lib.rs
+verifast -rustc_args "$A" $O -ignore_unwind_paths -wrapping_arithmetic -focus verified/str/iter.rs:919 verified/lib.rs
+refinement-checker --rustc-args "$A" original/lib.rs verified/lib.rs
+```
+
+1. The first verifies all 16 functions with the paths after a panic: 1728 statements.
+2. The second verifies `advance_by` (line 919) with subtraction that wraps: 196 statements.
+3. The first again without `-disable_overflow_check`, on a copy in which `advance_by` has no contract and the two clients are removed: 1524
+   statements. So nothing overflows in the other functions.
+4. The same on a copy of that with the hypothesis about the searcher (see "Panics"): 1514 statements.
+
+The only dead code that VeriFast reports in the third run (checked with `D` as `on`) is rustc's cleanup code in `split_internal` and `matches_internal`, for a panic of `str::len`
+or the like that can't happen.
+
+The refinement checker ignores unwinding. So we also compared the text of the code, without comments and ghost code, with `original/`. The code of
+`iter.rs` is the same as before the panic checks. `verified-differences.txt` has every difference from the library; "How the verified version differs"
+lists them in words. The calls that can panic are the same, in the same order, and no difference changes what is dropped.
+
+Before the panic checks, `verify.sh` stopped with an error unless all of this held, with debug assertions on and off:
 - `original/str/iter.rs` is the library's file.
 - VeriFast reports 0 errors (1552 statements verified), and that it verified each of the 16 functions.
 - The refinement checker finds no errors.
@@ -126,7 +205,7 @@ bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-un
 The proof is for aarch64 with `-C target-feature=-neon`. We ran `verify.sh` on an Apple Silicon Mac, natively and with
 `VFTARGET=aarch64-unknown-linux-gnu`. The options for VeriFast:
 - `-skip_specless_fns`: functions without a contract aren't verified.
-- `-ignore_unwind_paths`: paths after a panic aren't checked.
+- `-ignore_unwind_paths`: paths after a panic aren't checked. Now only in the second run above.
 - `-allow_assume`: allows the three assumed functions.
 - `-wrapping_arithmetic`: see assumption 5.
 - `-track_ref_mut`: a stricter check of mutable references, see assumption 6.
