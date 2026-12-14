@@ -45,6 +45,7 @@ Part 2 has 10 unsafe and 34 safe ones: 32 + 8 + 10 + 34 = 84.
 1. **Contracts of three library functions that this PR doesn't prove,** passed to VeriFast with `-extern_spec`:
    - `proved_ch17.rsspec`: `<[T]>::split_at_unchecked`, `first_chunk` and `last_chunk`. Our separate proof for Challenge 17 verifies these
      contracts for the library's bodies; it isn't part of this PR.
+     (That proof ran on an earlier build of our VeriFast and does not yet run unchanged on this one.)
    - `proved_split.rsspec`: `<[T]>::split_at_mut_unchecked`, used by the two `new` of the exact chunk iterators. A separate proof verifies it
      for the library's body (195 statements); it isn't part of this PR either.
    - `iter_len.rsspec`: `len` of `&mut S` for an exact-size iterator `S`, which the library implements as `(**self).len()` and, for these
