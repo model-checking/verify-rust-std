@@ -14,14 +14,15 @@ build it and check everything, on Linux (x86_64) or macOS (arm64), in this folde
 bash build-verifast.sh ~/vf-ch21 && PATH=~/vf-ch21/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2285 statements verified, no refinement errors. `.github/workflows/verifast-challenge-21.yml` runs
+Expected: 0 errors, 2414 statements verified in 256 runs, no refinement errors. VeriFast runs once for each declaration,
+because the flags are not the same for all of them (see "Panics"). `.github/workflows/verifast-challenge-21.yml` runs
 the same two scripts. In a clean Ubuntu 24.04 container with 4 cores and 16 GB, the build took 3.5 minutes (downloads
-included) and the checks took 4 minutes. The whole needs 4.6 GB of disk. The checks use less than 400 MB of memory; the
-whole run, file cache included, stayed under 6 GB. Both scripts were also run on an arm64 Mac.
+included); it needs 4.6 GB of disk. The checks in their present form have been run only on an arm64 Mac with 18 cores, where
+they took about one minute.
 On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
-assertions on. With `-C debug-assertions=off` added, both tools pass as well (2281 statements); CI does not run that.
+assertions on. With `DEBUG_ASSERTIONS=off bash verify.sh`, everything passes as well (2410 statements); CI does not run that.
 
 ## What is proved
 
@@ -56,10 +57,74 @@ their contracts say more than their types do; the four places in `StrSearcher` t
 `unsafe` blocks; and one `while let` (in `maximal_suffix`) is written as `loop` with `let else`. The refinement checker
 accepts these changes.
 
+## Panics
+
+Paths after a panic are checked, with `-C panic=unwind`, for every function with a contract **except four**: `next`,
+`next_back`, `next_match` and `next_match_back` of `StrSearcher`. Those four are still checked with
+`-ignore_unwind_paths`, as before, so nothing is proved about them after a panic. Integer overflow and the functions' own
+`debug_assert!`s count as panics. Stack overflow, running out of memory and aborts do not.
+
+"Never panics" is the clause `on_unwind_ens false`.
+
+| Function | Panics | State afterwards |
+|---|---|---|
+| `TwoWaySearcher::next`, `next_back` | never | |
+| `TwoWaySearcher::byteset_contains`, `maximal_suffix` | never | |
+| `TwoWayStrategy`: `use_early_reject`, `rejecting`, `matching`, in both implementations | never | |
+| `TwoWaySearcher::reverse_maximal_suffix` | only if `known_period` is 0 or not a period of the needle (its `debug_assert!`). `TwoWaySearcher::new`, its only caller, always passes one | permission to read the needle is back |
+| `TwoWaySearcher::new` | not excluded, for a non-empty needle: only at a range indexing, or in `byteset_create` (T1) | no searcher was made; permission to read the needle is back |
+| `StrSearcher::new`, `<&str as Pattern>::into_searcher` | not excluded, for a needle of two or more bytes: only in `TwoWaySearcher::new`. Never for a shorter needle | no searcher was made; all permissions are back |
+| `next_reject`, `next_reject_back`, and the default bodies of `next_match`, `next_match_back` | only if the searcher's own `next` or `next_back` does | the searcher satisfies its invariant, with the same haystack; all permissions are back |
+| `TwoWaySearcher::byteset_create` | **assumed** (T1), not proved: if it panicked, permission to read the bytes would be back | |
+| `StrSearcher::next`, `next_back`, `next_match`, `next_match_back` | **not proved**. The clause `on_unwind_ens false` is written in the file, marked as not proved | **not proved** |
+
+- **Using a searcher again after a panic.** The contract of the traits `Searcher` and `ReverseSearcher` says what a panic
+  leaves: the whole searcher, with its invariant, and all the caller's permissions. `client/after_panic.rs` starts from that
+  state and calls all six methods again; it is verified, also for the case that one of these calls panics. It models the
+  panic; it does not catch it. For `StrSearcher` itself this rests on the four methods that are not proved.
+- **Positions.** The traits' contract does not say how far a searcher had got when it panicked, or whether a match was passed
+  over.
+- **Why "not excluded".** VeriFast's contracts for range indexing (`s[a..]`, `s[..b]`, `s[a..b]` of `str` and `[T]`) allow
+  a panic for every range, also for one that is in bounds and on char boundaries. The proof does establish those facts at each
+  of these places. We did not strengthen the contracts, because they are trusted.
+- **Why the four methods are open.** They index the haystack while its bytes are borrowed. If that call panicked, the
+  borrow would have to be ended, which needs a proof step, and no proof step can be placed on the path out of a function.
+  VeriFast lets a function's `safety_proof` do this, but for a method of a trait that has a contract it also makes a check of
+  its own (`#generated_contract_follows_from_spec`) in which no such step can be given.
+- **The refinement checker does not compare what happens while unwinding.** So the table, which is about `verified/`, carries
+  over to the library only if the code is the same. `verify.sh` therefore also compares the text of `verified/` and
+  `original/` without comments, and accepts only the differences in `text.diff`: the ones listed above (`unsafe fn`, the four
+  `unsafe` blocks, and `loop` with `let else` for `while let`). None of them changes what is dropped, or when: every value
+  involved is an integer, a boolean, a shared reference, or an `Option`, pair or `SearchStep` of integers, and none of
+  these types has a destructor. The eight adjusted lines of `original/` compute a length from a shared reference, and drop
+  nothing either.
+- **First published by others.** Checking the paths after a panic was first published for this proof in
+  model-checking/verify-rust-std#843 (and for Challenge 20 in #848). The work here was done separately, on a newer VeriFast,
+  without using theirs.
+
+### Library functions that are taken not to panic
+
+On the paths checked above, VeriFast's contracts say `on_unwind_ens false` for these library functions. Lines are those of
+`library/core/src`.
+
+| Function | Evidence |
+|---|---|
+| `[T]::get` with a `usize` | `slice/index.rs:183`: compares, then returns `None` or the element |
+| `[T]::get_unchecked` with a `usize` | `slice/index.rs:205`: no panicking path; its precondition check, if on, aborts |
+| `[u8] == [u8]` | `slice/cmp.rs:19` and `140`: compares the lengths, then `compare_bytes` |
+| `[T]::len`, `str::len`, `str::as_bytes` | `slice/mod.rs:122`, `str/mod.rs:155`, `515`: read the length, or convert the reference |
+| `[T]::is_empty`, `str::is_empty` | `slice/mod.rs:142`, `str/mod.rs:175`: `len() == 0` |
+| `cmp::max` and `cmp::min` on `usize` | `cmp.rs:1760`, `1653`: one comparison of integers |
+| `usize::wrapping_sub` | `num/uint_macros.rs:2797`: "wrapping around at the boundary of the type" |
+| `Range<usize>`: `into_iter`, `next`, `rev`; `Rev`: `into_iter`, `next` | `iter/range.rs:1136`, `1178`: step only while `start < end`, so without overflow |
+
+The four open methods also call `str::chars`, `Chars::next`, `Chars::next_back`, `char::len_utf8`,
+`str::ceil_char_boundary`, `str::floor_char_boundary`, `memchr` and `memrchr`.
+
 ## What is not proved
 
-- What happens while unwinding after a panic (`-ignore_unwind_paths`).
-- Termination, and the absence of panics.
+- What the four search methods of `StrSearcher` do after a panic, and that they do not panic (see "Panics").
+- Termination. And, for `new` and `into_searcher` with a needle of two or more bytes, the absence of panics.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
 - `haystack()`, the derived `Clone` and `Debug`, and the other methods of `Pattern`.
 - The SIMD code (`simd_contains`, `small_slice_eq`), which is not compiled here.
@@ -95,7 +160,9 @@ nothing else differs from `library/`.
   nothing. The proof has no `assume(false)` any more.
 - **T1, the one `assume_correct`**: the body of `TwoWaySearcher::byteset_create`,
   `bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)`, is not verified. Its contract says only that it reads the
-  bytes and leaves them as they are. Nothing is assumed about the result. `StrSearcher::new` calls it.
+  bytes and leaves them as they are, also if it panics. Nothing is assumed about the result, and not that it never panics.
+  `StrSearcher::new` calls it. The body passes a closure to `fold`. VeriFast's contract of `fold` needs ownership of the
+  iterator, and getting that from a shared slice needs a further trusted rule, which we did not add.
   `verify.sh` checks that there is no `assume(` in the proof, that `assume_correct` occurs once (T1), and that
   `upcast_rule.rsspec` holds exactly one lemma (A3).
 - **Specifications of library functions** (in VeriFast's `bin/rust`; the functions are not verified here).
@@ -134,10 +201,11 @@ nothing else differs from `library/`.
 ## Flags
 
 - `-skip_specless_fns`: functions without a contract are not verified. VeriFast lists the skipped methods of
-  unsafe traits, and `verify.sh` fails if `StrSearcher` is among them. It also fails unless exactly 2285 statements are
+  unsafe traits, and `verify.sh` fails if `StrSearcher` is among them. It also fails unless exactly 2414 statements are
   verified, because other functions that lose their contract are skipped without a message.
-- `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
-  compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.
+- `-focus`: verifies one declaration. `verify.sh` runs it on each declaration of the crate and of the client.
+- `-ignore_unwind_paths`, only for the four search methods of `StrSearcher`: their paths after a panic are not checked.
+  VeriFast's help says this is sound only when compiling with `-C panic=abort`.
 - `-allow_assume`: allows T1 (`assume_correct`).
 - `-extern_spec upcast_rule=upcast_rule.rsspec`: loads A3.
 - `-allow_dead_code`: VeriFast does not report code that it finds to be unreachable.
