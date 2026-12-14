@@ -45,6 +45,12 @@ kind, `len` within capacity, initialized keys and values up to `len`, parent lin
 2. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
    We looked for uses of them in the 22, by searching the source and reading the compiled code, and found none (`do_merge` and `merge_tracking_child_edge` were not part of that search). That isn't a proof that there
    are none. The closest: a `&mut` made from a raw pointer, which `-track_ref_mut` makes VeriFast follow for single values (not slices).
+3. **Two lemmas of VeriFast's library that are marked as unchecked**: `open_frac_borrow_for_init_ref_lemma` and
+   `close_frac_borrow_for_init_ref_lemma` in `bin/rust/rust_belt/lifetime_logic.rsspec`, both already in release 26.10 and unchanged by the patch.
+   They are called as a pair, once, by name in the proof of `init_ref_NodeRef` (`verified/btree/node.rs`), which shows that a shared reference to a
+   `NodeRef` may be treated as initialised. The comment above them reads: "Lemmas for proving init_ref_S proof obligations. Not in RustBelt;
+   TODO: check soundness!". We rely on the two lemmas being true as VeriFast states them. The mark says that nobody has checked them, and we have not
+   either. That is not a claim that they are wrong.
 
 ## How the copies differ
 - **`mem.rs`:** `intrinsics::abort_immediate()` is `intrinsics::abort()`, which VeriFast can read. It is only reached when a closure panics
