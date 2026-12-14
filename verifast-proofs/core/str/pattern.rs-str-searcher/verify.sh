@@ -13,46 +13,41 @@ RUSTC_ARGS="--edition 2021 -C target-feature=-neon${VFTARGET:+ --target $VFTARGE
 
 # The number of verified statements. A function that loses its contract is skipped without a message, but then fewer
 # statements are verified. If the proof changes, update these numbers and the ones in README.md.
-STATEMENTS=2414
-[ "$DEBUG_ASSERTIONS" != off ] || STATEMENTS=2410
+STATEMENTS=2349
+[ "$DEBUG_ASSERTIONS" != off ] || STATEMENTS=2345
 
 HERE=$PWD
 OUT=$(mktemp)
 WORK=$(mktemp -d)
 trap 'rm -rf "$OUT" "$WORK"' EXIT
 
-# VeriFast runs once for each declaration (-focus), because the flags are not the same for all of them: paths after a
-# panic are checked everywhere, except in the four search methods of StrSearcher (README.md, "Panics"). The runs are
-# made on a copy, to which the client is added.
+# Paths after a panic must be checked: VeriFast's option to skip them may not be used, here or in the proof.
+if grep -rn 'ignore_unwind[_]paths' verify.sh verified client; then
+  echo "::error::Paths after a panic are not checked."
+  false
+fi
+
+# What each function says about panics. Any change in a clause, in the function it belongs to, or in `may_panic` shows here.
+panic_contracts() {
+  awk '
+    /^[ \t]*(pub )?(default )?(unsafe )?fn / { name = $0; sub(/^[ \t]*/, "", name); sub(/ *\{$/, "", name) }
+    /on_unwind_ens/ && !/^[ \t]*\/\/[^@]/ { print FILENAME ": " name; clause = 1 }
+    clause { line = $0; sub(/^[ \t]*/, "", line); print "    " line; if (line ~ /;$/) clause = 0 }
+    /^(pred never_holds|fix .*may_panic|type_pred_(decl|def).*may_panic)/ { print FILENAME ": " $0 }
+  ' verified/lib.rs verified/str/pattern.rs client/after_panic.rs
+}
+if ! panic_contracts | diff panic-contracts.txt -; then
+  echo "::error::What a function says about panics has changed. See panic-contracts.txt."
+  false
+fi
+
+# VeriFast runs on a copy, to which the client is added (the refinement checker accepts no extra function).
 cp -R verified upcast_rule.rsspec "$WORK"
 cp client/after_panic.rs "$WORK/verified/after_panic.rs"
 echo 'mod after_panic;' >> "$WORK/verified/lib.rs"
 cd "$WORK"
-mkdir logs
-grep -nE '^ *((pub|unsafe|const) )*(lem|lem_auto|fn|struct|enum|union|trait|impl)\b' verified/lib.rs verified/str/pattern.rs verified/after_panic.rs | cut -d: -f1,2 > all.txt
-awk '/^(unsafe )?impl/ { s = /for StrSearcher</ }
-     s && /^    fn (next|next_back|next_match|next_match_back)\(&mut self\)/ { print FILENAME ":" NR }' verified/str/pattern.rs > ignore-unwind.txt
-[ "$(wc -l < ignore-unwind.txt)" -eq 4 ]
-grep -vxFf ignore-unwind.txt all.txt > unwind.txt
-
-cat > one.sh <<'EOF'
-# one.sh RUSTC_ARGS FILE:LINE [FLAG]
-rustc_args=$1; at=$2; shift 2
-verifast -rustc_args "$rustc_args" -skip_specless_fns -allow_assume -allow_dead_code -extern_spec upcast_rule=upcast_rule.rsspec -focus "$at" "$@" verified/lib.rs > "logs/$(echo "$at" | tr '/:' '__')" 2>&1 || true
-EOF
-JOBS=$(getconf _NPROCESSORS_ONLN)
-xargs -P "$JOBS" -I AT bash one.sh "$RUSTC_ARGS" AT < unwind.txt
-xargs -P "$JOBS" -I AT bash one.sh "$RUSTC_ARGS" AT -ignore_unwind_paths < ignore-unwind.txt
-set +x
-for at in $(cat all.txt); do
-  log="logs/$(echo "$at" | tr '/:' '__')"
-  grep -q '^0 errors found' "$log" || { echo "::error::VeriFast fails at $at"; cat "$log"; exit 1; }
-done
-set -x
-cat logs/* > "$OUT"
-[ "$(sed -n 's/^0 errors found (\([0-9]*\) statements verified).*/\1/p' "$OUT" | awk '{ n += $1 } END { print n }')" = "$STATEMENTS" ]
-echo "0 errors found ($STATEMENTS statements verified, in $(wc -l < all.txt) runs)"
-
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_assume -allow_dead_code -extern_spec upcast_rule=upcast_rule.rsspec verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
+grep "0 errors found ($STATEMENTS statements verified)" "$OUT" || { grep 'errors found' "$OUT"; false; }
 # -skip_specless_fns lists the trait methods it skipped. None of them may belong to StrSearcher.
 if grep -E 'skipped|UNCHECKED' "$OUT" | grep 'StrSearcher'; then
   echo "::error::A StrSearcher method was skipped."

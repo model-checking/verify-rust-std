@@ -2376,7 +2376,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
         s1.haystack == s0.haystack &*& s1.needle == s0.needle &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
-    // NOT PROVED: this function is checked with -ignore_unwind_paths (README.md, "Panics").
     //@ on_unwind_ens false;
     {
         //@ let t = currentThread;
@@ -2543,7 +2542,6 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
-    // NOT PROVED: this function is checked with -ignore_unwind_paths (README.md, "Panics").
     //@ on_unwind_ens false;
     {
         //@ let t = currentThread;
@@ -2668,7 +2666,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
         s1.haystack == s0.haystack &*& s1.needle == s0.needle &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
-    // NOT PROVED: this function is checked with -ignore_unwind_paths (README.md, "Panics").
     //@ on_unwind_ens false;
     {
         //@ let t = currentThread;
@@ -2818,7 +2815,6 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
-    // NOT PROVED: this function is checked with -ignore_unwind_paths (README.md, "Panics").
     //@ on_unwind_ens false;
     {
         //@ let t = currentThread;

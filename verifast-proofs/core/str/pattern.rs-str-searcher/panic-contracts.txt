@@ -1,0 +1,92 @@
+verified/str/pattern.rs: fn next(&mut self) -> SearchStep;
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+    (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+verified/str/pattern.rs: fn next_match(&mut self) -> Option<(usize, usize)>
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+    (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+verified/str/pattern.rs: fn next_reject(&mut self) -> Option<(usize, usize)>
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+    (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+verified/str/pattern.rs: fn next_back(&mut self) -> SearchStep;
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+    (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+verified/str/pattern.rs: fn next_match_back(&mut self) -> Option<(usize, usize)>
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+    (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+verified/str/pattern.rs: fn next_reject_back(&mut self) -> Option<(usize, usize)>
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+    (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+verified/str/pattern.rs: fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b>
+    on_unwind_ens thread_token(t) &*& 2 <= self.len() &*&
+    [?h]std::slice::elems_or_empty::<u8>(self as *u8, self.len(), nb) &*&
+    if h == f/3 {
+    [f*2/3]bytes(self as *u8, self.len(), nb)
+    } else {
+    h == f*2/3 &*& [f/3](self as *u8)[..?k] |-> ?b1 &*& 0 <= k &*& k <= self.len() &*&
+    [f/3](self as *u8 + k)[..self.len() - k] |-> ?b2 &*& nb == append(b1, b2)
+    };
+verified/str/pattern.rs: type_pred_decl <Self>.may_panic : fix(Self, pred());
+verified/str/pattern.rs: fn new(haystack: &'a str, needle: &'b str) -> StrSearcher<'a, 'b>
+    on_unwind_ens thread_token(t) &*& 2 <= needle.len() &*&
+    [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
+    if h == f/3 {
+    [f*2/3]bytes(needle as *u8, needle.len(), nb)
+    } else {
+    h == f*2/3 &*& [f/3](needle as *u8)[..?k] |-> ?b1 &*& 0 <= k &*& k <= needle.len() &*&
+    [f/3](needle as *u8 + k)[..needle.len() - k] |-> ?b2 &*& nb == append(b1, b2)
+    };
+verified/str/pattern.rs: fn next(&mut self) -> SearchStep
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: fn next_match(&mut self) -> Option<(usize, usize)>
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: fn next_back(&mut self) -> SearchStep
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: fn next_match_back(&mut self) -> Option<(usize, usize)>
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: pred never_holds() = false;
+verified/str/pattern.rs: fix StrSearcher_may_panic<'a, 'b>(s: StrSearcher<'a, 'b>) -> pred() { never_holds }
+verified/str/pattern.rs: type_pred_def for<'a, 'b> <StrSearcher<'a, 'b>>.may_panic = StrSearcher_may_panic::<'a, 'b>;
+verified/str/pattern.rs: fn new(needle: &[u8], end: usize) -> TwoWaySearcher
+    on_unwind_ens
+    if needle.len() <= 0 { nb == nil } else {
+    [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
+    if h == f/3 {
+    [f*2/3]bytes(needle as *u8, needle.len(), nb)
+    } else {
+    h == f*2/3 &*& [f/3](needle as *u8)[..?k] |-> ?b1 &*& 0 <= k &*& k <= needle.len() &*&
+    [f/3](needle as *u8 + k)[..needle.len() - k] |-> ?b2 &*& nb == append(b1, b2)
+    }
+    };
+verified/str/pattern.rs: fn byteset_create(bytes: &[u8]) -> u64
+    //@ on_unwind_ens if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
+verified/str/pattern.rs: fn byteset_contains(&self, byte: u8) -> bool
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn next<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn next_back<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: fn maximal_suffix(arr: &[u8], order_greater: bool) -> (usize, usize)
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: fn reverse_maximal_suffix(arr: &[u8], known_period: usize, order_greater: bool) -> usize
+    on_unwind_ens [f]bytes(arr as *u8, arr.len(), bs) &*&
+    known_period < 1 || 0 < arr.len() && known_period <= arr.len() && !is_period(bs, known_period);
+verified/str/pattern.rs: unsafe fn use_early_reject() -> bool;
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn rejecting(a: usize, b: usize) -> Self::Output;
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn matching(a: usize, b: usize) -> Self::Output;
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn use_early_reject() -> bool
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn rejecting(_a: usize, _b: usize) -> Self::Output
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn matching(a: usize, b: usize) -> Self::Output
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn use_early_reject() -> bool
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn rejecting(a: usize, b: usize) -> Self::Output
+    //@ on_unwind_ens false;
+verified/str/pattern.rs: unsafe fn matching(a: usize, b: usize) -> Self::Output
+    //@ on_unwind_ens false;
+client/after_panic.rs: unsafe fn search_after_panic<'a, S: ReverseSearcher<'a>>(searcher: &mut S)
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *searcher |-> ?s2 &*& <S>.own(t, s2) &*& (<S>.hay)(s2) == (<S>.hay)(s0);
