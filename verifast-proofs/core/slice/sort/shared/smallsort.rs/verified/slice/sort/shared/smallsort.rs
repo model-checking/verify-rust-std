@@ -32,6 +32,7 @@ impl<T> StableSmallSortTypeImpl for T {
     default fn small_sort_threshold() -> usize
     //@ req thread_token(?t);
     //@ ens thread_token(t) &*& result == 16;
+    //@ on_unwind_ens false; // can't panic
     {
         // Optimal number of comparisons, and good perf.
         SMALL_SORT_FALLBACK_THRESHOLD
@@ -67,6 +68,7 @@ impl<T: FreezeMarker> StableSmallSortTypeImpl for T {
     fn small_sort_threshold() -> usize
     //@ req thread_token(?t);
     //@ ens thread_token(t) &*& result == 32;
+    //@ on_unwind_ens false; // can't panic
     {
         SMALL_SORT_GENERAL_THRESHOLD
     }
@@ -119,6 +121,7 @@ impl<T> UnstableSmallSortTypeImpl for T {
     default fn small_sort_threshold() -> usize
     //@ req thread_token(?t);
     //@ ens thread_token(t) &*& result == 16;
+    //@ on_unwind_ens false; // can't panic
     {
         SMALL_SORT_FALLBACK_THRESHOLD
     }
@@ -881,6 +884,7 @@ impl<T> Drop for CopyOnDrop<T> {
         struct_CopyOnDrop_padding(self) &*&
         *l |-> ?w &*& *g.dst |-> w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v);
     @*/
+    //@ on_unwind_ens false;
     //@ safety_proof { open <CopyOnDrop<T>>.own(_t, _v); call(); }
     {
         //@ open gap_ready::<T>(t, g, k, l, v);
@@ -1196,6 +1200,20 @@ ens thread_token(t) &*& type_interp::<T>() &*&
     (!is_Freeze(typeid(T)) || va1 == va && vb1 == vb || va1 == vb && vb1 == va) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
 @*/
+// If the comparator panics, nothing has moved yet: the lemma swap_panicked gives both elements back, in their own places. VeriFast's
+// contracts don't rule out a panic in two other calls (see panic_site). The one of ptr::copy doesn't give the memory back then.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& panic_at(?site) &*&
+    if site == in_is_less {
+        cmp_lent::<T>(?k, t, v_base + b_pos, v_base + a_pos, vb, va, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+        [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
+    } else if site == in_select {
+        *(v_base + b_pos) |-> ?vb1 &*& <T>.own(t, vb1) &*& *(v_base + a_pos) |-> ?va1 &*& <T>.own(t, va1) &*&
+        (!is_Freeze(typeid(T)) || vb1 == vb && va1 == va)
+    } else {
+        site == in_copy &*& copy_source(v_base + b_pos, _, _) &*& <T>.own(t, _) &*& <T>.own(t, _)
+    };
+@*/
 {
     // SAFETY: the caller must guarantee that `a_pos` and `b_pos` each added to `v_base` yield valid
     // pointers into `v_base`, and are properly aligned, and part of the same allocation.
@@ -1226,7 +1244,11 @@ ens thread_token(t) &*& type_interp::<T>() &*&
             //@ close_ref_own::<'a, T>(rb);
             //@ close_ref_own::<'a, T>(ra);
             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rb, 1: ra });
+            //@ close cmp_lent::<T>(k, t, v_b, v_a, vb, va, rb, ra, fb, fa);
+            //@ close panic_at(in_is_less);
             should_swap = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*v_b, &*v_a);
+            //@ open panic_at(in_is_less);
+            //@ open cmp_lent::<T>(k, t, v_b, v_a, vb, va, rb, ra, fb, fa);
             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
             //@ close [fb]ref_initialized_::<T>(rb)();
             //@ close_frac_borrow(fb, ref_initialized_(rb));
@@ -1249,11 +1271,13 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         {
             close raw_ptr_own::<T>()(t, v_b);
             close raw_ptr_own::<T>()(t, v_a);
+            close panic_at(in_select);
         }
         @*/
         let v_a_swap = hint::select_unpredictable(should_swap, v_b, v_a);
         /*@
         {
+            leak raw_ptr_own::<T>()(t, v_a_swap);
             close raw_ptr_own::<T>()(t, v_a);
             close raw_ptr_own::<T>()(t, v_b);
         }
@@ -1261,11 +1285,12 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         let v_b_swap = hint::select_unpredictable(should_swap, v_a, v_b);
         /*@
         {
-            leak raw_ptr_own::<T>()(t, v_a_swap);
             leak raw_ptr_own::<T>()(t, v_b_swap);
+            open panic_at(in_select);
             if should_swap {} else {}
         }
         @*/
+        //@ assert *v_b |-> ?vb2;
 
         let /*@~mut@*/ v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
         /*@
@@ -1278,11 +1303,15 @@ ens thread_token(t) &*& type_interp::<T>() &*&
                 to_u8s_(v_a);
                 close exists::<option<isize>>(some(0));
             }
+            close copy_source(v_b, should_swap, vb2);
+            close panic_at(in_copy);
         }
         @*/
         ptr::copy(v_a_swap, v_a, 1);
         /*@
         {
+            open panic_at(in_copy);
+            open copy_source(v_b, should_swap, vb2);
             if should_swap {
                 from_u8s_(v_b);
                 from_u8s_(v_a);
@@ -2005,6 +2034,180 @@ lem cell_unshare<T>(k: lifetime_t, t: thread_id_t, l: *T)
         open_full_borrow_content::<T>(t, l);
     }
 }
+
+// ---- Panics in the comparator.
+// VeriFast runs no ghost code after a panic, so a function's on_unwind_ens lists what is still lent at that moment. Everything that
+// the call itself doesn't need is folded into one predicate before the call. The lemmas below, proved, end the loan afterwards.
+
+// Two cells are lent to the comparator for a lifetime k of their own, through the references rx and ry. Half of k's token is in the two
+// borrows opened here, and `let_lft` keeps the other half until its block ends, also by a panic.
+pred cmp_lent<T>(k: lifetime_t, t: thread_id_t, lx: *T, ly: *T, vx: T, vy: T, rx: *T, ry: *T, fx: real, fy: real) =
+    close_frac_borrow_token(fx, ref_initialized_::<T>(rx), 1/4, k) &*& close_frac_borrow_token(fy, ref_initialized_::<T>(ry), 1/4, k) &*&
+    cell_shared::<T>(k, t, lx, vx) &*& cell_shared::<T>(k, t, ly, vy);
+
+// After a panic: both cells are back, each with its owned value. For a Freeze T, these are the values from before the call.
+lem cmp_panicked<T>(lx: *T, ly: *T)
+    nonghost_callers_only
+    req cmp_lent::<T>(?k, ?t, lx, ly, ?vx, ?vy, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*& [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry);
+    ens *lx |-> ?wx &*& <T>.own(t, wx) &*& *ly |-> ?wy &*& <T>.own(t, wy) &*& (!is_Freeze(typeid(T)) || wx == vx && wy == vy);
+{
+    open cmp_lent::<T>(k, t, lx, ly, vx, vy, rx, ry, fx, fy);
+    close [fx]ref_initialized_::<T>(rx)();
+    close_frac_borrow(fx, ref_initialized_::<T>(rx));
+    close [fy]ref_initialized_::<T>(ry)();
+    close_frac_borrow(fy, ref_initialized_::<T>(ry));
+    end_lifetime(k);
+    cell_unshare::<T>(k, t, lx);
+    cell_unshare::<T>(k, t, ly);
+}
+
+// The same for merge_up and merge_down, whose two cells stay frozen for the whole merge: only the part q of k's token has to come back.
+pred merge_lent<T>(k: lifetime_t, q: real, rx: *T, ry: *T, fx: real, fy: real) =
+    close_frac_borrow_token(fx, ref_initialized_::<T>(rx), q/4, k) &*& close_frac_borrow_token(fy, ref_initialized_::<T>(ry), q/4, k);
+
+lem merge_panicked<T>(k: lifetime_t)
+    nonghost_callers_only
+    req merge_lent::<T>(k, ?q, ?rx, ?ry, ?fx, ?fy) &*& [q/2]lifetime_token(k) &*& [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry);
+    ens [q]lifetime_token(k);
+{
+    open merge_lent::<T>(k, q, rx, ry, fx, fy);
+    close [fx]ref_initialized_::<T>(rx)();
+    close_frac_borrow(fx, ref_initialized_::<T>(rx));
+    close [fy]ref_initialized_::<T>(ry)();
+    close_frac_borrow(fy, ref_initialized_::<T>(ry));
+}
+
+// The calls in which, as far as VeriFast's contracts say, a panic can start. Only in_is_less can really happen: `select_unpredictable` drops
+// the value that is not chosen, which is a raw pointer here, and `ptr::copy` is a copy of memory.
+inductive panic_site = in_is_less | in_select | in_copy;
+
+// Marks, before such a call, which one it is.
+pred panic_at(site: panic_site) = true;
+
+// What swap_if_less holds of the place p while ptr::copy runs: nothing if p is the source of the copy.
+pred copy_source<T>(p: *T, is_source: bool, v: T) = if is_source { true } else { *p |-> v };
+
+// After a panic in swap_if_less, other than in ptr::copy: no element has moved.
+lem swap_panicked<T>(t: thread_id_t, pb: *T, pa: *T, vb: T, va: T)
+    nonghost_callers_only
+    req panic_at(?site) &*& site != in_copy &*&
+        if site == in_is_less {
+            cmp_lent::<T>(?k, t, pb, pa, vb, va, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+            [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
+        } else {
+            *pb |-> ?vb1 &*& <T>.own(t, vb1) &*& *pa |-> ?va1 &*& <T>.own(t, va1) &*& (!is_Freeze(typeid(T)) || vb1 == vb && va1 == va)
+        };
+    ens *pb |-> ?wb &*& <T>.own(t, wb) &*& *pa |-> ?wa &*& <T>.own(t, wa) &*& (!is_Freeze(typeid(T)) || wb == vb && wa == va);
+{
+    open panic_at(site);
+    if site == in_is_less { cmp_panicked::<T>(pb, pa); }
+}
+
+// sort4_stable's elements p[..4] while it compares those at i and j, which hold x and y: the other two. v0..v3 were there at the start.
+pred sort4_cell<T>(t: thread_id_t, p: *T, v: T, lent: bool) =
+    if lent { true } else { *p |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v) };
+
+pred sort4_rest<T>(t: thread_id_t, p: *T, i: i32, j: i32, x: T, y: T, v0: T, v1: T, v2: T, v3: T) =
+    0 <= i &*& i < 4 &*& 0 <= j &*& j < 4 &*& i != j &*&
+    sort4_cell::<T>(t, p, v0, i == 0 || j == 0) &*& sort4_cell::<T>(t, p + 1, v1, i == 1 || j == 1) &*&
+    sort4_cell::<T>(t, p + 2, v2, i == 2 || j == 2) &*& sort4_cell::<T>(t, p + 3, v3, i == 3 || j == 3) &*&
+    (!is_Freeze(typeid(T)) || x == nth(i, list4(v0, v1, v2, v3)) && y == nth(j, list4(v0, v1, v2, v3)));
+
+// Before and after a comparison of the elements at i and j.
+lem sort4_put<T>(t: thread_id_t, p: *T, i: i32, j: i32, x: T, y: T, v0: T, v1: T, v2: T, v3: T)
+    req 0 <= i &*& i < 4 &*& 0 <= j &*& j < 4 &*& i != j &*&
+        if i == 0 || j == 0 { true } else { *p |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v0) } &*&
+        if i == 1 || j == 1 { true } else { *(p + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v1) } &*&
+        if i == 2 || j == 2 { true } else { *(p + 2) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v2) } &*&
+        if i == 3 || j == 3 { true } else { *(p + 3) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v3) } &*&
+        (!is_Freeze(typeid(T)) || x == nth(i, list4(v0, v1, v2, v3)) && y == nth(j, list4(v0, v1, v2, v3)));
+    ens sort4_rest::<T>(t, p, i, j, x, y, v0, v1, v2, v3) &*& panic_at(in_is_less);
+{
+    close sort4_cell::<T>(t, p, v0, i == 0 || j == 0);
+    close sort4_cell::<T>(t, p + 1, v1, i == 1 || j == 1);
+    close sort4_cell::<T>(t, p + 2, v2, i == 2 || j == 2);
+    close sort4_cell::<T>(t, p + 3, v3, i == 3 || j == 3);
+    close sort4_rest::<T>(t, p, i, j, x, y, v0, v1, v2, v3);
+    close panic_at(in_is_less);
+}
+
+lem sort4_take<T>(t: thread_id_t, p: *T)
+    req sort4_rest::<T>(t, p, ?i, ?j, ?x, ?y, ?v0, ?v1, ?v2, ?v3) &*& panic_at(in_is_less);
+    ens if i == 0 || j == 0 { true } else { *p |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v0) } &*&
+        if i == 1 || j == 1 { true } else { *(p + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v1) } &*&
+        if i == 2 || j == 2 { true } else { *(p + 2) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v2) } &*&
+        if i == 3 || j == 3 { true } else { *(p + 3) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v3) };
+{
+    open panic_at(in_is_less);
+    open sort4_rest::<T>(t, p, i, j, x, y, v0, v1, v2, v3);
+    open sort4_cell::<T>(t, p, v0, i == 0 || j == 0);
+    open sort4_cell::<T>(t, p + 1, v1, i == 1 || j == 1);
+    open sort4_cell::<T>(t, p + 2, v2, i == 2 || j == 2);
+    open sort4_cell::<T>(t, p + 3, v3, i == 3 || j == 3);
+}
+
+// Before and after some calls of select_unpredictable, with all four elements in place.
+lem sort4_all_put<T>(t: thread_id_t, p: *T, v0: T, v1: T, v2: T, v3: T)
+    req *p |-> ?w0 &*& <T>.own(t, w0) &*& *(p + 1) |-> ?w1 &*& <T>.own(t, w1) &*&
+        *(p + 2) |-> ?w2 &*& <T>.own(t, w2) &*& *(p + 3) |-> ?w3 &*& <T>.own(t, w3) &*&
+        (!is_Freeze(typeid(T)) || w0 == v0 && w1 == v1 && w2 == v2 && w3 == v3);
+    ens sort4_cell::<T>(t, p, v0, false) &*& sort4_cell::<T>(t, p + 1, v1, false) &*&
+        sort4_cell::<T>(t, p + 2, v2, false) &*& sort4_cell::<T>(t, p + 3, v3, false) &*& panic_at(in_select) &*& raw_ptr_own::<T>()(t, p);
+{
+    close raw_ptr_own::<T>()(t, p);
+    close sort4_cell::<T>(t, p, v0, false);
+    close sort4_cell::<T>(t, p + 1, v1, false);
+    close sort4_cell::<T>(t, p + 2, v2, false);
+    close sort4_cell::<T>(t, p + 3, v3, false);
+    close panic_at(in_select);
+}
+
+lem sort4_all_take<T>(t: thread_id_t, p: *T)
+    req sort4_cell::<T>(t, p, ?v0, false) &*& sort4_cell::<T>(t, p + 1, ?v1, false) &*&
+        sort4_cell::<T>(t, p + 2, ?v2, false) &*& sort4_cell::<T>(t, p + 3, ?v3, false) &*& panic_at(in_select);
+    ens *p |-> ?w0 &*& <T>.own(t, w0) &*& *(p + 1) |-> ?w1 &*& <T>.own(t, w1) &*&
+        *(p + 2) |-> ?w2 &*& <T>.own(t, w2) &*& *(p + 3) |-> ?w3 &*& <T>.own(t, w3) &*&
+        (!is_Freeze(typeid(T)) || w0 == v0 && w1 == v1 && w2 == v2 && w3 == v3);
+{
+    open panic_at(in_select);
+    open sort4_cell::<T>(t, p, v0, false);
+    open sort4_cell::<T>(t, p + 1, v1, false);
+    open sort4_cell::<T>(t, p + 2, v2, false);
+    open sort4_cell::<T>(t, p + 3, v3, false);
+}
+
+// After a panic in sort4_stable: the four elements are in their own places, each once and owned. They are the same if T is Freeze.
+lem sort4_panicked<T>(t: thread_id_t, p: *T, v0: T, v1: T, v2: T, v3: T)
+    nonghost_callers_only
+    req panic_at(?site) &*&
+        if site == in_is_less {
+            sort4_rest::<T>(t, p, ?i, ?j, ?x, ?y, v0, v1, v2, v3) &*&
+            cmp_lent::<T>(?k, t, p + i, p + j, x, y, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+            [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+        } else {
+            sort4_cell::<T>(t, p, v0, false) &*& sort4_cell::<T>(t, p + 1, v1, false) &*&
+            sort4_cell::<T>(t, p + 2, v2, false) &*& sort4_cell::<T>(t, p + 3, v3, false)
+        };
+    ens *p |-> ?w0 &*& *(p + 1) |-> ?w1 &*& *(p + 2) |-> ?w2 &*& *(p + 3) |-> ?w3 &*&
+        <T>.own(t, w0) &*& <T>.own(t, w1) &*& <T>.own(t, w2) &*& <T>.own(t, w3) &*&
+        (!is_Freeze(typeid(T)) || w0 == v0 && w1 == v1 && w2 == v2 && w3 == v3);
+{
+    open panic_at(site);
+    if site == in_is_less {
+        open sort4_rest::<T>(t, p, ?i, ?j, ?x, ?y, v0, v1, v2, v3);
+        if i < 1 {} else if i < 2 {} else if i < 3 {} else {}
+        if j < 1 {} else if j < 2 {} else if j < 3 {} else {}
+        cmp_panicked::<T>(p + i, p + j);
+        open sort4_cell::<T>(t, p, v0, i == 0 || j == 0);
+        open sort4_cell::<T>(t, p + 1, v1, i == 1 || j == 1);
+        open sort4_cell::<T>(t, p + 2, v2, i == 2 || j == 2);
+        open sort4_cell::<T>(t, p + 3, v3, i == 3 || j == 3);    } else {
+        open sort4_cell::<T>(t, p, v0, false);
+        open sort4_cell::<T>(t, p + 1, v1, false);
+        open sort4_cell::<T>(t, p + 2, v2, false);
+        open sort4_cell::<T>(t, p + 3, v3, false);
+    }
+}
 @*/
 
 /// SAFETY: The caller MUST guarantee that `v_base` is valid for 4 reads and
@@ -2032,6 +2235,21 @@ ens thread_token(t) &*& type_interp::<T>() &*&
     dst[..4] |-> ?ds &*& perm(ds, list4(w0, w1, w2, w3)) == true &*&
     <T>.own(t, nth(0, ds)) &*& <T>.own(t, nth(1, ds)) &*& <T>.own(t, nth(2, ds)) &*& <T>.own(t, nth(3, ds)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+// If the comparator panics, nothing has been written to dst, and sort4_panicked gives the four elements back in their own places. The same
+// for `select_unpredictable`, whose contract doesn't rule out a panic (see panic_site).
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& dst[..4] |-> _ &*& panic_at(?site) &*&
+    if site == in_is_less {
+        sort4_rest::<T>(t, v_base, ?i, ?j, ?x, ?y, v0, v1, v2, v3) &*&
+        cmp_lent::<T>(?k, t, v_base + i, v_base + j, x, y, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+        [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+    } else {
+        // (The ownership of a raw pointer, which is nothing: the argument of the outer of two nested calls.)
+        site == in_select &*& [?fp]raw_ptr_own::<T>()(t, _) &*&
+        sort4_cell::<T>(t, v_base, v0, false) &*& sort4_cell::<T>(t, v_base + 1, v1, false) &*&
+        sort4_cell::<T>(t, v_base + 2, v2, false) &*& sort4_cell::<T>(t, v_base + 3, v3, false)
+    };
 @*/
 {
     // By limiting select to picking pointers, we are guaranteed good cmov code-gen
@@ -2061,7 +2279,11 @@ ens thread_token(t) &*& type_interp::<T>() &*&
             //@ close_ref_own::<'a, T>(rx1);
             //@ close_ref_own::<'a, T>(ry1);
             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rx1, 1: ry1 });
+            //@ close cmp_lent::<T>(k1, t, v_base + 1, v_base + 0, v1, v0, rx1, ry1, fx1, fy1);
+            //@ sort4_put::<T>(t, v_base, 1, 0, v1, v0, v0, v1, v2, v3);
             c1 = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*v_base.add(1), &*v_base);
+            //@ sort4_take::<T>(t, v_base);
+            //@ open cmp_lent::<T>(k1, t, v_base + 1, v_base + 0, v1, v0, rx1, ry1, fx1, fy1);
             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
             //@ close [fx1]ref_initialized_::<T>(rx1)();
             //@ close_frac_borrow(fx1, ref_initialized_(rx1));
@@ -2088,7 +2310,12 @@ ens thread_token(t) &*& type_interp::<T>() &*&
             //@ close_ref_own::<'a2, T>(rx2);
             //@ close_ref_own::<'a2, T>(ry2);
             //@ close_tuple_2_own::<&'a2 T, &'a2 T>(t, std_tuple_2_::<&'a2 T, &'a2 T> { 0: rx2, 1: ry2 });
+            //@ assert cell_shared::<T>(k2, t, v_base + 3, ?x2) &*& cell_shared::<T>(k2, t, v_base + 2, ?y2);
+            //@ close cmp_lent::<T>(k2, t, v_base + 3, v_base + 2, x2, y2, rx2, ry2, fx2, fy2);
+            //@ sort4_put::<T>(t, v_base, 3, 2, x2, y2, v0, v1, v2, v3);
             c2 = is_less/*@::<F, (&'a2 T, &'a2 T), 'static>@*/(&*v_base.add(3), &*v_base.add(2));
+            //@ sort4_take::<T>(t, v_base);
+            //@ open cmp_lent::<T>(k2, t, v_base + 3, v_base + 2, x2, y2, rx2, ry2, fx2, fy2);
             //@ leak < <F as std::ops::FnOnce<(&'a2 T, &'a2 T)>>::Output>.own(_, _);
             //@ close [fx2]ref_initialized_::<T>(rx2)();
             //@ close_frac_borrow(fx2, ref_initialized_(rx2));
@@ -2130,7 +2357,14 @@ ens thread_token(t) &*& type_interp::<T>() &*&
             //@ close_ref_own::<'a3, T>(rx3);
             //@ close_ref_own::<'a3, T>(ry3);
             //@ close_tuple_2_own::<&'a3 T, &'a3 T>(t, std_tuple_2_::<&'a3 T, &'a3 T> { 0: rx3, 1: ry3 });
+            //@ let ic = if c2 { 3 } else { 2 };
+            //@ let ia = if c1 { 1 } else { 0 };
+            //@ assert cell_shared::<T>(k3, t, c, ?x3) &*& cell_shared::<T>(k3, t, a, ?y3);
+            //@ close cmp_lent::<T>(k3, t, v_base + ic, v_base + ia, x3, y3, rx3, ry3, fx3, fy3);
+            //@ sort4_put::<T>(t, v_base, ic, ia, x3, y3, v0, v1, v2, v3);
             c3 = is_less/*@::<F, (&'a3 T, &'a3 T), 'static>@*/(&*c, &*a);
+            //@ sort4_take::<T>(t, v_base);
+            //@ open cmp_lent::<T>(k3, t, v_base + ic, v_base + ia, x3, y3, rx3, ry3, fx3, fy3);
             //@ leak < <F as std::ops::FnOnce<(&'a3 T, &'a3 T)>>::Output>.own(_, _);
             //@ close [fx3]ref_initialized_::<T>(rx3)();
             //@ close_frac_borrow(fx3, ref_initialized_(rx3));
@@ -2157,7 +2391,14 @@ ens thread_token(t) &*& type_interp::<T>() &*&
             //@ close_ref_own::<'a4, T>(rx4);
             //@ close_ref_own::<'a4, T>(ry4);
             //@ close_tuple_2_own::<&'a4 T, &'a4 T>(t, std_tuple_2_::<&'a4 T, &'a4 T> { 0: rx4, 1: ry4 });
+            //@ let id = if c2 { 2 } else { 3 };
+            //@ let ib = if c1 { 0 } else { 1 };
+            //@ assert cell_shared::<T>(k4, t, d, ?x4) &*& cell_shared::<T>(k4, t, b, ?y4);
+            //@ close cmp_lent::<T>(k4, t, v_base + id, v_base + ib, x4, y4, rx4, ry4, fx4, fy4);
+            //@ sort4_put::<T>(t, v_base, id, ib, x4, y4, v0, v1, v2, v3);
             c4 = is_less/*@::<F, (&'a4 T, &'a4 T), 'static>@*/(&*d, &*b);
+            //@ sort4_take::<T>(t, v_base);
+            //@ open cmp_lent::<T>(k4, t, v_base + id, v_base + ib, x4, y4, rx4, ry4, fx4, fy4);
             //@ leak < <F as std::ops::FnOnce<(&'a4 T, &'a4 T)>>::Output>.own(_, _);
             //@ close [fx4]ref_initialized_::<T>(rx4)();
             //@ close_frac_borrow(fx4, ref_initialized_(rx4));
@@ -2171,6 +2412,7 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         //@ if c4 {} else {}
         /*@
         {
+            sort4_all_put::<T>(t, v_base, v0, v1, v2, v3);
             close raw_ptr_own::<T>()(t, c);
             close raw_ptr_own::<T>()(t, a);
         }
@@ -2178,7 +2420,7 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         let min = hint::select_unpredictable(c3, c, a);
         /*@
         {
-            leak raw_ptr_own::<T>()(t, min);
+            open raw_ptr_own::<T>()(t, min);
             close raw_ptr_own::<T>()(t, b);
             close raw_ptr_own::<T>()(t, d);
         }
@@ -2186,23 +2428,28 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         let max = hint::select_unpredictable(c4, b, d);
         /*@
         {
-            leak raw_ptr_own::<T>()(t, max);
+            open raw_ptr_own::<T>()(t, max);
+            open raw_ptr_own::<T>()(t, v_base);
             close raw_ptr_own::<T>()(t, c);
             close raw_ptr_own::<T>()(t, b);
-            close raw_ptr_own::<T>()(t, a);
+            // Twice, because the outer call takes one: so a part of it is left over after a panic in either call, as the contract says.
+            close [2]raw_ptr_own::<T>()(t, a);
         }
         @*/
         let unknown_left = hint::select_unpredictable(c3, a, hint::select_unpredictable(c4, c, b));
         /*@
         {
-            leak raw_ptr_own::<T>()(t, unknown_left);
+            open raw_ptr_own::<T>()(t, unknown_left);
+            open raw_ptr_own::<T>()(t, a);
             close raw_ptr_own::<T>()(t, b);
             close raw_ptr_own::<T>()(t, c);
-            close raw_ptr_own::<T>()(t, d);
+            close [2]raw_ptr_own::<T>()(t, d);
         }
         @*/
         let unknown_right = hint::select_unpredictable(c4, d, hint::select_unpredictable(c3, b, c));
-        //@ leak raw_ptr_own::<T>()(t, unknown_right);
+        //@ open raw_ptr_own::<T>()(t, unknown_right);
+        //@ open raw_ptr_own::<T>()(t, d);
+        //@ sort4_all_take::<T>(t, v_base);
 
         // Sort the last two unknown elements.
         //@ let k5 = begin_lifetime();
@@ -2222,7 +2469,14 @@ ens thread_token(t) &*& type_interp::<T>() &*&
             //@ close_ref_own::<'a5, T>(rx5);
             //@ close_ref_own::<'a5, T>(ry5);
             //@ close_tuple_2_own::<&'a5 T, &'a5 T>(t, std_tuple_2_::<&'a5 T, &'a5 T> { 0: rx5, 1: ry5 });
+            //@ let ir = if c4 { if c2 { 2 } else { 3 } } else { if c3 { if c1 { 0 } else { 1 } } else { if c2 { 3 } else { 2 } } };
+            //@ let il = if c3 { if c1 { 1 } else { 0 } } else { if c4 { if c2 { 3 } else { 2 } } else { if c1 { 0 } else { 1 } } };
+            //@ assert cell_shared::<T>(k5, t, unknown_right, ?x5) &*& cell_shared::<T>(k5, t, unknown_left, ?y5);
+            //@ close cmp_lent::<T>(k5, t, v_base + ir, v_base + il, x5, y5, rx5, ry5, fx5, fy5);
+            //@ sort4_put::<T>(t, v_base, ir, il, x5, y5, v0, v1, v2, v3);
             c5 = is_less/*@::<F, (&'a5 T, &'a5 T), 'static>@*/(&*unknown_right, &*unknown_left);
+            //@ sort4_take::<T>(t, v_base);
+            //@ open cmp_lent::<T>(k5, t, v_base + ir, v_base + il, x5, y5, rx5, ry5, fx5, fy5);
             //@ leak < <F as std::ops::FnOnce<(&'a5 T, &'a5 T)>>::Output>.own(_, _);
             //@ close [fx5]ref_initialized_::<T>(rx5)();
             //@ close_frac_borrow(fx5, ref_initialized_(rx5));
@@ -2235,6 +2489,7 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         //@ if c5 {} else {}
         /*@
         {
+            sort4_all_put::<T>(t, v_base, v0, v1, v2, v3);
             close raw_ptr_own::<T>()(t, unknown_right);
             close raw_ptr_own::<T>()(t, unknown_left);
         }
@@ -2242,13 +2497,15 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         let lo = hint::select_unpredictable(c5, unknown_right, unknown_left);
         /*@
         {
-            leak raw_ptr_own::<T>()(t, lo);
+            open raw_ptr_own::<T>()(t, lo);
             close raw_ptr_own::<T>()(t, unknown_left);
             close raw_ptr_own::<T>()(t, unknown_right);
         }
         @*/
         let hi = hint::select_unpredictable(c5, unknown_left, unknown_right);
-        //@ leak raw_ptr_own::<T>()(t, hi);
+        //@ open raw_ptr_own::<T>()(t, hi);
+        //@ open raw_ptr_own::<T>()(t, v_base);
+        //@ sort4_all_take::<T>(t, v_base);
 
         /*@
         {
@@ -3306,6 +3563,11 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less
         result.0 == left_src &*& result.1 == right_src + 1 &*& *dst |-> rv
     };
 @*/
+// Only the comparator can panic. Nothing has been written to dst by then, and merge_panicked gives the part of k's token back.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& *dst |-> _ &*&
+    merge_lent::<T>(k, q, ?rr, ?rl, ?fr, ?fl) &*& [q/2]lifetime_token(k) &*& [fr]ref_initialized::<T>(rr) &*& [fl]ref_initialized::<T>(rl);
+@*/
 {
     // This is a branchless merge utility function.
     // The equivalent code with a branch would be:
@@ -3338,7 +3600,9 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less
             //@ close_ref_own::<'a, T>(rr);
             //@ close_ref_own::<'a, T>(rl);
             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rr, 1: rl });
+            //@ close merge_lent::<T>(k, q, rr, rl, fr, fl);
             is_l = !is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*right_src, &*left_src);
+            //@ open merge_lent::<T>(k, q, rr, rl, fr, fl);
             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
             //@ close [fr]ref_initialized_::<T>(rr)();
             //@ close_frac_borrow(fr, ref_initialized_(rr));
@@ -3393,6 +3657,11 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less
         result.0 == ptr_wrapping_sub(left_src, 1) &*& result.1 == right_src &*& *dst |-> lv
     };
 @*/
+// As for merge_up.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& *dst |-> _ &*&
+    merge_lent::<T>(k, q, ?rr, ?rl, ?fr, ?fl) &*& [q/2]lifetime_token(k) &*& [fr]ref_initialized::<T>(rr) &*& [fl]ref_initialized::<T>(rl);
+@*/
 {
     // This is a branchless merge utility function.
     // The equivalent code with a branch would be:
@@ -3425,7 +3694,9 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less
             //@ close_ref_own::<'a, T>(rr);
             //@ close_ref_own::<'a, T>(rl);
             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rr, 1: rl });
+            //@ close merge_lent::<T>(k, q, rr, rl, fr, fl);
             is_l = !is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*right_src, &*left_src);
+            //@ open merge_lent::<T>(k, q, rr, rl, fr, fl);
             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
             //@ close [fr]ref_initialized_::<T>(rr)();
             //@ close_frac_borrow(fr, ref_initialized_(rr));
@@ -3775,6 +4046,8 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
 fn panic_on_ord_violation() -> !
 //@ req thread_token(?t) &*& t == currentThread;
 //@ ens false;
+// It always panics, and only that.
+//@ on_unwind_ens thread_token(t);
 {
     // This is indicative of a logic bug in the user-provided comparison function or Ord
     // implementation. They are expected to implement a total order as explained in the Ord
@@ -3797,6 +4070,7 @@ fn panic_on_ord_violation() -> !
 pub(crate) const fn has_efficient_in_place_swap<T>() -> bool
 //@ req true;
 //@ ens result == (std::mem::size_of::<T>() <= 8);
+//@ on_unwind_ens false; // can't panic
 {
     // Heuristic that holds true on all tested 64-bit capable architectures.
     size_of::<T>() <= 8 // size_of::<u64>()

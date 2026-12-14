@@ -8,7 +8,7 @@ and proofs. `with-directives/` is a step between the two for the refinement chec
 `small_sort` functions sort. **Only the first is done. No contract says that the result is sorted.**
 
 ## What is proved
-For any `T` and slices of any length (2407 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (2517 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -23,12 +23,42 @@ afterwards, in some order. Not the unstable `small_sort` for `Freeze` types, whi
 
 ## What is not proved
 - **Order.** No contract says that the result is sorted. This part of the challenge isn't met for any function.
-- **Panics.** Paths on which `is_less` or anything else panics aren't checked (`-ignore_unwind_paths`). After a panic nothing is promised: not
-  safety, and not that the same elements are still there.
-- **Builds with overflow checks.** The proof is for builds without them (`-wrapping_arithmetic`), because `len + 16` can overflow for types of
-  size zero.
+- **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
+  promised then: not safety, and not that the same elements are still there. That includes all three `small_sort` functions.
+- **Builds with overflow checks, for the same functions.** `len + 16` in `small_sort_general_with_scratch` can overflow for types of size zero, and
+  `size_of::<T>() * 48` in two versions of `small_sort_threshold` for types of more than about 3.8 * 10^17 bytes. With overflow checks, those panic.
 - **Some uses of a `&mut` after its memory was touched through another pointer.** VeriFast doesn't notice all of them. We read the functions for
   this by hand.
+
+## Panics
+`verify.sh` runs VeriFast twice. The first run covers every function, without the paths after a panic. The second covers those paths and overflow
+too, for these functions:
+
+| Function | Can it panic? | After the panic |
+|---|---|---|
+| `has_efficient_in_place_swap`, the guard's `drop`, both versions of `StableSmallSortTypeImpl::small_sort_threshold`, the default version of `UnstableSmallSortTypeImpl::small_sort_threshold` | never | |
+| `merge_up`, `merge_down` | only if `is_less` does | nothing has been written to `dst` |
+| `sort4_stable` | only if `is_less` does (1) | the four elements are in their own places, each once. Nothing has been written to `dst` |
+| `swap_if_less` | only if `is_less` does (1) | both elements are in their own places, each once (2) |
+| `panic_on_ord_violation` | always | it touches nothing |
+
+"In their own places" means unchanged for `Freeze` types. The comparator can change other elements through a cell inside them.
+
+(1) VeriFast's contract of `select_unpredictable` doesn't rule out a panic. The same holds after one. (2) Nor does its contract of `ptr::copy`, and
+after that one the proof promises nothing about the two places. `ptr::copy` only copies memory, so this can't happen, but it isn't proved.
+
+For the guard's `drop`, this is about the function itself: it fills the gap. That a panic in `insert_tail` or `small_sort_general_with_scratch` leads
+to a filled gap isn't proved.
+
+Not proved, for these functions:
+
+| Function | Can it panic? (from reading the code) |
+|---|---|
+| `insert_tail`, `insertion_sort_shift_left`, `sort9_optimal`, `sort13_optimal`, `small_sort_fallback`, `small_sort_network` | if `is_less` does |
+| `bidirectional_merge`, `sort8_stable` | if `is_less` does, or through `panic_on_ord_violation`, if the answers of `is_less` contradict each other so that some element would be taken twice and another never |
+| `small_sort_general_with_scratch`, `small_sort_general` | for the same two reasons, or if `len + 16` overflows in a build with overflow checks |
+| the six `small_sort` | if the function they call does |
+| the other three versions of `small_sort_threshold` | only in a build with overflow checks, for types of more than about 3.8 * 10^17 bytes |
 
 ## Contracts that are narrower than the code
 Every call in the standard library meets these contracts. Other callers might not.
@@ -57,8 +87,9 @@ Every call in the standard library meets these contracts. Other callers might no
 
 There is no `assume` and no assumed function body in `verified/`; the one `assume` is the library's own call of `intrinsics::assume`.
 
-We also planted 153 faults, each a single change to `verified/`, and checked that VeriFast refuses each one in the expected function, at the
-expected line and for the expected reason. They are not included here.
+We also planted 153 faults, each a single change to `verified/` before the panic paths were added, and checked that VeriFast refuses each one in the
+expected function, at the expected line and for the expected reason. For the second run we planted 15 more. Each is refused in the
+expected function and for the expected reason. They are not included here.
 
 ## Run
 **This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To build it and check everything, on
@@ -68,8 +99,8 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch8 && PATH=~/vf-ch8/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-`.github/workflows/verifast-challenge-8.yml` runs the same two scripts. The options for VeriFast: `-skip_specless_fns`, `-ignore_unwind_paths`,
-`-wrapping_arithmetic`.
+`.github/workflows/verifast-challenge-8.yml` runs the same two scripts. The options for VeriFast: `-skip_specless_fns` in both runs,
+`-ignore_unwind_paths` and `-wrapping_arithmetic` in the first, `-allow_dead_code` and `-focus` (one function at a time) in the second.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
@@ -79,7 +110,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 |---|---|---|
 | `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3354 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `src/rust_frontend/vf_mir_translator` | 3391 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does |
 | the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
 
@@ -87,6 +118,8 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
   https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests.
+  One change to `vf_mir_translator.ml` isn't there yet: VeriFast accepts a loop specification in a `for` or `while` loop that has something to drop
+  after a panic. Nothing in this proof needs it so far.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
