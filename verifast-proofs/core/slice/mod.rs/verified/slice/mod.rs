@@ -7211,7 +7211,9 @@ ens thread_token(t) &*&
                         Some(idx2) => {
                             //@ let j = std::SliceIter_idx(i_it);
                             //@ std::array_local_shared_nth::<I, N>(k, t, indices, j);
+                            //@ close std::lft_token_unless_eq(k, k);
                             if idx.is_overlapping(idx2) {
+                                //@ open std::lft_token_unless_eq(k, k);
                                 //@ open slice_iter_view_impl::<'static, I>()(_, _, _, _, _);
                                 //@ end_lifetime(k);
                                 //@ std::end_local_array_share::<I, N>(k, t, indices);
@@ -7222,6 +7224,7 @@ ens thread_token(t) &*&
                                 //@ close slice::GetDisjointMutError_own(t, slice::GetDisjointMutError::OverlappingIndices);
                                 return Err(GetDisjointMutError::OverlappingIndices);
                             }
+                            //@ open std::lft_token_unless_eq(k, k);
                             //@ take_succ_append(elems, j);
                             //@ list_no_overlap_with_append_one::<I>(nth(i, elems), take(j, elems), nth(j, elems));
                         }
@@ -7301,24 +7304,77 @@ pub impl(self) unsafe trait GetDisjointMutIndex: Clone {
     fn is_overlapping(&self, other: &Self) -> bool;
     // Both elided lifetimes are distinct in the signature, so VeriFast's check of this spec against the generated one
     // rejects a precondition that puts both shares at one lifetime, and a caller cannot supply two tokens of one
-    // lifetime (precise fractional chunks merge). The result is therefore specified only when both shares are at the
-    // lifetime `k1` whose token is supplied, so that the pinned `shared_ref_value`s are still the referents' values.
-    //@ req [_](<Self>.share(?k1, ?t, self)) &*& [_](<Self>.share(?k2, t, other)) &*& [?q]lifetime_token(k1);
-    //@ ens [q]lifetime_token(k1) &*& if k2 == k1 { result == std::slice_index_overlapping::<Self>(std::shared_ref_value::<Self>(k1, t, self), std::shared_ref_value::<Self>(k1, t, other)) } else { true };
+    // lifetime (precise fractional chunks merge). So the token of `k2` is asked for only if `k2` is not `k1`
+    // (`std::lft_token_unless_eq`), and the `safety_proof` supplies it from the generated precondition.
+    //@ req [_](<Self>.share(?k1, ?t, self)) &*& [_](<Self>.share(?k2, t, other)) &*& [?q]lifetime_token(k1) &*& [?q2]std::lft_token_unless_eq(k1, k2);
+    //@ ens [q]lifetime_token(k1) &*& [q2]std::lft_token_unless_eq(k1, k2) &*& result == std::slice_index_overlapping::<Self>(std::shared_ref_value::<Self>(k1, t, self), std::shared_ref_value::<Self>(k2, t, other));
     //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        assert [_](<Self>.share(?ka, ?t0, self)) &*& [_](<Self>.share(?kb, t0, other));
+        // Record that both token fractions are positive while `ka` and `kb` are not yet known to be equal, so that
+        // VeriFast can split the merged token again when they are.
+        lifetime_token_inv(ka);
+        lifetime_token_inv(kb);
+        if kb == ka {
+            close std::lft_token_unless_eq(ka, kb);
+        } else {
+            assert [?qb]lifetime_token(kb);
+            close [qb]std::lft_token_unless_eq(ka, kb);
+        }
+        let r = call();
+        open [?f]std::lft_token_unless_eq(ka, kb);
+    }
+    @*/
 }
 
 #[unstable(feature = "get_disjoint_mut_helpers", issue = "none")]
 // SAFETY: We implement `is_in_bounds()` and `is_overlapping()` correctly.
 unsafe impl GetDisjointMutIndex for usize {
     #[inline]
-    fn is_in_bounds(&self, len: usize) -> bool {
-        *self < len
+    fn is_in_bounds(&self, len: usize) -> bool
+    //@ req [_](<usize>.share(?k, ?t, self)) &*& [?q]lifetime_token(k);
+    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<usize>(std::shared_ref_value::<usize>(k, t, self), len);
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_usize(k, t, self);
+        //@ let v = std::shared_ref_value::<usize>(k, t, self);
+        //@ open points_to_shared(k, self, v);
+        //@ let f = open_frac_borrow(k, mk_points_to(self, v), q);
+        //@ open [f]mk_points_to::<usize>(self, v)();
+        let r = *self < len;
+        //@ close [f]mk_points_to::<usize>(self, v)();
+        //@ close_frac_borrow(f, mk_points_to(self, v));
+        //@ std::slice_index_usize_in_bounds(v, len);
+        r
     }
 
     #[inline]
-    fn is_overlapping(&self, other: &Self) -> bool {
-        *self == *other
+    fn is_overlapping(&self, other: &Self) -> bool
+    //@ req [_](<usize>.share(?k1, ?t, self)) &*& [_](<usize>.share(?k2, t, other)) &*& [?q]lifetime_token(k1) &*& [?q2]std::lft_token_unless_eq(k1, k2);
+    //@ ens [q]lifetime_token(k1) &*& [q2]std::lft_token_unless_eq(k1, k2) &*& result == std::slice_index_overlapping::<usize>(std::shared_ref_value::<usize>(k1, t, self), std::shared_ref_value::<usize>(k2, t, other));
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_usize(k1, t, self);
+        //@ open [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::share_pinned_usize(k2, t, other);
+        //@ let v1 = std::shared_ref_value::<usize>(k1, t, self);
+        //@ let v2 = std::shared_ref_value::<usize>(k2, t, other);
+        //@ open points_to_shared(k1, self, v1);
+        //@ open points_to_shared(k2, other, v2);
+        //@ let f1 = open_frac_borrow(k1, mk_points_to(self, v1), q/2);
+        //@ if k2 == k1 { open_frac_borrow(k2, mk_points_to(other, v2), q/2); } else { open_frac_borrow(k2, mk_points_to(other, v2), q2); }
+        //@ assert close_frac_borrow_token(?f2, mk_points_to(other, v2), _, _);
+        //@ open [f1]mk_points_to::<usize>(self, v1)();
+        //@ open [f2]mk_points_to::<usize>(other, v2)();
+        let r = *self == *other;
+        //@ close [f2]mk_points_to::<usize>(other, v2)();
+        //@ close [f1]mk_points_to::<usize>(self, v1)();
+        //@ close_frac_borrow(f2, mk_points_to(other, v2));
+        //@ close_frac_borrow(f1, mk_points_to(self, v1));
+        //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::slice_index_usize_overlapping(v1, v2);
+        r
     }
 }
 
@@ -7326,13 +7382,55 @@ unsafe impl GetDisjointMutIndex for usize {
 // SAFETY: We implement `is_in_bounds()` and `is_overlapping()` correctly.
 unsafe impl GetDisjointMutIndex for Range<usize> {
     #[inline]
-    fn is_in_bounds(&self, len: usize) -> bool {
-        (self.start <= self.end) & (self.end <= len)
+    fn is_in_bounds(&self, len: usize) -> bool
+    //@ req [_](<std::ops::Range<usize>>.share(?k, ?t, self)) &*& [?q]lifetime_token(k);
+    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<std::ops::Range<usize>>(std::shared_ref_value::<std::ops::Range<usize>>(k, t, self), len);
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_Range_usize(k, t, self);
+        //@ let v = std::shared_ref_value::<std::ops::Range<usize>>(k, t, self);
+        //@ open points_to_shared(k, self, v);
+        //@ let f = open_frac_borrow(k, mk_points_to(self, v), q);
+        //@ open [f]mk_points_to::<std::ops::Range<usize>>(self, v)();
+        //@ open_points_to(self);
+        let r = (self.start <= self.end) & (self.end <= len);
+        //@ close_points_to(self, f);
+        //@ close [f]mk_points_to::<std::ops::Range<usize>>(self, v)();
+        //@ close_frac_borrow(f, mk_points_to(self, v));
+        //@ std::slice_index_Range_usize_in_bounds(v, len);
+        r
     }
 
     #[inline]
-    fn is_overlapping(&self, other: &Self) -> bool {
-        (self.start < other.end) & (other.start < self.end)
+    fn is_overlapping(&self, other: &Self) -> bool
+    //@ req [_](<std::ops::Range<usize>>.share(?k1, ?t, self)) &*& [_](<std::ops::Range<usize>>.share(?k2, t, other)) &*& [?q]lifetime_token(k1) &*& [?q2]std::lft_token_unless_eq(k1, k2);
+    //@ ens [q]lifetime_token(k1) &*& [q2]std::lft_token_unless_eq(k1, k2) &*& result == std::slice_index_overlapping::<std::ops::Range<usize>>(std::shared_ref_value::<std::ops::Range<usize>>(k1, t, self), std::shared_ref_value::<std::ops::Range<usize>>(k2, t, other));
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_Range_usize(k1, t, self);
+        //@ open [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::share_pinned_Range_usize(k2, t, other);
+        //@ let v1 = std::shared_ref_value::<std::ops::Range<usize>>(k1, t, self);
+        //@ let v2 = std::shared_ref_value::<std::ops::Range<usize>>(k2, t, other);
+        //@ open points_to_shared(k1, self, v1);
+        //@ open points_to_shared(k2, other, v2);
+        //@ let f1 = open_frac_borrow(k1, mk_points_to(self, v1), q/2);
+        //@ if k2 == k1 { open_frac_borrow(k2, mk_points_to(other, v2), q/2); } else { open_frac_borrow(k2, mk_points_to(other, v2), q2); }
+        //@ assert close_frac_borrow_token(?f2, mk_points_to(other, v2), _, _);
+        //@ open [f1]mk_points_to::<std::ops::Range<usize>>(self, v1)();
+        //@ open [f2]mk_points_to::<std::ops::Range<usize>>(other, v2)();
+        //@ open_points_to(self);
+        //@ open_points_to(other);
+        let r = (self.start < other.end) & (other.start < self.end);
+        //@ close_points_to(other, f2);
+        //@ close_points_to(self, f1);
+        //@ close [f2]mk_points_to::<std::ops::Range<usize>>(other, v2)();
+        //@ close [f1]mk_points_to::<std::ops::Range<usize>>(self, v1)();
+        //@ close_frac_borrow(f2, mk_points_to(other, v2));
+        //@ close_frac_borrow(f1, mk_points_to(self, v1));
+        //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::slice_index_Range_usize_overlapping(v1, v2);
+        r
     }
 }
 
@@ -7340,13 +7438,55 @@ unsafe impl GetDisjointMutIndex for Range<usize> {
 // SAFETY: We implement `is_in_bounds()` and `is_overlapping()` correctly.
 unsafe impl GetDisjointMutIndex for RangeInclusive<usize> {
     #[inline]
-    fn is_in_bounds(&self, len: usize) -> bool {
-        (self.start <= self.end) & (self.end < len)
+    fn is_in_bounds(&self, len: usize) -> bool
+    //@ req [_](<std::ops::RangeInclusive<usize>>.share(?k, ?t, self)) &*& [?q]lifetime_token(k);
+    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<std::ops::RangeInclusive<usize>>(std::shared_ref_value::<std::ops::RangeInclusive<usize>>(k, t, self), len);
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_RangeInclusive_usize(k, t, self);
+        //@ let v = std::shared_ref_value::<std::ops::RangeInclusive<usize>>(k, t, self);
+        //@ open points_to_shared(k, self, v);
+        //@ let f = open_frac_borrow(k, mk_points_to(self, v), q);
+        //@ open [f]mk_points_to::<std::ops::RangeInclusive<usize>>(self, v)();
+        //@ open_points_to(self);
+        let r = (self.start <= self.end) & (self.end < len);
+        //@ close_points_to(self, f);
+        //@ close [f]mk_points_to::<std::ops::RangeInclusive<usize>>(self, v)();
+        //@ close_frac_borrow(f, mk_points_to(self, v));
+        //@ std::slice_index_RangeInclusive_usize_in_bounds(v, len);
+        r
     }
 
     #[inline]
-    fn is_overlapping(&self, other: &Self) -> bool {
-        (self.start <= other.end) & (other.start <= self.end)
+    fn is_overlapping(&self, other: &Self) -> bool
+    //@ req [_](<std::ops::RangeInclusive<usize>>.share(?k1, ?t, self)) &*& [_](<std::ops::RangeInclusive<usize>>.share(?k2, t, other)) &*& [?q]lifetime_token(k1) &*& [?q2]std::lft_token_unless_eq(k1, k2);
+    //@ ens [q]lifetime_token(k1) &*& [q2]std::lft_token_unless_eq(k1, k2) &*& result == std::slice_index_overlapping::<std::ops::RangeInclusive<usize>>(std::shared_ref_value::<std::ops::RangeInclusive<usize>>(k1, t, self), std::shared_ref_value::<std::ops::RangeInclusive<usize>>(k2, t, other));
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_RangeInclusive_usize(k1, t, self);
+        //@ open [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::share_pinned_RangeInclusive_usize(k2, t, other);
+        //@ let v1 = std::shared_ref_value::<std::ops::RangeInclusive<usize>>(k1, t, self);
+        //@ let v2 = std::shared_ref_value::<std::ops::RangeInclusive<usize>>(k2, t, other);
+        //@ open points_to_shared(k1, self, v1);
+        //@ open points_to_shared(k2, other, v2);
+        //@ let f1 = open_frac_borrow(k1, mk_points_to(self, v1), q/2);
+        //@ if k2 == k1 { open_frac_borrow(k2, mk_points_to(other, v2), q/2); } else { open_frac_borrow(k2, mk_points_to(other, v2), q2); }
+        //@ assert close_frac_borrow_token(?f2, mk_points_to(other, v2), _, _);
+        //@ open [f1]mk_points_to::<std::ops::RangeInclusive<usize>>(self, v1)();
+        //@ open [f2]mk_points_to::<std::ops::RangeInclusive<usize>>(other, v2)();
+        //@ open_points_to(self);
+        //@ open_points_to(other);
+        let r = (self.start <= other.end) & (other.start <= self.end);
+        //@ close_points_to(other, f2);
+        //@ close_points_to(self, f1);
+        //@ close [f2]mk_points_to::<std::ops::RangeInclusive<usize>>(other, v2)();
+        //@ close [f1]mk_points_to::<std::ops::RangeInclusive<usize>>(self, v1)();
+        //@ close_frac_borrow(f2, mk_points_to(other, v2));
+        //@ close_frac_borrow(f1, mk_points_to(self, v1));
+        //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::slice_index_RangeInclusive_usize_overlapping(v1, v2);
+        r
     }
 }
 
@@ -7354,13 +7494,68 @@ unsafe impl GetDisjointMutIndex for RangeInclusive<usize> {
 // SAFETY: We implement `is_in_bounds()` and `is_overlapping()` correctly.
 unsafe impl GetDisjointMutIndex for range::Range<usize> {
     #[inline]
-    fn is_in_bounds(&self, len: usize) -> bool {
-        Range::from(*self).is_in_bounds(len)
+    fn is_in_bounds(&self, len: usize) -> bool
+    //@ req [_](<std::range::Range<usize>>.share(?k, ?t, self)) &*& [?q]lifetime_token(k);
+    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<std::range::Range<usize>>(std::shared_ref_value::<std::range::Range<usize>>(k, t, self), len);
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_range_Range_usize(k, t, self);
+        //@ let v = std::shared_ref_value::<std::range::Range<usize>>(k, t, self);
+        //@ open points_to_shared(k, self, v);
+        //@ let f = open_frac_borrow(k, mk_points_to(self, v), q);
+        //@ open [f]mk_points_to::<std::range::Range<usize>>(self, v)();
+        // VeriFast: the converted range is bound to a local so that ghost code can share it before the call.
+        let r = Range::from(*self);
+        //@ close [f]mk_points_to::<std::range::Range<usize>>(self, v)();
+        //@ close_frac_borrow(f, mk_points_to(self, v));
+        //@ let kr = begin_lifetime();
+        //@ std::begin_local_share_Range_usize(kr, t, &r);
+        let b = r.is_in_bounds(len);
+        //@ end_lifetime(kr);
+        //@ std::end_local_share_Range_usize(kr, t, &r);
+        //@ std::slice_index_Range_usize_in_bounds(std::ops::Range::<usize> { start: v.start, end: v.end }, len);
+        //@ std::slice_index_range_Range_usize_in_bounds(v, len);
+        b
     }
 
     #[inline]
-    fn is_overlapping(&self, other: &Self) -> bool {
-        Range::from(*self).is_overlapping(&Range::from(*other))
+    fn is_overlapping(&self, other: &Self) -> bool
+    //@ req [_](<std::range::Range<usize>>.share(?k1, ?t, self)) &*& [_](<std::range::Range<usize>>.share(?k2, t, other)) &*& [?q]lifetime_token(k1) &*& [?q2]std::lft_token_unless_eq(k1, k2);
+    //@ ens [q]lifetime_token(k1) &*& [q2]std::lft_token_unless_eq(k1, k2) &*& result == std::slice_index_overlapping::<std::range::Range<usize>>(std::shared_ref_value::<std::range::Range<usize>>(k1, t, self), std::shared_ref_value::<std::range::Range<usize>>(k2, t, other));
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_range_Range_usize(k1, t, self);
+        //@ open [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::share_pinned_range_Range_usize(k2, t, other);
+        //@ let v1 = std::shared_ref_value::<std::range::Range<usize>>(k1, t, self);
+        //@ let v2 = std::shared_ref_value::<std::range::Range<usize>>(k2, t, other);
+        //@ open points_to_shared(k1, self, v1);
+        //@ open points_to_shared(k2, other, v2);
+        //@ let f1 = open_frac_borrow(k1, mk_points_to(self, v1), q);
+        //@ open [f1]mk_points_to::<std::range::Range<usize>>(self, v1)();
+        // VeriFast: the converted ranges are bound to locals so that ghost code can share them before the call.
+        let a = Range::from(*self);
+        //@ close [f1]mk_points_to::<std::range::Range<usize>>(self, v1)();
+        //@ close_frac_borrow(f1, mk_points_to(self, v1));
+        //@ if k2 == k1 { open_frac_borrow(k2, mk_points_to(other, v2), q); } else { open_frac_borrow(k2, mk_points_to(other, v2), q2); }
+        //@ assert close_frac_borrow_token(?f2, mk_points_to(other, v2), _, _);
+        //@ open [f2]mk_points_to::<std::range::Range<usize>>(other, v2)();
+        let b = Range::from(*other);
+        //@ close [f2]mk_points_to::<std::range::Range<usize>>(other, v2)();
+        //@ close_frac_borrow(f2, mk_points_to(other, v2));
+        //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        //@ let kr = begin_lifetime();
+        //@ std::begin_local_share_Range_usize(kr, t, &a);
+        //@ std::begin_local_share_Range_usize(kr, t, &b);
+        //@ close std::lft_token_unless_eq(kr, kr);
+        let r = a.is_overlapping(&b);
+        //@ open std::lft_token_unless_eq(kr, kr);
+        //@ end_lifetime(kr);
+        //@ std::end_local_share_Range_usize(kr, t, &a);
+        //@ std::end_local_share_Range_usize(kr, t, &b);
+        //@ std::slice_index_Range_usize_overlapping(std::ops::Range::<usize> { start: v1.start, end: v1.end }, std::ops::Range::<usize> { start: v2.start, end: v2.end });
+        //@ std::slice_index_range_Range_usize_overlapping(v1, v2);
+        r
     }
 }
 
@@ -7368,13 +7563,68 @@ unsafe impl GetDisjointMutIndex for range::Range<usize> {
 // SAFETY: We implement `is_in_bounds()` and `is_overlapping()` correctly.
 unsafe impl GetDisjointMutIndex for range::RangeInclusive<usize> {
     #[inline]
-    fn is_in_bounds(&self, len: usize) -> bool {
-        RangeInclusive::from(*self).is_in_bounds(len)
+    fn is_in_bounds(&self, len: usize) -> bool
+    //@ req [_](<std::range::RangeInclusive<usize>>.share(?k, ?t, self)) &*& [?q]lifetime_token(k);
+    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<std::range::RangeInclusive<usize>>(std::shared_ref_value::<std::range::RangeInclusive<usize>>(k, t, self), len);
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_range_RangeInclusive_usize(k, t, self);
+        //@ let v = std::shared_ref_value::<std::range::RangeInclusive<usize>>(k, t, self);
+        //@ open points_to_shared(k, self, v);
+        //@ let f = open_frac_borrow(k, mk_points_to(self, v), q);
+        //@ open [f]mk_points_to::<std::range::RangeInclusive<usize>>(self, v)();
+        // VeriFast: the converted range is bound to a local so that ghost code can share it before the call.
+        let r = RangeInclusive::from(*self);
+        //@ close [f]mk_points_to::<std::range::RangeInclusive<usize>>(self, v)();
+        //@ close_frac_borrow(f, mk_points_to(self, v));
+        //@ let kr = begin_lifetime();
+        //@ std::begin_local_share_RangeInclusive_usize(kr, t, &r);
+        let b = r.is_in_bounds(len);
+        //@ end_lifetime(kr);
+        //@ std::end_local_share_RangeInclusive_usize(kr, t, &r);
+        //@ std::slice_index_RangeInclusive_usize_in_bounds(std::ops::RangeInclusive::<usize> { start: v.start, end: v.last, exhausted: false }, len);
+        //@ std::slice_index_range_RangeInclusive_usize_in_bounds(v, len);
+        b
     }
 
     #[inline]
-    fn is_overlapping(&self, other: &Self) -> bool {
-        RangeInclusive::from(*self).is_overlapping(&RangeInclusive::from(*other))
+    fn is_overlapping(&self, other: &Self) -> bool
+    //@ req [_](<std::range::RangeInclusive<usize>>.share(?k1, ?t, self)) &*& [_](<std::range::RangeInclusive<usize>>.share(?k2, t, other)) &*& [?q]lifetime_token(k1) &*& [?q2]std::lft_token_unless_eq(k1, k2);
+    //@ ens [q]lifetime_token(k1) &*& [q2]std::lft_token_unless_eq(k1, k2) &*& result == std::slice_index_overlapping::<std::range::RangeInclusive<usize>>(std::shared_ref_value::<std::range::RangeInclusive<usize>>(k1, t, self), std::shared_ref_value::<std::range::RangeInclusive<usize>>(k2, t, other));
+    //@ on_unwind_ens false;
+    {
+        //@ std::share_pinned_range_RangeInclusive_usize(k1, t, self);
+        //@ open [q2]std::lft_token_unless_eq(k1, k2);
+        //@ std::share_pinned_range_RangeInclusive_usize(k2, t, other);
+        //@ let v1 = std::shared_ref_value::<std::range::RangeInclusive<usize>>(k1, t, self);
+        //@ let v2 = std::shared_ref_value::<std::range::RangeInclusive<usize>>(k2, t, other);
+        //@ open points_to_shared(k1, self, v1);
+        //@ open points_to_shared(k2, other, v2);
+        //@ let f1 = open_frac_borrow(k1, mk_points_to(self, v1), q);
+        //@ open [f1]mk_points_to::<std::range::RangeInclusive<usize>>(self, v1)();
+        // VeriFast: the converted ranges are bound to locals so that ghost code can share them before the call.
+        let a = RangeInclusive::from(*self);
+        //@ close [f1]mk_points_to::<std::range::RangeInclusive<usize>>(self, v1)();
+        //@ close_frac_borrow(f1, mk_points_to(self, v1));
+        //@ if k2 == k1 { open_frac_borrow(k2, mk_points_to(other, v2), q); } else { open_frac_borrow(k2, mk_points_to(other, v2), q2); }
+        //@ assert close_frac_borrow_token(?f2, mk_points_to(other, v2), _, _);
+        //@ open [f2]mk_points_to::<std::range::RangeInclusive<usize>>(other, v2)();
+        let b = RangeInclusive::from(*other);
+        //@ close [f2]mk_points_to::<std::range::RangeInclusive<usize>>(other, v2)();
+        //@ close_frac_borrow(f2, mk_points_to(other, v2));
+        //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        //@ let kr = begin_lifetime();
+        //@ std::begin_local_share_RangeInclusive_usize(kr, t, &a);
+        //@ std::begin_local_share_RangeInclusive_usize(kr, t, &b);
+        //@ close std::lft_token_unless_eq(kr, kr);
+        let r = a.is_overlapping(&b);
+        //@ open std::lft_token_unless_eq(kr, kr);
+        //@ end_lifetime(kr);
+        //@ std::end_local_share_RangeInclusive_usize(kr, t, &a);
+        //@ std::end_local_share_RangeInclusive_usize(kr, t, &b);
+        //@ std::slice_index_RangeInclusive_usize_overlapping(std::ops::RangeInclusive::<usize> { start: v1.start, end: v1.last, exhausted: false }, std::ops::RangeInclusive::<usize> { start: v2.start, end: v2.last, exhausted: false });
+        //@ std::slice_index_range_RangeInclusive_usize_overlapping(v1, v2);
+        r
     }
 }
 

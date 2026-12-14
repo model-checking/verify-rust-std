@@ -1,0 +1,262 @@
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index f636c85c..f3d98744 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -384,7 +384,11 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+             }
+             // We cannot send DefId of a struct to optimize_mir query
+             rustc_hir::ItemKind::Struct(..) => self.structs.push(item.owner_id.def_id),
+-            rustc_hir::ItemKind::Impl(impl_) => {
++            // `hir_visit_all_item_likes_in_crate` visits an item inside a module both directly and, through
++            // `walk_item` on the module, as a nested item; record each trait impl once.
++            rustc_hir::ItemKind::Impl(impl_)
++                if !self.trait_impls.iter().any(|info| info.def_id == item.owner_id.def_id) =>
++            {
+                 if let Some(trait_impl_header) = &impl_.of_trait {
+                     if let Some(of_trait) = trait_impl_header.trait_ref.trait_def_id() {
+                         let self_ty_opt = match impl_.self_ty.kind {
+@@ -398,6 +402,11 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+                                 ) = self_ty_path.res
+                                 {
+                                     Some(Some(self_ty))
++                                } else if let rustc_hir::def::Res::PrimTy(_) = self_ty_path.res {
++                                    // Primitive self types (e.g. `unsafe impl Trait for usize`) have no
++                                    // definition path; the translator takes their type from the trait
++                                    // reference's first generic argument.
++                                    Some(None)
+                                 } else {
+                                     None
+                                 }
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 069e99de..fc350de3 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -8341,37 +8341,72 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                                                rhs_tr.vf_ty )))))
+            | _ -> [])
+ 
++  (* The self type of a trait impl as a VeriFast type: taken from the first generic argument of the impl's trait
++     reference when that is a primitive type or a struct type whose type arguments are such types (e.g. `usize` or
++     `std::ops::Range<usize>`), and otherwise the exported self type path, a struct without type arguments. *)
++  let trait_impl_self_type limpl (gen_args : D.generic_arg list) self_ty =
++    let rec type_of_type_expr (te : Ast.type_expr) =
++      match te with
++      | Ast.ManifestTypeExpr (_, t) -> Some t
++      | Ast.StructTypeExpr (_, Some name, None, [], targs) ->
++          let ts = List.filter_map type_of_type_expr targs in
++          if List.length ts = List.length targs then Some (Ast.StructType (name, ts)) else None
++      | _ -> None
++    in
++    let from_trait_ref =
++      match gen_args with
++      | { kind = D.Type t } :: _ -> (
++          match translate_decoded_ty t limpl with
++          | Ok tr -> type_of_type_expr tr.vf_ty
++          | Error _ -> None
++          | exception Ast.StaticError _ -> None)
++      | _ -> None
++    in
++    match from_trait_ref with
++    | Some t -> Some t
++    | None -> if self_ty = "" then None else Some (Ast.StructType (self_ty, []))
++
+   let compute_trait_impl_prototypes (adt_defs : Mir.adt_def_tr list)
+       kept_body_ids traits_and_body_decls trait_impls =
+     trait_impls
+-    |> Util.flatmap (fun { loc = limpl; of_trait; self_ty; generics; items } ->
+-           if generics <> [] || self_ty = "" then [] else
++    |> Util.flatmap (fun { loc = limpl; of_trait; gen_args; self_ty; generics; items } ->
++           match if generics <> [] then None else trait_impl_self_type limpl gen_args self_ty with
++           | None -> []
++           | Some self_type ->
+            let items =
+              items
+              |> List.filter (fun ({ def_id; assoc_ty; _ } : D.trait_impl_item) ->
+                     assoc_ty = D.Nothing && ((not Args.skip_specless_fns) || Hashtbl.mem kept_body_ids def_id))
+-             |> List.map (fun ({ name; _ } : D.trait_impl_item) -> name)
++             |> List.map (fun ({ name; def_id; _ } : D.trait_impl_item) -> (name, def_id))
+            in
+            (* [items] holds only the impl's functions (associated types are
+               filtered out above), minus the ones dropped by -skip_specless_fns. *)
+            if of_trait = "std::ops::Drop" then (
+-             assert (List.for_all (fun x -> x = "drop") items);
++             assert (List.for_all (fun (x, _) -> x = "drop") items);
+              [] (* drop is safe *))
+            else if of_trait = "std::ops::Deref" then (
+-             assert (List.for_all (fun x -> x = "deref") items);
++             assert (List.for_all (fun (x, _) -> x = "deref") items);
+              [] (* Deref is safe *))
+            else if of_trait = "std::ops::DerefMut" then (
+-             assert (List.for_all (fun x -> x = "deref_mut") items);
++             assert (List.for_all (fun (x, _) -> x = "deref_mut") items);
+              [] (* DerefMut is safe *))
+            else if of_trait = "std::clone::Clone" then []
+              (* clone is safe *)
+              (* TODO: Support for traits from other crates. I think it is generally sound to ignore safe traits here *)
+            else
+              items
+-             |> Util.flatmap (fun item ->
++             |> Util.flatmap (fun (item, item_def_id) ->
+                     let trait_fn_name = Printf.sprintf "%s::%s" of_trait item in
+-                    let impl_fn_name =
+-                      Printf.sprintf "<%s as %s>::%s" self_ty of_trait item
++                    (* The prototype must be declared under the same name, in the same module, as the impl function's
++                       body (see [translate_body] and [modularize_fn_decl]); [split_name] is that module and name. *)
++                    let split_name, impl_fn_name =
++                      match Hashtbl.find_opt kept_body_ids item_def_id with
++                      | Some module_path ->
++                          let split_name =
++                            TrName.split_def_path module_path (TrName.translate_def_path item_def_id)
++                          in
++                          (Some split_name, snd split_name)
++                      | None -> (None, Printf.sprintf "<%s as %s>::%s" self_ty of_trait item)
+                     in
+                     match
+                       traits_and_body_decls
+@@ -8391,18 +8426,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                                  false,
+                                  [] )
+                              when name = trait_fn_name ->
++                               (* `Self`, in the parameter and return types too, is bound to the impl's self type by the
++                                  [LetTypeAsn] below. *)
+                                let self_ty_typeid =
+                                  Ast.Typeid
+                                    ( lf,
+                                      Ast.TypeExpr
+                                        (Ast.ManifestTypeExpr
+-                                          (lf, Ast.StructType (self_ty, []))) )
++                                          (lf, self_type)) )
+                                in
+                                let pre =
+                                  Ast.LetTypeAsn
+                                    ( lf,
+                                      "Self",
+-                                     Ast.StructType (self_ty, []),
++                                     self_type,
+                                      Ast.Sep
+                                        ( lf,
+                                          MatchAsn
+@@ -8433,7 +8470,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                                       [] ))
+                            | _ -> None)
+                     with
+-                    | Some prototype -> [ prototype ]
++                    | Some prototype -> [ (split_name, prototype, trait_fn_name) ]
+                     | None -> []))
+ 
+   let rec translate_module (module_cpn : VfMirRd.Module.t) :
+@@ -8790,7 +8827,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       Hashtbl.clear kept_inline_const_ids;
+       List.iter (fun b ->
+         let dp = BodyRd.def_path_get b in
+-        Hashtbl.replace kept_body_ids dp ();
++        Hashtbl.replace kept_body_ids dp (BodyRd.module_def_path_get b);
+         if String.contains dp '{' then
+           let n_p = List.length (BodyRd.impl_block_generics_get_list b) in
+           Hashtbl.replace kept_inline_const_ids dp n_p) bodies_cpn;
+@@ -8822,6 +8859,38 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let trait_impl_prototypes =
+         compute_trait_impl_prototypes adt_defs kept_body_ids traits_and_body_decls trait_impls
+       in
++      (* A safe function with a user-provided contract gets a prototype with the generated contract (see
++         [translate_body]); if it implements a trait function, the trait's prototype for it takes that one's place.
++         This is sound only if the trait function's contract is itself checked against the generated contract, by
++         its [$safe_check] function; otherwise the impl function keeps the generated contract and the trait's
++         prototype is dropped. *)
++      let has_safe_check trait_fn_name =
++        let safe_check_name = trait_fn_name ^ "$safe_check" in
++        traits_decls
++        |> List.exists (fun d ->
++               match AstAux.decl_loc_name_and_name_setter d with
++               | Some (_, name, _) -> name = safe_check_name
++               | None -> false)
++      in
++      let trait_impl_prototypes =
++        trait_impl_prototypes
++        |> List.filter (fun (split_name, _, trait_fn_name) ->
++               match split_name with
++               | Some split_name when List.mem_assoc split_name body_sigs -> has_safe_check trait_fn_name
++               | _ -> true)
++      in
++      let body_sigs =
++        body_sigs
++        |> List.filter (fun (split_name, _) ->
++               not (List.exists (fun (split_name', _, _) -> split_name' = Some split_name) trait_impl_prototypes))
++      in
++      let module_trait_impl_prototypes, toplevel_trait_impl_prototypes =
++        trait_impl_prototypes
++        |> List.partition_map (fun (split_name, prototype, _) ->
++               match split_name with
++               | Some split_name -> Either.Left (split_name, prototype)
++               | None -> Either.Right prototype)
++      in
+       (* Hack: for structs, functions, and other item-likes inside modules we
+          currently generate toplevel VF declarations with paths as names. However, to properly resolve names inside those declarations,
+          they need to be inside appropriate `ModuleDecl`s. `modularize_decl` does this. TODO: Generate the declarations inside the right
+@@ -8829,13 +8898,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let decls =
+         List.map
+           (modularize_decl module_imports_map)
+-          (ty_alias_decls @ traits_decls @ trait_impl_prototypes @ adt_decls @ aux_decls
++          (ty_alias_decls @ traits_decls @ toplevel_trait_impl_prototypes @ adt_decls @ aux_decls
+          @ adts_full_bor_content_preds @ adts_proof_obligs)
+         @ trait_impl_assoc_type_defs
+         @ ghost_decls
+         @ List.map
+             (modularize_fn_decl module_imports_map)
+-            (body_sigs @ body_decls)
++            (module_trait_impl_prototypes @ body_sigs @ body_decls)
+       in
+       Ok
+         ( headers,
+diff --git a/src/verify_expr.ml b/src/verify_expr.ml
+index 803adf40..ed0ad8dc 100644
+--- a/src/verify_expr.ml
++++ b/src/verify_expr.ml
+@@ -322,6 +322,19 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         []
+     in
+     let tparams1 = tparams0 @ tparams in
++    (* A contract `let type x = t in p` (a [LetTypeAsn]; the Rust frontend generates one, binding `Self`, for the prototype
++       of a trait impl function) also scopes over the parameter and return types; outside the contract, x is replaced by t. *)
++    let header_type_binding =
++      match contract_opt with
++        Some (LetTypeAsn (_, x, t, _), _) when not (List.mem x tparams1) -> Some (x, t)
++      | _ -> None
++    in
++    let header_tparams = match header_type_binding with None -> tparams1 | Some (x, _) -> x::tparams1 in
++    let instantiate_header_type t =
++      match header_type_binding with
++        None -> t
++      | Some (x, xt) -> instantiate_type ((x, xt)::List.map (fun y -> (y, GhostTypeParam y)) tparams1) t
++    in
+     tparams_with_bounds |> List.iter begin fun (x, {sized}) ->
+       if sized then
+         register_tparam_sized x
+@@ -339,7 +352,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       iter ss
+     | None -> ()
+     end;
+-    let rt = match rt with None -> None | Some rt -> Some (check_pure_type (pn,ilist) tparams1 Ghost rt) in
++    let rt = match rt with None -> None | Some rt -> Some (check_pure_type (pn,ilist) header_tparams Ghost rt) in
+     let xmap, const_params =
+       let rec iter xm const_params xs =
+         match xs with
+@@ -348,7 +361,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+           if String.empty <> x && List.mem_assoc x xm then static_error l ("Duplicate parameter name '" ^ x ^ "'") None;
+           if List.mem_assoc x tenv0 then static_error l ("Parameter '" ^ x ^ "' hides existing variable '" ^ x ^ "'.") None;
+           let is_const_param = match te with ConstTypeExpr _ -> true | _ -> false in
+-          let t = check_pure_type (pn,ilist) tparams1 Ghost te in
++          let t = check_pure_type (pn,ilist) header_tparams Ghost te in
+           let t =
+             match t with
+               ArrayType elemType | StaticArrayType (elemType, _) when language = CLang && not is_rust -> PtrType elemType
+@@ -454,6 +467,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         end
+     in
+     pop_tparam_bounds_table ();
++    let rt = Option.map instantiate_header_type rt in
++    let xmap = List.map (fun (x, t) -> (x, instantiate_header_type t)) xmap in
+     (rt, xmap, const_params, functype_opt, pre, pre_tenv, post)
+   
+   let is_transparent_stmt s =

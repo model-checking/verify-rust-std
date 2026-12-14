@@ -61,6 +61,18 @@ All 26 `pub` safe functions pass both body verification and VeriFast's RustBelt 
 - `library/core/src/slice/rotate.rs`: all 6 functions (`ptr_rotate` including the `MaybeUninit<usize>` word-rotation path, `ptr_rotate_dispatch`, `ptr_rotate_memmove`, `ptr_rotate_gcd`, `ptr_rotate_swap`, `const_min`)
 - `library/core/src/slice/mod.rs` core helpers: `len`, `as_ptr`, `as_mut_ptr`, `as_mut_ptr_range`, `iter`, `split_at`, `split_at_mut`
 
+### `GetDisjointMutIndex` Impls (`library/core/src/slice/mod.rs`)
+
+`get_disjoint_mut` and `get_disjoint_check_valid` are verified against the `GetDisjointMutIndex` trait's specification. All five impls of the trait are verified as well: VeriFast checks each method's contract against the trait's specification and verifies its body, and `verify.sh` requires both for all ten methods (negative tests `vf_25` to `vf_31`). The `core::range` impls convert `*self` to an `ops` range and call the impls above on a reference to it; in `verified/` the converted range is bound to a local (`let r = Range::from(*self); r.is_in_bounds(len)`) so that ghost code can share it before the call, and the refinement-checker checks this against the original.
+
+| Impl | `is_in_bounds` | `is_overlapping` |
+|---|---|---|
+| `usize` | Yes | Yes |
+| `Range<usize>` | Yes | Yes |
+| `RangeInclusive<usize>` | Yes | Yes |
+| `core::range::Range<usize>` | Yes | Yes |
+| `core::range::RangeInclusive<usize>` | Yes | Yes |
+
 ## How to Run
 
 ```bash
@@ -68,7 +80,7 @@ All 26 `pub` safe functions pass both body verification and VeriFast's RustBelt 
 cd verifast-proofs/core/slice/mod.rs
 bash verify.sh
 
-# Negative suite (24 VeriFast UB/soundness mutants + 5 refinement-checker anti-tampering mutants)
+# Negative suite (31 VeriFast UB/soundness mutants + 5 refinement-checker anti-tampering mutants)
 cd ../mod.rs-negative
 bash verify.sh
 ```

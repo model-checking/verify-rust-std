@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproducibly build the patched VeriFast 26.10 toolchain (verifast, refinement-checker,
-# and vf-rust-mir-exporter) from pinned upstream commit f76012f plus the 3 auditable patch
+# and vf-rust-mir-exporter) from pinned upstream commit f76012f plus the 5 auditable patch
 # files in this directory. VeriFast's built-in bin/rust/ stdlib specs are left 100% stock.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -19,7 +19,14 @@ VFDEPS_URL="https://github.com/verifast/vfdeps/releases/download/25.01/${VFDEPS_
 VFDEPS_SHA256="8d022c93d51a1d13ec1e782d767c60462405f6865d5ee416f82d6234e93ee580"
 DECODER_REV="2d6606d9b59cd0c88a66729f3f076c10c0c8e0b2"
 
-PATCH_SHA="$(cat "$PATCH_DIR/01-verifast-frontend-and-core.patch" "$PATCH_DIR/02-refinement-checker-upstream-fixes.patch" "$PATCH_DIR/03-rust-slice-ref-param-validity.patch" | sha256sum | awk '{print $1}')"
+PATCHES=(
+  01-verifast-frontend-and-core.patch
+  02-refinement-checker-upstream-fixes.patch
+  03-rust-slice-ref-param-validity.patch
+  04-rust-bool-bitwise-ops.patch
+  05-rust-trait-impl-specs.patch
+)
+PATCH_SHA="$(cd "$PATCH_DIR" && cat "${PATCHES[@]}" | sha256sum | awk '{print $1}')"
 
 if [ -x "$OUT_DIR/bin/verifast" ] \
   && [ -x "$OUT_DIR/bin/refinement-checker" ] \
@@ -77,7 +84,7 @@ if [ ! -x "$DECODER_ROOT/bin/capnpc-ocaml-decoder" ]; then
   cargo +"$TOOLCHAIN" install --locked --root "$DECODER_ROOT" --git https://github.com/btj/capnpc-ocaml-decoder --rev "$DECODER_REV"
 fi
 
-# 5. Clone verifast at pinned commit f76012f and apply the 3 auditable patches
+# 5. Clone verifast at pinned commit f76012f and apply the 5 auditable patches
 SRC_DIR="$WORK_DIR/verifast-src"
 rm -rf "$SRC_DIR"
 git init -q "$SRC_DIR"
@@ -85,12 +92,10 @@ git -C "$SRC_DIR" remote add origin https://github.com/verifast/verifast.git
 git -C "$SRC_DIR" fetch --depth 1 origin "$VF_COMMIT"
 git -C "$SRC_DIR" checkout -q FETCH_HEAD
 
-echo "Applying 01-verifast-frontend-and-core.patch..."
-git -C "$SRC_DIR" apply "$PATCH_DIR/01-verifast-frontend-and-core.patch"
-echo "Applying 02-refinement-checker-upstream-fixes.patch..."
-git -C "$SRC_DIR" apply "$PATCH_DIR/02-refinement-checker-upstream-fixes.patch"
-echo "Applying 03-rust-slice-ref-param-validity.patch..."
-git -C "$SRC_DIR" apply "$PATCH_DIR/03-rust-slice-ref-param-validity.patch"
+for patch in "${PATCHES[@]}"; do
+  echo "Applying $patch..."
+  git -C "$SRC_DIR" apply "$PATCH_DIR/$patch"
+done
 
 # 6. Build patched vf-rust-mir-exporter
 echo "Building vf-rust-mir-exporter..."

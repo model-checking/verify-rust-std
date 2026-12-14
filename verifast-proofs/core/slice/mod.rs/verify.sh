@@ -61,6 +61,21 @@ export LD_LIBRARY_PATH="$VF_BIN:$RUST_TOOLCHAIN_LIB${LD_LIBRARY_PATH:+:$LD_LIBRA
 TMP_OUT="$(mktemp -d)"
 trap 'rm -rf "$TMP_OUT"' EXIT
 
+# The methods of all five GetDisjointMutIndex impls (usize, Range<usize>, RangeInclusive<usize>, and
+# core::range::{Range, RangeInclusive}<usize>); each must be checked against the trait's specification ("Function prototype implementation check"), not only against its own contract.
+REQUIRED_TRAIT_IMPLS=(
+  "slice::<usize as slice::GetDisjointMutIndex>::is_in_bounds"
+  "slice::<usize as slice::GetDisjointMutIndex>::is_overlapping"
+  "slice::<core::ops::Range<usize> as slice::GetDisjointMutIndex>::is_in_bounds"
+  "slice::<core::ops::Range<usize> as slice::GetDisjointMutIndex>::is_overlapping"
+  "slice::<core::ops::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_in_bounds"
+  "slice::<core::ops::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_overlapping"
+  "slice::<core::range::Range<usize> as slice::GetDisjointMutIndex>::is_in_bounds"
+  "slice::<core::range::Range<usize> as slice::GetDisjointMutIndex>::is_overlapping"
+  "slice::<core::range::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_in_bounds"
+  "slice::<core::range::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_overlapping"
+)
+
 # All 37 Challenge 17 targets + verified helpers (slice/raw.rs + slice/rotate.rs)
 REQUIRED_FNS=(
   # Part 1: 10 unsafe functions
@@ -116,6 +131,11 @@ REQUIRED_FNS=(
   "slice::rotate::ptr_rotate_gcd"
   "slice::rotate::ptr_rotate_swap"
   "slice::rotate::const_min"
+  # GetDisjointMutIndex (used by get_disjoint_mut / get_disjoint_check_valid): the trait's specifications are checked
+  # against the safe-function contract, and each impl is checked against the trait's specification
+  'slice::GetDisjointMutIndex::is_in_bounds$safe_check'
+  'slice::GetDisjointMutIndex::is_overlapping$safe_check'
+  "${REQUIRED_TRAIT_IMPLS[@]}"
 )
 
 # All 26 pub safe abstractions must also pass RustBelt safety_proof prototype check
@@ -170,6 +190,22 @@ for MODE in on off; do
     fi
   done
 
+  # Check every GetDisjointMutIndex impl was checked against the trait's specification
+  python3 - "$VF_LOG" "${REQUIRED_TRAIT_IMPLS[@]}" <<'PY'
+import sys
+log_path = sys.argv[1]
+required = set(sys.argv[2:])
+found = set()
+for line in open(log_path):
+    if "Function prototype implementation check" in line and "Function '" in line:
+        found.add(line.split("Function '", 1)[1].split("'", 1)[0])
+missing = sorted(required - found)
+if missing:
+    print("ERROR: Missing trait specification check for:", missing, file=sys.stderr)
+    sys.exit(1)
+print(f"Trait impl check PASSED: all {len(required)}/{len(required)} GetDisjointMutIndex impl methods checked against the trait's specification")
+PY
+
   # Check every pub safe abstraction passed safety_proof prototype check
   python3 - "$VF_LOG" "${REQUIRED_SAFETY_PROOFS[@]}" <<'PY'
 import sys
@@ -194,4 +230,4 @@ PY
   "$VF_BIN/refinement-checker" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
 done
 
-echo "Challenge 17 (core::slice): ALL 37/37 targets + 6 rotate.rs functions verified and refinement-checked (debug-assertions=on and off)."
+echo "Challenge 17 (core::slice): ALL 37/37 targets + 6 rotate.rs functions + 10 GetDisjointMutIndex impl methods verified and refinement-checked (debug-assertions=on and off)."

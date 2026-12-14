@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Negative soundness and anti-tampering regression suite for Challenge 17 (core::slice).
-# Injects 24 genuine UB/soundness bugs (must be rejected by VeriFast, not rustc) and
+# Injects 31 genuine UB/soundness bugs (must be rejected by VeriFast, not rustc) and
 # 5 code-tampering bugs (must be rejected by refinement-checker, not rustc).
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -46,7 +46,7 @@ pos_dir, vf_bin, lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 24 VeriFast UB/soundness mutants ---
+    # --- 31 VeriFast UB/soundness mutants ---
     (
         "vf_01_split_at_unchecked_oob",
         "vf",
@@ -264,6 +264,74 @@ MUTANTS = [
         None,
         'ref_valid',
     ),
+    # --- GetDisjointMutIndex impls, checked against the trait's specification (VeriFast patch 05) ---
+    (
+        "vf_25_gdmi_usize_overlapping_negated",
+        "vf",
+        "verified/slice/mod.rs",
+        "let r = *self == *other;",
+        "let r = *self != *other;",
+        None,
+        "Cannot prove condition",
+    ),
+    (
+        "vf_26_gdmi_range_overlapping_off_by_one",
+        "vf",
+        "verified/slice/mod.rs",
+        "let r = (self.start < other.end) & (other.start < self.end);",
+        "let r = (self.start <= other.end) & (other.start < self.end);",
+        None,
+        "Cannot prove condition",
+    ),
+    (
+        "vf_27_gdmi_range_inclusive_in_bounds_off_by_one",
+        "vf",
+        "verified/slice/mod.rs",
+        "let r = (self.start <= self.end) & (self.end < len);",
+        "let r = (self.start <= self.end) & (self.end <= len);",
+        None,
+        "Cannot prove condition",
+    ),
+    (
+        # The impl's own contract no longer says anything about the result; the body still satisfies it, so only
+        # the check of the impl against the trait's specification can reject this.
+        "vf_28_gdmi_impl_contract_weaker_than_trait",
+        "vf",
+        "verified/slice/mod.rs",
+        "    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<usize>(std::shared_ref_value::<usize>(k, t, self), len);",
+        "    //@ ens [q]lifetime_token(k);",
+        None,
+        "Cannot prove condition",
+    ),
+    (
+        # The core::range::Range impl passes the same converted range twice.
+        "vf_29_gdmi_core_range_overlapping_self",
+        "vf",
+        "verified/slice/mod.rs",
+        "let r = a.is_overlapping(&b);",
+        "let r = a.is_overlapping(&a);",
+        0,
+        "Cannot prove condition",
+    ),
+    (
+        "vf_30_gdmi_core_range_inclusive_contract_weaker_than_trait",
+        "vf",
+        "verified/slice/mod.rs",
+        "    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<std::range::RangeInclusive<usize>>(std::shared_ref_value::<std::range::RangeInclusive<usize>>(k, t, self), len);",
+        "    //@ ens [q]lifetime_token(k);",
+        None,
+        "Cannot prove condition",
+    ),
+    (
+        # Soundness: the local's points-to fraction comes back only after the share's lifetime has ended.
+        "vf_31_gdmi_local_share_end_while_alive",
+        "vf",
+        "verified/slice/mod.rs",
+        "        //@ end_lifetime(kr);\n        //@ std::end_local_share_Range_usize(kr, t, &r);",
+        "        //@ std::end_local_share_Range_usize(kr, t, &r);",
+        None,
+        "lifetime_dead_token",
+    ),
     # --- 5 refinement-checker anti-tampering mutants ---
     (
         "rc_01_revswap_index_tamper",
@@ -395,5 +463,5 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (24 VeriFast UB/soundness + 5 refinement-checker anti-tampering).")
+print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (31 VeriFast UB/soundness + 5 refinement-checker anti-tampering).")
 PY
