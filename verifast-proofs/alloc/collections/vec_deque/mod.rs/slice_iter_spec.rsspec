@@ -1,0 +1,27 @@
+/*@
+// Stock VeriFast 26.10 `bin/rust/std/lib.rsspec:780-782` declares opaque
+// `struct std::slice::Iter<'a, T>;` and `struct std::slice::IterMut<'a, T>;`
+// without `send`/`own_mono` lemmas (unlike `std::alloc::Allocator_{send,upcast}`
+// at `std/lib.rsspec:1112-1118`), and `produce_type_interp` is `nonghost_callers_only`.
+//
+// These two narrowly-scoped lemmas mirror `general.rsspec`'s `Send::send` and
+// `own_mono` for non-recursive `std::slice::{Iter, IterMut}` fields, and are called
+// ONLY inside `Iter_{send,own_mono}` (`verified/iter.rs`) and
+// `IterMut_{send,own_mono}` (`verified/iter_mut.rs`).
+
+lem slice_iter_send<T, I>(t0: thread_id_t, t1: thread_id_t, v: I);
+    req type_interp::<T>() &*& is_Send(typeid(I)) == true &*& <I>.own(t0, v);
+    ens type_interp::<T>() &*& <I>.own(t1, v);
+
+lem slice_iter_own_mono<T0, T1, I0, I1>(t: thread_id_t, v: I0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*&
+        is_subtype_of::<I0, I1>() == true &*& <I0>.own(t, v);
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*&
+        <I1>.own(t, upcast::<I0, I1>(v));
+
+lem slice_iter_mut_own_mono<T, I0, I1>(t: thread_id_t, v: I0);
+    req type_interp::<T>() &*&
+        is_subtype_of::<I0, I1>() == true &*& <I0>.own(t, v);
+    ens type_interp::<T>() &*&
+        <I1>.own(t, upcast::<I0, I1>(v));
+@*/

@@ -10,5 +10,8 @@ cd alloc
     cd linked_list.rs-negative
       bash verify.sh
     cd ..
+    cd vec_deque/mod.rs-negative
+      bash verify.sh
+    cd ../..
   cd ..
 cd ..
