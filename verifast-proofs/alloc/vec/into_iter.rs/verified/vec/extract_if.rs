@@ -113,11 +113,20 @@ lem vec::extract_if::ExtractIf_own_mono<'a0, 'a1, T, F0, F1, A>()
         is_subtype_of::<F0, F1>() == true;
     ens type_interp::<T>() &*& type_interp::<F0>() &*& type_interp::<F1>() &*& type_interp::<A>() &*&
         vec::extract_if::ExtractIf_own::<'a1, T, F1, A>(t, vec::extract_if::ExtractIf::<'a1, T, F1, A> {
-            vec: v.vec as *_, idx: upcast(v.idx), end: upcast(v.end), del: upcast(v.del),
-            old_len: upcast(v.old_len), `pred`: upcast(v.`pred`)
+            vec: v.vec as *_, idx: v.idx, end: v.end, del: v.del,
+            old_len: v.old_len, `pred`: upcast(v.`pred`)
         });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
+    open vec::extract_if::ExtractIf_own::<'a0, T, F0, A>(t, v);
+    assert [1/2]ghost_cell(?phase, _);
+    own_mono::<F0, F1>(t, v.`pred`);
+    lifetime_inclusion_trans('a1, 'a0, lft_of_type::<A>());
+    full_borrow_mono('a0, 'a1, extract_vec::<T, A>(extract_thread::<T, A>(t), v.vec, phase));
+    let narrowed = vec::extract_if::ExtractIf::<'a1, T, F1, A> {
+        vec: v.vec as *_, idx: v.idx, end: v.end, del: v.del,
+        old_len: v.old_len, `pred`: upcast(v.`pred`)
+    };
+    close vec::extract_if::ExtractIf_own::<'a1, T, F1, A>(t, narrowed);
 }
 
 lem vec::extract_if::ExtractIf_send<'a, T, F, A>(t1: thread_id_t)
@@ -321,7 +330,17 @@ impl<'a, T, F, A: Allocator> ExtractIf<'a, T, F, A> {
         let old_len = vec.len();
         //@ close_points_to(receiver, 1/2);
         //@ end_ref_readonly(receiver);
-        let Range { start, end } = unsafe { bounded_extract_range__VeriFast_wrapper(range, old_len) };
+        let Range { start, end } = unsafe { bounded_extract_range__VeriFast_wrapper(range, old_len)/*@~unwind {
+            assert raw_vec::RawVec(tid, before.buf, ?id, ?p, ?cap);
+            assert foreach(?values, own::<T>(tid));
+            vec::from_raw_buffer(tid, before, id, p, cap, values);
+            open_points_to(vec);
+            close_points_to(&(*vec).buf);
+            close vec::Vec_full_borrow_content::<T, A>(tid, vec)();
+            produce_lem_ptr_chunk restore_full_borrow_(True, original, original)() {} {
+                close_full_borrow_strong_();
+            }
+        } @*/ };
 
         // Guard against the vec getting leaked (leak amplification)
         // SAFETY: Setting length to 0 is always okay.

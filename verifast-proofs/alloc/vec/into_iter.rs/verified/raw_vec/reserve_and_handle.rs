@@ -24,7 +24,7 @@
         @*/
         {
             // SAFETY: Precondition passed to caller
-            if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout) } {
+            if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout)/*@~unwind { restore_grow_error(slf); } @*/ } {
                 //@ restore_grow_error(slf);
                 handle_error(err);
             }

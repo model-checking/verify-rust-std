@@ -213,9 +213,15 @@ lem subtype_layout<T0, T1>()
 }
 lem RawVecInner_own_mono<A0, A1>()
     req type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A0>(?t, ?v) &*& is_subtype_of::<A0, A1>() == true;
-    ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) });
+    ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: v.cap, alloc: upcast(v.alloc) });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
+    open RawVecInner_own::<A0>(t, v);
+    open RawVecInner0(v, ?layout, ?ptr, ?n);
+    std::ptr::NonNull_upcast::<u8, u8>(v.ptr);
+    own_mono::<A0, A1>(t, v.alloc);
+    let widened = RawVecInner::<A1> { ptr: upcast(v.ptr), cap: v.cap, alloc: upcast(v.alloc) };
+    close RawVecInner0(widened, layout, ptr, n);
+    close RawVecInner_own::<A1>(t, widened);
 }
 
 lem RawVecInner_send<A>(t1: thread_id_t)
@@ -783,7 +789,19 @@ lem RawVec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
+    open RawVec_own::<T0, A0>(t, v);
+    open RawVec(t, v, ?id, ?p, ?n);
+    open RawVecInner(t, v.inner, _, id, _, n);
+    RawVecInner_upcast::<A0, A1>(v.inner);
+    std::ptr::NonNull_upcast::<u8, u8>(v.inner.ptr);
+    std::alloc::Allocator_upcast::<A0, A1>(v.inner.alloc);
+    subtype_layout::<T0, T1>();
+    array_at_lft__to_u8s_at_lft_(p, n);
+    u8s_at_lft__to_array_at_lft_(p as *T1, n);
+    let r = RawVec::<T1, A1> { inner: upcast(v.inner) };
+    close RawVecInner(t, r.inner, Layout::new::<T1>(), id, p as *u8, n);
+    close RawVec(t, r, id, p as *T1, n);
+    close RawVec_own::<T1, A1>(t, r);
 }
 
 lem RawVec_send_<T, A>(t1: thread_id_t)
@@ -1165,7 +1183,7 @@ impl<T> RawVec<T, Global> {
         result.inner.cap.as_inner() == 0;
     @*/
     //@ on_unwind_ens false;
-    /*@ safety_proof { let r = call(); close <RawVec<T, alloc::Global>>.own(_t, r); } @*/
+    /*@ safety_proof { let outcome = call(); assert outcome == returning(?r); close <RawVec<T, alloc::Global>>.own(_t, r); } @*/
     {
         //@ close <alloc::Global>.own(currentThread, alloc::Global {});
         //@ std::alloc::open_Allocator_own(alloc::Global {});
@@ -1267,7 +1285,11 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
     /*@
     safety_proof {
         std::alloc::open_Allocator_own(alloc);
-        let r = call(); close <RawVec<T, A>>.own(_t, r); 
+        let outcome = call();
+        match outcome {
+            returning(r) => { close <RawVec<T, A>>.own(_t, r); }
+            unwinding => {}
+        }
     }
     @*/
     {
@@ -1314,7 +1336,12 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         //@ array_at_lft__to_u8s_at_lft_(p, n);
         //@ assert array_at_lft_(id.lft, p as *u8, _, ?before);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
-        unsafe { self.inner.grow_one(T::LAYOUT) }
+        unsafe { self.inner.grow_one(T::LAYOUT)/*@~unwind {
+            open_points_to(&(*self).inner);
+            close_points_to(self);
+            u8s_at_lft__to_array_at_lft_(p, n);
+            close RawVec(currentThread, *self, id, p, n);
+        } @*/ }
         //@ open_points_to(&(*self).inner);
         //@ close_points_to(self);
         //@ assert *self |-> ?w;
@@ -1341,7 +1368,7 @@ impl<T, A: Allocator> RawVec<T, A> {
         result.inner.cap.as_inner() == 0;
     @*/
     //@ on_unwind_ens false;
-    /*@ safety_proof { std::alloc::open_Allocator_own(alloc); let r = call(); close <RawVec<T, A>>.own(_t, r); } @*/
+    /*@ safety_proof { std::alloc::open_Allocator_own(alloc); let outcome = call(); assert outcome == returning(?r); close <RawVec<T, A>>.own(_t, r); } @*/
     {
         // Check assumption made in `current_memory`
         //@ size_align::<T>();
@@ -1387,12 +1414,16 @@ impl<T, A: Allocator> RawVec<T, A> {
     /*@
     safety_proof {
         std::alloc::open_Allocator_own(alloc);
-        let r = call();
+        let outcome = call();
+        match outcome {
+            returning(r) => {
                 assert RawVec(_t, r, _, ?p, ?cap);
                 RawVec_inv2::<T, A>();
                 u8s_at_lft__to_array_at_lft_(p, cap);
                 close <RawVec<T, A>>.own(_t, r);
-            
+            }
+            unwinding => {}
+        }
     }
     @*/
     {
@@ -1566,7 +1597,8 @@ impl<T, A: Allocator> RawVec<T, A> {
     safety_proof {
         open <RawVec<T, A>>.share(?k, _t, self);
         close exists(false);
-        let nn = call();
+        let outcome = call();
+        assert outcome == returning(?nn);
         std::ptr::close_NonNull_own::<T>(_t, nn);
     }
     @*/
@@ -1683,7 +1715,11 @@ impl<T, A: Allocator> RawVec<T, A> {
     safety_proof {
         open <RawVec<T, A>>.share(?k, _t, self);
         close exists(false);
-        let result = call(); std::alloc::close_Allocator_share(k, _t, result); 
+        let outcome = call();
+        match outcome {
+            returning(result) => { std::alloc::close_Allocator_share(k, _t, result); }
+            unwinding => {}
+        }
     }
     @*/
     {
@@ -1717,7 +1753,10 @@ impl<T, A: Allocator> RawVec<T, A> {
         @*/
         //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
         //@ open [?f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
-        let r = self.inner.allocator();
+        let r = self.inner.allocator()/*@~unwind {
+            close [f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
+            close_frac_borrow(f, ref_initialized_(inner_ref));
+        } @*/;
         //@ assert [f]ref_initialized::<RawVecInner<A>>(inner_ref);
         //@ close [f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
         //@ close_frac_borrow(f, ref_initialized_(inner_ref));
@@ -1762,7 +1801,11 @@ impl<T, A: Allocator> RawVec<T, A> {
     /*@
     safety_proof {
         open <RawVec<T, A>>.own(_t, *self);
-        let u = call(); close <RawVec<T, A>>.own(_t, *self); 
+        let outcome = call();
+        match outcome {
+            returning(u) => { close <RawVec<T, A>>.own(_t, *self); }
+            unwinding => { close <RawVec<T, A>>.own(_t, *self); }
+        }
     }
     @*/
     {
@@ -1773,7 +1816,12 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ open RawVec(currentThread, before, id, p, cap);
         //@ array_at_lft__to_u8s_at_lft_(p, cap);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
-        unsafe { self.inner.reserve(len, additional, T::LAYOUT) }
+        unsafe { self.inner.reserve(len, additional, T::LAYOUT)/*@~unwind {
+            open_points_to(&(*self).inner);
+            close_points_to(self);
+            u8s_at_lft__to_array_at_lft_(p, cap);
+            close RawVec(currentThread, *self, id, p, cap);
+        } @*/ }
         //@ open_points_to(&(*self).inner);
         //@ close_points_to(self);
         //@ assert RawVecInner(currentThread, _, _, id, ?bytes, ?cap1);
@@ -1814,14 +1862,18 @@ impl<T, A: Allocator> RawVec<T, A> {
     /*@
     safety_proof {
         open <RawVec<T, A>>.own(_t, *self);
-        let result = call();
+        let outcome = call();
+        match outcome {
+            returning(result) => {
                 close <RawVec<T, A>>.own(_t, *self);
                 match result {
                     Result::Ok(u) => { tuple_0_eq(u); close_tuple_0_own(_t); }
                     Result::Err(e) => {}
                 }
                 close <std::result::Result<(), TryReserveError>>.own(_t, result);
-            
+            }
+            unwinding => { close <RawVec<T, A>>.own(_t, *self); }
+        }
     }
     @*/
     {
@@ -1833,7 +1885,13 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
         //@ assert array_at_lft_(alloc_id.lft, ptr0 as *u8, _, ?before);
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
-        let r = unsafe { self.inner.try_reserve(len, additional, T::LAYOUT) };
+        let r = unsafe { self.inner.try_reserve(len, additional, T::LAYOUT)/*@~unwind {
+            restore_grow_error(&(*self).inner);
+            open_points_to(&(*self).inner);
+            close_points_to(self);
+            u8s_at_lft__to_array_at_lft_(ptr0, capacity0);
+            close RawVec(t, *self, alloc_id, ptr0, capacity0);
+        } @*/ };
         /*@ match r {
             Result::Ok(u) => {}
             Result::Err(e) => { restore_grow_error(&(*self).inner); }
@@ -1929,7 +1987,11 @@ impl<T, A: Allocator> RawVec<T, A> {
     /*@
     safety_proof {
         open <RawVec<T, A>>.own(_t, *self);
-        let u = call(); close <RawVec<T, A>>.own(_t, *self); 
+        let outcome = call();
+        match outcome {
+            returning(u) => { close <RawVec<T, A>>.own(_t, *self); }
+            unwinding => { close <RawVec<T, A>>.own(_t, *self); }
+        }
     }
     @*/
     {
@@ -1942,7 +2004,12 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ assert array_at_lft_::<u8>(_, _, _, ?bs);
         //@ array_at_lft__inv();
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
-        let r = unsafe { self.inner.shrink_to_fit(cap, T::LAYOUT) };
+        let r = unsafe { self.inner.shrink_to_fit(cap, T::LAYOUT)/*@~unwind {
+            open_points_to(&(*self).inner);
+            close_points_to(self);
+            u8s_at_lft__to_array_at_lft_(ptr0, capacity0);
+            close RawVec(t, *self, alloc_id, ptr0, capacity0);
+        } @*/ };
         //@ open_points_to(&(*self).inner);
         //@ close_points_to(self);
         //@ close RawVec(t, *self, alloc_id, ?ptr1, ?capacity1);
@@ -2061,7 +2128,9 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
         // We avoid `unwrap_or_else` here because it bloats the amount of
         // LLVM IR generated.
         //@ std::alloc::Layout_inv(elem_layout);
-        let layout = match layout_array(capacity, elem_layout) {
+        let layout = match layout_array(capacity, elem_layout)/*@~unwind {
+            std::alloc::Allocator_to_own(alloc);
+        } @*/ {
             Ok(layout) => layout,
             Err(_) => {
                 //@ assert <TryReserveError>.own(currentThread, ?e);
@@ -2191,7 +2260,7 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
                 let current = self.cap.as_inner();
                 //@ close_points_to(self);
                 current
-            }, 1, elem_layout)
+            }, 1, elem_layout)/*@~unwind { restore_grow_error(self); } @*/
         } {
             //@ restore_grow_error(self);
             handle_error(err);
@@ -2289,7 +2358,10 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
         let finish_grow_result;
         {
             //@ let_lft 'a = k;
-            finish_grow_result = unsafe { self.finish_grow/*@::<A, 'a>@*/(cap, elem_layout) };
+            finish_grow_result = unsafe { self.finish_grow/*@::<A, 'a>@*/(cap, elem_layout)/*@~unwind {
+                close [f]ref_initialized_::<RawVecInner<A>>(self_ref)();
+                close_frac_borrow(f, ref_initialized_(self_ref));
+            } @*/ };
         }
         //@ close [f]ref_initialized_::<RawVecInner<A>>(self_ref)();
         //@ close_frac_borrow(f, ref_initialized_(self_ref));
@@ -2454,7 +2526,7 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
                 match r {
                     Result::Ok(p) => {
                         assert array_at_lft_(alloc_id.lft, p.as_ptr() as *u8, ?new_size, ?bytes);
-                        assume(take(allocLayout.size(), bytes) == before); // TRUST T-GROW: Allocator::grow preserves the old prefix (Allocator docs). Stock 26.10 lib.rsspec lacks it; upstream spec-fix candidate (Codex lib.rsspec edit; cf. #599 grow assumption)
+                        assert take(allocLayout.size(), bytes) == before;
                     }
                     Result::Err(allocation_error) => {}
                 }
@@ -2500,7 +2572,8 @@ impl<A: Allocator> RawVecInner<A> {
     /*@
     safety_proof {
         leak <Alignment>.own(_t, align);
-        let r = call();
+        let outcome = call();
+        assert outcome == returning(?r);
         let n = align.as_nonzero_usize().get();
         std::mem::Alignment_is_power_of_2(align);
         is_power_of_2_pos(n);
@@ -2645,7 +2718,8 @@ impl<A: Allocator> RawVecInner<A> {
     safety_proof {
         open <RawVecInner<A>>.share(?k, _t, self);
         close exists(false);
-        let nn = call();
+        let outcome = call();
+        assert outcome == returning(?nn);
         std::ptr::close_NonNull_own::<T>(_t, nn);
     }
     @*/
@@ -2751,7 +2825,11 @@ impl<A: Allocator> RawVecInner<A> {
     safety_proof {
         open <RawVecInner<A>>.share(?k, _t, self);
         close exists(false);
-        let result = call(); std::alloc::close_Allocator_share(k, _t, result); 
+        let outcome = call();
+        match outcome {
+            returning(result) => { std::alloc::close_Allocator_share(k, _t, result); }
+            unwinding => {}
+        }
     }
     @*/
     {
@@ -3441,13 +3519,17 @@ ens thread_token(currentThread) &*& match result {
 /*@
 safety_proof {
     leak <std::alloc::Layout>.own(_t, elem_layout);
-    let r = call();
+    let outcome = call();
+    match outcome {
+        returning(r) => {
             match r {
                 Result::Ok(l) => { std::alloc::close_Layout_own(_t, l); }
                 Result::Err(e) => {}
             }
             close <std::result::Result<std::alloc::Layout, collections::TryReserveError>>.own(_t, r);
-        
+        }
+        unwinding => {}
+    }
 }
 @*/
 {

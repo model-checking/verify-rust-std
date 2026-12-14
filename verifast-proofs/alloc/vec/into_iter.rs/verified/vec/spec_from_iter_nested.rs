@@ -73,6 +73,23 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, A>(currentThread, result) 
     seed
 }
 
+// Moving the owned vector into this forwarding wrapper keeps its whole local
+// slot available to compiler cleanup on both outcomes of generic extension.
+fn finish_from_iter__VeriFast_wrapper<T, I>(mut vector: Vec<T>, iterator: I) -> Vec<T>
+where
+    I: Iterator<Item = T>,
+//@ req thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, vector) &*& <I>.own(currentThread, iterator);
+//@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, result);
+//@ on_unwind_ens thread_token(currentThread);
+/*@ safety_proof { call(); } @*/
+{
+    super::spec_extend::extend_default__VeriFast_wrapper(&mut vector, iterator);
+    //@ open_points_to(&vector);
+    let result = vector;
+    //@ close_points_to(&vector);
+    result
+}
+
 impl<T, I> SpecFromIterNested<T, I> for Vec<T>
 where
     I: Iterator<Item = T>,
@@ -102,7 +119,14 @@ where
                 //@ init_ref_share::<I>(k, currentThread, it_ref);
                 //@ open_frac_borrow(k, ref_initialized_(it_ref), 1/2);
                 //@ open [?ref_frac]ref_initialized_::<I>(it_ref)();
-                let lower = unsafe { super::size_hint_lower__VeriFast_wrapper(&iterator) };
+                let lower = unsafe { super::size_hint_lower__VeriFast_wrapper(&iterator)/*@~unwind {
+                    close [ref_frac]ref_initialized_::<I>(it_ref)();
+                    close_frac_borrow(ref_frac, ref_initialized_(it_ref));
+                    end_lifetime(k);
+                    borrow_end(k, (<I>.full_borrow_content)(currentThread, &iterator));
+                    open_full_borrow_content::<I>(currentThread, &iterator);
+                    leak type_interp::<I>();
+                } @*/ };
                 //@ close [ref_frac]ref_initialized_::<I>(it_ref)();
                 //@ close_frac_borrow(ref_frac, ref_initialized_(it_ref));
                 //@ end_lifetime(k);
@@ -118,10 +142,7 @@ where
         };
         // must delegate to spec_extend() since extend() itself delegates
         // to spec_from for empty Vecs
-        //@ close_points_to(&vector.buf);
-        super::spec_extend::extend_default__VeriFast_wrapper(&mut vector, iterator);
-        //@ open_points_to(&vector);
-        vector
+        finish_from_iter__VeriFast_wrapper(vector, iterator)
     }
 }
 

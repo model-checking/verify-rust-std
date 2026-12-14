@@ -676,16 +676,31 @@ lem Vec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
         Vec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
-        Vec_own::<T1, A1>(t, Vec::<T1, A1> { buf: upcast(v.buf), len: upcast(v.len) });
+        Vec_own::<T1, A1>(t, Vec::<T1, A1> { buf: upcast(v.buf), len: v.len });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
+    open Vec_own::<T0, A0>(t, v);
+    open raw_vec::raw_geometry(v.buf.inner, _);
+    open parts_storage(t, ?a, ?p, ?len, ?cap);
+    raw_vec::RawVec_upcast::<T0, T1, A0, A1>(v.buf);
+    raw_vec::RawVecInner_upcast::<A0, A1>(v.buf.inner);
+    std::ptr::NonNull_upcast::<u8, u8>(v.buf.inner.ptr);
+    std::ptr::NonNull_Sized_as_ptr(v.buf.inner.ptr);
+    raw_vec::subtype_layout::<T0, T1>();
+    std::alloc::Allocator_upcast::<A0, A1>(a);
+    assert array_at_lft(_, p, len, ?elems);
+    upcast_prefix::<T0, T1>(p, elems, t);
+    let widened = Vec::<T1, A1> { buf: upcast(v.buf), len: v.len };
+    std::mem::MAX_SLICE_LEN_def::<T0>();
+    std::mem::MAX_SLICE_LEN_def::<T1>();
+    close raw_vec::raw_geometry(widened.buf.inner, std::alloc::Layout::new::<T1>());
+    close parts_storage(t, widened.buf.inner.alloc, p as *T1, len, cap);
+    close Vec_own::<T1, A1>(t, widened);
 }
 @*/
 unsafe fn size_hint_lower__VeriFast_wrapper<I: Iterator>(it: &I) -> usize
 //@ req thread_token(?t) &*& [_](<I>.share)(?k, t, it) &*& [_]frac_borrow(k, ref_initialized_(it)) &*& [?f]lifetime_token(k);
 //@ ens thread_token(t) &*& [f]lifetime_token(k) &*& 0 <= result &*& result <= usize::MAX;
 //@ on_unwind_ens thread_token(t) &*& [f]lifetime_token(k);
-//@ assume_correct // TRUST (stock): No such function: std::iter::Iterator::size_hint has no stock lib.rsspec contract
 {
     let lower;
     {
@@ -807,7 +822,6 @@ const unsafe fn drop_in_place_slice__VeriFast_wrapper<T: [const] Destruct>(s: *m
 //@ req thread_token(?t) &*& *s |-> ?v &*& <[T]>.own(t, v);
 //@ ens thread_token(t) &*& *s |-> _;
 //@ on_unwind_ens thread_token(t) &*& *s |-> _;
-//@ assume_correct // TRUST (stock): No such function: std::ptr::mut_ptr::<impl has no stock lib.rsspec contract
 {
     #![rustc_const_unstable(feature = "const_heap", issue = "79597")]
     unsafe { s.drop_in_place() }
@@ -2283,7 +2297,15 @@ impl<T, A: Allocator> Vec<T, A> {
         //@ assert foreach(?values, own::<T>(currentThread));
         //@ open_points_to(self);
         //@ close_points_to(&(*self).buf);
-        self.buf.reserve(self.len, additional);
+        self.buf.reserve(self.len, additional)/*@~unwind {
+            open_points_to(&(*self).buf);
+            close_points_to(self);
+            assert *self |-> ?unwound;
+            assert raw_vec::RawVec(currentThread, unwound.buf, id, ?pu, ?cu);
+            assert array_at_lft_(id.lft, pu, cu, ?preserved);
+            take_of_prefix(v.len, cap, preserved);
+            from_raw_buffer(currentThread, unwound, id, pu, cu, values);
+        } @*/;
         //@ open_points_to(&(*self).buf);
         //@ close_points_to(self);
         //@ assert *self |-> ?w;
@@ -3038,7 +3060,11 @@ impl<T, A: Allocator> Vec<T, A> {
     safety_proof {
         open Vec_share::<T,A>(?k,_t,self);
         close exists(false);
-        let r = call(); std::alloc::close_Allocator_share(k,_t,r); 
+        let outcome = call();
+        match outcome {
+            returning(r) => { std::alloc::close_Allocator_share(k,_t,r); }
+            unwinding => {}
+        }
     }
     @*/
     {
@@ -3079,7 +3105,10 @@ impl<T, A: Allocator> Vec<T, A> {
         //@ open_frac_borrow(k,ref_initialized_(child),q/2);
         //@ open [?f]ref_initialized_::<raw_vec::RawVec<T,A>>(child)();
         //@ close exists(snapshot);
-        let r = self.buf.allocator();
+        let r = self.buf.allocator()/*@~unwind {
+            close [f]ref_initialized_::<raw_vec::RawVec<T,A>>(child)();
+            close_frac_borrow(f,ref_initialized_(child));
+        } @*/;
         //@ close [f]ref_initialized_::<raw_vec::RawVec<T,A>>(child)();
         //@ close_frac_borrow(f,ref_initialized_(child));
         r
@@ -5417,7 +5446,11 @@ impl<T, A: Allocator> IntoIterator for Vec<T, A> {
     @*/
     //@ on_unwind_ens false;
     /*@ safety_proof {
-        let r = call(); close <vec::into_iter::IntoIter<T, A>>.own(_t, r); 
+        let outcome = call();
+        match outcome {
+            returning(r) => { close <vec::into_iter::IntoIter<T, A>>.own(_t, r); }
+            unwinding => {}
+        }
     } @*/
     {
         let me = ManuallyDrop::new(self);
@@ -5568,7 +5601,7 @@ impl<T, A: Allocator> Vec<T, A> {
     {
         loop {
             /*@ inv thread_token(currentThread) &*& lifetime_token(func_lft) &*& *self |-> ?v &*& Vec_own::<T, A>(currentThread, v) &*&
-                    initial.len <= v.len &*& iterator |-> ?it &*& <I>.own(currentThread, it); @*/
+                    initial.len <= v.len &*& iterator |-> ?it &*& <I>.own(currentThread, it) &*& [1/2]element |-> _; @*/
             let item = iterator.next();
             //@ open <std::option::Option<T>>.own(currentThread, item);
             let Some(element) = item else { break };
@@ -5595,7 +5628,14 @@ impl<T, A: Allocator> Vec<T, A> {
                 //@ init_ref_share::<I>(k, currentThread, it_ref);
                 //@ open_frac_borrow(k, ref_initialized_(it_ref), 1/2);
                 //@ open [?ref_frac]ref_initialized_::<I>(it_ref)();
-                let lower = unsafe { size_hint_lower__VeriFast_wrapper(&iterator) };
+                let lower = unsafe { size_hint_lower__VeriFast_wrapper(&iterator)/*@~unwind {
+                    close [ref_frac]ref_initialized_::<I>(it_ref)();
+                    close_frac_borrow(ref_frac, ref_initialized_(it_ref));
+                    end_lifetime(k);
+                    borrow_end(k, (<I>.full_borrow_content)(currentThread, &iterator));
+                    open_full_borrow_content::<I>(currentThread, &iterator);
+                    leak type_interp::<I>();
+                } @*/ };
                 //@ close [ref_frac]ref_initialized_::<I>(it_ref)();
                 //@ close_frac_borrow(ref_frac, ref_initialized_(it_ref));
                 //@ end_lifetime(k);
@@ -5924,7 +5964,14 @@ const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [con
             //@ let q = lifetime_token_trade(func_lft, 1/2, id.lft);
             //@ open_points_to_at_lft(s, q);
             //@ close <[T]>.own(currentThread, slice_of_elems(values));
-            let result = drop_in_place_slice__VeriFast_wrapper(s);
+            let result = drop_in_place_slice__VeriFast_wrapper(s)/*@~unwind {
+                close_points_to_at_lft_(s);
+                lifetime_token_trade_back(q, id.lft);
+                open_points_to_slice_at_lft_(s);
+                assert array_at_lft_(id.lft, p, v.len, ?dropped);
+                join_spare_segments(id.lft, p, v.len, cap - v.len, dropped, drop(v.len, slots));
+                raw_vec::RawVec_to_own(w.buf);
+            } @*/;
             //@ close_points_to_at_lft_(s);
             //@ lifetime_token_trade_back(q, id.lft);
             //@ open_points_to_slice_at_lft_(s);
@@ -6229,5 +6276,34 @@ mod verify {
     }
 }
 
-// DIAG removed fn ch24_next_chunk_safe_caller
+// Insert in vec/mod.rs, where the safe IntoIterator specialization resolves.
+fn ch24_safe_into_iter<Element, All: Allocator>(v: Vec<Element, All>) -> IntoIter<Element, All>
+//@ req thread_token(currentThread) &*& Vec_own::<Element, All>(currentThread, v);
+/*@
+ens thread_token(currentThread) &*& vec::into_iter::iter_contents(currentThread, result, ?id, 0, ?values) &*&
+    length(values) == v.len &*& result.cap == logical_cap(v);
+@*/
+//@ on_unwind_ens false;
+/*@ safety_proof {
+    let outcome = call();
+    match outcome {
+        returning(r) => { close vec::into_iter::IntoIter_own::<Element, All>(_t, r); }
+        unwinding => {}
+    }
+} @*/
+{
+    <Vec<Element, All> as IntoIterator>::into_iter(v)
+}
 
+// Generic safe entry: the vector is the sole source of iterator ownership.
+pub(crate) fn ch24_next_chunk_safe_caller<T, A: Allocator, const N: usize>(source: Vec<T, A>)
+//@ req thread_token(currentThread) &*& Vec_own::<T, A>(currentThread, source);
+//@ ens thread_token(currentThread);
+//@ on_unwind_ens thread_token(currentThread);
+/*@ safety_proof { call(); } @*/
+{
+    let _requested = N;
+    let iterator = <Vec<T, A> as IntoIterator>::into_iter(source);
+    //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, iterator);
+    into_iter::ch24_next_chunk_safe_finish::<T, A, N>(iterator);
+}

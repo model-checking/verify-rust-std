@@ -1,25 +1,22 @@
-# Challenge 24 — Vec iterator proof candidate
+# Challenge 24 — Vec iterator safety proofs
 
-This is an attributed continuation of [#599](https://github.com/model-checking/verify-rust-std/pull/599), pinned at `6f35da9dd15b99a5e417985102b47355867917f6`. The iterator proof architecture, predicates, source bridges, and most baseline annotations come from v3risec. The RawVec foundation comes from Bart Jacobs's merged [Challenge 19 proof](https://github.com/model-checking/verify-rust-std/pull/422). The continuation is by @latenights054 with assistance from Codex and Claude. No production library file is changed.
+Tracks [#285](https://github.com/model-checking/verify-rust-std/issues/285). A fresh 14 December replay on the pinned modified VeriFast checked all **22 selected bodies**, with generic `T` where specified, arbitrary legal input lengths, and symbolic const `N` for `next_chunk`. The three `from_elem` specializations are the concrete `i8`, `u8`, and `()` cases required by CH24.
 
-The stronger local profile checks generic, unbounded bodies for all 22 named functions, including symbolic const `N` for `next_chunk`. This draft also includes a separate, stock-tool integration profile. The two profiles have different verifier inputs and claims.
+- **`next_chunk`:** checks transfer of initialized ownership to either the full array or the live interval of the partial result, including zero-sized values.
+- **`try_fold`:** checks ownership of the remaining iterator at short-circuit and modeled unwind boundaries.
+- **Append and cleanup:** the verified append helper lends and restores the same backing-allocation permission across `as_slice`; the two proof annotations did not change its compiler MIR. Historical client checks also restore an existing loan before implicit cleanup.
 
-| Profile | Result | Scope |
-| --- | --- | --- |
-| Stock VeriFast 26.10 | 19/22 selected target bodies; 4,976 statements in the recorded aggregate | Upstream release and bundled specs, with a proof-local external spec. Unwind ignored. `next_chunk`, `try_fold`, and `IntoIter::drop` are explicitly excluded. |
-| Source-pinned modified VeriFast | 22/22 focused target bodies; unwind enabled | Supplementary local evidence only. Not a success result for stock CI. See [the verified-source overlay and strict replay record](supplementary/README.md). |
+This continues [#599](https://github.com/model-checking/verify-rust-std/pull/599) by v3risec, seed `6f35da9dd15b99a5e417985102b47355867917f6`. The iterator proof architecture, predicates, source bridges, and most baseline annotations are inherited. The RawVec foundation comes from Bart Jacobs's merged [Challenge 19 proof](https://github.com/model-checking/verify-rust-std/pull/422). The continuation is by @latenights054 with assistance from Codex and Claude. Inherited notices are retained.
 
-## Stock review and replay
+- [Fresh per-target results and log hashes](TARGETS.tsv)
+- [Verifier, compiler, model, and source identities](PROFILE.json)
+- [Replay scope and trust boundary](REPLAY.md)
 
-From the repository root:
+The three source directories are compact snapshots: `original/` is the recorded proof scaffold with the #599-derived source, `with-directives/` stores changes relative to that scaffold, and `verified/` stores changes relative to the directives view. Production Rust under `library/` is untouched.
 
 ```bash
-bash verifast-proofs/alloc/vec/into_iter.rs/verify.sh --stage-only
-bash verifast-proofs/alloc/vec/into_iter.rs/verify.sh
+bash verifast-proofs/alloc/vec/into_iter.rs/prepare-stage.sh --check
+bash verifast-proofs/alloc/vec/into_iter.rs/prepare-stage.sh /tmp/ch24-strict-stage
 ```
 
-The first command reconstructs and byte-checks the staged source without invoking a solver. The second uses the repository's pinned installer for the Linux VeriFast 26.10 release and Rust nightly `2026-09-25`. The checked-in `original/` is the recorded proof scaffold. `with-directives/` stores only changes against that scaffold, and `verified/` stores only changes against `with-directives/`. The manifests pin the fully materialized tree.
-
-The stock runner compares the nine selected original snapshots with `library/alloc/src`, checks the 19 selected bodies, and gates annotation-to-proof refinement. The original-to-annotation check is **reported, not treated as passing**: its ten audited exceptions are in [BRIDGES.md](BRIDGES.md). The [trust ledger](TRUST_LEDGER.md) lists assumptions, including the inherited variance and stock helper abstractions. Registration of this subset does not constitute a complete CH24 CI check.
-
-Tracks [#285](https://github.com/model-checking/verify-rust-std/issues/285). This is a draft for technical review, not a resolution claim.
+The first command reconstructs and byte-checks the stage without running a proof; the second retains that exact stage in a new directory. Solver replay requires the matching modified checker and runtime. They are not distributed or installed by this draft; there is no hosted CH24 measurement here.

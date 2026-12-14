@@ -86,6 +86,22 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
     }
 }
 
+// Preserve whole owned-vector parameter storage across extension cleanup.
+unsafe fn append_owned_into_iter__VeriFast_wrapper<T>(mut vector: Vec<T>, iterator: IntoIter<T>) -> Vec<T>
+/*@
+req thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, vector) &*&
+    vector.len == 0 &*& vec::into_iter::iter_contents(currentThread, iterator, ?id, ?front, ?values);
+@*/
+//@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, result) &*& result.len == length(values);
+//@ on_unwind_ens thread_token(currentThread);
+{
+    unsafe { super::spec_extend::append_into_iter__VeriFast_wrapper(&mut vector, iterator) };
+    //@ open_points_to(&vector);
+    let result = vector;
+    //@ close_points_to(&vector);
+    result
+}
+
 pub(super) unsafe fn collect_into_vec__VeriFast_wrapper<T>(iterator: IntoIter<T>) -> Vec<T>
 //@ req thread_token(currentThread) &*& vec::into_iter::iter_contents(currentThread, iterator, ?id, ?front, ?values);
 /*@
@@ -232,13 +248,71 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThre
         }
     }
 
-    let mut vec = Vec::new();
+    let vec = Vec::new();
     // must delegate to spec_extend() since extend() itself delegates
     // to spec_from for empty Vecs
     //@ close vec::into_iter::iter_contents(currentThread, source, id, front, values);
     //@ open_points_to(source_addr);
-    //@ close_points_to(&vec.buf);
-    unsafe { super::spec_extend::append_into_iter__VeriFast_wrapper(&mut vec, input) };
-    //@ open_points_to(&vec);
-    vec
+    unsafe { append_owned_into_iter__VeriFast_wrapper(vec, input) }
+}
+
+#[cfg(kani)]
+mod verify {
+    use core::kani;
+    use core::mem::SizedTypeProperties;
+    use core::num::NonZero;
+
+    use super::*;
+    use crate::alloc::Global;
+    use crate::vec::into_iter::verify::{
+        AlignedZst, Elem, LargeElem, Marker, NonPow2, PaddedNiche, Window, marked,
+    };
+
+    // Verifies the direct-reuse (`!has_advanced`) path of `SpecFromIter<T, IntoIter<T>>`.
+    // The `has_advanced` `ptr::copy` (`memmove`) and `spec_extend` fallback paths are
+    // verified polymorphically and unboundedly in `verifast-proofs/alloc/vec/into_iter.rs/`.
+    fn collect_unadvanced<T: Elem>() {
+        let mut window = Window::arbitrary::<T>();
+        if !T::IS_ZST {
+            window.front = 0;
+        }
+        let len = window.len();
+        if window.small_witness::<T>() {
+            kani::cover(len != 0, "collects a nonempty unadvanced iterator");
+            kani::cover(len == 0, "collects an empty unadvanced iterator");
+        }
+        let marker = Marker::arbitrary::<T>(len);
+        let input = marked::<T, _>(window, marker, Global);
+        assert!(input.buf == input.ptr);
+        let base = input.buf;
+        let vec: Vec<T> = input.collect();
+        assert!(vec.len() == len && vec.capacity() == window.cap);
+        assert!(vec.as_ptr() == base.as_ptr());
+
+        if len != 0 {
+            // SAFETY: The checked output length includes the initialized marker slot.
+            let element = unsafe { &*vec.as_ptr().add(marker.index) };
+            assert!(element.marker() == marker.value);
+        }
+        drop(vec);
+    }
+
+    macro_rules! cases {
+        ($($name:ident: $ty:ty),+ $(,)?) => {$(
+            #[kani::proof]
+            fn $name() {
+                collect_unadvanced::<$ty>();
+            }
+        )+};
+    }
+
+    cases! {
+        check_from_iter_u8: u8,
+        check_from_iter_nonpow2: NonPow2,
+        check_from_iter_nonzero: NonZero<u8>,
+        check_from_iter_padded: PaddedNiche,
+        check_from_iter_large: LargeElem,
+        check_from_iter_unit: (),
+        check_from_iter_aligned_zst: AlignedZst,
+    }
 }

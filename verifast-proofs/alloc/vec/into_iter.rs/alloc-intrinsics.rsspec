@@ -47,13 +47,3 @@ lem ch24_close_mut_ref_tuple<'a, T>(t: thread_id_t, args: (&'a mut T,));
     req <&'a mut T>.own(t, args.0);
     ens <(&'a mut T,)>.own(t, args);
 @*/
-
-// Structural tuple-2 ownership (stock prelude has the tuple-4 analogue). Trusted lemma T-TUPLE2.
-mod marker {
-    /*@
-    lem close_tuple_2_own<T1, T2>(t: thread_id_t, value: (T1, T2));
-        req <T1>.own(t, value.0) &*& <T2>.own(t, value.1);
-        ens <(T1, T2)>.own(t, value);
-    @*/
-}
-

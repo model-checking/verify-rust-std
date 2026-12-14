@@ -173,10 +173,40 @@ lem collections::vec_deque::VecDeque_own_mono<T0, T1, A0, A1>()
         collections::vec_deque::VecDeque_own::<T0, A0>(?t, ?v);
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
         collections::vec_deque::VecDeque_own::<T1, A1>(t, collections::vec_deque::VecDeque::<T1, A1> {
-            head: upcast(v.head), len: upcast(v.len), buf: upcast(v.buf)
+            head: upcast(v.head), len: v.len, buf: upcast(v.buf)
         });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
+    open collections::vec_deque::VecDeque_own::<T0, A0>(t, v);
+    open exists::<deque_head>(?head);
+    let start = head_index(head);
+    let end = start + v.len;
+    assert raw_vec::RawVec(t, v.buf, ?id, ?base, ?cap);
+    open raw_vec::RawVec(t, v.buf, id, base, cap);
+    open raw_vec::RawVecInner(t, v.buf.inner, _, id, ?bytes, cap);
+    open raw_vec::spare_ranges(id, base, cap, start, end);
+    raw_vec::subtype_layout::<T0, T1>();
+    raw_vec::RawVec_upcast::<T0, T1, A0, A1>(v.buf);
+    raw_vec::RawVecInner_upcast::<A0, A1>(v.buf.inner);
+    std::ptr::NonNull_upcast::<u8, u8>(v.buf.inner.ptr);
+    std::alloc::Allocator_upcast::<A0, A1>(v.buf.inner.alloc);
+    let out = collections::vec_deque::VecDeque::<T1, A1> {
+        head: upcast(v.head), len: v.len, buf: upcast(v.buf)
+    };
+    let p = base as *T1;
+    assert array_at_lft(id.lft, base + start, v.len, ?values);
+    vec::upcast_prefix::<T0, T1>(base + start, values, t);
+    if std::mem::size_of::<T0>() != 0 {
+        array_at_lft__to_u8s_at_lft_(base, start);
+        u8s_at_lft__to_array_at_lft_(p, start);
+        vec::aligned_element_offset(base, end);
+        array_at_lft__to_u8s_at_lft_(base + end, cap - end);
+        u8s_at_lft__to_array_at_lft_(p + end, cap - end);
+    }
+    close raw_vec::spare_ranges(id, p, cap, start, end);
+    close raw_vec::RawVecInner(t, out.buf.inner, std::alloc::Layout::new::<T1>(), id, bytes, cap);
+    close raw_vec::RawVec(t, out.buf, id, p, cap);
+    close exists(widened_head(head));
+    close collections::vec_deque::VecDeque_own::<T1, A1>(t, out);
 }
 
 lem collections::vec_deque::VecDeque_send<T, A>(t1: thread_id_t)
@@ -3902,7 +3932,11 @@ mod index {
         //@ ens result.0 == index;
         //@ on_unwind_ens false;
         /*@ safety_proof {
-            let r = call(); close WrappedIndex_own(_t, r); 
+            let outcome = call();
+            match outcome {
+                returning(r) => { close WrappedIndex_own(_t, r); }
+                unwinding => {}
+            }
         } @*/
         {
             Self(index)
