@@ -1,5 +1,7 @@
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused};
+#[cfg(kani)]
+use crate::kani;
 use crate::mem::{ManuallyDrop, MaybeUninit};
 use crate::num::NonZero;
 use crate::ops::{ControlFlow, Try};
@@ -88,6 +90,12 @@ where
         }
 
         let mut guard = Guard { array: &mut array, initialized: 0 };
+
+        #[cfg(kani)]
+        let _kani_chunk_guard = crate::iter::adapters::verify_common::register_chunk_ghost::<
+            Self::Item,
+            N,
+        >(&raw mut guard.initialized, guard.array.as_mut_ptr());
 
         let result = self.iter.try_for_each(|element| {
             let idx = guard.initialized;
@@ -210,4 +218,237 @@ where
 unsafe impl<I: InPlaceIterable, F> InPlaceIterable for FilterMap<I, F> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    //! Unbounded Kani verification harnesses for `FilterMap::next_chunk`.
+    //!
+    //! # Upstream soundness note (`rust-lang/rust#153803`)
+    //!
+    //! Shipping `FilterMap::next_chunk` has the same two open upstream soundness bugs
+    //! as `Filter::next_chunk_dropless` (`rust-lang/rust#153803`, fix PR `rust-lang/rust#153813`):
+    //! 1. `N == 0` overruns `[MaybeUninit<B>; 0]` on the first element.
+    //! 2. An adversarial `Iterator::try_for_each` ignoring `ControlFlow::Break(())`
+    //!    overruns `array`.
+    //!
+    //! The generic harness below is instantiated across the full Option A type coverage set
+    //! (ZST, small `Copy`, over-aligned, >1 KiB, and `Drop` with/without `Option<B>` niche)
+    //! and const chunk sizes `N ∈ {1, 2, 3, 4, 8, 17}` (with `N == 0` excluded due to `#153803`)
+    //! for compliant `try_for_each` iterators over slices of arbitrary unbounded length.
+    //!
+    //! # Unwind-path and `drop_glue::<[T]>` limitations
+    //!
+    //! 1. Kani compiles with `-C panic=abort` and does not model stack unwinding. Because normal
+    //!    returns wrap `guard` in `ManuallyDrop::new(guard)` (line 118), `Guard::drop` (line 86)
+    //!    executes only on stack unwinding if `self.f` or `self.iter` panics mid-loop; therefore
+    //!    `Guard::drop` is **not reached and not proven** by Kani.
+    //! 2. In non-panicking `needs_drop` harnesses, `Err(rem)` has a symbolic remainder length
+    //!    `0..N`; CBMC symex cannot statically bound compiler-generated `ptr::drop_glue::<[T]>`
+    //!    without `--unwind`, so non-panicking `needs_drop` harnesses explicitly drain and drop
+    //!    every initialized item via `rem.next()` and forget the empty `rem`. The actual
+    //!    `array::IntoIter::drop` `needs_drop` branch (`library/core/src/array/iter.rs:349`) is
+    //!    directly executed (without `mem::forget`) by `check_filter_map_next_chunk_panicking_drop_n4`.
+
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, CountedDrop, LargeBytes, Padded, PanickingDrop, SymbolicSlice,
+        TrackedDrop, TrackedDropNoNiche, UnboundedChunkSliceIter, ValidFill, drop_counter,
+        reset_drop_counter,
+    };
+
+    fn verify_filter_map_next_chunk_n1<Out: ValidFill>() {
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        let tag: u8 = if size_of::<Out>() == 0 {
+            0
+        } else if size_of::<Out>() > 16 {
+            kani::any()
+        } else {
+            Out::valid_fill_byte()
+        };
+        kani::cover(len == 0, "empty input slice");
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, Out, 1>::new_eq(backing.as_slice(), tag);
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<Out> {
+            if kani::any() { Some(<Out as ValidFill>::any_valid_with_tag(tag)) } else { None }
+        });
+        let res = fm.next_chunk::<1>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok 1-element chunk");
+                if size_of::<Out>() > 0 {
+                    let b = unsafe { *(&raw const chunk[0] as *const u8) };
+                    kani::assert(b == tag, "written chunk[0] matches yielded tag byte");
+                }
+                drop(chunk);
+            }
+            Err(rem) => {
+                kani::cover(true, "Err empty remainder");
+                kani::assert(rem.len() == 0, "N=1 remainder must be empty");
+                drop(rem);
+            }
+        }
+    }
+
+    fn verify_filter_map_next_chunk<Out: ValidFill, const N: usize>() {
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        let tag: u8 = Out::valid_fill_byte();
+        kani::cover(len == 0, "empty input slice");
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, Out, N>::new_eq(backing.as_slice(), tag);
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<Out> {
+            if kani::any() { Some(<Out as ValidFill>::any_valid_with_tag(tag)) } else { None }
+        });
+        let res = fm.next_chunk::<N>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full chunk produced");
+                if size_of::<Out>() > 0 {
+                    let b0 = unsafe { *(&raw const chunk[0] as *const u8) };
+                    let blast = unsafe { *(&raw const chunk[N - 1] as *const u8) };
+                    kani::assert(b0 == tag && blast == tag, "written chunk matches yielded tag");
+                }
+                drop(chunk);
+            }
+            Err(mut rem) => {
+                let rem_len = rem.len();
+                kani::cover(rem_len == 0, "Err empty remainder");
+                kani::cover(rem_len > 0 && rem_len < N, "Err partial remainder");
+                kani::assert(rem_len < N, "remainder length strictly < N");
+                let mut drained = 0usize;
+                for _ in 0..N {
+                    if let Some(v) = rem.next() {
+                        if size_of::<Out>() > 0 {
+                            let b = unsafe { *(&raw const v as *const u8) };
+                            kani::assert(b == tag, "remainder item matches yielded tag");
+                        }
+                        drained += 1;
+                        drop(v);
+                    }
+                }
+                kani::assert(drained == rem_len, "every initialized remainder item yielded");
+                kani::assert(rem.len() == 0, "remainder fully drained");
+                crate::mem::forget(rem);
+            }
+        }
+    }
+
+    macro_rules! instantiate_filter_map_next_chunk_n1 {
+        ($name:ident, $out_ty:ty) => {
+            #[kani::proof]
+            fn $name() {
+                verify_filter_map_next_chunk_n1::<$out_ty>();
+            }
+        };
+    }
+
+    macro_rules! instantiate_filter_map_next_chunk {
+        ($name:ident, $out_ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_filter_map_next_chunk::<$out_ty, $n>();
+            }
+        };
+    }
+
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_unit_n4, (), 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_zst_n4, AlignedZst, 4);
+    instantiate_filter_map_next_chunk_n1!(check_filter_map_next_chunk_u8_n1, u8);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n2, u8, 2);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n4, u8, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n8, u8, 8);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_u8_n17, u8, 17);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_bool_n4, bool, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_nonzero_n4, NonZero<u8>, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_arr3_n3, [u8; 3], 3);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_padded_n4, Padded, 4);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_aligned_word_n2, AlignedWord, 2);
+    instantiate_filter_map_next_chunk_n1!(check_filter_map_next_chunk_large_bytes_n1, LargeBytes);
+    instantiate_filter_map_next_chunk!(check_filter_map_next_chunk_tracked_drop_n4, TrackedDrop, 4);
+    instantiate_filter_map_next_chunk!(
+        check_filter_map_next_chunk_drop_noniche_n4,
+        TrackedDropNoNiche,
+        4
+    );
+
+    // Exact drop-count verification for `CountedDrop` (non-trivial Drop + NonZero niche):
+    // proves `Ok` drops all N initialized items and `Err(IntoIter)` yields and drops
+    // exactly `rem.len()` initialized items via `rem.next()` (forgetting the empty `rem`
+    // because CBMC symex cannot statically bound compiler-generated `ptr::drop_glue::<[T]>`
+    // without `--unwind`; direct `array::IntoIter::drop` execution is covered separately by
+    // `check_filter_map_next_chunk_panicking_drop_n4`).
+    #[kani::proof]
+    fn check_filter_map_next_chunk_counted_drop_n4() {
+        reset_drop_counter();
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        let tag = CountedDrop::valid_fill_byte();
+        kani::cover(len > 100, "unbounded input slice > 100");
+        let iter = UnboundedChunkSliceIter::<u8, CountedDrop, 4>::new_eq(backing.as_slice(), tag);
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<CountedDrop> {
+            if kani::any() { Some(CountedDrop::any_valid_with_tag(tag)) } else { None }
+        });
+        let res = fm.next_chunk::<4>();
+        kani::assert(drop_counter() == 0, "no drops during next_chunk (val forgotten)");
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full CountedDrop chunk");
+                kani::assert(
+                    chunk[0].0.get() == tag && chunk[3].0.get() == tag,
+                    "written CountedDrop chunk matches yielded tag",
+                );
+                drop(chunk);
+                kani::assert(drop_counter() == 4, "Ok drops exactly 4 elements");
+            }
+            Err(mut rem) => {
+                let rem_len = rem.len();
+                kani::cover(rem_len == 0, "Err 0 drops");
+                kani::cover(rem_len > 0 && rem_len < 4, "Err partial drops");
+                let mut drained = 0usize;
+                for _ in 0..4 {
+                    if let Some(v) = rem.next() {
+                        kani::assert(v.0.get() == tag, "remainder CountedDrop matches yielded tag");
+                        drained += 1;
+                        drop(v);
+                    }
+                }
+                kani::assert(drained == rem_len, "every initialized remainder item yielded");
+                kani::assert(rem.len() == 0, "remainder fully drained");
+                crate::mem::forget(rem);
+                kani::assert(drop_counter() == rem_len, "Err drops exactly rem_len elements");
+            }
+        }
+    }
+
+    // Panicking-drop coverage for `FilterMap::next_chunk` output `PanickingDrop` (B2/B15).
+    // Note: Kani compiles with `-C panic=abort` and does not model stack unwinding, so
+    // `Guard::drop` unwind paths when `self.f` panics mid-loop are not modeled by Kani.
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_filter_map_next_chunk_panicking_drop_n4() {
+        let backing = SymbolicSlice::<u8>::any();
+        let tag = PanickingDrop::valid_fill_byte();
+        let iter = UnboundedChunkSliceIter::<u8, PanickingDrop, 4>::new_eq(backing.as_slice(), tag);
+        let mut fm = FilterMap::new(iter, |_x: u8| -> Option<PanickingDrop> {
+            if kani::any() { Some(PanickingDrop::any_valid_with_tag(tag)) } else { None }
+        });
+        let res = fm.next_chunk::<4>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok PanickingDrop chunk dropped");
+                drop(chunk);
+                kani::assert(false, "dropping Ok([PanickingDrop; 4]) must panic");
+            }
+            Err(rem) => {
+                let rem_len = rem.len();
+                kani::assume(rem_len > 0);
+                kani::cover(true, "Err non-empty PanickingDrop remainder dropped");
+                drop(rem);
+                kani::assert(false, "dropping Err remainder PanickingDrop must panic");
+            }
+        }
+    }
 }

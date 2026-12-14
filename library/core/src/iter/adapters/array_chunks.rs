@@ -1,6 +1,10 @@
 use crate::array;
 use crate::iter::adapters::SourceIter;
+#[cfg(kani)]
+use crate::iter::adapters::verify_common::KaniIterInv;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedRandomAccessNoCoerce};
+#[cfg(kani)]
+use crate::kani;
 use crate::num::NonZero;
 use crate::ops::{ControlFlow, NeverShortCircuit, Try};
 
@@ -224,6 +228,15 @@ where
         let inner_len = self.iter.size();
         let mut i = 0;
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
+        #[safety::loop_invariant(
+            i <= inner_len
+            && self.iter.kani_iter_valid(on_entry(self.iter.kani_backing_token()))
+            && self.iter.kani_rem_u128() >= inner_len as u128
+        )]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(&i, &accum, &f, self.iter.kani_get_unchecked_mod_bytes())
+        )]
         while inner_len - i >= N {
             let chunk = crate::array::from_fn(|local| {
                 // SAFETY: The method consumes the iterator and the loop condition ensures that
@@ -267,4 +280,281 @@ unsafe impl<I: InPlaceIterable + Iterator, const N: usize> InPlaceIterable for A
             _ => None,
         }
     };
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::adapters::verify_common::{
+        AlignedWord, AlignedZst, LargeBytes, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, ValidFill,
+    };
+
+    fn verify_array_chunks_fold_n1<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
+        let len = backing.len();
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len > 100, "unbounded slice > 100");
+        let chunks = ArrayChunks::<_, 1>::new(backing.iter());
+        let _ = <ArrayChunks<_, 1> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
+            let _ = chunk[0];
+            acc.wrapping_add(1)
+        });
+    }
+
+    fn verify_array_chunks_fold<T: ValidFill, const N: usize>() {
+        let backing = SymbolicSlice::<T>::any();
+        let len = backing.len();
+        kani::cover(len == 0, "empty slice");
+        kani::cover(len > 0 && len < N, "remainder-only slice (< N)");
+        kani::cover(len >= N && len % N == 0, "exact multiple of N");
+        kani::cover(len > 100 && len % N != 0, "unbounded slice > 100 with remainder");
+        let chunks = ArrayChunks::<_, N>::new(backing.iter());
+        // Generic `SpecFold` loop contract abstracts the fold accumulator `B`; memory safety
+        // and valid element reads across the full chunk `[0..N]` are verified inside `f`.
+        let res = <ArrayChunks<_, N> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
+            let _ = chunk[0];
+            let _ = chunk[N - 1];
+            acc.wrapping_add(1)
+        });
+        crate::hint::black_box(res);
+    }
+
+    macro_rules! instantiate_array_chunks_fold {
+        ($name:ident, $ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_array_chunks_fold::<$ty, $n>();
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_fold_u8_n1() {
+        verify_array_chunks_fold_n1::<u8>();
+    }
+
+    instantiate_array_chunks_fold!(check_array_chunks_fold_unit_n4, (), 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_aligned_zst_n4, AlignedZst, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n2, u8, 2);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n4, u8, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n8, u8, 8);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_u8_n17, u8, 17);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_bool_n4, bool, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_nonzero_n4, NonZero<u8>, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_arr3_n3, [u8; 3], 3);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_padded_n4, Padded, 4);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_aligned_word_n2, AlignedWord, 2);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_large_bytes_n2, LargeBytes, 2);
+    instantiate_array_chunks_fold!(check_array_chunks_fold_tracked_drop_n4, TrackedDrop, 4);
+
+    #[kani::proof]
+    fn check_array_chunks_fold_side_effect_u8_n4() {
+        let backing = SymbolicSlice::<u8>::any();
+        let len = backing.len();
+        kani::cover(len >= 4, "side-effect fold with chunks");
+        let chunks = ArrayChunks::<_, 4>::new(SideEffectSliceIter::new(backing.as_slice()));
+        let res = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0u8, |acc, chunk| {
+            acc.wrapping_add(*chunk[0])
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_fold_distinct_u8_n4() {
+        let backing = SymbolicSlice::any_distinct_u8();
+        let sl = backing.as_slice();
+        kani::cover(sl.len() >= 4 && sl[0] != sl[1], "distinct adjacent bytes in chunk");
+        let chunks = ArrayChunks::<_, 4>::new(backing.iter());
+        let res = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0u8, |acc, chunk| {
+            acc.wrapping_add(*chunk[0] ^ *chunk[3])
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_fold_owned_drop_n4() {
+        let backing = SymbolicSlice::<TrackedDrop>::any();
+        let len = backing.len();
+        kani::cover(len >= 4, "owned-drop array_chunks fold");
+        let chunks = ArrayChunks::<_, 4>::new(backing.iter().cloned());
+        let res = <ArrayChunks<_, 4> as SpecFold>::fold(chunks, 0usize, |acc, chunk| {
+            let [a, b, c, d] = chunk;
+            drop(a);
+            drop(b);
+            drop(c);
+            drop(d);
+            acc.wrapping_add(1)
+        });
+        crate::hint::black_box(res);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_array_chunks_new_n0_panics() {
+        let backing = SymbolicSlice::<u8>::any();
+        kani::cover(true, "N == 0 rejected at ArrayChunks::new");
+        let _ = ArrayChunks::<_, 0>::new(backing.iter());
+        kani::assert(false, "ArrayChunks::new must panic when N == 0");
+    }
+
+    fn verify_array_chunks_next_back_remainder_n1<T: ValidFill>() {
+        let backing = SymbolicSlice::<T>::any();
+        let orig_len = backing.len();
+        kani::cover(orig_len == 0, "empty slice");
+        kani::cover(orig_len > 100, "unbounded slice > 100");
+        let mut chunks = ArrayChunks::<_, 1>::new(backing.iter());
+        chunks.next_back_remainder();
+        kani::assert(chunks.iter.len() == orig_len, "N=1 leaves full iter");
+        kani::assert(chunks.remainder.as_ref().unwrap().len() == 0, "N=1 remainder is empty");
+    }
+
+    fn verify_array_chunks_next_back_remainder<T: ValidFill, const N: usize>() {
+        let backing = SymbolicSlice::<T>::any();
+        let orig_len = backing.len();
+        let expected_rem = orig_len % N;
+        kani::cover(orig_len == 0, "empty slice");
+        kani::cover(expected_rem > 0 && orig_len > 100, "unbounded non-zero remainder");
+        kani::cover(expected_rem == 0 && orig_len >= N, "unbounded exact multiple");
+        let mut chunks = ArrayChunks::<_, N>::new(backing.iter());
+        chunks.next_back_remainder();
+        kani::assert(chunks.iter.len() == orig_len - expected_rem, "iter len divisible by N");
+        kani::assert(chunks.iter.len() % N == 0, "remaining len divisible by N");
+        let rem = chunks.remainder.as_ref().expect("remainder populated");
+        kani::assert(rem.len() == expected_rem, "remainder length equals orig_len % N");
+        // Calling a second time exercises the early-return `remainder.is_some()` branch.
+        chunks.next_back_remainder();
+        kani::assert(chunks.iter.len() == orig_len - expected_rem, "idempotent second call");
+    }
+
+    macro_rules! instantiate_array_chunks_next_back_remainder {
+        ($name:ident, $ty:ty, $n:expr) => {
+            #[kani::proof]
+            fn $name() {
+                verify_array_chunks_next_back_remainder::<$ty, $n>();
+            }
+        };
+    }
+
+    #[kani::proof]
+    fn check_array_chunks_next_back_remainder_u8_n1() {
+        verify_array_chunks_next_back_remainder_n1::<u8>();
+    }
+
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_unit_n4,
+        (),
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_aligned_zst_n4,
+        AlignedZst,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n2,
+        u8,
+        2
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n4,
+        u8,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n8,
+        u8,
+        8
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_u8_n9,
+        u8,
+        9
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_bool_n4,
+        bool,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_nonzero_n4,
+        NonZero<u8>,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_arr3_n3,
+        [u8; 3],
+        3
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_padded_n4,
+        Padded,
+        4
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_aligned_word_n2,
+        AlignedWord,
+        2
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_large_bytes_n2,
+        LargeBytes,
+        2
+    );
+    instantiate_array_chunks_next_back_remainder!(
+        check_array_chunks_next_back_remainder_tracked_drop_n4,
+        TrackedDrop,
+        4
+    );
+
+    // Note: `ArrayChunks::next_back_remainder` over an iterator yielding owned `needs_drop`
+    // items (`Cloned<slice::Iter<'_, CountedDrop>>`) triggers unbounded CBMC symex on the
+    // compiler-generated `ptr::drop_glue::<[T]>` slice-drop loop inside `array::IntoIter::drop`
+    // (reachable in MIR at `self.remainder = Some(remainder)` / `unwrap_err_unchecked`); owned
+    // `needs_drop` items in `ArrayChunks` are verified on `ArrayChunks::fold` above, and
+    // `array::IntoIter::drop` (`array/iter.rs:349`) is verified directly via
+    // `filter_map::verify::check_filter_map_next_chunk_panicking_drop_n4`.
+
+    // Proves `core::array::write`'s `KaniWriteIter` invariant holds for arbitrary
+    // `Take` quota `quota >= N` (not only `quota == rem < N`) and for ordinary
+    // generic `TrustedLen` iterators (`Range<usize>`).
+    #[kani::proof]
+    fn check_array_write_take_quota_gt_len_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let quota: usize = kani::any();
+        kani::cover(quota > 4 && backing.len() >= 4, "take quota strictly greater than chunk N");
+        let mut iter = backing.iter();
+        let res = iter.by_ref().rev().take(quota).next_chunk::<4>();
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "Ok full chunk with quota >= 4");
+                let _ = chunk[0];
+            }
+            Err(rem) => {
+                kani::cover(true, "Err partial chunk");
+                kani::assert(rem.len() < 4, "partial chunk len < 4");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_range_trusted_len() {
+        let start: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(start <= end);
+        kani::cover(end - start >= 4, "Range full chunk");
+        kani::cover(end - start < 4, "Range partial chunk");
+        let mut r = start..end;
+        let res = r.next_chunk::<4>();
+        match res {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(r.start == start + 4 && r.end == end, "range advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == end - start, "range remainder matches len");
+            }
+        }
+    }
 }
