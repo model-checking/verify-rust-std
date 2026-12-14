@@ -18,3 +18,5 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+bash core/slice/iter.rs/verify.sh
