@@ -42,6 +42,9 @@ Part 2 has 10 unsafe and 34 safe ones: 32 + 8 + 10 + 34 = 84.
 - **`size_hint` of the four chunk types** is called by `len` (see assumption 2) and isn't checked in this proof.
 
 ## Assumptions
+`TRUSTED-BASE.md` lists everything that a reviewer has to trust, item by item: the four `-extern_spec` files, the trusted specifications of `bin/rust`
+that the run uses (with the functions that use each), the parts of the patch, the options and what each gives up, and how `original/` differs.
+
 1. **Contracts of three library functions that this PR doesn't prove,** passed to VeriFast with `-extern_spec`:
    - `proved_ch17.rsspec`: `<[T]>::split_at_unchecked`, `first_chunk` and `last_chunk`. Our separate proof for Challenge 17 verifies these
      contracts for the library's bodies; it isn't part of this PR.
