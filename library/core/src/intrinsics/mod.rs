@@ -5173,11 +5173,13 @@ mod verify {
     define_atomic_binary_rmw_wrapper!(atomic_or_wrapper, atomic_or);
     define_atomic_binary_rmw_wrapper!(atomic_xor_wrapper, atomic_xor);
 
+    use AtomicOrdering::{Acquire, Relaxed, SeqCst};
+
     macro_rules! define_atomic_cxchg_wrapper {
         ($wrapper:ident, $intrinsic:ident) => {
             #[allow(dead_code)]
             #[cfg_attr(kani, kani::modifies(dst))]
-            #[requires(ORD_FAIL != AtomicOrdering::Release && ORD_FAIL != AtomicOrdering::AcqRel)]
+            #[requires(ORD_FAIL == Relaxed || ORD_FAIL == Acquire || ORD_FAIL == SeqCst)]
             #[requires(ub_checks::can_dereference(dst.cast_const()))]
             #[requires(ub_checks::can_write(dst))]
             unsafe fn $wrapper<

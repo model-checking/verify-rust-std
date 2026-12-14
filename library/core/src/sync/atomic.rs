@@ -612,6 +612,12 @@ impl AtomicBool {
     #[ensures(|result: &&AtomicBool| {
         crate::ptr::eq(*result, ptr.cast::<AtomicBool>())
     })]
+    #[ensures(|result: &&AtomicBool| {
+        ub_checks::can_dereference(crate::ptr::from_ref(*result))
+    })]
+    #[ensures(|result: &&AtomicBool| {
+        ub_checks::can_write((*result).as_ptr())
+    })]
     pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool {
         // SAFETY: guaranteed by the caller
         unsafe { &*ptr.cast() }
@@ -1669,6 +1675,12 @@ impl<T> AtomicPtr<T> {
     #[requires(ub_checks::can_write(ptr))]
     #[ensures(|result: &&AtomicPtr<T>| {
         crate::ptr::eq(*result, ptr.cast::<AtomicPtr<T>>())
+    })]
+    #[ensures(|result: &&AtomicPtr<T>| {
+        ub_checks::can_dereference(crate::ptr::from_ref(*result))
+    })]
+    #[ensures(|result: &&AtomicPtr<T>| {
+        ub_checks::can_write((*result).as_ptr())
     })]
     pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T> {
         // SAFETY: guaranteed by the caller
@@ -2993,6 +3005,12 @@ macro_rules! atomic_int {
             #[requires(ub_checks::can_write(ptr))]
             #[ensures(|result: &&$atomic_type| {
                 crate::ptr::eq(*result, ptr.cast::<$atomic_type>())
+            })]
+            #[ensures(|result: &&$atomic_type| {
+                ub_checks::can_dereference(crate::ptr::from_ref(*result))
+            })]
+            #[ensures(|result: &&$atomic_type| {
+                ub_checks::can_write((*result).as_ptr())
             })]
             pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type {
                 // SAFETY: guaranteed by the caller
