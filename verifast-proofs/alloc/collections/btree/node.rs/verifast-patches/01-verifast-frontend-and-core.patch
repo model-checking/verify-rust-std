@@ -408,7 +408,7 @@ index 4e237a6..3a6c7fc 100644
                        { kind = Type (List.assoc x env.type_env) }
                in
 diff --git a/src/verifast.ml b/src/verifast.ml
-index 2b64679..3a808e0 100644
+index 2b64679..ecf11a7 100644
 --- a/src/verifast.ml
 +++ b/src/verifast.ml
 @@ -1047,7 +1047,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
@@ -429,24 +429,7 @@ index 2b64679..3a808e0 100644
                | _ -> false
                ->
              produce_object (RefType t)
-@@ -1073,7 +1073,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
-           | _ ->
-             let rec get_initial_value h env x t e cont =
-               match t, e with
--                _, None -> cont h env (get_unique_var_symb_non_ghost (x ^ "__init") t)
-+                StructType (sn, _), None when dialect = Some Rust ->
-+                let (_, _, body_opt, _, _) = List.assoc sn structmap in
-+                begin match body_opt with
-+                  Some (_, [], _) ->
-+                  let (_, csym, _, _, _) = List.assoc sn struct_accessor_map in
-+                  cont h env (ctxt#mk_app csym [])
-+                | _ -> cont h env (get_unique_var_symb_non_ghost (x ^ "__init") t)
-+                end
-+              | _, None -> cont h env (get_unique_var_symb_non_ghost (x ^ "__init") t)
-               | StructType (sn, targs), Some (InitializerList (linit, es)) ->
-                 let (_, s_tparams, Some (_, fds, _), _, _) = List.assoc sn structmap in
-                 let s_tpenv = List.combine s_tparams targs in
-@@ -1118,7 +1126,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -1118,7 +1118,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                produce_points_to_chunk_ l h t (if is_const_var then real_half else real_unit) addr RegularPointsTo v $. fun h ->
                iter h ((x, RefType(t)) :: tenv) ghostenv ((x, addr)::env) xs
              end else begin
@@ -456,7 +439,7 @@ index 2b64679..3a808e0 100644
                  iter h ((x, t) :: tenv) ghostenv env xs
                else
                  iter h ((x, t) :: tenv) ghostenv ((x, v)::env) xs
-@@ -3103,7 +3112,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3103,7 +3104,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          ps;
        let body = ctxt#mk_implies t_pre t_post in
        ctxt#end_formal;
