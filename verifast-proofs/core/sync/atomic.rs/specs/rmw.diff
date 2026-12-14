@@ -16,7 +16,7 @@ index 515b68d..641c7b8 100644
          // #[repr(transparent)].
          self as *const UnsafeCell<T> as *const T as *mut T
 diff --git a/intrinsics/mod.rs b/intrinsics/mod.rs
-index 710c733..918bba1 100644
+index 4a67f99..e976fd4 100644
 --- a/intrinsics/mod.rs
 +++ b/intrinsics/mod.rs
 @@ -264,7 +264,16 @@ pub const unsafe fn atomic_store<T: Copy, const ORD: AtomicOrdering, const VOLAT
@@ -245,7 +245,7 @@ index 7660587..ae7c51b 100644
      }
  
 diff --git a/sync/atomic.rs b/sync/atomic.rs
-index ed37510..7acd90f 100644
+index dae9780..dfe72c7 100644
 --- a/sync/atomic.rs
 +++ b/sync/atomic.rs
 @@ -255,6 +255,318 @@ use crate::mem::transmute;
@@ -569,7 +569,7 @@ index ed37510..7acd90f 100644
      reason = "implementation detail which may disappear or be replaced at any time",
 @@ -612,8 +924,17 @@ impl AtomicBool {
      #[ensures(|result: &&AtomicBool| {
-         core::ptr::eq(*result, ptr.cast::<AtomicBool>())
+         crate::ptr::eq(*result, ptr.cast::<AtomicBool>())
      })]
 -    pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool {
 +    pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool
@@ -711,9 +711,9 @@ index ed37510..7acd90f 100644
          self.v.get().cast()
      }
  
-@@ -2997,8 +3376,17 @@ macro_rules! atomic_int {
+@@ -2994,8 +3373,17 @@ macro_rules! atomic_int {
              #[ensures(|result: &&$atomic_type| {
-                 ub_checks::can_write((*result).as_ptr())
+                 crate::ptr::eq(*result, ptr.cast::<$atomic_type>())
              })]
 -            pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type {
 +            pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type
@@ -730,7 +730,7 @@ index ed37510..7acd90f 100644
                  unsafe { &*ptr.cast() }
              }
  
-@@ -3356,7 +3744,15 @@ macro_rules! atomic_int {
+@@ -3353,7 +3741,15 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -747,7 +747,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_swap(self.as_ptr(), val, order) }
              }
-@@ -3605,7 +4001,15 @@ macro_rules! atomic_int {
+@@ -3602,7 +3998,15 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -764,7 +764,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_add(self.as_ptr(), val, order) }
              }
-@@ -3639,7 +4043,15 @@ macro_rules! atomic_int {
+@@ -3636,7 +4040,15 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -781,7 +781,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_sub(self.as_ptr(), val, order) }
              }
-@@ -3676,7 +4088,14 @@ macro_rules! atomic_int {
+@@ -3673,7 +4085,14 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -797,7 +797,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_and(self.as_ptr(), val, order) }
              }
-@@ -3713,7 +4132,14 @@ macro_rules! atomic_int {
+@@ -3710,7 +4129,14 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -813,7 +813,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_nand(self.as_ptr(), val, order) }
              }
-@@ -3750,7 +4176,14 @@ macro_rules! atomic_int {
+@@ -3747,7 +4173,14 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -829,7 +829,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_or(self.as_ptr(), val, order) }
              }
-@@ -3787,7 +4220,14 @@ macro_rules! atomic_int {
+@@ -3784,7 +4217,14 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -845,7 +845,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_xor(self.as_ptr(), val, order) }
              }
-@@ -3992,7 +4432,15 @@ macro_rules! atomic_int {
+@@ -3989,7 +4429,15 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -862,7 +862,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { $max_fn(self.as_ptr(), val, order) }
              }
-@@ -4043,7 +4491,15 @@ macro_rules! atomic_int {
+@@ -4040,7 +4488,15 @@ macro_rules! atomic_int {
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[lint::should_not_be_called_on_const_items]
              #[cfg_attr(kani, kani::modifies(self))]
@@ -879,7 +879,7 @@ index ed37510..7acd90f 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { $min_fn(self.as_ptr(), val, order) }
              }
-@@ -4084,7 +4540,11 @@ macro_rules! atomic_int {
+@@ -4081,7 +4537,11 @@ macro_rules! atomic_int {
              #[stable(feature = "atomic_as_ptr", since = "1.70.0")]
              #[rustc_const_stable(feature = "atomic_as_ptr", since = "1.70.0")]
              #[lint::never_returns_null_ptr]
@@ -892,9 +892,9 @@ index ed37510..7acd90f 100644
                  self.v.get().cast()
              }
          }
-@@ -4419,7 +4879,11 @@ const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order:
+@@ -4416,7 +4876,11 @@ const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order:
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 +const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
@@ -905,9 +905,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_swap`.
      unsafe {
          match order {
-@@ -4443,7 +4907,11 @@ const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
+@@ -4440,7 +4904,11 @@ const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
 +const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
@@ -918,9 +918,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_add`.
      unsafe {
          match order {
-@@ -4467,7 +4935,11 @@ const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
+@@ -4464,7 +4932,11 @@ const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
 +const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
@@ -931,9 +931,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_sub`.
      unsafe {
          match order {
-@@ -4639,7 +5111,11 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
+@@ -4636,7 +5108,11 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
 +const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
@@ -944,9 +944,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_and`
      unsafe {
          match order {
-@@ -4662,7 +5138,11 @@ const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
+@@ -4659,7 +5135,11 @@ const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
 +const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
@@ -957,9 +957,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_nand`
      unsafe {
          match order {
-@@ -4685,7 +5165,11 @@ const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderi
+@@ -4682,7 +5162,11 @@ const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderi
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
 +const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
@@ -970,9 +970,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_or`
      unsafe {
          match order {
-@@ -4708,7 +5192,11 @@ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering
+@@ -4705,7 +5189,11 @@ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
 +const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
@@ -983,9 +983,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_xor`
      unsafe {
          match order {
-@@ -4732,7 +5220,11 @@ const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
+@@ -4729,7 +5217,11 @@ const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 +const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
@@ -996,10 +996,10 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_max`
      unsafe {
          match order {
-@@ -4750,7 +5242,11 @@ const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
- #[cfg(target_has_atomic)]
- #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
- #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+@@ -4753,7 +5245,11 @@ const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
+ #[ensures(|_| {
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
+ })]
 -const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 +const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 +//@ req rmw_signed_type(typeid(T)) == true &*& [?f]std::intrinsics::atomic_points_to::<T>(dst, 1, accepts_unsigned);
@@ -1009,9 +1009,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_min`
      unsafe {
          match order {
-@@ -4774,7 +5270,11 @@ const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
+@@ -4777,7 +5273,11 @@ const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 +const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
@@ -1022,9 +1022,9 @@ index ed37510..7acd90f 100644
      // SAFETY: the caller must uphold the safety contract for `atomic_umax`
      unsafe {
          match order {
-@@ -4798,7 +5298,11 @@ const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
+@@ -4801,7 +5301,11 @@ const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
  #[ensures(|_| {
-     ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+     ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
  })]
 -const unsafe fn atomic_umin<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 +const unsafe fn atomic_umin<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T

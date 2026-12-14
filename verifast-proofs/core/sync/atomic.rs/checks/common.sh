@@ -52,6 +52,16 @@ init_env() {
     done
     unpack_bundle "$CHECKS_SRC/threads.rs" "$CHECKS/threads"
 
+    append_std_gh() {
+        local gh=$1 dst=$2
+        printf '\n' >> "$dst"
+        sed 's/\bsync::atomic::/std::sync::atomic::/g' "$CHECKS/$gh" >> "$dst"
+    }
+    append_std_gh u32-storage.gh "$CHECKS/threads/u32.rs"
+    append_std_gh bool-storage.gh "$CHECKS/threads/boolean.rs"
+    append_std_gh integer-prepare.gh "$CHECKS/threads/width.rs"
+    append_std_gh readonly-storage.gh "$CHECKS/threads/readonly.rs"
+
     SYSROOT=$(rustc "$TC" --print sysroot)
     TOKEN_LD="$SYSROOT/lib:$SYSROOT/lib/rustlib/$HOST/lib"
     SOURCE_TOKENS="$WORK/source-tokens"
@@ -309,11 +319,11 @@ attach_clients() {
         for m in view store load; do
             for w in 8 16; do width_fns+=("borrowed_${m}${w}"); done
         done
-        add_module ch7_width "$CRATE_ROOT" "integer-storage.gh,width.rs" "${width_fns[@]}"
+        add_module ch7_width "$CRATE_ROOT" "integer-prepare.gh,integer-storage.gh,width.rs" "${width_fns[@]}"
 
         local cas_fns=()
         for t in "${types[@]}"; do cas_fns+=("cas_${t}"); done
-        add_module ch7_integer "$CRATE_ROOT" "integer-storage.gh,integer_cas_client.rs" "${cas_fns[@]}"
+        add_module ch7_integer "$CRATE_ROOT" "integer-prepare.gh,integer-storage.gh,integer_cas_client.rs" "${cas_fns[@]}"
         add_module ch7_bool "$CRATE_ROOT" "bool-storage.gh,bool.rs,bool-access.rs" \
             bool_round_trip nand_byte borrowed_bool_access shared_bool_view shared_bool_store shared_bool_load
         add_module ch7_bool_byte "$CRATE_ATOMIC" "bool-storage.gh,bool_cas_byte_client.rs" \
@@ -321,12 +331,12 @@ attach_clients() {
     elif [[ $family == rmw ]]; then
         local rmw_fns=()
         for t in "${types[@]}"; do rmw_fns+=("swap_${t}" "rmw_${t}"); done
-        add_module ch7_integer "$CRATE_ROOT" "integer-storage.gh,integer_swap_client.rs,integer_rmw_client.rs" "${rmw_fns[@]}"
+        add_module ch7_integer "$CRATE_ROOT" "integer-prepare.gh,integer-storage.gh,integer_swap_client.rs,integer_rmw_client.rs" "${rmw_fns[@]}"
         add_module ch7_bool "$CRATE_ROOT" "bool-storage.gh,bool.rs,bool-rmw.rs" \
             bool_round_trip nand_byte borrowed_bool_rmw byte_results shared_bool_nand shared_bool_and
     elif [[ $family == u32 ]]; then
         add_module ch7_owned "$CRATE_ATOMIC" "owned-u32.rs" owned_round_trip storage_type
-        add_module ch7_public "$CRATE_ROOT" "u32.rs" \
+        add_module ch7_public "$CRATE_ROOT" "u32-storage.gh,u32.rs" \
             round_trip public_round_trip \
             borrowed_from_ptr borrowed_load borrowed_store borrowed_compare_exchange borrowed_compare_exchange_weak \
             borrowed_swap borrowed_fetch_add borrowed_fetch_sub
@@ -343,8 +353,10 @@ attach_clients() {
             ro_ptr_zero ro_ptr_one ro_ptr_two ro_ptr_three ro_ptr_four
         )
         for t in "${types[@]}"; do ro_fns+=("ro_${t}_local_round_trip"); done
-        local ro_files="readonly-base.rs"
-        if [[ $target == "$ARM" ]]; then ro_files="readonly-base.rs,readonly-128.rs"; fi
+        for t in u8 i16 u16 i32 u64 isize usize; do ro_fns+=("ro_cas_eq_${t}"); done
+        if [[ $target == "$ARM" ]]; then ro_fns+=(ro_cas_eq_i128 ro_cas_eq_u128); fi
+        local ro_files="readonly-storage.gh,readonly-base.rs"
+        if [[ $target == "$ARM" ]]; then ro_files="readonly-storage.gh,readonly-base.rs,readonly-128.rs"; fi
         add_module ch7_readonly "$CRATE_ATOMIC" "$ro_files" "${ro_fns[@]}"
     else
         cat "$CHECKS/pointer-shape.rs" >> "$CRATE_INTR"
@@ -502,16 +514,20 @@ build_platform_runtime() {
         done
     } > "$THREAD_FLAGS"
 
-    THREAD_BIN="$WORK/bin"
-    rm -rf "$THREAD_BIN"
-    cp -a "$TOOLS/bin" "$THREAD_BIN"
-    local spec="$THREAD_BIN/rust/std/lib.rsspec"
-    replace_one "$spec" $'enum Ordering {\n            Relaxed,\n            SeqCst\n        }' \
-        'enum Ordering { Relaxed, Release, Acquire, AcqRel, SeqCst }'
-    replace_one "$spec" '                    Ordering::Relaxed => false,' \
-        $'                    Ordering::Relaxed => false,\n                    Ordering::Release => false,\n                    Ordering::Acquire => false,\n                    Ordering::AcqRel => false,'
-    cat "$WORK/interfaces.rsspec" >> "$spec"
+    prepare_thread_vf_bin() {
+        local bin_dir=$1 extra_spec=$2
+        rm -rf "$bin_dir"
+        cp -a "$TOOLS/bin" "$bin_dir"
+        local spec="$bin_dir/rust/std/lib.rsspec"
+        replace_one "$spec" $'enum Ordering {\n            Relaxed,\n            SeqCst\n        }' \
+            'enum Ordering { Relaxed, Release, Acquire, AcqRel, SeqCst }'
+        replace_one "$spec" '                    Ordering::Relaxed => false,' \
+            $'                    Ordering::Relaxed => false,\n                    Ordering::Release => false,\n                    Ordering::Acquire => false,\n                    Ordering::AcqRel => false,'
+        cat "$extra_spec" >> "$spec"
+    }
 
+    THREAD_BIN="$WORK/bin"
+    prepare_thread_vf_bin "$THREAD_BIN" "$WORK/interfaces.rsspec"
     THREAD_VF=(
         "$THREAD_BIN/verifast" -shared -verbose 1
         -rustc_arg "@$THREAD_FLAGS"
@@ -520,15 +536,7 @@ build_platform_runtime() {
     )
 
     RO_THREAD_BIN="$WORK/bin-readonly"
-    rm -rf "$RO_THREAD_BIN"
-    cp -a "$TOOLS/bin" "$RO_THREAD_BIN"
-    local ro_spec="$RO_THREAD_BIN/rust/std/lib.rsspec"
-    replace_one "$ro_spec" $'enum Ordering {\n            Relaxed,\n            SeqCst\n        }' \
-        'enum Ordering { Relaxed, Release, Acquire, AcqRel, SeqCst }'
-    replace_one "$ro_spec" '                    Ordering::Relaxed => false,' \
-        $'                    Ordering::Relaxed => false,\n                    Ordering::Release => false,\n                    Ordering::Acquire => false,\n                    Ordering::AcqRel => false,'
-    cat "$WORK/readonly.rsspec" >> "$ro_spec"
-
+    prepare_thread_vf_bin "$RO_THREAD_BIN" "$WORK/readonly.rsspec"
     RO_THREAD_VF=(
         "$RO_THREAD_BIN/verifast" -shared -verbose 1
         -rustc_arg "@$THREAD_FLAGS"

@@ -80,7 +80,10 @@ fn mir_blocks(path: &Path) -> BTreeMap<String, Vec<String>> {
             lines.push(code.to_string());
         }
     }
-    require(current.is_none(), format!("unclosed MIR block in {}", path.display()));
+    require(
+        current.is_none(),
+        format!("unclosed MIR block in {}", path.display()),
+    );
     blocks
 }
 
@@ -95,7 +98,10 @@ fn parse_tsv(path: &Path) -> Vec<HashMap<String, String>> {
     let mut out = Vec::new();
     for line in iter {
         let fields: Vec<&str> = line.split('\t').collect();
-        require(fields.len() == header.len(), format!("malformed TSV row in {}: {line}", path.display()));
+        require(
+            fields.len() == header.len(),
+            format!("malformed TSV row in {}: {line}", path.display()),
+        );
         let mut row = HashMap::new();
         for (k, v) in header.iter().zip(fields.iter()) {
             row.insert((*k).to_string(), (*v).to_string());
@@ -118,7 +124,10 @@ fn parse_owners(path: &Path) -> BTreeMap<String, String> {
 
 fn parse_edges_with_outgoing(
     report: &str,
-) -> (HashMap<(String, String), Vec<String>>, HashMap<String, Vec<String>>) {
+) -> (
+    HashMap<(String, String), Vec<String>>,
+    HashMap<String, Vec<String>>,
+) {
     let mut calls: HashMap<(String, String), Vec<String>> = HashMap::new();
     let mut outgoing: HashMap<String, Vec<String>> = HashMap::new();
     let mut sites: HashSet<(String, String)> = HashSet::new();
@@ -130,7 +139,10 @@ fn parse_edges_with_outgoing(
                 format!("missing MIR callsite: {line}"),
             );
             let site = (cols[1].to_string(), cols[4].to_string());
-            require(sites.insert(site.clone()), format!("duplicate receipt for {:?}", site));
+            require(
+                sites.insert(site.clone()),
+                format!("duplicate receipt for {:?}", site),
+            );
             calls
                 .entry((cols[1].to_string(), cols[2].to_string()))
                 .or_default()
@@ -189,7 +201,10 @@ fn parse_switch_targets(inner: &str) -> Vec<(String, String)> {
 }
 
 fn parse_goto_or_false_edge(line: &str) -> Option<&str> {
-    if let Some(bb) = line.strip_prefix("goto -> ").and_then(|s| s.strip_suffix(';')) {
+    if let Some(bb) = line
+        .strip_prefix("goto -> ")
+        .and_then(|s| s.strip_suffix(';'))
+    {
         if is_bb(bb) {
             return Some(bb);
         }
@@ -278,7 +293,10 @@ fn check_route_tail(
         if finished.contains(block) {
             return;
         }
-        require(!active.contains(block), format!("{first_call}: loop after the call at {block}"));
+        require(
+            !active.contains(block),
+            format!("{first_call}: loop after the call at {block}"),
+        );
         active.insert(block.to_string());
         let stmts = blocks
             .get(block)
@@ -309,9 +327,13 @@ fn check_route_tail(
                 visit(blocks, &tgt, terminal, first_call, active, finished);
             }
         } else if let Some(callee) = parse_atomic_call_name(end) {
-            fail(format!("{first_call}: second atomic call {callee} at {block}"));
+            fail(format!(
+                "{first_call}: second atomic call {callee} at {block}"
+            ));
         } else {
-            fail(format!("{first_call}/{block}: expected path to {terminal}, found {end}"));
+            fail(format!(
+                "{first_call}/{block}: expected path to {terminal}, found {end}"
+            ));
         }
         active.remove(block);
         finished.insert(block.to_string());
@@ -319,7 +341,14 @@ fn check_route_tail(
 
     let mut active = HashSet::new();
     let mut finished = HashSet::new();
-    visit(blocks, start, terminal, first_call, &mut active, &mut finished);
+    visit(
+        blocks,
+        start,
+        terminal,
+        first_call,
+        &mut active,
+        &mut finished,
+    );
 }
 
 #[derive(Clone)]
@@ -339,11 +368,18 @@ fn ordering_route(
     let parts: Vec<&str> = order.split('/').collect();
     require(
         inputs.len() == parts.len(),
-        format!("{helper}: expected {} ordering inputs, found {}", parts.len(), inputs.len()),
+        format!(
+            "{helper}: expected {} ordering inputs, found {}",
+            parts.len(),
+            inputs.len()
+        ),
     );
     let mut values: HashMap<String, OrdVal> = HashMap::new();
     for (inp, ord) in inputs.iter().zip(parts.iter()) {
-        values.insert(inp.clone(), OrdVal::Scalar(order_discriminant(ord).to_string()));
+        values.insert(
+            inp.clone(),
+            OrdVal::Scalar(order_discriminant(ord).to_string()),
+        );
     }
     let mut block = "bb0".to_string();
     let mut seen = HashSet::new();
@@ -382,7 +418,11 @@ fn ordering_route(
                             .find(|(k, _)| k == disc)
                             .or_else(|| targets.iter().find(|(k, _)| k == "otherwise"))
                             .map(|(_, v)| v.clone())
-                            .unwrap_or_else(|| fail(format!("{helper}/{block}: missing switch target for {disc}")));
+                            .unwrap_or_else(|| {
+                                fail(format!(
+                                    "{helper}/{block}: missing switch target for {disc}"
+                                ))
+                            });
                         block = next;
                         advanced = true;
                         break;
@@ -396,7 +436,9 @@ fn ordering_route(
                         values.insert(lhs.to_string(), v);
                         continue;
                     }
-                    if let Some(inner) = rhs.strip_prefix("(move ").and_then(|s| s.strip_suffix(')')) {
+                    if let Some(inner) =
+                        rhs.strip_prefix("(move ").and_then(|s| s.strip_suffix(')'))
+                    {
                         if let Some((a, b)) = inner.split_once(", move ") {
                             if is_local(a) && is_local(b) {
                                 let va = match values.get(a) {
@@ -412,7 +454,10 @@ fn ordering_route(
                             }
                         }
                     }
-                    if let Some(inner) = rhs.strip_prefix("discriminant(").and_then(|s| s.strip_suffix(')')) {
+                    if let Some(inner) = rhs
+                        .strip_prefix("discriminant(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
                         if is_local(inner) {
                             let v = values.get(inner).cloned().unwrap_or(OrdVal::Unknown);
                             values.insert(lhs.to_string(), v);
@@ -432,7 +477,9 @@ fn ordering_route(
                                                 OrdVal::Scalar(b.clone())
                                             }
                                         }
-                                        _ => fail(format!("{helper}/{block}: non-pair discriminant {inner}")),
+                                        _ => fail(format!(
+                                            "{helper}/{block}: non-pair discriminant {inner}"
+                                        )),
                                     };
                                     values.insert(lhs.to_string(), val);
                                     continue;
@@ -441,25 +488,39 @@ fn ordering_route(
                         }
                     }
                     if let Some((call_part, term_part)) = rhs.split_once(") -> [return: ") {
-                        if let Some((ret_bb, unw_bb)) =
-                            term_part.strip_suffix(']').and_then(|s| s.split_once(", unwind: "))
+                        if let Some((ret_bb, unw_bb)) = term_part
+                            .strip_suffix(']')
+                            .and_then(|s| s.split_once(", unwind: "))
                         {
                             if is_bb(ret_bb) && is_bb(unw_bb) {
-                                let no_pref = call_part.strip_prefix("intrinsics::").unwrap_or(call_part);
+                                let no_pref =
+                                    call_part.strip_prefix("intrinsics::").unwrap_or(call_part);
                                 if let Some((callee, after_lt)) = no_pref.split_once("::<") {
                                     if callee.starts_with("atomic_") && is_ident(callee) {
                                         if let Some((generics, _)) = after_lt.split_once(">(") {
-                                            let actual = extract_atomic_orderings(generics).join("/");
+                                            let actual =
+                                                extract_atomic_orderings(generics).join("/");
                                             require(
                                                 callee == intrinsic && actual == order,
                                                 format!(
                                                     "{helper} input {order} reached {callee}/{actual} at {block}"
                                                 ),
                                             );
-                                            let first_call =
-                                                format!("{helper} input {order} called {intrinsic} at {block}");
-                                            check_route_tail(blocks, unw_bb, "resume;", &first_call);
-                                            check_route_tail(blocks, ret_bb, "return;", &first_call);
+                                            let first_call = format!(
+                                                "{helper} input {order} called {intrinsic} at {block}"
+                                            );
+                                            check_route_tail(
+                                                blocks,
+                                                unw_bb,
+                                                "resume;",
+                                                &first_call,
+                                            );
+                                            check_route_tail(
+                                                blocks,
+                                                ret_bb,
+                                                "return;",
+                                                &first_call,
+                                            );
                                             return;
                                         }
                                     }
@@ -469,7 +530,9 @@ fn ordering_route(
                     }
                 }
             }
-            fail(format!("{helper}/{block}: unsupported ordering path {line}"));
+            fail(format!(
+                "{helper}/{block}: unsupported ordering path {line}"
+            ));
         }
         require(advanced, format!("{helper}/{block}: missing terminator"));
     }
@@ -536,12 +599,7 @@ enum BoolVal {
     Public(String, bool),
 }
 
-fn trace_bool_cas(
-    blocks: &BTreeMap<String, Vec<String>>,
-    method: &str,
-    outcome: &str,
-    old: u8,
-) {
+fn trace_bool_cas(blocks: &BTreeMap<String, Vec<String>>, method: &str, outcome: &str, old: u8) {
     let mut values: HashMap<String, BoolVal> = HashMap::from([
         ("_1".into(), BoolVal::Str("receiver")),
         ("_2".into(), BoolVal::Str("expected")),
@@ -565,20 +623,31 @@ fn trace_bool_cas(
                         values.insert(dst.into(), BoolVal::U8(0));
                     } else if rhs == "const ()" {
                         values.insert(dst.into(), BoolVal::Str("unit"));
-                    } else if rhs == "&((*_1).0: cell::UnsafeCell<sync::atomic::private::Align1<u8>>)" {
+                    } else if rhs
+                        == "&((*_1).0: cell::UnsafeCell<sync::atomic::private::Align1<u8>>)"
+                    {
                         values.insert(dst.into(), BoolVal::Str("receiver-cell"));
                     } else if let Some(src) = rhs.strip_prefix("copy ").filter(|s| is_local(s)) {
-                        let v = values.get(src).cloned().unwrap_or_else(|| fail(format!("{method}: missing {src}")));
+                        let v = values
+                            .get(src)
+                            .cloned()
+                            .unwrap_or_else(|| fail(format!("{method}: missing {src}")));
                         values.insert(dst.into(), v);
                     } else if let Some(src) = rhs
                         .strip_prefix("move ")
                         .and_then(|s| s.strip_suffix(" as u8 (IntToInt)"))
                         .filter(|s| is_local(s))
                     {
-                        let v = values.get(src).unwrap_or_else(|| fail(format!("{method}: missing {src}")));
+                        let v = values
+                            .get(src)
+                            .unwrap_or_else(|| fail(format!("{method}: missing {src}")));
                         match v {
-                            BoolVal::Str("expected") => values.insert(dst.into(), BoolVal::Byte("expected")),
-                            BoolVal::Str("replacement") => values.insert(dst.into(), BoolVal::Byte("replacement")),
+                            BoolVal::Str("expected") => {
+                                values.insert(dst.into(), BoolVal::Byte("expected"))
+                            }
+                            BoolVal::Str("replacement") => {
+                                values.insert(dst.into(), BoolVal::Byte("replacement"))
+                            }
                             _ => fail("cast did not consume an original bool operand"),
                         };
                     } else if let Some(src) = rhs
@@ -595,9 +664,9 @@ fn trace_bool_cas(
                         .strip_prefix("copy ((")
                         .and_then(|s| s.strip_suffix(").0: u8)"))
                     {
-                        let (loc, tag) = inner
-                            .split_once(" as ")
-                            .unwrap_or_else(|| fail(format!("{method}/{block}: bad projection {line}")));
+                        let (loc, tag) = inner.split_once(" as ").unwrap_or_else(|| {
+                            fail(format!("{method}/{block}: bad projection {line}"))
+                        });
                         require(
                             is_local(loc)
                                 && (tag == "Ok" || tag == "Err")
@@ -620,7 +689,9 @@ fn trace_bool_cas(
                         let (tag, loc) = rest
                             .split_once("(move ")
                             .and_then(|(t, r)| r.strip_suffix(')').map(|l| (t, l)))
-                            .unwrap_or_else(|| fail(format!("{method}/{block}: bad Result {line}")));
+                            .unwrap_or_else(|| {
+                                fail(format!("{method}/{block}: bad Result {line}"))
+                            });
                         require(
                             (tag == "Ok" || tag == "Err") && is_local(loc),
                             format!("{method}/{block}: bad Result {line}"),
@@ -635,7 +706,10 @@ fn trace_bool_cas(
                             .strip_suffix(']')
                             .and_then(|s| s.split_once(", unwind: "))
                             .unwrap_or_else(|| fail(format!("{method}/{block}: bad call {line}")));
-                        require(is_bb(normal) && is_bb(unwind), format!("{method}/{block}: bad call {line}"));
+                        require(
+                            is_bb(normal) && is_bb(unwind),
+                            format!("{method}/{block}: bad call {line}"),
+                        );
                         let (callee, operands) = call_part
                             .split_once('(')
                             .unwrap_or_else(|| fail(format!("{method}/{block}: bad call {line}")));
@@ -644,7 +718,9 @@ fn trace_bool_cas(
                             let loc = operand
                                 .strip_prefix("move ")
                                 .filter(|s| is_local(s))
-                                .unwrap_or_else(|| fail(format!("unexpected {callee} argument {operand}")));
+                                .unwrap_or_else(|| {
+                                    fail(format!("unexpected {callee} argument {operand}"))
+                                });
                             args.push(
                                 values
                                     .get(loc)
@@ -653,14 +729,22 @@ fn trace_bool_cas(
                             );
                         }
                         require(
-                            last && blocks.get(unwind).is_some_and(|b| b.as_slice() == ["resume;"]),
+                            last && blocks
+                                .get(unwind)
+                                .is_some_and(|b| b.as_slice() == ["resume;"]),
                             format!("{callee}: extra cleanup access"),
                         );
                         if callee == "UnsafeCell::<Align1<u8>>::get" {
-                            require(args == [BoolVal::Str("receiver-cell")], "wrong UnsafeCell field");
+                            require(
+                                args == [BoolVal::Str("receiver-cell")],
+                                "wrong UnsafeCell field",
+                            );
                             values.insert(dst.into(), BoolVal::Str("raw-receiver"));
                         } else if callee == "ptr::mut_ptr::<impl *mut Align1<u8>>::cast::<u8>" {
-                            require(args == [BoolVal::Str("raw-receiver")], "cast changed slot identity");
+                            require(
+                                args == [BoolVal::Str("raw-receiver")],
+                                "cast changed slot identity",
+                            );
                             values.insert(dst.into(), BoolVal::Str("byte-slot"));
                         } else {
                             let expected_callee = format!("atomic_{method}::<u8>");
@@ -683,11 +767,17 @@ fn trace_bool_cas(
                     } else {
                         fail(format!("{method}/{block}: unsupported assignment {line}"));
                     }
-                    require(!last, format!("{method}: block lacks a recognized terminator"));
+                    require(
+                        !last,
+                        format!("{method}: block lacks a recognized terminator"),
+                    );
                     continue;
                 }
             }
-            if let Some(bb) = line.strip_prefix("goto -> ").and_then(|s| s.strip_suffix(';')) {
+            if let Some(bb) = line
+                .strip_prefix("goto -> ")
+                .and_then(|s| s.strip_suffix(';'))
+            {
                 require(last && is_bb(bb), "nonterminal goto");
                 next_block = Some(bb.to_string());
                 break;
@@ -708,7 +798,9 @@ fn trace_bool_cas(
                     .into_iter()
                     .find(|(k, _)| k == &key)
                     .map(|(_, v)| v)
-                    .unwrap_or_else(|| fail(format!("{method}/{block}: missing switch target {key}")));
+                    .unwrap_or_else(|| {
+                        fail(format!("{method}/{block}: missing switch target {key}"))
+                    });
                 next_block = Some(tgt);
                 break;
             } else if let Some(real) = line
@@ -740,7 +832,10 @@ fn trace_bool_cas(
                     "ptr::mut_ptr::<impl *mut Align1<u8>>::cast::<u8>".to_string(),
                     format!("atomic_{method}::<u8>"),
                 ];
-                require(calls == expected_calls, format!("{method}: wrong number or order of calls"));
+                require(
+                    calls == expected_calls,
+                    format!("{method}: wrong number or order of calls"),
+                );
                 return;
             } else {
                 fail(format!("{method}/{block}: unsupported operation {line}"));
@@ -757,14 +852,19 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
     for entry in fs::read_dir(mir_dir).unwrap_or_else(|e| fail(format!("read_dir: {e}"))) {
         let path = entry.unwrap().path();
         let fname = path.file_name().unwrap().to_string_lossy();
-        if fname.starts_with("core.sync-atomic-{impl#") && fname.ends_with("}-from_ptr.built.after.mir") {
+        if fname.starts_with("core.sync-atomic-{impl#")
+            && fname.ends_with("}-from_ptr.built.after.mir")
+        {
             let text = read_text(&path);
             if let Some(pos) = text.find("::from_ptr(_1: *mut ") {
                 let after = &text[pos + "::from_ptr(_1: *mut ".len()..];
                 if let Some((ty, rest)) = after.split_once(") -> &Atomic<") {
                     if rest.starts_with(&format!("{ty}>")) {
                         let impl_id = fname.split('-').nth(2).unwrap().to_string();
-                        require(!owners.contains_key(ty), format!("duplicate atomic impl for {ty}"));
+                        require(
+                            !owners.contains_key(ty),
+                            format!("duplicate atomic impl for {ty}"),
+                        );
                         owners.insert(ty.to_string(), impl_id);
                     }
                 }
@@ -781,7 +881,10 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
         expected.insert("u128");
     }
     let actual: BTreeSet<&str> = owners.keys().map(String::as_str).collect();
-    require(actual == expected, format!("unexpected enabled impls: {:?}", owners));
+    require(
+        actual == expected,
+        format!("unexpected enabled impls: {:?}", owners),
+    );
     let mut tsv = String::new();
     for (k, v) in &owners {
         tsv.push_str(&format!("{k}\t{v}\n"));
@@ -794,7 +897,10 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
         "bb0".to_string(),
         vec!["_0 = const false;".to_string(), "return;".to_string()],
     )]);
-    require(emulate == expected_emulate, "native byte CAS required (EMULATE_ATOMIC_BOOL != false)");
+    require(
+        emulate == expected_emulate,
+        "native byte CAS required (EMULATE_ATOMIC_BOOL != false)",
+    );
 
     // 3. Atomic<bool>::as_ptr
     let as_ptr_path = mir_dir.join("core.sync-atomic-{impl#4}-as_ptr.built.after.mir");
@@ -817,12 +923,17 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
         ("bb2".into(), vec!["return;".into()]),
         ("bb3".into(), vec!["resume;".into()]),
     ]);
-    require(mir_blocks(&as_ptr_path) == expected_as_ptr, "as_ptr did not return the first field's original slot");
+    require(
+        mir_blocks(&as_ptr_path) == expected_as_ptr,
+        "as_ptr did not return the first field's original slot",
+    );
 
     // 4. fetch_ptr_add, fetch_ptr_sub, mem::size_of, usize::wrapping_mul
     for method in ["fetch_ptr_add", "fetch_ptr_sub"] {
         let op = method.rsplit('_').next().unwrap();
-        let file = mir_dir.join(format!("core.sync-atomic-{{impl#5}}-{method}.built.after.mir"));
+        let file = mir_dir.join(format!(
+            "core.sync-atomic-{{impl#5}}-{method}.built.after.mir"
+        ));
         require(
             read_text(&file).contains(&format!(
                 "::{method}(_1: &Atomic<*mut T>, _2: usize, _3: atomic::Ordering) -> *mut T"
@@ -852,16 +963,25 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
             ("bb3".into(), vec!["return;".into()]),
             ("bb4".into(), vec!["resume;".into()]),
         ]);
-        require(mir_blocks(&file) == expected_blocks, format!("{method}: extra access or altered byte-method edge"));
+        require(
+            mir_blocks(&file) == expected_blocks,
+            format!("{method}: extra access or altered byte-method edge"),
+        );
         println!("{}", file.file_name().unwrap().to_string_lossy());
     }
     let size_file = mir_dir.join("core.mem-size_of.runtime-post-cleanup.after.mir");
-    require(read_text(&size_file).contains("fn mem::size_of() -> usize {"), "unexpected size_of signature");
+    require(
+        read_text(&size_file).contains("fn mem::size_of() -> usize {"),
+        "unexpected size_of signature",
+    );
     require(
         mir_blocks(&size_file)
             == BTreeMap::from([(
                 "bb0".into(),
-                vec!["_0 = const <T as mem::SizedTypeProperties>::SIZE;".into(), "return;".into()],
+                vec![
+                    "_0 = const <T as mem::SizedTypeProperties>::SIZE;".into(),
+                    "return;".into(),
+                ],
             )]),
         "size_of is not a single type-associated constant",
     );
@@ -871,16 +991,25 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
     for entry in fs::read_dir(mir_dir).unwrap() {
         let p = entry.unwrap().path();
         let name = p.file_name().unwrap().to_string_lossy();
-        if name.starts_with("core.num-") && name.ends_with("-wrapping_mul.runtime-post-cleanup.after.mir") {
+        if name.starts_with("core.num-")
+            && name.ends_with("-wrapping_mul.runtime-post-cleanup.after.mir")
+        {
             let text = read_text(&p);
             if text.lines().any(|l| {
-                l.starts_with("fn num::<impl ") && l.ends_with(">::wrapping_mul(_1: usize, _2: usize) -> usize {")
+                l.starts_with("fn num::<impl ")
+                    && l.ends_with(">::wrapping_mul(_1: usize, _2: usize) -> usize {")
             }) {
                 muls.push(p);
             }
         }
     }
-    require(muls.len() == 1, format!("expected 1 usize::wrapping_mul MIR file, found {}", muls.len()));
+    require(
+        muls.len() == 1,
+        format!(
+            "expected 1 usize::wrapping_mul MIR file, found {}",
+            muls.len()
+        ),
+    );
     let mul = &muls[0];
     require(
         mir_blocks(mul)
@@ -899,7 +1028,9 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
 
     // 5. Native Bool CAS symbolic trace across all 8 (Ok/Err) x (0/1) outcomes
     for method in ["compare_exchange", "compare_exchange_weak"] {
-        let file = mir_dir.join(format!("core.sync-atomic-{{impl#4}}-{method}.built.after.mir"));
+        let file = mir_dir.join(format!(
+            "core.sync-atomic-{{impl#4}}-{method}.built.after.mir"
+        ));
         require(
             read_text(&file).contains(&format!(
                 "::{method}(_1: &Atomic<bool>, _2: bool, _3: bool, _4: atomic::Ordering, _5: atomic::Ordering) -> result::Result<bool, bool>"
@@ -910,7 +1041,10 @@ fn cmd_mir(mir_dir: &Path, target: &str, owners_out: &Path) {
         for outcome in ["Ok", "Err"] {
             for old in [0u8, 1u8] {
                 trace_bool_cas(&blocks, method, outcome, old);
-                println!("{method}\t{outcome}\t{old}\t{}\tsame-slot\toriginal-orderings\tcleanup-resumes", u8::from(old != 0));
+                println!(
+                    "{method}\t{outcome}\t{old}\t{}\tsame-slot\toriginal-orderings\tcleanup-resumes",
+                    u8::from(old != 0)
+                );
             }
         }
     }
@@ -924,12 +1058,18 @@ fn check_intrinsic_site(
 ) -> String {
     let want: Vec<String> = order.split('/').map(String::from).collect();
     let matches: Vec<&String> = calls
-        .get(&(format!("{PREFIX}{helper}"), format!("intrinsics::{intrinsic}")))
+        .get(&(
+            format!("{PREFIX}{helper}"),
+            format!("intrinsics::{intrinsic}"),
+        ))
         .into_iter()
         .flatten()
         .filter(|e| extract_atomic_orderings(e) == want)
         .collect();
-    require(matches.len() == 1, format!("missing unique {helper} -> {intrinsic}/{order}"));
+    require(
+        matches.len() == 1,
+        format!("missing unique {helper} -> {intrinsic}/{order}"),
+    );
     matches[0].clone()
 }
 
@@ -951,13 +1091,25 @@ fn check_path(
     );
     let edge_list = calls
         .get(&(format!("{PREFIX}{owner}::{method}"), qualified.clone()))
-        .unwrap_or_else(|| fail(format!("missing call edge {owner}::{method} -> {qualified}")));
-    require(edge_list.len() == 1, format!("expected 1 call edge for {owner}::{method} -> {qualified}"));
+        .unwrap_or_else(|| {
+            fail(format!(
+                "missing call edge {owner}::{method} -> {qualified}"
+            ))
+        });
+    require(
+        edge_list.len() == 1,
+        format!("expected 1 call edge for {owner}::{method} -> {qualified}"),
+    );
     let public = &edge_list[0];
     let args = match method {
         "store" | "load" => format!("{scalar}, false"),
-        "swap" | "compare_exchange" | "compare_exchange_weak" | "fetch_max" | "fetch_min" => scalar.to_string(),
-        _ => format!("{scalar}, {}", if scalar == "*mut T" { "usize" } else { scalar }),
+        "swap" | "compare_exchange" | "compare_exchange_weak" | "fetch_max" | "fetch_min" => {
+            scalar.to_string()
+        }
+        _ => format!(
+            "{scalar}, {}",
+            if scalar == "*mut T" { "usize" } else { scalar }
+        ),
     };
     require(
         public.contains(&format!("{helper}::<{args}>")),
@@ -965,7 +1117,10 @@ fn check_path(
     );
     let call = check_intrinsic_site(calls, helper, intrinsic, order);
     if method == "store" || method == "load" {
-        require(call.ends_with(", VOLATILE>}"), format!("altered volatile forwarding in {call}"));
+        require(
+            call.ends_with(", VOLATILE>}"),
+            format!("altered volatile forwarding in {call}"),
+        );
     }
 }
 
@@ -976,18 +1131,30 @@ fn canonical_ordering_token(tok: &str) -> &'static str {
         "release" => "Release",
         "acqrel" => "AcqRel",
         "seqcst" => "SeqCst",
-        other => fail(format!("unknown ordering token in challenge entry: {other}")),
+        other => fail(format!(
+            "unknown ordering token in challenge entry: {other}"
+        )),
     }
 }
 
 fn expected_from_challenge_entry(entry: &str) -> (String, String) {
     let parts: Vec<&str> = entry.split('_').collect();
-    require(parts.first().copied() == Some("atomic"), format!("unexpected challenge entry {entry}"));
+    require(
+        parts.first().copied() == Some("atomic"),
+        format!("unexpected challenge entry {entry}"),
+    );
     match parts.as_slice() {
-        ["atomic", op, o1] => (format!("atomic_{op}"), canonical_ordering_token(o1).to_string()),
+        ["atomic", op, o1] => (
+            format!("atomic_{op}"),
+            canonical_ordering_token(o1).to_string(),
+        ),
         ["atomic", op @ ("cxchg" | "cxchgweak"), o1, o2] => (
             format!("atomic_{op}"),
-            format!("{}/{}", canonical_ordering_token(o1), canonical_ordering_token(o2)),
+            format!(
+                "{}/{}",
+                canonical_ordering_token(o1),
+                canonical_ordering_token(o2)
+            ),
         ),
         _ => fail(format!("unexpected challenge entry format: {entry}")),
     }
@@ -999,13 +1166,15 @@ fn extract_local_refs(expr: &str) -> Vec<&str> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'_' {
-            let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let prev_ident =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
             if !prev_ident {
                 let mut j = i + 1;
                 while j < bytes.len() && bytes[j].is_ascii_digit() {
                     j += 1;
                 }
-                let next_ident = j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
+                let next_ident =
+                    j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
                 if j > i + 1 && !next_ident {
                     out.push(&expr[i..j]);
                     i = j;
@@ -1024,7 +1193,8 @@ fn split_call_terminator(rhs: &str) -> Option<(&str, &str, Option<&str>)> {
     if let Some((ret_bb, unw_bb)) = inner.split_once(", unwind: ") {
         Some((call_part, ret_bb, Some(unw_bb)))
     } else if let Some((ret_bb, unw_tail)) = inner.split_once(", unwind ") {
-        if unw_tail == "continue" || unw_tail == "unreachable" || unw_tail.starts_with("terminate(") {
+        if unw_tail == "continue" || unw_tail == "unreachable" || unw_tail.starts_with("terminate(")
+        {
             Some((call_part, ret_bb, None))
         } else {
             None
@@ -1061,7 +1231,9 @@ fn extract_mir_callee_base(raw_callee: &str) -> &str {
             before_gen.rsplit_once("::").map_or(before_gen, |(_, b)| b)
         }
     } else {
-        callee_no_pref.rsplit_once("::").map_or(callee_no_pref, |(_, b)| b)
+        callee_no_pref
+            .rsplit_once("::")
+            .map_or(callee_no_pref, |(_, b)| b)
     }
 }
 
@@ -1182,15 +1354,22 @@ fn check_public_ordering_forwarding(
         if memo.contains(&key) {
             return;
         }
-        require(!active.contains(block), format!("Atomic::<{scalar}>::{method}: loop at {block}"));
-        let stmts = blocks
-            .get(block)
-            .unwrap_or_else(|| fail(format!("Atomic::<{scalar}>::{method}: missing block {block}")));
+        require(
+            !active.contains(block),
+            format!("Atomic::<{scalar}>::{method}: loop at {block}"),
+        );
+        let stmts = blocks.get(block).unwrap_or_else(|| {
+            fail(format!(
+                "Atomic::<{scalar}>::{method}: missing block {block}"
+            ))
+        });
         active.insert(block.to_string());
         for line in stmts {
             // Non-assignment MIR statements that mutate/deinit places or are opaque.
             if line.starts_with("asm!(") {
-                fail(format!("Atomic::<{scalar}>::{method}/{block}: unsupported asm statement {line}"));
+                fail(format!(
+                    "Atomic::<{scalar}>::{method}/{block}: unsupported asm statement {line}"
+                ));
             }
             if let Some(rest) = line
                 .strip_prefix("discriminant(")
@@ -1215,23 +1394,35 @@ fn check_public_ordering_forwarding(
             }
             if let Some((lhs, rhs)) = line.strip_suffix(';').and_then(|s| s.split_once(" = ")) {
                 if let Some((call_part, ret_bb, unw_bb)) = split_call_terminator(rhs) {
-                    require(is_local(lhs), format!("Atomic::<{scalar}>::{method}/{block}: non-local call dst {lhs}"));
+                    require(
+                        is_local(lhs),
+                        format!("Atomic::<{scalar}>::{method}/{block}: non-local call dst {lhs}"),
+                    );
                     require(is_bb(ret_bb), format!("bad return bb {ret_bb}"));
-                    let (raw_callee, operands) = split_call_callee_operands(call_part).unwrap_or_else(|| {
-                        fail(format!("Atomic::<{scalar}>::{method}/{block}: bad call {line}"))
-                    });
+                    let (raw_callee, operands) = split_call_callee_operands(call_part)
+                        .unwrap_or_else(|| {
+                            fail(format!(
+                                "Atomic::<{scalar}>::{method}/{block}: bad call {line}"
+                            ))
+                        });
                     require(
                         !unwind_mode,
-                        format!("Atomic::<{scalar}>::{method}: unexpected call {raw_callee} on unwind path at {block}"),
+                        format!(
+                            "Atomic::<{scalar}>::{method}: unexpected call {raw_callee} on unwind path at {block}"
+                        ),
                     );
                     let args: Vec<&str> = if operands.is_empty() {
                         Vec::new()
                     } else {
                         operands.split(", ").collect()
                     };
-                    if let Some(matched_helper) =
-                        match_expected_atomic_helper(raw_callee, scalar, method, allowed_helpers, args.len())
-                    {
+                    if let Some(matched_helper) = match_expected_atomic_helper(
+                        raw_callee,
+                        scalar,
+                        method,
+                        allowed_helpers,
+                        args.len(),
+                    ) {
                         require(
                             seen_helper == 0,
                             format!(
@@ -1240,7 +1431,9 @@ fn check_public_ordering_forwarding(
                         );
                         require(
                             args.len() >= expected_inputs,
-                            format!("Atomic::<{scalar}>::{method}: too few args to {matched_helper}: {operands}"),
+                            format!(
+                                "Atomic::<{scalar}>::{method}: too few args to {matched_helper}: {operands}"
+                            ),
                         );
                         let ord_args = &args[args.len() - expected_inputs..];
                         for (idx, op) in ord_args.iter().enumerate() {
@@ -1300,7 +1493,8 @@ fn check_public_ordering_forwarding(
                     return;
                 }
                 if is_local(lhs) {
-                    if rhs == "const sync::atomic::EMULATE_ATOMIC_BOOL" && !addr_taken.contains(lhs) {
+                    if rhs == "const sync::atomic::EMULATE_ATOMIC_BOOL" && !addr_taken.contains(lhs)
+                    {
                         ord_origin.remove(lhs);
                         emulate_locals.insert(lhs.to_string());
                     } else if let Some(src) = strip_move_or_copy(rhs).filter(|s| is_local(s)) {
@@ -1332,18 +1526,26 @@ fn check_public_ordering_forwarding(
                 }
                 continue;
             }
-            if let Some(rest) = line.strip_prefix("drop(").and_then(|s| s.strip_suffix("];")) {
+            if let Some(rest) = line
+                .strip_prefix("drop(")
+                .and_then(|s| s.strip_suffix("];"))
+            {
                 require(
                     !unwind_mode,
-                    format!("Atomic::<{scalar}>::{method}/{block}: drop on unwind path is forbidden: {line}"),
+                    format!(
+                        "Atomic::<{scalar}>::{method}/{block}: drop on unwind path is forbidden: {line}"
+                    ),
                 );
                 if let Some((_place, term_part)) = rest.split_once(") -> [return: ") {
-                    let (ret_bb, unw_bb) = if let Some((r, u)) = term_part.split_once(", unwind: ") {
+                    let (ret_bb, unw_bb) = if let Some((r, u)) = term_part.split_once(", unwind: ")
+                    {
                         (r, Some(u))
                     } else if let Some((r, _)) = term_part.split_once(", unwind ") {
                         (r, None)
                     } else {
-                        fail(format!("Atomic::<{scalar}>::{method}/{block}: bad drop {line}"));
+                        fail(format!(
+                            "Atomic::<{scalar}>::{method}/{block}: bad drop {line}"
+                        ));
                     };
                     require(is_bb(ret_bb), format!("bad drop return bb {ret_bb}"));
                     visit(
@@ -1393,7 +1595,9 @@ fn check_public_ordering_forwarding(
                 } else if let Some((r, _)) = rest.split_once(", unwind ") {
                     (r, None)
                 } else {
-                    fail(format!("Atomic::<{scalar}>::{method}/{block}: bad falseUnwind {line}"));
+                    fail(format!(
+                        "Atomic::<{scalar}>::{method}/{block}: bad falseUnwind {line}"
+                    ));
                 };
                 require(is_bb(real_bb), format!("bad falseUnwind real bb {real_bb}"));
                 visit(
@@ -1461,7 +1665,9 @@ fn check_public_ordering_forwarding(
                     let loc = strip_move_or_copy(cond)
                         .filter(|s| is_local(s))
                         .unwrap_or_else(|| {
-                            fail(format!("Atomic::<{scalar}>::{method}/{block}: bad switchInt {line}"))
+                            fail(format!(
+                                "Atomic::<{scalar}>::{method}/{block}: bad switchInt {line}"
+                            ))
                         });
                     let targets = parse_switch_targets(branches);
                     if emulate_locals.contains(loc) {
@@ -1470,7 +1676,9 @@ fn check_public_ordering_forwarding(
                             .find(|(k, _)| k == "0")
                             .map(|(_, v)| v)
                             .unwrap_or_else(|| {
-                                fail(format!("Atomic::<{scalar}>::{method}/{block}: missing false branch"))
+                                fail(format!(
+                                    "Atomic::<{scalar}>::{method}/{block}: missing false branch"
+                                ))
                             });
                         visit(
                             blocks,
@@ -1539,7 +1747,9 @@ fn check_public_ordering_forwarding(
             if line == "unreachable;" {
                 require(
                     unwind_mode,
-                    format!("Atomic::<{scalar}>::{method}/{block}: normal path reached unreachable"),
+                    format!(
+                        "Atomic::<{scalar}>::{method}/{block}: normal path reached unreachable"
+                    ),
                 );
                 active.remove(block);
                 memo.insert(key);
@@ -1549,7 +1759,9 @@ fn check_public_ordering_forwarding(
                 "Atomic::<{scalar}>::{method}/{block}: unrecognized MIR statement {line}"
             ));
         }
-        fail(format!("Atomic::<{scalar}>::{method}/{block}: missing terminator"));
+        fail(format!(
+            "Atomic::<{scalar}>::{method}/{block}: missing terminator"
+        ));
     }
 
     let mut active = HashSet::new();
@@ -1571,11 +1783,24 @@ fn check_public_ordering_forwarding(
     );
 }
 
-fn validate_manifest_entries(pkg_dir: &Path, book_md: &Path) -> (Vec<HashMap<String, String>>, Vec<HashMap<String, String>>, String) {
+fn validate_manifest_entries(
+    pkg_dir: &Path,
+    book_md: &Path,
+) -> (
+    Vec<HashMap<String, String>>,
+    Vec<HashMap<String, String>>,
+    String,
+) {
     let cases = parse_tsv(&pkg_dir.join("intrinsic-manifest.tsv"));
     let permissions = parse_tsv(&pkg_dir.join("permission-inventory.tsv"));
-    let unique_entries: HashSet<&str> = cases.iter().map(|r| r["challenge_entry"].as_str()).collect();
-    require(cases.len() == 91 && permissions.len() == 91 && unique_entries.len() == 91, "Part 3 identities");
+    let unique_entries: HashSet<&str> = cases
+        .iter()
+        .map(|r| r["challenge_entry"].as_str())
+        .collect();
+    require(
+        cases.len() == 91 && permissions.len() == 91 && unique_entries.len() == 91,
+        "Part 3 identities",
+    );
     let part2_helpers: BTreeSet<&str> = cases
         .iter()
         .filter(|r| r["listed_part2"] == "yes")
@@ -1619,7 +1844,10 @@ fn validate_manifest_entries(pkg_dir: &Path, book_md: &Path) -> (Vec<HashMap<Str
             break;
         }
     }
-    let manifest_entries: Vec<&str> = cases.iter().map(|r| r["challenge_entry"].as_str()).collect();
+    let manifest_entries: Vec<&str> = cases
+        .iter()
+        .map(|r| r["challenge_entry"].as_str())
+        .collect();
     require(manifest_entries == book_entries, "Challenge intrinsic list");
 
     let expected_pairs: BTreeSet<(String, String)> = book_entries
@@ -1649,23 +1877,44 @@ fn validate_manifest_entries(pkg_dir: &Path, book_md: &Path) -> (Vec<HashMap<Str
     }
     require(
         actual_pairs.len() == 91 && actual_pairs == expected_pairs,
-        format!("expected 91 distinct (intrinsic, ordering) pairs, got {}", actual_pairs.len()),
+        format!(
+            "expected 91 distinct (intrinsic, ordering) pairs, got {}",
+            actual_pairs.len()
+        ),
     );
     (cases, permissions, book)
 }
 
-fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: &Path, pkg_dir: &Path, book_md: &Path) {
+fn cmd_inventory(
+    target: &str,
+    mir_dir: &Path,
+    owners_file: &Path,
+    records_dir: &Path,
+    pkg_dir: &Path,
+    book_md: &Path,
+) {
     let owners = parse_owners(owners_file);
     let (cases, permissions, book) = validate_manifest_entries(pkg_dir, book_md);
     check_routes(mir_dir, &cases);
 
     let families = ["access", "rmw", "pointer-access", "pointer-rmw", "u32"];
-    let mut parsed: HashMap<&str, (HashSet<String>, HashMap<(String, String), Vec<String>>, String)> = HashMap::new();
+    let mut parsed: HashMap<
+        &str,
+        (
+            HashSet<String>,
+            HashMap<(String, String), Vec<String>>,
+            String,
+        ),
+    > = HashMap::new();
     let mut all_names: HashSet<String> = HashSet::new();
     for fam in families {
         let fns_text = read_text(&records_dir.join(format!("{fam}.fns")));
         let report_text = read_text(&records_dir.join(format!("{fam}.tsv")));
-        let fns: HashSet<String> = fns_text.lines().filter(|l| !l.is_empty()).map(String::from).collect();
+        let fns: HashSet<String> = fns_text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect();
         all_names.extend(fns.iter().cloned());
         let calls = parse_edges(&report_text);
         parsed.insert(fam, (fns, calls, report_text));
@@ -1714,8 +1963,14 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
             })
             .collect();
         let type_set: BTreeSet<&str> = types.iter().copied().collect();
-        require(type_set == expected && types.len() == expected.len(), format!("{entry}: scalar inventory"));
-        let fam = if matches!(method, "load" | "store" | "compare_exchange" | "compare_exchange_weak") {
+        require(
+            type_set == expected && types.len() == expected.len(),
+            format!("{entry}: scalar inventory"),
+        );
+        let fam = if matches!(
+            method,
+            "load" | "store" | "compare_exchange" | "compare_exchange_weak"
+        ) {
             "access"
         } else {
             "rmw"
@@ -1723,12 +1978,28 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
         let (fns, calls, _) = &parsed[fam];
         for scalar in types {
             verify_public_order(&owners[scalar], scalar, method, helper);
-            check_path(fns, calls, &owners[scalar], scalar, method, helper, intrinsic, order);
+            check_path(
+                fns,
+                calls,
+                &owners[scalar],
+                scalar,
+                method,
+                helper,
+                intrinsic,
+                order,
+            );
             total += 1;
         }
     }
-    let expected_total = if target.starts_with("aarch64") { 972 } else { 810 };
-    require(total == expected_total, format!("integer permission count {total} != {expected_total}"));
+    let expected_total = if target.starts_with("aarch64") {
+        972
+    } else {
+        810
+    };
+    require(
+        total == expected_total,
+        format!("integer permission count {total} != {expected_total}"),
+    );
 
     let ptr = "*mut T";
     let (prmw_fns, prmw_calls, _) = &parsed["pointer-rmw"];
@@ -1741,13 +2012,25 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
     ] {
         verify_public_order(&owners[ptr], ptr, method, helper);
         for order in ["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"] {
-            check_path(prmw_fns, prmw_calls, &owners[ptr], ptr, method, helper, intrinsic, order);
+            check_path(
+                prmw_fns,
+                prmw_calls,
+                &owners[ptr],
+                ptr,
+                method,
+                helper,
+                intrinsic,
+                order,
+            );
         }
     }
     let (pacc_fns, pacc_calls, _) = &parsed["pointer-access"];
     for case in &cases {
         let method = case["public_method"].rsplit("::").next().unwrap();
-        if matches!(method, "swap" | "load" | "store" | "compare_exchange" | "compare_exchange_weak") {
+        if matches!(
+            method,
+            "swap" | "load" | "store" | "compare_exchange" | "compare_exchange_weak"
+        ) {
             verify_public_order(&owners[ptr], ptr, method, &case["unsafe_helper"]);
             check_path(
                 pacc_fns,
@@ -1777,10 +2060,16 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
 
     let part1 = parse_tsv(&pkg_dir.join("part1-manifest.tsv"));
     let p1_types: HashSet<&str> = part1.iter().map(|r| r["required_type"].as_str()).collect();
-    require(part1.len() == 12 && p1_types.len() == 12, "Part 1 identities");
+    require(
+        part1.len() == 12 && p1_types.len() == 12,
+        "Part 1 identities",
+    );
     let mut constructors = Vec::new();
     for line in book.lines() {
-        if let Some(name) = line.strip_prefix("- `").and_then(|s| s.strip_suffix("::from_ptr`")) {
+        if let Some(name) = line
+            .strip_prefix("- `")
+            .and_then(|s| s.strip_suffix("::from_ptr`"))
+        {
             if name.starts_with("Atomic") && is_ident(name) {
                 constructors.push(name);
             }
@@ -1794,7 +2083,10 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
         }
         let needle = format!("root\t{}\t", item["production_mir_root"]);
         let has_root = parsed.values().any(|(_, _, r)| r.contains(&needle));
-        require(has_root && all_names.contains(&item["client"]), format!("unverified Part 1 entry {:?}", item));
+        require(
+            has_root && all_names.contains(&item["client"]),
+            format!("unverified Part 1 entry {:?}", item),
+        );
     }
 
     let expected_sites: BTreeSet<(String, String)> = [
@@ -1802,13 +2094,24 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
         ("atomic_load", "a release load"),
         ("atomic_store", "an acquire-release store"),
         ("atomic_store", "an acquire store"),
-        ("atomic_compare_exchange", "an acquire-release failure ordering"),
+        (
+            "atomic_compare_exchange",
+            "an acquire-release failure ordering",
+        ),
         ("atomic_compare_exchange", "a release failure ordering"),
-        ("atomic_compare_exchange_weak", "an acquire-release failure ordering"),
+        (
+            "atomic_compare_exchange_weak",
+            "an acquire-release failure ordering",
+        ),
         ("atomic_compare_exchange_weak", "a release failure ordering"),
     ]
     .into_iter()
-    .map(|(h, s)| (format!("{PREFIX}{h}"), format!("there is no such thing as {s}")))
+    .map(|(h, s)| {
+        (
+            format!("{PREFIX}{h}"),
+            format!("there is no such thing as {s}"),
+        )
+    })
     .collect();
     for fam in ["access", "pointer-access", "u32"] {
         let (_, _, report) = &parsed[fam];
@@ -1824,9 +2127,14 @@ fn cmd_inventory(target: &str, mir_dir: &Path, owners_file: &Path, records_dir: 
                 (e[1].to_string(), e[4].to_string())
             })
             .collect();
-        require(events.len() == 8 && actual_sites == expected_sites, format!("static panic sites in {fam}"));
+        require(
+            events.len() == 8 && actual_sites == expected_sites,
+            format!("static panic sites in {fam}"),
+        );
     }
-    println!("PASS {target}: {total} integer permissions, 91 ordering entries, 25 pointer RMW edges");
+    println!(
+        "PASS {target}: {total} integer permissions, 91 ordering entries, 25 pointer RMW edges"
+    );
 }
 
 /// Strip Rust line (`//...`) and nested block (`/*...*/`) comments lexically without
@@ -1860,8 +2168,13 @@ fn strip_ghost(body: &str) -> String {
                 }
             }
             require(depth == 0, "unclosed Rust block comment in witness body");
-            let prev_ident = clean.as_bytes().last().is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
-            let next_ident = bytes.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
+            let prev_ident = clean
+                .as_bytes()
+                .last()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
+            let next_ident = bytes
+                .get(i)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
             if prev_ident && next_ident {
                 clean.push(' ');
             }
@@ -1933,9 +2246,11 @@ fn replace_ident_whole(text: &str, from: &str, to: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if i + fbytes.len() <= bytes.len() && &bytes[i..i + fbytes.len()] == fbytes {
-            let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let prev_ident =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
             let next_ident = i + fbytes.len() < bytes.len()
-                && (bytes[i + fbytes.len()].is_ascii_alphanumeric() || bytes[i + fbytes.len()] == b'_');
+                && (bytes[i + fbytes.len()].is_ascii_alphanumeric()
+                    || bytes[i + fbytes.len()] == b'_');
             if !prev_ident && !next_ident {
                 out.push_str(to);
                 i += fbytes.len();
@@ -1967,13 +2282,19 @@ fn check_forwarding_body(sig: &str, body: &str, method: &str, ty: &str) {
             .unwrap_or_else(|| fail(format!("bad witness parameter {part}")));
         let name = name.trim();
         require(is_ident(name), format!("bad witness parameter name {name}"));
-        require(seen_args.insert(name), format!("duplicate witness parameter name {name}"));
+        require(
+            seen_args.insert(name),
+            format!("duplicate witness parameter name {name}"),
+        );
         args.push(name);
     }
     if method != "from_ptr" {
         require(
             !args.is_empty() && args[0] == "receiver",
-            format!("witness {method} first parameter must be `receiver`, found {:?}", args),
+            format!(
+                "witness {method} first parameter must be `receiver`, found {:?}",
+                args
+            ),
         );
         for extra in &args[1..] {
             require(
@@ -1991,23 +2312,41 @@ fn check_forwarding_body(sig: &str, body: &str, method: &str, ty: &str) {
         } else {
             format!("{} as *mut *mut T", args[1])
         };
-        let shape = format!("unsafe {{ crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>({operand}) }}; ");
-        require(code.starts_with(&shape), "missing checked thin-pointer witness");
+        let shape = format!(
+            "unsafe {{ crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>({operand}) }}; "
+        );
+        require(
+            code.starts_with(&shape),
+            "missing checked thin-pointer witness",
+        );
         code = code[shape.len()..].to_string();
     }
     if method == "from_ptr" {
         let result = sig
             .split_once("-> &'a ")
-            .map(|(_, r)| r.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or(""))
+            .map(|(_, r)| {
+                r.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("")
+            })
             .unwrap_or("");
-        let name = if ty == "*mut T" { format!("{result}::<T>") } else { result.to_string() };
+        let name = if ty == "*mut T" {
+            format!("{result}::<T>")
+        } else {
+            result.to_string()
+        };
         let ok = code == format!("let view = unsafe {{ {name}::from_ptr(ptr) }}; view")
             || code == format!("let result = unsafe {{ {name}::from_ptr(ptr) }}; result");
-        require(args == ["ptr"] && ok, format!("constructor adapter changed: {code}"));
+        require(
+            args == ["ptr"] && ok,
+            format!("constructor adapter changed: {code}"),
+        );
     } else {
         let call = format!("receiver.{method}({})", args[1..].join(", "));
         require(
-            !args.is_empty() && args[0] == "receiver" && (code == call || (method == "store" && code == format!("{call};"))),
+            !args.is_empty()
+                && args[0] == "receiver"
+                && (code == call || (method == "store" && code == format!("{call};"))),
             format!("method adapter changed: {code}"),
         );
     }
@@ -2046,7 +2385,11 @@ impl LexTok {
 }
 
 fn is_rust_whitespace(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '\u{0085}' | '\u{200E}' | '\u{200F}' | '\u{2028}' | '\u{2029}')
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '\u{0085}' | '\u{200E}' | '\u{200F}' | '\u{2028}' | '\u{2029}'
+        )
 }
 
 fn is_rust_ident_start(ch: char) -> bool {
@@ -2079,7 +2422,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                 i += 1;
             }
             if is_ghost {
-                toks.push(LexTok { kind: TokKind::GhostLine, start, end: i });
+                toks.push(LexTok {
+                    kind: TokKind::GhostLine,
+                    start,
+                    end: i,
+                });
             }
             continue;
         }
@@ -2098,7 +2445,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                     i += 1;
                 }
                 require(closed, "unclosed VeriFast /*@ ... @*/ ghost block");
-                toks.push(LexTok { kind: TokKind::GhostBlock, start, end: i });
+                toks.push(LexTok {
+                    kind: TokKind::GhostBlock,
+                    start,
+                    end: i,
+                });
             } else {
                 let mut depth = 1usize;
                 i += 2;
@@ -2144,7 +2495,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                     j += 1;
                 }
                 require(closed, "unclosed raw string literal");
-                toks.push(LexTok { kind: TokKind::Literal, start, end: j });
+                toks.push(LexTok {
+                    kind: TokKind::Literal,
+                    start,
+                    end: j,
+                });
                 i = j;
                 continue;
             }
@@ -2163,7 +2518,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                             break;
                         }
                     }
-                    toks.push(LexTok { kind: TokKind::RawIdent, start, end: i });
+                    toks.push(LexTok {
+                        kind: TokKind::RawIdent,
+                        start,
+                        end: i,
+                    });
                     continue;
                 }
             }
@@ -2185,7 +2544,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                 }
             }
             require(closed, "unclosed byte/c string literal");
-            toks.push(LexTok { kind: TokKind::Literal, start, end: i });
+            toks.push(LexTok {
+                kind: TokKind::Literal,
+                start,
+                end: i,
+            });
             continue;
         }
         if b == b'b' && i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
@@ -2204,7 +2567,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                 }
             }
             require(closed, "unclosed byte char literal");
-            toks.push(LexTok { kind: TokKind::Literal, start, end: i });
+            toks.push(LexTok {
+                kind: TokKind::Literal,
+                start,
+                end: i,
+            });
             continue;
         }
         // Quoted string literal.
@@ -2224,7 +2591,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                 }
             }
             require(closed, "unclosed string literal");
-            toks.push(LexTok { kind: TokKind::Literal, start, end: i });
+            toks.push(LexTok {
+                kind: TokKind::Literal,
+                start,
+                end: i,
+            });
             continue;
         }
         // Char literal vs lifetime (`'a`).
@@ -2245,7 +2616,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                     }
                 }
                 require(closed, "unclosed escaped char literal");
-                toks.push(LexTok { kind: TokKind::Literal, start, end: i });
+                toks.push(LexTok {
+                    kind: TokKind::Literal,
+                    start,
+                    end: i,
+                });
                 continue;
             }
             let after_quote = &src[i + 1..];
@@ -2253,7 +2628,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                 let next_idx = i + 1 + ch2.len_utf8();
                 if next_idx < bytes.len() && bytes[next_idx] == b'\'' && ch2 != '\n' {
                     i = next_idx + 1;
-                    toks.push(LexTok { kind: TokKind::Literal, start, end: i });
+                    toks.push(LexTok {
+                        kind: TokKind::Literal,
+                        start,
+                        end: i,
+                    });
                     continue;
                 }
             }
@@ -2267,7 +2646,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                     break;
                 }
             }
-            toks.push(LexTok { kind: TokKind::Lifetime, start, end: i });
+            toks.push(LexTok {
+                kind: TokKind::Lifetime,
+                start,
+                end: i,
+            });
             continue;
         }
         // Identifier (ASCII or Unicode).
@@ -2282,7 +2665,11 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
                     break;
                 }
             }
-            toks.push(LexTok { kind: TokKind::Ident, start, end: i });
+            toks.push(LexTok {
+                kind: TokKind::Ident,
+                start,
+                end: i,
+            });
             continue;
         }
         // Numeric literal.
@@ -2292,13 +2679,21 @@ fn lex_rust(src: &str) -> Vec<LexTok> {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            toks.push(LexTok { kind: TokKind::Literal, start, end: i });
+            toks.push(LexTok {
+                kind: TokKind::Literal,
+                start,
+                end: i,
+            });
             continue;
         }
         // Punctuation (single UTF-8 char).
         let start = i;
         i += ch.len_utf8();
-        toks.push(LexTok { kind: TokKind::Punct(ch), start, end: i });
+        toks.push(LexTok {
+            kind: TokKind::Punct(ch),
+            start,
+            end: i,
+        });
     }
     toks
 }
@@ -2369,7 +2764,10 @@ fn extract_ghost_decl(source: &str, decl: &str) -> String {
                             .next()
                             .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
                     {
-                        require(trimmed.ends_with(';'), format!("incomplete inductive {decl}"));
+                        require(
+                            trimmed.ends_with(';'),
+                            format!("incomplete inductive {decl}"),
+                        );
                         found.push(trimmed.to_string());
                     } else if trimmed.starts_with(&format!("pred {decl}"))
                         && trimmed[5 + decl.len()..]
@@ -2396,14 +2794,24 @@ fn extract_ghost_decl(source: &str, decl: &str) -> String {
             _ => {}
         }
     }
-    require(found.len() == 1, format!("expected 1 top-level ghost declaration of {decl}, found {}", found.len()));
+    require(
+        found.len() == 1,
+        format!(
+            "expected 1 top-level ghost declaration of {decl}, found {}",
+            found.len()
+        ),
+    );
     found.pop().unwrap()
 }
 
 /// Extract a unique, unattributed top-level `unsafe fn <witness>` from Rust source using the
 /// full Rust lexer so ordinary comments, string literals, nested modules, and `#[cfg(...)]` items
 /// can never shadow or forge a witness contract.
-fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> (String, String, String) {
+fn extract_fn_with_quals(
+    text: &str,
+    witness: &str,
+    expected_quals: &[&str],
+) -> (String, String, String) {
     let toks = lex_rust(text);
     let mut brace_depth = 0usize;
     let mut paren_depth = 0usize;
@@ -2485,7 +2893,9 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
         {
             require(
                 at_top,
-                format!("witness {witness} must be a top-level function (found nested at depth {brace_depth}/{paren_depth}/{bracket_depth})"),
+                format!(
+                    "witness {witness} must be a top-level function (found nested at depth {brace_depth}/{paren_depth}/{bracket_depth})"
+                ),
             );
             let attrs = std::mem::take(&mut pending_attrs);
             let quals = std::mem::take(&mut pending_quals);
@@ -2508,7 +2918,9 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
                     }
                     TokKind::GhostBlock => {
                         if saw_clause {
-                            fail(format!("unexpected ghost block inside contract clauses of {witness}"));
+                            fail(format!(
+                                "unexpected ghost block inside contract clauses of {witness}"
+                            ));
                         }
                         j += 1;
                     }
@@ -2519,7 +2931,10 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
                         fail(format!("witness {witness} has no body"));
                     }
                     TokKind::Punct('(') => {
-                        require(!saw_clause, format!("unexpected tokens after ghost clauses in {witness}"));
+                        require(
+                            !saw_clause,
+                            format!("unexpected tokens after ghost clauses in {witness}"),
+                        );
                         sig_paren += 1;
                         sig_end = toks[j].end;
                         j += 1;
@@ -2530,7 +2945,10 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
                         j += 1;
                     }
                     TokKind::Punct('[') => {
-                        require(!saw_clause, format!("unexpected tokens after ghost clauses in {witness}"));
+                        require(
+                            !saw_clause,
+                            format!("unexpected tokens after ghost clauses in {witness}"),
+                        );
                         sig_bracket += 1;
                         sig_end = toks[j].end;
                         j += 1;
@@ -2541,7 +2959,10 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
                         j += 1;
                     }
                     TokKind::Punct('<') => {
-                        require(!saw_clause, format!("unexpected tokens after ghost clauses in {witness}"));
+                        require(
+                            !saw_clause,
+                            format!("unexpected tokens after ghost clauses in {witness}"),
+                        );
                         sig_angle += 1;
                         sig_end = toks[j].end;
                         j += 1;
@@ -2558,7 +2979,10 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
                         j += 1;
                     }
                     _ => {
-                        require(!saw_clause, format!("unexpected tokens after ghost clauses in {witness}"));
+                        require(
+                            !saw_clause,
+                            format!("unexpected tokens after ghost clauses in {witness}"),
+                        );
                         sig_end = toks[j].end;
                         j += 1;
                     }
@@ -2573,7 +2997,10 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
                     && clauses[0].starts_with("//@ req ")
                     && clauses[1].starts_with("//@ ens ")
                     && clauses[2].starts_with("//@ on_unwind_ens "),
-                format!("unexpected witness contract clauses for {witness}: {:?}", clauses),
+                format!(
+                    "unexpected witness contract clauses for {witness}: {:?}",
+                    clauses
+                ),
             );
             let body_start = toks[j].end;
             let mut bd = 1usize;
@@ -2630,11 +3057,20 @@ fn extract_fn_with_quals(text: &str, witness: &str, expected_quals: &[&str]) -> 
         idx += 1;
     }
 
-    require(matches.len() == 1, format!("expected 1 top-level witness {witness}, found {}", matches.len()));
+    require(
+        matches.len() == 1,
+        format!(
+            "expected 1 top-level witness {witness}, found {}",
+            matches.len()
+        ),
+    );
     let (attrs, quals, fn_sig, clauses, body) = matches.pop().unwrap();
     require(
         attrs.is_empty(),
-        format!("witness {witness} must not carry attributes (found {:?})", attrs),
+        format!(
+            "witness {witness} must not carry attributes (found {:?})",
+            attrs
+        ),
     );
     require(
         quals.len() == expected_quals.len()
@@ -2673,13 +3109,18 @@ fn normalize_mir_ty(s: &str) -> String {
 fn check_witness_generics(witness: &str, fn_sig: &str, ty: &str, method: &str) {
     let sig_toks = lex_rust(fn_sig);
     require(
-        !sig_toks.iter().any(|t| t.kind == TokKind::Ident && t.text(fn_sig) == "where"),
+        !sig_toks
+            .iter()
+            .any(|t| t.kind == TokKind::Ident && t.text(fn_sig) == "where"),
         format!("witness {witness} must not carry a `where` clause: {fn_sig}"),
     );
     let paren = fn_sig
         .find('(')
         .unwrap_or_else(|| fail(format!("missing '(' in witness signature {fn_sig}")));
-    let gen_prefix: String = fn_sig[..paren].split_whitespace().collect::<Vec<_>>().join(" ");
+    let gen_prefix: String = fn_sig[..paren]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let expected_gen = match (ty == "*mut T", method == "from_ptr") {
         (true, true) => "<'a, T>",
         (true, false) => "<T>",
@@ -2706,20 +3147,31 @@ fn verify_witness_mir(
     let mir_path = witness_mir_dir.join(format!("core.{mir_mod}-{witness}.built.after.mir"));
     require(
         mir_path.exists(),
-        format!("missing compiled witness MIR {} (witness may be commented out or cfg-disabled)", mir_path.display()),
+        format!(
+            "missing compiled witness MIR {} (witness may be commented out or cfg-disabled)",
+            mir_path.display()
+        ),
     );
     let text = read_text(&mir_path);
     let mir_comment = format!("// MIR for `{module}::{witness}` after built");
     require(
         text.lines().any(|l| l == mir_comment),
-        format!("missing MIR identity `{mir_comment}` in {}", mir_path.display()),
+        format!(
+            "missing MIR identity `{mir_comment}` in {}",
+            mir_path.display()
+        ),
     );
     let header_exact = format!("fn {witness}(");
     let header_gen = format!("fn {witness}::<");
     let header = text
         .lines()
         .find(|l| l.starts_with(&header_exact) || l.starts_with(&header_gen))
-        .unwrap_or_else(|| fail(format!("missing MIR header for {module}::{witness} in {}", mir_path.display())));
+        .unwrap_or_else(|| {
+            fail(format!(
+                "missing MIR header for {module}::{witness} in {}",
+                mir_path.display()
+            ))
+        });
     let after_open = header
         .split_once('(')
         .map(|(_, r)| r)
@@ -2740,9 +3192,9 @@ fn verify_witness_mir(
                 '>' | ')' | ']' => depth = depth.saturating_sub(1),
                 ',' if depth == 0 => {
                     let item = params_part[start..idx].trim();
-                    let (_, pty) = item
-                        .split_once(": ")
-                        .unwrap_or_else(|| fail(format!("malformed MIR param `{item}` in {header}")));
+                    let (_, pty) = item.split_once(": ").unwrap_or_else(|| {
+                        fail(format!("malformed MIR param `{item}` in {header}"))
+                    });
                     param_tys.push(normalize_mir_ty(pty));
                     start = idx + 1;
                 }
@@ -2759,13 +3211,22 @@ fn verify_witness_mir(
     }
     require(
         param_tys.len() == expected_params,
-        format!("{module}::{witness}: MIR parameter count {} != source parameter count {expected_params}", param_tys.len()),
+        format!(
+            "{module}::{witness}: MIR parameter count {} != source parameter count {expected_params}",
+            param_tys.len()
+        ),
     );
 
     let (expected_param_tys, expected_ret_ty): (Vec<String>, String) = match method {
         "from_ptr" => (vec![format!("*mut {ty}")], format!("&Atomic<{ty}>")),
-        "store" => (vec![format!("&Atomic<{ty}>"), ty.to_string(), "Ordering".into()], "()".into()),
-        "load" => (vec![format!("&Atomic<{ty}>"), "Ordering".into()], ty.to_string()),
+        "store" => (
+            vec![format!("&Atomic<{ty}>"), ty.to_string(), "Ordering".into()],
+            "()".into(),
+        ),
+        "load" => (
+            vec![format!("&Atomic<{ty}>"), "Ordering".into()],
+            ty.to_string(),
+        ),
         "compare_exchange" | "compare_exchange_weak" => (
             vec![
                 format!("&Atomic<{ty}>"),
@@ -2776,7 +3237,10 @@ fn verify_witness_mir(
             ],
             format!("Result<{ty}, {ty}>"),
         ),
-        _ => (vec![format!("&Atomic<{ty}>"), ty.to_string(), "Ordering".into()], ty.to_string()),
+        _ => (
+            vec![format!("&Atomic<{ty}>"), ty.to_string(), "Ordering".into()],
+            ty.to_string(),
+        ),
     };
     require(
         param_tys == expected_param_tys,
@@ -2813,7 +3277,10 @@ fn verify_witness_mir(
         mut result_locals: BTreeSet<String>,
         active: &mut HashSet<String>,
     ) {
-        require(!active.contains(block), format!("{module}::{witness}: loop at {block}"));
+        require(
+            !active.contains(block),
+            format!("{module}::{witness}: loop at {block}"),
+        );
         let stmts = blocks
             .get(block)
             .unwrap_or_else(|| fail(format!("{module}::{witness}: missing block {block}")));
@@ -2829,11 +3296,18 @@ fn verify_witness_mir(
             }
             if let Some((lhs, rhs)) = line.strip_suffix(';').and_then(|s| s.split_once(" = ")) {
                 if let Some((call_part, ret_bb, unw_bb)) = split_call_terminator(rhs) {
-                    require(is_local(lhs), format!("{module}::{witness}/{block}: non-local call dst {lhs}"));
-                    require(is_bb(ret_bb), format!("{module}::{witness}/{block}: bad return bb {ret_bb}"));
-                    let (raw_callee, operands) = split_call_callee_operands(call_part).unwrap_or_else(|| {
-                        fail(format!("{module}::{witness}/{block}: bad call {line}"))
-                    });
+                    require(
+                        is_local(lhs),
+                        format!("{module}::{witness}/{block}: non-local call dst {lhs}"),
+                    );
+                    require(
+                        is_bb(ret_bb),
+                        format!("{module}::{witness}/{block}: bad return bb {ret_bb}"),
+                    );
+                    let (raw_callee, operands) = split_call_callee_operands(call_part)
+                        .unwrap_or_else(|| {
+                            fail(format!("{module}::{witness}/{block}: bad call {line}"))
+                        });
                     let callee_base = extract_mir_callee_base(raw_callee);
                     let expected_target = format!("Atomic::<{ty}>::{method}");
                     let is_exact_target = raw_callee == expected_target
@@ -2841,16 +3315,30 @@ fn verify_witness_mir(
                     if callee_base == "ch7_pointer_shape" && ty == "*mut T" {
                         require(
                             raw_callee.ends_with("ch7_pointer_shape::<T, *mut T, ()>"),
-                            format!("{module}::{witness}: ch7_pointer_shape must instantiate <T, *mut T, ()>, got {raw_callee}"),
+                            format!(
+                                "{module}::{witness}: ch7_pointer_shape must instantiate <T, *mut T, ()>, got {raw_callee}"
+                            ),
                         );
-                        require(!unwind_mode, format!("{module}::{witness}: ch7_pointer_shape on unwind path"));
-                        require(seen_shape == 0, format!("{module}::{witness}: duplicate ch7_pointer_shape call"));
+                        require(
+                            !unwind_mode,
+                            format!("{module}::{witness}: ch7_pointer_shape on unwind path"),
+                        );
+                        require(
+                            seen_shape == 0,
+                            format!("{module}::{witness}: duplicate ch7_pointer_shape call"),
+                        );
                         seen_shape += 1;
                         param_origin.remove(lhs);
                         result_locals.remove(lhs);
                     } else if is_exact_target {
-                        require(!unwind_mode, format!("{module}::{witness}: target {method} on unwind path"));
-                        require(seen_target == 0, format!("{module}::{witness}: duplicate target {method} call"));
+                        require(
+                            !unwind_mode,
+                            format!("{module}::{witness}: target {method} on unwind path"),
+                        );
+                        require(
+                            seen_target == 0,
+                            format!("{module}::{witness}: duplicate target {method} call"),
+                        );
                         let args: Vec<&str> = if operands.is_empty() {
                             Vec::new()
                         } else {
@@ -2858,7 +3346,10 @@ fn verify_witness_mir(
                         };
                         require(
                             args.len() == expected_params,
-                            format!("{module}::{witness}: target {method} got {} args, expected {expected_params}", args.len()),
+                            format!(
+                                "{module}::{witness}: target {method} got {} args, expected {expected_params}",
+                                args.len()
+                            ),
                         );
                         for (idx, op) in args.iter().enumerate() {
                             let origin = strip_move_or_copy(op)
@@ -2866,7 +3357,10 @@ fn verify_witness_mir(
                                 .and_then(|loc| param_origin.get(loc).copied());
                             require(
                                 origin == Some(idx),
-                                format!("{module}::{witness}: argument #{idx} ({op}) to {method} is not unmodified parameter _{}", idx + 1),
+                                format!(
+                                    "{module}::{witness}: argument #{idx} ({op}) to {method} is not unmodified parameter _{}",
+                                    idx + 1
+                                ),
                             );
                         }
                         seen_target += 1;
@@ -2874,7 +3368,9 @@ fn verify_witness_mir(
                         result_locals.clear();
                         result_locals.insert(lhs.to_string());
                     } else {
-                        fail(format!("{module}::{witness}/{block}: unexpected MIR call {raw_callee}"));
+                        fail(format!(
+                            "{module}::{witness}/{block}: unexpected MIR call {raw_callee}"
+                        ));
                     }
                     trace(
                         blocks,
@@ -2892,7 +3388,10 @@ fn verify_witness_mir(
                         active,
                     );
                     if let Some(ubb) = unw_bb {
-                        require(is_bb(ubb), format!("{module}::{witness}/{block}: bad unwind bb {ubb}"));
+                        require(
+                            is_bb(ubb),
+                            format!("{module}::{witness}/{block}: bad unwind bb {ubb}"),
+                        );
                         trace(
                             blocks,
                             ubb,
@@ -2930,7 +3429,9 @@ fn verify_witness_mir(
                         } else {
                             result_locals.remove(lhs);
                         }
-                    } else if let Some(inner) = rhs.strip_prefix("&(*").and_then(|s| s.strip_suffix(')')) {
+                    } else if let Some(inner) =
+                        rhs.strip_prefix("&(*").and_then(|s| s.strip_suffix(')'))
+                    {
                         if is_local(inner) {
                             if let Some(&orig) = param_origin.get(inner) {
                                 param_origin.insert(lhs.to_string(), orig);
@@ -2978,25 +3479,43 @@ fn verify_witness_mir(
                 return;
             }
             if line == "return;" {
-                require(!unwind_mode, format!("{module}::{witness}/{block}: unwind path returned normally"));
-                require(seen_target == 1, format!("{module}::{witness}: expected 1 call to {method}, saw {seen_target}"));
+                require(
+                    !unwind_mode,
+                    format!("{module}::{witness}/{block}: unwind path returned normally"),
+                );
+                require(
+                    seen_target == 1,
+                    format!("{module}::{witness}: expected 1 call to {method}, saw {seen_target}"),
+                );
                 let need_shape = usize::from(ty == "*mut T");
-                require(seen_shape == need_shape, format!("{module}::{witness}: expected {need_shape} ch7_pointer_shape calls, saw {seen_shape}"));
+                require(
+                    seen_shape == need_shape,
+                    format!(
+                        "{module}::{witness}: expected {need_shape} ch7_pointer_shape calls, saw {seen_shape}"
+                    ),
+                );
                 if method != "store" {
                     require(
                         result_locals.contains("_0"),
-                        format!("{module}::{witness}: return value _0 is not the unmodified result of {method}"),
+                        format!(
+                            "{module}::{witness}: return value _0 is not the unmodified result of {method}"
+                        ),
                     );
                 }
                 active.remove(block);
                 return;
             }
             if line == "resume;" {
-                require(unwind_mode, format!("{module}::{witness}/{block}: normal path reached resume"));
+                require(
+                    unwind_mode,
+                    format!("{module}::{witness}/{block}: normal path reached resume"),
+                );
                 active.remove(block);
                 return;
             }
-            fail(format!("{module}::{witness}/{block}: unsupported witness MIR statement {line}"));
+            fail(format!(
+                "{module}::{witness}/{block}: unsupported witness MIR statement {line}"
+            ));
         }
         fail(format!("{module}::{witness}/{block}: missing terminator"));
     }
@@ -3022,27 +3541,41 @@ fn verify_witness_mir(
 fn verify_pointer_shape_empty(pointer_shape: &Path, witness_mir_dir: &Path) {
     // 1. Source check: unique unattributed `pub(crate) unsafe fn ch7_pointer_shape` with empty non-ghost body.
     let src = read_text(pointer_shape);
-    let (_sig, _clauses, body) = extract_fn_with_quals(&src, "ch7_pointer_shape", &["pub(crate)", "unsafe"]);
+    let (_sig, _clauses, body) =
+        extract_fn_with_quals(&src, "ch7_pointer_shape", &["pub(crate)", "unsafe"]);
     require(
         strip_ghost(&body).is_empty(),
-        format!("ch7_pointer_shape must have an empty source body, found `{}`", strip_ghost(&body)),
+        format!(
+            "ch7_pointer_shape must have an empty source body, found `{}`",
+            strip_ghost(&body)
+        ),
     );
 
     // 2. Compiled MIR check: `intrinsics::ch7_pointer_shape` must construct `()` and return immediately.
     let mir_path = witness_mir_dir.join("core.intrinsics-ch7_pointer_shape.built.after.mir");
     require(
         mir_path.exists(),
-        format!("missing compiled ch7_pointer_shape MIR {}", mir_path.display()),
+        format!(
+            "missing compiled ch7_pointer_shape MIR {}",
+            mir_path.display()
+        ),
     );
     let text = read_text(&mir_path);
     require(
-        text.lines().any(|l| l == "// MIR for `intrinsics::ch7_pointer_shape` after built"),
-        format!("missing MIR identity for intrinsics::ch7_pointer_shape in {}", mir_path.display()),
+        text.lines()
+            .any(|l| l == "// MIR for `intrinsics::ch7_pointer_shape` after built"),
+        format!(
+            "missing MIR identity for intrinsics::ch7_pointer_shape in {}",
+            mir_path.display()
+        ),
     );
     let blocks = mir_blocks(&mir_path);
     require(
         blocks.len() == 1,
-        format!("ch7_pointer_shape MIR must have exactly 1 basic block, found {}", blocks.len()),
+        format!(
+            "ch7_pointer_shape MIR must have exactly 1 basic block, found {}",
+            blocks.len()
+        ),
     );
     let bb0 = blocks
         .get("bb0")
@@ -3054,7 +3587,10 @@ fn verify_pointer_shape_empty(pointer_shape: &Path, witness_mir_dir: &Path) {
         .collect();
     require(
         meaningful == ["_0 = const ();", "return;"],
-        format!("ch7_pointer_shape MIR must only return (), found {:?}", meaningful),
+        format!(
+            "ch7_pointer_shape MIR must only return (), found {:?}",
+            meaningful
+        ),
     );
 }
 
@@ -3066,23 +3602,34 @@ fn verify_ro_helper_mir(
     method: &str,
     is_prod: bool,
 ) {
-    require(mir_path.exists(), format!("missing compiled MIR {}", mir_path.display()));
+    require(
+        mir_path.exists(),
+        format!("missing compiled MIR {}", mir_path.display()),
+    );
     let text = read_text(mir_path);
     if is_prod {
         let sig_suffix = if method == "store" {
             format!(">::store(_1: &Atomic<{ty}>, _2: {ty}, _3: atomic::Ordering) -> () {{")
         } else {
-            format!(">::{method}(_1: &Atomic<{ty}>, _2: {ty}, _3: {ty}, _4: atomic::Ordering, _5: atomic::Ordering) -> result::Result<{ty}, {ty}> {{")
+            format!(
+                ">::{method}(_1: &Atomic<{ty}>, _2: {ty}, _3: {ty}, _4: atomic::Ordering, _5: atomic::Ordering) -> result::Result<{ty}, {ty}> {{"
+            )
         };
         require(
             text.lines()
                 .any(|l| l.starts_with("fn atomic::<impl at ") && l.ends_with(&sig_suffix)),
-            format!("missing production MIR signature ending `{sig_suffix}` in {}", mir_path.display()),
+            format!(
+                "missing production MIR signature ending `{sig_suffix}` in {}",
+                mir_path.display()
+            ),
         );
     } else {
         require(
             text.lines().any(|l| l == expected_comment),
-            format!("missing MIR identity `{expected_comment}` in {}", mir_path.display()),
+            format!(
+                "missing MIR identity `{expected_comment}` in {}",
+                mir_path.display()
+            ),
         );
     }
     let blocks = mir_blocks(mir_path);
@@ -3116,17 +3663,26 @@ fn verify_ro_helper_mir(
                     let mut next_block: Option<String> = None;
                     for (index, line) in stmts.iter().enumerate() {
                         let last = index + 1 == stmts.len();
-                        if line.starts_with("FakeRead(") || line.starts_with("AscribeUserType(") || line == "nop;" {
+                        if line.starts_with("FakeRead(")
+                            || line.starts_with("AscribeUserType(")
+                            || line == "nop;"
+                        {
                             continue;
                         }
-                        if let Some((dst, rhs)) = line.strip_suffix(';').and_then(|s| s.split_once(" = ")) {
+                        if let Some((dst, rhs)) =
+                            line.strip_suffix(';').and_then(|s| s.split_once(" = "))
+                        {
                             if is_local(dst) {
                                 if rhs == "const ()" {
                                     values.insert(dst.into(), BoolVal::Str("unit"));
                                 } else if rhs == "&(*_1)" {
                                     values.insert(dst.into(), BoolVal::Str("receiver"));
-                                } else if let Some(src) = strip_move_or_copy(rhs).filter(|s| is_local(s)) {
-                                    let v = values.get(src).cloned().unwrap_or_else(|| fail(format!("{fn_name}: missing {src}")));
+                                } else if let Some(src) =
+                                    strip_move_or_copy(rhs).filter(|s| is_local(s))
+                                {
+                                    let v = values.get(src).cloned().unwrap_or_else(|| {
+                                        fail(format!("{fn_name}: missing {src}"))
+                                    });
                                     values.insert(dst.into(), v);
                                 } else if let Some(src) = rhs
                                     .strip_prefix("move ")
@@ -3140,7 +3696,9 @@ fn verify_ro_helper_mir(
                                         Some(BoolVal::Str("replacement")) => {
                                             values.insert(dst.into(), BoolVal::Byte("replacement"));
                                         }
-                                        _ => fail(format!("{fn_name}: cast did not consume original bool operand")),
+                                        _ => fail(format!(
+                                            "{fn_name}: cast did not consume original bool operand"
+                                        )),
                                     }
                                 } else if let Some(src) = rhs
                                     .strip_prefix("discriminant(")
@@ -3148,22 +3706,32 @@ fn verify_ro_helper_mir(
                                     .filter(|s| is_local(s))
                                 {
                                     require(
-                                        values.get(src) == Some(&BoolVal::Helper(outcome.into(), old)),
-                                        format!("{fn_name}: discriminator did not come from helper"),
+                                        values.get(src)
+                                            == Some(&BoolVal::Helper(outcome.into(), old)),
+                                        format!(
+                                            "{fn_name}: discriminator did not come from helper"
+                                        ),
                                     );
-                                    values.insert(dst.into(), BoolVal::U8(if outcome == "Ok" { 0 } else { 1 }));
+                                    values.insert(
+                                        dst.into(),
+                                        BoolVal::U8(if outcome == "Ok" { 0 } else { 1 }),
+                                    );
                                 } else if let Some(inner) = rhs
                                     .strip_prefix("copy ((")
                                     .and_then(|s| s.strip_suffix(").0: u8)"))
                                 {
-                                    let (loc, tag) = inner
-                                        .split_once(" as ")
-                                        .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad projection {line}")));
+                                    let (loc, tag) =
+                                        inner.split_once(" as ").unwrap_or_else(|| {
+                                            fail(format!(
+                                                "{fn_name}/{block}: bad projection {line}"
+                                            ))
+                                        });
                                     require(
                                         is_local(loc)
                                             && (tag == "Ok" || tag == "Err")
                                             && outcome == tag
-                                            && values.get(loc) == Some(&BoolVal::Helper(tag.into(), old)),
+                                            && values.get(loc)
+                                                == Some(&BoolVal::Helper(tag.into(), old)),
                                         format!("{fn_name}: wrong byte result projection"),
                                     );
                                     values.insert(dst.into(), BoolVal::U8(old));
@@ -3174,54 +3742,80 @@ fn verify_ro_helper_mir(
                                 {
                                     require(
                                         values.get(src) == Some(&BoolVal::U8(old)),
-                                        format!("{fn_name}: boolean return does not use observed byte"),
+                                        format!(
+                                            "{fn_name}: boolean return does not use observed byte"
+                                        ),
                                     );
                                     values.insert(dst.into(), BoolVal::Bool(old != 0));
-                                } else if let Some(rest) = rhs.strip_prefix("result::Result::<bool, bool>::") {
+                                } else if let Some(rest) =
+                                    rhs.strip_prefix("result::Result::<bool, bool>::")
+                                {
                                     let (tag, loc) = rest
                                         .split_once("(move ")
                                         .and_then(|(t, r)| r.strip_suffix(')').map(|l| (t, l)))
-                                        .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad Result {line}")));
+                                        .unwrap_or_else(|| {
+                                            fail(format!("{fn_name}/{block}: bad Result {line}"))
+                                        });
                                     require(
                                         (tag == "Ok" || tag == "Err") && is_local(loc),
                                         format!("{fn_name}/{block}: bad Result {line}"),
                                     );
                                     let b = match values.get(loc) {
                                         Some(BoolVal::Bool(b)) => *b,
-                                        _ => fail(format!("{fn_name}: public result must contain bool")),
+                                        _ => fail(format!(
+                                            "{fn_name}: public result must contain bool"
+                                        )),
                                     };
                                     values.insert(dst.into(), BoolVal::Public(tag.into(), b));
-                                } else if let Some((call_part, term_part)) = rhs.split_once(") -> [return: ") {
+                                } else if let Some((call_part, term_part)) =
+                                    rhs.split_once(") -> [return: ")
+                                {
                                     let (normal, unwind) = term_part
                                         .strip_suffix(']')
                                         .and_then(|s| s.split_once(", unwind: "))
-                                        .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad call {line}")));
-                                    require(is_bb(normal) && is_bb(unwind), format!("{fn_name}/{block}: bad call {line}"));
-                                    let (callee, operands) = call_part
-                                        .split_once('(')
-                                        .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad call {line}")));
+                                        .unwrap_or_else(|| {
+                                            fail(format!("{fn_name}/{block}: bad call {line}"))
+                                        });
+                                    require(
+                                        is_bb(normal) && is_bb(unwind),
+                                        format!("{fn_name}/{block}: bad call {line}"),
+                                    );
+                                    let (callee, operands) =
+                                        call_part.split_once('(').unwrap_or_else(|| {
+                                            fail(format!("{fn_name}/{block}: bad call {line}"))
+                                        });
                                     let mut args = Vec::new();
                                     for operand in operands.split(", ") {
                                         let loc = operand
                                             .strip_prefix("move ")
                                             .filter(|s| is_local(s))
-                                            .unwrap_or_else(|| fail(format!("{fn_name}: unexpected {callee} arg {operand}")));
-                                        args.push(
-                                            values
-                                                .get(loc)
-                                                .cloned()
-                                                .unwrap_or_else(|| fail(format!("{fn_name}: missing {loc}"))),
-                                        );
+                                            .unwrap_or_else(|| {
+                                                fail(format!(
+                                                    "{fn_name}: unexpected {callee} arg {operand}"
+                                                ))
+                                            });
+                                        args.push(values.get(loc).cloned().unwrap_or_else(|| {
+                                            fail(format!("{fn_name}: missing {loc}"))
+                                        }));
                                     }
                                     require(
-                                        last && blocks.get(unwind).is_some_and(|b| b.as_slice() == ["resume;"]),
+                                        last && blocks
+                                            .get(unwind)
+                                            .is_some_and(|b| b.as_slice() == ["resume;"]),
                                         format!("{fn_name}/{callee}: extra cleanup access"),
                                     );
                                     if callee == "Atomic::<bool>::as_ptr" {
-                                        require(args == [BoolVal::Str("receiver")], format!("{fn_name}: wrong as_ptr receiver"));
+                                        require(
+                                            args == [BoolVal::Str("receiver")],
+                                            format!("{fn_name}: wrong as_ptr receiver"),
+                                        );
                                         values.insert(dst.into(), BoolVal::Str("raw-receiver"));
-                                    } else if callee == "ptr::mut_ptr::<impl *mut bool>::cast::<u8>" {
-                                        require(args == [BoolVal::Str("raw-receiver")], format!("{fn_name}: cast changed slot"));
+                                    } else if callee == "ptr::mut_ptr::<impl *mut bool>::cast::<u8>"
+                                    {
+                                        require(
+                                            args == [BoolVal::Str("raw-receiver")],
+                                            format!("{fn_name}: cast changed slot"),
+                                        );
                                         values.insert(dst.into(), BoolVal::Str("byte-slot"));
                                     } else {
                                         let expected_callee = format!("atomic_{method}::<u8>");
@@ -3234,21 +3828,32 @@ fn verify_ro_helper_mir(
                                         ];
                                         require(
                                             callee == expected_callee && args == expected_args,
-                                            format!("{fn_name}: wrong CAS helper/args ({callee}, {:?})", args),
+                                            format!(
+                                                "{fn_name}: wrong CAS helper/args ({callee}, {:?})",
+                                                args
+                                            ),
                                         );
-                                        values.insert(dst.into(), BoolVal::Helper(outcome.into(), old));
+                                        values.insert(
+                                            dst.into(),
+                                            BoolVal::Helper(outcome.into(), old),
+                                        );
                                     }
                                     calls.push(callee.to_string());
                                     next_block = Some(normal.to_string());
                                     break;
                                 } else {
-                                    fail(format!("{fn_name}/{block}: unsupported assignment {line}"));
+                                    fail(format!(
+                                        "{fn_name}/{block}: unsupported assignment {line}"
+                                    ));
                                 }
                                 require(!last, format!("{fn_name}: block lacks terminator"));
                                 continue;
                             }
                         }
-                        if let Some(bb) = line.strip_prefix("goto -> ").and_then(|s| s.strip_suffix(';')) {
+                        if let Some(bb) = line
+                            .strip_prefix("goto -> ")
+                            .and_then(|s| s.strip_suffix(';'))
+                        {
                             require(last && is_bb(bb), "nonterminal goto");
                             next_block = Some(bb.to_string());
                             break;
@@ -3256,9 +3861,9 @@ fn verify_ro_helper_mir(
                             .strip_prefix("switchInt(move ")
                             .and_then(|s| s.strip_suffix("];"))
                         {
-                            let (loc, branches) = rest
-                                .split_once(") -> [")
-                                .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad switchInt {line}")));
+                            let (loc, branches) = rest.split_once(") -> [").unwrap_or_else(|| {
+                                fail(format!("{fn_name}/{block}: bad switchInt {line}"))
+                            });
                             require(last && is_local(loc), "nonterminal switch");
                             let key = match values.get(loc) {
                                 Some(BoolVal::U8(n)) => n.to_string(),
@@ -3268,7 +3873,9 @@ fn verify_ro_helper_mir(
                                 .into_iter()
                                 .find(|(k, _)| k == &key)
                                 .map(|(_, v)| v)
-                                .unwrap_or_else(|| fail(format!("{fn_name}/{block}: missing switch target {key}")));
+                                .unwrap_or_else(|| {
+                                    fail(format!("{fn_name}/{block}: missing switch target {key}"))
+                                });
                             next_block = Some(tgt);
                             break;
                         } else if let Some(real) = line
@@ -3287,12 +3894,15 @@ fn verify_ro_helper_mir(
                             .filter(|s| is_local(s))
                         {
                             require(
-                                !last && values.get(loc) == Some(&BoolVal::Helper(outcome.into(), old)),
+                                !last
+                                    && values.get(loc)
+                                        == Some(&BoolVal::Helper(outcome.into(), old)),
                                 "unexpected place mention",
                             );
                         } else if line == "return;" {
                             require(
-                                last && values.get("_0") == Some(&BoolVal::Public(outcome.into(), old != 0)),
+                                last && values.get("_0")
+                                    == Some(&BoolVal::Public(outcome.into(), old != 0)),
                                 format!("{fn_name}: incorrect public return"),
                             );
                             let expected_calls = vec![
@@ -3300,7 +3910,10 @@ fn verify_ro_helper_mir(
                                 "ptr::mut_ptr::<impl *mut bool>::cast::<u8>".to_string(),
                                 format!("atomic_{method}::<u8>"),
                             ];
-                            require(calls == expected_calls, format!("{fn_name}: wrong calls {:?}", calls));
+                            require(
+                                calls == expected_calls,
+                                format!("{fn_name}: wrong calls {:?}", calls),
+                            );
                             next_block = None;
                             break;
                         } else {
@@ -3342,7 +3955,10 @@ fn verify_ro_helper_mir(
         let mut next_block: Option<String> = None;
         for (index, line) in stmts.iter().enumerate() {
             let last = index + 1 == stmts.len();
-            if line.starts_with("FakeRead(") || line.starts_with("AscribeUserType(") || line == "nop;" {
+            if line.starts_with("FakeRead(")
+                || line.starts_with("AscribeUserType(")
+                || line == "nop;"
+            {
                 continue;
             }
             if let Some((dst, rhs)) = line.strip_suffix(';').and_then(|s| s.split_once(" = ")) {
@@ -3351,13 +3967,16 @@ fn verify_ro_helper_mir(
                         values.insert(dst.into(), "unit");
                     } else if rhs == "&(*_1)" {
                         values.insert(dst.into(), "receiver");
-                    } else if rhs == "&((*_1).0: cell::UnsafeCell<sync::atomic::private::Align1<u8>>)"
+                    } else if rhs
+                        == "&((*_1).0: cell::UnsafeCell<sync::atomic::private::Align1<u8>>)"
                         && ty == "bool"
                         && is_prod
                     {
                         values.insert(dst.into(), "receiver-cell");
                     } else if let Some(src) = strip_move_or_copy(rhs).filter(|s| is_local(s)) {
-                        let v = *values.get(src).unwrap_or_else(|| fail(format!("{fn_name}: missing {src}")));
+                        let v = *values
+                            .get(src)
+                            .unwrap_or_else(|| fail(format!("{fn_name}: missing {src}")));
                         values.insert(dst.into(), v);
                     } else if let Some(src) = rhs
                         .strip_prefix("move ")
@@ -3385,9 +4004,14 @@ fn verify_ro_helper_mir(
                             .strip_suffix(']')
                             .and_then(|s| s.split_once(", unwind: "))
                             .unwrap_or_else(|| fail(format!("{fn_name}/{block}: bad call {line}")));
-                        require(is_bb(normal) && is_bb(unwind), format!("{fn_name}/{block}: bad call {line}"));
                         require(
-                            last && blocks.get(unwind).is_some_and(|b| b.as_slice() == ["resume;"]),
+                            is_bb(normal) && is_bb(unwind),
+                            format!("{fn_name}/{block}: bad call {line}"),
+                        );
+                        require(
+                            last && blocks
+                                .get(unwind)
+                                .is_some_and(|b| b.as_slice() == ["resume;"]),
                             format!("{fn_name}: extra cleanup access"),
                         );
                         let (callee, operands) = split_call_callee_operands(call_part)
@@ -3396,34 +4020,64 @@ fn verify_ro_helper_mir(
                         for operand in operands.split(", ") {
                             let loc = strip_move_or_copy(operand)
                                 .filter(|s| is_local(s))
-                                .unwrap_or_else(|| fail(format!("{fn_name}: unexpected {callee} arg {operand}")));
-                            args.push(*values.get(loc).unwrap_or_else(|| fail(format!("{fn_name}: missing {loc}"))));
+                                .unwrap_or_else(|| {
+                                    fail(format!("{fn_name}: unexpected {callee} arg {operand}"))
+                                });
+                            args.push(
+                                *values
+                                    .get(loc)
+                                    .unwrap_or_else(|| fail(format!("{fn_name}: missing {loc}"))),
+                            );
                         }
                         let norm_callee = callee.strip_prefix("atomic::").unwrap_or(callee);
                         let expected_as_ptr = format!("Atomic::<{ty}>::as_ptr");
                         if ty == "bool" && is_prod && callee == "UnsafeCell::<Align1<u8>>::get" {
-                            require(args == ["receiver-cell"], format!("{fn_name}: wrong cell receiver"));
+                            require(
+                                args == ["receiver-cell"],
+                                format!("{fn_name}: wrong cell receiver"),
+                            );
                             values.insert(dst.into(), "raw-receiver");
-                        } else if ty == "bool" && is_prod && callee == "ptr::mut_ptr::<impl *mut Align1<u8>>::cast::<u8>" {
-                            require(args == ["raw-receiver"], format!("{fn_name}: cast changed slot"));
+                        } else if ty == "bool"
+                            && is_prod
+                            && callee == "ptr::mut_ptr::<impl *mut Align1<u8>>::cast::<u8>"
+                        {
+                            require(
+                                args == ["raw-receiver"],
+                                format!("{fn_name}: cast changed slot"),
+                            );
                             values.insert(dst.into(), "slot");
                         } else if ty == "bool" && !is_prod && callee == "Atomic::<bool>::as_ptr" {
-                            require(args == ["receiver"], format!("{fn_name}: wrong as_ptr receiver"));
+                            require(
+                                args == ["receiver"],
+                                format!("{fn_name}: wrong as_ptr receiver"),
+                            );
                             values.insert(dst.into(), "raw-receiver");
-                        } else if ty == "bool" && !is_prod && callee == "ptr::mut_ptr::<impl *mut bool>::cast::<u8>" {
-                            require(args == ["raw-receiver"], format!("{fn_name}: cast changed slot"));
+                        } else if ty == "bool"
+                            && !is_prod
+                            && callee == "ptr::mut_ptr::<impl *mut bool>::cast::<u8>"
+                        {
+                            require(
+                                args == ["raw-receiver"],
+                                format!("{fn_name}: cast changed slot"),
+                            );
                             values.insert(dst.into(), "slot");
                         } else if ty == "*mut T"
                             && !is_prod
                             && norm_callee.ends_with("ch7_pointer_shape::<T, *mut T, ()>")
                         {
-                            require(args == ["shape-arg"], format!("{fn_name}: wrong ch7_pointer_shape arg"));
+                            require(
+                                args == ["shape-arg"],
+                                format!("{fn_name}: wrong ch7_pointer_shape arg"),
+                            );
                             values.insert(dst.into(), "shape-unit");
                             calls.push("ch7_pointer_shape::<T, *mut T, ()>".to_string());
                             next_block = Some(normal.to_string());
                             break;
                         } else if ty != "bool" && callee == expected_as_ptr {
-                            require(args == ["receiver"], format!("{fn_name}: wrong as_ptr receiver"));
+                            require(
+                                args == ["receiver"],
+                                format!("{fn_name}: wrong as_ptr receiver"),
+                            );
                             values.insert(dst.into(), "slot");
                         } else if method == "store" {
                             let exp_callee = if ty == "bool" {
@@ -3438,7 +4092,10 @@ fn verify_ro_helper_mir(
                             };
                             require(
                                 norm_callee == exp_callee && args == exp_args,
-                                format!("{fn_name}: wrong store helper/args ({norm_callee}, {:?})", args),
+                                format!(
+                                    "{fn_name}: wrong store helper/args ({norm_callee}, {:?})",
+                                    args
+                                ),
                             );
                             values.insert(dst.into(), "helper-unit");
                         } else {
@@ -3446,7 +4103,10 @@ fn verify_ro_helper_mir(
                             let exp_args = vec!["slot", "current", "new", "success", "failure"];
                             require(
                                 norm_callee == exp_callee && args == exp_args,
-                                format!("{fn_name}: wrong CAS helper/args ({norm_callee}, {:?})", args),
+                                format!(
+                                    "{fn_name}: wrong CAS helper/args ({norm_callee}, {:?})",
+                                    args
+                                ),
                             );
                             values.insert(dst.into(), "helper-ret");
                         }
@@ -3492,9 +4152,15 @@ fn verify_ro_helper_mir(
                         format!("atomic_{m}::<{t}>"),
                     ],
                 };
-                require(calls == expected_calls, format!("{fn_name}: wrong call sequence {:?}", calls));
+                require(
+                    calls == expected_calls,
+                    format!("{fn_name}: wrong call sequence {:?}", calls),
+                );
                 if method == "store" {
-                    require(values.get("_0") == Some(&"unit"), format!("{fn_name}: store must return ()"));
+                    require(
+                        values.get("_0") == Some(&"unit"),
+                        format!("{fn_name}: store must return ()"),
+                    );
                 } else {
                     require(
                         values.get("_0") == Some(&"helper-ret"),
@@ -3505,7 +4171,8 @@ fn verify_ro_helper_mir(
             }
             fail(format!("{fn_name}/{block}: unsupported operation {line}"));
         }
-        block = next_block.unwrap_or_else(|| fail(format!("{fn_name}/{block}: missing terminator")));
+        block =
+            next_block.unwrap_or_else(|| fail(format!("{fn_name}/{block}: missing terminator")));
     }
     fail(format!("{fn_name}: loop before return"));
 }
@@ -3532,26 +4199,33 @@ fn check_ro_helper_source_body(ty: &str, method: &str, body: &str) {
             "unsafe { crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>(current as *mut *mut T) }; let out = unsafe { atomic_compare_exchange_weak(receiver.as_ptr(), current, new, success, failure) }; out"
         }
         (
-            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize" | "i128" | "u128",
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize"
+            | "i128" | "u128",
             "store",
         ) => "unsafe { atomic_store::<_, false>(receiver.as_ptr(), val, order); }",
         (
-            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize" | "i128" | "u128",
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize"
+            | "i128" | "u128",
             "compare_exchange",
         ) => {
             "let out = unsafe { atomic_compare_exchange(receiver.as_ptr(), current, new, success, failure) }; out"
         }
         (
-            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize" | "i128" | "u128",
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "isize" | "usize"
+            | "i128" | "u128",
             "compare_exchange_weak",
         ) => {
             "let out = unsafe { atomic_compare_exchange_weak(receiver.as_ptr(), current, new, success, failure) }; out"
         }
-        _ => fail(format!("unsupported readonly helper bridge ({ty}, {method})")),
+        _ => fail(format!(
+            "unsupported readonly helper bridge ({ty}, {method})"
+        )),
     };
     require(
         code == expected,
-        format!("readonly helper witness body ({ty}::{method}) changed:\n  got:      {code}\n  expected: {expected}"),
+        format!(
+            "readonly helper witness body ({ty}::{method}) changed:\n  got:      {code}\n  expected: {expected}"
+        ),
     );
 }
 
@@ -3574,22 +4248,54 @@ fn cmd_thread_spec(
                 let ty = if w == "8" { "u8" } else { "u16" };
                 for m in ["view", "load", "store"] {
                     let meth = if m == "view" { "from_ptr" } else { m };
-                    functions.push((ty, "ch7_width", format!("borrowed_{m}{w}"), meth.into(), true));
+                    functions.push((
+                        ty,
+                        "ch7_width",
+                        format!("borrowed_{m}{w}"),
+                        meth.into(),
+                        true,
+                    ));
                 }
             }
             for m in ["view", "load", "store"] {
                 let meth = if m == "view" { "from_ptr" } else { m };
-                functions.push(("bool", "ch7_bool", format!("shared_bool_{m}"), meth.into(), true));
+                functions.push((
+                    "bool",
+                    "ch7_bool",
+                    format!("shared_bool_{m}"),
+                    meth.into(),
+                    true,
+                ));
             }
-            declarations.extend(["accepts_unsigned", "unsigned_content", "valid_bool_byte", "bool_slot_content"]);
+            declarations.extend([
+                "accepts_unsigned",
+                "unsigned_content",
+                "valid_bool_byte",
+                "bool_slot_content",
+            ]);
         }
         "rmw" => {
             for m in ["nand", "and"] {
-                functions.push(("bool", "ch7_bool", format!("shared_bool_{m}"), format!("fetch_{m}"), true));
+                functions.push((
+                    "bool",
+                    "ch7_bool",
+                    format!("shared_bool_{m}"),
+                    format!("fetch_{m}"),
+                    true,
+                ));
             }
         }
         "u32" => {
-            for m in ["from_ptr", "load", "store", "swap", "compare_exchange", "compare_exchange_weak", "fetch_add", "fetch_sub"] {
+            for m in [
+                "from_ptr",
+                "load",
+                "store",
+                "swap",
+                "compare_exchange",
+                "compare_exchange_weak",
+                "fetch_add",
+                "fetch_sub",
+            ] {
                 functions.push(("u32", "ch7_public", format!("borrowed_{m}"), m.into(), true));
             }
             declarations.extend(["accepts_word", "U32_atomic_content"]);
@@ -3598,26 +4304,54 @@ fn cmd_thread_spec(
             verify_pointer_shape_empty(pointer_shape, witness_mir_dir);
             for m in ["view", "swap", "compare_exchange", "compare_exchange_weak"] {
                 let meth = if m == "view" { "from_ptr" } else { m };
-                functions.push(("*mut T", "ch7_pointer", format!("thread_pointer_{m}"), meth.into(), true));
+                functions.push((
+                    "*mut T",
+                    "ch7_pointer",
+                    format!("thread_pointer_{m}"),
+                    meth.into(),
+                    true,
+                ));
             }
             declarations.extend(["accepts_pointer", "thread_pointer_content"]);
         }
         "readonly" => {
             verify_pointer_shape_empty(pointer_shape, witness_mir_dir);
-            let pmir = prod_mir_dir.unwrap_or_else(|| fail("thread-spec readonly requires <prod-mir-dir>"));
+            let pmir = prod_mir_dir
+                .unwrap_or_else(|| fail("thread-spec readonly requires <prod-mir-dir>"));
             // Verify EMULATE_ATOMIC_BOOL == false directly on host production MIR.
-            let emulate = mir_blocks(&pmir.join("core.sync-atomic-EMULATE_ATOMIC_BOOL.built.after.mir"));
+            let emulate =
+                mir_blocks(&pmir.join("core.sync-atomic-EMULATE_ATOMIC_BOOL.built.after.mir"));
             let expected_emulate = BTreeMap::from([(
                 "bb0".to_string(),
                 vec!["_0 = const false;".to_string(), "return;".to_string()],
             )]);
-            require(emulate == expected_emulate, "readonly bridge requires EMULATE_ATOMIC_BOOL == false");
-            for (ty, prefix) in [("bool", "bool"), ("u32", "u32"), ("i64", "i64"), ("*mut T", "ptr")] {
+            require(
+                emulate == expected_emulate,
+                "readonly bridge requires EMULATE_ATOMIC_BOOL == false",
+            );
+            for (ty, prefix) in [
+                ("bool", "bool"),
+                ("u32", "u32"),
+                ("i64", "i64"),
+                ("*mut T", "ptr"),
+            ] {
                 for m in ["from_ptr", "load"] {
-                    functions.push((ty, "sync::atomic::ch7_readonly", format!("ro_{prefix}_{m}"), m.into(), true));
+                    functions.push((
+                        ty,
+                        "sync::atomic::ch7_readonly",
+                        format!("ro_{prefix}_{m}"),
+                        m.into(),
+                        true,
+                    ));
                 }
                 for m in ["store", "compare_exchange", "compare_exchange_weak"] {
-                    functions.push((ty, "sync::atomic::ch7_readonly", format!("ro_{prefix}_{m}"), m.into(), false));
+                    functions.push((
+                        ty,
+                        "sync::atomic::ch7_readonly",
+                        format!("ro_{prefix}_{m}"),
+                        m.into(),
+                        false,
+                    ));
                 }
             }
             // Also verify production store/CAS helper wrapper MIR for every remaining atomic integer type on this target.
@@ -3626,10 +4360,13 @@ fn cmd_thread_spec(
                     continue;
                 }
                 for m in ["store", "compare_exchange", "compare_exchange_weak"] {
-                    let pmir_path = pmir.join(format!("core.sync-atomic-{owner}-{m}.built.after.mir"));
+                    let pmir_path =
+                        pmir.join(format!("core.sync-atomic-{owner}-{m}.built.after.mir"));
                     verify_ro_helper_mir(
                         &pmir_path,
-                        &format!("// MIR for `sync::atomic::<impl Atomic<{ty_key}>>::{m}` after built"),
+                        &format!(
+                            "// MIR for `sync::atomic::<impl Atomic<{ty_key}>>::{m}` after built"
+                        ),
                         &format!("Atomic::<{ty_key}>::{m}"),
                         ty_key,
                         m,
@@ -3700,9 +4437,18 @@ fn cmd_thread_spec(
             .collect();
         if direct_public {
             check_forwarding_body(&fn_sig, &body, &method, ty);
-            verify_witness_mir(witness_mir_dir, module, &witness, ty, &method, expected_params);
+            verify_witness_mir(
+                witness_mir_dir,
+                module,
+                &witness,
+                ty,
+                &method,
+                expected_params,
+            );
             let public = format!("{PREFIX}{}::{method}", owners[ty]);
-            let count = calls.get(&(caller.clone(), public.clone())).map_or(0, Vec::len);
+            let count = calls
+                .get(&(caller.clone(), public.clone()))
+                .map_or(0, Vec::len);
             require(count == 1, format!("{witness} must call {public}"));
             if ty == "*mut T" {
                 let shape_count = calls
@@ -3727,7 +4473,10 @@ fn cmd_thread_spec(
         } else {
             let pmir = prod_mir_dir.unwrap();
             check_ro_helper_source_body(ty, &method, &body);
-            let wmir_path = witness_mir_dir.join(format!("core.{}-{witness}.built.after.mir", module.replace("::", "-")));
+            let wmir_path = witness_mir_dir.join(format!(
+                "core.{}-{witness}.built.after.mir",
+                module.replace("::", "-")
+            ));
             verify_ro_helper_mir(
                 &wmir_path,
                 &format!("// MIR for `{module}::{witness}` after built"),
@@ -3751,9 +4500,17 @@ fn cmd_thread_spec(
             let mut actual_edges: Vec<&str> = non_ghost.clone();
             actual_edges.sort();
             let mut expected_edges: Vec<&str> = if ty == "bool" {
-                vec![as_ptr.as_str(), "ptr::mut_ptr::{impl#0}::cast", helper.as_str()]
+                vec![
+                    as_ptr.as_str(),
+                    "ptr::mut_ptr::{impl#0}::cast",
+                    helper.as_str(),
+                ]
             } else if ty == "*mut T" {
-                vec!["intrinsics::ch7_pointer_shape", as_ptr.as_str(), helper.as_str()]
+                vec![
+                    "intrinsics::ch7_pointer_shape",
+                    as_ptr.as_str(),
+                    helper.as_str(),
+                ]
             } else {
                 vec![as_ptr.as_str(), helper.as_str()]
             };
@@ -3804,7 +4561,9 @@ fn cmd_thread_spec(
             );
             sig = sig.replacen(&old_recv, &new_recv, 1);
         }
-        let paren = sig.find('(').unwrap_or_else(|| fail(format!("missing '(' in {sig}")));
+        let paren = sig
+            .find('(')
+            .unwrap_or_else(|| fail(format!("missing '(' in {sig}")));
         let tail = sig[paren..].replace(", )", ")");
         let signature = if method == "from_ptr" {
             format!("unsafe fn from_ptr<'a>{tail}")
@@ -3814,10 +4573,22 @@ fn cmd_thread_spec(
         clauses = replace_ident_whole(&clauses, "receiver", "self")
             .replace("sync::atomic::", "std::sync::atomic::")
             .replace("result::Result_own", "std::result::Result_own")
-            .replace("thread_pointer_content", "std::sync::atomic::thread_pointer_content")
-            .replace("ro_ptr_thread_content", "std::sync::atomic::ro_ptr_thread_content")
-            .replace("ro_ptr_thread_borrow", "std::sync::atomic::ro_ptr_thread_borrow")
-            .replace("rw_ptr_thread_content", "std::sync::atomic::rw_ptr_thread_content");
+            .replace(
+                "thread_pointer_content",
+                "std::sync::atomic::thread_pointer_content",
+            )
+            .replace(
+                "ro_ptr_thread_content",
+                "std::sync::atomic::ro_ptr_thread_content",
+            )
+            .replace(
+                "ro_ptr_thread_borrow",
+                "std::sync::atomic::ro_ptr_thread_borrow",
+            )
+            .replace(
+                "rw_ptr_thread_content",
+                "std::sync::atomic::rw_ptr_thread_content",
+            );
         let impl_hdr = if ty == "*mut T" { "impl<T>" } else { "impl" };
         out.push(format!("{impl_hdr} {receiver} {{"));
         out.push(format!("{signature};"));
@@ -3840,9 +4611,16 @@ fn cmd_patch_audit(patch_file: &Path, audit_md: &Path) {
             current_path = Some(b_path.to_string());
         } else if let Some(rest) = line.strip_prefix("@@ -") {
             if let Some((_, after_plus)) = rest.split_once(" +") {
-                let num_str: String = after_plus.chars().take_while(|c| c.is_ascii_digit()).collect();
-                let n: usize = num_str.parse().unwrap_or_else(|_| fail(format!("bad hunk header: {line}")));
-                let path = current_path.clone().unwrap_or_else(|| fail("hunk before diff header"));
+                let num_str: String = after_plus
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                let n: usize = num_str
+                    .parse()
+                    .unwrap_or_else(|_| fail(format!("bad hunk header: {line}")));
+                let path = current_path
+                    .clone()
+                    .unwrap_or_else(|| fail("hunk before diff header"));
                 starts.push((path, n));
             }
         }
@@ -3853,9 +4631,16 @@ fn cmd_patch_audit(patch_file: &Path, audit_md: &Path) {
         if let Some(rest) = line.strip_prefix("| `") {
             if let Some((path, after)) = rest.split_once("` | ") {
                 if let Some((nums, _)) = after.split_once(" |") {
-                    if nums.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ') && nums.chars().any(|c| c.is_ascii_digit()) {
+                    if nums
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c == ',' || c == ' ')
+                        && nums.chars().any(|c| c.is_ascii_digit())
+                    {
                         for n in nums.split(", ") {
-                            let val: usize = n.trim().parse().unwrap_or_else(|_| fail(format!("bad audit line: {line}")));
+                            let val: usize = n
+                                .trim()
+                                .parse()
+                                .unwrap_or_else(|_| fail(format!("bad audit line: {line}")));
                             documented.push((path.to_string(), val));
                         }
                     }
@@ -3865,9 +4650,16 @@ fn cmd_patch_audit(patch_file: &Path, audit_md: &Path) {
     }
     starts.sort();
     documented.sort();
-    require(!starts.is_empty() && documented == starts, "tool patch hunk audit differs from the unified diff");
+    require(
+        !starts.is_empty() && documented == starts,
+        "tool patch hunk audit differs from the unified diff",
+    );
     let files: BTreeSet<&str> = starts.iter().map(|(p, _)| p.as_str()).collect();
-    println!("PASS tool patch audit ({} files, {} hunks)", files.len(), starts.len());
+    println!(
+        "PASS tool patch audit ({} files, {} hunks)",
+        files.len(),
+        starts.len()
+    );
 }
 
 fn parse_llvm_blocks(body: &str) -> BTreeMap<String, Vec<String>> {
@@ -4098,7 +4890,10 @@ fn decode_rust_symbol_path(sym: &str) -> Option<(Vec<(char, String)>, bool)> {
             return None;
         }
         let ident = &r[..len];
-        if !ident.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        if !ident
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
             return None;
         }
         Some((ident.to_string(), &r[len..]))
@@ -4184,11 +4979,7 @@ fn is_platform_threading_sym(sym: &str, expected_callee: &str) -> bool {
     }
 }
 
-fn check_unwind_terminates(
-    wrapper: &str,
-    blocks: &BTreeMap<String, Vec<String>>,
-    start: &str,
-) {
+fn check_unwind_terminates(wrapper: &str, blocks: &BTreeMap<String, Vec<String>>, start: &str) {
     fn dfs(
         wrapper: &str,
         blocks: &BTreeMap<String, Vec<String>>,
@@ -4196,7 +4987,10 @@ fn check_unwind_terminates(
         seen_abort: bool,
         active: &mut HashSet<String>,
     ) {
-        require(!active.contains(label), format!("{wrapper}: cycle in unwind handler at %{label}"));
+        require(
+            !active.contains(label),
+            format!("{wrapper}: cycle in unwind handler at %{label}"),
+        );
         let insts = blocks
             .get(label)
             .unwrap_or_else(|| fail(format!("{wrapper}: missing unwind target block %{label}")));
@@ -4205,10 +4999,14 @@ fn check_unwind_terminates(
         let mut terminated = false;
         for inst in insts {
             if inst.starts_with("resume ") || inst == "resume" {
-                fail(format!("{wrapper}: unwind path from invoke reaches resume at %{label}"));
+                fail(format!(
+                    "{wrapper}: unwind path from invoke reaches resume at %{label}"
+                ));
             }
             if inst.starts_with("ret ") || inst == "ret" {
-                fail(format!("{wrapper}: unwind path from invoke returns normally at %{label}"));
+                fail(format!(
+                    "{wrapper}: unwind path from invoke returns normally at %{label}"
+                ));
             }
             if let Some(callee) = extract_llvm_direct_callee(inst) {
                 if is_panic_cannot_unwind_sym(callee) {
@@ -4218,7 +5016,9 @@ fn check_unwind_terminates(
             if inst == "unreachable" {
                 require(
                     aborted,
-                    format!("{wrapper}: unwind path reached unreachable without panic_cannot_unwind at %{label}"),
+                    format!(
+                        "{wrapper}: unwind path reached unreachable without panic_cannot_unwind at %{label}"
+                    ),
                 );
                 terminated = true;
                 break;
@@ -4236,7 +5036,10 @@ fn check_unwind_terminates(
                     }
                     rest = &after[end..];
                 }
-                require(!targets.is_empty(), format!("{wrapper}: malformed branch in %{label}: {inst}"));
+                require(
+                    !targets.is_empty(),
+                    format!("{wrapper}: malformed branch in %{label}: {inst}"),
+                );
                 for t in targets {
                     dfs(wrapper, blocks, t, aborted, active);
                 }
@@ -4244,7 +5047,10 @@ fn check_unwind_terminates(
                 break;
             }
         }
-        require(terminated, format!("{wrapper}: unwind block %{label} did not terminate in abort/unreachable"));
+        require(
+            terminated,
+            format!("{wrapper}: unwind block %{label} did not terminate in abort/unreachable"),
+        );
         active.remove(label);
     }
 
@@ -4279,14 +5085,18 @@ fn cmd_check_ir(ir_file: &Path, specs: &[String]) {
             .filter(|(h, _)| {
                 extract_llvm_defined_symbol(h).is_some_and(|sym| {
                     sym == wrapper
-                        || decode_rust_symbol_path(sym)
-                            .is_some_and(|(segs, _)| segs.last().map(|(_, n)| n.as_str()) == Some(wrapper))
+                        || decode_rust_symbol_path(sym).is_some_and(|(segs, _)| {
+                            segs.last().map(|(_, n)| n.as_str()) == Some(wrapper)
+                        })
                 })
             })
             .collect();
         require(
             matched.len() == 1,
-            format!("expected 1 LLVM IR definition for {wrapper}, found {}", matched.len()),
+            format!(
+                "expected 1 LLVM IR definition for {wrapper}, found {}",
+                matched.len()
+            ),
         );
         let blocks = parse_llvm_blocks(&matched[0].1);
         let mut saw_platform_invoke = false;
@@ -4295,15 +5105,18 @@ fn cmd_check_ir(ir_file: &Path, specs: &[String]) {
             for inst in insts {
                 if inst.starts_with("invoke ") || inst.contains(" = invoke ") {
                     invoke_count += 1;
-                    let unw_pos = inst
-                        .find("unwind label %")
-                        .unwrap_or_else(|| fail(format!("{wrapper}: invoke missing unwind label: {inst}")));
+                    let unw_pos = inst.find("unwind label %").unwrap_or_else(|| {
+                        fail(format!("{wrapper}: invoke missing unwind label: {inst}"))
+                    });
                     let after_unw = &inst[unw_pos + "unwind label %".len()..];
                     let end = after_unw
                         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
                         .unwrap_or(after_unw.len());
                     let unw_label = &after_unw[..end];
-                    require(!unw_label.is_empty(), format!("{wrapper}: empty unwind label: {inst}"));
+                    require(
+                        !unw_label.is_empty(),
+                        format!("{wrapper}: empty unwind label: {inst}"),
+                    );
                     check_unwind_terminates(wrapper, &blocks, unw_label);
                     if let Some(callee_sym) = extract_llvm_direct_callee(inst) {
                         if is_platform_threading_sym(callee_sym, expected_callee) {
@@ -4315,7 +5128,9 @@ fn cmd_check_ir(ir_file: &Path, specs: &[String]) {
         }
         require(
             invoke_count > 0 && saw_platform_invoke,
-            format!("{wrapper}: did not find platform {expected_callee} invoke with verified abort unwind"),
+            format!(
+                "{wrapper}: did not find platform {expected_callee} invoke with verified abort unwind"
+            ),
         );
     }
 }
@@ -4350,7 +5165,12 @@ fn extract_delimited_body(src: &str, toks: &[LexTok], open_idx: usize) -> String
     src[body_start..toks[i - 1].start].to_string()
 }
 
-fn check_straight_line_tokens(label: &str, body: &str, body_toks: &[LexTok], allowed_macros: &[&str]) {
+fn check_straight_line_tokens(
+    label: &str,
+    body: &str,
+    body_toks: &[LexTok],
+    allowed_macros: &[&str],
+) {
     for (idx, tok) in body_toks.iter().enumerate() {
         if let Some(id) = tok.ident_name(body) {
             if matches!(
@@ -4383,7 +5203,9 @@ fn check_straight_line_tokens(label: &str, body: &str, body_toks: &[LexTok], all
             && body_toks[idx + 1].kind == TokKind::Punct('&')
             && tok.end == body_toks[idx + 1].start
         {
-            fail(format!("{label}: short-circuit `&&` is forbidden in straight-line post-call harness"));
+            fail(format!(
+                "{label}: short-circuit `&&` is forbidden in straight-line post-call harness"
+            ));
         }
         // Reject ANY unapproved macro invocation (`foo!(...)` or `$m!(...)`) so helper macros
         // cannot hide branching, early returns, or conditional execution.
@@ -4553,18 +5375,23 @@ fn verify_post_call_cover_in_source(
     if allowed_macros.is_empty() {
         require(
             !body_toks.iter().any(|t| t.kind == TokKind::Punct('#')),
-            format!("{label}: attributes/cfg are forbidden inside straight-line atomic.rs harness body"),
+            format!(
+                "{label}: attributes/cfg are forbidden inside straight-line atomic.rs harness body"
+            ),
         );
     }
 
     let stmts = split_top_level_stmts(body, &body_toks);
     require(
         stmts.len() >= 2,
-        format!("{label}: expected at least call + post-call cover statements, found {}", stmts.len()),
+        format!(
+            "{label}: expected at least call + post-call cover statements, found {}",
+            stmts.len()
+        ),
     );
     let expected_cover = format!("kani::cover(true, \"{desc}\");");
     require(
-        stmts.last().map(String::as_str) == Some(expected_cover.as_str()),
+        stmts.last().is_some_and(|s| is_exact_cover_stmt(s, desc)),
         format!(
             "{label}: final unconditional statement must be `{expected_cover}`, found `{}`",
             stmts.last().map(String::as_str).unwrap_or("")
@@ -4593,6 +5420,13 @@ fn normalize_rust_tokens(src: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_exact_cover_stmt(stmt: &str, desc: &str) -> bool {
+    let got = normalize_rust_tokens(stmt);
+    let plain = normalize_rust_tokens(&format!("kani::cover(true, \"{desc}\");"));
+    let trailing = normalize_rust_tokens(&format!("kani::cover(true, \"{desc}\",);"));
+    got == plain || got == trailing
+}
+
 fn extract_unique_macro_body(src: &str, toks: &[LexTok], macro_name: &str) -> String {
     let mut hits = Vec::new();
     let mut i = 0;
@@ -4613,7 +5447,10 @@ fn extract_unique_macro_body(src: &str, toks: &[LexTok], macro_name: &str) -> St
         }
         i += 1;
     }
-    require(hits.len() == 1, format!("expected 1 helper macro {macro_name}, found {}", hits.len()));
+    require(
+        hits.len() == 1,
+        format!("expected 1 helper macro {macro_name}, found {}", hits.len()),
+    );
     hits.pop().unwrap()
 }
 
@@ -4624,7 +5461,8 @@ fn extract_macro_single_arm_rhs(macro_name: &str, macro_body: &str) -> String {
     while i + 2 < toks.len() {
         if toks[i].kind == TokKind::Punct('=') && toks[i + 1].kind == TokKind::Punct('>') {
             let mut j = i + 2;
-            while j < toks.len() && matches!(toks[j].kind, TokKind::GhostLine | TokKind::GhostBlock) {
+            while j < toks.len() && matches!(toks[j].kind, TokKind::GhostLine | TokKind::GhostBlock)
+            {
                 j += 1;
             }
             require(
@@ -4639,7 +5477,10 @@ fn extract_macro_single_arm_rhs(macro_name: &str, macro_body: &str) -> String {
     }
     require(
         rhs_bodies.len() == 1,
-        format!("macro {macro_name}: expected exactly 1 rule arm, found {}", rhs_bodies.len()),
+        format!(
+            "macro {macro_name}: expected exactly 1 rule arm, found {}",
+            rhs_bodies.len()
+        ),
     );
     rhs_bodies.pop().unwrap()
 }
@@ -4653,7 +5494,12 @@ fn verify_atomic_width_matrix_macro(
 ) {
     let macro_body = extract_unique_macro_body(src, toks, macro_name);
     let btoks = lex_rust(&macro_body);
-    check_straight_line_tokens(&format!("macro {macro_name}"), &macro_body, &btoks, &["$call"]);
+    check_straight_line_tokens(
+        &format!("macro {macro_name}"),
+        &macro_body,
+        &btoks,
+        &["$call"],
+    );
 
     let rhs = extract_macro_single_arm_rhs(macro_name, &macro_body);
     let rtoks = lex_rust(&rhs);
@@ -4668,7 +5514,11 @@ fn verify_atomic_width_matrix_macro(
     ];
     require(
         stmts.len() == canonical.len(),
-        format!("macro {macro_name}: expected {} width arms, found {}", canonical.len(), stmts.len()),
+        format!(
+            "macro {macro_name}: expected {} width arms, found {}",
+            canonical.len(),
+            stmts.len()
+        ),
     );
 
     let mut seen_widths: BTreeSet<String> = BTreeSet::new();
@@ -4686,7 +5536,10 @@ fn verify_atomic_width_matrix_macro(
                 stmts[idx]
             ),
         );
-        require(seen_widths.insert((*width).to_string()), format!("macro {macro_name}: duplicate width {width}"));
+        require(
+            seen_widths.insert((*width).to_string()),
+            format!("macro {macro_name}: duplicate width {width}"),
+        );
         covered_types.insert((*signed_ty).to_string());
         covered_types.insert((*unsigned_ty).to_string());
     }
@@ -4747,7 +5600,10 @@ fn verify_intrinsic_harness_macro(
     }
     require(
         fn_bodies.len() == 1,
-        format!("macro {macro_name}: expected 1 fn $name body, found {}", fn_bodies.len()),
+        format!(
+            "macro {macro_name}: expected 1 fn $name body, found {}",
+            fn_bodies.len()
+        ),
     );
     let body = &fn_bodies[0];
     let btoks = lex_rust(body);
@@ -4756,11 +5612,17 @@ fn verify_intrinsic_harness_macro(
     let stmts = split_top_level_stmts(body, &btoks);
     require(
         stmts.len() == 3,
-        format!("{label}: expected exactly 3 statements (integer matrix + ptr block + cover), found {}", stmts.len()),
+        format!(
+            "{label}: expected exactly 3 statements (integer matrix + ptr block + cover), found {}",
+            stmts.len()
+        ),
     );
     require(
         normalize_rust_tokens(&stmts[0]) == normalize_rust_tokens(expected_matrix_stmt),
-        format!("{label}: statement 0 must be `{expected_matrix_stmt}`, found `{}`", stmts[0]),
+        format!(
+            "{label}: statement 0 must be `{expected_matrix_stmt}`, found `{}`",
+            stmts[0]
+        ),
     );
 
     // Statement 1 must be `#[cfg(<ptr_cfg_key> = "ptr")] { ... }` with no inner `#` and exact pointer wrapper call.
@@ -4768,7 +5630,12 @@ fn verify_intrinsic_harness_macro(
     let brace_idx = ptoks
         .iter()
         .position(|t| t.kind == TokKind::Punct('{'))
-        .unwrap_or_else(|| fail(format!("{label}: statement 1 missing ptr block '{{': {}", stmts[1])));
+        .unwrap_or_else(|| {
+            fail(format!(
+                "{label}: statement 1 missing ptr block '{{': {}",
+                stmts[1]
+            ))
+        });
     let prefix_toks: Vec<String> = ptoks[..brace_idx]
         .iter()
         .filter(|t| !matches!(t.kind, TokKind::GhostLine | TokKind::GhostBlock))
@@ -4777,11 +5644,19 @@ fn verify_intrinsic_harness_macro(
     let want_prefix = normalize_rust_tokens(&format!("#[cfg({ptr_cfg_key} = \"ptr\")]"));
     require(
         prefix_toks == want_prefix,
-        format!("{label}: statement 1 must start with `#[cfg({ptr_cfg_key} = \"ptr\")]`, found `{}`", stmts[1]),
+        format!(
+            "{label}: statement 1 must start with `#[cfg({ptr_cfg_key} = \"ptr\")]`, found `{}`",
+            stmts[1]
+        ),
     );
     let ptr_body = extract_delimited_body(&stmts[1], &ptoks, brace_idx);
     let ptr_body_toks = lex_rust(&ptr_body);
-    check_straight_line_tokens(&format!("{label} ptr block"), &ptr_body, &ptr_body_toks, &[]);
+    check_straight_line_tokens(
+        &format!("{label} ptr block"),
+        &ptr_body,
+        &ptr_body_toks,
+        &[],
+    );
     require(
         !ptr_body_toks.iter().any(|t| t.kind == TokKind::Punct('#')),
         format!("{label}: nested attributes/cfg are forbidden inside ptr block"),
@@ -4789,15 +5664,155 @@ fn verify_intrinsic_harness_macro(
     let ptr_norm = normalize_rust_tokens(&ptr_body);
     let call_norm = normalize_rust_tokens(expected_ptr_call);
     require(
-        ptr_norm.windows(call_norm.len()).any(|w| w == call_norm.as_slice()),
+        ptr_norm
+            .windows(call_norm.len())
+            .any(|w| w == call_norm.as_slice()),
         format!("{label}: ptr block missing expected call `{expected_ptr_call}`"),
     );
 
     let expected_cover = format!("kani::cover(true, \"{cover_desc}\");");
     require(
-        normalize_rust_tokens(&stmts[2]) == normalize_rust_tokens(&expected_cover),
-        format!("{label}: final unconditional statement must be `{expected_cover}`, found `{}`", stmts[2]),
+        is_exact_cover_stmt(&stmts[2], cover_desc),
+        format!(
+            "{label}: final unconditional statement must be `{expected_cover}`, found `{}`",
+            stmts[2]
+        ),
     );
+}
+
+fn verify_atomic_rs_width_matrix_macro(
+    src: &str,
+    toks: &[LexTok],
+    macro_name: &str,
+    cfg_key: &str,
+    expected_int_types: &BTreeSet<String>,
+) {
+    let macro_body = extract_unique_macro_body(src, toks, macro_name);
+    let btoks = lex_rust(&macro_body);
+    check_straight_line_tokens(
+        &format!("macro {macro_name}"),
+        &macro_body,
+        &btoks,
+        &["$mac"],
+    );
+
+    let rhs = extract_macro_single_arm_rhs(macro_name, &macro_body);
+    let rtoks = lex_rust(&rhs);
+    let stmts = split_top_level_stmts(&rhs, &rtoks);
+    let canonical = [
+        ("8", "check_i8", "AtomicI8", "i8"),
+        ("8", "check_u8", "AtomicU8", "u8"),
+        ("16", "check_i16", "AtomicI16", "i16"),
+        ("16", "check_u16", "AtomicU16", "u16"),
+        ("32", "check_i32", "AtomicI32", "i32"),
+        ("32", "check_u32", "AtomicU32", "u32"),
+        ("64", "check_i64", "AtomicI64", "i64"),
+        ("64", "check_u64", "AtomicU64", "u64"),
+        ("128", "check_i128", "AtomicI128", "i128"),
+        ("128", "check_u128", "AtomicU128", "u128"),
+        ("ptr", "check_isize", "AtomicIsize", "isize"),
+        ("ptr", "check_usize", "AtomicUsize", "usize"),
+    ];
+    require(
+        stmts.len() == canonical.len(),
+        format!(
+            "macro {macro_name}: expected {} type arms, found {}",
+            canonical.len(),
+            stmts.len()
+        ),
+    );
+    let mut covered_types: BTreeSet<String> = BTreeSet::new();
+    for (idx, (width, mod_name, atomic_ty, int_ty)) in canonical.iter().enumerate() {
+        let want_stmt = format!(
+            "#[cfg({cfg_key} = \"{width}\")] $mac!({mod_name}, {atomic_ty}, {int_ty} $(, $args)*);"
+        );
+        require(
+            normalize_rust_tokens(&stmts[idx]) == normalize_rust_tokens(&want_stmt),
+            format!(
+                "macro {macro_name} arm {idx}: expected `{want_stmt}`, found `{}`",
+                stmts[idx]
+            ),
+        );
+        covered_types.insert((*int_ty).to_string());
+    }
+    for ty in expected_int_types {
+        require(
+            covered_types.contains(ty),
+            format!("macro {macro_name}: missing expected target integer type {ty}"),
+        );
+    }
+}
+
+fn verify_intrinsic_cxchg_order_macros(src: &str, toks: &[LexTok]) {
+    let fail_body = extract_unique_macro_body(src, toks, "atomic_cxchg_fail_orders");
+    let fail_rhs = extract_macro_single_arm_rhs("atomic_cxchg_fail_orders", &fail_body);
+    let fail_stmts = split_top_level_stmts(&fail_rhs, &lex_rust(&fail_rhs));
+    let expected_fail = [
+        "atomic_cxchg_harness!($r, $wrapper, $succ, AtomicOrdering::Relaxed);",
+        "atomic_cxchg_harness!($a, $wrapper, $succ, AtomicOrdering::Acquire);",
+        "atomic_cxchg_harness!($s, $wrapper, $succ, AtomicOrdering::SeqCst);",
+    ];
+    require(
+        fail_stmts.len() == expected_fail.len(),
+        format!(
+            "macro atomic_cxchg_fail_orders: expected {} arms, found {}",
+            expected_fail.len(),
+            fail_stmts.len()
+        ),
+    );
+    for (idx, want) in expected_fail.iter().enumerate() {
+        require(
+            normalize_rust_tokens(&fail_stmts[idx]) == normalize_rust_tokens(want),
+            format!(
+                "macro atomic_cxchg_fail_orders arm {idx}: expected `{want}`, found `{}`",
+                fail_stmts[idx]
+            ),
+        );
+    }
+
+    let ord_body = extract_unique_macro_body(src, toks, "atomic_cxchg_orders");
+    let ord_rhs = extract_macro_single_arm_rhs("atomic_cxchg_orders", &ord_body);
+    let ord_toks = lex_rust(&ord_rhs);
+    let brace_idx = ord_toks
+        .iter()
+        .position(|t| t.kind == TokKind::Punct('{'))
+        .unwrap_or_else(|| fail("macro atomic_cxchg_orders: missing mod body '{'".to_string()));
+    let mod_body = extract_delimited_body(&ord_rhs, &ord_toks, brace_idx);
+    let mod_stmts = split_top_level_stmts(&mod_body, &lex_rust(&mod_body));
+    let expected_succ = [
+        ("Relaxed", "relaxed"),
+        ("Acquire", "acquire"),
+        ("Release", "release"),
+        ("AcqRel", "acqrel"),
+        ("SeqCst", "seqcst"),
+    ];
+    require(
+        mod_stmts.len() == 1 + expected_succ.len(),
+        format!(
+            "macro atomic_cxchg_orders: expected {} statements in mod body, found {}",
+            1 + expected_succ.len(),
+            mod_stmts.len()
+        ),
+    );
+    require(
+        normalize_rust_tokens(&mod_stmts[0]) == normalize_rust_tokens("use super::*;"),
+        format!(
+            "macro atomic_cxchg_orders: expected `use super::*;`, found `{}`",
+            mod_stmts[0]
+        ),
+    );
+    for (idx, (ord_variant, slug)) in expected_succ.iter().enumerate() {
+        let want = format!(
+            "atomic_cxchg_fail_orders!($wrapper, AtomicOrdering::{ord_variant}, {slug}_relaxed, {slug}_acquire, {slug}_seqcst);"
+        );
+        require(
+            normalize_rust_tokens(&mod_stmts[idx + 1]) == normalize_rust_tokens(&want),
+            format!(
+                "macro atomic_cxchg_orders arm {idx}: expected `{want}`, found `{}`",
+                mod_stmts[idx + 1]
+            ),
+        );
+    }
 }
 
 fn kani_ordering_path(slug: &str) -> &'static str {
@@ -4811,7 +5826,12 @@ fn kani_ordering_path(slug: &str) -> &'static str {
     }
 }
 
-fn find_macro_call_loc(src: &str, toks: &[LexTok], macro_name: &str, arg_prefixes: &[&str]) -> (usize, usize) {
+fn find_macro_call_loc(
+    src: &str,
+    toks: &[LexTok],
+    macro_name: &str,
+    arg_prefixes: &[&str],
+) -> (usize, usize) {
     let mut hits = Vec::new();
     let mut i = 0;
     while i + 2 < toks.len() {
@@ -4823,7 +5843,11 @@ fn find_macro_call_loc(src: &str, toks: &[LexTok], macro_name: &str, arg_prefixe
             // Collect top-level comma-separated argument slices inside `(...)`.
             let mut j = i + 3;
             let mut depth = 1usize;
-            let mut arg_start = if j < toks.len() { toks[j].start } else { toks[i + 2].end };
+            let mut arg_start = if j < toks.len() {
+                toks[j].start
+            } else {
+                toks[i + 2].end
+            };
             let mut args: Vec<String> = Vec::new();
             while j < toks.len() && depth > 0 {
                 match toks[j].kind {
@@ -4862,59 +5886,11 @@ fn find_macro_call_loc(src: &str, toks: &[LexTok], macro_name: &str, arg_prefixe
     }
     require(
         hits.len() == 1,
-        format!("expected 1 invocation of {macro_name}!({:?}), found {}", arg_prefixes, hits.len()),
-    );
-    hits[0]
-}
-
-fn find_direct_fn_cover_loc(src: &str, toks: &[LexTok], fn_name: &str, desc: &str) -> (usize, usize) {
-    let mut hits = Vec::new();
-    let mut i = 0;
-    while i + 1 < toks.len() {
-        if toks[i].kind == TokKind::Ident
-            && toks[i].text(src) == "fn"
-            && toks[i + 1].kind == TokKind::Ident
-            && toks[i + 1].text(src) == fn_name
-        {
-            let mut j = i + 2;
-            while j < toks.len() && toks[j].kind != TokKind::Punct('{') {
-                j += 1;
-            }
-            let mut depth = 1usize;
-            j += 1;
-            let want_lit = format!("\"{desc}\"");
-            while j < toks.len() && depth > 0 {
-                match toks[j].kind {
-                    TokKind::Punct('{') => depth += 1,
-                    TokKind::Punct('}') => depth -= 1,
-                    TokKind::Ident
-                        if toks[j].text(src) == "kani"
-                            && j + 7 < toks.len()
-                            && toks[j + 1].kind == TokKind::Punct(':')
-                            && toks[j + 2].kind == TokKind::Punct(':')
-                            && toks[j + 3].kind == TokKind::Ident
-                            && toks[j + 3].text(src) == "cover"
-                            && toks[j + 4].kind == TokKind::Punct('(')
-                            && toks[j + 5].kind == TokKind::Ident
-                            && toks[j + 5].text(src) == "true"
-                            && toks[j + 6].kind == TokKind::Punct(',')
-                            && toks[j + 7].kind == TokKind::Literal
-                            && toks[j + 7].text(src) == want_lit =>
-                    {
-                        hits.push(byte_offset_to_line_col(src, toks[j].start));
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
-            i = j;
-            continue;
-        }
-        i += 1;
-    }
-    require(
-        hits.len() == 1,
-        format!("expected 1 kani::cover(true, \"{desc}\") in fn {fn_name}, found {}", hits.len()),
+        format!(
+            "expected 1 invocation of {macro_name}!({:?}), found {}",
+            arg_prefixes,
+            hits.len()
+        ),
     );
     hits[0]
 }
@@ -4927,92 +5903,213 @@ fn expected_kani_cover(
     intr_toks: &[LexTok],
 ) -> (&'static str, &'static str, usize, usize) {
     if let Some(short) = harness.strip_prefix("sync::atomic::verify::") {
-        if short == "harness_atomic_isize_from_ptr" || short == "harness_atomic_usize_from_ptr" {
-            let (line, col) = find_macro_call_loc(atomic_src, atomic_toks, "from_ptr_harness", &[short]);
-            return ("integer from_ptr: reached after call", "library/core/src/sync/atomic.rs", line, col);
-        }
-        if short == "harness_atomic_load_ptr_u8" {
-            let (line, col) =
-                find_direct_fn_cover_loc(atomic_src, atomic_toks, short, "atomic_load: reached after call");
-            return ("atomic_load: reached after call", "library/core/src/sync/atomic.rs", line, col);
-        }
-        if short.starts_with("harness_atomic_load_") {
-            let (line, col) = find_macro_call_loc(atomic_src, atomic_toks, "load_harness", &[short]);
-            return ("atomic_load: reached after call", "library/core/src/sync/atomic.rs", line, col);
-        }
-        if let Some(method) = short.strip_prefix("rmw_bool::") {
-            let (line, col) = find_macro_call_loc(atomic_src, atomic_toks, "rmw_contract", &["bool", method]);
-            return ("atomic operation returned", "library/core/src/sync/atomic.rs", line, col);
-        }
-        if let Some(method) = short.strip_prefix("rmw_ptr::") {
-            let (line, col) = find_macro_call_loc(atomic_src, atomic_toks, "rmw_contract", &["*mut T", method]);
-            return ("atomic operation returned", "library/core/src/sync/atomic.rs", line, col);
-        }
-        if let Some((module, _method)) = short.split_once("::") {
-            if module.starts_with("rmw_") {
-                let (line, col) =
-                    find_macro_call_loc(atomic_src, atomic_toks, "integer_rmw_contracts", &[module]);
-                return ("atomic operation returned", "library/core/src/sync/atomic.rs", line, col);
-            }
-        }
-        if short == "harness_safe_load_ptr" {
-            let (line, col) = find_direct_fn_cover_loc(
+        if short == "check_from_ptr::check_isize" || short == "check_from_ptr::check_usize" {
+            let (line, col) = find_macro_call_loc(
                 atomic_src,
                 atomic_toks,
-                short,
-                "safe atomic pointer load: reached after call",
+                "for_atomic_load_store_ints",
+                &["from_ptr_harness"],
             );
-            return ("safe atomic pointer load: reached after call", "library/core/src/sync/atomic.rs", line, col);
+            return (
+                "integer from_ptr: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
         }
-        if short.starts_with("harness_safe_load_") {
-            let (line, col) = find_macro_call_loc(atomic_src, atomic_toks, "safe_load_store_harness", &[short]);
-            return ("safe atomic load: reached after call", "library/core/src/sync/atomic.rs", line, col);
-        }
-        if short == "harness_safe_compare_exchange_bool" {
+        if short == "check_atomic_load::check_ptr" {
             let (line, col) =
-                find_macro_call_loc(atomic_src, atomic_toks, "safe_compare_exchange_harness", &[short]);
-            return ("safe atomic compare-exchange: reached after call", "library/core/src/sync/atomic.rs", line, col);
+                find_macro_call_loc(atomic_src, atomic_toks, "load_harness", &["check_ptr"]);
+            return (
+                "atomic_load: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if short.starts_with("check_atomic_load::check_") {
+            let (line, col) = find_macro_call_loc(
+                atomic_src,
+                atomic_toks,
+                "for_atomic_load_store_ints",
+                &["load_harness"],
+            );
+            return (
+                "atomic_load: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if let Some(method) = short.strip_prefix("rmw::check_bool::") {
+            let (line, col) =
+                find_macro_call_loc(atomic_src, atomic_toks, "rmw_contract", &["bool", method]);
+            return (
+                "atomic operation returned",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if let Some(method) = short.strip_prefix("rmw::check_ptr::") {
+            let (line, col) =
+                find_macro_call_loc(atomic_src, atomic_toks, "rmw_contract", &["*mut T", method]);
+            return (
+                "atomic operation returned",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if let Some(rest) = short.strip_prefix("rmw::") {
+            if let Some((module, _method)) = rest.split_once("::") {
+                if module.starts_with("check_") {
+                    let (line, col) = find_macro_call_loc(
+                        atomic_src,
+                        atomic_toks,
+                        "for_atomic_ints",
+                        &["integer_rmw_contracts"],
+                    );
+                    return (
+                        "atomic operation returned",
+                        "library/core/src/sync/atomic.rs",
+                        line,
+                        col,
+                    );
+                }
+            }
+        }
+        if short == "check_safe_load_store::check_bool::load" {
+            let (line, col) = find_macro_call_loc(
+                atomic_src,
+                atomic_toks,
+                "safe_load_store_harness",
+                &["check_bool"],
+            );
+            return (
+                "safe atomic load: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if short == "check_safe_load_store::check_ptr::load" {
+            let (line, col) = find_macro_call_loc(
+                atomic_src,
+                atomic_toks,
+                "safe_load_store_harness",
+                &["check_ptr"],
+            );
+            return (
+                "safe atomic load: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if short.starts_with("check_safe_load_store::check_") && short.ends_with("::load") {
+            let (line, col) = find_macro_call_loc(
+                atomic_src,
+                atomic_toks,
+                "for_atomic_load_store_ints",
+                &["safe_load_store_harness"],
+            );
+            return (
+                "safe atomic load: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
+        }
+        if short == "check_safe_compare_exchange::check_bool::compare_exchange" {
+            let (line, col) = find_macro_call_loc(
+                atomic_src,
+                atomic_toks,
+                "safe_compare_exchange_harness",
+                &["check_bool"],
+            );
+            return (
+                "safe atomic compare-exchange: reached after call",
+                "library/core/src/sync/atomic.rs",
+                line,
+                col,
+            );
         }
     } else if let Some(short) = harness.strip_prefix("intrinsics::verify::") {
-        if let Some(ord) = short.strip_prefix("harness_intrinsic_atomic_store_") {
+        if let Some(ord) = short.strip_prefix("check_atomic_store::") {
             let ord_path = kani_ordering_path(ord);
-            let (line, col) = find_macro_call_loc(intr_src, intr_toks, "atomic_store_harness", &[short, ord_path]);
-            return ("atomic intrinsic store: reached after call", "library/core/src/intrinsics/mod.rs", line, col);
+            let (line, col) = find_macro_call_loc(
+                intr_src,
+                intr_toks,
+                "atomic_store_harness",
+                &[ord, ord_path],
+            );
+            return (
+                "atomic intrinsic store: reached after call",
+                "library/core/src/intrinsics/mod.rs",
+                line,
+                col,
+            );
         }
-        if let Some(ord) = short.strip_prefix("harness_intrinsic_atomic_load_") {
+        if let Some(ord) = short.strip_prefix("check_atomic_load::") {
             let ord_path = kani_ordering_path(ord);
-            let (line, col) = find_macro_call_loc(intr_src, intr_toks, "atomic_load_harness", &[short, ord_path]);
-            return ("atomic intrinsic load: reached after call", "library/core/src/intrinsics/mod.rs", line, col);
+            let (line, col) =
+                find_macro_call_loc(intr_src, intr_toks, "atomic_load_harness", &[ord, ord_path]);
+            return (
+                "atomic intrinsic load: reached after call",
+                "library/core/src/intrinsics/mod.rs",
+                line,
+                col,
+            );
         }
-        if let Some(rest) = short.strip_prefix("harness_intrinsic_atomic_cxchgweak_") {
+        if let Some(rest) = short.strip_prefix("check_atomic_cxchgweak::") {
             let (succ, fail_ord) = rest
                 .split_once('_')
                 .unwrap_or_else(|| fail(format!("bad cxchgweak harness name: {short}")));
+            let _ = (kani_ordering_path(succ), kani_ordering_path(fail_ord));
             let (line, col) = find_macro_call_loc(
                 intr_src,
                 intr_toks,
-                "atomic_cxchg_harness",
-                &[short, "atomic_cxchgweak_wrapper", kani_ordering_path(succ), kani_ordering_path(fail_ord)],
+                "atomic_cxchg_orders",
+                &["check_atomic_cxchgweak", "atomic_cxchgweak_wrapper"],
             );
-            return ("atomic intrinsic compare-exchange: reached after call", "library/core/src/intrinsics/mod.rs", line, col);
+            return (
+                "atomic intrinsic compare-exchange: reached after call",
+                "library/core/src/intrinsics/mod.rs",
+                line,
+                col,
+            );
         }
-        if let Some(rest) = short.strip_prefix("harness_intrinsic_atomic_cxchg_") {
+        if let Some(rest) = short.strip_prefix("check_atomic_cxchg::") {
             let (succ, fail_ord) = rest
                 .split_once('_')
                 .unwrap_or_else(|| fail(format!("bad cxchg harness name: {short}")));
+            let _ = (kani_ordering_path(succ), kani_ordering_path(fail_ord));
             let (line, col) = find_macro_call_loc(
                 intr_src,
                 intr_toks,
-                "atomic_cxchg_harness",
-                &[short, "atomic_cxchg_wrapper", kani_ordering_path(succ), kani_ordering_path(fail_ord)],
+                "atomic_cxchg_orders",
+                &["check_atomic_cxchg", "atomic_cxchg_wrapper"],
             );
-            return ("atomic intrinsic compare-exchange: reached after call", "library/core/src/intrinsics/mod.rs", line, col);
+            return (
+                "atomic intrinsic compare-exchange: reached after call",
+                "library/core/src/intrinsics/mod.rs",
+                line,
+                col,
+            );
         }
     }
-    fail(format!("unexpected Kani harness without post-call cover specification: {harness}"));
+    fail(format!(
+        "unexpected Kani harness without post-call cover specification: {harness}"
+    ));
 }
 
-fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, intrinsics_rs: &Path) {
+fn cmd_check_kani_log(
+    log_path: &Path,
+    expected_path: &Path,
+    atomic_rs: &Path,
+    intrinsics_rs: &Path,
+) {
     let atomic_src = read_text(atomic_rs);
     let intr_src = read_text(intrinsics_rs);
     let atomic_toks = lex_rust(&atomic_src);
@@ -5024,27 +6121,90 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect();
-    require(!expected_set.is_empty(), format!("empty expected harness list {}", expected_path.display()));
+    require(
+        !expected_set.is_empty(),
+        format!("empty expected harness list {}", expected_path.display()),
+    );
 
     let expected_int_types: BTreeSet<String> = expected_set
         .iter()
-        .filter_map(|h| h.strip_prefix("sync::atomic::verify::harness_atomic_load_"))
-        .filter(|t| *t != "ptr_u8")
+        .filter_map(|h| h.strip_prefix("sync::atomic::verify::check_atomic_load::check_"))
+        .filter(|t| *t != "ptr")
         .map(String::from)
         .collect();
 
-    // Verify every harness macro and direct function is straight-line (zero branching/early return/unapproved macros)
+    // Verify every harness macro is straight-line (zero branching/early return/unapproved macros)
     // with the atomic call unconditionally preceding the final kani::cover statement.
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "macro", "from_ptr_harness", "$name", "from_ptr(ptr)", "integer from_ptr: reached after call", &[]);
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "macro", "load_harness", "$name", "atomic_load::<", "atomic_load: reached after call", &[]);
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "fn", "harness_atomic_load_ptr_u8", "harness_atomic_load_ptr_u8", "atomic_load::<*mut u8", "atomic_load: reached after call", &[]);
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "macro", "rmw_contract", "$method", "cell.$method(", "atomic operation returned", &[]);
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "macro", "safe_load_store_harness", "$load_name", "storage.load(", "safe atomic load: reached after call", &[]);
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "fn", "harness_safe_load_ptr", "harness_safe_load_ptr", "storage.load(", "safe atomic pointer load: reached after call", &[]);
-    verify_post_call_cover_in_source(&atomic_src, &atomic_toks, "macro", "safe_compare_exchange_harness", "$name", "storage.$method(", "safe atomic compare-exchange: reached after call", &[]);
+    verify_post_call_cover_in_source(
+        &atomic_src,
+        &atomic_toks,
+        "macro",
+        "from_ptr_harness",
+        "$name",
+        "from_ptr(ptr)",
+        "integer from_ptr: reached after call",
+        &[],
+    );
+    verify_post_call_cover_in_source(
+        &atomic_src,
+        &atomic_toks,
+        "macro",
+        "load_harness",
+        "$name",
+        "atomic_load::<",
+        "atomic_load: reached after call",
+        &[],
+    );
+    verify_post_call_cover_in_source(
+        &atomic_src,
+        &atomic_toks,
+        "macro",
+        "rmw_contract",
+        "$method",
+        "cell.$method(",
+        "atomic operation returned",
+        &[],
+    );
+    verify_post_call_cover_in_source(
+        &atomic_src,
+        &atomic_toks,
+        "macro",
+        "safe_load_store_harness",
+        "load",
+        "storage.load(",
+        "safe atomic load: reached after call",
+        &[],
+    );
+    verify_post_call_cover_in_source(
+        &atomic_src,
+        &atomic_toks,
+        "macro",
+        "safe_compare_exchange_harness",
+        "compare_exchange",
+        "storage.compare_exchange(",
+        "safe atomic compare-exchange: reached after call",
+        &[],
+    );
 
-    // Verify intrinsic width matrices, call helpers, and exact 3-statement harness macros so no enabled width,
-    // pointer call, wrapper, or ordering can be silently omitted while still hitting the trailing cover.
+    // Verify atomic.rs width dispatch matrices so no enabled integer width can be dropped.
+    verify_atomic_rs_width_matrix_macro(
+        &atomic_src,
+        &atomic_toks,
+        "for_atomic_load_store_ints",
+        "target_has_atomic_load_store",
+        &expected_int_types,
+    );
+    verify_atomic_rs_width_matrix_macro(
+        &atomic_src,
+        &atomic_toks,
+        "for_atomic_ints",
+        "target_has_atomic",
+        &expected_int_types,
+    );
+
+    // Verify intrinsic width matrices, call helpers, exact 3-statement harness macros, and
+    // compare-exchange ordering matrices so no enabled width, pointer call, wrapper, or ordering
+    // can be silently omitted while still hitting the trailing cover.
     verify_atomic_width_matrix_macro(
         &intr_src,
         &intr_toks,
@@ -5063,19 +6223,19 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
         &intr_src,
         &intr_toks,
         "atomic_store_call",
-        "atomic_store_wrapper::<$ty, { $ord }>(&mut dst, val)",
+        "atomic_store_wrapper::<$ty, { $ord }>(&raw mut dst, val)",
     );
     verify_intrinsic_call_macro(
         &intr_src,
         &intr_toks,
         "atomic_load_call",
-        "atomic_load_wrapper::<$ty, { $ord }>(&src)",
+        "atomic_load_wrapper::<$ty, { $ord }>(&raw const src)",
     );
     verify_intrinsic_call_macro(
         &intr_src,
         &intr_toks,
         "atomic_cxchg_call",
-        "$wrapper::<$ty, { $succ }, { $fail }>(&mut dst, old, new)",
+        "$wrapper::<$ty, { $succ }, { $fail }>(&raw mut dst, old, new)",
     );
     verify_intrinsic_harness_macro(
         &intr_src,
@@ -5084,7 +6244,7 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
         "atomic_integer_load_store_types",
         "atomic_integer_load_store_types!(atomic_store_call, $ord);",
         "target_has_atomic_load_store",
-        "atomic_store_wrapper::<*mut u8, { $ord }>(&mut dst, val)",
+        "atomic_store_wrapper::<*mut u8, { $ord }>(&raw mut dst, val)",
         "atomic intrinsic store: reached after call",
     );
     verify_intrinsic_harness_macro(
@@ -5094,7 +6254,7 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
         "atomic_integer_load_store_types",
         "atomic_integer_load_store_types!(atomic_load_call, $ord);",
         "target_has_atomic_load_store",
-        "atomic_load_wrapper::<*mut u8, { $ord }>(&src)",
+        "atomic_load_wrapper::<*mut u8, { $ord }>(&raw const src)",
         "atomic intrinsic load: reached after call",
     );
     verify_intrinsic_harness_macro(
@@ -5104,9 +6264,10 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
         "atomic_integer_types",
         "atomic_integer_types!(atomic_cxchg_call, $wrapper, $succ, $fail);",
         "target_has_atomic",
-        "$wrapper::<*mut u8, { $succ }, { $fail }>(&mut dst, old, new)",
+        "$wrapper::<*mut u8, { $succ }, { $fail }>(&raw mut dst, old, new)",
         "atomic intrinsic compare-exchange: reached after call",
     );
+    verify_intrinsic_cxchg_order_macros(&intr_src, &intr_toks);
 
     // Precompute exact expected (desc, file, line, col) for every non-panicking harness.
     let mut specs: HashMap<String, (&'static str, &'static str, usize, usize)> = HashMap::new();
@@ -5130,7 +6291,11 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
     let mut desc_ok = false;
     let mut loc_ok = false;
 
-    let flush_check = |in_cov: &mut bool, st_ok: &mut bool, desc_ok: &mut bool, loc_ok: &mut bool, cur_cov_ok: &mut bool| {
+    let flush_check = |in_cov: &mut bool,
+                       st_ok: &mut bool,
+                       desc_ok: &mut bool,
+                       loc_ok: &mut bool,
+                       cur_cov_ok: &mut bool| {
         if *in_cov && *st_ok && *desc_ok && *loc_ok {
             *cur_cov_ok = true;
         }
@@ -5149,7 +6314,10 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
             if !h.contains("_panics_on_") {
                 require(*cur_cov_ok, format!("MISSING POST-CALL COVER {h}"));
             }
-            require(actual_set.insert(h.clone()), format!("duplicate Kani harness in log: {h}"));
+            require(
+                actual_set.insert(h.clone()),
+                format!("duplicate Kani harness in log: {h}"),
+            );
             *cur_ok = false;
             *cur_cov_ok = false;
         }
@@ -5157,14 +6325,34 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
 
     for raw in log.lines() {
         let line = raw.trim_end_matches('\r');
-        if let Some(rest) = line.strip_prefix("Checking harness ").and_then(|s| s.strip_suffix("...")) {
-            flush_check(&mut in_cov, &mut st_ok, &mut desc_ok, &mut loc_ok, &mut cur_cov_ok);
-            flush_harness(&mut cur_harness, &mut cur_ok, &mut cur_cov_ok, &mut actual_set);
+        if let Some(rest) = line
+            .strip_prefix("Checking harness ")
+            .and_then(|s| s.strip_suffix("..."))
+        {
+            flush_check(
+                &mut in_cov,
+                &mut st_ok,
+                &mut desc_ok,
+                &mut loc_ok,
+                &mut cur_cov_ok,
+            );
+            flush_harness(
+                &mut cur_harness,
+                &mut cur_ok,
+                &mut cur_cov_ok,
+                &mut actual_set,
+            );
             cur_harness = Some(rest.to_string());
             continue;
         }
         if let Some(rest) = line.strip_prefix("Check ") {
-            flush_check(&mut in_cov, &mut st_ok, &mut desc_ok, &mut loc_ok, &mut cur_cov_ok);
+            flush_check(
+                &mut in_cov,
+                &mut st_ok,
+                &mut desc_ok,
+                &mut loc_ok,
+                &mut cur_cov_ok,
+            );
             if let Some((num, check_id)) = rest.split_once(": ") {
                 if is_digits(num) {
                     if let Some(h) = cur_harness.as_deref() {
@@ -5211,8 +6399,19 @@ fn cmd_check_kani_log(log_path: &Path, expected_path: &Path, atomic_rs: &Path, i
             cur_ok = true;
         }
     }
-    flush_check(&mut in_cov, &mut st_ok, &mut desc_ok, &mut loc_ok, &mut cur_cov_ok);
-    flush_harness(&mut cur_harness, &mut cur_ok, &mut cur_cov_ok, &mut actual_set);
+    flush_check(
+        &mut in_cov,
+        &mut st_ok,
+        &mut desc_ok,
+        &mut loc_ok,
+        &mut cur_cov_ok,
+    );
+    flush_harness(
+        &mut cur_harness,
+        &mut cur_ok,
+        &mut cur_cov_ok,
+        &mut actual_set,
+    );
 
     if actual_set != expected_set {
         let missing: Vec<&String> = expected_set.difference(&actual_set).collect();
@@ -5234,11 +6433,25 @@ fn cmd_replace(file: &Path) {
     let new = env::var("CH7_NEW").unwrap_or_else(|_| fail("missing CH7_NEW env"));
     let text = read_text(file);
     let count = text.matches(&old).count();
-    require(count == 1, format!("expected 1 occurrence of {:?} in {}, found {count}", old, file.display()));
-    fs::write(file, text.replacen(&old, &new, 1)).unwrap_or_else(|e| fail(format!("write {}: {e}", file.display())));
+    require(
+        count == 1,
+        format!(
+            "expected 1 occurrence of {:?} in {}, found {count}",
+            old,
+            file.display()
+        ),
+    );
+    fs::write(file, text.replacen(&old, &new, 1))
+        .unwrap_or_else(|e| fail(format!("write {}: {e}", file.display())));
 }
 
-fn cmd_edge_check(scope_file: &Path, caller: &str, callee: &str, order_filter: &str, expected: usize) {
+fn cmd_edge_check(
+    scope_file: &Path,
+    caller: &str,
+    callee: &str,
+    order_filter: &str,
+    expected: usize,
+) {
     let calls = parse_edges(&read_text(scope_file));
     let list = calls.get(&(caller.to_string(), callee.to_string()));
     let count = if order_filter == "-" {
@@ -5252,7 +6465,9 @@ fn cmd_edge_check(scope_file: &Path, caller: &str, callee: &str, order_filter: &
     };
     require(
         count == expected,
-        format!("edge count mismatch for {caller} -> {callee} ({order_filter}): got {count}, expected {expected}"),
+        format!(
+            "edge count mismatch for {caller} -> {callee} ({order_filter}): got {count}, expected {expected}"
+        ),
     );
 }
 
@@ -5271,7 +6486,10 @@ fn cmd_check_line_diag(log_file: &Path, path_prefix: &str, line_num: usize, kind
         }
         false
     });
-    require(matched, format!("missing diagnostic at {path_prefix}({line_num},...) ({kind})"));
+    require(
+        matched,
+        format!("missing diagnostic at {path_prefix}({line_num},...) ({kind})"),
+    );
 }
 
 fn main() {
@@ -5281,15 +6499,24 @@ fn main() {
     }
     match args[1].as_str() {
         "patch-audit" => {
-            require(args.len() == 4, "usage: patch-audit <patch> <trusted-base-md>");
+            require(
+                args.len() == 4,
+                "usage: patch-audit <patch> <trusted-base-md>",
+            );
             cmd_patch_audit(Path::new(&args[2]), Path::new(&args[3]));
         }
         "mir" => {
-            require(args.len() == 5, "usage: mir <mir-dir> <target> <owners-out>");
+            require(
+                args.len() == 5,
+                "usage: mir <mir-dir> <target> <owners-out>",
+            );
             cmd_mir(Path::new(&args[2]), &args[3], Path::new(&args[4]));
         }
         "routes" => {
-            require(args.len() == 4 || args.len() == 6, "usage: routes <mir-dir> <manifest> [helper ordering]");
+            require(
+                args.len() == 4 || args.len() == 6,
+                "usage: routes <mir-dir> <manifest> [helper ordering]",
+            );
             let mut cases = parse_tsv(Path::new(&args[3]));
             if args.len() == 6 {
                 cases.retain(|r| r["unsafe_helper"] == args[4] && r["ordering"] == args[5]);
@@ -5298,7 +6525,10 @@ fn main() {
             check_routes(Path::new(&args[2]), &cases);
         }
         "inventory" => {
-            require(args.len() == 8, "usage: inventory <target> <mir-dir> <owners> <records-dir> <pkg-dir> <book-md>");
+            require(
+                args.len() == 8,
+                "usage: inventory <target> <mir-dir> <owners> <records-dir> <pkg-dir> <book-md>",
+            );
             cmd_inventory(
                 &args[2],
                 Path::new(&args[3]),
@@ -5324,7 +6554,10 @@ fn main() {
             );
         }
         "check-ir" => {
-            require(args.len() >= 4, "usage: check-ir <ll-file> <wrapper:callee>...");
+            require(
+                args.len() >= 4,
+                "usage: check-ir <ll-file> <wrapper:callee>...",
+            );
             cmd_check_ir(Path::new(&args[2]), &args[3..]);
         }
         "check-kani-log" => {
@@ -5340,24 +6573,44 @@ fn main() {
             );
         }
         "check-public-order" => {
-            require(args.len() == 7, "usage: check-public-order <mir-dir> <owner> <scalar> <method> <helper>");
-            check_public_ordering_forwarding(Path::new(&args[2]), &args[3], &args[4], &args[5], &args[6]);
+            require(
+                args.len() == 7,
+                "usage: check-public-order <mir-dir> <owner> <scalar> <method> <helper>",
+            );
+            check_public_ordering_forwarding(
+                Path::new(&args[2]),
+                &args[3],
+                &args[4],
+                &args[5],
+                &args[6],
+            );
         }
         "check-manifest" => {
             require(args.len() == 4, "usage: check-manifest <pkg-dir> <book-md>");
             validate_manifest_entries(Path::new(&args[2]), Path::new(&args[3]));
         }
         "replace" => {
-            require(args.len() == 3, "usage: replace <file> (with CH7_OLD / CH7_NEW env)");
+            require(
+                args.len() == 3,
+                "usage: replace <file> (with CH7_OLD / CH7_NEW env)",
+            );
             cmd_replace(Path::new(&args[2]));
         }
         "edge-check" => {
-            require(args.len() == 7, "usage: edge-check <scope> <caller> <callee> <order-or-dash> <expected>");
-            let expected: usize = args[6].parse().unwrap_or_else(|_| fail("bad expected count"));
+            require(
+                args.len() == 7,
+                "usage: edge-check <scope> <caller> <callee> <order-or-dash> <expected>",
+            );
+            let expected: usize = args[6]
+                .parse()
+                .unwrap_or_else(|_| fail("bad expected count"));
             cmd_edge_check(Path::new(&args[2]), &args[3], &args[4], &args[5], expected);
         }
         "check-line-diag" => {
-            require(args.len() == 6, "usage: check-line-diag <log> <path> <line> <error|any>");
+            require(
+                args.len() == 6,
+                "usage: check-line-diag <log> <path> <line> <error|any>",
+            );
             let line_num: usize = args[4].parse().unwrap_or_else(|_| fail("bad line num"));
             cmd_check_line_diag(Path::new(&args[2]), &args[3], line_num, &args[5]);
         }

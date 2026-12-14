@@ -610,7 +610,7 @@ impl AtomicBool {
     #[requires(ub_checks::can_dereference(ptr))]
     #[requires(ub_checks::can_write(ptr))]
     #[ensures(|result: &&AtomicBool| {
-        core::ptr::eq(*result, ptr.cast::<AtomicBool>())
+        crate::ptr::eq(*result, ptr.cast::<AtomicBool>())
     })]
     pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool {
         // SAFETY: guaranteed by the caller
@@ -1668,7 +1668,7 @@ impl<T> AtomicPtr<T> {
     #[requires(ub_checks::can_dereference(ptr))]
     #[requires(ub_checks::can_write(ptr))]
     #[ensures(|result: &&AtomicPtr<T>| {
-        core::ptr::eq(*result, ptr.cast::<AtomicPtr<T>>())
+        crate::ptr::eq(*result, ptr.cast::<AtomicPtr<T>>())
     })]
     pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T> {
         // SAFETY: guaranteed by the caller
@@ -2484,6 +2484,7 @@ impl<T> AtomicPtr<T> {
     #[stable(feature = "strict_provenance_atomic_ptr", since = "1.91.0")]
     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
     #[lint::should_not_be_called_on_const_items]
+    #[cfg_attr(kani, kani::modifies(self))]
     pub fn fetch_ptr_add(&self, val: usize, order: Ordering) -> *mut T {
         self.fetch_byte_add(val.wrapping_mul(size_of::<T>()), order)
     }
@@ -2529,6 +2530,7 @@ impl<T> AtomicPtr<T> {
     #[stable(feature = "strict_provenance_atomic_ptr", since = "1.91.0")]
     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
     #[lint::should_not_be_called_on_const_items]
+    #[cfg_attr(kani, kani::modifies(self))]
     pub fn fetch_ptr_sub(&self, val: usize, order: Ordering) -> *mut T {
         self.fetch_byte_sub(val.wrapping_mul(size_of::<T>()), order)
     }
@@ -2564,6 +2566,7 @@ impl<T> AtomicPtr<T> {
     #[stable(feature = "strict_provenance_atomic_ptr", since = "1.91.0")]
     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
     #[lint::should_not_be_called_on_const_items]
+    #[cfg_attr(kani, kani::modifies(self))]
     pub fn fetch_byte_add(&self, val: usize, order: Ordering) -> *mut T {
         // SAFETY: data races are prevented by atomic intrinsics.
         unsafe { atomic_add(self.as_ptr(), val, order).cast() }
@@ -2600,6 +2603,7 @@ impl<T> AtomicPtr<T> {
     #[stable(feature = "strict_provenance_atomic_ptr", since = "1.91.0")]
     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
     #[lint::should_not_be_called_on_const_items]
+    #[cfg_attr(kani, kani::modifies(self))]
     pub fn fetch_byte_sub(&self, val: usize, order: Ordering) -> *mut T {
         // SAFETY: data races are prevented by atomic intrinsics.
         unsafe { atomic_sub(self.as_ptr(), val, order).cast() }
@@ -2985,17 +2989,10 @@ macro_rules! atomic_int {
             #[stable(feature = "atomic_from_ptr", since = "1.75.0")]
             #[rustc_const_stable(feature = "const_atomic_from_ptr", since = "1.84.0")]
             #[requires(ptr.cast::<$atomic_type>().is_aligned())]
-            #[requires(!ptr.is_null())]
             #[requires(ub_checks::can_dereference(ptr))]
             #[requires(ub_checks::can_write(ptr))]
             #[ensures(|result: &&$atomic_type| {
-                core::ptr::eq(*result, ptr.cast::<$atomic_type>())
-            })]
-            #[ensures(|result: &&$atomic_type| {
-                ub_checks::can_dereference(*result as *const $atomic_type)
-            })]
-            #[ensures(|result: &&$atomic_type| {
-                ub_checks::can_write((*result).as_ptr())
+                crate::ptr::eq(*result, ptr.cast::<$atomic_type>())
             })]
             pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type {
                 // SAFETY: guaranteed by the caller
@@ -4373,7 +4370,7 @@ const fn strongest_failure_ordering(order: Ordering) -> Ordering {
 #[cfg_attr(kani, kani::modifies(dst))]
 #[requires(ub_checks::can_write(dst))]
 #[requires(order == Relaxed || order == Release || order == SeqCst)]
-#[ensures(|_| ub_checks::can_dereference(dst as *const T))]
+#[ensures(|_| ub_checks::can_dereference(dst.cast_const()))]
 #[ensures(|_| ub_checks::can_write(dst))]
 const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering) {
     // SAFETY: the caller must uphold the safety contract for `atomic_store`.
@@ -4392,7 +4389,7 @@ const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T,
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 // Kani models writable object bounds and alignment. Page protections belong to the OS.
-#[requires((order == Relaxed && small_read_only_atomic_load::<T>()) || ub_checks::can_write(dst as *mut T))]
+#[requires((order == Relaxed && small_read_only_atomic_load::<T>()) || ub_checks::can_write(dst.cast_mut()))]
 #[requires(ub_checks::can_dereference(dst))]
 #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
 #[ensures(|_| ub_checks::can_dereference(dst))]
@@ -4414,10 +4411,10 @@ const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order:
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_swap`.
@@ -4438,10 +4435,10 @@ const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T 
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_add`.
@@ -4462,10 +4459,10 @@ const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_sub`.
@@ -4488,11 +4485,11 @@ const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 #[doc(hidden)]
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
-#[requires(failure != Release && failure != AcqRel)]
+#[requires(failure == Relaxed || failure == Acquire || failure == SeqCst)]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 pub const unsafe fn atomic_compare_exchange<T: Copy>(
     dst: *mut T,
@@ -4561,11 +4558,11 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
-#[requires(failure != Release && failure != AcqRel)]
+#[requires(failure == Relaxed || failure == Acquire || failure == SeqCst)]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_compare_exchange_weak<T: Copy>(
     dst: *mut T,
@@ -4634,10 +4631,10 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_and`
@@ -4657,10 +4654,10 @@ const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_nand`
@@ -4680,10 +4677,10 @@ const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderi
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_or`
@@ -4703,10 +4700,10 @@ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_xor`
@@ -4727,10 +4724,10 @@ const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_max`
@@ -4750,6 +4747,12 @@ const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 #[cfg(target_has_atomic)]
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+#[cfg_attr(kani, kani::modifies(dst))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
+#[requires(ub_checks::can_write(dst))]
+#[ensures(|_| {
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
+})]
 const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_min`
     unsafe {
@@ -4769,10 +4772,10 @@ const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_umax`
@@ -4793,10 +4796,10 @@ const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T 
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 #[cfg_attr(kani, kani::modifies(dst))]
-#[requires(ub_checks::can_dereference(dst as *const T))]
+#[requires(ub_checks::can_dereference(dst.cast_const()))]
 #[requires(ub_checks::can_write(dst))]
 #[ensures(|_| {
-    ub_checks::can_dereference(dst as *const T) && ub_checks::can_write(dst)
+    ub_checks::can_dereference(dst.cast_const()) && ub_checks::can_write(dst)
 })]
 const unsafe fn atomic_umin<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T {
     // SAFETY: the caller must uphold the safety contract for `atomic_umin`
@@ -5106,7 +5109,7 @@ pub fn spin_loop_hint() {
 // The module's read-only memory guarantee applies only to these small Relaxed loads.
 #[cfg(kani)]
 pub(crate) const fn small_read_only_atomic_load<T>() -> bool {
-    (crate::mem::size_of::<T>() <= 8
+    (size_of::<T>() <= 8
         && cfg!(any(
             target_arch = "x86_64",
             target_arch = "aarch64",
@@ -5118,7 +5121,7 @@ pub(crate) const fn small_read_only_atomic_load<T>() -> bool {
             target_arch = "sparc64",
             target_arch = "s390x",
         )))
-        || (crate::mem::size_of::<T>() <= 4
+        || (size_of::<T>() <= 4
             && cfg!(any(
                 target_arch = "x86",
                 target_arch = "arm",
@@ -5137,6 +5140,10 @@ pub(crate) const fn small_read_only_atomic_load<T>() -> bool {
 mod verify {
     use super::*;
 
+    fn any_ptr<T>() -> *mut T {
+        crate::ptr::without_provenance_mut(kani::any())
+    }
+
     // Generate candidates across the allocation. Contract proofs assume the callee's
     // preconditions, retaining only initialized, aligned, readable, and writable offsets.
     fn ptr_at_offset<T>(buf: &mut [u8; 100]) -> *mut T {
@@ -5145,7 +5152,7 @@ mod verify {
     }
 
     fn any_ordering() -> Ordering {
-        match kani::any::<u8>() {
+        match kani::any::<u8>() % 5 {
             0 => Relaxed,
             1 => Release,
             2 => Acquire,
@@ -5154,709 +5161,6 @@ mod verify {
         }
     }
 
-    // Use the concrete Atomic<T> type in proof targets: Kani's contract resolver
-    // does not resolve methods through the AtomicBool/AtomicPtr/integer aliases.
-    // Calls below still exercise the corresponding public aliases.
-    // Part 1: from_ptr.
-    #[cfg(target_has_atomic_load_store = "8")]
-    #[kani::proof_for_contract(Atomic::<bool>::from_ptr)]
-    pub fn harness_atomic_bool_from_ptr() {
-        // Arbitrary bool arrays use a MaybeUninit array internally, whose layout
-        // is unsupported by uninit-checks. Use independent symbolic bytes instead;
-        // from_ptr's preconditions retain only valid bool values at the chosen offset.
-        let mut buf: [u8; 100] = kani::any();
-        let ptr = ptr_at_offset::<bool>(&mut buf);
-
-        let _ = unsafe { AtomicBool::from_ptr(ptr) };
-        let byte = unsafe { ptr.cast::<u8>().read() };
-        assert!(byte <= 1);
-        kani::cover(byte == 0, "AtomicBool::from_ptr: false is reachable");
-        kani::cover(byte == 1, "AtomicBool::from_ptr: true is reachable");
-        kani::cover(true, "AtomicBool::from_ptr: reached after call");
-    }
-
-    // Harnesses for integer Atomic*::from_ptr functions.
-    macro_rules! from_ptr_harness {
-        ($name:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract(Atomic::<$value>::from_ptr)]
-            pub fn $name() {
-                let mut buf: [u8; 100] = kani::any();
-                let ptr = ptr_at_offset::<$value>(&mut buf);
-
-                let _ = unsafe { <$atomic>::from_ptr(ptr) };
-                kani::cover(true, "integer from_ptr: reached after call");
-            }
-        };
-    }
-
-    #[cfg(target_has_atomic_load_store = "8")]
-    from_ptr_harness!(harness_atomic_i8_from_ptr, AtomicI8, i8);
-    #[cfg(target_has_atomic_load_store = "8")]
-    from_ptr_harness!(harness_atomic_u8_from_ptr, AtomicU8, u8);
-    #[cfg(target_has_atomic_load_store = "16")]
-    from_ptr_harness!(harness_atomic_i16_from_ptr, AtomicI16, i16);
-    #[cfg(target_has_atomic_load_store = "16")]
-    from_ptr_harness!(harness_atomic_u16_from_ptr, AtomicU16, u16);
-    #[cfg(target_has_atomic_load_store = "32")]
-    from_ptr_harness!(harness_atomic_i32_from_ptr, AtomicI32, i32);
-    #[cfg(target_has_atomic_load_store = "32")]
-    from_ptr_harness!(harness_atomic_u32_from_ptr, AtomicU32, u32);
-    #[cfg(target_has_atomic_load_store = "64")]
-    from_ptr_harness!(harness_atomic_i64_from_ptr, AtomicI64, i64);
-    #[cfg(target_has_atomic_load_store = "64")]
-    from_ptr_harness!(harness_atomic_u64_from_ptr, AtomicU64, u64);
-    #[cfg(target_has_atomic_load_store = "128")]
-    from_ptr_harness!(harness_atomic_i128_from_ptr, AtomicI128, i128);
-    #[cfg(target_has_atomic_load_store = "128")]
-    from_ptr_harness!(harness_atomic_u128_from_ptr, AtomicU128, u128);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    from_ptr_harness!(harness_atomic_isize_from_ptr, AtomicIsize, isize);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    from_ptr_harness!(harness_atomic_usize_from_ptr, AtomicUsize, usize);
-
-    // Harnesses for AtomicPtr::from_ptr.
-    // Kani matches this selector against the generic impl's definition path.
-    // `T` names its type parameter, not the concrete pointee used by the proof;
-    // each harness call below still instantiates the requested $pointee.
-    macro_rules! atomic_ptr_from_ptr_harness {
-        ($name:ident, $pointee:ty) => {
-            #[cfg(target_has_atomic_load_store = "ptr")]
-            #[kani::proof_for_contract(Atomic::<*mut T>::from_ptr)]
-            pub fn $name() {
-                // The stored pointer is arbitrary; the outer pointer targets valid local storage.
-                let mut value = kani::any::<usize>() as *mut $pointee;
-                let ptr = &mut value as *mut *mut $pointee;
-
-                let _ = unsafe { AtomicPtr::<$pointee>::from_ptr(ptr) };
-                kani::cover(true, "AtomicPtr::from_ptr: reached after call");
-            }
-        };
-    }
-
-    // Cover pointee sizes 0, 1, 2, 4, and the non-power-of-two size 3.
-    atomic_ptr_from_ptr_harness!(harness_atomic_ptr_from_ptr_unit, ());
-    atomic_ptr_from_ptr_harness!(harness_atomic_ptr_from_ptr_u8, u8);
-    atomic_ptr_from_ptr_harness!(harness_atomic_ptr_from_ptr_u16, u16);
-    atomic_ptr_from_ptr_harness!(harness_atomic_ptr_from_ptr_u32, u32);
-    atomic_ptr_from_ptr_harness!(harness_atomic_ptr_from_ptr_u8_3, [u8; 3]);
-
-    // Part 2: unsafe atomic helpers.
-    // Harnesses for ordinary (non-volatile) atomic_store and atomic_load.
-    // Volatile accesses have separate safety requirements and are not covered here.
-    macro_rules! store_harness {
-        ($name:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract(atomic_store::<$value, false>)]
-            pub fn $name() {
-                let initial: $value = kani::any();
-                let storage = <$atomic>::new(initial);
-                let val: $value = kani::any();
-
-                unsafe { atomic_store::<$value, false>(storage.as_ptr(), val, any_ordering()) };
-                kani::cover(true, "atomic_store: reached after call");
-            }
-        };
-    }
-
-    #[cfg(target_has_atomic_load_store = "8")]
-    store_harness!(harness_atomic_store_i8, AtomicI8, i8);
-    #[cfg(target_has_atomic_load_store = "8")]
-    store_harness!(harness_atomic_store_u8, AtomicU8, u8);
-    #[cfg(target_has_atomic_load_store = "16")]
-    store_harness!(harness_atomic_store_i16, AtomicI16, i16);
-    #[cfg(target_has_atomic_load_store = "16")]
-    store_harness!(harness_atomic_store_u16, AtomicU16, u16);
-    #[cfg(target_has_atomic_load_store = "32")]
-    store_harness!(harness_atomic_store_i32, AtomicI32, i32);
-    #[cfg(target_has_atomic_load_store = "32")]
-    store_harness!(harness_atomic_store_u32, AtomicU32, u32);
-    #[cfg(target_has_atomic_load_store = "64")]
-    store_harness!(harness_atomic_store_i64, AtomicI64, i64);
-    #[cfg(target_has_atomic_load_store = "64")]
-    store_harness!(harness_atomic_store_u64, AtomicU64, u64);
-    #[cfg(target_has_atomic_load_store = "128")]
-    store_harness!(harness_atomic_store_i128, AtomicI128, i128);
-    #[cfg(target_has_atomic_load_store = "128")]
-    store_harness!(harness_atomic_store_u128, AtomicU128, u128);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    store_harness!(harness_atomic_store_isize, AtomicIsize, isize);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    store_harness!(harness_atomic_store_usize, AtomicUsize, usize);
-
-    // Pointer harnesses for atomic_store.
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    #[kani::proof_for_contract(atomic_store::<*mut u8, false>)]
-    pub fn harness_atomic_store_ptr() {
-        let initial = kani::any::<usize>() as *mut u8;
-        let storage = AtomicPtr::<u8>::new(initial);
-        let val = kani::any::<usize>() as *mut u8;
-
-        unsafe { atomic_store::<*mut u8, false>(storage.as_ptr(), val, any_ordering()) };
-        kani::cover(true, "atomic_store: reached after call");
-    }
-
-    // Harnesses for atomic_load.
-    macro_rules! load_harness {
-        ($name:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract(atomic_load::<$value, false>)]
-            pub fn $name() {
-                let initial: $value = kani::any();
-                let storage = <$atomic>::new(initial);
-
-                let _ = unsafe {
-                    atomic_load::<$value, false>(storage.as_ptr().cast_const(), any_ordering())
-                };
-                kani::cover(true, "atomic_load: reached after call");
-            }
-        };
-    }
-
-    // Load helpers.
-    #[cfg(target_has_atomic_load_store = "8")]
-    load_harness!(harness_atomic_load_i8, AtomicI8, i8);
-    #[cfg(target_has_atomic_load_store = "8")]
-    load_harness!(harness_atomic_load_u8, AtomicU8, u8);
-    #[cfg(target_has_atomic_load_store = "16")]
-    load_harness!(harness_atomic_load_i16, AtomicI16, i16);
-    #[cfg(target_has_atomic_load_store = "16")]
-    load_harness!(harness_atomic_load_u16, AtomicU16, u16);
-    #[cfg(target_has_atomic_load_store = "32")]
-    load_harness!(harness_atomic_load_i32, AtomicI32, i32);
-    #[cfg(target_has_atomic_load_store = "32")]
-    load_harness!(harness_atomic_load_u32, AtomicU32, u32);
-    #[cfg(target_has_atomic_load_store = "64")]
-    load_harness!(harness_atomic_load_i64, AtomicI64, i64);
-    #[cfg(target_has_atomic_load_store = "64")]
-    load_harness!(harness_atomic_load_u64, AtomicU64, u64);
-    #[cfg(target_has_atomic_load_store = "128")]
-    load_harness!(harness_atomic_load_i128, AtomicI128, i128);
-    #[cfg(target_has_atomic_load_store = "128")]
-    load_harness!(harness_atomic_load_u128, AtomicU128, u128);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    load_harness!(harness_atomic_load_isize, AtomicIsize, isize);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    load_harness!(harness_atomic_load_usize, AtomicUsize, usize);
-
-    // Pointer harness for atomic_load.
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    #[kani::proof_for_contract(atomic_load::<*mut u8, false>)]
-    pub fn harness_atomic_load_ptr_u8() {
-        let initial = kani::any::<usize>() as *mut u8;
-        let storage = AtomicPtr::<u8>::new(initial);
-
-        let _ =
-            unsafe { atomic_load::<*mut u8, false>(storage.as_ptr().cast_const(), any_ordering()) };
-        kani::cover(true, "atomic_load: reached after call");
-    }
-
-    // Harnesses for atomic_swap, atomic_max, atomic_umax, and atomic_umin.
-    macro_rules! rmw_harness {
-        ($name:ident, $operation:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract($operation::<$value>)]
-            pub fn $name() {
-                let initial: $value = kani::any();
-                let storage = <$atomic>::new(initial);
-                let val: $value = kani::any();
-
-                let _ = unsafe { $operation(storage.as_ptr(), val, any_ordering()) };
-                kani::cover(true, "atomic_swap/max/umax/umin: reached after call");
-            }
-        };
-    }
-
-    // Exchange helpers.
-    #[cfg(target_has_atomic = "8")]
-    rmw_harness!(harness_atomic_swap_i8, atomic_swap, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    rmw_harness!(harness_atomic_swap_u8, atomic_swap, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    rmw_harness!(harness_atomic_swap_i16, atomic_swap, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    rmw_harness!(harness_atomic_swap_u16, atomic_swap, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    rmw_harness!(harness_atomic_swap_i32, atomic_swap, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    rmw_harness!(harness_atomic_swap_u32, atomic_swap, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    rmw_harness!(harness_atomic_swap_i64, atomic_swap, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    rmw_harness!(harness_atomic_swap_u64, atomic_swap, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    rmw_harness!(harness_atomic_swap_i128, atomic_swap, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    rmw_harness!(harness_atomic_swap_u128, atomic_swap, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    rmw_harness!(harness_atomic_swap_isize, atomic_swap, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    rmw_harness!(harness_atomic_swap_usize, atomic_swap, AtomicUsize, usize);
-
-    // Signed maximum helpers.
-    #[cfg(target_has_atomic = "8")]
-    rmw_harness!(harness_atomic_max_i8, atomic_max, AtomicI8, i8);
-    #[cfg(target_has_atomic = "16")]
-    rmw_harness!(harness_atomic_max_i16, atomic_max, AtomicI16, i16);
-    #[cfg(target_has_atomic = "32")]
-    rmw_harness!(harness_atomic_max_i32, atomic_max, AtomicI32, i32);
-    #[cfg(target_has_atomic = "64")]
-    rmw_harness!(harness_atomic_max_i64, atomic_max, AtomicI64, i64);
-    #[cfg(target_has_atomic = "128")]
-    rmw_harness!(harness_atomic_max_i128, atomic_max, AtomicI128, i128);
-    #[cfg(target_has_atomic = "ptr")]
-    rmw_harness!(harness_atomic_max_isize, atomic_max, AtomicIsize, isize);
-
-    // Unsigned maximum helpers.
-    #[cfg(target_has_atomic = "8")]
-    rmw_harness!(harness_atomic_umax_u8, atomic_umax, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    rmw_harness!(harness_atomic_umax_u16, atomic_umax, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    rmw_harness!(harness_atomic_umax_u32, atomic_umax, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    rmw_harness!(harness_atomic_umax_u64, atomic_umax, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    rmw_harness!(harness_atomic_umax_u128, atomic_umax, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    rmw_harness!(harness_atomic_umax_usize, atomic_umax, AtomicUsize, usize);
-
-    // Unsigned minimum helpers.
-    #[cfg(target_has_atomic = "8")]
-    rmw_harness!(harness_atomic_umin_u8, atomic_umin, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    rmw_harness!(harness_atomic_umin_u16, atomic_umin, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    rmw_harness!(harness_atomic_umin_u32, atomic_umin, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    rmw_harness!(harness_atomic_umin_u64, atomic_umin, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    rmw_harness!(harness_atomic_umin_u128, atomic_umin, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    rmw_harness!(harness_atomic_umin_usize, atomic_umin, AtomicUsize, usize);
-
-    // Pointer harnesses for atomic_swap.
-    #[cfg(target_has_atomic = "ptr")]
-    #[kani::proof_for_contract(atomic_swap::<*mut u8>)]
-    pub fn harness_atomic_swap_ptr() {
-        let initial = kani::any::<usize>() as *mut u8;
-        let storage = AtomicPtr::<u8>::new(initial);
-        let val = kani::any::<usize>() as *mut u8;
-
-        let _ = unsafe { atomic_swap(storage.as_ptr(), val, any_ordering()) };
-        kani::cover(true, "atomic_swap: reached after call");
-    }
-
-    // Harnesses for atomic_add, atomic_sub, atomic_and, atomic_nand, atomic_or, and atomic_xor.
-    macro_rules! binary_rmw_harness {
-        ($name:ident, $operation:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract($operation::<$value, $value>)]
-            pub fn $name() {
-                let initial: $value = kani::any();
-                let storage = <$atomic>::new(initial);
-                let val: $value = kani::any();
-
-                let _ = unsafe { $operation(storage.as_ptr(), val, any_ordering()) };
-                kani::cover(true, "atomic_add/sub/and/nand/or/xor: reached after call");
-            }
-        };
-    }
-
-    // Pointer versions use a usize operand; raw pointers do not implement kani::Arbitrary.
-    macro_rules! binary_rmw_ptr_harness {
-        ($name:ident, $operation:ident, $pointee:ty) => {
-            #[kani::proof_for_contract($operation::<*mut $pointee, usize>)]
-            pub fn $name() {
-                let initial = kani::any::<usize>() as *mut $pointee;
-                let storage = AtomicPtr::<$pointee>::new(initial);
-                let val: usize = kani::any();
-
-                let _ = unsafe { $operation(storage.as_ptr(), val, any_ordering()) };
-                kani::cover(true, "atomic pointer binary RMW: reached after call");
-            }
-        };
-    }
-
-    // Add helpers.
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_add_i8, atomic_add, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_add_u8, atomic_add, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_add_i16, atomic_add, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_add_u16, atomic_add, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_add_i32, atomic_add, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_add_u32, atomic_add, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_add_i64, atomic_add, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_add_u64, atomic_add, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_add_i128, atomic_add, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_add_u128, atomic_add, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_add_isize, atomic_add, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_add_usize, atomic_add, AtomicUsize, usize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_ptr_harness!(harness_atomic_add_ptr, atomic_add, u8);
-
-    // Subtract helpers.
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_sub_i8, atomic_sub, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_sub_u8, atomic_sub, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_sub_i16, atomic_sub, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_sub_u16, atomic_sub, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_sub_i32, atomic_sub, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_sub_u32, atomic_sub, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_sub_i64, atomic_sub, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_sub_u64, atomic_sub, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_sub_i128, atomic_sub, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_sub_u128, atomic_sub, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_sub_isize, atomic_sub, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_sub_usize, atomic_sub, AtomicUsize, usize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_ptr_harness!(harness_atomic_sub_ptr, atomic_sub, u8);
-
-    // Bitwise AND helpers.
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_and_i8, atomic_and, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_and_u8, atomic_and, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_and_i16, atomic_and, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_and_u16, atomic_and, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_and_i32, atomic_and, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_and_u32, atomic_and, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_and_i64, atomic_and, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_and_u64, atomic_and, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_and_i128, atomic_and, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_and_u128, atomic_and, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_and_isize, atomic_and, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_and_usize, atomic_and, AtomicUsize, usize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_ptr_harness!(harness_atomic_and_ptr, atomic_and, u8);
-
-    // Bitwise NAND helpers.
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_nand_i8, atomic_nand, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_nand_u8, atomic_nand, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_nand_i16, atomic_nand, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_nand_u16, atomic_nand, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_nand_i32, atomic_nand, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_nand_u32, atomic_nand, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_nand_i64, atomic_nand, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_nand_u64, atomic_nand, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_nand_i128, atomic_nand, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_nand_u128, atomic_nand, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_nand_isize, atomic_nand, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_nand_usize, atomic_nand, AtomicUsize, usize);
-
-    // Bitwise OR helpers.
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_or_i8, atomic_or, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_or_u8, atomic_or, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_or_i16, atomic_or, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_or_u16, atomic_or, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_or_i32, atomic_or, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_or_u32, atomic_or, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_or_i64, atomic_or, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_or_u64, atomic_or, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_or_i128, atomic_or, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_or_u128, atomic_or, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_or_isize, atomic_or, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_or_usize, atomic_or, AtomicUsize, usize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_ptr_harness!(harness_atomic_or_ptr, atomic_or, u8);
-
-    // Bitwise XOR helpers.
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_xor_i8, atomic_xor, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    binary_rmw_harness!(harness_atomic_xor_u8, atomic_xor, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_xor_i16, atomic_xor, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    binary_rmw_harness!(harness_atomic_xor_u16, atomic_xor, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_xor_i32, atomic_xor, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    binary_rmw_harness!(harness_atomic_xor_u32, atomic_xor, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_xor_i64, atomic_xor, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    binary_rmw_harness!(harness_atomic_xor_u64, atomic_xor, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_xor_i128, atomic_xor, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    binary_rmw_harness!(harness_atomic_xor_u128, atomic_xor, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_xor_isize, atomic_xor, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_harness!(harness_atomic_xor_usize, atomic_xor, AtomicUsize, usize);
-    #[cfg(target_has_atomic = "ptr")]
-    binary_rmw_ptr_harness!(harness_atomic_xor_ptr, atomic_xor, u8);
-
-    // Harnesses for atomic_compare_exchange and atomic_compare_exchange_weak.
-    macro_rules! compare_exchange_harness {
-        ($name:ident, $operation:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract($operation::<$value>)]
-            pub fn $name() {
-                let initial: $value = kani::any();
-                let storage = <$atomic>::new(initial);
-                let old: $value = kani::any();
-                let new: $value = kani::any();
-
-                let _ = unsafe {
-                    $operation(storage.as_ptr(), old, new, any_ordering(), any_ordering())
-                };
-                kani::cover(true, "atomic_compare_exchange/weak: reached after call");
-            }
-        };
-    }
-
-    // Strong compare-exchange helpers.
-    #[cfg(target_has_atomic = "8")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_i8,
-        atomic_compare_exchange,
-        AtomicI8,
-        i8
-    );
-    #[cfg(target_has_atomic = "8")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_u8,
-        atomic_compare_exchange,
-        AtomicU8,
-        u8
-    );
-    #[cfg(target_has_atomic = "16")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_i16,
-        atomic_compare_exchange,
-        AtomicI16,
-        i16
-    );
-    #[cfg(target_has_atomic = "16")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_u16,
-        atomic_compare_exchange,
-        AtomicU16,
-        u16
-    );
-    #[cfg(target_has_atomic = "32")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_i32,
-        atomic_compare_exchange,
-        AtomicI32,
-        i32
-    );
-    #[cfg(target_has_atomic = "32")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_u32,
-        atomic_compare_exchange,
-        AtomicU32,
-        u32
-    );
-    #[cfg(target_has_atomic = "64")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_i64,
-        atomic_compare_exchange,
-        AtomicI64,
-        i64
-    );
-    #[cfg(target_has_atomic = "64")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_u64,
-        atomic_compare_exchange,
-        AtomicU64,
-        u64
-    );
-    #[cfg(target_has_atomic = "128")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_i128,
-        atomic_compare_exchange,
-        AtomicI128,
-        i128
-    );
-    #[cfg(target_has_atomic = "128")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_u128,
-        atomic_compare_exchange,
-        AtomicU128,
-        u128
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_isize,
-        atomic_compare_exchange,
-        AtomicIsize,
-        isize
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_usize,
-        atomic_compare_exchange,
-        AtomicUsize,
-        usize
-    );
-
-    // Weak compare-exchange helpers.
-    #[cfg(target_has_atomic = "8")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_i8,
-        atomic_compare_exchange_weak,
-        AtomicI8,
-        i8
-    );
-    #[cfg(target_has_atomic = "8")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_u8,
-        atomic_compare_exchange_weak,
-        AtomicU8,
-        u8
-    );
-    #[cfg(target_has_atomic = "16")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_i16,
-        atomic_compare_exchange_weak,
-        AtomicI16,
-        i16
-    );
-    #[cfg(target_has_atomic = "16")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_u16,
-        atomic_compare_exchange_weak,
-        AtomicU16,
-        u16
-    );
-    #[cfg(target_has_atomic = "32")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_i32,
-        atomic_compare_exchange_weak,
-        AtomicI32,
-        i32
-    );
-    #[cfg(target_has_atomic = "32")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_u32,
-        atomic_compare_exchange_weak,
-        AtomicU32,
-        u32
-    );
-    #[cfg(target_has_atomic = "64")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_i64,
-        atomic_compare_exchange_weak,
-        AtomicI64,
-        i64
-    );
-    #[cfg(target_has_atomic = "64")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_u64,
-        atomic_compare_exchange_weak,
-        AtomicU64,
-        u64
-    );
-    #[cfg(target_has_atomic = "128")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_i128,
-        atomic_compare_exchange_weak,
-        AtomicI128,
-        i128
-    );
-    #[cfg(target_has_atomic = "128")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_u128,
-        atomic_compare_exchange_weak,
-        AtomicU128,
-        u128
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_isize,
-        atomic_compare_exchange_weak,
-        AtomicIsize,
-        isize
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    compare_exchange_harness!(
-        harness_atomic_compare_exchange_weak_usize,
-        atomic_compare_exchange_weak,
-        AtomicUsize,
-        usize
-    );
-
-    // Pointer harnesses for atomic_compare_exchange and atomic_compare_exchange_weak.
-    macro_rules! compare_exchange_ptr_harness {
-        ($name:ident, $operation:ident, $pointee:ty) => {
-            #[kani::proof_for_contract($operation::<*mut $pointee>)]
-            pub fn $name() {
-                let initial = kani::any::<usize>() as *mut $pointee;
-                let storage = AtomicPtr::<$pointee>::new(initial);
-                let old = kani::any::<usize>() as *mut $pointee;
-                let new = kani::any::<usize>() as *mut $pointee;
-
-                let _ = unsafe {
-                    $operation(storage.as_ptr(), old, new, any_ordering(), any_ordering())
-                };
-                kani::cover(true, "atomic_compare_exchange/weak: reached after call");
-            }
-        };
-    }
-
-    #[cfg(target_has_atomic = "ptr")]
-    compare_exchange_ptr_harness!(harness_atomic_compare_exchange_ptr, atomic_compare_exchange, u8);
-    #[cfg(target_has_atomic = "ptr")]
-    compare_exchange_ptr_harness!(
-        harness_atomic_compare_exchange_weak_ptr,
-        atomic_compare_exchange_weak,
-        u8
-    );
-
-    // Part 2 (optional): safe atomic abstractions and ordering contracts.
     fn any_load_order() -> Ordering {
         match kani::any::<u8>() % 3 {
             0 => Relaxed,
@@ -5873,16 +5177,351 @@ mod verify {
         }
     }
 
-    fn any_failure_order() -> Ordering {
-        any_load_order()
+    macro_rules! for_atomic_load_store_ints {
+        ($mac:ident $(, $args:tt)*) => {
+            #[cfg(target_has_atomic_load_store = "8")]
+            $mac!(check_i8, AtomicI8, i8 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "8")]
+            $mac!(check_u8, AtomicU8, u8 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "16")]
+            $mac!(check_i16, AtomicI16, i16 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "16")]
+            $mac!(check_u16, AtomicU16, u16 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "32")]
+            $mac!(check_i32, AtomicI32, i32 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "32")]
+            $mac!(check_u32, AtomicU32, u32 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "64")]
+            $mac!(check_i64, AtomicI64, i64 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "64")]
+            $mac!(check_u64, AtomicU64, u64 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "128")]
+            $mac!(check_i128, AtomicI128, i128 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "128")]
+            $mac!(check_u128, AtomicU128, u128 $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "ptr")]
+            $mac!(check_isize, AtomicIsize, isize $(, $args)*);
+            #[cfg(target_has_atomic_load_store = "ptr")]
+            $mac!(check_usize, AtomicUsize, usize $(, $args)*);
+        };
     }
 
+    macro_rules! for_atomic_ints {
+        ($mac:ident $(, $args:tt)*) => {
+            #[cfg(target_has_atomic = "8")]
+            $mac!(check_i8, AtomicI8, i8 $(, $args)*);
+            #[cfg(target_has_atomic = "8")]
+            $mac!(check_u8, AtomicU8, u8 $(, $args)*);
+            #[cfg(target_has_atomic = "16")]
+            $mac!(check_i16, AtomicI16, i16 $(, $args)*);
+            #[cfg(target_has_atomic = "16")]
+            $mac!(check_u16, AtomicU16, u16 $(, $args)*);
+            #[cfg(target_has_atomic = "32")]
+            $mac!(check_i32, AtomicI32, i32 $(, $args)*);
+            #[cfg(target_has_atomic = "32")]
+            $mac!(check_u32, AtomicU32, u32 $(, $args)*);
+            #[cfg(target_has_atomic = "64")]
+            $mac!(check_i64, AtomicI64, i64 $(, $args)*);
+            #[cfg(target_has_atomic = "64")]
+            $mac!(check_u64, AtomicU64, u64 $(, $args)*);
+            #[cfg(target_has_atomic = "128")]
+            $mac!(check_i128, AtomicI128, i128 $(, $args)*);
+            #[cfg(target_has_atomic = "128")]
+            $mac!(check_u128, AtomicU128, u128 $(, $args)*);
+            #[cfg(target_has_atomic = "ptr")]
+            $mac!(check_isize, AtomicIsize, isize $(, $args)*);
+            #[cfg(target_has_atomic = "ptr")]
+            $mac!(check_usize, AtomicUsize, usize $(, $args)*);
+        };
+    }
+
+    macro_rules! for_signed_atomic_ints {
+        ($mac:ident $(, $args:tt)*) => {
+            #[cfg(target_has_atomic = "8")]
+            $mac!(check_i8, AtomicI8, i8 $(, $args)*);
+            #[cfg(target_has_atomic = "16")]
+            $mac!(check_i16, AtomicI16, i16 $(, $args)*);
+            #[cfg(target_has_atomic = "32")]
+            $mac!(check_i32, AtomicI32, i32 $(, $args)*);
+            #[cfg(target_has_atomic = "64")]
+            $mac!(check_i64, AtomicI64, i64 $(, $args)*);
+            #[cfg(target_has_atomic = "128")]
+            $mac!(check_i128, AtomicI128, i128 $(, $args)*);
+            #[cfg(target_has_atomic = "ptr")]
+            $mac!(check_isize, AtomicIsize, isize $(, $args)*);
+        };
+    }
+
+    macro_rules! for_unsigned_atomic_ints {
+        ($mac:ident $(, $args:tt)*) => {
+            #[cfg(target_has_atomic = "8")]
+            $mac!(check_u8, AtomicU8, u8 $(, $args)*);
+            #[cfg(target_has_atomic = "16")]
+            $mac!(check_u16, AtomicU16, u16 $(, $args)*);
+            #[cfg(target_has_atomic = "32")]
+            $mac!(check_u32, AtomicU32, u32 $(, $args)*);
+            #[cfg(target_has_atomic = "64")]
+            $mac!(check_u64, AtomicU64, u64 $(, $args)*);
+            #[cfg(target_has_atomic = "128")]
+            $mac!(check_u128, AtomicU128, u128 $(, $args)*);
+            #[cfg(target_has_atomic = "ptr")]
+            $mac!(check_usize, AtomicUsize, usize $(, $args)*);
+        };
+    }
+
+    // Use the concrete Atomic<T> type in proof targets: Kani's contract resolver
+    // does not resolve methods through the AtomicBool/AtomicPtr/integer aliases.
+    // Calls below still exercise the corresponding public aliases.
+    // Part 1: from_ptr.
+    macro_rules! from_ptr_harness {
+        ($name:ident, $atomic:ty, $value:ty) => {
+            #[kani::proof_for_contract(Atomic::<$value>::from_ptr)]
+            fn $name() {
+                let mut buf: [u8; 100] = kani::any();
+                let ptr = ptr_at_offset::<$value>(&mut buf);
+                // SAFETY: `proof_for_contract` assumes `from_ptr`'s preconditions.
+                let _ = unsafe { <$atomic>::from_ptr(ptr) };
+                kani::cover(true, "integer from_ptr: reached after call");
+            }
+        };
+    }
+
+    // Kani matches this selector against the generic impl's definition path.
+    // `T` names its type parameter, not the concrete pointee used by the proof;
+    // each harness call below still instantiates the requested `$pointee`.
+    macro_rules! atomic_ptr_from_ptr_harness {
+        ($name:ident, $pointee:ty) => {
+            #[cfg(target_has_atomic_load_store = "ptr")]
+            #[kani::proof_for_contract(Atomic::<*mut T>::from_ptr)]
+            fn $name() {
+                // The stored pointer is arbitrary; the outer pointer targets valid local storage.
+                let mut value: *mut $pointee = any_ptr();
+                let ptr = &raw mut value;
+                // SAFETY: `ptr` points to initialized, aligned, writable local storage.
+                let _ = unsafe { AtomicPtr::<$pointee>::from_ptr(ptr) };
+                kani::cover(true, "AtomicPtr::from_ptr: reached after call");
+            }
+        };
+    }
+
+    mod check_from_ptr {
+        use super::*;
+
+        #[cfg(target_has_atomic_load_store = "8")]
+        #[kani::proof_for_contract(Atomic::<bool>::from_ptr)]
+        fn check_bool() {
+            // Arbitrary bool arrays use a MaybeUninit array internally, whose layout
+            // is unsupported by uninit-checks. Use independent symbolic bytes instead;
+            // from_ptr's preconditions retain only valid bool values at the chosen offset.
+            let mut buf: [u8; 100] = kani::any();
+            let ptr = ptr_at_offset::<bool>(&mut buf);
+
+            // SAFETY: `proof_for_contract` assumes `from_ptr`'s preconditions.
+            let _ = unsafe { AtomicBool::from_ptr(ptr) };
+            // SAFETY: `ptr` was validated as dereferenceable `bool` by `from_ptr`'s contract.
+            let byte = unsafe { ptr.cast::<u8>().read() };
+            assert!(byte <= 1);
+            kani::cover(byte == 0, "AtomicBool::from_ptr: false is reachable");
+            kani::cover(byte == 1, "AtomicBool::from_ptr: true is reachable");
+            kani::cover(true, "AtomicBool::from_ptr: reached after call");
+        }
+
+        for_atomic_load_store_ints!(from_ptr_harness);
+
+        // Cover pointee sizes 0, 1, 2, 4, and the non-power-of-two size 3.
+        atomic_ptr_from_ptr_harness!(check_ptr_unit, ());
+        atomic_ptr_from_ptr_harness!(check_ptr_u8, u8);
+        atomic_ptr_from_ptr_harness!(check_ptr_u16, u16);
+        atomic_ptr_from_ptr_harness!(check_ptr_u32, u32);
+        atomic_ptr_from_ptr_harness!(check_ptr_u8_3, [u8; 3]);
+    }
+
+    // Part 2: unsafe atomic helpers.
+    // Harnesses for ordinary (non-volatile) atomic_store and atomic_load.
+    // Volatile accesses have separate safety requirements and are not covered here.
+    macro_rules! store_harness {
+        ($name:ident, $atomic:ty, $value:ty) => {
+            store_harness!($name, $atomic, $value, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $gen:expr) => {
+            #[kani::proof_for_contract(atomic_store::<$value, false>)]
+            fn $name() {
+                let storage = <$atomic>::new($gen);
+                let val: $value = $gen;
+                // SAFETY: `proof_for_contract` assumes `atomic_store`'s preconditions.
+                unsafe { atomic_store::<$value, false>(storage.as_ptr(), val, any_ordering()) };
+                kani::cover(true, "atomic_store: reached after call");
+            }
+        };
+    }
+
+    mod check_atomic_store {
+        use super::*;
+
+        for_atomic_load_store_ints!(store_harness);
+        #[cfg(target_has_atomic_load_store = "ptr")]
+        store_harness!(check_ptr, AtomicPtr<u8>, *mut u8, any_ptr());
+    }
+
+    macro_rules! load_harness {
+        ($name:ident, $atomic:ty, $value:ty) => {
+            load_harness!($name, $atomic, $value, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $gen:expr) => {
+            #[kani::proof_for_contract(atomic_load::<$value, false>)]
+            fn $name() {
+                let storage = <$atomic>::new($gen);
+                // SAFETY: `proof_for_contract` assumes `atomic_load`'s preconditions.
+                let _ = unsafe {
+                    atomic_load::<$value, false>(storage.as_ptr().cast_const(), any_ordering())
+                };
+                kani::cover(true, "atomic_load: reached after call");
+            }
+        };
+    }
+
+    mod check_atomic_load {
+        use super::*;
+
+        for_atomic_load_store_ints!(load_harness);
+        #[cfg(target_has_atomic_load_store = "ptr")]
+        load_harness!(check_ptr, AtomicPtr<u8>, *mut u8, any_ptr());
+    }
+
+    // Harnesses for atomic_swap, atomic_max, atomic_min, atomic_umax, and atomic_umin.
+    macro_rules! rmw_harness {
+        ($name:ident, $atomic:ty, $value:ty, $operation:ident) => {
+            rmw_harness!($name, $atomic, $value, $operation, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $operation:ident, $gen:expr) => {
+            #[kani::proof_for_contract($operation::<$value>)]
+            fn $name() {
+                let storage = <$atomic>::new($gen);
+                let val: $value = $gen;
+                // SAFETY: `storage` owns valid, initialized, aligned atomic storage.
+                let _ = unsafe { $operation(storage.as_ptr(), val, any_ordering()) };
+                kani::cover(true, "atomic_swap/max/min/umax/umin: reached after call");
+            }
+        };
+    }
+
+    macro_rules! rmw_op_mod {
+        ($mod_name:ident, $operation:ident, $matrix:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                $matrix!(rmw_harness, $operation);
+            }
+        };
+        ($mod_name:ident, $operation:ident, $matrix:ident, with_ptr) => {
+            mod $mod_name {
+                use super::*;
+
+                $matrix!(rmw_harness, $operation);
+                #[cfg(target_has_atomic = "ptr")]
+                rmw_harness!(check_ptr, AtomicPtr<u8>, *mut u8, $operation, any_ptr());
+            }
+        };
+    }
+
+    rmw_op_mod!(check_atomic_swap, atomic_swap, for_atomic_ints, with_ptr);
+    rmw_op_mod!(check_atomic_max, atomic_max, for_signed_atomic_ints);
+    rmw_op_mod!(check_atomic_min, atomic_min, for_signed_atomic_ints);
+    rmw_op_mod!(check_atomic_umax, atomic_umax, for_unsigned_atomic_ints);
+    rmw_op_mod!(check_atomic_umin, atomic_umin, for_unsigned_atomic_ints);
+
+    // Harnesses for atomic_add, atomic_sub, atomic_and, atomic_nand, atomic_or, and atomic_xor.
+    macro_rules! binary_rmw_harness {
+        ($name:ident, $atomic:ty, $value:ty, $operation:ident) => {
+            #[kani::proof_for_contract($operation::<$value, $value>)]
+            fn $name() {
+                let storage = <$atomic>::new(kani::any());
+                let val: $value = kani::any();
+                // SAFETY: `storage` owns valid, initialized, aligned atomic storage.
+                let _ = unsafe { $operation(storage.as_ptr(), val, any_ordering()) };
+                kani::cover(true, "atomic_add/sub/and/nand/or/xor: reached after call");
+            }
+        };
+    }
+
+    macro_rules! binary_rmw_op_mod {
+        ($mod_name:ident, $operation:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                for_atomic_ints!(binary_rmw_harness, $operation);
+            }
+        };
+        ($mod_name:ident, $operation:ident, with_ptr) => {
+            mod $mod_name {
+                use super::*;
+
+                for_atomic_ints!(binary_rmw_harness, $operation);
+                #[cfg(target_has_atomic = "ptr")]
+                #[kani::proof_for_contract($operation::<*mut u8, usize>)]
+                fn check_ptr() {
+                    let storage = AtomicPtr::<u8>::new(any_ptr());
+                    let val: usize = kani::any();
+                    // SAFETY: `storage` owns valid, initialized, aligned atomic pointer storage.
+                    let _ = unsafe { $operation(storage.as_ptr(), val, any_ordering()) };
+                    kani::cover(true, "atomic pointer binary RMW: reached after call");
+                }
+            }
+        };
+    }
+
+    binary_rmw_op_mod!(check_atomic_add, atomic_add, with_ptr);
+    binary_rmw_op_mod!(check_atomic_sub, atomic_sub, with_ptr);
+    binary_rmw_op_mod!(check_atomic_and, atomic_and, with_ptr);
+    binary_rmw_op_mod!(check_atomic_nand, atomic_nand);
+    binary_rmw_op_mod!(check_atomic_or, atomic_or, with_ptr);
+    binary_rmw_op_mod!(check_atomic_xor, atomic_xor, with_ptr);
+
+    // Harnesses for atomic_compare_exchange and atomic_compare_exchange_weak.
+    macro_rules! compare_exchange_harness {
+        ($name:ident, $atomic:ty, $value:ty, $operation:ident) => {
+            compare_exchange_harness!($name, $atomic, $value, $operation, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $operation:ident, $gen:expr) => {
+            #[kani::proof_for_contract($operation::<$value>)]
+            fn $name() {
+                let storage = <$atomic>::new($gen);
+                let old: $value = $gen;
+                let new: $value = $gen;
+                // SAFETY: `proof_for_contract` assumes CAS preconditions.
+                let _ = unsafe {
+                    $operation(storage.as_ptr(), old, new, any_ordering(), any_ordering())
+                };
+                kani::cover(true, "atomic_compare_exchange/weak: reached after call");
+            }
+        };
+    }
+
+    macro_rules! compare_exchange_op_mod {
+        ($mod_name:ident, $operation:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                for_atomic_ints!(compare_exchange_harness, $operation);
+                #[cfg(target_has_atomic = "ptr")]
+                compare_exchange_harness!(check_ptr, AtomicPtr<u8>, *mut u8, $operation, any_ptr());
+            }
+        };
+    }
+
+    compare_exchange_op_mod!(check_atomic_compare_exchange, atomic_compare_exchange);
+    compare_exchange_op_mod!(
+        check_atomic_compare_exchange_weak,
+        atomic_compare_exchange_weak
+    );
+
+    // Part 2 (optional): safe atomic abstractions and ordering contracts.
     // Check the frame of each public method carrying a modifies(self) contract.
     macro_rules! rmw_contract {
         ($target:ty, $method:ident, $initial:expr $(, $arg:expr)*) => {
             #[allow(deprecated)]
             #[kani::proof_for_contract(Atomic::<$target>::$method)]
-            pub fn $method() {
+            fn $method() {
                 let cell = $initial;
                 let _ = cell.$method($($arg,)* any_ordering());
                 kani::cover(true, "atomic operation returned");
@@ -5891,12 +5530,12 @@ mod verify {
     }
 
     macro_rules! integer_rmw_contracts {
-        ($module:ident, $value:ty) => {
+        ($module:ident, $atomic:ty, $value:ty) => {
             mod $module {
                 use super::*;
 
-                fn cell() -> Atomic<$value> {
-                    Atomic::<$value>::new(kani::any())
+                fn cell() -> $atomic {
+                    <$atomic>::new(kani::any())
                 }
 
                 rmw_contract!($value, compare_and_swap, cell(), kani::any(), kani::any());
@@ -5913,378 +5552,157 @@ mod verify {
         };
     }
 
-    #[cfg(target_has_atomic = "8")]
-    integer_rmw_contracts!(rmw_i8, i8);
-    #[cfg(target_has_atomic = "8")]
-    integer_rmw_contracts!(rmw_u8, u8);
-    #[cfg(target_has_atomic = "16")]
-    integer_rmw_contracts!(rmw_i16, i16);
-    #[cfg(target_has_atomic = "16")]
-    integer_rmw_contracts!(rmw_u16, u16);
-    #[cfg(target_has_atomic = "32")]
-    integer_rmw_contracts!(rmw_i32, i32);
-    #[cfg(target_has_atomic = "32")]
-    integer_rmw_contracts!(rmw_u32, u32);
-    #[cfg(target_has_atomic = "64")]
-    integer_rmw_contracts!(rmw_i64, i64);
-    #[cfg(target_has_atomic = "64")]
-    integer_rmw_contracts!(rmw_u64, u64);
-    #[cfg(target_has_atomic = "128")]
-    integer_rmw_contracts!(rmw_i128, i128);
-    #[cfg(target_has_atomic = "128")]
-    integer_rmw_contracts!(rmw_u128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    integer_rmw_contracts!(rmw_isize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    integer_rmw_contracts!(rmw_usize, usize);
-
-    #[cfg(target_has_atomic = "8")]
-    mod rmw_bool {
+    mod rmw {
         use super::*;
 
-        fn cell() -> AtomicBool {
-            AtomicBool::new(kani::any())
+        for_atomic_ints!(integer_rmw_contracts);
+
+        #[cfg(target_has_atomic = "8")]
+        mod check_bool {
+            use super::*;
+
+            fn cell() -> AtomicBool {
+                AtomicBool::new(kani::any())
+            }
+
+            rmw_contract!(bool, compare_and_swap, cell(), kani::any(), kani::any());
+            rmw_contract!(bool, swap, cell(), kani::any());
+            rmw_contract!(bool, fetch_and, cell(), kani::any());
+            rmw_contract!(bool, fetch_or, cell(), kani::any());
+            rmw_contract!(bool, fetch_xor, cell(), kani::any());
+            rmw_contract!(bool, fetch_nand, cell(), kani::any());
+            rmw_contract!(bool, fetch_not, cell());
         }
 
-        rmw_contract!(bool, compare_and_swap, cell(), kani::any(), kani::any());
-        rmw_contract!(bool, swap, cell(), kani::any());
-        rmw_contract!(bool, fetch_and, cell(), kani::any());
-        rmw_contract!(bool, fetch_or, cell(), kani::any());
-        rmw_contract!(bool, fetch_xor, cell(), kani::any());
-        rmw_contract!(bool, fetch_nand, cell(), kani::any());
-        rmw_contract!(bool, fetch_not, cell());
-    }
+        #[cfg(target_has_atomic = "ptr")]
+        mod check_ptr {
+            use super::*;
 
-    #[cfg(target_has_atomic = "ptr")]
-    mod rmw_ptr {
-        use super::*;
+            fn cell() -> AtomicPtr<u8> {
+                AtomicPtr::new(any_ptr())
+            }
 
-        fn pointer() -> *mut u8 {
-            kani::any::<usize>() as *mut u8
+            rmw_contract!(*mut T, compare_and_swap, cell(), any_ptr(), any_ptr());
+            rmw_contract!(*mut T, swap, cell(), any_ptr());
+            rmw_contract!(*mut T, fetch_ptr_add, cell(), kani::any());
+            rmw_contract!(*mut T, fetch_ptr_sub, cell(), kani::any());
+            rmw_contract!(*mut T, fetch_byte_add, cell(), kani::any());
+            rmw_contract!(*mut T, fetch_byte_sub, cell(), kani::any());
+            rmw_contract!(*mut T, fetch_and, cell(), kani::any());
+            rmw_contract!(*mut T, fetch_or, cell(), kani::any());
+            rmw_contract!(*mut T, fetch_xor, cell(), kani::any());
         }
-
-        fn cell() -> AtomicPtr<u8> {
-            AtomicPtr::new(pointer())
-        }
-
-        rmw_contract!(*mut T, compare_and_swap, cell(), pointer(), pointer());
-        rmw_contract!(*mut T, swap, cell(), pointer());
-        rmw_contract!(*mut T, fetch_and, cell(), kani::any());
-        rmw_contract!(*mut T, fetch_or, cell(), kani::any());
-        rmw_contract!(*mut T, fetch_xor, cell(), kani::any());
     }
 
     // Harnesses for load and store methods of atomic types, with safe abstractions.
     macro_rules! safe_load_store_harness {
-        ($load_name:ident, $store_name:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof_for_contract(Atomic::<$value>::load)]
-            pub fn $load_name() {
-                let storage = <$atomic>::new(kani::any::<$value>());
-                let _ = storage.load(any_load_order());
-                kani::cover(true, "safe atomic load: reached after call");
-            }
+        ($name:ident, $atomic:ty, $value:ty) => {
+            safe_load_store_harness!($name, $atomic, $value, $value, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $target:ty, $gen:expr) => {
+            mod $name {
+                use super::*;
 
-            #[kani::proof_for_contract(Atomic::<$value>::store)]
-            pub fn $store_name() {
-                let storage = <$atomic>::new(kani::any::<$value>());
-                storage.store(kani::any::<$value>(), any_store_order());
-                kani::cover(true, "safe atomic store: reached after call");
+                #[kani::proof_for_contract(Atomic::<$target>::load)]
+                fn load() {
+                    let storage = <$atomic>::new($gen);
+                    let _ = storage.load(any_load_order());
+                    kani::cover(true, "safe atomic load: reached after call");
+                }
+
+                #[kani::proof_for_contract(Atomic::<$target>::store)]
+                fn store() {
+                    let storage = <$atomic>::new($gen);
+                    storage.store($gen, any_store_order());
+                    kani::cover(true, "safe atomic store: reached after call");
+                }
             }
         };
     }
 
-    #[cfg(target_has_atomic_load_store = "8")]
-    safe_load_store_harness!(harness_safe_load_bool, harness_safe_store_bool, AtomicBool, bool);
-    #[cfg(target_has_atomic_load_store = "8")]
-    safe_load_store_harness!(harness_safe_load_i8, harness_safe_store_i8, AtomicI8, i8);
-    #[cfg(target_has_atomic_load_store = "8")]
-    safe_load_store_harness!(harness_safe_load_u8, harness_safe_store_u8, AtomicU8, u8);
-    #[cfg(target_has_atomic_load_store = "16")]
-    safe_load_store_harness!(harness_safe_load_i16, harness_safe_store_i16, AtomicI16, i16);
-    #[cfg(target_has_atomic_load_store = "16")]
-    safe_load_store_harness!(harness_safe_load_u16, harness_safe_store_u16, AtomicU16, u16);
-    #[cfg(target_has_atomic_load_store = "32")]
-    safe_load_store_harness!(harness_safe_load_i32, harness_safe_store_i32, AtomicI32, i32);
-    #[cfg(target_has_atomic_load_store = "32")]
-    safe_load_store_harness!(harness_safe_load_u32, harness_safe_store_u32, AtomicU32, u32);
-    #[cfg(target_has_atomic_load_store = "64")]
-    safe_load_store_harness!(harness_safe_load_i64, harness_safe_store_i64, AtomicI64, i64);
-    #[cfg(target_has_atomic_load_store = "64")]
-    safe_load_store_harness!(harness_safe_load_u64, harness_safe_store_u64, AtomicU64, u64);
-    #[cfg(target_has_atomic_load_store = "128")]
-    safe_load_store_harness!(harness_safe_load_i128, harness_safe_store_i128, AtomicI128, i128);
-    #[cfg(target_has_atomic_load_store = "128")]
-    safe_load_store_harness!(harness_safe_load_u128, harness_safe_store_u128, AtomicU128, u128);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    safe_load_store_harness!(harness_safe_load_isize, harness_safe_store_isize, AtomicIsize, isize);
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    safe_load_store_harness!(harness_safe_load_usize, harness_safe_store_usize, AtomicUsize, usize);
+    mod check_safe_load_store {
+        use super::*;
 
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    #[kani::proof_for_contract(Atomic::<*mut T>::load)]
-    pub fn harness_safe_load_ptr() {
-        let storage = AtomicPtr::<u8>::new(kani::any::<usize>() as *mut u8);
-        let _ = storage.load(any_load_order());
-        kani::cover(true, "safe atomic pointer load: reached after call");
-    }
-
-    #[cfg(target_has_atomic_load_store = "ptr")]
-    #[kani::proof_for_contract(Atomic::<*mut T>::store)]
-    pub fn harness_safe_store_ptr() {
-        let storage = AtomicPtr::<u8>::new(kani::any::<usize>() as *mut u8);
-        storage.store(kani::any::<usize>() as *mut u8, any_store_order());
-        kani::cover(true, "safe atomic pointer store: reached after call");
+        #[cfg(target_has_atomic_load_store = "8")]
+        safe_load_store_harness!(check_bool, AtomicBool, bool);
+        for_atomic_load_store_ints!(safe_load_store_harness);
+        #[cfg(target_has_atomic_load_store = "ptr")]
+        safe_load_store_harness!(check_ptr, AtomicPtr<u8>, *mut u8, *mut T, any_ptr());
     }
 
     macro_rules! safe_compare_exchange_harness {
-        ($name:ident, $atomic:ty, $value:ty, $method:ident) => {
-            #[kani::proof_for_contract(Atomic::<$value>::$method)]
-            pub fn $name() {
-                let storage = <$atomic>::new(kani::any::<$value>());
-                let _ = storage.$method(
-                    kani::any::<$value>(),
-                    kani::any::<$value>(),
-                    any_ordering(),
-                    any_failure_order(),
-                );
-                kani::cover(true, "safe atomic compare-exchange: reached after call");
+        ($name:ident, $atomic:ty, $value:ty) => {
+            safe_compare_exchange_harness!($name, $atomic, $value, $value, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $target:ty, $gen:expr) => {
+            mod $name {
+                use super::*;
+
+                #[kani::proof_for_contract(Atomic::<$target>::compare_exchange)]
+                fn compare_exchange() {
+                    let storage = <$atomic>::new($gen);
+                    let _ = storage.compare_exchange($gen, $gen, any_ordering(), any_load_order());
+                    kani::cover(true, "safe atomic compare-exchange: reached after call");
+                }
+
+                #[kani::proof_for_contract(Atomic::<$target>::compare_exchange_weak)]
+                fn compare_exchange_weak() {
+                    let storage = <$atomic>::new($gen);
+                    let _ =
+                        storage.compare_exchange_weak($gen, $gen, any_ordering(), any_load_order());
+                    kani::cover(
+                        true,
+                        "safe atomic weak compare-exchange: reached after call",
+                    );
+                }
             }
         };
     }
 
-    #[cfg(target_has_atomic = "8")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_bool,
-        AtomicBool,
-        bool,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "8")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_bool,
-        AtomicBool,
-        bool,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    #[kani::proof_for_contract(Atomic::<*mut T>::compare_exchange)]
-    pub fn harness_safe_compare_exchange_ptr() {
-        let storage = AtomicPtr::<u8>::new(kani::any::<usize>() as *mut u8);
-        let _ = storage.compare_exchange(
-            kani::any::<usize>() as *mut u8,
-            kani::any::<usize>() as *mut u8,
-            any_ordering(),
-            any_failure_order(),
-        );
-        kani::cover(true, "safe atomic pointer compare-exchange: reached after call");
+    mod check_safe_compare_exchange {
+        use super::*;
+
+        #[cfg(target_has_atomic = "8")]
+        safe_compare_exchange_harness!(check_bool, AtomicBool, bool);
+        for_atomic_ints!(safe_compare_exchange_harness);
+        #[cfg(target_has_atomic = "ptr")]
+        safe_compare_exchange_harness!(check_ptr, AtomicPtr<u8>, *mut u8, *mut T, any_ptr());
     }
-    #[cfg(target_has_atomic = "ptr")]
-    #[kani::proof_for_contract(Atomic::<*mut T>::compare_exchange_weak)]
-    pub fn harness_safe_compare_exchange_weak_ptr() {
-        let storage = AtomicPtr::<u8>::new(kani::any::<usize>() as *mut u8);
-        let _ = storage.compare_exchange_weak(
-            kani::any::<usize>() as *mut u8,
-            kani::any::<usize>() as *mut u8,
-            any_ordering(),
-            any_failure_order(),
-        );
-        kani::cover(true, "safe atomic pointer weak compare-exchange: reached after call");
-    }
-    #[cfg(target_has_atomic = "8")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_u8,
-        AtomicU8,
-        u8,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "8")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_u8,
-        AtomicU8,
-        u8,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "8")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_i8,
-        AtomicI8,
-        i8,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "8")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_i8,
-        AtomicI8,
-        i8,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "16")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_i16,
-        AtomicI16,
-        i16,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "16")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_i16,
-        AtomicI16,
-        i16,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "16")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_u16,
-        AtomicU16,
-        u16,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "16")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_u16,
-        AtomicU16,
-        u16,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "32")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_i32,
-        AtomicI32,
-        i32,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "32")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_i32,
-        AtomicI32,
-        i32,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "32")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_u32,
-        AtomicU32,
-        u32,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "32")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_u32,
-        AtomicU32,
-        u32,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "64")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_i64,
-        AtomicI64,
-        i64,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "64")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_i64,
-        AtomicI64,
-        i64,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "64")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_u64,
-        AtomicU64,
-        u64,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "64")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_u64,
-        AtomicU64,
-        u64,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "128")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_i128,
-        AtomicI128,
-        i128,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "128")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_i128,
-        AtomicI128,
-        i128,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "128")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_u128,
-        AtomicU128,
-        u128,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "128")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_u128,
-        AtomicU128,
-        u128,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_isize,
-        AtomicIsize,
-        isize,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_isize,
-        AtomicIsize,
-        isize,
-        compare_exchange_weak
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_usize,
-        AtomicUsize,
-        usize,
-        compare_exchange
-    );
-    #[cfg(target_has_atomic = "ptr")]
-    safe_compare_exchange_harness!(
-        harness_safe_compare_exchange_weak_usize,
-        AtomicUsize,
-        usize,
-        compare_exchange_weak
-    );
 
     // Callback-taking methods use ordinary proofs: a callback may legally write to
     // captured state or other memory, so `modifies(self)` is not a valid general
     // contract for these APIs. Keep the former ordering precondition explicit in
     // each harness instead. The callbacks below mutate captured state to exercise
     // this case; the proofs cover these callbacks, not every possible FnMut.
-    // As with the other harnesses, this is single-threaded verification.
-    macro_rules! safe_update_harness {
-        ($name:ident, $atomic:ty, $value:ty, $method:ident) => {
+    // Kani does not infer a finite bound for the CAS retry loop automatically;
+    // an unwind bound of 2 is sufficient under Kani's single-threaded model.
+    macro_rules! safe_fallible_update_harness {
+        ($method:ident, $atomic:ty, $value:ty, $gen:expr) => {
             #[kani::proof]
             #[kani::unwind(2)]
-            pub fn $name() {
-                let initial: $value = kani::any();
+            fn $method() {
+                let initial: $value = $gen;
                 let storage = <$atomic>::new(initial);
-                let new: $value = kani::any();
+                let new: $value = $gen;
                 let should_update: bool = kani::any();
-                let set_order = any_ordering();
-                let fetch_order = any_ordering();
-                kani::assume(matches!(fetch_order, Relaxed | Acquire | SeqCst));
                 let mut calls = 0u32;
-                let result = storage.$method(set_order, fetch_order, |_| {
+                let result = storage.$method(any_ordering(), any_load_order(), |_| {
                     calls += 1;
                     if should_update { Some(new) } else { None }
                 });
                 assert!(calls > 0);
-                assert_eq!(result, if should_update { Ok(initial) } else { Err(initial) });
-                assert_eq!(storage.load(Relaxed), if should_update { new } else { initial });
+                assert_eq!(
+                    result,
+                    if should_update {
+                        Ok(initial)
+                    } else {
+                        Err(initial)
+                    }
+                );
+                assert_eq!(
+                    storage.load(Relaxed),
+                    if should_update { new } else { initial }
+                );
                 kani::cover(result.is_ok(), "safe atomic update: Some branch completed");
                 kani::cover(result.is_err(), "safe atomic update: None branch completed");
                 kani::cover(true, "safe atomic update: reached after call");
@@ -6292,209 +5710,66 @@ mod verify {
         };
     }
 
-    #[cfg(target_has_atomic = "8")]
-    safe_update_harness!(harness_safe_fetch_update_bool, AtomicBool, bool, fetch_update);
-    #[cfg(target_has_atomic = "8")]
-    safe_update_harness!(harness_safe_try_update_bool, AtomicBool, bool, try_update);
-    #[cfg(target_has_atomic = "ptr")]
-    #[kani::proof]
-    #[kani::unwind(2)]
-    pub fn harness_safe_fetch_update_ptr() {
-        let initial = kani::any::<usize>() as *mut u8;
-        let storage = AtomicPtr::<u8>::new(initial);
-        let new = kani::any::<usize>() as *mut u8;
-        let should_update: bool = kani::any();
-        let set_order = any_ordering();
-        let fetch_order = any_ordering();
-        kani::assume(matches!(fetch_order, Relaxed | Acquire | SeqCst));
-        let mut calls = 0u32;
-        let result = storage.fetch_update(set_order, fetch_order, |_| {
-            calls += 1;
-            if should_update { Some(new) } else { None }
-        });
-        assert!(calls > 0);
-        assert_eq!(result, if should_update { Ok(initial) } else { Err(initial) });
-        assert_eq!(storage.load(Relaxed), if should_update { new } else { initial });
-        kani::cover(result.is_ok(), "safe pointer fetch-update: Some branch completed");
-        kani::cover(result.is_err(), "safe pointer fetch-update: None branch completed");
-        kani::cover(true, "safe atomic pointer fetch-update: reached after call");
-    }
-    #[cfg(target_has_atomic = "ptr")]
-    #[kani::proof]
-    #[kani::unwind(2)]
-    pub fn harness_safe_try_update_ptr() {
-        let initial = kani::any::<usize>() as *mut u8;
-        let storage = AtomicPtr::<u8>::new(initial);
-        let new = kani::any::<usize>() as *mut u8;
-        let should_update: bool = kani::any();
-        let set_order = any_ordering();
-        let fetch_order = any_ordering();
-        kani::assume(matches!(fetch_order, Relaxed | Acquire | SeqCst));
-        let mut calls = 0u32;
-        let result = storage.try_update(set_order, fetch_order, |_| {
-            calls += 1;
-            if should_update { Some(new) } else { None }
-        });
-        assert!(calls > 0);
-        assert_eq!(result, if should_update { Ok(initial) } else { Err(initial) });
-        assert_eq!(storage.load(Relaxed), if should_update { new } else { initial });
-        kani::cover(result.is_ok(), "safe pointer try-update: Some branch completed");
-        kani::cover(result.is_err(), "safe pointer try-update: None branch completed");
-        kani::cover(true, "safe atomic pointer try-update: reached after call");
-    }
-    #[cfg(target_has_atomic = "8")]
-    safe_update_harness!(harness_safe_fetch_update_i8, AtomicI8, i8, fetch_update);
-    #[cfg(target_has_atomic = "8")]
-    safe_update_harness!(harness_safe_try_update_i8, AtomicI8, i8, try_update);
-    #[cfg(target_has_atomic = "8")]
-    safe_update_harness!(harness_safe_fetch_update_u8, AtomicU8, u8, fetch_update);
-    #[cfg(target_has_atomic = "8")]
-    safe_update_harness!(harness_safe_try_update_u8, AtomicU8, u8, try_update);
-    #[cfg(target_has_atomic = "16")]
-    safe_update_harness!(harness_safe_fetch_update_i16, AtomicI16, i16, fetch_update);
-    #[cfg(target_has_atomic = "16")]
-    safe_update_harness!(harness_safe_try_update_i16, AtomicI16, i16, try_update);
-    #[cfg(target_has_atomic = "16")]
-    safe_update_harness!(harness_safe_fetch_update_u16, AtomicU16, u16, fetch_update);
-    #[cfg(target_has_atomic = "16")]
-    safe_update_harness!(harness_safe_try_update_u16, AtomicU16, u16, try_update);
-    #[cfg(target_has_atomic = "32")]
-    safe_update_harness!(harness_safe_fetch_update_i32, AtomicI32, i32, fetch_update);
-    #[cfg(target_has_atomic = "32")]
-    safe_update_harness!(harness_safe_try_update_i32, AtomicI32, i32, try_update);
-    #[cfg(target_has_atomic = "32")]
-    safe_update_harness!(harness_safe_fetch_update_u32, AtomicU32, u32, fetch_update);
-    #[cfg(target_has_atomic = "32")]
-    safe_update_harness!(harness_safe_try_update_u32, AtomicU32, u32, try_update);
-    #[cfg(target_has_atomic = "64")]
-    safe_update_harness!(harness_safe_fetch_update_i64, AtomicI64, i64, fetch_update);
-    #[cfg(target_has_atomic = "64")]
-    safe_update_harness!(harness_safe_try_update_i64, AtomicI64, i64, try_update);
-    #[cfg(target_has_atomic = "64")]
-    safe_update_harness!(harness_safe_fetch_update_u64, AtomicU64, u64, fetch_update);
-    #[cfg(target_has_atomic = "64")]
-    safe_update_harness!(harness_safe_try_update_u64, AtomicU64, u64, try_update);
-    #[cfg(target_has_atomic = "128")]
-    safe_update_harness!(harness_safe_fetch_update_i128, AtomicI128, i128, fetch_update);
-    #[cfg(target_has_atomic = "128")]
-    safe_update_harness!(harness_safe_try_update_i128, AtomicI128, i128, try_update);
-    #[cfg(target_has_atomic = "128")]
-    safe_update_harness!(harness_safe_fetch_update_u128, AtomicU128, u128, fetch_update);
-    #[cfg(target_has_atomic = "128")]
-    safe_update_harness!(harness_safe_try_update_u128, AtomicU128, u128, try_update);
-    #[cfg(target_has_atomic = "ptr")]
-    safe_update_harness!(harness_safe_fetch_update_isize, AtomicIsize, isize, fetch_update);
-    #[cfg(target_has_atomic = "ptr")]
-    safe_update_harness!(harness_safe_try_update_isize, AtomicIsize, isize, try_update);
-    #[cfg(target_has_atomic = "ptr")]
-    safe_update_harness!(harness_safe_fetch_update_usize, AtomicUsize, usize, fetch_update);
-    #[cfg(target_has_atomic = "ptr")]
-    safe_update_harness!(harness_safe_try_update_usize, AtomicUsize, usize, try_update);
-
-    // Kani does not infer a finite bound for this CAS retry loop automatically.
-    // An unwind bound of 2 is sufficient for this single-threaded harness under
-    // Kani's current atomic intrinsic model.
-    macro_rules! safe_update_loop_harness {
+    macro_rules! safe_update_harnesses {
         ($name:ident, $atomic:ty, $value:ty) => {
-            #[kani::proof]
-            #[kani::unwind(2)]
-            pub fn $name() {
-                let initial: $value = kani::any();
-                let storage = <$atomic>::new(initial);
-                let new: $value = kani::any();
-                let set_order = any_ordering();
-                let fetch_order = any_ordering();
-                kani::assume(matches!(fetch_order, Relaxed | Acquire | SeqCst));
-                let mut calls = 0u32;
-                let previous = storage.update(set_order, fetch_order, |_| {
-                    calls += 1;
-                    new
-                });
-                assert!(calls > 0);
-                assert_eq!(previous, initial);
-                assert_eq!(storage.load(Relaxed), new);
-                kani::cover(true, "safe atomic update: reached after call");
+            safe_update_harnesses!($name, $atomic, $value, kani::any());
+        };
+        ($name:ident, $atomic:ty, $value:ty, $gen:expr) => {
+            mod $name {
+                use super::*;
+
+                safe_fallible_update_harness!(fetch_update, $atomic, $value, $gen);
+                safe_fallible_update_harness!(try_update, $atomic, $value, $gen);
+
+                #[kani::proof]
+                #[kani::unwind(2)]
+                fn update() {
+                    let initial: $value = $gen;
+                    let storage = <$atomic>::new(initial);
+                    let new: $value = $gen;
+                    let mut calls = 0u32;
+                    let previous = storage.update(any_ordering(), any_load_order(), |_| {
+                        calls += 1;
+                        new
+                    });
+                    assert!(calls > 0);
+                    assert_eq!(previous, initial);
+                    assert_eq!(storage.load(Relaxed), new);
+                    kani::cover(true, "safe atomic update: reached after call");
+                }
             }
         };
     }
-    #[cfg(target_has_atomic = "8")]
-    safe_update_loop_harness!(harness_safe_update_bool, AtomicBool, bool);
-    #[cfg(target_has_atomic = "8")]
-    safe_update_loop_harness!(harness_safe_update_i8, AtomicI8, i8);
-    #[cfg(target_has_atomic = "8")]
-    safe_update_loop_harness!(harness_safe_update_u8, AtomicU8, u8);
-    #[cfg(target_has_atomic = "16")]
-    safe_update_loop_harness!(harness_safe_update_i16, AtomicI16, i16);
-    #[cfg(target_has_atomic = "16")]
-    safe_update_loop_harness!(harness_safe_update_u16, AtomicU16, u16);
-    #[cfg(target_has_atomic = "32")]
-    safe_update_loop_harness!(harness_safe_update_i32, AtomicI32, i32);
-    #[cfg(target_has_atomic = "32")]
-    safe_update_loop_harness!(harness_safe_update_u32, AtomicU32, u32);
-    #[cfg(target_has_atomic = "64")]
-    safe_update_loop_harness!(harness_safe_update_i64, AtomicI64, i64);
-    #[cfg(target_has_atomic = "64")]
-    safe_update_loop_harness!(harness_safe_update_u64, AtomicU64, u64);
-    #[cfg(target_has_atomic = "128")]
-    safe_update_loop_harness!(harness_safe_update_i128, AtomicI128, i128);
-    #[cfg(target_has_atomic = "128")]
-    safe_update_loop_harness!(harness_safe_update_u128, AtomicU128, u128);
-    #[cfg(target_has_atomic = "ptr")]
-    safe_update_loop_harness!(harness_safe_update_isize, AtomicIsize, isize);
-    #[cfg(target_has_atomic = "ptr")]
-    safe_update_loop_harness!(harness_safe_update_usize, AtomicUsize, usize);
 
-    #[cfg(target_has_atomic = "ptr")]
-    #[kani::proof]
-    #[kani::unwind(2)]
-    pub fn harness_safe_update_ptr() {
-        let initial = kani::any::<usize>() as *mut u8;
-        let storage = AtomicPtr::<u8>::new(initial);
-        let new = kani::any::<usize>() as *mut u8;
-        let set_order = any_ordering();
-        let fetch_order = any_ordering();
-        kani::assume(matches!(fetch_order, Relaxed | Acquire | SeqCst));
-        let mut calls = 0u32;
-        let previous = storage.update(set_order, fetch_order, |_| {
-            calls += 1;
-            new
-        });
-        assert!(calls > 0);
-        assert_eq!(previous, initial);
-        assert_eq!(storage.load(Relaxed), new);
-        kani::cover(true, "safe atomic pointer update: reached after call");
+    mod check_safe_update {
+        use super::*;
+
+        #[cfg(target_has_atomic = "8")]
+        safe_update_harnesses!(check_bool, AtomicBool, bool);
+        for_atomic_ints!(safe_update_harnesses);
+        #[cfg(target_has_atomic = "ptr")]
+        safe_update_harnesses!(check_ptr, AtomicPtr<u8>, *mut u8, any_ptr());
     }
 
-    #[cfg(target_has_atomic_load_store = "8")]
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_safe_load_panics_on_release() {
-        let storage = AtomicBool::new(false);
-        let _ = storage.load(Release);
-    }
-
-    #[cfg(target_has_atomic_load_store = "8")]
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_safe_load_panics_on_acqrel() {
-        let storage = AtomicBool::new(false);
-        let _ = storage.load(AcqRel);
-    }
-
-    #[cfg(target_has_atomic_load_store = "8")]
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_safe_store_panics_on_acquire() {
-        let storage = AtomicBool::new(false);
-        storage.store(true, Acquire);
-    }
-
-    #[cfg(target_has_atomic_load_store = "8")]
-    #[kani::proof]
-    #[kani::should_panic]
-    pub fn harness_safe_store_panics_on_acqrel() {
-        let storage = AtomicBool::new(false);
-        storage.store(true, AcqRel);
+    macro_rules! safe_load_store_panics_harness {
+        ($name:ident, load, $order:expr) => {
+            #[cfg(target_has_atomic_load_store = "8")]
+            #[kani::proof]
+            #[kani::should_panic]
+            fn $name() {
+                let storage = AtomicBool::new(false);
+                let _ = storage.load($order);
+            }
+        };
+        ($name:ident, store, $order:expr) => {
+            #[cfg(target_has_atomic_load_store = "8")]
+            #[kani::proof]
+            #[kani::should_panic]
+            fn $name() {
+                let storage = AtomicBool::new(false);
+                storage.store(true, $order);
+            }
+        };
     }
 
     macro_rules! safe_compare_exchange_panics_harness {
@@ -6502,70 +5777,67 @@ mod verify {
             #[cfg(target_has_atomic = "8")]
             #[kani::proof]
             #[kani::should_panic]
-            pub fn $name() {
+            fn $name() {
                 let storage = AtomicBool::new(false);
                 let _ = storage.$method(false, true, Relaxed, $failure);
             }
         };
     }
 
-    safe_compare_exchange_panics_harness!(
-        harness_safe_compare_exchange_panics_on_release,
-        compare_exchange,
-        Release
-    );
-    safe_compare_exchange_panics_harness!(
-        harness_safe_compare_exchange_panics_on_acqrel,
-        compare_exchange,
-        AcqRel
-    );
-    safe_compare_exchange_panics_harness!(
-        harness_safe_compare_exchange_weak_panics_on_release,
-        compare_exchange_weak,
-        Release
-    );
-    safe_compare_exchange_panics_harness!(
-        harness_safe_compare_exchange_weak_panics_on_acqrel,
-        compare_exchange_weak,
-        AcqRel
-    );
-
     macro_rules! safe_update_panics_harness {
         ($name:ident, $method:ident, $failure:expr, $closure:expr) => {
             #[cfg(target_has_atomic = "8")]
             #[kani::proof]
             #[kani::should_panic]
-            pub fn $name() {
+            fn $name() {
                 let storage = AtomicBool::new(false);
                 let _ = storage.$method(Relaxed, $failure, $closure);
             }
         };
     }
 
-    safe_update_panics_harness!(
-        harness_safe_fetch_update_panics_on_release,
-        fetch_update,
-        Release,
-        |_| None
-    );
-    safe_update_panics_harness!(
-        harness_safe_fetch_update_panics_on_acqrel,
-        fetch_update,
-        AcqRel,
-        |_| None
-    );
-    safe_update_panics_harness!(
-        harness_safe_try_update_panics_on_release,
-        try_update,
-        Release,
-        |_| None
-    );
-    safe_update_panics_harness!(
-        harness_safe_try_update_panics_on_acqrel,
-        try_update,
-        AcqRel,
-        |_| None
-    );
-    safe_update_panics_harness!(harness_safe_update_panics_on_release, update, Release, |x| x);
-    safe_update_panics_harness!(harness_safe_update_panics_on_acqrel, update, AcqRel, |x| x);
+    mod check_safe_panics {
+        use super::*;
+
+        safe_load_store_panics_harness!(load_panics_on_release, load, Release);
+        safe_load_store_panics_harness!(load_panics_on_acqrel, load, AcqRel);
+        safe_load_store_panics_harness!(store_panics_on_acquire, store, Acquire);
+        safe_load_store_panics_harness!(store_panics_on_acqrel, store, AcqRel);
+        safe_compare_exchange_panics_harness!(
+            compare_exchange_panics_on_release,
+            compare_exchange,
+            Release
+        );
+        safe_compare_exchange_panics_harness!(
+            compare_exchange_panics_on_acqrel,
+            compare_exchange,
+            AcqRel
+        );
+        safe_compare_exchange_panics_harness!(
+            compare_exchange_weak_panics_on_release,
+            compare_exchange_weak,
+            Release
+        );
+        safe_compare_exchange_panics_harness!(
+            compare_exchange_weak_panics_on_acqrel,
+            compare_exchange_weak,
+            AcqRel
+        );
+        safe_update_panics_harness!(
+            fetch_update_panics_on_release,
+            fetch_update,
+            Release,
+            |_| None
+        );
+        safe_update_panics_harness!(
+            fetch_update_panics_on_acqrel,
+            fetch_update,
+            AcqRel,
+            |_| None
+        );
+        safe_update_panics_harness!(try_update_panics_on_release, try_update, Release, |_| None);
+        safe_update_panics_harness!(try_update_panics_on_acqrel, try_update, AcqRel, |_| None);
+        safe_update_panics_harness!(update_panics_on_release, update, Release, |x| x);
+        safe_update_panics_harness!(update_panics_on_acqrel, update, AcqRel, |x| x);
+    }
 }

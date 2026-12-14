@@ -16,7 +16,7 @@ index 515b68d..641c7b8 100644
          // #[repr(transparent)].
          self as *const UnsafeCell<T> as *const T as *mut T
 diff --git a/intrinsics/mod.rs b/intrinsics/mod.rs
-index 710c733..13d48c8 100644
+index 4a67f99..a553369 100644
 --- a/intrinsics/mod.rs
 +++ b/intrinsics/mod.rs
 @@ -160,7 +160,21 @@ pub const unsafe fn atomic_cxchg<
@@ -161,7 +161,7 @@ index 7660587..ae7c51b 100644
      }
  
 diff --git a/sync/atomic.rs b/sync/atomic.rs
-index ed37510..fd6a6d1 100644
+index dae9780..102772b 100644
 --- a/sync/atomic.rs
 +++ b/sync/atomic.rs
 @@ -255,6 +255,254 @@ use crate::mem::transmute;
@@ -529,7 +529,7 @@ index ed37510..fd6a6d1 100644
  #[stable(feature = "rust1", since = "1.0.0")]
 @@ -612,8 +961,24 @@ impl AtomicBool {
      #[ensures(|result: &&AtomicBool| {
-         core::ptr::eq(*result, ptr.cast::<AtomicBool>())
+         crate::ptr::eq(*result, ptr.cast::<AtomicBool>())
      })]
 -    pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool {
 +    pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool
@@ -584,7 +584,7 @@ index ed37510..fd6a6d1 100644
  
 @@ -1670,8 +2046,24 @@ impl<T> AtomicPtr<T> {
      #[ensures(|result: &&AtomicPtr<T>| {
-         core::ptr::eq(*result, ptr.cast::<AtomicPtr<T>>())
+         crate::ptr::eq(*result, ptr.cast::<AtomicPtr<T>>())
      })]
 -    pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T> {
 +    pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T>
@@ -624,7 +624,7 @@ index ed37510..fd6a6d1 100644
          // SAFETY: data races are prevented by atomic intrinsics.
          unsafe {
              atomic_load::<_, /* VOLATILE */ false>(self.as_ptr(), order)
-@@ -2792,7 +3191,11 @@ impl<T> AtomicPtr<T> {
+@@ -2796,7 +3195,11 @@ impl<T> AtomicPtr<T> {
      #[stable(feature = "atomic_as_ptr", since = "1.70.0")]
      #[rustc_const_stable(feature = "atomic_as_ptr", since = "1.70.0")]
      #[lint::never_returns_null_ptr]
@@ -637,9 +637,9 @@ index ed37510..fd6a6d1 100644
          self.v.get().cast()
      }
  }
-@@ -2997,8 +3400,17 @@ macro_rules! atomic_int {
+@@ -2994,8 +3397,17 @@ macro_rules! atomic_int {
              #[ensures(|result: &&$atomic_type| {
-                 ub_checks::can_write((*result).as_ptr())
+                 crate::ptr::eq(*result, ptr.cast::<$atomic_type>())
              })]
 -            pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type {
 +            pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type
@@ -656,7 +656,7 @@ index ed37510..fd6a6d1 100644
                  unsafe { &*ptr.cast() }
              }
  
-@@ -3196,7 +3608,15 @@ macro_rules! atomic_int {
+@@ -3193,7 +3605,15 @@ macro_rules! atomic_int {
              #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
              #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
              #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
@@ -673,7 +673,7 @@ index ed37510..fd6a6d1 100644
                  // SAFETY: data races are prevented by atomic intrinsics.
                  unsafe { atomic_load::<_, /* VOLATILE */ false>(self.as_ptr(), order) }
              }
-@@ -4084,7 +4504,11 @@ macro_rules! atomic_int {
+@@ -4081,7 +4501,11 @@ macro_rules! atomic_int {
              #[stable(feature = "atomic_as_ptr", since = "1.70.0")]
              #[rustc_const_stable(feature = "atomic_as_ptr", since = "1.70.0")]
              #[lint::never_returns_null_ptr]
@@ -686,9 +686,9 @@ index ed37510..fd6a6d1 100644
                  self.v.get().cast()
              }
          }
-@@ -4375,8 +4799,19 @@ const fn strongest_failure_ordering(order: Ordering) -> Ordering {
+@@ -4372,8 +4796,19 @@ const fn strongest_failure_ordering(order: Ordering) -> Ordering {
  #[requires(order == Relaxed || order == Release || order == SeqCst)]
- #[ensures(|_| ub_checks::can_dereference(dst as *const T))]
+ #[ensures(|_| ub_checks::can_dereference(dst.cast_const()))]
  #[ensures(|_| ub_checks::can_write(dst))]
 -const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering) {
 +const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering) /*@
@@ -707,7 +707,7 @@ index ed37510..fd6a6d1 100644
      unsafe {
          match order {
              Relaxed => intrinsics::atomic_store::<T, { AO::Relaxed }, VOLATILE>(dst, val),
-@@ -4396,8 +4831,20 @@ const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T,
+@@ -4393,8 +4828,20 @@ const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T,
  #[requires(ub_checks::can_dereference(dst))]
  #[requires(order == Relaxed || order == Acquire || order == SeqCst)]
  #[ensures(|_| ub_checks::can_dereference(dst))]
@@ -729,7 +729,7 @@ index ed37510..fd6a6d1 100644
      unsafe {
          match order {
              Relaxed => intrinsics::atomic_load::<T, { AO::Relaxed }, VOLATILE>(dst),
-@@ -4500,8 +4947,14 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
+@@ -4497,8 +4944,14 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
      new: T,
      success: Ordering,
      failure: Ordering,
@@ -745,7 +745,7 @@ index ed37510..fd6a6d1 100644
      let (val, ok) = unsafe {
          match (success, failure) {
              (Relaxed, Relaxed) => {
-@@ -4553,6 +5006,22 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
+@@ -4550,6 +5003,22 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
              (_, Release) => panic!("there is no such thing as a release failure ordering"),
          }
      };
@@ -768,7 +768,7 @@ index ed37510..fd6a6d1 100644
      if ok { Ok(val) } else { Err(val) }
  }
  
-@@ -4573,8 +5042,14 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
+@@ -4570,8 +5039,14 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
      new: T,
      success: Ordering,
      failure: Ordering,
@@ -784,7 +784,7 @@ index ed37510..fd6a6d1 100644
      let (val, ok) = unsafe {
          match (success, failure) {
              (Relaxed, Relaxed) => {
-@@ -4626,6 +5101,22 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
+@@ -4623,6 +5098,22 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
              (_, Release) => panic!("there is no such thing as a release failure ordering"),
          }
      };

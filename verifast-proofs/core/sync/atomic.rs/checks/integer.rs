@@ -1,4 +1,4 @@
-// === file: integer-storage.gh ===
+// === file: integer-prepare.gh ===
 /*@
 pred_ctor ordinary<T>(p: *T)(;) = *p |-> ?v;
 
@@ -37,7 +37,9 @@ lem prepare_unsigned<T>(p: *T, k: lifetime_t)
     }
     full_borrow_into_frac(k, sync::atomic::unsigned_content::<T>(p));
 }
-
+@*/
+// === file: integer-storage.gh ===
+/*@
 lem halfword_excludes_byte(wide: *u16, index: usize)
     req *wide |-> ?v &*& 0 <= index &*& index < 2 &*& [?g]points_to_::<u8>((wide as *u8) + index, ?a) &*& 0 < g;
     ens false;

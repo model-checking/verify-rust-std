@@ -5100,15 +5100,20 @@ mod verify {
     // wrappers cover non-volatile accesses only; volatile accesses have separate
     // safety requirements.
 
+    fn any_atomic_ptr<T>() -> *mut T {
+        crate::ptr::without_provenance_mut(kani::any())
+    }
+
     #[allow(dead_code)]
-    #[kani::modifies(dst)]
+    #[cfg_attr(kani, kani::modifies(dst))]
     #[requires(
         ORD == AtomicOrdering::Relaxed
             || ORD == AtomicOrdering::Release
             || ORD == AtomicOrdering::SeqCst
     )]
-    #[requires(crate::ub_checks::can_write(dst))]
+    #[requires(ub_checks::can_write(dst))]
     unsafe fn atomic_store_wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) {
+        // SAFETY: guaranteed by the preconditions.
         unsafe { atomic_store::<T, ORD, false>(dst, val) }
     }
 
@@ -5119,30 +5124,43 @@ mod verify {
             || ORD == AtomicOrdering::SeqCst
     )]
     #[requires((ORD == AtomicOrdering::Relaxed && crate::sync::atomic::small_read_only_atomic_load::<T>())
-        || crate::ub_checks::can_write(src as *mut T))]
-    #[requires(crate::ub_checks::can_dereference(src))]
+        || ub_checks::can_write(src.cast_mut()))]
+    #[requires(ub_checks::can_dereference(src))]
     unsafe fn atomic_load_wrapper<T: Copy, const ORD: AtomicOrdering>(src: *const T) -> T {
+        // SAFETY: guaranteed by the preconditions.
         unsafe { atomic_load::<T, ORD, false>(src) }
     }
 
-    #[allow(dead_code)]
-    #[kani::modifies(dst)]
-    #[requires(crate::ub_checks::can_dereference(dst as *const T))]
-    #[requires(crate::ub_checks::can_write(dst))]
-    unsafe fn atomic_xchg_wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) -> T {
-        unsafe { atomic_xchg::<T, ORD>(dst, val) }
+    macro_rules! define_atomic_unary_rmw_wrapper {
+        ($wrapper:ident, $intrinsic:ident) => {
+            #[allow(dead_code)]
+            #[cfg_attr(kani, kani::modifies(dst))]
+            #[requires(ub_checks::can_dereference(dst.cast_const()))]
+            #[requires(ub_checks::can_write(dst))]
+            unsafe fn $wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) -> T {
+                // SAFETY: guaranteed by the preconditions.
+                unsafe { $intrinsic::<T, ORD>(dst, val) }
+            }
+        };
     }
+
+    define_atomic_unary_rmw_wrapper!(atomic_xchg_wrapper, atomic_xchg);
+    define_atomic_unary_rmw_wrapper!(atomic_max_wrapper, atomic_max);
+    define_atomic_unary_rmw_wrapper!(atomic_min_wrapper, atomic_min);
+    define_atomic_unary_rmw_wrapper!(atomic_umax_wrapper, atomic_umax);
+    define_atomic_unary_rmw_wrapper!(atomic_umin_wrapper, atomic_umin);
 
     macro_rules! define_atomic_binary_rmw_wrapper {
         ($wrapper:ident, $intrinsic:ident) => {
             #[allow(dead_code)]
-            #[kani::modifies(dst)]
-            #[requires(crate::ub_checks::can_dereference(dst as *const T))]
-            #[requires(crate::ub_checks::can_write(dst))]
+            #[cfg_attr(kani, kani::modifies(dst))]
+            #[requires(ub_checks::can_dereference(dst.cast_const()))]
+            #[requires(ub_checks::can_write(dst))]
             unsafe fn $wrapper<T: Copy, U: Copy, const ORD: AtomicOrdering>(
                 dst: *mut T,
                 val: U,
             ) -> T {
+                // SAFETY: guaranteed by the preconditions.
                 unsafe { $intrinsic::<T, U, ORD>(dst, val) }
             }
         };
@@ -5155,67 +5173,37 @@ mod verify {
     define_atomic_binary_rmw_wrapper!(atomic_or_wrapper, atomic_or);
     define_atomic_binary_rmw_wrapper!(atomic_xor_wrapper, atomic_xor);
 
-    macro_rules! define_atomic_extremum_wrapper {
+    macro_rules! define_atomic_cxchg_wrapper {
         ($wrapper:ident, $intrinsic:ident) => {
             #[allow(dead_code)]
-            #[kani::modifies(dst)]
-            #[requires(crate::ub_checks::can_dereference(dst as *const T))]
-            #[requires(crate::ub_checks::can_write(dst))]
-            unsafe fn $wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) -> T {
-                unsafe { $intrinsic::<T, ORD>(dst, val) }
+            #[cfg_attr(kani, kani::modifies(dst))]
+            #[requires(
+                ORD_FAIL == AtomicOrdering::Relaxed
+                    || ORD_FAIL == AtomicOrdering::Acquire
+                    || ORD_FAIL == AtomicOrdering::SeqCst
+            )]
+            #[requires(ub_checks::can_dereference(dst.cast_const()))]
+            #[requires(ub_checks::can_write(dst))]
+            unsafe fn $wrapper<
+                T: Copy,
+                const ORD_SUCC: AtomicOrdering,
+                const ORD_FAIL: AtomicOrdering,
+            >(
+                dst: *mut T,
+                old: T,
+                new: T,
+            ) -> (T, bool) {
+                // SAFETY: guaranteed by the preconditions.
+                unsafe { $intrinsic::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
             }
         };
     }
 
-    define_atomic_extremum_wrapper!(atomic_max_wrapper, atomic_max);
-    define_atomic_extremum_wrapper!(atomic_min_wrapper, atomic_min);
-    define_atomic_extremum_wrapper!(atomic_umax_wrapper, atomic_umax);
-    define_atomic_extremum_wrapper!(atomic_umin_wrapper, atomic_umin);
-
-    #[allow(dead_code)]
-    #[kani::modifies(dst)]
-    #[requires(
-        ORD_FAIL == AtomicOrdering::Relaxed
-            || ORD_FAIL == AtomicOrdering::Acquire
-            || ORD_FAIL == AtomicOrdering::SeqCst
-    )]
-    #[requires(crate::ub_checks::can_dereference(dst as *const T))]
-    #[requires(crate::ub_checks::can_write(dst))]
-    unsafe fn atomic_cxchg_wrapper<
-        T: Copy,
-        const ORD_SUCC: AtomicOrdering,
-        const ORD_FAIL: AtomicOrdering,
-    >(
-        dst: *mut T,
-        old: T,
-        new: T,
-    ) -> (T, bool) {
-        unsafe { atomic_cxchg::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
-    }
-
-    #[allow(dead_code)]
-    #[kani::modifies(dst)]
-    #[requires(
-        ORD_FAIL == AtomicOrdering::Relaxed
-            || ORD_FAIL == AtomicOrdering::Acquire
-            || ORD_FAIL == AtomicOrdering::SeqCst
-    )]
-    #[requires(crate::ub_checks::can_dereference(dst as *const T))]
-    #[requires(crate::ub_checks::can_write(dst))]
-    unsafe fn atomic_cxchgweak_wrapper<
-        T: Copy,
-        const ORD_SUCC: AtomicOrdering,
-        const ORD_FAIL: AtomicOrdering,
-    >(
-        dst: *mut T,
-        old: T,
-        new: T,
-    ) -> (T, bool) {
-        unsafe { atomic_cxchgweak::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
-    }
+    define_atomic_cxchg_wrapper!(atomic_cxchg_wrapper, atomic_cxchg);
+    define_atomic_cxchg_wrapper!(atomic_cxchgweak_wrapper, atomic_cxchgweak);
 
     // Every ordering-specific harness below expands to every legal integer
-    // width and to the pointer form.  Storage is a local object, so the raw
+    // width and to the pointer form. Storage is a local object, so the raw
     // pointer passed to the intrinsic has concrete provenance without a
     // separate wrapper type. Pointer *values* remain arbitrary addresses.
     macro_rules! atomic_integer_load_store_types {
@@ -5268,7 +5256,8 @@ mod verify {
         ($ty:ty, $ord:path) => {{
             let mut dst: $ty = kani::any();
             let val: $ty = kani::any();
-            unsafe { atomic_store_wrapper::<$ty, { $ord }>(&mut dst, val) };
+            // SAFETY: local initialized stack slot; ordering is valid for store.
+            unsafe { atomic_store_wrapper::<$ty, { $ord }>(&raw mut dst, val) };
         }};
     }
     macro_rules! atomic_store_harness {
@@ -5278,23 +5267,29 @@ mod verify {
                 atomic_integer_load_store_types!(atomic_store_call, $ord);
                 #[cfg(target_has_atomic_load_store = "ptr")]
                 {
-                    let mut dst: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let val: *mut u8 = kani::any::<usize>() as *mut u8;
-                    unsafe { atomic_store_wrapper::<*mut u8, { $ord }>(&mut dst, val) };
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let val: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; ordering is valid for store.
+                    unsafe { atomic_store_wrapper::<*mut u8, { $ord }>(&raw mut dst, val) };
                 }
                 kani::cover(true, "atomic intrinsic store: reached after call");
             }
         };
     }
-    atomic_store_harness!(harness_intrinsic_atomic_store_relaxed, AtomicOrdering::Relaxed);
-    atomic_store_harness!(harness_intrinsic_atomic_store_release, AtomicOrdering::Release);
-    atomic_store_harness!(harness_intrinsic_atomic_store_seqcst, AtomicOrdering::SeqCst);
+    mod check_atomic_store {
+        use super::*;
+
+        atomic_store_harness!(relaxed, AtomicOrdering::Relaxed);
+        atomic_store_harness!(release, AtomicOrdering::Release);
+        atomic_store_harness!(seqcst, AtomicOrdering::SeqCst);
+    }
 
     // Load: the same complete T matrix as store.
     macro_rules! atomic_load_call {
         ($ty:ty, $ord:path) => {{
             let src: $ty = kani::any();
-            let _ = unsafe { atomic_load_wrapper::<$ty, { $ord }>(&src) };
+            // SAFETY: local initialized stack slot; ordering is valid for load.
+            let _ = unsafe { atomic_load_wrapper::<$ty, { $ord }>(&raw const src) };
         }};
     }
     macro_rules! atomic_load_harness {
@@ -5304,23 +5299,29 @@ mod verify {
                 atomic_integer_load_store_types!(atomic_load_call, $ord);
                 #[cfg(target_has_atomic_load_store = "ptr")]
                 {
-                    let src: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let _ = unsafe { atomic_load_wrapper::<*mut u8, { $ord }>(&src) };
+                    let src: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; ordering is valid for load.
+                    let _ = unsafe { atomic_load_wrapper::<*mut u8, { $ord }>(&raw const src) };
                 }
                 kani::cover(true, "atomic intrinsic load: reached after call");
             }
         };
     }
-    atomic_load_harness!(harness_intrinsic_atomic_load_relaxed, AtomicOrdering::Relaxed);
-    atomic_load_harness!(harness_intrinsic_atomic_load_acquire, AtomicOrdering::Acquire);
-    atomic_load_harness!(harness_intrinsic_atomic_load_seqcst, AtomicOrdering::SeqCst);
+    mod check_atomic_load {
+        use super::*;
 
-    // Unary RMW operations (swap, xchg): integer and pointer T.
+        atomic_load_harness!(relaxed, AtomicOrdering::Relaxed);
+        atomic_load_harness!(acquire, AtomicOrdering::Acquire);
+        atomic_load_harness!(seqcst, AtomicOrdering::SeqCst);
+    }
+
+    // Unary RMW operations (xchg and extrema): shared call helper.
     macro_rules! atomic_rmw_call {
         ($ty:ty, $wrapper:ident, $ord:path) => {{
             let mut dst: $ty = kani::any();
             let val: $ty = kani::any();
-            let _ = unsafe { $wrapper::<$ty, { $ord }>(&mut dst, val) };
+            // SAFETY: local initialized stack slot; all orderings are valid for RMW.
+            let _ = unsafe { $wrapper::<$ty, { $ord }>(&raw mut dst, val) };
         }};
     }
     macro_rules! atomic_rmw_harness {
@@ -5330,38 +5331,37 @@ mod verify {
                 atomic_integer_types!(atomic_rmw_call, $wrapper, $ord);
                 #[cfg(target_has_atomic = "ptr")]
                 {
-                    let mut dst: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let val: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let _ = unsafe { $wrapper::<*mut u8, { $ord }>(&mut dst, val) };
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let val: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; all orderings are valid for RMW.
+                    let _ = unsafe { $wrapper::<*mut u8, { $ord }>(&raw mut dst, val) };
                 }
                 kani::cover(true, "atomic intrinsic exchange: reached after call");
             }
         };
     }
     macro_rules! atomic_rmw_orders {
-        ($wrapper:ident, $relaxed:ident, $acquire:ident, $release:ident, $acqrel:ident, $seqcst:ident) => {
-            atomic_rmw_harness!($relaxed, $wrapper, AtomicOrdering::Relaxed);
-            atomic_rmw_harness!($acquire, $wrapper, AtomicOrdering::Acquire);
-            atomic_rmw_harness!($release, $wrapper, AtomicOrdering::Release);
-            atomic_rmw_harness!($acqrel, $wrapper, AtomicOrdering::AcqRel);
-            atomic_rmw_harness!($seqcst, $wrapper, AtomicOrdering::SeqCst);
+        ($mod_name:ident, $wrapper:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_rmw_harness!(relaxed, $wrapper, AtomicOrdering::Relaxed);
+                atomic_rmw_harness!(acquire, $wrapper, AtomicOrdering::Acquire);
+                atomic_rmw_harness!(release, $wrapper, AtomicOrdering::Release);
+                atomic_rmw_harness!(acqrel, $wrapper, AtomicOrdering::AcqRel);
+                atomic_rmw_harness!(seqcst, $wrapper, AtomicOrdering::SeqCst);
+            }
         };
     }
-    atomic_rmw_orders!(
-        atomic_xchg_wrapper,
-        harness_intrinsic_atomic_xchg_relaxed,
-        harness_intrinsic_atomic_xchg_acquire,
-        harness_intrinsic_atomic_xchg_release,
-        harness_intrinsic_atomic_xchg_acqrel,
-        harness_intrinsic_atomic_xchg_seqcst
-    );
+    atomic_rmw_orders!(check_atomic_xchg, atomic_xchg_wrapper);
 
     // Binary RMW operations: U == T for integer T, and U == usize for pointer T.
     macro_rules! atomic_binary_call {
         ($ty:ty, $wrapper:ident, $ord:path) => {{
             let mut dst: $ty = kani::any();
             let val: $ty = kani::any();
-            let _ = unsafe { $wrapper::<$ty, $ty, { $ord }>(&mut dst, val) };
+            // SAFETY: local initialized stack slot; all orderings are valid for RMW.
+            let _ = unsafe { $wrapper::<$ty, $ty, { $ord }>(&raw mut dst, val) };
         }};
     }
     macro_rules! atomic_binary_harness {
@@ -5371,134 +5371,70 @@ mod verify {
                 atomic_integer_types!(atomic_binary_call, $wrapper, $ord);
                 #[cfg(target_has_atomic = "ptr")]
                 {
-                    let mut dst: *mut u8 = kani::any::<usize>() as *mut u8;
+                    let mut dst: *mut u8 = any_atomic_ptr();
                     let val: usize = kani::any();
-                    let _ = unsafe { $wrapper::<*mut u8, usize, { $ord }>(&mut dst, val) };
+                    // SAFETY: local initialized pointer slot; all orderings are valid for RMW.
+                    let _ = unsafe { $wrapper::<*mut u8, usize, { $ord }>(&raw mut dst, val) };
                 }
                 kani::cover(true, "atomic intrinsic binary RMW: reached after call");
             }
         };
     }
     macro_rules! atomic_binary_orders {
-        ($wrapper:ident, $relaxed:ident, $acquire:ident, $release:ident, $acqrel:ident, $seqcst:ident) => {
-            atomic_binary_harness!($relaxed, $wrapper, AtomicOrdering::Relaxed);
-            atomic_binary_harness!($acquire, $wrapper, AtomicOrdering::Acquire);
-            atomic_binary_harness!($release, $wrapper, AtomicOrdering::Release);
-            atomic_binary_harness!($acqrel, $wrapper, AtomicOrdering::AcqRel);
-            atomic_binary_harness!($seqcst, $wrapper, AtomicOrdering::SeqCst);
+        ($mod_name:ident, $wrapper:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_binary_harness!(relaxed, $wrapper, AtomicOrdering::Relaxed);
+                atomic_binary_harness!(acquire, $wrapper, AtomicOrdering::Acquire);
+                atomic_binary_harness!(release, $wrapper, AtomicOrdering::Release);
+                atomic_binary_harness!(acqrel, $wrapper, AtomicOrdering::AcqRel);
+                atomic_binary_harness!(seqcst, $wrapper, AtomicOrdering::SeqCst);
+            }
         };
     }
-    atomic_binary_orders!(
-        atomic_xadd_wrapper,
-        harness_intrinsic_atomic_xadd_relaxed,
-        harness_intrinsic_atomic_xadd_acquire,
-        harness_intrinsic_atomic_xadd_release,
-        harness_intrinsic_atomic_xadd_acqrel,
-        harness_intrinsic_atomic_xadd_seqcst
-    );
-    atomic_binary_orders!(
-        atomic_xsub_wrapper,
-        harness_intrinsic_atomic_xsub_relaxed,
-        harness_intrinsic_atomic_xsub_acquire,
-        harness_intrinsic_atomic_xsub_release,
-        harness_intrinsic_atomic_xsub_acqrel,
-        harness_intrinsic_atomic_xsub_seqcst
-    );
-    atomic_binary_orders!(
-        atomic_and_wrapper,
-        harness_intrinsic_atomic_and_relaxed,
-        harness_intrinsic_atomic_and_acquire,
-        harness_intrinsic_atomic_and_release,
-        harness_intrinsic_atomic_and_acqrel,
-        harness_intrinsic_atomic_and_seqcst
-    );
-    atomic_binary_orders!(
-        atomic_nand_wrapper,
-        harness_intrinsic_atomic_nand_relaxed,
-        harness_intrinsic_atomic_nand_acquire,
-        harness_intrinsic_atomic_nand_release,
-        harness_intrinsic_atomic_nand_acqrel,
-        harness_intrinsic_atomic_nand_seqcst
-    );
-    atomic_binary_orders!(
-        atomic_or_wrapper,
-        harness_intrinsic_atomic_or_relaxed,
-        harness_intrinsic_atomic_or_acquire,
-        harness_intrinsic_atomic_or_release,
-        harness_intrinsic_atomic_or_acqrel,
-        harness_intrinsic_atomic_or_seqcst
-    );
-    atomic_binary_orders!(
-        atomic_xor_wrapper,
-        harness_intrinsic_atomic_xor_relaxed,
-        harness_intrinsic_atomic_xor_acquire,
-        harness_intrinsic_atomic_xor_release,
-        harness_intrinsic_atomic_xor_acqrel,
-        harness_intrinsic_atomic_xor_seqcst
-    );
+    atomic_binary_orders!(check_atomic_xadd, atomic_xadd_wrapper);
+    atomic_binary_orders!(check_atomic_xsub, atomic_xsub_wrapper);
+    atomic_binary_orders!(check_atomic_and, atomic_and_wrapper);
+    atomic_binary_orders!(check_atomic_nand, atomic_nand_wrapper);
+    atomic_binary_orders!(check_atomic_or, atomic_or_wrapper);
+    atomic_binary_orders!(check_atomic_xor, atomic_xor_wrapper);
 
     // Signed and unsigned extrema have the restricted T matrices documented by
     // atomic_max/min and atomic_umax/umin respectively.
-    macro_rules! atomic_extremum_call {
-        ($ty:ty, $wrapper:ident, $ord:path) => {{
-            let mut dst: $ty = kani::any();
-            let val: $ty = kani::any();
-            let _ = unsafe { $wrapper::<$ty, { $ord }>(&mut dst, val) };
-        }};
-    }
     macro_rules! atomic_extremum_harness {
         ($name:ident, $wrapper:ident, $types:ident, $ord:path) => {
             #[kani::proof_for_contract($wrapper)]
             fn $name() {
-                $types!(atomic_extremum_call, $wrapper, $ord);
+                $types!(atomic_rmw_call, $wrapper, $ord);
                 kani::cover(true, "atomic intrinsic extremum: reached after call");
             }
         };
     }
     macro_rules! atomic_extremum_orders {
-        ($wrapper:ident, $types:ident, $relaxed:ident, $acquire:ident, $release:ident, $acqrel:ident, $seqcst:ident) => {
-            atomic_extremum_harness!($relaxed, $wrapper, $types, AtomicOrdering::Relaxed);
-            atomic_extremum_harness!($acquire, $wrapper, $types, AtomicOrdering::Acquire);
-            atomic_extremum_harness!($release, $wrapper, $types, AtomicOrdering::Release);
-            atomic_extremum_harness!($acqrel, $wrapper, $types, AtomicOrdering::AcqRel);
-            atomic_extremum_harness!($seqcst, $wrapper, $types, AtomicOrdering::SeqCst);
+        ($mod_name:ident, $wrapper:ident, $types:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_extremum_harness!(relaxed, $wrapper, $types, AtomicOrdering::Relaxed);
+                atomic_extremum_harness!(acquire, $wrapper, $types, AtomicOrdering::Acquire);
+                atomic_extremum_harness!(release, $wrapper, $types, AtomicOrdering::Release);
+                atomic_extremum_harness!(acqrel, $wrapper, $types, AtomicOrdering::AcqRel);
+                atomic_extremum_harness!(seqcst, $wrapper, $types, AtomicOrdering::SeqCst);
+            }
         };
     }
+    atomic_extremum_orders!(check_atomic_max, atomic_max_wrapper, atomic_signed_types);
+    atomic_extremum_orders!(check_atomic_min, atomic_min_wrapper, atomic_signed_types);
     atomic_extremum_orders!(
-        atomic_max_wrapper,
-        atomic_signed_types,
-        harness_intrinsic_atomic_max_relaxed,
-        harness_intrinsic_atomic_max_acquire,
-        harness_intrinsic_atomic_max_release,
-        harness_intrinsic_atomic_max_acqrel,
-        harness_intrinsic_atomic_max_seqcst
-    );
-    atomic_extremum_orders!(
-        atomic_min_wrapper,
-        atomic_signed_types,
-        harness_intrinsic_atomic_min_relaxed,
-        harness_intrinsic_atomic_min_acquire,
-        harness_intrinsic_atomic_min_release,
-        harness_intrinsic_atomic_min_acqrel,
-        harness_intrinsic_atomic_min_seqcst
-    );
-    atomic_extremum_orders!(
+        check_atomic_umax,
         atomic_umax_wrapper,
-        atomic_unsigned_types,
-        harness_intrinsic_atomic_umax_relaxed,
-        harness_intrinsic_atomic_umax_acquire,
-        harness_intrinsic_atomic_umax_release,
-        harness_intrinsic_atomic_umax_acqrel,
-        harness_intrinsic_atomic_umax_seqcst
+        atomic_unsigned_types
     );
     atomic_extremum_orders!(
+        check_atomic_umin,
         atomic_umin_wrapper,
-        atomic_unsigned_types,
-        harness_intrinsic_atomic_umin_relaxed,
-        harness_intrinsic_atomic_umin_acquire,
-        harness_intrinsic_atomic_umin_release,
-        harness_intrinsic_atomic_umin_acqrel,
-        harness_intrinsic_atomic_umin_seqcst
+        atomic_unsigned_types
     );
 
     // Compare exchange uses all integer/pointer T types for every legal
@@ -5509,7 +5445,8 @@ mod verify {
             let mut dst: $ty = kani::any();
             let old: $ty = kani::any();
             let new: $ty = kani::any();
-            let _ = unsafe { $wrapper::<$ty, { $succ }, { $fail }>(&mut dst, old, new) };
+            // SAFETY: local initialized stack slot; failure ordering is valid for CAS.
+            let _ = unsafe { $wrapper::<$ty, { $succ }, { $fail }>(&raw mut dst, old, new) };
         }};
     }
     macro_rules! atomic_cxchg_harness {
@@ -5519,197 +5456,73 @@ mod verify {
                 atomic_integer_types!(atomic_cxchg_call, $wrapper, $succ, $fail);
                 #[cfg(target_has_atomic = "ptr")]
                 {
-                    let mut dst: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let old: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let new: *mut u8 = kani::any::<usize>() as *mut u8;
-                    let _ =
-                        unsafe { $wrapper::<*mut u8, { $succ }, { $fail }>(&mut dst, old, new) };
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let old: *mut u8 = any_atomic_ptr();
+                    let new: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; failure ordering is valid for CAS.
+                    let _ = unsafe {
+                        $wrapper::<*mut u8, { $succ }, { $fail }>(&raw mut dst, old, new)
+                    };
                 }
-                kani::cover(true, "atomic intrinsic compare-exchange: reached after call");
+                kani::cover(
+                    true,
+                    "atomic intrinsic compare-exchange: reached after call",
+                );
             }
         };
     }
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_relaxed_relaxed,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Relaxed,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_relaxed_acquire,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Relaxed,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_relaxed_seqcst,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Relaxed,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_acquire_relaxed,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Acquire,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_acquire_acquire,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Acquire,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_acquire_seqcst,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Acquire,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_release_relaxed,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Release,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_release_acquire,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Release,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_release_seqcst,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::Release,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_acqrel_relaxed,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::AcqRel,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_acqrel_acquire,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::AcqRel,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_acqrel_seqcst,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::AcqRel,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_seqcst_relaxed,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::SeqCst,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_seqcst_acquire,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::SeqCst,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchg_seqcst_seqcst,
-        atomic_cxchg_wrapper,
-        AtomicOrdering::SeqCst,
-        AtomicOrdering::SeqCst
-    );
+    macro_rules! atomic_cxchg_fail_orders {
+        ($wrapper:ident, $succ:path, $r:ident, $a:ident, $s:ident) => {
+            atomic_cxchg_harness!($r, $wrapper, $succ, AtomicOrdering::Relaxed);
+            atomic_cxchg_harness!($a, $wrapper, $succ, AtomicOrdering::Acquire);
+            atomic_cxchg_harness!($s, $wrapper, $succ, AtomicOrdering::SeqCst);
+        };
+    }
+    macro_rules! atomic_cxchg_orders {
+        ($mod_name:ident, $wrapper:ident) => {
+            mod $mod_name {
+                use super::*;
 
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_relaxed_relaxed,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Relaxed,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_relaxed_acquire,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Relaxed,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_relaxed_seqcst,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Relaxed,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_acquire_relaxed,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Acquire,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_acquire_acquire,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Acquire,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_acquire_seqcst,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Acquire,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_release_relaxed,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Release,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_release_acquire,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Release,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_release_seqcst,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::Release,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_acqrel_relaxed,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::AcqRel,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_acqrel_acquire,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::AcqRel,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_acqrel_seqcst,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::AcqRel,
-        AtomicOrdering::SeqCst
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_seqcst_relaxed,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::SeqCst,
-        AtomicOrdering::Relaxed
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_seqcst_acquire,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::SeqCst,
-        AtomicOrdering::Acquire
-    );
-    atomic_cxchg_harness!(
-        harness_intrinsic_atomic_cxchgweak_seqcst_seqcst,
-        atomic_cxchgweak_wrapper,
-        AtomicOrdering::SeqCst,
-        AtomicOrdering::SeqCst
-    );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::Relaxed,
+                    relaxed_relaxed,
+                    relaxed_acquire,
+                    relaxed_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::Acquire,
+                    acquire_relaxed,
+                    acquire_acquire,
+                    acquire_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::Release,
+                    release_relaxed,
+                    release_acquire,
+                    release_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::AcqRel,
+                    acqrel_relaxed,
+                    acqrel_acquire,
+                    acqrel_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::SeqCst,
+                    seqcst_relaxed,
+                    seqcst_acquire,
+                    seqcst_seqcst
+                );
+            }
+        };
+    }
+    atomic_cxchg_orders!(check_atomic_cxchg, atomic_cxchg_wrapper);
+    atomic_cxchg_orders!(check_atomic_cxchgweak, atomic_cxchgweak_wrapper);
 }
 
 /// Returns the return address of the caller function (after inlining) in a best-effort manner or a null pointer if it is not supported on the current backend.

@@ -16,8 +16,10 @@ fn tokens(source: &str) -> Vec<(&str, bool)> {
         match token.kind {
             TokenKind::Whitespace => continue,
             TokenKind::LineComment { doc_style: None } if text.starts_with("//@") => continue,
-            TokenKind::BlockComment { doc_style: None, terminated: true }
-                if text.starts_with("/*@") && text.ends_with("@*/") => continue,
+            TokenKind::BlockComment {
+                doc_style: None,
+                terminated: true,
+            } if text.starts_with("/*@") && text.ends_with("@*/") => continue,
             _ => {}
         }
         // Keep joint operators such as >>, ::, != and +=. A semicolon
@@ -32,15 +34,27 @@ fn tokens(source: &str) -> Vec<(&str, bool)> {
 
 fn main() {
     let args: Vec<_> = env::args().collect();
-    assert_eq!(args.len(), 3, "expected production and annotated source paths");
+    assert_eq!(
+        args.len(),
+        3,
+        "expected production and annotated source paths"
+    );
     let a = fs::read_to_string(&args[1]).unwrap();
     let b = fs::read_to_string(&args[2]).unwrap();
     let left = tokens(&a);
     let right = tokens(&b);
     if left != right {
-        let index = left.iter().zip(&right).position(|(a, b)| a != b)
+        let index = left
+            .iter()
+            .zip(&right)
+            .position(|(a, b)| a != b)
             .unwrap_or(left.len().min(right.len()));
-        eprintln!("{} token {index} differs: {:?} / {:?}", args[1], left.get(index), right.get(index));
+        eprintln!(
+            "{} token {index} differs: {:?} / {:?}",
+            args[1],
+            left.get(index),
+            right.get(index)
+        );
         process::exit(1);
     }
     println!("{} tokens match in {}", left.len(), args[1]);

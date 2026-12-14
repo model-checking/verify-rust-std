@@ -904,11 +904,11 @@ MIR
             $'        // CH7_RO_U32_LIVE\n        unsafe { ro_u32_store(view, next, Ordering::Relaxed) };' \
             "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::ro_u32_local_round_trip'" "No matching heap chunks:"
 
-        # [R14-01] Fractional read-only ordinary share (e.g. &'static u32 in PROT_READ .rodata) without full [1] writable backing cannot construct ro_int_content.
-        mutate_reject vf "readonly u32 fractional read share without writable backing rejected" "$roclient" \
-            "pred_ctor writable_u32_slot(slot: *u32, value: u32)(;) ="$'\n'"    *slot |-> value;" \
-            "pred_ctor writable_u32_slot(slot: *u32, value: u32)(;) ="$'\n'"    [1/2](*slot |-> value);" \
-            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::prepare_u32_readonly'" "No matching heap chunks:"
+        # [R14-01] Fractional read-only ordinary share (e.g. &'static T in PROT_READ .rodata) without full [1] writable backing cannot construct ro_int_content.
+        mutate_reject vf "readonly int fractional read share without writable backing rejected" "$roclient" \
+            "pred_ctor writable_int_slot<T>(slot: *T, value: T)(;) ="$'\n'"    *slot |-> value;" \
+            "pred_ctor writable_int_slot<T>(slot: *T, value: T)(;) ="$'\n'"    [1/2](*slot |-> value);" \
+            "$allow" 2 "Verifying function '${ATOMIC}ch7_readonly::prepare_int_readonly'" "No matching heap chunks:"
 
         # Generalized signed integer controls (i8, i64).
         mutate_reject vf "readonly i8 strong CAS matching actual value rejected" "$roclient" \
@@ -1150,62 +1150,62 @@ RS
 
     # [B2 & R10-05] Shared check-kani-log validator must reject entry-only cover, wrong location, wrong function suffix, and pre-call macro cover.
     local kexp="$WORK/kani_one.expected.txt"
-    printf 'sync::atomic::verify::rmw_u32::swap\n' > "$kexp"
+    printf 'sync::atomic::verify::rmw::check_u32::swap\n' > "$kexp"
     local swap_line
-    swap_line=$(grep -n -F 'integer_rmw_contracts!(rmw_u32, u32);' "$CORE/sync/atomic.rs" | cut -d: -f1)
+    swap_line=$(grep -n -F 'for_atomic_ints!(integer_rmw_contracts);' "$CORE/sync/atomic.rs" | cut -d: -f1)
 
     local entry_log="$WORK/entry_only.log"
     cat > "$entry_log" <<LOG
-Checking harness sync::atomic::verify::rmw_u32::swap...
-Check 1: sync::atomic::verify::rmw_u32::swap.cover.1
+Checking harness sync::atomic::verify::rmw::check_u32::swap...
+Check 1: sync::atomic::verify::rmw::check_u32::swap.cover.1
 	 - Status: SATISFIED
 	 - Description: "entry cover only"
-	 - Location: library/core/src/sync/atomic.rs:${swap_line}:5 in function sync::atomic::verify::rmw_u32::swap
+	 - Location: library/core/src/sync/atomic.rs:${swap_line}:9 in function sync::atomic::verify::rmw::check_u32::swap
 SUMMARY:
  ** 1 of 1 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
 LOG
     run_expect "entry-only Kani cover rejected by check-kani-log" 1 1 \
-        "MISSING POST-CALL COVER sync::atomic::verify::rmw_u32::swap" -- \
+        "MISSING POST-CALL COVER sync::atomic::verify::rmw::check_u32::swap" -- \
         "$CHECK_MIR" check-kani-log "$entry_log" "$kexp" "$CORE/sync/atomic.rs" "$CORE/intrinsics/mod.rs"
 
     local bad_loc_log="$WORK/bad_loc.log"
     cat > "$bad_loc_log" <<'LOG'
-Checking harness sync::atomic::verify::rmw_u32::swap...
-Check 1: sync::atomic::verify::rmw_u32::swap.cover.1
+Checking harness sync::atomic::verify::rmw::check_u32::swap...
+Check 1: sync::atomic::verify::rmw::check_u32::swap.cover.1
 	 - Status: SATISFIED
 	 - Description: "atomic operation returned"
-	 - Location: library/core/src/sync/atomic.rs:1:1 in function sync::atomic::verify::rmw_u32::swap
+	 - Location: library/core/src/sync/atomic.rs:1:1 in function sync::atomic::verify::rmw::check_u32::swap
 SUMMARY:
  ** 1 of 1 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
 LOG
     run_expect "wrong source location Kani cover rejected by check-kani-log" 1 1 \
-        "MISSING POST-CALL COVER sync::atomic::verify::rmw_u32::swap" -- \
+        "MISSING POST-CALL COVER sync::atomic::verify::rmw::check_u32::swap" -- \
         "$CHECK_MIR" check-kani-log "$bad_loc_log" "$kexp" "$CORE/sync/atomic.rs" "$CORE/intrinsics/mod.rs"
 
     local bad_fn_log="$WORK/bad_fn.log"
     cat > "$bad_fn_log" <<LOG
-Checking harness sync::atomic::verify::rmw_u32::swap...
-Check 1: sync::atomic::verify::rmw_u32::swap.cover.1
+Checking harness sync::atomic::verify::rmw::check_u32::swap...
+Check 1: sync::atomic::verify::rmw::check_u32::swap.cover.1
 	 - Status: SATISFIED
 	 - Description: "atomic operation returned"
-	 - Location: library/core/src/sync/atomic.rs:${swap_line}:5 in function sync::atomic::verify::rmw_u32::swap_other
+	 - Location: library/core/src/sync/atomic.rs:${swap_line}:9 in function sync::atomic::verify::rmw::check_u32::swap_other
 SUMMARY:
  ** 1 of 1 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
 LOG
     run_expect "wrong function suffix Kani cover rejected by check-kani-log" 1 1 \
-        "MISSING POST-CALL COVER sync::atomic::verify::rmw_u32::swap" -- \
+        "MISSING POST-CALL COVER sync::atomic::verify::rmw::check_u32::swap" -- \
         "$CHECK_MIR" check-kani-log "$bad_fn_log" "$kexp" "$CORE/sync/atomic.rs" "$CORE/intrinsics/mod.rs"
 
     local good_log="$WORK/good_one.log"
     cat > "$good_log" <<LOG
-Checking harness sync::atomic::verify::rmw_u32::swap...
-Check 1: sync::atomic::verify::rmw_u32::swap.cover.1
+Checking harness sync::atomic::verify::rmw::check_u32::swap...
+Check 1: sync::atomic::verify::rmw::check_u32::swap.cover.1
 	 - Status: SATISFIED
 	 - Description: "atomic operation returned"
-	 - Location: library/core/src/sync/atomic.rs:${swap_line}:5 in function sync::atomic::verify::rmw_u32::swap
+	 - Location: library/core/src/sync/atomic.rs:${swap_line}:9 in function sync::atomic::verify::rmw::check_u32::swap
 SUMMARY:
  ** 1 of 1 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
@@ -1236,24 +1236,24 @@ LOG
     local helper_macro_atomic="$WORK/helper_macro_cover_atomic.rs"
     cp "$CORE/sync/atomic.rs" "$helper_macro_atomic"
     replace_one "$helper_macro_atomic" \
-        $'    macro_rules! rmw_contract {\n        ($target:ty, $method:ident, $initial:expr $(, $arg:expr)*) => {\n            #[allow(deprecated)]\n            #[kani::proof_for_contract(Atomic::<$target>::$method)]\n            pub fn $method() {\n                let cell = $initial;\n                let _ = cell.$method($($arg,)* any_ordering());\n                kani::cover(true, "atomic operation returned");\n            }\n        };\n    }' \
-        $'    macro_rules! sneaky_branch { ($e:expr) => { if kani::any::<bool>() { let _ = $e; return; } }; }\n    macro_rules! rmw_contract {\n        ($target:ty, $method:ident, $initial:expr $(, $arg:expr)*) => {\n            #[allow(deprecated)]\n            #[kani::proof_for_contract(Atomic::<$target>::$method)]\n            pub fn $method() {\n                let cell = $initial;\n                sneaky_branch!(cell.$method($($arg,)* any_ordering()));\n                kani::cover(true, "atomic operation returned");\n            }\n        };\n    }'
+        $'    macro_rules! rmw_contract {\n        ($target:ty, $method:ident, $initial:expr $(, $arg:expr)*) => {\n            #[allow(deprecated)]\n            #[kani::proof_for_contract(Atomic::<$target>::$method)]\n            fn $method() {\n                let cell = $initial;\n                let _ = cell.$method($($arg,)* any_ordering());\n                kani::cover(true, "atomic operation returned");\n            }\n        };\n    }' \
+        $'    macro_rules! sneaky_branch { ($e:expr) => { if kani::any::<bool>() { let _ = $e; return; } }; }\n    macro_rules! rmw_contract {\n        ($target:ty, $method:ident, $initial:expr $(, $arg:expr)*) => {\n            #[allow(deprecated)]\n            #[kani::proof_for_contract(Atomic::<$target>::$method)]\n            fn $method() {\n                let cell = $initial;\n                sneaky_branch!(cell.$method($($arg,)* any_ordering()));\n                kani::cover(true, "atomic operation returned");\n            }\n        };\n    }'
     run_expect "helper-macro branching cover rejected by check-kani-log" 1 1 \
         "unapproved macro invocation" -- \
         "$CHECK_MIR" check-kani-log "$good_log" "$kexp" "$helper_macro_atomic" "$CORE/intrinsics/mod.rs"
 
     # [R13-02] check-kani-log must reject dropped/misconfigured integer widths, swapped orderings, and omitted matrix calls in intrinsics/mod.rs.
     local intr_exp="$WORK/kani_intr_load.expected.txt"
-    printf 'intrinsics::verify::harness_intrinsic_atomic_load_relaxed\n' > "$intr_exp"
+    printf 'intrinsics::verify::check_atomic_load::relaxed\n' > "$intr_exp"
     local intr_load_line
-    intr_load_line=$(grep -n -F 'atomic_load_harness!(harness_intrinsic_atomic_load_relaxed, AtomicOrdering::Relaxed);' "$CORE/intrinsics/mod.rs" | cut -d: -f1)
+    intr_load_line=$(grep -n -F 'atomic_load_harness!(relaxed, AtomicOrdering::Relaxed);' "$CORE/intrinsics/mod.rs" | cut -d: -f1)
     local intr_good_log="$WORK/kani_intr_load_good.log"
     cat > "$intr_good_log" <<LOG
-Checking harness intrinsics::verify::harness_intrinsic_atomic_load_relaxed...
-Check 1: intrinsics::verify::harness_intrinsic_atomic_load_relaxed.cover.1
+Checking harness intrinsics::verify::check_atomic_load::relaxed...
+Check 1: intrinsics::verify::check_atomic_load::relaxed.cover.1
 	 - Status: SATISFIED
 	 - Description: "atomic intrinsic load: reached after call"
-	 - Location: library/core/src/intrinsics/mod.rs:${intr_load_line}:5 in function intrinsics::verify::harness_intrinsic_atomic_load_relaxed
+	 - Location: library/core/src/intrinsics/mod.rs:${intr_load_line}:9 in function intrinsics::verify::check_atomic_load::relaxed
 SUMMARY:
  ** 1 of 1 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
@@ -1292,8 +1292,8 @@ LOG
     local bad_intr_ord="$WORK/bad_intr_swap_ord.rs"
     cp "$CORE/intrinsics/mod.rs" "$bad_intr_ord"
     replace_one "$bad_intr_ord" \
-        'atomic_load_harness!(harness_intrinsic_atomic_load_relaxed, AtomicOrdering::Relaxed);' \
-        'atomic_load_harness!(harness_intrinsic_atomic_load_relaxed, AtomicOrdering::SeqCst);'
+        'atomic_load_harness!(relaxed, AtomicOrdering::Relaxed);' \
+        'atomic_load_harness!(relaxed, AtomicOrdering::SeqCst);'
     run_expect "swapped intrinsic harness ordering rejected by check-kani-log" 1 1 \
         "expected 1 invocation of atomic_load_harness!" -- \
         "$CHECK_MIR" check-kani-log "$intr_good_log" "$intr_exp" "$CORE/sync/atomic.rs" "$bad_intr_ord"
@@ -1452,14 +1452,7 @@ run_readonly_thread_controls
 
 # [R11-02] End-to-end VeriFast check on exported `receiver_value`/`self_value` pointer CAS interface.
 RENAME_BIN="$WORK/bin-rename"
-rm -rf "$RENAME_BIN"
-cp -a "$TOOLS/bin" "$RENAME_BIN"
-RENAME_SPEC="$RENAME_BIN/rust/std/lib.rsspec"
-replace_one "$RENAME_SPEC" $'enum Ordering {\n            Relaxed,\n            SeqCst\n        }' \
-    'enum Ordering { Relaxed, Release, Acquire, AcqRel, SeqCst }'
-replace_one "$RENAME_SPEC" '                    Ordering::Relaxed => false,' \
-    $'                    Ordering::Relaxed => false,\n                    Ordering::Release => false,\n                    Ordering::Acquire => false,\n                    Ordering::AcqRel => false,'
-cat "$WORK/rename-ptr.rsspec" >> "$RENAME_SPEC"
+prepare_thread_vf_bin "$RENAME_BIN" "$WORK/rename-ptr.rsspec"
 cat > "$WORK/rename_cas_client.rs" <<'RS'
 #![no_std]
 #![allow(dead_code)]

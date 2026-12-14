@@ -1,17 +1,6 @@
-// === file: readonly-base.rs ===
-// Read-only fractional borrow witnesses for AtomicBool, all supported atomic integer
-// types (i8..usize, plus i128/u128 on aarch64), and AtomicPtr<T>.
-// Models concurrent atomic loads and guaranteed-failing compare_exchange(_weak)
-// alongside ordinary non-atomic reads on native 8-bit CAS targets.
-use super::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU8,
-    AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, atomic_compare_exchange,
-    atomic_compare_exchange_weak, atomic_store,
-};
-
+// === file: readonly-storage.gh ===
 /*@
 pred keep_u8(p: *u8, f: real, v: u8) = [f](*p |-> v);
-pred keep_u32(p: *u32, f: real, v: u32) = [f](*p |-> v);
 pred keep_val<T>(p: *T, f: real, v: T) = [f](*p |-> v);
 pred_ctor writable_bool_slot(slot: *bool, value: bool)(;) =
     *slot |-> value;
@@ -63,8 +52,26 @@ lem prepare_bool_readonly(slot: *bool, k: lifetime_t, af: real, value: bool)
     leak sync::atomic::ro_bool_borrow(k, slot, af, value);
 }
 
-pred_ctor writable_u32_slot(slot: *u32, value: u32)(;) =
-    *slot |-> value;
+lem start_bool_readonly(slot: *bool, k: lifetime_t, af: real, value: bool)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& *slot |-> value;
+    ens [q]lifetime_token(k) &*& [_]sync::atomic::ro_bool_borrow(k, slot, af, value) &*&
+        borrow_end_token(k, writable_bool_slot(slot, value));
+{
+    close writable_bool_slot(slot, value)();
+    borrow(k, writable_bool_slot(slot, value));
+    prepare_bool_readonly(slot, k, af, value);
+}
+
+lem finish_bool_readonly(slot: *bool, k: lifetime_t, value: bool)
+    nonghost_callers_only
+    req lifetime_token(k) &*& borrow_end_token(k, writable_bool_slot(slot, value));
+    ens *slot |-> value;
+{
+    end_lifetime(k);
+    borrow_end(k, writable_bool_slot(slot, value));
+    open writable_bool_slot(slot, value)();
+}
 
 lem open_ro_int_content<T>(f: real, p: *_, af: real, val: T)
     req [f]sync::atomic::ro_int_content::<T>(p, af, val)();
@@ -80,49 +87,6 @@ lem close_ro_int_content<T>(f: real, p: *_, af: real, val: T)
     ens [f]sync::atomic::ro_int_content::<T>(p, af, val)();
 {
     close [f]sync::atomic::ro_int_content::<T>(p, af, val)();
-}
-
-lem prepare_u32_readonly(slot: *u32, k: lifetime_t, af: real, value: u32)
-    nonghost_callers_only
-    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& full_borrow(k, writable_u32_slot(slot, value)) &*&
-        slot as usize % std::intrinsics::atomic_align_of::<u32>() == 0;
-    ens [q]lifetime_token(k) &*& [_]sync::atomic::ro_int_borrow::<u32>(k, slot, af, value);
-{
-    let long = open_full_borrow_strong(k, writable_u32_slot(slot, value), q);
-    open writable_u32_slot(slot, value)();
-    {
-        pred Pre() = 0 < af &*& af < 1 &*& *slot |-> value &*&
-            slot as usize % std::intrinsics::atomic_align_of::<u32>() == 0;
-        pred Post() = (sync::atomic::ro_int_content::<u32>(slot, af, value))();
-        close Pre();
-        produce_lem_ptr_chunk atomic_block(Pre, Post)() {
-            open Pre();
-            points_to_limits(slot);
-            close keep_u32(slot, 1 - af, value);
-            std::intrinsics::close_atomic_points_to_m(slot, (sync::atomic::is_int_val)(value));
-            open keep_u32(slot, 1 - af, value);
-            close_ro_int_content::<u32>(1, slot, af, value);
-            close Post();
-        } { perform_atomically(); }
-        open Post();
-    }
-    {
-        pred Ctx() = 0 < af &*& af < 1;
-        produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, sync::atomic::ro_int_content::<u32>(slot, af, value), long, writable_u32_slot(slot, value))() {
-            open Ctx();
-            open_ro_int_content::<u32>(1, slot, af, value);
-            std::intrinsics::open_atomic_points_to(slot);
-            merge_fractions points_to::<u32>(slot, _);
-            close writable_u32_slot(slot, value)();
-        } {
-            close Ctx();
-            close_full_borrow_strong(long, writable_u32_slot(slot, value), sync::atomic::ro_int_content::<u32>(slot, af, value));
-            full_borrow_mono(long, k, sync::atomic::ro_int_content::<u32>(slot, af, value));
-        }
-    }
-    full_borrow_into_frac(k, sync::atomic::ro_int_content::<u32>(slot, af, value));
-    close sync::atomic::ro_int_borrow::<u32>(k, slot, af, value);
-    leak sync::atomic::ro_int_borrow::<u32>(k, slot, af, value);
 }
 
 pred_ctor writable_int_slot<T>(slot: *T, value: T)(;) =
@@ -192,7 +156,19 @@ lem finish_int_readonly<T>(slot: *T, k: lifetime_t, value: T)
     borrow_end(k, writable_int_slot::<T>(slot, value));
     open writable_int_slot::<T>(slot, value)();
 }
+@*/
+// === file: readonly-base.rs ===
+// Read-only fractional borrow witnesses for AtomicBool, all supported atomic integer
+// types (i8..usize, plus i128/u128 on aarch64), and AtomicPtr<T>.
+// Models concurrent atomic loads and guaranteed-failing compare_exchange(_weak)
+// alongside ordinary non-atomic reads on native 8-bit CAS targets.
+use super::{
+    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU8,
+    AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, atomic_compare_exchange,
+    atomic_compare_exchange_weak, atomic_store,
+};
 
+/*@
 pred_ctor ro_ptr_thread_content<T>(slot: *_, af: real, val: *T)(;) =
     0 < af &*& af <= 1 &*& std::intrinsics::atomic_points_to::<*T>(slot as **T, af, (sync::atomic::is_ptr_addr)(val)) &*& (if af < 1 { [1 - af](*(slot as **T) |-> val) } else { true });
 
@@ -307,6 +283,51 @@ lem prepare_ptr_readonly<T: ?Sized>(slot: **T, k: lifetime_t, af: real, value: *
     full_borrow_into_frac(k, sync::atomic::ro_ptr_content::<T>(slot, af, value));
     close sync::atomic::ro_ptr_borrow::<T>(k, slot, af, value);
     leak sync::atomic::ro_ptr_borrow::<T>(k, slot, af, value);
+}
+
+lem start_ptr_readonly<T: ?Sized>(slot: **T, k: lifetime_t, af: real, value: *T)
+    nonghost_callers_only
+    req [?q]lifetime_token(k) &*& 0 < af &*& af < 1 &*& *slot |-> value &*&
+        slot as usize % std::intrinsics::atomic_align_of::<*T>() == 0 &*& sync::atomic::thin_raw_slot_type::<*T>() == true;
+    ens [q]lifetime_token(k) &*& [_]sync::atomic::ro_ptr_borrow::<T>(k, slot, af, value) &*&
+        borrow_end_token(k, writable_ptr_slot::<T>(slot, value));
+{
+    close writable_ptr_slot::<T>(slot, value)();
+    borrow(k, writable_ptr_slot::<T>(slot, value));
+    prepare_ptr_readonly::<T>(slot, k, af, value);
+}
+
+lem finish_ptr_readonly<T: ?Sized>(slot: **T, k: lifetime_t, value: *T)
+    nonghost_callers_only
+    req lifetime_token(k) &*& borrow_end_token(k, writable_ptr_slot::<T>(slot, value));
+    ens *slot |-> value;
+{
+    end_lifetime(k);
+    borrow_end(k, writable_ptr_slot::<T>(slot, value));
+    open writable_ptr_slot::<T>(slot, value)();
+}
+
+lem convert_u8_cas_result_to_bool(t: thread_id_t, raw: result::Result<u8, u8>)
+    req result::Result_own::<u8, u8>(t, raw);
+    ens result::Result_own::<bool, bool>(t, match raw { Result::Ok(v) => result::Result::Ok(v != 0), Result::Err(v) => result::Result::Err(v != 0) });
+{
+    open result::Result_own::<u8, u8>(t, raw);
+    match raw {
+        Result::Ok(v) => {
+            open u8_own(t, v);
+            close bool_own(t, v != 0);
+            close result::Result_own::<bool, bool>(t, result::Result::Ok(v != 0));
+        }
+        Result::Err(v) => {
+            open u8_own(t, v);
+            close bool_own(t, v != 0);
+            close result::Result_own::<bool, bool>(t, result::Result::Err(v != 0));
+        }
+    }
+}
+
+fix ro_int_layout<T>(val: T) -> bool {
+    std::intrinsics::atomic_align_of::<T>() == std::mem::align_of::<T>()
 }
 
 lem make_bool_cas_guard(af: real, actual: u8, old: u8, new: u8)
@@ -452,19 +473,7 @@ unsafe fn ro_bool_compare_exchange(
     };
     //@ close [f]sync::atomic::ro_bool_content(ref_origin(receiver), af, actual)();
     //@ close_frac_borrow(f, sync::atomic::ro_bool_content(ref_origin(receiver), af, actual));
-    //@ open result::Result_own::<u8, u8>(currentThread, raw);
-    /*@ match raw {
-        Result::Ok(v) => {
-            open u8_own(currentThread, v);
-            close bool_own(currentThread, v != 0);
-            close result::Result_own::<bool, bool>(currentThread, result::Result::Ok(v != 0));
-        }
-        Result::Err(v) => {
-            open u8_own(currentThread, v);
-            close bool_own(currentThread, v != 0);
-            close result::Result_own::<bool, bool>(currentThread, result::Result::Err(v != 0));
-        }
-    } @*/
+    //@ convert_u8_cas_result_to_bool(currentThread, raw);
     match raw {
         Ok(x) => Ok(x != 0),
         Err(x) => Err(x != 0),
@@ -495,19 +504,7 @@ unsafe fn ro_bool_compare_exchange_weak(
     };
     //@ close [f]sync::atomic::ro_bool_content(ref_origin(receiver), af, actual)();
     //@ close_frac_borrow(f, sync::atomic::ro_bool_content(ref_origin(receiver), af, actual));
-    //@ open result::Result_own::<u8, u8>(currentThread, raw);
-    /*@ match raw {
-        Result::Ok(v) => {
-            open u8_own(currentThread, v);
-            close bool_own(currentThread, v != 0);
-            close result::Result_own::<bool, bool>(currentThread, result::Result::Ok(v != 0));
-        }
-        Result::Err(v) => {
-            open u8_own(currentThread, v);
-            close bool_own(currentThread, v != 0);
-            close result::Result_own::<bool, bool>(currentThread, result::Result::Err(v != 0));
-        }
-    } @*/
+    //@ convert_u8_cas_result_to_bool(currentThread, raw);
     match raw {
         Ok(x) => Ok(x != 0),
         Err(x) => Err(x != 0),
@@ -861,10 +858,8 @@ unsafe fn ro_bool_local_round_trip(initial: bool, next: bool, after: bool) -> (b
     let p = &raw mut value;
     //@ to_u8s_(p);
     //@ from_u8s_(p);
-    //@ close writable_bool_slot(p, initial)();
     //@ let k = begin_lifetime();
-    //@ borrow(k, writable_bool_slot(p, initial));
-    //@ prepare_bool_readonly(p, k, 1/2, initial);
+    //@ start_bool_readonly(p, k, 1/2, initial);
     let plain;
     {
         //@ let_lft 'a = k;
@@ -886,9 +881,7 @@ unsafe fn ro_bool_local_round_trip(initial: bool, next: bool, after: bool) -> (b
         //@ open result::Result_own::<bool, bool>(currentThread, weak);
         /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open bool_own(currentThread, v); assert v == initial; } } @*/
     }
-    //@ end_lifetime(k);
-    //@ borrow_end(k, writable_bool_slot(p, initial));
-    //@ open writable_bool_slot(p, initial)();
+    //@ finish_bool_readonly(p, k, initial);
     unsafe { *p = after };
     (plain, unsafe { *p })
 }
@@ -902,10 +895,8 @@ unsafe fn ro_u32_local_round_trip(initial: u32, next: u32, after: u32) -> (u32, 
     let p = &raw mut value;
     //@ to_u8s_(p);
     //@ from_u8s_(p);
-    //@ close writable_u32_slot(p, initial)();
     //@ let k = begin_lifetime();
-    //@ borrow(k, writable_u32_slot(p, initial));
-    //@ prepare_u32_readonly(p, k, 1/2, initial);
+    //@ start_int_readonly::<u32>(p, k, 1/2, initial);
     let mismatch = if initial == 0 { 1 } else { 0 };
     let plain;
     {
@@ -924,9 +915,7 @@ unsafe fn ro_u32_local_round_trip(initial: u32, next: u32, after: u32) -> (u32, 
         //@ open result::Result_own::<u32, u32>(currentThread, weak);
         /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open u32_own(currentThread, v); assert v == initial; } } @*/
     }
-    //@ end_lifetime(k);
-    //@ borrow_end(k, writable_u32_slot(p, initial));
-    //@ open writable_u32_slot(p, initial)();
+    //@ finish_int_readonly::<u32>(p, k, initial);
     unsafe { *p = after };
     (plain, unsafe { *p })
 }
@@ -967,145 +956,98 @@ unsafe fn ro_i8_local_round_trip(initial: i8, next: i8, after: i8) -> (i8, i8)
     (plain, unsafe { *p })
 }
 
-unsafe fn ro_u8_local_round_trip(initial: u8, next: u8, after: u8) -> (u8, u8)
-//@ req std::intrinsics::atomic_align_of::<u8>() == std::mem::align_of::<u8>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<u8>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicU8::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<u8>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<u8>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::u8_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::u8_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u8, u8>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open u8_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u8, u8>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open u8_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<u8>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
+macro_rules! ro_int_local_round_trip {
+    ($name:ident, $ty:ty, $atomic:ident, $cas_eq:ident) => {
+        unsafe fn $name(initial: $ty, next: $ty, after: $ty) -> ($ty, $ty, Result<$ty, $ty>, Result<$ty, $ty>)
+        //@ req ro_int_layout(initial) == true;
+        //@ ens result.0 == initial &*& result.1 == after &*& result::Result_own(currentThread, result.2) &*& result::Result_own(currentThread, result.3);
+        //@ on_unwind_ens false;
+        {
+            let mut value = initial;
+            let p = &raw mut value;
+            //@ to_u8s_(p);
+            //@ from_u8s_(p);
+            //@ let k = begin_lifetime();
+            //@ start_int_readonly(p, k, 1/2, initial);
+            let mismatch = if initial == 0 { 1 } else { 0 };
+            let plain;
+            let strong;
+            let weak;
+            {
+                //@ let_lft 'a = k;
+                let view = unsafe { $atomic::from_ptr/*@::<'a>@*/(p) };
+                //@ open_ro_int_plain(p, k, 1/4, 1/2, initial);
+                plain = unsafe { *p };
+                //@ close_ro_int_plain(p, k, 1/4, 1/2, initial);
+                //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
+                let _loaded = view.load(Ordering::Relaxed);
+                unsafe { $cas_eq() };
+                strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
+                //@ assert match strong { Result::Ok(v) => false, Result::Err(v) => v == initial };
+                weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
+                //@ assert match weak { Result::Ok(v) => false, Result::Err(v) => v == initial };
+            }
+            //@ finish_int_readonly(p, k, initial);
+            unsafe { *p = after };
+            (plain, unsafe { *p }, strong, weak)
+        }
+    };
 }
 
-unsafe fn ro_i16_local_round_trip(initial: i16, next: i16, after: i16) -> (i16, i16)
-//@ req std::intrinsics::atomic_align_of::<i16>() == std::mem::align_of::<i16>();
-//@ ens result.0 == initial &*& result.1 == after;
+unsafe fn ro_cas_eq_u8()
+//@ req true;
+//@ ens [_](<u8>.ro_cas_eq)(sync::atomic::int_cas_eq);
 //@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<i16>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicI16::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<i16>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<i16>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::i16_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::i16_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<i16, i16>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open i16_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<i16, i16>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open i16_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<i16>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
+{ //@ close sync::atomic::u8_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::u8_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_i16()
+//@ req true;
+//@ ens [_](<i16>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::i16_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::i16_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_u16()
+//@ req true;
+//@ ens [_](<u16>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::u16_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::u16_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_i32()
+//@ req true;
+//@ ens [_](<i32>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::i32_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::i32_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_u64()
+//@ req true;
+//@ ens [_](<u64>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::u64_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::u64_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_isize()
+//@ req true;
+//@ ens [_](<isize>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::isize_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::isize_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_usize()
+//@ req true;
+//@ ens [_](<usize>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::usize_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::usize_cas_eq_model(sync::atomic::int_cas_eq);
 }
 
-unsafe fn ro_u16_local_round_trip(initial: u16, next: u16, after: u16) -> (u16, u16)
-//@ req std::intrinsics::atomic_align_of::<u16>() == std::mem::align_of::<u16>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<u16>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicU16::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<u16>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<u16>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::u16_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::u16_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u16, u16>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open u16_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u16, u16>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open u16_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<u16>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
-}
-
-unsafe fn ro_i32_local_round_trip(initial: i32, next: i32, after: i32) -> (i32, i32)
-//@ req std::intrinsics::atomic_align_of::<i32>() == std::mem::align_of::<i32>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<i32>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicI32::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<i32>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<i32>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::i32_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::i32_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<i32, i32>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open i32_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<i32, i32>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open i32_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<i32>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
-}
+ro_int_local_round_trip!(ro_u8_local_round_trip, u8, AtomicU8, ro_cas_eq_u8);
+ro_int_local_round_trip!(ro_i16_local_round_trip, i16, AtomicI16, ro_cas_eq_i16);
+ro_int_local_round_trip!(ro_u16_local_round_trip, u16, AtomicU16, ro_cas_eq_u16);
+ro_int_local_round_trip!(ro_i32_local_round_trip, i32, AtomicI32, ro_cas_eq_i32);
 
 unsafe fn ro_i64_local_round_trip(initial: i64, next: i64, after: i64) -> (i64, i64)
 //@ req std::intrinsics::atomic_align_of::<i64>() == std::mem::align_of::<i64>();
@@ -1141,110 +1083,9 @@ unsafe fn ro_i64_local_round_trip(initial: i64, next: i64, after: i64) -> (i64, 
     (plain, unsafe { *p })
 }
 
-unsafe fn ro_u64_local_round_trip(initial: u64, next: u64, after: u64) -> (u64, u64)
-//@ req std::intrinsics::atomic_align_of::<u64>() == std::mem::align_of::<u64>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<u64>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicU64::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<u64>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<u64>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::u64_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::u64_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u64, u64>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open u64_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u64, u64>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open u64_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<u64>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
-}
-
-unsafe fn ro_isize_local_round_trip(initial: isize, next: isize, after: isize) -> (isize, isize)
-//@ req std::intrinsics::atomic_align_of::<isize>() == std::mem::align_of::<isize>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<isize>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicIsize::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<isize>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<isize>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::isize_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::isize_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<isize, isize>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open isize_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<isize, isize>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open isize_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<isize>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
-}
-
-unsafe fn ro_usize_local_round_trip(initial: usize, next: usize, after: usize) -> (usize, usize)
-//@ req std::intrinsics::atomic_align_of::<usize>() == std::mem::align_of::<usize>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<usize>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicUsize::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<usize>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<usize>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::usize_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::usize_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<usize, usize>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open usize_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<usize, usize>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open usize_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<usize>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
-}
+ro_int_local_round_trip!(ro_u64_local_round_trip, u64, AtomicU64, ro_cas_eq_u64);
+ro_int_local_round_trip!(ro_isize_local_round_trip, isize, AtomicIsize, ro_cas_eq_isize);
+ro_int_local_round_trip!(ro_usize_local_round_trip, usize, AtomicUsize, ro_cas_eq_usize);
 
 // (128-bit integer round-trip witnesses are appended from readonly-128.rs on aarch64.)
 
@@ -1258,10 +1099,8 @@ unsafe fn ro_ptr_local_round_trip<T>(initial: *mut T, mismatch: *mut T, next: *m
     unsafe { crate::intrinsics::ch7_pointer_shape::<T, *mut T, ()>(p) };
     //@ to_u8s_(p);
     //@ from_u8s_(p);
-    //@ close writable_ptr_slot::<T>(p, initial)();
     //@ let k = begin_lifetime();
-    //@ borrow(k, writable_ptr_slot::<T>(p, initial));
-    //@ prepare_ptr_readonly::<T>(p, k, 1/2, initial);
+    //@ start_ptr_readonly::<T>(p, k, 1/2, initial);
     let plain;
     {
         //@ let_lft 'a = k;
@@ -1283,9 +1122,7 @@ unsafe fn ro_ptr_local_round_trip<T>(initial: *mut T, mismatch: *mut T, next: *m
         //@ open result::Result_own::<*T, *T>(currentThread, weak);
         /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open raw_ptr_own::<T>()(currentThread, v); assert v as usize == initial as usize; } } @*/
     }
-    //@ end_lifetime(k);
-    //@ borrow_end(k, writable_ptr_slot::<T>(p, initial));
-    //@ open writable_ptr_slot::<T>(p, initial)();
+    //@ finish_ptr_readonly::<T>(p, k, initial);
     unsafe { *p = after };
     (plain, unsafe { *p })
 }
@@ -1318,72 +1155,20 @@ ro_ptr_size_case!(ro_ptr_four, u32, 4);
 // === file: readonly-128.rs ===
 use super::{AtomicI128, AtomicU128};
 
-unsafe fn ro_i128_local_round_trip(initial: i128, next: i128, after: i128) -> (i128, i128)
-//@ req std::intrinsics::atomic_align_of::<i128>() == std::mem::align_of::<i128>();
-//@ ens result.0 == initial &*& result.1 == after;
+unsafe fn ro_cas_eq_i128()
+//@ req true;
+//@ ens [_](<i128>.ro_cas_eq)(sync::atomic::int_cas_eq);
 //@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<i128>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicI128::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<i128>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<i128>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::i128_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::i128_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<i128, i128>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open i128_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<i128, i128>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open i128_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<i128>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
+{ //@ close sync::atomic::i128_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::i128_cas_eq_model(sync::atomic::int_cas_eq);
+}
+unsafe fn ro_cas_eq_u128()
+//@ req true;
+//@ ens [_](<u128>.ro_cas_eq)(sync::atomic::int_cas_eq);
+//@ on_unwind_ens false;
+{ //@ close sync::atomic::u128_cas_eq_model(sync::atomic::int_cas_eq);
+  //@ leak sync::atomic::u128_cas_eq_model(sync::atomic::int_cas_eq);
 }
 
-unsafe fn ro_u128_local_round_trip(initial: u128, next: u128, after: u128) -> (u128, u128)
-//@ req std::intrinsics::atomic_align_of::<u128>() == std::mem::align_of::<u128>();
-//@ ens result.0 == initial &*& result.1 == after;
-//@ on_unwind_ens false;
-{
-    let mut value = initial;
-    let p = &raw mut value;
-    //@ to_u8s_(p);
-    //@ from_u8s_(p);
-    //@ let k = begin_lifetime();
-    //@ start_int_readonly::<u128>(p, k, 1/2, initial);
-    let mismatch = if initial == 0 { 1 } else { 0 };
-    let plain;
-    {
-        //@ let_lft 'a = k;
-        let view = unsafe { AtomicU128::from_ptr/*@::<'a>@*/(p) };
-        //@ open_ro_int_plain::<u128>(p, k, 1/4, 1/2, initial);
-        plain = unsafe { *p };
-        //@ close_ro_int_plain::<u128>(p, k, 1/4, 1/2, initial);
-        //@ close sync::atomic::Ordering_own(currentThread, sync::atomic::Ordering::Relaxed);
-        let _loaded = view.load(Ordering::Relaxed);
-        //@ close sync::atomic::u128_cas_eq_model(sync::atomic::int_cas_eq);
-        //@ leak sync::atomic::u128_cas_eq_model(sync::atomic::int_cas_eq);
-        let strong = unsafe { ro_int_compare_exchange(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u128, u128>(currentThread, strong);
-        /*@ match strong { Result::Ok(v) => {} Result::Err(v) => { open u128_own(currentThread, v); assert v == initial; } } @*/
-        let weak = unsafe { ro_int_compare_exchange_weak(view.as_ptr(), mismatch, next, Ordering::Relaxed, Ordering::Relaxed) };
-        //@ open result::Result_own::<u128, u128>(currentThread, weak);
-        /*@ match weak { Result::Ok(v) => {} Result::Err(v) => { open u128_own(currentThread, v); assert v == initial; } } @*/
-    }
-    //@ finish_int_readonly::<u128>(p, k, initial);
-    unsafe { *p = after };
-    (plain, unsafe { *p })
-}
+ro_int_local_round_trip!(ro_i128_local_round_trip, i128, AtomicI128, ro_cas_eq_i128);
+ro_int_local_round_trip!(ro_u128_local_round_trip, u128, AtomicU128, ro_cas_eq_u128);

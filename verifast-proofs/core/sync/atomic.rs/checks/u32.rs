@@ -1,6 +1,4 @@
-// === file: u32.rs ===
-use crate::sync::atomic::AtomicU32;
-
+// === file: u32-storage.gh ===
 /*@
 pred_ctor ordinary_word(p: *u32)(;) = *p |-> ?v;
 
@@ -40,6 +38,8 @@ lem prepare_word(p: *u32, k: lifetime_t)
     full_borrow_into_frac(k, sync::atomic::U32_atomic_content(p));
 }
 @*/
+// === file: u32.rs ===
+use crate::sync::atomic::AtomicU32;
 
 // This witness constructs the real reference and recovers the allocation.
 // Atomic access to the returned raw pointer is checked separately.

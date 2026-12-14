@@ -32,7 +32,7 @@ After an intentional upstream source change, run `bash verifast-proofs/core/sync
 | --- | --- | --- |
 | Part 1, all 12 unsafe constructors | `from_ptr` designates the input slot and `as_ptr` projects the same address across all 12 atomic types (including `AtomicI128` / `AtomicU128` on AArch64). Clients start from initialized, aligned storage, borrow it and recover ordinary access after returning all shares. | [part1-manifest.tsv](part1-manifest.tsv), [integer.rs](checks/integer.rs), [u32.rs](checks/u32.rs), [bool.rs](checks/bool.rs) |
 | Part 1, `AtomicPtr<T>` | For pointee sizes 0, 1, 2, 3 and 4 bytes, the pointer-sized slot stays the same and its payload may be null. Raw-slot type, pointee and metadata witnesses distinguish thin pointers, slices and references. | [pointer.rs](checks/pointer.rs) |
-| T7, a harness for every Kani contract | Kani compiler metadata binds all 186 contracts in `sync/atomic.rs` on x86-64 (216 on AArch64) and all 41 in `intrinsics/mod.rs` (both targets) to at least one `proof_for_contract` harness. | [original/atomic.rs](original/atomic.rs), [original/intrinsics/mod.rs](original/intrinsics/mod.rs) |
+| T7, a harness for every Kani contract | Kani compiler metadata binds all 191 contracts in `sync/atomic.rs` on x86-64 (221 on AArch64) and all 41 in `intrinsics/mod.rs` (both targets) to at least one `proof_for_contract` harness. | [original/atomic.rs](original/atomic.rs), [original/intrinsics/mod.rs](original/intrinsics/mod.rs) |
 | Part 2, 14 listed helpers | Verified generic `store`, `load`, `swap`, `add`, `sub`, strong/weak `compare_exchange`, `and`, `nand`, `or`, `xor`, `max`, `umax` and `umin` (plus signed `min` via Part 3) require permission at the actual destination. Public nonvolatile loads and stores forward `VOLATILE=false`. | [permission-inventory.tsv](permission-inventory.tsv), [check_mir.rs](checks/check_mir.rs) |
 | Part 2, optional panics | Invalid store orders (`Acquire`, `AcqRel`), invalid load orders (`Release`, `AcqRel`), and invalid CAS failure orders (`Release`, `AcqRel`) retain the caller's lifetime share on continuing unwind. | [access.diff](specs/access.diff), [pointer-access.diff](specs/pointer-access.diff), [negative suite](../atomic.rs-negative/verify.sh) |
 | Part 3, 91 intrinsic/ordering entries | Every challenge ordering (including all 15 legal pairs for strong and weak CAS) is joined to an instantiated MIR call and verified generic helper: 810 integer permissions on x86-64, 972 on AArch64, plus 25 pointer RMW edges. | [intrinsic-manifest.tsv](intrinsic-manifest.tsv), [check_mir.rs](checks/check_mir.rs) |
@@ -60,11 +60,11 @@ On both targets, a by-value witness starts from an initialized `AtomicU32`, cons
 
 **PR scope boundary for Kani CI.** Consistent with other `verify-rust-std` challenge PRs, this PR leaves `.github/workflows/` and shared upstream [run-kani.sh](../../../../scripts/run-kani.sh) unmodified (so PR Kani CI runs upstream `scripts/run-kani.sh` with `--output-format=terse --no-assert-contracts`). The local/reviewer verification recipe below runs full `--output-format=regular` cover checks (`check-kani-log`), `-Z uninit-checks`, and T7 metadata completeness.
 
-**Initialization.** Repository-wide Kani CI leaves `-Z uninit-checks` disabled (see [#733](https://github.com/model-checking/verify-rust-std/issues/733)). Local Kani verification exercises the load helpers, intrinsic wrappers, public loads, `compare_exchange` on `AtomicBool`, pointer-sized constructors and all `rmw_*` harnesses in both default mode and `-Z uninit-checks`.
+**Initialization.** Repository-wide Kani CI leaves `-Z uninit-checks` disabled (see [#733](https://github.com/model-checking/verify-rust-std/issues/733)). Local Kani verification exercises the load helpers, intrinsic wrappers, public loads, `compare_exchange` on `AtomicBool`, pointer-sized constructors and all `rmw::*` harnesses in both default mode and `-Z uninit-checks`.
 
-**OS page permissions for loads.** Under pinned Kani `87c87010`, `ub_checks::can_dereference(dst)` implies `ub_checks::can_write(dst as *mut T)`. Both check object bounds and alignment; `can_dereference` also checks initialization and value validity. Neither models OS page-table protections. On x86-64 and AArch64, `Relaxed` loads of at most 8 bytes rely on the target's documented guarantee for read-only pages. For every other supported atomic load (including `Acquire`/`SeqCst` on `u32` and AArch64 `Relaxed` on `u128`), the caller must provide a writable OS page mapping. VeriFast requires writable storage for every atomic load. [Pinned Kani predicates](https://github.com/model-checking/kani/blob/87c87010eda7797d7fa14033ca68bcbe17184a63/library/kani_core/src/mem.rs#L35-L79), [target load guarantees](original/atomic.rs#L159-L190)
+**OS page permissions for loads.** Under pinned Kani `87c87010`, `ub_checks::can_dereference(dst)` implies `ub_checks::can_write(dst.cast_mut())`. Both check object bounds and alignment; `can_dereference` also checks initialization and value validity. Neither models OS page-table protections. On x86-64 and AArch64, `Relaxed` loads of at most 8 bytes rely on the target's documented guarantee for read-only pages. For every other supported atomic load (including `Acquire`/`SeqCst` on `u32` and AArch64 `Relaxed` on `u128`), the caller must provide a writable OS page mapping. VeriFast requires writable storage for every atomic load. [Pinned Kani predicates](https://github.com/model-checking/kani/blob/87c87010eda7797d7fa14033ca68bcbe17184a63/library/kani_core/src/mem.rs#L35-L79), [target load guarantees](original/atomic.rs#L159-L190)
 
-To reproduce the targeted Kani run (**176** harnesses / **174** non-panicking on `x86_64`; **200** harnesses / **198** non-panicking on `aarch64`), check exact expected harness set membership, verify every non-panicking harness's exact post-call `cover` description, source location and `SATISFIED` status, and verify T7 metadata completeness (`186`/`41` on `x86_64`; `216`/`41` on `aarch64`) with the same pinned Kani binary (`KANI`, defaulting to `kani_build/scripts/kani` built from [kani-version.toml](../../../../tool_config/kani-version.toml) per [run-kani.sh](../../../../scripts/run-kani.sh)):
+To reproduce the targeted Kani run (**180** harnesses / **178** non-panicking on `x86_64`; **204** harnesses / **202** non-panicking on `aarch64`), check exact expected harness set membership, verify every non-panicking harness's exact post-call `cover` description, source location and `SATISFIED` status, and verify T7 metadata completeness (`191`/`41` on `x86_64`; `221`/`41` on `aarch64`) with the same pinned Kani binary (`KANI`, defaulting to `kani_build/scripts/kani` built from [kani-version.toml](../../../../tool_config/kani-version.toml) per [run-kani.sh](../../../../scripts/run-kani.sh)):
 
 ~~~bash
 (
@@ -80,8 +80,8 @@ To reproduce the targeted Kani run (**176** harnesses / **174** non-panicking on
     "$KANI" --version
     arch=$(uname -m)
     case $arch in
-        x86_64)  ints=(i8 u8 i16 u16 i32 u32 i64 u64 isize usize); exp_atomic=186 ;;
-        aarch64) ints=(i8 u8 i16 u16 i32 u32 i64 u64 isize usize i128 u128); exp_atomic=216 ;;
+        x86_64)  ints=(i8 u8 i16 u16 i32 u32 i64 u64 isize usize); exp_atomic=191 ;;
+        aarch64) ints=(i8 u8 i16 u16 i32 u32 i64 u64 isize usize i128 u128); exp_atomic=221 ;;
         *) echo "Unsupported host architecture: $arch" >&2; exit 1 ;;
     esac
     exp_intr=41
@@ -89,39 +89,42 @@ To reproduce the targeted Kani run (**176** harnesses / **174** non-panicking on
     trap 'rm -rf -- "$target_dir"' EXIT
     {
         printf 'sync::atomic::verify::%s\n' \
-            harness_atomic_isize_from_ptr harness_atomic_usize_from_ptr \
-            harness_atomic_load_ptr_u8 harness_safe_load_bool harness_safe_load_ptr \
-            harness_safe_load_panics_on_release harness_safe_load_panics_on_acqrel \
-            harness_safe_compare_exchange_bool
+            check_from_ptr::check_isize check_from_ptr::check_usize \
+            check_atomic_load::check_ptr \
+            check_safe_load_store::check_bool::load check_safe_load_store::check_ptr::load \
+            check_safe_panics::load_panics_on_release check_safe_panics::load_panics_on_acqrel \
+            check_safe_compare_exchange::check_bool::compare_exchange
         for t in "${ints[@]}"; do
-            printf 'sync::atomic::verify::harness_atomic_load_%s\n' "$t"
-            printf 'sync::atomic::verify::harness_safe_load_%s\n' "$t"
+            printf 'sync::atomic::verify::check_atomic_load::check_%s\n' "$t"
+            printf 'sync::atomic::verify::check_safe_load_store::check_%s::load\n' "$t"
             for m in compare_and_swap swap fetch_add fetch_sub fetch_and fetch_nand fetch_or fetch_xor fetch_max fetch_min; do
-                printf 'sync::atomic::verify::rmw_%s::%s\n' "$t" "$m"
+                printf 'sync::atomic::verify::rmw::check_%s::%s\n' "$t" "$m"
             done
         done
         for m in compare_and_swap swap fetch_and fetch_or fetch_xor fetch_nand fetch_not; do
-            printf 'sync::atomic::verify::rmw_bool::%s\n' "$m"
+            printf 'sync::atomic::verify::rmw::check_bool::%s\n' "$m"
         done
-        for m in compare_and_swap swap fetch_and fetch_or fetch_xor; do
-            printf 'sync::atomic::verify::rmw_ptr::%s\n' "$m"
+        for m in compare_and_swap swap fetch_ptr_add fetch_ptr_sub fetch_byte_add fetch_byte_sub fetch_and fetch_or fetch_xor; do
+            printf 'sync::atomic::verify::rmw::check_ptr::%s\n' "$m"
         done
         for o in relaxed acquire seqcst; do
-            printf 'intrinsics::verify::harness_intrinsic_atomic_load_%s\n' "$o"
+            printf 'intrinsics::verify::check_atomic_load::%s\n' "$o"
         done
         for o in relaxed release seqcst; do
-            printf 'intrinsics::verify::harness_intrinsic_atomic_store_%s\n' "$o"
+            printf 'intrinsics::verify::check_atomic_store::%s\n' "$o"
         done
         for w in cxchg cxchgweak; do
             for s in relaxed acquire release acqrel seqcst; do
                 for f in relaxed acquire seqcst; do
-                    printf 'intrinsics::verify::harness_intrinsic_atomic_%s_%s_%s\n' "$w" "$s" "$f"
+                    printf 'intrinsics::verify::check_atomic_%s::%s_%s\n' "$w" "$s" "$f"
                 done
             done
         done
     } | sort -u > "$target_dir/expected.txt"
+    harness_flags=(--exact)
+    while IFS= read -r h; do harness_flags+=(--harness "$h"); done < "$target_dir/expected.txt"
     export CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1 CARGO_INCREMENTAL=0
-    rustc --edition=2021 -O verifast-proofs/core/sync/atomic.rs/checks/check_mir.rs -o "$target_dir/check-mir"
+    rustc --edition=2024 -O verifast-proofs/core/sync/atomic.rs/checks/check_mir.rs -o "$target_dir/check-mir"
     for mode in default uninit; do
         flags=()
         if [[ $mode == uninit ]]; then flags=(-Z uninit-checks); fi
@@ -130,12 +133,7 @@ To reproduce the targeted Kani run (**176** harnesses / **174** non-panicking on
             -Z unstable-options -Z function-contracts -Z mem-predicates -Z float-lib \
             -Z c-ffi -Z loop-contracts -Z quantifiers -Z stubbing --no-assert-contracts \
             --jobs=1 --output-format=regular --target-dir "$target_dir/$mode" "${flags[@]}" \
-            --harness harness_atomic_isize_from_ptr --harness harness_atomic_usize_from_ptr \
-            --harness harness_atomic_load_ --harness harness_intrinsic_atomic_load_ \
-            --harness harness_intrinsic_atomic_store_ \
-            --harness harness_intrinsic_atomic_cxchg_ --harness harness_intrinsic_atomic_cxchgweak_ \
-            --harness harness_safe_load_ --harness harness_safe_compare_exchange_bool \
-            --harness verify::rmw_ --cbmc-args --object-bits 12 | tee "$log"
+            "${harness_flags[@]}" --cbmc-args --object-bits 12 | tee "$log"
         "$target_dir/check-mir" check-kani-log "$log" "$target_dir/expected.txt" \
             library/core/src/sync/atomic.rs library/core/src/intrinsics/mod.rs
         meta=$(find "$target_dir/$mode" -name 'core-*.kani-metadata.json' | head -n 1)
