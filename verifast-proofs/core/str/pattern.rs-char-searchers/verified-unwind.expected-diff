@@ -1,3 +1,5 @@
+<     fn into_searcher(self, haystack: &str) -> Self::Searcher<'_>;
+>     unsafe fn into_searcher(self, haystack: &str) -> Self::Searcher<'_>;
 <         self.into_searcher(haystack).next_match().is_some()
 >         unsafe { self.into_searcher(haystack).next_match() }.is_some()
 <         matches!(self.into_searcher(haystack).next(), SearchStep::Match(0, _))
@@ -28,10 +30,18 @@
 >     unsafe fn next_back(&mut self) -> SearchStep {
 <     fn next_match_back(&mut self) -> Option<(usize, usize)> {
 >     unsafe fn next_match_back(&mut self) -> Option<(usize, usize)> {
+<     fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a> {
+>     unsafe fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a> {
+<     fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C> {
+>     unsafe fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C> {
 <     fn next(&mut self) -> SearchStep {
 >     unsafe fn next(&mut self) -> SearchStep {
 <     fn next_back(&mut self) -> SearchStep {
 >     unsafe fn next_back(&mut self) -> SearchStep {
+<         fn into_searcher<$a>(self, haystack: &$a str) -> $t {
+<             ($smap)(($pmap)(self).into_searcher(haystack))
+<         }
+<         #[inline]
 <         fn next(&mut self) -> SearchStep {
 <             self.0.next()
 <         }
@@ -48,6 +58,13 @@
 >         unsafe fn next_match_back(&mut self) -> Option<(usize, usize)> {
 <         fn next_reject_back(&mut self) -> Option<(usize, usize)> {
 >         unsafe fn next_reject_back(&mut self) -> Option<(usize, usize)> {
+> macro_rules! array_into_searcher { () => {
+>     #[inline]
+>     unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharArraySearcher<'a, N> {
+>         CharArraySearcher(MultiCharEqPattern(self).into_searcher(haystack))
+>     }
+> } }
+>     array_into_searcher!();
 > macro_rules! array_next { () => {
 >     #[inline]
 >     unsafe fn next(&mut self) -> SearchStep {
@@ -62,6 +79,13 @@
 >     }
 > } }
 >     array_next_back!();
+> macro_rules! array_ref_into_searcher { () => {
+>     #[inline]
+>     unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharArrayRefSearcher<'a, 'b, N> {
+>         CharArrayRefSearcher(MultiCharEqPattern(self).into_searcher(haystack))
+>     }
+> } }
+>     array_ref_into_searcher!();
 > macro_rules! array_ref_next { () => {
 >     #[inline]
 >     unsafe fn next(&mut self) -> SearchStep {
@@ -85,6 +109,10 @@
 >         self.0.next_back()
 >     }
 >     #[inline]
+>     unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharSliceSearcher<'a, 'b> {
+>         CharSliceSearcher(MultiCharEqPattern(self).into_searcher(haystack))
+>     }
+>     #[inline]
 >     unsafe fn next(&mut self) -> SearchStep {
 >         self.0.next()
 >     }
@@ -92,6 +120,16 @@
 >     unsafe fn next_back(&mut self) -> SearchStep {
 >         self.0.next_back()
 >     }
+>     #[inline]
+>     unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharPredicateSearcher<'a, F> {
+>         CharPredicateSearcher(MultiCharEqPattern(self).into_searcher(haystack))
+>     }
+>     #[inline]
+>     unsafe fn into_searcher<'a>(self, haystack: &'a str) -> StrSearcher<'a, 'b> {
+>         (|s| s)((|&s| s)(self).into_searcher(haystack))
+>     }
+<     fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b> {
+>     unsafe fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b> {
 <                 self.into_searcher(haystack).next_match().is_some()
 >                 unsafe { self.into_searcher(haystack).next_match() }.is_some()
 <     fn next(&mut self) -> SearchStep {

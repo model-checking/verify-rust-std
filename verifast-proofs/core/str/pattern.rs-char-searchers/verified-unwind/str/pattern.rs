@@ -122,7 +122,7 @@ pub unsafe trait Pattern: Sized {
     /// - The returned searcher must search the provided `haystack`.
     ///   In particular, [`Searcher::haystack()`] must return the
     ///   same string slice passed to this method.
-    fn into_searcher(self, haystack: &str) -> Self::Searcher<'_>;
+    unsafe fn into_searcher(self, haystack: &str) -> Self::Searcher<'_>;
 
     /// Checks whether the pattern matches anywhere in the haystack
     #[inline]
@@ -1566,7 +1566,7 @@ unsafe impl Pattern for char {
     type Searcher<'a> = CharSearcher<'a>;
 
     #[inline]
-    fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a>
+    unsafe fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& char_own(t, self) &*& [_]str_share('a, t, haystack);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharSearcher<'a>>.own(t, result);
     //@ on_unwind_ens false;
@@ -1707,7 +1707,7 @@ unsafe impl<C: MultiCharEq> Pattern for MultiCharEqPattern<C> {
     type Searcher<'a> = MultiCharEqSearcher<'a, C>;
 
     #[inline]
-    fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C>
+    unsafe fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C>
     //@ req thread_token(?t) &*& [?q]lifetime_token('_) &*& <C>.own(t, self.0) &*& [_]str_share('_, t, haystack);
     /*@
     ens thread_token(t) &*& [q]lifetime_token('_) &*& <C>.own(t, result.char_eq) &*& [_]str_bytes('_, haystack, ?hb) &*&
@@ -1716,16 +1716,6 @@ unsafe impl<C: MultiCharEq> Pattern for MultiCharEqPattern<C> {
         exists::<MultiCharEqSearcher<'_, C>>(result); // names the result in the safety proof, whether or not unwinding is checked
     @*/
     //@ on_unwind_ens false;
-    /*@
-    safety_proof {
-        open <MultiCharEqPattern<C>>.own(_t, self);
-        call();
-        open exists::<MultiCharEqSearcher<'_, C>>(?r);
-        assert [_]str_bytes('_, haystack, ?hb);
-        str_bytes_facts('_, haystack, hb);
-        close <MultiCharEqSearcher<'_, C>>.own(_t, r);
-    }
-    @*/
     {
         //@ str_share_to_bytes('_, t, haystack, q);
         //@ assert [_]str_bytes('_, haystack, ?hb);
@@ -1998,11 +1988,6 @@ macro_rules! pattern_methods {
         type Searcher<$a> = $t;
 
         #[inline]
-        fn into_searcher<$a>(self, haystack: &$a str) -> $t {
-            ($smap)(($pmap)(self).into_searcher(haystack))
-        }
-
-        #[inline]
         fn is_contained_in<$a>(self, haystack: &$a str) -> bool {
             ($pmap)(self).is_contained_in(haystack)
         }
@@ -2194,6 +2179,25 @@ pub struct CharArrayRefSearcher<'a, 'b, const N: usize>(
     <MultiCharEqPattern<&'b [char; N]> as Pattern>::Searcher<'a>,
 );
 
+// `into_searcher` of the wrappers is written out for each type, and not in pattern_methods!, because its contract names the type.
+// For the two array types it is in a macro, for the reason given at array_next!.
+macro_rules! array_into_searcher { () => {
+    #[inline]
+    unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharArraySearcher<'a, N>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <[char; N]>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharArraySearcher<'a, N>>.own(t, result) &*& (result.0).haystack == haystack;
+    //@ on_unwind_ens false;
+    {
+        CharArraySearcher(MultiCharEqPattern(self).into_searcher/*@::<_, 'a>@*/(haystack))/*@ {
+            open exists::<MultiCharEqSearcher<'a, [char; N]>>(?m);
+            assert [_]str_bytes('a, haystack, ?hb);
+            str_bytes_facts('a, haystack, hb);
+            close <MultiCharEqSearcher<'a, [char; N]>>.own(t, m);
+            close <CharArraySearcher<'a, N>>.own(t, CharArraySearcher::<'a, N> { 0: m });
+        } @*/
+    }
+} }
+
 /// Searches for chars that are equal to any of the [`char`]s in the array.
 ///
 /// # Examples
@@ -2203,6 +2207,7 @@ pub struct CharArrayRefSearcher<'a, 'b, const N: usize>(
 /// assert_eq!("Hello world".find(['h', 'w']), Some(6));
 /// ```
 unsafe impl<const N: usize> Pattern for [char; N] {
+    array_into_searcher!();
     pattern_methods!('a, CharArraySearcher<'a, N>, MultiCharEqPattern, CharArraySearcher);
 }
 
@@ -2296,6 +2301,23 @@ unsafe impl<'a, const N: usize> ReverseSearcher<'a> for CharArraySearcher<'a, N>
 
 impl<'a, const N: usize> DoubleEndedSearcher<'a> for CharArraySearcher<'a, N> {}
 
+macro_rules! array_ref_into_searcher { () => {
+    #[inline]
+    unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharArrayRefSearcher<'a, 'b, N>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <&'b [char; N]>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharArrayRefSearcher<'a, 'b, N>>.own(t, result) &*& (result.0).haystack == haystack;
+    //@ on_unwind_ens false;
+    {
+        CharArrayRefSearcher(MultiCharEqPattern(self).into_searcher/*@::<&'b [char; N], 'a>@*/(haystack))/*@ {
+            open exists::<MultiCharEqSearcher<'a, &'b [char; N]>>(?m);
+            assert [_]str_bytes('a, haystack, ?hb);
+            str_bytes_facts('a, haystack, hb);
+            close <MultiCharEqSearcher<'a, &'b [char; N]>>.own(t, m);
+            close <CharArrayRefSearcher<'a, 'b, N>>.own(t, CharArrayRefSearcher::<'a, 'b, N> { 0: m });
+        } @*/
+    }
+} }
+
 /// Searches for chars that are equal to any of the [`char`]s in the array.
 ///
 /// # Examples
@@ -2305,6 +2327,7 @@ impl<'a, const N: usize> DoubleEndedSearcher<'a> for CharArraySearcher<'a, N> {}
 /// assert_eq!("Hello world".find(&['h', 'w']), Some(6));
 /// ```
 unsafe impl<'b, const N: usize> Pattern for &'b [char; N] {
+    array_ref_into_searcher!();
     pattern_methods!('a, CharArrayRefSearcher<'a, 'b, N>, MultiCharEqPattern, CharArrayRefSearcher);
 }
 
@@ -2495,6 +2518,20 @@ impl<'a, 'b> DoubleEndedSearcher<'a> for CharSliceSearcher<'a, 'b> {}
 /// assert_eq!("Hello world".find(&['h', 'w'][..]), Some(6));
 /// ```
 unsafe impl<'b> Pattern for &'b [char] {
+    #[inline]
+    unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharSliceSearcher<'a, 'b>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <&'b [char]>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharSliceSearcher<'a, 'b>>.own(t, result) &*& (result.0).haystack == haystack;
+    //@ on_unwind_ens false;
+    {
+        CharSliceSearcher(MultiCharEqPattern(self).into_searcher/*@::<&'b [char], 'a>@*/(haystack))/*@ {
+            open exists::<MultiCharEqSearcher<'a, &'b [char]>>(?m);
+            assert [_]str_bytes('a, haystack, ?hb);
+            str_bytes_facts('a, haystack, hb);
+            close <MultiCharEqSearcher<'a, &'b [char]>>.own(t, m);
+            close <CharSliceSearcher<'a, 'b>>.own(t, CharSliceSearcher::<'a, 'b> { 0: m });
+        } @*/
+    }
     pattern_methods!('a, CharSliceSearcher<'a, 'b>, MultiCharEqPattern, CharSliceSearcher);
 }
 
@@ -2617,6 +2654,20 @@ unsafe impl<F> Pattern for F
 where
     F: FnMut(char) -> bool,
 {
+    #[inline]
+    unsafe fn into_searcher<'a>(self, haystack: &'a str) -> CharPredicateSearcher<'a, F>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <F>.own(t, self) &*& [_]str_share('a, t, haystack);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharPredicateSearcher<'a, F>>.own(t, result) &*& (result.0).haystack == haystack;
+    //@ on_unwind_ens false;
+    {
+        CharPredicateSearcher(MultiCharEqPattern(self).into_searcher/*@::<_, 'a>@*/(haystack))/*@ {
+            open exists::<MultiCharEqSearcher<'a, F>>(?m);
+            assert [_]str_bytes('a, haystack, ?hb);
+            str_bytes_facts('a, haystack, hb);
+            close <MultiCharEqSearcher<'a, F>>.own(t, m);
+            close <CharPredicateSearcher<'a, F>>.own(t, CharPredicateSearcher::<'a, F> { 0: m });
+        } @*/
+    }
     pattern_methods!('a, CharPredicateSearcher<'a, F>, MultiCharEqPattern, CharPredicateSearcher);
 }
 
@@ -2626,6 +2677,10 @@ where
 
 /// Delegates to the `&str` impl.
 unsafe impl<'b, 'c> Pattern for &'c &'b str {
+    #[inline]
+    unsafe fn into_searcher<'a>(self, haystack: &'a str) -> StrSearcher<'a, 'b> {
+        (|s| s)((|&s| s)(self).into_searcher(haystack))
+    }
     pattern_methods!('a, StrSearcher<'a, 'b>, |&s| s, |s| s);
 }
 
@@ -2647,7 +2702,7 @@ unsafe impl<'b> Pattern for &'b str {
     type Searcher<'a> = StrSearcher<'a, 'b>;
 
     #[inline]
-    fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b> {
+    unsafe fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b> {
         StrSearcher::new(haystack, self)
     }
 
@@ -3725,8 +3780,9 @@ pred<'a, 'b> <CharSliceSearcher<'a, 'b>>.own(t, s) = <MultiCharEqSearcher<'a, &'
 pred<'a, F> <CharPredicateSearcher<'a, F>>.own(t, s) = <MultiCharEqSearcher<'a, F>>.own(t, s.0);
 
 // Creating a wrapper establishes its C: pattern_methods! makes it as `Wrapper(MultiCharEqPattern(self).into_searcher(haystack))`,
-// and MultiCharEqPattern::into_searcher (verified above) gives a MultiCharEqSearcher that satisfies C. (The macro's
-// into_searcher itself has no spec: the macro is also expanded for `&&str`, whose searcher is not such a wrapper.)
+// and MultiCharEqPattern::into_searcher (verified above) gives a MultiCharEqSearcher that satisfies C. (In verified/ the macro's
+// into_searcher has no spec: the macro is also expanded for `&&str`, whose searcher is not such a wrapper. In this copy it
+// is written out for each type, with a spec.)
 lem CharArraySearcher_create<'a, N: ?Sized>(t: thread_id_t, m: MultiCharEqSearcher<'a, [char; N]>)
     req <MultiCharEqSearcher<'a, [char; N]>>.own(t, m);
     ens <CharArraySearcher<'a, N>>.own(t, CharArraySearcher::<'a, N> { 0: m });

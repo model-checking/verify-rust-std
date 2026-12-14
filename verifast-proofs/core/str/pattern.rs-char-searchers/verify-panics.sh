@@ -57,6 +57,12 @@ check verified-unwind $P "unsafe impl<'a, 'b> ReverseSearcher<'a> for CharSliceS
 check verified-unwind $P "unsafe impl<'a, F> Searcher<'a> for CharPredicateSearcher<'a, F>" next 25
 check verified-unwind $P "unsafe impl<'a, F> ReverseSearcher<'a> for CharPredicateSearcher<'a, F>" next_back 25
 
+# `into_searcher` of the wrappers runs no user code. It is checked here, and not in 1, because only an unsafe fn can have this contract.
+check verified-unwind $P "macro_rules! array_into_searcher {" into_searcher 19
+check verified-unwind $P "macro_rules! array_ref_into_searcher {" into_searcher 19
+check verified-unwind $P "unsafe impl<'b> Pattern for &'b [char] {" into_searcher 18
+check verified-unwind $P "unsafe impl<F> Pattern for F" into_searcher 19
+
 echo "== 3. A client that goes on after a panic"
 for f in first again drop_it; do
   check verified-unwind client.rs "//" $f 9
