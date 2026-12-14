@@ -27,11 +27,6 @@ impl<I> Cloned<I> {
     pub(in crate::iter) const fn new(it: I) -> Cloned<I> {
         Cloned { it }
     }
-
-    #[cfg(kani)]
-    pub(super) fn kani_inner(&self) -> &I {
-        &self.it
-    }
 }
 
 #[inline]
@@ -193,140 +188,80 @@ unsafe impl<I: InPlaceIterable> InPlaceIterable for Cloned<I> {
 }
 
 #[cfg(kani)]
+impl<I> Cloned<I> {
+    // MIR-level force-inlining keeps `kani_backing_token`, `kani_iter_valid`, and
+    // `loop_modifies` accessors call-graph disjoint under CBMC DFCC (`kani#4796`).
+    #[rustc_force_inline]
+    pub(super) fn kani_inner(&self) -> &I {
+        &self.it
+    }
+}
+
+#[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
     use crate::iter::Iterator;
     use crate::iter::verify_common::{
-        AlignedWord, AlignedZst, KaniIterInv, KaniIterToken, LargeElem, Padded, PanickingDrop,
-        SideEffectSliceIter, SymbolicSlice, TrackedDrop, TrackedDropNoNiche, ValidFill,
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, PanickingDrop,
+        SideEffectSliceIter, SymbolicSlice, TrackedDrop, TrackedDropNoNiche,
+        verify_large_get_unchecked, verify_side_effect_get_unchecked, verify_value_get_unchecked,
     };
-    use crate::slice;
-
-    impl<T> KaniIterInv for Cloned<slice::Iter<'_, T>> {
-        fn kani_backing_token(&self) -> KaniIterToken
-        where
-            Self: TrustedRandomAccessNoCoerce + Iterator,
-        {
-            KaniIterToken::for_slice(&self.it)
-        }
-
-        fn kani_token_for_len(&self, _: usize) -> KaniIterToken {
-            KaniIterToken::for_slice(&self.it)
-        }
-
-        fn kani_iter_valid(&self, token: KaniIterToken) -> bool
-        where
-            Self: TrustedRandomAccessNoCoerce,
-        {
-            // Clone and drop leave the slice intact. Backward iteration can move its end.
-            token.slice_valid(&self.it)
-        }
-
-        fn kani_back_cursor(&self) -> *mut usize {
-            self.it.kani_back_cursor()
-        }
-    }
-
-    impl<'a, T, R> KaniIterInv for Cloned<SideEffectSliceIter<'a, T, R>> {
-        fn kani_tracks_effects(&self) -> bool {
-            true
-        }
-
-        fn kani_backing_token(&self) -> KaniIterToken
-        where
-            Self: TrustedRandomAccessNoCoerce + Iterator,
-        {
-            self.it.kani_backing_token()
-        }
-
-        fn kani_token_for_len(&self, remaining: usize) -> KaniIterToken {
-            self.it.kani_token_for_len(remaining)
-        }
-
-        fn kani_iter_valid(&self, token: KaniIterToken) -> bool
-        where
-            Self: TrustedRandomAccessNoCoerce,
-        {
-            self.it.kani_iter_valid(token)
-        }
-
-        fn kani_effect_count(&self) -> usize {
-            self.it.kani_effect_count()
-        }
-
-        fn kani_effects_since(&self, initial: usize, count: usize) -> bool {
-            self.it.kani_effects_since(initial, count)
-        }
-
-        fn kani_effect_counter(&self) -> *mut usize {
-            self.it.kani_effect_counter()
-        }
-
-        fn kani_back_cursor(&self) -> *mut usize {
-            self.it.kani_back_cursor()
-        }
-    }
+    use crate::{mem, slice};
 
     macro_rules! check_cloned {
-        ($name:ident, $ty:ty, $fill:expr) => {
+        ($name:ident, $ty:ty) => {
             #[kani::proof_for_contract(
                 <Cloned<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
             )]
             fn $name() {
                 type Adapter<'a> = Cloned<slice::Iter<'a, $ty>>;
-                // SAFETY: Each invocation supplies a valid fill byte for its element type.
-                let mut backing = unsafe { SymbolicSlice::<$ty>::any_filled($fill) };
-                let len = backing.as_slice().len();
-                let idx: usize = kani::any();
-                kani::assume(idx < len);
-                let expected: $ty = kani::any();
-                // A symbolic byte checks every payload byte of LargeElem.
-                let byte: usize = kani::any_where(|byte| *byte < <$ty as ValidFill>::OBSERVED_BYTES);
-                let witness = expected.witness(byte);
-                backing.poke(idx, expected);
-
-                let mut iter: Adapter<'_> = backing.as_slice().iter().cloned();
-                let size = iter.size_hint();
-                // SAFETY: The selected index is in bounds and this is the only access.
-                let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
-                assert!(value.witness(byte) == witness);
-                assert_eq!(iter.size_hint(), size);
-                kani::cover(idx == 0, "first element");
-                kani::cover(idx == len - 1, "last element");
-                kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
+                let (backing, idx, expected) = SymbolicSlice::<$ty>::any_poked();
+                let slice = backing.as_slice();
+                let mut iter: Adapter<'_> = slice.iter().cloned();
+                verify_value_get_unchecked(
+                    &mut iter,
+                    slice.len(),
+                    idx,
+                    &expected,
+                    |iter, idx| {
+                        // SAFETY: `idx` is within `slice` and this is the only access.
+                        unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+                    },
+                    |_| {},
+                );
             }
         };
     }
 
-    check_cloned!(check_cloned_get_unchecked_unit, (), 0);
-    check_cloned!(check_cloned_get_unchecked_aligned_zst, AlignedZst, 0);
-    check_cloned!(check_cloned_get_unchecked_u8, u8, 0);
-    check_cloned!(check_cloned_get_unchecked_bool, bool, 0);
-    check_cloned!(check_cloned_get_unchecked_nonzero, NonZero<u8>, 1);
-    check_cloned!(check_cloned_get_unchecked_array, [u8; 3], 0);
-    check_cloned!(check_cloned_get_unchecked_padded, Padded, 0);
-    check_cloned!(check_cloned_get_unchecked_aligned_word, AlignedWord, 0);
-    check_cloned!(check_cloned_get_unchecked_tracked_drop, TrackedDrop, 1);
-    check_cloned!(check_cloned_get_unchecked_drop_no_niche, TrackedDropNoNiche, 0);
+    check_cloned!(check_cloned_get_unchecked_unit, ());
+    check_cloned!(check_cloned_get_unchecked_aligned_zst, AlignedZst);
+    check_cloned!(check_cloned_get_unchecked_u8, u8);
+    check_cloned!(check_cloned_get_unchecked_bool, bool);
+    check_cloned!(check_cloned_get_unchecked_nonzero, NonZero<u8>);
+    check_cloned!(check_cloned_get_unchecked_array, [u8; 3]);
+    check_cloned!(check_cloned_get_unchecked_padded, Padded);
+    check_cloned!(check_cloned_get_unchecked_aligned_word, AlignedWord);
+    check_cloned!(check_cloned_get_unchecked_tracked_drop, TrackedDrop);
+    check_cloned!(check_cloned_get_unchecked_drop_no_niche, TrackedDropNoNiche);
 
     #[kani::proof_for_contract(
         <Cloned<slice::Iter<'static, LargeElem>> as Iterator>::__iterator_get_unchecked
     )]
     fn check_cloned_get_unchecked_large() {
-        // SAFETY: The all-zero representation is valid for LargeElem.
-        let backing = unsafe { SymbolicSlice::<LargeElem>::any_filled(0) };
-        let len = backing.as_slice().len();
-        let idx: usize = kani::any_where(|idx| *idx < len);
-        let mut iter = backing.as_slice().iter().cloned();
-
-        // SAFETY: The selected index is in bounds and this is the only access.
-        let out = unsafe { iter.__iterator_get_unchecked(idx) };
-        assert!(out.head == 0 && out.tail == 0);
-        assert_eq!(iter.size_hint(), (len, Some(len)));
-        kani::cover(idx == 0, "first element");
-        kani::cover(idx == len - 1, "last element");
-        kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
+        let (backing, idx) = SymbolicSlice::<LargeElem>::any_with_index();
+        let slice = backing.as_slice();
+        let mut iter = slice.iter().cloned();
+        verify_large_get_unchecked(
+            &mut iter,
+            slice.len(),
+            idx,
+            |iter, idx| {
+                // SAFETY: `idx` is within `slice` and this is the only access.
+                unsafe { iter.__iterator_get_unchecked(idx) }
+            },
+            |_| {},
+        );
     }
 
     #[kani::proof_for_contract(
@@ -334,34 +269,27 @@ mod verify {
     )]
     fn check_cloned_get_unchecked_side_effect() {
         type Adapter<'a> = Cloned<SideEffectSliceIter<'a, u8>>;
-        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-        let len = backing.as_slice().len();
-        let idx: usize = kani::any();
-        kani::assume(idx < len);
-        let expected: u8 = kani::any();
-        backing.poke(idx, expected);
-
-        let mut iter: Adapter<'_> = SideEffectSliceIter::new(backing.as_slice()).cloned();
-        let size = iter.size_hint();
-        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
-        assert_eq!(value, expected);
-        assert_eq!(iter.it.kani_effect_count(), 1);
-        assert_eq!(iter.size_hint(), size);
-        kani::cover(len > 100 && idx > 0, "side effect on a large slice");
-    }
-
-    impl Clone for PanickingDrop {
-        fn clone(&self) -> Self {
-            Self(self.0)
-        }
+        let (backing, idx, expected) = SymbolicSlice::<u8>::any_poked();
+        let slice = backing.as_slice();
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).cloned();
+        verify_side_effect_get_unchecked(
+            &mut iter,
+            slice.len(),
+            idx,
+            expected,
+            |iter, idx| {
+                // SAFETY: `idx` is within `slice` and this is the only access.
+                unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+            },
+            |iter, value, expected| {
+                assert_eq!(value, expected);
+                assert_eq!(iter.it.kani_effect_count(), 1);
+            },
+        );
     }
 
     fn panicking_drop_input() -> (SymbolicSlice<PanickingDrop>, usize, NonZero<u8>) {
-        // SAFETY: One is a valid NonZero<u8> payload.
-        let mut backing = unsafe { SymbolicSlice::<PanickingDrop>::any_filled(1) };
-        let len = backing.as_slice().len();
-        let idx: usize = kani::any();
-        kani::assume(idx < len);
+        let (mut backing, idx) = SymbolicSlice::<PanickingDrop>::any_with_index();
         let expected: NonZero<u8> = kani::any();
         backing.poke(idx, PanickingDrop(expected));
         (backing, idx, expected)
@@ -376,6 +304,7 @@ mod verify {
         let (backing, idx, _) = panicking_drop_input();
         let len = backing.as_slice().len();
         let mut iter: Adapter<'_> = backing.as_slice().iter().cloned();
+        // SAFETY: `idx` is within `backing` and this is the only access.
         let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
         kani::cover(len > 100 && idx == len - 1, "last element reaches its destructor");
         drop(value);
@@ -388,7 +317,8 @@ mod verify {
     fn check_cloned_get_unchecked_panicking_drop_payload() {
         let (backing, idx, expected) = panicking_drop_input();
         let mut iter = backing.as_slice().iter().cloned();
-        let value = crate::mem::ManuallyDrop::new(unsafe { iter.__iterator_get_unchecked(idx) });
+        // SAFETY: `idx` is within `backing` and this is the only access.
+        let value = mem::ManuallyDrop::new(unsafe { iter.__iterator_get_unchecked(idx) });
         kani::assert(value.0 == expected, "cloned the selected PanickingDrop");
         kani::cover(backing.as_slice().len() > 100 && expected.get() != 1, "non-fill payload");
     }

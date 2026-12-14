@@ -259,16 +259,44 @@ impl<I: TrustedLen> SpecAssumeCount for I {
     }
 }
 
-/// These proofs cover `N >= 1`. The `N == 0` case is tracked in rust-lang/rust#153803.
-/// Verification assumes `I::try_for_each` short-circuits on `ControlFlow::Break`.
+// These proofs cover `N >= 1`. The `N == 0` case is tracked in rust-lang/rust#153803.
+// Verification assumes `I::try_for_each` short-circuits on `ControlFlow::Break`.
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
     use crate::iter::verify_common::{
         AlignedWord, AlignedZst, ChunkModel, LargeElem, Padded, SymbolicSlice,
-        UnboundedChunkSliceIter, ValidFill, chunk_reference,
+        UnboundedChunkSliceIter, ValidFill,
     };
+
+    static CHUNK_REF_LOW: u8 = 11;
+    static CHUNK_REF_HIGH: u8 = 23;
+
+    fn chunk_reference(byte: &u8) -> &'static u8 {
+        if *byte < 128 { &CHUNK_REF_LOW } else { &CHUNK_REF_HIGH }
+    }
+
+    // SAFETY: `ValidFill` on `&u8` is only used with `ChunkModel::<&u8, _>`, never `any_valid`.
+    unsafe impl ValidFill for &u8 {
+        type Witness = *const u8;
+
+        fn witness(&self, _: usize) -> Self::Witness {
+            *self
+        }
+
+        unsafe fn slot_matches(
+            slot: *const Self,
+            expected: *const Self::Witness,
+            _: usize,
+        ) -> bool {
+            // SAFETY: Caller guarantees `slot` and `expected` point to live storage.
+            // Check pointer identity as raw `*const u8`, retaining provenance.
+            let pointer = unsafe { *(slot as *const *const u8) };
+            pointer == unsafe { *expected }
+                && (pointer == &raw const CHUNK_REF_LOW || pointer == &raw const CHUNK_REF_HIGH)
+        }
+    }
 
     fn check_chunk<T: ValidFill, const N: usize, Source>(
         iter: UnboundedChunkSliceIter<'_, T, T, N, Source>,
@@ -289,12 +317,10 @@ mod verify {
             #[kani::proof]
             fn $name() {
                 let model = ChunkModel::<$ty, $n>::new();
-                // SAFETY: ValidFill supplies a valid repeated-byte representation for this type.
-                let mut input = unsafe { SymbolicSlice::<$ty>::any_filled(<$ty>::FILL_BYTE) };
+                let mut input = SymbolicSlice::<$ty>::any_valid();
                 let len = input.as_slice().len();
                 if len != 0 {
-                    let index: usize = kani::any();
-                    kani::assume(index < len);
+                    let index = kani::any_where(|index| *index < len);
                     input.poke(index, kani::any());
                 }
                 check_chunk(UnboundedChunkSliceIter::new(input.as_slice(), &model), &model);

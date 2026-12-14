@@ -66,7 +66,7 @@ index 65c5bc0..09ca0e3 100644
    | Slice t -> "[" ^ rust_string_of_type t ^ "]"
  
 diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
-index 77c3c28..061ffde 100644
+index 77c3c28..cbf9b8c 100644
 --- a/src/refinement_checker/refinement_checker.ml
 +++ b/src/refinement_checker/refinement_checker.ml
 @@ -117,6 +117,7 @@ and ty =
@@ -117,25 +117,29 @@ index 77c3c28..061ffde 100644
              };
              source_info={span}
            };
-@@ -600,6 +609,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -600,6 +609,10 @@ let fns_to_be_inlined: (string * body) list =
        ghost_stmts=[];
        ghost_decl_blocks=[];
        loop_spec_blocks=[];
 +      local_index=Stdint.Uint32.zero;
-+      local_trait_bounds=[]; negative_local_trait_bounds=[]; closed_private_domain=[];
++      local_trait_bounds=[];
++      negative_local_trait_bounds=[];
++      closed_private_domain=[];
        unsafety=Safe;
        impl_block_hir_generics=Nothing;
        impl_block_generics=[];
-@@ -697,6 +708,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -697,6 +710,10 @@ let fns_to_be_inlined: (string * body) list =
      ghost_stmts=[];
      ghost_decl_blocks=[];
      loop_spec_blocks=[];
 +    local_index=Stdint.Uint32.zero;
-+    local_trait_bounds=[]; negative_local_trait_bounds=[]; closed_private_domain=[];
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
      unsafety=Safe;
      impl_block_hir_generics=Nothing;
      impl_block_generics=[];
-@@ -866,7 +879,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -866,7 +883,8 @@ let fns_to_be_inlined: (string * body) list =
              target=Something {index=Stdint.Uint32.of_int 4};
              unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
              call_span=span;
@@ -145,16 +149,18 @@ index 77c3c28..061ffde 100644
            };
            source_info={span}
          };
-@@ -932,6 +946,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -932,6 +950,10 @@ let fns_to_be_inlined: (string * body) list =
      ghost_stmts=[];
      ghost_decl_blocks=[];
      loop_spec_blocks=[];
 +    local_index=Stdint.Uint32.zero;
-+    local_trait_bounds=[]; negative_local_trait_bounds=[]; closed_private_domain=[];
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
      unsafety=Safe;
      impl_block_hir_generics=Nothing;
      impl_block_generics=[];
-@@ -1104,7 +1120,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -1104,7 +1126,8 @@ let fns_to_be_inlined: (string * body) list =
              target=Something {index=Stdint.Uint32.of_int 4};
              unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
              call_span=span;
@@ -164,16 +170,18 @@ index 77c3c28..061ffde 100644
            };
            source_info={span}
          };
-@@ -1170,6 +1187,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -1170,6 +1193,10 @@ let fns_to_be_inlined: (string * body) list =
      ghost_stmts=[];
      ghost_decl_blocks=[];
      loop_spec_blocks=[];
 +    local_index=Stdint.Uint32.zero;
-+    local_trait_bounds=[]; negative_local_trait_bounds=[]; closed_private_domain=[];
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
      unsafety=Safe;
      impl_block_hir_generics=Nothing;
      impl_block_generics=[];
-@@ -1322,7 +1341,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -1322,7 +1349,8 @@ let fns_to_be_inlined: (string * body) list =
              target=Something {index=Stdint.Uint32.of_int 4};
              unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
              call_span=span;
@@ -183,16 +191,18 @@ index 77c3c28..061ffde 100644
            };
            source_info={span}
          };
-@@ -1388,6 +1408,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -1388,6 +1416,10 @@ let fns_to_be_inlined: (string * body) list =
      ghost_stmts=[];
      ghost_decl_blocks=[];
      loop_spec_blocks=[];
 +    local_index=Stdint.Uint32.zero;
-+    local_trait_bounds=[]; negative_local_trait_bounds=[]; closed_private_domain=[];
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
      unsafety=Safe;
      impl_block_hir_generics=Nothing;
      impl_block_generics=[];
-@@ -1485,7 +1507,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -1485,7 +1517,8 @@ let fns_to_be_inlined: (string * body) list =
              target=Something {index=Stdint.Uint32.of_int 6};
              unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
              call_span=span;
@@ -202,16 +212,18 @@ index 77c3c28..061ffde 100644
            };
            source_info={span}
          };
-@@ -1570,6 +1593,8 @@ let fns_to_be_inlined: (string * body) list =
+@@ -1570,6 +1603,10 @@ let fns_to_be_inlined: (string * body) list =
      ghost_stmts=[];
      ghost_decl_blocks=[];
      loop_spec_blocks=[];
 +    local_index=Stdint.Uint32.zero;
-+    local_trait_bounds=[]; negative_local_trait_bounds=[]; closed_private_domain=[];
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
      unsafety=Safe;
      impl_block_hir_generics=Nothing;
      impl_block_generics=[];
-@@ -2016,7 +2041,7 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
+@@ -2016,7 +2053,7 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
        begin match check_place_refines_place env0 caller0 placeExpr0 env1 caller1 placeExpr1 with
          (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) ->
            begin match List.assoc x0 env0, List.assoc x1 env1 with
@@ -220,7 +232,7 @@ index 77c3c28..061ffde 100644
            | Address a1, Address a2 -> if not (values_equal env0 env1 a1 a2) then failwith (Printf.sprintf "The addresses of the %d'th operand of %s and %s are not equal" i (string_of_span span0) (string_of_span span1))
            | _ -> failwith "Operand mismatch"
            end
-@@ -2260,9 +2285,7 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
+@@ -2260,9 +2297,7 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
    | Projection projection_clause0, Projection projection_clause1 ->
        let proj_term0 = projection_clause0.projection_term in
        let proj_term1 = projection_clause1.projection_term in
@@ -231,7 +243,7 @@ index 77c3c28..061ffde 100644
        let bound_regions_map =
          match List.combine projection_clause0.bound_regions projection_clause1.bound_regions with
            exception Invalid_argument _ -> failwith "The two trait clauses have different numbers of bound regions"
-@@ -2340,7 +2363,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2340,7 +2375,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
    let inputs1 = body1.inputs in
    let inputs0 = List.map (decode_ty root_genv0) inputs0 in
    let inputs1 = List.map (decode_ty root_genv1) inputs1 in
@@ -242,7 +254,7 @@ index 77c3c28..061ffde 100644
    let locals1 = Array.of_list body1.local_decls in
    let inputs = List.map (fun _ -> fresh_symbol ()) inputs0 in
 diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
-index 9e81d09..63998ae 100644
+index 9e81d09..7080a66 100644
 --- a/src/rust_frontend/vf_mir/vf_mir.capnp
 +++ b/src/rust_frontend/vf_mir/vf_mir.capnp
 @@ -281,6 +281,11 @@ struct AdtDef {
@@ -312,12 +324,10 @@ index 9e81d09..63998ae 100644
  struct Body {
      struct DefKind {
          union {
-@@ -861,7 +886,11 @@ struct Body {
-     varDebugInfo @8: List(VarDebugInfo);
+@@ -862,6 +887,10 @@ struct Body {
      ghostStmts @9: List(Annotation);
      ghostDeclBlocks @15: List(GhostDeclBlock); # A Rust block starting with a ghost range containing ghost declarations (local predicates and lemmas)
--    loopSpecBlocks @25: List(LoopSpecBlock); # A Rust block starting with a ghost range containing a loop specification (req and ens clause)
-+    loopSpecBlocks @25: List(LoopSpecBlock);
+     loopSpecBlocks @25: List(LoopSpecBlock); # A Rust block starting with a ghost range containing a loop specification (req and ens clause)
 +    localIndex @26: UInt32;
 +    localTraitBounds @27: List(LocalTraitBound);
 +    negativeLocalTraitBounds @28: List(ConcreteTraitBound);
@@ -326,7 +336,7 @@ index 9e81d09..63998ae 100644
      implBlockHirGenerics @14: Option(Hir.Generics);
      implBlockGenerics @23: List(GenericParamDef);
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 9621ba9..5f7a977 100644
+index 9621ba9..02cd02c 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -35,6 +35,8 @@ extern crate rustc_driver;
@@ -338,119 +348,261 @@ index 9621ba9..5f7a977 100644
  extern crate rustc_middle;
  extern crate rustc_session;
  extern crate rustc_span;
-@@ -470,6 +472,244 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+@@ -470,6 +472,508 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
  //     })
  // }
  
 +mod closed_methods {
-+    use super::*;
-+    use rustc_hir::{self as hir, def::DefKind, def_id::DefId, intravisit};
++    use rustc_hir as hir;
++    use rustc_hir::def::DefKind;
++    use rustc_hir::def_id::DefId;
++    use rustc_hir::intravisit::{self, Visitor as HirVisitor};
++    use rustc_infer::infer::TyCtxtInferExt;
 +    use rustc_middle::mir::visit::{TyContext, Visitor};
++    use rustc_middle::mir::{
++        self, BasicBlock, Body, Location, Operand, Rvalue, StatementKind, TerminatorKind,
++        UnwindAction,
++    };
++    use rustc_middle::ty::{self, TyCtxt};
++    use rustc_span::{Span, Symbol};
++    use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++    use rustc_trait_selection::traits::{EvaluationResult, Obligation, ObligationCause};
 +    use std::collections::{HashMap, HashSet};
 +
-+    fn method(tcx: TyCtxt<'_>, id: DefId) -> DefId {
-+        tcx.opt_associated_item(id).and_then(|item| item.trait_item_def_id()).unwrap_or(id)
++    /// Extracts a positive, binder-free trait reference from a predicate clause.
++    pub(super) fn positive_trait_ref<'tcx>(clause: ty::Clause<'tcx>) -> Option<ty::TraitRef<'tcx>> {
++        let bound = clause.as_trait_clause()?.no_bound_vars()?;
++        (bound.polarity == ty::ClausePolarity::Positive).then_some(bound.trait_ref)
 +    }
 +
-+    // The default forwards the unchanged arguments and directly returns the result.
-+    fn forwards_to<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, target: DefId, call_args: ty::GenericArgsRef<'tcx>) -> bool {
-+        use mir::{Operand::Move, Rvalue::Use, StatementKind as S, TerminatorKind as T};
++    /// Resolves a call to a concrete local implementation distinct from `trait_fn`.
++    pub(super) fn resolve_local_impl<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        env: ty::TypingEnv<'tcx>,
++        callee: DefId,
++        args: ty::GenericArgsRef<'tcx>,
++        trait_fn: DefId,
++    ) -> Option<(DefId, ty::GenericArgsRef<'tcx>)> {
++        let instance = ty::Instance::try_resolve(tcx, env, callee, args).ok()??;
++        match instance.def {
++            ty::InstanceKind::Item(target) if target.is_local() && target != trait_fn => {
++                Some((target, instance.args))
++            }
++            _ => None,
++        }
++    }
++
++    fn trait_item_or_self(tcx: TyCtxt<'_>, id: DefId) -> DefId {
++        tcx.opt_associated_item(id)
++            .and_then(|item| item.trait_item_def_id())
++            .unwrap_or(id)
++    }
++
++    /// Checks that `body` forwards its arguments unchanged to `target` and returns the result directly.
++    fn forwards_unchanged_to<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        body: &Body<'tcx>,
++        target: DefId,
++        call_args: ty::GenericArgsRef<'tcx>,
++    ) -> bool {
 +        let entry = &body.basic_blocks[mir::START_BLOCK];
-+        let T::Call { func, args, destination, target: Some(ret), unwind, .. } = &entry.terminator().kind else { return false };
-+        if !func.const_fn_def().is_some_and(|(id, args)| method(tcx, id) == method(tcx, target) && args == call_args) { return false; }
-+        if destination.as_local() != Some(mir::RETURN_PLACE) || args.len() != body.arg_count { return false; }
++        let TerminatorKind::Call {
++            func,
++            args,
++            destination,
++            target: Some(ret),
++            unwind,
++            ..
++        } = &entry.terminator().kind
++        else {
++            return false;
++        };
++        if !func.const_fn_def().is_some_and(|(id, args)| {
++            trait_item_or_self(tcx, id) == trait_item_or_self(tcx, target) && args == call_args
++        }) {
++            return false;
++        }
++        if destination.as_local() != Some(mir::RETURN_PLACE) || args.len() != body.arg_count {
++            return false;
++        }
 +        let mut origins: HashMap<_, _> = body.args_iter().map(|arg| (arg, arg)).collect();
 +        for stmt in &entry.statements {
 +            match &stmt.kind {
-+                S::StorageLive(_) | S::StorageDead(_) | S::Nop => (),
-+                S::Assign(assignment) => {
-+                    let (dst, Use(Move(src), _)) = &**assignment else { return false };
-+                    let (Some(dst), Some(src)) = (dst.as_local(), src.as_local()) else { return false };
-+                    if dst.as_usize() <= body.arg_count { return false; }
-+                    let Some(&origin) = origins.get(&src) else { return false };
-+                    if origins.insert(dst, origin).is_some() { return false; }
++                StatementKind::StorageLive(_)
++                | StatementKind::StorageDead(_)
++                | StatementKind::Nop => (),
++                StatementKind::Assign(assignment) => {
++                    let (dst, Rvalue::Use(Operand::Move(src), _)) = &**assignment else {
++                        return false;
++                    };
++                    let (Some(dst), Some(src)) = (dst.as_local(), src.as_local()) else {
++                        return false;
++                    };
++                    if dst.as_usize() <= body.arg_count {
++                        return false;
++                    }
++                    let Some(&origin) = origins.get(&src) else {
++                        return false;
++                    };
++                    if origins.insert(dst, origin).is_some() {
++                        return false;
++                    }
 +                }
 +                _ => return false,
 +            }
 +        }
-+        let plain = |bb: mir::BasicBlock| body.basic_blocks[bb].statements.iter().all(|s| matches!(s.kind, S::StorageDead(_) | S::Nop));
++        let is_plain_cleanup = |bb: BasicBlock| {
++            body.basic_blocks[bb].statements.iter().all(|stmt| {
++                matches!(
++                    stmt.kind,
++                    StatementKind::StorageDead(_) | StatementKind::Nop
++                )
++            })
++        };
 +        let unwind_ok = match unwind {
-+            mir::UnwindAction::Cleanup(bb) => plain(*bb) && matches!(body.basic_blocks[*bb].terminator().kind, T::UnwindResume),
-+            mir::UnwindAction::Continue | mir::UnwindAction::Unreachable => true,
++            UnwindAction::Cleanup(bb) => {
++                is_plain_cleanup(*bb)
++                    && matches!(
++                        body.basic_blocks[*bb].terminator().kind,
++                        TerminatorKind::UnwindResume
++                    )
++            }
++            UnwindAction::Continue | UnwindAction::Unreachable => true,
 +            _ => false,
 +        };
-+        unwind_ok && plain(*ret) && matches!(body.basic_blocks[*ret].terminator().kind, T::Return) &&
-+            args.iter().zip(body.args_iter()).all(|(arg, expected)|
-+                matches!(&arg.node, Move(p) if p.as_local().and_then(|l| origins.get(&l)) == Some(&expected)))
++        unwind_ok
++            && is_plain_cleanup(*ret)
++            && matches!(
++                body.basic_blocks[*ret].terminator().kind,
++                TerminatorKind::Return
++            )
++            && args.iter().zip(body.args_iter()).all(|(arg, expected)| {
++                matches!(
++                    &arg.node,
++                    Operand::Move(place)
++                        if place.as_local().and_then(|local| origins.get(&local)) == Some(&expected)
++                )
++            })
 +    }
 +
-+    // Concrete negative facts use VeriFast type identities. Only admit nominal types
-+    // with unambiguous module paths and primitives for which translation is injective.
-+    fn faithful<'tcx>(tcx: TyCtxt<'tcx>, root: ty::Ty<'tcx>, parameter: impl Fn(ty::Ty<'tcx>) -> bool) -> bool {
-+        root.walk().all(|arg| arg.as_type().is_some_and(|t| match *t.kind() {
-+            ty::Adt(def, _) => {
-+                let id = def.did();
-+                let path = tcx.def_path_str(id);
-+                !def.is_union() && !def.is_unsafe_cell() && !def.is_manually_drop() &&
-+                    (id.krate == tcx.lang_items().sized_trait().unwrap().krate ||
-+                     (module_item(tcx, id) && !path.starts_with("std::") && !path.starts_with("core::") && !path.starts_with("std_tuple_")))
-+            }
-+            ty::Uint(_) | ty::Int(_) | ty::Bool | ty::Char => true,
-+            ty::Tuple(elems) => elems.len() <= 4,
-+            ty::Param(_) => parameter(t),
-+            _ => false,
-+        }))
-+    }
-+
-+    fn module_item(tcx: TyCtxt<'_>, id: DefId) -> bool {
-+        id.is_local() && std::iter::successors(tcx.opt_parent(id), |&p| tcx.opt_parent(p)).all(|p| tcx.def_kind(p) == DefKind::Mod)
-+    }
-+
-+    fn local_unary_trait(tcx: TyCtxt<'_>, id: DefId) -> bool {
-+        module_item(tcx, id) && tcx.generics_of(id).count() == 1
-+    }
-+
-+    fn bounds_on<'tcx>(tcx: TyCtxt<'tcx>, item: DefId, param: ty::Ty<'tcx>) -> impl Iterator<Item = DefId> + 'tcx {
-+        tcx.param_env(item).caller_bounds().filter_map(move |c| {
-+            let b = c.as_trait_clause()?.no_bound_vars()?;
-+            (b.polarity == ty::ClausePolarity::Positive && b.trait_ref.args.len() == 1 &&
-+                b.trait_ref.self_ty() == param).then_some(b.trait_ref.def_id)
++    /// Checks whether `root` uses only nominal types and primitives with injective VeriFast type identities.
++    fn is_faithful_ty<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        root: ty::Ty<'tcx>,
++        allow_param: impl Fn(ty::Ty<'tcx>) -> bool,
++    ) -> bool {
++        root.walk().all(|arg| {
++            arg.as_type().is_some_and(|t| match *t.kind() {
++                ty::Adt(def, _) => {
++                    let id = def.did();
++                    !def.is_union()
++                        && !def.is_unsafe_cell()
++                        && !def.is_manually_drop()
++                        && (id.krate == tcx.lang_items().sized_trait().unwrap().krate
++                            || (is_module_item(tcx, id) && {
++                                let path = tcx.def_path_str(id);
++                                !path.starts_with("std::")
++                                    && !path.starts_with("core::")
++                                    && !path.starts_with("std_tuple_")
++                            }))
++                }
++                ty::Uint(_) | ty::Int(_) | ty::Bool | ty::Char => true,
++                ty::Tuple(elems) => elems.len() <= 4,
++                ty::Param(_) => allow_param(t),
++                _ => false,
++            })
 +        })
 +    }
 +
-+    // A closed unary trait has no downstream impls. Structural recursion on smaller
-+    // type arguments also admits inductively defined families of nominal implementors.
-+    pub(super) fn faithful_trait(tcx: TyCtxt<'_>, id: DefId) -> bool {
-+        local_unary_trait(tcx, id) &&
-+        tcx.effective_visibilities(()).public_at_level(id.expect_local()).is_none() && !tcx.trait_is_auto(id) &&
-+        tcx.all_impls(id).all(|imp| {
-+            let subject = tcx.impl_trait_ref(imp).instantiate_identity().skip_normalization().self_ty();
-+            !matches!(subject.kind(), ty::Param(_)) &&
-+                faithful(tcx, subject, |t| bounds_on(tcx, imp, t).any(|bound| bound == id))
-+        })
++    fn is_module_item(tcx: TyCtxt<'_>, id: DefId) -> bool {
++        id.is_local()
++            && std::iter::successors(tcx.opt_parent(id), |&parent| tcx.opt_parent(parent))
++                .all(|parent| tcx.def_kind(parent) == DefKind::Mod)
 +    }
 +
-+    pub(super) fn negative_local_bounds<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Vec<(ty::Ty<'tcx>, DefId)> {
-+        use rustc_infer::infer::TyCtxtInferExt;
-+        use rustc_trait_selection::traits::{EvaluationResult, Obligation, ObligationCause};
-+        use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++    fn is_local_unary_trait(tcx: TyCtxt<'_>, id: DefId) -> bool {
++        is_module_item(tcx, id) && tcx.generics_of(id).count() == 1
++    }
++
++    fn bounds_on<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        item: DefId,
++        param: ty::Ty<'tcx>,
++    ) -> impl Iterator<Item = DefId> + 'tcx {
++        tcx.param_env(item)
++            .caller_bounds()
++            .filter_map(move |clause| {
++                let trait_ref = positive_trait_ref(clause)?;
++                (trait_ref.args.len() == 1 && trait_ref.self_ty() == param)
++                    .then_some(trait_ref.def_id)
++            })
++    }
++
++    /// Checks that a local unary trait is closed to downstream crates and has only faithful implementors.
++    pub(super) fn is_faithful_trait(tcx: TyCtxt<'_>, id: DefId) -> bool {
++        is_local_unary_trait(tcx, id)
++            && tcx
++                .effective_visibilities(())
++                .public_at_level(id.expect_local())
++                .is_none()
++            && !tcx.trait_is_auto(id)
++            && tcx.all_impls(id).all(|imp| {
++                let subject = tcx
++                    .impl_trait_ref(imp)
++                    .instantiate_identity()
++                    .skip_normalization()
++                    .self_ty();
++                !matches!(subject.kind(), ty::Param(_))
++                    && is_faithful_ty(tcx, subject, |t| {
++                        bounds_on(tcx, imp, t).any(|bound| bound == id)
++                    })
++            })
++    }
++
++    /// Collects definite negative local trait facts for faithful types appearing in `body`.
++    pub(super) fn negative_local_bounds<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        body: &Body<'tcx>,
++    ) -> Vec<(ty::Ty<'tcx>, DefId)> {
 +        let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(body.typing_env(tcx));
++        let mut seen = HashSet::new();
 +        let mut subjects = Vec::new();
-+        let call_args = body.basic_blocks.iter().filter_map(|bb| match &bb.terminator().kind {
-+            mir::TerminatorKind::Call { func, .. } => func.const_fn_def().map(|(_, args)| args),
-+            _ => None,
-+        }).flat_map(|args| args.types());
-+        for subject in body.local_decls.iter().map(|d| d.ty).chain(call_args).flat_map(|t| t.walk()).filter_map(|a| a.as_type()) {
-+            if !subjects.contains(&subject) && faithful(tcx, subject, |_| false) {
++        let call_args = body
++            .basic_blocks
++            .iter()
++            .filter_map(|bb| match &bb.terminator().kind {
++                TerminatorKind::Call { func, .. } => func.const_fn_def().map(|(_, args)| args),
++                _ => None,
++            })
++            .flat_map(|args| args.types());
++        for subject in body
++            .local_decls
++            .iter()
++            .map(|decl| decl.ty)
++            .chain(call_args)
++            .flat_map(|ty| ty.walk())
++            .filter_map(|arg| arg.as_type())
++        {
++            if seen.insert(subject) && is_faithful_ty(tcx, subject, |_| false) {
 +                subjects.push(subject);
 +            }
 +        }
 +        let mut bounds = Vec::new();
 +        for id in tcx.hir_free_items().map(|item| item.owner_id.to_def_id()) {
-+            if tcx.def_kind(id) != hir::def::DefKind::Trait || !faithful_trait(tcx, id) { continue; }
++            if tcx.def_kind(id) != DefKind::Trait || !is_faithful_trait(tcx, id) {
++                continue;
++            }
 +            for &subject in &subjects {
-+                let obligation = Obligation::new(tcx, ObligationCause::dummy(), env, ty::TraitRef::new(tcx, id, [subject]));
-+                if matches!(infcx.evaluate_obligation(&obligation), Ok(EvaluationResult::EvaluatedToErr)) {
++                let obligation = Obligation::new(
++                    tcx,
++                    ObligationCause::dummy(),
++                    env,
++                    ty::TraitRef::new(tcx, id, [subject]),
++                );
++                if matches!(
++                    infcx.evaluate_obligation(&obligation),
++                    Ok(EvaluationResult::EvaluatedToErr)
++                ) {
 +                    bounds.push((subject, id));
 +                }
 +            }
@@ -458,56 +610,121 @@ index 9621ba9..5f7a977 100644
 +        bounds
 +    }
 +
-+    type Domain = Vec<(rustc_span::Symbol, DefId)>;
-+    fn domain<'tcx>(tcx: TyCtxt<'tcx>, target: DefId, body: &mir::Body<'tcx>, call_args: ty::GenericArgsRef<'tcx>) -> Option<Domain> {
++    type Domain = Vec<(Symbol, DefId)>;
++
++    /// Extracts the overriding specialization guard excluded by a safe default forwarder to `target`.
++    fn forwarding_domain<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        target: DefId,
++        body: &Body<'tcx>,
++        call_args: ty::GenericArgsRef<'tcx>,
++    ) -> Option<Domain> {
 +        let caller = body.source.def_id();
-+        if tcx.def_kind(caller) != DefKind::AssocFn || !tcx.defaultness(caller).is_default() || !tcx.fn_sig(caller).skip_binder().safety().is_safe() || !forwards_to(tcx, body, target, call_args) { return None; }
++        if tcx.def_kind(caller) != DefKind::AssocFn
++            || !tcx.defaultness(caller).is_default()
++            || !tcx.fn_sig(caller).skip_binder().safety().is_safe()
++            || !forwards_unchanged_to(tcx, body, target, call_args)
++        {
++            return None;
++        }
 +        let parent = tcx.impl_of_assoc(caller)?;
 +        let callee_impl = tcx.impl_of_assoc(target)?;
-+        let reference = tcx.impl_trait_ref(parent).instantiate_identity().skip_normalization();
-+        let ty::Adt(_, receiver_args) = *reference.self_ty().kind() else { return None };
++        let reference = tcx
++            .impl_trait_ref(parent)
++            .instantiate_identity()
++            .skip_normalization();
++        let ty::Adt(_, receiver_args) = *reference.self_ty().kind() else {
++            return None;
++        };
 +        // No remapping of type parameters or substitutions between the two methods.
-+        if tcx.type_of(callee_impl).instantiate_identity().skip_normalization() != reference.self_ty() ||
-+            ty::GenericArgs::identity_for_item(tcx, parent) != receiver_args ||
-+            ty::GenericArgs::identity_for_item(tcx, callee_impl) != receiver_args ||
-+            call_args.first()?.as_type()? != reference.self_ty() ||
-+            call_args[1..] != ty::GenericArgs::identity_for_item(tcx, caller)[receiver_args.len()..] {
++        if tcx
++            .type_of(callee_impl)
++            .instantiate_identity()
++            .skip_normalization()
++            != reference.self_ty()
++            || ty::GenericArgs::identity_for_item(tcx, parent) != receiver_args
++            || ty::GenericArgs::identity_for_item(tcx, callee_impl) != receiver_args
++            || call_args.first()?.as_type()? != reference.self_ty()
++            || call_args[1..]
++                != ty::GenericArgs::identity_for_item(tcx, caller)[receiver_args.len()..]
++        {
 +            return None;
 +        }
 +        let parent_clauses = tcx.clauses_of(parent);
 +        let graph = tcx.specialization_graph_of(reference.def_id).ok()?;
-+        tcx.all_impls(reference.def_id).filter(|&child| child.is_local() && graph.parent(child) == parent).find_map(|child| {
-+            let item = *tcx.impl_item_implementor_ids(child).get(&method(tcx, caller))?;
-+            let clauses = tcx.clauses_of(child);
-+            if tcx.defaultness(item).is_default() || tcx.impl_trait_ref(child).instantiate_identity().skip_normalization() != reference ||
-+                ty::GenericArgs::identity_for_item(tcx, child) != receiver_args || clauses.parent.is_some() || parent_clauses.parent.is_some() {
-+                return None;
-+            }
-+            let extra = clauses.clauses.iter().filter(|(c, _)| !parent_clauses.clauses.iter().any(|(p, _)| p == c));
-+            let bounds: Domain = extra.map(|(c, _)| {
-+                let b = c.as_trait_clause()?.no_bound_vars()?;
-+                let subject = b.trait_ref.self_ty();
-+                let ty::Param(p) = *subject.kind() else { return None };
-+                if !faithful_trait(tcx, b.trait_ref.def_id) || !bounds_on(tcx, target, subject).any(|tr| faithful_trait(tcx, tr)) { return None; }
-+                (b.polarity == ty::ClausePolarity::Positive).then_some((p.name, b.trait_ref.def_id))
-+            }).collect::<Option<_>>()?;
-+            (!bounds.is_empty()).then_some(bounds)
-+        })
++        tcx.all_impls(reference.def_id)
++            .filter(|&child| child.is_local() && graph.parent(child) == parent)
++            .find_map(|child| {
++                let item = *tcx
++                    .impl_item_implementor_ids(child)
++                    .get(&trait_item_or_self(tcx, caller))?;
++                let clauses = tcx.clauses_of(child);
++                if tcx.defaultness(item).is_default()
++                    || tcx
++                        .impl_trait_ref(child)
++                        .instantiate_identity()
++                        .skip_normalization()
++                        != reference
++                    || ty::GenericArgs::identity_for_item(tcx, child) != receiver_args
++                    || clauses.parent.is_some()
++                    || parent_clauses.parent.is_some()
++                {
++                    return None;
++                }
++                let extra = clauses
++                    .clauses
++                    .iter()
++                    .filter(|(c, _)| !parent_clauses.clauses.iter().any(|(p, _)| p == c));
++                let bounds: Domain = extra
++                    .map(|(clause, _)| {
++                        let trait_ref = positive_trait_ref(*clause)?;
++                        let subject = trait_ref.self_ty();
++                        let ty::Param(param) = *subject.kind() else {
++                            return None;
++                        };
++                        if !is_faithful_trait(tcx, trait_ref.def_id)
++                            || !bounds_on(tcx, target, subject).any(|tr| is_faithful_trait(tcx, tr))
++                        {
++                            return None;
++                        }
++                        Some((param.name, trait_ref.def_id))
++                    })
++                    .collect::<Option<_>>()?;
++                (!bounds.is_empty()).then_some(bounds)
++            })
 +    }
 +
-+    struct Uses<'a, 'tcx> {
-+        tcx: TyCtxt<'tcx>, body: &'a mir::Body<'tcx>, trait_fn: DefId, bad: bool,
++    struct MirTraitFnUses<'a, 'tcx> {
++        tcx: TyCtxt<'tcx>,
++        body: &'a Body<'tcx>,
++        trait_fn: DefId,
++        has_escape: bool,
 +        calls: Vec<(DefId, ty::GenericArgsRef<'tcx>)>,
 +    }
-+    impl<'tcx> Visitor<'tcx> for Uses<'_, 'tcx> {
-+        fn visit_ty(&mut self, t: ty::Ty<'tcx>, _: TyContext) {
-+            self.bad |= t.walk().filter_map(|a| a.as_type()).any(|t| matches!(*t.kind(), ty::FnDef(id, _) if method(self.tcx, id) == self.trait_fn));
++
++    impl<'tcx> Visitor<'tcx> for MirTraitFnUses<'_, 'tcx> {
++        fn visit_ty(&mut self, ty: ty::Ty<'tcx>, _: TyContext) {
++            self.has_escape |= ty.walk().filter_map(|arg| arg.as_type()).any(|t| {
++                matches!(
++                    *t.kind(),
++                    ty::FnDef(id, _) if trait_item_or_self(self.tcx, id) == self.trait_fn
++                )
++            });
 +        }
-+        fn visit_operand(&mut self, operand: &mir::Operand<'tcx>, loc: mir::Location) {
-+            if let mir::TerminatorKind::Call { func, .. } = &self.body.basic_blocks[loc.block].terminator().kind {
-+                if let Some((id, args)) = func.const_fn_def().filter(|_| std::ptr::eq(func, operand)) {
-+                    for t in args.types() { self.visit_ty(t, TyContext::Location(loc)); }
-+                    if method(self.tcx, id) == self.trait_fn { self.calls.push((id, args)); }
++
++        fn visit_operand(&mut self, operand: &Operand<'tcx>, loc: Location) {
++            if let TerminatorKind::Call { func, .. } =
++                &self.body.basic_blocks[loc.block].terminator().kind
++            {
++                if let Some((id, args)) =
++                    func.const_fn_def().filter(|_| std::ptr::eq(func, operand))
++                {
++                    for ty in args.types() {
++                        self.visit_ty(ty, TyContext::Location(loc));
++                    }
++                    if trait_item_or_self(self.tcx, id) == self.trait_fn {
++                        self.calls.push((id, args));
++                    }
 +                    return;
 +                }
 +            }
@@ -515,48 +732,88 @@ index 9621ba9..5f7a977 100644
 +        }
 +    }
 +
-+    // A discarded function item (e.g. let _ = Trait::method) may disappear before MIR.
-+    struct SourceUses<'a, 'tcx> { tcx: TyCtxt<'tcx>, trait_fn: DefId, callers: &'a HashSet<DefId>, bad: bool }
-+    impl<'tcx> intravisit::Visitor<'tcx> for SourceUses<'_, 'tcx> {
++    /// Scans HIR expressions because a discarded function item (e.g. `let _ = Trait::method`)
++    /// may disappear before MIR construction.
++    struct HirTraitFnUses<'a, 'tcx> {
++        tcx: TyCtxt<'tcx>,
++        trait_fn: DefId,
++        callers: &'a HashSet<DefId>,
++        has_escape: bool,
++    }
++
++    impl<'tcx> HirVisitor<'tcx> for HirTraitFnUses<'_, 'tcx> {
 +        fn visit_expr(&mut self, expr: &'tcx hir::Expr<'tcx>) {
 +            let owner = self.tcx.hir_enclosing_body_owner(expr.hir_id);
-+            let check = self.tcx.typeck(self.tcx.typeck_root_def_id_local(owner));
-+            let (id, direct) = match expr.kind {
-+                hir::ExprKind::Path(ref path) => (check.qpath_res(path, expr.hir_id).opt_def_id(),
-+                    matches!(self.tcx.parent_hir_node(expr.hir_id), hir::Node::Expr(p) if matches!(p.kind, hir::ExprKind::Call(f, _) if f.hir_id == expr.hir_id))),
-+                hir::ExprKind::MethodCall(..) => (check.type_dependent_def_id(expr.hir_id), true),
++            let typeck = self.tcx.typeck(self.tcx.typeck_root_def_id_local(owner));
++            let (id, is_direct_call) = match expr.kind {
++                hir::ExprKind::Path(ref path) => (
++                    typeck.qpath_res(path, expr.hir_id).opt_def_id(),
++                    matches!(
++                        self.tcx.parent_hir_node(expr.hir_id),
++                        hir::Node::Expr(parent)
++                            if matches!(parent.kind, hir::ExprKind::Call(f, _) if f.hir_id == expr.hir_id)
++                    ),
++                ),
++                hir::ExprKind::MethodCall(..) => (typeck.type_dependent_def_id(expr.hir_id), true),
 +                _ => (None, false),
 +            };
-+            if id.is_some_and(|id| method(self.tcx, id) == self.trait_fn) {
-+                self.bad |= !direct || !self.callers.contains(&owner.to_def_id());
++            if id.is_some_and(|id| trait_item_or_self(self.tcx, id) == self.trait_fn) {
++                self.has_escape |= !is_direct_call || !self.callers.contains(&owner.to_def_id());
 +            }
 +            intravisit::walk_expr(self, expr);
 +        }
 +    }
 +
-+    pub(super) fn certificate<'tcx>(tcx: TyCtxt<'tcx>, target: DefId, bodies: &[(mir::Body<'tcx>, Span)], verified: &HashSet<DefId>) -> Option<Domain> {
-+        use intravisit::Visitor as _;
++    /// Certifies that a private trait method is only called by verified local callers or a single
++    /// safe default forwarder, returning the overriding specialization guard excluded by it.
++    pub(super) fn certificate<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        target: DefId,
++        bodies: &[(Body<'tcx>, Span)],
++        verified: &HashSet<DefId>,
++    ) -> Option<Domain> {
 +        let trait_fn = tcx.opt_associated_item(target)?.trait_item_def_id()?;
 +        let tr = tcx.trait_of_assoc(trait_fn)?;
-+        if !tr.is_local() || tcx.visibility(target).is_public() || tcx.visibility(tr).is_public() ||
-+            tcx.defaultness(target).is_default() || tcx.is_dyn_compatible(tr) || tcx.codegen_fn_attrs(target).contains_extern_indicator() ||
-+            tcx.effective_visibilities(()).effective_vis(tr.expect_local()).is_some() { return None; }
++        if !tr.is_local()
++            || tcx.visibility(target).is_public()
++            || tcx.visibility(tr).is_public()
++            || tcx.defaultness(target).is_default()
++            || tcx.is_dyn_compatible(tr)
++            || tcx.codegen_fn_attrs(target).contains_extern_indicator()
++            || tcx
++                .effective_visibilities(())
++                .effective_vis(tr.expect_local())
++                .is_some()
++        {
++            return None;
++        }
 +        let mut callers = HashSet::new();
 +        let mut guard = None;
-+        let mut scan = |body: &mir::Body<'tcx>| -> Option<()> {
-+            let mut uses = Uses { tcx, body, trait_fn, calls: Vec::new(), bad: false };
++        let mut scan = |body: &Body<'tcx>| -> Option<()> {
++            let mut uses = MirTraitFnUses {
++                tcx,
++                body,
++                trait_fn,
++                calls: Vec::new(),
++                has_escape: false,
++            };
 +            uses.visit_body(body);
-+            if uses.bad { return None; }
++            if uses.has_escape {
++                return None;
++            }
 +            for (id, args) in uses.calls {
 +                let caller = body.source.def_id();
-+                if body.source.promoted.is_some() { return None; }
++                if body.source.promoted.is_some() {
++                    return None;
++                }
 +                callers.insert(caller);
 +                if verified.contains(&caller) {
-+                    let resolved = ty::Instance::try_resolve(tcx, body.typing_env(tcx), id, args).ok()??;
-+                    if !matches!(resolved.def, ty::InstanceKind::Item(item) if item.is_local() && item != trait_fn) { return None; }
++                    resolve_local_impl(tcx, body.typing_env(tcx), id, args, trait_fn)?;
 +                } else {
-+                    if guard.is_some() { return None; }
-+                    guard = Some(domain(tcx, target, body, args)?);
++                    if guard.is_some() {
++                        return None;
++                    }
++                    guard = Some(forwarding_domain(tcx, target, body, args)?);
 +                }
 +            }
 +            Some(())
@@ -564,34 +821,51 @@ index 9621ba9..5f7a977 100644
 +        let saved: HashMap<_, _> = bodies.iter().map(|(b, _)| (b.source.def_id(), b)).collect();
 +        for &key in tcx.mir_keys(()) {
 +            let id = key.to_def_id();
-+            if let Some(body) = saved.get(&id) { scan(body)?; }
-+            else if tcx.is_constructor(id) { scan(tcx.optimized_mir(id))?; }
-+            else {
++            if let Some(body) = saved.get(&id) {
++                scan(body)?;
++            } else if tcx.is_constructor(id) {
++                scan(tcx.optimized_mir(id))?;
++            } else {
 +                let slot = tcx.mir_drops_elaborated_and_const_checked(key);
-+                if slot.is_stolen() { scan(tcx.instance_mir(ty::InstanceKind::Item(id)))?; } else { scan(&slot.borrow())?; }
++                if slot.is_stolen() {
++                    scan(tcx.instance_mir(ty::InstanceKind::Item(id)))?;
++                } else {
++                    scan(&slot.borrow())?;
++                }
 +            }
-+            for body in tcx.promoted_mir(key) { scan(body)?; }
++            for body in tcx.promoted_mir(key) {
++                scan(body)?;
++            }
 +        }
-+        let mut source = SourceUses { tcx, trait_fn, callers: &callers, bad: false };
++        let mut source = HirTraitFnUses {
++            tcx,
++            trait_fn,
++            callers: &callers,
++            has_escape: false,
++        };
 +        for owner in tcx.hir_body_owners() {
 +            source.visit_body(tcx.hir_body_owned_by(owner));
 +        }
-+        if source.bad { None } else { guard }
++        if source.has_escape {
++            None
++        } else {
++            guard
++        }
 +    }
 +}
 +
  mod vf_mir_builder {
      mod capnp_utils;
      use crate::preprocessor::GhostRange;
-@@ -518,6 +758,7 @@ use rustc_span::RemapPathScopeComponents;
-     use ref_data_cpn::borrow_kind as borrow_kind_cpn;
-     use rustc_ast::util::comments::Comment;
-     use rustc_hir as hir;
-+    use rustc_hir::def_id::DefId;
-     use rustc_interface::interface::Compiler;
-     use rustc_span::bug;
+@@ -523,6 +1027,7 @@ use rustc_span::RemapPathScopeComponents;
      use rustc_middle::mir::interpret::AllocRange;
-@@ -930,6 +1171,7 @@ use rustc_span::RemapPathScopeComponents;
+     use rustc_middle::mir::UnwindAction;
+     use rustc_middle::ty;
++    use rustc_middle::ty::TypeVisitableExt;
+     use rustc_middle::ty::GenericParamDef;
+     use rustc_middle::ty::GenericParamDefKind;
+     use rustc_middle::{mir, ty::TyCtxt};
+@@ -930,6 +1435,7 @@ use rustc_span::RemapPathScopeComponents;
              // Encode traits (consumes annotations)
              self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
  
@@ -599,19 +873,34 @@ index 9621ba9..5f7a977 100644
              vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
                  Self::encode_span_data(
                      self.tcx,
-@@ -955,10 +1197,29 @@ use rustc_span::RemapPathScopeComponents;
+@@ -955,10 +1461,51 @@ use rustc_span::RemapPathScopeComponents;
                      annot.span().unwrap().data().hi
                  }).collect::<Vec<_>>();
                  let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Body(body), annots, mut_annots);
 -                Self::encode_body(&mut enc_ctx, body_cpn);
 +                Self::encode_body(&mut enc_ctx, body_cpn.reborrow());
-+                if body_cpn.reborrow_as_reader().get_contract().unwrap().get_annotations().unwrap().len() != 0 {
++                if !body_cpn
++                    .reborrow_as_reader()
++                    .get_contract()
++                    .unwrap()
++                    .get_annotations()
++                    .unwrap()
++                    .is_empty()
++                {
 +                    checked.insert(body.source.def_id());
 +                    let bounds = super::closed_methods::negative_local_bounds(self.tcx, body);
-+                    body_cpn.fill_negative_local_trait_bounds(&bounds, |mut out, (subject, trait_id)| {
-+                        Self::encode_ty(self.tcx, &mut enc_ctx, *subject, out.reborrow().init_subject());
-+                        out.set_trait_path(&self.tcx.def_path_str(*trait_id));
-+                    });
++                    body_cpn.fill_negative_local_trait_bounds(
++                        &bounds,
++                        |mut out, (subject, trait_id)| {
++                            Self::encode_ty(
++                                self.tcx,
++                                &mut enc_ctx,
++                                *subject,
++                                out.reborrow().init_subject(),
++                            );
++                            out.set_trait_path(&self.tcx.def_path_str(*trait_id));
++                        },
++                    );
 +                }
                  req_adt_defs.extend(enc_ctx.get_req_adts());
              });
@@ -619,18 +908,25 @@ index 9621ba9..5f7a977 100644
 +            let mut encoded = vf_mir_cpn.reborrow().get_bodies().unwrap();
 +            for (index, (body, _)) in self.bodies.iter().enumerate() {
 +                let id = body.source.def_id();
-+                if let Some(bounds) = checked.get(&id).and_then(|_| super::closed_methods::certificate(self.tcx, id, &self.bodies, &checked)) {
-+                    encoded.reborrow().get(index).fill_closed_private_domain(&bounds, |mut out, (param, id)| {
-+                        out.set_parameter(param.as_str());
-+                        out.set_trait_path(&self.tcx.def_path_str(*id));
-+                    });
++                if checked.contains(&id) {
++                    if let Some(bounds) =
++                        super::closed_methods::certificate(self.tcx, id, &self.bodies, &checked)
++                    {
++                        encoded.reborrow().get(index).fill_closed_private_domain(
++                            &bounds,
++                            |mut out, (param, trait_id)| {
++                                out.set_parameter(param.as_str());
++                                out.set_trait_path(&self.tcx.def_path_str(*trait_id));
++                            },
++                        );
++                    }
 +                }
 +            }
 +
              // Encode directives
              vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
                  Self::encode_annotation(self.tcx, directive, directive_cpn);
-@@ -1212,10 +1473,24 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1212,10 +1759,36 @@ use rustc_span::RemapPathScopeComponents;
                          }
                      }));
                      let mut proj_term_cpn = proj_cpn.reborrow().init_projection_term();
@@ -638,18 +934,30 @@ index 9621ba9..5f7a977 100644
 -                    proj_term_cpn.fill_args(projection_clause.projection_term.args, |arg_cpn, arg| {
 +                    let def_id = projection_clause.projection_term.expect_projection_def_id();
 +                    proj_term_cpn.set_def_id(&enc_ctx.tcx.def_path_str(def_id));
-+                    Self::encode_def_path_hash(enc_ctx.tcx.def_path_hash(def_id), proj_term_cpn.reborrow().init_def_path_hash().init_something());
-+                    use ty::TypeVisitableExt;
++                    Self::encode_def_path_hash(
++                        enc_ctx.tcx.def_path_hash(def_id),
++                        proj_term_cpn.reborrow().init_def_path_hash().init_something(),
++                    );
 +                    let args = projection_clause.projection_term.args;
 +                    proj_term_cpn.fill_args(args, |arg_cpn, arg| {
                          Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, arg, arg_cpn);
                      });
 +                    if let EncKind::Body(body) = enc_ctx.mode {
-+                        if args.has_type_flags(ty::TypeFlags::HAS_TY_PROJECTION) && !args.has_type_flags(ty::TypeFlags::HAS_REGIONS) {
++                        if args.has_type_flags(ty::TypeFlags::HAS_TY_PROJECTION)
++                            && !args.has_type_flags(ty::TypeFlags::HAS_REGIONS)
++                        {
 +                            let tcx = enc_ctx.tcx;
-+                            if let Ok(normalized) = tcx.try_normalize_erasing_regions(body.typing_env(tcx), ty::Unnormalized::new(args)) {
-+                                if normalized != args && !normalized.has_type_flags(ty::TypeFlags::HAS_REGIONS) {
-+                                    proj_term_cpn.fill_normalized_args(normalized, |out, arg| Self::encode_gen_arg(tcx, enc_ctx, arg, out));
++                            if let Ok(normalized) = tcx.try_normalize_erasing_regions(
++                                body.typing_env(tcx),
++                                ty::Unnormalized::new(args),
++                            ) {
++                                if normalized != args
++                                    && !normalized.has_type_flags(ty::TypeFlags::HAS_REGIONS)
++                                {
++                                    proj_term_cpn.fill_normalized_args(
++                                        normalized,
++                                        |out, arg| Self::encode_gen_arg(tcx, enc_ctx, arg, out),
++                                    );
 +                                }
 +                            }
 +                        }
@@ -657,21 +965,26 @@ index 9621ba9..5f7a977 100644
                      let term_cpn = proj_cpn.reborrow().init_term();
                      match projection_clause.term.kind() {
                          ty::TermKind::Ty(ty) =>
-@@ -1299,6 +1574,21 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1299,6 +1872,26 @@ use rustc_span::RemapPathScopeComponents;
  
              let def_path = tcx.def_path_str(def_id);
              body_cpn.set_def_path(&def_path);
 +            body_cpn.set_local_index(def_id.index.as_u32());
 +            // Only a module-level trait of this crate can supply a fact for its local path.
-+            let local_bounds: Vec<_> = tcx.param_env(def_id).caller_bounds().filter_map(|clause| {
-+                let bound = clause.as_trait_clause()?.no_bound_vars()?;
-+                let trait_id = bound.trait_ref.def_id;
-+                if bound.polarity != ty::ClausePolarity::Positive || !super::closed_methods::faithful_trait(tcx, trait_id) {
-+                    return None;
-+                }
-+                let ty::Param(parameter) = bound.trait_ref.self_ty().kind() else { return None };
-+                Some((parameter.name, tcx.def_path_str(trait_id)))
-+            }).collect();
++            let local_bounds: Vec<_> = tcx
++                .param_env(def_id)
++                .caller_bounds()
++                .filter_map(|clause| {
++                    let trait_ref = super::closed_methods::positive_trait_ref(clause)?;
++                    if !super::closed_methods::is_faithful_trait(tcx, trait_ref.def_id) {
++                        return None;
++                    }
++                    let ty::Param(parameter) = trait_ref.self_ty().kind() else {
++                        return None;
++                    };
++                    Some((parameter.name, tcx.def_path_str(trait_ref.def_id)))
++                })
++                .collect();
 +            body_cpn.fill_local_trait_bounds(&local_bounds, |mut out, (parameter, path)| {
 +                out.set_parameter(parameter.as_str());
 +                out.set_trait_path(path);
@@ -679,28 +992,41 @@ index 9621ba9..5f7a977 100644
  
              let parent_module = tcx.parent_module_from_def_id(def_id.expect_local());
              if parent_module != rustc_span::def_id::CRATE_MOD_ID {
-@@ -1888,8 +2178,20 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1888,8 +2481,33 @@ use rustc_span::RemapPathScopeComponents;
                          ty::AliasTyKind::Opaque { def_id } => (crate::vf_mir_capnp::AliasTyKind::Opaque, def_id),
                          ty::AliasTyKind::Free { def_id } => (crate::vf_mir_capnp::AliasTyKind::Free, def_id),
                      };
 +                    if let ty::AliasTyKind::Projection { def_id } = alias_ty.kind {
 +                        let own_args = ty::GenericArgs::identity_for_item(tcx, def_id);
-+                        let assoc_ty = ty::Ty::new_projection_from_args(tcx, ty::IsRigid::No, def_id, own_args);
-+                        let bounds = tcx.item_bounds(def_id).instantiate_identity().skip_norm_wip();
-+                        let has_sized_bound = bounds.iter().filter_map(|b| b.as_trait_clause()?.no_bound_vars()).any(|b| {
-+                            b.polarity == ty::ClausePolarity::Positive
-+                                && Some(b.trait_ref.def_id) == tcx.lang_items().sized_trait()
-+                                && b.trait_ref.self_ty() == assoc_ty
-+                        });
++                        let assoc_ty = ty::Ty::new_projection_from_args(
++                            tcx,
++                            ty::IsRigid::No,
++                            def_id,
++                            own_args,
++                        );
++                        let bounds = tcx
++                            .item_bounds(def_id)
++                            .instantiate_identity()
++                            .skip_norm_wip();
++                        let has_sized_bound = bounds
++                            .iter()
++                            .filter_map(super::closed_methods::positive_trait_ref)
++                            .any(|trait_ref| {
++                                Some(trait_ref.def_id) == tcx.lang_items().sized_trait()
++                                    && trait_ref.self_ty() == assoc_ty
++                            });
 +                        alias_ty_cpn.set_has_sized_bound(has_sized_bound);
 +                    }
                      alias_ty_cpn.set_kind(kind_cpn);
                      alias_ty_cpn.set_def_id(&tcx.def_path_str(alias_def_id));
-+                    Self::encode_def_path_hash(tcx.def_path_hash(alias_def_id), alias_ty_cpn.reborrow().init_def_path_hash().init_something());
++                    Self::encode_def_path_hash(
++                        tcx.def_path_hash(alias_def_id),
++                        alias_ty_cpn.reborrow().init_def_path_hash().init_something(),
++                    );
                      alias_ty_cpn.fill_args(alias_ty.args, |arg_cpn, arg| {
                          Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
                      });
-@@ -2011,6 +2313,14 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2011,6 +2629,14 @@ use rustc_span::RemapPathScopeComponents;
              Self::encode_ty_args(enc_ctx, substs, substs_cpn);
          }
  
@@ -715,17 +1041,19 @@ index 9621ba9..5f7a977 100644
          fn encode_region(tcx: TyCtxt<'tcx>, region: ty::Region<'tcx>, mut region_cpn: region_cpn::Builder<'_>) {
              debug!("Encoding region {:?}", region);
              match region.kind() {
-@@ -2600,6 +2910,20 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2600,6 +3226,22 @@ use rustc_span::RemapPathScopeComponents;
              fn_span: &rustc_span::Span,
              mut fn_call_data_cpn: fn_call_data_cpn::Builder<'_>,
          ) {
 +            let resolved = func.const_fn_def().and_then(|(callee, args)| {
 +                tcx.trait_of_assoc(callee)?;
-+                let instance = ty::Instance::try_resolve(tcx, enc_ctx.body().typing_env(tcx), callee, args).ok()??;
-+                match instance.def {
-+                    ty::InstanceKind::Item(target) if target.is_local() && target != callee => Some((target, instance.args)),
-+                    _ => None,
-+                }
++                super::closed_methods::resolve_local_impl(
++                    tcx,
++                    enc_ctx.body().typing_env(tcx),
++                    callee,
++                    args,
++                    callee,
++                )
 +            });
 +            if let Some((target, args)) = resolved {
 +                let mut local = fn_call_data_cpn.reborrow().init_resolved_local().init_something();

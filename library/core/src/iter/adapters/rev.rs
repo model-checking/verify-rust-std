@@ -21,21 +21,6 @@ impl<T> Rev<T> {
         Rev { iter }
     }
 
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_inner(&self) -> &T {
-        &self.iter
-    }
-
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_inv_inner(&self) -> &T {
-        &self.iter
-    }
-
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &T {
-        &self.iter
-    }
-
     /// Consumes the `Rev`, returning the inner iterator.
     ///
     /// # Examples
@@ -182,5 +167,21 @@ impl<I: Default> Default for Rev<I> {
     /// ```
     fn default() -> Self {
         Rev::new(Default::default())
+    }
+}
+
+// Separate accessors keep `on_entry`, invariant, and `loop_modifies` call graphs disjoint for DFCC.
+#[cfg(kani)]
+impl<T> Rev<T> {
+    pub(in crate::iter) const fn kani_write_inner(&self) -> &T {
+        &self.iter
+    }
+
+    pub(in crate::iter) const fn kani_write_inv_inner(&self) -> &T {
+        &self.iter
+    }
+
+    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &T {
+        &self.iter
     }
 }

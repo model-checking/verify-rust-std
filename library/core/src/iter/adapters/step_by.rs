@@ -662,8 +662,7 @@ mod verify {
         ($name:ident, $ty:ty) => {
             #[kani::proof]
             fn $name() {
-                // SAFETY: The all-zero representation is valid for each element type.
-                let backing = unsafe { SymbolicSlice::<$ty>::any_filled(0) };
+                let backing = SymbolicSlice::<$ty>::any_valid();
                 let step = kani::any_where(|step: &usize| *step >= 1);
                 let iter = StepBy::new(backing.as_slice().iter(), step);
                 assert!(iter.is_safe());
@@ -683,8 +682,7 @@ mod verify {
     #[kani::proof]
     #[kani::should_panic]
     fn check_step_by_new_zero_panics() {
-        // SAFETY: The inhabited ZST needs no backing bytes.
-        let backing = unsafe { SymbolicSlice::<()>::any_filled(0) };
+        let backing = SymbolicSlice::<()>::any_valid();
         let _ = StepBy::new(backing.as_slice().iter(), 0);
         kani::assert(false, "StepBy::new must reject a zero step");
     }

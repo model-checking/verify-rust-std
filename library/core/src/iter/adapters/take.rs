@@ -29,26 +29,6 @@ impl<I> Take<I> {
     pub(in crate::iter) const fn new(iter: I, n: usize) -> Take<I> {
         Take { iter, n }
     }
-
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_parts(&self) -> (&I, usize) {
-        (&self.iter, self.n)
-    }
-
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_inv_parts(&self) -> (&I, usize) {
-        (&self.iter, self.n)
-    }
-
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &I {
-        &self.iter
-    }
-
-    #[cfg(kani)]
-    pub(in crate::iter) const fn kani_write_quota_ptr(&self) -> *mut usize {
-        &raw const self.n as *mut usize
-    }
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
@@ -432,13 +412,33 @@ impl<F: FnMut() -> A, A> ExactSizeIterator for Take<crate::iter::RepeatWith<F>> 
     }
 }
 
+// Separate accessors keep `on_entry`, invariant, and `loop_modifies` call graphs disjoint for DFCC.
+#[cfg(kani)]
+impl<I> Take<I> {
+    pub(in crate::iter) const fn kani_write_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    pub(in crate::iter) const fn kani_write_inv_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &I {
+        &self.iter
+    }
+
+    pub(in crate::iter) const fn kani_write_quota_ptr(&self) -> *mut usize {
+        &raw const self.n as *mut usize
+    }
+}
+
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
     use crate::iter::verify_common::{
-        AlignedWord, AlignedZst, FoldCount, LargeElem, Padded, SideEffectSliceIter, SymbolicSlice,
-        TrackedDrop, ValidFill,
+        AlignedWord, AlignedZst, LargeElem, Padded, SideEffectSliceIter, SymbolicSlice,
+        TrackedDrop, verify_fold_count,
     };
     use crate::ptr;
 
@@ -486,6 +486,7 @@ mod verify {
             // SAFETY: `visits` points to the live stack counter in `verify_for_each`.
             let index = unsafe { *self.visits };
             (self.check)(index, item);
+            // SAFETY: `visits` remains exclusively owned by `verify_for_each` for the whole loop.
             unsafe {
                 *self.visits = index + 1;
             }
@@ -509,12 +510,7 @@ mod verify {
     ) {
         let n = kani::any();
         let expected = take_count(len, n);
-        let count = source.take(n).fold(FoldCount(0), |count, item| {
-            assert!(count.0 < expected);
-            check(count.0, item);
-            FoldCount(count.0 + 1)
-        });
-        assert_eq!(count.0, expected);
+        verify_fold_count(source.take(n), expected, check);
     }
 
     fn verify_for_each<I: Iterator + TrustedRandomAccess>(
@@ -535,29 +531,33 @@ mod verify {
         assert_eq!(visits, expected);
     }
 
-    macro_rules! check_take {
-        ($fold:ident, $each:ident, $ty:ty) => {
+    macro_rules! check_take_source {
+        ($fold:ident, $each:ident, $backing:expr, $slice:ident => $iter:expr, $check:expr) => {
             #[kani::proof]
             fn $fold() {
-                // SAFETY: ValidFill supplies a valid representation for the element type.
-                let input =
-                    unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
-                let slice = input.as_slice();
-                verify_fold(slice.iter(), slice.len(), |i, item| {
-                    assert!(ptr::eq(item, &slice[i]));
-                });
+                let input = $backing;
+                let $slice = input.as_slice();
+                verify_fold($iter, $slice.len(), |i, item| ($check)($slice, i, item));
             }
 
             #[kani::proof]
             fn $each() {
-                // SAFETY: ValidFill supplies a valid representation for the element type.
-                let input =
-                    unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
-                let slice = input.as_slice();
-                verify_for_each(slice.iter(), slice.len(), |i, item| {
-                    assert!(ptr::eq(item, &slice[i]));
-                });
+                let input = $backing;
+                let $slice = input.as_slice();
+                verify_for_each($iter, $slice.len(), |i, item| ($check)($slice, i, item));
             }
+        };
+    }
+
+    macro_rules! check_take {
+        ($fold:ident, $each:ident, $ty:ty) => {
+            check_take_source!(
+                $fold,
+                $each,
+                SymbolicSlice::<$ty>::any_valid(),
+                slice => slice.iter(),
+                |slice: &[$ty], i, item| assert!(ptr::eq(item, &slice[i]))
+            );
         };
     }
 
@@ -576,61 +576,25 @@ mod verify {
     check_take!(check_take_spec_fold_large, check_take_spec_for_each_large, LargeElem);
     check_take!(check_take_spec_fold_drop, check_take_spec_for_each_drop, TrackedDrop);
 
-    #[kani::proof]
-    fn check_take_spec_fold_side_effect() {
-        // SAFETY: Every u8 representation is valid.
-        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-        let slice = input.as_slice();
-        verify_fold(SideEffectSliceIter::new(slice), slice.len(), |i, item| {
-            assert!(ptr::eq(item, &slice[i]));
-        });
-    }
-
-    #[kani::proof]
-    fn check_take_spec_for_each_side_effect() {
-        // SAFETY: Every u8 representation is valid.
-        let input = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-        let slice = input.as_slice();
-        verify_for_each(SideEffectSliceIter::new(slice), slice.len(), |i, item| {
-            assert!(ptr::eq(item, &slice[i]));
-        });
-    }
-
-    #[kani::proof]
-    fn check_take_spec_fold_cloned_drop() {
-        // SAFETY: One is a valid nonzero byte.
-        let input = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
-        let slice = input.as_slice();
-        verify_fold(slice.iter().cloned(), slice.len(), |i, item| {
-            assert_eq!(item, slice[i]);
-        });
-    }
-
-    #[kani::proof]
-    fn check_take_spec_for_each_cloned_drop() {
-        // SAFETY: One is a valid nonzero byte.
-        let input = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
-        let slice = input.as_slice();
-        verify_for_each(slice.iter().cloned(), slice.len(), |i, item| {
-            assert_eq!(item, slice[i]);
-        });
-    }
-
-    #[kani::proof]
-    fn check_take_spec_fold_distinct_u8() {
-        let input = SymbolicSlice::any_distinct_u8();
-        let slice = input.as_slice();
-        verify_fold(slice.iter(), slice.len(), |i, item| {
-            assert_eq!(*item, slice[i]);
-        });
-    }
-
-    #[kani::proof]
-    fn check_take_spec_for_each_distinct_u8() {
-        let input = SymbolicSlice::any_distinct_u8();
-        let slice = input.as_slice();
-        verify_for_each(slice.iter(), slice.len(), |i, item| {
-            assert_eq!(*item, slice[i]);
-        });
-    }
+    check_take_source!(
+        check_take_spec_fold_side_effect,
+        check_take_spec_for_each_side_effect,
+        SymbolicSlice::<u8>::any_valid(),
+        slice => SideEffectSliceIter::new(slice),
+        |slice: &[u8], i, item| assert!(ptr::eq(item, &slice[i]))
+    );
+    check_take_source!(
+        check_take_spec_fold_cloned_drop,
+        check_take_spec_for_each_cloned_drop,
+        SymbolicSlice::<TrackedDrop>::any_valid(),
+        slice => slice.iter().cloned(),
+        |slice: &[TrackedDrop], i, item| assert_eq!(item, slice[i])
+    );
+    check_take_source!(
+        check_take_spec_fold_distinct_u8,
+        check_take_spec_for_each_distinct_u8,
+        SymbolicSlice::any_distinct_u8(),
+        slice => slice.iter(),
+        |slice: &[u8], i, item: &u8| assert_eq!(*item, slice[i])
+    );
 }

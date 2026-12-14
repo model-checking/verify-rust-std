@@ -29,12 +29,33 @@ pub struct Zip<A, B> {
 /*@
 pred<A, B> <iter::adapters::zip::Zip<A, B>>.own(t, z) = <A>.own(t, z.a) &*& <B>.own(t, z.b);
 
-pred scratch<T>(p: *T, q: real;) = [q](*p |-> _);
+pred outer_scratch(
+    hint_slot: *(usize, std::option::Option<usize>), q_hint: real,
+    bound_slot: *(usize, bool), q_bound: real,
+    range_slot: *std::ops::Range<usize>, q_range: real,
+    range_input: *std::ops::Range<usize>, q_input: real;
+) =
+    [q_hint]struct_std_tuple_2__padding(hint_slot) &*&
+    [q_hint]std_tuple_2__0_(hint_slot, _) &*& [q_hint]std_tuple_2__1_(hint_slot, _) &*&
+    [q_bound]struct_std_tuple_2__padding(bound_slot) &*&
+    [q_bound]std_tuple_2__0_(bound_slot, _) &*& [q_bound]std_tuple_2__1_(bound_slot, _) &*&
+    [q_range]std::ops::struct_Range_padding(range_slot) &*&
+    [q_range]std::ops::Range_start_(range_slot, _) &*& [q_range]std::ops::Range_end_(range_slot, _) &*&
+    [q_input]std::ops::struct_Range_padding(range_input) &*&
+    [q_input]std::ops::Range_start_(range_input, _) &*& [q_input]std::ops::Range_end_(range_input, _);
 
-pred scratch_args<X, L, R>(p: *(X, (L, R)), q: real;) =
-    [q]struct_std_tuple_2__padding(p) &*& [q]std_tuple_2__0_(p, _) &*&
-    [q]struct_std_tuple_2__padding(&(*p).1) &*&
-    [q]std_tuple_2__0_(&(*p).1, _) &*& [q]std_tuple_2__1_(&(*p).1, _);
+pred inner_scratch<Acc, L, R>(
+    args_slot: *(Acc, (L, R)), q_args: real,
+    pair_slot: *(L, R), q_pair: real,
+    pair_tmp: *(L, R), q_tmp: real;
+) =
+    [q_args]struct_std_tuple_2__padding(args_slot) &*& [q_args]std_tuple_2__0_(args_slot, _) &*&
+    [q_args]struct_std_tuple_2__padding(&(*args_slot).1) &*&
+    [q_args]std_tuple_2__0_(&(*args_slot).1, _) &*& [q_args]std_tuple_2__1_(&(*args_slot).1, _) &*&
+    [q_pair]struct_std_tuple_2__padding(pair_slot) &*&
+    [q_pair]std_tuple_2__0_(pair_slot, _) &*& [q_pair]std_tuple_2__1_(pair_slot, _) &*&
+    [q_tmp]struct_std_tuple_2__padding(pair_tmp) &*&
+    [q_tmp]std_tuple_2__0_(pair_tmp, _) &*& [q_tmp]std_tuple_2__1_(pair_tmp, _);
 
 pred_ctor zip_rest<A, B>(p: *Zip<A, B>)(;) = struct_Zip_padding(p) &*& Zip_index(p, _) &*& Zip_len(p, _);
 
@@ -254,15 +275,127 @@ lem iter::adapters::zip::init_ref_Zip<A, B>(p: *Zip<A, B>)
     }
 }
 
-lem own_pair<X, Y>(t: thread_id_t, x: X, y: Y)
-    req <X>.own(t, x) &*& <Y>.own(t, y);
-    ens <(X, Y)>.own(t, std_tuple_2_::<X, Y> { 0: x, 1: y });
+lem open_shared_ref<T>(k: lifetime_t, t: thread_id_t, src: *T, q_lft: real) -> *T
+    nonghost_callers_only
+    req [_](<T>.share(k, t, src)) &*& [q_lft]lifetime_token(k);
+    ens ref_precreated_token(src, result) &*& ref_origin(result) == ref_origin(src) &*&
+        [_](<T>.share(k, t, result)) &*& [?f]ref_initialized(result) &*&
+        close_frac_borrow_token(f, ref_initialized_(result), q_lft, k);
 {
-    iter::close_tuple_2_own::<X, Y>(t, std_tuple_2_::<X, Y> { 0: x, 1: y });
+    let p = precreate_ref(src);
+    produce_type_interp::<T>();
+    init_ref_share::<T>(k, t, p);
+    leak type_interp::<T>();
+    open_frac_borrow(k, ref_initialized_(p), q_lft);
+    open [?f]ref_initialized_::<T>(p)();
+    return p;
+}
+
+lem close_shared_ref<T>(p: *T)
+    nonghost_callers_only
+    req [?f]ref_initialized(p) &*& close_frac_borrow_token(f, ref_initialized_(p), ?q_lft, ?k);
+    ens [q_lft]lifetime_token(k);
+{
+    close [f]ref_initialized_::<T>(p)();
+    close_frac_borrow(f, ref_initialized_(p));
+}
+
+lem acquire_zip_hint_borrow<A, B>(k: lifetime_t, t: thread_id_t, base: *Zip<A, B>)
+    nonghost_callers_only
+    req lifetime_token(k) &*& *base |-> ?v &*& Zip_own::<A, B>(t, v);
+    ens lifetime_token(k) &*& [_]Zip_share::<A, B>(k, t, base) &*&
+        borrow_end_token(k, zip_rest(base)) &*&
+        borrow_end_token(k, iter::hint_end_content::<A>(k, t, &(*base).a)) &*&
+        borrow_end_token(k, iter::hint_end_content::<B>(k, t, &(*base).b));
+{
+    produce_type_interp::<A>();
+    produce_type_interp::<B>();
+    {
+        pred Before() = type_interp::<A>() &*& type_interp::<B>() &*& lifetime_token(k) &*&
+            *base |-> ?v0 &*& Zip_own::<A, B>(t, v0);
+        pred After() = type_interp::<A>() &*& type_interp::<B>() &*& lifetime_token(k) &*&
+            [_]Zip_share::<A, B>(k, t, base) &*& borrow_end_token(k, zip_rest(base)) &*&
+            borrow_end_token(k, iter::hint_end_content::<A>(k, t, &(*base).a)) &*&
+            borrow_end_token(k, iter::hint_end_content::<B>(k, t, &(*base).b));
+        produce_lem_ptr_chunk atomic_block(Before, After)() {
+            open Before();
+            borrow_zip_for_hint::<A, B>(k, t, base);
+            close After();
+        } {
+            close Before();
+            perform_atomically();
+            open After();
+        }
+    }
+    leak type_interp::<A>();
+    leak type_interp::<B>();
+}
+
+lem end_zip_hint_borrow<A, B>(
+    k: lifetime_t,
+    t: thread_id_t,
+    base: *Zip<A, B>,
+    al: usize,
+    ah: std::option::Option<usize>,
+    bl: usize,
+    bh: std::option::Option<usize>
+)
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*&
+        rustc_has_local_trait::<A>("iter::TrustedLen") == true &*&
+        rustc_has_local_trait::<B>("iter::TrustedLen") == true &*&
+        borrow_end_token(k, zip_rest(base)) &*&
+        borrow_end_token(k, iter::hint_end_content::<A>(k, t, &(*base).a)) &*&
+        iter::hint_witness::<A>(k, t, ref_origin(&(*base).a), al, ah) &*&
+        borrow_end_token(k, iter::hint_end_content::<B>(k, t, &(*base).b)) &*&
+        iter::hint_witness::<B>(k, t, ref_origin(&(*base).b), bl, bh);
+    ens zip_rest::<A, B>(base)() &*&
+        *(&(*base).a) |-> ?a &*& iter::Budget::<A>(t, a, iter::budget_of(ah)) &*&
+        *(&(*base).b) |-> ?b &*& iter::Budget::<B>(t, b, iter::budget_of(bh));
+{
+    {
+        pred Before() = [_]lifetime_dead_token(k) &*&
+            rustc_has_local_trait::<A>("iter::TrustedLen") == true &*&
+            rustc_has_local_trait::<B>("iter::TrustedLen") == true &*&
+            borrow_end_token(k, zip_rest(base)) &*&
+            borrow_end_token(k, iter::hint_end_content::<A>(k, t, &(*base).a)) &*&
+            iter::hint_witness::<A>(k, t, ref_origin(&(*base).a), al, ah) &*&
+            borrow_end_token(k, iter::hint_end_content::<B>(k, t, &(*base).b)) &*&
+            iter::hint_witness::<B>(k, t, ref_origin(&(*base).b), bl, bh);
+        pred After() = zip_rest::<A, B>(base)() &*&
+            *(&(*base).a) |-> ?a &*& iter::Budget::<A>(t, a, iter::budget_of(ah)) &*&
+            *(&(*base).b) |-> ?b &*& iter::Budget::<B>(t, b, iter::budget_of(bh));
+        produce_lem_ptr_chunk atomic_block(Before, After)() {
+            open Before();
+            iter::end_borrow_with_hint::<A>(k, t, &(*base).a);
+            iter::end_borrow_with_hint::<B>(k, t, &(*base).b);
+            borrow_end_m(k, zip_rest(base));
+            close After();
+        } {
+            close Before();
+            perform_atomically();
+            open After();
+        }
+    }
+}
+
+lem finish_zip_batch<A, B>(t: thread_id_t, base: *Zip<A, B>)
+    req zip_rest::<A, B>(base)() &*&
+        *(&(*base).a) |-> ?a1 &*& iter::Budget::<A>(t, a1, _) &*&
+        *(&(*base).b) |-> ?b1 &*& iter::Budget::<B>(t, b1, _);
+    ens *base |-> ?z &*& Zip_own::<A, B>(t, z);
+{
+    iter::release_budget::<A>(t, a1);
+    iter::release_budget::<B>(t, b1);
+    open zip_rest::<A, B>(base)();
+    close Zip_a(base, a1);
+    close Zip_b(base, b1);
+    assert Zip_index(base, ?index) &*& Zip_len(base, ?len);
+    close Zip_own::<A, B>(t, Zip::<A, B> { a: a1, b: b1, index, len });
+    close_points_to(base);
 }
 
 lem own_hint_result(t: thread_id_t, v: (usize, std::option::Option<usize>))
-    nonghost_callers_only
     req true;
     ens <(usize, std::option::Option<usize>)>.own(t, v);
 {
@@ -272,7 +405,7 @@ lem own_hint_result(t: thread_id_t, v: (usize, std::option::Option<usize>))
         Option::Some(n) => { close usize_own(t, n); }
     }
     close std::option::Option_own::<usize>(t, v.1);
-    iter::close_tuple_2_own::<usize, std::option::Option<usize>>(t, v);
+    iter::close_tuple_2_own(t, v.0, v.1);
 }
 
 fix min_usize(a: usize, b: usize) -> usize { if a <= b { a } else { b } }
@@ -520,26 +653,14 @@ where
     @*/
     {
         //@ open <Zip<A, B>>.share(k, t, self);
-        //@ let p_a = precreate_ref(&(*self).a);
-        //@ produce_type_interp::<A>();
-        //@ init_ref_share::<A>(k, t, p_a);
-        //@ leak type_interp::<A>();
-        //@ open_frac_borrow(k, ref_initialized_(p_a), q/2);
-        //@ open [?f_a]ref_initialized_::<A>(p_a)();
+        //@ let p_a = open_shared_ref::<A>(k, t, &(*self).a, q/2);
         let (a_lower, a_upper) = self.a.size_hint();
         //@ leak std_tuple_2__own::<usize, std::option::Option<usize>>(t, _);
-        //@ close [f_a]ref_initialized_::<A>(p_a)();
-        //@ close_frac_borrow(f_a, ref_initialized_(p_a));
-        //@ let p_b = precreate_ref(&(*self).b);
-        //@ produce_type_interp::<B>();
-        //@ init_ref_share::<B>(k, t, p_b);
-        //@ leak type_interp::<B>();
-        //@ open_frac_borrow(k, ref_initialized_(p_b), q/2);
-        //@ open [?f_b]ref_initialized_::<B>(p_b)();
+        //@ close_shared_ref::<A>(p_a);
+        //@ let p_b = open_shared_ref::<B>(k, t, &(*self).b, q/2);
         let (b_lower, b_upper) = self.b.size_hint();
         //@ leak std_tuple_2__own::<usize, std::option::Option<usize>>(t, _);
-        //@ close [f_b]ref_initialized_::<B>(p_b)();
-        //@ close_frac_borrow(f_b, ref_initialized_(p_b));
+        //@ close_shared_ref::<B>(p_b);
 
         let lower = cmp::min(a_lower, b_lower);
 
@@ -684,8 +805,12 @@ where
                     let skipped = self.index - on_entry(self.index);
                     self.len <= a.remaining
                         && self.len <= b.remaining
-                        && self.a.kani_iter_valid(a.after(0, skipped * self.a.kani_tracks_effects() as usize))
-                        && self.b.kani_iter_valid(b.after(0, skipped * self.b.kani_tracks_effects() as usize))
+                        && self.a.kani_iter_valid(
+                            a.after(0, skipped * self.a.kani_tracks_effects() as usize),
+                        )
+                        && self.b.kani_iter_valid(
+                            b.after(0, skipped * self.b.kani_tracks_effects() as usize),
+                        )
                 }
         )]
         #[cfg_attr(kani, kani::loop_modifies(
@@ -749,7 +874,8 @@ where
                             kani::index <= sz_a - old_len
                                 && self.a.kani_iter_valid(
                                     on_entry(self.a.kani_backing_token()).after(
-                                        kani::index, kani::index * self.a.kani_tracks_effects() as usize,
+                                        kani::index,
+                                        kani::index * self.a.kani_tracks_effects() as usize,
                                     ),
                                 )
                         )]
@@ -765,7 +891,8 @@ where
                             kani::index <= sz_b - old_len
                                 && self.b.kani_iter_valid(
                                     on_entry(self.b.kani_backing_token()).after(
-                                        kani::index, kani::index * self.b.kani_tracks_effects() as usize,
+                                        kani::index,
+                                        kani::index * self.b.kani_tracks_effects() as usize,
                                     ),
                                 )
                         )]
@@ -1048,99 +1175,34 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
     {
         let mut accum = init;
         //@ assert [?q_hint_slot]struct_std_tuple_2__padding::<usize, std::option::Option<usize>>(?hint_slot);
-        //@ close scratch(hint_slot, q_hint_slot);
         //@ assert [?q_bound_slot]struct_std_tuple_2__padding::<usize, bool>(?bound_slot);
-        //@ close scratch(bound_slot, q_bound_slot);
-        //@ assert [?q_range_slot]std::ops::struct_Range_padding::<usize>(?range_slot);
-        //@ close scratch(range_slot, q_range_slot);
-        //@ assert [?q_range_input]std::ops::struct_Range_padding::<usize>(?range_input);
-        //@ close scratch(range_input, q_range_input);
+        //@ assert [?q_range_slot]std::ops::struct_Range_padding::<usize>(?range_slot) &*& [?q_range_input]std::ops::struct_Range_padding::<usize>(?range_input);
+        //@ close outer_scratch(hint_slot, q_hint_slot, bound_slot, q_bound_slot, range_slot, q_range_slot, range_input, q_range_input);
 
-        //@ assert [?q_args_slot]struct_std_tuple_2__padding::<Acc, (<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>(?args_slot);
-        //@ close scratch_args(args_slot, q_args_slot);
-        //@ assert [?q_pair_slot]struct_std_tuple_2__padding::< <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(?pair_slot);
-        //@ close scratch(pair_slot, q_pair_slot);
-        //@ assert [?q_pair_tmp]struct_std_tuple_2__padding::< <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(?pair_tmp);
-        //@ close scratch(pair_tmp, q_pair_tmp);
+        //@ assert [?q_args_slot]struct_std_tuple_2__padding::<Acc, (<A as iter::Iterator>::Item, <B as iter::Iterator>::Item)>(?args_slot) &*& [q_args_slot]struct_std_tuple_2__padding(&(*args_slot).1) &*& [?q_pair_slot]struct_std_tuple_2__padding::< <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(?pair_slot) &*& [?q_pair_tmp]struct_std_tuple_2__padding::< <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(?pair_tmp);
+        //@ close inner_scratch::<Acc, <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(args_slot, q_args_slot, pair_slot, q_pair_slot, pair_tmp, q_pair_tmp);
         loop {
             /*@
-            inv scratch(hint_slot, q_hint_slot) &*& scratch(bound_slot, q_bound_slot) &*&
-                scratch(range_slot, q_range_slot) &*& scratch(range_input, q_range_input) &*&
-                scratch_args(args_slot, q_args_slot) &*& scratch(pair_slot, q_pair_slot) &*&
-                scratch(pair_tmp, q_pair_tmp) &*&
+            inv outer_scratch(hint_slot, q_hint_slot, bound_slot, q_bound_slot, range_slot, q_range_slot, range_input, q_range_input) &*&
+                inner_scratch::<Acc, <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(args_slot, q_args_slot, pair_slot, q_pair_slot, pair_tmp, q_pair_tmp) &*&
                 thread_token(t) &*& self |-> ?z &*& <Zip<A, B>>.own(t, z) &*&
                 <Acc>.own(t, accum) &*& f |-> ?step &*& <F>.own(t, step);
             @*/
-            //@ open scratch(hint_slot, q_hint_slot);
-            //@ open_points_to_(hint_slot);
-            //@ open scratch(bound_slot, q_bound_slot);
-            //@ open_points_to_(bound_slot);
-            //@ open scratch(range_slot, q_range_slot);
-            //@ open_points_to_(range_slot);
-            //@ open scratch(range_input, q_range_input);
-            //@ open_points_to_(range_input);
+            //@ open outer_scratch(hint_slot, q_hint_slot, bound_slot, q_bound_slot, range_slot, q_range_slot, range_input, q_range_input);
             //@ let k = begin_lifetime();
             //@ let base = &self;
-            //@ produce_type_interp::<A>();
-            //@ produce_type_interp::<B>();
-            /*@ {
-                pred Before() = type_interp::<A>() &*& type_interp::<B>() &*& lifetime_token(k) &*&
-                    *base |-> ?v &*& Zip_own::<A, B>(t, v);
-                pred After() = type_interp::<A>() &*& type_interp::<B>() &*& lifetime_token(k) &*&
-                    [_]Zip_share::<A, B>(k, t, base) &*& borrow_end_token(k, zip_rest(base)) &*&
-                    borrow_end_token(k, iter::hint_end_content::<A>(k, t, &(*base).a)) &*&
-                    borrow_end_token(k, iter::hint_end_content::<B>(k, t, &(*base).b));
-                produce_lem_ptr_chunk atomic_block(Before, After)() {
-                    open Before();
-                    borrow_zip_for_hint::<A, B>(k, t, base);
-                    close After();
-                } {
-                    close Before();
-                    perform_atomically();
-                    open After();
-                }
-            } @*/
-            //@ let p = precreate_ref(base);
-            //@ produce_type_interp::<Zip<A, B>>();
-            //@ init_ref_share::<Zip<A, B>>(k, t, p);
-            //@ open_frac_borrow(k, ref_initialized_(p), 1/2);
-            //@ open [?fr]ref_initialized_::<Zip<A, B>>(p)();
+            //@ acquire_zip_hint_borrow::<A, B>(k, t, base);
+            //@ let p = open_shared_ref::<Zip<A, B>>(k, t, base, 1/2);
             let hint = ZipImpl::size_hint(&self);
             //@ open Zip_zip_hint_post::<A, B>(k, t, p, _);
             //@ leak std_tuple_2__own::<usize, std::option::Option<usize>>(t, _);
-            //@ close [fr]ref_initialized_::<Zip<A, B>>(p)();
-            //@ close_frac_borrow(fr, ref_initialized_(p));
+            //@ close_shared_ref::<Zip<A, B>>(p);
             //@ end_lifetime(k);
             //@ assert iter::hint_witness::<A>(k, t, ref_origin(&(*p).a), ?al, ?ah);
             //@ assert iter::hint_witness::<B>(k, t, ref_origin(&(*p).b), ?bl, ?bh);
             //@ opt_min_le_both(ah, bh);
-            /*@ {
-                pred Before() = [_]lifetime_dead_token(k) &*&
-                    rustc_has_local_trait::<A>("iter::TrustedLen") == true &*& rustc_has_local_trait::<B>("iter::TrustedLen") == true &*&
-                    borrow_end_token(k, zip_rest(base)) &*&
-                    borrow_end_token(k, iter::hint_end_content::<A>(k, t, &(*base).a)) &*&
-                    iter::hint_witness::<A>(k, t, ref_origin(&(*base).a), al, ah) &*&
-                    borrow_end_token(k, iter::hint_end_content::<B>(k, t, &(*base).b)) &*&
-                    iter::hint_witness::<B>(k, t, ref_origin(&(*base).b), bl, bh);
-                pred After() = zip_rest::<A, B>(base)() &*&
-                    *(&(*base).a) |-> ?a &*& iter::Budget::<A>(t, a, iter::budget_of(ah)) &*&
-                    *(&(*base).b) |-> ?b &*& iter::Budget::<B>(t, b, iter::budget_of(bh));
-                produce_lem_ptr_chunk atomic_block(Before, After)() {
-                    open Before();
-                    iter::end_borrow_with_hint::<A>(k, t, &(*base).a);
-                    iter::end_borrow_with_hint::<B>(k, t, &(*base).b);
-                    borrow_end_m(k, zip_rest(base));
-                    close After();
-                } {
-                    close Before();
-                    perform_atomically();
-                    open After();
-                }
-            } @*/
+            //@ end_zip_hint_borrow::<A, B>(k, t, base, al, ah, bl, bh);
             //@ open Zip_share::<A, B>(k, t, base);
-            //@ leak type_interp::<Zip<A, B>>();
-            //@ leak type_interp::<A>();
-            //@ leak type_interp::<B>();
             let (upper, more) = if let Some(upper) = hint.1 {
                 (upper, false)
             } else {
@@ -1151,8 +1213,7 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
             let mut range = core::iter::IntoIterator::into_iter(0..upper);
             loop {
                 /*@
-                inv scratch_args(args_slot, q_args_slot) &*&
-                    scratch(pair_slot, q_pair_slot) &*& scratch(pair_tmp, q_pair_tmp) &*&
+                inv inner_scratch::<Acc, <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(args_slot, q_args_slot, pair_slot, q_pair_slot, pair_tmp, q_pair_tmp) &*&
                     thread_token(t) &*& range |-> ?r &*& 0 <= r.start &*& r.start <= r.end &*& r.end == upper &*&
                     zip_rest::<A, B>(base)() &*& *(&(*base).a) |-> ?a &*& iter::Budget::<A>(t, a, ?avail_a) &*&
                     upper - r.start <= avail_a &*& *(&(*base).b) |-> ?b &*& iter::Budget::<B>(t, b, ?avail_b) &*&
@@ -1160,11 +1221,7 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                 @*/
                 match core::iter::Iterator::next(&mut range) {
                     Some(_) => {
-                        //@ open scratch_args(args_slot, q_args_slot);
-                        //@ open scratch(pair_slot, q_pair_slot);
-                        //@ open_points_to_(pair_slot);
-                        //@ open scratch(pair_tmp, q_pair_tmp);
-                        //@ open_points_to_(pair_tmp);
+                        //@ open inner_scratch::<Acc, <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(args_slot, q_args_slot, pair_slot, q_pair_slot, pair_tmp, q_pair_tmp);
                         //@ close iter::iterator_state::<A>(t, a, some(avail_a));
                         let left = self.a.next();
                         //@ open std::option::Option_own::< <A as iter::Iterator>::Item>(t, left);
@@ -1174,48 +1231,26 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                         //@ close iter::iterator_state::<B>(t, b, some(avail_b));
                         let right = self.b.next();
                         //@ open std::option::Option_own::< <B as iter::Iterator>::Item>(t, right);
+                        // SAFETY: TrustedLen guarantees that at least `upper` many items are available
+                        // therefore we know they can't be None
                         let right = unsafe { right.unwrap_unchecked() };
                         let pair = (left, right);
-                        //@ iter::close_tuple_2_own(t, pair);
-                        //@ own_pair(t, accum, pair);
+                        //@ iter::close_tuple_2_own(t, pair.0, pair.1);
+                        //@ iter::close_tuple_2_own(t, accum, pair);
                         accum = f(accum, pair);
-                        //@ close scratch_args(args_slot, q_args_slot);
-                        //@ close scratch(pair_slot, q_pair_slot);
-                        //@ close scratch(pair_tmp, q_pair_tmp);
+                        //@ close inner_scratch::<Acc, <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(args_slot, q_args_slot, pair_slot, q_pair_slot, pair_tmp, q_pair_tmp);
                     }
                     None => break,
                 }
             }
-            //@ assert *(&(*base).a) |-> ?a1 &*& *(&(*base).b) |-> ?b1;
-            //@ iter::release_budget::<A>(t, a1);
-            //@ iter::release_budget::<B>(t, b1);
-            //@ open zip_rest::<A, B>(base)();
-            //@ close Zip_a(base, a1);
-            //@ close Zip_b(base, b1);
-            //@ assert Zip_index(base, ?index) &*& Zip_len(base, ?len);
-            //@ close Zip_own::<A, B>(t, Zip::<A, B> { a: a1, b: b1, index, len });
-            //@ close_points_to(base);
-            //@ close scratch(hint_slot, q_hint_slot);
-            //@ close scratch(bound_slot, q_bound_slot);
-            //@ close scratch(range_slot, q_range_slot);
-            //@ close scratch(range_input, q_range_input);
+            //@ finish_zip_batch::<A, B>(t, base);
+            //@ close outer_scratch(hint_slot, q_hint_slot, bound_slot, q_bound_slot, range_slot, q_range_slot, range_input, q_range_input);
             if !more {
                 break;
             }
         }
-        //@ open scratch(hint_slot, q_hint_slot);
-        //@ open_points_to_(hint_slot);
-        //@ open scratch(bound_slot, q_bound_slot);
-        //@ open_points_to_(bound_slot);
-        //@ open scratch(range_slot, q_range_slot);
-        //@ open_points_to_(range_slot);
-        //@ open scratch(range_input, q_range_input);
-        //@ open_points_to_(range_input);
-        //@ open scratch_args(args_slot, q_args_slot);
-        //@ open scratch(pair_slot, q_pair_slot);
-        //@ open_points_to_(pair_slot);
-        //@ open scratch(pair_tmp, q_pair_tmp);
-        //@ open_points_to_(pair_tmp);
+        //@ open outer_scratch(hint_slot, q_hint_slot, bound_slot, q_bound_slot, range_slot, q_range_slot, range_input, q_range_input);
+        //@ open inner_scratch::<Acc, <A as iter::Iterator>::Item, <B as iter::Iterator>::Item>(args_slot, q_args_slot, pair_slot, q_pair_slot, pair_tmp, q_pair_tmp);
         accum
     }
 }
@@ -1297,14 +1332,24 @@ mod verify {
         }
 
         macro_rules! check_zip_refs {
-            ($outer:ident, $inner:ident, $source:ident,
-             $left:ty, $right:ty, $left_fill:literal, $right_fill:literal,
-             $outer_position:ident, $inner_position:ident $(, $zst_edge:literal)?) => {
+            (
+                $outer:ident,
+                $inner:ident,
+                $source:ident,
+                $left:ty,
+                $right:ty,
+                $outer_position:ident,
+                $inner_position:ident
+                $(, $zst_edge:literal)?
+            ) => {
                 #[kani::proof_for_contract(
-                    <Zip<$source<'static, $left>, $source<'static, $right>> as Iterator>::__iterator_get_unchecked
+                    <Zip<$source<'static, $left>, $source<'static, $right>> as Iterator>
+                        ::__iterator_get_unchecked
                 )]
                 fn $outer() {
-                    check_zip_refs!(@run $source, $left, $right, $left_fill, $right_fill, $outer_position, outer $(, $zst_edge)?);
+                    check_zip_refs!(
+                        @run $source, $left, $right, $outer_position, outer $(, $zst_edge)?
+                    );
                 }
 
                 #[kani::proof_for_contract(
@@ -1313,36 +1358,42 @@ mod verify {
                     >>::get_unchecked
                 )]
                 fn $inner() {
-                    check_zip_refs!(@run $source, $left, $right, $left_fill, $right_fill, $inner_position, inner $(, $zst_edge)?);
+                    check_zip_refs!(
+                        @run $source, $left, $right, $inner_position, inner $(, $zst_edge)?
+                    );
                 }
             };
-            (@run $source:ident, $left:ty, $right:ty, $left_fill:literal, $right_fill:literal,
-             $position:ident, $which:ident $(, $zst_edge:literal)?) => {{
+            (
+                @run $source:ident, $left:ty, $right:ty, $position:ident, $which:ident
+                $(, $zst_edge:literal)?
+            ) => {{
                 type Left<'a> = $source<'a, $left>;
                 type Right<'a> = $source<'a, $right>;
                 type Adapter<'a> = Zip<Left<'a>, Right<'a>>;
-                // SAFETY: Each invocation supplies a valid fill byte for each input.
-                let a = unsafe { SymbolicSlice::<$left>::any_filled($left_fill) };
-                let b = unsafe { SymbolicSlice::<$right>::any_filled($right_fill) };
+                let (a, b) = SymbolicSlice::<$left>::any_pair::<$right>();
                 let (a, b) = (a.as_slice(), b.as_slice());
                 let mut zip: Adapter<'_> =
                     Zip::new(check_zip_refs!(@new $source, a), check_zip_refs!(@new $source, b));
                 let prefix = $position(&mut zip);
                 let (index, len) = (zip.index, zip.len);
                 let size = Iterator::size_hint(&zip);
-                let idx: usize = kani::any();
-                kani::assume(idx < size.0);
+                let idx = kani::any_where(|idx| *idx < size.0);
                 assert_translated_index(&zip, idx);
 
-                let (left, right) = check_zip_refs!(@observe $source, zip,
-                    check_zip_refs!(@get $which, Adapter, Left, Right, zip, idx));
+                let (left, right) = check_zip_refs!(
+                    @observe $source,
+                    zip,
+                    check_zip_refs!(@get $which, Adapter, Left, Right, zip, idx)
+                );
                 assert!(ptr::eq(left, &a[prefix + idx]));
                 assert!(ptr::eq(right, &b[prefix + idx]));
                 assert_eq!((zip.index, zip.len), (index, len));
                 assert_eq!(Iterator::size_hint(&zip), size);
                 cover_zip_access(a.len(), b.len(), prefix, size.0, idx);
                 $(kani::cover(
-                    a.len() == usize::MAX && b.len() == usize::MAX && prefix + idx == usize::MAX - 1,
+                    a.len() == usize::MAX
+                        && b.len() == usize::MAX
+                        && prefix + idx == usize::MAX - 1,
                     $zst_edge,
                 );)?
             }};
@@ -1358,7 +1409,9 @@ mod verify {
             };
             (@get inner, $adapter:ident, $left:ident, $right:ident, $zip:ident, $idx:ident) => {
                 // SAFETY: The zip state and index satisfy the translated bound.
-                unsafe { <$adapter<'_> as ZipImpl<$left<'_>, $right<'_>>>::get_unchecked(&mut $zip, $idx) }
+                unsafe {
+                    <$adapter<'_> as ZipImpl<$left<'_>, $right<'_>>>::get_unchecked(&mut $zip, $idx)
+                }
             };
             (@observe SideEffectSliceIter, $zip:ident, $read:expr) => {{
                 let a = $zip.a.kani_effect_count();
@@ -1379,8 +1432,6 @@ mod verify {
             SliceIter,
             (),
             (),
-            0,
-            0,
             advance_both,
             arbitrary_pure_position,
             "last pair at the maximum ZST length"
@@ -1391,8 +1442,6 @@ mod verify {
             SliceIter,
             AlignedZst,
             AlignedZst,
-            0,
-            0,
             advance_both,
             arbitrary_pure_position,
             "last pair at the maximum aligned ZST length"
@@ -1403,8 +1452,6 @@ mod verify {
             SliceIter,
             u8,
             Padded,
-            0,
-            0,
             advance_both,
             arbitrary_pure_position
         );
@@ -1414,8 +1461,6 @@ mod verify {
             SliceIter,
             [u8; 3],
             AlignedWord,
-            0,
-            0,
             advance_both,
             arbitrary_pure_position
         );
@@ -1425,8 +1470,6 @@ mod verify {
             SliceIter,
             LargeElem,
             LargeElem,
-            0,
-            0,
             advance_both,
             arbitrary_pure_position
         );
@@ -1436,8 +1479,6 @@ mod verify {
             SideEffectSliceIter,
             u8,
             u8,
-            0,
-            0,
             advance_front,
             advance_front
         );
@@ -1447,8 +1488,6 @@ mod verify {
             NoCoerceSliceIter,
             u8,
             u8,
-            0,
-            0,
             advance_no_coerce,
             advance_no_coerce
         );
@@ -1460,13 +1499,10 @@ mod verify {
         fn verify_owned_pair(
             access: impl for<'a> FnOnce(&mut OwnedZip<'a>, usize) -> (TrackedDrop, &'a TrackedDrop),
         ) {
-            // SAFETY: One is a valid NonZero<u8> payload.
-            let mut a = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
-            let b = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
+            let (mut a, b) = SymbolicSlice::<TrackedDrop>::any_pair::<TrackedDrop>();
             let shortest = a.as_slice().len().min(b.as_slice().len());
             let prefix = usize::from(kani::any::<bool>());
-            let idx: usize = kani::any();
-            kani::assume(idx < shortest.saturating_sub(prefix));
+            let idx = kani::any_where(|idx| *idx < shortest.saturating_sub(prefix));
             let expected: TrackedDrop = kani::any();
             a.poke(prefix + idx, expected.clone());
 
@@ -1493,22 +1529,33 @@ mod verify {
         }
 
         #[kani::proof_for_contract(
-            <Zip<Cloned<SideEffectSliceIter<'static, TrackedDrop>>, SideEffectSliceIter<'static, TrackedDrop>>
-                as Iterator>::__iterator_get_unchecked
+            <Zip<
+                Cloned<SideEffectSliceIter<'static, TrackedDrop>>,
+                SideEffectSliceIter<'static, TrackedDrop>,
+            > as Iterator>::__iterator_get_unchecked
         )]
         fn check_zip_iter_get_unchecked_cloned_drop() {
-            verify_owned_pair(|zip, idx| unsafe {
-                <OwnedZip<'_> as Iterator>::__iterator_get_unchecked(zip, idx)
+            verify_owned_pair(|zip, idx| {
+                // SAFETY: `verify_owned_pair` checks `idx < remaining` before calling `access`.
+                unsafe { <OwnedZip<'_> as Iterator>::__iterator_get_unchecked(zip, idx) }
             });
         }
 
         #[kani::proof_for_contract(
-            <Zip<Cloned<SideEffectSliceIter<'static, TrackedDrop>>, SideEffectSliceIter<'static, TrackedDrop>>
-                as ZipImpl<Cloned<SideEffectSliceIter<'static, TrackedDrop>>, SideEffectSliceIter<'static, TrackedDrop>>>::get_unchecked
+            <Zip<
+                Cloned<SideEffectSliceIter<'static, TrackedDrop>>,
+                SideEffectSliceIter<'static, TrackedDrop>,
+            > as ZipImpl<
+                Cloned<SideEffectSliceIter<'static, TrackedDrop>>,
+                SideEffectSliceIter<'static, TrackedDrop>,
+            >>::get_unchecked
         )]
         fn check_zip_impl_get_unchecked_cloned_drop() {
-            verify_owned_pair(|zip, idx| unsafe {
-                <OwnedZip<'_> as ZipImpl<Owned<'_>, Borrowed<'_>>>::get_unchecked(zip, idx)
+            verify_owned_pair(|zip, idx| {
+                // SAFETY: `verify_owned_pair` verifies the `ZipImpl::get_unchecked` precondition.
+                unsafe {
+                    <OwnedZip<'_> as ZipImpl<Owned<'_>, Borrowed<'_>>>::get_unchecked(zip, idx)
+                }
             });
         }
     }
@@ -1516,15 +1563,8 @@ mod verify {
     mod fold_next {
         use super::*;
         use crate::iter::verify_common::{
-            AlignedWord, AlignedZst, FoldCount, LargeElem, NoCoerceSliceIter, Padded, ValidFill,
+            AlignedWord, AlignedZst, LargeElem, NoCoerceSliceIter, Padded, verify_fold_count,
         };
-
-        fn symbolic_pair<T: ValidFill, U: ValidFill>() -> (SymbolicSlice<T>, SymbolicSlice<U>) {
-            // SAFETY: Each fill byte is valid for its corresponding element type.
-            unsafe {
-                (SymbolicSlice::any_filled(T::FILL_BYTE), SymbolicSlice::any_filled(U::FILL_BYTE))
-            }
-        }
 
         fn indexed_zip<A, B>(a: A, b: B) -> Zip<A, B>
         where
@@ -1558,12 +1598,9 @@ mod verify {
             A: Iterator + TrustedRandomAccessNoCoerce,
             B: Iterator + TrustedRandomAccessNoCoerce,
         {
-            let count = Iterator::fold(zip, FoldCount(0), |count, (left, right)| {
-                assert!(count.0 < remaining);
-                check(start + count.0, left, right);
-                FoldCount(count.0 + 1)
+            verify_fold_count(zip, remaining, |offset, (left, right)| {
+                check(start + offset, left, right);
             });
-            assert_eq!(count.0, remaining);
         }
 
         fn verify_indexed_fold<A, B>(zip: Zip<A, B>, check: impl Fn(usize, A::Item, B::Item))
@@ -1609,7 +1646,7 @@ mod verify {
             ($fold:ident, $no_coerce:ident, $next:ident, $left:ty, $right:ty) => {
                 #[kani::proof]
                 fn $fold() {
-                    let (a, b) = symbolic_pair::<$left, $right>();
+                    let (a, b) = SymbolicSlice::<$left>::any_pair::<$right>();
                     let (a, b) = (a.as_slice(), b.as_slice());
                     verify_indexed_fold(indexed_zip(a.iter(), b.iter()), |i, left, right| {
                         assert!(ptr::eq(left, &a[i]) && ptr::eq(right, &b[i]));
@@ -1618,7 +1655,7 @@ mod verify {
 
                 #[kani::proof]
                 fn $no_coerce() {
-                    let (a, b) = symbolic_pair::<$left, $right>();
+                    let (a, b) = SymbolicSlice::<$left>::any_pair::<$right>();
                     let (a, b) = (a.as_slice(), b.as_slice());
                     let remaining = a.len().min(b.len());
                     cover_pairs(a.len(), b.len(), remaining);
@@ -1630,7 +1667,7 @@ mod verify {
 
                 #[kani::proof]
                 fn $next() {
-                    let (a, b) = symbolic_pair::<$left, $right>();
+                    let (a, b) = SymbolicSlice::<$left>::any_pair::<$right>();
                     let (a, b) = (a.as_slice(), b.as_slice());
                     verify_next(indexed_zip(a.iter(), b.iter()), |i, left, right| {
                         assert!(ptr::eq(left, &a[i]) && ptr::eq(right, &b[i]));
@@ -1711,49 +1748,50 @@ mod verify {
             Padded
         );
 
-        #[kani::proof]
-        fn check_zip_fold_side_effect() {
-            let (a, b) = symbolic_pair::<u8, u8>();
-            let (a, b) = (a.as_slice(), b.as_slice());
-            let zip = indexed_zip(SideEffectSliceIter::new(a), SideEffectSliceIter::new(b));
-            verify_indexed_fold(zip, |i, left, right| {
-                assert!(ptr::eq(left, &a[i]) && ptr::eq(right, &b[i]));
-            });
+        macro_rules! check_zip_indexed_pair {
+            ($fold:ident, $next:ident, $ty:ty, $make_zip:expr, $check:expr) => {
+                #[kani::proof]
+                fn $fold() {
+                    let (a, b) = SymbolicSlice::<$ty>::any_pair::<$ty>();
+                    let (a, b) = (a.as_slice(), b.as_slice());
+                    verify_indexed_fold(
+                        indexed_zip(($make_zip)(a).0, ($make_zip)(b).1),
+                        |i, l, r| {
+                            ($check)(a, b, i, l, r);
+                        },
+                    );
+                }
+
+                #[kani::proof]
+                fn $next() {
+                    let (a, b) = SymbolicSlice::<$ty>::any_pair::<$ty>();
+                    let (a, b) = (a.as_slice(), b.as_slice());
+                    verify_next(indexed_zip(($make_zip)(a).0, ($make_zip)(b).1), |i, l, r| {
+                        ($check)(a, b, i, l, r);
+                    });
+                }
+            };
         }
 
-        #[kani::proof]
-        fn check_zip_next_side_effect() {
-            let (a, b) = symbolic_pair::<u8, u8>();
-            let (a, b) = (a.as_slice(), b.as_slice());
-            let zip = indexed_zip(SideEffectSliceIter::new(a), SideEffectSliceIter::new(b));
-            verify_next(zip, |i, left, right| {
+        check_zip_indexed_pair!(
+            check_zip_fold_side_effect,
+            check_zip_next_side_effect,
+            u8,
+            |s| (SideEffectSliceIter::new(s), SideEffectSliceIter::new(s)),
+            |a: &[u8], b: &[u8], i, left, right| {
                 assert!(ptr::eq(left, &a[i]) && ptr::eq(right, &b[i]));
-            });
-        }
-
-        #[kani::proof]
-        fn check_zip_fold_cloned_drop() {
-            let (a, b) = symbolic_pair::<TrackedDrop, TrackedDrop>();
-            let (a, b) = (a.as_slice(), b.as_slice());
-            let zip =
-                indexed_zip(SideEffectSliceIter::new(a).cloned(), SideEffectSliceIter::new(b));
-            verify_indexed_fold(zip, |i, left, right| {
+            }
+        );
+        check_zip_indexed_pair!(
+            check_zip_fold_cloned_drop,
+            check_zip_next_cloned_drop,
+            TrackedDrop,
+            |s| (SideEffectSliceIter::new(s).cloned(), SideEffectSliceIter::new(s)),
+            |a: &[TrackedDrop], b: &[TrackedDrop], i, left, right| {
                 assert_eq!(left, a[i]);
                 assert!(ptr::eq(right, &b[i]));
-            });
-        }
-
-        #[kani::proof]
-        fn check_zip_next_cloned_drop() {
-            let (a, b) = symbolic_pair::<TrackedDrop, TrackedDrop>();
-            let (a, b) = (a.as_slice(), b.as_slice());
-            let zip =
-                indexed_zip(SideEffectSliceIter::new(a).cloned(), SideEffectSliceIter::new(b));
-            verify_next(zip, |i, left, right| {
-                assert_eq!(left, a[i]);
-                assert!(ptr::eq(right, &b[i]));
-            });
-        }
+            }
+        );
 
         #[kani::proof]
         fn check_zip_fold_distinct_u8() {
@@ -1768,256 +1806,276 @@ mod verify {
         }
     }
 
-    fn verify_zip_nth<'a, A, B>(mut zip: Zip<A, B>, a: &'a [u8], b: &'a [u8])
-    where
-        A: TrustedRandomAccess + Iterator<Item = &'a u8>,
-        B: TrustedRandomAccess + Iterator<Item = &'a u8>,
-    {
-        if kani::any() {
-            let _ = Iterator::next(&mut zip);
-        }
-        let index = zip.index;
-        let rem = a.len().min(b.len()) - index;
-        let n: usize = kani::any();
-        kani::cover(index > 0 && rem > 0, "nth after a forward step");
-        kani::cover(rem == 0, "exhausted zip");
-        kani::cover(n == 0 && rem > 0, "zero offset");
-        kani::cover(n > 16 && n < rem && rem > 100, "unbounded skip within the zip");
-        kani::cover(n == rem && rem > 0, "offset equals the remaining length");
-        kani::cover(n > rem && n < usize::MAX, "offset exceeds the remaining length");
-        kani::cover(n == usize::MAX, "maximum offset");
+    mod nth_back {
+        use super::*;
+        use crate::iter::verify_common::ValidFill;
 
-        let a_effects = zip.a.kani_effect_count();
-        let b_effects = zip.b.kani_effect_count();
-        let result = Iterator::nth(&mut zip, n);
-        assert_eq!(result.is_some(), n < rem);
-        if let Some((left, right)) = result {
-            assert!(ptr::eq(left, &a[index + n]));
-            assert!(ptr::eq(right, &b[index + n]));
-        }
-        let consumed = if n < rem { n + 1 } else { rem };
-        assert_eq!(Iterator::size_hint(&zip).0, rem - consumed);
-        assert!(zip.a.kani_effects_since(a_effects, consumed));
-        assert!(zip.b.kani_effects_since(b_effects, consumed));
-    }
+        fn verify_zip_nth<'a, A, B>(mut zip: Zip<A, B>, a: &'a [u8], b: &'a [u8])
+        where
+            A: TrustedRandomAccess + Iterator<Item = &'a u8>,
+            B: TrustedRandomAccess + Iterator<Item = &'a u8>,
+        {
+            if kani::any() {
+                let _ = Iterator::next(&mut zip);
+            }
+            let index = zip.index;
+            let rem = a.len().min(b.len()) - index;
+            let n: usize = kani::any();
+            kani::cover(index > 0 && rem > 0, "nth after a forward step");
+            kani::cover(rem == 0, "exhausted zip");
+            kani::cover(n == 0 && rem > 0, "zero offset");
+            kani::cover(n > 16 && n < rem && rem > 100, "unbounded skip within the zip");
+            kani::cover(n == rem && rem > 0, "offset equals the remaining length");
+            kani::cover(n > rem && n < usize::MAX, "offset exceeds the remaining length");
+            kani::cover(n == usize::MAX, "maximum offset");
 
-    fn verify_zip_back_step<'a, A, B>(zip: &mut Zip<A, B>, a: &'a [u8], b: &'a [u8])
-    where
-        A: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
-        B: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
-    {
-        let old_len = zip.len;
-        let rem = zip.len();
-        let result = DoubleEndedIterator::next_back(zip);
-        assert_eq!(result.is_some(), rem > 0);
-        if let Some((left, right)) = result {
-            assert!(ptr::eq(left, &a[old_len - 1]));
-            assert!(ptr::eq(right, &b[old_len - 1]));
+            let a_effects = zip.a.kani_effect_count();
+            let b_effects = zip.b.kani_effect_count();
+            let result = Iterator::nth(&mut zip, n);
+            assert_eq!(result.is_some(), n < rem);
+            if let Some((left, right)) = result {
+                assert!(ptr::eq(left, &a[index + n]));
+                assert!(ptr::eq(right, &b[index + n]));
+            }
+            let consumed = if n < rem { n + 1 } else { rem };
+            assert_eq!(Iterator::size_hint(&zip).0, rem - consumed);
+            assert!(zip.a.kani_effects_since(a_effects, consumed));
+            assert!(zip.b.kani_effects_since(b_effects, consumed));
         }
-        assert_eq!(zip.len(), rem.saturating_sub(1));
-    }
 
-    fn verify_zip_next_back<'a, A, B>(
-        mut zip: Zip<A, B>,
-        a: &'a [u8],
-        b: &'a [u8],
-        cover_trim: impl FnOnce(usize, usize, usize),
-    ) where
-        A: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
-        B: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
-    {
-        let shortest = a.len().min(b.len());
-        // The separate short-side probes cover the debug assertion with mixed effects.
-        kani::assume(
-            (!A::MAY_HAVE_SIDE_EFFECT || B::MAY_HAVE_SIDE_EFFECT || a.len() >= b.len())
-                && (!B::MAY_HAVE_SIDE_EFFECT || A::MAY_HAVE_SIDE_EFFECT || b.len() >= a.len()),
+        fn verify_zip_back_step<'a, A, B>(zip: &mut Zip<A, B>, a: &'a [u8], b: &'a [u8])
+        where
+            A: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
+            B: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
+        {
+            let old_len = zip.len;
+            let rem = zip.len();
+            let result = DoubleEndedIterator::next_back(zip);
+            assert_eq!(result.is_some(), rem > 0);
+            if let Some((left, right)) = result {
+                assert!(ptr::eq(left, &a[old_len - 1]));
+                assert!(ptr::eq(right, &b[old_len - 1]));
+            }
+            assert_eq!(zip.len(), rem.saturating_sub(1));
+        }
+
+        fn verify_zip_next_back<'a, A, B>(
+            mut zip: Zip<A, B>,
+            a: &'a [u8],
+            b: &'a [u8],
+            cover_trim: impl FnOnce(usize, usize, usize),
+        ) where
+            A: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
+            B: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
+        {
+            let shortest = a.len().min(b.len());
+            // The separate short-side probes cover the debug assertion with mixed effects.
+            kani::assume(
+                (!A::MAY_HAVE_SIDE_EFFECT || B::MAY_HAVE_SIDE_EFFECT || a.len() >= b.len())
+                    && (!B::MAY_HAVE_SIDE_EFFECT || A::MAY_HAVE_SIDE_EFFECT || b.len() >= a.len()),
+            );
+            if kani::any() {
+                let _ = Iterator::next(&mut zip);
+            }
+            let rem = shortest - zip.index;
+            kani::cover(rem == 0, "exhausted zip");
+            kani::cover(zip.index > 0 && rem >= 2 && shortest > 100, "forward then two back steps");
+            kani::cover(a.len() == b.len() && rem > 0, "matching lengths");
+            cover_trim(a.len(), b.len(), rem);
+
+            let a_effects = zip.a.kani_effect_count();
+            let b_effects = zip.b.kani_effect_count();
+            verify_zip_back_step(&mut zip, a, b);
+            verify_zip_back_step(&mut zip, a, b);
+            let paired = rem.min(2);
+            let a_trim = if rem != 0 { a.len() - shortest } else { 0 };
+            let b_trim = if rem != 0 { b.len() - shortest } else { 0 };
+            assert!(zip.a.kani_effects_since(a_effects, a_trim + paired));
+            assert!(zip.b.kani_effects_since(b_effects, b_trim + paired));
+        }
+
+        macro_rules! check_zip_effects {
+            ($nth:ident, $back:ident, $left:expr, $right:expr $(, $trim:ident)*) => {
+                #[kani::proof]
+                fn $nth() {
+                    let (a, b) = SymbolicSlice::<u8>::any_pair::<u8>();
+                    let (a, b) = (a.as_slice(), b.as_slice());
+                    verify_zip_nth(($left)(a).zip(($right)(b)), a, b);
+                }
+
+                #[kani::proof]
+                fn $back() {
+                    let (a, b) = SymbolicSlice::<u8>::any_pair::<u8>();
+                    let (a, b) = (a.as_slice(), b.as_slice());
+                    verify_zip_next_back(
+                        ($left)(a).zip(($right)(b)),
+                        a,
+                        b,
+                        |_a_len, _b_len, _rem| {
+                            $(check_zip_effects!(@trim $trim, _a_len, _b_len, _rem);)*
+                        },
+                    );
+                }
+            };
+            (@trim left, $a:ident, $b:ident, $rem:ident) => {
+                kani::cover($rem > 0 && $a > $b && $a - $b > 16, "left trim loop")
+            };
+            (@trim right, $a:ident, $b:ident, $rem:ident) => {
+                kani::cover($rem > 0 && $b > $a && $b - $a > 16, "right trim loop")
+            };
+        }
+
+        check_zip_effects!(
+            check_zip_nth_pure,
+            check_zip_next_back_pure,
+            <[u8]>::iter,
+            <[u8]>::iter
         );
-        if kani::any() {
-            let _ = Iterator::next(&mut zip);
-        }
-        let rem = shortest - zip.index;
-        kani::cover(rem == 0, "exhausted zip");
-        kani::cover(zip.index > 0 && rem >= 2 && shortest > 100, "forward then two back steps");
-        kani::cover(a.len() == b.len() && rem > 0, "matching lengths");
-        cover_trim(a.len(), b.len(), rem);
+        check_zip_effects!(
+            check_zip_nth_left,
+            check_zip_next_back_left,
+            SideEffectSliceIter::new,
+            <[u8]>::iter,
+            left
+        );
+        check_zip_effects!(
+            check_zip_nth_right,
+            check_zip_next_back_right,
+            <[u8]>::iter,
+            SideEffectSliceIter::new,
+            right
+        );
+        check_zip_effects!(
+            check_zip_nth_both,
+            check_zip_next_back_both,
+            SideEffectSliceIter::new,
+            SideEffectSliceIter::new,
+            left,
+            right
+        );
 
-        let a_effects = zip.a.kani_effect_count();
-        let b_effects = zip.b.kani_effect_count();
-        verify_zip_back_step(&mut zip, a, b);
-        verify_zip_back_step(&mut zip, a, b);
-        let paired = rem.min(2);
-        let a_trim = if rem != 0 { a.len() - shortest } else { 0 };
-        let b_trim = if rem != 0 { b.len() - shortest } else { 0 };
-        assert!(zip.a.kani_effects_since(a_effects, a_trim + paired));
-        assert!(zip.b.kani_effects_since(b_effects, b_trim + paired));
-    }
-
-    macro_rules! check_zip_effects {
-        ($nth:ident, $back:ident, $left:expr, $right:expr $(, $trim:ident)*) => {
-            #[kani::proof]
-            fn $nth() {
-                let a = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-                let b = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-                let (a, b) = (a.as_slice(), b.as_slice());
-                verify_zip_nth(($left)(a).zip(($right)(b)), a, b);
+        fn cloned_drop_pair(
+            valid_lengths: impl FnOnce(usize, usize) -> bool,
+            target_index: impl FnOnce(usize, usize) -> Option<usize>,
+        ) -> (SymbolicSlice<TrackedDrop>, SymbolicSlice<u8>, NonZero<u8>) {
+            let (mut a, b) = SymbolicSlice::<TrackedDrop>::any_pair::<u8>();
+            let (a_len, b_len) = (a.as_slice().len(), b.as_slice().len());
+            kani::assume(valid_lengths(a_len, b_len));
+            let expected: NonZero<u8> = kani::any();
+            if let Some(slot) = target_index(a_len, b_len) {
+                a.poke(slot, TrackedDrop(expected));
             }
-
-            #[kani::proof]
-            fn $back() {
-                let a = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-                let b = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-                let (a, b) = (a.as_slice(), b.as_slice());
-                verify_zip_next_back(($left)(a).zip(($right)(b)), a, b, |_a_len, _b_len, _rem| {
-                    $(check_zip_effects!(@trim $trim, _a_len, _b_len, _rem);)*
-                });
-            }
-        };
-        (@trim left, $a:ident, $b:ident, $rem:ident) => {
-            kani::cover($rem > 0 && $a > $b && $a - $b > 16, "left trim loop")
-        };
-        (@trim right, $a:ident, $b:ident, $rem:ident) => {
-            kani::cover($rem > 0 && $b > $a && $b - $a > 16, "right trim loop")
-        };
-    }
-
-    check_zip_effects!(check_zip_nth_pure, check_zip_next_back_pure, <[u8]>::iter, <[u8]>::iter);
-    check_zip_effects!(
-        check_zip_nth_left,
-        check_zip_next_back_left,
-        SideEffectSliceIter::new,
-        <[u8]>::iter,
-        left
-    );
-    check_zip_effects!(
-        check_zip_nth_right,
-        check_zip_next_back_right,
-        <[u8]>::iter,
-        SideEffectSliceIter::new,
-        right
-    );
-    check_zip_effects!(
-        check_zip_nth_both,
-        check_zip_next_back_both,
-        SideEffectSliceIter::new,
-        SideEffectSliceIter::new,
-        left,
-        right
-    );
-
-    #[kani::proof]
-    fn check_zip_nth_cloned_drop() {
-        let mut a = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
-        let b = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-        let b = b.as_slice();
-        let a_len = a.as_slice().len();
-        kani::assume(a_len != b.len());
-        let len = a_len.min(b.len());
-        let n: usize = kani::any();
-        let expected: NonZero<u8> = kani::any();
-        if n < len {
-            a.poke(n, TrackedDrop(expected));
+            (a, b, expected)
         }
 
-        let mut zip = a.as_slice().iter().cloned().zip(b.iter());
-        let result = Iterator::nth(&mut zip, n);
-        assert_eq!(result.is_some(), n < len);
-        if let Some((owned, borrowed)) = result {
+        #[kani::proof]
+        fn check_zip_nth_cloned_drop() {
+            let n: usize = kani::any();
+            let (a, b, expected) = cloned_drop_pair(
+                |a_len, b_len| a_len != b_len,
+                |a_len, b_len| (n < a_len.min(b_len)).then_some(n),
+            );
+            let (a, b) = (a.as_slice(), b.as_slice());
+            let len = a.len().min(b.len());
+
+            let mut zip = a.iter().cloned().zip(b.iter());
+            let result = Iterator::nth(&mut zip, n);
+            assert_eq!(result.is_some(), n < len);
+            if let Some((owned, borrowed)) = result {
+                assert_eq!(owned.0, expected);
+                assert!(ptr::eq(borrowed, &b[n]));
+            }
+            assert_eq!(zip.len(), len.saturating_sub(n).saturating_sub(1));
+            kani::cover(n > 16 && n < len && a.len() > b.len(), "long skipped cloned prefix");
+            kani::cover(n < len && a.len() < b.len(), "shorter cloned input");
+            kani::cover(n == usize::MAX, "maximum offset");
+        }
+
+        #[kani::proof]
+        fn check_zip_next_back_cloned_drop() {
+            let (a, b, expected) = cloned_drop_pair(
+                |a_len, b_len| b_len != 0 && a_len > b_len,
+                |_, b_len| Some(b_len - 1),
+            );
+            let (a, b) = (a.as_slice(), b.as_slice());
+            let last = b.len() - 1;
+
+            let mut zip = a.iter().cloned().zip(b.iter());
+            let (owned, borrowed) = DoubleEndedIterator::next_back(&mut zip).unwrap();
             assert_eq!(owned.0, expected);
-            assert!(ptr::eq(borrowed, &b[n]));
+            assert!(ptr::eq(borrowed, &b[last]));
+            assert_eq!(zip.a.len(), b.len());
+            assert_eq!(zip.len(), last);
+            kani::cover(a.len() - b.len() > 16 && b.len() > 100, "long cloned tail is trimmed");
         }
-        assert_eq!(zip.len(), len.saturating_sub(n).saturating_sub(1));
-        kani::cover(n > 16 && n < len && a_len > b.len(), "long skipped cloned prefix");
-        kani::cover(n < len && a_len < b.len(), "shorter cloned input");
-        kani::cover(n == usize::MAX, "maximum offset");
-    }
 
-    #[kani::proof]
-    fn check_zip_next_back_cloned_drop() {
-        let mut a = unsafe { SymbolicSlice::<TrackedDrop>::any_filled(1) };
-        let b = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-        let b = b.as_slice();
-        let a_len = a.as_slice().len();
-        kani::assume(!b.is_empty() && a_len > b.len());
-        let last = b.len() - 1;
-        let expected: NonZero<u8> = kani::any();
-        a.poke(last, TrackedDrop(expected));
+        fn short_side_inputs<T: ValidFill>() -> (SymbolicSlice<T>, SymbolicSlice<T>) {
+            let (short, long) = SymbolicSlice::<T>::any_pair::<T>();
+            kani::assume(
+                !short.as_slice().is_empty() && short.as_slice().len() < long.as_slice().len(),
+            );
+            kani::cover(short.as_slice().len() > 100, "unequal nonempty lengths above 100");
+            (short, long)
+        }
 
-        let mut zip = a.as_slice().iter().cloned().zip(b.iter());
-        let (owned, borrowed) = DoubleEndedIterator::next_back(&mut zip).unwrap();
-        assert_eq!(owned.0, expected);
-        assert!(ptr::eq(borrowed, &b[last]));
-        assert_eq!(zip.a.len(), b.len());
-        assert_eq!(zip.len(), last);
-        kani::cover(a_len - b.len() > 16 && b.len() > 100, "long cloned tail is trimmed");
-    }
+        #[kani::proof]
+        fn check_zip_next_back_owned() {
+            let (short, long) = short_side_inputs::<NonZero<u8>>();
+            let (short, long) = (short.as_slice(), long.as_slice());
+            let source = SideEffectSliceIter::with_projection(long, |value| TrackedDrop(*value));
+            let mut zip = source.zip(short.iter());
+            let (owned, borrowed) = DoubleEndedIterator::next_back(&mut zip).unwrap();
+            let last = short.len() - 1;
+            assert_eq!(owned.0, long[last]);
+            assert!(ptr::eq(borrowed, &short[last]));
+            assert_eq!(zip.a.kani_effect_count(), long.len() - short.len() + 1);
+            assert_eq!(zip.len(), last);
+        }
 
-    // The fill byte must form a valid `T`.
-    unsafe fn short_side_inputs<T>(fill: u8) -> (SymbolicSlice<T>, SymbolicSlice<T>) {
-        let short = unsafe { SymbolicSlice::<T>::any_filled(fill) };
-        let long = unsafe { SymbolicSlice::<T>::any_filled(fill) };
-        kani::assume(
-            !short.as_slice().is_empty() && short.as_slice().len() < long.as_slice().len(),
-        );
-        kani::cover(short.as_slice().len() > 100, "unequal nonempty lengths above 100");
-        (short, long)
-    }
+        #[kani::proof]
+        #[kani::should_panic]
+        fn check_zip_next_back_panicking_drop() {
+            let (short, long) = short_side_inputs::<NonZero<u8>>();
+            let source = SideEffectSliceIter::with_projection(long.as_slice(), |value| {
+                PanickingDrop(*value)
+            });
+            let mut zip = source.zip(short.as_slice().iter());
+            mem::forget(DoubleEndedIterator::next_back(&mut zip));
+            kani::assert(false, "expected PanickingDrop in the trim loop");
+        }
 
-    #[kani::proof]
-    fn check_zip_next_back_owned() {
-        let (short, long) = unsafe { short_side_inputs::<NonZero<u8>>(1) };
-        let (short, long) = (short.as_slice(), long.as_slice());
-        let source = SideEffectSliceIter::with_projection(long, |value| TrackedDrop(*value));
-        let mut zip = source.zip(short.iter());
-        let (owned, borrowed) = DoubleEndedIterator::next_back(&mut zip).unwrap();
-        let last = short.len() - 1;
-        assert_eq!(owned.0, long[last]);
-        assert!(ptr::eq(borrowed, &short[last]));
-        assert_eq!(zip.a.kani_effect_count(), long.len() - short.len() + 1);
-        assert_eq!(zip.len(), last);
-    }
-
-    #[kani::proof]
-    #[kani::should_panic]
-    fn check_zip_next_back_panicking_drop() {
-        let (short, long) = unsafe { short_side_inputs::<NonZero<u8>>(1) };
-        let source =
-            SideEffectSliceIter::with_projection(long.as_slice(), |value| PanickingDrop(*value));
-        let mut zip = source.zip(short.as_slice().iter());
-        mem::forget(DoubleEndedIterator::next_back(&mut zip));
-        kani::assert(false, "expected PanickingDrop in the trim loop");
-    }
-
-    #[cfg_attr(debug_assertions, allow(unused_variables))]
-    fn verify_zip_short_side<'a, A, B>(mut zip: Zip<A, B>, a: &'a [u8], b: &'a [u8])
-    where
-        A: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
-        B: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
-    {
-        #[cfg(debug_assertions)]
+        #[cfg_attr(debug_assertions, allow(unused_variables))]
+        fn verify_zip_short_side<'a, A, B>(mut zip: Zip<A, B>, a: &'a [u8], b: &'a [u8])
+        where
+            A: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
+            B: TrustedRandomAccess + DoubleEndedIterator<Item = &'a u8> + ExactSizeIterator,
         {
-            let _ = DoubleEndedIterator::next_back(&mut zip);
-            kani::assert(false, "expected debug_assert_eq! panic");
+            #[cfg(debug_assertions)]
+            {
+                let _ = DoubleEndedIterator::next_back(&mut zip);
+                kani::assert(false, "expected debug_assert_eq! panic");
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                verify_zip_back_step(&mut zip, a, b);
+                verify_zip_back_step(&mut zip, a, b);
+            }
         }
-        #[cfg(not(debug_assertions))]
-        {
-            verify_zip_back_step(&mut zip, a, b);
-            verify_zip_back_step(&mut zip, a, b);
+
+        #[kani::proof]
+        #[cfg_attr(debug_assertions, kani::should_panic)]
+        fn check_zip_next_back_short_left() {
+            let (short, long) = short_side_inputs::<u8>();
+            let (a, b) = (short.as_slice(), long.as_slice());
+            verify_zip_short_side(SideEffectSliceIter::new(a).zip(b.iter()), a, b);
         }
-    }
 
-    #[kani::proof]
-    #[cfg_attr(debug_assertions, kani::should_panic)]
-    fn check_zip_next_back_short_left() {
-        let (short, long) = unsafe { short_side_inputs::<u8>(0) };
-        let (a, b) = (short.as_slice(), long.as_slice());
-        verify_zip_short_side(SideEffectSliceIter::new(a).zip(b.iter()), a, b);
-    }
-
-    #[kani::proof]
-    #[cfg_attr(debug_assertions, kani::should_panic)]
-    fn check_zip_next_back_short_right() {
-        let (short, long) = unsafe { short_side_inputs::<u8>(0) };
-        let (a, b) = (long.as_slice(), short.as_slice());
-        verify_zip_short_side(a.iter().zip(SideEffectSliceIter::new(b)), a, b);
+        #[kani::proof]
+        #[cfg_attr(debug_assertions, kani::should_panic)]
+        fn check_zip_next_back_short_right() {
+            let (short, long) = short_side_inputs::<u8>();
+            let (a, b) = (long.as_slice(), short.as_slice());
+            verify_zip_short_side(a.iter().zip(SideEffectSliceIter::new(b)), a, b);
+        }
     }
 }

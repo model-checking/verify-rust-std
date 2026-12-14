@@ -297,67 +297,62 @@ mod verify {
     use crate::iter::Iterator;
     use crate::iter::verify_common::{
         AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
-        SymbolicSlice, ValidFill,
+        SymbolicSlice, verify_chunk_prefix, verify_large_get_unchecked,
+        verify_side_effect_get_unchecked, verify_value_get_unchecked,
     };
-    use crate::slice;
+    use crate::{mem, slice};
 
     macro_rules! check_copied {
-        ($name:ident, $ty:ty, $fill:expr) => {
+        ($name:ident, $ty:ty) => {
             #[kani::proof_for_contract(
                 <Copied<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
             )]
             fn $name() {
                 type Adapter<'a> = Copied<slice::Iter<'a, $ty>>;
-                // SAFETY: Each invocation supplies a valid fill byte for its element type.
-                let mut backing = unsafe { SymbolicSlice::<$ty>::any_filled($fill) };
-                let len = backing.as_slice().len();
-                let idx: usize = kani::any();
-                kani::assume(idx < len);
-                let expected: $ty = kani::any();
-                // A symbolic byte checks every payload byte of LargeElem.
-                let byte: usize = kani::any_where(|byte| *byte < <$ty as ValidFill>::OBSERVED_BYTES);
-                let witness = expected.witness(byte);
-                backing.poke(idx, expected);
-
-                let mut iter: Adapter<'_> = backing.as_slice().iter().copied();
-                let size = iter.size_hint();
-                // SAFETY: The selected index is in bounds and this is the only access.
-                let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
-                assert!(value.witness(byte) == witness);
-                assert_eq!(iter.size_hint(), size);
-                kani::cover(idx == 0, "first element");
-                kani::cover(idx == len - 1, "last element");
-                kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
+                let (backing, idx, expected) = SymbolicSlice::<$ty>::any_poked();
+                let slice = backing.as_slice();
+                let mut iter: Adapter<'_> = slice.iter().copied();
+                verify_value_get_unchecked(
+                    &mut iter,
+                    slice.len(),
+                    idx,
+                    &expected,
+                    |iter, idx| {
+                        // SAFETY: `idx` is within `slice` and this is the only access.
+                        unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+                    },
+                    |_| {},
+                );
             }
         };
     }
 
-    check_copied!(check_copied_get_unchecked_unit, (), 0);
-    check_copied!(check_copied_get_unchecked_aligned_zst, AlignedZst, 0);
-    check_copied!(check_copied_get_unchecked_u8, u8, 0);
-    check_copied!(check_copied_get_unchecked_bool, bool, 0);
-    check_copied!(check_copied_get_unchecked_nonzero, NonZero<u8>, 1);
-    check_copied!(check_copied_get_unchecked_array, [u8; 3], 0);
-    check_copied!(check_copied_get_unchecked_padded, Padded, 0);
-    check_copied!(check_copied_get_unchecked_aligned_word, AlignedWord, 0);
+    check_copied!(check_copied_get_unchecked_unit, ());
+    check_copied!(check_copied_get_unchecked_aligned_zst, AlignedZst);
+    check_copied!(check_copied_get_unchecked_u8, u8);
+    check_copied!(check_copied_get_unchecked_bool, bool);
+    check_copied!(check_copied_get_unchecked_nonzero, NonZero<u8>);
+    check_copied!(check_copied_get_unchecked_array, [u8; 3]);
+    check_copied!(check_copied_get_unchecked_padded, Padded);
+    check_copied!(check_copied_get_unchecked_aligned_word, AlignedWord);
 
     #[kani::proof_for_contract(
         <Copied<slice::Iter<'static, LargeElem>> as Iterator>::__iterator_get_unchecked
     )]
     fn check_copied_get_unchecked_large() {
-        // SAFETY: The all-zero representation is valid for LargeElem.
-        let backing = unsafe { SymbolicSlice::<LargeElem>::any_filled(0) };
-        let len = backing.as_slice().len();
-        let idx: usize = kani::any_where(|idx| *idx < len);
-        let mut iter = backing.as_slice().iter().copied();
-
-        // SAFETY: The selected index is in bounds and this is the only access.
-        let out = unsafe { iter.__iterator_get_unchecked(idx) };
-        assert!(out.head == 0 && out.tail == 0);
-        assert_eq!(iter.size_hint(), (len, Some(len)));
-        kani::cover(idx == 0, "first element");
-        kani::cover(idx == len - 1, "last element");
-        kani::cover(len > 100 && idx > 0 && idx < len - 1, "large slice interior");
+        let (backing, idx) = SymbolicSlice::<LargeElem>::any_with_index();
+        let slice = backing.as_slice();
+        let mut iter = slice.iter().copied();
+        verify_large_get_unchecked(
+            &mut iter,
+            slice.len(),
+            idx,
+            |iter, idx| {
+                // SAFETY: `idx` is within `slice` and this is the only access.
+                unsafe { iter.__iterator_get_unchecked(idx) }
+            },
+            |_| {},
+        );
     }
 
     #[kani::proof_for_contract(
@@ -365,20 +360,23 @@ mod verify {
     )]
     fn check_copied_get_unchecked_side_effect() {
         type Adapter<'a> = Copied<SideEffectSliceIter<'a, u8>>;
-        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
-        let len = backing.as_slice().len();
-        let idx: usize = kani::any();
-        kani::assume(idx < len);
-        let expected: u8 = kani::any();
-        backing.poke(idx, expected);
-
-        let mut iter: Adapter<'_> = SideEffectSliceIter::new(backing.as_slice()).copied();
-        let size = iter.size_hint();
-        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
-        assert_eq!(value, expected);
-        assert_eq!(iter.it.kani_effect_count(), 1);
-        assert_eq!(iter.size_hint(), size);
-        kani::cover(len > 100 && idx > 0, "side effect on a large slice");
+        let (backing, idx, expected) = SymbolicSlice::<u8>::any_poked();
+        let slice = backing.as_slice();
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).copied();
+        verify_side_effect_get_unchecked(
+            &mut iter,
+            slice.len(),
+            idx,
+            expected,
+            |iter, idx| {
+                // SAFETY: `idx` is within `slice` and this is the only access.
+                unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+            },
+            |iter, value, expected| {
+                assert_eq!(value, expected);
+                assert_eq!(iter.it.kani_effect_count(), 1);
+            },
+        );
     }
 
     #[kani::proof_for_contract(
@@ -386,7 +384,7 @@ mod verify {
     )]
     fn check_copied_get_unchecked_distinct() {
         type Adapter<'a> = Copied<slice::Iter<'a, u8>>;
-        let mut backing = unsafe { SymbolicSlice::<u8>::any_filled(0) };
+        let mut backing = SymbolicSlice::<u8>::any_valid();
         let len = backing.as_slice().len();
         let idx: usize = kani::any();
         let first: u8 = kani::any();
@@ -396,6 +394,7 @@ mod verify {
         backing.poke(idx, expected);
 
         let mut iter: Adapter<'_> = backing.as_slice().iter().copied();
+        // SAFETY: `idx` is within `backing` and this is the only access.
         let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
         assert_eq!(value, expected);
         assert_ne!(value, first);
@@ -410,24 +409,7 @@ mod verify {
         let result = iter.next_chunk::<N>();
         assert_eq!(iter.len(), len - consumed);
         assert!(ptr::eq(iter.it.as_slice(), &input[consumed..]));
-
-        let items = match &result {
-            Ok(chunk) => {
-                assert!(len >= N);
-                chunk.as_slice()
-            }
-            Err(rem) => {
-                assert!(len < N);
-                assert_eq!(rem.len(), len);
-                rem.as_slice()
-            }
-        };
-        assert_eq!(items.len(), consumed);
-        for index in 0..N {
-            if index < consumed {
-                assert!(matches(&items[index], index));
-            }
-        }
+        verify_chunk_prefix(&result, len, |index, value| assert!(matches(value, index)));
 
         kani::cover(len == 0, "empty input");
         kani::cover(
@@ -442,9 +424,7 @@ mod verify {
         ($name:ident, $ty:ty, $n:literal) => {
             #[kani::proof]
             fn $name() {
-                // SAFETY: ValidFill supplies a valid repeated-byte representation for each type.
-                let backing =
-                    unsafe { SymbolicSlice::<$ty>::any_filled(<$ty as ValidFill>::FILL_BYTE) };
+                let backing = SymbolicSlice::<$ty>::any_valid();
                 let input = backing.as_slice();
                 check_chunk::<_, $n>(input, |value, index| *value == input[index]);
             }
@@ -468,8 +448,7 @@ mod verify {
 
     #[kani::proof]
     fn check_copied_spec_next_chunk_large_n1() {
-        // SAFETY: The all-zero representation is valid for LargeElem.
-        let backing = unsafe { SymbolicSlice::<LargeElem>::any_filled(0) };
+        let backing = SymbolicSlice::<LargeElem>::any_valid();
         let input = backing.as_slice();
         let len = input.len();
         let mut iter = input.iter();
@@ -482,7 +461,7 @@ mod verify {
             // The empty remainder owns no elements; even reading `rem.len()` keeps the
             // 2 KiB `IntoIter` payload live and blows CBMC >8 GiB, while smaller types
             // assert `rem.len() == len` directly.
-            crate::mem::forget(rem);
+            mem::forget(rem);
         } else {
             let Ok(chunk) = <_ as SpecNextChunk<'_, 1, LargeElem>>::spec_next_chunk(&mut iter)
             else {

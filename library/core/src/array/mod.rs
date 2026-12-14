@@ -10,7 +10,11 @@ use crate::cmp::Ordering;
 use crate::error::Error;
 use crate::hash::{self, Hash};
 use crate::intrinsics::transmute_unchecked;
+#[cfg(kani)]
+use crate::iter::verify_common::KaniWriteIter;
 use crate::iter::{TrustedLen, repeat_n};
+#[cfg(kani)]
+use crate::kani;
 use crate::marker::Destruct;
 use crate::mem::{self, ManuallyDrop, MaybeUninit};
 use crate::ops::{
@@ -1098,19 +1102,19 @@ const unsafe fn write<T, const N: usize>(
     #[safety::loop_invariant(
         guard.initialized <= len
             && len <= N
-            && crate::iter::verify_common::KaniWriteIter::kani_write_inv::<N>(
+            && KaniWriteIter::kani_write_inv::<N>(
                 &*from,
-                on_entry(crate::iter::verify_common::KaniWriteIter::kani_write_token(&*from)),
+                on_entry(KaniWriteIter::kani_write_token(&*from)),
                 guard.array_mut,
                 guard.initialized,
                 len,
             )
     )]
-    #[cfg_attr(kani, crate::kani::loop_modifies(
+    #[cfg_attr(kani, kani::loop_modifies(
         &raw mut guard.initialized,
         &raw mut *guard.array_mut,
-        crate::iter::verify_common::KaniWriteIter::kani_write_cursor(&*from),
-        crate::iter::verify_common::KaniWriteIter::kani_write_quota(&*from),
+        KaniWriteIter::kani_write_cursor(&*from),
+        KaniWriteIter::kani_write_quota(&*from),
     ))]
     while guard.initialized < len {
         // SAFETY: caller has guaranteed, from has len items.

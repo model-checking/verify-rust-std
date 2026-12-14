@@ -1,7 +1,7 @@
 /*@
-lem close_tuple_2_own<T, U>(t: thread_id_t, v: (T, U));
-    req <T>.own(t, v.0) &*& <U>.own(t, v.1);
-    ens <(T, U)>.own(t, v);
+lem close_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
+    req <T>.own(t, x) &*& <U>.own(t, y);
+    ens <(T, U)>.own(t, std_tuple_2_::<T, U> { 0: x, 1: y });
 
 pred hint_witness<I>(k: lifetime_t, t: thread_id_t, p: *I, lo: usize, hi: std::option::Option<usize>);
 pred Budget<I>(t: thread_id_t, i: I, available: usize);
@@ -68,8 +68,8 @@ mod adapters {
         type_pred_decl <Self>.zip_hint_post :
             pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
 
-        // The private SpecFold call in the general fold is at upstream zip.rs:256.
-        // A pair implementing NoCoerce selects fold at zip.rs:292.
+        // The private SpecFold call in the general fold is at original/zip.rs:256.
+        // A pair implementing TrustedRandomAccessNoCoerce selects fold at original/zip.rs:292.
         fix non_tra_zip_domain<A, B>() -> bool {
             !(rustc_has_local_trait::<A>("iter::adapters::zip::TrustedRandomAccessNoCoerce") &&
               rustc_has_local_trait::<B>("iter::adapters::zip::TrustedRandomAccessNoCoerce"))

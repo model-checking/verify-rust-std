@@ -1,6 +1,6 @@
 # Trusted base for the two Zip proofs
 
-The proof checks the general `ZipImpl::size_hint` at lines 228–242 and the `TrustedLen` implementation of `SpecFold::spec_fold` at lines 722–751. The first takes the minimum lower bound and computes the minimum available upper bound in all four cases and passes the safe shared-reference prototype check. The second establishes the precondition of both unchecked unwraps for generic iterators, accumulator and callback. Each iteration consumes one unit of each budget. An empty batch performs no unwrap. A saturated batch can return to the outer loop, including indefinitely. [Original bodies](original/zip.rs) · [Proof bodies and eleven proved lemmas](verified/zip.rs)
+The proof checks the general `ZipImpl::size_hint` at lines 228–242 and the `TrustedLen` implementation of `SpecFold::spec_fold` at lines 728–757. The first takes the minimum lower bound and computes the minimum available upper bound in all four cases and passes the safe shared-reference prototype check. The second establishes the precondition of both unchecked unwraps for generic iterators, accumulator and callback. Each iteration consumes one unit of each budget. An empty batch performs no unwrap. A saturated batch can return to the outer loop, including indefinitely. [Original bodies](original/zip.rs) · [Proof bodies and fifteen proved lemmas](verified/zip.rs)
 
 The crate roots match byte-for-byte. The local `iter::Iterator` mirrors the interfaces needed by this copy because the sysroot's unchecked iterator method names its own `TrustedRandomAccessNoCoerce` marker. Native refinement compares both function bodies under the same wrapper with debug assertions on and off. The smoke proof instantiates the fold on two local `Option<usize>` countdowns with finite and over-`usize::MAX` lengths. Native tests exercise both folds, the first `None` to `Some` transition and public `Iterator::fold` on non-random-access `Range<u128>`. [Crate root](original/lib.rs) · [Callers and tests](verified/smoke.rs)
 
@@ -16,7 +16,7 @@ The table covers every external function contract and bodyless lemma in the two 
 | `Iterator::next` | In ordinary ownership mode it returns an owned option. In budget mode a normal return with positive credit must be `Some` and consumes one credit. At zero it restores ordinary ownership. This is the lower-bound consequence of the unsafe exact-length contract. M1–M8 exercise both sides, exhaustion and batching. |
 | `release_budget` | Consumes a linear budget and returns ordinary ownership of the same iterator value and thread. The proof uses it at each batch boundary. |
 | `close_tuple_2_own` | Combines the ownership of both fields into ownership of their product. The stock prelude specifies pair sharing and supplies tuple ownership rules for arities zero and four. An empty proof body lacks pair ownership, and opening the pair ownership definition reports `No such predicate instance`. This product introduction remains an external lemma. |
-| `ZipImpl::size_hint` | The contract bridges the trait call at line 730 to the directly proved default body. Its caller supplies the specialization-domain guard. The `Zip` instance of its postcondition returns both field witnesses and their minima. Reviewing the private impl set below is part of accepting this bridge. M8-size_hint changes the computed minimum and fails in the body. |
+| `ZipImpl::size_hint` | The contract bridges the trait call at line 736 to the directly proved default body. Its caller supplies the specialization-domain guard. The `Zip` instance of its postcondition returns both field witnesses and their minima. Reviewing the private impl set below is part of accepting this bridge. M8-size_hint changes the computed minimum and fails in the body. |
 | `std::cmp::min::<usize>` | Returns the smaller unsigned value and cannot unwind for this primitive ordering. The header specializes only the concrete `usize` operation. |
 
 The iterator header has 92 lines, three function contracts and four external lemmas. The minimum header has eight lines and one function contract.
@@ -29,7 +29,7 @@ The opaque `hint_witness`, `Budget` and `hint_end_content` have their meaning th
 
 ## Specialization domain
 
-At line 256 the default `fold` forwards its original arguments directly to private `SpecFold::spec_fold`. A pair of `TrustedRandomAccessNoCoerce` iterators selects the overriding `fold` at line 292. On the remaining domain, the other `size_hint` bodies at lines 268 and 352 cannot apply. The reviewed impl set therefore gives the shared-reference call at line 730 the postcondition proved at line 228. Changes to this impl set require reviewing the trait contract again. [Default and overriding folds](original/zip.rs#L252-L323) · [Private fold call](original/zip.rs#L722-L751)
+At line 256 the default `fold` forwards its original arguments directly to private `SpecFold::spec_fold`. A pair of `TrustedRandomAccessNoCoerce` iterators selects the overriding `fold` at line 292. On the remaining domain, the other `size_hint` bodies at lines 268 and 352 cannot apply. The reviewed impl set therefore gives the shared-reference call at line 736 the postcondition proved at line 228. Changes to this impl set require reviewing the trait contract again. [Default and overriding folds](original/zip.rs#L252-L323) · [Private fold call](original/zip.rs#L728-L757)
 
 The exporter's `closed_methods::certificate` checks visibility, dynamic and external exposure, MIR uses including promotions, and source uses that disappear from MIR. Annotated callers must resolve to local checked implementations. The one unannotated forwarder must preserve argument order and values, return the call result directly, and have a matching child override in rustc's specialization graph with admissible additional bounds. VeriFast checks the target's safe prototype with the certified domain and checks its entire explicit contract and body. M14 separately tests an unchecked caller, a function item, public visibility, a changed forwarder and a strengthened contract. M15 adds a concrete marker impl and rejects the smoke call. The independent dispatch control checks that a generic caller cannot acquire the result of a default method when a narrower override exists. [Executable rejection tests](../zip.rs-negative/verify.sh)
 
@@ -42,15 +42,15 @@ The patch is against `verifast/verifast` commit `f76012fb518703b1d98e243ac4f487f
 | `frontend/ast.ml` | 4 | 6 | 3 |
 | `frontend/ocaml_expr_of_ast.ml` | 1 | 1 | 1 |
 | `frontend/verifast0.ml` | 1 | 1 | 1 |
-| `refinement_checker/refinement_checker.ml` | 18 | 35 | 11 |
-| `rust_frontend/vf_mir/vf_mir.capnp` | 7 | 30 | 1 |
-| `rust_frontend/vf_mir_exporter/src/lib.rs` | 10 | 327 | 3 |
+| `refinement_checker/refinement_checker.ml` | 18 | 47 | 11 |
+| `rust_frontend/vf_mir/vf_mir.capnp` | 7 | 29 | 0 |
+| `rust_frontend/vf_mir_exporter/src/lib.rs` | 10 | 645 | 3 |
 | `rust_frontend/vf_mir_translator/rust_parser.ml` | 1 | 2 | 2 |
 | `rust_frontend/vf_mir_translator/vf_mir_translator.ml` | 19 | 74 | 106 |
 | `verifast.ml` | 1 | 6 | 1 |
 | `verifast1.ml` | 7 | 13 | 7 |
 | `verify_expr.ml` | 1 | 1 | 1 |
-| **Total** | **70** | **496** | **137** |
+| **Total** | **70** | **825** | **136** |
 
 The four proposed upstream changes can be reviewed independently.
 

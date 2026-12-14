@@ -29,8 +29,11 @@ zip_setup() {
     zip_logs=$(cd -- "$zip_logs" && pwd)
     export RUSTUP_TOOLCHAIN=nightly-2026-09-25
     unset CARGO_BUILD_TARGET
-    zip_run "$zip_logs/cmp-zip.log" cmp "$zip_dir/original/zip.rs" "$zip_root/library/core/src/iter/adapters/zip.rs"
-    zip_run "$zip_logs/cmp-roots.log" cmp "$zip_dir/original/lib.rs" "$zip_dir/verified/lib.rs"
+    if ! zip_run "$zip_logs/diff-zip.log" diff -u "$zip_dir/original/zip.rs" "$zip_root/library/core/src/iter/adapters/zip.rs"; then
+        echo "::error title=Please run verifast-proofs/patch-verifast-proofs.sh::Some VeriFast proofs are out of date; please chdir to verifast-proofs and run patch-verifast-proofs.sh to update them." >&2
+        return 1
+    fi
+    zip_run "$zip_logs/diff-roots.log" diff -u "$zip_dir/original/lib.rs" "$zip_dir/verified/lib.rs"
     zip_stock=$(zip_stock_home "$zip_tmp")
     if [[ -n ${ZIP_VERIFAST_HOME:-} ]]; then
         zip_tools=$(realpath -e -- "$ZIP_VERIFAST_HOME")
@@ -69,7 +72,7 @@ zip_vf_bodies() {
     zip_require "$file" "Verifying function 'iter::adapters::zip::$zip_fold'"
     zip_require "$file" "$zip_hint': Function prototype implementation check"
     zip_require "$file" "$zip_fold': Function prototype implementation check"
-    for lemma in Zip_drop Zip_own_mono Zip_share_mono Zip_send Zip_sync Zip_share_full init_ref_Zip borrow_zip_for_hint own_hint_result own_pair opt_min_le_both; do
+    for lemma in Zip_drop Zip_own_mono Zip_share_mono Zip_send Zip_sync Zip_share_full init_ref_Zip borrow_zip_for_hint open_shared_ref close_shared_ref acquire_zip_hint_borrow end_zip_hint_borrow finish_zip_batch own_hint_result opt_min_le_both; do
         grep -Eq "Verifying function '([^']*::)?${lemma}'" "$file" || { echo "Missing lemma $lemma in $file" >&2; return 1; }
     done
 }
@@ -88,6 +91,7 @@ zip_positive() {
         grep -Fxq "Checking function body ${zip_fold}__1" "$zip_logs/rc-$mode.log"
         zip_run "$zip_logs/smoke-vf-$mode.log" "$zip_tools/bin/verifast" "${zip_opts[@]}" -ignore_unwind_paths -rustc_args "$args --cfg zip_smoke" "$zip_dir/verified/lib.rs"
         zip_vf_bodies "$zip_logs/smoke-vf-$mode.log"
+        zip_require "$zip_logs/smoke-vf-$mode.log" "Verifying function 'own_countdown_zip'"
         for test in finite multi_batch; do zip_require "$zip_logs/smoke-vf-$mode.log" "Verifying function 'iter::adapters::zip::smoke::$test'"; done
         zip_run "$zip_logs/smoke-build-$mode.log" rustc --edition=2021 --cfg zip_smoke --test -O -C "debug-assertions=$mode" --extern "safety=$zip_safety" "$zip_dir/verified/lib.rs" -o "$zip_tmp/smoke-$mode"
         zip_run "$zip_logs/smoke-native-$mode.log" timeout 15 "$zip_tmp/smoke-$mode"

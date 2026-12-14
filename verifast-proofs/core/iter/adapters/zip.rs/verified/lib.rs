@@ -34,10 +34,15 @@ mod iter {
     }
 
     pub trait ExactSizeIterator: Iterator {
-        fn len(&self) -> usize { self.size_hint().0 }
+        fn len(&self) -> usize {
+            self.size_hint().0
+        }
     }
 
     pub trait FusedIterator: Iterator {}
+
+    // Mirrors `core::iter::TrustedLen` for the local `Iterator` copy so that
+    // `Zip<A, B>`'s `SpecFold` specialization resolves to this crate's closed marker.
     #[unstable(feature = "trusted_len", issue = "37572")]
     pub unsafe trait TrustedLen: Iterator {}
 
@@ -47,7 +52,7 @@ mod iter {
             include!("zip.rs");
             #[cfg(zip_smoke)]
             mod smoke {
-                include!("../verified/smoke.rs");
+                include!("smoke.rs");
             }
         }
     }

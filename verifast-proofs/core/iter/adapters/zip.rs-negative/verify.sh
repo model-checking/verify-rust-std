@@ -4,21 +4,26 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../zip.rs/verify.sh"
 zip_setup
 
 # A fresh copy for each mutation keeps a failure tied to a single change.
-fresh() {
+fresh_empty() {
     label=$1
     case_dir="$zip_tmp/$label"
     mkdir -p "$case_dir/verified"
+    crate="$case_dir/verified/lib.rs"
+}
+
+fresh() {
+    fresh_empty "$1"
     cp "$zip_dir/verified/"{lib.rs,zip.rs,smoke.rs} "$case_dir/verified/"
     source_file="$case_dir/verified/zip.rs"
-    crate="$case_dir/verified/lib.rs"
 }
 
 replace_once() {
     local path=$1 before=$2 after=$3
-    awk -v before="$before" -v after="$after" '
-        (i=index($0,before)) { ++hits; $0=substr($0,1,i-1) after substr($0,i+length(before)) }
+    BEFORE=$before AFTER=$after awk '
+        BEGIN { before = ENVIRON["BEFORE"]; after = ENVIRON["AFTER"] }
+        (i = index($0, before)) { ++hits; $0 = substr($0, 1, i - 1) after substr($0, i + length(before)) }
         { print }
-        END { if(hits!=1) { print "Expected one mutation site, got " hits > "/dev/stderr"; exit 1 } }
+        END { if (hits != 1) { print "Expected one mutation site, got " hits > "/dev/stderr"; exit 1 } }
     ' "$path" > "$case_dir/changed"
     mv -- "$case_dir/changed" "$path"
 }
@@ -108,7 +113,7 @@ for alias in left right; do
 done
 alias_args="--extern left=libleft.rlib --extern right=libright.rlib"
 for variant in input projection; do
-    fresh "M11-$variant"
+    fresh_empty "M11-$variant"
     mkdir "$case_dir/original"
     input="$case_dir/original/lib.rs"
     if [[ $variant == input ]]; then
@@ -133,6 +138,55 @@ lem inconsistent_zip_specs()
 @*/
 RS
 vf_reject 'error: (Cannot prove condition\. \(Cannot prove false|Assertion might not hold)' "Verifying function 'inconsistent_zip_specs'"
+
+fresh M12-erased
+cat >> "$source_file" <<'RS'
+trait WrappedMarker {}
+impl WrappedMarker for core::mem::ManuallyDrop<usize> {}
+unsafe fn erased_identity_probe(_value: usize)
+//@ req true;
+//@ ens true;
+{
+    //@ assert rustc_has_local_trait::<usize>("iter::adapters::zip::WrappedMarker") == false;
+}
+RS
+vf_reject 'error: (Assertion might not hold|Cannot prove condition).*rustc_has_local_trait' 'rustc_has_local_trait::<usize>("iter::adapters::zip::WrappedMarker") == false'
+
+fresh M12-erased-pos
+cat >> "$source_file" <<'RS'
+trait WrappedMarker {}
+impl WrappedMarker for core::mem::ManuallyDrop<usize> {}
+unsafe fn witness_wrapped<T: WrappedMarker>()
+//@ req true;
+//@ ens rustc_has_local_trait::<T>("iter::adapters::zip::WrappedMarker") == true;
+{}
+unsafe fn forge_wrapped()
+//@ req true;
+//@ ens rustc_has_local_trait::<usize>("iter::adapters::zip::WrappedMarker") == true;
+{
+    witness_wrapped::<core::mem::ManuallyDrop<usize>>();
+}
+RS
+vf_reject 'error: Cannot prove condition\. \(Cannot prove rustc_has_local_trait\(T_typeid,' "Verifying function 'iter::adapters::zip::witness_wrapped'"
+
+fresh M12-tuple
+cat >> "$crate" <<'RS'
+#[allow(non_camel_case_types)]
+struct std_tuple_5_<A, B, C, D, E>(A, B, C, D, E);
+trait TupleMarker {}
+impl TupleMarker for std_tuple_5_<u8, u8, u8, u8, u8> {}
+unsafe fn tuple_witness<T: TupleMarker>()
+//@ req true;
+//@ ens rustc_has_local_trait::<T>("TupleMarker") == true;
+{}
+unsafe fn tuple_derive_false(_b: (u8, u8, u8, u8, u8))
+//@ req true;
+//@ ens false;
+{
+    tuple_witness::<std_tuple_5_<u8, u8, u8, u8, u8>>();
+}
+RS
+vf_reject 'error: Cannot prove condition\. \(Cannot prove rustc_has_local_trait\(T_typeid,' "Verifying function 'tuple_witness'"
 
 printf '%s\n' '#![no_std]' 'pub mod iter { pub unsafe trait TrustedLen {} }' > "$zip_tmp/outside.rs"
 zip_run "$zip_logs/M13-build-outside.log" rustc --edition=2021 --crate-type=rlib "$zip_tmp/outside.rs" -o "$zip_tmp/liboutside.rlib"
@@ -186,67 +240,16 @@ RS
     vf_reject "$expected" "$zip_fold': Function prototype implementation check"
 done
 
-fresh M12-erased
-cat >> "$source_file" <<'RS'
-trait WrappedMarker {}
-impl WrappedMarker for core::mem::ManuallyDrop<usize> {}
-unsafe fn erased_identity_probe(_value: usize)
-//@ req true;
-//@ ens true;
-{
-    //@ assert rustc_has_local_trait::<usize>("iter::adapters::zip::WrappedMarker") == false;
-}
-RS
-vf_reject 'error: (Assertion might not hold|Cannot prove condition).*rustc_has_local_trait' 'rustc_has_local_trait::<usize>("iter::adapters::zip::WrappedMarker") == false'
-
-fresh M12-erased-pos
-cat >> "$source_file" <<'RS'
-trait WrappedMarker {}
-impl WrappedMarker for core::mem::ManuallyDrop<usize> {}
-unsafe fn witness_wrapped<T: WrappedMarker>()
-//@ req true;
-//@ ens rustc_has_local_trait::<T>("iter::adapters::zip::WrappedMarker") == true;
-{}
-unsafe fn forge_wrapped()
-//@ req true;
-//@ ens rustc_has_local_trait::<usize>("iter::adapters::zip::WrappedMarker") == true;
-{
-    witness_wrapped::<core::mem::ManuallyDrop<usize>>();
-}
-RS
-vf_reject 'error: Cannot prove condition\. \(Cannot prove rustc_has_local_trait\(T_typeid,' "Verifying function 'iter::adapters::zip::witness_wrapped'"
-
-fresh M12-tuple
-cat >> "$crate" <<'RS'
-#[allow(non_camel_case_types)]
-struct std_tuple_5_<A, B, C, D, E>(A, B, C, D, E);
-trait TupleMarker {}
-impl TupleMarker for std_tuple_5_<u8, u8, u8, u8, u8> {}
-unsafe fn tuple_witness<T: TupleMarker>()
-//@ req true;
-//@ ens rustc_has_local_trait::<T>("TupleMarker") == true;
-{}
-unsafe fn tuple_derive_false(_b: (u8, u8, u8, u8, u8))
-//@ req true;
-//@ ens false;
-{
-    tuple_witness::<std_tuple_5_<u8, u8, u8, u8, u8>>();
-}
-RS
-vf_reject 'error: Cannot prove condition\. \(Cannot prove rustc_has_local_trait\(T_typeid,' "Verifying function 'tuple_witness'"
-
 fresh M15
 cat >> "$case_dir/verified/smoke.rs" <<'RS'
 unsafe impl super::TrustedRandomAccessNoCoerce for Option<usize> { const MAY_HAVE_SIDE_EFFECT: bool = false; }
 RS
 vf_reject 'error: Cannot prove condition\. \(Cannot prove iter::adapters::zip::non_tra_zip_domain\(std::option::Option_type_info' "Verifying function 'iter::adapters::zip::smoke::finite'" '--cfg zip_smoke'
-(( rejections == 25 )) || { echo "Expected 25 mutation diagnostics, observed $rejections" >&2; exit 1; }
-printf 'PASS %d expected rejections\n' "$rejections"
 
 # A generic bound can still select the narrower override at monomorphization.
 # Its annotated default body cannot supply the result of this call.
-label=final-dispatch-domain
-cat > "$zip_tmp/dispatch.rs" <<'RS'
+fresh_empty final-dispatch-domain
+cat > "$case_dir/dispatch.rs" <<'RS'
 #![allow(incomplete_features)]
 #![feature(specialization)]
 pub trait Base {}
@@ -269,7 +272,7 @@ pub fn read<T: Base>() -> u8
     <Wrapper<T> as Value>::value()
 }
 RS
-cat > "$zip_tmp/value.rsspec" <<'SPEC'
+cat > "$case_dir/value.rsspec" <<'SPEC'
 trait Value {
     fn value() -> u8;
     //@ req true;
@@ -278,5 +281,8 @@ trait Value {
 }
 SPEC
 negative 'error: Cannot prove condition\. \(Cannot prove \$_0 = 0\.\)' "Verifying function 'read'" \
-    "$zip_tools/bin/verifast" -skip_specless_fns -ignore_unwind_paths -extern_spec "=$zip_tmp/value.rsspec" \
-    -rustc_args '--edition 2021' "$zip_tmp/dispatch.rs"
+    "$zip_tools/bin/verifast" -skip_specless_fns -ignore_unwind_paths -extern_spec "=$case_dir/value.rsspec" \
+    -rustc_args '--edition 2021' "$case_dir/dispatch.rs"
+
+(( rejections == 26 )) || { echo "Expected 26 mutation diagnostics, observed $rejections" >&2; exit 1; }
+printf 'PASS %d expected rejections\n' "$rejections"

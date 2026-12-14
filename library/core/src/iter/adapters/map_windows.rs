@@ -303,10 +303,59 @@ impl<T, const N: usize> Invariant for Buffer<T, N> {
 mod verify {
     use super::*;
     use crate::iter::verify_common::{
-        AlignedWord, AlignedZst, LargeElem, Padded, PanickingDrop, SymbolicSlice, TokenDrop,
+        AlignedWord, AlignedZst, LargeElem, Padded, PanickingDrop, SymbolicSlice,
         TrackedDropNoNiche,
     };
     use crate::num::NonZero;
+    use crate::sync::atomic::AtomicUsize;
+    use crate::sync::atomic::Ordering::Relaxed;
+
+    static ISSUED_TOKENS: AtomicUsize = AtomicUsize::new(0);
+    static DROPPED_TOKENS: AtomicUsize = AtomicUsize::new(0);
+    static TOKEN_DROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Debug)]
+    struct TokenDrop(NonZero<u8>);
+
+    impl TokenDrop {
+        fn bit(id: NonZero<u8>) -> usize {
+            1usize.checked_shl(u32::from(id.get()) - 1).unwrap()
+        }
+
+        fn new(id: NonZero<u8>) -> Self {
+            let bit = Self::bit(id);
+            kani::assert(ISSUED_TOKENS.fetch_or(bit, Relaxed) & bit == 0, "token is issued once");
+            Self(id)
+        }
+
+        fn dropped() -> usize {
+            DROPPED_TOKENS.load(Relaxed)
+        }
+
+        fn drop_count() -> usize {
+            TOKEN_DROP_COUNT.load(Relaxed)
+        }
+
+        fn id(&self) -> u8 {
+            self.0.get()
+        }
+
+        fn assert_all_dropped() {
+            kani::assert(
+                Self::dropped() == ISSUED_TOKENS.load(Relaxed),
+                "each issued token was dropped",
+            );
+        }
+    }
+
+    impl Drop for TokenDrop {
+        fn drop(&mut self) {
+            let bit = Self::bit(self.0);
+            kani::assert(ISSUED_TOKENS.load(Relaxed) & bit != 0, "only issued tokens are dropped");
+            kani::assert(DROPPED_TOKENS.fetch_or(bit, Relaxed) & bit == 0, "token is dropped once");
+            TOKEN_DROP_COUNT.fetch_add(1, Relaxed);
+        }
+    }
 
     fn any_start<const N: usize>() -> usize {
         // Each push advances start or resets it to zero. An arbitrary valid
@@ -365,7 +414,16 @@ mod verify {
                 <$ty as PartialEq>::eq
             );
         };
-        ($read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal, $element:expr, $equal:expr) => {
+        (
+            $read:ident,
+            $write:ident,
+            $push:ident,
+            $drop:ident,
+            $ty:ty,
+            $n:literal,
+            $element:expr,
+            $equal:expr
+        ) => {
             #[kani::proof]
             fn $read() {
                 let start = any_start::<$n>();
@@ -550,8 +608,8 @@ mod verify {
     fn assert_tokens(buffer: &Buffer<TokenDrop, 4>, first: u8) {
         assert!(buffer.is_safe());
         let window = buffer.as_array_ref();
-        for index in 0..4 {
-            assert_eq!(window[index].id(), first + index as u8);
+        for index in 0..4u8 {
+            assert_eq!(window[usize::from(index)].id(), first + index);
         }
     }
 
@@ -588,15 +646,20 @@ mod verify {
         TokenDrop::assert_all_dropped();
     }
 
-    #[kani::proof]
-    #[kani::should_panic]
-    fn check_map_windows_push_panicking_drop() {
+    fn panicking_drop_buffer() -> Buffer<PanickingDrop, 2> {
         let start = any_start::<2>();
-        let mut buffer = initialized_buffer(
+        let buffer = initialized_buffer(
             start,
             [PanickingDrop(NonZero::<u8>::MIN), PanickingDrop(NonZero::<u8>::MAX)],
         );
-        kani::assert(buffer.is_safe(), "push starts with a valid window");
+        kani::assert(buffer.is_safe(), "panicking-drop test starts with a valid window");
+        buffer
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_map_windows_push_panicking_drop() {
+        let mut buffer = panicking_drop_buffer();
         buffer.push(PanickingDrop(NonZero::<u8>::MIN));
         kani::assert(false, "push must reach PanickingDrop::drop");
     }
@@ -604,12 +667,7 @@ mod verify {
     #[kani::proof]
     #[kani::should_panic]
     fn check_map_windows_drop_panicking_drop() {
-        let start = any_start::<2>();
-        let buffer = initialized_buffer(
-            start,
-            [PanickingDrop(NonZero::<u8>::MIN), PanickingDrop(NonZero::<u8>::MAX)],
-        );
-        kani::assert(buffer.is_safe(), "drop starts with a valid window");
+        let buffer = panicking_drop_buffer();
         drop(buffer);
         kani::assert(false, "dropping the buffer must reach PanickingDrop::drop");
     }
@@ -630,6 +688,13 @@ mod verify {
             false,
             "MapWindows::new must reject a ZST window whose doubled size overflows",
         );
+    }
+
+    fn cover_window_len<const N: usize>(len: usize) {
+        kani::cover(len == 0, "empty input never creates a window");
+        kani::cover(len > 0 && len < N, "partial initial window");
+        kani::cover(len == N, "exactly one window");
+        kani::cover(len > 100, "window reached on a large input slice");
     }
 
     #[kani::proof]
@@ -656,17 +721,13 @@ mod verify {
                 assert!(windows.inner.buffer.is_none());
             }
         }
-        kani::cover(len == 0, "empty input never creates a window");
-        kani::cover(len > 0 && len < N, "partial initial window");
-        kani::cover(len == N, "exactly one window");
-        kani::cover(len > 100, "two windows reached on a large input slice");
+        cover_window_len::<N>(len);
     }
 
     #[kani::proof]
     fn check_map_windows_new_and_next_unit() {
         const N: usize = 4;
-        // SAFETY: The inhabited ZST needs no backing bytes.
-        let backing = unsafe { SymbolicSlice::<()>::any_filled(0) };
+        let backing = SymbolicSlice::<()>::any_valid();
         let input = backing.as_slice();
         let len = input.len();
         let mut source = input.iter();
@@ -679,9 +740,6 @@ mod verify {
             windows.inner.buffer.as_ref().map(|buffer| buffer.start),
             has_window.then_some(0)
         );
-        kani::cover(len == 0, "empty input never creates a window");
-        kani::cover(len > 0 && len < N, "partial initial window");
-        kani::cover(len == N, "exactly one window");
-        kani::cover(len > 100, "window reached on a large input slice");
+        cover_window_len::<N>(len);
     }
 }

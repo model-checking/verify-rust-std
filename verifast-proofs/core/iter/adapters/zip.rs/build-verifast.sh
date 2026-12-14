@@ -43,12 +43,20 @@ zip_archive() {
     git -C "$checkout" archive "$revision" | tar -x -C "$dest"
 }
 
+zip_cargo_build_release() {
+    local manifest=$1 flag=--frozen
+    if [[ ${CARGO_NET_OFFLINE:-} != true ]] && ! cargo metadata --frozen --format-version 1 --manifest-path "$manifest" >/dev/null 2>&1; then
+        flag=--locked
+    fi
+    cargo build "$flag" --release --manifest-path "$manifest"
+}
+
 zip_build() (
     local revision=f76012fb518703b1d98e243ac4f487f16877cfcb decoder_rev=2d6606d9b59cd0c88a66729f3f076c10c0c8e0b2
-    local zip_dir work name build stock deps source decoder cached decoder_flag exporter_flag component
+    local zip_dir work name build stock deps source decoder cached component
     zip_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-    work=$(realpath -m -- "${ZIP_VERIFAST_BUILD_ROOT:-${TMPDIR:-/tmp}/ch16-zip-work}")
-    name=${1:-verifast-26.10-zip-stage4}
+    work=$(realpath -m -- "${ZIP_VERIFAST_BUILD_ROOT:-${TMPDIR:-/tmp}/verifast-zip-build}")
+    name=${1:-verifast-26.10-zip}
     [[ $# -le 1 && $name =~ ^[[:alnum:]][[:alnum:]._-]*$ ]] || { echo 'Expected one output directory name' >&2; exit 2; }
     zip_check_output "$work"
     zip_check_output "$work/$name"
@@ -62,8 +70,12 @@ zip_build() (
     build=$(mktemp -d "$work/build.XXXXXXXX")
     trap 'rm -rf -- "$build"' EXIT
     stock=$(zip_stock_home "$build")
-    deps=${VFDEPS_DIR:-/tmp/vfdeps-adf88dc}
-    if [[ ! -d $deps ]]; then
+    if [[ -n ${VFDEPS_DIR:-} ]]; then
+        deps=$VFDEPS_DIR
+        [[ -d $deps ]] || { echo "Missing VFDEPS_DIR: $deps" >&2; exit 1; }
+    elif [[ -d /tmp/vfdeps-adf88dc && ! -L /tmp/vfdeps-adf88dc && -O /tmp/vfdeps-adf88dc ]]; then
+        deps=/tmp/vfdeps-adf88dc
+    else
         zip_need_network 'vfdeps-adf88dc'
         curl --fail --location --retry 3 --output "$build/vfdeps.txz" https://github.com/verifast/vfdeps/releases/download/25.01/vfdeps-adf88dc-linux.txz
         # SHA256 from setup-build.sh at the pinned VeriFast revision.
@@ -103,17 +115,8 @@ zip_build() (
     export CAPNP_INC_DIR="$deps/include" CAPNP_INCLUDE="$deps/include" Z3_DLL_DIR="$deps/lib"
     export LIBRARY_PATH="$deps/lib${LIBRARY_PATH:+:$LIBRARY_PATH}" OCAMLOPT_CCLIB_FLAGS='-Wl,-rpath=$ORIGIN'
     export LD_LIBRARY_PATH="$deps/lib:$(rustc --print sysroot)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    decoder_flag=--frozen
-    if [[ ${CARGO_NET_OFFLINE:-} != true ]] && ! cargo metadata --frozen --format-version 1 --manifest-path "$build/decoder/Cargo.toml" >/dev/null 2>&1; then
-        decoder_flag=--locked
-    fi
-    cargo build "$decoder_flag" --release --manifest-path "$build/decoder/Cargo.toml"
-    local exporter=src/rust_frontend/vf_mir_exporter/Cargo.toml
-    exporter_flag=--frozen
-    if [[ ${CARGO_NET_OFFLINE:-} != true ]] && ! cargo metadata --frozen --format-version 1 --manifest-path "$exporter" >/dev/null 2>&1; then
-        exporter_flag=--locked
-    fi
-    cargo build "$exporter_flag" --release --manifest-path "$exporter"
+    zip_cargo_build_release "$build/decoder/Cargo.toml"
+    zip_cargo_build_release src/rust_frontend/vf_mir_exporter/Cargo.toml
     (cd src && dune build vfconsole/vfconsole.exe refinement_checker/main.exe)
     mkdir "$build/pkg"
     cp -a -- "$stock/bin" "$build/pkg/bin"
