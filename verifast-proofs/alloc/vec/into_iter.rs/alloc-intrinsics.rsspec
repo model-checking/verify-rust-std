@@ -1,0 +1,59 @@
+mod num {
+    impl usize {
+        fn saturating_add(self: usize, rhs: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self + rhs <= usize::MAX { self + rhs } else { usize::MAX };
+        //@ on_unwind_ens false;
+        unsafe fn unchecked_sub(self: usize, rhs: usize) -> usize;
+        //@ req rhs <= self;
+        //@ ens result == self - rhs;
+        //@ on_unwind_ens false;
+    }
+    impl std::cmp::Ord for usize {
+        fn min(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self <= other { self } else { other };
+        //@ on_unwind_ens false;
+    }
+}
+
+/*@
+pred_ctor slice_full_borrow_content_at_lft<T>(k0: lifetime_t, t: thread_id_t, l: *[T])() =
+    array_at_lft::<T>(k0, strip_pointer_metadata(l as pointer) as *T, l.len(), ?elems) &*&
+    foreach(elems, own::<T>(t));
+
+lem full_borrow_slice_at_lft_to_full_borrow<T>(k: lifetime_t, k0: lifetime_t, t: thread_id_t, l: *[T]);
+    req full_borrow(k, slice_full_borrow_content_at_lft(k0, t, l)) &*& lifetime_inclusion(k, k0) == true;
+    ens full_borrow(k, <[T]>.full_borrow_content(t, l));
+
+fix ch24_decode_i8(byte: u8) -> i8 {
+    if byte <= 127 { byte as i8 } else { (byte - 256) as i8 }
+}
+
+lem ch24_initialized_i8_bytes(bytes: list<u8>);
+    req 0 <= length(bytes) &*& length(bytes) <= isize::MAX;
+    ens std::mem::size_of::<i8>() == 1 &*& std::mem::align_of::<i8>() == 1 &*&
+        vals__of_u8s_::<i8>(map(some, bytes), length(bytes)) ==
+        map(some, map(ch24_decode_i8, bytes));
+
+lem ch24_initialized_unit_bytes(count: usize);
+    req 0 <= count &*& count <= usize::MAX;
+    ens std::mem::size_of::<()>() == 0 &*& vals__of_u8s_::<()>([], count) ==
+        map(some, repeat(nat_of_int(count), std_tuple_0_ {}));
+
+pred ch24_trivial_clone_slice<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize);
+
+lem ch24_close_mut_ref_tuple<'a, T>(t: thread_id_t, args: (&'a mut T,));
+    req <&'a mut T>.own(t, args.0);
+    ens <(&'a mut T,)>.own(t, args);
+@*/
+
+// Structural tuple-2 ownership (stock prelude has the tuple-4 analogue). Trusted lemma T-TUPLE2.
+mod marker {
+    /*@
+    lem close_tuple_2_own<T1, T2>(t: thread_id_t, value: (T1, T2));
+        req <T1>.own(t, value.0) &*& <T2>.own(t, value.1);
+        ens <(T1, T2)>.own(t, value);
+    @*/
+}
+

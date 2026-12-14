@@ -1,0 +1,22 @@
+1	into_iter.rs	    pub fn as_slice	IntoIter::as_slice	checked
+2	into_iter.rs	    pub fn as_mut_slice	IntoIter::as_mut_slice	checked
+3	into_iter.rs	    pub(super) fn forget_allocation_drop_remaining	IntoIter::forget_allocation_drop_remaining	checked
+4	into_iter.rs	    pub(crate) fn into_vecdeque	IntoIter::into_vecdeque	checked
+5	into_iter.rs	    fn next(	Iterator::next	checked
+6	into_iter.rs	    fn size_hint(	Iterator::size_hint	checked
+7	into_iter.rs	    fn advance_by	Iterator::advance_by	checked
+8	into_iter.rs	    fn next_chunk<const N: usize>	Iterator::next_chunk	excluded: VeriFast 26.10 "Todo: ConstKind::Param" (original body kept, no spec)
+9	into_iter.rs	    fn fold<B, F>	Iterator::fold	checked
+10	into_iter.rs	    fn try_fold<B, F, R>	Iterator::try_fold	excluded: VeriFast 26.10 sizedness of <R as Try>::Residual (original body kept, no spec)
+11	into_iter.rs	    unsafe fn __iterator_get_unchecked	Iterator::__iterator_get_unchecked	checked
+12	into_iter.rs	    fn next_back(	DoubleEndedIterator::next_back	checked
+13	into_iter.rs	    fn advance_back_by	DoubleEndedIterator::advance_back_by	checked
+14	into_iter.rs	unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A>	Drop::drop (IntoIter)	excluded: VeriFast 26.10 generated Drop postcondition for ManuallyDrop<A> field (spec removed)
+15	extract_if.rs	    fn next<'s>	ExtractIf::next	checked
+16	spec_extend.rs	    fn spec_extend(&mut self, iterator: IntoIter	SpecExtend<T, IntoIter>::spec_extend	checked
+17	spec_extend.rs	    fn spec_extend(&mut self, iterator: slice::Iter	SpecExtend<&T, slice::Iter>::spec_extend	checked
+18	spec_from_elem.rs	    fn from_elem<A: Allocator>(elem: i8	SpecFromElem for i8	checked
+19	spec_from_elem.rs	    fn from_elem<A: Allocator>(elem: u8	SpecFromElem for u8	checked
+20	spec_from_elem.rs	    fn from_elem<A: Allocator>(_elem: ()	SpecFromElem for ()	checked
+21	spec_from_iter.rs	    fn from_iter(iterator: IntoIter	SpecFromIter<T, IntoIter<T>>::from_iter	checked
+22	spec_from_iter_nested.rs	    default fn from_iter	SpecFromIterNested::from_iter (default)	checked

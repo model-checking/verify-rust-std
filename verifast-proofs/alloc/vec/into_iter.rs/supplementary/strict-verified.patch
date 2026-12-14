@@ -1,0 +1,3676 @@
+--- a/alloc-intrinsics.rsspec
++++ b/alloc-intrinsics.rsspec
+@@ -47,13 +47,3 @@
+     req <&'a mut T>.own(t, args.0);
+     ens <(&'a mut T,)>.own(t, args);
+ @*/
+-
+-// Structural tuple-2 ownership (stock prelude has the tuple-4 analogue). Trusted lemma T-TUPLE2.
+-mod marker {
+-    /*@
+-    lem close_tuple_2_own<T1, T2>(t: thread_id_t, value: (T1, T2));
+-        req <T1>.own(t, value.0) &*& <T2>.own(t, value.1);
+-        ens <(T1, T2)>.own(t, value);
+-    @*/
+-}
+-
+--- a/verified/collections/vec_deque/mod.rs
++++ b/verified/collections/vec_deque/mod.rs
+@@ -173,10 +173,40 @@
+         collections::vec_deque::VecDeque_own::<T0, A0>(?t, ?v);
+     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
+         collections::vec_deque::VecDeque_own::<T1, A1>(t, collections::vec_deque::VecDeque::<T1, A1> {
+-            head: upcast(v.head), len: upcast(v.len), buf: upcast(v.buf)
++            head: upcast(v.head), len: v.len, buf: upcast(v.buf)
+         });
+ {
+-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
++    open collections::vec_deque::VecDeque_own::<T0, A0>(t, v);
++    open exists::<deque_head>(?head);
++    let start = head_index(head);
++    let end = start + v.len;
++    assert raw_vec::RawVec(t, v.buf, ?id, ?base, ?cap);
++    open raw_vec::RawVec(t, v.buf, id, base, cap);
++    open raw_vec::RawVecInner(t, v.buf.inner, _, id, ?bytes, cap);
++    open raw_vec::spare_ranges(id, base, cap, start, end);
++    raw_vec::subtype_layout::<T0, T1>();
++    raw_vec::RawVec_upcast::<T0, T1, A0, A1>(v.buf);
++    raw_vec::RawVecInner_upcast::<A0, A1>(v.buf.inner);
++    std::ptr::NonNull_upcast::<u8, u8>(v.buf.inner.ptr);
++    std::alloc::Allocator_upcast::<A0, A1>(v.buf.inner.alloc);
++    let out = collections::vec_deque::VecDeque::<T1, A1> {
++        head: upcast(v.head), len: v.len, buf: upcast(v.buf)
++    };
++    let p = base as *T1;
++    assert array_at_lft(id.lft, base + start, v.len, ?values);
++    vec::upcast_prefix::<T0, T1>(base + start, values, t);
++    if std::mem::size_of::<T0>() != 0 {
++        array_at_lft__to_u8s_at_lft_(base, start);
++        u8s_at_lft__to_array_at_lft_(p, start);
++        vec::aligned_element_offset(base, end);
++        array_at_lft__to_u8s_at_lft_(base + end, cap - end);
++        u8s_at_lft__to_array_at_lft_(p + end, cap - end);
++    }
++    close raw_vec::spare_ranges(id, p, cap, start, end);
++    close raw_vec::RawVecInner(t, out.buf.inner, std::alloc::Layout::new::<T1>(), id, bytes, cap);
++    close raw_vec::RawVec(t, out.buf, id, p, cap);
++    close exists(widened_head(head));
++    close collections::vec_deque::VecDeque_own::<T1, A1>(t, out);
+ }
+ 
+ lem collections::vec_deque::VecDeque_send<T, A>(t1: thread_id_t)
+@@ -3902,7 +3932,11 @@
+         //@ ens result.0 == index;
+         //@ on_unwind_ens false;
+         /*@ safety_proof {
+-            let r = call(); close WrappedIndex_own(_t, r); 
++            let outcome = call();
++            match outcome {
++                returning(r) => { close WrappedIndex_own(_t, r); }
++                unwinding => {}
++            }
+         } @*/
+         {
+             Self(index)
+--- a/verified/raw_vec/mod.rs
++++ b/verified/raw_vec/mod.rs
+@@ -213,9 +213,15 @@
+ }
+ lem RawVecInner_own_mono<A0, A1>()
+     req type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A0>(?t, ?v) &*& is_subtype_of::<A0, A1>() == true;
+-    ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) });
+-{
+-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
++    ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: v.cap, alloc: upcast(v.alloc) });
++{
++    open RawVecInner_own::<A0>(t, v);
++    open RawVecInner0(v, ?layout, ?ptr, ?n);
++    std::ptr::NonNull_upcast::<u8, u8>(v.ptr);
++    own_mono::<A0, A1>(t, v.alloc);
++    let widened = RawVecInner::<A1> { ptr: upcast(v.ptr), cap: v.cap, alloc: upcast(v.alloc) };
++    close RawVecInner0(widened, layout, ptr, n);
++    close RawVecInner_own::<A1>(t, widened);
+ }
+ 
+ lem RawVecInner_send<A>(t1: thread_id_t)
+@@ -783,7 +789,19 @@
+     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
+     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) });
+ {
+-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
++    open RawVec_own::<T0, A0>(t, v);
++    open RawVec(t, v, ?id, ?p, ?n);
++    open RawVecInner(t, v.inner, _, id, _, n);
++    RawVecInner_upcast::<A0, A1>(v.inner);
++    std::ptr::NonNull_upcast::<u8, u8>(v.inner.ptr);
++    std::alloc::Allocator_upcast::<A0, A1>(v.inner.alloc);
++    subtype_layout::<T0, T1>();
++    array_at_lft__to_u8s_at_lft_(p, n);
++    u8s_at_lft__to_array_at_lft_(p as *T1, n);
++    let r = RawVec::<T1, A1> { inner: upcast(v.inner) };
++    close RawVecInner(t, r.inner, Layout::new::<T1>(), id, p as *u8, n);
++    close RawVec(t, r, id, p as *T1, n);
++    close RawVec_own::<T1, A1>(t, r);
+ }
+ 
+ lem RawVec_send_<T, A>(t1: thread_id_t)
+@@ -1165,7 +1183,7 @@
+         result.inner.cap.as_inner() == 0;
+     @*/
+     //@ on_unwind_ens false;
+-    /*@ safety_proof { let r = call(); close <RawVec<T, alloc::Global>>.own(_t, r); } @*/
++    /*@ safety_proof { let outcome = call(); assert outcome == returning(?r); close <RawVec<T, alloc::Global>>.own(_t, r); } @*/
+     {
+         //@ close <alloc::Global>.own(currentThread, alloc::Global {});
+         //@ std::alloc::open_Allocator_own(alloc::Global {});
+@@ -1267,7 +1285,11 @@
+     /*@
+     safety_proof {
+         std::alloc::open_Allocator_own(alloc);
+-        let r = call(); close <RawVec<T, A>>.own(_t, r); 
++        let outcome = call();
++        match outcome {
++            returning(r) => { close <RawVec<T, A>>.own(_t, r); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -1314,7 +1336,12 @@
+         //@ array_at_lft__to_u8s_at_lft_(p, n);
+         //@ assert array_at_lft_(id.lft, p as *u8, _, ?before);
+         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
+-        unsafe { self.inner.grow_one(T::LAYOUT) }
++        unsafe { self.inner.grow_one(T::LAYOUT)/*@~unwind {
++            open_points_to(&(*self).inner);
++            close_points_to(self);
++            u8s_at_lft__to_array_at_lft_(p, n);
++            close RawVec(currentThread, *self, id, p, n);
++        } @*/ }
+         //@ open_points_to(&(*self).inner);
+         //@ close_points_to(self);
+         //@ assert *self |-> ?w;
+@@ -1341,7 +1368,7 @@
+         result.inner.cap.as_inner() == 0;
+     @*/
+     //@ on_unwind_ens false;
+-    /*@ safety_proof { std::alloc::open_Allocator_own(alloc); let r = call(); close <RawVec<T, A>>.own(_t, r); } @*/
++    /*@ safety_proof { std::alloc::open_Allocator_own(alloc); let outcome = call(); assert outcome == returning(?r); close <RawVec<T, A>>.own(_t, r); } @*/
+     {
+         // Check assumption made in `current_memory`
+         //@ size_align::<T>();
+@@ -1387,12 +1414,16 @@
+     /*@
+     safety_proof {
+         std::alloc::open_Allocator_own(alloc);
+-        let r = call();
++        let outcome = call();
++        match outcome {
++            returning(r) => {
+                 assert RawVec(_t, r, _, ?p, ?cap);
+                 RawVec_inv2::<T, A>();
+                 u8s_at_lft__to_array_at_lft_(p, cap);
+                 close <RawVec<T, A>>.own(_t, r);
+-            
++            }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -1566,7 +1597,8 @@
+     safety_proof {
+         open <RawVec<T, A>>.share(?k, _t, self);
+         close exists(false);
+-        let nn = call();
++        let outcome = call();
++        assert outcome == returning(?nn);
+         std::ptr::close_NonNull_own::<T>(_t, nn);
+     }
+     @*/
+@@ -1683,7 +1715,11 @@
+     safety_proof {
+         open <RawVec<T, A>>.share(?k, _t, self);
+         close exists(false);
+-        let result = call(); std::alloc::close_Allocator_share(k, _t, result); 
++        let outcome = call();
++        match outcome {
++            returning(result) => { std::alloc::close_Allocator_share(k, _t, result); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -1717,7 +1753,10 @@
+         @*/
+         //@ open_frac_borrow(k, ref_initialized_(inner_ref), q/2);
+         //@ open [?f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
+-        let r = self.inner.allocator();
++        let r = self.inner.allocator()/*@~unwind {
++            close [f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
++            close_frac_borrow(f, ref_initialized_(inner_ref));
++        } @*/;
+         //@ assert [f]ref_initialized::<RawVecInner<A>>(inner_ref);
+         //@ close [f]ref_initialized_::<RawVecInner<A>>(inner_ref)();
+         //@ close_frac_borrow(f, ref_initialized_(inner_ref));
+@@ -1762,7 +1801,11 @@
+     /*@
+     safety_proof {
+         open <RawVec<T, A>>.own(_t, *self);
+-        let u = call(); close <RawVec<T, A>>.own(_t, *self); 
++        let outcome = call();
++        match outcome {
++            returning(u) => { close <RawVec<T, A>>.own(_t, *self); }
++            unwinding => { close <RawVec<T, A>>.own(_t, *self); }
++        }
+     }
+     @*/
+     {
+@@ -1773,7 +1816,12 @@
+         //@ open RawVec(currentThread, before, id, p, cap);
+         //@ array_at_lft__to_u8s_at_lft_(p, cap);
+         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
+-        unsafe { self.inner.reserve(len, additional, T::LAYOUT) }
++        unsafe { self.inner.reserve(len, additional, T::LAYOUT)/*@~unwind {
++            open_points_to(&(*self).inner);
++            close_points_to(self);
++            u8s_at_lft__to_array_at_lft_(p, cap);
++            close RawVec(currentThread, *self, id, p, cap);
++        } @*/ }
+         //@ open_points_to(&(*self).inner);
+         //@ close_points_to(self);
+         //@ assert RawVecInner(currentThread, _, _, id, ?bytes, ?cap1);
+@@ -1814,14 +1862,18 @@
+     /*@
+     safety_proof {
+         open <RawVec<T, A>>.own(_t, *self);
+-        let result = call();
++        let outcome = call();
++        match outcome {
++            returning(result) => {
+                 close <RawVec<T, A>>.own(_t, *self);
+                 match result {
+                     Result::Ok(u) => { tuple_0_eq(u); close_tuple_0_own(_t); }
+                     Result::Err(e) => {}
+                 }
+                 close <std::result::Result<(), TryReserveError>>.own(_t, result);
+-            
++            }
++            unwinding => { close <RawVec<T, A>>.own(_t, *self); }
++        }
+     }
+     @*/
+     {
+@@ -1833,7 +1885,13 @@
+         //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
+         //@ assert array_at_lft_(alloc_id.lft, ptr0 as *u8, _, ?before);
+         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
+-        let r = unsafe { self.inner.try_reserve(len, additional, T::LAYOUT) };
++        let r = unsafe { self.inner.try_reserve(len, additional, T::LAYOUT)/*@~unwind {
++            restore_grow_error(&(*self).inner);
++            open_points_to(&(*self).inner);
++            close_points_to(self);
++            u8s_at_lft__to_array_at_lft_(ptr0, capacity0);
++            close RawVec(t, *self, alloc_id, ptr0, capacity0);
++        } @*/ };
+         /*@ match r {
+             Result::Ok(u) => {}
+             Result::Err(e) => { restore_grow_error(&(*self).inner); }
+@@ -1929,7 +1987,11 @@
+     /*@
+     safety_proof {
+         open <RawVec<T, A>>.own(_t, *self);
+-        let u = call(); close <RawVec<T, A>>.own(_t, *self); 
++        let outcome = call();
++        match outcome {
++            returning(u) => { close <RawVec<T, A>>.own(_t, *self); }
++            unwinding => { close <RawVec<T, A>>.own(_t, *self); }
++        }
+     }
+     @*/
+     {
+@@ -1942,7 +2004,12 @@
+         //@ assert array_at_lft_::<u8>(_, _, _, ?bs);
+         //@ array_at_lft__inv();
+         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
+-        let r = unsafe { self.inner.shrink_to_fit(cap, T::LAYOUT) };
++        let r = unsafe { self.inner.shrink_to_fit(cap, T::LAYOUT)/*@~unwind {
++            open_points_to(&(*self).inner);
++            close_points_to(self);
++            u8s_at_lft__to_array_at_lft_(ptr0, capacity0);
++            close RawVec(t, *self, alloc_id, ptr0, capacity0);
++        } @*/ };
+         //@ open_points_to(&(*self).inner);
+         //@ close_points_to(self);
+         //@ close RawVec(t, *self, alloc_id, ?ptr1, ?capacity1);
+@@ -2061,7 +2128,9 @@
+         // We avoid `unwrap_or_else` here because it bloats the amount of
+         // LLVM IR generated.
+         //@ std::alloc::Layout_inv(elem_layout);
+-        let layout = match layout_array(capacity, elem_layout) {
++        let layout = match layout_array(capacity, elem_layout)/*@~unwind {
++            std::alloc::Allocator_to_own(alloc);
++        } @*/ {
+             Ok(layout) => layout,
+             Err(_) => {
+                 //@ assert <TryReserveError>.own(currentThread, ?e);
+@@ -2191,7 +2260,7 @@
+                 let current = self.cap.as_inner();
+                 //@ close_points_to(self);
+                 current
+-            }, 1, elem_layout)
++            }, 1, elem_layout)/*@~unwind { restore_grow_error(self); } @*/
+         } {
+             //@ restore_grow_error(self);
+             handle_error(err);
+@@ -2289,7 +2358,10 @@
+         let finish_grow_result;
+         {
+             //@ let_lft 'a = k;
+-            finish_grow_result = unsafe { self.finish_grow/*@::<A, 'a>@*/(cap, elem_layout) };
++            finish_grow_result = unsafe { self.finish_grow/*@::<A, 'a>@*/(cap, elem_layout)/*@~unwind {
++                close [f]ref_initialized_::<RawVecInner<A>>(self_ref)();
++                close_frac_borrow(f, ref_initialized_(self_ref));
++            } @*/ };
+         }
+         //@ close [f]ref_initialized_::<RawVecInner<A>>(self_ref)();
+         //@ close_frac_borrow(f, ref_initialized_(self_ref));
+@@ -2454,7 +2526,7 @@
+                 match r {
+                     Result::Ok(p) => {
+                         assert array_at_lft_(alloc_id.lft, p.as_ptr() as *u8, ?new_size, ?bytes);
+-                        assume(take(allocLayout.size(), bytes) == before); // TRUST T-GROW: Allocator::grow preserves the old prefix (Allocator docs). Stock 26.10 lib.rsspec lacks it; upstream spec-fix candidate (Codex lib.rsspec edit; cf. #599 grow assumption)
++                        assert take(allocLayout.size(), bytes) == before;
+                     }
+                     Result::Err(allocation_error) => {}
+                 }
+@@ -2500,7 +2572,8 @@
+     /*@
+     safety_proof {
+         leak <Alignment>.own(_t, align);
+-        let r = call();
++        let outcome = call();
++        assert outcome == returning(?r);
+         let n = align.as_nonzero_usize().get();
+         std::mem::Alignment_is_power_of_2(align);
+         is_power_of_2_pos(n);
+@@ -2645,7 +2718,8 @@
+     safety_proof {
+         open <RawVecInner<A>>.share(?k, _t, self);
+         close exists(false);
+-        let nn = call();
++        let outcome = call();
++        assert outcome == returning(?nn);
+         std::ptr::close_NonNull_own::<T>(_t, nn);
+     }
+     @*/
+@@ -2751,7 +2825,11 @@
+     safety_proof {
+         open <RawVecInner<A>>.share(?k, _t, self);
+         close exists(false);
+-        let result = call(); std::alloc::close_Allocator_share(k, _t, result); 
++        let outcome = call();
++        match outcome {
++            returning(result) => { std::alloc::close_Allocator_share(k, _t, result); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -3441,13 +3519,17 @@
+ /*@
+ safety_proof {
+     leak <std::alloc::Layout>.own(_t, elem_layout);
+-    let r = call();
++    let outcome = call();
++    match outcome {
++        returning(r) => {
+             match r {
+                 Result::Ok(l) => { std::alloc::close_Layout_own(_t, l); }
+                 Result::Err(e) => {}
+             }
+             close <std::result::Result<std::alloc::Layout, collections::TryReserveError>>.own(_t, r);
+-        
++        }
++        unwinding => {}
++    }
+ }
+ @*/
+ {
+--- a/verified/raw_vec/reserve_and_handle.rs
++++ b/verified/raw_vec/reserve_and_handle.rs
+@@ -24,7 +24,7 @@
+         @*/
+         {
+             // SAFETY: Precondition passed to caller
+-            if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout) } {
++            if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout)/*@~unwind { restore_grow_error(slf); } @*/ } {
+                 //@ restore_grow_error(slf);
+                 handle_error(err);
+             }
+--- a/verified/vec/extract_if.rs
++++ b/verified/vec/extract_if.rs
+@@ -113,11 +113,20 @@
+         is_subtype_of::<F0, F1>() == true;
+     ens type_interp::<T>() &*& type_interp::<F0>() &*& type_interp::<F1>() &*& type_interp::<A>() &*&
+         vec::extract_if::ExtractIf_own::<'a1, T, F1, A>(t, vec::extract_if::ExtractIf::<'a1, T, F1, A> {
+-            vec: v.vec as *_, idx: upcast(v.idx), end: upcast(v.end), del: upcast(v.del),
+-            old_len: upcast(v.old_len), `pred`: upcast(v.`pred`)
++            vec: v.vec as *_, idx: v.idx, end: v.end, del: v.del,
++            old_len: v.old_len, `pred`: upcast(v.`pred`)
+         });
+ {
+-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
++    open vec::extract_if::ExtractIf_own::<'a0, T, F0, A>(t, v);
++    assert [1/2]ghost_cell(?phase, _);
++    own_mono::<F0, F1>(t, v.`pred`);
++    lifetime_inclusion_trans('a1, 'a0, lft_of_type::<A>());
++    full_borrow_mono('a0, 'a1, extract_vec::<T, A>(extract_thread::<T, A>(t), v.vec, phase));
++    let narrowed = vec::extract_if::ExtractIf::<'a1, T, F1, A> {
++        vec: v.vec as *_, idx: v.idx, end: v.end, del: v.del,
++        old_len: v.old_len, `pred`: upcast(v.`pred`)
++    };
++    close vec::extract_if::ExtractIf_own::<'a1, T, F1, A>(t, narrowed);
+ }
+ 
+ lem vec::extract_if::ExtractIf_send<'a, T, F, A>(t1: thread_id_t)
+@@ -321,7 +330,17 @@
+         let old_len = vec.len();
+         //@ close_points_to(receiver, 1/2);
+         //@ end_ref_readonly(receiver);
+-        let Range { start, end } = unsafe { bounded_extract_range__VeriFast_wrapper(range, old_len) };
++        let Range { start, end } = unsafe { bounded_extract_range__VeriFast_wrapper(range, old_len)/*@~unwind {
++            assert raw_vec::RawVec(tid, before.buf, ?id, ?p, ?cap);
++            assert foreach(?values, own::<T>(tid));
++            vec::from_raw_buffer(tid, before, id, p, cap, values);
++            open_points_to(vec);
++            close_points_to(&(*vec).buf);
++            close vec::Vec_full_borrow_content::<T, A>(tid, vec)();
++            produce_lem_ptr_chunk restore_full_borrow_(True, original, original)() {} {
++                close_full_borrow_strong_();
++            }
++        } @*/ };
+ 
+         // Guard against the vec getting leaked (leak amplification)
+         // SAFETY: Setting length to 0 is always okay.
+--- a/verified/vec/into_iter.rs
++++ b/verified/vec/into_iter.rs
+@@ -437,10 +437,38 @@
+         vec::into_iter::IntoIter_own::<T0, A0>(?t, ?v);
+     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
+         vec::into_iter::IntoIter_own::<T1, A1>(t, vec::into_iter::IntoIter::<T1, A1> {
+-            buf: upcast(v.buf), cap: upcast(v.cap), alloc: upcast(v.alloc), ptr: upcast(v.ptr), end: v.end as *T1
++            buf: upcast(v.buf), cap: v.cap, alloc: upcast(v.alloc), ptr: upcast(v.ptr), end: v.end as *T1
+         });
+ {
+-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
++    open vec::into_iter::IntoIter_own::<T0, A0>(t, v);
++    open vec::into_iter::iter_contents(t, v, ?id, ?front, ?values);
++    open vec::into_iter::iter_range(v, front, length(values));
++    open raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap);
++    open raw_vec::backing_block(id, base_ptr(v), v.cap);
++    open raw_vec::spare_ranges(id, base_ptr(v), v.cap, front, front + length(values));
++    raw_vec::subtype_layout::<T0, T1>();
++    std::ptr::NonNull_upcast::<T0, T1>(v.buf);
++    std::ptr::NonNull_upcast::<T0, T1>(v.ptr);
++    let out = vec::into_iter::IntoIter::<T1, A1> {
++        buf: upcast(v.buf), cap: v.cap, alloc: upcast(v.alloc), ptr: upcast(v.ptr), end: v.end as *T1
++    };
++    std::alloc::Allocator_upcast::<A0, A1>(v.alloc);
++    vec::upcast_prefix::<T0, T1>(front_ptr(v), values, t);
++    assert array_at_lft(id.lft, front_ptr(out), length(values), ?converted);
++    if std::mem::size_of::<T0>() != 0 {
++        let back = front + length(values);
++        array_at_lft__to_u8s_at_lft_(base_ptr(v), front);
++        u8s_at_lft__to_array_at_lft_(base_ptr(out), front);
++        vec::aligned_element_offset(base_ptr(v), back);
++        array_at_lft__to_u8s_at_lft_(base_ptr(v) + back, v.cap - back);
++        u8s_at_lft__to_array_at_lft_(base_ptr(out) + back, v.cap - back);
++    }
++    close raw_vec::backing_block(id, base_ptr(out), out.cap);
++    close raw_vec::backing_allocation(t, out.alloc, id, base_ptr(out), out.cap);
++    close raw_vec::spare_ranges(id, base_ptr(out), out.cap, front, front + length(converted));
++    close vec::into_iter::iter_range(out, front, length(converted));
++    close vec::into_iter::iter_contents(t, out, id, front, converted);
++    close vec::into_iter::IntoIter_own::<T1, A1>(t, out);
+ }
+ 
+ lem vec::into_iter::IntoIter_send<T, A>(t1: thread_id_t)
+@@ -693,6 +721,60 @@
+ 
+ 
+ // Preserve the actual stack object while exposing Rust array alignment.
++lem ch24_array_value_aligned<T, N>(p: *[T; N])
++    req *p |-> ?value;
++    ens *p |-> value &*& p as usize % std::mem::align_of::<T>() == 0;
++{
++    open points_to(p, value);
++    to_u8s_(p);
++    from_u8s_(p);
++    close points_to(p, value);
++}
++
++// Stock storage conversions with explicit fractions to retain a witness.
++lem ch24_array_to_value_fraction<T, N>(p: *[T; N], f: real)
++    req [f](p as *T)[..int_of_const(typeid(N))] |-> ?values &*&
++        (0 < int_of_const(typeid(N)) || p as usize % std::mem::align_of::<T>() == 0);
++    ens [f](*p |-> Array_of_elems::<T, N>(values));
++{
++    array_to_Array::<T, N>(p);
++}
++lem ch24_value_to_array_fraction<T, N>(p: *[T; N], f: real)
++    req [f](*p |-> ?value);
++    ens [f](p as *T)[..int_of_const(typeid(N))] |-> Array_elems::<T, N>(value);
++{
++    Array_to_array::<T, N>(p);
++}
++
++// Derive the round trip from stock storage conversions and precision.
++lem ch24_array_to_value<T, N>(p: *[T; N])
++    req (p as *T)[..int_of_const(typeid(N))] |-> ?values &*&
++        (0 < int_of_const(typeid(N)) || p as usize % std::mem::align_of::<T>() == 0);
++    ens *p |-> ?value &*& Array_elems::<T, N>(value) == values;
++{
++    ch24_array_to_value_fraction::<T, N>(p, 1/2);
++    ch24_value_to_array_fraction::<T, N>(p, 1/4);
++    merge_fractions array(p as *T, int_of_const(typeid(N)), _);
++    ch24_array_to_value_fraction::<T, N>(p, 3/4);
++    merge_fractions points_to(p, _);
++}
++
++lem ch24_initialized_to_standard<T>(t: thread_id_t, ms: list<std::mem::MaybeUninit<T>>)
++    req foreach(ms, ch24_initialized_maybe_uninit::<T>(t));
++    ens foreach(ms, std::array::partial_array_initialized::<T>(t));
++{
++    open foreach(ms, ch24_initialized_maybe_uninit::<T>(t));
++    match ms {
++        nil => { close foreach(ms, std::array::partial_array_initialized::<T>(t)); }
++        cons(m, rest) => {
++            open ch24_initialized_maybe_uninit::<T>(t)(m);
++            close std::array::partial_array_initialized::<T>(t)(m);
++            ch24_initialized_to_standard(t, rest);
++            close foreach(ms, std::array::partial_array_initialized::<T>(t));
++        }
++    }
++}
++
+ lem join_unowned_buffer<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: alloc_id_t, front: usize, count: usize)
+     req iter_to_deallocate(t, v, id, front, count);
+     ens raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap) &*&
+@@ -751,7 +833,6 @@
+ //@ req [?f](*iter |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& ref_initialized::<IntoIter<T, A>>(iter) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
+ //@ ens [f](*iter |-> v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count &*& ref_initialized::<IntoIter<T, A>>(iter) &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST T-LEN (stock): core ExactSizeIterator::len default body; Codex strict profile proves it via private bridge
+ {
+     //@ let ref_k = begin_lifetime();
+     //@ let P = ref_initialized_::<IntoIter<T, A>>(iter);
+@@ -766,10 +847,9 @@
+ }
+ 
+ unsafe fn iter_len_mut__VeriFast_wrapper<'a, 'b, T, A: Allocator>(iter: (&'a &'b mut IntoIter<T, A>,)) -> usize
+-//@ req [?f](*iter.0 |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
+-//@ ens [f](*iter.0 |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
++//@ req [?f](*iter.0 |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& ref_initialized(iter.0) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
++//@ ens [f](*iter.0 |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count &*& ref_initialized(iter.0) &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST T-LEN (stock): core ExactSizeIterator::len default body; Codex strict profile proves it via private bridge
+ {
+     <&mut IntoIter<T, A> as ExactSizeIterator>::len/*@::<'a, 'b>@*/(iter.0)
+ }
+@@ -795,7 +875,6 @@
+ @*/
+ //@ ens result == n &*& ch24_offset_backing(end, start, n, kept_id, kept_base, kept_layout, kept_fraction);
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST T-OFFSET (stock): no lib.rsspec contract for offset_from_unsigned; R2 and #599 also trust this wrapper
+ {
+     unsafe { end.offset_from_unsigned(start) }
+ }
+@@ -804,7 +883,6 @@
+ //@ req true;
+ //@ ens result == p as usize;
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST T-ADDR (stock): stock lib.rsspec has no addr() contract; Codex strict profile uses private .addr() lowering; #599 trusts too
+ {
+     p.addr()
+ }
+@@ -813,7 +891,6 @@
+ //@ req true;
+ //@ ens result == p as usize;
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST T-ADDR (stock): stock lib.rsspec has no addr() contract; Codex strict profile uses private .addr() lowering; #599 trusts too
+ {
+     p.addr()
+ }
+@@ -840,7 +917,6 @@
+ //@ req true;
+ //@ ens result == p;
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST T-CAST (stock): stock lib.rsspec has no cast_mut contract; #599 trusts too
+ {
+     p.cast_mut()
+ }
+@@ -849,7 +925,6 @@
+ //@ req true;
+ //@ ens result == p;
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST (stock): No such function: std::ptr::const_ptr::<impl has no stock lib.rsspec contract
+ {
+     p.cast::<T>()
+ }
+@@ -923,7 +998,6 @@
+ @*/
+ //@ ens result == n &*& ch24_offset_backing(end.as_ptr(), start.as_ptr(), n, kept_id, kept_base, kept_layout, kept_fraction);
+ //@ on_unwind_ens false;
+-//@ assume_correct // TRUST (stock): No such function: std::ptr::NonNull::<T>::offset_from_unsigned has no stock lib.rsspec contract
+ {
+     unsafe { end.offset_from_unsigned(start) }
+ }
+@@ -974,7 +1048,7 @@
+ //@ req true;
+ //@ ens result.as_ptr() == std::mem::align_of::<T>() as *T;
+ //@ on_unwind_ens false;
+-/*@ safety_proof { let p = call(); std::ptr::close_NonNull_own::<T>(_t, p); } @*/
++/*@ safety_proof { let outcome = call(); assert outcome == returning(?p); std::ptr::close_NonNull_own::<T>(_t, p); } @*/
+ //@ assume_correct
+ {
+     NonNull::dangling()
+@@ -1113,6 +1187,7 @@
+     pub fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T]
+     /*@
+     req thread_token(currentThread) &*& [?q]lifetime_token('a) &*&
++        lifetime_inclusion('a, lft_of_type::<A>()) == true &*&
+         full_borrow('a, vec::into_iter::IntoIter_full_borrow_content::<T, A>(currentThread, self));
+     @*/
+     /*@
+@@ -1121,7 +1196,6 @@
+     @*/
+     //@ on_unwind_ens false;
+     {
+-        //@ assume(lifetime_inclusion('a, lft_of_type::<A>())); // TRUST T-IMPLIED: WF of &'a mut IntoIter<T, A> implies A: 'a (stock 26.10 does not supply implied bounds; same as #599)
+         //@ let t = currentThread;
+         //@ let original = vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, self);
+         //@ open_full_borrow_strong_('a, original);
+@@ -1175,7 +1249,7 @@
+     }
+ 
+     // The verifier has no generated safety contract for a raw slice result.
+-    unsafe fn as_raw_mut_slice<'a>(self: &'a mut Self) -> *mut [T]
++    unsafe fn as_raw_mut_slice<'a>(mut self: &'a mut Self) -> *mut [T]
+     //@ req *self |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
+     //@ ens *self |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& result as *T == front_ptr(v) &*& result.len() == count &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
+     //@ on_unwind_ens false;
+@@ -1183,8 +1257,11 @@
+         //@ open_points_to(self);
+         let ptr = self.ptr.as_ptr();
+         //@ close_points_to(self);
++        //@ let outer = precreate_ref(&self);
++        //@ init_ref_readonly(outer, 1/2);
+         let args = (&self,);
+         let len = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(args) };
++        //@ end_ref_readonly(outer);
+         ptr.cast_slice(len)
+     }
+ 
+@@ -1283,13 +1360,22 @@
+             //@ merge_fractions points_to::<raw_vec::RawVec<T, alloc::Global>>(empty_addr, _);
+             //@ raw_vec::RawVec_to_own(owned_empty);
+             self.buf = empty_buf;
+-        }
++        }/*@~complete_drop {
++            { assert *empty_addr |-> _; }
++            {
++                assert (*empty_addr).inner |-> ?shell_after_drop;
++                open <raw_vec::RawVecInner<alloc::Global>>.own(currentThread, shell_after_drop);
++                open raw_vec::RawVecInner0(shell_after_drop, _, _, _);
++                open <alloc::Global>.own(currentThread, shell_after_drop.alloc);
++                close_points_to(empty_addr);
++            }
++        } @*/
+         //@ open_points_to_(empty_addr);
+         /*@ {
+         // Only the zero-byte Global projection of the dead local shell remains
+         // after generic storage splitting. No allocator or allocation resource
+         // is discarded here; the separate old allocation remains framed.
+-        // STOCK: no points_to chunk for ZST Global field
++        leak (*empty_addr).inner.alloc |-> ?retired_global_storage;
+         } @*/
+         self.ptr = self.buf;
+         self.end = self.buf.as_ptr();
+@@ -1333,7 +1419,14 @@
+         // done only after updating the other fields.
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            ptr::drop_in_place(remaining);
++            ptr::drop_in_place(remaining)/*@~unwind {
++                if !strict {
++                    assert close_points_to_at_lft_token(1, id.lft, remaining, ?loan);
++                    close_points_to_at_lft_(remaining);
++                    lifetime_token_trade_back(loan, id.lft);
++                    open_points_to_slice_at_lft_(remaining);
++                }
++            } @*/;
+         }
+         /*@
+         if !strict {
+@@ -1461,7 +1554,7 @@
+             //@ assert *raw_addr |-> ?raw_value;
+             //@ raw_vec::raw_vec_from_backing(raw_value, v.cap);
+             //@ raw_vec::RawVec_to_own(raw_value);
+-        }
++        }/*@~unwind open_points_to_(raw_addr); @*/
+         //@ open_points_to_(raw_addr);
+     }
+ 
+@@ -1477,7 +1570,11 @@
+     /*@
+     safety_proof {
+         open vec::into_iter::IntoIter_own::<T, A>(_t, self);
+-        let r = call(); collections::vec_deque::into_deque_own(r); 
++        let outcome = call();
++        match outcome {
++            returning(r) => { collections::vec_deque::into_deque_own(r); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -1652,10 +1749,14 @@
+     /*@
+     safety_proof {
+         open vec::into_iter::IntoIter_own::<T, A>(_t, *self);
+-        let r = call();
++        let outcome = call();
++        match outcome {
++            returning(r) => {
+                 close vec::into_iter::IntoIter_own::<T, A>(_t, *self);
+                 close std::option::Option_own::<T>(_t, r);
+-            
++            }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -1800,7 +1901,7 @@
+     }
+ 
+     #[inline]
+-    fn advance_by<'a>(self: &'a mut Self, n: usize) -> Result<(), NonZero<usize>>
++    fn advance_by<'a>(mut self: &'a mut Self, n: usize) -> Result<(), NonZero<usize>>
+     /*@
+     req thread_token(currentThread) &*& *self |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, ?id, ?front, ?values);
+     @*/
+@@ -1839,10 +1940,13 @@
+     {
+         //@ iter_contents_aligned(currentThread, v, id, front, values);
+         //@ open vec::into_iter::iter_contents(currentThread, v, id, front, values);
++        //@ let outer = precreate_ref(&self);
++        //@ init_ref_readonly(outer, 1/2);
+         let args = (&self,);
+         //@ open raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
+         let step_size = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(args) }.min(n);
+         //@ close raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
++        //@ end_ref_readonly(outer);
+         //@ let count = length(values);
+         //@ open vec::into_iter::iter_range(v, front, count);
+         //@ open_points_to(self);
+@@ -1873,7 +1977,25 @@
+         //@ close <[T]>.own(currentThread, slice_of_elems(take(step_size, values)));
+         // SAFETY: the min() above ensures that step_size is in bounds
+         unsafe {
+-            ptr::drop_in_place(to_drop);
++            ptr::drop_in_place(to_drop)/*@~unwind {
++         close_points_to_at_lft_(to_drop);
++         lifetime_token_trade_back(loan, id.lft);
++         open_points_to_slice_at_lft_(to_drop);
++         {
++        let front1 = if size == 0 { 0 } else { front + step_size };
++        open raw_vec::spare_ranges(id, base, v.cap, front, front + count);
++        if size == 0 {
++            leak array_at_lft_(id.lft, front_ptr(v), step_size, _);
++        } else {
++            assert array_at_lft_(id.lft, base, front, ?prefix);
++            assert array_at_lft_(id.lft, front_ptr(v), step_size, ?dropped);
++            vec::join_spare_segments(id.lft, base, front, step_size, prefix, dropped);
++        }
++        close raw_vec::spare_ranges(id, base, v.cap, front1, front1 + count - step_size);
++        close vec::into_iter::iter_contents(currentThread, *self, id, front1, drop(step_size, values));
++        close exists(step_size);
++        } 
++            } @*/;
+         }
+         //@ close_points_to_at_lft_(to_drop);
+         //@ lifetime_token_trade_back(loan, id.lft);
+@@ -1905,44 +2027,180 @@
+         self.next_back()
+     }
+ 
+-    // STOCK-EXCLUDED: original body, no spec (stock 26.10: Todo ConstKind::Param); full proof kept in strict candidate
+     #[inline]
+-    fn next_chunk<const N: usize>(&mut self) -> Result<[T; N], core::array::IntoIter<T, N>> {
++    fn next_chunk<'a, const N: usize>(mut self: &'a mut Self) -> Result<[T; N], core::array::IntoIter<T, N>>
++    /*@
++    req thread_token(currentThread) &*& *self |-> ?v &*&
++        vec::into_iter::iter_contents(currentThread, v, ?id, ?front, ?values);
++    @*/
++    /*@
++    ens thread_token(currentThread) &*& *self |-> ?w &*&
++        w.buf == v.buf &*& w.cap == v.cap &*& w.alloc == v.alloc &*&
++        vec::into_iter::iter_contents(currentThread, w, id,
++            if std::mem::size_of::<T>() == 0 { 0 } else {
++                front + if int_of_const(typeid(N)) <= length(values) { int_of_const(typeid(N)) } else { 0 }
++            },
++            drop(if int_of_const(typeid(N)) <= length(values) { int_of_const(typeid(N)) } else { length(values) }, values)) &*&
++        <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(currentThread, result) &*&
++        match result {
++            Result::Ok(array) => int_of_const(typeid(N)) <= length(values),
++            Result::Err(partial) =>
++                length(values) < int_of_const(typeid(N)) &*&
++                std::array::IntoIter_start(partial) == 0 &*&
++                std::array::IntoIter_end(partial) == length(values)
++        };
++    @*/
++    //@ on_unwind_ens false;
++    /*@ safety_proof {
++        assert [?q]lifetime_token('a);
++        open_full_borrow(q, 'a, vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self));
++        open vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self)();
++        open vec::into_iter::IntoIter_own::<T, A>(_t, *self);
++        let output = call();
++        close vec::into_iter::IntoIter_own::<T, A>(_t, *self);
++        open_points_to(self);
++        close vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self)();
++        close_full_borrow(vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self));
++        leak full_borrow('a, vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self));
++    } @*/
++    {
+         let mut raw_ary = [const { MaybeUninit::uninit() }; N];
+-
+-        let len = self.len();
++        //@ ch24_array_value_aligned(&raw_ary);
++        //@ let receiver = self;
++        //@ iter_contents_aligned(currentThread, v, id, front, values);
++
++        //@ open vec::into_iter::iter_contents(currentThread, v, id, front, values);
++        //@ let outer = precreate_ref(&self);
++        //@ init_ref_readonly(outer, 1/2);
++        let len_args = (&self,);
++        //@ open raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
++        let len = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(len_args) };
++        //@ close raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
++        //@ end_ref_readonly(outer);
++        //@ let count = length(values);
++        //@ let n = int_of_const(typeid(N));
++        //@ std::ptr::NonNull_Sized_as_ptr(v.ptr);
++        //@ std::ptr::NonNull_Sized_as_ptr(v.buf);
+ 
+         if T::IS_ZST {
+             if len < N {
++                //@ Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++                //@ array_split::<std::mem::MaybeUninit<T>>(&raw_ary as *std::mem::MaybeUninit<T>, len);
++                //@ ch24_move_zst_to_maybeuninit(id.lft, currentThread, front_ptr(v), &raw_ary as *std::mem::MaybeUninit<T>, values);
++                //@ assert array((&raw_ary as *std::mem::MaybeUninit<T>) + len, n - len, ?uninitialized_tail);
++                //@ array_join::<std::mem::MaybeUninit<T>>(&raw_ary as *std::mem::MaybeUninit<T>);
++                //@ assert array(&raw_ary as *std::mem::MaybeUninit<T>, n, ?array_values);
++                //@ ch24_array_to_value::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++                //@ ch24_initialized_to_standard(currentThread, map(std::mem::MaybeUninit::new, values));
++                //@ take_append_l(len, map(std::mem::MaybeUninit::new, values), uninitialized_tail);
++                //@ open vec::into_iter::iter_range(v, front, count);
++                //@ close vec::into_iter::iter_range(v, front, count);
++                //@ drop_length(values);
++                //@ close iter_to_deallocate(currentThread, v, id, front, count);
+                 self.forget_remaining_elements();
+                 // SAFETY: ZSTs can be conjured ex nihilo, only the amount has to be correct
+-                return Err(unsafe { array::IntoIter::new_unchecked(raw_ary, 0..len) });
+-            }
+-
+-            self.end = self.end.wrapping_byte_sub(N);
++                let chunk_err_zst = Err(unsafe { array::IntoIter::new_unchecked(raw_ary, 0..len) });
++                //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(currentThread, chunk_err_zst);
++                return chunk_err_zst;
++            }
++
++            //@ Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++            //@ assert front_ptr(v) + n == front_ptr(v);
++            //@ array_at_lft_split(front_ptr(v), n);
++            //@ foreach_split(values, own(currentThread), n);
++            //@ ch24_move_zst_to_maybeuninit(id.lft, currentThread, front_ptr(v), &raw_ary as *std::mem::MaybeUninit<T>, take(n, values));
++            //@ leak array_at_lft_(id.lft, front_ptr(v), n, _);
++            //@ ch24_array_to_value::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++            //@ ch24_initialized_to_standard(currentThread, map(std::mem::MaybeUninit::new, take(n, values)));
++            //@ open vec::into_iter::iter_range(v, front, count);
++            //@ open_points_to(receiver);
++            self.end = wrapping_byte_sub__VeriFast_wrapper(self.end, N);
++            //@ close_points_to(receiver);
++            //@ assert *receiver |-> ?after_zst;
++            //@ open raw_vec::spare_ranges(id, base_ptr(v), v.cap, front, front + count);
++            //@ close raw_vec::spare_ranges(id, base_ptr(v), v.cap, 0, count - n);
++            //@ close vec::into_iter::iter_range(after_zst, 0, count - n);
++            //@ close vec::into_iter::iter_contents(currentThread, after_zst, id, 0, drop(n, values));
+             // SAFETY: ditto
+-            return Ok(unsafe { raw_ary.transpose().assume_init() });
++            let chunk_ok_zst = Ok(unsafe { raw_ary.transpose().assume_init() });
++            //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(currentThread, chunk_ok_zst);
++            return chunk_ok_zst;
+         }
+ 
+         if len < N {
+             // SAFETY: `len` indicates that this many elements are available and we
+             // just checked that it fits into the array.
+             unsafe {
++                //@ open vec::into_iter::iter_range(v, front, count);
++                //@ open_points_to(receiver);
++                //@ iter_lifetime(currentThread, v.alloc, id, base_ptr(v), v.cap);
++                //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
++                //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
++                //@ open_array_at_lft(front_ptr(v), loan);
++                //@ Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++                //@ array_split::<std::mem::MaybeUninit<T>>(&raw_ary as *std::mem::MaybeUninit<T>, len);
++                //@ assert array((&raw_ary as *std::mem::MaybeUninit<T>) + len, n - len, ?uninitialized_tail);
++                //@ ch24_open_array_maybeuninit(&raw_ary as *std::mem::MaybeUninit<T>, len);
+                 ptr::copy_nonoverlapping(self.ptr.as_ptr(), raw_ary.as_mut_ptr() as *mut T, len);
++                //@ close_array_at_lft(front_ptr(v));
++                //@ lifetime_token_trade_back(loan, id.lft);
++                //@ array_at_lft_to_array_at_lft_(front_ptr(v));
++                //@ ch24_close_array_maybeuninit(&raw_ary as *std::mem::MaybeUninit<T>, len);
++                //@ array_join::<std::mem::MaybeUninit<T>>(&raw_ary as *std::mem::MaybeUninit<T>);
++                //@ ch24_array_to_value::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++                //@ ch24_own_into_maybeuninit(values, currentThread);
++                //@ ch24_initialized_to_standard(currentThread, map(std::mem::MaybeUninit::new, values));
++                //@ take_append_l(len, map(std::mem::MaybeUninit::new, values), uninitialized_tail);
++                //@ close_points_to(receiver);
++                //@ close vec::into_iter::iter_range(v, front, count);
++                //@ drop_length(values);
++                //@ close iter_to_deallocate(currentThread, v, id, front, count);
+                 self.forget_remaining_elements();
+-                return Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
++                let chunk_err_plain = Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
++                //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(currentThread, chunk_err_plain);
++                return chunk_err_plain;
+             }
+         }
+ 
+         // SAFETY: `len` is larger than the array size. Copy a fixed amount here to fully initialize
+         // the array.
+         unsafe {
++            //@ open vec::into_iter::iter_range(v, front, count);
++            //@ open_points_to(receiver);
++            //@ iter_lifetime(currentThread, v.alloc, id, base_ptr(v), v.cap);
++            //@ array_at_lft_split(front_ptr(v), n);
++            //@ foreach_split(values, own(currentThread), n);
++            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
++            //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
++            //@ open_array_at_lft(front_ptr(v), loan);
++            //@ Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++            //@ ch24_open_array_maybeuninit(&raw_ary as *std::mem::MaybeUninit<T>, n);
+             ptr::copy_nonoverlapping(self.ptr.as_ptr(), raw_ary.as_mut_ptr() as *mut T, N);
+-            self.ptr = self.ptr.add(N);
+-            Ok(raw_ary.transpose().assume_init())
+-        }
+-    }
+-
++            //@ close_array_at_lft(front_ptr(v));
++            //@ lifetime_token_trade_back(loan, id.lft);
++            //@ array_at_lft_to_array_at_lft_(front_ptr(v));
++            //@ ch24_close_array_maybeuninit(&raw_ary as *std::mem::MaybeUninit<T>, n);
++            //@ ch24_array_to_value::<std::mem::MaybeUninit<T>, N>(&raw_ary);
++            //@ ch24_own_into_maybeuninit(take(n, values), currentThread);
++            //@ ch24_initialized_to_standard(currentThread, map(std::mem::MaybeUninit::new, take(n, values)));
++            //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
++            //@ mul_mono_l(n, v.cap, std::mem::size_of::<T>());
++            //@ mul_mono_l(0, n, std::mem::size_of::<T>());
++            //@ std::ptr::NonNull_as_ptr_as_usize_nonzero(v.ptr);
++            self.ptr = non_null_add__VeriFast_wrapper(self.ptr, N);
++            //@ close_points_to(receiver);
++            //@ assert *receiver |-> ?after;
++            //@ open raw_vec::spare_ranges(id, base_ptr(v), v.cap, front, front + count);
++            //@ assert array_at_lft_(id.lft, base_ptr(v), front, ?before);
++            //@ vec::join_spare_segments(id.lft, base_ptr(v), front, n, before, map(some, take(n, values)));
++            //@ close raw_vec::spare_ranges(id, base_ptr(v), v.cap, front + n, front + count);
++            //@ close vec::into_iter::iter_range(after, front + n, count - n);
++            //@ close vec::into_iter::iter_contents(currentThread, after, id, front + n, drop(n, values));
++            let chunk_ok_plain = Ok(raw_ary.transpose().assume_init());
++            //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(currentThread, chunk_ok_plain);
++            chunk_ok_plain
++        }
++    }
+ 
+     #[inline]
+     fn fold<B, F>(self, mut accum: B, mut f: F) -> B
+@@ -1963,16 +2221,21 @@
+         //@ close_points_to(iter_addr);
+         //@ assert *iter_addr |-> ?initial;
+         //@ assert initial == self;
++        //@ assert [1/2]points_to_::<T>(?tmp_slot1, _) &*& [1/2]points_to_::<T>(?tmp_slot2, _);
+         if T::IS_ZST {
+             //@ open vec::into_iter::iter_contents(currentThread, self, id, front0, values0);
+             //@ open vec::into_iter::iter_range(self, front0, length(values0));
+             //@ close vec::into_iter::iter_range(self, 0, length(values0));
+             //@ close vec::into_iter::iter_contents(currentThread, self, id, 0, values0);
++            #[cfg_attr(
++                all(kani, not(no_global_oom_handling)),
++                safety::loop_invariant(verify::zst_cursor(iter.buf, iter.ptr))
++            )]
+             loop {
+                 /*@
+                 inv thread_token(currentThread) &*& lifetime_token(func_lft) &*&
+                     *iter_addr |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, ?cur_id, 0, ?values) &*&
+-                    *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback) ;
++                    *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback) &*& [1/2]points_to_::<T>(tmp_slot1, _) &*& [1/2]points_to_::<T>(tmp_slot2, _);
+                 @*/
+                 //@ open vec::into_iter::iter_contents(currentThread, v, cur_id, 0, values);
+                 //@ iter_range_equal(v, 0, length(values));
+@@ -2014,11 +2277,21 @@
+             }
+         } else {
+             // SAFETY: `iter.end` can only be null if `T` is a ZST.
++            #[cfg_attr(
++                all(kani, not(no_global_oom_handling)),
++                safety::loop_invariant(verify::cursor_range(
++                    iter.buf,
++                    iter.ptr,
++                    iter.end,
++                    iter.cap,
++                    on_entry((iter.buf, iter.ptr, iter.end, iter.cap)),
++                ))
++            )]
+             loop {
+                 /*@
+                 inv thread_token(currentThread) &*& lifetime_token(func_lft) &*&
+                     *iter_addr |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, ?cur_id, ?front, ?values) &*&
+-                    *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback) ;
++                    *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback) &*& [1/2]points_to_::<T>(tmp_slot1, _) &*& [1/2]points_to_::<T>(tmp_slot2, _);
+                 @*/
+                 //@ open vec::into_iter::iter_contents(currentThread, v, cur_id, front, values);
+                 //@ iter_range_equal(v, front, length(values));
+@@ -2076,31 +2349,181 @@
+     }
+ 
+     #[inline]
+-    fn try_fold<B, F, R>(&mut self, mut accum: B, mut f: F) -> R
++    fn try_fold<'s, B, F, R>(&'s mut self, mut accum: B, mut f: F) -> R
+     where
+         Self: Sized,
+         F: FnMut(B, Self::Item) -> R,
+         R: core::ops::Try<Output = B>,
++    /*@
++    req thread_token(currentThread) &*& *self |-> ?entry &*&
++        vec::into_iter::iter_contents(currentThread, entry, ?id, ?first, ?before) &*&
++        <B>.own(currentThread, accum) &*& <F>.own(currentThread, f);
++    @*/
++    /*@
++    ens thread_token(currentThread) &*&
++        try_fold_recovery(currentThread, self, entry, id, first, before) &*&
++        <R>.own(currentThread, result);
++    @*/
++    /*@
++    on_unwind_ens thread_token(currentThread) &*&
++        try_fold_recovery(currentThread, self, entry, id, first, before);
++    @*/
++    /*@
++    safety_proof {
++        let content = vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self);
++        assert [?receiver]lifetime_token('s);
++        open_full_borrow(receiver, 's, content);
++        open vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self)();
++        open vec::into_iter::IntoIter_own::<T, A>(_t, *self);
++        call();
++        open try_fold_recovery(_t, self, _, _, _, _);
++        open exists::<usize>(_);
++        close vec::into_iter::IntoIter_own::<T, A>(_t, *self);
++        open_points_to(self);
++        close vec::into_iter::IntoIter_full_borrow_content::<T, A>(_t, self)();
++        close_full_borrow(content);
++        leak full_borrow('s, content);
++    }
++    @*/
+     {
++        //@ let accum_addr = &accum;
++        //@ let callback_addr = &f;
++        //@ open vec::into_iter::iter_contents(currentThread, entry, id, first, before);
++        //@ open vec::into_iter::iter_range(entry, first, length(before));
++        //@ close vec::into_iter::iter_range(entry, first, length(before));
++        //@ close vec::into_iter::iter_contents(currentThread, entry, id, first, before);
++        //@ close exists::<usize>(0);
++        //@ close try_fold_recovery(currentThread, self, entry, id, first, before);
++        //@ assert [1/2]points_to_::<T>(?tmp_slot1, _) &*& [1/2]points_to_::<T>(?tmp_slot2, _);
+         if T::IS_ZST {
+-            while self.ptr.as_ptr() != self.end.cast_mut() {
+-                // SAFETY: we just checked that `self.ptr` is in bounds.
+-                let tmp = unsafe { self.ptr.read() };
+-                // See `next` for why we subtract from `end` here.
+-                self.end = self.end.wrapping_byte_sub(1);
+-                accum = f(accum, tmp)?;
++            #[cfg_attr(
++                all(kani, not(no_global_oom_handling)),
++                safety::loop_invariant(verify::zst_cursor(self.buf, self.ptr))
++            )]
++            loop {
++                /*@
++                inv thread_token(currentThread) &*& lifetime_token(func_lft) &*&
++                    try_fold_recovery(currentThread, self, entry, id, first, before) &*&
++                    *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback) &*&
++                    [1/2]points_to_::<T>(tmp_slot1, _) &*& [1/2]points_to_::<T>(tmp_slot2, _);
++                @*/
++                //@ open try_fold_recovery(currentThread, self, entry, id, first, before);
++                //@ open exists::<usize>(?consumed);
++                //@ assert *self |-> ?v;
++                //@ let values = drop(consumed, before);
++                //@ open vec::into_iter::iter_contents(currentThread, v, id, 0, values);
++                //@ iter_range_equal(v, 0, length(values));
++                //@ open vec::into_iter::iter_range(v, 0, length(values));
++                //@ open_points_to(self);
++                if pointer_ne__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
++                    //@ let p = front_ptr(v);
++                    //@ iter_lifetime(currentThread, v.alloc, id, base_ptr(v), v.cap);
++                    //@ front_slot(currentThread, id.lft, p, values);
++                    //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
++                    //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
++                    //@ open_points_to_at_lft(p, loan);
++                    // SAFETY: we just checked that `self.ptr` is in bounds.
++                    let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
++                    //@ close_points_to_at_lft(p);
++                    //@ lifetime_token_trade_back(loan, id.lft);
++                    //@ leak points_to_at_lft(id.lft, p, head(values));
++                    // See `next` for why we subtract from `end` here.
++                    self.end = wrapping_byte_decrement__VeriFast_wrapper(self.end);
++                    //@ close_points_to(self);
++                    //@ assert *self |-> ?after;
++                    //@ open raw_vec::spare_ranges(id, base_ptr(v), v.cap, 0, length(values));
++                    //@ close raw_vec::spare_ranges(id, base_ptr(v), v.cap, 0, length(values) - 1);
++                    //@ close vec::into_iter::iter_range(after, 0, length(values) - 1);
++                    //@ close vec::into_iter::iter_contents(currentThread, after, id, 0, tail(values));
++                    //@ drop_n_plus_one(consumed, before);
++                    //@ close exists::<usize>(consumed + 1);
++                    //@ close try_fold_recovery(currentThread, self, entry, id, first, before);
++                    accum = unsafe { try_fold_element__VeriFast_wrapper(&mut f, accum, tmp) }?;
++                } else {
++                    //@ close_points_to(self);
++                    //@ close vec::into_iter::iter_range(v, 0, length(values));
++                    //@ close vec::into_iter::iter_contents(currentThread, v, id, 0, values);
++                    //@ close exists::<usize>(consumed);
++                    //@ close try_fold_recovery(currentThread, self, entry, id, first, before);
++                    break;
++                }
+             }
+         } else {
+             // SAFETY: `self.end` can only be null if `T` is a ZST.
+-            while self.ptr != non_null!(self.end, T) {
+-                // SAFETY: we just checked that `self.ptr` is in bounds.
+-                let tmp = unsafe { self.ptr.read() };
+-                // SAFETY: the maximum this can be is `self.end`.
+-                // Increment `self.ptr` first to avoid double dropping in the event of a panic.
+-                self.ptr = unsafe { self.ptr.add(1) };
+-                accum = f(accum, tmp)?;
+-            }
+-        }
++            #[cfg_attr(
++                all(kani, not(no_global_oom_handling)),
++                safety::loop_invariant(verify::cursor_range(
++                    self.buf,
++                    self.ptr,
++                    self.end,
++                    self.cap,
++                    on_entry((self.buf, self.ptr, self.end, self.cap)),
++                ))
++            )]
++            loop {
++                /*@
++                inv thread_token(currentThread) &*& lifetime_token(func_lft) &*&
++                    try_fold_recovery(currentThread, self, entry, id, first, before) &*&
++                    *accum_addr |-> ?acc &*& <B>.own(currentThread, acc) &*& *callback_addr |-> ?callback &*& <F>.own(currentThread, callback) &*&
++                    [1/2]points_to_::<T>(tmp_slot1, _) &*& [1/2]points_to_::<T>(tmp_slot2, _);
++                @*/
++                //@ open try_fold_recovery(currentThread, self, entry, id, first, before);
++                //@ open exists::<usize>(?consumed);
++                //@ assert *self |-> ?v;
++                //@ let values = drop(consumed, before);
++                //@ let front = first + consumed;
++                //@ open vec::into_iter::iter_contents(currentThread, v, id, front, values);
++                //@ iter_range_equal(v, front, length(values));
++                //@ open vec::into_iter::iter_range(v, front, length(values));
++                //@ let guard_end_steps = front + length(values);
++                //@ let guard_elem_size = std::mem::size_of::<T>();
++                //@ iter_element_layout::<T>();
++                //@ assert 0 < guard_elem_size;
++                //@ mul_mono_l(0, guard_end_steps, guard_elem_size);
++                //@ let guard_base = base_ptr(v);
++                //@ assert 0 < guard_base as usize;
++                //@ assert v.end as usize == guard_base as usize + guard_end_steps * guard_elem_size;
++                //@ assert (v.end as pointer).metadata == pointer_metadata_none;
++                //@ assert v.end as usize != 0;
++                //@ open_points_to(self);
++                if pointer_ne__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
++                    //@ let p = front_ptr(v);
++                    //@ let base = base_ptr(v);
++                    //@ iter_lifetime(currentThread, v.alloc, id, base, v.cap);
++                    //@ front_slot(currentThread, id.lft, p, values);
++                    //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), id.lft);
++                    //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
++                    //@ open_points_to_at_lft(p, loan);
++                    // SAFETY: we just checked that `self.ptr` is in bounds.
++                    let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
++                    //@ close_points_to_at_lft(p);
++                    //@ lifetime_token_trade_back(loan, id.lft);
++                    // SAFETY: the maximum this can be is `self.end`.
++                    // Increment `self.ptr` first to avoid double dropping in the event of a panic.
++                    //@ iter_element_layout::<T>();
++                    self.ptr = unsafe { non_null_increment__VeriFast_wrapper(self.ptr) };
++                    //@ close_points_to(self);
++                    //@ assert *self |-> ?after;
++                    //@ open raw_vec::spare_ranges(id, base, v.cap, front, front + length(values));
++                    //@ extend_prefix(id, base, front, head(values));
++                    //@ close raw_vec::spare_ranges(id, base, v.cap, front + 1, front + length(values));
++                    //@ close vec::into_iter::iter_range(after, front + 1, length(values) - 1);
++                    //@ close vec::into_iter::iter_contents(currentThread, after, id, front + 1, tail(values));
++                    //@ drop_n_plus_one(consumed, before);
++                    //@ close exists::<usize>(consumed + 1);
++                    //@ close try_fold_recovery(currentThread, self, entry, id, first, before);
++                    accum = unsafe { try_fold_element__VeriFast_wrapper(&mut f, accum, tmp) }?;
++                } else {
++                    //@ close_points_to(self);
++                    //@ close vec::into_iter::iter_range(v, front, length(values));
++                    //@ close vec::into_iter::iter_contents(currentThread, v, id, front, values);
++                    //@ close exists::<usize>(consumed);
++                    //@ close try_fold_recovery(currentThread, self, entry, id, first, before);
++                    break;
++                }
++            }
++        }
++        // &mut self retains the allocation, including after residual conversion.
+         R::from_output(accum)
+     }
+ 
+@@ -2172,10 +2595,14 @@
+     /*@
+     safety_proof {
+         open vec::into_iter::IntoIter_own::<T, A>(_t, *self);
+-        let r = call();
++        let outcome = call();
++        match outcome {
++            returning(r) => {
+                 close vec::into_iter::IntoIter_own::<T, A>(_t, *self);
+                 close std::option::Option_own::<T>(_t, r);
+-            
++            }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -2285,7 +2712,7 @@
+     }
+ 
+     #[inline]
+-    fn advance_back_by<'a>(self: &'a mut Self, n: usize) -> Result<(), NonZero<usize>>
++    fn advance_back_by<'a>(mut self: &'a mut Self, n: usize) -> Result<(), NonZero<usize>>
+     /*@
+     req thread_token(currentThread) &*& *self |-> ?v &*& vec::into_iter::iter_contents(currentThread, v, ?id, ?front, ?values);
+     @*/
+@@ -2324,10 +2751,13 @@
+     {
+         //@ iter_contents_aligned(currentThread, v, id, front, values);
+         //@ open vec::into_iter::iter_contents(currentThread, v, id, front, values);
++        //@ let outer = precreate_ref(&self);
++        //@ init_ref_readonly(outer, 1/2);
+         let args = (&self,);
+         //@ open raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
+         let step_size = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(args) }.min(n);
+         //@ close raw_vec::backing_allocation(currentThread, v.alloc, id, base_ptr(v), v.cap);
++        //@ end_ref_readonly(outer);
+         //@ let count = length(values);
+         //@ open vec::into_iter::iter_range(v, front, count);
+         //@ let kept = count - step_size;
+@@ -2375,7 +2805,26 @@
+         //@ close <[T]>.own(currentThread, slice_of_elems(dropped));
+         // SAFETY: same as for advance_by()
+         unsafe {
+-            ptr::drop_in_place(to_drop);
++            ptr::drop_in_place(to_drop)/*@~unwind {
++         close_points_to_at_lft_(to_drop);
++         lifetime_token_trade_back(loan, id.lft);
++         open_points_to_slice_at_lft_(to_drop);
++         {
++        let back = front + count;
++        open raw_vec::spare_ranges(id, base, v.cap, front, back);
++        if std::mem::size_of::<T>() == 0 {
++            leak array_at_lft_(id.lft, to_drop as *T, step_size, _);
++        } else {
++            assert array_at_lft_(id.lft, to_drop as *T, step_size, ?released);
++            assert array_at_lft_(id.lft, base + back, v.cap - back, ?suffix);
++            vec::join_spare_segments(id.lft, to_drop as *T, step_size, v.cap - back, released, suffix);
++        }
++        close raw_vec::spare_ranges(id, base, v.cap, front, back - step_size);
++        close vec::into_iter::iter_range(*self, front, kept);
++        close vec::into_iter::iter_contents(currentThread, *self, id, front, take(kept, values));
++        close exists(step_size);
++        } 
++            } @*/;
+         }
+         //@ close_points_to_at_lft_(to_drop);
+         //@ lifetime_token_trade_back(loan, id.lft);
+@@ -2509,7 +2958,12 @@
+         //@ open drop_guard_slot::<T, A>(p, v)();
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            (*self.0).dealloc_only();
++            (*self.0).dealloc_only()/*@~unwind {
++                close drop_guard_slot::<T, A>(p, v)();
++                close_full_borrow(drop_guard_slot(p, v));
++                lifetime_token_trade_back(loan, 'a);
++                leak full_borrow('a, drop_guard_slot(p, v));
++            } @*/;
+         }
+         //@ close drop_guard_slot::<T, A>(p, v)();
+         //@ close_full_borrow(drop_guard_slot(p, v));
+@@ -2547,7 +3001,15 @@
+         //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
+         //@ open_points_to_at_lft(remaining, loan);
+         //@ close <[T]>.own(currentThread, slice_of_elems(values));
+-        ptr::drop_in_place(remaining);
++        ptr::drop_in_place(remaining)/*@~unwind {
++            close_points_to_at_lft_(remaining);
++            lifetime_token_trade_back(loan, id.lft);
++            open_points_to_slice_at_lft_(remaining);
++            close iter_to_deallocate(currentThread, v, id, front, length(values));
++            close drop_guard_slot::<T, A>(this, v)();
++            borrow('a, drop_guard_slot(this, v));
++            close vec::into_iter::IntoIterDropGuard_own::<'a, T, A>(currentThread, guard);
++        } @*/;
+         //@ close_points_to_at_lft_(remaining);
+         //@ lifetime_token_trade_back(loan, id.lft);
+         //@ open_points_to_slice_at_lft_(remaining);
+@@ -2568,11 +3030,44 @@
+ #[stable(feature = "rust1", since = "1.0.0")]
+ unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
+     fn drop(&mut self)
+-        
+-    
+-    
+-    // STOCK-EXCLUDED: spec removed (stock 26.10 generated Drop post demands <A>.own for ManuallyDrop<A> field); full proof kept in strict candidate
+-
++    //@ req thread_token(?t) &*& t == currentThread &*& vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, self)();
++    /*@
++    ens thread_token(t) &*& exists::<lifetime_t>(?finished) &*& exists::<IntoIter<T, A>>(?entry) &*&
++        lifetime_token(finished) &*& borrow_end_token(finished, drop_guard_slot(self, entry));
++    @*/
++    /*@
++    on_unwind_ens thread_token(t) &*& exists::<lifetime_t>(?finished) &*& exists::<IntoIter<T, A>>(?entry) &*&
++        lifetime_token(finished) &*& borrow_end_token(finished, drop_guard_slot(self, entry));
++    @*/
++    /*@
++    safety_proof {
++        let outcome = call();
++        match outcome {
++            returning(result) => {
++                open exists::<lifetime_t>(?finished);
++                open exists::<IntoIter<T, A>>(?entry);
++                end_lifetime(finished);
++                borrow_end(finished, drop_guard_slot(self, entry));
++                open drop_guard_slot::<T, A>(self, entry)();
++                open_points_to(self);
++                std::ptr::close_NonNull_own::<T>(_t, entry.buf);
++                close usize_own(_t, entry.cap);
++                std::ptr::close_NonNull_own::<T>(_t, entry.ptr);
++            }
++            unwinding => {
++                open exists::<lifetime_t>(?finished);
++                open exists::<IntoIter<T, A>>(?entry);
++                end_lifetime(finished);
++                borrow_end(finished, drop_guard_slot(self, entry));
++                open drop_guard_slot::<T, A>(self, entry)();
++                open_points_to(self);
++                std::ptr::close_NonNull_own::<T>(_t, entry.buf);
++                close usize_own(_t, entry.cap);
++                std::ptr::close_NonNull_own::<T>(_t, entry.ptr);
++            }
++        }
++    }
++    @*/
+     {
+         //@ open vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, self)();
+         //@ assert *self |-> ?v;
+@@ -2617,3 +3112,1586 @@
+     }
+ }
+ 
++#[cfg(kani)]
++pub(super) mod verify {
++    use core::cell::Cell;
++    use core::clone::TrivialClone;
++    use core::intrinsics::{arith_offset, transmute_unchecked, wrapping_sub};
++    use core::mem::{align_of, size_of};
++    use core::ops::ControlFlow;
++
++    use super::*;
++    use crate::alloc::{AllocError, Layout};
++    use crate::vec::Vec;
++
++    // Non-ZST symbolic allocation cap for CBMC's pointer model: CI runs Kani
++    // with `--cbmc-args --object-bits 12`, leaving 52 offset bits (signed
++    // offsets `< 2^51`). Capping non-ZST spans at `2^48` bytes matches 48-bit
++    // x86-64 virtual addressing and leaves headroom for `2 * cap` growth and
++    // alignment without pointer overflow, while keeping lengths symbolic.
++    // ZST lengths are unconstrained up to `usize::MAX`.
++    pub(in crate::vec) const MODEL_BYTES: usize = 1 << 48;
++
++    #[inline(always)]
++    pub(super) fn zst_cursor<T>(buf: NonNull<T>, ptr: NonNull<T>) -> bool {
++        // SAFETY: NonNull<T> and a thin raw pointer have the same representation.
++        let (buf, ptr): (*mut T, *mut T) =
++            unsafe { (transmute_unchecked(buf), transmute_unchecked(ptr)) };
++        let addr: usize = unsafe { transmute_unchecked(ptr) };
++        ptr == buf && addr & const { align_of::<T>() - 1 } == 0
++    }
++
++    #[inline(always)]
++    pub(super) fn cursor_range<T>(
++        buf: NonNull<T>,
++        ptr: NonNull<T>,
++        end: *const T,
++        cap: usize,
++        (start_buf, start_ptr, start_end, start_cap): (NonNull<T>, NonNull<T>, *const T, usize),
++    ) -> bool {
++        // SAFETY: T is sized, so all three pointer representations are one word.
++        let (buf, ptr): (*const T, *const T) =
++            unsafe { (transmute_unchecked(buf), transmute_unchecked(ptr)) };
++        let (base, front, back): (usize, usize, usize) = unsafe {
++            (transmute_unchecked(buf), transmute_unchecked(ptr), transmute_unchecked(end))
++        };
++        let (start_buf, first): (*const T, usize) =
++            unsafe { (transmute_unchecked(start_buf), transmute_unchecked(start_ptr)) };
++        let size = const { size_of::<T>() };
++        let front_bytes = wrapping_sub(front, base);
++        let back_bytes = wrapping_sub(back, base);
++        buf == start_buf
++            && end == start_end
++            && cap == start_cap
++            && base != 0
++            && base & const { align_of::<T>() - 1 } == 0
++            && front >= base
++            && front >= first
++            && back >= front
++            && cap <= const { if T::IS_ZST { 0 } else { (MODEL_BYTES - 1) / size_of::<T>() } }
++            && back_bytes <= cap * size
++            && stride::<T>(front_bytes)
++            && stride::<T>(back_bytes)
++            && ptr == unsafe { arith_offset(buf as *const u8, front_bytes as isize) } as *const T
++            && end == unsafe { arith_offset(buf as *const u8, back_bytes as isize) } as *const T
++    }
++
++    #[inline(always)]
++    fn stride<T>(bytes: usize) -> bool {
++        if const { size_of::<T>().is_power_of_two() } {
++            bytes & const { size_of::<T>().saturating_sub(1) } == 0
++        } else if const { size_of::<T>() == 3 } {
++            // This arm covers [u8; 3]. Since 2^16 = 1 (mod 3), fold the
++            // offset down to a short remainder instead of dividing a full word.
++            let sum = (bytes & 0xffff)
++                + ((bytes >> 16) & 0xffff)
++                + ((bytes >> 32) & 0xffff)
++                + (bytes >> 48);
++            (sum as u32) % 3 == 0
++        } else {
++            bytes % const { if T::IS_ZST { 1 } else { size_of::<T>() } } == 0
++        }
++    }
++
++    // All implementations are inhabited, have no element destructor, and admit
++    // a byte-filled background. The marker write preserves validity everywhere.
++    pub(in crate::vec) unsafe trait Elem: Sized {
++        const FILL: u8 = 0;
++
++        unsafe fn write_marker(dst: *mut Self, marker: u8);
++        fn marker(&self) -> u8;
++    }
++
++    macro_rules! element {
++        ($ty:ty, $fill:literal, $make:expr, $read:expr) => {
++            // SAFETY: The repeated fill byte denotes a value of this type.
++            unsafe impl Elem for $ty {
++                const FILL: u8 = $fill;
++
++                unsafe fn write_marker(dst: *mut Self, marker: u8) {
++                    // SAFETY: The caller supplies a writable slot and a valid marker byte.
++                    unsafe { dst.write(($make)(marker)) };
++                }
++
++                fn marker(&self) -> u8 {
++                    ($read)(self)
++                }
++            }
++        };
++    }
++
++    pub(in crate::vec) type NonPow2 = [u8; 3];
++
++    #[repr(C)]
++    #[derive(Clone, Copy)]
++    pub(in crate::vec) struct PaddedNiche(char, u8);
++
++    #[repr(C, align(16))]
++    #[derive(Clone, Copy)]
++    pub(in crate::vec) struct LargeElem<const WORDS: usize = 127> {
++        marker: u8,
++        tail: MaybeUninit<[u128; WORDS]>,
++    }
++
++    #[repr(align(64))]
++    #[derive(Clone, Copy)]
++    pub(in crate::vec) struct AlignedZst;
++
++    #[derive(Clone)]
++    pub(in crate::vec) struct TrivialCloneElem(u8);
++
++    // SAFETY: The derived Clone just copies the byte.
++    unsafe impl TrivialClone for TrivialCloneElem {}
++
++    element!(u8, 0, |x| x, |x: &u8| *x);
++    element!(usize, 0, |x: u8| x as usize, |x: &usize| *x as u8);
++    element!(NonPow2, 0, |x| [x, 0, 0], |x: &NonPow2| {
++        assert!(x[1] == 0 && x[2] == 0);
++        x[0]
++    });
++    element!(NonZero<u8>, 1, |x| NonZero::new(x).unwrap(), |x: &NonZero<u8>| x.get());
++    element!(PaddedNiche, 0, |x| PaddedNiche('\u{10ffff}', x), |x: &PaddedNiche| {
++        assert!(x.0 == if x.1 == 0 { '\0' } else { '\u{10ffff}' });
++        x.1
++    });
++    element!(TrivialCloneElem, 1, TrivialCloneElem, |x: &TrivialCloneElem| x.0);
++    element!((), 0, |_| (), |_: &()| 0);
++    element!(AlignedZst, 0, |_| AlignedZst, |_: &AlignedZst| 0);
++
++    // SAFETY: A zero marker and uninitialized-capable tail are both valid.
++    unsafe impl<const WORDS: usize> Elem for LargeElem<WORDS> {
++        unsafe fn write_marker(dst: *mut Self, marker: u8) {
++            // SAFETY: Only the marker field of the writable slot is updated.
++            unsafe { (&raw mut (*dst).marker).write(marker) };
++        }
++
++        fn marker(&self) -> u8 {
++            self.marker
++        }
++    }
++
++    fn model_count<T>() -> usize {
++        let mask = const {
++            if T::IS_ZST {
++                usize::MAX
++            } else {
++                let values = 1 + (MODEL_BYTES - 1) / size_of::<T>();
++                values.next_power_of_two() - 1
++            }
++        };
++        // Remove only high bits that are already zero for every model input.
++        kani::any::<usize>() & mask
++    }
++
++    #[derive(Clone, Copy)]
++    pub(in crate::vec) struct Window {
++        pub(in crate::vec) cap: usize,
++        pub(in crate::vec) old_len: usize,
++        pub(in crate::vec) front: usize,
++        len: usize,
++        span: usize,
++    }
++
++    impl Window {
++        pub(in crate::vec) fn arbitrary<T>() -> Self {
++            let cap = if T::IS_ZST { usize::MAX } else { model_count::<T>() };
++            let old_len = model_count::<T>();
++            let front = model_count::<T>();
++            if !T::IS_ZST {
++                kani::assume(cap <= (MODEL_BYTES - 1) / size_of::<T>());
++            }
++            kani::assume(old_len <= cap);
++            kani::assume(front <= old_len);
++
++            let len = model_count::<T>();
++            kani::assume(len <= old_len.wrapping_sub(front));
++            let span = if T::IS_ZST { len } else { len.wrapping_mul(size_of::<T>()) };
++            if const { size_of::<T>() == 3 } {
++                // span = 3 * len < MODEL_BYTES. The exact signed quotient
++                // and zero remainder follow for every possible input.
++                kani::assume((span as isize) % 3 == 0 && (span as isize) / 3 == len as isize);
++            }
++            Self { cap, old_len, front, len, span }
++        }
++
++        pub(in crate::vec) fn back(self) -> usize {
++            self.front.wrapping_add(self.len)
++        }
++
++        pub(in crate::vec) fn len(self) -> usize {
++            self.len
++        }
++
++        pub(in crate::vec) fn small_witness<T>(self) -> bool {
++            // Guard the cover call, including Kani's implicit reachability check.
++            T::IS_ZST || self.cap <= 16
++        }
++    }
++
++    #[derive(Clone, Copy)]
++    pub(in crate::vec) struct Marker {
++        pub(in crate::vec) index: usize,
++        pub(in crate::vec) value: u8,
++    }
++
++    impl Marker {
++        pub(in crate::vec) fn arbitrary<T: Elem>(len: usize) -> Self {
++            if T::IS_ZST || len == 0 {
++                return Self { index: 0, value: T::FILL };
++            }
++            let index = model_count::<T>();
++            let value = kani::any();
++            kani::assume(index < len && value != T::FILL);
++            kani::assume(T::FILL != 1 || value != 0);
++            Self { index, value }
++        }
++
++        pub(in crate::vec) fn expected<T: Elem>(self, index: usize) -> u8 {
++            if index == self.index { self.value } else { T::FILL }
++        }
++    }
++
++    fn buffer<T, A: Allocator>(cap: usize, alloc: &A, fill: u8) -> NonNull<T> {
++        if T::IS_ZST || cap == 0 {
++            return NonNull::dangling();
++        }
++
++        let layout = Layout::array::<T>(cap).unwrap();
++        if fill == 0 {
++            alloc.allocate_zeroed(layout).unwrap().cast()
++        } else {
++            let block = alloc.allocate(layout).unwrap();
++            // SAFETY: The allocation contains at least layout.size() writable bytes.
++            unsafe { block.cast::<u8>().as_ptr().write_bytes(fill, layout.size()) };
++            block.cast()
++        }
++    }
++
++    // Model Vec::into_iter followed by consuming front and back elements.
++    // The byte-filled storage makes every element of the original Vec valid.
++    pub(in crate::vec) fn marked<T: Elem, A: Allocator>(
++        window: Window,
++        marker: Marker,
++        alloc: A,
++    ) -> IntoIter<T, A> {
++        let buf = buffer::<T, _>(window.cap, &alloc, T::FILL);
++        if !T::IS_ZST && window.len() != 0 {
++            // SAFETY: The symbolic marker is in the initialized window.
++            unsafe {
++                T::write_marker(buf.as_ptr().add(window.front).add(marker.index), marker.value)
++            };
++        }
++        // SAFETY: The allocated layout matches cap, all elements through old_len
++        // are initialized and the skipped elements have no destructor.
++        unsafe { from_allocation(buf, alloc, window) }
++    }
++
++    pub(in crate::vec) fn marked_vec<T: Elem, A: Allocator>(
++        cap: usize,
++        len: usize,
++        marker: Marker,
++        alloc: A,
++    ) -> Vec<T, A> {
++        let buf = buffer::<T, _>(cap, &alloc, T::FILL);
++        if !T::IS_ZST && len != 0 {
++            // SAFETY: The marker index is within the initialized prefix.
++            unsafe { T::write_marker(buf.as_ptr().add(marker.index), marker.value) };
++        }
++        // SAFETY: The allocated layout matches cap and len elements are valid.
++        unsafe { Vec::from_parts_in(buf, len, cap, alloc) }
++    }
++
++    unsafe fn from_allocation<T, A: Allocator>(
++        buf: NonNull<T>,
++        alloc: A,
++        window: Window,
++    ) -> IntoIter<T, A> {
++        // SAFETY: The caller supplies a valid allocation and initialized elements.
++        let v = unsafe { Vec::from_parts_in(buf, window.old_len, window.cap, alloc) };
++        let mut iter = v.into_iter();
++        if T::IS_ZST {
++            // The ZST end stores an address, with no alignment or provenance
++            // requirement. Encode the logical length in its full address word.
++            let addr: usize = unsafe { transmute_unchecked(iter.ptr) };
++            iter.end = unsafe { transmute_unchecked(addr.wrapping_add(window.span)) };
++        } else {
++            // SAFETY: Both cursors are within the original allocation or one past it.
++            unsafe {
++                iter.ptr = buf.add(window.front);
++                iter.end = iter.ptr.as_ptr().wrapping_byte_add(window.span);
++            }
++        }
++        iter
++    }
++
++    pub(in crate::vec) fn model<T: Elem, A: Allocator>(
++        alloc: A,
++    ) -> (IntoIter<T, A>, Window, Marker) {
++        let window = Window::arbitrary::<T>();
++        let marker = Marker::arbitrary::<T>(window.len());
++        (marked(window, marker, alloc), window, marker)
++    }
++
++    pub(in crate::vec) struct OverAlloc;
++
++    impl OverAlloc {
++        fn rounded(layout: Layout) -> Result<Layout, AllocError> {
++            // A minimum allocation gives real excess capacity while keeping
++            // larger requests entirely symbolic.
++            if layout.size() == 0 || layout.size() >= 8 {
++                Ok(layout)
++            } else {
++                Layout::from_size_align(8, layout.align()).map_err(|_| AllocError)
++            }
++        }
++    }
++
++    // SAFETY: The returned block satisfies the requested alignment and size.
++    // Every fitting size maps to the same backing layout.
++    unsafe impl Allocator for OverAlloc {
++        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
++            Global.allocate(Self::rounded(layout)?)
++        }
++
++        fn allocate_zeroed(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
++            Global.allocate_zeroed(Self::rounded(layout)?)
++        }
++
++        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
++            // SAFETY: The fitting layout rounds to the exact one used with Global.
++            unsafe { Global.deallocate(ptr, Self::rounded(layout).unwrap()) };
++        }
++
++        unsafe fn grow(
++            &self,
++            ptr: NonNull<u8>,
++            old_layout: Layout,
++            new_layout: Layout,
++        ) -> Result<NonNull<[u8]>, AllocError> {
++            let old_rounded = Self::rounded(old_layout)?;
++            let new_rounded = Self::rounded(new_layout)?;
++            if old_rounded == new_rounded {
++                return Ok(NonNull::slice_from_raw_parts(ptr, new_rounded.size()));
++            }
++            // SAFETY: `ptr` was allocated with `old_rounded` and `new_rounded.size() >= old_rounded.size()`.
++            unsafe { Global.grow(ptr, old_rounded, new_rounded) }
++        }
++    }
++
++    #[derive(Default)]
++    pub(in crate::vec) struct AllocState {
++        live: Cell<Option<(NonNull<u8>, Layout)>>,
++        frees: Cell<usize>,
++        drops: Cell<usize>,
++    }
++
++    impl AllocState {
++        pub(in crate::vec) fn allocator(&self) -> DropAlloc<'_> {
++            DropAlloc(self)
++        }
++
++        pub(in crate::vec) fn check(&self, allocated: bool) {
++            assert!(self.live.get().is_none());
++            assert!(self.frees.get() == usize::from(allocated));
++            assert!(self.drops.get() == 1);
++        }
++    }
++
++    pub(in crate::vec) struct DropAlloc<'a>(&'a AllocState);
++
++    impl DropAlloc<'_> {
++        fn allocate_in(&self, layout: Layout, zeroed: bool) -> Result<NonNull<[u8]>, AllocError> {
++            if self.0.live.get().is_some() {
++                return Err(AllocError);
++            }
++            let block =
++                if zeroed { Global.allocate_zeroed(layout)? } else { Global.allocate(layout)? };
++            self.0.live.set(Some((block.cast(), layout)));
++            Ok(block)
++        }
++
++        fn check_layout(&self, ptr: NonNull<u8>, layout: Layout) {
++            assert!(self.0.live.get() == Some((ptr, layout)));
++        }
++    }
++
++    // SAFETY: Global supplies the storage. The fixture tracks one live block and
++    // verifies the exact pointer and layout before forwarding a release.
++    unsafe impl Allocator for DropAlloc<'_> {
++        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
++            self.allocate_in(layout, false)
++        }
++
++        fn allocate_zeroed(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
++            self.allocate_in(layout, true)
++        }
++
++        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
++            self.check_layout(ptr, layout);
++            // SAFETY: This is the live block with the checked Global layout.
++            unsafe { Global.deallocate(ptr, layout) };
++            self.0.live.set(None);
++            self.0.frees.set(self.0.frees.get().wrapping_add(1));
++        }
++
++        unsafe fn grow(
++            &self,
++            ptr: NonNull<u8>,
++            old: Layout,
++            new: Layout,
++        ) -> Result<NonNull<[u8]>, AllocError> {
++            self.check_layout(ptr, old);
++            // SAFETY: This is the live Global allocation and the caller supplies a grow layout.
++            let block = unsafe { Global.grow(ptr, old, new)? };
++            self.0.live.set(Some((block.cast(), new)));
++            Ok(block)
++        }
++    }
++
++    impl Drop for DropAlloc<'_> {
++        fn drop(&mut self) {
++            self.0.drops.set(self.0.drops.get().wrapping_add(1));
++        }
++    }
++
++    fn get_unchecked<T: Elem + Copy, A: Allocator>(alloc: A) {
++        let (mut iter, window, marker) = model::<T, _>(alloc);
++        let start = (iter.ptr, iter.end);
++        let i: usize = kani::any();
++        // SAFETY: The contract is responsible for restricting this unconstrained index.
++        let element = unsafe { iter.__iterator_get_unchecked(i) };
++        assert!((iter.ptr, iter.end) == start);
++        assert!(i < window.len());
++        if i == marker.index {
++            assert!(element.marker() == marker.value);
++        }
++        if window.small_witness::<T>() {
++            kani::cover(i == marker.index, "reads the marker");
++            kani::cover(
++                window.back() == window.cap && window.len() != 0 && i == window.len() - 1,
++                "reads the last slot at full capacity",
++            );
++        }
++        iter.forget_remaining_elements_and_dealloc();
++    }
++
++    #[kani::proof_for_contract(<IntoIter<[u8; 3]> as core::iter::Iterator>::__iterator_get_unchecked)]
++    #[kani::solver(kissat)]
++    fn check_get_unchecked_nonpow2() {
++        let window = Window::arbitrary::<NonPow2>();
++        let i: usize = kani::any();
++        let value: u8 = kani::any();
++        kani::assume(value != 0);
++        // Use the first slot for out-of-range indices, so the target sees
++        // the full symbolic index. With a full allocation, admitting i == len
++        // would read one past the end.
++        let marker = Marker { index: if i < window.len() { i } else { 0 }, value };
++        let mut iter = marked::<NonPow2, _>(window, marker, Global);
++        let start = (iter.ptr, iter.end);
++        // SAFETY: The checked contract supplies the bound on i.
++        let item = unsafe { iter.__iterator_get_unchecked(i) };
++        assert!(i < window.len());
++        assert!((iter.ptr, iter.end) == start);
++        assert!(item == [value, 0, 0]);
++        if window.small_witness::<NonPow2>() {
++            kani::cover(i == marker.index, "reads the marker");
++            kani::cover(
++                window.back() == window.cap && i + 1 == window.len(),
++                "reads the last slot at full capacity",
++            );
++        }
++        iter.forget_remaining_elements_and_dealloc();
++    }
++
++    macro_rules! t7 {
++        ($name:ident, $ty:ty, $alloc:ty, $value:expr) => {
++            #[kani::proof_for_contract(<IntoIter<$ty, $alloc> as core::iter::Iterator>::__iterator_get_unchecked)]
++            fn $name() {
++                get_unchecked::<$ty, _>($value);
++            }
++        };
++    }
++
++    t7!(check_get_unchecked_u8, u8, Global, Global);
++    t7!(check_get_unchecked_padded, PaddedNiche, Global, Global);
++    t7!(check_get_unchecked_large, LargeElem, Global, Global);
++    t7!(check_get_unchecked_overalloc, u8, OverAlloc, OverAlloc);
++
++    macro_rules! t7_zst {
++        ($name:ident, $ty:ty) => {
++            #[kani::proof_for_contract(<IntoIter<$ty> as core::iter::Iterator>::__iterator_get_unchecked)]
++            fn $name() {
++                let (mut iter, window, _) = model::<$ty, _>(Global);
++                let i: usize = kani::any();
++                // SAFETY: Bounds are supplied by the checked contract.
++                let _ = unsafe { iter.__iterator_get_unchecked(i) };
++                assert!(i < window.len());
++                assert!(iter.len() == window.len());
++                kani::cover(window.len() == usize::MAX && i == usize::MAX - 1, "reads the last ZST at maximum length");
++                drop(iter);
++            }
++        };
++    }
++
++    t7_zst!(check_get_unchecked_unit, ());
++    t7_zst!(check_get_unchecked_aligned_zst, AlignedZst);
++
++    #[kani::proof]
++    fn check_get_unchecked_caller() {
++        let (mut iter, window, marker) = model::<u8, _>(Global);
++        let i: usize = kani::any();
++        if i < iter.len() {
++            // SAFETY: The index has just been checked against this iterator.
++            let element = unsafe { iter.__iterator_get_unchecked(i) };
++            assert!(element == marker.expected::<u8>(i));
++            if window.small_witness::<u8>() {
++                kani::cover(i == marker.index, "caller reaches the marker");
++            }
++        }
++        drop(iter);
++    }
++
++    macro_rules! prove {
++        ($check:ident; $($name:ident: $ty:ty),+ $(,)?) => {$(
++            #[kani::proof]
++            fn $name() {
++                $check::<$ty, _>(Global);
++            }
++        )+};
++    }
++
++    fn views<T: Elem, A: Allocator>(alloc: A) {
++        let (mut iter, window, marker) = model::<T, _>(alloc);
++        let len = window.len();
++        let data = iter.ptr.as_ptr();
++        assert!(iter.size_hint() == (len, Some(len)));
++
++        let view = iter.as_slice();
++        assert!(view.as_ptr() == data && view.len() == len);
++        if len > 0 {
++            assert!(view[marker.index].marker() == marker.value);
++        }
++
++        let view = iter.as_mut_slice();
++        assert!(view.as_mut_ptr() == data && view.len() == len);
++        if len > 0 {
++            let slot = &mut view[marker.index];
++            assert!(slot.marker() == marker.value);
++            if !T::IS_ZST {
++                // SAFETY: A mutable reference provides an aligned, writable slot.
++                unsafe { T::write_marker(slot, u8::MAX) };
++                assert!(iter.as_slice()[marker.index].marker() == u8::MAX);
++            }
++        }
++        if window.small_witness::<T>() {
++            kani::cover(len == 0, "views of an empty iterator");
++            kani::cover(
++                window.front > 0 && window.back() < window.old_len && len > 0,
++                "views after consuming from both ends",
++            );
++        }
++        iter.forget_remaining_elements_and_dealloc();
++    }
++
++    prove!(views;
++        check_slice_views_u8: u8, check_slice_views_usize: usize, check_slice_views_nonpow2: NonPow2,
++        check_slice_views_nonzero: NonZero<u8>, check_slice_views_padded: PaddedNiche, check_slice_views_large: LargeElem,
++        check_slice_views_unit: (), check_slice_views_aligned_zst: AlignedZst, check_slice_views_trivial_clone: TrivialCloneElem,
++    );
++
++    fn assert_cursors<T, A: Allocator>(
++        iter: &IntoIter<T, A>,
++        ptr: NonNull<T>,
++        end: *const T,
++        front: usize,
++        back: usize,
++    ) {
++        if T::IS_ZST {
++            assert!(iter.ptr == ptr);
++            assert!(iter.end == end.wrapping_byte_sub(front + back));
++        } else {
++            assert!(iter.ptr.as_ptr() == ptr.as_ptr().wrapping_add(front));
++            assert!(iter.end == end.wrapping_sub(back));
++        }
++    }
++
++    fn assert_remaining<T, A: Allocator>(
++        iter: &IntoIter<T, A>,
++        start: NonNull<T>,
++        end: *const T,
++        len: usize,
++        taken: usize,
++    ) {
++        if T::IS_ZST {
++            // The cursor check uses the backend's pointer operation. Verify the
++            // Rust address arithmetic separately: CBMC reserves object ID bits
++            // and cannot faithfully represent all wrapping address updates.
++            let end_after = end.addr().wrapping_sub(taken);
++            assert!(end_after.wrapping_sub(start.as_ptr().addr()) == len - taken);
++        } else if size_of::<T>() != 3 {
++            assert!(iter.len() == len - taken);
++        }
++        // For stride three, the cursor check establishes the same result
++        // without another division of the post-call byte span.
++    }
++
++    fn step<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (mut iter, window, marker) = model::<T, _>(alloc);
++        let (ptr, end) = (iter.ptr, iter.end);
++        let len = window.len();
++        let back = kani::any();
++        let item = if back { iter.next_back() } else { iter.next() };
++
++        if let Some(item) = item {
++            assert!(len > 0);
++            let i = if back { len - 1 } else { 0 };
++            assert!(item.marker() == marker.expected::<T>(i));
++            assert_cursors(&iter, ptr, end, usize::from(!back), usize::from(back));
++            if window.small_witness::<T>() {
++                kani::cover(!back && i == marker.index, "reads the front");
++                kani::cover(back && i == marker.index, "reads the back");
++            }
++        } else {
++            assert!(len == 0);
++            assert_cursors(&iter, ptr, end, 0, 0);
++        }
++        assert_remaining(&iter, ptr, end, len, usize::from(len != 0));
++        if window.small_witness::<T>() {
++            kani::cover(len == 0, "steps an exhausted iterator");
++        }
++        iter.forget_remaining_elements_and_dealloc();
++        !T::IS_ZST && window.cap != 0
++    }
++
++    prove!(step;
++        check_iter_next_u8: u8, check_iter_next_usize: usize, check_iter_next_nonpow2: NonPow2,
++        check_iter_next_nonzero: NonZero<u8>, check_iter_next_padded: PaddedNiche, check_iter_next_large: LargeElem,
++        check_iter_next_unit: (), check_iter_next_aligned_zst: AlignedZst,
++    );
++
++    #[kani::proof]
++    fn check_iter_next_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = step::<u8, _>(state.allocator());
++        state.check(allocated);
++    }
++
++    // Each proof has its own execution. Finite step and chunk proofs count
++    // ownership transfers, and the loop instantiation checks the tag.
++    static mut TRACKED_DROPS: usize = 0;
++
++    trait DropEffect {
++        fn on_drop(tag: &u8);
++    }
++
++    struct CountDrop;
++    struct ObserveDrop;
++
++    impl DropEffect for CountDrop {
++        fn on_drop(tag: &u8) {
++            assert!(*tag <= 1);
++            if *tag != 0 {
++                // SAFETY: Only the active proof accesses the counter.
++                unsafe { TRACKED_DROPS = TRACKED_DROPS.wrapping_add(1) };
++            }
++        }
++    }
++
++    impl DropEffect for ObserveDrop {
++        fn on_drop(tag: &u8) {
++            // SAFETY: The reference supplies a live byte owned by this element.
++            unsafe { core::ptr::read_volatile(tag) };
++        }
++    }
++
++    #[repr(transparent)]
++    struct DropTracker<Effect: DropEffect = CountDrop>(u8, PhantomData<Effect>);
++
++    impl<Effect: DropEffect> Drop for DropTracker<Effect> {
++        fn drop(&mut self) {
++            Effect::on_drop(&self.0);
++        }
++    }
++
++    fn tracked_drops() -> usize {
++        // SAFETY: Only the active proof accesses the counter.
++        unsafe { TRACKED_DROPS }
++    }
++
++    fn tracked<Effect: DropEffect>(window: Window, index: usize) -> IntoIter<DropTracker<Effect>> {
++        // SAFETY: Only the active proof accesses the counter.
++        unsafe { TRACKED_DROPS = 0 };
++        let buf = buffer::<DropTracker<Effect>, _>(window.cap, &Global, 0);
++        if window.len() != 0 {
++            // SAFETY: The marked slot is in the remaining window.
++            unsafe { buf.as_ptr().add(window.front).add(index).write(DropTracker(1, PhantomData)) };
++        }
++        // SAFETY: The slots contain a zero byte or the one watched value.
++        // Skipped elements have no observable destruction.
++        unsafe { from_allocation(buf, Global, window) }
++    }
++
++    #[kani::proof]
++    fn check_iter_next_drop_tracker() {
++        let window = Window::arbitrary::<DropTracker>();
++        kani::assume(window.len() == 1);
++        let mut iter = tracked::<CountDrop>(window, 0);
++        let back: bool = kani::any();
++        let item = if back { iter.next_back() } else { iter.next() };
++        assert!(item.is_some());
++        assert!(tracked_drops() == 0);
++        drop(item);
++        assert!(iter.is_empty());
++        iter.forget_remaining_elements_and_dealloc();
++        assert!(tracked_drops() == 1);
++        if window.small_witness::<DropTracker>() {
++            kani::cover(!back, "front transfers drop ownership");
++            kani::cover(back, "back transfers drop ownership");
++        }
++    }
++
++    fn advance<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (mut iter, window, marker) = model::<T, _>(alloc);
++        let len = window.len();
++        let n: usize = kani::any();
++        let from_back: bool = kani::any();
++        let (ptr, end) = (iter.ptr, iter.end);
++        let result = if from_back { iter.advance_back_by(n) } else { iter.advance_by(n) };
++        let taken = n.min(len);
++        let front = if from_back { 0 } else { taken };
++        let back = if from_back { taken } else { 0 };
++        assert!(result == NonZero::new(n - taken).map_or(Ok(()), Err));
++        assert_cursors(&iter, ptr, end, front, back);
++        assert_remaining(&iter, ptr, end, len, taken);
++
++        if !T::IS_ZST && len != 0 && front <= marker.index && marker.index < len - back {
++            if const { size_of::<T>() == 3 } {
++                let marker_ptr = iter.ptr.as_ptr().wrapping_add(marker.index - front);
++                // SAFETY: The cursor checks above keep the still-live marker
++                // inside the original initialized allocation.
++                assert!(unsafe { &*marker_ptr }.marker() == marker.value);
++            } else {
++                assert!(iter.as_slice()[marker.index - front].marker() == marker.value);
++            }
++        }
++        if window.small_witness::<T>() {
++            kani::cover(!from_back && n < len && n != 0, "partial advance at the front");
++            kani::cover(from_back && n < len && n != 0, "partial advance at the back");
++            kani::cover(n > len, "returns the unfulfilled distance");
++        }
++
++        if const { size_of::<T>() == 3 } {
++            // The detached-allocation proof below starts with the original
++            // symbolic span. Avoid composing two stride-three divisions.
++            iter.forget_remaining_elements_and_dealloc();
++            window.cap != 0
++        } else {
++            detach(iter, window)
++        }
++    }
++
++    fn detach<T: Elem, A: Allocator>(mut iter: IntoIter<T, A>, window: Window) -> bool {
++        // This path hands the allocation back to the caller. Free it using the
++        // original layout, then drop the iterator with its new empty layout.
++        let original_buf = iter.buf;
++        iter.forget_allocation_drop_remaining();
++        assert!(iter.buf == NonNull::dangling() && iter.cap == 0);
++        assert!(iter.ptr == iter.buf && iter.end == iter.buf.as_ptr() && iter.is_empty());
++        let allocated = !T::IS_ZST && window.cap != 0;
++        if allocated {
++            // SAFETY: The call just relinquished this live allocation to us.
++            unsafe {
++                iter.allocator()
++                    .deallocate(original_buf.cast(), Layout::array::<T>(window.cap).unwrap())
++            };
++        }
++        drop(iter);
++        allocated
++    }
++
++    prove!(advance;
++        check_advance_by_u8: u8, check_advance_by_usize: usize, check_advance_by_nonpow2: NonPow2,
++        check_advance_by_nonzero: NonZero<u8>, check_advance_by_padded: PaddedNiche, check_advance_by_large: LargeElem,
++        check_advance_by_unit: (), check_advance_by_aligned_zst: AlignedZst,
++        check_advance_by_trivial_clone: TrivialCloneElem,
++    );
++
++    #[kani::proof]
++    fn check_advance_by_overalloc() {
++        advance::<u8, _>(OverAlloc);
++    }
++
++    #[kani::proof]
++    fn check_advance_by_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = advance::<u8, _>(state.allocator());
++        state.check(allocated);
++    }
++
++    #[kani::proof]
++    fn check_advance_by_nonpow2_forget() {
++        let (iter, window, _) = model::<NonPow2, _>(Global);
++        if window.small_witness::<NonPow2>() {
++            kani::cover(
++                window.front > 0 && window.len() != 0,
++                "relinquishes a partially consumed three-byte allocation",
++            );
++        }
++        detach(iter, window);
++    }
++
++    fn deque<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (iter, window, marker) = model::<T, _>(alloc);
++        let len = window.len();
++        let expected = if len == 0 { iter.buf } else { iter.ptr };
++        if const { size_of::<T>() == 3 } {
++            // Unlike len(), the conversion divides both offsets from buf.
++            let front_bytes = (window.front * 3) as isize;
++            let back_bytes = front_bytes + window.span as isize;
++            kani::assume(front_bytes % 3 == 0 && front_bytes / 3 == window.front as isize);
++            kani::assume(back_bytes % 3 == 0 && back_bytes / 3 == window.back() as isize);
++        }
++        let result = iter.into_vecdeque();
++        assert!(result.len() == len && result.capacity() == window.cap);
++        let (first, second) = result.as_slices();
++        assert!(second.is_empty() && first.len() == len);
++        assert!(first.as_ptr() == expected.as_ptr());
++        if len != 0 {
++            assert!(first[marker.index].marker() == marker.value);
++        }
++
++        if window.small_witness::<T>() {
++            kani::cover(len != 0, "transfers the remaining contiguous range");
++            kani::cover(
++                len == 0 && (T::IS_ZST || (window.front == window.cap && window.cap > 0)),
++                "canonical empty range after exhaustion",
++            );
++        }
++        drop(result);
++        !T::IS_ZST && window.cap != 0
++    }
++
++    prove!(deque;
++        check_into_vecdeque_u8: u8, check_into_vecdeque_nonpow2: NonPow2, check_into_vecdeque_large: LargeElem,
++        check_into_vecdeque_unit: (), check_into_vecdeque_aligned_zst: AlignedZst,
++    );
++
++    #[kani::proof]
++    fn check_into_vecdeque_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = deque::<u8, _>(state.allocator());
++        state.check(allocated);
++    }
++
++    #[kani::proof]
++    fn check_next_chunk_nonpow2() {
++        let window = Window::arbitrary::<NonPow2>();
++        let len = window.len();
++        let value: u8 = kani::any();
++        kani::assume(value != 0);
++        if window.small_witness::<NonPow2>() {
++            kani::cover(len != 0, "copies one three-byte element");
++            kani::cover(len == 0, "returns an empty partial chunk");
++        }
++
++        // With N=1, only the front element can be returned.
++        let mut iter = marked::<NonPow2, _>(window, Marker { index: 0, value }, Global);
++        let (ptr, end) = (iter.ptr, iter.end);
++        let result = iter.next_chunk::<1>();
++        match &result {
++            Ok(items) => {
++                assert!(len != 0 && items[0] == [value, 0, 0]);
++                assert_cursors(&iter, ptr, end, 1, 0);
++            }
++            Err(items) => {
++                assert!(len == 0 && items.is_empty());
++                assert!(iter.is_empty());
++            }
++        }
++        drop(result);
++        iter.forget_remaining_elements_and_dealloc();
++    }
++
++    macro_rules! tracked_chunks {
++        ($($name:ident: $n:literal, $len:literal);+ $(;)?) => {$(
++            #[kani::proof]
++            fn $name() {
++                tracked_chunk::<$n, $len>();
++            }
++        )+};
++    }
++
++    tracked_chunks! {
++        check_next_chunk_drop_0: 0, 0;
++        check_next_chunk_drop_1: 1, 1;
++        check_next_chunk_drop_1_empty: 1, 0;
++        check_next_chunk_drop_4: 4, 4;
++        check_next_chunk_drop_4_short_0: 4, 0;
++        check_next_chunk_drop_4_short_1: 4, 1;
++        check_next_chunk_drop_4_short_2: 4, 2;
++        check_next_chunk_drop_4_short_3: 4, 3;
++    }
++
++    fn chunk<T: Elem, A: Allocator, const N: usize>(alloc: A) -> bool {
++        let window = Window::arbitrary::<T>();
++        let len = window.len();
++        if window.small_witness::<T>() {
++            kani::cover(len >= N, "returns a full chunk");
++            kani::cover(
++                if N == 0 { len == 0 } else { len < N },
++                "handles empty input for N=0 or returns a partial chunk",
++            );
++        }
++        check_chunk::<T, _, N>(window, alloc)
++    }
++
++    fn check_chunk<T: Elem, A: Allocator, const N: usize>(window: Window, alloc: A) -> bool {
++        let len = window.len();
++        let marker = Marker::arbitrary::<T>(len);
++        let mut iter = marked::<T, _>(window, marker, alloc);
++        let (ptr, end) = (iter.ptr, iter.end);
++        let result = iter.next_chunk::<N>();
++        let taken = len.min(N);
++        match &result {
++            Ok(items) => {
++                assert!(len >= N && items.len() == taken);
++                if marker.index < taken {
++                    assert!(items[marker.index].marker() == marker.value);
++                }
++            }
++            Err(items) => {
++                assert!(len < N && items.len() == taken);
++                if marker.index < taken {
++                    assert!(items.as_slice()[marker.index].marker() == marker.value);
++                }
++            }
++        }
++        if len < N {
++            assert!(iter.is_empty());
++        } else {
++            assert_cursors(&iter, ptr, end, taken, 0);
++        }
++        assert_remaining(&iter, ptr, end, len, taken);
++        if !T::IS_ZST && len != 0 && taken <= marker.index {
++            assert!(iter.as_slice()[marker.index - taken].marker() == marker.value);
++        }
++
++        drop(result);
++        drop(iter);
++        !T::IS_ZST && window.cap != 0
++    }
++
++    macro_rules! chunks {
++        ($($name:ident: $ty:ty, $n:literal);+ $(;)?) => {$(
++            #[kani::proof]
++            fn $name() {
++                chunk::<$ty, _, $n>(Global);
++            }
++        )+};
++    }
++
++    chunks! {
++        check_next_chunk_u8_0: u8, 0; check_next_chunk_u8_1: u8, 1; check_next_chunk_u8_2: u8, 2;
++        check_next_chunk_u8_4: u8, 4; check_next_chunk_u8_8: u8, 8;
++        check_next_chunk_nonzero: NonZero<u8>, 4;
++        check_next_chunk_padded: PaddedNiche, 1; check_next_chunk_large_0: LargeElem, 0;
++        check_next_chunk_unit: (), 8;
++        check_next_chunk_aligned_zst: AlignedZst, 4;
++    }
++
++    #[kani::proof]
++    fn check_next_chunk_overalloc() {
++        chunk::<u8, _, 4>(OverAlloc);
++    }
++
++    #[kani::proof]
++    fn check_next_chunk_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = chunk::<u8, _, 2>(state.allocator());
++        state.check(allocated);
++    }
++
++    fn tracked_chunk<const N: usize, const ACTUAL: usize>() {
++        let mut window = Window::arbitrary::<DropTracker>();
++        // Expose the actual length of each partial array to the destructor.
++        // All longer windows remain symbolic in the full-chunk proof.
++        if const { ACTUAL < N } {
++            kani::assume(ACTUAL <= window.old_len - window.front);
++            window.len = ACTUAL;
++            window.span = ACTUAL * size_of::<DropTracker>();
++        } else {
++            kani::assume(window.len() >= N);
++        }
++        let len = window.len();
++        let index = if len == 0 { 0 } else { kani::any_where(|i: &usize| *i < len) };
++        let mut iter = tracked::<CountDrop>(window, index);
++        let result = iter.next_chunk::<N>();
++        let taken = len.min(N);
++        assert!(iter.len() == len - taken);
++        assert!(tracked_drops() == 0);
++        match result {
++            Ok(items) => {
++                assert!(len >= N);
++                drop(items);
++            }
++            Err(mut items) if const { ACTUAL < N } => {
++                assert!(len < N && items.len() == ACTUAL);
++                // Run each owned element's destructor. The exhausted array
++                // iterator has no allocation and no remaining elements.
++                for _ in 0..ACTUAL {
++                    drop(items.next().unwrap());
++                }
++                assert!(items.is_empty());
++                core::mem::forget(items);
++            }
++            Err(items) => {
++                // Reject an unexpected result before running its dynamic drop glue.
++                core::mem::forget(items);
++                panic!("a full chunk returned a partial array");
++            }
++        }
++        assert!(tracked_drops() == usize::from(index < taken));
++
++        // The watched value has exactly one owner. Unwatched values have
++        // no observable destruction.
++        if len != 0 && taken <= index {
++            let remaining = &mut iter.as_mut_slice()[index - taken];
++            assert!(remaining.0 == 1);
++            // SAFETY: This slot is initialized and no slice destructor will run.
++            unsafe { ptr::drop_in_place(remaining) };
++        }
++        iter.forget_remaining_elements_and_dealloc();
++        assert!(tracked_drops() == usize::from(len != 0));
++        if window.small_witness::<DropTracker>() {
++            kani::cover(len == ACTUAL, "drops the full or partial chunk at the selected length");
++            kani::cover(
++                if ACTUAL < N { window.front != 0 } else { len > N },
++                "handles an advanced partial chunk or retains the suffix",
++            );
++        }
++    }
++
++    fn fold<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (iter, window, _) = model::<T, _>(alloc);
++        iter.fold((), |(), _| ());
++        if window.small_witness::<T>() {
++            kani::cover(window.len() != 0, "fold consumes a nonempty window");
++            kani::cover(window.len() == 0, "fold starts exhausted");
++        }
++        !T::IS_ZST && window.cap != 0
++    }
++
++    prove!(fold;
++        check_fold_u8: u8, check_fold_nonzero: NonZero<u8>, check_fold_padded: PaddedNiche,
++        check_fold_large: LargeElem, check_fold_unit: (), check_fold_aligned_zst: AlignedZst,
++    );
++
++    #[kani::proof]
++    fn check_fold_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = fold::<u8, _>(state.allocator());
++        state.check(allocated);
++    }
++
++    #[kani::proof]
++    fn check_fold_drop_tracker() {
++        let window = Window::arbitrary::<DropTracker>();
++        // The loop exercises the read-only destructor. The finite
++        // step and chunk cases exercise counted ownership transfers.
++        let iter = tracked::<ObserveDrop>(window, 0);
++        iter.fold((), |(), element| {
++            if window.small_witness::<DropTracker>() {
++                kani::cover(element.0 == 1, "fold reaches the watched element");
++            }
++            drop(element);
++        });
++    }
++
++    fn try_fold<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (mut iter, window, marker) = model::<T, _>(alloc);
++        let storage = iter.ptr;
++        let stop: usize = kani::any();
++        let result = iter.try_fold((), |(), _| {
++            if kani::any() { ControlFlow::Break(stop) } else { ControlFlow::Continue(()) }
++        });
++        let remaining = iter.len();
++        match result {
++            ControlFlow::Continue(()) => assert!(remaining == 0),
++            ControlFlow::Break(code) => {
++                assert!(code == stop);
++                if !T::IS_ZST {
++                    assert!(remaining < window.len());
++                }
++            }
++        }
++        if T::IS_ZST {
++            assert!(iter.ptr == storage);
++        } else {
++            let eaten = window.len() - remaining;
++            if remaining != 0 && marker.index >= eaten {
++                assert!(iter.as_slice()[marker.index - eaten].marker() == marker.value);
++            }
++        }
++        if window.small_witness::<T>() {
++            kani::cover(
++                window.len() > 0 && result == ControlFlow::Continue(()),
++                "try_fold consumes the window",
++            );
++            kani::cover(
++                remaining != 0 && result == ControlFlow::Break(stop),
++                "try_fold returns early with a nonempty window",
++            );
++        }
++        drop(iter);
++        !T::IS_ZST && window.cap != 0
++    }
++
++    fn try_fold_continue<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (mut iter, window, _) = model::<T, _>(alloc);
++        let result: ControlFlow<()> = iter.try_fold((), |(), _| ControlFlow::Continue(()));
++        assert!(result == ControlFlow::Continue(()) && iter.is_empty());
++        if window.small_witness::<T>() {
++            kani::cover(window.len() != 0, "continues through a nonempty window");
++            kani::cover(window.len() == 0, "continues through an empty window");
++        }
++        drop(iter);
++        !T::IS_ZST && window.cap != 0
++    }
++
++    prove!(try_fold;
++        check_try_fold_u8: u8, check_try_fold_padded: PaddedNiche,
++    );
++    prove!(try_fold_continue;
++        check_try_fold_usize: usize, check_try_fold_nonzero: NonZero<u8>,
++        check_try_fold_large: LargeElem, check_try_fold_unit: (), check_try_fold_aligned_zst: AlignedZst,
++        check_try_fold_trivial_clone: TrivialCloneElem,
++    );
++
++    #[kani::proof]
++    fn check_try_fold_overalloc() {
++        try_fold_continue::<u8, _>(OverAlloc);
++    }
++
++    #[kani::proof]
++    fn check_try_fold_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = try_fold_continue::<u8, _>(state.allocator());
++        state.check(allocated);
++    }
++
++    #[kani::proof]
++    fn check_try_fold_option() {
++        let (mut iter, window, _) = model::<u8, _>(Global);
++        let output = iter.try_fold((), |(), _| if kani::any() { Some(()) } else { None });
++        if output.is_some() {
++            assert!(iter.is_empty());
++        } else {
++            assert!(iter.len() < window.len());
++        }
++        if window.small_witness::<u8>() {
++            kani::cover(window.len() > 0 && output.is_some(), "Option continues");
++            kani::cover(output.is_none() && !iter.is_empty(), "Option breaks");
++        }
++        drop(iter);
++    }
++
++    #[kani::proof]
++    fn check_try_fold_result() {
++        let (mut iter, window, _) = model::<AlignedZst, _>(Global);
++        let error: usize = kani::any();
++        let storage = iter.ptr;
++        let output = iter.try_fold((), |(), _| if kani::any() { Ok(()) } else { Err(error) });
++        assert!(iter.ptr == storage);
++        if let Err(value) = output {
++            assert!(value == error);
++        } else {
++            assert!(iter.is_empty());
++        }
++        kani::cover(
++            window.len() == usize::MAX && output.is_ok(),
++            "Result continues at maximum length",
++        );
++        kani::cover(output == Err(error) && !iter.is_empty(), "Result breaks");
++        drop(iter);
++    }
++
++    #[kani::proof]
++    fn check_try_fold_zst_break() {
++        let (mut iter, window, _) = model::<AlignedZst, _>(Global);
++        kani::assume(window.len() != 0);
++        let orig_ptr = iter.ptr;
++        let orig_end = iter.end;
++        let result = iter.try_fold(0usize, |seen, _| ControlFlow::Break(seen + 1));
++        assert!(result == ControlFlow::Break(1));
++        assert!(iter.ptr == orig_ptr);
++        assert!(iter.end == orig_end.wrapping_byte_sub(1));
++        assert_remaining(&iter, orig_ptr, orig_end, window.len(), 1);
++        kani::cover(window.len() == 1, "single ZST breaks and empties the iterator");
++        kani::cover(window.len() == usize::MAX, "ZST breaks at maximum length after advancing end");
++        if window.len() == 1 {
++            assert!(iter.is_empty());
++            assert!(iter.next().is_none());
++        }
++        drop(iter);
++    }
++
++    // Uses `ObserveDrop` rather than `CountDrop` because CBMC's loop-contract
++    // assigns check rejects writes to `static mut TRACKED_DROPS` inside the
++    // loop body; exact single-drop counting (`tracked_drops() == 1`) is checked
++    // in `check_try_fold_drop_break` below by returning `Break(element)` out of
++    // the loop before dropping with `CountDrop`.
++    #[kani::proof]
++    fn check_try_fold_drop_continue() {
++        let window = Window::arbitrary::<DropTracker>();
++        let mut iter = tracked::<ObserveDrop>(window, 0);
++        let result: ControlFlow<()> = iter.try_fold((), |(), element| {
++            if window.small_witness::<DropTracker>() {
++                kani::cover(element.0 == 1, "continuing reaches the watched element");
++            }
++            drop(element);
++            ControlFlow::Continue(())
++        });
++        assert!(result == ControlFlow::Continue(()) && iter.is_empty());
++        // The callback destroyed every element. Release the empty allocation.
++        iter.forget_remaining_elements_and_dealloc();
++    }
++
++    #[kani::proof]
++    fn check_try_fold_drop_break() {
++        let window = Window::arbitrary::<DropTracker>();
++        kani::assume(window.len() > 1);
++        let watch_first: bool = kani::any();
++        let mut iter = tracked::<CountDrop>(window, usize::from(!watch_first));
++        let result: ControlFlow<DropTracker<CountDrop>, ()> =
++            iter.try_fold((), |(), element| ControlFlow::Break(element));
++        let ControlFlow::Break(first) = result else { unreachable!() };
++        assert!(tracked_drops() == 0);
++        assert!(iter.len() == window.len() - 1);
++        let second = iter.next().unwrap();
++        assert!(tracked_drops() == 0);
++        assert!(first.0 == u8::from(watch_first) && second.0 == u8::from(!watch_first));
++        drop(first);
++        assert!(tracked_drops() == usize::from(watch_first));
++        drop(second);
++        assert!(tracked_drops() == 1);
++        iter.forget_remaining_elements_and_dealloc();
++        assert!(tracked_drops() == 1);
++        if window.small_witness::<DropTracker>() {
++            kani::cover(watch_first, "break transfers and drops the watched first element once");
++            kani::cover(!watch_first, "break retains and later drops the next owned element once");
++        }
++    }
++
++    fn drop_iter<T: Elem, A: Allocator>(alloc: A) -> bool {
++        let (iter, window, _) = model::<T, _>(alloc);
++        drop(iter);
++        if window.small_witness::<T>() {
++            kani::cover(window.len() != 0, "drops a nonempty iterator");
++            kani::cover(
++                window.len() == 0 && (T::IS_ZST || window.cap > 0),
++                "drops an exhausted iterator",
++            );
++        }
++        !T::IS_ZST && window.cap != 0
++    }
++
++    prove!(drop_iter;
++        check_into_iter_drop_u8: u8, check_into_iter_drop_usize: usize, check_into_iter_drop_nonpow2: NonPow2,
++        check_into_iter_drop_nonzero: NonZero<u8>, check_into_iter_drop_padded: PaddedNiche, check_into_iter_drop_large: LargeElem,
++        check_into_iter_drop_unit: (), check_into_iter_drop_aligned_zst: AlignedZst, check_into_iter_drop_trivial_clone: TrivialCloneElem,
++    );
++
++    #[kani::proof]
++    fn check_into_iter_drop_overalloc() {
++        drop_iter::<u8, _>(OverAlloc);
++    }
++
++    #[kani::proof]
++    fn check_into_iter_drop_drop_alloc() {
++        let state = AllocState::default();
++        let allocated = drop_iter::<u8, _>(state.allocator());
++        state.check(allocated);
++    }
++}
++
++// Insert in vec/into_iter.rs. Every executable operation in this client is safe.
++fn ch24_try_fold_caller<T, A: Allocator, B, F, R>(v: super::Vec<T, A>, accum: B, f: F)
++where F: FnMut(B, T) -> R, R: core::ops::Try<Output = B>,
++/*@
++req thread_token(currentThread) &*& vec::Vec_own::<T, A>(currentThread, v) &*&
++    <B>.own(currentThread, accum) &*& <F>.own(currentThread, f);
++@*/
++//@ ens thread_token(currentThread);
++//@ on_unwind_ens thread_token(currentThread);
++{
++    let mut iter = super::ch24_safe_into_iter(v);
++    //@ let receiver = &iter;
++    //@ close_points_to(receiver);
++    //@ assert *receiver |-> ?entry &*& vec::into_iter::iter_contents(currentThread, entry, ?id, 0, ?values);
++    let result = iter.try_fold(accum, f)/*@~unwind {
++        open try_fold_recovery(currentThread, receiver, entry, id, 0, values);
++        open exists::<usize>(?consumed_on_unwind);
++        close vec::into_iter::IntoIter_own::<T, A>(currentThread, *receiver);
++    } @*/;
++    //@ open try_fold_recovery(currentThread, receiver, entry, id, 0, values);
++    //@ open exists::<usize>(?consumed);
++    //@ assert *receiver |-> ?after;
++    //@ assert after.buf == entry.buf &*& after.cap == entry.cap &*& after.alloc == entry.alloc;
++    // The returned result is independently owned. The remaining iterator is reusable.
++    let next = iter.next();
++    //@ close std::option::Option_own::<T>(currentThread, next);
++    //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, *receiver);
++    //@ open_points_to(receiver);
++    drop(next);
++    drop(result);
++    drop(iter);
++}
++
++// Insert in vec/into_iter.rs after caller_try_fold.rs. No unsafe executable operations.
++struct Ch24SomeStep;
++//@ use vec::into_iter::Ch24SomeStep;
++//@ pred <vec::into_iter::Ch24SomeStep>.own(t, value) = true;
++impl FnOnce<(u8, u8)> for Ch24SomeStep {
++    type Output = Option<u8>;
++    extern "rust-call" fn call_once(self, args: (u8, u8)) -> Option<u8> { Some(args.0) }
++}
++impl FnMut<(u8, u8)> for Ch24SomeStep {
++    extern "rust-call" fn call_mut(&mut self, args: (u8, u8)) -> Option<u8> { Some(args.0) }
++}
++struct Ch24NoneStep;
++//@ use vec::into_iter::Ch24NoneStep;
++//@ pred <vec::into_iter::Ch24NoneStep>.own(t, value) = true;
++impl FnOnce<(u8, u8)> for Ch24NoneStep {
++    type Output = Option<u8>;
++    extern "rust-call" fn call_once(self, _args: (u8, u8)) -> Option<u8> { None }
++}
++impl FnMut<(u8, u8)> for Ch24NoneStep {
++    extern "rust-call" fn call_mut(&mut self, _args: (u8, u8)) -> Option<u8> { None }
++}
++
++fn ch24_nonempty_some_caller(v: super::Vec<u8, crate::alloc::Global>)
++//@ req thread_token(currentThread) &*& vec::Vec_own::<u8, alloc::Global>(currentThread, v);
++//@ ens thread_token(currentThread);
++//@ on_unwind_ens thread_token(currentThread);
++{
++    //@ open_points_to(&v);
++    if v.len < 1 {
++        drop(v)/*@~unwind { close_points_to(&v, 1/2); } @*/;
++        //@ close_points_to(&v, 1/2);
++        return;
++    }
++    //@ assert v.len >= 1;
++    //@ close u8_own(currentThread, 0);
++    //@ close Ch24SomeStep_own(currentThread, Ch24SomeStep{});
++    ch24_try_fold_caller(v, 0u8, Ch24SomeStep)/*@~unwind { close_points_to(&v, 1/2); } @*/;
++    //@ close_points_to(&v, 1/2);
++}
++
++fn ch24_nonempty_none_caller(v: super::Vec<u8, crate::alloc::Global>)
++//@ req thread_token(currentThread) &*& vec::Vec_own::<u8, alloc::Global>(currentThread, v);
++//@ ens thread_token(currentThread);
++//@ on_unwind_ens thread_token(currentThread);
++{
++    //@ open_points_to(&v);
++    if v.len < 1 {
++        drop(v)/*@~unwind { close_points_to(&v, 1/2); } @*/;
++        //@ close_points_to(&v, 1/2);
++        return;
++    }
++    //@ assert v.len >= 1;
++    //@ close u8_own(currentThread, 0);
++    //@ close Ch24NoneStep_own(currentThread, Ch24NoneStep{});
++    ch24_try_fold_caller(v, 0u8, Ch24NoneStep)/*@~unwind { close_points_to(&v, 1/2); } @*/;
++    //@ close_points_to(&v, 1/2);
++}
++
++// The continuation belongs to the method's defining module so the present
++// translator resolves the actual specialized Iterator::next_chunk body.
++pub(crate) fn ch24_next_chunk_safe_finish<T, A: Allocator, const N: usize>(input: IntoIter<T, A>)
++//@ req thread_token(currentThread) &*& IntoIter_own::<T, A>(currentThread, input);
++//@ ens thread_token(currentThread);
++//@ on_unwind_ens thread_token(currentThread);
++/*@ safety_proof { call(); } @*/
++{
++    let _requested = N;
++    let mut iterator = input;
++    //@ open IntoIter_own::<T, A>(currentThread, iterator);
++    //@ close_points_to(&iterator);
++    let chunk = <IntoIter<T, A> as Iterator>::next_chunk::<N>(&mut iterator);
++    //@ close IntoIter_own::<T, A>(currentThread, *(&iterator));
++    //@ open_points_to(&iterator);
++    //@ open <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(currentThread, chunk);
++    match chunk {
++        Ok(array) => drop(array),
++        Err(partial) => drop(partial),
++    }
++    drop(iterator);
++}
++
++// Private checked proof implementations. The original Rust callers do not call
++// these functions. Only compiler-certified verifier dispatch can use them.
++unsafe fn ch24_len_shared_model<T, A: Allocator>(iter: &IntoIter<T, A>) -> usize
++//@ req [?f](*iter |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [_]frac_borrow(?k, ref_initialized_(iter)) &*& [?q]lifetime_token(k) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
++//@ ens [f](*iter |-> v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& [q]lifetime_token(k) &*& result == count &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
++//@ on_unwind_ens false;
++{
++    let exact_hint = <IntoIter<T, A> as Iterator>::size_hint(iter);
++    //@ assert <(usize, std::option::Option<usize>)>.own(currentThread, ?returned_hint);
++    //@ assert returned_hint == exact_hint;
++    // Only the proof owner of a pinned Copy, destructor-free tuple is affine.
++    //@ leak <(usize, std::option::Option<usize>)>.own(currentThread, returned_hint);
++    let (lower, upper) = exact_hint;
++    let valid = match upper {
++        Some(high) => high == lower,
++        None => false,
++    };
++    if !valid {
++        assert_eq!(upper, Some(lower));
++    }
++    lower
++}
++
++unsafe fn ch24_len_shared_from_ready<T, A: Allocator>(iter: &IntoIter<T, A>) -> usize
++//@ req [?f](*iter |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& ref_initialized::<IntoIter<T, A>>(iter) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
++//@ ens [f](*iter |-> v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& ref_initialized::<IntoIter<T, A>>(iter) &*& result == count &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
++//@ on_unwind_ens false;
++{
++    //@ let ref_k = begin_lifetime();
++    //@ let P = ref_initialized_::<IntoIter<T, A>>(iter);
++    //@ close ref_initialized_::<IntoIter<T, A>>(iter)();
++    //@ borrow(ref_k, P);
++    //@ full_borrow_into_frac(ref_k, P);
++    let n=unsafe { ch24_len_shared_model(iter) };
++    //@ end_lifetime(ref_k);
++    //@ borrow_end(ref_k, P);
++    //@ open ref_initialized_::<IntoIter<T, A>>(iter)();
++    n
++}
++
++unsafe fn ch24_len_nested_model<'a, 'b, T, A: Allocator>(iter: &'a &'b mut IntoIter<T, A>) -> usize
++//@ req [?f](*iter |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& ref_initialized(iter) &*& [?bf]raw_vec::backing_block(?backed_id, base_ptr(v), v.cap) &*& 0 < bf;
++//@ ens [f](*iter |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& ref_initialized(iter) &*& result == count &*& [bf]raw_vec::backing_block(backed_id, base_ptr(v), v.cap);
++//@ on_unwind_ens false;
++{
++    //@ let view=precreate_ref(inner);
++    //@ init_ref_readonly(view, 1/2);
++    let n=(**iter).len();
++    //@ end_ref_readonly(view);
++    n
++}
++
++// Private proof implementation of the pinned method on its checked domain.
++// Nonempty distances carry and return the actual backing allocation resource.
++unsafe fn ch24_backed_offset_model<T>(end: *const T, start: *const T) -> usize
++/*@
++req exists::<usize>(?n) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
++    end == start + n &*& pointer_within_limits(start) == true &*& pointer_within_limits(end) == true &*&
++    n * std::mem::size_of::<T>() <= isize::MAX &*& ch24_offset_backing(end, start, n, ?kept_id, ?kept_base, ?kept_layout, ?kept_fraction);
++@*/
++//@ ens result == n &*& ch24_offset_backing(end, start, n, kept_id, kept_base, kept_layout, kept_fraction);
++//@ on_unwind_ens false;
++{
++    //@ let width = std::mem::size_of::<T>();
++    //@ let distance = (end as usize) - (start as usize);
++    //@ assert distance == n * width;
++    //@ mul_mono_l(0, n, width);
++    //@ assert 0 <= distance && distance <= isize::MAX;
++    //@ open ch24_offset_backing(end, start, n, kept_id, kept_base, kept_layout, kept_fraction);
++    /*@
++    if n == 0 {
++        assert end as usize == start as usize;
++    } else {
++        mul_mono_l(1, n, width);
++        assert start as usize < end as usize;
++        assert [kept_fraction]std::alloc::alloc_block_in(kept_id, kept_base, kept_layout);
++        assert (start as pointer).provenance == (kept_base as pointer).provenance;
++        assert (end as pointer).provenance == (kept_base as pointer).provenance;
++        assert kept_base as usize <= start as usize;
++        assert end as usize <= kept_base as usize + kept_layout.size();
++    }
++    @*/
++    //@ close ch24_offset_backing(end, start, n, kept_id, kept_base, kept_layout, kept_fraction);
++    //@ div_rem_nonneg_unique(distance, width, n, 0);
++    //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
++    //@ let alignment = std::mem::align_of::<T>();
++    //@ is_power_of_2_pos(alignment);
++    //@ div_rem_nonneg(isize::MAX, alignment);
++    //@ assert width <= isize::MAX;
++    (end.addr() - start.addr()) / core::mem::size_of::<T>()
++}
++
++unsafe fn ch24_offset_zero_without_block<T>(ptr: *const T) -> usize
++//@ req std::mem::size_of::<T>() > 0 &*& pointer_within_limits(ptr) == true &*& exists::<std::alloc::alloc_id_t>(?id);
++//@ ens result == 0;
++//@ on_unwind_ens false;
++{
++    //@ open exists::<std::alloc::alloc_id_t>(id);
++    //@ close exists::<usize>(0);
++    //@ close ch24_offset_backing(ptr, ptr, 0, id, ptr as *u8, std::alloc::Layout::new::<T>(), 1);
++    let zero = unsafe { offset_from_unsigned__VeriFast_wrapper(ptr, ptr) };
++    //@ open ch24_offset_backing(ptr, ptr, 0, id, ptr as *u8, std::alloc::Layout::new::<T>(), 1);
++    zero
++}
++
++unsafe fn ch24_backed_nonnull_offset_model<T>(end: NonNull<T>, start: NonNull<T>) -> usize
++/*@
++req exists::<usize>(?n) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
++    end.as_ptr() == start.as_ptr() + n &*& pointer_within_limits(start.as_ptr()) == true &*& pointer_within_limits(end.as_ptr()) == true &*&
++    n * std::mem::size_of::<T>() <= isize::MAX &*& ch24_offset_backing(end.as_ptr(), start.as_ptr(), n, ?kept_id, ?kept_base, ?kept_layout, ?kept_fraction);
++@*/
++//@ ens result == n &*& ch24_offset_backing(end.as_ptr(), start.as_ptr(), n, kept_id, kept_base, kept_layout, kept_fraction);
++//@ on_unwind_ens false;
++{
++    //@ std::ptr::NonNull_Sized_as_ptr(end);
++    //@ std::ptr::NonNull_Sized_as_ptr(start);
++    unsafe { (end.as_ptr() as *const T).offset_from_unsigned(start.as_ptr()) }
++}
++
++
++/*@
++pred_ctor ch24_lent_block(id: std::alloc::alloc_id_t, base: *u8, layout: std::alloc::Layout)(;) =
++    std::alloc::alloc_block_in(id, base, layout);
++
++pred ch24_lent_interval<T>(k: lifetime_t, id: std::alloc::alloc_id_t, base: *u8, layout: std::alloc::Layout, start: *const T, end: *const T) =
++    [_]frac_borrow(k, ch24_lent_block(id, base, layout)) &*&
++    (start as pointer).provenance == (base as pointer).provenance &*&
++    (end as pointer).provenance == (base as pointer).provenance &*&
++    base as usize <= start as usize &*& end as usize <= base as usize + layout.size();
++@*/
++
++unsafe fn ch24_offset_from_lent_interval<T>(end: *const T, start: *const T) -> usize
++/*@
++req exists::<usize>(?n) &*& n > 0 &*& std::mem::size_of::<T>() > 0 &*&
++    end == start + n &*& pointer_within_limits(start) == true &*& pointer_within_limits(end) == true &*&
++    n * std::mem::size_of::<T>() <= isize::MAX &*&
++    ch24_lent_interval(?k, ?id, ?base, ?layout, start, end) &*& [?q]lifetime_token(k);
++@*/
++//@ ens result == n &*& ch24_lent_interval(k, id, base, layout, start, end) &*& [q]lifetime_token(k);
++//@ on_unwind_ens false;
++{
++    //@ open ch24_lent_interval(k, id, base, layout, start, end);
++    //@ let lender = ch24_lent_block(id, base, layout);
++    //@ open_frac_borrow_strong_(k, lender, q);
++    //@ open [?f]ch24_lent_block(id, base, layout)();
++    //@ close ch24_offset_backing(end, start, n, id, base, layout, f);
++    let result = unsafe { offset_from_unsigned__VeriFast_wrapper(end, start) };
++    //@ open ch24_offset_backing(end, start, n, id, base, layout, f);
++    //@ close [f]ch24_lent_block(id, base, layout)();
++    /*@ {
++    close scaledp(f, lender)();
++    {
++        pred Ctx() = true;
++        close Ctx();
++        produce_lem_ptr_chunk restore_frac_borrow(Ctx, scaledp(f, lender), f, lender)() {
++            open Ctx();
++            open scaledp(f, lender)();
++        } {
++            close_frac_borrow_strong_();
++        }
++    }
++    full_borrow_into_frac(k, scaledp(f, lender));
++    frac_borrow_implies_scaled(k, f, lender);
++    } @*/
++    //@ close ch24_lent_interval(k, id, base, layout, start, end);
++    result
++}
+--- a/verified/vec/mod.rs
++++ b/verified/vec/mod.rs
+@@ -676,16 +676,31 @@
+     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
+         Vec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
+     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*&
+-        Vec_own::<T1, A1>(t, Vec::<T1, A1> { buf: upcast(v.buf), len: upcast(v.len) });
++        Vec_own::<T1, A1>(t, Vec::<T1, A1> { buf: upcast(v.buf), len: v.len });
+ {
+-    assume(false); // https://github.com/verifast/verifast/issues/610 (precedent: verifast-proofs/alloc/raw_vec)
++    open Vec_own::<T0, A0>(t, v);
++    open raw_vec::raw_geometry(v.buf.inner, _);
++    open parts_storage(t, ?a, ?p, ?len, ?cap);
++    raw_vec::RawVec_upcast::<T0, T1, A0, A1>(v.buf);
++    raw_vec::RawVecInner_upcast::<A0, A1>(v.buf.inner);
++    std::ptr::NonNull_upcast::<u8, u8>(v.buf.inner.ptr);
++    std::ptr::NonNull_Sized_as_ptr(v.buf.inner.ptr);
++    raw_vec::subtype_layout::<T0, T1>();
++    std::alloc::Allocator_upcast::<A0, A1>(a);
++    assert array_at_lft(_, p, len, ?elems);
++    upcast_prefix::<T0, T1>(p, elems, t);
++    let widened = Vec::<T1, A1> { buf: upcast(v.buf), len: v.len };
++    std::mem::MAX_SLICE_LEN_def::<T0>();
++    std::mem::MAX_SLICE_LEN_def::<T1>();
++    close raw_vec::raw_geometry(widened.buf.inner, std::alloc::Layout::new::<T1>());
++    close parts_storage(t, widened.buf.inner.alloc, p as *T1, len, cap);
++    close Vec_own::<T1, A1>(t, widened);
+ }
+ @*/
+ unsafe fn size_hint_lower__VeriFast_wrapper<I: Iterator>(it: &I) -> usize
+ //@ req thread_token(?t) &*& [_](<I>.share)(?k, t, it) &*& [_]frac_borrow(k, ref_initialized_(it)) &*& [?f]lifetime_token(k);
+ //@ ens thread_token(t) &*& [f]lifetime_token(k) &*& 0 <= result &*& result <= usize::MAX;
+ //@ on_unwind_ens thread_token(t) &*& [f]lifetime_token(k);
+-//@ assume_correct // TRUST (stock): No such function: std::iter::Iterator::size_hint has no stock lib.rsspec contract
+ {
+     let lower;
+     {
+@@ -807,7 +822,6 @@
+ //@ req thread_token(?t) &*& *s |-> ?v &*& <[T]>.own(t, v);
+ //@ ens thread_token(t) &*& *s |-> _;
+ //@ on_unwind_ens thread_token(t) &*& *s |-> _;
+-//@ assume_correct // TRUST (stock): No such function: std::ptr::mut_ptr::<impl has no stock lib.rsspec contract
+ {
+     #![rustc_const_unstable(feature = "const_heap", issue = "79597")]
+     unsafe { s.drop_in_place() }
+@@ -2283,7 +2297,15 @@
+         //@ assert foreach(?values, own::<T>(currentThread));
+         //@ open_points_to(self);
+         //@ close_points_to(&(*self).buf);
+-        self.buf.reserve(self.len, additional);
++        self.buf.reserve(self.len, additional)/*@~unwind {
++            open_points_to(&(*self).buf);
++            close_points_to(self);
++            assert *self |-> ?unwound;
++            assert raw_vec::RawVec(currentThread, unwound.buf, id, ?pu, ?cu);
++            assert array_at_lft_(id.lft, pu, cu, ?preserved);
++            take_of_prefix(v.len, cap, preserved);
++            from_raw_buffer(currentThread, unwound, id, pu, cu, values);
++        } @*/;
+         //@ open_points_to(&(*self).buf);
+         //@ close_points_to(self);
+         //@ assert *self |-> ?w;
+@@ -3038,7 +3060,11 @@
+     safety_proof {
+         open Vec_share::<T,A>(?k,_t,self);
+         close exists(false);
+-        let r = call(); std::alloc::close_Allocator_share(k,_t,r); 
++        let outcome = call();
++        match outcome {
++            returning(r) => { std::alloc::close_Allocator_share(k,_t,r); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -3079,7 +3105,10 @@
+         //@ open_frac_borrow(k,ref_initialized_(child),q/2);
+         //@ open [?f]ref_initialized_::<raw_vec::RawVec<T,A>>(child)();
+         //@ close exists(snapshot);
+-        let r = self.buf.allocator();
++        let r = self.buf.allocator()/*@~unwind {
++            close [f]ref_initialized_::<raw_vec::RawVec<T,A>>(child)();
++            close_frac_borrow(f,ref_initialized_(child));
++        } @*/;
+         //@ close [f]ref_initialized_::<raw_vec::RawVec<T,A>>(child)();
+         //@ close_frac_borrow(f,ref_initialized_(child));
+         r
+@@ -5417,7 +5446,11 @@
+     @*/
+     //@ on_unwind_ens false;
+     /*@ safety_proof {
+-        let r = call(); close <vec::into_iter::IntoIter<T, A>>.own(_t, r); 
++        let outcome = call();
++        match outcome {
++            returning(r) => { close <vec::into_iter::IntoIter<T, A>>.own(_t, r); }
++            unwinding => {}
++        }
+     } @*/
+     {
+         let me = ManuallyDrop::new(self);
+@@ -5568,7 +5601,7 @@
+     {
+         loop {
+             /*@ inv thread_token(currentThread) &*& lifetime_token(func_lft) &*& *self |-> ?v &*& Vec_own::<T, A>(currentThread, v) &*&
+-                    initial.len <= v.len &*& iterator |-> ?it &*& <I>.own(currentThread, it); @*/
++                    initial.len <= v.len &*& iterator |-> ?it &*& <I>.own(currentThread, it) &*& [1/2]element |-> _; @*/
+             let item = iterator.next();
+             //@ open <std::option::Option<T>>.own(currentThread, item);
+             let Some(element) = item else { break };
+@@ -5595,7 +5628,14 @@
+                 //@ init_ref_share::<I>(k, currentThread, it_ref);
+                 //@ open_frac_borrow(k, ref_initialized_(it_ref), 1/2);
+                 //@ open [?ref_frac]ref_initialized_::<I>(it_ref)();
+-                let lower = unsafe { size_hint_lower__VeriFast_wrapper(&iterator) };
++                let lower = unsafe { size_hint_lower__VeriFast_wrapper(&iterator)/*@~unwind {
++                    close [ref_frac]ref_initialized_::<I>(it_ref)();
++                    close_frac_borrow(ref_frac, ref_initialized_(it_ref));
++                    end_lifetime(k);
++                    borrow_end(k, (<I>.full_borrow_content)(currentThread, &iterator));
++                    open_full_borrow_content::<I>(currentThread, &iterator);
++                    leak type_interp::<I>();
++                } @*/ };
+                 //@ close [ref_frac]ref_initialized_::<I>(it_ref)();
+                 //@ close_frac_borrow(ref_frac, ref_initialized_(it_ref));
+                 //@ end_lifetime(k);
+@@ -5924,7 +5964,14 @@
+             //@ let q = lifetime_token_trade(func_lft, 1/2, id.lft);
+             //@ open_points_to_at_lft(s, q);
+             //@ close <[T]>.own(currentThread, slice_of_elems(values));
+-            let result = drop_in_place_slice__VeriFast_wrapper(s);
++            let result = drop_in_place_slice__VeriFast_wrapper(s)/*@~unwind {
++                close_points_to_at_lft_(s);
++                lifetime_token_trade_back(q, id.lft);
++                open_points_to_slice_at_lft_(s);
++                assert array_at_lft_(id.lft, p, v.len, ?dropped);
++                join_spare_segments(id.lft, p, v.len, cap - v.len, dropped, drop(v.len, slots));
++                raw_vec::RawVec_to_own(w.buf);
++            } @*/;
+             //@ close_points_to_at_lft_(s);
+             //@ lifetime_token_trade_back(q, id.lft);
+             //@ open_points_to_slice_at_lft_(s);
+@@ -6229,5 +6276,34 @@
+     }
+ }
+ 
+-// DIAG removed fn ch24_next_chunk_safe_caller
+-
++// Insert in vec/mod.rs, where the safe IntoIterator specialization resolves.
++fn ch24_safe_into_iter<Element, All: Allocator>(v: Vec<Element, All>) -> IntoIter<Element, All>
++//@ req thread_token(currentThread) &*& Vec_own::<Element, All>(currentThread, v);
++/*@
++ens thread_token(currentThread) &*& vec::into_iter::iter_contents(currentThread, result, ?id, 0, ?values) &*&
++    length(values) == v.len &*& result.cap == logical_cap(v);
++@*/
++//@ on_unwind_ens false;
++/*@ safety_proof {
++    let outcome = call();
++    match outcome {
++        returning(r) => { close vec::into_iter::IntoIter_own::<Element, All>(_t, r); }
++        unwinding => {}
++    }
++} @*/
++{
++    <Vec<Element, All> as IntoIterator>::into_iter(v)
++}
++
++// Generic safe entry: the vector is the sole source of iterator ownership.
++pub(crate) fn ch24_next_chunk_safe_caller<T, A: Allocator, const N: usize>(source: Vec<T, A>)
++//@ req thread_token(currentThread) &*& Vec_own::<T, A>(currentThread, source);
++//@ ens thread_token(currentThread);
++//@ on_unwind_ens thread_token(currentThread);
++/*@ safety_proof { call(); } @*/
++{
++    let _requested = N;
++    let iterator = <Vec<T, A> as IntoIterator>::into_iter(source);
++    //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, iterator);
++    into_iter::ch24_next_chunk_safe_finish::<T, A, N>(iterator);
++}
+--- a/verified/vec/spec_extend.rs
++++ b/verified/vec/spec_extend.rs
+@@ -187,7 +187,17 @@
+             //@ close vec::append_source(tid, p, count, vec::append_move(copied, 1), true);
+             //@ close exists(vec::append_move(copied, 1));
+             slice
+-        });
++        })/*@~unwind {
++            assert vec::append_source(tid, p, count, ?recovery_mode, true);
++            open vec::append_source(tid, p, count, recovery_mode, true);
++            if count != 0 { close_array_at_lft(p); }
++            else { close foreach::<T>([], own(tid)); }
++            lifetime_token_trade_back(loan, id.lft);
++            assert array_at_lft(id.lft, p, count, ?restored);
++            close vec::into_iter::iter_contents(tid, source, id, front, restored);
++            close vec::into_iter::IntoIter_own::<T, A2>(tid, source);
++            open_points_to(src_addr);
++        } @*/;
+     }
+     //@ assert vec::append_source(tid, p, count, ?mode, false);
+     //@ open vec::append_source(tid, p, count, mode, false);
+@@ -256,7 +266,9 @@
+     //@ close vec::append_source(currentThread, slice as *T, slice.len(), vec::append_clone('a, q), true);
+     //@ close exists::<vec::append_mode<T>>(vec::append_clone('a, q));
+     // ignore-tidy-undocumented-unsafe
+-    unsafe { target.append_elements(slice) };
++    unsafe { target.append_elements(slice)/*@~unwind {
++        open vec::append_source(currentThread, slice as *T, slice.len(), vec::append_clone('a, q), true);
++    } @*/ };
+     //@ open vec::append_source(currentThread, slice as *T, slice.len(), vec::append_clone('a, q), false);
+ }
+ 
+@@ -272,3 +284,207 @@
+ {
+     iterator.as_slice()
+ }
++
++#[cfg(kani)]
++mod verify {
++    use core::kani;
++    use core::mem::SizedTypeProperties;
++    use core::num::NonZero;
++
++    use super::*;
++    use crate::alloc::Global;
++    use crate::vec::into_iter::verify::{
++        AlignedZst, AllocState, Elem, LargeElem, Marker, OverAlloc, PaddedNiche, TrivialCloneElem,
++        Window, marked, marked_vec,
++    };
++
++    fn destination<T: Elem>(src: Window, marker: Marker) -> (Window, Marker) {
++        let dst = Window::arbitrary::<T>();
++        // Normal-return path: combined length fits in `usize`. The complementary
++        // ZST overflow branch (`src.len() > usize::MAX - dst.old_len`) is verified
++        // separately by `check_spec_extend_{into_iter,slice}_zst_overflow` (`should_panic`).
++        kani::assume(src.len() <= usize::MAX.wrapping_sub(dst.old_len));
++        let other = Marker::arbitrary::<T>(dst.old_len);
++        if !T::IS_ZST && src.len() != 0 && dst.old_len != 0 {
++            kani::assume(marker.value != other.value);
++        }
++        (dst, other)
++    }
++
++    fn check_append<T: Elem, A: Allocator>(
++        dst: &Vec<T, A>,
++        base: *const T,
++        dest: Window,
++        dest_mark: Marker,
++        source: Window,
++        source_mark: Marker,
++    ) {
++        let total = dest.old_len.wrapping_add(source.len());
++        assert!(dst.len() == total && dst.capacity() >= total);
++        let grows = total > dest.cap;
++        if !grows {
++            assert!(dst.as_ptr() == base && dst.capacity() == dest.cap);
++        }
++        let data = dst.as_ptr();
++        if dest.old_len != 0 {
++            // SAFETY: The destination marker is inside the checked initialized prefix.
++            let element = unsafe { &*data.add(dest_mark.index) };
++            assert!(element.marker() == dest_mark.value);
++        }
++        if source.len() != 0 {
++            let index = dest.old_len.wrapping_add(source_mark.index);
++            // SAFETY: The length check includes the entire appended range.
++            let element = unsafe { &*data.add(index) };
++            assert!(element.marker() == source_mark.value);
++        }
++    }
++
++    fn cover_append<T: Elem>(dest: Window, source: Window) {
++        let total = dest.old_len.wrapping_add(source.len());
++        let grows = total > dest.cap;
++        // Restrict the call sites too, since Kani also checks their reachability.
++        let small = dest.small_witness::<T>()
++            && source.small_witness::<T>()
++            // The grown capacity is max(total, 2 * cap, minimum capacity).
++            && (!grows || (dest.cap <= 8 && total <= 16));
++        if small {
++            kani::cover(
++                !grows && source.len() != 0 && dest.old_len != 0,
++                "appends to a nonempty vector without reservation",
++            );
++            kani::cover(
++                if T::IS_ZST { total == usize::MAX } else { grows && dest.old_len != 0 },
++                "grows the existing allocation or fills ZST length space",
++            );
++        }
++    }
++
++    fn cover_move<T: Elem>(dest: Window, source: Window) {
++        let total = dest.old_len.wrapping_add(source.len());
++        let grows = total > dest.cap;
++        let small = source.small_witness::<T>()
++            && dest.small_witness::<T>()
++            && (!grows || (dest.cap <= 8 && total <= 16));
++        if small {
++            kani::cover(
++                !grows && source.len() != 0 && dest.old_len != 0,
++                "moves into a nonempty destination without growing",
++            );
++            kani::cover(
++                if T::IS_ZST {
++                    total == usize::MAX
++                } else {
++                    grows && dest.old_len != 0 && source.len() != 0
++                },
++                "grows the destination or fills ZST length space",
++            );
++            kani::cover(
++                source.front > 0 && source.back() < source.old_len && source.len() != 0,
++                "moves the source after both ends advance",
++            );
++        }
++    }
++
++    fn move_elements<T: Elem, A1: Allocator, A2: Allocator>(
++        dst_alloc: A1,
++        src_alloc: A2,
++    ) -> (bool, bool) {
++        let source = Window::arbitrary::<T>();
++        let source_mark = Marker::arbitrary::<T>(source.len());
++        let (dest, dest_mark) = destination::<T>(source, source_mark);
++        cover_move::<T>(dest, source);
++        let input = marked::<T, _>(source, source_mark, src_alloc);
++        let mut dst = marked_vec::<T, _>(dest.cap, dest.old_len, dest_mark, dst_alloc);
++        let base = dst.as_ptr();
++        dst.spec_extend(input);
++
++        check_append(&dst, base, dest, dest_mark, source, source_mark);
++        let dest_allocated = !T::IS_ZST && dst.capacity() != 0;
++        drop(dst);
++        (dest_allocated, !T::IS_ZST && source.cap != 0)
++    }
++
++    #[kani::proof]
++    fn check_spec_extend_into_iter_dst_alloc() {
++        let state = AllocState::default();
++        let (allocated, _) = move_elements::<NonZero<u8>, _, _>(state.allocator(), OverAlloc);
++        state.check(allocated);
++    }
++
++    #[kani::proof]
++    fn check_spec_extend_into_iter_src_alloc() {
++        let state = AllocState::default();
++        let (_, allocated) = move_elements::<NonZero<u8>, _, _>(OverAlloc, state.allocator());
++        state.check(allocated);
++    }
++
++    #[kani::proof]
++    fn check_spec_extend_into_iter_aligned_zst() {
++        move_elements::<AlignedZst, _, _>(Global, Global);
++    }
++
++    #[kani::proof]
++    #[kani::should_panic]
++    fn check_spec_extend_into_iter_zst_overflow() {
++        let source = Window::arbitrary::<AlignedZst>();
++        let dest = Window::arbitrary::<AlignedZst>();
++        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
++        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
++        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
++        let input = marked::<AlignedZst, _>(source, source_mark, Global);
++        let mut dst = marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global);
++        dst.spec_extend(input);
++    }
++
++    fn clone_slice<T: Elem + TrivialClone>() {
++        let source = Window::arbitrary::<T>();
++        let source_mark = Marker::arbitrary::<T>(source.len());
++        let (dest, dest_mark) = destination::<T>(source, source_mark);
++        cover_append::<T>(dest, source);
++        let input = marked::<T, _>(source, source_mark, Global);
++        let mut dst = marked_vec::<T, _>(dest.cap, dest.old_len, dest_mark, Global);
++        let base = dst.as_ptr();
++
++        dst.extend_from_slice(input.as_slice());
++
++        check_append(&dst, base, dest, dest_mark, source, source_mark);
++        if source.len() != 0 {
++            // SAFETY: The borrowed source still owns the initialized marker slot.
++            let element = unsafe { &*input.ptr.as_ptr().add(source_mark.index) };
++            assert!(element.marker() == source_mark.value);
++        }
++        drop(dst);
++        drop(input);
++    }
++
++    macro_rules! slices {
++        ($($name:ident: $ty:ty),+ $(,)?) => {$(
++            #[kani::proof]
++            fn $name() {
++                clone_slice::<$ty>();
++            }
++        )+};
++    }
++
++    slices! {
++        check_spec_extend_slice_trivial_clone: TrivialCloneElem,
++        check_spec_extend_slice_nonzero: NonZero<u8>,
++        check_spec_extend_slice_padded: PaddedNiche,
++        check_spec_extend_slice_large: LargeElem,
++        check_spec_extend_slice_unit: (),
++        check_spec_extend_slice_aligned_zst: AlignedZst,
++    }
++
++    #[kani::proof]
++    #[kani::should_panic]
++    fn check_spec_extend_slice_zst_overflow() {
++        let source = Window::arbitrary::<AlignedZst>();
++        let dest = Window::arbitrary::<AlignedZst>();
++        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
++        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
++        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
++        let input = marked::<AlignedZst, _>(source, source_mark, Global);
++        let mut dst = marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global);
++        dst.extend_from_slice(input.as_slice());
++    }
++}
+--- a/verified/vec/spec_from_elem.rs
++++ b/verified/vec/spec_from_elem.rs
+@@ -202,7 +202,11 @@
+         std::alloc::open_Allocator_own(alloc);
+         leak i8_own(_t, elem);
+         leak usize_own(_t, n);
+-        let r = call(); filled_i8_vec_to_own(_t, r); 
++        let outcome = call();
++        match outcome {
++            returning(r) => { filled_i8_vec_to_own(_t, r); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -302,7 +306,11 @@
+         std::alloc::open_Allocator_own(alloc);
+         leak u8_own(_t, elem);
+         leak usize_own(_t, n);
+-        let r = call(); filled_u8_vec_to_own(_t, r); 
++        let outcome = call();
++        match outcome {
++            returning(r) => { filled_u8_vec_to_own(_t, r); }
++            unwinding => {}
++        }
+     }
+     @*/
+     {
+@@ -443,3 +451,92 @@
+     //@ open_points_to(addr);
+     v
+ }
++
++#[cfg(kani)]
++mod verify {
++    use core::kani;
++
++    use super::*;
++    use crate::alloc::Global;
++    use crate::vec::into_iter::verify::{AllocState, MODEL_BYTES, OverAlloc};
++
++    macro_rules! byte_repeat {
++        ($check:ident, $ty:ty $(, $negative:expr)?) => {
++            fn $check<A: Allocator>(alloc: A) -> bool {
++                let elem: $ty = kani::any();
++                let n: usize = kani::any();
++                kani::assume(n < MODEL_BYTES);
++                // Witnesses describe the inputs to the specialization before
++                // it creates the symbolic heap object.
++                if n <= 16 {
++                    kani::cover(n != 0 && elem == 0, "zeroed allocator path");
++                    kani::cover(n != 0 && elem != 0, "nonzero byte fill");
++                    kani::cover(n == 0, "empty vector needs no allocation");
++                    $(kani::cover(n != 0 && elem == $negative, "negative byte fill");)?
++                }
++
++                let vec = <$ty as SpecFromElem>::from_elem(elem, n, alloc);
++                assert!(vec.len() == n && vec.capacity() == n);
++                if n != 0 {
++                    let i = kani::any_where(|i: &usize| *i < n);
++                    assert!(vec[i] == elem);
++                }
++                drop(vec);
++                n != 0
++            }
++        };
++    }
++
++    byte_repeat!(signed, i8, i8::MIN);
++    byte_repeat!(unsigned, u8);
++
++    fn unit<A: Allocator>(alloc: A) {
++        let n: usize = kani::any();
++        let vec = <() as SpecFromElem>::from_elem((), n, alloc);
++        assert!(vec.len() == n && vec.capacity() == usize::MAX);
++        kani::cover(n == usize::MAX, "ZST uses the full usize range");
++        kani::cover(n == 0, "empty ZST vector");
++        drop(vec);
++    }
++
++    macro_rules! repeat {
++        ($check:ident; $global:ident, $overalloc:ident, $tracked:ident) => {
++            #[kani::proof]
++            fn $global() {
++                $check(Global);
++            }
++
++            #[kani::proof]
++            fn $overalloc() {
++                $check(OverAlloc);
++            }
++
++            #[kani::proof]
++            fn $tracked() {
++                let state = AllocState::default();
++                let allocated = $check(state.allocator());
++                state.check(allocated);
++            }
++        };
++    }
++
++    repeat!(signed; check_from_elem_i8, check_from_elem_i8_overalloc, check_from_elem_i8_drop_alloc);
++    repeat!(unsigned; check_from_elem_u8, check_from_elem_u8_overalloc, check_from_elem_u8_drop_alloc);
++
++    #[kani::proof]
++    fn check_from_elem_unit() {
++        unit(Global);
++    }
++
++    #[kani::proof]
++    fn check_from_elem_unit_overalloc() {
++        unit(OverAlloc);
++    }
++
++    #[kani::proof]
++    fn check_from_elem_unit_drop_alloc() {
++        let state = AllocState::default();
++        unit(state.allocator());
++        state.check(false);
++    }
++}
+--- a/verified/vec/spec_from_iter.rs
++++ b/verified/vec/spec_from_iter.rs
+@@ -84,6 +84,22 @@
+     {
+         unsafe { collect_into_vec__VeriFast_wrapper(iterator) }
+     }
++}
++
++// Preserve whole owned-vector parameter storage across extension cleanup.
++unsafe fn append_owned_into_iter__VeriFast_wrapper<T>(mut vector: Vec<T>, iterator: IntoIter<T>) -> Vec<T>
++/*@
++req thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, vector) &*&
++    vector.len == 0 &*& vec::into_iter::iter_contents(currentThread, iterator, ?id, ?front, ?values);
++@*/
++//@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, result) &*& result.len == length(values);
++//@ on_unwind_ens thread_token(currentThread);
++{
++    unsafe { super::spec_extend::append_into_iter__VeriFast_wrapper(&mut vector, iterator) };
++    //@ open_points_to(&vector);
++    let result = vector;
++    //@ close_points_to(&vector);
++    result
+ }
+ 
+ pub(super) unsafe fn collect_into_vec__VeriFast_wrapper<T>(iterator: IntoIter<T>) -> Vec<T>
+@@ -232,13 +248,71 @@
+         }
+     }
+ 
+-    let mut vec = Vec::new();
++    let vec = Vec::new();
+     // must delegate to spec_extend() since extend() itself delegates
+     // to spec_from for empty Vecs
+     //@ close vec::into_iter::iter_contents(currentThread, source, id, front, values);
+     //@ open_points_to(source_addr);
+-    //@ close_points_to(&vec.buf);
+-    unsafe { super::spec_extend::append_into_iter__VeriFast_wrapper(&mut vec, input) };
+-    //@ open_points_to(&vec);
+-    vec
+-}
++    unsafe { append_owned_into_iter__VeriFast_wrapper(vec, input) }
++}
++
++#[cfg(kani)]
++mod verify {
++    use core::kani;
++    use core::mem::SizedTypeProperties;
++    use core::num::NonZero;
++
++    use super::*;
++    use crate::alloc::Global;
++    use crate::vec::into_iter::verify::{
++        AlignedZst, Elem, LargeElem, Marker, NonPow2, PaddedNiche, Window, marked,
++    };
++
++    // Verifies the direct-reuse (`!has_advanced`) path of `SpecFromIter<T, IntoIter<T>>`.
++    // The `has_advanced` `ptr::copy` (`memmove`) and `spec_extend` fallback paths are
++    // verified polymorphically and unboundedly in `verifast-proofs/alloc/vec/into_iter.rs/`.
++    fn collect_unadvanced<T: Elem>() {
++        let mut window = Window::arbitrary::<T>();
++        if !T::IS_ZST {
++            window.front = 0;
++        }
++        let len = window.len();
++        if window.small_witness::<T>() {
++            kani::cover(len != 0, "collects a nonempty unadvanced iterator");
++            kani::cover(len == 0, "collects an empty unadvanced iterator");
++        }
++        let marker = Marker::arbitrary::<T>(len);
++        let input = marked::<T, _>(window, marker, Global);
++        assert!(input.buf == input.ptr);
++        let base = input.buf;
++        let vec: Vec<T> = input.collect();
++        assert!(vec.len() == len && vec.capacity() == window.cap);
++        assert!(vec.as_ptr() == base.as_ptr());
++
++        if len != 0 {
++            // SAFETY: The checked output length includes the initialized marker slot.
++            let element = unsafe { &*vec.as_ptr().add(marker.index) };
++            assert!(element.marker() == marker.value);
++        }
++        drop(vec);
++    }
++
++    macro_rules! cases {
++        ($($name:ident: $ty:ty),+ $(,)?) => {$(
++            #[kani::proof]
++            fn $name() {
++                collect_unadvanced::<$ty>();
++            }
++        )+};
++    }
++
++    cases! {
++        check_from_iter_u8: u8,
++        check_from_iter_nonpow2: NonPow2,
++        check_from_iter_nonzero: NonZero<u8>,
++        check_from_iter_padded: PaddedNiche,
++        check_from_iter_large: LargeElem,
++        check_from_iter_unit: (),
++        check_from_iter_aligned_zst: AlignedZst,
++    }
++}
+--- a/verified/vec/spec_from_iter_nested.rs
++++ b/verified/vec/spec_from_iter_nested.rs
+@@ -73,6 +73,23 @@
+     seed
+ }
+ 
++// Moving the owned vector into this forwarding wrapper keeps its whole local
++// slot available to compiler cleanup on both outcomes of generic extension.
++fn finish_from_iter__VeriFast_wrapper<T, I>(mut vector: Vec<T>, iterator: I) -> Vec<T>
++where
++    I: Iterator<Item = T>,
++//@ req thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, vector) &*& <I>.own(currentThread, iterator);
++//@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThread, result);
++//@ on_unwind_ens thread_token(currentThread);
++/*@ safety_proof { call(); } @*/
++{
++    super::spec_extend::extend_default__VeriFast_wrapper(&mut vector, iterator);
++    //@ open_points_to(&vector);
++    let result = vector;
++    //@ close_points_to(&vector);
++    result
++}
++
+ impl<T, I> SpecFromIterNested<T, I> for Vec<T>
+ where
+     I: Iterator<Item = T>,
+@@ -102,7 +119,14 @@
+                 //@ init_ref_share::<I>(k, currentThread, it_ref);
+                 //@ open_frac_borrow(k, ref_initialized_(it_ref), 1/2);
+                 //@ open [?ref_frac]ref_initialized_::<I>(it_ref)();
+-                let lower = unsafe { super::size_hint_lower__VeriFast_wrapper(&iterator) };
++                let lower = unsafe { super::size_hint_lower__VeriFast_wrapper(&iterator)/*@~unwind {
++                    close [ref_frac]ref_initialized_::<I>(it_ref)();
++                    close_frac_borrow(ref_frac, ref_initialized_(it_ref));
++                    end_lifetime(k);
++                    borrow_end(k, (<I>.full_borrow_content)(currentThread, &iterator));
++                    open_full_borrow_content::<I>(currentThread, &iterator);
++                    leak type_interp::<I>();
++                } @*/ };
+                 //@ close [ref_frac]ref_initialized_::<I>(it_ref)();
+                 //@ close_frac_borrow(ref_frac, ref_initialized_(it_ref));
+                 //@ end_lifetime(k);
+@@ -118,10 +142,7 @@
+         };
+         // must delegate to spec_extend() since extend() itself delegates
+         // to spec_from for empty Vecs
+-        //@ close_points_to(&vector.buf);
+-        super::spec_extend::extend_default__VeriFast_wrapper(&mut vector, iterator);
+-        //@ open_points_to(&vector);
+-        vector
++        finish_from_iter__VeriFast_wrapper(vector, iterator)
+     }
+ }
+ 
