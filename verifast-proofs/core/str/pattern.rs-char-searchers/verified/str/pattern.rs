@@ -269,6 +269,10 @@ pub unsafe trait Searcher<'a> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <str::pattern::SearchStep>.own(t, result) &*&
         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+        (<Self>.hay)(s1) == (<Self>.hay)(s0);
+    @*/
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next()`][Searcher::next].
     ///
@@ -293,6 +297,10 @@ pub unsafe trait Searcher<'a> {
             Option::None => true,
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+        (<Self>.hay)(s1) == (<Self>.hay)(s0);
     @*/
     {
         //@ close SearchStep_own(t, SearchStep::Done);
@@ -329,6 +337,10 @@ pub unsafe trait Searcher<'a> {
             Option::None => true,
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+        (<Self>.hay)(s1) == (<Self>.hay)(s0);
     @*/
     {
         //@ close SearchStep_own(t, SearchStep::Done);
@@ -391,6 +403,10 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <str::pattern::SearchStep>.own(t, result) &*&
         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+        (<Self>.hay)(s1) == (<Self>.hay)(s0);
+    @*/
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next_back()`][ReverseSearcher::next_back].
     ///
@@ -410,6 +426,10 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
             Option::None => true,
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+        (<Self>.hay)(s1) == (<Self>.hay)(s0);
     @*/
     {
         //@ close SearchStep_own(t, SearchStep::Done);
@@ -442,6 +462,10 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
             Option::None => true,
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+        (<Self>.hay)(s1) == (<Self>.hay)(s0);
     @*/
     {
         //@ close SearchStep_own(t, SearchStep::Done);
@@ -515,13 +539,13 @@ impl CharSearcher<'_> {
     fn utf8_size(&self) -> usize
     //@ req [?f](*self).utf8_size |-> ?n;
     //@ ens [f](*self).utf8_size |-> n &*& result == n;
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         let fq = char_share_read(k, _t, self, q);
-        let r = call();
+        call();
         char_share_unread(k, self);
-        close usize_own(_t, r);
     }
     @*/
     {
@@ -1096,6 +1120,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1170,6 +1195,8 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    // No `on_unwind_ens`, so panics are NOT covered here: the spec of `self.utf8_encoded[0..self.utf8_size()]` does not say
+    // that it returns when the range is in bounds (README.md, "Panics").
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1310,6 +1337,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1375,6 +1403,8 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
+    // No `on_unwind_ens`, so panics are NOT covered here: the spec of `self.utf8_encoded[0..self.utf8_size()]` does not say
+    // that it returns when the range is in bounds (README.md, "Panics").
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1530,6 +1560,7 @@ unsafe impl Pattern for char {
     fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& char_own(t, self) &*& [_]str_share('a, t, haystack);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <CharSearcher<'a>>.own(t, result);
+    //@ on_unwind_ens false;
     {
         //@ open char_own(t, self);
         //@ str_share_to_bytes('a, t, haystack, q);
@@ -1614,6 +1645,7 @@ trait MultiCharEq {
     fn matches(&mut self, c: char) -> bool;
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Self>.own(t, v0) &*& char_own(t, c);
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
 }
 
 impl<F> MultiCharEq for F
@@ -1622,9 +1654,10 @@ where
 {
     #[inline]
     fn matches(&mut self, c: char) -> bool
-    // The closure may change its own state (`v1` is any owned value) and may panic.
+    // The closure may change its own state (`v1` is any owned value), also if it panics.
     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <F>.own(t, v0) &*& char_own(t, c);
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
     {
         //@ close_tuple_1_own::<char>(t, std_tuple_1_::<char> { 0: c });
         (*self)(c)
@@ -1670,12 +1703,15 @@ unsafe impl<C: MultiCharEq> Pattern for MultiCharEqPattern<C> {
     /*@
     ens thread_token(t) &*& [q]lifetime_token('_) &*& <C>.own(t, result.char_eq) &*& [_]str_bytes('_, haystack, ?hb) &*&
         result.haystack == haystack &*& result.char_indices.as_str() as *u8 == haystack as *u8 &*&
-        result.char_indices.as_str().len() == haystack.len() &*& result.char_indices.offset() == 0;
+        result.char_indices.as_str().len() == haystack.len() &*& result.char_indices.offset() == 0 &*&
+        exists::<MultiCharEqSearcher<'_, C>>(result); // names the result in the safety proof, whether or not unwinding is checked
     @*/
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         open <MultiCharEqPattern<C>>.own(_t, self);
-        let r = call();
+        call();
+        open exists::<MultiCharEqSearcher<'_, C>>(?r);
         assert [_]str_bytes('_, haystack, ?hb);
         str_bytes_facts('_, haystack, hb);
         close <MultiCharEqSearcher<'_, C>>.own(_t, r);
@@ -1702,6 +1738,20 @@ pred<'a, C> <MultiCharEqSearcher<'a, C>>.own(t, s) =
     s.char_indices.offset() + s.char_indices.as_str().len() <= length(hb) &*&
     is_char_boundary(hb, s.char_indices.offset()) == true &*&
     is_char_boundary(hb, s.char_indices.offset() + s.char_indices.as_str().len()) == true;
+
+// How far a step that panics got. The char that `matches` was testing has been taken off the window, at the front
+// (`next`) or at the back (`next_back`): exactly that one char, and the other end did not move.
+fix front_moved_one_char<'a, C>(s0: MultiCharEqSearcher<'a, C>, s1: MultiCharEqSearcher<'a, C>, hb: list<u8>) -> bool {
+    s1.char_indices.offset() == s0.char_indices.offset() + utf8_seq_len(nth(s0.char_indices.offset(), hb)) &&
+    s1.char_indices.offset() + s1.char_indices.as_str().len() == s0.char_indices.offset() + s0.char_indices.as_str().len()
+}
+
+fix back_moved_one_char<'a, C>(s0: MultiCharEqSearcher<'a, C>, s1: MultiCharEqSearcher<'a, C>, hb: list<u8>) -> bool {
+    s1.char_indices.offset() == s0.char_indices.offset() &&
+    s1.char_indices.offset() + s1.char_indices.as_str().len() +
+        utf8_seq_len(nth(s1.char_indices.offset() + s1.char_indices.as_str().len(), hb)) ==
+        s0.char_indices.offset() + s0.char_indices.as_str().len()
+}
 
 lem MultiCharEqSearcher_drop<'a, C>()
     req MultiCharEqSearcher_own::<'a, C>(?_t, ?_v);
@@ -1737,6 +1787,12 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
     ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
+    @*/
+    /*@
+    // If `matches` panics, C holds again and the char it was testing has been taken off the front. This is checked in
+    // ../../verified-unwind (README.md, "Panics").
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
+        s1.haystack == s0.haystack &*& [_]str_bytes('a, s0.haystack, ?hb) &*& front_moved_one_char::<'a, C>(s0, s1, hb) == true;
     @*/
     {
         //@ open <MultiCharEqSearcher<'a, C>>.own(t, s0);
@@ -1776,6 +1832,8 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
             //@ leak Hay('a, s0.haystack)(hb);
             let char_len = pre_len - len;
             //@ close char_own(t, c);
+            //@ drop_n_plus_one(0, take(pl, drop(o, hb)));
+            //@ nth_drop(0, o, hb);
             if self.char_eq.matches(c) {
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
@@ -1814,6 +1872,11 @@ unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, 
         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
+    /*@
+    // As for `next`: the char that was being tested has been taken off the back.
+    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
+        s1.haystack == s0.haystack &*& [_]str_bytes('a, s0.haystack, ?hb) &*& back_moved_one_char::<'a, C>(s0, s1, hb) == true;
+    @*/
     {
         //@ open <MultiCharEqSearcher<'a, C>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1851,6 +1914,10 @@ unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, 
             //@ leak Hay('a, s0.haystack)(hb);
             let char_len = pre_len - len;
             //@ close char_own(t, c);
+            //@ length_drop(o, hb);
+            //@ assert 1 <= char_len_utf8(c);
+            //@ nth_take(m, pl, drop(o, hb));
+            //@ nth_drop(m, o, hb);
             if self.char_eq.matches(c) {
                 //@ close_points_to(self);
                 //@ assert *self |-> ?s1;
@@ -1940,6 +2007,11 @@ macro_rules! searcher_methods {
             <SearchStep>.own(t, result) &*& (s1.0).haystack == (s0.0).haystack &*&
             [_]Hay('a, (s0.0).haystack)(?hb) &*& step_ok(result, hb) == true;
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+            (s1.0).haystack == (s0.0).haystack &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
+            front_moved_one_char(s0.0, s1.0, hb) == true; // checked in ../../verified-unwind
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
@@ -1956,6 +2028,10 @@ macro_rules! searcher_methods {
                 Option::None => true,
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
+        @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+            (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
         @*/
         {
             //@ open <Self>.own(t, s0);
@@ -1974,6 +2050,10 @@ macro_rules! searcher_methods {
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+            (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
@@ -1989,6 +2069,11 @@ macro_rules! searcher_methods {
         ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
             <SearchStep>.own(t, result) &*& (s1.0).haystack == (s0.0).haystack &*&
             [_]Hay('a, (s0.0).haystack)(?hb) &*& step_ok(result, hb) == true;
+        @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+            (s1.0).haystack == (s0.0).haystack &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
+            back_moved_one_char(s0.0, s1.0, hb) == true; // checked in ../../verified-unwind
         @*/
         {
             //@ open <Self>.own(t, s0);
@@ -2007,6 +2092,10 @@ macro_rules! searcher_methods {
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
         @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+            (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
+        @*/
         {
             //@ open <Self>.own(t, s0);
             //@ open_points_to(self);
@@ -2023,6 +2112,10 @@ macro_rules! searcher_methods {
                 Option::None => true,
                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
             };
+        @*/
+        /*@
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+            (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
         @*/
         {
             //@ open <Self>.own(t, s0);

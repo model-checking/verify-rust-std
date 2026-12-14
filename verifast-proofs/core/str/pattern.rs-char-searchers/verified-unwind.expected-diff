@@ -1,0 +1,108 @@
+<         self.into_searcher(haystack).next_match().is_some()
+>         unsafe { self.into_searcher(haystack).next_match() }.is_some()
+<         matches!(self.into_searcher(haystack).next(), SearchStep::Match(0, _))
+>         matches!(unsafe { self.into_searcher(haystack).next() }, SearchStep::Match(0, _))
+<         matches!(self.into_searcher(haystack).next_back(), SearchStep::Match(_, j) if haystack.len() == j)
+>         matches!(unsafe { self.into_searcher(haystack).next_back() }, SearchStep::Match(_, j) if haystack.len() == j)
+<         if let SearchStep::Match(start, len) = self.into_searcher(haystack).next() {
+>         if let SearchStep::Match(start, len) = unsafe { self.into_searcher(haystack).next() } {
+<         if let SearchStep::Match(start, end) = self.into_searcher(haystack).next_back() {
+>         if let SearchStep::Match(start, end) = unsafe { self.into_searcher(haystack).next_back() } {
+<     fn next(&mut self) -> SearchStep;
+>     unsafe fn next(&mut self) -> SearchStep;
+<     fn next_match(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_match(&mut self) -> Option<(usize, usize)> {
+<     fn next_reject(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_reject(&mut self) -> Option<(usize, usize)> {
+<     fn next_back(&mut self) -> SearchStep;
+>     unsafe fn next_back(&mut self) -> SearchStep;
+<     fn next_match_back(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_match_back(&mut self) -> Option<(usize, usize)> {
+<     fn next_reject_back(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_reject_back(&mut self) -> Option<(usize, usize)> {
+<     fn next(&mut self) -> SearchStep {
+>     unsafe fn next(&mut self) -> SearchStep {
+<     fn next_match(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_match(&mut self) -> Option<(usize, usize)> {
+<     fn next_back(&mut self) -> SearchStep {
+>     unsafe fn next_back(&mut self) -> SearchStep {
+<     fn next_match_back(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_match_back(&mut self) -> Option<(usize, usize)> {
+<     fn next(&mut self) -> SearchStep {
+>     unsafe fn next(&mut self) -> SearchStep {
+<     fn next_back(&mut self) -> SearchStep {
+>     unsafe fn next_back(&mut self) -> SearchStep {
+<         fn next(&mut self) -> SearchStep {
+<             self.0.next()
+<         }
+<         #[inline]
+<         fn next_match(&mut self) -> Option<(usize, usize)> {
+>         unsafe fn next_match(&mut self) -> Option<(usize, usize)> {
+<         fn next_reject(&mut self) -> Option<(usize, usize)> {
+>         unsafe fn next_reject(&mut self) -> Option<(usize, usize)> {
+<         fn next_back(&mut self) -> SearchStep {
+<             self.0.next_back()
+<         }
+<         #[inline]
+<         fn next_match_back(&mut self) -> Option<(usize, usize)> {
+>         unsafe fn next_match_back(&mut self) -> Option<(usize, usize)> {
+<         fn next_reject_back(&mut self) -> Option<(usize, usize)> {
+>         unsafe fn next_reject_back(&mut self) -> Option<(usize, usize)> {
+> macro_rules! array_next { () => {
+>     #[inline]
+>     unsafe fn next(&mut self) -> SearchStep {
+>         self.0.next()
+>     }
+> } }
+>     array_next!();
+> macro_rules! array_next_back { () => {
+>     #[inline]
+>     unsafe fn next_back(&mut self) -> SearchStep {
+>         self.0.next_back()
+>     }
+> } }
+>     array_next_back!();
+> macro_rules! array_ref_next { () => {
+>     #[inline]
+>     unsafe fn next(&mut self) -> SearchStep {
+>         self.0.next()
+>     }
+> } }
+>     array_ref_next!();
+> macro_rules! array_ref_next_back { () => {
+>     #[inline]
+>     unsafe fn next_back(&mut self) -> SearchStep {
+>         self.0.next_back()
+>     }
+> } }
+>     array_ref_next_back!();
+>     #[inline]
+>     unsafe fn next(&mut self) -> SearchStep {
+>         self.0.next()
+>     }
+>     #[inline]
+>     unsafe fn next_back(&mut self) -> SearchStep {
+>         self.0.next_back()
+>     }
+>     #[inline]
+>     unsafe fn next(&mut self) -> SearchStep {
+>         self.0.next()
+>     }
+>     #[inline]
+>     unsafe fn next_back(&mut self) -> SearchStep {
+>         self.0.next_back()
+>     }
+<                 self.into_searcher(haystack).next_match().is_some()
+>                 unsafe { self.into_searcher(haystack).next_match() }.is_some()
+<     fn next(&mut self) -> SearchStep {
+>     unsafe fn next(&mut self) -> SearchStep {
+<     fn next_match(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_match(&mut self) -> Option<(usize, usize)> {
+<                 match self.next() {
+>                 match unsafe { self.next() } {
+<     fn next_back(&mut self) -> SearchStep {
+>     unsafe fn next_back(&mut self) -> SearchStep {
+<     fn next_match_back(&mut self) -> Option<(usize, usize)> {
+>     unsafe fn next_match_back(&mut self) -> Option<(usize, usize)> {
+<                 match self.next_back() {
+>                 match unsafe { self.next_back() } {

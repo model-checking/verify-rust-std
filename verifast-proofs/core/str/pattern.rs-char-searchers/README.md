@@ -14,11 +14,13 @@ build it and check everything, on Linux (x86_64) or macOS (arm64), in this folde
 bash build-verifast.sh ~/vf-ch20 && PATH=~/vf-ch20/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2401 statements verified, no refinement errors. `.github/workflows/verifast-challenge-20.yml` runs
-the same two scripts. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
+Expected: 0 errors, 2407 statements verified, no refinement errors; then 41 checks on panic paths ("Panics"), once with
+debug assertions on and once with them off. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. On a
+Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
-The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
-assertions on. With `-C debug-assertions=off` added, both tools pass as well (2397 statements); CI does not run that.
+The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` runs VeriFast over the whole file,
+and the refinement checker, with debug assertions on. With `-C debug-assertions=off` added, both pass as well (2403
+statements); CI does not run that.
 
 ## What is proved
 
@@ -58,8 +60,95 @@ these changes.
 **Criterion 1 (a new searcher satisfies `C`)** is proved for `<char as Pattern>::into_searcher` and
 `MultiCharEqPattern::into_searcher`. For the four wrappers it is only partly machine-checked: see the next section.
 
+## Panics
+
+The run over the whole file ignores what happens after a panic (`-ignore_unwind_paths`). `verify-panics.sh` then checks the
+functions below one by one without that option, with `-C panic=unwind` and overflow checks on.
+
+Unwind checking of the searchers of this file was first published in model-checking/verify-rust-std#843 (Challenge 21) and
+#848 (Challenge 20). Ours was done separately, on a newer VeriFast.
+
+"Never panics" is the contract `on_unwind_ens false`. Not counted are stack overflow, running out of memory, and aborts.
+
+| Function | Panics? | After a panic |
+|---|---|---|
+| `CharSearcher`: `next`, `next_back`, `utf8_size`; `char::into_searcher`; `MultiCharEqPattern::into_searcher` | never | - |
+| `CharSearcher`: `next_match`, `next_match_back` | **not proved** (see below) | **not proved** |
+| `CharSearcher`: `next_reject`, `next_reject_back` (trait defaults) | only if its `next` or `next_back` does, and they never do | - |
+| closure's `matches` | if the closure does | the closure's state is some valid value, which may have changed |
+| `MultiCharEqSearcher`: `next`, `next_back`; the same two of the four wrappers | only if `matches` does | `C` holds, same haystack, and exactly the char that was being tested is gone from the end being searched; the other end is unchanged |
+| `MultiCharEqSearcher`: the four trait defaults; `next_match`, `next_reject`, `next_match_back`, `next_reject_back` of the four wrappers | only if `matches` does | `C` holds, same haystack |
+| `matches` of `[char; N]`, `&[char; N]`, `&[char]` | not proved: they have no contract (see "What is not proved") | not proved |
+
+- **No undefined behaviour while unwinding, and the searcher is safe to use afterwards.** `C` is the searcher's `own`
+  predicate, so after a panic the caller has all that it had before. `verified-unwind/client.rs` shows what that is good
+  for: for any searcher, it is searched again, or dropped. VeriFast has no specification of `catch_unwind`, so the catch is
+  modelled: the precondition of `again` and `drop_it` is what `first` promises when it unwinds.
+- **How far the search got.** For `next` and `next_back` the contract is exact. The result for the one char whose test
+  panicked is lost. For the other methods the contract says only that `C` and the haystack are kept. It does not say
+  that the ends only moved inwards, or which `Reject` (or `Match`, for `next_reject`) steps were passed over before the panic.
+- **Only the user's code can panic.** VeriFast has no way to say where a panic comes from. The nearest statement is checked
+  on `verified-calm/`, which is `verified/` with every `on_unwind_ens` changed to `false`: *if* `matches` does not panic,
+  then no method of `MultiCharEqSearcher` or the wrappers does.
+- **`CharSearcher::next_match` and `next_match_back` are not covered.** They compare with
+  `&self.utf8_encoded[0..self.utf8_size()]`. The range is always in bounds, so this does not panic, but VeriFast's specification of
+  indexing a `[u8; 4]` does not say that a range in bounds does not panic. Nor can we promise `C` after a panic there: at that
+  point `finger` may be inside a char. So both have no `on_unwind_ens`, and are checked only in the run that ignores panics.
+
+**Why there are copies.** VeriFast also checks a safe function against a contract that it generates from its type, and takes no
+proof steps for that check. A function that calls user code cannot pass it: after the panic, `own` of the searcher has to
+be put together again, and no ghost code runs then. An `unsafe fn` has no generated contract, only the trait's,
+and for that one it takes proof steps. So in `verified-unwind/` the search methods of `Searcher` and `ReverseSearcher` are `unsafe fn`. Their
+contracts and bodies are those of `verified/`, except that after a panic the contract lists the parts of `C`, and the
+proof of the trait's contract puts them together. In `verified/`, the unwind contracts of these functions are therefore only
+stated, not checked.
+
+**Library functions taken not to panic.** VeriFast's specifications say so, and we compared each with the library's source
+(`library/core/src`). Where a function can panic, the specification asks for what prevents it.
+
+| Function | Evidence |
+|---|---|
+| `Chars::next`, `next_back` | `str/iter.rs` 43, 129 and `str/validations.rs` 37, 80: shifts and masks, `unwrap_unchecked`; valid UTF-8 is asked for |
+| `CharIndices::next`, `next_back`, `offset` | `str/iter.rs` 186, 219, 274: the sums are at most the length of the haystack |
+| `as_str` of both | `str/iter.rs` 160, 238: a conversion |
+| `str::len`, `as_bytes`, `chars`, `char_indices` | `str/mod.rs` 155, 515, 1099, 1156: conversions and struct literals |
+| `get_unchecked` of `str` and slices | `str/mod.rs` 701, `slice/mod.rs` 656: in bounds is asked for. Out of bounds would be undefined behaviour, not a panic |
+| slice `get` with a range | `slice/index.rs` 335: `checked_sub` and a comparison, otherwise `None` |
+| `==` on `[u8]` | `slice/cmp.rs` 19, 140: lengths, then `compare_bytes` |
+| `memchr`, `memrchr` | `slice/memchr.rs` 29, 124: all indices and slices are within `text`, and `len - 2 * USIZE_BYTES` is reached only for longer texts |
+| `char::encode_utf8` | `char/methods.rs` 736, 2580: panics if the buffer is too short; at least the char's length is asked for |
+| `u8` to `usize`, `usize` to `u8` | `convert/num.rs` 162, 394, through `convert/mod.rs` 779, 805: a cast; `Err` if it does not fit |
+| `Result::expect` | `result.rs` 1178: panics on `Err` only; only `Ok` has "does not panic" |
+| `?` on `Option` | `option.rs` 2875, 2889: a `match` |
+
+**Are the contracts empty promises?** For each function checked without `-ignore_unwind_paths` that has a body, we added `false`
+to what it promises on return, and, where it may unwind, to what it promises then. VeriFast refused all of them, so both exits
+are reached. It also refused six planted faults on unwind paths, for the reason intended: the haystack field emptied while `matches` runs;
+a wrong claim about which char is gone; the closure's permission lost; the searcher's `own` lost; a
+claim that a closure that panicked is unchanged; and a searcher that is still owned after its drop panicked.
+
+## The code is the library's
+
+The refinement checker ignores unwinding. A change in what is dropped, or when, if a call panics would not be a refinement
+error. So `verify.sh` also takes the comments out (`strip-ghost.sh`) and compares the code as text. Every line that
+differs is in one of two lists:
+
+- `verified.expected-diff`, between `original/` and `verified/`: only the changes for `StrSearcher` listed under "What is
+  proved". The `unsafe` blocks and keywords generate no code. The `let else` in `maximal_suffix` holds an `Option<&u8>`, as the
+  `while let` did, and that has nothing to drop.
+- `verified-unwind.expected-diff`, between `verified/` and `verified-unwind/`: `unsafe` on the search methods, `unsafe` blocks
+  around their calls, and the wrappers' `next` and `next_back` written out for each type instead of once in the macro
+  `searcher_methods!`, because their contracts name the type. Each body is still `self.0.next()` or `self.0.next_back()`.
+
+The closure's `matches`, and the bodies of `next` and `next_back` of `MultiCharEqSearcher`, are the same text in all copies. Against the library,
+the only difference is the eight lines below. These replace `iter.iter.len()` by `iter.as_str().len()`: no value with a
+destructor is made or moved, and neither form panics.
+
 ## What is not proved
 
+- **Panic paths of `CharSearcher::next_match` and `next_match_back`**, and what the other search methods but `next` and
+  `next_back` say about how far they got before a panic. See "Panics". The panic paths of the `StrSearcher` and `TwoWaySearcher`
+  functions in this file are not checked here; they belong to Challenge 21.
 - **`into_searcher` of the four wrappers.** The macro `pattern_methods!` defines it as
   `($smap)(($pmap)(self).into_searcher(haystack))`. It has no contract and is skipped, because the macro is also
   used for `&&str`, whose searcher is of another kind. Proved are the inner `MultiCharEqPattern::into_searcher` and, for each
@@ -72,10 +161,9 @@ these changes.
   safe function has to follow from (an `&mut [char; N]` crashes the generator; for the two reference types it states
   the ownership of the pointee in another form than the trait's contract). The fourth body, the closure's `(*self)(c)`,
   is proved: its contract is the trait's. `FnMut::call_mut` may change the closure's state (the new owned value
-  `v1` is any one) and its panics are ignored here (`-ignore_unwind_paths`). It uses `close_tuple_1_own`, a lemma of
+  `v1` is any one), also if it panics. It uses `close_tuple_1_own`, a lemma of
   VeriFast's library without a proof, like `close_tuple_2_own` below.
-- What happens while unwinding after a panic (`-ignore_unwind_paths`).
-- Termination, and the absence of panics.
+- Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
 - `haystack()`, the derived `Clone` and `Debug`, the hand-written `Debug` of `CharPredicateSearcher`, and the other
   methods of `Pattern`.
@@ -128,8 +216,8 @@ differs from `library/`.
 - **Two assumptions in the file that this challenge does not use.** `verified/str/pattern.rs` has one `assume(false)`
   (A3, the lemma `StrSearcherImpl_upcast_id`: the upcast of `StrSearcherImpl`, which has no parameters, to itself is
   the identity) and one `assume_correct` (T1, the body of `TwoWaySearcher::byteset_create`). Both belong to `StrSearcher`.
-  `verify.sh` checks that there are no others.
-- **VeriFast itself.** The VeriFast version used here has known soundness bugs. We checked this proof against each one
+  `verify.sh` checks that there are no others, also in the two copies for the panic paths, which have the same two.
+- **VeriFast itself.** The VeriFast version used here has known soundness bugs. Before we added the panic paths, we checked this proof against each one
   known to us on 2026-12-07 and found none that it relies on. This does not rule out bugs not yet found.
   - Many of them are repaired in this version.
   - Older versions had a bug where the contracts of some `str` and slice functions did not ask that the memory is still
@@ -151,9 +239,10 @@ differs from `library/`.
 - `-skip_specless_fns`: functions without a contract are not verified. VeriFast lists the skipped methods of
   unsafe traits, and `verify.sh` fails if one of the six searchers is among them, except the hand-written `Debug::fmt`
   of `CharPredicateSearcher`, which this version lists and which is not part of the challenge. It also fails unless
-  exactly 2401 statements are verified, because other functions that lose their contract are skipped without a message.
-- `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
-  compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.
+  exactly 2407 statements are verified, because other functions that lose their contract are skipped without a message.
+- `-ignore_unwind_paths`, in the run over the whole file only: paths after a panic are not checked. VeriFast's help says this
+  is sound only when compiling with `-C panic=abort`. `verify-panics.sh` runs without it (see "Panics").
+- `-focus`, in `verify-panics.sh`: checks one function. A macro's function is checked for all types that the macro is used for.
 - `-allow_assume`: allows the `assume(false)` above.
 - `-allow_dead_code`: VeriFast does not report code that it finds to be unreachable.
 - `-C target-feature=-neon`: leaves out `simd_contains` and `small_slice_eq`, which need the `safety` crate. The
