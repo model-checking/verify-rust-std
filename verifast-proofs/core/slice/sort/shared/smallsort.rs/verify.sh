@@ -52,7 +52,7 @@ panic_run() { # LINE NAME
   grep -qF "Verifying function '$2'" "$TMP/one" || stop "Not verified with the paths after a panic: $2"
 }
 N=0
-for FN in swap_if_less sort4_stable merge_up merge_down panic_on_ord_violation has_efficient_in_place_swap \
+for FN in swap_if_less sort4_stable merge_up merge_down insert_tail panic_on_ord_violation has_efficient_in_place_swap \
   "<$M::CopyOnDrop<T> as core::ops::Drop>::drop" \
   "<T as $M::StableSmallSortTypeImpl>::small_sort_threshold" "<T as $M::StableSmallSortTypeImpl>::small_sort_threshold#1" \
   "<T as $M::UnstableSmallSortTypeImpl>::small_sort_threshold"; do
@@ -61,7 +61,7 @@ for FN in swap_if_less sort4_stable merge_up merge_down panic_on_ord_violation h
   panic_run "$LINE" "$M::$FN"
   N=$((N + 1))
 done
-[ "$N" = 10 ] || stop "10 names expected"
+[ "$N" = 11 ] || stop "11 names expected"
 grep -nE '^ *lem ' verified/$F | sed 's/^\([0-9]*\): *lem \([A-Za-z0-9_]*\).*/\1 \2/' > "$TMP/lemmas"
 L=0
 while read -r LINE FN; do
@@ -69,7 +69,7 @@ while read -r LINE FN; do
   L=$((L + 1))
 done < "$TMP/lemmas"
 [ "$L" -gt 0 ] || stop "No lemmas found"
-echo "ok: 10 functions and $L lemmas are verified with the paths after a panic"
+echo "ok: $N functions and $L lemmas are verified with the paths after a panic"
 
 # with-directives/ is original/ plus two annotations for VeriFast, `let /*@~mut@*/ v_b_swap_tmp` and `let /*@~mut@*/ tmp`. The
 # refinement checker takes them in a step of their own.

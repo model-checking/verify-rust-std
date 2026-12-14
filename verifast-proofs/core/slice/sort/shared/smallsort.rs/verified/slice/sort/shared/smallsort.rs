@@ -868,17 +868,27 @@ lem gap_read_end<T>(p: *T)
 
 // A guard for one element: the place `l`, which holds v, is lent for k, `src` is a shared reference to it, and `dst` is the gap.
 // The guard's drop reads the element through `src` to fill the gap, ends k, and gives the place back before its variable goes out of scope.
-pred gap_ready<T>(t: thread_id_t, g: CopyOnDrop<T>, k: lifetime_t, l: *T, v: T) =
-    g.len == 1 &*& lifetime_token(k) &*& gap_lent::<T>(k, t, l, g.src, v) &*&
-    *g.dst |-> ?old;
+// `comparing`: a comparator that was given the reference r to the place has panicked. No ghost code runs between the panic and the drop, so a
+// part of k's token is then still in the borrow for r, and the drop takes it back. The other half of the token is beside this predicate,
+// because the comparator's `let_lft` holds it until the panic.
+pred gap_ready<T>(t: thread_id_t, g: CopyOnDrop<T>, k: lifetime_t, l: *T, v: T, comparing: bool, r: *T, f: real) =
+    g.len == 1 &*& gap_lent::<T>(k, t, l, g.src, v) &*& *g.dst |-> ?old &*&
+    if comparing {
+        [1/4]lifetime_token(k) &*& close_frac_borrow_token(f, ref_initialized_::<T>(r), 1/4, k)
+    } else {
+        [1/2]lifetime_token(k)
+    };
 
-pred<T> <CopyOnDrop<T>>.own(t, g) = gap_ready::<T>(t, g, _, _, _);
+pred<T> <CopyOnDrop<T>>.own(t, g) = gap_ready::<T>(t, g, ?k, _, _, false, _, _) &*& [1/2]lifetime_token(k);
 
 @*/
 
 impl<T> Drop for CopyOnDrop<T> {
     fn drop(&mut self)
-    //@ req thread_token(?t) &*& *self |-> ?g &*& gap_ready::<T>(t, g, ?k, ?l, ?v);
+    /*@
+    req thread_token(?t) &*& *self |-> ?g &*& gap_ready::<T>(t, g, ?k, ?l, ?v, ?comparing, ?r, ?f) &*& [1/2]lifetime_token(k) &*&
+        if comparing { [f]ref_initialized::<T>(r) } else { true };
+    @*/
     /*@
     ens thread_token(t) &*& (*self).src |-> g.src &*& (*self).dst |-> g.dst &*& (*self).len |-> g.len &*&
         struct_CopyOnDrop_padding(self) &*&
@@ -887,7 +897,15 @@ impl<T> Drop for CopyOnDrop<T> {
     //@ on_unwind_ens false;
     //@ safety_proof { open <CopyOnDrop<T>>.own(_t, _v); call(); }
     {
-        //@ open gap_ready::<T>(t, g, k, l, v);
+        /*@
+        {
+            open gap_ready::<T>(t, g, k, l, v, comparing, r, f);
+            if comparing {
+                close [f]ref_initialized_::<T>(r)();
+                close_frac_borrow(f, ref_initialized_::<T>(r));
+            }
+        }
+        @*/
         //@ open_points_to(self);
         /*@
         {
@@ -1713,6 +1731,20 @@ lem insert_seg_close1<T>(p: *T)
     close insert_seg::<T>(t, p, 1, cons(x, nil));
 }
 
+// What insert_tail holds while the comparator runs: before the loop, where no element has moved yet, or in the loop.
+pred tail_at(in_loop: bool) = true;
+
+// Before the loop: the last two elements are lent.
+pred tail_first<T>(t: thread_id_t, p: *T, n: usize, vs: list<T>, xs: list<T>, y: T, z: T, k: lifetime_t, rx: *T, ry: *T, fx: real, fy: real) =
+    2 <= n &*& insert_seg::<T>(t, p, n - 2, xs) &*& cmp_lent::<T>(k, t, p + (n - 2) + 1, p + (n - 2), z, y, rx, ry, fx, fy) &*&
+    vs == append(xs, cons(y, cons(z, nil)));
+
+// In the loop: the gap is at p + s + 1, the element x left of it is lent, and the guard has z, the last element of vs.
+pred tail_in_loop<T>(t: thread_id_t, p: *T, n: usize, vs: list<T>, s: i32, xs: list<T>, x: T, ys: list<T>, z: T, k: lifetime_t, r: *T, f: real) =
+    0 <= s &*& s + 2 <= n &*& insert_seg::<T>(t, p, s, xs) &*& insert_seg::<T>(t, p + s + 2, n - s - 2, ys) &*&
+    cell_shared::<T>(k, t, p + s, x) &*& [1/4]lifetime_token(k) &*& close_frac_borrow_token(f, ref_initialized_::<T>(r), 1/4, k) &*&
+    (!is_Freeze(typeid(T)) || vs == append(append(xs, cons(x, ys)), cons(z, nil)));
+
 @*/
 
 /// Sorts range [begin, tail] assuming [begin, tail) is already sorted.
@@ -1730,6 +1762,17 @@ ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(v
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+// After a panic in the comparator, tail_panicked gives all elements back, each once. In the loop, the guard's drop has filled the gap.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& tail_at(?in_loop) &*&
+    if in_loop {
+        tail_in_loop::<T>(t, begin, n, vs, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+        *(begin + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+    } else {
+        tail_first::<T>(t, begin, n, vs, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+        [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+    };
 @*/
 {
     // SAFETY: see individual comments.
@@ -1772,7 +1815,21 @@ ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(v
             //@ close_ref_own::<'a, T>(rt);
             //@ close_ref_own::<'a, T>(rs);
             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rt, 1: rs });
+            /*@
+            {
+                close cmp_lent::<T>(k0, t, begin + (n - 2) + 1, begin + (n - 2), z0, y0, rt, rs, ft, fs);
+                close tail_first::<T>(t, begin, n, vs, xs0, y0, z0, k0, rt, rs, ft, fs);
+                close tail_at(false);
+            }
+            @*/
             c0 = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*tail, &*sift);
+            /*@
+            {
+                open tail_at(false);
+                open tail_first::<T>(t, begin, n, vs, xs0, y0, z0, k0, rt, rs, ft, fs);
+                open cmp_lent::<T>(k0, t, begin + (n - 2) + 1, begin + (n - 2), z0, y0, rt, rs, ft, fs);
+            }
+            @*/
             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
             //@ close [ft]ref_initialized_::<T>(rt)();
             //@ close_frac_borrow(ft, ref_initialized_(rt));
@@ -1891,7 +1948,23 @@ ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(v
                 //@ close_ref_own::<'b, T>(rt1);
                 //@ close_ref_own::<'c, T>(rs1);
                 //@ close_tuple_2_own::<&'b T, &'c T>(t, std_tuple_2_::<&'b T, &'c T> { 0: rt1, 1: rs1 });
+                //@ assert cell_shared::<T>(k1, t, sift, ?x2);
+                // If the comparator panics, the guard's drop runs with these.
+                /*@
+                {
+                    close gap_ready::<T>(t, gap_guard, k, &tmp as *T, z, true, rt1, ft1);
+                    close tail_in_loop::<T>(t, begin, n, vs, s - 1, take(s - 1, xs), x2, cons(x, ys), z, k1, rs1, fs1);
+                    close tail_at(true);
+                }
+                @*/
                 c1 = is_less/*@::<F, (&'b T, &'c T), 'static>@*/(&tmp, &*sift);
+                /*@
+                {
+                    open tail_at(true);
+                    open tail_in_loop::<T>(t, begin, n, vs, s - 1, take(s - 1, xs), x2, cons(x, ys), z, k1, rs1, fs1);
+                    open gap_ready::<T>(t, gap_guard, k, &tmp as *T, z, true, rt1, ft1);
+                }
+                @*/
                 //@ leak < <F as std::ops::FnOnce<(&'b T, &'c T)>>::Output>.own(_, _);
                 //@ close [ft1]ref_initialized_::<T>(rt1)();
                 //@ close_frac_borrow(ft1, ref_initialized_(rt1));
@@ -1914,7 +1987,7 @@ ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(v
             }
         }
         // The guard's drop, here, fills the gap and ends the lending of tmp.
-        //@ close gap_ready::<T>(t, gap_guard, k, &tmp as *T, z);
+        //@ close gap_ready::<T>(t, gap_guard, k, &tmp as *T, z, false, src, 1);
     }
     //@ insert_finish::<T>();
     //@ open insert_seg::<T>(t, begin, n, _);
@@ -3059,6 +3132,44 @@ lem insert_finish<T>()
     append_nil(us);
     perm_refl(us);
     perm_insert(xs, ys, us, nil, w);
+}
+
+// After a panic in insert_tail: every element is there once. They are the same as before if T is Freeze.
+lem tail_panicked<T>(t: thread_id_t, p: *T, n: usize, vs: list<T>)
+    nonghost_callers_only
+    req tail_at(?in_loop) &*&
+        if in_loop {
+            tail_in_loop::<T>(t, p, n, vs, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+            *(p + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+        } else {
+            tail_first::<T>(t, p, n, vs, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+            [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+        };
+    ens insert_seg::<T>(t, p, n, ?vs1) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs));
+{
+    open tail_at(in_loop);
+    if in_loop {
+        open tail_in_loop::<T>(t, p, n, vs, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f);
+        close [f]ref_initialized_::<T>(r)();
+        close_frac_borrow(f, ref_initialized_::<T>(r));
+        end_lifetime(k);
+        cell_unshare::<T>(k, t, p + s);
+        assert *(p + s) |-> ?x1;
+        insert_seg_close1(p + s);
+        insert_seg_join(p);
+        append_assoc(xs, cons(x1, nil), ys);
+        close insert_hole::<T>(t, p, n, p + s + 1, append(append(xs, cons(x1, nil)), ys));
+        insert_finish::<T>();
+    } else {
+        open tail_first::<T>(t, p, n, vs, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy);
+        cmp_panicked::<T>(p + (n - 2) + 1, p + (n - 2));
+        insert_seg_close1(p + (n - 2) + 1);
+        insert_seg_close1(p + (n - 2));
+        insert_seg_join(p + (n - 2));
+        insert_seg_join(p);
+        perm_refl(vs);
+        if is_Freeze(typeid(T)) {} else {}
+    }
 }
 
 // The merge's consumed list has four parts, (p1 ++ p2) ++ (p3 ++ p4). Each step inserts at the p1|p2 boundary
