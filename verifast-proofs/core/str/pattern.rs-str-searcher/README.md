@@ -19,7 +19,8 @@ because the flags are not the same for all of them (see "Panics"). `.github/work
 the same two scripts. In a clean Ubuntu 24.04 container with 4 cores and 16 GB, the build took 3.5 minutes (downloads
 included); it needs 4.6 GB of disk. The checks in their present form have been run only on an arm64 Mac with 18 cores, where
 they took about one minute.
-On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
+On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH. `rustc` must be rustup's, not
+Homebrew's.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
 assertions on. With `DEBUG_ASSERTIONS=off bash verify.sh`, everything passes as well (2410 statements); CI does not run that.
@@ -74,7 +75,7 @@ Paths after a panic are checked, with `-C panic=unwind`, for every function with
 | `TwoWaySearcher::reverse_maximal_suffix` | only if `known_period` is 0 or not a period of the needle (its `debug_assert!`). `TwoWaySearcher::new`, its only caller, always passes one | permission to read the needle is back |
 | `TwoWaySearcher::new` | not excluded, for a non-empty needle: only at a range indexing, or in `byteset_create` (T1) | no searcher was made; permission to read the needle is back |
 | `StrSearcher::new`, `<&str as Pattern>::into_searcher` | not excluded, for a needle of two or more bytes: only in `TwoWaySearcher::new`. Never for a shorter needle | no searcher was made; all permissions are back |
-| `next_reject`, `next_reject_back`, and the default bodies of `next_match`, `next_match_back` | only if the searcher's own `next` or `next_back` does | the searcher satisfies its invariant, with the same haystack; all permissions are back |
+| `next_reject`, `next_reject_back`, and the default bodies of `next_match`, `next_match_back` | only if the searcher's own `next` or `next_back` does. So `next_reject` and `next_reject_back` of `StrSearcher`, which are these defaults, never panic **if** the four open claims below hold | the searcher satisfies its invariant, with the same haystack; all permissions are back |
 | `TwoWaySearcher::byteset_create` | **assumed** (T1), not proved: if it panicked, permission to read the bytes would be back | |
 | `StrSearcher::next`, `next_back`, `next_match`, `next_match_back` | **not proved**. The clause `on_unwind_ens false` is written in the file, marked as not proved | **not proved** |
 
@@ -119,7 +120,19 @@ On the paths checked above, VeriFast's contracts say `on_unwind_ens false` for t
 | `Range<usize>`: `into_iter`, `next`, `rev`; `Rev`: `into_iter`, `next` | `iter/range.rs:1136`, `1178`: step only while `start < end`, so without overflow |
 
 The four open methods also call `str::chars`, `Chars::next`, `Chars::next_back`, `char::len_utf8`,
-`str::ceil_char_boundary`, `str::floor_char_boundary`, `memchr` and `memrchr`.
+`str::ceil_char_boundary`, `str::floor_char_boundary`, `memchr` and `memrchr`. VeriFast's contracts say the same for these,
+but as paths after a panic are not checked there, nothing proved here uses it.
+
+### Tests of the contracts
+
+- `assert false`, placed on the normal path of the functions of the table and of the client, is refused in each of them.
+- Where a panic is not excluded, `false` on the path after it is refused too: the four default methods, the two `new`,
+  `into_searcher`, `byteset_create`, `reverse_maximal_suffix` and the client.
+- Eight planted faults were refused, each at the planted place or where its clause is used: a clause that loses the thread
+  token; one that gives the searcher back twice; a lemma that doubles the permission to read the needle; a wrong share of that
+  permission; the claim that `reverse_maximal_suffix` never panics; the claim that `StrSearcher::new` can panic only from
+  three bytes; the same `debug_assert!` without the argument about the smallest period; and a cursor pair left out of order
+  while a call that may panic runs (the same function with the pair in order is accepted).
 
 ## What is not proved
 

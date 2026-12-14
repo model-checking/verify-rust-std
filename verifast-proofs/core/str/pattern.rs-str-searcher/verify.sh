@@ -66,7 +66,7 @@ grep 'No refinement errors found' "$OUT"
 # The refinement checker does not compare what happens while unwinding. So also compare the text of the two crates:
 # rustc prints them without the comments of str/pattern.rs, and so without the annotations. text.diff lists every
 # difference; README.md explains them. (rustc reports errors about the `safety` crate here, after it has printed.)
-text() { rustc $RUSTC_ARGS --crate-type lib -Zunpretty=expanded "$1/lib.rs" 2> /dev/null | sed -n '/^pub mod str {/,$p'; }
+text() { rustup run nightly-2026-09-25 rustc $RUSTC_ARGS --crate-type lib -Zunpretty=expanded "$1/lib.rs" 2> /dev/null | sed -n '/^pub mod str {/,$p'; }
 text original > "$WORK/original.txt"
 text verified > "$WORK/verified.txt"
 [ "$(wc -l < "$WORK/original.txt")" -gt 1800 ]
