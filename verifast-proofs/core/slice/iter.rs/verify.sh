@@ -52,7 +52,7 @@ for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG${VFTARGET:+ --target $VFTARGET}"
   OUT=$TMP/verifast-$DEBUG
 
-  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_dead_code -track_ref_mut $SPECS verified/lib.rs > "$OUT" 2>&1 \
+  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -track_ref_mut $SPECS verified/lib.rs > "$OUT" 2>&1 \
     || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors (debug assertions $DEBUG)."
 

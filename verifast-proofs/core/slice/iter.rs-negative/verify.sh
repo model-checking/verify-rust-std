@@ -24,7 +24,7 @@ HERE=$(pwd)
 PROOF=$HERE/../iter.rs
 
 # Keep these in step with ../iter.rs/verify.sh; the checks in the main part below stop the script if they are not.
-VFFLAGS="-skip_specless_fns -ignore_unwind_paths -allow_dead_code -track_ref_mut"
+VFFLAGS="-skip_specless_fns -ignore_unwind_paths -track_ref_mut"
 SPECS="-extern_spec std=proved_ch17.rsspec -extern_spec std=proved_split.rsspec -extern_spec std=iter_len.rsspec -extern_spec std=double_ended.rsspec"
 
 # field NAME N FILE: the N-th field of the line of FILE whose first field is NAME. Fields are separated by " @@ ".

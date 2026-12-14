@@ -9,7 +9,7 @@ The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3245 statements, 0 errors):
+(3241 statements, 0 errors):
 
 | Part | Functions |
 |---|---|
@@ -87,7 +87,9 @@ bash build-verifast.sh ~/vf-ch18 && PATH=~/vf-ch18/bin:$PATH VFTARGET=aarch64-un
 ```
 
 `.github/workflows/verifast-challenge-18.yml` runs the same two scripts, and then the negative tests (next section). The options for VeriFast:
-`-skip_specless_fns`, `-ignore_unwind_paths`, `-allow_dead_code`, `-track_ref_mut`, and the four `-extern_spec` files.
+`-skip_specless_fns`, `-ignore_unwind_paths`, `-track_ref_mut`, and the four `-extern_spec` files. (There is no `-allow_dead_code`: VeriFast reports no dead
+code, in a function or in a ghost command, in the functions it verifies. The one place that had some was the `iterator!` arm for `Iter`, which is never
+used for `IterMut`: its ghost `if m { ... } else { ... }` has `m == false` there, so the `then` part was unreachable; it is left out now.)
 
 ## Negative tests
 `../iter.rs-negative/` (compare `alloc/collections/linked_list.rs-negative`) shows that the checks have teeth. `bash ../iter.rs-negative/verify.sh`, run

@@ -101,14 +101,9 @@ macro_rules! iterator {
                     //@ let r_ = elem_deref_start::<'a, T>(p);
                     //@ open elem_deref_token::<'a, T>(m, t, p, r_, q);
                     let r = nonnull_deref!($into_ref, tmp);
-                    /*@
-                    if m {
-                        close_ref_mut_own::<'a, T>(t, r as &'a mut T);
-                    } else {
-                        elem_deref_end_shared::<'a, T>(r as *T);
-                        close_ref_own::<'a, T>(r as &'a T);
-                    }
-                    @*/
+                    // This arm is for `Iter` only (`IterMut` has the arm below), so m == false.
+                    //@ elem_deref_end_shared::<'a, T>(r as *T);
+                    //@ close_ref_own::<'a, T>(r as &'a T);
                     //@ close ref_ready::<'a, T>(m, r as *T);
                     //@ close <Self>.iter_is_mut(m);
                     r
@@ -333,14 +328,8 @@ macro_rules! iterator {
                     //@ let r_ = elem_deref_start::<'a, T>(p);
                     //@ open elem_deref_token::<'a, T>(m, t, p, r_, q);
                     let r = nonnull_deref!($into_ref, tmp);
-                    /*@
-                    if m {
-                        close_ref_mut_own::<'a, T>(t, r as &'a mut T);
-                    } else {
-                        elem_deref_end_shared::<'a, T>(r as *T);
-                        close_ref_own::<'a, T>(r as &'a T);
-                    }
-                    @*/
+                    //@ elem_deref_end_shared::<'a, T>(r as *T);
+                    //@ close_ref_own::<'a, T>(r as &'a T);
                     //@ close <Self>.iter_item_ready(r as *T);
                     //@ leak <Self>.iter_item_ready(r as *T);
                     //@ close <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, std::option::Option::Some(r));
@@ -455,14 +444,8 @@ macro_rules! iterator {
                     //@ let r_ = elem_deref_start::<'a, T>(p1);
                     //@ open elem_deref_token::<'a, T>(m, t, p1, r_, q);
                     let r = nonnull_deref!($into_ref, tmp);
-                    /*@
-                    if m {
-                        close_ref_mut_own::<'a, T>(t, r as &'a mut T);
-                    } else {
-                        elem_deref_end_shared::<'a, T>(r as *T);
-                        close_ref_own::<'a, T>(r as &'a T);
-                    }
-                    @*/
+                    //@ elem_deref_end_shared::<'a, T>(r as *T);
+                    //@ close_ref_own::<'a, T>(r as &'a T);
                     //@ close <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, std::option::Option::Some(r));
                     Some(r)
                 }
@@ -560,13 +543,7 @@ macro_rules! iterator {
                     //@ iter_elems_one::<'a, T>(p + i);
                     //@ let r_ = elem_deref_start::<'a, T>(p + i);
                     //@ open elem_deref_token::<'a, T>(m, t, p + i, r_, q);
-                    /*@
-                    if m {
-                        close_ref_mut_own::<'a, T>(t, r_ as &'a mut T);
-                    } else {
-                        close_ref_own::<'a, T>(r_ as &'a T);
-                    }
-                    @*/
+                    //@ close_ref_own::<'a, T>(r_ as &'a T);
                     //@ close_tuple_2_own::<B, <Self as std::iter::Iterator>::Item>(t, std_tuple_2_::<B, <Self as std::iter::Iterator>::Item> { 0: acc, 1: r_ as <Self as std::iter::Iterator>::Item });
                     // SAFETY: the loop iterates `i in 0..len`, which always is in bounds of
                     // the slice allocation
