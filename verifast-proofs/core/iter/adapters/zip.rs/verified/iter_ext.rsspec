@@ -1,0 +1,92 @@
+/*@
+lem close_tuple_2_own<T, U>(t: thread_id_t, x: T, y: U);
+    req <T>.own(t, x) &*& <U>.own(t, y);
+    ens <(T, U)>.own(t, std_tuple_2_::<T, U> { 0: x, 1: y });
+
+pred hint_witness<I>(k: lifetime_t, t: thread_id_t, p: *I, lo: usize, hi: std::option::Option<usize>);
+pred Budget<I>(t: thread_id_t, i: I, available: usize);
+
+fix budget_of(hi: std::option::Option<usize>) -> usize {
+    (match hi { Option::None => usize::MAX, Option::Some(n) => n }) as usize
+}
+
+pred iterator_state<I>(t: thread_id_t, i: I, available: option<usize>) =
+    match available {
+        none => <I>.own(t, i),
+        some(n) => Budget::<I>(t, i, n)
+    };
+
+lem release_budget<I>(t: thread_id_t, i: I);
+    req Budget::<I>(t, i, ?available);
+    ens <I>.own(t, i);
+
+// This end token can only be issued while the observing lifetime is live.
+fix hint_end_content<I>(k: lifetime_t, t: thread_id_t, l: *I) -> pred();
+
+lem begin_hint_borrow<I>(k: lifetime_t, t: thread_id_t, l: *I);
+    req atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& [?q]lifetime_token(k) &*&
+        (<I>.full_borrow_content(t, l))();
+    ens atomic_mask(mask) &*& [q]lifetime_token(k) &*& full_borrow(k, <I>.full_borrow_content(t, l)) &*&
+        borrow_end_token(k, hint_end_content::<I>(k, t, l));
+
+lem end_borrow_with_hint<I>(k: lifetime_t, t: thread_id_t, l: *I);
+    req rustc_has_local_trait::<I>("iter::TrustedLen") == true &*&
+        atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& [_]lifetime_dead_token(k) &*&
+        borrow_end_token(k, hint_end_content::<I>(k, t, l)) &*&
+        hint_witness::<I>(k, t, ref_origin(l), ?lo, ?hi);
+    ens atomic_mask(mask) &*& *l |-> ?i1 &*& Budget::<I>(t, i1, budget_of(hi));
+@*/
+
+trait Iterator {
+    type Item;
+
+    fn size_hint<'a>(self: &'a Self) -> (usize, std::option::Option<usize>);
+    //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+    /*@
+    ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*&
+        hint_witness::<Self>(k, t, ref_origin(self), result.0, result.1) &*& budget_of(result.1) <= usize::MAX;
+    @*/
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+
+    fn next<'a>(self: &'a mut Self) -> std::option::Option< <Self as iter::Iterator>::Item>;
+    //@ req thread_token(?t) &*& *self |-> ?i &*& iterator_state::<Self>(t, i, ?available);
+    /*@
+    ens thread_token(t) &*& *self |-> ?j &*& <std::option::Option< <Self as iter::Iterator>::Item>>.own(t, result) &*&
+        match available {
+            none => <Self>.own(t, j),
+            some(n) => if n > 0 {
+                result != std::option::Option::None &*& Budget::<Self>(t, j, n - 1)
+            } else { <Self>.own(t, j) }
+        };
+    @*/
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?j &*& <Self>.own(t, j);
+}
+
+mod adapters {
+    mod zip {
+        /*@
+        type_pred_decl <Self>.zip_hint_post :
+            pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
+
+        // The private SpecFold call in the general fold is at original/zip.rs:256.
+        // A pair implementing TrustedRandomAccessNoCoerce selects fold at original/zip.rs:292.
+        fix non_tra_zip_domain<A, B>() -> bool {
+            !(rustc_has_local_trait::<A>("iter::adapters::zip::TrustedRandomAccessNoCoerce") &&
+              rustc_has_local_trait::<B>("iter::adapters::zip::TrustedRandomAccessNoCoerce"))
+        }
+        @*/
+
+        trait ZipImpl<A, B> {
+            fn size_hint<'a>(self: &'a Self) -> (usize, std::option::Option<usize>);
+            /*@
+            req thread_token(?t) &*& t == currentThread &*& [_](<Self>.share(?k, t, self)) &*&
+                [?q]lifetime_token(k) &*& non_tra_zip_domain::<A, B>() == true;
+            @*/
+            /*@
+            ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*&
+                <Self>.zip_hint_post(k, t, self, result);
+            @*/
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+        }
+    }
+}

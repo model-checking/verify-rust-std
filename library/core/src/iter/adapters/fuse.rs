@@ -552,3 +552,84 @@ fn and_then_or_clear<T, U>(opt: &mut Option<T>, f: impl FnOnce(&mut T) -> Option
     }
     x
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
+        SymbolicSlice, TrackedDrop, cover_slice_access,
+    };
+    use crate::{ptr, slice};
+
+    macro_rules! check_fuse {
+        ($name:ident, $ty:ty) => {
+            #[kani::proof_for_contract(
+                            <Fuse<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
+                        )]
+            fn $name() {
+                type Adapter<'a> = Fuse<slice::Iter<'a, $ty>>;
+                let (backing, idx) = SymbolicSlice::<$ty>::any_with_index();
+                let slice = backing.as_slice();
+                let mut iter: Adapter<'_> = slice.iter().fuse();
+                let size = iter.size_hint();
+                // SAFETY: The iterator is present and `idx` is within `slice`.
+                let value =
+                    unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+                assert!(ptr::eq(value, &slice[idx]));
+                assert!(iter.iter.is_some());
+                assert_eq!(iter.size_hint(), size);
+                cover_slice_access(slice.len(), idx);
+            }
+        };
+    }
+
+    check_fuse!(check_fuse_get_unchecked_unit, ());
+    check_fuse!(check_fuse_get_unchecked_aligned_zst, AlignedZst);
+    check_fuse!(check_fuse_get_unchecked_u8, u8);
+    check_fuse!(check_fuse_get_unchecked_bool, bool);
+    check_fuse!(check_fuse_get_unchecked_nonzero, NonZero<u8>);
+    check_fuse!(check_fuse_get_unchecked_array, [u8; 3]);
+    check_fuse!(check_fuse_get_unchecked_padded, Padded);
+    check_fuse!(check_fuse_get_unchecked_aligned_word, AlignedWord);
+    check_fuse!(check_fuse_get_unchecked_large, LargeElem);
+    check_fuse!(check_fuse_get_unchecked_tracked_drop, TrackedDrop);
+
+    #[kani::proof_for_contract(
+        <Fuse<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_fuse_get_unchecked_side_effect() {
+        type Adapter<'a> = Fuse<SideEffectSliceIter<'a, u8>>;
+        let (backing, idx) = SymbolicSlice::<u8>::any_with_index();
+        let slice = backing.as_slice();
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).fuse();
+        let size = iter.size_hint();
+        // SAFETY: The iterator is present and `idx` is within `slice`.
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert!(ptr::eq(value, &slice[idx]));
+        assert!(iter.iter.is_some());
+        assert_eq!(iter.iter.as_ref().unwrap().kani_effect_count(), 1);
+        assert_eq!(iter.size_hint(), size);
+        kani::cover(slice.len() > 100 && idx > 0, "side effect on a large slice");
+    }
+
+    #[kani::proof]
+    fn check_fuse_exhausted() {
+        let backing = SymbolicSlice::<u8>::any_valid();
+        let slice = backing.as_slice();
+        // The general Fuse specialization clears the non-fused iterator after it returns None.
+        let tail = &slice[slice.len().saturating_sub(1)..];
+        let mut iter = SideEffectSliceIter::new(tail).fuse();
+        if !tail.is_empty() {
+            assert!(Iterator::next(&mut iter).is_some());
+        }
+        assert!(iter.iter.is_some());
+        assert!(Iterator::next(&mut iter).is_none());
+        assert!(iter.iter.is_none());
+        assert_eq!(iter.size_hint().0, 0);
+        kani::cover(slice.is_empty(), "initially empty iterator was cleared");
+        kani::cover(slice.len() > 100, "tail was consumed before the iterator was cleared");
+    }
+}

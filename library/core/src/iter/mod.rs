@@ -407,6 +407,8 @@ pub use self::adapters::TrustedRandomAccessNoCoerce;
 #[stable(feature = "iter_chain", since = "1.91.0")]
 pub use self::adapters::chain;
 pub(crate) use self::adapters::try_process;
+#[cfg(kani)]
+pub(crate) use self::adapters::verify_common;
 #[stable(feature = "iter_zip", since = "1.59.0")]
 pub use self::adapters::zip;
 #[stable(feature = "rust1", since = "1.0.0")]

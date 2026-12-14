@@ -5,6 +5,8 @@ use core::ops::ControlFlow;
 use crate::fmt;
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedLen};
+#[cfg(kani)]
+use crate::kani;
 use crate::num::NonZero;
 use crate::ops::Try;
 
@@ -40,6 +42,11 @@ where
     ) -> Result<[I::Item; N], array::IntoIter<I::Item, N>> {
         let mut array: [MaybeUninit<I::Item>; N] = [const { MaybeUninit::uninit() }; N];
         let mut initialized = 0;
+        #[cfg(kani)]
+        let _kani_chunk_scope = super::verify_common::register_chunk_scope::<I::Item, N>(
+            &raw mut initialized,
+            (&raw mut array).cast(),
+        );
 
         let result = self.iter.try_for_each(|element| {
             let idx = initialized;
@@ -249,5 +256,116 @@ impl<I: TrustedLen> SpecAssumeCount for I {
     unsafe fn assume_count_le_upper_bound(count: usize, upper: usize) {
         // SAFETY: The `upper` is trusted because it came from a `TrustedLen` iterator.
         unsafe { crate::hint::assert_unchecked(count <= upper) }
+    }
+}
+
+// These proofs cover `N >= 1`. The `N == 0` case is tracked in rust-lang/rust#153803.
+// Verification assumes `I::try_for_each` short-circuits on `ControlFlow::Break`.
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, ChunkModel, LargeElem, Padded, SymbolicSlice,
+        UnboundedChunkSliceIter, ValidFill,
+    };
+
+    static CHUNK_REF_LOW: u8 = 11;
+    static CHUNK_REF_HIGH: u8 = 23;
+
+    fn chunk_reference(byte: &u8) -> &'static u8 {
+        if *byte < 128 { &CHUNK_REF_LOW } else { &CHUNK_REF_HIGH }
+    }
+
+    // SAFETY: `ValidFill` on `&u8` is only used with `ChunkModel::<&u8, _>`, never `any_valid`.
+    unsafe impl ValidFill for &u8 {
+        type Witness = *const u8;
+
+        fn witness(&self, _: usize) -> Self::Witness {
+            *self
+        }
+
+        unsafe fn slot_matches(
+            slot: *const Self,
+            expected: *const Self::Witness,
+            _: usize,
+        ) -> bool {
+            // SAFETY: Caller guarantees `slot` and `expected` point to live storage.
+            // Check pointer identity as raw `*const u8`, retaining provenance.
+            let pointer = unsafe { *(slot as *const *const u8) };
+            pointer == unsafe { *expected }
+                && (pointer == &raw const CHUNK_REF_LOW || pointer == &raw const CHUNK_REF_HIGH)
+        }
+    }
+
+    fn check_chunk<T: ValidFill, const N: usize, Source>(
+        iter: UnboundedChunkSliceIter<'_, T, T, N, Source>,
+        model: &ChunkModel<T, N>,
+    ) {
+        let len = iter.remaining();
+        let mut filter = Filter::new(iter, |item: &T| {
+            let keep: bool = kani::any();
+            model.record(if keep { Some(item) } else { None });
+            keep
+        });
+        let result = filter.next_chunk_dropless::<N>();
+        model.check(result, len, filter.iter.remaining());
+    }
+
+    macro_rules! check_filled_chunk {
+        ($name:ident, $ty:ty, $n:literal) => {
+            #[kani::proof]
+            fn $name() {
+                let model = ChunkModel::<$ty, $n>::new();
+                let mut input = SymbolicSlice::<$ty>::any_valid();
+                let len = input.as_slice().len();
+                if len != 0 {
+                    let index = kani::any_where(|index| *index < len);
+                    input.poke(index, kani::any());
+                }
+                check_chunk(UnboundedChunkSliceIter::new(input.as_slice(), &model), &model);
+            }
+        };
+    }
+
+    check_filled_chunk!(check_filter_next_chunk_u8_n1, u8, 1);
+    check_filled_chunk!(check_filter_next_chunk_u8_n2, u8, 2);
+    check_filled_chunk!(check_filter_next_chunk_u8_n4, u8, 4);
+    check_filled_chunk!(check_filter_next_chunk_u8_n8, u8, 8);
+    check_filled_chunk!(check_filter_next_chunk_unit, (), 4);
+    check_filled_chunk!(check_filter_next_chunk_aligned_zst, AlignedZst, 4);
+    check_filled_chunk!(check_filter_next_chunk_bool, bool, 4);
+    check_filled_chunk!(check_filter_next_chunk_nonzero, NonZero<u8>, 4);
+    check_filled_chunk!(check_filter_next_chunk_array3, [u8; 3], 4);
+    check_filled_chunk!(check_filter_next_chunk_padded, Padded, 4);
+    check_filled_chunk!(check_filter_next_chunk_aligned_word, AlignedWord, 4);
+
+    #[kani::proof]
+    fn check_filter_next_chunk_large() {
+        // SAFETY: Every byte is a valid u8.
+        let input = unsafe { SymbolicSlice::<u8>::any_filled(kani::any()) };
+        let model = ChunkModel::<LargeElem, 1>::new();
+        let iter = UnboundedChunkSliceIter::with_projection(
+            input.as_slice(),
+            &model,
+            LargeElem::from_chunk_byte,
+        );
+        check_chunk(iter, &model);
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_ref() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let model = ChunkModel::<&u8, 4>::new();
+        let iter =
+            UnboundedChunkSliceIter::with_projection(input.as_slice(), &model, chunk_reference);
+        check_chunk(iter, &model);
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_distinct_u8() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let model = ChunkModel::<u8, 4>::new();
+        check_chunk(UnboundedChunkSliceIter::new(input.as_slice(), &model), &model);
     }
 }
