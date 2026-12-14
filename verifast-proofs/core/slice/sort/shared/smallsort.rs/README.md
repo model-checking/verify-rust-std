@@ -10,7 +10,7 @@ pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`
 `small_sort` functions sort. **Only the first is done. No contract says that the result is sorted.**
 
 ## What is proved
-For any `T` and slices of any length (2517 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (2577 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -92,8 +92,8 @@ Every call in the standard library meets these contracts. Other callers might no
 There is no `assume` and no assumed function body in `verified/`; the one `assume` is the library's own call of `intrinsics::assume`.
 
 We also planted 153 faults, each a single change to `verified/` before the panic paths were added, and checked that VeriFast refuses each one in the
-expected function, at the expected line and for the expected reason. For the second run we planted 15 more. Each is refused in the
-expected function and for the expected reason. They are not included here.
+expected function, at the expected line and for the expected reason. For the second run we planted 27 more, 12 of them
+about the guard and the elements after a panic. Each is refused in the expected function and for the expected reason. They are not included here.
 
 ## Run
 **This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To build it and check everything, on
@@ -114,16 +114,15 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 |---|---|---|
 | `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3391 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `src/rust_frontend/vf_mir_translator` | 3400 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does |
 | the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `204888d5463c80879101abc26e5f24655cd991f9` of
-  https://github.com/tonygair/verifast (branch `integration/repairs-2026-12-11`), which has the history and the tests, plus one later change to
-  `vf_mir_translator.ml`: commit `4e6401e8` on branch `fix/find-blocks-unwind-loops`. With it, VeriFast accepts a loop specification in a `for` or
-  `while` loop that has something to drop after a panic. The second run needs it.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `289a36c97d813ced8fa62a00473ab4784bac3c9c` of
+  https://github.com/tonygair/verifast (branch `fix/drop-contract-unwind`), which has the history and the tests. Its last two changes make VeriFast
+  use the contract of a guard's own `drop` after a panic too. The second run needs that for `insert_tail`.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
