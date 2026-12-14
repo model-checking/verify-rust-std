@@ -235,6 +235,7 @@ pred cursor_sr_cap<'a,K,V,A>(t: thread_id_t,
     d: *btree::borrow::DormantMutRef<'a,std::option::Option<btree::node::Root<K,V>>>, tag: *A, info: split_root_info<K,V>) =
     match info {
         split_root_info_ctor(id, root, h, rid, ctx, post, restore) =>
+            std::alloc::is_AllocatorClone(typeid(A)) == true &*&
             [_]std::alloc::Allocator_share(?loan,t,tag,id) &*&
             [_]frac_borrow(loan,ref_initialized_::<A>(tag)) &*&
             exists::<pair<std::ptr::NonNull<std::option::Option<btree::node::Root<K,V>>>,pair<i32,pair<btree::node::Root<K,V>,usize>>>>(pair(?ptr,pair(?cid,pair(?old,?n)))) &*&
@@ -282,6 +283,7 @@ pred entry_sr_cap<'a,K,V,A>(t: thread_id_t,
     d: *btree::borrow::DormantMutRef<'a,btree::split_root_callers::MapState<K,V>>, tag: *A, info: split_root_info<K,V>) =
     match info {
         split_root_info_ctor(id, root, h, rid, ctx, post, restore) =>
+            std::alloc::is_AllocatorClone(typeid(A)) == true &*&
             [_]std::alloc::Allocator_share(?loan,t,tag,id) &*&
             [_]frac_borrow(loan,ref_initialized_::<A>(tag)) &*&
             exists::<pair<std::ptr::NonNull<btree::split_root_callers::MapState<K,V>>,pair<i32,pair<btree::node::Root<K,V>,usize>>>>(pair(?ptr,pair(?cid,pair(?old,?n)))) &*&
@@ -451,7 +453,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> CursorMut<'a,K,V,A> {
                 //@ let tag = precreate_ref(a);
                 //@ std::alloc::init_ref_Allocator_for_clone::<A>(tag);
                 //@ close exists::<usize>(1);
-                //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,1,id));
+                //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,id));
                 let leaf_alloc = self.alloc.clone/*@::on_unwind {
                     leak full_borrow(active,content);
                     end_lifetime(sub);
@@ -518,7 +520,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> CursorMut<'a,K,V,A> {
         //@ let alloc_ref = precreate_ref(a);
         //@ std::alloc::init_ref_Allocator_for_clone::<A>(alloc_ref);
         //@ close exists::<lifetime_t>(loan);
-        //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,1,id));
+        //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,id));
         let handle = edge.insert_recursing/*@::on_unwind {
             open exists::<insert_unwind_phase>(?failed);
             if failed == ins_u_after_split_root {
@@ -562,6 +564,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> CursorMut<'a,K,V,A> {
         /*@ fn_once_contract cursor_sr_cap<'a,K,V,A>, split_root_arg_valid<K,V,'a>, sr_post<K,V>, sr_unwind<K,V>, sr_drop<K,V>, cursor_sr_drop_lem<'a,K,V,A>; @*/
         /*@ capture_lifetimes 'a, 'a; @*/
         /*@ req thread_token(currentThread) &*&
+            std::alloc::is_AllocatorClone(typeid(A)) == true &*&
             [_]std::alloc::Allocator_share(?loan,currentThread,closure_env.1,?id) &*&
             [_]frac_borrow(loan,ref_initialized_::<A>(closure_env.1)) &*&
             exists::<pair<std::ptr::NonNull<std::option::Option<btree::node::Root<K,V>>>,pair<i32,pair<btree::node::Root<K,V>,usize>>>>(pair(?ptr,pair(?cid,pair(?old,?n)))) &*&
@@ -749,7 +752,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> CursorMut<'a,K,V,A> {
                 //@ let tag = precreate_ref(a);
                 //@ std::alloc::init_ref_Allocator_for_clone::<A>(tag);
                 //@ close exists::<usize>(1);
-                //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,1,id));
+                //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,id));
                 let leaf_alloc = self.alloc.clone/*@::on_unwind {
                     leak full_borrow(active,content);
                     end_lifetime(sub);
@@ -816,7 +819,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> CursorMut<'a,K,V,A> {
         //@ let alloc_ref = precreate_ref(a);
         //@ std::alloc::init_ref_Allocator_for_clone::<A>(alloc_ref);
         //@ close exists::<lifetime_t>(loan);
-        //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,1,id));
+        //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,id));
         let handle = edge.insert_recursing/*@::on_unwind {
             open exists::<insert_unwind_phase>(?failed);
             if failed == ins_u_after_split_root {
@@ -860,6 +863,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> CursorMut<'a,K,V,A> {
         /*@ fn_once_contract cursor_sr_cap<'a,K,V,A>, split_root_arg_valid<K,V,'a>, sr_post<K,V>, sr_unwind<K,V>, sr_drop<K,V>, cursor_sr_drop_lem<'a,K,V,A>; @*/
         /*@ capture_lifetimes 'a, 'a; @*/
         /*@ req thread_token(currentThread) &*&
+            std::alloc::is_AllocatorClone(typeid(A)) == true &*&
             [_]std::alloc::Allocator_share(?loan,currentThread,closure_env.1,?id) &*&
             [_]frac_borrow(loan,ref_initialized_::<A>(closure_env.1)) &*&
             exists::<pair<std::ptr::NonNull<std::option::Option<btree::node::Root<K,V>>>,pair<i32,pair<btree::node::Root<K,V>,usize>>>>(pair(?ptr,pair(?cid,pair(?old,?n)))) &*&
@@ -1047,7 +1051,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> VacantEntry<'a,K,V,A> {
         //@ let alloc_ref = precreate_ref(a);
         //@ std::alloc::init_ref_Allocator_for_clone::<A>(alloc_ref);
         //@ close exists::<lifetime_t>(loan);
-        //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,1,id));
+        //@ close exists::<std::clone::clone_mode<A>>(std::clone::clone_allocator_local(a,id));
         let handle = match self.handle {
             None => unreachable!(),
             Some(handle) => handle.insert_recursing/*@::on_unwind {
@@ -1095,6 +1099,7 @@ impl<'a,K:'a,V:'a,A: AllocatorClone> VacantEntry<'a,K,V,A> {
             /*@ fn_once_contract entry_sr_cap<'a,K,V,A>, split_root_arg_valid<K,V,'a>, sr_post<K,V>, sr_unwind<K,V>, sr_drop<K,V>, entry_sr_drop_lem<'a,K,V,A>; @*/
             /*@ capture_lifetimes 'a, 'a; @*/
             /*@ req thread_token(currentThread) &*&
+                std::alloc::is_AllocatorClone(typeid(A)) == true &*&
                 [_]std::alloc::Allocator_share(?loan,currentThread,closure_env.1,?id) &*&
                 [_]frac_borrow(loan,ref_initialized_::<A>(closure_env.1)) &*&
                 exists::<pair<std::ptr::NonNull<btree::split_root_callers::MapState<K,V>>,pair<i32,pair<btree::node::Root<K,V>,usize>>>>(pair(?ptr,pair(?cid,pair(?old,?n)))) &*&

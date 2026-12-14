@@ -159,9 +159,9 @@ cat <<'EOF'
 +        let leaf_mut = unsafe { &mut *leaf };
 +        let keys: *const [_] = &leaf_mut.keys;
 +        let vals: *mut [_] = &mut leaf_mut.vals;
+         //@ std::ptr::slice_elem_live_from_precreated('a, key_storage(leaf) + idx, key_tag);
          // ignore-tidy-undocumented-unsafe
          let key = unsafe { (&*keys.get_unchecked(idx)).assume_init_ref/*@::<K, 'a>@*/() };
-         //@ close exists::<std::mem::assume_init_mut_mode<V>>(std::mem::assume_init_mut_borrowed(t, q, 'a));
 EOF
             ;;
         05-deallocate-wrong-layout)

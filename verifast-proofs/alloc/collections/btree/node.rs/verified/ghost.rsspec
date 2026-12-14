@@ -755,6 +755,7 @@ lem children_parent_fields_snoc<K, V>(
 
 pred push_int_cap<K, V, A>(t: thread_id_t, alloc: A,
     info: pair<std::alloc::alloc_id_t, btree::node::NodeRef<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>>) =
+    std::alloc::is_AllocatorClone(typeid(A)) == true &*&
     std::alloc::Allocator::<A>(t, alloc, fst(info));
 
 pred_ctor push_int_pre<K, V, A>(t: thread_id_t,
