@@ -56,15 +56,15 @@ for DEBUG in on off; do
     || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors (debug assertions $DEBUG)."
 
-  # -skip_specless_fns skips a function without a contract. So each of the 69 functions has to be among the functions that
+  # -skip_specless_fns skips a function without a contract. So each of the 70 functions has to be among the functions that
   # VeriFast says it verifies.
   N=0
   while IFS= read -r FN; do
     grep -qF "Verifying function 'slice::iter::$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
     N=$((N + 1))
   done < functions.txt
-  [ "$N" = 69 ] || stop "functions.txt has $N names instead of 69."
-  echo "ok: the 69 functions are verified (debug assertions $DEBUG)"
+  [ "$N" = 70 ] || stop "functions.txt has $N names instead of 70."
+  echo "ok: the 70 functions are verified (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/rc" 2>&1 \
     || { tail -n 20 "$TMP/rc"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }

@@ -3,6 +3,7 @@
 <slice::iter::ChunksExact<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
 <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
 <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
+<slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked
 <slice::iter::ChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back
 <slice::iter::ChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back
 <slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked

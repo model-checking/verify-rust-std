@@ -3900,20 +3900,28 @@ impl<'a, T> Iterator for ChunksExactMut<'a, T> {
 
     #[requires(idx < self.len())]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
-    // No contract in this copy: not checked, not counted (G235, as group C; not on the challenge's list).
+    // `idx < self.len()`, as for `ChunksExact`: chunk `idx` starts at idx * chunk_size and has chunk_size elements. The caller also hands over the borrow of the
+    // elements of this chunk, so it cannot ask for the same chunk twice.
+    /*@
+    req thread_token(?t) &*& *self |-> ?c &*& slice_ptr_valid::<T>(c.v as *T, c.v.len()) == true &*& 0 <= idx &*& 0 < c.chunk_size &*&
+        idx * c.chunk_size + c.chunk_size <= c.v.len() &*& c.v.len() <= usize::MAX &*&
+        [?q]lifetime_token('a) &*& full_borrow('a, slice_elems_fbc::<T>(t, c.v as *T + idx * c.chunk_size, c.chunk_size));
+    @*/
+    /*@
+    ens thread_token(t) &*& *self |-> c &*& [q]lifetime_token('a) &*& full_borrow('a, <[T]>.full_borrow_content(t, result)) &*&
+        (result as *T as pointer).address == ((c.v as *T + idx * c.chunk_size) as pointer).address &*& result.len() == c.chunk_size;
+    @*/
     {
+        // idx * chunk_size + chunk_size <= v.len() <= usize::MAX, so the product cannot overflow. (`c.v.len() <= usize::MAX` is in the contract, as for `ChunksMut`.)
         //@ mul_mono_l(0, idx, c.chunk_size);
         let start = idx * self.chunk_size;
         // SAFETY: see comments for `Chunks::__iterator_get_unchecked` and `self.v`.
         let p = self.v.as_mut_ptr();
         //@ produce_limits(p);
         //@ subslice_valid::<T>(p, c.v.len(), start, c.chunk_size);
-        //@ open_full_borrow(q, 'a, slice_elems_fbc::<T>(t, p + start, c.chunk_size));
-        //@ open slice_elems_fbc::<T>(t, p + start, c.chunk_size)();
+        //@ lend_slice_begin::<'a, T>(t, p + start, c.chunk_size);
         let r = unsafe { from_raw_parts_mut(p.add(start), self.chunk_size) };
-        //@ close slice_elems_fbc::<T>(t, p + start, c.chunk_size)();
-        //@ close_full_borrow(slice_elems_fbc::<T>(t, p + start, c.chunk_size));
-        //@ elems_borrow_to_slice::<T>('a, t, p + start, c.chunk_size, r as *[T]);
+        //@ lend_new_slice_end::<'a, T>(t, p + start, c.chunk_size, r as *[T]);
         r
     }
 }
@@ -4194,7 +4202,9 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
         self.v.last_chunk()
     }
 
-    unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item {
+    unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
+    // No contract, not proved: VeriFast has no specification of `<*const T>::cast_array`, and cannot read one (see README.md, "What is not proved").
+    {
         // SAFETY: since the caller guarantees that `idx` is in bounds,
         // which means that `idx` cannot overflow an `isize`, and the
         // "slice" created by `cast_array` is a subslice of `self.v`
