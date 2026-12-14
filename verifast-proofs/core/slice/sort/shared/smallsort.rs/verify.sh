@@ -52,16 +52,29 @@ panic_run() { # LINE NAME
   grep -qF "Verifying function '$2'" "$TMP/one" || stop "Not verified with the paths after a panic: $2"
 }
 N=0
-for FN in swap_if_less sort4_stable merge_up merge_down insert_tail panic_on_ord_violation has_efficient_in_place_swap \
-  "<$M::CopyOnDrop<T> as core::ops::Drop>::drop" \
-  "<T as $M::StableSmallSortTypeImpl>::small_sort_threshold" "<T as $M::StableSmallSortTypeImpl>::small_sort_threshold#1" \
-  "<T as $M::UnstableSmallSortTypeImpl>::small_sort_threshold"; do
+: > "$TMP/checked"
+for NAME in swap_if_less sort4_stable merge_up merge_down insert_tail insertion_sort_shift_left small_sort_fallback \
+  panic_on_ord_violation has_efficient_in_place_swap CopyOnDrop::drop \
+  "StableSmallSortTypeImpl::small_sort" "UnstableSmallSortTypeImpl::small_sort" \
+  "StableSmallSortTypeImpl::small_sort_threshold" "StableSmallSortTypeImpl::small_sort_threshold#1" \
+  "UnstableSmallSortTypeImpl::small_sort_threshold"; do
+  # VeriFast's own name for it.
+  case $NAME in
+    CopyOnDrop::drop) FN="<$M::CopyOnDrop<T> as core::ops::Drop>::drop" ;;
+    *::*) FN="<T as $M::${NAME%%::*}>::${NAME#*::}" ;;
+    *) FN=$NAME ;;
+  esac
   LINE=$(grep -F "Verifying function '$M::$FN'" "$OUT" | head -n 1 | sed -n 's/.*smallsort\.rs(\([0-9]*\),.*/\1/p')
   [ -n "$LINE" ] || stop "No line for $FN"
   panic_run "$LINE" "$M::$FN"
+  echo "$NAME" >> "$TMP/checked"
   N=$((N + 1))
 done
-[ "$N" = 11 ] || stop "11 names expected"
+[ "$N" = 15 ] || stop "15 names expected"
+# The functions in the README's table of what is proved after a panic are the ones just checked, no more and no fewer.
+sed -n '/^| Function | Can it panic? | After the panic |$/,/^$/p' README.md | tail -n +3 | cut -d '|' -f 2 | grep -o '`[^`]*`' \
+  | tr -d '`' | sort > "$TMP/in-readme" || stop "No table of what is proved after a panic in README.md"
+sort "$TMP/checked" | diff - "$TMP/in-readme" || stop "The second run and the README's table don't have the same functions."
 grep -nE '^ *lem ' verified/$F | sed 's/^\([0-9]*\): *lem \([A-Za-z0-9_]*\).*/\1 \2/' > "$TMP/lemmas"
 L=0
 while read -r LINE FN; do

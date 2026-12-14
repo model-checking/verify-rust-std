@@ -3,6 +3,8 @@
 `original/` holds the library's `slice/sort/shared/smallsort.rs`, unchanged; `verify.sh` checks that. `verified/` is the same code with contracts
 and proofs. `with-directives/` is a step between the two for the refinement checker: `original/` plus two annotations for VeriFast,
 `let /*@~mut@*/ v_b_swap_tmp` and `let /*@~mut@*/ tmp`. The refinement checker shows that `verified/` refines `original/`, in two steps.
+The runtime code differs in one way: `verified/` names the results of some calls in a `let` of their own. These are the comparator's answers, one
+pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`.
 
 **This is a partial solution.** The challenge asks for two things: memory safety of seven functions, and contracts saying that the three
 `small_sort` functions sort. **Only the first is done. No contract says that the result is sorted.**
@@ -24,7 +26,8 @@ afterwards, in some order. Not the unstable `small_sort` for `Freeze` types, whi
 ## What is not proved
 - **Order.** No contract says that the result is sorted. This part of the challenge isn't met for any function.
 - **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
-  promised then: not safety, and not that the same elements are still there. That includes all three `small_sort` functions.
+  promised then: not safety, and not that the same elements are still there. That includes four of the six versions of `small_sort`: all but the
+  default ones for types that aren't `Freeze`.
 - **Builds with overflow checks, for the same functions.** `len + 16` in `small_sort_general_with_scratch` can overflow for types of size zero, and
   `size_of::<T>() * 48` in two versions of `small_sort_threshold` for types of more than about 3.8 * 10^17 bytes. With overflow checks, those panic.
 - **Some uses of a `&mut` after its memory was touched through another pointer.** VeriFast doesn't notice all of them. We read the functions for
@@ -36,28 +39,27 @@ too, for these functions:
 
 | Function | Can it panic? | After the panic |
 |---|---|---|
-| `has_efficient_in_place_swap`, the guard's `drop`, both versions of `StableSmallSortTypeImpl::small_sort_threshold`, the default version of `UnstableSmallSortTypeImpl::small_sort_threshold` | never | |
+| `has_efficient_in_place_swap`, `CopyOnDrop::drop`, `StableSmallSortTypeImpl::small_sort_threshold`, `StableSmallSortTypeImpl::small_sort_threshold#1`, `UnstableSmallSortTypeImpl::small_sort_threshold` | never | |
+| `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `StableSmallSortTypeImpl::small_sort`, `UnstableSmallSortTypeImpl::small_sort` | only if `is_less` does | every element is in the slice, once. They are the same elements for `Freeze` types, in some order. If `insert_tail` had made a gap, its guard has filled it |
 | `merge_up`, `merge_down` | only if `is_less` does | nothing has been written to `dst` |
 | `sort4_stable` | only if `is_less` does (1) | the four elements are in their own places, each once. Nothing has been written to `dst` |
 | `swap_if_less` | only if `is_less` does (1) | both elements are in their own places, each once (2) |
 | `panic_on_ord_violation` | always | it touches nothing |
 
-"In their own places" means unchanged for `Freeze` types. The comparator can change other elements through a cell inside them.
+A name with `#1` is the specialized version of a trait function, and the same name without it the default version. "In their own places" means
+unchanged for `Freeze` types. The comparator can change other elements through a cell inside them.
 
 (1) VeriFast's contract of `select_unpredictable` doesn't rule out a panic. The same holds after one. (2) Nor does its contract of `ptr::copy`, and
 after that one the proof promises nothing about the two places. `ptr::copy` only copies memory, so this can't happen, but it isn't proved.
 
-For the guard's `drop`, this is about the function itself: it fills the gap. That a panic in `insert_tail` or `small_sort_general_with_scratch` leads
-to a filled gap isn't proved.
-
-Not proved, for these functions:
+Not proved, for these functions. That includes the use of the guard in `small_sort_general_with_scratch`.
 
 | Function | Can it panic? (from reading the code) |
 |---|---|
-| `insert_tail`, `insertion_sort_shift_left`, `sort9_optimal`, `sort13_optimal`, `small_sort_fallback`, `small_sort_network` | if `is_less` does |
+| `sort9_optimal`, `sort13_optimal`, `small_sort_network` | if `is_less` does |
 | `bidirectional_merge`, `sort8_stable` | if `is_less` does, or through `panic_on_ord_violation`, if the answers of `is_less` contradict each other so that some element would be taken twice and another never |
 | `small_sort_general_with_scratch`, `small_sort_general` | for the same two reasons, or if `len + 16` overflows in a build with overflow checks |
-| the six `small_sort` | if the function they call does |
+| the other four `small_sort` | if the function they call does |
 | the other three versions of `small_sort_threshold` | only in a build with overflow checks, for types of more than about 3.8 * 10^17 bytes |
 
 model-checking/verify-rust-std#762 was the first to write down what should hold after a panic, for some of these functions. Ours was done separately.

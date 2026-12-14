@@ -55,6 +55,25 @@ impl<T> StableSmallSortTypeImpl for T {
         array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
         *is_less |-> ?f1 &*& <F>.own(t, f1);
     @*/
+    // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
+    /*@
+    on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+        v.len() != 0 &*& array::<T>(v as *T, 0, nil) &*& shift_rest::<T>(t, v as *T, v.len(), vs, ?m, ?us, _) &*& tail_at(?in_loop) &*&
+        if in_loop {
+            tail_in_loop::<T>(t, v as *T, m, us, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+            *(v as *T + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+        } else {
+            tail_first::<T>(t, v as *T, m, us, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+            [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+        };
+    @*/
+    /*@
+    safety_proof {
+        call();
+        assert array::<T>(v as *T, ?n, _);
+        if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+    }
+    @*/
     {
         //@ perm_refl(vs);
         if v.len() >= 2 {
@@ -140,6 +159,25 @@ impl<T> UnstableSmallSortTypeImpl for T {
         // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
         array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
         *is_less |-> ?f1 &*& <F>.own(t, f1);
+    @*/
+    // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
+    /*@
+    on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+        v.len() != 0 &*& array::<T>(v as *T, 0, nil) &*& shift_rest::<T>(t, v as *T, v.len(), vs, ?m, ?us, _) &*& tail_at(?in_loop) &*&
+        if in_loop {
+            tail_in_loop::<T>(t, v as *T, m, us, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+            *(v as *T + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+        } else {
+            tail_first::<T>(t, v as *T, m, us, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+            [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+        };
+    @*/
+    /*@
+    safety_proof {
+        call();
+        assert array::<T>(v as *T, ?n, _);
+        if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+    }
     @*/
     {
         small_sort_fallback(v, is_less);
@@ -325,6 +363,25 @@ ens thread_token(t) &*&
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
+@*/
+// As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    v.len() != 0 &*& array::<T>(v as *T, 0, nil) &*& shift_rest::<T>(t, v as *T, v.len(), vs, ?m, ?us, _) &*& tail_at(?in_loop) &*&
+    if in_loop {
+        tail_in_loop::<T>(t, v as *T, m, us, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+        *(v as *T + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+    } else {
+        tail_first::<T>(t, v as *T, m, us, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+        [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+    };
+@*/
+/*@
+safety_proof {
+    call();
+    assert array::<T>(v as *T, ?n, _);
+    if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+}
 @*/
 {
     //@ perm_refl(vs);
@@ -1745,6 +1802,11 @@ pred tail_in_loop<T>(t: thread_id_t, p: *T, n: usize, vs: list<T>, s: i32, xs: l
     cell_shared::<T>(k, t, p + s, x) &*& [1/4]lifetime_token(k) &*& close_frac_borrow_token(f, ref_initialized_::<T>(r), 1/4, k) &*&
     (!is_Freeze(typeid(T)) || vs == append(append(xs, cons(x, ys)), cons(z, nil)));
 
+// What insertion_sort_shift_left holds during a call of insert_tail for the first m elements: the others. vs were all elements at the start,
+// and us are the first m before the call.
+pred shift_rest<T>(t: thread_id_t, p: *T, len: usize, vs: list<T>, m: i32, us: list<T>, rest: list<T>) =
+    m <= len &*& insert_seg::<T>(t, p + m, len - m, rest) &*& (!is_Freeze(typeid(T)) || perm(append(us, rest), vs));
+
 @*/
 
 /// Sorts range [begin, tail] assuming [begin, tail) is already sorted.
@@ -2010,6 +2072,26 @@ ens thread_token(t) &*&
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
 @*/
+// After a panic in the comparator, shift_panicked gives all elements of v back, each once. The empty array is there only to tell the safety
+// proof that there was a panic. (`match` on the outcome of `call()` is refused with -ignore_unwind_paths.)
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    v.len() != 0 &*& array::<T>(v as *T, 0, nil) &*& shift_rest::<T>(t, v as *T, v.len(), vs, ?m, ?us, _) &*& tail_at(?in_loop) &*&
+    if in_loop {
+        tail_in_loop::<T>(t, v as *T, m, us, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+        *(v as *T + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+    } else {
+        tail_first::<T>(t, v as *T, m, us, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+        [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+    };
+@*/
+/*@
+safety_proof {
+    call();
+    assert array::<T>(v as *T, ?n, _);
+    if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+}
+@*/
 {
     //@ produce_type_interp::<T>();
     let len = v.len();
@@ -2037,13 +2119,11 @@ ens thread_token(t) &*&
         let mut tail = v_base.add(offset);
         while tail != v_end {
             /*@
-            req thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
+            inv lifetime_token(func_lft) &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
                 insert_seg::<T>(t, v_base, ?i, ?ds) &*& insert_seg::<T>(t, v_base + i, len - i, ?rest) &*&
                 (!is_Freeze(typeid(T)) || perm(append(ds, rest), vs)) &*&
-                tail == v_base + i &*& 1 <= i &*& i <= len;
-            ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fj &*& <F>.own(t, fj) &*&
-                insert_seg::<T>(t, v_base, ?j, ?ds2) &*& insert_seg::<T>(t, v_base + j, len - j, ?rest2) &*&
-                (!is_Freeze(typeid(T)) || perm(append(ds2, rest2), vs)) &*& 1 <= j &*& j <= len;
+                tail == v_base + i &*& tail != v_end &*& 1 <= i &*& i <= len &*&
+                pointer_within_limits(&done as *()) == true &*& &done as *() as usize != 0;
             @*/
             //@ if len <= i {} else {}
             // Shows how long rest is.
@@ -2051,12 +2131,19 @@ ens thread_token(t) &*&
             //@ close insert_seg::<T>(t, v_base + i, len - i, rest);
             //@ insert_seg_split(v_base + i, 1);
             //@ insert_seg_join(v_base);
+            //@ close array::<T>(v_base, 0, nil);
             //@ open insert_seg::<T>(t, v_base, i + 1, _);
+            //@ append_assoc(ds, take(1, rest), drop(1, rest));
+            //@ if is_Freeze(typeid(T)) {} else {}
+            //@ close shift_rest::<T>(t, v_base, len, vs, i + 1, append(ds, take(1, rest)), drop(1, rest));
+            // The original has no `let done =`. It names the place of the result `()`, for the loop invariant.
             // SAFETY: v_base and tail are both valid pointers to elements, and
             // v_base < tail since we checked offset != 0.
-            insert_tail(v_base, tail, is_less);
+            let done = insert_tail(v_base, tail, is_less);
+            //@ open shift_rest::<T>(t, v_base, len, vs, i + 1, append(ds, take(1, rest)), drop(1, rest));
             //@ assert foreach(?ds1, own::<T>(t));
             //@ close insert_seg::<T>(t, v_base, i + 1, ds1);
+            //@ open array::<T>(v_base, 0, nil);
             //@ if is_Freeze(typeid(T)) { half_step(ds, rest, ds1, vs); } else {}
 
             // SAFETY: we checked that tail is not yet the one-past-end pointer.
@@ -3248,6 +3335,32 @@ lem perm_append<t>(xs: list<t>, ys: list<t>, xs1: list<t>, ys1: list<t>)
             perm_append(t0, remove(h, ys), xs1, ys1);
         }
     }
+}
+
+// After a panic in insertion_sort_shift_left: every element of the slice is there once. They are the same as before if T is Freeze.
+lem shift_panicked<T>(t: thread_id_t, p: *T, len: usize)
+    nonghost_callers_only
+    req array::<T>(p, 0, nil) &*& shift_rest::<T>(t, p, len, ?vs, ?m, ?us, ?rest) &*& tail_at(?in_loop) &*&
+        if in_loop {
+            tail_in_loop::<T>(t, p, m, us, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&
+            *(p + s + 1) |-> ?w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == z)
+        } else {
+            tail_first::<T>(t, p, m, us, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy) &*& [1/2]lifetime_token(k) &*&
+            [fx]ref_initialized::<T>(rx) &*& [fy]ref_initialized::<T>(ry)
+        };
+    ens p[..len] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs));
+{
+    open array::<T>(p, 0, nil);
+    tail_panicked::<T>(t, p, m, us);
+    open shift_rest::<T>(t, p, len, vs, m, us, rest);
+    assert insert_seg::<T>(t, p, m, ?us1);
+    insert_seg_join(p);
+    open insert_seg::<T>(t, p, len, _);
+    if is_Freeze(typeid(T)) {
+        perm_refl(rest);
+        perm_append(us1, us, rest, rest);
+        perm_trans(append(us1, rest), append(us, rest), vs);
+    } else {}
 }
 
 // Two elements change places.
