@@ -62,6 +62,21 @@ function that uses them, is one of the trusted helpers.
    - **Skipped functions.** With `-skip_specless_fns`, VeriFast doesn't verify a function without a contract. `verify.sh` checks that each of the
      12 is verified. The trait calls of the 12 go only to std's own impls, to the closure parameter `F`, and to `Big64x20::clone`, which is
      verified (read in rustc's MIR).
+5. **Rules of VeriFast's library that are marked as unchecked.** All five are already in release 26.10. For each, the mark says that nobody has
+   checked it, and we have not either. That is not a claim that it is wrong.
+   - `frac_borrow_implies_scaled` in `bin/rust/rust_belt/lifetime_logic.rsspec`. The proof calls it by name in seven lemmas of `verified/lib.rs`:
+     `share_part_u8`, `lend_u64`, `lend_i16`, `lend_bool`, `const_str_share`, `lend_Big` and `lend_Ordering`. The comment above the block it is in reads:
+     "Not in RustBelt; TODO: check soundness!". Our patch changes this rule: it adds the precondition `0 < coef`, which release 26.10 lacks; the mark is
+     unchanged. We rely on the rule being true as the patched VeriFast states it.
+   - `open_frac_borrow_for_init_ref_lemma` and `close_frac_borrow_for_init_ref_lemma`, in the same file, unchanged by the patch. They are called as a
+     pair by name in `init_ref_Big8x3` and `init_ref_Big64x20` (`verified/num/imp/bignum.rs`). The comment above them reads: "Lemmas for proving
+     init_ref_S proof obligations. Not in RustBelt; TODO: check soundness!". We rely on them being true as VeriFast states them.
+   - `reborrow_slice_ref` and `reborrow_str_ref` in `bin/rust/aliasing.rsspec`, unchanged by the patch. They do not appear in the proof by name: VeriFast
+     inserts a call wherever the code takes a new shared reference to a slice or a `str` from an existing shared reference. `reborrow_slice_ref` is
+     used by 9 functions and lemmas of the proof, among them `digits_to_dec_str`, `digits_to_exp_str` and `to_shortest_str`; `reborrow_str_ref` by 4,
+     among them `to_shortest_str`, `to_shortest_exp_str` and `to_exact_exp_str`. They say that the new reference equals the old one, and that this does not panic. They ask for
+     nothing (`req true; // TODO`), so VeriFast does not check here that the memory is still there. They give no permission to read it. So we rely on the
+     old reference being valid, which nothing here checks.
 
 ## What is not proved
 - **Builds with debug assertions on.** The refinement check passes with them on and off, but VeriFast verifies only builds with them off. With
