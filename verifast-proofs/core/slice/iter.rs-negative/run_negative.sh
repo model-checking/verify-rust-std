@@ -39,10 +39,12 @@ run_mutant() {
   local tool="$2"     # verifast | refinement-checker
   local rel_file="$3" # verified/slice/iter.rs | verified/slice/iter/macros.rs
   local py_mut="$4"
+  local expect="${5:-}"  # if set, the rejection must print this text
 
   local work="$TMPDIR/$name"
   mkdir -p "$work"
   cp -r "$PROOF_DIR/original" "$PROOF_DIR/verified" "$work/"
+  cp "$PROOF_DIR/trusted-safe-trait-contracts.txt" "$work/"
 
   python3 - "$work/$rel_file" "$py_mut" <<'PY'
 import sys
@@ -64,12 +66,22 @@ PY
   local out="$work/out.log"
   local rc=0
   if [ "$tool" = "verifast" ]; then
-    (cd "$work" && "$VERIFAST_BIN" -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths verified/lib.rs > "$out" 2>&1) || rc=$?
+    local trusted_args=()
+    local m
+    while read -r m; do
+      case "$m" in ''|'#'*) continue ;; esac
+      trusted_args+=(-trusted_safe_trait_contract "$m")
+    done < "$work/trusted-safe-trait-contracts.txt"
+    (cd "$work" && "$VERIFAST_BIN" -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths ${trusted_args[@]+"${trusted_args[@]}"} verified/lib.rs > "$out" 2>&1) || rc=$?
   else
     (cd "$work" && "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$out" 2>&1) || rc=$?
   fi
 
-  if [ "$rc" -ne 0 ]; then
+  if [ "$rc" -ne 0 ] && [ -n "$expect" ] && ! grep -qF -- "$expect" "$out"; then
+    echo "[FAIL - REJECTED FOR ANOTHER REASON (rc=$rc)] $name ($tool): expected \"$expect\""
+    grep -E "error:|ERROR:|Fatal error:|Failure|mismatch|not match|cannot|dead code" "$out" | head -n 3 | cut -c1-200
+    FAIL=$((FAIL + 1))
+  elif [ "$rc" -ne 0 ]; then
     local reason
     reason="$(grep -E "error:|ERROR:|Fatal error:|Failure|mismatch|not match|cannot" "$out" | head -n 1 | cut -c1-120)"
     echo "[PASS - REJECTED (rc=$rc)] $name ($tool): $reason"
@@ -275,6 +287,14 @@ new = "Some(upper_opt.map_or/*@::<usize, usize, std_tuple_1_<&'\''k slice::iter:
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
 '
+
+echo "=== LAYER 3: Explicit specs on safe methods of public traits (trusted-safe-trait-contracts.txt, 1 mutant) ==="
+
+run_mutant "T01_trusted_list_drop_size_hint" "verifast" "trusted-safe-trait-contracts.txt" '
+old = "iter::Iterator::size_hint\n"
+assert src.count(old) == 1
+src = src.replace(old, "", 1)
+' "-trusted_safe_trait_contract iter::Iterator::size_hint to accept it"
 
 echo ""
 echo "============================================"

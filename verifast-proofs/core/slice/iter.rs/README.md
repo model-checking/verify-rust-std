@@ -11,7 +11,7 @@
   - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec`
   - **Zero custom `refinement-checker` inliners:** all 5 `Option::map_or` sites and all 4 `ExactSizeIterator::len` sites are verified verbatim
   - **Byte-identical `original/` copies** of `library/core/src/slice/iter.rs` and `library/core/src/slice/iter/macros.rs`, checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
-  - **27/27 automated negative soundness and anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
+  - **28/28 automated negative soundness and anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
   - **Zero regressions** on all existing `verifast-proofs/alloc/` proofs (`linked_list.rs`, `linked_list.rs-negative`, `raw_vec/mod.rs`)
 
 ---
