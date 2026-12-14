@@ -19,4 +19,4 @@ bash verifast-proofs/alloc/vec/into_iter.rs/prepare-stage.sh --check
 bash verifast-proofs/alloc/vec/into_iter.rs/prepare-stage.sh /tmp/ch24-strict-stage
 ```
 
-The first command reconstructs and byte-checks the stage without running a proof; the second retains that exact stage in a new directory. Solver replay requires the matching modified checker and runtime. They are not distributed or installed by this draft; there is no hosted CH24 measurement here.
+The first command reconstructs and byte-checks the stage without running a proof; the second retains that exact stage in a new directory. For the source-built checker and dedicated 22-target replay, see [Checker tooling](tooling/README.md). The check is separate from the stock workflows; tool acceptance is pending.

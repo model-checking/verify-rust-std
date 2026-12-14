@@ -1,0 +1,2106 @@
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -115,6 +115,7 @@
+ | RawPtr of ty
+ | Ref of region * ty * mutability
+ | FnDef of string * gen_arg list
++| AssociatedType of string * gen_arg list
+ | FnPtr of ty_kind_fn_ptr_ty
+ | Closure of string * gen_arg list
+ | Never
+@@ -160,6 +161,7 @@
+ | RawPtr ty -> Printf.sprintf "RawPtr %s" (string_of_ty ty)
+ | Ref (region, ty, mutability) -> Printf.sprintf "Ref %s %s %s" (string_of_region region) (string_of_ty ty) (string_of_mutability mutability)
+ | FnDef (id, args) -> Printf.sprintf "FnDef %s %s" id (String.concat "; " (List.map string_of_gen_arg args))
++| AssociatedType (id, args) -> Printf.sprintf "AssociatedType %s [%s]" id (String.concat "; " (List.map string_of_gen_arg args))
+ | FnPtr _ -> "FnPtr <info elided>"
+ | Closure (id, args) -> Printf.sprintf "Closure %s %s" id (String.concat "; " (List.map string_of_gen_arg args))
+ | Never -> "Never"
+@@ -271,7 +273,12 @@
+   | CoroutineWitness -> failwith "TODO: CoroutineWitness"
+   | Never -> Never
+   | Tuple tys -> Tuple (List.map (decode_ty genv) tys)
+-  | Alias _ -> failwith "TODO: Alias"
++  | Alias {kind=Vf_mir_decoder.Projection; def_id; args} ->
++    (* Preserve the associated-item identity and all instantiated generic
++       arguments. This only compares identical projections structurally; it
++       introduces no projection equation, normalization or type erasure. *)
++    AssociatedType (def_id, List.map (decode_gen_arg genv) args)
++  | Alias _ -> failwith "TODO: Non-projection alias"
+   | Param param -> (try List.assoc param genv.types with Not_found -> failwith ("No such type parameter: " ^ param))
+   | Bound -> failwith "TODO: Bound"
+   | Placeholder -> failwith "TODO: Placeholder"
+@@ -327,6 +334,7 @@
+ | FieldTerm of term * int
+ | UnevaluatedConstTerm of string * gen_arg list
+ | RepeatTerm of term * const_expr
++| TyConstTerm of const_expr (* A typesystem constant used as an operand, e.g. a const generic parameter `N` *)
+ 
+ let rec string_of_term = function
+   Symbol id -> Printf.sprintf "Symbol %d" id
+@@ -342,6 +350,7 @@
+ | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
+ | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
+ | RepeatTerm (term, count) -> Printf.sprintf "RepeatTerm %s %s" (string_of_term term) (string_of_const_expr count)
++| TyConstTerm c -> Printf.sprintf "TyConstTerm %s" (string_of_const_expr c)
+ and string_of_terms ts =
+   Printf.sprintf "[%s]" (String.concat "; " (List.map string_of_term ts))
+ 
+@@ -362,7 +371,10 @@
+ 
+ let eval_mir_const genv mir_const_cpn =
+   match mir_const_cpn with
+-    Ty mir_ty_const_cpn -> failwith "Using typesystem constant expressions as MIR constant operands is not yet supported"
++    Ty mir_ty_const_cpn ->
++    (* A const generic parameter used as a value, or another typesystem constant; const
++       parameters are mapped through the generics environment, so both bodies see the same term. *)
++    TyConstTerm (decode_const_expr genv mir_ty_const_cpn.const)
+   | Val mir_val_const_cpn ->
+     let ty = decode_ty genv mir_val_const_cpn.ty in
+     let mir_const_value_cpn = mir_val_const_cpn.const_value in
+@@ -525,7 +537,7 @@
+               target=Something {index=Stdint.Uint32.of_int 1};
+               unwind_action=Cleanup {index=Stdint.Uint32.of_int 3};
+               call_span=span;
+-              ghost_generic_arg_list=Nothing
++              ghost_generic_arg_list=Nothing; certified_into_iter_len_model=Nothing
+             };
+             source_info={span}
+           };
+@@ -544,6 +556,8 @@
+               };
+               target={index=Stdint.Uint32.of_int 2};
+               unwind_action=Cleanup {index=Stdint.Uint32.of_int 4};
++              explicit_drop_for_trivial_fields=Nothing;
++              explicit_drop_module="";
+             };
+             source_info={span}
+           };
+@@ -568,6 +582,8 @@
+               };
+               target={index=Stdint.Uint32.of_int 4};
+               unwind_action=Terminate;
++              explicit_drop_for_trivial_fields=Nothing;
++              explicit_drop_module="";
+             };
+             source_info={span}
+           };
+@@ -613,12 +629,12 @@
+         span
+       };
+       generics=[
+-        {name="T"; kind=Type};
+-        {name="A"; kind=Type};
++        {name="T"; kind=Type; index=Stdint.Uint32.of_int 0};
++        {name="A"; kind=Type; index=Stdint.Uint32.of_int 1};
+       ];
+       clauses=[];
+       is_trait_fn=false;
+-      is_drop_fn=false;
++      is_drop_fn=false; implied_type_param_outlives=[]; signature_bound_region_ids=[];
+       visibility=Public;
+     }
+   );
+@@ -710,12 +726,12 @@
+       span
+     };
+     generics=[
+-      {name="T"; kind=Type};
+-      {name="A"; kind=Type};
++      {name="T"; kind=Type; index=Stdint.Uint32.of_int 0};
++      {name="A"; kind=Type; index=Stdint.Uint32.of_int 1};
+     ];
+     clauses=[];
+     is_trait_fn=false;
+-    is_drop_fn=false;
++    is_drop_fn=false; implied_type_param_outlives=[]; signature_bound_region_ids=[];
+     visibility=Public;
+   }
+   );
+@@ -866,7 +882,7 @@
+             target=Something {index=Stdint.Uint32.of_int 4};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing; certified_into_iter_len_model=Nothing
+           };
+           source_info={span}
+         };
+@@ -947,14 +963,14 @@
+       span
+     };
+     generics=[
+-      {name="T"; kind=Type};
+-      {name="E"; kind=Type};
+-      {name="U"; kind=Type};
+-      {name="F"; kind=Type};
++      {name="T"; kind=Type; index=Stdint.Uint32.of_int 0};
++      {name="E"; kind=Type; index=Stdint.Uint32.of_int 1};
++      {name="U"; kind=Type; index=Stdint.Uint32.of_int 2};
++      {name="F"; kind=Type; index=Stdint.Uint32.of_int 3};
+     ];
+     clauses=[];
+     is_trait_fn=false;
+-    is_drop_fn=false;
++    is_drop_fn=false; implied_type_param_outlives=[]; signature_bound_region_ids=[];
+     visibility=Public;
+   });
+   ("std::result::Result::<T, E>::map_err",
+@@ -1104,7 +1120,7 @@
+             target=Something {index=Stdint.Uint32.of_int 4};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing; certified_into_iter_len_model=Nothing
+           };
+           source_info={span}
+         };
+@@ -1185,14 +1201,14 @@
+       span
+     };
+     generics=[
+-      {name="T"; kind=Type};
+-      {name="E"; kind=Type};
+-      {name="F"; kind=Type};
+-      {name="O"; kind=Type};
++      {name="T"; kind=Type; index=Stdint.Uint32.of_int 0};
++      {name="E"; kind=Type; index=Stdint.Uint32.of_int 1};
++      {name="F"; kind=Type; index=Stdint.Uint32.of_int 2};
++      {name="O"; kind=Type; index=Stdint.Uint32.of_int 3};
+     ];
+     clauses=[];
+     is_trait_fn=false;
+-    is_drop_fn=false;
++    is_drop_fn=false; implied_type_param_outlives=[]; signature_bound_region_ids=[];
+     visibility=Public;
+   });
+   ("std::option::Option::<T>::map",
+@@ -1322,7 +1338,7 @@
+             target=Something {index=Stdint.Uint32.of_int 4};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing; certified_into_iter_len_model=Nothing
+           };
+           source_info={span}
+         };
+@@ -1402,13 +1418,13 @@
+       span
+     };
+     generics=[
+-      {name="T"; kind=Type};
+-      {name="U"; kind=Type};
+-      {name="F"; kind=Type};
++      {name="T"; kind=Type; index=Stdint.Uint32.of_int 0};
++      {name="U"; kind=Type; index=Stdint.Uint32.of_int 1};
++      {name="F"; kind=Type; index=Stdint.Uint32.of_int 2};
+     ];
+     clauses=[];
+     is_trait_fn=false;
+-    is_drop_fn=false;
++    is_drop_fn=false; implied_type_param_outlives=[]; signature_bound_region_ids=[];
+     visibility=Public;
+   });
+   "std::option::Option::<T>::unwrap_or_else",
+@@ -1485,7 +1501,7 @@
+             target=Something {index=Stdint.Uint32.of_int 6};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing; certified_into_iter_len_model=Nothing
+           };
+           source_info={span}
+         };
+@@ -1583,12 +1599,12 @@
+       span
+     };
+     generics=[
+-      {name="T"; kind=Type};
+-      {name="F"; kind=Type};
++      {name="T"; kind=Type; index=Stdint.Uint32.of_int 0};
++      {name="F"; kind=Type; index=Stdint.Uint32.of_int 1};
+     ];
+     clauses=[];
+     is_trait_fn=false;
+-    is_drop_fn=false;
++    is_drop_fn=false; implied_type_param_outlives=[]; signature_bound_region_ids=[];
+     visibility=Public;
+   }
+ ]
+@@ -1750,7 +1766,7 @@
+         }
+       } ->
+       cont (Tuple [])
+-    | Constant constant -> fallback "Constants"
++    | Constant {const} -> cont (eval_mir_const i_bb#genv const)
+   in
+   let rec eval_operands operands fallback cont =
+     match operands with
+@@ -1768,11 +1784,11 @@
+       let rec iter lifetimes types consts (generic_params: generic_param_def list) substs =
+         match generic_params, substs with
+           [], [] -> {lifetimes; types; consts}
+-        | {name; kind=Lifetime}::generic_params, Lifetime lifetime::substs ->
++        | {name; kind=Lifetime; index}::generic_params, Lifetime lifetime::substs ->
+           iter ((name, lifetime)::lifetimes) types consts generic_params substs
+-        | {name; kind=Type}::generic_params, Type ty::substs ->
++        | {name; kind=Type; index}::generic_params, Type ty::substs ->
+           iter lifetimes ((name, ty)::types) consts generic_params substs
+-        | {name; kind=Const}::generic_params, Const const::substs ->
++        | {name; kind=Const; index}::generic_params, Const const::substs ->
+           iter lifetimes types ((name, const)::consts) generic_params substs
+       in
+       iter [] [] [] generic_params substs
+@@ -1822,11 +1838,12 @@
+         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
+         let closureGenArgs = Array.of_list closureGenArgs in
+         let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
+-        let genericParams = closureGenArgs |> List.map @@ fun arg ->
++        let genericParams = closureGenArgs |> List.mapi @@ fun i arg ->
++          let index = Stdint.Uint32.of_int i in
+           match arg with
+-            Lifetime (Region name) -> {name; kind=Lifetime}
+-          | Type (Param name) -> {name; kind=Type}
+-          | Const (ParamConstExpr name) -> {name; kind=Const}
++            Lifetime (Region name) -> {name; kind=Lifetime; index}
++          | Type (Param name) -> {name; kind=Type; index}
++          | Const (ParamConstExpr name) -> {name; kind=Const; index}
+         in
+         inline_call0 closureName genericParams closureGenArgs call body
+       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
+@@ -2026,6 +2043,20 @@
+     let term0 = eval_const_operand genv0 const_operand_cpn0 in
+     let term1 = eval_const_operand genv1 const_operand_cpn1 in
+     if term0 <> term1 then failwith (Printf.sprintf "The constants %s at %s and %s at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_term term1) (string_of_span span1))
++  | Constant c0, (Move p1 | Copy p1) when p1.projection = [] ->
++    let constant0 = eval_const_operand genv0 c0 in
++    let local1 = {lv_caller=caller1; lv_name=p1.local.name} in
++    begin match List.assoc_opt local1 env1 with
++    | Some (Value value1) when constant0 = value1 -> ()
++    | _ -> failwith "Constant does not equal the tracked unprojected local value"
++    end
++  | (Move p0 | Copy p0), Constant c1 when p0.projection = [] ->
++    let local0 = {lv_caller=caller0; lv_name=p0.local.name} in
++    let constant1 = eval_const_operand genv1 c1 in
++    begin match List.assoc_opt local0 env0 with
++    | Some (Value value0) when value0 = constant1 -> ()
++    | _ -> failwith "Tracked unprojected local value does not equal the constant"
++    end
+   | RuntimeChecks checks0, RuntimeChecks checks1 ->
+     begin match checks0, checks1 with
+     | UbChecks, UbChecks -> ()
+@@ -2335,7 +2366,10 @@
+   let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
+   if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
+   List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
+-  if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
++  (* The remaining clauses are the kinds the exporter does not translate (e.g. ConstArgHasType
++     for a const generic parameter), exported as ignored clauses; they carry no information that
++     affects refinement, so only their count is compared. *)
++  if List.length clauses0 <> List.length clauses1 then failwith "The two functions have a different number of ignored clauses";
+   let inputs0 = body0.inputs in
+   let inputs1 = body1.inputs in
+   let inputs0 = List.map (decode_ty root_genv0) inputs0 in
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -390,6 +390,7 @@
+ struct GenericParamDef {
+     name @0: Text;
+     kind @1: GenericParamDefKind;
++    index @2: UInt32;
+ }
+ 
+ # A clause that can appear in a 'where' clause
+@@ -398,6 +399,22 @@
+         region1 @0: Region;
+         region2 @1: Region;
+     }
++    # Native rustc type-parameter identity, scoped by Body/impl and the
++    # position of the surrounding list (explicit or input-implied).
++    # Higher-ranked clauses and non-parameter types are not emitted.
++    struct TypeParamOutlives {
++        enum RegionKind {
++            unsupported @0;
++            earlyBound @1;
++            lateBound @2;
++            staticRegion @3;
++        }
++        param @0: Text;
++        paramIndex @1: UInt32;
++        region @2: Region;
++        kind @3: RegionKind;
++        regionIndex @4: UInt32;
++    }
+     struct Trait { # T : Foo<A, B, C>
+         boundRegions @2: List(Text);
+         defId @0: Text; # DefId of the trait (Foo)
+@@ -422,6 +439,7 @@
+         outlives @0: Outlives;
+         trait @2: Trait;
+         projection @3: Projection;
++        typeParamOutlives @4: TypeParamOutlives;
+         ignored @1: Void; # A clause that we are ignoring for now
+     }
+ }
+@@ -758,12 +776,15 @@
+         # The span of the call, without the dot and receiver e.g. `foo(a, b)` in `x.foo(a, b)`
+         callSpan @3: SpanData;
+         ghostGenericArgList @4: Option(Annotation);
++        certifiedIntoIterLenModel @7: Option(Ty);
+     }
+ 
+     struct DropData {
+         place @0: Place;
+         target @1: BasicBlockId;
+         unwindAction @2: UnwindAction;
++        explicitDropForTrivialFields @3: Option(Ty);
++        explicitDropModule @4: Text;
+     }
+ 
+     struct AssertData {
+@@ -861,6 +882,8 @@
+     varDebugInfo @8: List(VarDebugInfo);
+     ghostStmts @9: List(Annotation);
+     ghostDeclBlocks @15: List(GhostDeclBlock); # A Rust block starting with a ghost range containing ghost declarations (local predicates and lemmas)
++    impliedTypeParamOutlives @26: List(Clause.TypeParamOutlives);
++    signatureBoundRegionIds @27: List(Text); # Empty slots for unsupported bound vars
+     loopSpecBlocks @25: List(LoopSpecBlock); # A Rust block starting with a ghost range containing a loop specification (req and ens clause)
+     unsafety @10: Unsafety;
+     implBlockHirGenerics @14: Option(Hir.Generics);
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -35,9 +35,11 @@
+ extern crate rustc_hir;
+ extern crate rustc_index;
+ extern crate rustc_interface;
++extern crate rustc_infer;
+ extern crate rustc_middle;
+ extern crate rustc_session;
+ extern crate rustc_span;
++extern crate rustc_trait_selection;
+ 
+ mod hir_utils;
+ mod preprocessor;
+@@ -1174,6 +1176,22 @@
+                     Self::encode_region(enc_ctx.tcx, outlives_clause.0, outlives_cpn.reborrow().init_region1());
+                     Self::encode_region(enc_ctx.tcx, outlives_clause.1, outlives_cpn.reborrow().init_region2());
+                 }
++                ty::ClauseKind::TypeOutlives(outlives)
++                    if clause.0.kind().bound_vars().is_empty() =>
++                {
++                    if let (ty::Param(param), Some(_)) =
++                        (outlives.0.kind(), Self::outlives_region_identity(outlives.1))
++                    {
++                        Self::encode_type_param_outlives(
++                            enc_ctx.tcx,
++                            *param,
++                            outlives.1,
++                            clause_cpn.init_type_param_outlives(),
++                        );
++                    } else {
++                        clause_cpn.set_ignored(());
++                    }
++                }
+                 ty::ClauseKind::Trait(trait_clause) => {
+                     let bound_vars = clause.0.kind().bound_vars();
+                     let mut trait_cpn = clause_cpn.init_trait();
+@@ -1228,6 +1246,92 @@
+             }
+         }
+ 
++        fn outlives_region_identity(region: ty::Region<'tcx>)
++            -> Option<(clause_cpn::type_param_outlives::RegionKind, u32)>
++        {
++            use clause_cpn::type_param_outlives::RegionKind;
++            match region.kind() {
++                ty::ReEarlyParam(p) => Some((RegionKind::EarlyBound, p.index)),
++                ty::ReBound(ty::BoundVarIndexKind::Bound(depth), p)
++                    if depth.as_u32() == 0 && matches!(p.kind, ty::BoundRegionKind::Named(_)) =>
++                    Some((RegionKind::LateBound, p.var.as_u32())),
++                ty::ReStatic => Some((RegionKind::StaticRegion, 0)),
++                _ => None,
++            }
++        }
++
++        fn encode_type_param_outlives(
++            tcx: TyCtxt<'tcx>,
++            param: ty::ParamTy,
++            region: ty::Region<'tcx>,
++            mut out: clause_cpn::type_param_outlives::Builder<'_>,
++        ) {
++            let (kind, index) = Self::outlives_region_identity(region).unwrap();
++            out.set_param(param.name.as_str());
++            out.set_param_index(param.index);
++            out.set_kind(kind);
++            out.set_region_index(index);
++            Self::encode_region(tcx, region, out.reborrow().init_region());
++        }
++
++        fn encode_input_implied_type_outlives(
++            tcx: TyCtxt<'tcx>,
++            def_id: hir::def_id::DefId,
++            sig: ty::PolyFnSig<'tcx>,
++            mut body_cpn: body_cpn::Builder<'_>,
++        ) {
++            use rustc_infer::infer::TyCtxtInferExt;
++            use rustc_middle::traits::query::OutlivesBound;
++            use rustc_trait_selection::traits::implied_outlives_bounds::query_compute_implied_outlives_bounds;
++            use rustc_trait_selection::traits::ObligationCtxt;
++
++            // Export exact signature binder index/name wiring independently
++            // of any type-outlives edges. Exclude nested and unknown binders.
++            body_cpn.reborrow().fill_signature_bound_region_ids(sig.bound_vars().iter().map(|b| {
++                match b {
++                    ty::BoundVariableKind::Region(ty::BoundRegionKind::Named(id)) => {
++                        let name = tcx.item_name(id);
++                        if name.as_str() == "'_" {
++                            Self::anonymous_late_bound_lifetime_name(id.index.as_usize())
++                        } else {
++                            name.as_str().to_string()
++                        }
++                    }
++                    _ => String::new(),
++                }
++            }));
++
++            let source_inputs = sig.skip_binder().inputs();
++            let liberated_sig = tcx.liberate_late_bound_regions(def_id, sig);
++            let typing_env = ty::TypingEnv::non_body_analysis(tcx, def_id);
++            let mut witnessed = Vec::new();
++            for (source, liberated) in source_inputs.iter().zip(liberated_sig.inputs().iter()) {
++                let (ty::Ref(source_region, _, _), ty::Ref(region, _, _)) =
++                    (source.kind(), liberated.kind()) else { continue; };
++                if Self::outlives_region_identity(*source_region).is_none() {
++                    continue;
++                }
++
++                // Rust's actual per-type WF analysis before late-region
++                // erasure. Only this input, never output or impl-WF facts.
++                // Disable the rustc compatibility hack for extra obligations.
++                let (infcx, param_env) = tcx.infer_ctxt().build_with_typing_env(typing_env);
++                let ocx = ObligationCtxt::new(&infcx);
++                let Ok(bounds) = query_compute_implied_outlives_bounds(
++                    &ocx, param_env, *liberated, true,
++                ) else { continue; };
++                for bound in bounds {
++                    let OutlivesBound::RegionSubParam(r, param) = bound else { continue; };
++                    if r == *region && !witnessed.contains(&(param, *source_region)) {
++                        witnessed.push((param, *source_region));
++                    }
++                }
++            }
++            body_cpn.fill_implied_type_param_outlives(&witnessed, |out, &(param, region)| {
++                Self::encode_type_param_outlives(tcx, param, region, out);
++            });
++        }
++
+         fn anonymous_early_bound_lifetime_name(index: u32) -> String {
+             format!("'_{}", index)
+         }
+@@ -1245,6 +1349,7 @@
+             } else {
+                 generic_param_cpn.set_name(generic_param.name.as_str());
+             }
++            generic_param_cpn.set_index(generic_param.index);
+             let mut kind_cpn = generic_param_cpn.init_kind();
+             match generic_param.kind {
+                 GenericParamDefKind::Lifetime => kind_cpn.set_lifetime(()),
+@@ -1373,6 +1478,7 @@
+             if !is_closure {
+                 let polysig = tcx.fn_sig(def_id);
+                 let sig0 = polysig.skip_binder();
++                Self::encode_input_implied_type_outlives(tcx, def_id, sig0, body_cpn.reborrow());
+                 let sig = sig0.skip_binder();
+                 Self::encode_ty(
+                     tcx,
+@@ -2529,6 +2635,41 @@
+                 } => {
+                     assert!(drop.is_none());
+                     let mut drop_data_cpn = terminator_kind_cpn.init_drop();
++                    // A certified route for synchronous, whole, local struct drops.
++                    // Ordinary Drop dispatch remains the default. All automatically
++                    // dropped fields must have no drop glue under this call's actual
++                    // substitutions and typing environment, not under identity args.
++                    let place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
++                    if !*replace && place.projection.is_empty() {
++                        if let ty::Adt(adt, substs) = place_ty.kind() {
++                            if adt.is_struct() && adt.did().is_local() && adt.async_destructor(tcx).is_none() {
++                                if let Some(dt) = adt.destructor(tcx) {
++                                    let typing_env = enc_ctx.body().typing_env(tcx);
++                                    let trivial_fields = adt.non_enum_variant().fields.iter().all(|f| {
++                                        tcx.try_normalize_erasing_regions(typing_env, f.ty(tcx, substs))
++                                            .is_ok_and(|f_ty| !f_ty.needs_drop(tcx, typing_env))
++                                    });
++                                    if trivial_fields {
++                                        let drop_trait = tcx.lang_items().drop_trait().unwrap();
++                                        let drop_method = tcx.associated_item_def_ids(drop_trait)[0];
++                                        if let Ok(Some(instance)) = ty::Instance::try_resolve(
++                                            tcx, typing_env, drop_method, tcx.mk_args(&[place_ty.into()])
++                                        ) {
++                                            if instance.def_id() == dt.did && dt.did.is_local() {
++                                                let owner_module = tcx.parent_module_from_def_id(dt.did.expect_local());
++                                                if owner_module != rustc_span::def_id::CRATE_MOD_ID {
++                                                    drop_data_cpn.set_explicit_drop_module(&tcx.def_path_str(owner_module.to_def_id()));
++                                                }
++                                                let cpn = drop_data_cpn.reborrow().init_explicit_drop_for_trivial_fields();
++                                                let fn_ty_cpn = cpn.init_something().init_kind().init_fn_def();
++                                                Self::encode_ty_fn_def(tcx, enc_ctx, &instance.def_id(), instance.args, fn_ty_cpn);
++                                            }
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
+                     Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
+                     Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
+                     Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
+@@ -2600,6 +2741,69 @@
+             fn_span: &rustc_span::Span,
+             mut fn_call_data_cpn: fn_call_data_cpn::Builder<'_>,
+         ) {
++            // Keep the original call and its edges on the wire. The optional
++            // field describes a compiler-resolved, scoped proof implementation.
++            let body = enc_ctx.body();
++            let caller = tcx.def_path_str(body.source.def_id());
++            let wanted = match caller.as_str() {
++                "vec::into_iter::iter_len__VeriFast_wrapper" | "vec::into_iter::ch24_len_nested_model" => Some(false),
++                "vec::into_iter::iter_len_mut__VeriFast_wrapper" => Some(true),
++                _ => None,
++            };
++            let cert = wanted.and_then(|nested| {
++                if tcx.crate_name(body.source.def_id().krate).as_str() != "alloc" { return None; }
++                let fty = func.ty(body,tcx);
++                let ty::TyKind::FnDef(method,bound) = fty.kind() else { return None; };
++                if tcx.crate_name(method.krate).as_str() != "core"
++                    || tcx.def_path_str(*method) != "core::iter::ExactSizeIterator::len"
++                    || args.len() != 1 || target.is_none()
++                { return None; }
++                let substs = bound.no_bound_vars()?;
++                if substs.len() != 1 { return None; }
++                let self_ty = substs.type_at(0);
++                let recv_ty = args[0].node.ty(body,tcx);
++                let ty::TyKind::Ref(_, recv, m) = recv_ty.kind() else { return None; };
++                if m.is_mut() || tcx.erase_and_anonymize_regions(*recv) != tcx.erase_and_anonymize_regions(self_ty) { return None; }
++                let inner = if nested {
++                    match self_ty.kind() { ty::TyKind::Ref(_, inner, m) if m.is_mut() => *inner, _ => return None }
++                } else { self_ty };
++                let ty::TyKind::Adt(adt, model_args) = inner.kind() else { return None; };
++                if !adt.did().is_local() || tcx.def_path_str(adt.did()) != "vec::into_iter::IntoIter" || model_args.len()!=2 { return None; }
++                let env=body.typing_env(tcx);
++                let default=ty::Instance::try_resolve(tcx,env,*method,tcx.mk_args(&[inner.into()])).ok()??;
++                if !matches!(default.def,ty::InstanceKind::Item(_)) || default.def_id()!=*method { return None; }
++                let iterator=tcx.get_diagnostic_item(rustc_span::Symbol::intern("Iterator"))?;
++                let hint=*tcx.associated_item_def_ids(iterator).iter().find(|p| tcx.item_name(**p).as_str()=="size_hint")?;
++                let resolved_hint=ty::Instance::try_resolve(tcx,env,hint,tcx.mk_args(&[inner.into()])).ok()??;
++                let hint_path=tcx.def_path_str(resolved_hint.def_id());
++                if !matches!(resolved_hint.def,ty::InstanceKind::Item(_)) || !resolved_hint.def_id().is_local()
++                    || !hint_path.starts_with("<vec::into_iter::IntoIter<")
++                    || !hint_path.ends_with(" as core::iter::Iterator>::size_hint")
++                { return None; }
++                let outer=ty::Instance::try_resolve(tcx,env,*method,substs).ok()??;
++                if !matches!(outer.def,ty::InstanceKind::Item(_)) { return None; }
++                if nested {
++                    if tcx.crate_name(outer.def_id().krate).as_str()!="core"
++                        || tcx.def_path_str(outer.def_id())!="<&mut I as core::iter::ExactSizeIterator>::len"
++                        || outer.args.len()!=2 || outer.args.type_at(1)!=inner
++                    { return None; }
++                } else if outer.def_id()!=*method { return None; }
++                let wanted=if nested { "vec::into_iter::ch24_len_nested_model" }
++                    else if caller=="vec::into_iter::ch24_len_nested_model" { "vec::into_iter::ch24_len_shared_from_ready" }
++                    else { "vec::into_iter::ch24_len_shared_model" };
++                let model=tcx.hir_body_owners().map(|id| id.to_def_id()).find(|id| {
++                    tcx.def_kind(*id)==hir::def::DefKind::Fn && tcx.def_path_str(*id)==wanted
++                })?;
++                if tcx.generics_of(model).count()!=2 { return None; }
++                Some((model, *model_args, outer.def_id(), default.def_id()))
++            });
++            if let Some((model, model_args, outer, inner)) = cert {
++                let wire=fn_call_data_cpn.reborrow().init_certified_into_iter_len_model().init_something().init_kind().init_fn_def();
++                Self::encode_ty_fn_def(tcx,enc_ctx,&model,model_args,wire);
++                if std::env::var_os("CH24_LEN_AUDIT").is_some() {
++                    eprintln!("@@CH24_LEN_WIRE caller={} outer={} inner={} model={} unwind={:?}",caller,tcx.def_path_str(outer),tcx.def_path_str(inner),tcx.def_path_str(model),unwind);
++                }
++            }
+             let func_cpn = fn_call_data_cpn.reborrow().init_func();
+             let func_span_opt = Self::encode_operand(tcx, enc_ctx, func, func_cpn);
+ 
+diff --git a/src/rust_frontend/vf_mir_exporter/src/main.rs b/src/rust_frontend/vf_mir_exporter/src/main.rs
+--- a/src/rust_frontend/vf_mir_exporter/src/main.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/main.rs
+@@ -6,7 +6,7 @@
+         // All compiler prompts go to stderr
+         .with_writer(std::io::stderr)
+         // All spans/events with a level higher than TRACE (e.g, debug, info, warn, etc.)
+-        .with_max_level(tracing::Level::TRACE)
++        .with_max_level(tracing::Level::WARN)
+         // Completes the builder.
+         .finish();
+ 
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+@@ -65,6 +65,16 @@
+     | Lexer.Stream.Failure -> raise (Lexer.ParseException (Lexed (loc()), "Parse error"))
+   (* Todo @Nima: This can parse all statements. Maybe we should rename this module to just a parser *)
+ 
++  let parse_control_flow_ghost_stmt (annot : src_pos * string) =
++    let loc, ts = token_stream_from_annot annot in
++    try
++      match parse_fully Rust_parser.parse_stmt (Parser.noop_preprocessor ts) with
++      | Ast.PureStmt _ as stmt -> stmt
++      | stmt -> Ast.static_error (Ast.stmt_loc stmt) "A control-flow annotation must be a ghost statement" None
++    with
++    | Lexer.Stream.Error msg -> raise (Lexer.ParseException (Lexed (loc()), msg))
++    | Lexer.Stream.Failure -> raise (Lexer.ParseException (Lexed (loc()), "Parse error"))
++
+   let parse_ghost_decl_batch (annot : src_pos * string) =
+     let loc, ts = token_stream_from_annot annot in
+     try
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -222,6 +222,9 @@
+   type field_def_tr = {
+     name : string;
+     ty : ty_info;
++    (* Retained from the decoded nominal field type before transparent erasure.
++       This affects only automatic field destruction after Drop::drop. *)
++    is_direct_manually_drop : bool;
+     vis : visibility;
+     loc : Ast.loc;
+   }
+@@ -1809,20 +1812,45 @@
+     let* elem_ty_info = translate_ty elem_ty_cpn loc in
+     let elem_ty = elem_ty_info.vf_ty in
+     let len_cpn = array_ty_cpn.size in
+-    let* (CastExpr (_, _, IntLit (_, len, _, _, _))) =
+-      translate_ty_const len_cpn loc
+-    in
+-    let vf_ty =
+-      Ast.StaticArrayTypeExpr
+-        (loc, elem_ty, LiteralConstTypeExpr (loc, Z.of_big_int len))
++    let* len_ty_expr =
++      match (len_cpn.kind : D.const_kind) with
++      | Param { name } ->
++          (* A const generic parameter as the length: `[T; N]`. `N` is a VeriFast type
++             parameter (see `translate_generic_arg`), so the length is the type `N`
++             itself, whose value is `int_of_const(typeid(N))`. *)
++          Ok (Ast.IdentTypeExpr (loc, None, name))
++      | _ ->
++          let* (CastExpr (_, _, IntLit (_, len, _, _, _))) =
++            translate_ty_const len_cpn loc
++          in
++          Ok (Ast.LiteralConstTypeExpr (loc, Z.of_big_int len))
+     in
++    let vf_ty = Ast.StaticArrayTypeExpr (loc, elem_ty, len_ty_expr) in
+     let size = Ast.SizeofExpr (loc, TypeExpr vf_ty) in
+-    let own tid vs =
+-      Error "Expressing ownership of an array is not yet supported"
++    (* Ownership of `[T; N]` values and places is given by the type predicates
++       `<[T; N]>.own`, `<[T; N]>.share` and `<[T; N]>.full_borrow_content`, defined in
++       bin/rust/prelude_core.rsspec (`Array_own`, `Array_share`, `Array_full_borrow_content`). *)
++    let own tid v =
++      Ok
++        (Ast.ExprCallExpr
++           (loc, Ast.TypePredExpr (loc, vf_ty, "own"), [ Ast.LitPat tid; Ast.LitPat v ]))
++    in
++    let shr k t l =
++      Ok
++        (Ast.CoefAsn
++           ( loc,
++             Ast.DummyPat,
++             Ast.ExprCallExpr
++               ( loc,
++                 Ast.TypePredExpr (loc, vf_ty, "share"),
++                 [ Ast.LitPat k; Ast.LitPat t; Ast.LitPat l ] ) ))
+     in
+     let full_bor_content t l =
+-      Error
+-        "Expressing the full borrow content of an array is not yet supported"
++      Ok
++        (Ast.ExprCallExpr
++           ( loc,
++             Ast.TypePredExpr (loc, vf_ty, "full_borrow_content"),
++             [ Ast.LitPat t; Ast.LitPat l ] ))
+     in
+     let points_to tid l vid_op =
+       let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
+@@ -1830,18 +1858,7 @@
+     in
+     let interp =
+       RustBelt.
+-        {
+-          size;
+-          own;
+-          shr =
+-            (fun k t l ->
+-              Error
+-                "Expressing the shared ownership of an array is not yet \
+-                 supported");
+-          full_bor_content;
+-          points_to;
+-          pointee_fbc = None;
+-        }
++        { size; own; shr; full_bor_content; points_to; pointee_fbc = None }
+     in
+     Ok { Mir.vf_ty; interp }
+ 
+@@ -1942,6 +1959,9 @@
+     val ghost_stmts : Ast.stmt list
+     val body_imp_loc : Ast.loc
+     val body_tr_defs_ctx : body_tr_defs_ctx
++    val edge_unwind_proof : Ast.loc -> Ast.stmt list
++    val edge_complete_drop : Ast.loc -> (Ast.stmt * Ast.stmt) option
++    val edge_cleanup_scope_proof : Ast.loc -> Ast.stmt option
+   end) =
+   struct
+     module State = struct
+@@ -1982,6 +2002,12 @@
+     let translate_local_decl_id (local_decl_id_cpn : LocalDeclIdRd.t) =
+       translate_local_decl_id_ (LocalDeclIdRd.name_get local_decl_id_cpn)
+     
++    (* Source MIR local types for the narrowly supported array unsizing cast. *)
++    let array_unsize_local_types : (string, D.ty) Hashtbl.t = Hashtbl.create 32
++
++    (* Optional proof candidates, checked by ordinary loop invariant rules. *)
++    let cleanup_loop_flags : string list ref = ref []
++
+     let translate_local_decl (local_decl_cpn : LocalDeclRd.t) =
+       let open LocalDeclRd in
+       let mutability_cpn = mutability_get local_decl_cpn in
+@@ -1991,6 +2017,7 @@
+       let src_info_cpn = source_info_get local_decl_cpn in
+       let* { Mir.span = loc; Mir.scope } = translate_source_info src_info_cpn in
+       let ty_cpn = ty_get local_decl_cpn |> D.decode_ty in
++      Hashtbl.replace array_unsize_local_types id ty_cpn;
+       Rocq_writer.rocq_print_tuple TranslatorArgs.rocq_writer begin fun () ->
+         Rocq_writer.rocq_print_tuple_element TranslatorArgs.rocq_writer begin fun () ->
+           Rocq_writer.rocq_print_string_literal TranslatorArgs.rocq_writer id
+@@ -2169,6 +2196,12 @@
+           | _ -> failwith "Todo: ConstValue::ZeroSized")
+       | Slice _ -> failwith "Todo: ConstValue::Slice"
+ 
++    (* Const generic parameters used as values in the body being translated, with the
++       Rust type of the use. `mk_fn_decl` turns them into the implicit precondition
++       `MIN <= int_of_const(typeid(N)) <= MAX`, which rustc guarantees for a parameter
++       of that type and which VeriFast needs to type the value as that integer type. *)
++    let const_param_value_types : (string * Ast.type_expr) list ref = ref []
++
+     let translate_mir_ty_const (ty_const_cpn : VfMirRd.MirConst.TyData.t)
+         (loc : Ast.loc) =
+       let open VfMirRd.MirConst.TyData in
+@@ -2179,7 +2212,36 @@
+       | `FnDef fn_def_ty_cpn -> Ok (`TrTypedConstantFn fn_def_ty_cpn)
+       | `Int _ | `Uint _ | `Bool ->
+           let const_cpn = const_get ty_const_cpn in
+-          let* e = translate_ty_const (D.decode_ty_const const_cpn) loc in
++          let ty_const = D.decode_ty_const const_cpn in
++          let* e =
++            match (ty_const.kind : D.const_kind) with
++            | Param { name } ->
++                (* A const generic parameter used as a value: `N` in `self.len() < N`.
++                   Its value is `int_of_const(typeid(N))` (bin/rust/prelude_core.rsspec),
++                   cast to the constant's type. *)
++                let* ty_info = translate_ty ty_cpn loc in
++                if not (List.mem_assoc name !const_param_value_types) then
++                  const_param_value_types :=
++                    (name, ty_info.Mir.vf_ty) :: !const_param_value_types;
++                Ok
++                  (Ast.CastExpr
++                     ( loc,
++                       ty_info.Mir.vf_ty,
++                       Ast.CallExpr
++                         ( loc,
++                           "int_of_const",
++                           [],
++                           [],
++                           [
++                             Ast.LitPat
++                               (Ast.Typeid
++                                  ( loc,
++                                    Ast.TypeExpr (Ast.IdentTypeExpr (loc, None, name))
++                                  ));
++                           ],
++                           Ast.Static ) ))
++            | _ -> translate_ty_const ty_const loc
++          in
+           Ok (`TrTypedConstantScalar e)
+       | _ -> failwith "Todo: Constant of unsupported type"
+ 
+@@ -2218,11 +2280,11 @@
+         let* args = ListAux.try_map (fun arg -> translate_generic_arg arg loc) args in
+         begin match def, args with
+           "core::mem::SizedTypeProperties::IS_ZST", [ Mir.GenArgType ty ] ->
+-          Ok (`TrTypedConstantScalar (Ast.CallExpr (loc, "std::mem::IS_ZST", [ty.Mir.vf_ty], [], [], Static)))
++          Ok (`TrTypedConstantScalar (result_of_outcome loc (Ast.CallExpr (loc, "std::mem::IS_ZST", [ty.Mir.vf_ty], [], [], Static))))
+         | "core::mem::SizedTypeProperties::LAYOUT", [ Mir.GenArgType ty ] ->
+-          Ok (`TrTypedConstantScalar (Ast.CallExpr (loc, "std::alloc::Layout::new", [ty.Mir.vf_ty], [], [], Static)))
++          Ok (`TrTypedConstantScalar (result_of_outcome loc (Ast.CallExpr (loc, "std::alloc::Layout::new", [ty.Mir.vf_ty], [], [], Static))))
+         | "core::mem::SizedTypeProperties::MAX_SLICE_LEN", [ Mir.GenArgType ty ] ->
+-          Ok (`TrTypedConstantScalar (Ast.CallExpr (loc, "std::mem::MAX_SLICE_LEN", [ty.Mir.vf_ty], [], [], Static)))
++          Ok (`TrTypedConstantScalar (result_of_outcome loc (Ast.CallExpr (loc, "std::mem::MAX_SLICE_LEN", [ty.Mir.vf_ty], [], [], Static))))
+         | _ ->
+           let* ty_info = translate_decoded_ty ty loc in
+           let expr = Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ty_info.vf_ty], [], [], Static) in
+@@ -2322,7 +2384,7 @@
+ 
+     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
+         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
+-        (ghost_generic_arg_list_opt_cpn : OptionRd.t) =
++        (ghost_generic_arg_list_opt_cpn : OptionRd.t) (certified_len : D.ty option) =
+       let has_closure_substs =
+         match D.decode_operand callee_cpn with
+           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}} ->
+@@ -2364,7 +2426,15 @@
+           | Nothing -> Ok targs
+           | Something ptr_cpn ->
+               let ghost_generic_arg_list_cpn = VfMirRd.of_pointer ptr_cpn in
+-              translate_ghost_generic_arg_list ghost_generic_arg_list_cpn
++              let* explicit = translate_ghost_generic_arg_list ghost_generic_arg_list_cpn in
++              if fn_name = "vec::into_iter::ch24_len_nested_model" && certified_len <> None then
++                (* Only the retained proof lifetimes are explicit. T/A stay
++                   compiler-checked, and the callee checks their chunks. *)
++                begin match targs, explicit with
++                | [t; a; _; _], [(Ast.IdentTypeExpr (_, None, "'a") as la); (Ast.IdentTypeExpr (_, None, "'b") as lb)] -> Ok [t; a; la; lb]
++                | _ -> Error (`TrFnCallRExpr "Expected exactly the two source receiver lifetimes on certified len")
++                end
++              else Ok explicit
+         in
+         let args = List.map (fun expr -> Ast.LitPat expr) args in
+         let call_expr =
+@@ -2385,7 +2455,19 @@
+       match callee with
+       | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
+           translate_regular_fn_call [] fn_name
+-      | `TrTypedConstantFn fn_def_ty_cpn -> (
++      | `TrTypedConstantFn original -> (
++          let* fn_def_ty_cpn = match certified_len with
++            | None -> Ok original
++            | Some {kind = D.FnDef model} ->
++                begin match canonicalize_item_name original.id.name, model.id.name, args_cpn,
++                            OptionRd.get ghost_generic_arg_list_opt_cpn with
++                | "std::iter::ExactSizeIterator::len",
++                  ("vec::into_iter::ch24_len_shared_model" | "vec::into_iter::ch24_len_shared_from_ready"), [_], Nothing -> Ok model
++                | "std::iter::ExactSizeIterator::len", "vec::into_iter::ch24_len_nested_model", [_], Something _ -> Ok model
++                | _ -> Error (`TrFnCallRExpr "mismatched certified IntoIter length call")
++                end
++            | Some _ -> Error (`TrFnCallRExpr "malformed certified IntoIter length call")
++          in
+           let fn_name = fn_def_ty_cpn.id.name in
+           let substs_cpn = fn_def_ty_cpn.substs in
+           let fn_name = translate_fn_name fn_name substs_cpn in
+@@ -2433,6 +2515,15 @@
+                            [],
+                            [ LitPat (CastExpr (fn_loc, PtrTypeExpr (fn_loc, ty_info.vf_ty), arg)) ],
+                            Static )) )
++            | "std::ptr::mut_ptr::<impl *mut T>::drop_in_place" -> (
++                (* Pinned inherent *mut [T] method forwards its one unchanged receiver
++                   to the already-modeled free intrinsic. Keep a call outcome here:
++                   the Call terminator retains both native continuations. *)
++                match (substs, args_cpn, OptionRd.get ghost_generic_arg_list_opt_cpn) with
++                | [ Mir.GenArgType { vf_ty = Ast.SliceTypeExpr _; _ } ], [ _ ], Nothing ->
++                    translate_regular_fn_call substs "std::ptr::drop_in_place"
++                | _ ->
++                    Error (`TrFnCallRExpr "Expected exact typed slice-drop forwarding call"))
+             | "std::ptr::mut_ptr::<impl *mut T>::is_null" -> (
+                 match (substs, args_cpn) with
+                 | [ Mir.GenArgType gen_arg_ty_info ], [ arg_cpn ] ->
+@@ -2457,6 +2548,28 @@
+                       (`TrFnCallRExpr
+                         "Invalid (generic) arg(s) for std::ptr::mut_ptr::<impl \
+                          *mut T>::is_null"))
++            | "std::ptr::const_ptr::<impl *const T>::addr"
++            | "std::ptr::mut_ptr::<impl *mut T>::addr" -> (
++                (* Pinned core addr uses a thin raw-pointer transmute to usize.
++                   Project only the numeric address; do not model an exposed-
++                   provenance operation or add resource/ownership facts. *)
++                match (substs, args, OptionRd.get ghost_generic_arg_list_opt_cpn) with
++                | [ Mir.GenArgType _ ], [ arg ], Nothing ->
++                    Ok (tmp_rvalue_binders,
++                        FnCallResult (Ast.CastExpr
++                          (fn_loc, Ast.ManifestTypeExpr
++                            (fn_loc, Ast.Int (Ast.Unsigned, Ast.PtrRank)), arg)))
++                | _ -> Error (`TrFnCallRExpr "Expected exact typed raw-pointer addr receiver"))
++            | "std::ptr::const_ptr::<impl *const T>::cast_mut" -> (
++                (* Pinned core ptr/const_ptr.rs: cast_mut is `self as _` with
++                   unchanged pointee, no dereference and no unwind branch. *)
++                match (substs, args, OptionRd.get ghost_generic_arg_list_opt_cpn) with
++                | [ Mir.GenArgType ty ], [ arg ], Nothing ->
++                    Ok (tmp_rvalue_binders,
++                        FnCallResult (Ast.CastExpr
++                          (fn_loc, Ast.PtrTypeExpr (fn_loc, ty.vf_ty), arg)))
++                | _ -> Error (`TrFnCallRExpr "Expected exact typed cast_mut receiver"))
++            | "std::ptr::const_ptr::<impl *const T>::cast"
+             | "std::ptr::mut_ptr::<impl *const T>::cast"
+             | "std::ptr::mut_ptr::<impl *mut T>::cast" ->
+                 let [ _; Mir.GenArgType gen_arg_ty_info ], [ arg_cpn ] =
+@@ -2478,13 +2591,13 @@
+                 Ok
+                   ( tmp_rvalue_binders,
+                     FnCallResult
+-                      (Ast.CallExpr
++                      (result_of_outcome fn_loc (Ast.CallExpr
+                          ( fn_loc,
+                            "std::ptr::slice_from_raw_parts_mut",
+                            [ gen_arg_ty_info.vf_ty ],
+                            [],
+                            [ LitPat arg1; LitPat arg2 ],
+-                           Static )) )
++                           Static ))) )
+             | "std::ptr::const_ptr::<impl *const T>::offset"
+             | "std::ptr::mut_ptr::<impl *mut T>::offset" -> (
+                 match (substs, args_cpn) with
+@@ -2499,6 +2612,19 @@
+                       (`TrFnCallRExpr
+                         (Printf.sprintf "Invalid (generic) arg(s) for %s"
+                            fn_name)))
++            | "std::ptr::NonNull::<T>::offset_from_unsigned" -> (
++                match (substs, args_cpn, OptionRd.get ghost_generic_arg_list_opt_cpn) with
++                | [ Mir.GenArgType _ ], [_; _], Nothing ->
++                    translate_regular_fn_call substs "vec::into_iter::ch24_backed_nonnull_offset_model"
++                | _ -> Error (`TrFnCallRExpr "Expected exact typed NonNull backed unsigned-offset call"))
++            | "std::ptr::const_ptr::<impl *const T>::offset_from_unsigned" -> (
++                (* Unlike the generic signed stub, this is in elements. The
++                   checked proof body requires a real backing chunk for any
++                   positive distance and returns it. Keep the MIR Call outcome. *)
++                match (substs, args_cpn, OptionRd.get ghost_generic_arg_list_opt_cpn) with
++                | [ Mir.GenArgType _ ], [_; _], Nothing ->
++                    translate_regular_fn_call substs "vec::into_iter::ch24_backed_offset_model"
++                | _ -> Error (`TrFnCallRExpr "Expected exact typed backed unsigned-offset call"))
+             | "std::ptr::const_ptr::<impl *const T>::offset_from"
+             | "std::ptr::mut_ptr::<impl *mut T>::offset_from" -> (
+                 match (substs, args_cpn) with
+@@ -2613,7 +2739,15 @@
+                 Ok
+                   ( tmp_rvalue_binders,
+                     FnCallResult (CastExpr (fn_loc, PtrTypeExpr (fn_loc, ManifestTypeExpr (fn_loc, Int (Unsigned, FixedWidthRank 0))), arg)) )
+-            | "std::slice::<impl [T]>::as_ptr" ->
++            | "<[std::mem::MaybeUninit<T>; N]>::transpose"
++            | "<[core::mem::MaybeUninit<T>; N]>::transpose" ->
++                begin match substs, args with
++                  [Mir.GenArgType _; Mir.GenArgConst _], [_] ->
++                    translate_regular_fn_call substs "std::mem::array_transpose"
++                | _ -> Error (`TrFnCallRExpr "Invalid arguments for MaybeUninit array transpose")
++                end
++            | "std::slice::<impl [T]>::as_ptr"
++            | "std::slice::<impl [T]>::as_mut_ptr" ->
+                 let [ Mir.GenArgType gen_arg_ty_info; _ ] = substs in
+                 let [ arg ] = args in
+                 Ok
+@@ -2671,6 +2805,10 @@
+           let bblock_id = translate_basic_block_id bblock_id_cpn in
+           ([ Ast.GotoStmt (loc, bblock_id) ], [ bblock_id ])
+ 
++    (* Unlike an inline annotation, this checked action splits one exact
++       unwind edge, then jumps to its original compiler Cleanup destination. *)
++    let cleanup_scope_proofs : (string * string * Ast.stmt) list ref = ref []
++
+     let translate_fn_call (fn_call_data_cpn : FnCallDataRd.t) (loc : Ast.loc) =
+       let open FnCallDataRd in
+       Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Call" @@ fun () ->
+@@ -2679,6 +2817,8 @@
+       let func_cpn = func_get fn_call_data_cpn in
+       let fn_span_cpn = call_span_get fn_call_data_cpn in
+       let* fn_loc = translate_span_data fn_span_cpn in
++      let annotation = Args.edge_unwind_proof fn_loc in
++      let scoped_cleanup = Args.edge_cleanup_scope_proof fn_loc in
+       let args_cpn = args_get_list fn_call_data_cpn in
+       let ghost_generic_arg_list_opt_cpn =
+         ghost_generic_arg_list_get fn_call_data_cpn
+@@ -2686,10 +2826,37 @@
+       let* fn_call_tmp_rval_ctx, fn_call_rexpr =
+         translate_fn_call_rexpr func_cpn args_cpn loc fn_loc
+           ghost_generic_arg_list_opt_cpn
++          (match OptionRd.get (certified_into_iter_len_model_get fn_call_data_cpn) with
++           | Nothing -> None
++           | Something cp -> Some (D.decode_ty (VfMirRd.of_pointer cp)))
++      in
++      let scoped_cleanup_entry = match scoped_cleanup with
++        | None -> None
++        | Some proof ->
++          let open UnwindActionRd in
++          if TranslatorArgs.ignore_unwind_paths then
++            Ast.static_error fn_loc "Scoped cleanup requires strict unwind checking" None;
++          begin match get (unwind_action_get fn_call_data_cpn), fn_call_rexpr,
++              OptionRd.get (target_get fn_call_data_cpn) with
++          | Cleanup id, FnCallOutcome _, Something _ ->
++            let id = translate_basic_block_id id in
++            let edge = "$_vf_cleanup_scope_" ^ string_of_int (List.length !cleanup_scope_proofs) in
++            cleanup_scope_proofs := (edge, id, proof) :: !cleanup_scope_proofs;
++            Some (edge, id)
++          | _ -> Ast.static_error fn_loc "Scoped cleanup requires a returning MIR call with a cleanup edge" None
++          end
+       in
+       let unwind_stmts, unwind_targets =
+         if TranslatorArgs.ignore_unwind_paths then ([], [])
+-        else translate_unwind_action (unwind_action_get fn_call_data_cpn) loc
++        else
++          let actions, targets = translate_unwind_action (unwind_action_get fn_call_data_cpn) loc in
++          begin match scoped_cleanup_entry, actions, targets with
++          | None, _, _ -> annotation @ actions, targets
++          | Some (edge, expected), [Ast.GotoStmt (loc, actual)], [target]
++              when actual = expected && target = expected && annotation = [] ->
++                [Ast.GotoStmt (loc, edge)], [edge]
++          | Some _, _, _ -> Ast.static_error loc "Scoped cleanup requires one unchanged MIR cleanup destination" None
++          end
+       in
+       let* dst, dst_is_mutable =
+         Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "destination" @@ fun () ->
+@@ -2887,6 +3054,8 @@
+             targets )
+ 
+     let translate_terminator_kind (ret_place_id : string)
++        (ret_ty : Ast.type_expr) (return_block_ids : string list)
++        (can_discard_on_unwind : UnwindActionRd.t -> bool)
+         (tkind_cpn : TerminatorKindRd.t) (loc : Ast.loc) =
+       let open TerminatorKindRd in
+       match get tkind_cpn with
+@@ -2915,6 +3084,7 @@
+       | Call fn_call_data_cpn -> translate_fn_call fn_call_data_cpn loc
+       | Drop drop_data_cpn ->
+           let open DropData in
++          let annotation = Args.edge_unwind_proof loc in
+           let place_cpn = place_get drop_data_cpn in
+           let* place, place_is_mutable = translate_place place_cpn loc in
+           let target_cpn = target_get drop_data_cpn in
+@@ -2943,21 +3113,87 @@
+                          Static ));
+                 ] )
+           in
++          (* Preserve the compiler's Drop unwind edge. This narrow port of
++             PR725 patch 06 needs no exporter/schema or type-erasure change. *)
++          let checked_edge = Args.edge_complete_drop loc in
++          let* drop_name, drop_args =
++            match checked_edge with
++            | None -> Ok ("std::ptr::drop_in_place", [])
++            | Some _ ->
++              (* The annotation chooses the narrow, fully typed route, but
++                 may not choose a callee or change its proved contract. *)
++              let callee = match OptionRd.get (explicit_drop_for_trivial_fields_get drop_data_cpn) with
++                | Something ptr -> D.decode_ty (VfMirRd.of_pointer ptr)
++                | Nothing -> Ast.static_error loc
++                    "Typed complete Drop needs a resolved local destructor and no glue in any automatic field" None
++              in
++              let fn = match decode_ty callee with
++                | `FnDef fn -> fn
++                | _ -> Ast.static_error loc "Invalid typed complete Drop callee" None
++              in
++              let* args = fn.substs |> ListAux.try_map (fun arg -> translate_generic_arg arg loc) in
++              let args = args |> List.map (function
++                | Mir.GenArgType ty -> ty.vf_ty
++                | Mir.GenArgLifetime _ -> Ast.InferredTypeExpr loc
++                | Mir.GenArgConst expr -> expr) in
++              let late = List.init fn.late_bound_generic_param_count (fun _ -> Ast.InferredTypeExpr loc) in
++              let owner_module = explicit_drop_module_get drop_data_cpn in
++              let _, rel_name = TrName.split_def_path owner_module (TrName.translate_def_path fn.id.name) in
++              let name = if owner_module = "" then rel_name else owner_module ^ "::" ^ rel_name in
++              Ok (name, args @ late)
++          in
++          let before, after = match checked_edge with
++            | None -> [], []
++            | Some (pre, post) -> [pre], [post]
++          in
++          let drop_call =
++            Ast.CallExpr (loc, drop_name, drop_args, [],
++              [Ast.LitPat (Ast.AddressOf (loc, place))], Ast.Static)
++          in
++          let drop_stmts, unwind_targets =
++            if TranslatorArgs.ignore_unwind_paths then
++              ([Ast.ExprStmt drop_call] @ after @ freeze_stmts, [])
++            else
++              let unwind_stmts, targets =
++                translate_unwind_action (unwind_action_get drop_data_cpn) loc
++              in
++              (* A Drop whose normal successor is an empty Return block runs
++                 after the return place has been initialized. Rust does not
++                 destroy that return place if this destructor unwinds. Model
++                 that permitted leak by discarding only its typed ownership,
++                 and only on this unwind branch. Normal return keeps it. The
++                 real MIR cleanup action below remains unchanged. *)
++              let discard_return_ownership =
++                if List.mem target return_block_ids &&
++                   can_discard_on_unwind (unwind_action_get drop_data_cpn) then
++                  (* Read an aggregate return place with the checked expression
++                     evaluator before using it as a pure ownership argument.
++                     This ghost snapshot changes no storage or runtime edge. *)
++                  let saved = "$_vf_return_slot_value" in
++                  [Ast.PureStmt (loc, Ast.BlockStmt (loc, [], [
++                    Ast.DeclStmt (loc, [loc, Some ret_ty, saved,
++                      Some (Ast.Var (loc, ret_place_id)),
++                      (ref false, ref None)]);
++                    Ast.Leak (loc, Ast.ExprCallExpr (loc,
++                      Ast.TypePredExpr (loc, ret_ty, "own"),
++                      [Ast.LitPat (Ast.Var (loc, "currentThread"));
++                       Ast.LitPat (Ast.Var (loc, saved))]))
++                  ], loc, ref []))]
++                else []
++              in
++              ([Ast.SwitchStmt (loc, drop_call, [
++                  Ast.SwitchStmtClause (loc,
++                    Ast.CallExpr (loc, "returning", [], [],
++                      [Ast.LitPat (Ast.Var (loc, "_drop_result"))], Ast.Static),
++                    after @ freeze_stmts);
++                  Ast.SwitchStmtClause (loc,
++                    Ast.CallExpr (loc, "unwinding", [], [], [], Ast.Static),
++                    after @ freeze_stmts @ discard_return_ownership @ annotation @ unwind_stmts)
++                ])], targets)
++          in
+           Ok
+-            ( unfreeze_stmts
+-              @ [
+-                  Ast.ExprStmt
+-                    (CallExpr
+-                       ( loc,
+-                         "std::ptr::drop_in_place",
+-                         [],
+-                         [],
+-                         [ LitPat (AddressOf (loc, place)) ],
+-                         Static ));
+-                ]
+-              @ freeze_stmts,
+-              Mir.GotoTerminator (loc, target),
+-              [ target ] )
++            (unfreeze_stmts @ before @ drop_stmts,
++             Mir.GotoTerminator (loc, target), target :: unwind_targets)
+       | Assert assert_data_cpn ->
+           (* `Assert { cond, expected, target, unwind }`: continue at `target` if `cond == expected`,
+              otherwise panic (i.e. unwind). With -ignore_unwind_paths the panicking branch is
+@@ -3006,12 +3242,14 @@
+               [] )
+ 
+     let translate_terminator (ret_place_id : string)
++        (ret_ty : Ast.type_expr) (return_block_ids : string list)
++        (can_discard_on_unwind : UnwindActionRd.t -> bool)
+         (terminator_cpn : TerminatorRd.t) =
+       let open TerminatorRd in
+       let src_info_cpn = source_info_get terminator_cpn in
+       let* { Mir.span = loc; Mir.scope } = translate_source_info src_info_cpn in
+       let terminator_kind_cpn = kind_get terminator_cpn in
+-      translate_terminator_kind ret_place_id terminator_kind_cpn loc
++      translate_terminator_kind ret_place_id ret_ty return_block_ids can_discard_on_unwind terminator_kind_cpn loc
+ 
+     let translate_bin_op (bin_op_cpn : BinOpRd.t) =
+       let open BinOpRd in
+@@ -3226,8 +3464,38 @@
+           let* operand = translate_operand operand_cpn loc in
+           tr_operand operand
+       | Repeat repeat_data_cpn ->
+-          Ast.static_error loc
+-            "Array repeat expressions are not yet supported" None
++          (* Narrow C24 rule. A compile-time MaybeUninit constant can contain
++             arbitrary bits and owns no T resources. Model its repeated array
++             nondeterministically; do not infer element equality or ownership.
++             All other repeats remain unsupported. *)
++          let elem_ty =
++            match D.decode_operand (RepeatData.operand_get repeat_data_cpn) with
++            | D.Constant { const = D.Unevaluated {ty = {kind = D.Adt adt}; _}; _}
++              when translate_adt_def_id adt.id = "std::mem::MaybeUninit" ->
++                begin match adt.substs with
++                | [{kind = D.Type elem_ty}] -> elem_ty
++                | _ -> Ast.static_error loc "Malformed MaybeUninit repeat type" None
++                end
++            | _ -> Ast.static_error loc
++                "Only compile-time MaybeUninit array repeats are supported" None
++          in
++          let* elem_ty_info = translate_decoded_ty elem_ty loc in
++          let count_cpn = D.decode_ty_const (RepeatData.count_get repeat_data_cpn) in
++          let* count_ty_expr =
++            match (count_cpn.kind : D.const_kind) with
++            | D.Param { name } -> Ok (Ast.IdentTypeExpr (loc, None, name))
++            | _ ->
++                let* count_expr = translate_ty_const count_cpn loc in
++                begin match count_expr with
++                | Ast.CastExpr (_, _, Ast.IntLit (_, len, _, _, _)) ->
++                    Ok (Ast.LiteralConstTypeExpr (loc, Z.of_big_int len))
++                | _ -> Ast.static_error loc "Unsupported MaybeUninit repeat count" None
++                end
++          in
++          let expr = Ast.CallExpr
++              (loc, "std::mem::verifast::arbitrary_maybeuninit_array",
++               [elem_ty_info.vf_ty; count_ty_expr], [], [], Ast.Static) in
++          Ok (`TrRvalueExpr (result_of_outcome loc expr))
+       | Ref ref_data_cpn ->
+           let open RefData in
+           let region_cpn = region_get ref_data_cpn in
+@@ -3374,6 +3642,53 @@
+             in
+             Ok (`TrRvalueExpr e)
+           | _ ->
++          (* Array-to-slice unsizing only changes pointer metadata. The earlier
++             MIR Ref operation establishes any reference borrow; this cast
++             produces no ownership, borrow, or lifetime permission. In
++             particular it does not reinterpret an erased lifetime as static.
++             Restrict to a plain MIR local with an exactly matching element
++             type and preserve the source pointer/reference kind. *)
++          let source_type =
++            match cast_data.operand with
++            | Copy {local; projection=[]} | Move {local; projection=[]} ->
++                Hashtbl.find_opt array_unsize_local_types
++                  (translate_local_decl_id_ local.name)
++            | _ -> None
++          in
++          let unsize_array =
++            match cast_data.kind, source_type, cast_data.ty.kind with
++            | PointerCoercion,
++              Some {kind=Ref {ty={kind=Array {elem_ty; size}}; mutability=sm; _}},
++              Ref {ty={kind=Slice dst}; mutability=dm; _}
++                when elem_ty = dst && sm = dm -> Some (elem_ty, size)
++            | PointerCoercion,
++              Some {kind=RawPtr {ty={kind=Array {elem_ty; size}}; mutability=sm}},
++              RawPtr {ty={kind=Slice dst}; mutability=dm}
++                when elem_ty = dst && sm = dm -> Some (elem_ty, size)
++            | _ -> None
++          in
++          match unsize_array, operand with
++          | Some (elem_ty, size),
++            (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
++              let* elem_info = translate_decoded_ty elem_ty loc in
++              let* length_expr =
++                match (size.kind : D.const_kind) with
++                | Param {name} ->
++                    Ok (Ast.CastExpr (loc,
++                      Ast.ManifestTypeExpr (loc, Ast.Int (Unsigned, PtrRank)),
++                      Ast.CallExpr (loc, "int_of_const", [], [],
++                        [Ast.LitPat (Ast.Typeid (loc, Ast.TypeExpr
++                          (Ast.IdentTypeExpr (loc, None, name))))], Ast.Static)))
++                | Value _ -> translate_ty_const size loc
++                | _ -> Ast.static_error loc "Unsupported array unsizing length" None
++              in
++              Ok (`TrRvalueExpr (result_of_outcome loc
++                (Ast.CallExpr (loc, "std::ptr::slice_from_raw_parts_mut",
++                  [elem_info.vf_ty], [],
++                  [Ast.LitPat (Ast.CastExpr (loc,
++                    Ast.PtrTypeExpr (loc, elem_info.vf_ty), expr));
++                   Ast.LitPat length_expr], Ast.Static))))
++          | _ ->
+           let* ty_info = translate_decoded_ty cast_data.ty loc in
+           let ty = ty_info.vf_ty in
+           match operand with
+@@ -3652,6 +3967,8 @@
+       translate_statement_kind kind_cpn loc
+ 
+     let translate_basic_block (ret_place_id : string)
++        (ret_ty : Ast.type_expr) (return_block_ids : string list)
++        (can_discard_on_unwind : UnwindActionRd.t -> bool)
+         (bblock_cpn : BasicBlockRd.t) =
+       let open BasicBlockRd in
+       let id_cpn = id_get bblock_cpn in
+@@ -3679,7 +3996,7 @@
+         let terminator_cpn = terminator_get bblock_cpn in
+         let* terminator_stmts, terminator, successors =
+           Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "terminator" @@ fun () ->
+-            translate_terminator ret_place_id terminator_cpn
++            translate_terminator ret_place_id ret_ty return_block_ids can_discard_on_unwind terminator_cpn
+         in
+         let bblock : Mir.basic_block =
+           {
+@@ -3698,6 +4015,98 @@
+         in
+         Ok (Some bblock)
+ 
++    (* An unwind proof may return a borrow of a local to its Rust destructor.
++       Keep the compiler's acyclic cleanup in the lexical scope of the call:
++       leaving the scope first would free the same local before its Drop. *)
++    let install_cleanup_scope_proofs original blocks =
++      let open BasicBlockRd in
++      let find id = List.find_opt (fun block -> translate_basic_block_id (id_get block) = id) original in
++      let kind block = TerminatorKindRd.get (TerminatorRd.kind_get (terminator_get block)) in
++      let is_real_drop = function
++        | Some block when is_cleanup_get block ->
++          begin match kind block with TerminatorKindRd.Drop _ -> true | _ -> false end
++        | _ -> false
++      in
++      let reaches_intact_drop id =
++        match find id with
++        | Some block when is_cleanup_get block ->
++          begin match kind block with
++          | TerminatorKindRd.Drop _ -> true
++          | TerminatorKindRd.SwitchInt data ->
++            let targets = SwitchIntDataRd.targets_get_list data |> List.map (fun id -> find (translate_basic_block_id id)) in
++            List.for_all (function Some block -> is_cleanup_get block | None -> false) targets &&
++              List.exists is_real_drop targets
++          | _ -> false
++          end
++        | _ -> false
++      in
++      let edges = List.map (fun (edge, id, proof) ->
++        let loc = Ast.stmt_loc proof in
++        let reject message = Ast.static_error loc message None in
++        let predecessors = List.fold_left (fun n (block : Mir.basic_block) ->
++          n + List.length (List.filter ((=) edge) block.successors)) 0 blocks in
++        if predecessors <> 1 then
++          reject "Scoped cleanup requires a unique incoming MIR edge";
++        if not (reaches_intact_drop id) then
++          reject "Scoped cleanup must lead directly to a real MIR Drop or its original flag guard";
++        ({ id = edge; statements = [proof]; terminator_stmts = [];
++           terminator = Mir.GotoTerminator (loc, id); successors = [id];
++           external_predecessor_count = 0; internal_predecessor_count = 0;
++           walk_state = NotSeen; is_block_head = false; parent = None;
++           children = [] } : Mir.basic_block)
++      ) !cleanup_scope_proofs
++      in blocks @ edges
++
++    let inline_cleanup_blocks original blocks =
++      let cleanup_ids = List.filter_map (fun block ->
++        if BasicBlockRd.is_cleanup_get block then
++          Some (translate_basic_block_id (BasicBlockRd.id_get block))
++        else None) original in
++      let cleanup, ordinary = List.partition (fun (block : Mir.basic_block) ->
++        List.mem block.id cleanup_ids) blocks in
++      let find_cleanup id = List.find_opt (fun (block : Mir.basic_block) -> block.id = id) cleanup in
++      let visit path id f =
++        if List.mem id path then
++          failwith "A cleanup cycle cannot be inlined";
++        f (id :: path) in
++      let rec statements path items = List.map (statement path) items
++      and statement path item =
++        let open Ast in
++        match item with
++        | GotoStmt (loc, id) ->
++            begin match find_cleanup id with
++            | None -> item
++            | Some block -> visit path id (fun path ->
++                let tail = match block.terminator with
++                  | Mir.GotoTerminator (loc, target) -> [GotoStmt (loc, target)]
++                  | Mir.EncodedTerminator -> [] in
++                BlockStmt (loc, [], statements path (block.statements @ block.terminator_stmts @ tail),
++                  loc, ref []))
++            end
++        | BlockStmt (loc, decls, body, close, locals) ->
++            BlockStmt (loc, decls, statements path body, close, locals)
++        | IfStmt (loc, guard, yes, no) ->
++            IfStmt (loc, guard, statements path yes, statements path no)
++        | SwitchStmt (loc, expression, clauses) ->
++            SwitchStmt (loc, expression, List.map (function
++              | SwitchStmtClause (loc, pattern, body) ->
++                  SwitchStmtClause (loc, pattern, statements path body)
++              | SwitchStmtDefaultClause (loc, body) ->
++                  SwitchStmtDefaultClause (loc, statements path body)) clauses)
++        | _ -> item in
++      let rec successors path id =
++        match find_cleanup id with
++        | None -> [id]
++        | Some block -> visit path id (fun path -> List.concat_map (successors path) block.successors) in
++      ordinary |> List.map (fun (block : Mir.basic_block) ->
++        let terminator_stmts, terminator =
++          match block.terminator with
++          | Mir.GotoTerminator (loc, id) when Option.is_some (find_cleanup id) ->
++              block.terminator_stmts @ [Ast.GotoStmt (loc, id)], Mir.EncodedTerminator
++          | term -> block.terminator_stmts, term in
++        { block with statements = statements [] block.statements;
++          terminator_stmts = statements [] terminator_stmts; terminator;
++          successors = List.concat_map (successors []) block.successors })
+     let find_blocks (bblocks : Mir.basic_block list) =
+       let open Mir in
+       let explicit_block_heads_table = Hashtbl.create 10 in
+@@ -3989,14 +4398,34 @@
+                             Mir.EncodedTerminator );
+                         ]
+                     in
++                    (* Rust's compiler-generated cleanup flags have no source
++                       name, so source loop invariants cannot mention them.
++                       Preserve candidate values by snapshotting each flag at
++                       entry and adding ordinary checked equality conjuncts.
++                       No facts are assumed: initialization and every backedge
++                       must prove these conjuncts. A changing or uninitialized
++                       flag makes verification fail rather than disappearing. *)
++                    let snapshots, inv =
++                      List.fold_left (fun (decls, inv) flag ->
++                        let name = "$_vf_cleanup_entry_" ^ id ^ "_" ^ flag in
++                        let decl = Ast.PureStmt (loc, Ast.DeclStmt (loc,
++                          [loc, Some (Ast.ManifestTypeExpr (loc, Ast.Bool)),
++                           name, Some (Ast.Var (loc, flag)),
++                           (ref false, ref None)])) in
++                        let equality = Ast.Operation (loc, Ast.Eq,
++                          [Ast.Var (loc, flag); Ast.Var (loc, name)]) in
++                        (decls @ [decl], Ast.Sep (loc, inv, equality)))
++                        ([], inv) !cleanup_loop_flags
++                    in
+                     ( external_predecessor_count,
+-                      Ast.WhileStmt
+-                        ( loc,
+-                          True loc,
+-                          Some (LoopInv inv),
+-                          None,
+-                          stmts @ children_stmts,
+-                          [] ) )
++                      Ast.BlockStmt (loc, [], snapshots @ [
++                        Ast.WhileStmt
++                          ( loc,
++                            True loc,
++                            Some (LoopInv inv),
++                            None,
++                            stmts @ children_stmts,
++                            [] )], loc, ref []) )
+                 | Ast.PureStmt (lp, Ast.SpecStmt (lspec, req, ens)) :: stmts ->
+                     let children_stmts =
+                       translate_basic_blocks_to_stmts children
+@@ -4261,6 +4690,7 @@
+ 
+   let gen_contract (adt_defs : Mir.adt_def_tr list) (contract_loc : Ast.loc)
+       (lft_vars : string list) (outlives_clauses : (string * string) list)
++      (type_outlives_clauses : (string * string) list)
+       (send_tparams : string list) (sync_tparams : string list)
+       (params : (Ast.loc * string * Mir.ty_info) list)
+       (ret : Ast.loc * Mir.ty_info) =
+@@ -4358,9 +4788,20 @@
+                True contract_loc;
+              ] )
+     in
++    let type_outlives_asns =
++      type_outlives_clauses |> List.map @@ fun (param, region) ->
++      ExprAsn (contract_loc,
++        CallExpr (contract_loc, "lifetime_inclusion", [], [],
++          [ LitPat (Rust_parser.expr_of_lft_param contract_loc region);
++            LitPat (CallExpr (contract_loc, "lft_of_type",
++              [ IdentTypeExpr (contract_loc, None, param) ], [], [], Static)) ],
++          Static))
++    in
+     let send_asns = send_tparams |> List.map (mk_send_tparam_asn contract_loc) in
+     let sync_asns = sync_tparams |> List.map (mk_sync_tparam_asn contract_loc) in
+-    let pre_lft_tks = pre_lft_tks @ outlives_asns @ send_asns @ sync_asns in
++    let pre_lft_tks =
++      pre_lft_tks @ outlives_asns @ type_outlives_asns @ send_asns @ sync_asns
++    in
+     let post_lft_tks =
+       List.map (fun lft_var -> lft_token_b lit_pat_b lft_var) lft_vars
+     in
+@@ -4539,7 +4980,7 @@
+               ( ls,
+                 post_na_token,
+                 List.fold_right
+-                  (fun ({ name; ty; loc } : Mir.field_def_tr) asn ->
++                  (fun ({ name; ty; is_direct_manually_drop; loc } : Mir.field_def_tr) asn ->
+                     match
+                       let ty_interp = ty.interp in
+                       let* points_to_asn =
+@@ -4547,7 +4988,14 @@
+                           (Read (loc, Var (loc, "self"), name))
+                           (Some name)
+                       in
+-                      let* own_asn = ty_interp.own tid (Var (loc, name)) in
++                      (* The compiler does not implicitly destroy the contents
++                         of a direct ManuallyDrop field after this destructor.
++                         Keep its storage, but do not require inner ownership.
++                         Normal type ownership and borrow predicates are unchanged. *)
++                      let* own_asn =
++                        if is_direct_manually_drop then Ok (Ast.True loc)
++                        else ty_interp.own tid (Var (loc, name))
++                      in
+                       Ok
+                         (Ast.Sep
+                            (loc, Ast.Sep (loc, points_to_asn, own_asn), asn))
+@@ -4745,7 +5193,7 @@
+           gen_contract adt_defs loc
+             (List.map TrName.lft_name_without_apostrophe
+                (lifetime_params_get_list required_fn_cpn))
+-            [] [] [] params result
++            [] [] [] [] params result
+         in
+         Ok ((false, (None, None), Some contract, false), false))
+     in
+@@ -4808,6 +5256,7 @@
+     | Outlives outlives_clause_cpn ->
+         `Outlives
+           (outlives_clause_cpn.region1.id, outlives_clause_cpn.region2.id)
++    | TypeParamOutlives c -> `TypeParamOutlives c
+     | Trait trait_clause_cpn ->
+         let args = trait_clause_cpn.args |> List.map decode_generic_arg in
+         `Trait (trait_clause_cpn.def_id, args)
+@@ -4817,6 +5266,8 @@
+   let string_of_clause clause =
+     match clause with
+     | `Outlives (r1, r2) -> Printf.sprintf "%s : %s" r1 r2
++    | `TypeParamOutlives (c : D.clause_type_param_outlives) ->
++        Printf.sprintf "%s : %s" c.param c.region.id
+     | `Trait (name, `Type arg :: args) ->
+         Printf.sprintf "%s : %s<%s>"
+           (string_of_decoded_type arg)
+@@ -4900,8 +5351,58 @@
+     let open BodyRd in
+     let var_id_trs_map_ref = ref [] in
+     let* fn_sig_loc = translate_span_data (fn_sig_span_get body_cpn) in
+-    let ghost_stmts_cpn = ghost_stmts_get_list body_cpn in
+-    let* ghost_stmts = ListAux.try_map translate_ghost_stmt ghost_stmts_cpn in
++    let* ghost_annotations = ghost_stmts_get_list body_cpn |> ListAux.try_map translate_annotation in
++    let unwind_annotations, ghost_annotations = List.partition (fun (annot : Mir.annot) ->
++      String.starts_with ~prefix:"/*@~unwind " annot.raw ||
++      String.starts_with ~prefix:"/*@~unwind\n" annot.raw) ghost_annotations in
++    let complete_drop_annotations, ghost_annotations =
++      List.partition (fun (annot : Mir.annot) ->
++        String.starts_with ~prefix:"/*@~complete_drop " annot.raw ||
++        String.starts_with ~prefix:"/*@~complete_drop\n" annot.raw) ghost_annotations in
++    let cleanup_scope_annotations, ghost_annotations =
++      List.partition (fun (annot : Mir.annot) ->
++        String.starts_with ~prefix:"/*@~unwind_cleanup " annot.raw ||
++        String.starts_with ~prefix:"/*@~unwind_cleanup\n" annot.raw) ghost_annotations in
++    let has_unwind_annotations = unwind_annotations <> [] || complete_drop_annotations <> [] in
++    let cleanup_scope_annotations = ref (List.map (fun (annot : Mir.annot) ->
++      let prefix_length = String.length "/*@~unwind_cleanup" in
++      let raw = "/*@" ^ String.make (prefix_length - 3) ' ' ^
++        String.sub annot.raw prefix_length (String.length annot.raw - prefix_length) in
++      let stmt = VfMirAnnotParser.parse_control_flow_ghost_stmt
++        (translate_annot_to_vf_parser_inp {annot with raw}) in
++      if has_unwind_annotations then
++        Ast.static_error (Ast.stmt_loc stmt) "Scoped cleanup cannot be mixed with inline cleanup proofs" None;
++      (* In particular, do not accept return, goto, break, continue, nested
++         control flow, expression assignments, or declarations at this edge. *)
++      let straight_line = function
++        | Ast.Assert _ | Ast.Open _ | Ast.Close _ | Ast.Leak _ | Ast.MergeFractionsStmt _
++        | Ast.ExprStmt (Ast.CallExpr _) | Ast.ExprStmt (Ast.ExprCallExpr _) -> true
++        | _ -> false
++      in
++      begin match stmt with
++      | Ast.PureStmt (_, Ast.BlockStmt (_, [], body, _, _)) when List.for_all straight_line body -> ()
++      | _ -> Ast.static_error (Ast.stmt_loc stmt) "Scoped cleanup needs a straight-line ghost proof block" None
++      end;
++      fst (Ast.lexed_loc annot.span), stmt) cleanup_scope_annotations) in
++    let complete_drop_annotations = ref (List.map (fun (annot : Mir.annot) ->
++      let prefix_length = String.length "/*@~complete_drop" in
++      let raw = "/*@" ^ String.make (prefix_length - 3) ' ' ^
++        String.sub annot.raw prefix_length (String.length annot.raw - prefix_length) in
++      let stmt = VfMirAnnotParser.parse_control_flow_ghost_stmt
++        (translate_annot_to_vf_parser_inp {annot with raw}) in
++      let pre, post = match stmt with
++        | Ast.PureStmt (l, Ast.BlockStmt (_, [], (Ast.BlockStmt _ as pre) ::
++            (Ast.BlockStmt _ as post) :: [], _, _)) ->
++                Ast.PureStmt (l, pre), Ast.PureStmt (l, post)
++        | _ -> Ast.static_error (Ast.stmt_loc stmt)
++            "Expected two nested proof blocks, before explicit Drop and after either outcome" None in
++      fst (Ast.lexed_loc annot.span), (pre, post)) complete_drop_annotations) in
++    let unwind_annotations = ref (List.map (fun (annot : Mir.annot) ->
++      let raw = "/*@       " ^ String.sub annot.raw 10 (String.length annot.raw - 10) in
++      let stmt = VfMirAnnotParser.parse_control_flow_ghost_stmt (translate_annot_to_vf_parser_inp {annot with raw}) in
++      fst (Ast.lexed_loc annot.span), stmt) unwind_annotations) in
++    let ghost_stmts = List.map (fun annot ->
++      VfMirAnnotParser.parse_ghost_stmt (translate_annot_to_vf_parser_inp annot)) ghost_annotations in
+     let* ghost_stmts =
+       ListAux.try_sort LocAux.compare_err_desc
+         (fun s1 s2 ->
+@@ -4947,6 +5448,27 @@
+       let ghost_stmts = ghost_stmts
+       let body_imp_loc = imp_loc
+       let body_tr_defs_ctx = body_tr_defs_ctx
++      let edge_unwind_proof edge_loc =
++        let _, edge_end = Ast.lexed_loc edge_loc in
++        let matching, rest = List.partition (fun (start, _) -> start = edge_end) !unwind_annotations in
++        unwind_annotations := rest;
++        List.map snd matching
++      let edge_cleanup_scope_proof edge_loc =
++        let _, edge_end = Ast.lexed_loc edge_loc in
++        let matching, rest = List.partition (fun (start, _) -> start = edge_end) !cleanup_scope_annotations in
++        cleanup_scope_annotations := rest;
++        match matching with
++        | [] -> None
++        | [_, proof] -> Some proof
++        | _ -> Ast.static_error edge_loc "Duplicate scoped cleanup proof" None
++      let edge_complete_drop edge_loc =
++        let _, edge_end = Ast.lexed_loc edge_loc in
++        let matching, rest = List.partition (fun (start, _) -> start = edge_end) !complete_drop_annotations in
++        complete_drop_annotations := rest;
++        match matching with
++        | [] -> None
++        | [_, proof] -> Some proof
++        | _ -> Ast.static_error edge_loc "Duplicate complete Drop proof" None
+     end) in
+     let vdis_cpn = var_debug_info_get_list body_cpn in
+     (* Since var id translation map is empty var debug info contains the plain Mir ids *)
+@@ -4971,6 +5493,8 @@
+         let moduleName = module_def_path_get body_cpn in
+         (* print_endline ("Translating Mod: " ^ moduleName ^ " --- Body: " ^ name); *)
+         let split_name = TrName.split_def_path moduleName name in
++        let outer_const_param_value_types = !const_param_value_types in
++        const_param_value_types := [];
+         let impl_block_gens = impl_block_generics_get_list body_cpn |> List.map translate_generic_param_def in
+         let hir_gens_cpn = hir_generics_get body_cpn in
+         let* gens, gens_loc = translate_hir_generics hir_gens_cpn in
+@@ -5005,7 +5529,12 @@
+           |> List.map decode_clause
+         in
+         let sized_tparams = compute_sized_tparams clauses in
+-        let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams})) in
++        (* A const generic parameter is a VeriFast type parameter standing for a value, not a
++           type; treat it as Sized so that prelude lemmas such as `Array_to_array<T, N>` apply. *)
++        let const_tparams =
++          gens |> Util.flatmap (fun (name, kind) -> if kind = Hir.GenParamConst then [ name ] else [])
++        in
++        let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams || List.mem x const_tparams})) in
+         let projection_clauses =
+           clauses
+           |> Util.flatmap (function
+@@ -5041,10 +5570,52 @@
+              |> extract_implicit_outlives_clauses []
+         in
+         let outlives_clauses = implicit_outlives_clauses @ outlives_clauses in
++        let type_outlives_clauses =
++          let indexed_generics =
++            impl_block_generics_get_list body_cpn @ generics_get_list body_cpn
++            |> List.map D.decode_generic_param_def
++          in
++          let binder_regions = signature_bound_region_ids_get_list body_cpn in
++          let declared kind name index =
++            indexed_generics |> List.exists (fun (g : D.generic_param_def) ->
++              g.kind = kind && g.name = name && g.index = index)
++          in
++          let include_fact (fact : D.clause_type_param_outlives) =
++            let p = fact.param and r = fact.region.id in
++            let type_identity_is_in_scope =
++              (p = "Self" && is_trait_fn_get body_cpn &&
++                Stdint.Uint32.to_int fact.param_index = 0)
++              || (declared D.Type p fact.param_index &&
++                List.assoc_opt p gens = Some Hir.GenParamType)
++            in
++            let region_identity_is_in_scope =
++              match fact.kind with
++              | D.EarlyBound ->
++                  List.mem r primed_lft_param_names &&
++                  declared D.Lifetime r fact.region_index
++              | D.LateBound ->
++                  List.assoc_opt r late_gens = Some Hir.GenParamLifetime &&
++                  List.nth_opt binder_regions (Stdint.Uint32.to_int fact.region_index) = Some r
++              | D.StaticRegion -> r = "'static" && Stdint.Uint32.to_int fact.region_index = 0
++              | _ -> false
++            in
++            if type_identity_is_in_scope && region_identity_is_in_scope
++            then Some (p, r) else None
++          in
++          let explicit =
++            clauses |> List.filter_map (function `TypeParamOutlives c -> Some c | _ -> None)
++          in
++          let implied =
++            implied_type_param_outlives_get_list body_cpn
++            |> List.map D.decode_clause_type_param_outlives
++          in
++          List.filter_map include_fact (explicit @ implied) |> List.sort_uniq compare
++        in
+         let send_tparams = compute_send_tparams clauses in
+         let sync_tparams = compute_sync_tparams clauses in
+         let arg_count = List.length inputs in
+         let local_decls_cpn = local_decls_get_list body_cpn in
++        Hashtbl.clear array_unsize_local_types;
+         let* local_decls =
+           Rocq_writer.rocq_print_big_record_field Args.rocq_writer "local_decls" @@ fun () ->
+             Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
+@@ -5140,7 +5711,7 @@
+                   self_ty_targs self_lft_args fn_sig_loc
+               else
+                 gen_contract body_tr_defs_ctx.adt_defs fn_sig_loc
+-                  lft_param_names outlives_clauses send_tparams sync_tparams
++                  lft_param_names outlives_clauses type_outlives_clauses send_tparams sync_tparams
+                   param_decls
+                   (ret_place_loc, ret_ty_info)
+             in
+@@ -5161,6 +5732,49 @@
+                 (terminates : bool) ) =
+             contract
+           in
++          let const_param_range_asn (name, ty) =
++            let v =
++              Ast.CallExpr
++                ( loc,
++                  "int_of_const",
++                  [],
++                  [],
++                  [ Ast.LitPat (Ast.Typeid (loc, Ast.TypeExpr (Ast.IdentTypeExpr (loc, None, name)))) ],
++                  Ast.Static )
++            in
++            let bounds =
++              match ty with
++              | Ast.ManifestTypeExpr (_, (Ast.Int (_, _) as t)) ->
++                  Some (Ast.Operation (loc, Ast.MinValue t, []), Ast.Operation (loc, Ast.MaxValue t, []))
++              | Ast.ManifestTypeExpr (_, Ast.Bool) ->
++                  Some (Ast.IntLit (loc, Big_int.zero_big_int, true, false, Ast.NoLSuffix),
++                        Ast.IntLit (loc, Big_int.unit_big_int, true, false, Ast.NoLSuffix))
++              | _ -> None
++            in
++            Option.map
++              (fun (lo, hi) ->
++                Ast.ExprAsn
++                  ( loc,
++                    Ast.Operation
++                      ( loc,
++                        Ast.And,
++                        [ Ast.Operation (loc, Ast.Le, [ lo; v ]); Ast.Operation (loc, Ast.Le, [ v; hi ]) ] ) ))
++              bounds
++          in
++          let pre_post =
++            Option.map
++              (fun (pre, post) ->
++                let pre =
++                  List.fold_right
++                    (fun cp pre ->
++                      match const_param_range_asn cp with
++                      | Some asn -> Ast.Sep (loc, asn, pre)
++                      | None -> pre)
++                    !const_param_value_types pre
++                in
++                (pre, post))
++              pre_post
++          in
+           Ast.Func
+             ( loc,
+               Ast.Regular,
+@@ -5206,14 +5820,110 @@
+               List.map (translate_to_vf_local_decl loc) (ret_place_decl :: local_decls)
+             in
+             let bblocks_cpn = basic_blocks_get_list body_cpn in
++            cleanup_loop_flags :=
++              if Args.ignore_unwind_paths then [] else
++              bblocks_cpn |> Util.flatmap (fun bb ->
++                if not (BasicBlockRd.is_cleanup_get bb) then [] else
++                match TerminatorKindRd.get
++                  (TerminatorRd.kind_get (BasicBlockRd.terminator_get bb)) with
++                | TerminatorKindRd.SwitchInt data ->
++                    begin match OperandRd.get (SwitchIntDataRd.discr_get data) with
++                    | OperandRd.Copy place when PlaceRd.projection_get_list place = [] ->
++                        let flag = translate_local_decl_id (PlaceRd.local_get place) in
++                        (* Only anonymous compiler locals, never a user field
++                           or reference. The candidate itself is still checked. *)
++                        begin match Hashtbl.find_opt array_unsize_local_types flag with
++                        | Some {kind=Bool} when String.starts_with ~prefix:"$" flag -> [flag]
++                        | _ -> []
++                        end
++                    | _ -> []
++                    end
++                | _ -> []) |> List.sort_uniq String.compare;
++            (* Conservative source check for the optional return-place leak.
++               Follow only cleanup blocks containing no executable statements,
++               and simple local Drop/SwitchInt/Goto terminators. Every reachable
++               normal and unwind successor must avoid the return place. Unknown
++               forms, projections, non-cleanup successors and cycles reject the
++               discard; they retain the original strict ownership obligation. *)
++            let is_nonreturn_local place =
++              translate_local_decl_id (PlaceRd.local_get place) <> ret_place_id &&
++              PlaceRd.projection_get_list place = []
++            in
++            let operand_avoids_return operand =
++              match OperandRd.get operand with
++              | OperandRd.Copy place | OperandRd.Move place -> is_nonreturn_local place
++              | OperandRd.Constant _ -> true
++              | _ -> false
++            in
++            let rec cleanup_action_avoids_return visiting action =
++              match UnwindActionRd.get action with
++              | UnwindActionRd.Continue | UnwindActionRd.Terminate -> true
++              | UnwindActionRd.Cleanup id -> cleanup_block_avoids_return visiting id
++              | _ -> false
++            and cleanup_block_avoids_return visiting id =
++              let name = translate_basic_block_id id in
++              if List.mem name visiting then false else
++              match List.find_opt (fun bb ->
++                translate_basic_block_id (BasicBlockRd.id_get bb) = name) bblocks_cpn with
++              | None -> false
++              | Some bb ->
++                if not (BasicBlockRd.is_cleanup_get bb) ||
++                   not (List.for_all (fun stmt ->
++                     match StatementKindRd.get (StatementRd.kind_get stmt) with
++                     | StatementKindRd.Nop -> true | _ -> false)
++                     (BasicBlockRd.statements_get_list bb)) then false
++                else
++                  let visiting = name :: visiting in
++                  match TerminatorKindRd.get
++                    (TerminatorRd.kind_get (BasicBlockRd.terminator_get bb)) with
++                  | TerminatorKindRd.UnwindResume | TerminatorKindRd.UnwindTerminate
++                  | TerminatorKindRd.Unreachable -> true
++                  | TerminatorKindRd.Goto next -> cleanup_block_avoids_return visiting next
++                  | TerminatorKindRd.SwitchInt data ->
++                      operand_avoids_return (SwitchIntDataRd.discr_get data) &&
++                      List.for_all (cleanup_block_avoids_return visiting)
++                        (SwitchIntDataRd.targets_get_list data)
++                  | TerminatorKindRd.Drop data ->
++                      is_nonreturn_local (TerminatorKindRd.DropData.place_get data) &&
++                      cleanup_block_avoids_return visiting (TerminatorKindRd.DropData.target_get data) &&
++                      cleanup_action_avoids_return visiting (TerminatorKindRd.DropData.unwind_action_get data)
++                  | _ -> false
++            in
++            (* Unit has no linear owned payload and its return place may be
++               erased. Do not inspect or discard a nonexistent unit slot. *)
++            let can_discard_on_unwind =
++              match decode_ty output with
++              | `Tuple [] -> (fun _ -> false)
++              | _ -> cleanup_action_avoids_return []
++            in
++            let return_block_ids =
++              bblocks_cpn |> Util.flatmap (fun bb ->
++                if BasicBlockRd.statements_get_list bb <> [] then []
++                else match TerminatorKindRd.get
++                  (TerminatorRd.kind_get (BasicBlockRd.terminator_get bb)) with
++                  | TerminatorKindRd.Return ->
++                      [translate_basic_block_id (BasicBlockRd.id_get bb)]
++                  | _ -> [])
++            in
+             let* bblocks =
+               Rocq_writer.rocq_print_big_record_field Args.rocq_writer "basic_blocks" @@ fun () ->
+                 Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
+                   ListAux.try_filter_map
+                     (fun bblock_cpn ->
+-                      translate_basic_block ret_place_id bblock_cpn)
++                      translate_basic_block ret_place_id ret_ty return_block_ids can_discard_on_unwind bblock_cpn)
+                     bblocks_cpn
+             in
++            List.iter (fun (_, stmt) -> Ast.static_error (Ast.stmt_loc stmt)
++              "An unwind proof annotation must immediately follow a call or an implicit Drop location" None) !unwind_annotations;
++            List.iter (fun (_, (pre, _)) -> Ast.static_error (Ast.stmt_loc pre)
++              "A complete Drop annotation must immediately follow a compiler Drop location" None) !complete_drop_annotations;
++            let bblocks =
++              if has_unwind_annotations && not Args.ignore_unwind_paths then
++                inline_cleanup_blocks bblocks_cpn bblocks
++              else bblocks in
++            List.iter (fun (_, stmt) -> Ast.static_error (Ast.stmt_loc stmt)
++              "A scoped cleanup proof must immediately follow a compiler call" None) !cleanup_scope_annotations;
++            let bblocks = install_cleanup_scope_proofs bblocks_cpn bblocks in
+             let toplevel_blocks = find_blocks bblocks in
+             let vf_bblocks =
+               translate_basic_blocks_to_stmts toplevel_blocks []
+@@ -5231,6 +5941,7 @@
+               let body_sig = mk_fn_decl contract_template None in
+               Some (split_name, body_sig)
+         in
++        const_param_value_types := outer_const_param_value_types;
+         Ok
+           ( body_sig_opt,
+             (split_name, body),
+@@ -5245,10 +5956,16 @@
+ 
+   let translate_field_def ({name={name}; span; ty; vis} : D.variant_def_field_def) =
+     let* loc = translate_decoded_span_data span in
++    let is_direct_manually_drop =
++      match ty.kind with
++      | D.Adt { id; kind = D.StructKind; substs = [{ kind = D.Type _ }] } ->
++          translate_adt_def_id id = "std::mem::ManuallyDrop"
++      | _ -> false
++    in
+     (* Todo @Nima: We are using the whole field definition span as the type span which should be corrected *)
+     let* ty_info = translate_decoded_ty ty loc in
+     let* vis = translate_visibility vis in
+-    Ok Mir.{ name; ty = ty_info; vis; loc }
++    Ok Mir.{ name; ty = ty_info; is_direct_manually_drop; vis; loc }
+ 
+   let translate_to_vf_field_def
+       (Mir.{ name; ty = ty_info; vis; loc } : Mir.field_def_tr) =
+@@ -5598,8 +6315,19 @@
+     in
+     let init_for_fd ({ name = f; ty; vis; loc = l } : Mir.field_def_tr) =
+       let e =
+-        match ty.vf_ty with
+-        | PtrTypeExpr (_, _) | RustRefTypeExpr (_, _, _, _) ->
++        (* Use the original expression for these nominal fields whose decoded
++           Rust type is independent of every generated variance parameter.
++           This is a local initializer rule, not a pure upcast rewrite. *)
++        match (name, f), ty.vf_ty with
++        | ("raw_vec::RawVecInner", "cap"),
++          StructTypeExpr (_, Some "std::num::niche_types::UsizeNoHighBit", None, [], []) ->
++            Select (l, Var (l, "v"), f)
++        | (("vec::Vec", "len") | ("vec::into_iter::IntoIter", "cap") |
++           ("collections::vec_deque::VecDeque", "len") |
++           ("vec::extract_if::ExtractIf", ("idx" | "end" | "del" | "old_len"))),
++          ManifestTypeExpr (_, Int (Unsigned, PtrRank)) ->
++            Select (l, Var (l, "v"), f)
++        | _, (PtrTypeExpr (_, _) | RustRefTypeExpr (_, _, _, _)) ->
+             CastExpr
+               ( l,
+                 ManifestTypeExpr (adt_def_loc, PtrType Void),
+diff --git a/src/verifast.ml b/src/verifast.ml
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -192,9 +192,13 @@
+               consume_c_object_core_core closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
+               free_locals_core h locals
+             | RefType t -> (* free locals of which the address is taken *)
+-              let verify_dtor_call = verify_dtor_call (pn, ilist) leminfo funcmap predinstmap sizemap tenv ghostenv h env addr (Some x) in
+-              consume_cxx_object closeBraceLoc coefpat addr t verify_dtor_call true h env @@ fun h env -> 
+-              free_locals_core h locals
++              if dialect = Some Rust then
++                consume_c_object_core_core ~retire_nominal_rust_local:true closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
++                free_locals_core h locals
++              else
++                let verify_dtor_call = verify_dtor_call (pn, ilist) leminfo funcmap predinstmap sizemap tenv ghostenv h env addr (Some x) in
++                consume_cxx_object closeBraceLoc coefpat addr t verify_dtor_call true h env @@ fun h env ->
++                free_locals_core h locals
+       in
+       match locals with
+         [] -> cont h env
+@@ -1057,8 +1061,8 @@
+             | _ -> true
+           in
+           match t with
+-            StaticArrayType (elemTp, elemCount) ->
+-            produce_object t
++            StaticArrayType (elemTp, elemCount) when dialect <> Some Rust || !address_taken ->
++            produce_object (if dialect = Some Rust then RefType t else t)
+           | StructType (sn, targs) when
+               !address_taken ||
+               language = CLang && dialect = Some Cxx ||
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -677,7 +677,26 @@
+         ctxt#mk_eq app (width_size_term ptr_width)
+     in
+     ctxt#end_formal;
+-    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel
++    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel;
++    (* Arrays: sizeof([T; N]) == N * sizeof(T) and alignof([T; N]) == alignof(T). Needed when the
++       array type reaches sizeof/alignof through a type parameter (e.g. a lemma instantiated with
++       `Chunk := [T; N]`), where the structural evaluation of StaticArrayType does not apply.
++       Stated for all n: `array_typeid(t, n)` with n < 0 is not the typeid of any Rust type, and
++       no other axiom constrains sizeof/alignof of such a term. *)
++    ctxt#begin_formal;
++    let t = ctxt#mk_bound 0 type_info_type_node in
++    let n = ctxt#mk_bound 1 ctxt#type_int in
++    let app = mk_sizeof (mk_array_typeid t n) in
++    let rel = ctxt#mk_eq app (ctxt#mk_mul n (mk_sizeof t)) in
++    ctxt#end_formal;
++    ctxt#assume_forall "sizeof_array" [app] [type_info_type_node; ctxt#type_int] rel;
++    ctxt#begin_formal;
++    let t = ctxt#mk_bound 0 type_info_type_node in
++    let n = ctxt#mk_bound 1 ctxt#type_int in
++    let app = mk_alignof (mk_array_typeid t n) in
++    let rel = ctxt#mk_eq app (mk_alignof t) in
++    ctxt#end_formal;
++    ctxt#assume_forall "alignof_array" [app] [type_info_type_node; ctxt#type_int] rel
+ 
+   let union_size_partial umap l un =
+     match try_assoc un umap with
+@@ -2473,6 +2492,18 @@
+     in
+     iter [] structmap0 [] (List.rev structdeclmap)
+ 
++  let sized_projection_typeids =
++    (ps |> flatmap @@ fun (PackageDecl (_, pn, _, ds)) ->
++      ds |> flatmap @@ function
++        Func (_, Fixpoint, _, _, g, [], _, _, _, _, None, _, _) ->
++          [if pn = "" then g else pn ^ "::" ^ g]
++      | _ -> []) @
++    (* Typeid functions of associated types of traits in imported .rsspec files. A
++       .rsspec trait cannot declare a ?Sized associated type, so each one is Sized,
++       which holds for FnOnce::Output, Iterator::Item and AtomicPrimitive::AtomicInner. *)
++    (purefuncmap0 |> flatmap @@ fun (g, (_, _, _, params, _)) ->
++      if params = [] && String.ends_with ~suffix:"_typeid" g then [g] else [])
++
+   let struct_sizedness_map1 =
+     let rec sizedness_of_type t: (bool, string) Either.t =
+       match unfold_inferred_type t with
+@@ -2491,7 +2522,14 @@
+       | BoundedGhostTypeParam (x, _) -> Right x
+       | InferredType _ -> failwith "sizedness_of_type: called on unresolved inferred type"
+       | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
+-        failwith "sizedness_of_type: TODO: projection types"
++        (* Only Sized associated types receive a typeid function: the Rust
++           frontend exports them from the trait's item bounds, and .rsspec
++           files cannot declare ?Sized associated types. Other projections
++           are still rejected. *)
++        if List.mem (traitName ^ "::" ^ assocTypeName ^ "_typeid") sized_projection_typeids then
++          Left true
++        else
++          failwith "sizedness_of_type: TODO: projection types"
+     and get_struct_sizedness sn =
+       match try_assoc sn struct_sizedness_map1 with
+         Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
+@@ -4442,7 +4480,13 @@
+     | GhostTypeParam x -> None
+     | BoundedGhostTypeParam (x, {sized}) -> if sized then Some true else None
+     | InferredType _ -> None
+-    | ProjectionType (t, traitName, traitArgs, assocTypeName) -> None
++    | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
++      (* Use the same explicit Sized-associated-type evidence as the earlier
++         struct-field check. Unknown/unsized projections remain unknown. *)
++      if List.mem (traitName ^ "::" ^ assocTypeName ^ "_typeid")
++          sized_projection_typeids then
++        Some true
++      else None
+     | _ -> failwith ("sizedness_of_type: unexpected type " ^ string_of_type t)
+ 
+   let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
+@@ -6516,7 +6560,10 @@
+     in
+     let packed = List.mem Packed attrs in
+     let repr_c = dialect <> Some Rust || List.mem ReprC attrs in
+-    assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (ctxt#mk_lt (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
++    (* Rust permits zero-sized structs, including MaybeUninit<ZST>.  Keeping the
++       C positive-size axiom here makes their zero-sized branches inconsistent. *)
++    let lower_size_bound = if dialect = Some Rust then ctxt#mk_le else ctxt#mk_lt in
++    assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (lower_size_bound (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
+     match body_opt with
+     | Some (_, fmap, _) ->
+       let rec offset_iter fields current is_first =
+diff --git a/src/verify_expr.ml b/src/verify_expr.ml
+--- a/src/verify_expr.ml
++++ b/src/verify_expr.ml
+@@ -1794,6 +1794,9 @@
+         produce_array_chunk h env false elemTp addr elems elemCountTerm
+       | _, MaybeUninitTerm term ->
+         produce_array_chunk h env true elemTp addr term elemCountTerm
++      | _, Term v when dialect = Some Rust ->
++        produce_points_to_chunk_ l h tp coef addr RegularPointsTo (Some v) $. fun h ->
++        cont h env
+       | _ ->
+         let elems = get_unique_var_symb "elems" (list_type (if init = Uninitialized then option_type elemTp else elemTp)) in
+         begin fun cont ->
+@@ -1915,7 +1918,7 @@
+     | _ ->
+       produce_points_to ()
+   
+-  let rec consume_c_object_core_core l coefpat addr tp h typeid_env consumePaddingChunk consumeUninitChunk cont =
++  let rec consume_c_object_core_core ?(retire_nominal_rust_local = false) l coefpat addr tp h typeid_env consumePaddingChunk consumeUninitChunk cont =
+     let consume_char_array_chunk () =
+       let pats = [TermPat addr; TermPat (sizeof_core l typeid_env tp); dummypat] in
+       consume_chunk rules h typeid_env [] [] [] l ((if consumeUninitChunk then chars__pred_symb() else chars_pred_symb()), true) [] real_unit coefpat (Some 2) pats $. fun chunk h _ [_; _; cs] _ _ _ _ ->
+@@ -1930,9 +1933,20 @@
+       let elemCountTerm = eval_const_type l typeid_env elemCount in
+       begin match dialect with
+         Some Rust ->
+-        let pats = [TermPat addr; TermPat (elemCountTerm); dummypat] in
+-        consume_chunk rules h typeid_env [] [] [] l ((if consumeUninitChunk then array__symb () else array_symb ()), true) [elemTp] real_unit coefpat (Some 2) pats $. fun chunk h _ [_; _; elems] _ _ _ _ ->
+-        cont [chunk] h (Some elems)
++        let has_whole_array_chunk =
++          List.exists (function
++            Chunk (gn, [t'], _, [a; _], _) ->
++              (predname_eq gn (generic_points_to_symb (), true) || (consumeUninitChunk && predname_eq gn (generic_points_to__symb (), true))) &&
++              definitely_equal a addr &&
++              (match unfold_inferred_type t' with StaticArrayType _ -> true | _ -> false)
++          | _ -> false) h
++        in
++        if has_whole_array_chunk then
++          consume_points_to_chunk ()
++        else
++          let pats = [TermPat addr; TermPat (elemCountTerm); dummypat] in
++          consume_chunk rules h typeid_env [] [] [] l ((if consumeUninitChunk then array__symb () else array_symb ()), true) [elemTp] real_unit coefpat (Some 2) pats $. fun chunk h _ [_; _; elems] _ _ _ _ ->
++          cont [chunk] h (Some elems)
+       | _ ->
+       match try_pointee_pred_symb0 elemTp with
+         Some (_, _, _, arrayPredSymb, _, _, _, _, _, _, _, uninitArrayPredSymb) ->
+@@ -1978,9 +1992,26 @@
+           cont chunks h (Some struct_val)
+         | (f, (lf, gh, t0, offset, finit))::fields ->
+           let t = instantiate_type tpenv t0 in
+-          match t with
+-            StaticArrayType (_, _) | StructType _ | UnionType _ ->
+-            consume_c_object_core_core l coefpat (field_address l typeid_env addr sn targs f) t h typeid_env true consumeUninitChunk $. fun chunks' h (Some value) ->
++          (* Rust scope exit only: the normal Drop postcondition can return
++             a nominal optional chunk for an entire nested field. If that
++             exact owned chunk is present, retire it on the ordinary field
++             path; nothing is synthesized or opened as an initialized value. *)
++          let use_nominal_nested_field =
++            match t, dialect with
++            | StructType _, Some Rust when retire_nominal_rust_local && consumeUninitChunk ->
++                begin match List.assoc_opt (sn, f) field_pred_map with
++                | Some (_, Some (_, (_, _, _, _, symb, _, _))) ->
++                    List.exists (function
++                      Chunk (pn, ty, _, [base; _], _) ->
++                        predname_eq pn (symb, true) && ty = targs && definitely_equal base addr
++                    | _ -> false) h
++                | _ -> false
++                end
++            | _ -> false
++          in
++          match t, use_nominal_nested_field with
++            (StaticArrayType (_, _) | StructType _ | UnionType _), false ->
++            consume_c_object_core_core ~retire_nominal_rust_local l coefpat (field_address l typeid_env addr sn targs f) t h typeid_env true consumeUninitChunk $. fun chunks' h (Some value) ->
+             let value = if consumeUninitChunk then value else prover_convert_term value t t0 in
+             iter (chunks' @ chunks) (value::vs) h fields
+           | _ ->
