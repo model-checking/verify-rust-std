@@ -1620,9 +1620,8 @@ impl<'a, T> Iterator for Chunks<'a, T> {
         self.chunk_size > 0 && idx.checked_mul(self.chunk_size).is_some_and(|p| p < self.v.len())
     )]
     #[ensures(|result: &&'a [T]| {
-        let p = idx * self.chunk_size;
-        let width = self.chunk_size.min(self.v.len() - p);
-        let lo = p;
+        let lo = idx.wrapping_mul(self.chunk_size);
+        let width = self.chunk_size.min(self.v.len().wrapping_sub(lo));
         (result.len() == width)
         && (result.as_ptr() == self.v.as_ptr().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -1816,9 +1815,8 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
         self.chunk_size > 0 && idx.checked_mul(self.chunk_size).is_some_and(|p| p < self.v.len())
     )]
     #[ensures(|result: &&'a mut [T]| {
-        let p = idx * self.chunk_size;
-        let width = self.chunk_size.min(self.v.len() - p);
-        let lo = p;
+        let lo = idx.wrapping_mul(self.chunk_size);
+        let width = self.chunk_size.min(self.v.len().wrapping_sub(lo));
         (result.len() == width)
         && (result.as_ptr() == self.v.as_mut_ptr().cast_const().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -2029,9 +2027,8 @@ impl<'a, T> Iterator for ChunksExact<'a, T> {
             && idx.checked_mul(self.chunk_size).is_some_and(|p| p <= self.v.len() - self.chunk_size)
     )]
     #[ensures(|result: &&'a [T]| {
-        let p = idx * self.chunk_size;
+        let lo = idx.wrapping_mul(self.chunk_size);
         let width = self.chunk_size;
-        let lo = p;
         (result.len() == width)
         && (result.as_ptr() == self.v.as_ptr().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -2205,9 +2202,8 @@ impl<'a, T> Iterator for ChunksExactMut<'a, T> {
             && idx.checked_mul(self.chunk_size).is_some_and(|p| p <= self.v.len() - self.chunk_size)
     )]
     #[ensures(|result: &&'a mut [T]| {
-        let p = idx * self.chunk_size;
+        let lo = idx.wrapping_mul(self.chunk_size);
         let width = self.chunk_size;
-        let lo = p;
         (result.len() == width)
         && (result.as_ptr() == self.v.as_mut_ptr().cast_const().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -2525,9 +2521,9 @@ impl<'a, T> Iterator for RChunks<'a, T> {
         self.chunk_size > 0 && idx.checked_mul(self.chunk_size).is_some_and(|p| p < self.v.len())
     )]
     #[ensures(|result: &&'a [T]| {
-        let p = idx * self.chunk_size;
-        let width = self.chunk_size.min(self.v.len() - p);
-        let lo = self.v.len() - p - width;
+        let end = self.v.len().wrapping_sub(idx.wrapping_mul(self.chunk_size));
+        let lo = end.saturating_sub(self.chunk_size);
+        let width = end.wrapping_sub(lo);
         (result.len() == width)
         && (result.as_ptr() == self.v.as_ptr().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -2704,9 +2700,9 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
         self.chunk_size > 0 && idx.checked_mul(self.chunk_size).is_some_and(|p| p < self.v.len())
     )]
     #[ensures(|result: &&'a mut [T]| {
-        let p = idx * self.chunk_size;
-        let width = self.chunk_size.min(self.v.len() - p);
-        let lo = self.v.len() - p - width;
+        let end = self.v.len().wrapping_sub(idx.wrapping_mul(self.chunk_size));
+        let lo = end.saturating_sub(self.chunk_size);
+        let width = end.wrapping_sub(lo);
         (result.len() == width)
         && (result.as_ptr() == self.v.as_mut_ptr().cast_const().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -2912,9 +2908,8 @@ impl<'a, T> Iterator for RChunksExact<'a, T> {
             && idx.checked_mul(self.chunk_size).is_some_and(|p| p <= self.v.len() - self.chunk_size)
     )]
     #[ensures(|result: &&'a [T]| {
-        let p = idx * self.chunk_size;
         let width = self.chunk_size;
-        let lo = self.v.len() - p - width;
+        let lo = self.v.len().wrapping_sub(idx.wrapping_mul(self.chunk_size)).wrapping_sub(width);
         (result.len() == width)
         && (result.as_ptr() == self.v.as_ptr().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -3098,9 +3093,8 @@ impl<'a, T> Iterator for RChunksExactMut<'a, T> {
             && idx.checked_mul(self.chunk_size).is_some_and(|p| p <= self.v.len() - self.chunk_size)
     )]
     #[ensures(|result: &&'a mut [T]| {
-        let p = idx * self.chunk_size;
         let width = self.chunk_size;
-        let lo = self.v.len() - p - width;
+        let lo = self.v.len().wrapping_sub(idx.wrapping_mul(self.chunk_size)).wrapping_sub(width);
         (result.len() == width)
         && (result.as_ptr() == self.v.as_mut_ptr().cast_const().wrapping_add(lo))
         && (self.v.len() == old(self.v.len()))
@@ -3478,34 +3472,35 @@ mod verify {
         };
     }
 
-    // Select CVC5 for bit-vector chunk-getter queries that are expensive with
-    // CaDiCaL. CVC5 is installed by pinned Kani's Ubuntu and macOS setup scripts.
-    macro_rules! chunk_getter_solver {
-        (unit, $iterator:ident, $harness:item) => {
-            #[kani::solver(cvc5)]
+    // Abstract raw slice splitting in the five odd-stride `[u8; 3]` mutable
+    // chunk steps where nested `* 3` byte offsets slow CaDiCaL down.
+    macro_rules! chunk_step_solver {
+        (byte_triplet, ChunksMut, nth, $harness:item) => {
+            #[kani::solver(cadical)]
+            #[kani::stub_verified(<*mut [[u8; 3]]>::split_at_mut_unchecked)]
             $harness
         };
-        (aligned_zst, $iterator:ident, $harness:item) => {
-            #[kani::solver(cvc5)]
+        (byte_triplet, ChunksExactMut, next_back, $harness:item) => {
+            #[kani::solver(cadical)]
+            #[kani::stub_verified(<*mut [[u8; 3]]>::split_at_mut_unchecked)]
             $harness
         };
-        (byte, RChunks, $harness:item) => {
-            #[kani::solver(cvc5)]
+        (byte_triplet, ChunksExactMut, nth, $harness:item) => {
+            #[kani::solver(cadical)]
+            #[kani::stub_verified(<*mut [[u8; 3]]>::split_at_mut_unchecked)]
             $harness
         };
-        (byte, RChunksMut, $harness:item) => {
-            #[kani::solver(cvc5)]
+        (byte_triplet, RChunksMut, nth, $harness:item) => {
+            #[kani::solver(cadical)]
+            #[kani::stub_verified(<*mut [[u8; 3]]>::split_at_mut_unchecked)]
             $harness
         };
-        (aligned_word, ChunksMut, $harness:item) => {
-            #[kani::solver(cvc5)]
+        (byte_triplet, RChunksExactMut, nth, $harness:item) => {
+            #[kani::solver(cadical)]
+            #[kani::stub_verified(<*mut [[u8; 3]]>::split_at_mut_unchecked)]
             $harness
         };
-        (aligned_word, RChunks, $harness:item) => {
-            #[kani::solver(cvc5)]
-            $harness
-        };
-        ($module:ident, $iterator:ident, $harness:item) => {
+        ($module:ident, $iterator:ident, $method:ident, $harness:item) => {
             #[kani::solver(cadical)]
             $harness
         };
@@ -3693,8 +3688,7 @@ mod verify {
         let len: usize = kani::any();
         let product = index.checked_mul(size);
         let partial = size > 0 && product.is_some_and(|p| p < len);
-        let partial_wrapping =
-            size > 0 && product.is_some() && index.wrapping_mul(size) < len;
+        let partial_wrapping = size > 0 && product.is_some() && index.wrapping_mul(size) < len;
         let exact = size > 0 && size <= len && product.is_some_and(|p| p <= len - size);
         let exact_wrapping = size > 0
             && product.is_some()
@@ -4028,9 +4022,7 @@ mod verify {
     // Only types accepting every bit pattern may use the default initialization.
     trait VerifyElem: Copy + kani::Arbitrary {
         // SAFETY: data denotes len aligned, writable elements in fresh storage.
-        unsafe fn initialize(
-            allocation: *mut u8, _bytes: usize, _data: *mut Self, _len: usize,
-        ) {
+        unsafe fn initialize(allocation: *mut u8, _bytes: usize, _data: *mut Self, _len: usize) {
             unsafe { __CPROVER_havoc_object(allocation) }
         }
 
@@ -4049,9 +4041,7 @@ mod verify {
     impl VerifyElem for AlignedWord {}
 
     impl VerifyElem for bool {
-        unsafe fn initialize(
-            allocation: *mut u8, bytes: usize, data: *mut Self, len: usize,
-        ) {
+        unsafe fn initialize(allocation: *mut u8, bytes: usize, data: *mut Self, len: usize) {
             let fill: bool = kani::any();
             // SAFETY: this fresh allocation is exclusively owned, including
             // its prefix and suffix. Filling the whole object avoids a symbolic
@@ -4506,10 +4496,7 @@ mod verify {
     where
         I: ExactSizeIterator + TrustedRandomAccessNoCoerce,
     {
-        check!(
-            iter.size_hint() == (count, Some(count)),
-            "size_hint matches exact remaining count"
-        );
+        check!(iter.size_hint() == (count, Some(count)), "size_hint matches exact remaining count");
         check!(iter.len() == count, "len matches exact remaining count");
         check!(
             TrustedRandomAccessNoCoerce::size(iter) == count,
@@ -4702,11 +4689,7 @@ mod verify {
             }
         };
         (RChunksExactMut, $storage:ident, $view:ident, $size:ident) => {
-            RChunksExactMut {
-                v: $storage.remaining_view().0,
-                rem: &mut [],
-                chunk_size: $size,
-            }
+            RChunksExactMut { v: $storage.remaining_view().0, rem: &mut [], chunk_size: $size }
         };
         ($iterator:ident, $storage:ident, $view:ident, $size:ident) => {
             $iterator::new($storage.$view(), $size)
@@ -4779,28 +4762,27 @@ mod verify {
     }
 
     macro_rules! gen_chunk_contract {
-        ($module:ident, $iterator:ident, $ty:ty, $view:ident, $kind:ident) => {
-            chunk_getter_solver!($module, $iterator,
-                #[kani::proof_for_contract(
-                    <$iterator<'_, $ty> as crate::iter::traits::iterator::Iterator>::__iterator_get_unchecked
-                )]
-                fn check_get_unchecked_contract() {
-                    reset_observation();
-                    let mut storage = SymbolicSlice::<$ty>::any();
-                    let size = kani::any_where(|n: &usize| *n > 0);
-                    let mut iter = contract_iterator!($iterator, storage.$view(), size);
-                    let len = iter.v.len();
-                    // The wrapper supplies the complete checked-product precondition.
-                    // The redundant index bound follows from check_getter_argument_bounds.
-                    let index = kani::any_where(|i: &usize| *i < len);
-                    let result = unsafe { iter.__iterator_get_unchecked(index) };
-                    check!(region_is_readable(result.as_ptr(), result.len()));
-                    <$ty>::cover_observation(result.as_ptr(), result.len());
-                    kani::cover(index == 0 && size == 1 && len == 1, "first unchecked item");
-                    kani::cover(index == 1 && size == 1 && len == 2, "nonzero final index");
-                    cover_chunk_getter!($kind, iter, len, size, index);
-                }
-            );
+        ($iterator:ident, $ty:ty, $view:ident, $kind:ident) => {
+            #[kani::proof_for_contract(
+                <$iterator<'_, $ty> as crate::iter::traits::iterator::Iterator>::__iterator_get_unchecked
+            )]
+            #[kani::solver(cadical)]
+            fn check_get_unchecked_contract() {
+                reset_observation();
+                let mut storage = SymbolicSlice::<$ty>::any();
+                let size = kani::any_where(|n: &usize| *n > 0);
+                let mut iter = contract_iterator!($iterator, storage.$view(), size);
+                let len = iter.v.len();
+                // The wrapper supplies the complete checked-product precondition.
+                // The redundant index bound follows from check_getter_argument_bounds.
+                let index = kani::any_where(|i: &usize| *i < len);
+                let result = unsafe { iter.__iterator_get_unchecked(index) };
+                check!(region_is_readable(result.as_ptr(), result.len()));
+                <$ty>::cover_observation(result.as_ptr(), result.len());
+                kani::cover(index == 0 && size == 1 && len == 1, "first unchecked item");
+                kani::cover(index == 1 && size == 1 && len == 2, "nonzero final index");
+                cover_chunk_getter!($kind, iter, len, size, index);
+            }
         };
     }
 
@@ -4986,6 +4968,29 @@ mod verify {
         kani::cover(!writable, "read-only contract branch");
     }
 
+    impl kani::Arbitrary for *mut [[u8; 3]] {
+        fn any() -> Self {
+            // This is a raw wide pointer: both data bits and length are
+            // unconstrained. The verified split postcondition constrains its
+            // result to the original allocation and precise subslice.
+            ptr::slice_from_raw_parts_mut(kani::any::<usize>() as *mut [u8; 3], kani::any())
+        }
+    }
+
+    #[kani::proof_for_contract(<*mut [[u8; 3]]>::split_at_mut_unchecked)]
+    #[kani::solver(cadical)]
+    fn check_triplet_split_at_mut_unchecked_contract() {
+        reset_observation();
+        let mut storage = SymbolicSlice::<[u8; 3]>::with_suffix();
+        let slice = storage.as_mut_slice();
+        let raw: *mut [[u8; 3]] = slice;
+        let mid: usize = kani::any();
+        let (head, tail) = unsafe { raw.split_at_mut_unchecked(mid) };
+        kani::cover(head.len() == 0, "empty prefix");
+        kani::cover(tail.len() == 0, "empty suffix");
+        kani::cover(head.len() > 0 && tail.len() > 0, "interior split");
+    }
+
     macro_rules! gen_exact_chunk_contract {
         (
             byte_triplet,
@@ -5032,7 +5037,7 @@ mod verify {
             }
         };
         ($module:ident, $iterator:ident, ($ty:ty, $view:ident), $triplet:tt) => {
-            gen_chunk_contract!($module, $iterator, $ty, $view, exact);
+            gen_chunk_contract!($iterator, $ty, $view, exact);
         };
     }
 
@@ -5086,6 +5091,7 @@ mod verify {
         };
         (@cover_overflow $other:ident, $n:ident, $size:ident) => {};
         (
+            $module:ident,
             $name:ident,
             $ty:ty,
             $iterator:ident,
@@ -5097,44 +5103,45 @@ mod verify {
             $back:expr,
             $touch:ident
         ) => {
-            #[kani::proof]
-            #[kani::solver(cadical)]
-            fn $name() {
-                reset_observation();
-                let mut storage = if $exact {
-                    SymbolicSlice::<$ty>::for_view()
-                } else {
-                    SymbolicSlice::<$ty>::any()
-                };
-                let size = kani::any_where(|size: &usize| *size > 0);
-                kani::cover(true, "admissible symbolic size");
-                let mut iter = step_iterator!($iterator, storage, $view, size);
-                let base = iter.v.$pointer() as *const $ty;
-                let len = iter.v.len();
-                let n: usize = kani::any();
-                let mut result = call_step!($method, iter, n);
-                let remaining = iter.v.len();
-                check!(remaining <= len);
-                let remaining_ptr = iter.v.$pointer() as *const $ty;
-                check!(region_is_readable(remaining_ptr, remaining));
-                check_writable_region(remaining_ptr, remaining, is_writable!($view));
-                check_chunk_step_post(
-                    result.as_deref(),
-                    base,
-                    len,
-                    remaining_ptr,
-                    remaining,
-                    size,
-                    is_writable!($view),
-                    $reverse,
-                    $exact,
-                    $back,
-                );
-                if let Some(ref mut chunk) = result {
-                    $touch(chunk);
+            chunk_step_solver!($module, $iterator, $method,
+                #[kani::proof]
+                fn $name() {
+                    reset_observation();
+                    let mut storage = if $exact {
+                        SymbolicSlice::<$ty>::for_view()
+                    } else {
+                        SymbolicSlice::<$ty>::any()
+                    };
+                    let size = kani::any_where(|size: &usize| *size > 0);
+                    kani::cover(true, "admissible symbolic size");
+                    let mut iter = step_iterator!($iterator, storage, $view, size);
+                    let base = iter.v.$pointer() as *const $ty;
+                    let len = iter.v.len();
+                    let n: usize = kani::any();
+                    let mut result = call_step!($method, iter, n);
+                    let remaining = iter.v.len();
+                    check!(remaining <= len);
+                    let remaining_ptr = iter.v.$pointer() as *const $ty;
+                    check!(region_is_readable(remaining_ptr, remaining));
+                    check_writable_region(remaining_ptr, remaining, is_writable!($view));
+                    check_chunk_step_post(
+                        result.as_deref(),
+                        base,
+                        len,
+                        remaining_ptr,
+                        remaining,
+                        size,
+                        is_writable!($view),
+                        $reverse,
+                        $exact,
+                        $back,
+                    );
+                    if let Some(ref mut chunk) = result {
+                        $touch(chunk);
+                    }
+                    gen_chunk_step!(@cover_overflow $method, n, size);
                 }
-                gen_chunk_step!(@cover_overflow $method, n, size);
-            }
+            );
         };
     }
 
@@ -5142,6 +5149,7 @@ mod verify {
     // generic `T` with stock VeriFast 26.10 in `verifast-proofs/core/slice/iter.rs/`.
     macro_rules! gen_chunk_methods {
         (
+            $module:ident,
             $ty:ty,
             $iterator:ident,
             $view:ident,
@@ -5151,12 +5159,15 @@ mod verify {
             $touch:ident
         ) => {
             gen_chunk_step!(
-                check_next, $ty, $iterator, next, $view, $pointer, $reverse, $exact, false, $touch
+                $module, check_next, $ty, $iterator, next, $view, $pointer, $reverse, $exact,
+                false, $touch
             );
             gen_chunk_step!(
-                check_nth, $ty, $iterator, nth, $view, $pointer, $reverse, $exact, false, $touch
+                $module, check_nth, $ty, $iterator, nth, $view, $pointer, $reverse, $exact, false,
+                $touch
             );
             gen_chunk_step!(
+                $module,
                 check_next_back,
                 $ty,
                 $iterator,
@@ -5408,16 +5419,40 @@ mod verify {
     macro_rules! gen_iter_family {
         ($ty:ty, $iterator:ident, $view:ident) => {
             gen_predicate_state!(
-                check_position_owned_state, $ty, $iterator, $view, position, false, owned
+                check_position_owned_state,
+                $ty,
+                $iterator,
+                $view,
+                position,
+                false,
+                owned
             );
             gen_predicate_state!(
-                check_position_borrowed_state, $ty, $iterator, $view, position, false, borrowed
+                check_position_borrowed_state,
+                $ty,
+                $iterator,
+                $view,
+                position,
+                false,
+                borrowed
             );
             gen_predicate_state!(
-                check_rposition_owned_state, $ty, $iterator, $view, rposition, true, owned
+                check_rposition_owned_state,
+                $ty,
+                $iterator,
+                $view,
+                rposition,
+                true,
+                owned
             );
             gen_predicate_state!(
-                check_rposition_borrowed_state, $ty, $iterator, $view, rposition, true, borrowed
+                check_rposition_borrowed_state,
+                $ty,
+                $iterator,
+                $view,
+                rposition,
+                true,
+                borrowed
             );
 
             #[kani::proof]
@@ -6138,8 +6173,9 @@ mod verify {
                 }
                 mod chunks {
                     use super::*;
-                    gen_chunk_contract!($module, Chunks, $ty, as_slice, partial);
+                    gen_chunk_contract!(Chunks, $ty, as_slice, partial);
                     gen_chunk_step!(
+                        $module,
                         check_next_back,
                         $ty,
                         Chunks,
@@ -6154,9 +6190,16 @@ mod verify {
                 }
                 mod chunks_mut {
                     use super::*;
-                    gen_chunk_contract!($module, ChunksMut, $ty, as_mut_slice, partial);
+                    gen_chunk_contract!(ChunksMut, $ty, as_mut_slice, partial);
                     gen_chunk_methods!(
-                        $ty, ChunksMut, as_mut_slice, as_mut_ptr, false, false, touch_mut
+                        $module,
+                        $ty,
+                        ChunksMut,
+                        as_mut_slice,
+                        as_mut_ptr,
+                        false,
+                        false,
+                        touch_mut
                     );
                 }
                 mod chunks_exact {
@@ -6175,14 +6218,22 @@ mod verify {
                         (from_raw_parts_mut, false, true, PhantomData)
                     );
                     gen_chunk_methods!(
-                        $ty, ChunksExactMut, as_mut_slice, as_mut_ptr, false, true, touch_mut
+                        $module,
+                        $ty,
+                        ChunksExactMut,
+                        as_mut_slice,
+                        as_mut_ptr,
+                        false,
+                        true,
+                        touch_mut
                     );
                     gen_exact_constructor!($ty, ChunksExactMut, as_mut_slice, as_mut_ptr, false);
                 }
                 mod rchunks {
                     use super::*;
-                    gen_chunk_contract!($module, RChunks, $ty, as_slice, partial);
+                    gen_chunk_contract!(RChunks, $ty, as_slice, partial);
                     gen_chunk_step!(
+                        $module,
                         check_next,
                         $ty,
                         RChunks,
@@ -6195,6 +6246,7 @@ mod verify {
                         touch_shared
                     );
                     gen_chunk_step!(
+                        $module,
                         check_next_back,
                         $ty,
                         RChunks,
@@ -6209,9 +6261,16 @@ mod verify {
                 }
                 mod rchunks_mut {
                     use super::*;
-                    gen_chunk_contract!($module, RChunksMut, $ty, as_mut_slice, partial);
+                    gen_chunk_contract!(RChunksMut, $ty, as_mut_slice, partial);
                     gen_chunk_methods!(
-                        $ty, RChunksMut, as_mut_slice, as_mut_ptr, true, false, touch_mut
+                        $module,
+                        $ty,
+                        RChunksMut,
+                        as_mut_slice,
+                        as_mut_ptr,
+                        true,
+                        false,
+                        touch_mut
                     );
                     gen_chunk_last!($ty, RChunksMut, as_mut_slice, as_mut_ptr, true, touch_mut);
                 }
@@ -6231,7 +6290,14 @@ mod verify {
                         (from_raw_parts_mut, true, true)
                     );
                     gen_chunk_methods!(
-                        $ty, RChunksExactMut, as_mut_slice, as_mut_ptr, true, true, touch_mut
+                        $module,
+                        $ty,
+                        RChunksExactMut,
+                        as_mut_slice,
+                        as_mut_ptr,
+                        true,
+                        true,
+                        touch_mut
                     );
                     gen_exact_constructor!($ty, RChunksExactMut, as_mut_slice, as_mut_ptr, true);
                 }
