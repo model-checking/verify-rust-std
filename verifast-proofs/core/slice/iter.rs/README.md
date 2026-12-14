@@ -86,12 +86,27 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch18 && PATH=~/vf-ch18/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-`.github/workflows/verifast-challenge-18.yml` runs the same two scripts. The options for VeriFast: `-skip_specless_fns`, `-ignore_unwind_paths`,
-`-allow_dead_code`, `-track_ref_mut`, and the four `-extern_spec` files.
+`.github/workflows/verifast-challenge-18.yml` runs the same two scripts, and then the negative tests (next section). The options for VeriFast:
+`-skip_specless_fns`, `-ignore_unwind_paths`, `-allow_dead_code`, `-track_ref_mut`, and the four `-extern_spec` files.
 
-We also planted faults and wrote client programs; VeriFast refused and accepted them as expected. Those for the other 65 functions ran on an
-earlier build (`204888d5`); the 9 faults planted in the four `ArrayWindows` functions, and the 7 planted in `ChunksExactMut::__iterator_get_unchecked`
-(with a client that meets its contract from a `ChunksExactMut` it owns), were refused on this one. They are not included here.
+## Negative tests
+`../iter.rs-negative/` (compare `alloc/collections/linked_list.rs-negative`) shows that the checks have teeth. `bash ../iter.rs-negative/verify.sh`, run
+like `verify.sh` above, makes wrong variants of `verified/` by one small edit each and runs the same VeriFast options on them. It passes only if
+- the unchanged proof passes in the same harness;
+- each of 23 variants in `mutants.txt` is refused by VeriFast with the message and in the function listed there. Each breaks the runtime code of one
+  function (an off-by-one test, a missing bound or `min`, a wrong start or length) so that a call that the contract allows reaches undefined behavior (a pointer or an access outside the slice, or a slice that is too long) or an index underflow that the library's own test rules out;
+  they are spread over `Iter`, `IterMut`, `Windows`, `ArrayWindows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`,
+  `RChunksExact` and `RChunksExactMut`. A variant that is accepted, or refused for another reason (a parse error, another function), fails the script;
+- each of 5 variants in `refinement-mutants.txt` (a wrong element, a wrong count, a skipped element: not undefined behavior) is accepted by VeriFast and
+  refused by the refinement checker.
+
+Every case runs with debug assertions on and off. With `JOBS=4` the 58 cases take about a minute. The script is not called from
+`check-verifast-proofs-negative.sh`, which uses the released VeriFast; the workflow above runs it.
+
+Earlier we also planted faults and wrote client programs. Those for the other 65 functions ran on an earlier build (`204888d5`); the 9 faults planted in
+the four `ArrayWindows` functions, and the 7 planted in `ChunksExactMut::__iterator_get_unchecked` (with a client that meets its contract from a
+`ChunksExactMut` it owns), were refused on this build. Those faults and the client programs are not included; the variants above are new, written
+against this build, and the script runs them all.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been

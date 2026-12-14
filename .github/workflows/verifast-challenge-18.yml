@@ -12,12 +12,14 @@ on:
       - 'library/core/src/slice/iter.rs'
       - 'library/core/src/slice/iter/macros.rs'
       - 'verifast-proofs/core/slice/iter.rs/**'
+      - 'verifast-proofs/core/slice/iter.rs-negative/**'
       - '.github/workflows/verifast-challenge-18.yml'
   push:
     paths:
       - 'library/core/src/slice/iter.rs'
       - 'library/core/src/slice/iter/macros.rs'
       - 'verifast-proofs/core/slice/iter.rs/**'
+      - 'verifast-proofs/core/slice/iter.rs-negative/**'
       - '.github/workflows/verifast-challenge-18.yml'
 
 permissions:
@@ -44,3 +46,9 @@ jobs:
 
       - name: Check the proof
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      # Wrong variants of the proof, which VeriFast and the refinement checker have to refuse (see verify.sh there). This is not
+      # called from verifast-proofs/check-verifast-proofs-negative.sh: that script runs on the released VeriFast, which cannot check
+      # this proof, so a negative test of it would fail there (for the wrong reason) just as the proof does.
+      - name: Check that wrong variants of the proof are refused
+        run: JOBS=4 PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash ../iter.rs-negative/verify.sh
