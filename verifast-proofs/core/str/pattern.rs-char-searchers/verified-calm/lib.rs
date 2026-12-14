@@ -1,6 +1,6 @@
-// verifast_options{skip_specless_fns ignore_unwind_paths}
+// verifast_options{skip_specless_fns}
 
-// ../verified, but with `on_unwind_ens false` for every function that has an `on_unwind_ens`, also for
+// ../verified, but with `on_unwind_ens false` for every function of the char searchers that has an `on_unwind_ens`, also for
 // `MultiCharEq::matches`, the one function that runs the user's pattern. So this copy supposes that the user's pattern
 // does not panic, and checks that then no searcher function does (README.md, "Panics"). It is not used for anything else.
 // verify-panics.sh checks that nothing but `on_unwind_ens` clauses differs from ../verified.

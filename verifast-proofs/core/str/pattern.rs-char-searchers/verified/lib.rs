@@ -1,8 +1,7 @@
-// verifast_options{skip_specless_fns ignore_unwind_paths}
+// verifast_options{skip_specless_fns}
 
 // Crate root for verifying the char searchers in library/core/src/str/pattern.rs (Challenge 20) with VeriFast.
-// The option `ignore_unwind_paths` is for the run over the whole file. verify.sh then checks the searchers' functions
-// again without it (README.md, "Panics").
+// Eight functions are checked with the paths after a panic in ../verified-unwind, not here (README.md, "Panics").
 // str/pattern.rs is a copy of that file (see README.md for the lines that differ). The `crate::` and
 // `super::` paths it uses are re-exported from core below. Build for aarch64 with
 // `-C target-feature=-neon`, which turns off `simd_contains` / `small_slice_eq` (they need the `safety` crate).

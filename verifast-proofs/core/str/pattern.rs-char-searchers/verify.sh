@@ -13,15 +13,15 @@ RUSTC_ARGS="--edition 2021 -C target-feature=-neon${VFTARGET:+ --target $VFTARGE
 OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
 
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
-# A function that loses its contract is skipped without a message, but then fewer statements are verified. If the proof
-# changes, update this number and the one in README.md.
-grep '^0 errors found (2407 statements verified)' "$OUT" || { cat "$OUT"; false; }
+# The option that skips the paths after a panic may be used in one place only: for the eight functions that verify-panics.sh names.
+if [ "$(grep -rn 'ignore_unwind[_]paths' --include='*.sh' --include='*.rs' . | wc -l)" -ne 1 ] || [ "$(grep -cx '    skip_panics=-ignore_unwind[_]paths' verify-panics.sh)" -ne 1 ]; then
+  echo "::error::The option that skips the paths after a panic is used where it is not expected."
+  false
+fi
 
-# -skip_specless_fns lists the trait methods it skipped. None of them may belong to a searcher of Challenge 20, except
-# the one that prints a CharPredicateSearcher. Only that name is taken out: the same line can have others.
-if grep -E 'skipped|UNCHECKED' "$OUT" | sed "s/<str::pattern::CharPredicateSearcher<'_, F> as core::fmt::Debug>::fmt//g" | grep -E 'CharSearcher|MultiCharEqSearcher|CharArraySearcher|CharArrayRefSearcher|CharSliceSearcher|CharPredicateSearcher'; then
-  echo "::error::A searcher method of Challenge 20 was skipped."
+# What each function promises about panics.
+if ! bash panic-contracts.sh verified/str/pattern.rs verified-unwind/str/pattern.rs verified-unwind/client.rs | diff panic-contracts.txt -; then
+  echo "::error::What a function promises about panics has changed. See panic-contracts.txt."
   false
 fi
 
@@ -35,7 +35,7 @@ if ! sed -e 's/iter\.as_str()\.len()/iter.iter.len()/' -e 's/ s\.as_str()\.len()
   false
 fi
 
-# One assumed lemma and one function with an assumed body, both outside Challenge 20 (README.md, "Assumptions").
+# One assumed lemma and one function with an assumed body, both outside Challenge 20 (README.md, "Taken on trust").
 for d in verified verified-unwind verified-calm; do
   [ "$(cat $d/*.rs $d/str/*.rs | grep -v 'kani::assume' | grep -c 'assume(')" = 1 ]
   [ "$(cat $d/*.rs $d/str/*.rs | grep -c 'assume_correct')" = 1 ]
@@ -43,11 +43,12 @@ done
 
 # The refinement checker ignores unwinding, so it does not see a change in what is dropped, or when, if a call panics. So
 # also compare the code as text, without the comments: only the lines in the two .expected-diff files may differ
-# (README.md, "The code is the library's").
+# (README.md, "Panics").
 code_diff() { diff <(bash strip-ghost.sh "$1/str/pattern.rs") <(bash strip-ghost.sh "$2/str/pattern.rs") | grep '^[<>]' | diff - "$2.expected-diff"; }
 code_diff original verified
 code_diff verified verified-unwind
 
-# Panic paths, with debug assertions on (the default) and off.
-RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=on" bash verify-panics.sh
-RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=off" bash verify-panics.sh
+# The VeriFast runs, with debug assertions on (the default) and off. STATEMENTS is for verified/. If the proof changes, update
+# these numbers and the ones in README.md.
+RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=on" STATEMENTS=2571 bash verify-panics.sh
+RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=off" STATEMENTS=2567 bash verify-panics.sh

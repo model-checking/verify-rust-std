@@ -1,9 +1,8 @@
 set -e
 
-# The checks on panic (unwind) paths: VeriFast without -ignore_unwind_paths (README.md, "Panics"). verify.sh calls this
-# with RUSTC_ARGS set. VeriFast stops at the first error, and some functions of the file cannot be checked without that
-# option, so each function is checked by itself (-focus), and must give the number of statements that is written here: a
-# function that loses its contract is skipped without a message, but then the number is another.
+# The VeriFast runs. The paths after a panic are checked too, except for eight functions (README.md, "Panics"), and so each
+# declaration has a run of its own (-focus). verify.sh calls this with RUSTC_ARGS and STATEMENTS set. The number of statements
+# must be the one expected: a function that loses its contract is skipped without a message, but then the number is another.
 
 OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
@@ -14,13 +13,18 @@ fn_line() {
   awk -v header="$2" -v f="$3" 'index($0, header) == 1 { seen = 1 } seen && $0 ~ ("fn " f "[<(]") { print NR; exit }' "$1"
 }
 
+# run <file>:<line> <crate> [<option>]: VeriFast on the one declaration at that line
+run() {
+  verifast -rustc_args "$RUSTC_ARGS -C panic=unwind -C overflow-checks=on" -skip_specless_fns -allow_assume -allow_dead_code \
+    $3 -focus "$1" "$2" > "$OUT" 2>&1
+}
+
 # check <folder> <file> <start of the line of the impl, trait or macro> <fn> <number of statements>
 check() {
   local line
   line=$(fn_line "$1/$2" "$3" "$4")
   [ -n "$line" ] || { echo "::error::Not found: $3: $4"; exit 1; }
-  verifast -rustc_args "$RUSTC_ARGS -C panic=unwind -C overflow-checks=on" -skip_specless_fns -allow_assume -allow_dead_code \
-    -focus "$1/$2:$line" "$1/lib.rs" > "$OUT" 2>&1 || { cat "$OUT"; echo "::error::$1: $3: $4"; exit 1; }
+  run "$1/$2:$line" "$1/lib.rs" || { cat "$OUT"; echo "::error::$1: $3: $4"; exit 1; }
   grep -q "^0 errors found ($5 statements verified)" "$OUT" || { grep 'errors found' "$OUT"; echo "::error::$1: $3: $4: expected $5 statements"; exit 1; }
   echo "ok: $1: $3: $4 ($5 statements)"
   TOTAL=$((TOTAL + $5))
@@ -28,19 +32,39 @@ check() {
 
 P=str/pattern.rs
 
-echo "== 1. The library's code"
-check verified $P "pub unsafe trait Searcher<'a>" next 1
-check verified $P "pub unsafe trait Searcher<'a>" next_match 30
-check verified $P "pub unsafe trait Searcher<'a>" next_reject 30
-check verified $P "pub unsafe trait ReverseSearcher<'a>" next_back 1
-check verified $P "pub unsafe trait ReverseSearcher<'a>" next_match_back 30
-check verified $P "pub unsafe trait ReverseSearcher<'a>" next_reject_back 30
-check verified $P "impl CharSearcher<'_>" utf8_size 12
-check verified $P "unsafe impl<'a> Searcher<'a> for CharSearcher<'a>" next 78
-check verified $P "unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a>" next_back 76
-check verified $P "unsafe impl Pattern for char" into_searcher 37
-check verified $P "impl<F> MultiCharEq for F" matches 12
-check verified $P "unsafe impl<C: MultiCharEq> Pattern for MultiCharEqPattern<C>" into_searcher 24
+echo "== 1. The library's code: every declaration of the file"
+# The only functions whose paths after a panic are not checked here, but in 2. They run the user's pattern.
+EIGHT=$(
+  fn_line verified/$P "unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C>" next
+  fn_line verified/$P "unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, C>" next_back
+  for f in next next_match next_reject next_back next_match_back next_reject_back; do
+    fn_line verified/$P "macro_rules! searcher_methods {" $f
+  done
+)
+[ "$(echo "$EIGHT" | sort -u | wc -l)" -eq 8 ]
+SUM=0
+SKIPPED_PANICS=0
+for at in $(grep -nE '^ *((pub|unsafe|const) )*(lem|lem_auto|fn|struct|enum|union|trait|impl)\b' verified/lib.rs verified/str/mod.rs verified/$P | cut -d: -f1,2); do
+  skip_panics=
+  if [ "${at%:*}" = verified/$P ] && echo "$EIGHT" | grep -qx "${at##*:}"; then
+    skip_panics=-ignore_unwind_paths
+    SKIPPED_PANICS=$((SKIPPED_PANICS + 1))
+  fi
+  run "$at" verified/lib.rs $skip_panics || { cat "$OUT"; echo "::error::$at"; exit 1; }
+  n=$(sed -n 's/^0 errors found (\([0-9]*\) statements verified).*/\1/p' "$OUT")
+  [ -n "$n" ] || { cat "$OUT"; echo "::error::$at: no result"; exit 1; }
+  SUM=$((SUM + n))
+  # Every run lists the trait methods that it skipped for want of a contract. None of them may belong to a searcher of Challenge
+  # 20, except the one that prints a CharPredicateSearcher. Only that name is taken out: the same line can have others.
+  grep -q '^WARNING: 4 UNCHECKED implementations' "$OUT" || { cat "$OUT"; echo "::error::$at: no list of skipped methods"; exit 1; }
+  if grep -E 'skipped|UNCHECKED' "$OUT" | sed "s/<str::pattern::CharPredicateSearcher<'_, F> as core::fmt::Debug>::fmt//g" | grep -E 'CharSearcher|MultiCharEqSearcher|CharArraySearcher|CharArrayRefSearcher|CharSliceSearcher|CharPredicateSearcher'; then
+    echo "::error::A searcher method of Challenge 20 was skipped."
+    exit 1
+  fi
+done
+[ "$SKIPPED_PANICS" -eq 8 ]
+[ "$SUM" -eq "$STATEMENTS" ] || { echo "::error::verified: $SUM statements, expected $STATEMENTS"; exit 1; }
+echo "ok: verified ($SUM statements)"
 
 echo "== 2. Code that runs the user's pattern, in the copy where the search methods are unsafe fns"
 check verified-unwind $P "unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C>" next 93
@@ -69,12 +93,16 @@ for f in first again drop_it; do
 done
 
 echo "== 4. Only the user's code can panic"
-# verified-calm/ is verified/ with every `on_unwind_ens` changed to `false`, so also that of `MultiCharEq::matches`.
-# Checked is that then no searcher function panics. `matches` itself is not checked here: that it does not panic is what
-# is supposed.
+# verified-calm/ is verified/ with every `on_unwind_ens` of the char searchers changed to `false`, so also that of
+# `MultiCharEq::matches`. Checked is that then no searcher function panics. `matches` itself is not checked here: that it does
+# not panic is what is supposed.
 no_unwind_clause() { perl -0pe 's/on_unwind_ens [^;]*;[^\n]*/on_unwind_ens;/g' "$1"; }
 diff <(no_unwind_clause verified/$P) <(no_unwind_clause verified-calm/$P)
-[ "$(grep -c 'on_unwind_ens [^f]' verified-calm/$P)" = 0 ]
+CALM=$(sed '/^pub struct StrSearcher/,$d' verified-calm/$P | grep -E '^[ 	]*(//@ )?on_unwind_ens( |$)')
+if [ "$(echo "$CALM" | wc -l)" -ne 23 ] || echo "$CALM" | grep -v 'on_unwind_ens false;'; then
+  echo "::error::verified-calm: a function of the char searchers may panic."
+  exit 1
+fi
 check verified-calm $P "pub unsafe trait Searcher<'a>" next_match 30
 check verified-calm $P "pub unsafe trait Searcher<'a>" next_reject 30
 check verified-calm $P "pub unsafe trait ReverseSearcher<'a>" next_match_back 30
@@ -85,4 +113,4 @@ for f in next next_match next_reject next_back next_match_back next_reject_back;
   check verified-calm $P "macro_rules! searcher_methods {" $f 18
 done
 
-echo "$TOTAL statements verified without -ignore_unwind_paths"
+echo "ok: the copies ($TOTAL statements)"

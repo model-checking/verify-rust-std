@@ -1195,8 +1195,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
-    // No `on_unwind_ens`, so panics are NOT covered here: the spec of `self.utf8_encoded[0..self.utf8_size()]` does not say
-    // that it returns when the range is in bounds (README.md, "Panics").
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1403,8 +1402,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
-    // No `on_unwind_ens`, so panics are NOT covered here: the spec of `self.utf8_encoded[0..self.utf8_size()]` does not say
-    // that it returns when the range is in bounds (README.md, "Panics").
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -2497,6 +2495,30 @@ lem close_u8_slice_share(k: lifetime_t, l: *u8, n: usize)
 
 fix usize_max_() -> i32 { 18446744073709551615 }
 
+// Puts the needle's bytes together again after a panic in `TwoWaySearcher::new` (see its on_unwind_ens). Below, p is the needle.
+lem needle_back(p: *u8, n: usize, f: real, nb: list<u8>)
+    req 0 < f &*& if n <= 0 { nb == nil } else {
+            [?h]std::slice::elems_or_empty::<u8>(p, n, nb) &*&
+            if h == f/3 {
+                [f*2/3]bytes(p, n, nb)
+            } else {
+                h == f*2/3 &*& [f/3]p[..?k] |-> ?b1 &*& 0 <= k &*& k <= n &*& [f/3](p + k)[..n - k] |-> ?b2 &*& nb == append(b1, b2)
+            }
+        };
+    ens [f]bytes(p, n, nb);
+{
+    if n <= 0 {
+        close [f]bytes(p, n, nil);
+    } else {
+        open [?h]std::slice::elems_or_empty::<u8>(p, n, nb);
+        close [h]bytes(p, n, nb);
+        if h != f/3 {
+            array_join(p);
+            close [f/3]bytes(p, n, nb);
+        }
+    }
+}
+
 // `p` is a period of `xs` (std's definition: x[i] == x[i+p] wherever both exist).
 fix is_period(xs: list<u8>, p: i32) -> bool { take(length(xs) - p, xs) == drop(p, xs) }
 
@@ -3178,6 +3200,26 @@ lem short_lemma(T: list<u8>, o: bool, l: i32, p: i32)
     }
 }
 
+// The scan's period P is the least one: no period p of T is below it. (Below P, the place L+p would lose to L at a difference inside the
+// first block, but period p makes the two windows equal.) So the `debug_assert!` in `reverse_maximal_suffix` holds.
+lem period_least(T: list<u8>, o: bool, L: i32, R: i32, K: i32, P: i32, p: i32)
+    req ino(o, T, L, R, K, P) == true &*& is_period(T, p) == true &*& 1 <= p &*& p <= length(T);
+    ens P <= p;
+{
+    if p < P {
+        length_take(P - 1, T);
+        all_in_at(take(P - 1, T), (strict_to)(o, T, L, L + P), L + P - 1, L + p);
+        length_drop(L + p, T);
+        let d = lex_s_wit(take(P - p, drop(L + p, T)), drop(L, T), o);
+        length_take(P - p, drop(L + p, T));
+        nth_take(d, P - p, drop(L + p, T));
+        nth_drop(d, L + p, T);
+        nth_drop(d, L, T);
+        nth_take(L + d, length(T) - p, T);
+        nth_drop(L + d, p, T);
+    }
+}
+
 // new's `==` check plus the period of the suffix give the period of the whole needle.
 lem period_glue(T: list<u8>, c: i32, p: i32)
     req 0 <= c &*& 1 <= p &*& c + p <= length(T) &*& is_period(drop(c, T), p) == true &*&
@@ -3603,6 +3645,18 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
     ens thread_token(t) &*& [f]bytes(needle as *u8, needle.len(), nb) &*&
         result.haystack == haystack &*& result.needle == needle &*& searcher_ok(result.searcher, hb, nb) == true;
     @*/
+    // Only for a needle of two or more bytes can a panic not be excluded (see `TwoWaySearcher::new`, whose clause this repeats).
+    // Then no searcher was made, and the caller has the needle's bytes back (`needle_back`).
+    /*@
+    on_unwind_ens thread_token(t) &*& 2 <= needle.len() &*&
+        [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
+        if h == f/3 {
+            [f*2/3]bytes(needle as *u8, needle.len(), nb)
+        } else {
+            h == f*2/3 &*& [f/3](needle as *u8)[..?k] |-> ?b1 &*& 0 <= k &*& k <= needle.len() &*&
+            [f/3](needle as *u8 + k)[..needle.len() - k] |-> ?b2 &*& nb == append(b1, b2)
+        };
+    @*/
     /*@
     safety_proof {
         assert [?qa]lifetime_token('a) &*& [?qb]lifetime_token('b);
@@ -3610,10 +3664,18 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
         str_share_to_bytes('b, _t, needle, qb);
         assert [_]str_bytes('a, haystack, ?hb0) &*& [_]str_bytes('b, needle, ?nb0);
         let qp = open_str_bytes('b, needle, nb0, qb);
-        let r = call();
-        close_str_bytes('b, needle, nb0);
-        // C established: the generated spec's `<StrSearcher<'a, 'b>>.own(_t, result)`.
-        close <StrSearcher<'a, 'b>>.own(_t, r);
+        let outcome = call();
+        match outcome {
+            returning(r) => {
+                close_str_bytes('b, needle, nb0);
+                // C established: the generated spec's `<StrSearcher<'a, 'b>>.own(_t, result)`.
+                close <StrSearcher<'a, 'b>>.own(_t, r);
+            }
+            unwinding => {
+                needle_back(needle as *u8, needle.len(), qp, nb0);
+                close_str_bytes('b, needle, nb0);
+            }
+        }
     }
     @*/
     {
@@ -4610,14 +4672,37 @@ impl TwoWaySearcher {
          is_period(nb, result.period) && result.crit_pos < result.period &&
          needle.len() - result.crit_pos_back < result.period);
     @*/
+    // If a call in the body panics, the caller gets the needle's bytes back, in the pieces in which that call left them
+    // (no ghost code can run on the way out). `needle_back` puts them together again.
+    /*@
+    on_unwind_ens
+        if needle.len() <= 0 { nb == nil } else {
+            [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
+            if h == f/3 {
+                [f*2/3]bytes(needle as *u8, needle.len(), nb)
+            } else {
+                h == f*2/3 &*& [f/3](needle as *u8)[..?k] |-> ?b1 &*& 0 <= k &*& k <= needle.len() &*&
+                [f/3](needle as *u8 + k)[..needle.len() - k] |-> ?b2 &*& nb == append(b1, b2)
+            }
+        };
+    @*/
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         open slice_share::<u8>()(k, _t, needle);
         let qp = open_u8_slice_share(k, _t, needle as *u8, needle.len(), q);
-        let r = call();
-        close_u8_slice_share(k, needle as *u8, needle.len());
-        close TwoWaySearcher_own(_t, r);
+        assert [qp]bytes(needle as *u8, needle.len(), ?nb0);
+        let outcome = call();
+        match outcome {
+            returning(r) => {
+                close_u8_slice_share(k, needle as *u8, needle.len());
+                close TwoWaySearcher_own(_t, r);
+            }
+            unwinding => {
+                needle_back(needle as *u8, needle.len(), qp, nb0);
+                close_u8_slice_share(k, needle as *u8, needle.len());
+            }
+        }
     }
     @*/
     {
@@ -4632,13 +4717,15 @@ impl TwoWaySearcher {
 
         //@ let n = needle.len();
         /*@
-        // Two overlapping read-only views for the `==` below, [f/2] each. The first indexing takes the one that is closed as
-        // elems_or_empty and cuts it at crit_pos. The second takes the other one and cuts it at period and period + crit_pos.
+        // Two overlapping read-only views for the `==` below. The first indexing takes the one that is closed as elems_or_empty, [f/3],
+        // and cuts it at crit_pos. The second takes the other one, [f*2/3], and cuts it at period and period + crit_pos. The shares
+        // differ so that the contract can tell, from what comes back, which of the two panicked.
         if 0 < n {
             open [f]bytes(needle as *u8, n, nb);
-            close [f/2]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
+            close [f/3]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
         } else {
-            bytes_to_elems(needle as *u8, n);
+            open [f]bytes(needle as *u8, n, nb);
+            close [f]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
         }
         @*/
         // A particularly readable explanation of what's going on here can be found
@@ -4656,8 +4743,8 @@ impl TwoWaySearcher {
                 array_join_n(needle as *u8 + period, crit_pos, n - period - crit_pos);
                 array_join_n(needle as *u8, period, n - period);
                 array_join_n(needle as *u8, crit_pos, n - crit_pos);
-                close [f/2]bytes(needle as *u8, n, nb);
-                close [f/2]bytes(needle as *u8, n, nb);
+                close [f/3]bytes(needle as *u8, n, nb);
+                close [f*2/3]bytes(needle as *u8, n, nb);
             }
             @*/
             /*@
@@ -4689,6 +4776,7 @@ impl TwoWaySearcher {
                 );
 
             //@ open [f]bytes(needle as *u8, n, nb);
+            //@ close [f/3]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
             TwoWaySearcher {
                 crit_pos,
                 crit_pos_back,
@@ -4702,10 +4790,11 @@ impl TwoWaySearcher {
             }
             /*@
             {
-                open [f]bytes(needle as *u8, period, take(period, nb));
+                open [f/3]bytes(needle as *u8, period, take(period, nb));
                 array_join_n(needle as *u8, period, n - period);
                 append_take_drop_n(nb, period);
-                close [f]bytes(needle as *u8, n, nb);
+                close [f/3]bytes(needle as *u8, n, nb);
+                close [f*2/3]bytes(needle as *u8, n, nb);
             }
             @*/
         } else {
@@ -4714,8 +4803,8 @@ impl TwoWaySearcher {
                 array_join_n(needle as *u8 + period, crit_pos, n - period - crit_pos);
                 array_join_n(needle as *u8, period, n - period);
                 array_join_n(needle as *u8, crit_pos, n - crit_pos);
-                close [f/2]bytes(needle as *u8, n, nb);
-                close [f/2]bytes(needle as *u8, n, nb);
+                close [f/3]bytes(needle as *u8, n, nb);
+                close [f*2/3]bytes(needle as *u8, n, nb);
             }
             @*/
             // long period case -- we have an approximation to the actual period,
@@ -4725,6 +4814,8 @@ impl TwoWaySearcher {
             // The critical factorization is efficient to use for both forward and
             // reverse search.
 
+            //@ open [f/3]bytes(needle as *u8, n, nb);
+            //@ close [f/3]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
             TwoWaySearcher {
                 crit_pos,
                 crit_pos_back: crit_pos,
@@ -4736,6 +4827,12 @@ impl TwoWaySearcher {
                 memory: usize::MAX, // Dummy value to signify that the period is long
                 memory_back: usize::MAX,
             }
+            /*@
+            {
+                open [f/3]std::slice::elems_or_empty::<u8>(needle as *u8, n, nb);
+                close [f/3]bytes(needle as *u8, n, nb);
+            }
+            @*/
         }
     }
 
@@ -4745,12 +4842,16 @@ impl TwoWaySearcher {
     // The spec only frames the bytes; byteset contents are not used by C.
     //@ req [?f]bytes(bytes as *u8, bytes.len(), ?all);
     //@ ens [f]bytes(bytes as *u8, bytes.len(), all);
+    // Also assumed, with the body: if the body panicked, the bytes would be back too. (It does not panic, but this does not say so.)
+    //@ on_unwind_ens if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         open slice_share::<u8>()(k, _t, bytes);
         let qp = open_u8_slice_share(k, _t, bytes as *u8, bytes.len(), q);
-        let r = call();
+        assert [qp]bytes(bytes as *u8, bytes.len(), ?all0);
+        let outcome = call();
+        match outcome { returning(r) => {} unwinding => { close [qp]bytes(bytes as *u8, bytes.len(), all0); } }
         close_u8_slice_share(k, bytes as *u8, bytes.len());
     }
     @*/
@@ -4764,6 +4865,7 @@ impl TwoWaySearcher {
     // Nothing is said about the result: C does not use the byteset's contents.
     //@ req [?f](*self).byteset |-> ?bs;
     //@ ens [f](*self).byteset |-> bs;
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
@@ -4772,11 +4874,16 @@ impl TwoWaySearcher {
         let fq = open_frac_borrow(k, mk_points_to(self, tw), q);
         open [fq]mk_points_to::<TwoWaySearcher>(self, tw)();
         open_points_to(self);
-        let r = call();
-        close_points_to(self, fq);
-        close [fq]mk_points_to::<TwoWaySearcher>(self, tw)();
-        close_frac_borrow(fq, mk_points_to(self, tw));
-        close bool_own(_t, r);
+        let outcome = call();
+        match outcome {
+            unwinding => {}
+            returning(r) => {
+                close_points_to(self, fq);
+                close [fq]mk_points_to::<TwoWaySearcher>(self, tw)();
+                close_frac_borrow(fq, mk_points_to(self, tw));
+                close bool_own(_t, r);
+            }
+        }
     }
     @*/
     {
@@ -4823,6 +4930,7 @@ impl TwoWaySearcher {
             tw_reject(a, b) => a == p0 &*& b == p1 &*& if b == haystack.len() { true } else { [_](<S>.tw_early)(true) }
         };
     @*/
+    //@ on_unwind_ens false;
     {
         //@ let h = haystack.len();
         //@ let n = needle.len();
@@ -5072,6 +5180,7 @@ impl TwoWaySearcher {
             tw_reject(a, b) => a == e1 &*& b == e0 &*& if a == 0 { true } else { [_](<S>.tw_early)(true) }
         };
     @*/
+    //@ on_unwind_ens false;
     {
         //@ let h = haystack.len();
         //@ let n = needle.len();
@@ -5286,14 +5395,20 @@ impl TwoWaySearcher {
         (arr.len() <= 0 || is_period(drop(result.0, bs), result.1) &&
             all_in((loses_to)(order_greater, bs, result.0), result.0 - 1, take(result.0, bs)));
     @*/
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         open slice_share::<u8>()(k, _t, arr);
         let qp = open_u8_slice_share(k, _t, arr as *u8, arr.len(), q);
-        let r = call();
-        close_u8_slice_share(k, arr as *u8, arr.len());
-        close_tuple_2_usize_own(_t, r);
+        let outcome = call();
+        match outcome {
+            unwinding => {}
+            returning(r) => {
+                close_u8_slice_share(k, arr as *u8, arr.len());
+                close_tuple_2_usize_own(_t, r);
+            }
+        }
     }
     @*/
     {
@@ -5375,12 +5490,18 @@ impl TwoWaySearcher {
         (arr.len() <= 0 || known_period < 1 || arr.len() < known_period || !is_period(bs, known_period) ||
          result < known_period);
     @*/
+    // Only the `debug_assert!` can panic, and only if known_period is 0, or is in range and not a period of the slice.
+    // `TwoWaySearcher::new` never calls it like that.
+    /*@
+    on_unwind_ens [f]bytes(arr as *u8, arr.len(), bs) &*&
+        known_period < 1 || 0 < arr.len() && known_period <= arr.len() && !is_period(bs, known_period);
+    @*/
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
         open slice_share::<u8>()(k, _t, arr);
         let qp = open_u8_slice_share(k, _t, arr as *u8, arr.len(), q);
-        let r = call();
+        let outcome = call();
         close_u8_slice_share(k, arr as *u8, arr.len());
     }
     @*/
@@ -5430,6 +5551,13 @@ impl TwoWaySearcher {
                 break;
             }
         }
+        //@ close [f]bytes(arr as *u8, n, bs);
+        /*@
+        if 0 < n && 1 <= known_period && known_period <= n && is_period(bs, known_period) {
+            period_reverse(bs, known_period);
+            period_least(reverse(bs), order_greater, left, right, offset, period, known_period);
+        }
+        @*/
         debug_assert!(period <= known_period);
         /*@
         if 0 < n && 1 <= known_period && known_period <= n && is_period(bs, known_period) {
@@ -5437,7 +5565,6 @@ impl TwoWaySearcher {
             short_lemma(reverse(bs), order_greater, left, known_period);
         }
         @*/
-        //@ close [f]bytes(arr as *u8, n, bs);
         left
     }
 }
@@ -5458,12 +5585,15 @@ trait TwoWayStrategy {
     unsafe fn use_early_reject() -> bool;
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& [_](<Self>.tw_early)(result);
+    //@ on_unwind_ens false;
     unsafe fn rejecting(a: usize, b: usize) -> Self::Output;
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& < <Self as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*& [_](< <Self as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, str::pattern::tw_reject(a, b));
+    //@ on_unwind_ens false;
     unsafe fn matching(a: usize, b: usize) -> Self::Output;
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& < <Self as str::pattern::TwoWayStrategy>::Output>.own(currentThread, result) &*& [_](< <Self as str::pattern::TwoWayStrategy>::Output>.tw_view)(result, str::pattern::tw_match(a, b));
+    //@ on_unwind_ens false;
 }
 
 /// Skip to match intervals as quickly as possible
@@ -5487,6 +5617,7 @@ impl TwoWayStrategy for MatchOnly {
     unsafe fn use_early_reject() -> bool
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& [_](<MatchOnly>.tw_early)(result);
+    //@ on_unwind_ens false;
     {
         //@ close mo_early(false);
         //@ leak mo_early(false);
@@ -5496,6 +5627,7 @@ impl TwoWayStrategy for MatchOnly {
     unsafe fn rejecting(_a: usize, _b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_reject(_a, _b));
+    //@ on_unwind_ens false;
     {
         //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::None);
         //@ close opt_view(std::option::Option::None, tw_reject(_a, _b));
@@ -5506,6 +5638,7 @@ impl TwoWayStrategy for MatchOnly {
     unsafe fn matching(a: usize, b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_match(a, b));
+    //@ on_unwind_ens false;
     {
         //@ close_tuple_2_usize_own(currentThread, std_tuple_2_::<usize, usize> { 0: a, 1: b });
         //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::Some(std_tuple_2_::<usize, usize> { 0: a, 1: b }));
@@ -5530,6 +5663,7 @@ impl TwoWayStrategy for RejectAndMatch {
     unsafe fn use_early_reject() -> bool
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& [_](<RejectAndMatch>.tw_early)(result);
+    //@ on_unwind_ens false;
     {
         //@ close ram_early(true);
         //@ leak ram_early(true);
@@ -5539,6 +5673,7 @@ impl TwoWayStrategy for RejectAndMatch {
     unsafe fn rejecting(a: usize, b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_reject(a, b));
+    //@ on_unwind_ens false;
     {
         //@ close SearchStep_own(currentThread, SearchStep::Reject(a, b));
         //@ close step_view(SearchStep::Reject(a, b), tw_reject(a, b));
@@ -5549,6 +5684,7 @@ impl TwoWayStrategy for RejectAndMatch {
     unsafe fn matching(a: usize, b: usize) -> Self::Output
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_match(a, b));
+    //@ on_unwind_ens false;
     {
         //@ close SearchStep_own(currentThread, SearchStep::Match(a, b));
         //@ close step_view(SearchStep::Match(a, b), tw_match(a, b));

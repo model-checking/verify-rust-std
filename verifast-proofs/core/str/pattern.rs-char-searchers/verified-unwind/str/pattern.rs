@@ -1204,8 +1204,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
-    // No `on_unwind_ens`, so panics are NOT covered here: the spec of `self.utf8_encoded[0..self.utf8_size()]` does not say
-    // that it returns when the range is in bounds (README.md, "Panics").
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);
@@ -1412,8 +1411,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
             Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
         };
     @*/
-    // No `on_unwind_ens`, so panics are NOT covered here: the spec of `self.utf8_encoded[0..self.utf8_size()]` does not say
-    // that it returns when the range is in bounds (README.md, "Panics").
+    //@ on_unwind_ens false;
     {
         //@ open <CharSearcher<'a>>.own(t, s0);
         //@ assert [_]str_bytes('a, s0.haystack, ?hb);

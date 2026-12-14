@@ -1108,7 +1108,7 @@ index a1e9a160..087c20b0 100644
  lem close_points_to_slice_at_lft<T>(p: *[T]);
      req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d6..421a6b8f 100644
+index a5d925d6..23ddb3f3 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -26,6 +26,13 @@ mod hint {
@@ -2586,7 +2586,7 @@ index a5d925d6..421a6b8f 100644
 +                [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
 +            };
 +        @*/
-+        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
++        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs) &*& !(index.end <= self.len());
 +
 +    }
 +
@@ -2628,7 +2628,7 @@ index a5d925d6..421a6b8f 100644
 +                [f](result as *T)[..result.len()] |-> drop(index.start, vs)
 +            };
 +        @*/
-+        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
++        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs) &*& !(index.start <= self.len());
 +
 +    }
 +
@@ -2647,7 +2647,7 @@ index a5d925d6..421a6b8f 100644
 +                [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
 +            };
 +        @*/
-+        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
++        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs) &*& !(index.start <= index.end && index.end <= self.len());
 +
 +    }
 +
@@ -2674,7 +2674,7 @@ index a5d925d6..421a6b8f 100644
 +            [f](result as *u8)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
 +            [f](self as *u8 + index.end)[..4 - index.end] |-> drop(index.end, vs);
 +        @*/
-+        //@ on_unwind_ens [f](self as *u8)[..4] |-> vs;
++        //@ on_unwind_ens [f](self as *u8)[..4] |-> vs &*& !(index.start <= index.end && index.end <= 4);
 +
 +    }
 +
@@ -2956,7 +2956,7 @@ index a5d925d6..421a6b8f 100644
 +            [f](self as *u8)[..index.start] |-> take(index.start, bs) &*&
 +            [f](result as *u8)[..result.len()] |-> drop(index.start, bs);
 +        @*/
-+        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs;
++        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs &*& !is_char_boundary(bs, index.start);
 +
 +    }
 +
@@ -2969,7 +2969,7 @@ index a5d925d6..421a6b8f 100644
 +            [f](result as *u8)[..result.len()] |-> take(index.end, bs) &*&
 +            [f](self as *u8 + index.end)[..self.len() - index.end] |-> drop(index.end, bs);
 +        @*/
-+        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs;
++        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs &*& !is_char_boundary(bs, index.end);
 +
 +    }
 +
