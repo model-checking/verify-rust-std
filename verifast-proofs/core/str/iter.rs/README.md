@@ -33,6 +33,14 @@ another thread. Ending the shared use needs every part back, on the thread that 
   on the VeriFast used (see "The changed VeriFast"), which gives `UnsafeCell<T>` and `ManuallyDrop<T>` types of their own. An earlier version, with
   only the first, could be made to state it for a type that isn't `Sync`: two trait bounds that differ only by a `ManuallyDrop` made VeriFast treat
   the searcher's type as `u8`. This version refuses that route, and two rounds of attacks on it found no other. That is testing, not a proof.
+- **That any real pattern meets the contracts of the ten pattern functions.** These are `get_end`, `next`, `next_inclusive`, `next_back`,
+  `next_back_inclusive` and `remainder` of `SplitInternal`, and `next` and `next_back` of `MatchIndicesInternal` and `MatchesInternal`. Their contracts
+  need a searcher in a known state, and in VeriFast's library only `into_searcher` makes one. That asks for `is_honest_pattern(typeid(P)) == true`: the
+  pattern type keeps the promise in the documentation of `Pattern`. The library states this of no type, not even `char` or `&str`, and has no rule to
+  prove it. So today no caller can prove it without assuming it, and what we prove of the ten functions holds only for a pattern for which it is true.
+- **That a searcher is double-ended** (`is_double_ended`). The library states this of no type either. The eight of the ten that search (all but
+  `get_end` and `remainder`) need it when the other end has already moved: `next` and `next_inclusive` after a match was taken from the back,
+  `next_back` and `next_back_inclusive` after one was taken from the front. An iterator that is used from one end only doesn't need it.
 - What happens while unwinding after a panic, termination, and the absence of panics.
 - Functions without a contract, such as the public `next` of `Split`, which calls the verified one.
 
@@ -49,6 +57,10 @@ another thread. Ending the shared use needs every part back, on the thread that 
    for it. A second lemma, `close_closure_own`, says that a closure without captures owns nothing.
 4. **Patterns that contain a reference:** the contracts of the ten `SplitInternal`, `MatchIndicesInternal` and `MatchesInternal` functions don't ask that
    what the pattern refers to still exists. Rust's types guarantee that for ordinary callers.
+   Two more conditions about patterns are in contracts, so the caller has to supply them, and today can only assume them (see "What is not proved"):
+   - `is_honest_pattern`, for all ten functions, through `into_searcher`. `split_internal` and `matches_internal` in `str/mod.rs`, which show that the
+     invariants can be met, ask for it too.
+   - `is_double_ended`, for the eight that search, if both ends are used.
 5. **Subtraction in `advance_by` may wrap** (`-wrapping_arithmetic`). The proof doesn't show that `remainder` never goes below zero. It covers the case
    that it wraps, as in a build without overflow checks.
 6. **VeriFast and its refinement checker.** This VeriFast has soundness bugs that aren't fixed. On 2026-12-07 we knew of 68 in the version that this proof

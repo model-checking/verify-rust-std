@@ -138,6 +138,7 @@ mod iter {
     //@ req *it |-> ?i &*& idx < i.as_slice().len() &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), ?a);
     // The reborrow of `it` for the call hasn't ended yet, nor has that inside the call: the caller ends both (end_ref_mut_).
     //@ ens ref_mut_end_token(?p1, it) &*& ref_mut_end_token(?p2, p1) &*& *p2 |-> i &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), a) &*& result as *T == i.as_slice() as *T + idx;
+    //@ on_unwind_ens false;
     {
         // SAFETY: the caller must uphold the contract for
         // `Iterator::__iterator_get_unchecked`.
@@ -155,6 +156,7 @@ mod iter {
         unsafe fn try_get_unchecked(&mut self, index: usize) -> &'a T
         //@ req *self |-> ?i &*& index < i.as_slice().len() &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), ?a);
         //@ ens ref_mut_end_token(?p, self) &*& *p |-> i &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), a) &*& result as *T == i.as_slice() as *T + index;
+        //@ on_unwind_ens false;
         {
             // SAFETY: the caller must uphold the contract for
             // `Iterator::__iterator_get_unchecked`.
@@ -297,6 +299,7 @@ impl<'a, T: Copy> Iterator for iter::Copied<core::slice::Iter<'a, T>> {
     req *self |-> ?c &*& [?f](c.it.as_slice() as *T)[..c.it.as_slice().len()] |-> ?vs &*& idx < c.it.as_slice().len();
     @*/
     //@ ens *self |-> c &*& [f](c.it.as_slice() as *T)[..c.it.as_slice().len()] |-> vs &*& result == nth(idx, vs);
+    //@ on_unwind_ens false;
     {
         //@ open_points_to(self);
         // SAFETY: the caller must uphold the contract for

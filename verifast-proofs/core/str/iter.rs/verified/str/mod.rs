@@ -14,6 +14,7 @@ mod count { pub(super) fn count_chars(s: &str) -> usize { s.chars().count() } }
 pub(crate) fn chars<'a>(s: &'a str) -> iter::Chars<'a>
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]str_share('a, t, s);
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <str::iter::Chars<'a>>.own(t, result);
+//@ on_unwind_ens false;
 {
     // `iter` asks for the bytes (G338). They are shared for `'a`, whose token the contract holds.
     //@ str::iter::str_share_to_str_utf8('a, t, s, q);
@@ -97,4 +98,34 @@ zst_fn! {
     struct IsNotEmpty<'a, 'b> |s: &'a &'b str| -> bool { !s.is_empty() }
     struct BytesIsNotEmpty<'a, 'b> |s: &'a &'b [u8]| -> bool { !s.is_empty() }
     struct UnsafeBytesToStr<'a> |bytes: &'a [u8]| -> &'a str { unsafe { from_utf8_unchecked(bytes) } }
+}
+
+// Challenge 22, panics: what a program can do with a `Chars` after `advance_by` panicked. VeriFast has no contract of `catch_unwind`, so
+// the catch is modelled by two functions: the first calls `advance_by`, and its `on_unwind_ens` is what is left after the panic. The second
+// asks for exactly that, the same text, and uses the iterator again in every way. Nothing calls these functions; they aren't part of `core`.
+unsafe fn chars_panic__VeriFast_wrapper<'a>(chars: &mut iter::Chars<'a>, n: usize) -> Result<(), crate::num::NonZero<usize>>
+//@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& *chars |-> ?c0 &*& <str::iter::Chars<'a>>.own(t, c0);
+//@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *chars |-> ?c1 &*& <str::iter::Chars<'a>>.own(t, c1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result);
+//@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& ref_mut_end_token(?p, chars) &*& *p |-> c0 &*& <str::iter::Chars<'a>>.own(t, c0);
+{
+    let r = chars.advance_by(n);
+    //@ end_ref_mut_::<str::iter::Chars<'a>>();
+    r
+}
+
+unsafe fn chars_after_panic__VeriFast_wrapper<'a>(chars: &mut iter::Chars<'a>, n: usize) -> Option<char>
+//@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& ref_mut_end_token(?p, chars) &*& *p |-> ?c0 &*& <str::iter::Chars<'a>>.own(t, c0);
+//@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *chars |-> ?c1 &*& <str::iter::Chars<'a>>.own(t, c1) &*& <std::option::Option<char>>.own(t, result);
+//@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& ref_mut_end_token(?p1, chars) &*& *p1 |-> ?c1 &*& <str::iter::Chars<'a>>.own(t, c1);
+{
+    //@ end_ref_mut(p);
+    let first = chars.next();
+    //@ leak <std::option::Option<char>>.own(t, first);
+    let last = chars.next_back();
+    //@ leak <std::option::Option<char>>.own(t, last);
+    let r = chars.advance_by(n);
+    //@ end_ref_mut_::<str::iter::Chars<'a>>();
+    //@ leak <std::result::Result<(), std::num::NonZero<usize>>>.own(t, r);
+    let c = chars.next();
+    c
 }
