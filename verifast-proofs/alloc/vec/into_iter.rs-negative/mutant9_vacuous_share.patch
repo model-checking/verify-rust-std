@@ -1,0 +1,13 @@
+--- a/into_iter.rs
++++ b/into_iter.rs
+@@ -737,9 +737,7 @@
+         [_]frac_borrow(k, IntoIter_shared_alloc(alloc_id, v.buf.as_ptr() as *u8, v.cap, allocLayout))
+     };
+ 
+-pred<T, A> <IntoIter<T, A>>.share(k, t, l) =
+-    [_]IntoIter_share_::<T, A>(k, t, l, ?ptr, ?len) &*&
+-    [_]array_share::<T>(k, t, ptr, len);
++pred<T, A> <IntoIter<T, A>>.share(k, t, l) = false;
+ 
+ lem IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
+     req type_interp::<T>() &*& type_interp::<A>() &*&

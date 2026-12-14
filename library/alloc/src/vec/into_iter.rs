@@ -374,6 +374,19 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         F: FnMut(B, Self::Item) -> B,
     {
         if T::IS_ZST {
+            #[cfg_attr(
+                all(kani, not(no_global_oom_handling)),
+                safety::loop_invariant(super::verify_iter_spec::kani_into_iter_zst_inv(
+                    self.ptr,
+                    self.buf,
+                    self.cap,
+                    self.end,
+                    on_entry(self.ptr),
+                    on_entry(self.buf),
+                    on_entry(self.cap),
+                    on_entry(self.end),
+                ))
+            )]
             while self.ptr.as_ptr() != self.end.cast_mut() {
                 // SAFETY: we just checked that `self.ptr` is in bounds.
                 let tmp = unsafe { self.ptr.read() };
@@ -383,6 +396,19 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             }
         } else {
             // SAFETY: `self.end` can only be null if `T` is a ZST.
+            #[cfg_attr(
+                all(kani, not(no_global_oom_handling)),
+                safety::loop_invariant(super::verify_iter_spec::kani_into_iter_non_zst_inv(
+                    self.ptr,
+                    self.buf,
+                    self.cap,
+                    self.end,
+                    on_entry(self.ptr),
+                    on_entry(self.buf),
+                    on_entry(self.cap),
+                    on_entry(self.end),
+                ))
+            )]
             while self.ptr != non_null!(self.end, T) {
                 // SAFETY: we just checked that `self.ptr` is in bounds.
                 let tmp = unsafe { self.ptr.read() };
@@ -409,6 +435,19 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         R: core::ops::Try<Output = B>,
     {
         if T::IS_ZST {
+            #[cfg_attr(
+                all(kani, not(no_global_oom_handling)),
+                safety::loop_invariant(super::verify_iter_spec::kani_into_iter_zst_inv(
+                    self.ptr,
+                    self.buf,
+                    self.cap,
+                    self.end,
+                    on_entry(self.ptr),
+                    on_entry(self.buf),
+                    on_entry(self.cap),
+                    on_entry(self.end),
+                ))
+            )]
             while self.ptr.as_ptr() != self.end.cast_mut() {
                 // SAFETY: we just checked that `self.ptr` is in bounds.
                 let tmp = unsafe { self.ptr.read() };
@@ -418,6 +457,19 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             }
         } else {
             // SAFETY: `self.end` can only be null if `T` is a ZST.
+            #[cfg_attr(
+                all(kani, not(no_global_oom_handling)),
+                safety::loop_invariant(super::verify_iter_spec::kani_into_iter_non_zst_inv(
+                    self.ptr,
+                    self.buf,
+                    self.cap,
+                    self.end,
+                    on_entry(self.ptr),
+                    on_entry(self.buf),
+                    on_entry(self.cap),
+                    on_entry(self.end),
+                ))
+            )]
             while self.ptr != non_null!(self.end, T) {
                 // SAFETY: we just checked that `self.ptr` is in bounds.
                 let tmp = unsafe { self.ptr.read() };

@@ -1,0 +1,25 @@
+--- a/into_iter.rs
++++ b/into_iter.rs
+@@ -202,21 +202,7 @@
+     foreach(elems, own::<T>(t)) &*&
+     array_at_lft_(alloc_id.lft, buf.as_ptr() + end_idx, cap - end_idx, _);
+ 
+-pred<T, A> <IntoIter<T, A>>.own(t, it) =
+-    Allocator(t, it.alloc, ?alloc_id) &*&
+-    it.buf.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
+-    pointer_within_limits(it.buf.as_ptr()) == true &*&
+-    0 <= (it.end as usize) &*& (it.end as usize) <= usize::MAX &*&
+-    (it.end as pointer) == pointer_ctor((it.ptr.as_ptr() as pointer).provenance, it.end as usize, pointer_metadata_none) &*&
+-    if std::mem::size_of::<T>() == 0 {
+-        it.ptr == it.buf &*&
+-        std::num::wrapping_sub_usize(it.end as usize, it.ptr.as_ptr() as usize) <= it.cap &*&
+-        (it.cap == 0 || it.cap == usize::MAX) &*&
+-        array_at_lft(alloc_id.lft, it.ptr.as_ptr(), std::num::wrapping_sub_usize(it.end as usize, it.ptr.as_ptr() as usize), ?elems) &*&
+-        foreach(elems, own::<T>(t))
+-    } else {
+-        IntoIter_non_zst_buf::<T, A>(t, it.buf, it.cap, alloc_id, it.ptr, it.end, ?adv, ?end_idx, ?elems)
+-    };
++pred<T, A> <IntoIter<T, A>>.own(t, it) = false;
+ 
+ pred IntoIter_own_len<T, A>(t: thread_id_t, it: IntoIter<T, A>, len: usize) =
+     Allocator(t, it.alloc, ?alloc_id) &*&

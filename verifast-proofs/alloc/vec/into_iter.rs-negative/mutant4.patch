@@ -1,0 +1,12 @@
+--- verified/into_iter.rs
++++ mutant4_get_unchecked_oob/into_iter.rs
+@@ -2774,7 +2774,8 @@
+         // Also note the implementation of `Self: TrustedRandomAccess` requires
+         // that `T: Copy` so reading elements from the buffer doesn't invalidate
+         // them for `Drop`.
+-        let p = unsafe { non_null_add_any__VeriFast_wrapper(self.ptr, i) };
++        // MUTANT 4: adding `i + 1` reads 1 element past the end when `i == len - 1`.
++        let p = unsafe { non_null_add_any__VeriFast_wrapper(self.ptr, i + 1) };
+         let val = unsafe { non_null_read_copy__VeriFast_wrapper(p) };
+         /*@ {
+         open LiveAddRange::<T>(self0.ptr.as_ptr(), i, alloc_id.lft, q_alloc/2, 1, ?head_any);

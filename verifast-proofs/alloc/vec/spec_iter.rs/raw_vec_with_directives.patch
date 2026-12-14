@@ -1,0 +1,43 @@
+--- raw_vec/mod.rs/with-directives/raw_vec.rs
++++ with-directives/raw_vec.rs
+@@ -678,19 +678,6 @@
+         // Therefore, we move all the resizing and error-handling logic from grow_amortized and
+         // handle_reserve behind a call, while making sure that this function is likely to be
+         // inlined as just a comparison and a call if the comparison fails.
+-        #[cold]
+-        unsafe fn do_reserve_and_handle<A: Allocator>(
+-            slf: &mut RawVecInner<A>,
+-            len: usize,
+-            additional: usize,
+-            elem_layout: Layout,
+-        ) {
+-            // SAFETY: Precondition passed to caller
+-            if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout) } {
+-                handle_error(err);
+-            }
+-        }
+-
+         if self.needs_to_grow(len, additional, elem_layout) {
+             // SAFETY: `needs_to_grow` ensures that `len + additional` is greater than
+             // the current capacity, with the other preconditions upheld by our caller.
+@@ -917,6 +904,20 @@
+     }
+ }
+ 
++#[cfg(not(no_global_oom_handling))]
++#[cold]
++unsafe fn do_reserve_and_handle<A: Allocator>(
++    slf: &mut RawVecInner<A>,
++    len: usize,
++    additional: usize,
++    elem_layout: Layout,
++) {
++    // SAFETY: Precondition passed to caller
++    if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout) } {
++        handle_error(err);
++    }
++}
++
+ // Central function for reserve error handling.
+ #[cfg(not(no_global_oom_handling))]
+ #[cold]
