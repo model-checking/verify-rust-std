@@ -15,8 +15,8 @@ bash build-verifast.sh ~/vf-ch7 && PATH=~/vf-ch7/bin:$PATH VFTARGET=aarch64-unkn
 
 `VFTARGET` makes sure that the 128-bit `from_ptr` methods are compiled. `.github/workflows/verifast-challenge-7.yml`
 runs the same two scripts. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
-Expected: 0 errors, 686 statements verified, no refinement errors. `verify.sh` checks the code with debug assertions
-on. With `-C debug-assertions=off` added, both tools pass as well (686 statements); CI does not run that.
+Expected: 0 errors, 686 statements verified (722 with the client, see "Panics"), no refinement errors. `verify.sh` checks
+everything twice, with debug assertions on and off, and gets the same numbers.
 
 ## What is proved
 
@@ -42,6 +42,49 @@ on. With `-C debug-assertions=off` added, both tools pass as well (686 statement
   most of them generated; counted on an earlier VeriFast version). 686 statements, 0 errors. Refinement checker
   clean. `verify.sh` fails unless exactly 686 statements are verified, because a function that loses its contract is
   skipped without a message.
+
+## Panics
+
+Paths after a panic are checked, for all 29 functions, with `-C panic=unwind`. Stack overflow, running out of memory and
+aborts do not count as panics here.
+
+| Function | Panics | State after the panic |
+|---|---|---|
+| the 14 `from_ptr` methods | never | |
+| `atomic_swap`, `atomic_add`, `atomic_sub`, `atomic_and`, `atomic_nand`, `atomic_or`, `atomic_xor`, `atomic_max`, `atomic_min`, `atomic_umax`, `atomic_umin` | never, for any ordering | |
+| `atomic_store` | if and only if `order` is `Acquire` or `AcqRel` | nothing was written; the caller has all its permissions again |
+| `atomic_load` | if and only if `order` is `Release` or `AcqRel` | the same |
+| `atomic_compare_exchange`, `atomic_compare_exchange_weak` | if and only if `failure` is `Release` or `AcqRel`, whatever `success` is | the same |
+
+- **How the contracts say it.** "Never" is `on_unwind_ens false`. For the other four, `ens` says that the ordering is not one
+  of those in the table, and `on_unwind_ens` says that it is one of them. "If and only if" is meant for calls that end:
+  termination is not proved.
+- **Nothing has changed.** The contracts are about a slot `[f]atomic_points_to(dst, 1, inv)`, which does not name the
+  current value, because other threads may change it. The caller gets the same slot back, with the same `f` and `inv`. The contracts
+  of `atomic_store` and the two `atomic_compare_exchange` ask for `inv(val)` (or `inv(new)`) only if the ordering does not
+  make them panic, so they cannot write that value when they do. This is the one precondition that changed, and it
+  became weaker. `client/after_panic.rs` takes "the value is `v0`" as `inv`, with the whole slot, and shows for each of the four
+  functions that the value is still `v0` after the panic, whatever new value was passed.
+- **Using the memory again.** The last function of the client starts from that state, reads `v0` atomically, and then
+  writes the memory as ordinary memory. The client models the panic; it does not catch it, because VeriFast has no contract for
+  `catch_unwind`.
+- **Not covered.** The safe methods that call these helpers (such as `AtomicBool::store`, and `compare_exchange`) have no
+  contract here, as before. So this proof does not say when they panic.
+- **The refinement checker does not compare what happens while unwinding.** So `verify.sh` also compares the program text of
+  `verified/` and `original/`, with macros expanded and comments removed. They are identical except in `from_ptr`, where
+  `&*ptr.cast()` is written `let r = &*ptr.cast(); r`, to make room for proof steps. That changes nothing after a panic:
+  nothing there can panic, and a reference has no destructor.
+- **Library functions taken not to panic** (trusted, in VeriFast's `bin/rust`; lines are those of `library/core/src`): the
+  atomic intrinsics A1-A5, each marked `#[rustc_nounwind]` (`intrinsics/mod.rs:153-492`), and `fmt::Arguments::from_str`,
+  which makes the panic message (`fmt/mod.rs:815`: two conversions, no call that can panic). `panic_fmt` itself is taken to
+  unwind always, and to give the thread token back.
+- **Tests of the contracts**, with debug assertions on and off. `assert false` after a call is refused for each of the 15
+  helpers and for `from_ptr` of `AtomicBool`, `AtomicPtr<T>` and `AtomicU64`; `false` on the path after the panic is refused
+  for each of the four that can panic. Ten planted faults were refused, each for the expected reason: the claims that
+  `atomic_store` never panics, or only for `AcqRel`; a clause that loses the thread token, one that loses the slot, and one
+  that gives the slot back twice; a store that writes before it panics; a load that returns for `Release`; a swap that panics
+  for `SeqCst`; the claim that `success` makes `atomic_compare_exchange` panic; and a `Release` store of a value that may break the
+  invariant.
 
 ## Trust list
 
@@ -69,7 +112,8 @@ on. With `-C debug-assertions=off` added, both tools pass as well (686 statement
   - T7c: the storage's ownership predicate holds for any value (every `Storage` wraps an integer or raw pointer).
   - T7d: for `p: *T`, the slot of `p as *Atomic<T>` is `p`.
 - **B:** VeriFast's own `atomic_points_to` model (unchanged).
-- **C1/C2:** `-ignore_unwind_paths` (as in the LinkedList and RawVec proofs) and `-skip_specless_fns`.
+- **C2:** `-skip_specless_fns`. (C1 was `-ignore_unwind_paths`, which is no longer used.) The run with the client also has
+  `-allow_dead_code`, because four of the client's functions never return.
 - **P1:** the four `#[rustc_diagnostic_item = ...]` attributes become `#[doc = "PREP: ..."]` in both copies,
   because they clash with `core`'s items when the file is compiled as its own crate. `verify.sh` checks that
   nothing else differs from `library/`.
@@ -96,7 +140,8 @@ way. It has not been reviewed by VeriFast's maintainers; we offered the changes 
 - **Where it comes from.** The patched `src` and `bin` are those of commit
   `204888d5463c80879101abc26e5f24655cd991f9` of https://github.com/tonygair/verifast (branch
   `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from there. The proof
-  was written on the earlier commit `9054500d` there, and passes unchanged on this one.
+  was written on the earlier commit `9054500d` there, and passes unchanged on this one; the
+  panic clauses were written on this one.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the

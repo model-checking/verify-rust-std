@@ -1,4 +1,4 @@
-// verifast_options{skip_specless_fns ignore_unwind_paths}
+// verifast_options{skip_specless_fns}
 
 // Crate root for verifying library/core/src/sync/atomic.rs (Challenge 7) with VeriFast.
 // sync/atomic.rs is verify-rust-std main f94155ef, blob d388c9d6, byte-for-byte. The `crate::`

@@ -4585,14 +4585,34 @@ const fn strongest_failure_ordering(order: Ordering) -> Ordering {
     }
 }
 
+/*@
+
+// The orderings for which the four functions below panic. Their contracts say that they return only for the other orderings, and
+// panic only for these. After a panic the caller has the same slot again, with the same invariant. A value that breaks the
+// invariant may be passed if the ordering is one of these, so the proof also shows that it is not written then.
+fix atomic_store_panics(order: Ordering) -> bool {
+    match order { Ordering::Relaxed => false, Ordering::Release => false, Ordering::Acquire => true, Ordering::AcqRel => true, Ordering::SeqCst => false }
+}
+
+fix atomic_load_panics(order: Ordering) -> bool {
+    match order { Ordering::Relaxed => false, Ordering::Release => true, Ordering::Acquire => false, Ordering::AcqRel => true, Ordering::SeqCst => false }
+}
+
+fix atomic_failure_panics(failure: Ordering) -> bool {
+    match failure { Ordering::Relaxed => false, Ordering::Release => true, Ordering::Acquire => false, Ordering::AcqRel => true, Ordering::SeqCst => false }
+}
+
+@*/
+
 #[inline]
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering)
 /*@
-req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
+req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& atomic_store_panics(order) || inv_(val);
 @*/
-//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_);
+//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_store_panics(order);
+//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_store_panics(order) == true;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_store`.
     unsafe {
@@ -4613,7 +4633,8 @@ const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order:
 /*@
 req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_);
 @*/
-//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
+//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
+//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_load_panics(order) == true;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_load`.
     unsafe {
@@ -4634,6 +4655,7 @@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_);
 const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_swap`.
     unsafe {
@@ -4655,6 +4677,7 @@ const unsafe fn atomic_swap<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_add`.
     unsafe {
@@ -4676,6 +4699,7 @@ const unsafe fn atomic_add<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 const unsafe fn atomic_sub<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_sub`.
     unsafe {
@@ -4703,11 +4727,12 @@ pub const unsafe fn atomic_compare_exchange<T: Copy>(
     success: Ordering,
     failure: Ordering,
 ) -> Result<T, T>
-//@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& inv_(new) == true;
+//@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& atomic_failure_panics(failure) || inv_(new);
 /*@
-ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*&
+ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_failure_panics(failure) &*&
     match result { Result::Ok(v) => inv_(v) == true, Result::Err(v) => inv_(v) == true };
 @*/
+//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_failure_panics(failure) == true;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_compare_exchange`.
     let (val, ok) = unsafe {
@@ -4775,11 +4800,12 @@ const unsafe fn atomic_compare_exchange_weak<T: Copy>(
     success: Ordering,
     failure: Ordering,
 ) -> Result<T, T>
-//@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& inv_(new) == true;
+//@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& atomic_failure_panics(failure) || inv_(new);
 /*@
-ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*&
+ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_failure_panics(failure) &*&
     match result { Result::Ok(v) => inv_(v) == true, Result::Err(v) => inv_(v) == true };
 @*/
+//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_failure_panics(failure) == true;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_compare_exchange_weak`.
     let (val, ok) = unsafe {
@@ -4843,6 +4869,7 @@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*&
 const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_and`
     unsafe {
@@ -4863,6 +4890,7 @@ const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_nand`
     unsafe {
@@ -4883,6 +4911,7 @@ const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderi
 const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_or`
     unsafe {
@@ -4903,6 +4932,7 @@ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering
 const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_xor`
     unsafe {
@@ -4924,6 +4954,7 @@ const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderin
 const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_max`
     unsafe {
@@ -4945,6 +4976,7 @@ const unsafe fn atomic_max<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_min`
     unsafe {
@@ -4966,6 +4998,7 @@ const unsafe fn atomic_min<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_umax`
     unsafe {
@@ -4987,6 +5020,7 @@ const unsafe fn atomic_umax<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 const unsafe fn atomic_umin<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
 //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
 //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+//@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_umin`
     unsafe {

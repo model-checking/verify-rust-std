@@ -44,5 +44,6 @@ jobs:
       - name: Build the patched VeriFast
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
+      # With debug assertions on and off, paths after a panic included; also the client and the comparison of the program text.
       - name: Check the proof
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
