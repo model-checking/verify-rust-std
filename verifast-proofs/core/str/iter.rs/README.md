@@ -171,41 +171,29 @@ bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-un
 `.github/workflows/verifast-challenge-22.yml` runs the same two scripts. `verify.sh` needs the Rust toolchain that this VeriFast uses,
 `nightly-2026-09-25`, which `build-verifast.sh` installs. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
-**`verify.sh` is not updated for the panic checks yet, and it refuses this version**: it still passes `-ignore_unwind_paths`, with which VeriFast
-doesn't accept the new `safety_proof`s. Until it is, the CI workflow fails too. These are the commands that we ran instead, in this folder, with
-VeriFast `c81e9c06`, on an Apple Silicon Mac, with `D` as `on` and as `off`. All of them pass:
-
-```
-A="--edition 2024 -C target-feature=-neon -C panic=unwind -C debug-assertions=$D --extern safety=<the compiled safety-stub>"
-O="-skip_specless_fns -allow_assume -allow_dead_code -track_ref_mut"
-verifast -rustc_args "$A" $O -disable_overflow_check verified/lib.rs
-verifast -rustc_args "$A" $O -ignore_unwind_paths -wrapping_arithmetic -focus verified/str/iter.rs:919 verified/lib.rs
-refinement-checker --rustc-args "$A" original/lib.rs verified/lib.rs
-```
-
-1. The first verifies all 16 functions with the paths after a panic: 1728 statements.
-2. The second verifies `advance_by` (line 919) with subtraction that wraps: 196 statements.
-3. The first again without `-disable_overflow_check`, on a copy in which `advance_by` has no contract and the two clients are removed: 1524
-   statements. So nothing overflows in the other functions.
-4. The same on a copy of that with the hypothesis about the searcher (see "Panics"): 1514 statements.
-
-The only dead code that VeriFast reports in the third run (checked with `D` as `on`) is rustc's cleanup code in `split_internal` and `matches_internal`, for a panic of `str::len`
-or the like that can't happen.
-
-The refinement checker ignores unwinding. So we also compared the text of the code, without comments and ghost code, with `original/`. The code of
-`iter.rs` is the same as before the panic checks. `verified-differences.txt` has every difference from the library; "How the verified version differs"
-lists them in words. The calls that can panic are the same, in the same order, and no difference changes what is dropped.
-
-Before the panic checks, `verify.sh` stopped with an error unless all of this held, with debug assertions on and off:
+`verify.sh` stops with an error unless all of this holds:
 - `original/str/iter.rs` is the library's file.
-- VeriFast reports 0 errors (1552 statements verified), and that it verified each of the 16 functions.
-- The refinement checker finds no errors.
+- The code of `verified/`, without comments and ghost code, is that of `original/` with the differences in `verified-differences.txt`, and no others. The
+  refinement checker ignores unwinding, so this is checked on the text. "How the verified version differs" has the differences in words. The calls
+  that can panic are the same, in the same order, and no difference changes what is dropped.
+- The verified copy of `next_code_point` has the library's body, and so do the three assumed functions.
+- What the contracts say about a panic is what `panic-contracts.txt` says.
 - Only the three functions of `validations.rs` are assumed.
+
+And, with debug assertions on and off:
+1. VeriFast verifies all 16 functions, with the paths after a panic: 0 errors, 1728 statements. As a control, it refuses a copy that says without a
+   proof that `next_match` can't panic, so it does check these paths.
+2. The same without `-disable_overflow_check`, on a copy in which `advance_by` has no contract and the two clients are removed: 1524 statements. So nothing
+   overflows in the other functions. The only dead code is rustc's cleanup code in `split_internal` and `matches_internal`, for panics that can't happen.
+3. The same on a copy of that with the hypothesis about the searcher (see "Panics"): 1514 statements.
+4. `advance_by`, with subtraction that wraps and without the paths after a panic: 196 statements.
+5. The refinement checker finds no errors.
 
 The proof is for aarch64 with `-C target-feature=-neon`. We ran `verify.sh` on an Apple Silicon Mac, natively and with
 `VFTARGET=aarch64-unknown-linux-gnu`. The options for VeriFast:
 - `-skip_specless_fns`: functions without a contract aren't verified.
-- `-ignore_unwind_paths`: paths after a panic aren't checked. Now only in the second run above.
+- `-ignore_unwind_paths`: paths after a panic aren't checked. Only in run 4.
+- `-allow_dead_code`: code that is never reached is accepted. Run 2 checks that there is no other than named there.
 - `-allow_assume`: allows the three assumed functions.
 - `-wrapping_arithmetic`: see assumption 5.
 - `-track_ref_mut`: a stricter check of mutable references, see assumption 6.

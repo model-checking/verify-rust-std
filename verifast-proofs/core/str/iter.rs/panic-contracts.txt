@@ -1,0 +1,240 @@
+=== lib.rs
+pub(crate) unsafe fn try_get_unchecked<'a, T>(it: &mut core::slice::Iter<'a, T>, idx: usize) -> &'a T
+  //@ on_unwind_ens false;
+unsafe fn try_get_unchecked(&mut self, index: usize) -> &'a T
+  //@ on_unwind_ens false;
+unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
+  //@ on_unwind_ens false;
+=== str/mod.rs
+pub(crate) fn chars<'a>(s: &'a str) -> iter::Chars<'a>
+  //@ on_unwind_ens false;
+unsafe fn chars_panic__VeriFast_wrapper<'a>(chars: &mut iter::Chars<'a>, n: usize) -> Result<(), crate::num::NonZero<usize>>
+  //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& ref_mut_end_token(?p, chars) &*& *p |-> c0 &*& <str::iter::Chars<'a>>.own(t, c0);
+unsafe fn chars_after_panic__VeriFast_wrapper<'a>(chars: &mut iter::Chars<'a>, n: usize) -> Option<char>
+  //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& ref_mut_end_token(?p1, chars) &*& *p1 |-> ?c1 &*& <str::iter::Chars<'a>>.own(t, c1);
+=== str/validations.rs
+const unsafe fn utf8_first_byte(byte: u8, width: u32) -> u32
+  //@ on_unwind_ens false;
+const fn utf8_acc_cont_byte(ch: u32, byte: u8) -> u32
+  //@ on_unwind_ens false;
+pub(super) const fn utf8_is_cont_byte(byte: u8) -> bool
+  //@ on_unwind_ens false;
+pub unsafe fn next_code_point<'a, I: Iterator<Item = &'a u8>>(bytes: &mut I) -> Option<u32>
+  //@ on_unwind_ens false;
+unsafe fn next_code_point_slice_iter__VeriFast_wrapper<'a>(bytes: &mut core::slice::Iter<'a, u8>) -> Option<u32>
+  //@ on_unwind_ens false;
+pub(super) unsafe fn next_code_point_reverse<'a, I>(bytes: &mut I) -> Option<u32>
+  //@ on_unwind_ens false;
+pub const fn utf8_char_width(b: u8) -> usize
+  //@ on_unwind_ens false;
+=== str/iter.rs
+unsafe fn start_bytes__VeriFast_wrapper(chunk: *const [u8; 32]) -> core::array::IntoIter<bool, 32>
+  //@ on_unwind_ens false;
+fn next(&mut self) -> Option<char>
+  //@ on_unwind_ens false;
+fn advance_by(&mut self, mut remainder: usize) -> Result<(), NonZero<usize>>
+  //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> c0 &*& <Chars<'a>>.own(t, c0);
+fn next_back(&mut self) -> Option<char>
+  //@ on_unwind_ens false;
+pub fn as_str(&self) -> &'a str
+  //@ on_unwind_ens false;
+unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> u8
+  //@ on_unwind_ens false;
+unsafe fn haystack__VeriFast_wrapper<'a, 'b, S: Searcher<'a>>(s: &'b S) -> &'a str
+  //@ on_unwind_ens [g]ref_initialized(s);
+unsafe fn haystack_rev__VeriFast_wrapper<'a, 'b, S: ReverseSearcher<'a>>(s: &'b S) -> &'a str
+  //@ on_unwind_ens [g]ref_initialized(s);
+unsafe fn next_match__VeriFast_wrapper<'a, 'b, S: Searcher<'a>>(s: &'b mut S) -> Option<(usize, usize)>
+  //@ on_unwind_ens ref_mut_end_token(?p, s);
+unsafe fn next_match_back__VeriFast_wrapper<'a, 'b, S: ReverseSearcher<'a>>(s: &'b mut S) -> Option<(usize, usize)>
+  //@ on_unwind_ens ref_mut_end_token(?p, s);
+unsafe fn get_end(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  (*self).start |-> s0.start &*& (*self).end |-> s0.end &*& (*self).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*self).finished |-> true &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*&
+  s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*& is_char_boundary(hb, s0.end) == true &*&
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).matcher, id) &*&
+  [?qp](hay as *u8)[..hay.len()] |-> hb &*& str_utf8_token('a, hay, hb, qp, q/2);
+  @*/
+unsafe fn next(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  panicked_at::<SplitInternal<'a, P>>(self, ?site) &*&
+  s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*& is_char_boundary(hb, s0.end) == true &*&
+  match site {
+  in_haystack =>
+  (*self).start |-> s0.start &*& (*self).end |-> s0.end &*& (*self).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*self).finished |-> false &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).matcher, id),
+  in_next_match =>
+  (*self).start |-> s0.start &*& (*self).end |-> s0.end &*& (*self).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*self).finished |-> false &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, ?pm) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(pm, &(*self).matcher),
+  in_get_end =>
+  ref_mut_end_token::<SplitInternal<'a, P>>(?p, self) &*&
+  (*p).start |-> s0.start &*& (*p).end |-> s0.end &*& (*p).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*p).finished |-> true &*&
+  struct_SplitInternal_padding::<'a, P>(p) &*& ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*p).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*p).matcher, id) &*&
+  [?qp](hay as *u8)[..hay.len()] |-> hb &*& str_utf8_token('a, hay, hb, qp, q/2),
+  in_recursion => false
+  };
+  @*/
+unsafe fn next_inclusive(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  panicked_at::<SplitInternal<'a, P>>(self, ?site) &*&
+  s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*& is_char_boundary(hb, s0.end) == true &*&
+  match site {
+  in_haystack =>
+  (*self).start |-> s0.start &*& (*self).end |-> s0.end &*& (*self).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*self).finished |-> false &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).matcher, id),
+  in_next_match =>
+  (*self).start |-> s0.start &*& (*self).end |-> s0.end &*& (*self).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*self).finished |-> false &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, ?pm) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(pm, &(*self).matcher),
+  in_get_end =>
+  ref_mut_end_token::<SplitInternal<'a, P>>(?p, self) &*&
+  (*p).start |-> s0.start &*& (*p).end |-> s0.end &*& (*p).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*p).finished |-> true &*&
+  struct_SplitInternal_padding::<'a, P>(p) &*& ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*p).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*p).matcher, id) &*&
+  [?qp](hay as *u8)[..hay.len()] |-> hb &*& str_utf8_token('a, hay, hb, qp, q/2),
+  in_recursion => false
+  };
+  @*/
+unsafe fn next_back(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  panicked_at::<SplitInternal<'a, P>>(self, ?site) &*&
+  s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*&
+  match site {
+  in_haystack =>
+  (*self).start |-> s0.start &*& (*self).end |-> ?e &*& (*self).allow_trailing_empty |-> true &*& (*self).finished |-> false &*&
+  s0.start <= e &*& e <= s0.end &*& is_char_boundary(hb, e) == true &*& !s0.allow_trailing_empty || e == s0.end &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).matcher, id),
+  in_next_match =>
+  (*self).start |-> s0.start &*& (*self).end |-> ?e &*& (*self).allow_trailing_empty |-> true &*& (*self).finished |-> false &*&
+  s0.start <= e &*& e <= s0.end &*& is_char_boundary(hb, e) == true &*& !s0.allow_trailing_empty || e == s0.end &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pm, &(*self).matcher) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, pm),
+  in_get_end => false,
+  in_recursion =>
+  s0.allow_trailing_empty == false &*&
+  ref_mut_end_token::<SplitInternal<'a, P>>(?p, self) &*& panicked_at::<SplitInternal<'a, P>>(p, ?site1) &*&
+  (*p).start |-> s0.start &*& (*p).end |-> s0.end &*& (*p).allow_trailing_empty |-> true &*& (*p).finished |-> false &*&
+  is_char_boundary(hb, s0.end) == true &*& struct_SplitInternal_padding::<'a, P>(p) &*&
+  match site1 {
+  in_haystack =>
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*p).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*p).matcher, id),
+  in_next_match => ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pm, &(*p).matcher) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, pm),
+  in_get_end => false,
+  in_recursion => false
+  }
+  };
+  @*/
+unsafe fn next_back_inclusive(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  panicked_at::<SplitInternal<'a, P>>(self, ?site) &*&
+  s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*&
+  match site {
+  in_haystack =>
+  (*self).start |-> s0.start &*& (*self).end |-> ?e &*& (*self).allow_trailing_empty |-> true &*& (*self).finished |-> false &*&
+  s0.start <= e &*& e <= s0.end &*& is_char_boundary(hb, e) == true &*& !s0.allow_trailing_empty || e == s0.end &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).matcher, id),
+  in_next_match =>
+  (*self).start |-> s0.start &*& (*self).end |-> ?e &*& (*self).allow_trailing_empty |-> true &*& (*self).finished |-> false &*&
+  s0.start <= e &*& e <= s0.end &*& is_char_boundary(hb, e) == true &*& !s0.allow_trailing_empty || e == s0.end &*&
+  struct_SplitInternal_padding::<'a, P>(self) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pm, &(*self).matcher) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, pm),
+  in_get_end => false,
+  in_recursion =>
+  s0.allow_trailing_empty == false &*&
+  ref_mut_end_token::<SplitInternal<'a, P>>(?p, self) &*& panicked_at::<SplitInternal<'a, P>>(p, ?site1) &*&
+  (*p).start |-> s0.start &*& (*p).end |-> s0.end &*& (*p).allow_trailing_empty |-> true &*& (*p).finished |-> false &*&
+  is_char_boundary(hb, s0.end) == true &*& struct_SplitInternal_padding::<'a, P>(p) &*&
+  match site1 {
+  in_haystack =>
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*p).matcher, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*p).matcher, id),
+  in_next_match => ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pm, &(*p).matcher) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, pm),
+  in_get_end => false,
+  in_recursion => false
+  }
+  };
+  @*/
+unsafe fn remainder(&self) -> Option<&'a str>
+  on_unwind_ens
+  [f](*self).start |-> start &*& [f](*self).end |-> end &*& [f](*self).allow_trailing_empty |-> allow &*& [f](*self).finished |-> finished &*&
+  start <= end &*& end <= hay.len() &*& is_char_boundary(hb, start) == true &*& is_char_boundary(hb, end) == true &*&
+  [?qp](hay as *u8)[..hay.len()] |-> hb &*& str_utf8_token('a, hay, hb, qp, q/2) &*&
+  [g]ref_initialized(&(*self).start) &*& [g]ref_initialized(&(*self).end) &*& [g]ref_initialized(&(*self).matcher) &*&
+  [g]ref_initialized(&(*self).allow_trailing_empty) &*& [g]ref_initialized(&(*self).finished) &*& [g]ref_padding_initialized(self);
+  @*/
+unsafe fn next__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> (usize, &'a str)
+  //@ on_unwind_ens [g]ref_initialized(m);
+unsafe fn next(&mut self) -> Option<(usize, &'a str)>
+  on_unwind_ens
+  panicked_at::<MatchIndicesInternal<'a, P>>(self, ?site) &*&
+  match site {
+  in_haystack =>
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).0, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).0, id),
+  in_next_match => ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, ?pm) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(pm, &(*self).0),
+  in_get_end => false,
+  in_recursion => false
+  } &*& struct_MatchIndicesInternal_padding::<'a, P>(self);
+  @*/
+unsafe fn next_back__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> (usize, &'a str)
+  //@ on_unwind_ens [g]ref_initialized(m);
+unsafe fn next_back(&mut self) -> Option<(usize, &'a str)>
+  on_unwind_ens
+  panicked_at::<MatchIndicesInternal<'a, P>>(self, ?site) &*&
+  match site {
+  in_haystack =>
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).0, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).0, id),
+  in_next_match => ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, ?pm) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(pm, &(*self).0),
+  in_get_end => false,
+  in_recursion => false
+  } &*& struct_MatchIndicesInternal_padding::<'a, P>(self);
+  @*/
+unsafe fn next__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> &'a str
+  //@ on_unwind_ens [g]ref_initialized(m);
+unsafe fn next(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  panicked_at::<MatchesInternal<'a, P>>(self, ?site) &*&
+  match site {
+  in_haystack =>
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).0, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).0, id),
+  in_next_match => ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, ?pm) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(pm, &(*self).0),
+  in_get_end => false,
+  in_recursion => false
+  } &*& struct_MatchesInternal_padding::<'a, P>(self);
+  @*/
+unsafe fn next_back__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> &'a str
+  //@ on_unwind_ens [g]ref_initialized(m);
+unsafe fn next_back(&mut self) -> Option<&'a str>
+  on_unwind_ens
+  panicked_at::<MatchesInternal<'a, P>>(self, ?site) &*&
+  match site {
+  in_haystack =>
+  ref_initialized::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?rm) &*&
+  std::str::pattern::Searcher_ref_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, rm, &(*self).0, ?id, 1) &*&
+  std::str::pattern::Searcher_shared_end_token::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, &(*self).0, id),
+  in_next_match => ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(?pn, ?pm) &*& ref_mut_end_token::< <P as std::str::pattern::Pattern<'a>>::Searcher>(pm, &(*self).0),
+  in_get_end => false,
+  in_recursion => false
+  } &*& struct_MatchesInternal_padding::<'a, P>(self);
+  @*/
+pub fn remainder(&self) -> Option<&'a str>
+  //@ on_unwind_ens false;
