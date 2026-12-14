@@ -85,13 +85,19 @@ nothing else differs from `library/`.
 
 ## Assumptions
 
-- **A3, the one `assume(false)`**: the lemma `StrSearcherImpl_upcast_id`. VeriFast asks for a proof that a
-  `StrSearcher` stays valid when its lifetimes are shortened. The lemma says that this leaves the field of type
-  `StrSearcherImpl`, an enum without lifetime or type parameters, unchanged.
+- **A3, one stated trusted rule**: `upcast_refl<T>(x: T)` in `upcast_rule.rsspec`, which `verify.sh` loads with
+  `-extern_spec`; the shipped VeriFast patch does not change. It says `upcast::<T, T>(x) == x` for every type `T`:
+  subtyping only concerns lifetimes, so casting a value to its own type changes nothing. VeriFast asks for a proof that
+  a `StrSearcher` stays valid when its lifetimes are shortened; the lemma `StrSearcherImpl_upcast_id` proves the one
+  case needed (the field of type `StrSearcherImpl`) from the rule. This is broader than the former `assume(false)`,
+  which covered one enum. The file says what must not change: keep the capital `T`, do not add `?Sized`, and
+  `cast_pointer_metadata` must stay the identity between equal pointee types. An independent attack on the rule found
+  nothing. The proof has no `assume(false)` any more.
 - **T1, the one `assume_correct`**: the body of `TwoWaySearcher::byteset_create`,
   `bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)`, is not verified. Its contract says only that it reads the
   bytes and leaves them as they are. Nothing is assumed about the result. `StrSearcher::new` calls it.
-  `verify.sh` checks that A3 and T1 are the only ones.
+  `verify.sh` checks that there is no `assume(` in the proof, that `assume_correct` occurs once (T1), and that
+  `upcast_rule.rsspec` holds exactly one lemma (A3).
 - **Specifications of library functions** (in VeriFast's `bin/rust`; the functions are not verified here).
   - In the `slice` module, which the challenge lets us assume: `get`, `get_unchecked`, range indexing, `==` on
     `[u8]`, and `memchr`/`memrchr` (only that a returned index is in range and holds the byte).
@@ -132,7 +138,8 @@ nothing else differs from `library/`.
   verified, because other functions that lose their contract are skipped without a message.
 - `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
   compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.
-- `-allow_assume`: allows A3.
+- `-allow_assume`: allows T1 (`assume_correct`).
+- `-extern_spec upcast_rule=upcast_rule.rsspec`: loads A3.
 - `-allow_dead_code`: VeriFast does not report code that it finds to be unreachable.
 - `-C target-feature=-neon`: leaves out `simd_contains` and `small_slice_eq`, which need the `safety` crate. The
   searcher does not call them.

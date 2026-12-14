@@ -1200,7 +1200,7 @@ unsafe impl<'b> Pattern for &'b str {
 // =============================================================================================
 // Challenge 21, ghost declarations for StrSearcher and TwoWaySearcher. README.md in the proof directory
 // says what is proved and what is assumed. Trusted steps in this file:
-// - A3: StrSearcherImpl_upcast_id;
+// - A3: the rule upcast_refl in upcast_rule.rsspec (used by StrSearcherImpl_upcast_id);
 // - T1: the body of TwoWaySearcher::byteset_create;
 // - T2: open_frac_borrow_for_init_ref_lemma and close_frac_borrow_for_init_ref_lemma (VeriFast's library), used in
 //   init_ref_TwoWaySearcher;
@@ -3015,13 +3015,13 @@ lem StrSearcher_drop<'a, 'b>()
     close_StrSearcherImpl_own(_t, _v.searcher);
 }
 
-// ASSUMED (README.md, A3): the upcast of a lifetime-free, parameter-free enum to itself is the
+// Proved from the trusted rule upcast_refl (README.md, A3; upcast_rule.rsspec): the upcast of a type to itself is the
 // identity. VeriFast leaves `upcast` uninterpreted; this is the only fact the variance obligation
 // below needs besides what is proved here.
 lem StrSearcherImpl_upcast_id(s: StrSearcherImpl)
     req true;
     ens upcast::<StrSearcherImpl, StrSearcherImpl>(s) == s;
-{ assume(false); }
+{ upcast_rule::upcast_refl::<StrSearcherImpl>(s); }
 
 // The variance obligation as VeriFast generates it. It keeps the `&str`
 // field values, so it is proved, using StrSearcherImpl_upcast_id for the enum field.

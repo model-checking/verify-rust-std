@@ -13,7 +13,7 @@ RUSTC_ARGS="--edition 2021 -C target-feature=-neon${VFTARGET:+ --target $VFTARGE
 OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
 
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
+verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code -extern_spec upcast_rule=upcast_rule.rsspec verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
 # A function that loses its contract is skipped without a message, but then fewer statements are verified. If the proof
 # changes, update this number and the one in README.md.
 grep '^0 errors found (2285 statements verified)' "$OUT" || { cat "$OUT"; false; }
@@ -34,6 +34,8 @@ if ! sed -e 's/iter\.as_str()\.len()/iter.iter.len()/' -e 's/ s\.as_str()\.len()
   false
 fi
 
-# The one assumed lemma (README.md, A3) and the one function with an assumed body (README.md, T1).
-[ "$(cat verified/lib.rs verified/str/*.rs | grep -v 'kani::assume' | grep -c 'assume(')" = 1 ]
+# No assume is left (A3 is now the rule in upcast_rule.rsspec, which must hold exactly one lemma), and the one function
+# with an assumed body (README.md, T1).
+[ "$(cat verified/lib.rs verified/str/*.rs | grep -v 'kani::assume' | grep -c 'assume(')" = 0 ]
+[ "$(grep -c '^lem ' upcast_rule.rsspec)" = 1 ]
 [ "$(cat verified/lib.rs verified/str/*.rs | grep -c 'assume_correct')" = 1 ]
