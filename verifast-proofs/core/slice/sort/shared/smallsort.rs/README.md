@@ -62,7 +62,8 @@ Not proved, for these functions. That includes the use of the guard in `small_so
 | the other four `small_sort` | if the function they call does |
 | the other three versions of `small_sort_threshold` | only in a build with overflow checks, for types of more than about 3.8 * 10^17 bytes |
 
-model-checking/verify-rust-std#762 was the first to write down what should hold after a panic, for some of these functions. Ours was done separately.
+model-checking/verify-rust-std#762 was the first to write down what should hold after a panic, for some of these functions, among them
+`insertion_sort_shift_left`, `small_sort_fallback` and `small_sort`. Ours was done separately.
 
 ## Contracts that are narrower than the code
 Every call in the standard library meets these contracts. Other callers might not.
