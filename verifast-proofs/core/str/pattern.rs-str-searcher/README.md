@@ -14,14 +14,14 @@ build it and check everything, on Linux (x86_64) or macOS (arm64), in this folde
 bash build-verifast.sh ~/vf-ch21 && PATH=~/vf-ch21/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2274 statements verified, no refinement errors. `.github/workflows/verifast-challenge-21.yml` runs
+Expected: 0 errors, 2285 statements verified, no refinement errors. `.github/workflows/verifast-challenge-21.yml` runs
 the same two scripts. In a clean Ubuntu 24.04 container with 4 cores and 16 GB, the build took 3.5 minutes (downloads
 included) and the checks took 4 minutes. The whole needs 4.6 GB of disk. The checks use less than 400 MB of memory; the
 whole run, file cache included, stayed under 6 GB. Both scripts were also run on an arm64 Mac.
 On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`. `verify.sh` checks the code with debug
-assertions on. With `-C debug-assertions=off` added, both tools pass as well (2270 statements); CI does not run that.
+assertions on. With `-C debug-assertions=off` added, both tools pass as well (2281 statements); CI does not run that.
 
 ## What is proved
 
@@ -35,7 +35,9 @@ The type invariant `C` is the predicate `<StrSearcher>.own`. Haystack and needle
 
 1. **A new searcher satisfies `C`.** `StrSearcher::new` is verified, with `TwoWaySearcher::new`, `maximal_suffix`
    and `reverse_maximal_suffix`. This includes the facts about the period and the critical factorization. The
-   body of one helper, `byteset_create`, is assumed (T1 below).
+   body of one helper, `byteset_create`, is assumed (T1 below). The entry point of the `Pattern` trait,
+   `<&str as Pattern>::into_searcher`, is verified too: it calls `StrSearcher::new` and returns a searcher that
+   satisfies `C`.
 2. **and 3.** Each method below is proved to have no undefined behaviour when `C` holds, to keep `C` and the
    haystack, and to return only indices `a <= b <= haystack.len()` that both lie on char boundaries.
 
@@ -56,8 +58,6 @@ accepts these changes.
 
 ## What is not proved
 
-- `<&str as Pattern>::into_searcher`, which only calls `StrSearcher::new(haystack, self)`. It has no contract and
-  is skipped.
 - What happens while unwinding after a panic (`-ignore_unwind_paths`).
 - Termination, and the absence of panics.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
@@ -128,7 +128,7 @@ nothing else differs from `library/`.
 ## Flags
 
 - `-skip_specless_fns`: functions without a contract are not verified. VeriFast lists the skipped methods of
-  unsafe traits, and `verify.sh` fails if `StrSearcher` is among them. It also fails unless exactly 2274 statements are
+  unsafe traits, and `verify.sh` fails if `StrSearcher` is among them. It also fails unless exactly 2285 statements are
   verified, because other functions that lose their contract are skipped without a message.
 - `-ignore_unwind_paths`: paths after a panic are not checked. VeriFast's help says this is sound only when
   compiling with `-C panic=abort`. The LinkedList and RawVec proofs use it too.

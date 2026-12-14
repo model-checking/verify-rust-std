@@ -1093,7 +1093,28 @@ unsafe impl<'b> Pattern for &'b str {
     type Searcher<'a> = StrSearcher<'a, 'b>;
 
     #[inline]
-    fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b> {
+    fn into_searcher(self, haystack: &str) -> StrSearcher<'_, 'b>
+    /*@
+    req thread_token(?t) &*& [_]str_bytes('_, haystack, ?hb) &*& [_]str_bytes('b, self, ?nb) &*&
+        [?f]bytes(self as *u8, self.len(), nb);
+    @*/
+    /*@
+    ens thread_token(t) &*& [f]bytes(self as *u8, self.len(), nb) &*&
+        result.haystack == haystack &*& result.needle == self &*& searcher_ok(result.searcher, hb, nb) == true;
+    @*/
+    /*@
+    safety_proof {
+        assert [?qa]lifetime_token('_) &*& [?qb]lifetime_token('b);
+        str_share_to_bytes('_, _t, haystack, qa);
+        str_share_to_bytes('b, _t, self, qb);
+        assert [_]str_bytes('_, haystack, ?hb0) &*& [_]str_bytes('b, self, ?nb0);
+        let qp = open_str_bytes('b, self, nb0, qb);
+        let r = call();
+        close_str_bytes('b, self, nb0);
+        close <StrSearcher<'_, 'b>>.own(_t, r);
+    }
+    @*/
+    {
         StrSearcher::new(haystack, self)
     }
 
