@@ -5,3 +5,5 @@ num::imp::bignum::tests::<num::imp::bignum::tests::Big8x3 as core::clone::Clone>
 num::imp::diy_float::Fp::mul
 num::imp::diy_float::Fp::normalize
 num::imp::flt2dec::estimator::estimate_scaling_factor
+num::imp::bignum::Big64x20::mul_small
+num::imp::bignum::tests::Big8x3::mul_small

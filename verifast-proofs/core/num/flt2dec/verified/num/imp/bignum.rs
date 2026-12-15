@@ -218,9 +218,54 @@ macro_rules! define_bignum {
             pub fn mul_small(&mut self, other: $ty) -> &mut $name
             //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
-            //@ safety_proof { call(); }
+            // After a panic (`&mut self.base[..sz]` or `self.base[sz]`, the two places that can panic) the borrow of *self is still open:
+            // VeriFast runs no ghost code after a panic. So this gives back what is open: half of the lifetime token is outside the borrow,
+            // the other half waits in the close token. The digits are in one of three forms, by the size. The safety proof closes the
+            // borrow again (see big_unwound_close below for callers).
+            /*@
+            on_unwind_ens thread_token(t) &*& [q/2]lifetime_token(k) &*& close_full_borrow_token(<Self>.full_borrow_content(t, self), q/2, k) &*&
+                (*self).size |-> ?s &*&
+                (if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::struct_Big64x20_padding(self as *num::imp::bignum::Big64x20)
+                } else {
+                    num::imp::bignum::tests::struct_Big8x3_padding(self as *num::imp::bignum::tests::Big8x3)
+                }) &*&
+                if s == 0 {
+                    num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?_ &*&
+                    num::imp::bignum::digits_ptr(&(*self).base)[..0] |-> ?_ &*& num::imp::bignum::digits_ptr(&(*self).base)[..0] |-> ?_
+                } else if s <= num::imp::bignum::digits_count(&(*self).base) {
+                    [1/2]num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?vs &*&
+                    [1/2]num::imp::bignum::digits_ptr(&(*self).base)[..s] |-> take(s, vs) &*&
+                    [1/2](num::imp::bignum::digits_ptr(&(*self).base) + s)[..num::imp::bignum::digits_count(&(*self).base) - s] |-> drop(s, vs)
+                } else {
+                    num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?_
+                };
+            @*/
+            /*@
+            safety_proof {
+                assert [?q0]lifetime_token(?k0);
+                call();
+                assert [?q1]lifetime_token(k0);
+                if q1 != q0 {
+                    // After a panic: close the borrow.
+                    assert (*self).size |-> ?s;
+                    let D = num::imp::bignum::digits_ptr(&(*self).base);
+                    let C = num::imp::bignum::digits_count(&(*self).base);
+                    if s == 0 {
+                        open array(D, 0, _);
+                        open array(D, 0, _);
+                    } else if s <= C {
+                        array_join(D);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(_t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(_t, self));
+                    leak full_borrow(_, _);
+                }
+            }
+            @*/
             {
-                //@ open_full_borrow(q, k, <Self>.full_borrow_content(t, self));
+                //@ open_full_borrow(q/2, k, <Self>.full_borrow_content(t, self));
                 //@ open <Self>.full_borrow_content(t, self)();
                 //@ Array_to_array(&(*self).base);
                 //@ assert [1]array(?P, ?N, ?vs0);
@@ -281,8 +326,8 @@ macro_rules! define_bignum {
                 }
                 @*/
                 if carry > 0 {
-                    //@ array_split(P, sz);
-                    //@ open array(P + sz, N - sz, _);
+                    // If sz == N, `self.base[sz]` panics with the digits whole; on_unwind_ens's second form takes them for s == N.
+                    //@ if sz < N { array_split(P, sz); open array(P + sz, N - sz, _); }
                     self.base[sz] = carry;
                     //@ close array(P + sz, N - sz, _);
                     //@ if sz == 0 { open array(P, 0, _); } else { array_join(P); }
@@ -768,6 +813,10 @@ lem Big64x20_sync(t1: thread_id_t)
     close Big64x20_share(k, t1, l);
     leak Big64x20_share(k, t1, l);
 }
+
+// The digits of a big number as an array chunk, for both digit types (the text of a contract in define_bignum! is shared by both).
+fix digits_ptr<T, N>(x: *[T; N]) -> *T { x as *T }
+fix digits_count<T, N>(x: *[T; N]) -> i32 { int_of_const(typeid(N)) }
 
 // `&self.base[..n]` in `Ord::cmp`: a shared reference r to the digits, made from half of the caller's fraction f. A quarter goes
 // to the indexing (whole array) and, if n is within the array, a quarter of the first n digits goes to the iterator (elems_alive).
