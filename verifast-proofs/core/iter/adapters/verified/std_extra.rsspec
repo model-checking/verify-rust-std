@@ -261,10 +261,12 @@ mod iter {
         req tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz) &*& [_](<I>.size_hint_post(k, t, ref_origin(l), ?r));
         ens tra_active_share_end::<I>(k, t, l, f, s, id, sz) &*& r.0 == sz &*& r.1 == std::option::Option::Some(sz);
 
+    // The iterator may have changed its state through the shared borrow (interior mutability), so the
+    // value at `l` afterwards is a new one. Its `tra_active` identity and size are the same.
     lem tra_active_unborrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I);
         nonghost_callers_only
         req [_]lifetime_dead_token(k) &*& tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz);
-        ens [f](*l |-> s) &*& tra_active::<I>(t, s, id, sz);
+        ens [f](*l |-> ?s1) &*& tra_active::<I>(t, s1, id, sz);
 
     // VeriFast gives a function only half of the points-to chunk of an immutable local (`let x`, or a
     // parameter without `mut`) and never produces the other half: see `is_const_var` in `verifast.ml`

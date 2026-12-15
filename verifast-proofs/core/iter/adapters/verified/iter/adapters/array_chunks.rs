@@ -354,7 +354,7 @@ where
         //@ end_lifetime(k_sz);
         //@ std::iter::tra_active_size_hint::<I>(k_sz, t, &self.iter);
         //@ std::iter::tra_active_unborrow_share::<I>(k_sz, t, &self.iter);
-        //@ assert std::iter::tra_active::<I>(t, it0, tr_id, inner_len);
+        //@ assert std::iter::tra_active::<I>(t, _, tr_id, inner_len);
         let mut i = 0;
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
         loop {

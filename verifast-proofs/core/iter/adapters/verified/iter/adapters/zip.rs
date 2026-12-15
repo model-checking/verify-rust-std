@@ -636,14 +636,14 @@ where
         //@ std::iter::tra_active_size_hint::<B>(k_b, t, &b);
         //@ std::iter::tra_active_unborrow_share::<B>(k_b, t, &b);
         let len = cmp::min(sa, sb);
-        //@ assert std::iter::tra_active::<A>(t, a0, id_a, sa);
+        //@ assert std::iter::tra_active::<A>(t, _, id_a, sa);
         //@ iter::tra_slots_split_at::<A>(t, id_a, 0, len, sa);
         /*@
         if !(len == sb && len < sa) {
             iter::tra_slots_discard::<A>(t, id_a, len, sa);
         }
         @*/
-        //@ assert std::iter::tra_active::<B>(t, b0, id_b, sb);
+        //@ assert std::iter::tra_active::<B>(t, _, id_b, sb);
         //@ iter::tra_slots_split_at::<B>(t, id_b, 0, len, sb);
         /*@
         if !(len == sa && len < sb) {
