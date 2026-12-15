@@ -236,9 +236,10 @@ mod ptr {
         //@ on_unwind_ens false;
 
         // As stock `std::intrinsics::ptr_offset_from`, the two pointers must have the same provenance (be derived from the same
-        // allocation).
+        // allocation); both must also lie within the limits of that provenance. For the null provenance the limits are the
+        // whole address space, so two pointers made by `without_provenance` pass with different addresses (TRUSTED-BASE.md §4.2).
         unsafe fn offset_from_unsigned(self: std::ptr::NonNull<T>, origin: std::ptr::NonNull<T>) -> usize;
-        //@ req (self.as_ptr() as pointer).provenance == (origin.as_ptr() as pointer).provenance &*& std::mem::size_of::<T>() > 0 &*& origin.as_ptr() <= self.as_ptr() &*& (self.as_ptr() as usize - origin.as_ptr() as usize) % std::mem::size_of::<T>() == 0 &*& (self.as_ptr() as usize - origin.as_ptr() as usize) <= isize::MAX;
+        //@ req (self.as_ptr() as pointer).provenance == (origin.as_ptr() as pointer).provenance &*& pointer_within_limits(self.as_ptr()) == true &*& pointer_within_limits(origin.as_ptr()) == true &*& std::mem::size_of::<T>() > 0 &*& origin.as_ptr() <= self.as_ptr() &*& (self.as_ptr() as usize - origin.as_ptr() as usize) % std::mem::size_of::<T>() == 0 &*& (self.as_ptr() as usize - origin.as_ptr() as usize) <= isize::MAX;
         //@ ens result == (self.as_ptr() as usize - origin.as_ptr() as usize) / std::mem::size_of::<T>() &*& self.as_ptr() == origin.as_ptr() + result;
         //@ on_unwind_ens false;
     }

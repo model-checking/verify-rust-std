@@ -255,7 +255,7 @@ index e27eee3..9da8cc9 100644
    in
    let tpText =
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..a3afd66 100644
+index 4e237a6..adc4221 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -217,7 +217,8 @@ module Mir = struct
@@ -682,7 +682,7 @@ index 4e237a6..a3afd66 100644
              | "std::slice::<impl [T]>::as_ptr" ->
                  let [ Mir.GenArgType gen_arg_ty_info; _ ] = substs in
                  let [ arg ] = args in
-@@ -2643,6 +2808,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -2643,6 +2808,41 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           ( fn_loc,
                             slice_u8_ref_ty,
                             arg )) )
@@ -705,11 +705,13 @@ index 4e237a6..a3afd66 100644
 +                      (CallExpr (fn_loc, "std::ptr::transmute_ptr_to_nonnull", [ elem_ty ], [], [ LitPat arg ], Static)) )
 +            | "std::cmp::PartialEq::eq"
 +              when (match substs_cpn with
-+                    | { kind = Type { kind = Adt { id = { name = n1 }; substs = [ _ ] } } }
++                    | { kind = Type { kind = Adt { id = { name = n1 }; substs = [ { kind = Type { kind = elem_kind } } ] } } }
 +                      :: { kind = Type { kind = Adt { id = { name = n2 }; substs = [ _ ] } } }
 +                      :: _
 +                      when canonicalize_item_name n1 = "std::ptr::NonNull"
-+                           && canonicalize_item_name n2 = "std::ptr::NonNull" -> true
++                           && canonicalize_item_name n2 = "std::ptr::NonNull"
++                           (* nonnull_eq compares addresses, which is `==` only for a thin pointer *)
++                           && (match elem_kind with Slice _ -> false | _ -> true) -> true
 +                    | _ -> false) ->
 +                let ({ kind = Type { kind = Adt { substs = [ elem_cpn ]; _ } } } :: _) = substs_cpn in
 +                let* elem_arg = translate_generic_arg elem_cpn fn_loc in
@@ -722,7 +724,7 @@ index 4e237a6..a3afd66 100644
              | _ -> translate_regular_fn_call substs fn_name)
        | _ ->
            Error (`TrFnCallRExpr "Invalid function definition type translation")
-@@ -3024,8 +3222,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -3024,8 +3224,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        | BitXor -> Ok Ast.BitXor
        | BitAnd -> Ok Ast.BitAnd
        | BitOr -> Ok Ast.BitOr
@@ -740,7 +742,7 @@ index 4e237a6..a3afd66 100644
        | Eq -> Ok Ast.Eq
        | Lt -> Ok Ast.Lt
        | Le -> Ok Ast.Le
-@@ -3088,11 +3293,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -3088,11 +3295,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            let substs_cpn = gen_args_get_list adt_data_cpn in
            let fields = fields_get_list adt_data_cpn |> List.map D.decode_aggregate_kind_adt_data_field_info in
            Ok Mir.(AggKindAdt { adt_kind; adt_name; variant_name; fields })
@@ -758,7 +760,7 @@ index 4e237a6..a3afd66 100644
        | Undefined _ -> Error (`TrAggregateKind "Unknown AggregateKind")
  
      let translate_aggregate (agg_data_cpn : AggregateDataRd.t) (loc : Ast.loc) =
-@@ -3129,31 +3337,89 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -3129,31 +3339,89 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            in
            Ok (`TrRvalueAggregate init_stmts_builder)
        | AggKindTuple ->
@@ -865,7 +867,7 @@ index 4e237a6..a3afd66 100644
        | AggKindAdt { adt_kind; adt_name; variant_name; fields } -> (
            match adt_kind with
            | Enum ->
-@@ -3373,6 +3639,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -3373,6 +3641,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    Static ))
              in
              Ok (`TrRvalueExpr e)
@@ -884,7 +886,7 @@ index 4e237a6..a3afd66 100644
            | _ ->
            let* ty_info = translate_decoded_ty cast_data.ty loc in
            let ty = ty_info.vf_ty in
-@@ -4092,7 +4370,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4092,7 +4372,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            let* place, place_is_mutable = translate_place place_cpn loc in
            match place with
            | Ast.Var ((*loc*) _, id) -> Ok (Mir.VdiiPlace { id })
@@ -893,7 +895,7 @@ index 4e237a6..a3afd66 100644
        | Const constant_cpn -> Ok Mir.VdiiConstant
        | Undefined _ ->
            Error (`TrVarDebugInfoContents "Unknown variable debug info kind")
-@@ -4704,6 +4982,113 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4704,6 +4984,113 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let* loc = translate_span_data span_cpn in
      Ok (params, loc)
  
@@ -1007,7 +1009,7 @@ index 4e237a6..a3afd66 100644
    let translate_trait_required_fn (adt_defs : Mir.adt_def_tr list)
        (trait_name : string) (required_fn_cpn : TraitRd.RequiredFn.t) =
      let open TraitRd.RequiredFn in
-@@ -4722,32 +5107,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4722,32 +5109,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let contract = contract_get_list required_fn_cpn in
      let* annots = ListAux.try_map translate_annotation contract in
      let annots = List.map translate_annot_to_vf_parser_inp annots in
@@ -1091,7 +1093,7 @@ index 4e237a6..a3afd66 100644
      in
      if assume_correct then
        Ast.static_error loc
-@@ -4760,11 +5183,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4760,11 +5185,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (Ast.type_expr_loc ret_ty, "fn_outcome", [ ret_ty ]),
            pre_post )
      in
@@ -1119,7 +1121,7 @@ index 4e237a6..a3afd66 100644
            Some ret_ty,
            Printf.sprintf "%s::%s" trait_name name,
            vf_param_decls,
-@@ -4776,7 +5214,41 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4776,7 +5216,41 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            (*virtual*) false,
            (*overrides*) [] )
      in
@@ -1162,7 +1164,7 @@ index 4e237a6..a3afd66 100644
  
    let translate_ty_alias_decl (ty_alias_cpn : VfMirStub.Reader.TyAlias.t) =
      let open VfMirStub.Reader.TyAlias in
-@@ -4792,16 +5264,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4792,16 +5266,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let* required_fns =
        CapnpAux.ind_list_get_list (TraitRd.required_fns_get trait_cpn)
      in
@@ -1206,7 +1208,7 @@ index 4e237a6..a3afd66 100644
  
    let decode_clause (clause_cpn : D.clause) =
      match clause_cpn with
-@@ -4938,7 +5433,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4938,7 +5435,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          (loop_spec_blocks_get_list body_cpn)
      in
      let ghost_stmts =
@@ -1229,7 +1231,7 @@ index 4e237a6..a3afd66 100644
      in
      let imp_span_cpn = imp_span_get body_cpn in
      let* imp_loc = translate_span_data imp_span_cpn in
-@@ -4954,12 +5463,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4954,12 +5465,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        Rocq_writer.rocq_suppress_output Args.rocq_writer @@ fun () ->
        ListAux.try_map translate_var_debug_info vdis_cpn
      in
@@ -1250,7 +1252,7 @@ index 4e237a6..a3afd66 100644
          let def_path = def_path_get body_cpn in
          let name = TrName.translate_def_path def_path in
          Rocq_writer.rocq_print_tuple Args.rocq_writer @@ fun () ->
-@@ -4971,6 +5485,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4971,6 +5487,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          let moduleName = module_def_path_get body_cpn in
          (* print_endline ("Translating Mod: " ^ moduleName ^ " --- Body: " ^ name); *)
          let split_name = TrName.split_def_path moduleName name in
@@ -1261,7 +1263,7 @@ index 4e237a6..a3afd66 100644
          let impl_block_gens = impl_block_generics_get_list body_cpn |> List.map translate_generic_param_def in
          let hir_gens_cpn = hir_generics_get body_cpn in
          let* gens, gens_loc = translate_hir_generics hir_gens_cpn in
-@@ -4985,7 +5503,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4985,7 +5505,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                List.mem name early_bound_generic_param_names)
              gens
          in
@@ -1333,7 +1335,7 @@ index 4e237a6..a3afd66 100644
          let vf_tparams = List.map (fun (name, _) -> name) gens in
          let* primed_lft_param_names =
            ListAux.try_filter_map
-@@ -5000,16 +5581,82 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5000,16 +5583,82 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            if is_trait_fn_get body_cpn then "Self" :: vf_tparams else vf_tparams
          in
          let clauses =
@@ -1421,7 +1423,7 @@ index 4e237a6..a3afd66 100644
                 | _ -> [])
          in
          let* projection_clause_stmts =
-@@ -5023,14 +5670,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5023,14 +5672,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 | `Outlives (r1, r2) -> [ (r1, r2) ]
                 | _ -> [])
          in
@@ -1450,7 +1452,7 @@ index 4e237a6..a3afd66 100644
          Rocq_writer.rocq_print_big_record_field Args.rocq_writer "output" begin fun () ->
            Rocq_writer.rocq_print_data Args.rocq_writer Vf_mir_rocq.rocq_print_ty output
          end;
-@@ -5138,11 +5797,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5138,11 +5799,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  in
                  gen_drop_contract body_tr_defs_ctx.adt_defs self_ty
                    self_ty_targs self_lft_args fn_sig_loc
@@ -1486,7 +1488,7 @@ index 4e237a6..a3afd66 100644
              in
              let contract_template =
                (false, (None, None), Some pre_post_template, false)
-@@ -5161,6 +5839,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5161,6 +5841,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  (terminates : bool) ) =
              contract
            in
@@ -1536,7 +1538,7 @@ index 4e237a6..a3afd66 100644
            Ast.Func
              ( loc,
                Ast.Regular,
-@@ -5231,6 +5952,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5231,6 +5954,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                let body_sig = mk_fn_decl contract_template None in
                Some (split_name, body_sig)
          in
@@ -1545,7 +1547,7 @@ index 4e237a6..a3afd66 100644
          Ok
            ( body_sig_opt,
              (split_name, body),
-@@ -5596,9 +6319,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5596,9 +6321,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let tp1 =
        StructTypeExpr (adt_def_loc, Some name, None, [], tparams_targs1)
      in
@@ -1567,7 +1569,7 @@ index 4e237a6..a3afd66 100644
          | PtrTypeExpr (_, _) | RustRefTypeExpr (_, _, _, _) ->
              CastExpr
                ( l,
-@@ -5905,11 +6640,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5905,11 +6642,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    [ lpat_var "k" ],
                    Static ) )
          in
@@ -1601,7 +1603,7 @@ index 4e237a6..a3afd66 100644
                   atomic_mask_token "MaskTop";
                   fbor_pred;
                   lft_token (VarPat (adt_def_loc, "q"));
-@@ -5926,7 +6682,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5926,7 +6684,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                             Static );
                         Var (adt_def_loc, "l");
                       ] );
@@ -1610,7 +1612,7 @@ index 4e237a6..a3afd66 100644
              None
          in
          let pre =
-@@ -7614,7 +8370,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7614,7 +8372,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          | Some id1' -> if id1' = id2 then Some env else None
          end
      | Type ty1, Type ty2 -> match_types env ty1 ty2
@@ -1625,7 +1627,7 @@ index 4e237a6..a3afd66 100644
  
    and match_gen_arg_lists env args1 args2 =
      match (args1, args2) with
-@@ -7636,6 +8398,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7636,6 +8400,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
      | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
          if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
@@ -1633,7 +1635,7 @@ index 4e237a6..a3afd66 100644
      | ( RawPtr { ty = ty1; mutability = mut1 },
          RawPtr { ty = ty2; mutability = mut2 } ) ->
          if mut1 = mut2 then match_types env ty1 ty2 else None
-@@ -7649,6 +8412,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7649,6 +8414,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          match_type_lists env' rest1 rest2
      | _ -> None
  
@@ -1667,7 +1669,7 @@ index 4e237a6..a3afd66 100644
    let compute_trait_impl_fn_specialisations trait_impls =
      trait_impls
      |> Util.flatmap
-@@ -7671,49 +8461,75 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7671,49 +8463,75 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      with
                      | None -> None
                      | Some env ->
@@ -1779,7 +1781,7 @@ index 4e237a6..a3afd66 100644
             let items =
               List.map (fun ({ name } : D.trait_impl_item) -> name) items
             in
-@@ -7913,6 +8729,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7913,6 +8731,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 3)) -> {kind = Type {kind=Int I64}}
      | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 4)) -> {kind = Type {kind=Int I128}}
      | Ast.ManifestTypeExpr (_, Int (Signed, PtrRank)) -> {kind = Type {kind=Int ISize}}
@@ -1789,7 +1791,7 @@ index 4e237a6..a3afd66 100644
      | te -> Ast.static_error (Ast.type_expr_loc te) "This type expression is not supported in function specializations" None
  
    let translate_vf_mir (extern_specs : string list)
-@@ -8029,6 +8848,42 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8029,6 +8850,42 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          compute_trait_impl_fn_specialisations trait_impls @
          fn_specializations
        in
@@ -1832,7 +1834,7 @@ index 4e237a6..a3afd66 100644
        let fn_specialisations_table = Hashtbl.create 10 in
        Hashtbl.add_seq fn_specialisations_table (List.to_seq fn_specialisations);
        let fn_specializer trait_fn substs =
-@@ -8082,30 +8937,93 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8082,30 +8939,93 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let* traits_cpn =
          CapnpAux.ind_list_get_list (VfMirRd.VfMir.traits_get vf_mir_cpn)
        in
@@ -2142,25 +2144,28 @@ index 2b64679..ba102ef 100644
            end
          )
 diff --git a/src/verifast1.ml b/src/verifast1.ml
-index e0bff63..de2ba73 100644
+index e0bff63..3daeece 100644
 --- a/src/verifast1.ml
 +++ b/src/verifast1.ml
-@@ -677,7 +677,26 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
-         ctxt#mk_eq app (width_size_term ptr_width)
-     in
-     ctxt#end_formal;
--    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel
-+    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel;
-+    (* Arrays: sizeof([T; N]) == N * sizeof(T) and alignof([T; N]) == alignof(T). Needed when the
-+       array type reaches sizeof/alignof through a type parameter (e.g. a lemma instantiated with
-+       `Chunk := [T; N]`), where the structural evaluation of StaticArrayType does not apply.
-+       Stated for all n, also for lengths of no Rust type (n < 0, n * size > isize::MAX); for those the stock
-+       lemma is_valid_layout_size_of_align_of contradicts it, so proofs must not name them (TRUSTED-BASE.md). *)
+@@ -732,6 +732,31 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       min_long_term, max_long_term, max_ulong_term,
+       min_intptr_term, max_intptr_term, max_uintptr_term
+   
++  (* Arrays: sizeof([T; N]) == N * sizeof(T) and alignof([T; N]) == alignof(T). Needed when the
++     array type reaches sizeof/alignof through a type parameter (e.g. a lemma instantiated with
++     `Chunk := [T; N]`), where the structural evaluation of StaticArrayType does not apply.
++     The size equation is stated only for 0 <= n and n * sizeof(t) <= isize::MAX, the bound that rustc
++     enforces for every array type. For another n, array_typeid(t, n) is the typeid of no Rust type,
++     and the equation would contradict the stock lemma std::alloc::is_valid_layout_size_of_align_of
++     (size <= isize::MAX for every type). The alignment equation contradicts no lemma for any n. *)
++  let () =
 +    ctxt#begin_formal;
 +    let t = ctxt#mk_bound 0 type_info_type_node in
 +    let n = ctxt#mk_bound 1 ctxt#type_int in
 +    let app = mk_sizeof (mk_array_typeid t n) in
-+    let rel = ctxt#mk_eq app (ctxt#mk_mul n (mk_sizeof t)) in
++    let size = ctxt#mk_mul n (mk_sizeof t) in
++    let in_bounds = ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) n) (ctxt#mk_le size max_intptr_term) in
++    let rel = ctxt#mk_implies in_bounds (ctxt#mk_eq app size) in
 +    ctxt#end_formal;
 +    ctxt#assume_forall "sizeof_array" [app] [type_info_type_node; ctxt#type_int] rel;
 +    ctxt#begin_formal;
@@ -2170,10 +2175,11 @@ index e0bff63..de2ba73 100644
 +    let rel = ctxt#mk_eq app (mk_alignof t) in
 +    ctxt#end_formal;
 +    ctxt#assume_forall "alignof_array" [app] [type_info_type_node; ctxt#type_int] rel
- 
-   let union_size_partial umap l un =
-     match try_assoc un umap with
-@@ -3270,11 +3289,62 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
++  
+   let limits_of_type t =
+     let Some (k, s) = int_rank_and_signedness t in
+     match s, width_of_rank k with
+@@ -3270,11 +3295,62 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        (* We ignore lifetimes *)
        if x1 <> "" && x1.[0] = '\'' || x2 <> "" && x2.[0] = '\'' then true else x1 = x2
      | (Slice t1, Slice t2) -> unify_relaxed t1 t2
@@ -2237,7 +2243,7 @@ index e0bff63..de2ba73 100644
      t1 == t2 ||
      match (unfold_inferred_type t1, unfold_inferred_type t2) with
        (InferredType (obj1, state1), InferredType (obj2, state2)) ->
-@@ -3301,6 +3371,21 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3301,6 +3377,21 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      | (PtrType _, InlineFuncType _) -> true
      | ((GhostTypeParam x1|BoundedGhostTypeParam (x1, _)), (GhostTypeParam x2|BoundedGhostTypeParam (x2, _))) -> x1 = x2
      | (Slice t1, Slice t2) -> unify_strict t1 t2
@@ -2259,7 +2265,7 @@ index e0bff63..de2ba73 100644
      | (t1, t2) -> t1 = t2
  
    let unify t1 t2 = if uppercase_type_params_carry_typeid then unify_strict t1 t2 else unify_relaxed t1 t2
-@@ -4770,6 +4855,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -4770,6 +4861,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        let (w1, w2, t) = promote l e1 e2 in
        begin match t with PtrType _ -> static_error l "Operands should be arithmetic expressions, not pointer expressions" None | _ -> () end;
        (operation_expr funcmap l t operator w1 w2, t, None)
@@ -2276,7 +2282,7 @@ index e0bff63..de2ba73 100644
      | Operation (l, (ShiftLeft | ShiftRight as op), [e1; e2]) ->
        let w1, t1 = perform_integral_promotion e1 in
        let w2, _ = perform_integral_promotion e2 in
-@@ -5504,7 +5599,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -5504,7 +5605,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      check_expr_t_core_core functypemap funcmap classmap interfmap (pn, ilist) tparams tenv inAnnotation e t0 false
    and check_expr_t_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e t0 isCast =
      match (e, unfold_inferred_type t0) with
@@ -2296,7 +2302,7 @@ index e0bff63..de2ba73 100644
      | (IntLit (l, n, _, _, _), PtrType _) when eq_big_int n zero_big_int -> WPureFunCall (l, "null_pointer", [], [])
      | (IntLit (l, n, _, _, _), PtrType _) when isCast ->
        if is_rust then
-@@ -5548,6 +5654,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -5548,6 +5660,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          begin match (t, t0) with
          | _ when t = t0 -> w
          | (ObjType _, ObjType _) when isCast -> w
@@ -2305,7 +2311,7 @@ index e0bff63..de2ba73 100644
          | (PtrType pointeeType|RustRefType (_, _, pointeeType)), (PtrType pointeeType0|RustRefType (_, _, pointeeType0)) when isCast ->
            if is_rust then
              (* We might need to strip metadata *)
-@@ -6383,9 +6491,23 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6383,9 +6497,23 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
    let int_of_const_symb = lazy_purefuncsymb "int_of_const"
    let const_of_int_symb = lazy_purefuncsymb "const_of_int"
  
@@ -2330,7 +2336,7 @@ index e0bff63..de2ba73 100644
  
    let rec typeid_of_core_core l msg env t =
    match unfold_inferred_type t with
-@@ -6684,13 +6806,26 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6684,13 +6812,26 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
    let mk_ptr_address p = if language = Java then p else ctxt#mk_app (ptr_address ()) [p]
    let mk_ptr_metadata p = if is_rust then ctxt#mk_app (ptr_metadata ()) [p] else real_unit
  
@@ -2358,7 +2364,7 @@ index e0bff63..de2ba73 100644
      | _ -> ()
    
    let assert_mk_pointer p pointeeType =
-@@ -7036,6 +7171,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -7036,6 +7177,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                | Some bs -> (targs, bs, [])
            in
            if List.length ps0 <> List.length ts0 then static_error l "Incorrect number of indexes." None;
@@ -2368,7 +2374,7 @@ index e0bff63..de2ba73 100644
            let (wps0, tenv) = check_pats (pn,ilist) l tparams tenv ts0 ps0 in
            let xs' = List.map (instantiate_type tpenv) xs in
            let (wps, tenv) = check_pats (pn,ilist) l tparams tenv xs' ps in
-@@ -7820,6 +7958,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -7820,6 +7964,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
    
    let prover_convert_term term t t0 =
      if t = t0 then term else convert_provertype term (provertype_of_type t) (provertype_of_type t0)
@@ -2376,7 +2382,7 @@ index e0bff63..de2ba73 100644
  
    let nil_symb = lazy_purefuncsymb "nil"
    
-@@ -8311,7 +8450,18 @@ let check_if_list_is_defined () =
+@@ -8311,7 +8456,18 @@ let check_if_list_is_defined () =
  
    let check_shift_amount ass_term l t v =
      match language, ass_term with
@@ -2396,7 +2402,7 @@ index e0bff63..de2ba73 100644
        let width =
          match t with
            Int (Signed, k) -> ctxt#mk_sub (ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)) (ctxt#mk_intlit 1)
-@@ -8441,18 +8591,32 @@ let check_if_list_is_defined () =
+@@ -8441,18 +8597,32 @@ let check_if_list_is_defined () =
        ctxt#mk_mod v1 v2
      | ShiftLeft ->
        begin match language, t, ass_term with
@@ -2431,7 +2437,7 @@ index e0bff63..de2ba73 100644
      | _ -> static_error l "This operator is not supported in this position." None
      end
  
-@@ -8694,8 +8858,10 @@ let check_if_list_is_defined () =
+@@ -8694,8 +8864,10 @@ let check_if_list_is_defined () =
      | WOperation (l, ShiftRight, [e1; e2], t) ->
        evs state [e1; e2] $. fun state [v1; v2] ->
        check_shift_amount ass_term l t v2;
