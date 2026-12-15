@@ -117,6 +117,14 @@ pub static CACHED_POW10: [(u64, i16, i16); 81] = [
     (0xeb96bf6ebadf77d9, 1039, 332),
 ];
 
+/*@
+
+// No ghost code runs on the way out of a panic, so a function's on_unwind_ens has to describe the state at each of its panic
+// sites. Ghost code closes `grisu_site(s)` just before site class s, and opens it again on the normal path after it.
+pred grisu_site(s: i32) = true;
+
+@*/
+
 #[doc(hidden)]
 pub const CACHED_POW10_FIRST_E: i16 = -1087;
 #[doc(hidden)]
@@ -904,6 +912,17 @@ safety_proof {
             Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
         };
     @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+        if s == 1 {
+            prefix_kept::<u8>(buf as *MaybeUninit<u8>, ?r, buf.len(), ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+            slice_ref_initialized::<MaybeUninit<u8>>(r, buf.len()) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, buf.len(), ?all)
+        } else if s == 2 {
+            (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?all &*& len_held::<u8>(t, buf as *u8, buf.len(), ?n, ?vs, all)
+        } else {
+            s == 3 &*& (buf as *u8)[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (buf as *MaybeUninit<u8> + n)[..buf.len() - n] |-> ?_
+        };
+    @*/
     {
         //@ let p = buf as *u8;
         debug_assert!(remainder < ten_kappa);
@@ -968,7 +987,8 @@ safety_proof {
         if ten_kappa - remainder > remainder && ten_kappa - 2 * remainder >= 2 * ulp {
             // SAFETY: our caller initialized that memory.
             //@ begin_ref_prefix::<u8>(p, len);
-            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { digits_some(t, p, len); } @*/;
+            //@ close grisu_site(1);
+            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { open grisu_site(1); digits_some(t, p, len); } @*/;
         }
 
         //   :<------- remainder ------>|   :
@@ -990,11 +1010,17 @@ safety_proof {
         // so the second check does not overflow.
         if remainder > ulp && ten_kappa - (remainder - ulp) <= remainder - ulp {
             //@ prefix_for_len::<u8>(p, len);
+            // In the run with panic paths, VeriFast gives `round_up`'s elided lifetime the value 'static (in the other run, this
+            // function's own lifetime), and asks for a dummy fraction of its token; that token never ends.
+            //@ produce_lifetime_token_static();
+            //@ close grisu_site(2);
             if let Some(c) =
                 // SAFETY: our caller must have initialized that memory.
                 round_up(unsafe {
                     let buf1 = &mut buf[..len];
+                    //@ open grisu_site(2);
                     //@ begin_mut_prefix(p, len);
+                    //@ close grisu_site(3);
                     buf1.assume_init_mut()
                 })
             {
@@ -1016,10 +1042,13 @@ safety_proof {
                 //@ prefix_after_len::<u8>(p, len);
                 //@ open init_prefix::<u8>(t, p, buf.len(), len);
             }
+            //@ open grisu_site(3);
+            //@ leak <Option<u8>>.own(t, _);
             //@ close init_prefix::<u8>(t, p, buf.len(), len);
             //@ begin_ref_prefix::<u8>(p, len);
+            //@ close grisu_site(1);
             // SAFETY: we and our caller initialized that memory.
-            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { digits_some(t, p, len); leak <Option<u8>>.own(t, _); } @*/;
+            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { open grisu_site(1); digits_some(t, p, len); } @*/;
         }
 
         // otherwise we are doomed (i.e., some values between `v - 1 ulp` and `v + 1 ulp` are
