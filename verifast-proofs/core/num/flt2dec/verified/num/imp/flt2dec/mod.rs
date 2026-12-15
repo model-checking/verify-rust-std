@@ -838,24 +838,53 @@ where
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& <F>.own(t, format_shortest) &*& <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<str>.share)('static, t, result.sign) &*& [_]array_share::<Part<'a>>('a, t, result.parts as *Part<'a>, result.parts.len()) &*& slice_ptr_valid::<Part<'a>>(result.parts as *Part<'a>, result.parts.len()) == true;
 /*@
+on_unwind_ens thread_token(t) &*& tos_at(?s) &*&
+    if s == 0 {
+        [q]lifetime_token('a)
+    } else {
+        type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*&
+        if s == 1 {
+            init_prefix_hole::<Part<'a>>(t, parts as *Part<'a>, parts.len(), ?n) &*& *((parts as *Part<'a>) as *MaybeUninit<Part<'a>> + n) |-> ?_
+        } else {
+            0 < parts.len() &*&
+            exists::<list<Part<'a>>>(?vs) &*& prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, ?r, parts.len(), ?n) &*&
+            slice_ref_initialized::<MaybeUninit<Part<'a>>>(r, parts.len()) &*&
+            [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all) &*&
+            take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<Part<'a>>(t)) &*& length(vs) == n
+        }
+    };
+@*/
+/*@
 safety_proof {
     leak <(i16, i16)>.own(_t, dec_bounds);
-    let result = call();
-    assert [?f]array_share::<Part<'a>>('a, _t, result.parts as *Part<'a>, result.parts.len());
-    close [f]slice_share::<Part<'a>>()('a, _t, result.parts);
-    leak [f]slice_share::<Part<'a>>()('a, _t, result.parts);
-    close num::imp::fmt::Formatted_own::<'a>(_t, result);
+    let o = call();
+    match o {
+        returning(result) => {
+            assert [?f]array_share::<Part<'a>>('a, _t, result.parts as *Part<'a>, result.parts.len());
+            close [f]slice_share::<Part<'a>>()('a, _t, result.parts);
+            leak [f]slice_share::<Part<'a>>()('a, _t, result.parts);
+            close num::imp::fmt::Formatted_own::<'a>(_t, result);
+        }
+        unwinding => { tos_recover::<'a>(_t, _q_a, parts); }
+    }
 }
 @*/
 {
+    //@ close tos_at(0);
     //@ open_for_len::<Part<'a>>('a, t, parts);
+    //@ on_unwind { close_after_len::<Part<'a>>('a, t, parts); leak <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)); }
     assert!(parts.len() >= 6);
     //@ close_after_len::<Part<'a>>('a, t, parts);
     //@ open_for_len::<u8>('a, t, buf);
+    //@ on_unwind { close_after_len::<u8>('a, t, buf); leak <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)); }
     assert!(buf.len() >= MAX_SIG_DIGITS);
     //@ close_after_len::<u8>('a, t, buf);
+    //@ on_unwind { leak <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)); }
     assert!(dec_bounds.0 <= dec_bounds.1);
 
+    //@ on_unwind { leak <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)); }
     let (negative, /*@~mut@*/ full_decoded) = decode(v);
     //@ let sign0 = sign;
     //@ let fp = precreate_ref(&full_decoded);
@@ -885,32 +914,39 @@ safety_proof {
             //@ close_enum_variant_shared(&full_decoded);
             //@ leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
             //@ parts_begin::<'a>(t, parts);
+            //@ tos_go(1);
             parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"NaN"));
             //@ assert <&'static [u8; 3]>.own(t, ?l0);
             //@ extend_const::<'a, 3>(p, 0, l0);
             //@ begin_ref_prefix::<Part<'a>>(p, 1);
+            //@ tos_go(2);
             // SAFETY: we just initialized the elements `..1`.
             Formatted { sign, parts: unsafe { parts[..1].assume_init_ref() } }
             //@ finish_parts::<'a>(t, parts, 1);
+            //@ leak tos_at(_);
         }
         FullDecoded::Infinite => {
             //@ end_lifetime(k);
             //@ close_enum_variant_shared(&full_decoded);
             //@ leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
             //@ parts_begin::<'a>(t, parts);
+            //@ tos_go(1);
             parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"inf"));
             //@ assert <&'static [u8; 3]>.own(t, ?l0);
             //@ extend_const::<'a, 3>(p, 0, l0);
             //@ begin_ref_prefix::<Part<'a>>(p, 1);
+            //@ tos_go(2);
             // SAFETY: we just initialized the elements `..1`.
             Formatted { sign, parts: unsafe { parts[..1].assume_init_ref() } }
             //@ finish_parts::<'a>(t, parts, 1);
+            //@ leak tos_at(_);
         }
         FullDecoded::Zero => {
             //@ end_lifetime(k);
             //@ close_enum_variant_shared(&full_decoded);
             //@ leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
             //@ parts_begin::<'a>(t, parts);
+            //@ tos_go(1);
             parts[0] = if dec_bounds.0 <= 0 && 0 < dec_bounds.1 {
                 MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"0"))
             } else {
@@ -926,9 +962,11 @@ safety_proof {
             }
             @*/
             //@ begin_ref_prefix::<Part<'a>>(p, 1);
+            //@ tos_go(2);
             // SAFETY: we just initialized the elements `..1`.
             Formatted { sign, parts: unsafe { parts[..1].assume_init_ref() } }
             //@ finish_parts::<'a>(t, parts, 1);
+            //@ leak tos_at(_);
         }
         FullDecoded::Finite(ref decoded) => {
             //@ lend_Decoded(k, t, decoded);
@@ -947,6 +985,7 @@ safety_proof {
                 //@ close_ref_own::<'x, Decoded>(decoded1);
                 //@ close_ref_mut_own::<'a, [MaybeUninit<u8>]>(t, buf);
                 //@ close_tuple_2_own::<&'x Decoded, &'a mut [MaybeUninit<u8>]>(t, std_tuple_2_::<&'x Decoded, &'a mut [MaybeUninit<u8>]> { 0: decoded1,1: buf });
+                //@ on_unwind { end_lifetime(k); unlend_Decoded(k, t, decoded); end_ref_readonly(decoded); close_enum_variant_shared(&full_decoded); leak full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>(); }
                 r = format_shortest/*@::<F, (&'x Decoded, &'a mut [MaybeUninit<u8>]), 'static>@*/(decoded1, buf);
             }
             let (buf, exp) = r;
@@ -962,13 +1001,17 @@ safety_proof {
             //@ leak type_interp::<u8>() &*& type_interp::<Part<'a>>();
             let vis_exp = exp as i32 - 1;
             let parts = if dec_bounds.0 as i32 <= vis_exp && vis_exp < dec_bounds.1 as i32 {
+                //@ on_unwind { dts_recover::<'a>(t, q, r0.0, parts); }
                 digits_to_dec_str/*@::<'a>@*/(buf, exp, 0, parts)
             } else {
+                //@ on_unwind { dts_recover::<'a>(t, q, r0.0, parts); }
                 digits_to_exp_str/*@::<'a>@*/(buf, exp, 0, upper, parts)
             };
             Formatted { sign, parts }
+            //@ leak tos_at(_);
         }
     }
+    //@ on_unwind { close tos_at(0); }
 }
 
 /// Returns a rather crude approximation (upper bound) for the maximum buffer size
