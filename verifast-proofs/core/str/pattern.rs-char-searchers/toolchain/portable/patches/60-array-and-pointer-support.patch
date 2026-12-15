@@ -1,0 +1,101 @@
+diff --git a/bin/rust/rust_belt/aliasing.rsspec b/bin/rust/rust_belt/aliasing.rsspec
+index 78192f11..3932dff7 100644
+--- a/bin/rust/rust_belt/aliasing.rsspec
++++ b/bin/rust/rust_belt/aliasing.rsspec
+@@ -7,3 +7,13 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
+ //@ req [_]frac_borrow(?k, ref_initialized_(x)) &*& [?q]lifetime_token(k);
+ //@ ens [q]lifetime_token(k) &*& result == x;
+ //@ on_unwind_ens false;
++
++// Shared-to-shared implicit array reborrows are identity operations, as are the
++// existing slice and str reborrows. The translator selects this only for an
++// array place reached through an existing shared reference; never for raw/new
++// reference creation. T is the complete array type. A live product share is
++// required and preserved; no initialized token or read permission is produced.
++fn reborrow_array_ref_implicit<T>(x: *T) -> *T;
++//@ req [_](<T>.share)(?k, ?t, x) &*& [?q]lifetime_token(k);
++//@ ens [_](<T>.share)(k, t, x) &*& [q]lifetime_token(k) &*& result == x;
++//@ on_unwind_ens false;
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index e2ba5524..ebef3740 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -2863,7 +2863,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                 let [ arg1; arg2 ] = args in
+                 Ok
+                   ( tmp_rvalue_binders,
+-                    FnCallResult
++                    FnCallOutcome
+                       (Ast.CallExpr
+                          ( fn_loc,
+                            "std::ptr::slice_from_raw_parts_mut",
+@@ -3843,6 +3843,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               | _, Mut, MutableRef, true -> "reborrow_ref_mut_implicit"
+               | _, Mut, MutableRef, _ -> "reborrow_ref_mut"
+               | _, Mut, _, _ -> "create_ref_mut"
++              (* A shared-to-shared implicit array reborrow preserves the original pointer.
++                 Its specialized contract requires the live product share and creates no
++                 reference-initialization, ownership, or memory permission. All new/raw
++                 reference cases above remain unchanged. *)
++              | `Array, Shared, SharedRef, true -> "reborrow_array_ref_implicit"
+               | _, Shared, SharedRef, true -> "reborrow_ref_implicit"
+               | _, Shared, SharedRef, _ -> "reborrow_ref"
+               | _, Shared, _, _ -> "create_ref"
+@@ -3930,7 +3935,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               (* SOUNDNESS (G259). The verifier reports an error if it gets here. *)
+               Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unchecked_transmute", [], [], [], Static)))
+           | _ ->
+-          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
++          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal or const-parameter N) to one to the slice `[T]`:
+              the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
+           let pointee (t : D.ty) = match t.kind with
+             | RawPtr { ty } -> Some ty
+@@ -3938,7 +3943,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             | _ -> None
+           in
+           let array_len (t : D.ty) = match t.kind with
+-            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
++            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, `Literal data)
++            | Array { elem_ty; size = { kind = Param { name } } } -> Some (elem_ty, `Parameter name)
+             | _ -> None
+           in
+           let unsize_array =
+@@ -3950,7 +3956,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           | Some (elem_ty, len),
+             (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
+               let* elem_ty_info = translate_decoded_ty elem_ty loc in
+-              let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
++              let len_expr = match len with
++                | `Literal data ->
++                    let n = IntAux.Uint128.to_big_int (DecoderAux.uint128_get data) in
++                    Ast.IntLit (loc, n, true, false, Ast.NoLSuffix)
++                | `Parameter name ->
++                    Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.Int (Unsigned, PtrRank)),
++                      Ast.CallExpr (loc, "int_of_const", [], [],
++                        [ LitPat (Ast.Typeid (loc, Ast.TypeExpr (Ast.IdentTypeExpr (loc, None, name)))) ], Ast.Static))
++              in
+               Ok
+                 (`TrRvalueExpr
+                    (Ast.CallExpr
+@@ -3960,7 +3974,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                         [],
+                         [
+                           LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
+-                          LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
++                          LitPat len_expr;
+                         ],
+                         Static )))
+           | _ ->
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index 3c9d34cf..ee71676d 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -5054,7 +5054,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+      function that is not listed here is refused as well, so that this list stays complete. *)
+   let rust_translator_pure_funcs = [
+     "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
+-    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"
++    "ptr_len"; "ptr_unsize_array"; "int_of_const"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"
+   ]
+ 
+   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)

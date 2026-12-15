@@ -1,0 +1,513 @@
+/*
+Iris View Shifts
+
+In Iris, the mask mechanism prevents one from re-opening an invariant and duplicating its resources. Mask-changing view shifts which reduce the mask,
+imply the possibility of opened invariants in the state after the view shift. So, mask-changing view shifts can just be used
+in the context of the proof for a triple around an atomic expression (see HOARE-VS-ATOMIC) or another view shift (VS-TRANS).
+let us call these contexts atomic contexts.
+
+Mask-preserving view shifts, on the other hand, imply that in the proof of the view shift an invariant under the mask might have been opened and closed,
+i.e. the mask is needed but no newly opened invariant after the view shift.
+Mask-preserving view shifts are allowed around any Hoare triple with the same mask (see HOARE-VS).
+
+Here, in VeriFast, view shifts are represented as lemmas. To represent Iris's rules our design needs the following properties:
+1- All forms of view shifts cannot be used when their mask is not available.
+2- Mask-changing view shifts are only allowed in atomic contexts
+
+To spare users some burden when working with mask-preserving view shifts in non-atomic contexts, the mechanism is as follows:
+a- Mask-preserving view shifts are represented as a pair of lemmas:
+    - First a `nonghost_callers_only` lemma without any notion of mask in its contract. Intuitively, we assume an imaginary `mask(Top)` token is provided
+    at the beginning of the verification of each function. A mask-preserving view shift can be satisfied as we always have all masks available.
+    No other view shift has opened any mask because mask-changing ones are not applicable here as we will see soon.
+    These maskless lemmas are not usable in an atomic context where a mask might have been opened because those contexts are all ghost contexts.
+    - Second, another mask-aware version of the lemma with specs like `req atomic_mask(Nlft) ...; ens atomic_mask(Nlft);` which is not `nonghost_callers_only`.
+    These are usable in atomic contexts where masks might have been opened. In such a context, `atomic_mask(m)` tokens are provided,
+    showing the mask `m` is available and witnessing we are in an atomic context at the same time. As mentioned earlier,
+    these mask-aware lemmas are not usable in real function bodies as there is no explicit `atomic_mask(m)` available there.
+b- Mask-changing view shifts will only have the second form naturally.
+*/
+
+/*@
+pred atomic_space(mask: mask_t, inv_: pred(););
+/* This would be the existentially quantified `R` in the derived rule on Ralf Jung's thesis in the middle of page 67.
+See https://research.ralfj.de/phd/thesis-screen.pdf */
+pred close_atomic_space_token(spaceMask: mask_t, inv_: pred());
+
+lem create_atomic_space(mask: mask_t, inv_: pred());
+    req !mask_is_empty(mask) &*& inv_();
+    ens atomic_space(mask, inv_);
+
+lem destroy_atomic_space(mask: mask_t, inv_: pred());
+    nonghost_callers_only
+    req atomic_space(mask, inv_);
+    ens inv_();
+
+lem open_atomic_space(spaceMask: mask_t, inv_: pred());
+    req [?f]atomic_space(spaceMask, inv_) &*& atomic_mask(?currentMask) &*& mask_le(spaceMask, currentMask) == true;
+    ens [f]atomic_space(spaceMask, inv_) &*& atomic_mask(mask_diff(currentMask, spaceMask))
+            &*& close_atomic_space_token(spaceMask, inv_) &*& inv_();
+
+lem close_atomic_space(spaceMask: mask_t);
+    req atomic_mask(?currentMask) &*& close_atomic_space_token(spaceMask, ?inv_) &*& inv_();
+    ens atomic_mask(mask_union(currentMask, spaceMask));
+
+lem_type atomic_block(pre: pred(), post: pred()) = lem();
+    req atomic_mask(MaskTop) &*& pre();
+    ens atomic_mask(MaskTop) &*& post();
+
+lem perform_atomically();
+    nonghost_callers_only
+    req is_atomic_block(?block, ?pre, ?post) &*& pre();
+    ens is_atomic_block(block, pre, post) &*& post();
+@*/
+
+/*@
+
+pred_ctor simple_share(frac_borrow_content: fix(thread_id_t, *_, pred(;)))(k: lifetime_t, t: thread_id_t, l: *_) =
+    frac_borrow(k, frac_borrow_content(t, l));
+pred_ctor shared_ref_own(pointee_shr: pred(lifetime_t, thread_id_t, *_), k: lifetime_t)(t: thread_id_t, l: *_) = [_]pointee_shr(k, t, l);
+
+pred na_inv(t: thread_id_t, m: mask_t, p: pred());
+//NAInv-new-inv
+lem na_inv_new(t: thread_id_t, m: mask_t, p: pred());
+    nonghost_callers_only
+    req p() &*& !mask_is_empty(m);
+    ens [_]na_inv(t, m, p);
+//NAInv-acc
+pred close_na_inv_token(t: thread_id_t, m: mask_t, p: pred());
+
+lem open_na_inv(t: thread_id_t, m: mask_t, p: pred());
+    nonghost_callers_only
+    req [_]na_inv(t, m, p) &*& partial_thread_token(t, ?m0) &*& mask_le(m, m0) == true;
+    ens partial_thread_token(t, mask_diff(m0, m)) &*& p() &*& close_na_inv_token(t, m, p);
+
+lem close_na_inv(t: thread_id_t, m: mask_t);
+    nonghost_callers_only
+    req close_na_inv_token(t, m, ?p) &*& p();
+    ens partial_thread_token(t, m);
+
+//Mask preserving view-shifts. Mask aware versions
+//NAInv-new-inv
+lem na_inv_new_m(t: thread_id_t, m: mask_t, p: pred());
+    req atomic_mask(?m0) &*& mask_le(m, m0) == true &*& p() &*& !mask_is_empty(m);
+    ens atomic_mask(m0) &*& [_]na_inv(t, m, p);
+//NAInv-acc
+lem open_na_inv_m(t: thread_id_t, m: mask_t, p: pred());
+    req atomic_mask(?am0) &*& mask_le(m, am0) == true &*& [_]na_inv(t, m, p) &*& partial_thread_token(t, ?m0) &*& mask_le(m, m0) == true;
+    ens atomic_mask(am0) &*& partial_thread_token(t, mask_diff(m0, m)) &*& p() &*& close_na_inv_token(t, m, p);
+
+lem close_na_inv_m(t: thread_id_t, m: mask_t);
+    req atomic_mask(?am0) &*& mask_le(m, am0) == true &*& close_na_inv_token(t, m, ?p) &*& p();
+    ens atomic_mask(am0) &*& partial_thread_token(t, m);
+
+@*/
+
+/*@
+
+pred bool_own(t: thread_id_t, v: bool;) = true;
+pred char_own(t: thread_id_t, v: char;) = 0 <= v as u32 && v as u32 <= 0xD7FF || 0xE000 <= v as u32 && v as u32 <= 0x10FFFF;
+pred_ctor raw_ptr_own<T>()(t: thread_id_t, v: *T;) = true;
+
+pred i8_own(t: thread_id_t, v: i8;) = true;
+pred i16_own(t: thread_id_t, v: i16;) = true;
+pred i32_own(t: thread_id_t, v: i32;) = true;
+pred i64_own(t: thread_id_t, v: i64;) = true;
+pred i128_own(t: thread_id_t, v: i128;) = true;
+pred isize_own(t: thread_id_t, v: isize;) = true;
+
+pred u8_own(t: thread_id_t, v: u8;) = true;
+pred u16_own(t: thread_id_t, v: u16;) = true;
+pred u32_own(t: thread_id_t, v: u32;) = true;
+pred u64_own(t: thread_id_t, v: u64;) = true;
+pred u128_own(t: thread_id_t, v: u128;) = true;
+pred usize_own(t: thread_id_t, v: usize;) = true;
+
+pred_ctor bool_full_borrow_content(t: thread_id_t, l: *bool)(;) = *l |-> ?_;
+pred_ctor char_full_borrow_content(t: thread_id_t, l: *char)(;) = *l |-> ?c &*& char_own(t, c);
+pred_ctor raw_ptr_full_borrow_content<T>(t: thread_id_t, l: **T)(;) = *l |-> ?_;
+
+pred_ctor i8_full_borrow_content(t: thread_id_t, l: *i8)(;) = *l |-> ?_;
+pred_ctor i16_full_borrow_content(t: thread_id_t, l: *i16)(;) = *l |-> ?_;
+pred_ctor i32_full_borrow_content(t: thread_id_t, l: *i32)(;) = *l |-> ?_;
+pred_ctor i64_full_borrow_content(t: thread_id_t, l: *i64)(;) = *l |-> ?_;
+pred_ctor i128_full_borrow_content(t: thread_id_t, l: *i128)(;) = *l |-> ?_;
+pred_ctor isize_full_borrow_content(t: thread_id_t, l: *isize)(;) = *l |-> ?_;
+
+pred_ctor u8_full_borrow_content(t: thread_id_t, l: *u8)(;) = *l |-> ?_;
+pred_ctor u16_full_borrow_content(t: thread_id_t, l: *u16)(;) = *l |-> ?_;
+pred_ctor u32_full_borrow_content(t: thread_id_t, l: *u32)(;) = *l |-> ?_;
+pred_ctor u64_full_borrow_content(t: thread_id_t, l: *u64)(;) = *l |-> ?_;
+pred_ctor u128_full_borrow_content(t: thread_id_t, l: *u128)(;) = *l |-> ?_;
+pred_ctor usize_full_borrow_content(t: thread_id_t, l: *usize)(;) = *l |-> ?_;
+
+// For simple types T, <T>.share(k, t, l) is frac_borrow(k, <T>.full_borrow_content(t, l)) (RustBelt;
+// docs/rust-reference/src/non-unsafe-funcs.md). The MIR translator already uses this form for the
+// pointee of a shared reference to such a type (simple_shr in vf_mir_translator.ml).
+pred bool_share(k: lifetime_t, t: thread_id_t, l: *bool) = [_]frac_borrow(k, bool_full_borrow_content(t, l));
+pred char_share(k: lifetime_t, t: thread_id_t, l: *char) = [_]frac_borrow(k, char_full_borrow_content(t, l));
+
+pred i8_share(k: lifetime_t, t: thread_id_t, l: *i8) = [_]frac_borrow(k, i8_full_borrow_content(t, l));
+pred i16_share(k: lifetime_t, t: thread_id_t, l: *i16) = [_]frac_borrow(k, i16_full_borrow_content(t, l));
+pred i32_share(k: lifetime_t, t: thread_id_t, l: *i32) = [_]frac_borrow(k, i32_full_borrow_content(t, l));
+pred i64_share(k: lifetime_t, t: thread_id_t, l: *i64) = [_]frac_borrow(k, i64_full_borrow_content(t, l));
+pred i128_share(k: lifetime_t, t: thread_id_t, l: *i128) = [_]frac_borrow(k, i128_full_borrow_content(t, l));
+pred isize_share(k: lifetime_t, t: thread_id_t, l: *isize) = [_]frac_borrow(k, isize_full_borrow_content(t, l));
+
+pred u8_share(k: lifetime_t, t: thread_id_t, l: *u8) = [_]frac_borrow(k, u8_full_borrow_content(t, l));
+pred u16_share(k: lifetime_t, t: thread_id_t, l: *u16) = [_]frac_borrow(k, u16_full_borrow_content(t, l));
+pred u32_share(k: lifetime_t, t: thread_id_t, l: *u32) = [_]frac_borrow(k, u32_full_borrow_content(t, l));
+pred u64_share(k: lifetime_t, t: thread_id_t, l: *u64) = [_]frac_borrow(k, u64_full_borrow_content(t, l));
+pred u128_share(k: lifetime_t, t: thread_id_t, l: *u128) = [_]frac_borrow(k, u128_full_borrow_content(t, l));
+pred usize_share(k: lifetime_t, t: thread_id_t, l: *usize) = [_]frac_borrow(k, usize_full_borrow_content(t, l));
+
+type_pred_decl <Self>.own : pred(thread_id_t, Self);
+type_pred_decl <Self>.full_borrow_content : fix(thread_id_t, *_, pred());
+type_pred_decl <Self>.share : pred(lifetime_t, thread_id_t, *Self);
+
+pred_ctor own<T>(t: thread_id_t)(v: T) = (<T>.own)(t, v);
+
+type_pred_def <bool>.own = bool_own;
+type_pred_def <char>.own = char_own; // `char` is a VF type of its own, with its own typeid.
+type_pred_def for <T> <*T>.own = raw_ptr_own::<T>; // `*T` is `*mut T`.
+type_pred_def for <T> <*const T>.own = raw_ptr_own::<T>;
+
+type_pred_def <i8>.own = i8_own;
+type_pred_def <i16>.own = i16_own;
+type_pred_def <i32>.own = i32_own;
+type_pred_def <i64>.own = i64_own;
+type_pred_def <i128>.own = i128_own;
+type_pred_def <isize>.own = isize_own;
+
+type_pred_def <u8>.own = u8_own;
+type_pred_def <u16>.own = u16_own;
+type_pred_def <u32>.own = u32_own;
+type_pred_def <u64>.own = u64_own;
+type_pred_def <u128>.own = u128_own;
+type_pred_def <usize>.own = usize_own;
+
+pred_ctor slice_own<T>()(t: thread_id_t, v: [T]) = foreach(slice_elems(v), (own)(t));
+
+type_pred_def for<T> <[T]>.own = slice_own::<T>;
+
+type_pred_def <bool>.full_borrow_content = bool_full_borrow_content;
+type_pred_def <char>.full_borrow_content = char_full_borrow_content;
+type_pred_def for <T> <*T>.full_borrow_content = raw_ptr_full_borrow_content::<T>;
+type_pred_def for <T> <*const T>.full_borrow_content = raw_ptr_full_borrow_content::<T>;
+
+type_pred_def <i8>.full_borrow_content = i8_full_borrow_content;
+type_pred_def <i16>.full_borrow_content = i16_full_borrow_content;
+type_pred_def <i32>.full_borrow_content = i32_full_borrow_content;
+type_pred_def <i64>.full_borrow_content = i64_full_borrow_content;
+type_pred_def <i128>.full_borrow_content = i128_full_borrow_content;
+type_pred_def <isize>.full_borrow_content = isize_full_borrow_content;
+
+type_pred_def <u8>.full_borrow_content = u8_full_borrow_content;
+type_pred_def <u16>.full_borrow_content = u16_full_borrow_content;
+type_pred_def <u32>.full_borrow_content = u32_full_borrow_content;
+type_pred_def <u64>.full_borrow_content = u64_full_borrow_content;
+type_pred_def <u128>.full_borrow_content = u128_full_borrow_content;
+type_pred_def <usize>.full_borrow_content = usize_full_borrow_content;
+
+type_pred_def <bool>.share = bool_share;
+type_pred_def <char>.share = char_share;
+
+type_pred_def <i8>.share = i8_share;
+type_pred_def <i16>.share = i16_share;
+type_pred_def <i32>.share = i32_share;
+type_pred_def <i64>.share = i64_share;
+type_pred_def <i128>.share = i128_share;
+type_pred_def <isize>.share = isize_share;
+
+type_pred_def <u8>.share = u8_share;
+type_pred_def <u16>.share = u16_share;
+type_pred_def <u32>.share = u32_share;
+type_pred_def <u64>.share = u64_share;
+type_pred_def <u128>.share = u128_share;
+type_pred_def <usize>.share = usize_share;
+
+lem close_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut T);
+    req full_borrow('a, <T>.full_borrow_content(t, l));
+    ens <&'a mut T>.own(t, l);
+
+lem close_ref_own<'a, T>(l: &'a T);
+    req thread_token(?t) &*& [_](<T>.share('a, t, l));
+    ens thread_token(t) &*& <&'a T>.own(t, l);
+
+lem open_full_borrow_content<T>(t: thread_id_t, l: *T);
+    req ((<T>.full_borrow_content)(t, l))();
+    ens *l |-> ?v &*& (<T>.own)(t, v);
+
+lem close_full_borrow_content<T>(t: thread_id_t, l: *T);
+    req *l |-> ?v &*& (<T>.own)(t, v);
+    ens ((<T>.full_borrow_content)(t, l))();
+
+fix type_depth(typeId: *_) -> i32;
+
+pred type_interp<T>(;);
+
+lem_type with_type_interp_body<T>(pre: pred(), post: pred()) = lem();
+    req type_interp::<T>() &*& pre();
+    ens type_interp::<T>() &*& post();
+
+lem with_type_interp<T>();
+    req ghost_rec_perm(type_depth(typeid(T))) &*& is_with_type_interp_body::<T>(?body, ?pre, ?post) &*& pre();
+    ens ghost_rec_perm(type_depth(typeid(T))) &*& is_with_type_interp_body::<T>(body, pre, post) &*& post();
+
+// The intersection of the lifetimes that appear in type T, or 'static if no lifetimes appear in T
+fix lft_of_type<T>() -> lifetime_t;
+
+lem share_mono<T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *T);
+    req type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& [_](<T>.share)(k, t, l);
+    ens type_interp::<T>() &*& [_](<T>.share)(k1, t, l);
+
+lem share_full_borrow<T>(k: lifetime_t, t: thread_id_t, l: *T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& full_borrow(k, (<T>.full_borrow_content)(t, l)) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [_](<T>.share)(k, t, l) &*& [q]lifetime_token(k);
+
+lem share_full_borrow_m<T>(k: lifetime_t, t: thread_id_t, l: *_);
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, (<T>.full_borrow_content)(t, l)) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [_](<T>.share)(k, t, l) &*& [q]lifetime_token(k);
+
+lem init_ref_share<T>(k: lifetime_t, t: thread_id_t, p: *T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& ref_init_perm(p, ?x) &*& [_](<T>.share)(k, t, x) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+
+lem init_ref_share_m<T>(k: lifetime_t, t: thread_id_t, p: *T);
+    req type_interp::<T>() &*& atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& ref_init_perm(p, ?x) &*& [_](<T>.share)(k, t, x) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& atomic_mask(mask) &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+
+// SOUNDNESS (G303, G307). There was a whole T at l when this was made: l is not null, it is aligned, and the memory, padding included, was lent until the
+// end of k. The memory can be gone for a while, or even freed, while a borrow inside the T is open, as with a field like Cell. So no lemma may take
+// memory from this.
+// `init_ref_share` needs this of each share. If a share is defined in the program, `init_ref_S` has to be proved. If it isn't, this is part of the
+// default share. A share from `share_full_borrow`, or of a real reference, has it. Otherwise, make a reference to the place first.
+// share_Freeze_begin (T8) relies on this (G373): for a type that has bytes, and no UnsafeCell in them, nobody gets ref_initialized_(p), lent for k, unless
+// a fraction of the memory is locked until the end of k. `init_ref_share` makes it from this predicate. So a lemma that gives this predicate for such a
+// type must take the memory, or evidence that has locked a fraction of it, for the whole of k. A valid address is not enough, nor is memory that the caller
+// gets back before the end of k. For a type of size zero there is no memory to lock: see the comment at share_Freeze_begin.
+// For each struct S without type parameters and without an UnsafeCell in its bytes, VeriFast generates this lemma:
+//     lem close_shareable_place_S(k: lifetime_t, l: *S);
+//         req [_]frac_borrow(k, ref_initialized_(l));
+//         ens [_]shareable_place(k, l);
+// Not for other structs (G258): ref_initialized does not show that the memory of an UnsafeCell is there.
+pred shareable_place<T>(k: lifetime_t, l: *T;);
+
+fix is_Send(type_id: *_) -> bool;
+
+lem_auto is_Send_u8_def();
+    req true;
+    ens is_Send(typeid(u8)) == true;
+
+lem_auto is_Send_u16_def();
+    req true;
+    ens is_Send(typeid(u16)) == true;
+
+lem_auto is_Send_u32_def();
+    req true;
+    ens is_Send(typeid(u32)) == true;
+
+lem_auto is_Send_u64_def();
+    req true;
+    ens is_Send(typeid(u64)) == true;
+
+lem_auto is_Send_u128_def();
+    req true;
+    ens is_Send(typeid(u128)) == true;
+
+lem_auto is_Send_i8_def();
+    req true;
+    ens is_Send(typeid(i8)) == true;
+
+lem_auto is_Send_i16_def();
+    req true;
+    ens is_Send(typeid(i16)) == true;
+
+lem_auto is_Send_i32_def();
+    req true;
+    ens is_Send(typeid(i32)) == true;
+
+lem_auto is_Send_i64_def();
+    req true;
+    ens is_Send(typeid(i64)) == true;
+
+lem_auto is_Send_i128_def();
+    req true;
+    ens is_Send(typeid(i128)) == true;
+
+lem Send::send<T>(t0: thread_id_t, t1: thread_id_t, v: T);
+    req type_interp::<T>() &*& is_Send(typeid(T)) == true &*& (<T>.own)(t0, v);
+    ens type_interp::<T>() &*& (<T>.own)(t1, v);
+
+fix is_Sync(type_id: *_) -> bool;
+
+lem_auto is_Sync_u8_def();
+    req true;
+    ens is_Sync(typeid(u8)) == true;
+
+lem_auto is_Sync_u16_def();
+    req true;
+    ens is_Sync(typeid(u16)) == true;
+
+lem_auto is_Sync_u32_def();
+    req true;
+    ens is_Sync(typeid(u32)) == true;
+
+lem_auto is_Sync_u64_def();
+    req true;
+    ens is_Sync(typeid(u64)) == true;
+
+lem_auto is_Sync_u128_def();
+    req true;
+    ens is_Sync(typeid(u128)) == true;
+
+lem_auto is_Sync_i8_def();
+    req true;
+    ens is_Sync(typeid(i8)) == true;
+
+lem_auto is_Sync_i16_def();
+    req true;
+    ens is_Sync(typeid(i16)) == true;
+
+lem_auto is_Sync_i32_def();
+    req true;
+    ens is_Sync(typeid(i32)) == true;
+
+lem_auto is_Sync_i64_def();
+    req true;
+    ens is_Sync(typeid(i64)) == true;
+
+lem_auto is_Sync_i128_def();
+    req true;
+    ens is_Sync(typeid(i128)) == true;
+
+lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
+    req type_interp::<T>() &*& is_Sync(typeid(T)) == true &*& [_](<T>.share)(k, t0, l);
+    ens type_interp::<T>() &*& [_](<T>.share)(k, t1, l);
+
+// Freeze sharing.
+//
+// `is_Freeze(typeid(T)) == true` means: rustc's `T: Freeze` holds (T has no `UnsafeCell` in its inline bytes,
+// outside indirection). It says nothing about T's share predicate: a Freeze bound on a safe fn gives this fact (G81),
+// and T can be a struct for which the verified crate defines its own share.
+//
+// No fact about any concrete type is given, on purpose:
+// - VeriFast erases `UnsafeCell<U>` (and `ManuallyDrop<U>`) to `U`, so `typeid(UnsafeCell<u8>) == typeid(u8)`; a
+//   fact for u8 would also hold for the non-Freeze `UnsafeCell<u8>`.
+// - A user-defined type's crate may define a share predicate that writes the bytes (e.g. a Cell-like nonatomic
+//   borrow), so no fact is given for user-defined types either.
+// The fact can therefore only come from a precondition. It is ultimately discharged by a rustc-checked `Freeze`
+// bound on the type parameter of a function, which rustc never lets `UnsafeCell<_>` satisfy.
+fix is_Freeze(type_id: *_) -> bool;
+
+pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
+
+// TRUSTED (T8). For T with is_Freeze(typeid(T)), owning `*l |-> v` and `T.own(t, v)` can be split for lifetime k
+// into a share of l and a fractional borrow of the bytes themselves, and the same value comes back when k ends.
+// Why this should hold: during k nobody can write `*l`, so a fractional read of it can coexist with the share, and
+// `*l` still holds v when k ends. (This is what share_full_borrow plus borrow_end gives, keeping v and adding the read.)
+// - If T's share is VeriFast's default interpretation, it writes T's inline bytes only through an `UnsafeCell`, and
+//   T: Freeze means that T has none inline.
+// - If the crate defines T's share itself, the crate has to prove init_ref_T, which makes `ref_initialized` for a new
+//   reference, lent for k. For a type that has bytes and no `UnsafeCell`, every lemma that makes `ref_initialized` has to
+//   lock a read of the bytes until k ends. Then such a share cannot keep the full permission that a write needs.
+// - If T has size zero, the second case does not apply: the evidence for a PhantomData, or for a closure without captures,
+//   locks nothing. The share can then keep the full permission of `*l`, and T8 gives a read on top of it. That is no
+//   contradiction by itself: there are no bytes to write, and a full chunk of size zero can be made from nothing
+//   (from_u8s_). But nothing may conclude from two such chunks that their addresses differ, or that their fractions are at
+//   most 1 together. VeriFast does so for fields (G374), so T8 needs the repair of that too.
+// Residual assumptions:
+// - rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
+// - "Every lemma that makes `ref_initialized` has to lock a read", for types with bytes: from reading the lemmas, not proved.
+//   Check it for each new one. It was false for init_ref_share while the default share of a struct with only private
+//   fields was `true` (G307): T8 then gave a proof of false (G373). So T8 needs default shares that include the memory.
+// The FULL permission of `*l` is needed. A crate-defined share can need more than a part: with `[f](*l |-> v)` instead,
+// a struct whose share holds half of `*l` in a nonatomic borrow gives a proof of false.
+lem share_Freeze_begin<T>(k: lifetime_t, t: thread_id_t, l: *T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k) &*& *l |-> ?v &*& (<T>.own)(t, v);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& [_]frac_borrow(k, mk_points_to(l, v)) &*&
+        share_Freeze_end_token(k, t, l, v);
+
+lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& share_Freeze_end_token::<T>(k, t, l, ?v);
+    ens *l |-> v &*& (<T>.own)(t, v);
+
+fix typeid_of_lft(k: lifetime_t) -> *_;
+fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter
+
+lem_auto lft_of_typeid_of_lft(k: lifetime_t);
+    req true;
+    ens lft_of(typeid_of_lft(k)) == k;
+
+fix is_subtype_of<T0, T1>() -> bool; // T0 is a subtype of T1
+
+fix upcast<t0, t1>(x: t0) -> t1; // Cast a value of type t0 to a supertype t1 of t0
+
+// Subtyping in Rust only concerns lifetimes, so it never changes an integer, a char or an array of bytes. These
+// lemmas say so for one value at a time, for a struct's variance obligation (`S_own_mono`), which wraps every field
+// in `upcast`. They are deliberately not auto lemmas: VeriFast's logic is untyped and `upcast`'s type arguments are
+// erased, so an auto lemma would make `upcast` the identity on every value.
+lem upcast_usize(x: usize);
+    req true;
+    ens upcast::<usize, usize>(x) == x;
+
+lem upcast_u8(x: u8);
+    req true;
+    ens upcast::<u8, u8>(x) == x;
+
+lem upcast_char(x: char);
+    req true;
+    ens upcast::<char, char>(x) == x;
+
+lem upcast_u8_array<N>(x: [u8; N]);
+    req true;
+    ens upcast::<[u8; N], [u8; N]>(x) == x;
+
+lem own_mono<T0, T1>(t: thread_id_t, v: T0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& <T0>.own(t, v) &*& is_subtype_of::<T0, T1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& <T1>.own(t, upcast::<T0, T1>(v));
+
+// TRUSTED (Ch18 S5). The same as own_mono for shared ownership. In RustBelt, type inclusion is defined as equal size, inclusion
+// of the own predicate and inclusion of the shr predicate (`type_incl` in theories/typing/type.v). For a struct with a
+// user-written `.share` this is checked: it is the proof obligation `S_share_upcast` (G132).
+lem share_subtype<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*& [_](<T0>.share)(k, t, l);
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T1>.share)(k, t, l as *T1);
+
+// TRUSTED (Ch18 S6). Subtyping only concerns lifetimes, which do not exist at run time, so the layouts are equal.
+lem subtype_layout<T0, T1>();
+    req is_subtype_of::<T0, T1>() == true;
+    ens std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
+
+// TRUSTED (G132). Subtyping only concerns lifetimes, which do not exist at run time: a place that holds v at type T0 holds the
+// same bytes at a supertype T1, where the value is written upcast(v); and v is the only value at T0 with those bytes. Needed
+// to prove the variance of a `.share` that is a borrow of the struct's fields (`S_share_upcast`).
+lem points_to_upcast<T0, T1>(p: *T0);
+    req is_subtype_of::<T0, T1>() == true &*& [?f](*p |-> ?v);
+    ens [f](*(p as *T1) |-> upcast::<T0, T1>(v));
+
+lem points_to_downcast<T0, T1>(p: *T0, v: T0);
+    req is_subtype_of::<T0, T1>() == true &*& [?f](*(p as *T1) |-> upcast::<T0, T1>(v));
+    ens [f](*p |-> v);
+
+// TRUSTED (G132). "&'a T is covariant in 'a" (the Reference, Subtyping and Variance), and shortening the lifetime does not
+// change the pointer.
+lem ref_subtype<'a0, 'a1, T>(x: &'a0 T);
+    req lifetime_inclusion('a1, 'a0) == true;
+    ens is_subtype_of::<&'a0 T, &'a1 T>() == true &*& upcast::<&'a0 T, &'a1 T>(x) as *T == x as *T;
+
+lem_type to_own<T>(R: pred(), t: thread_id_t, x: T) = lem();
+    req R();
+    ens <T>.own(t, x);
+
+pred drop_perm<T>(charged: bool, R: pred(), t: thread_id_t, x: T) =
+    if charged {
+        R() &*& is_to_own::<T>(_, R, t, x)
+    } else {
+        ignore_unwind_paths
+    };
+
+@*/

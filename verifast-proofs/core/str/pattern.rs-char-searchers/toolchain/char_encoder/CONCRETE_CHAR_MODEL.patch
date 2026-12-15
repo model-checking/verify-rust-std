@@ -1,0 +1,21 @@
+--- a/rust/prelude_core.rsspec
++++ b/rust/prelude_core.rsspec
+@@ -555,9 +555,15 @@
+ // The bytes that `char::encode_utf8` writes for `c`. For a Unicode scalar value, this is its UTF-8
+ // encoding. For other values (which VeriFast does not rule out for type `char`) it is whatever the
+ // encoder writes; it is then not necessarily valid UTF-8, and different values may give the same bytes.
+-// This function is left abstract; the specs of `char::encode_utf8` and `Chars::next` in
+-// std/lib.rsspec state what is known about it.
+-fix char_utf8(c: char) -> list<u8>;
++// Concrete definition follows the pinned core encoder branches. The companion native
++// proof establishes Unicode-scalar validity; no encoder theorem is assumed here.
++fix char_utf8_from_u32(code:u32) -> list<u8> {
++    if code < 0x80 { [code as u8] }
++    else if code < 0x800 { [((code >> 6 & 0x3F) as u8 | 0x80) | 0xC0, (code >> 0 & 0x3F) as u8 | 0x80] }
++    else if code < 0x10000 { [((code >> 12 & 0x3F) as u8 | 0x80) | 0xE0, (code >> 6 & 0x3F) as u8 | 0x80, (code >> 0 & 0x3F) as u8 | 0x80] }
++    else { [(code >> 18 & 0x3F) as u8 | 0xF0, (code >> 12 & 0x3F) as u8 | 0x80, (code >> 6 & 0x3F) as u8 | 0x80, (code >> 0 & 0x3F) as u8 | 0x80] }
++}
++fix char_utf8(c: char) -> list<u8> { char_utf8_from_u32(c as u32) }
+ 
+ pred str_share(k: lifetime_t, t: thread_id_t, l: *str) = exists(?bs) &*& [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true;
+ type_pred_def <str>.share = str_share;

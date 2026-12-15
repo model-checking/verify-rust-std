@@ -1,0 +1,111 @@
+include!{"bitops_port.rsspec"}
+include!{"prelude_core.rsspec"}
+include!{"aliasing.rsspec"}
+include!{"ghost_cells.rsspec"}
+include!{"counting.rsspec"}
+include!{"mask.rsspec"}
+include!{"rust_belt/general.rsspec"}
+include!{"rust_belt/lifetime_logic.rsspec"}
+include!{"rust_belt/points_to_at_lifetime.rsspec"}
+include!{"rust_belt/lem_aux.rsspec"}
+include!{"rust_belt/aliasing.rsspec"}
+
+union std_empty_ {}
+struct std_tuple_0_ {}
+struct std_tuple_1_<T1>(T1)
+struct std_tuple_2_<T1, T2>(T1, T2)
+struct std_tuple_3_<T1, T2, T3>(T1, T2, T3)
+struct std_tuple_4_<T1, T2, T3, T4>(T1, T2, T3, T4)
+
+// The type of a closure that captures nothing. Id identifies the closure (G230). In the contract and ghost code of the function that
+// contains the closure, `{closure i}` denotes the Id of its i'th closure (counting from 0). There is no other way to write it: a number, as in
+// `std_closure_<0>`, is not the Id of any closure (G277).
+struct std_closure_<Id> {}
+
+// The type of a closure whose body is not verified, e.g. because it captures something. Nothing is known of it, and its ownership
+// cannot be made (G231). Its size can depend on the type and const arguments of the items that the closure is in, so Args is the list of
+// these: `()` if there are none, and else std_closure_args_<A, B> for the first one, A, and the list of the others, B (G257).
+struct std_opaque_closure_<Id, Args>;
+struct std_closure_args_<Arg, Args>;
+
+// The MIR translator translates the creation of such a closure into a call of this function.
+fn std_opaque_closure_value_<T>() -> T;
+//@ req true;
+//@ ens true;
+//@ on_unwind_ens false;
+
+// SOUNDNESS (G259). The MIR translator passes the operand of a transmute to a char or to a fn pointer to one of these functions, because it is
+// undefined behavior to make an invalid value.
+fn std_transmute_u32_to_char_(x: u32) -> char;
+//@ req is_unicode_scalar_value(x as char) == true;
+//@ ens result == x as char;
+//@ on_unwind_ens false;
+
+fn std_transmute_ptr_to_fn_ptr_(p: *_) -> *_;
+//@ req p as usize != 0;
+//@ ens result == p;
+//@ on_unwind_ens false;
+
+/*@
+
+lem tuple_0_eq(x: std_tuple_0_);
+    req true;
+    ens x == std_tuple_0_ {};
+
+lem open_tuple_0_own(t: thread_id_t);
+    req <()>.own(_, _);
+    ens true;
+
+lem close_tuple_0_own(t: thread_id_t);
+    req true;
+    ens <()>.own(t, std_tuple_0_ {});
+
+// TRUSTED. A closure that captures nothing owns nothing. (A call may pass a closure only if its body is verified.)
+// Use as `close_closure_own::<{closure 0}>(t)`.
+lem close_closure_own<Id>(t: thread_id_t);
+    req true;
+    ens <std_closure_<Id>>.own(t, std_closure_::<Id> {});
+
+pred<T1, T2> <(T1, T2)>.share(k, t, l) = [_]shareable_place(k, l) &*& <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
+
+// PROTOTYPE (enum variant places). `enum_variant(l, i)`: the enum at `l` is of variant `i` (the index of the
+// variant in the enum's declaration); this chunk owns the enum's tag and padding while the variant's fields are
+// split off. Produced and consumed only by the ghost commands `open_enum_variant(l)` / `close_enum_variant(l)`.
+pred enum_variant<E>(l: *E, variant: i32);
+
+lem open_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <(T1, T2)>.own(t, v);
+    ens <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+
+lem close_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+    ens <(T1, T2)>.own(t, v);
+
+lem open_tuple_1_own<T1>(t: thread_id_t, v: (T1,));
+    req <(T1,)>.own(t, v);
+    ens <T1>.own(t, v.0);
+
+lem close_tuple_1_own<T1>(t: thread_id_t, v: (T1,));
+    req <T1>.own(t, v.0);
+    ens <(T1,)>.own(t, v);
+
+lem open_tuple_4_own<T1, T2, T3, T4>(t: thread_id_t, v: (T1, T2, T3, T4));
+    req <(T1, T2, T3, T4)>.own(t, v);
+    ens <T1>.own(t, v.0) &*& <T2>.own(t, v.1) &*& <T3>.own(t, v.2) &*& <T4>.own(t, v.3);
+
+lem close_tuple_4_own<T1, T2, T3, T4>(t: thread_id_t, v: (T1, T2, T3, T4));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1) &*& <T3>.own(t, v.2) &*& <T4>.own(t, v.3);
+    ens <(T1, T2, T3, T4)>.own(t, v);
+
+@*/
+
+/*@
+
+pred junk();
+
+fn_type main_full(mainModule: i32) = fn();
+    req thread_token(currentThread);
+    ens thread_token(currentThread) &*& junk();
+    on_unwind_ens thread_token(currentThread);
+
+@*/

@@ -1,0 +1,4 @@
+unsafe fn identity(x: std::option::Option<u8>) -> std::option::Option<u8>;
+//@ req true;
+//@ ens result == x;
+//@ on_unwind_ens false;

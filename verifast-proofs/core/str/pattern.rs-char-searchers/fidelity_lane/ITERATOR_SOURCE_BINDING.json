@@ -1,0 +1,39 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/str_iter.rs": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/iterators_bridge.rs": "218d5e4e621db81b5127747fdd8472ee8c9fad94cac66a6302c96a45d719a762",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/iterators_original.rs": "7f3feadbfe3218f8d220c64555ad9778c2ae280eb3e03be3a20d9344d075d5fd",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/str_validations.rs": "ed4892215f338677ff44c5d222b439167a3a8c31e9f7f9dafd8554893f05af40",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/allowed_validations/included.rs": "9df68d22f90796dd57062e2214cf4994540f58175f3a98ceb48b955ba8dc0744",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/str_mod.rs": "47acfdf7f6bcbd0cf25c0a108c6b5fd1d5ef1151c22ab7d413da811c0b0468b4"
+  },
+  "source_bound_original_methods": [
+    "Chars::next",
+    "Chars::next_back",
+    "CharIndices::next",
+    "CharIndices::next_back",
+    "str::chars",
+    "str::char_indices"
+  ],
+  "verification_transformations": [
+    "Option::map lowered to match; native refinement separately checked",
+    "conditional proof methods exposed as unsafe inherent methods in local exact-layout types"
+  ],
+  "allowed_validation_body_bindings": [
+    "utf8_first_byte",
+    "utf8_acc_cont_byte",
+    "utf8_is_cont_byte",
+    "next_code_point",
+    "next_code_point_reverse"
+  ],
+  "allowed_local_assume_correct_count": 5,
+  "semantic_equivalence_established_by_this_script": false,
+  "native_refinement_limitation": "CharIndices::next_back captures shared field references and calls slice::Iter::len; unconditional readonly inliner rejects possible side effects/panic. No blanket purity exemption added.",
+  "remaining_nonallowed_imported_contracts": [],
+  "dependency_discharge": {
+    "char::from_u32_unchecked": "CONVERSION_SOURCE_BINDING.json; native304 on frozen integrated runtime",
+    "str::as_bytes": "SUPPORT_SOURCE_BINDING.json; native50 on frozen integrated runtime"
+  },
+  "bound_for_char_indices": "front_offset + remaining_byte_length <= usize::MAX; required by original construction and preserved by both iterator directions"
+}

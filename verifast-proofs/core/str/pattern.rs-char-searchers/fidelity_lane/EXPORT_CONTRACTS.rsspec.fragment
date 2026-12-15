@@ -1,0 +1,21 @@
+// Interface fragment corresponding to the checked source units.
+impl<'a> Chars<'a> {
+    fn as_str<'b>(self: &'b Chars<'a>) -> &'a str;
+    //@ req [?f](*self |-> ?s) &*& [?q](s.as_str() as *u8)[..s.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+    //@ ens [f](*self |-> s) &*& [q](s.as_str() as *u8)[..s.as_str().len()] |-> bs &*& result == s.as_str();
+    //@ on_unwind_ens false;
+}
+impl<'a> CharIndices<'a> {
+    fn as_str<'b>(self: &'b CharIndices<'a>) -> &'a str;
+    //@ req [?f](*self |-> ?s) &*& [?q](s.as_str() as *u8)[..s.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+    //@ ens [f](*self |-> s) &*& [q](s.as_str() as *u8)[..s.as_str().len()] |-> bs &*& result == s.as_str();
+    //@ on_unwind_ens false;
+}
+// CharIndices next and next_back: add to existing precondition
+// ci0.offset() + ci0.as_str().len() <= usize::MAX
+// and postcondition ci1.offset() + ci1.as_str().len() <= usize::MAX.
+// Forward Some exports is_valid_utf8(drop(utf8_seq_len(head(bs)),bs)) == true.
+// The checked decoder also supplies utf8_seq_len(head(bs)) <= old remaining length.
+// Root frozen runtime now has these stronger getter/iterator contracts.
+// Str range wrapper scope is recorded separately in STR_RANGE_COMPOSITION.md;
+// do not silently substitute its native length-only postcondition for full pointer identity.

@@ -1,0 +1,79 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "str_primitives.rs": "f6e8b5f702687c3809eabfee0e5685485127c11c4d3ceabde7a663f0e4a236c7",
+    "option_control_flow.rs": "f2ee0748e1aad57153f2799a623a7b7c9cdb7797692263ed495b706153a8b4b4",
+    "numeric_conversions.rs": "e611306ea67fdc19aac4f22132b084918aa3bbb7b1f7fa641a05c088ef2dbbf1",
+    "str_range_raw.rs": "f46efc08870bb7c16b5bdc9f25d8a819af83c13884011fdf52d586a55b148154",
+    "str_range_checked.rs": "f14d1a708cd30662c64366fbcadc9d701cc814162ec938d3e75ab4f036553ef4",
+    "sources/str_mod.rs": "47acfdf7f6bcbd0cf25c0a108c6b5fd1d5ef1151c22ab7d413da811c0b0468b4",
+    "sources/str_traits.rs": "9e4f51a60ae74ad2b6e5ab4718b80cd5d475f0b7b6a050cbf0895c45ed25c998",
+    "sources/ptr_const.rs": "87150646953efa7e6b1fe6ef1d6eba8e1d905734a2ea283ee7b31137d2af3c95",
+    "sources/option.rs": "1d0f3f6245b7093e493e0c0ae99c24f4215b6124db9d5c93bf63b2ba2e0e92b2",
+    "sources/convert_mod.rs": "b6dfcca2dfe329eef350962c0003eafea126665072450f7c7889c22ab3758b30",
+    "sources/convert_num.rs": "62e1f0712870651fc52da8ea9fb48bf2bc901718b39f1d40eb3a6db501142fca",
+    "sources/num_error.rs": "9f201062430c59efe739c22b9d3f93d8299a6f76d5e829f91041ed48fe640aba",
+    "sources/ub_checks.rs": "4725b3609e82c31207913adacc6ce50b5ea7bfc335a758040c0dd1f5568e6392"
+  },
+  "source_bound_bodies": [
+    {
+      "source": "pub const fn as_bytes(",
+      "unit": "source_str_as_bytes",
+      "transform": "receiver alpha-renaming and statically resolved calls to separately checked local body"
+    },
+    {
+      "source": "pub const fn len(",
+      "unit": "source_str_len",
+      "transform": "receiver alpha-renaming and statically resolved calls to separately checked local body"
+    },
+    {
+      "source": "pub const fn is_empty(",
+      "unit": "source_str_is_empty",
+      "transform": "receiver alpha-renaming and statically resolved calls to separately checked local body"
+    },
+    {
+      "source": "fn branch(self)",
+      "unit": "source_option_branch",
+      "transform": "receiver alpha-renaming only"
+    },
+    {
+      "source": "fn from_residual(residual: Option<!>)",
+      "unit": "source_option_from_residual",
+      "transform": "receiver alpha-renaming only"
+    },
+    {
+      "source": "convert/num.rs impl_from!(u8=>usize)",
+      "unit": "source_usize_from_u8",
+      "transform": "exact macro expansion for u8/usize"
+    },
+    {
+      "source": "convert/num.rs 64-bit impl_try_from_upper_bounded!(usize=>u8)",
+      "unit": "source_u8_try_from_usize",
+      "transform": "exact macro expansion; same six error enum variants/one-field error wrapper"
+    },
+    {
+      "source": "Into blanket wrapper / TryInto blanket wrapper",
+      "unit": "source_u8_into_usize / source_usize_try_into_u8",
+      "transform": "concrete trait dispatch to independently checked bodies"
+    },
+    {
+      "source": "str/traits.rs Range<usize>::get_unchecked",
+      "unit": "source_range_get_unchecked",
+      "transform": "receiver/callee alpha-renaming; optional UB-check gate exposed as arbitrary bool; same guard and pointer expressions"
+    }
+  ],
+  "source_binding_alone_is_semantic_proof": false,
+  "native_receipts": {
+    "str_primitives": "receipts/str_primitives_uniform/RESULT.json",
+    "option_control_flow": "receipts/option_control_flow_uniform/RESULT.json",
+    "numeric_conversions": "receipts/numeric_conversions_exact_enum_uniform/RESULT.json",
+    "raw_str_range": "receipts/str_range_raw_complete/RESULT.json",
+    "str_range_wrapper_safety_and_length": "receipts/str_range_checked_wrapper/RESULT.json"
+  },
+  "remaining_composition": {
+    "str_get_unchecked": "Raw range pointer and length exact native67; wrapper memory safety and result length native133 require valid UTF8/non-null source str. Final reference data-pointer identity is the Rust &*p semantic rule; conservative create_str_ref model deliberately does not export it, so no native complete pointer postcondition is claimed. See STR_RANGE_COMPOSITION.md.",
+    "option_residual": "Native residual helper requires None, which checked branch exports on Break. Uninhabited Some(!) is not accepted as a valid runtime input; root caller uses the checked branch.",
+    "numeric_error_ownership": "Native conversion proves the exact source error marker; exported abstract std TryFromIntError.own follows the actual plain one-field/six-unit-variant source representation. No custom Drop is present."
+  },
+  "target": "aarch64-unknown-linux-gnu; 64-bit usize; panic=unwind"
+}

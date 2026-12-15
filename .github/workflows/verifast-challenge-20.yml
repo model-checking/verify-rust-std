@@ -1,0 +1,59 @@
+name: VeriFast Challenge 20
+
+# Challenge 20 uses a source-pinned, patched VeriFast profile. Keep this proof
+# separate from the repository's fixed-list generic VeriFast workflow until
+# the tool profile and proof are reviewed for integration.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/core/src/str/pattern.rs'
+      - 'verifast-proofs/core/str/pattern.rs-char-searchers/**'
+      - '.github/workflows/verifast-challenge-20.yml'
+  push:
+    paths:
+      - 'library/core/src/str/pattern.rs'
+      - 'verifast-proofs/core/str/pattern.rs-char-searchers/**'
+      - '.github/workflows/verifast-challenge-20.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/core/str/pattern.rs-char-searchers
+
+jobs:
+  char-searchers:
+    name: Verify character searchers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build patched VeriFast and replay full proof
+        run: bash verify.sh --build
+
+      - name: Retain proof and build receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: challenge20-full-native-proof-receipts
+          if-no-files-found: warn
+          path: |
+            verifast-proofs/core/str/pattern.rs-char-searchers/FINAL_RESULT.json
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_native/RESULT.json
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_native/COVERAGE.json
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_native/verify.log
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_source/RESULT.json
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_source/*.log
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_foundations/RESULT.json
+            verifast-proofs/core/str/pattern.rs-char-searchers/receipts/replay_foundations/*.log
+            verifast-proofs/core/str/pattern.rs-char-searchers/toolchain/build/build.log
+            verifast-proofs/core/str/pattern.rs-char-searchers/toolchain/build/dependencies.log
+            verifast-proofs/core/str/pattern.rs-char-searchers/toolchain/build/built-binaries.sha256

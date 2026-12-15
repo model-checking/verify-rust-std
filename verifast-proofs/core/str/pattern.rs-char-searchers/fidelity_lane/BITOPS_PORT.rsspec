@@ -1,0 +1,48 @@
+/*@
+// Exact mathematical primitive port from pinned bin/bitops.gh and bin/nat.gh.
+// Ghost integers are mathematical integers. The three bodyless laws below are
+// existing VeriFast arithmetic primitives; no UTF-8 property is assumed.
+inductive Z = Zsign(bool) | Zdigit(Z,bool);
+fix int_of_Z(z:Z)->i32 {
+  match z { Zsign(b)=>if b {-1}else{0}, Zdigit(z0,b)=>2*int_of_Z(z0)+(if b {1}else{0}) }
+}
+fix Z_or(z1:Z,z2:Z)->Z {
+  match z1 {
+    Zsign(b1)=>if b1 {z1}else{z2},
+    Zdigit(z10,b10)=>match z2 {
+      Zsign(b2)=>if b2 {z2}else{z1},
+      Zdigit(z20,b20)=>Zdigit(Z_or(z10,z20),b10||b20)
+    }
+  }
+}
+fix Z_shiftright(z:Z,n:nat)->Z {
+  match n {zero=>z,succ(n0)=>match z {Zsign(b)=>z,Zdigit(z0,b0)=>Z_shiftright(z0,n0)}}
+}
+fix pow_nat(x:i32,n:nat)->i32 { match n {zero=>1,succ(n0)=>x*pow_nat(x,n0)} }
+lem bitor_def(x1:i32,z1:Z,x2:i32,z2:Z);
+  req x1==int_of_Z(z1) &*& x2==int_of_Z(z2);
+  ens (x1|x2)==int_of_Z(Z_or(z1,z2));
+lem shiftright_def(x:i32,z:Z,n:nat);
+  req x==int_of_Z(z);
+  ens (x >> int_of_nat(n))==int_of_Z(Z_shiftright(z,n));
+lem bitand_pow_nat(x:i32,n:nat);
+  req 0<=x;
+  ens (x & (pow_nat(2,n)-1))==x%pow_nat(2,n);
+
+fix Z_not(z:Z)->Z {
+ match z {Zsign(b)=>Zsign(!b),Zdigit(z0,b)=>Zdigit(Z_not(z0),!b)}
+}
+fix Z_xor(z1:Z,z2:Z)->Z {
+ match z1 {
+  Zsign(b1)=>if b1 {Z_not(z2)} else {z2},
+  Zdigit(z10,b10)=>match z2 {
+   Zsign(b2)=>if b2 {Z_not(z1)} else {z1},
+   Zdigit(z20,b20)=>Zdigit(Z_xor(z10,z20),b10!=b20)
+  }
+ }
+}
+// Exact additional primitive from the same shipped bitops.gh.
+lem bitxor_def(x1:i32,z1:Z,x2:i32,z2:Z);
+ req x1==int_of_Z(z1) &*& x2==int_of_Z(z2);
+ ens (x1^x2)==int_of_Z(Z_xor(z1,z2));
+@*/

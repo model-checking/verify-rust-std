@@ -1,0 +1,7 @@
+--- a/rust/prelude.rsspec
++++ b/rust/prelude.rsspec
+@@ -108,3 +108,4 @@
+     on_unwind_ens thread_token(currentThread);
+ 
+ @*/
++include!{"bitops_port.rsspec"}
