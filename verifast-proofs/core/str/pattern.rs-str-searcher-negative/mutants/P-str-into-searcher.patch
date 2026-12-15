@@ -1,0 +1,17 @@
+Mutant: P-str-into-searcher
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:1126
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1129,7 +1129,7 @@
+         [?f]bytes(self as *u8, self.len(), nb);
+     @*/
+     /*@
+-    ens thread_token(t) &*& [f]bytes(self as *u8, self.len(), nb) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [f]bytes(self as *u8, self.len(), nb) &*&
+         result.haystack == haystack &*& result.needle == self &*& searcher_ok(result.searcher, hb, nb) == true;
+     @*/
+     // As for `StrSearcher::new`.

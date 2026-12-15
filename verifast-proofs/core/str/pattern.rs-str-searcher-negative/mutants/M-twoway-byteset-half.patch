@@ -1,0 +1,16 @@
+Mutant: M-twoway-byteset-half
+Breaks: TwoWaySearcher::byteset_create builds another byte set: early rejects go wrong.
+Focus: str/pattern.rs:3810
+Refused-by: refinement-checker
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3827,7 +3827,7 @@
+     @*/
+     //@ assume_correct
+     {
+-        bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)
++        bytes.iter().fold(0, |a, &b| (1 << (b & 0x1f)) | a)
+     }
+ 
+     #[inline]

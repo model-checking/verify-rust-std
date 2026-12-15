@@ -1,0 +1,17 @@
+Mutant: P-twoway-byteset-contains
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:3834
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3834,7 +3834,7 @@
+     fn byteset_contains(&self, byte: u8) -> bool
+     // Nothing is said about the result: C does not use the byteset's contents.
+     //@ req [?f](*self).byteset |-> ?bs;
+-    //@ ens [f](*self).byteset |-> bs;
++    //@ ens 1 == 2 &*& [f](*self).byteset |-> bs;
+     //@ on_unwind_ens false;
+     /*@
+     safety_proof {

@@ -1,0 +1,17 @@
+Mutant: P-twoway-reverse-maximal-suffix
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:4459
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4459,7 +4459,7 @@
+     fn reverse_maximal_suffix(arr: &[u8], known_period: usize, order_greater: bool) -> usize
+     //@ req [?f]bytes(arr as *u8, arr.len(), ?bs);
+     /*@
+-    ens [f]bytes(arr as *u8, arr.len(), bs) &*& (arr.len() <= 0 && result == 0 || result < arr.len()) &*&
++    ens 1 == 2 &*& [f]bytes(arr as *u8, arr.len(), bs) &*& (arr.len() <= 0 && result == 0 || result < arr.len()) &*&
+         // OWED support: when the needle has period known_period, |v'| = result < known_period.
+         (arr.len() <= 0 || known_period < 1 || arr.len() < known_period || !is_period(bs, known_period) ||
+          result < known_period);

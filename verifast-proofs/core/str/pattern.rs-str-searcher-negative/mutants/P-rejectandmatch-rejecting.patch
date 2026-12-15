@@ -1,0 +1,17 @@
+Mutant: P-rejectandmatch-rejecting
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:4647
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4646,7 +4646,7 @@
+     #[inline]
+     unsafe fn rejecting(a: usize, b: usize) -> Self::Output
+     //@ req thread_token(currentThread);
+-    //@ ens thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_reject(a, b));
++    //@ ens 1 == 2 &*& thread_token(currentThread) &*& <SearchStep>.own(currentThread, result) &*& [_](<SearchStep>.tw_view)(result, tw_reject(a, b));
+     //@ on_unwind_ens false;
+     {
+         //@ close SearchStep_own(currentThread, SearchStep::Reject(a, b));

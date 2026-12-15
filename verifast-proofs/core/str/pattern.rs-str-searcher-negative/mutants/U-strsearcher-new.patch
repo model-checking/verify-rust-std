@@ -1,0 +1,17 @@
+Mutant: U-strsearcher-new
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:2271
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2280,7 +2280,7 @@
+     // Only for a needle of two or more bytes can a panic not be excluded (see `TwoWaySearcher::new`, whose clause this repeats).
+     // Then no searcher was made, and the caller has the needle's bytes back (`needle_back`).
+     /*@
+-    on_unwind_ens thread_token(t) &*& 2 <= needle.len() &*&
++    on_unwind_ens 1 == 2 &*& thread_token(t) &*& 2 <= needle.len() &*&
+         [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
+         if h == f/3 {
+             [f*2/3]bytes(needle as *u8, needle.len(), nb)

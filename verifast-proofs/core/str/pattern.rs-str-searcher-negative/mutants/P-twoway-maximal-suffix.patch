@@ -1,0 +1,17 @@
+Mutant: P-twoway-maximal-suffix
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:4364
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4364,7 +4364,7 @@
+     fn maximal_suffix(arr: &[u8], order_greater: bool) -> (usize, usize)
+     //@ req [?f]bytes(arr as *u8, arr.len(), ?bs);
+     /*@
+-    ens [f]bytes(arr as *u8, arr.len(), bs) &*& result.1 >= 1 &*& (arr.len() <= 0 || result.0 + result.1 <= arr.len()) &*&
++    ens 1 == 2 &*& [f]bytes(arr as *u8, arr.len(), bs) &*& result.1 >= 1 &*& (arr.len() <= 0 || result.0 + result.1 <= arr.len()) &*&
+         // OWED support: the suffix at result.0 has period result.1 and beats every earlier suffix.
+         (arr.len() <= 0 || is_period(drop(result.0, bs), result.1) &&
+             all_in((loses_to)(order_greater, bs, result.0), result.0 - 1, take(result.0, bs)));

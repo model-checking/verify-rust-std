@@ -12,11 +12,13 @@ on:
     paths:
       - 'library/core/src/str/pattern.rs'
       - 'verifast-proofs/core/str/pattern.rs-str-searcher/**'
+      - 'verifast-proofs/core/str/pattern.rs-str-searcher-negative/**'
       - '.github/workflows/verifast-challenge-21.yml'
   push:
     paths:
       - 'library/core/src/str/pattern.rs'
       - 'verifast-proofs/core/str/pattern.rs-str-searcher/**'
+      - 'verifast-proofs/core/str/pattern.rs-str-searcher-negative/**'
       - '.github/workflows/verifast-challenge-21.yml'
 
 permissions:
@@ -42,4 +44,9 @@ jobs:
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      # The negative tests: every mutant in verifast-proofs/core/str/pattern.rs-str-searcher-negative/mutants has to be refused.
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/str/pattern.rs-str-searcher-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh

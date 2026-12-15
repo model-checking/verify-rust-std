@@ -1,0 +1,17 @@
+Mutant: U-reverse-next-match-back
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:426
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -434,7 +434,7 @@
+         };
+     @*/
+     /*@
+-    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
++    on_unwind_ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+         (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& (<Self>.may_panic)(s1) == (<Self>.may_panic)(s0) &*& [_](<Self>.may_panic)(s0)();
+     @*/
+     {

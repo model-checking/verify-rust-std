@@ -1,0 +1,17 @@
+Mutant: P-strsearcher-next-match
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:2530
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2533,7 +2533,7 @@
+         <StrSearcher<'a, 'b>>.own(currentThread, s0);
+     @*/
+     /*@
+-    ens thread_token(currentThread) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*&
++    ens 1 == 2 &*& thread_token(currentThread) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*&
+         <StrSearcher<'a, 'b>>.own(currentThread, s1) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*&
+         s1.haystack == s0.haystack &*& s1.needle == s0.needle &*&
+         [_]Hay('a, s0.haystack)(?hb) &*&
