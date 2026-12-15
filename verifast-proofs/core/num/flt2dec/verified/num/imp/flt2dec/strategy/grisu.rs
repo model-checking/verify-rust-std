@@ -473,6 +473,8 @@ safety_proof {
             Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == buf.len()
         };
     @*/
+    // It panics only for an empty `buf` (the assert below; `unwrap` then cannot fail), and gives the elements back unchanged.
+    //@ on_unwind_ens buf.len() == 0 &*& (buf as *u8)[..buf.len()] |-> vs;
     {
         assert!(!buf.is_empty());
         //@ let p = buf as *u8;
