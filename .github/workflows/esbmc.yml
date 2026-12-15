@@ -34,4 +34,4 @@ jobs:
 
       # Step 3: Run ESBMC on the GOTO binaries Kani generated
       - name: Run ESBMC
-        run: ./scripts/run-esbmc.sh kani/contracts checked_unchecked.*.out
+        run: ./scripts/run-esbmc.sh kani/contracts nonzero_check_mul_for_.*.out
