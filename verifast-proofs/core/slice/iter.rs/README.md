@@ -103,9 +103,12 @@ like `verify.sh` above, makes wrong variants of `verified/` by one small edit ea
   they are spread over `Iter`, `IterMut`, `Windows`, `ArrayWindows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`,
   `RChunksExact` and `RChunksExactMut`. A variant that is accepted, or refused for another reason (a parse error, another function), fails the script;
 - each of 5 variants in `refinement-mutants.txt` (a wrong element, a wrong count, a skipped element: not undefined behavior) is accepted by VeriFast and
-  refused by the refinement checker.
+  refused by the refinement checker;
+- each of 70 variants in `postcondition-mutants.txt`, one for each function of `functions.txt`, is refused by VeriFast while it verifies that
+  function, with `Cannot prove 1 = 2`. Each adds `1 == 2` to the postcondition of its function; a proof that still passed would prove nothing
+  about that function.
 
-Every case runs with debug assertions on and off. With `JOBS=4` the 58 cases take about a minute. The script is not called from
+Every case runs with debug assertions on and off. With `JOBS=4` the 198 cases take a few minutes. The script is not called from
 `check-verifast-proofs-negative.sh`, which uses the released VeriFast; the workflow above runs it.
 
 Earlier we also planted other faults and wrote client programs. Those ran on earlier builds of our VeriFast, not on this one, and are not included. The variants above

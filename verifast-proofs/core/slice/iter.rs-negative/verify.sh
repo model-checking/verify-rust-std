@@ -8,7 +8,9 @@
 #   - the unchanged proof passes in this same harness (VeriFast: 0 errors; refinement checker: no errors),
 #   - every variant in mutants.txt is refused by VeriFast with the message listed there, while verifying the function listed there
 #     (a variant that is accepted, or refused for another reason, such as a parse error or an error in another function, fails), and
-#   - every variant in refinement-mutants.txt is accepted by VeriFast and refused by the refinement checker with the listed message.
+#   - every variant in refinement-mutants.txt is accepted by VeriFast and refused by the refinement checker with the listed message, and
+#   - every variant in postcondition-mutants.txt (one false postcondition, `1 == 2`, for each function of ../iter.rs/functions.txt) is
+#     refused by VeriFast while verifying that function: otherwise the proof of that function would be vacuous.
 # Each of them is run with debug assertions and overflow checks on and off, like ../iter.rs/verify.sh does.
 #
 # This proof needs the changed VeriFast of ../iter.rs/README.md, so this script is not called from check-verifast-proofs-negative.sh,
@@ -92,11 +94,12 @@ case_steps() {
       [ $RCSTATUS = 0 ] || { tail -n 20 "$D/rc.out"; fail "The refinement checker refuses the unchanged proof."; }
       grep '^No refinement errors found' "$D/rc.out" || fail "The refinement checker did not report success for the unchanged proof."
       ;;
-    mutant)
-      FILE=$(field "$NAME" 2 mutants.txt); N=$(field "$NAME" 3 mutants.txt)
-      OLD=$(field "$NAME" 4 mutants.txt); NEW=$(field "$NAME" 5 mutants.txt)
-      WANTFN=$(field "$NAME" 6 mutants.txt); WANTMSG=$(field "$NAME" 7 mutants.txt)
-      [ -n "$FILE" ] && [ -n "$WANTMSG" ] || fail "no complete line for $NAME in mutants.txt"
+    mutant|postcondition)
+      if [ "$KIND" = mutant ]; then LIST=mutants.txt; else LIST=postcondition-mutants.txt; fi
+      FILE=$(field "$NAME" 2 $LIST); N=$(field "$NAME" 3 $LIST)
+      OLD=$(field "$NAME" 4 $LIST); NEW=$(field "$NAME" 5 $LIST)
+      WANTFN=$(field "$NAME" 6 $LIST); WANTMSG=$(field "$NAME" 7 $LIST)
+      [ -n "$FILE" ] && [ -n "$WANTMSG" ] || fail "no complete line for $NAME in $LIST"
       edit "$FILE" "$N" "$OLD" "$NEW"
       vf
       [ $VFSTATUS != 0 ] || fail "VeriFast ACCEPTS the wrong variant."
@@ -154,10 +157,17 @@ grep -qF -- 'RUSTC_ARGS="--edition 2024 -C debug-assertions=$DEBUG -C overflow-c
 
 MUTANTS=$(names mutants.txt)
 REFINEMENTS=$(names refinement-mutants.txt)
-[ -z "$(printf '%s\n%s\n' "$MUTANTS" "$REFINEMENTS" | sort | uniq -d)" ] || stop "A name occurs twice in mutants.txt and refinement-mutants.txt."
+POSTS=$(names postcondition-mutants.txt)
+[ -z "$(printf '%s\n%s\n%s\n' "$MUTANTS" "$REFINEMENTS" "$POSTS" | sort | uniq -d)" ] \
+  || stop "A name occurs twice in mutants.txt, refinement-mutants.txt and postcondition-mutants.txt."
 NM=$(printf '%s\n' "$MUTANTS" | wc -l | tr -d ' '); NR=$(printf '%s\n' "$REFINEMENTS" | wc -l | tr -d ' ')
+NP=$(printf '%s\n' "$POSTS" | wc -l | tr -d ' ')
+# Every function of ../iter.rs/functions.txt has its false postcondition.
+[ "$(awk -F ' @@ ' '!/^#/ && NF > 1 { print $6 }' postcondition-mutants.txt | sort)" = "$(sort "$PROOF/functions.txt")" ] \
+  || stop "postcondition-mutants.txt does not have exactly one variant for each function of ../iter.rs/functions.txt."
 if [ -n "${ONLY:-}" ]; then
   MUTANTS=$(printf '%s\n' "$MUTANTS" | grep -x -- "$ONLY"); REFINEMENTS=$(printf '%s\n' "$REFINEMENTS" | grep -x -- "$ONLY")
+  POSTS=$(printf '%s\n' "$POSTS" | grep -x -- "$ONLY")
 fi
 
 TMP=$(mktemp -d)
@@ -170,6 +180,7 @@ export NEG_TMP=$TMP VFTARGET
   for DEBUG in on off; do echo "control proof $DEBUG"; done
   for DEBUG in on off; do for M in $MUTANTS; do echo "mutant $M $DEBUG"; done; done
   for DEBUG in on off; do for M in $REFINEMENTS; do echo "refinement $M $DEBUG"; done; done
+  for DEBUG in on off; do for M in $POSTS; do echo "postcondition $M $DEBUG"; done; done
 } > "$TMP/cases"
 
 xargs -P "${JOBS:-4}" -L 1 bash "$SELF" --case < "$TMP/cases"
@@ -191,5 +202,6 @@ echo "$PASSED cases passed, $FAILED failed; $SECONDS_USED seconds."
 if [ -z "${ONLY:-}" ]; then
   echo "ok: the unchanged proof passes; $NM wrong variants are refused by VeriFast, with the expected message in the expected function;"
   echo "ok: $NR variants are accepted by VeriFast and refused by the refinement checker (debug assertions on and off)"
+  echo "ok: $NP false postconditions, one for each function of functions.txt, are refused by VeriFast in that function"
 fi
 echo "ALL CHECKS PASSED"
