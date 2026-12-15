@@ -558,6 +558,16 @@ macro_rules! define_bignum {
                 num::imp::bignum::base_lent(&(*other).base, ?ro, ?Q, n, ?ws, fo) &*& [1/2]ref_initialized(ro) &*& [fo/4]Q[..length(ws)] |-> ws &*& n <= length(ws) &*&
                 std::slice::elems_alive(Q, n, std::slice::ReadAccess(fo/4, take(n, ws)));
             @*/
+            // After a panic (`self.base[..sz]` or `other.base[..sz]`, when sz > N): as after a return, except that sz <= N is not known,
+            // and so the iterators' parts are there only if sz <= N. base_unlend_any gives both fractions back after either.
+            /*@
+            on_unwind_ens [fs](*self).size |-> ss &*& [fo](*other).size |-> so &*&
+                num::imp::bignum::base_lent(&(*self).base, ?rs, ?P, ?n, ?vs, fs) &*& [1/2]ref_initialized(rs) &*& [fs/4]P[..length(vs)] |-> vs &*&
+                (if n <= length(vs) { std::slice::elems_alive(P, n, std::slice::ReadAccess(fs/4, take(n, vs))) } else { true }) &*&
+                num::imp::bignum::base_lent(&(*other).base, ?ro, ?Q, n, ?ws, fo) &*& [1/2]ref_initialized(ro) &*& [fo/4]Q[..length(ws)] |-> ws &*&
+                (if n <= length(ws) { std::slice::elems_alive(Q, n, std::slice::ReadAccess(fo/4, take(n, ws))) } else { true }) &*&
+                num::imp::bignum::cmp_site(&(*other).base, _, _);
+            @*/
             /*@
             safety_proof {
                 assert [_](<Self>.share(?ks, _t, self)) &*& [_](<Self>.share(?ko, _t, other));
@@ -569,24 +579,39 @@ macro_rules! define_bignum {
                 let go = open_frac_borrow(ko, <Self>.full_borrow_content(_t, other), qo/2);
                 open [gs]<Self>.full_borrow_content(_t, self)();
                 open [go]<Self>.full_borrow_content(_t, other)();
+                // The first run's form. The second run needs, in place of the next two lines (one text cannot serve both runs, see
+                // the pbig notes): let outcome = call(); match outcome { returning(result) => { close std::cmp::Ordering_own(_t, result); }
+                // unwinding => { open num::imp::bignum::cmp_site(&(*other).base, _, ?second); if !second { leak ref_precreated_token(_, _); } } }
                 let result = call();
-                num::imp::bignum::base_unlend(&(*self).base);
-                num::imp::bignum::base_unlend(&(*other).base);
+                close std::cmp::Ordering_own(_t, result);
+                num::imp::bignum::base_unlend_any(&(*self).base);
+                num::imp::bignum::base_unlend_any(&(*other).base);
                 close [gs]<Self>.full_borrow_content(_t, self)();
                 close [go]<Self>.full_borrow_content(_t, other)();
                 close_frac_borrow(gs, <Self>.full_borrow_content(_t, self));
                 close_frac_borrow(go, <Self>.full_borrow_content(_t, other));
-                close std::cmp::Ordering_own(_t, result);            }
+            }
             @*/
             {
                 use crate::cmp::max;
                 let sz = max(self.size, other.size);
                 //@ let P = num::imp::bignum::base_lend(&(*self).base, sz);
                 //@ let Q = num::imp::bignum::base_lend(&(*other).base, sz);
+                // The iterators' parts are set aside before the two indexes, which panic if sz > N, so that both panics leave the
+                // same state.
+                /*@
+                if sz <= num::imp::bignum::digits_count(&(*self).base) {
+                    close std::slice::elems_alive(P, sz, std::slice::ReadAccess(fs/4, take(sz, Array_elems(bs))));
+                    close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(fo/4, take(sz, Array_elems(bo))));
+                }
+                @*/
+                //@ assert ref_precreated_token(&(*other).base, ?ro0);
+                //@ close num::imp::bignum::cmp_site(&(*other).base, ro0, false);
                 let lhs = self.base[..sz].iter().cloned().rev();
+                //@ open num::imp::bignum::cmp_site(&(*other).base, ro0, false);
+                //@ close num::imp::bignum::cmp_site(&(*other).base, ro0, true);
                 let rhs = other.base[..sz].iter().cloned().rev();
-                //@ close std::slice::elems_alive(P, sz, std::slice::ReadAccess(fs/4, take(sz, Array_elems(bs))));
-                //@ close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(fo/4, take(sz, Array_elems(bo))));
+                //@ open num::imp::bignum::cmp_site(&(*other).base, ro0, true);
                 lhs.cmp(rhs)
             }
         }
@@ -923,6 +948,25 @@ lem base_unlend<T, N>(x: *[T; N])
     array_join(P);
     array_to_Array(r);
     end_ref_readonly(r);
+}
+
+// Ord::cmp after a panic: in the first index (second == false), the reference to other's digits is not made yet.
+pred cmp_site<T, N>(x: *[T; N], r: *[T; N], second: bool) = if second { true } else { ref_precreated_token(x, r) };
+
+// As base_unlend, also after a panic of `&x[..n]` with n > N (then no part went to an iterator).
+lem base_unlend_any<T, N>(x: *[T; N])
+    nonghost_callers_only
+    req base_lent(x, ?r, ?P, ?n, ?vs, ?f) &*& [1/2]ref_initialized(r) &*& [f/4]P[..length(vs)] |-> vs &*&
+        if n <= length(vs) { std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(f/4, take(n, vs))) } else { true };
+    ens [f](*x |-> Array_of_elems(vs));
+{
+    if n <= length(vs) {
+        base_unlend(x);
+    } else {
+        open base_lent(x, r, P, n, vs, f);
+        array_to_Array(r);
+        end_ref_readonly(r);
+    }
 }
 
 @*/
