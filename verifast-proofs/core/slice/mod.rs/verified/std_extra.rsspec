@@ -134,10 +134,11 @@ mod ptr {
     //@ ens true;
     //@ on_unwind_ens false;
 
-    // core also requires `x` and `y` to be aligned. This contract does not state it. For `count == 0` or a
-    // zero-sized `T` the array chunks below can be closed at any address, so they do not imply it.
+    // core requires both regions to be valid for reads and writes of `count` elements (the two array chunks),
+    // `x` and `y` to be aligned (the two alignment conjuncts: for `count == 0` or a zero-sized `T` an array
+    // chunk can be closed at any address, so the chunks alone do not imply it), and the regions not to overlap.
     unsafe fn swap_nonoverlapping<T>(x: *mut T, y: *mut T, count: usize);
-    //@ req x[..count] |-> ?vx &*& y[..count] |-> ?vy;
+    //@ req x[..count] |-> ?vx &*& y[..count] |-> ?vy &*& (x as usize) % std::mem::align_of::<T>() == 0 &*& (y as usize) % std::mem::align_of::<T>() == 0;
     //@ ens x[..count] |-> vy &*& y[..count] |-> vx;
     //@ on_unwind_ens false;
 }
@@ -320,23 +321,30 @@ lem Option_own_Some<T>(t: thread_id_t, v: T);
 // get_disjoint_check_valid). The share is for a live lifetime `k` (`begin` needs a fraction of its token), and the
 // array's ownership comes back only once `k` has ended (`end` needs `[_]lifetime_dead_token(k)`): the shares and
 // the pinned `shared_ref_value`s produced for `k` outlive the guard, so `k` must be dead before the array can be
-// owned (and mutated) again. `begin` derives an aligned address and `ref_initialized`, so it needs
-// `std::ptr::ref_valid` for `l` (patch 03 assumes it for `&[I; N]` parameters and for parameters whose address is
-// taken): for `N == 0` the points-to chunk alone can be built with the stock `array_to_Array` at any address within
-// limits, also a misaligned one.
+// owned (and mutated) again. `begin` derives an aligned address, so it needs `std::ptr::ref_valid` (patch 03
+// assumes it for `&[I; N]` parameters and for parameters whose address is taken): for `N == 0` the points-to chunk
+// alone can be built with the stock `array_to_Array` at any address within limits, also a misaligned one.
 // These lemmas and `array_local_shared_nth` are stated for every `I`. They are sound only for an `I` without
 // interior mutability: `end` returns the value `arr` that `begin` took, and `array_local_shared_nth` pins each
 // element's value for all of `k`. The proof uses them at a generic `I: GetDisjointMutIndex`. Only `core::slice` can
 // implement that trait (`pub impl(self) unsafe trait`), for five types, none with interior mutability.
-// `begin` also produces `ref_initialized(l)` for the place `l` itself, so that `&*l` can be reborrowed while the
-// share exists. `end` takes it back, so no `ref_initialized(l)` from these lemmas is left once the array can be
-// written again. Stock VeriFast produces `ref_initialized` only for a pre-created reference (`precreate_ref`,
-// `init_ref_readonly`).
+// `l` is not the array's own place. It is a shared reference to the array that the caller created the stock way
+// (`precreate_ref`, `init_ref_readonly`): `begin` requires that reference's `ref_readonly_end_token(l, x, _)`, which
+// only `init_ref_readonly` produces, and gives it back. So the share is at a reference pointer, which VeriFast keeps
+// distinct from the place `x`, and what `[f](*l |-> arr)` allows ends with `end_ref_readonly(l)`: a reference made
+// while the share existed cannot be read after the array is writable again. `std::ptr::ref_valid` may be known for
+// the reference `l` (a `&[I; N]` parameter) or for the place `x` it was created from (a parameter whose address is
+// taken); the two have the same address.
+// `begin` also produces a second `ref_initialized(l)` (`init_ref_readonly` produced the first), so that one can be
+// put in a fractured borrow for `k` while the other is used directly; `end` takes it back.
 pred array_local_shared_guard<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N], f: real, arr: [I; N]);
 
 lem begin_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
-    req std::ptr::ref_valid::<[I; N]>(l) == true &*& [?q]lifetime_token(k) &*& [?f](*l |-> ?arr) &*& <[I; N]>.own(t, arr);
-    ens [q]lifetime_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
+    req ref_readonly_end_token(l, ?x, ?f0) &*&
+        (std::ptr::ref_valid::<[I; N]>(l) || std::ptr::ref_valid::<[I; N]>(x)) == true &*&
+        [?q]lifetime_token(k) &*& [?f](*l |-> ?arr) &*& <[I; N]>.own(t, arr);
+    ens ref_readonly_end_token(l, x, f0) &*&
+        [q]lifetime_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
         [_]array_share::<I>(k, t, l as *I, int_of_const(typeid(N))) &*&
         ref_initialized(l) &*&
         (l as *I) != 0 &*& (l as *I) as usize % std::mem::align_of::<I>() == 0 &*&
@@ -383,18 +391,21 @@ lem share_pinned_range_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, p: *s
 // `core::range::{Range, RangeInclusive}` impls of `GetDisjointMutIndex`, which convert `*self` and call the impls above
 // on a reference to the result). The guard keeps the fraction `f` of the local's points-to until `k` has ended, so
 // the local cannot be written while the share exists, and the share's pinned value is the local's value. Stated only
-// for these two types, which have no interior mutability; like `begin_local_array_share`. As there, `begin` also
-// produces `ref_initialized(l)` for the place `l` itself, and `end` takes it back.
+// for these two types, which have no interior mutability. Here `l` is the local's own place. The lemmas produce no
+// `ref_initialized` for it. A shared reference to a local declared with `mut` therefore has to be created the stock
+// way (`precreate_ref`, `init_ref_share`), which gives a reference pointer distinct from `l` that can be read only
+// through the share, so only while `k` is alive. For a local declared without `mut`, of a type without a
+// destructor, VeriFast uses the address of the local as the reference and checks nothing.
 pred local_shared_guard_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>, f: real, v: std::ops::Range<usize>);
 
 lem begin_local_share_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>);
     req [?q]lifetime_token(k) &*& [?f](*l |-> ?v);
     ens [q]lifetime_token(k) &*& local_shared_guard_Range_usize(k, t, l, f, v) &*&
-        [_](<std::ops::Range<usize>>.share(k, t, l)) &*& ref_initialized(l) &*&
+        [_](<std::ops::Range<usize>>.share(k, t, l)) &*&
         shared_ref_value::<std::ops::Range<usize>>(k, t, l) == v;
 
 lem end_local_share_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>);
-    req [_]lifetime_dead_token(k) &*& local_shared_guard_Range_usize(k, t, l, ?f, ?v) &*& ref_initialized(l);
+    req [_]lifetime_dead_token(k) &*& local_shared_guard_Range_usize(k, t, l, ?f, ?v);
     ens [f](*l |-> v);
 
 pred local_shared_guard_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::RangeInclusive<usize>, f: real, v: std::ops::RangeInclusive<usize>);
@@ -402,12 +413,29 @@ pred local_shared_guard_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *
 lem begin_local_share_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::RangeInclusive<usize>);
     req [?q]lifetime_token(k) &*& [?f](*l |-> ?v);
     ens [q]lifetime_token(k) &*& local_shared_guard_RangeInclusive_usize(k, t, l, f, v) &*&
-        [_](<std::ops::RangeInclusive<usize>>.share(k, t, l)) &*& ref_initialized(l) &*&
+        [_](<std::ops::RangeInclusive<usize>>.share(k, t, l)) &*&
         shared_ref_value::<std::ops::RangeInclusive<usize>>(k, t, l) == v;
 
 lem end_local_share_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::RangeInclusive<usize>);
-    req [_]lifetime_dead_token(k) &*& local_shared_guard_RangeInclusive_usize(k, t, l, ?f, ?v) &*& ref_initialized(l);
+    req [_]lifetime_dead_token(k) &*& local_shared_guard_RangeInclusive_usize(k, t, l, ?f, ?v);
     ens [f](*l |-> v);
+
+// SIDE CONDITION that VeriFast does not check: `l` is the address of a local declared without `mut`.
+// For such a local, of a type without a destructor (true for these two types), VeriFast translates `&b` to the
+// address of `b`: the place itself serves as the shared reference, and no reference is created. When `&b` is written
+// as a call argument, rustc reborrows it (`&*(&b)`), and the stock contract `reborrow_ref` requires `ref_initialized`
+// for that address. Stock VeriFast has no lemma that gives it for a place. These two lemmas do, for the two calls
+// `a.is_overlapping(&b)` in the `core::range` impls. They would be unsound for a local declared with `mut`: with
+// `ref_initialized` of its place, `reborrow_ref_` and `create_ref` make `&b` the place pointer, which stays readable
+// after `b` has been written. verify.sh (step 2b) checks that each argument is `&x` for an `x` bound by a `let`
+// without `mut` in the same function, and counts the calls.
+lem immut_local_ref_initialized_Range_usize(l: *std::ops::Range<usize>);
+    req [?f](*l |-> ?v);
+    ens [f](*l |-> v) &*& [_]ref_initialized(l);
+
+lem immut_local_ref_initialized_RangeInclusive_usize(l: *std::ops::RangeInclusive<usize>);
+    req [?f](*l |-> ?v);
+    ens [f](*l |-> v) &*& [_]ref_initialized(l);
 
 // A fraction of the token of `k2`, unless `k2` is `k1` (whose token the caller supplies anyway). Lets
 // `GetDisjointMutIndex::is_overlapping` take a token for each of its two lifetimes when they differ and one when they
@@ -845,10 +873,6 @@ lem close_copy_array_share<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize);
 lem copy_own_dup<T>(t: thread_id_t, v: T);
     req own::<T>(t)(v);
     ens own::<T>(t)(v) &*& own::<T>(t)(v);
-
-lem copy_own_drop<T>(t: thread_id_t, v: T);
-    req own::<T>(t)(v);
-    ens true;
 @*/
 
 mod slice {

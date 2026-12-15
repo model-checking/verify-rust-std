@@ -941,7 +941,7 @@ lem copy_foreach_drop<T>(t: thread_id_t, vs: list<T>)
         nil => { open foreach(nil, own::<T>(t)); }
         cons(h, tl) => {
             open foreach(cons(h, tl), own::<T>(t));
-            std::copy_own_drop::<T>(t, h);
+            leak own::<T>(t)(h);
             copy_foreach_drop::<T>(t, tl);
         }
     }

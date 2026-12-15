@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Negative regression suite for Challenge 17 (core::slice).
-# Applies 31 mutations that VeriFast must reject and 5 that refinement-checker must reject.
+# Applies 34 mutations that VeriFast must reject and 5 that refinement-checker must reject.
 # Before the mutants, VeriFast and refinement-checker run on the unmutated proof (baseline_vf, baseline_rc)
 # and must succeed; otherwise the suite fails and no mutant is counted.
 # What "reject" means here (see run_mutant below and README.md):
 # - every mutant: the tool exits non-zero and its output has neither "error[E" nor "aborting due to"
 #   (the two markers used to detect a rustc compile error);
-# - vf_01 to vf_31: the first line containing "error:" must also contain the mutant's expected substring;
+# - vf_01 to vf_34: the first line containing "error:" must also contain the mutant's expected substring;
 # - rc_01 to rc_05: the output must contain each of the mutant's expected substrings.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -52,7 +52,7 @@ pos_dir, vf_bin, lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 31 VeriFast mutants ---
+    # --- 34 VeriFast mutants ---
     (
         "vf_01_split_at_unchecked_oob",
         "vf",
@@ -237,7 +237,7 @@ MUTANTS = [
         "vf",
         "verified/lib.rs",
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
-        "lem local_share_end_while_alive<N>(t: thread_id_t, l: *[u8; N])\n    req std::ptr::ref_valid::<[u8; N]>(l) == true &*& *l |-> ?arr &*& <[u8; N]>.own(t, arr);\n    ens *l |-> arr &*& <[u8; N]>.own(t, arr) &*& [_]array_share::<u8>('static, t, l as *u8, int_of_const(typeid(N)));\n{\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<u8, N>('static, t, l);\n    std::end_local_array_share::<u8, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem local_share_end_while_alive<N>(t: thread_id_t, l: *[u8; N])\n    req ref_readonly_end_token(l, ?x, ?f0) &*& std::ptr::ref_valid::<[u8; N]>(l) == true &*& *l |-> ?arr &*& <[u8; N]>.own(t, arr);\n    ens ref_readonly_end_token(l, x, f0) &*& *l |-> arr &*& <[u8; N]>.own(t, arr) &*& [_]array_share::<u8>('static, t, l as *u8, int_of_const(typeid(N)));\n{\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<u8, N>('static, t, l);\n    std::end_local_array_share::<u8, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
         'lifetime_dead_token',
     ),
@@ -258,8 +258,8 @@ MUTANTS = [
         'vf_22_disjoint_clone_without_live_lifetime',
         "vf",
         "verified/slice/mod.rs",
-        "std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*& lifetime_token(k_idx) &*&\n",
-        "std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*&\n",
+        "                        let idx = indices.get_unchecked(i).clone();\n                        //@ end_lifetime(k_i);\n",
+        "                        let idx_ref = indices.get_unchecked(i);\n                        //@ end_lifetime(k_i);\n                        let idx = idx_ref.clone();\n",
         None,
         'lifetime_token',
     ),
@@ -275,14 +275,14 @@ MUTANTS = [
         'Cannot prove',
     ),
     # Soundness: stock `array_to_Array` builds `*l |-> arr` for an empty `[I; 0]` at any address within limits, also a
-    # misaligned one, so the local-array share lemma (which ensures an aligned address and `ref_initialized`) requires
-    # `std::ptr::ref_valid` for `l`.
+    # misaligned one, so the local-array share lemma (which ensures an aligned address) requires
+    # `std::ptr::ref_valid` for the reference `l` or for the place it was created from.
     (
         'vf_24_forged_misaligned_local_share',
         "vf",
         "verified/lib.rs",
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
-        "lem forged_misaligned_local_share<I, N>(t: thread_id_t, l: *[I; N])\n    req int_of_const(typeid(N)) == 0 &*& pointer_within_limits(l as *I) == true &*& (l as *I) != 0 &*&\n        (l as *I) as usize % std::mem::align_of::<I>() != 0;\n    ens false;\n{\n    close array::<I>(l as *I, 0, nil);\n    array_to_Array::<I, N>(l);\n    std::Array_elems_Array_of_elems::<I, N>(nil);\n    close foreach(nil, own::<I>(t));\n    close std::Array_own::<I, N>()(t, Array_of_elems::<I, N>(nil));\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<I, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_misaligned_local_share<I, N>(t: thread_id_t, l: *[I; N])\n    req ref_readonly_end_token(l, ?x, ?f0) &*& int_of_const(typeid(N)) == 0 &*& pointer_within_limits(l as *I) == true &*& (l as *I) != 0 &*&\n        (l as *I) as usize % std::mem::align_of::<I>() != 0;\n    ens false;\n{\n    close array::<I>(l as *I, 0, nil);\n    array_to_Array::<I, N>(l);\n    std::Array_elems_Array_of_elems::<I, N>(nil);\n    close foreach(nil, own::<I>(t));\n    close std::Array_own::<I, N>()(t, Array_of_elems::<I, N>(nil));\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<I, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
         'ref_valid',
     ),
@@ -330,9 +330,11 @@ MUTANTS = [
         "vf_29_gdmi_core_range_overlapping_self",
         "vf",
         "verified/slice/mod.rs",
-        "let r = a.is_overlapping(&b);",
-        "let r = a.is_overlapping(&a);",
-        0,
+        # The lemma call that precedes it is moved to `a` as well, so that the reborrow of `&a` verifies and
+        # VeriFast reaches the check of the result.
+        '        //@ std::immut_local_ref_initialized_Range_usize(&b);\n        //@ let kr = begin_lifetime();\n        //@ std::begin_local_share_Range_usize(kr, t, &a);\n        //@ std::begin_local_share_Range_usize(kr, t, &b);\n        //@ close std::lft_token_unless_eq(kr, kr);\n        let r = a.is_overlapping(&b);\n',
+        '        //@ std::immut_local_ref_initialized_Range_usize(&a);\n        //@ let kr = begin_lifetime();\n        //@ std::begin_local_share_Range_usize(kr, t, &a);\n        //@ std::begin_local_share_Range_usize(kr, t, &b);\n        //@ close std::lft_token_unless_eq(kr, kr);\n        let r = a.is_overlapping(&a);\n',
+        None,
         "Cannot prove condition",
     ),
     (
@@ -353,6 +355,40 @@ MUTANTS = [
         "        //@ std::end_local_share_Range_usize(kr, t, &r);",
         None,
         "lifetime_dead_token",
+    ),
+    # Soundness: the share lemmas for a local `Range<usize>` give no `ref_initialized` for the local's own place.
+    # With one, `reborrow_ref_` would make `&r` the place pointer itself, and that reference would stay readable
+    # after the share has ended and the local has been written through a raw pointer.
+    (
+        "vf_32_local_share_reference_outlives_share",
+        "vf",
+        "verified/slice/mod.rs",
+        "/// This checks every index against each other, and against `len`.\n",
+        "unsafe fn stale_local_ref(mut r: crate::ops::Range<usize>) -> usize\n//@ req thread_token(?t);\n//@ ens thread_token(t);\n{\n    let p = &raw mut r;\n    //@ let k = begin_lifetime();\n    //@ std::begin_local_share_Range_usize(k, t, &r);\n    //@ reborrow_ref_(&r);\n    let s = &r;\n    //@ end_lifetime(k);\n    //@ std::end_local_share_Range_usize(k, t, &r);\n    //@ open_points_to(&r);\n    (*p).start = 7;\n    let v = s.start;\n    //@ close_points_to(&r);\n    v\n}\n\n/// This checks every index against each other, and against `len`.\n",
+        None,
+        "No matching heap chunks: [_]ref_initialized<std::ops::Range<usize>>(r_addr)",
+    ),
+    # Soundness: the share lemma for a local array works on a shared reference created with `precreate_ref` and
+    # `init_ref_readonly`, not on the array's own place: it requires that reference's `ref_readonly_end_token`.
+    (
+        "vf_33_local_array_share_of_a_place",
+        "vf",
+        "verified/slice/mod.rs",
+        "                        //@ let p_i = precreate_ref(&indices);\n                        //@ init_ref_readonly(p_i, 1/2);\n                        //@ std::begin_local_array_share::<I, N>(k_i, t, p_i);\n",
+        "                        //@ let p_i = &indices;\n                        //@ std::begin_local_array_share::<I, N>(k_i, t, p_i);\n",
+        None,
+        "No matching heap chunks: ref_readonly_end_token",
+    ),
+    # Memory safety: `ptr::swap_nonoverlapping` requires aligned pointers. `swap_with_slice` gets the alignment of
+    # each slice from `slice_array_valid`; without the fact for `other` the call must not verify.
+    (
+        "vf_34_swap_with_slice_alignment_not_shown",
+        "vf",
+        "verified/slice/mod.rs",
+        "        //@ std::slice_array_valid::<T>(self);\n        //@ std::slice_array_valid::<T>(other);\n        unsafe {\n            ptr::swap_nonoverlapping(",
+        "        //@ std::slice_array_valid::<T>(self);\n        unsafe {\n            ptr::swap_nonoverlapping(",
+        None,
+        "Cannot prove",
     ),
     # --- 5 refinement-checker anti-tampering mutants ---
     # rc_01: the checker reports the mismatch at the bounds check that precedes the indexed place (the
@@ -486,7 +522,7 @@ def run_mutant(spec):
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-# Baseline: the unmutated proof must pass both tools, so that a broken baseline is not counted as 36 rejections.
+# Baseline: the unmutated proof must pass both tools, so that a broken baseline is not counted as 39 rejections.
 for spec in [
     ("baseline_vf", "vf", "verified/lib.rs", None, None, None, None),
     ("baseline_rc", "rc", "verified/lib.rs", None, None, None, None),
@@ -511,5 +547,5 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: baseline ok; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (31 VeriFast + 5 refinement-checker).")
+print(f"\nNegative suite PASSED: baseline ok; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (34 VeriFast + 5 refinement-checker).")
 PY

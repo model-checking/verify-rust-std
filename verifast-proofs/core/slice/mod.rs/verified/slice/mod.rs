@@ -5474,6 +5474,8 @@ impl<T> [T] {
         // SAFETY: `self` is valid for `self.len()` elements by definition, and `src` was
         // checked to have the same length. The slices cannot overlap because
         // mutable references are exclusive.
+        //@ std::slice_array_valid::<T>(self);
+        //@ std::slice_array_valid::<T>(other);
         unsafe {
             ptr::swap_nonoverlapping(self.as_mut_ptr(), other.as_mut_ptr(), self.len());
         }
@@ -6427,8 +6429,6 @@ impl<T> [T] {
         //@ let arr0 = indices;
         //@ let elems = Array_elems(arr0);
         //@ std::slice_borrow_to_disjoint_rem::<I, T>('a, t, self, elems);
-        //@ let k_idx = begin_lifetime();
-        //@ std::begin_local_array_share::<I, N>(k_idx, t, &indices);
         // NB: This implementation is written as it is because any variation of
         // `indices.map(|i| self.get_unchecked_mut(i))` would make miri unhappy,
         // or generate worse code otherwise. This is also why we need to go
@@ -6451,9 +6451,7 @@ impl<T> [T] {
                 inv iter |-> ?iter_ &*&
                     0 <= iter_.start &*& iter_.start <= int_of_const(typeid(N)) &*&
                     iter_.end == int_of_const(typeid(N)) &*&
-                    std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*& lifetime_token(k_idx) &*&
-                    [_]array_share::<I>(k_idx, t, &indices as *I, int_of_const(typeid(N))) &*&
-                    ref_initialized(&indices) &*&
+                    [1/2]indices |-> arr0 &*& <[I; N]>.own(t, arr0) &*&
                     std::slice_disjoint_rem::<I, T>('a, t, slice, drop(iter_.start, elems)) &*&
                     array::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base, iter_.start, ?written) &*&
                     foreach(written, own::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(t)) &*&
@@ -6464,9 +6462,17 @@ impl<T> [T] {
                     None => break,
                     Some(i) => {
                         //@ std::slice_index_usize_in_bounds(i, int_of_const(typeid(N)));
-                        //@ std::array_local_shared_nth::<I, N>(k_idx, t, &indices, i);
-                        //@ reborrow_ref_(&indices);
+                        // VeriFast: `&indices` is a shared reference that lives for this iteration only. It is
+                        // created the stock way (`precreate_ref`, `init_ref_readonly`) and shared at `k_i`.
+                        //@ let k_i = begin_lifetime();
+                        //@ let p_i = precreate_ref(&indices);
+                        //@ init_ref_readonly(p_i, 1/2);
+                        //@ std::begin_local_array_share::<I, N>(k_i, t, p_i);
+                        //@ std::array_local_shared_nth::<I, N>(k_i, t, p_i, i);
                         let idx = indices.get_unchecked(i).clone();
+                        //@ end_lifetime(k_i);
+                        //@ std::end_local_array_share::<I, N>(k_i, t, p_i);
+                        //@ end_ref_readonly(p_i);
                         //@ drop_cons_nth::<I>(i, elems);
                         //@ array__split_first::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base + i, int_of_const(typeid(N)) - i);
                         let dst_base = arr_ptr.cast::<&mut I::Output>();
@@ -6481,8 +6487,6 @@ impl<T> [T] {
             }
             //@ drop_length_nil::<I>(elems);
             //@ std::slice_disjoint_rem_drop::<I, T>('a, t, slice);
-            //@ end_lifetime(k_idx);
-            //@ std::end_local_array_share::<I, N>(k_idx, t, &indices);
             //@ open array_::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base + int_of_const(typeid(N)), 0, _);
             //@ assert array::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base, int_of_const(typeid(N)), ?final_elems);
             //@ array_to_Array::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output, N>(arr_ptr);
@@ -7541,6 +7545,9 @@ unsafe impl GetDisjointMutIndex for range::Range<usize> {
         //@ close [f2]mk_points_to::<std::range::Range<usize>>(other, v2)();
         //@ close_frac_borrow(f2, mk_points_to(other, v2));
         //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        // VeriFast: rustc reborrows the argument `&b` (`&*(&b)`), and the stock contract of that reborrow needs
+        // `ref_initialized` for the address of `b`. `b` is declared without `mut` (verify.sh checks this).
+        //@ std::immut_local_ref_initialized_Range_usize(&b);
         //@ let kr = begin_lifetime();
         //@ std::begin_local_share_Range_usize(kr, t, &a);
         //@ std::begin_local_share_Range_usize(kr, t, &b);
@@ -7610,6 +7617,9 @@ unsafe impl GetDisjointMutIndex for range::RangeInclusive<usize> {
         //@ close [f2]mk_points_to::<std::range::RangeInclusive<usize>>(other, v2)();
         //@ close_frac_borrow(f2, mk_points_to(other, v2));
         //@ close [q2]std::lft_token_unless_eq(k1, k2);
+        // VeriFast: rustc reborrows the argument `&b` (`&*(&b)`), and the stock contract of that reborrow needs
+        // `ref_initialized` for the address of `b`. `b` is declared without `mut` (verify.sh checks this).
+        //@ std::immut_local_ref_initialized_RangeInclusive_usize(&b);
         //@ let kr = begin_lifetime();
         //@ std::begin_local_share_RangeInclusive_usize(kr, t, &a);
         //@ std::begin_local_share_RangeInclusive_usize(kr, t, &b);

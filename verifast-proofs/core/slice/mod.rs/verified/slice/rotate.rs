@@ -537,6 +537,9 @@ ens array::<T>(mid - left, left + right, append(drop(left, elems), take(left, el
                 //@ let a = take(left - right, ab);
                 //@ let b = drop(left - right, ab);
                 //@ append_take_drop_n(ab, left - right);
+                //@ align_ptr_add::<T>(p0, pref_len);
+                //@ align_ptr_add::<T>(p0 + pref_len, left - right);
+                //@ align_ptr_add::<T>(p0 + pref_len, left);
                 // SAFETY:
                 // `left >= right` so `[mid-right, mid+right)` is valid for reading and writing
                 // Subtracting `right` from `mid` each turn is counterbalanced by the addition and
@@ -575,6 +578,8 @@ ens array::<T>(mid - left, left + right, append(drop(left, elems), take(left, el
                 //@ let b2 = take(left, bc2);
                 //@ let c2 = drop(left, bc2);
                 //@ append_take_drop_n(bc2, left);
+                //@ align_ptr_add::<T>(p0, pref_len);
+                //@ align_ptr_add::<T>(p0 + pref_len, left);
                 // SAFETY: `[mid-left, mid+left)` is valid for reading and writing because
                 // `left < right` so `mid+left < mid+right`.
                 // Adding `left` to `mid` each turn is counterbalanced by the subtraction and check
