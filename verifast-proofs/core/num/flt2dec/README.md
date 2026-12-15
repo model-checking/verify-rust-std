@@ -153,9 +153,11 @@ paths after a panic, also with wrapping arithmetic allowed there (its own VeriFa
 Not yet verified on the paths after a panic, and why:
 - `mul_pow2` and `from_u64` (`bignum.rs`): an index can panic inside a loop with a `req`/`ens` spec, and VeriFast does not yet support leaving such a loop by a panic.
 - Dragon's `format_shortest` and `format_exact`: they lend local big numbers to calls that can panic, and VeriFast cannot yet give a lent local back on the path after a panic.
+  Before that, VeriFast cannot free a local big number that the trusted `mul_pow10` wrapper gives back whole after a panic (a struct with an
+  array field must be split into its fields first, which takes ghost code, and none runs after a panic).
 - Grisu's `format_shortest` and `format_exact`: they fall back to Dragon's `format_*`, so they wait for those.
-- `Ord::cmp` for `Big` and the four `to_*_str` functions: not written yet. (A safety proof that names the result can now pass both runs, with the
-  VeriFast change T3 below.)
+- The four `to_*_str` functions: they lend the local `full_decoded` to the closure `F`, which can panic; the same gap as in Dragon's functions.
+- `Ord::cmp` for `Big`: not written yet.
 - The `cmp` and `cmp_mul_small` wrappers in `dragon.rs`: they depend on `Ord::cmp`'s contract after a panic, which is not yet proved in this run.
 - `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
 
