@@ -181,6 +181,14 @@ jobs:
             --include-pattern "num::<impl.u64>::unchecked_sub" \
             --include-pattern "num::<impl.u128>::unchecked_sub" \
             --include-pattern "num::<impl.usize>::unchecked_sub" \
+            --include-pattern "num::<impl.i8>::widening_mul" \
+            --include-pattern "num::<impl.i16>::widening_mul" \
+            --include-pattern "num::<impl.i32>::widening_mul" \
+            --include-pattern "num::<impl.i64>::widening_mul" \
+            --include-pattern "num::<impl.u8>::widening_mul" \
+            --include-pattern "num::<impl.u16>::widening_mul" \
+            --include-pattern "num::<impl.u32>::widening_mul" \
+            --include-pattern "num::<impl.u64>::widening_mul" \
             --include-pattern "num::<impl.i8>::wrapping_sh" \
             --include-pattern "num::<impl.i16>::wrapping_sh" \
             --include-pattern "num::<impl.i32>::wrapping_sh" \

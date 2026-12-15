@@ -1987,29 +1987,6 @@ mod verify {
 
     // Part 2 : Nested unsafe functions Generation Macros --> https://github.com/verify-rust-std/blob/main/doc/src/challenges/0011-floats-ints.md
 
-    // Verify `widening_mul`, which internally uses `unchecked_mul`
-    macro_rules! generate_widening_mul_intervals {
-        ($type:ty, $wide_type:ty, $($harness_name:ident, $min:expr, $max:expr),+) => {
-            $(
-                #[kani::proof]
-                pub fn $harness_name() {
-                    let lhs: $type = kani::any::<$type>();
-                    let rhs: $type = kani::any::<$type>();
-
-                    kani::assume(lhs >= $min && lhs <= $max);
-                    kani::assume(rhs >= $min && rhs <= $max);
-
-                    let result = lhs.widening_mul(rhs);
-
-                    // Compute expected result using wider type
-                    let expected = (lhs as $wide_type) * (rhs as $wide_type);
-
-                    assert_eq!(result, expected);
-                }
-            )+
-        }
-    }
-
     // Verify `wrapping_{shl, shr}` which internally uses `unchecked_{shl,shr}`
     macro_rules! generate_wrapping_shift_harness {
         ($type:ty, $method:ident, $harness_name:ident) => {
@@ -2231,56 +2208,6 @@ mod verify {
         u64::MAX - 10u64,
         u64::MAX,
         carrying_mul_u64_mid_edge,
-        (u64::MAX / 2) - 10u64,
-        (u64::MAX / 2) + 10u64
-    );
-
-    // Part_2 `widening_mul` proofs
-
-    // ====================== u8 Harnesses ======================
-    generate_widening_mul_intervals!(u8, u16, widening_mul_u8, 0u8, u8::MAX);
-
-    // ====================== u16 Harnesses ======================
-    generate_widening_mul_intervals!(
-        u16,
-        u32,
-        widening_mul_u16_small,
-        0u16,
-        10u16,
-        widening_mul_u16_large,
-        u16::MAX - 10u16,
-        u16::MAX,
-        widening_mul_u16_mid_edge,
-        (u16::MAX / 2) - 10u16,
-        (u16::MAX / 2) + 10u16
-    );
-
-    // ====================== u32 Harnesses ======================
-    generate_widening_mul_intervals!(
-        u32,
-        u64,
-        widening_mul_u32_small,
-        0u32,
-        10u32,
-        widening_mul_u32_large,
-        u32::MAX - 10u32,
-        u32::MAX,
-        widening_mul_u32_mid_edge,
-        (u32::MAX / 2) - 10u32,
-        (u32::MAX / 2) + 10u32
-    );
-
-    // ====================== u64 Harnesses ======================
-    generate_widening_mul_intervals!(
-        u64,
-        u128,
-        widening_mul_u64_small,
-        0u64,
-        10u64,
-        widening_mul_u64_large,
-        u64::MAX - 10u64,
-        u64::MAX,
-        widening_mul_u64_mid_edge,
         (u64::MAX / 2) - 10u64,
         (u64::MAX / 2) + 10u64
     );
