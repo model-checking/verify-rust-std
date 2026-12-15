@@ -1,0 +1,15 @@
+// Minimal VeriFast specifications for `core::pin::Pin` and `core::intrinsics::abort`
+// (absent from VeriFast 26.10 `std/lib.rsspec`).
+fn abort() -> !;
+//@ req true;
+//@ ens false;
+//@ on_unwind_ens false;
+
+struct Pin<Ptr>;
+
+impl<Ptr> Pin<Ptr> {
+    unsafe fn new_unchecked(pointer: Ptr) -> Pin<Ptr>;
+    //@ req <Ptr>.own(?t, pointer);
+    //@ ens <Pin<Ptr>>.own(t, result);
+    //@ on_unwind_ens false;
+}
