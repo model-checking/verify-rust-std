@@ -8,7 +8,8 @@
 pub fn estimate_scaling_factor(mant: u64, exp: i16) -> i16
 //@ req thread_token(?t);
 //@ ens thread_token(t);
-//@ safety_proof { leak u64_own(_t, mant) &*& i16_own(_t, exp); let result = call(); close i16_own(_t, result); }
+//@ on_unwind_ens false;
+//@ safety_proof { leak u64_own(_t, mant) &*& i16_own(_t, exp); call(); }
 {
     // 2^(nbits-1) < mant <= 2^nbits if mant > 0
     let nbits = 64 - (mant - 1).leading_zeros() as i64;

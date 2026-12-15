@@ -92,6 +92,7 @@ macro_rules! define_bignum {
             pub fn from_small(v: $ty) -> $name
             //@ req thread_token(?t);
             //@ ens thread_token(t) &*& <Self>.own(t, result);
+            //@ on_unwind_ens false;
             //@ safety_proof { call(); }
             {
                 let mut base = [0; $n];
@@ -103,6 +104,7 @@ macro_rules! define_bignum {
             pub fn from_u64(mut v: u64) -> $name
             //@ req thread_token(?t);
             //@ ens thread_token(t) &*& <Self>.own(t, result);
+            //@ on_unwind_ens thread_token(t);
             //@ safety_proof { call(); }
             {
                 let mut base = [0; $n];
@@ -523,6 +525,7 @@ macro_rules! define_bignum {
             fn clone(&self) -> Self
             //@ req thread_token(?t) &*& [_](<Self>.share)(?k, t, self) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <Self>.own(t, result);
+            //@ on_unwind_ens false;
             //@ safety_proof { call(); }
             {
                 //@ open <Self>.share(k, t, self);
