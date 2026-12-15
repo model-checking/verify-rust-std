@@ -20,3 +20,5 @@ num::imp::flt2dec::estimate_max_buf_len
 num::imp::flt2dec::strategy::grisu::cached_power
 num::imp::flt2dec::digits_to_dec_str
 num::imp::flt2dec::digits_to_exp_str
+num::imp::flt2dec::strategy::grisu::format_shortest_opt
+num::imp::flt2dec::strategy::grisu::format_exact_opt

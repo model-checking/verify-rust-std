@@ -124,8 +124,7 @@ pub static CACHED_POW10: [(u64, i16, i16); 81] = [
 pred grisu_site(s: i32) = true;
 
 // The lemmas that turn these site states back into what the types promise a caller (grisu_unwound_end, grisu_close_whole)
-// are used only by the second-run safety proofs, and call lib.rs lemmas, so they would have to live in lib.rs: CH28_pgrisu
-// notes, "Second-run safety proofs".
+// are at the end of lib.rs, because they call lemmas of lib.rs, which a lemma here cannot. The safety proofs use them.
 
 @*/
 
@@ -236,8 +235,7 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& weeded_out(t, buf as *u8, buf
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
     };
 @*/
-// After a panic, the state at the panic site (see the comment at grisu_site).
-// The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+// After a panic, the state at the panic site (see grisu_unwound_end, which gives the caller what the types promise).
 /*@
 on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
     if s == 10 {
@@ -254,25 +252,37 @@ on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
 @*/
 /*@
 safety_proof {
+    assert [_](<Decoded>.share)(?kd, _t, d) &*& [?qd]lifetime_token(kd);
     open_full_borrow_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf));
     open slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf)();
     leak foreach(_, own::<MaybeUninit<u8>>(_t));
-    let result = call();
-    close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
-    finish_weeded('a, _t, buf as *u8, buf);
-    match result {
-        Option::None => {
-            leak full_borrow('a, _);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            finish_weeded('a, _t, buf as *u8, buf);
+            match result {
+                Option::None => {
+                    leak full_borrow('a, _);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+                Option::Some(r) => {
+                    assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
+                    close [f]slice_share::<u8>()('a, _t, r.0);
+                    leak [f]slice_share::<u8>()('a, _t, r.0);
+                    share_ref_own::<'a, [u8]>(_t, r.0);
+                    close i16_own(_t, r.1);
+                    close_tuple_2_own::<&'a [u8], i16>(_t, r);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+            }
         }
-        Option::Some(r) => {
-            assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
-            close [f]slice_share::<u8>()('a, _t, r.0);
-            leak [f]slice_share::<u8>()('a, _t, r.0);
-            share_ref_own::<'a, [u8]>(_t, r.0);
-            close i16_own(_t, r.1);
-            close_tuple_2_own::<&'a [u8], i16>(_t, r);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+        unwinding => {
+            grisu_unwound_end(_t, kd, qd, buf as *u8, buf.len());
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            slice_back::<u8>(_t, buf as *MaybeUninit<u8>, buf);
+            grisu_close_whole('a, _t, buf);
+            leak full_borrow('a, _);
         }
     }
 }
@@ -753,8 +763,7 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& digits_out(t, buf as *u8, buf
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
     };
 @*/
-// After a panic, the state at the panic site (see the comment at grisu_site).
-// The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+// After a panic, the state at the panic site (see grisu_unwound_end, which gives the caller what the types promise).
 /*@
 on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
     if s == 10 {
@@ -776,25 +785,37 @@ on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
 @*/
 /*@
 safety_proof {
+    assert [_](<Decoded>.share)(?kd, _t, d) &*& [?qd]lifetime_token(kd);
     open_full_borrow_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf));
     open slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf)();
     leak foreach(_, own::<MaybeUninit<u8>>(_t));
-    let result = call();
-    close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
-    finish_digits('a, _t, buf as *u8, buf);
-    match result {
-        Option::None => {
-            leak full_borrow('a, _);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            finish_digits('a, _t, buf as *u8, buf);
+            match result {
+                Option::None => {
+                    leak full_borrow('a, _);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+                Option::Some(r) => {
+                    assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
+                    close [f]slice_share::<u8>()('a, _t, r.0);
+                    leak [f]slice_share::<u8>()('a, _t, r.0);
+                    share_ref_own::<'a, [u8]>(_t, r.0);
+                    close i16_own(_t, r.1);
+                    close_tuple_2_own::<&'a [u8], i16>(_t, r);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+            }
         }
-        Option::Some(r) => {
-            assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
-            close [f]slice_share::<u8>()('a, _t, r.0);
-            leak [f]slice_share::<u8>()('a, _t, r.0);
-            share_ref_own::<'a, [u8]>(_t, r.0);
-            close i16_own(_t, r.1);
-            close_tuple_2_own::<&'a [u8], i16>(_t, r);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+        unwinding => {
+            grisu_unwound_end(_t, kd, qd, buf as *u8, buf.len());
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            slice_back::<u8>(_t, buf as *MaybeUninit<u8>, buf);
+            grisu_close_whole('a, _t, buf);
+            leak full_borrow('a, _);
         }
     }
 }

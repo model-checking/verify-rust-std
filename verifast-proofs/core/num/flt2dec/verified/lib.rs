@@ -1639,3 +1639,87 @@ lem dts_recover<'a>(t: thread_id_t, q: real, buf: *[u8], parts: *[MaybeUninit<Pa
 }
 
 @*/
+
+//@ use num::imp::flt2dec::strategy::grisu::grisu_site;
+
+/*@
+
+// For the safety proofs of Grisu's format_shortest_opt and format_exact_opt. Here because a lemma in grisu.rs cannot call
+// the lemmas of this file.
+
+// The state in which format_shortest_opt and format_exact_opt leave their caller after a panic at site class s (the req
+// below), for the Decoded d and the buffer p of length len: either d's fields are still being read (10), or the caller's
+// token for d is back and the buffer is in one of the states of a digit generator: the range index of
+// `buf[..n].assume_init_ref()` (1), of `&mut buf[..n]` (2), after `round_up` (3), or filled up to some n (11).
+// After such a panic, this gives what the types promise the caller: d's lifetime token and the buffer's elements (contents unknown).
+lem grisu_unwound_end(t: thread_id_t, kd: lifetime_t, qd: real, p: *u8, len: usize)
+    nonghost_callers_only
+    req grisu_site(?s) &*&
+        if s == 10 {
+            opened_Decoded(kd, t, ?d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+            [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (p as *MaybeUninit<u8>)[..len] |-> ?_
+        } else {
+            [qd]lifetime_token(kd) &*&
+            if s == 1 {
+                prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+                slice_ref_initialized::<MaybeUninit<u8>>(r, len) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, len, ?all)
+            } else if s == 2 {
+                (p as *MaybeUninit<u8>)[..len] |-> ?all &*& len_held::<u8>(t, p, len, ?n, ?vs, all)
+            } else if s == 3 {
+                p[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (p as *MaybeUninit<u8> + n)[..len - n] |-> ?_
+            } else {
+                s == 11 &*& init_prefix::<u8>(t, p, len, ?n)
+            }
+        };
+    ens [qd]lifetime_token(kd) &*& (p as *MaybeUninit<u8>)[..len] |-> ?_;
+{
+    open grisu_site(s);
+    if s == 10 {
+        assert opened_Decoded(kd, t, ?d, qd, _, _, _, _, _);
+        close_Decoded(d);
+    } else if s == 1 {
+        open prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n);
+        leak foreach(_, own::<u8>(t));
+        open std::slice::elems_or_empty::<MaybeUninit<u8>>(r, len, _);
+        if len <= 0 {
+            // An empty buffer: nothing was lent. Its (empty) elements come from the half that prefix_kept keeps.
+            open [1/2]array::<MaybeUninit<u8>>(p as *MaybeUninit<u8>, len, _);
+            close array::<MaybeUninit<u8>>(p as *MaybeUninit<u8>, 0, nil);
+            leak ro_end::<MaybeUninit<u8>>(r, _, _, _) &*& slice_ref_initialized::<MaybeUninit<u8>>(r, _);
+        } else {
+            ro_finish::<MaybeUninit<u8>>(r);
+        }
+    } else if s == 2 {
+        open len_held::<u8>(t, p, len, _, _, _);
+        leak foreach(_, own::<u8>(t));
+    } else if s == 3 {
+        leak foreach(_, own::<u8>(t));
+        array_to_new(p);
+        array_join(p as *MaybeUninit<u8>);
+    } else {
+        open init_prefix::<u8>(t, p, len, _);
+        leak foreach(_, own::<u8>(t));
+        array_to_new(p);
+        array_join(p as *MaybeUninit<u8>);
+    }
+}
+
+// The borrow of l was opened for its whole content, which is back: close it again.
+lem grisu_close_whole(k: lifetime_t, t: thread_id_t, l: *[MaybeUninit<u8>])
+    nonghost_callers_only
+    req close_full_borrow_token_strong_(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), ?q) &*&
+        (slice_full_borrow_content::<MaybeUninit<u8>>(t, l))();
+    ens [q]lifetime_token(k) &*& full_borrow(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l));
+{
+    {
+        pred Ctx() = true;
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), slice_full_borrow_content::<MaybeUninit<u8>>(t, l))() {
+            open Ctx();
+        } {
+            close Ctx();
+            close_full_borrow_strong_();
+        }
+    }
+}
+
+@*/
