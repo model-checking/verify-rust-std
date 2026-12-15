@@ -1,14 +1,14 @@
 # Challenge 16: Formal Verification of `core::iter::adapters` with VeriFast
 
 - **Challenge:** [Challenge 16: Verify the safety of Iterator functions](../../../../doc/src/challenges/0016-iter.md) (Tracking issue [#280](https://github.com/model-checking/verify-rust-std/issues/280))
-- **Tool:** VeriFast `26.10` (separation logic + RustBelt semantic typing) + `refinement-checker`
-- **Trusted Base Audit:** See [`TRUSTED-BASE.md`](./TRUSTED-BASE.md) for a 1-to-1 audit of every patch hunk, every external contract, and every bodyless lemma.
+- **Tool:** VeriFast `26.10` with the two patches in [`verifast-patches/`](./verifast-patches/), built by `verifast-patches/build.sh`, and its `refinement-checker`. Patch `01` changes the verifier (+2,235 / -298 lines in 15 files) and adds the option `-trusted_safe_trait_contract`. Patch `02` changes the `refinement-checker` (+53 / -7 lines). The proofs do not run on the stock `26.10` release.
+- **Trusted base:** See [`TRUSTED-BASE.md`](./TRUSTED-BASE.md). It describes both patches, lists every external contract, bodyless lemma, bodyless predicate and bodyless fixpoint of `verified/std_extra.rsspec`, and states the known gaps (§6).
 - **Verification Guarantees:**
   - **Unbounded iterator lengths** (`0 <= len <= usize::MAX`, plus unbounded `> usize::MAX` for `TrustedLen` iterators in `Zip::spec_fold`)
   - **Fully generic types (`T`, `I`, `A`, `B`, `F`, `P`) including ZSTs (`size_of::<T>() == 0`), non-`Copy` `Drop` types, and interior mutability**: zero monomorphization
   - **Arbitrary const generic `const N: usize`** (`ArrayChunks`, `Buffer`, `SpecNextChunk`, `Filter::next_chunk_dropless`, `FilterMap::next_chunk`)
-  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`, zero `ignore_ref_creation`, zero bodyless lemmas in `verified/**/*.rs`**: VeriFast runs **without `-allow_assume`, without `-allow_dead_code`, and without `-allow_ignore_ref_creation`**
-  - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,aliasing.rsspec,rust_belt/*,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec` (582 lines)
+  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`, zero `ignore_ref_creation`, zero bodyless lemmas in `verified/**/*.rs`**: VeriFast runs **without `-allow_assume`, without `-allow_dead_code`, and without `-allow_ignore_ref_creation`**. The bodyless-lemma check of `verify.sh` scans `*.rs` files only. `verified/std_extra.rsspec` holds 43 bodyless lemmas, 15 bodyless predicates and 5 bodyless fixpoints; all of them are trusted (`TRUSTED-BASE.md` §4). 48 lines carry the per-line directive `//~allow_dead_code` (15 in `map_windows.rs`, 33 in `zip.rs`), on `debug_assert!` checks that are expanded by hand.
+  - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,aliasing.rsspec,rust_belt/*,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec` (615 lines)
   - **Zero custom `refinement-checker` inliners or ignored clauses:** `02-refinement-checker-upstream-fixes.patch` (+53/-7 lines) consists of changes that are also in upstream VeriFast PRs (`#1048`, `#1062`, `#1063`, `#1076`, `#1083`, `#1087`), including strict `TypeOutlives` checking and tuple reflexivity in `values_equal`, plus two that are not proposed upstream yet (decoding `Alias` types such as `<I as Iterator>::Item`, and binding `Self` for trait methods), and a 1-line soundness hardening in `main.ml` so modified closures inside `#![feature(specialization)]` impls are always refinement-checked
   - **Byte-identical `original/iter/adapters/*.rs` copies** (all 13 files, `diff` = 0 against `library/core/src/iter/adapters/`), checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
   - **33/33 automated negative soundness and anti-tampering mutants** in [`../adapters-negative/`](../adapters-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
@@ -18,13 +18,13 @@
 
 ## 1. Challenge 16 Target Coverage (25 / 25 Live Targets + 6 Inner Closures / Drop Guards / Helpers)
 
-Every live target listed in `doc/src/challenges/0016-iter.md` is verified and checked (`31/31`) in `verifast -verbose 1` output by `verify.sh` (`2,462` statements verified under `debug-assertions=on`, `2,411` under `debug-assertions=off`, zero errors, zero dead code).
+Every live target listed in `doc/src/challenges/0016-iter.md` has a contract, and VeriFast verifies its body against that contract with zero errors under `debug-assertions=on` and `off`. `verify.sh` prints the number of verified statements of each run. It also checks that 31 names (the 25 targets and 6 closures, drop guards and helpers, hard-coded in `verify.sh`) appear in the `verifast -verbose 1` output; that check runs under `debug-assertions=on` only. VeriFast reports no dead code outside the 48 lines marked `//~allow_dead_code`. What a contract means for callers is limited as described in `TRUSTED-BASE.md` §6 items 8 to 11.
 
 > **Note on removed upstream targets (`verify-rust-std#687`):** `Cloned::next_unchecked` and `Map::next_unchecked` were removed upstream from `library/core/src/iter/adapters/{cloned,map}.rs` prior to this repository snapshot. All 25 remaining live targets (8 Part 1 + 17 Part 2) are present and verified.
 
 ### Part 1: Unsafe Trait Methods (8 / 8 Live Targets)
 
-All 8 live unsafe random-access contracts enforce the strictly linear `TrustedRandomAccessNoCoerce` (`tra_active` + single-use `tra_slot`) discipline:
+The contracts of all 8 live unsafe random-access functions use the linear `TrustedRandomAccessNoCoerce` model (`tra_active` + single-use `tra_slot`). Each body is verified against its own contract. The tool does not compare that contract with the contract of the trait method `Iterator::__iterator_get_unchecked`, which generic callers use (`TRUSTED-BASE.md` §6 item 9).
 
 | # | Adapter File | Verified Unsafe Function |
 |---|---|---|
@@ -53,8 +53,8 @@ All 8 live unsafe random-access contracts enforce the strictly linear `TrustedRa
 | 18 | `step_by.rs` | `StepBy::original_step` | `StepBy` full RustBelt `.own`/`.share`/`_share_full`/`init_ref_StepBy` |
 | 19 | `take.rs` | `<Take<I> as SpecTake>::spec_fold` | `TrustedRandomAccessNoCoerce::size` |
 | 20 | `take.rs` | `<Take<I> as SpecTake>::spec_for_each` | `TrustedRandomAccessNoCoerce::size` |
-| 21 | `zip.rs` | `<Zip<A, B> as ZipImpl<A, B>>::fold` | `Zip::new` |
-| 22 | `zip.rs` | `<Zip<A, B> as ZipImpl<A, B>>::next` | `<Zip<A, B> as Iterator>::next` |
+| 21 | `zip.rs` | `<Zip<A, B> as ZipImpl<A, B>>::fold` | `<Zip<A, B> as ZipImpl<A, B>>::new` (the `TrustedRandomAccess` impl; `Zip::new` itself has no contract and is skipped) |
+| 22 | `zip.rs` | `<Zip<A, B> as ZipImpl<A, B>>::next` | none (the wrapper `<Zip<A, B> as Iterator>::next` has no contract and is skipped) |
 | 23 | `zip.rs` | `<Zip<A, B> as ZipImpl<A, B>>::nth` | `Zip::super_nth` |
 | 24 | `zip.rs` | `<Zip<A, B> as ZipImpl<A, B>>::next_back` | `DoubleEndedIterator::next_back` linear tail-trimming contract (`#137255`) |
 | 25 | `zip.rs` | `<Zip<A, B> as SpecFold>::spec_fold` | Unbounded `TrustedLen` remaining count, held in linear `trusted_len_owned` tokens (`> usize::MAX` supported) |
@@ -70,7 +70,7 @@ All 8 live unsafe random-access contracts enforce the strictly linear `TrustedRa
 
 ---
 
-## 3. Negative Soundness and Anti-Tampering Test Suite (31 / 31 Rejected)
+## 3. Negative Soundness and Anti-Tampering Test Suite (33 / 33 Rejected)
 
 Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../adapters-negative/verify.sh`:
 
@@ -107,6 +107,13 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../adapters
 | `R04_type_outlives_clause_tamper` | `refinement-checker` | Add spurious `where I: 'static` bound on `MapWindows::new` | Rejected (clause mismatch) |
 | `R05_const_generic_branch_tamper` | `refinement-checker` | Tamper `Buffer::push` `self.start == N` to `self.start == 0` | Rejected (MIR mismatch) |
 | `R06_debug_assert_msg_tamper` | `refinement-checker` | Tamper `debug_assert!` message in `Buffer::as_array_ref` | Rejected (const mismatch) |
+| `T01_trusted_list_drop_next_back` | VeriFast | Remove `iter::DoubleEndedIterator::next_back` from `trusted-safe-trait-contracts.txt` | Rejected (unlisted explicit spec; message checked) |
+| `T02_unlisted_provided_method_spec` | VeriFast | Add a provided method `vf_always_true` with the spec `ens result == true` to `DoubleEndedIterator` | Rejected (unlisted explicit spec; message checked) |
+
+Limits of the suite:
+- A mutant counts as rejected when the tool exits with a non-zero status. The script checks the text of the rejection only for `T01` and `T02`. It does not check the reasons given in the last column for the other 31 mutants.
+- The suite runs under `-C debug-assertions=on` only.
+- The suite does not run the unmutated proof. `verify.sh` does that.
 
 ---
 
@@ -119,7 +126,7 @@ bash verifast-proofs/check-verifast-proofs.sh
 bash verifast-proofs/check-verifast-proofs-negative.sh
 ```
 
-Or run Challenge 16 standalone (automatically builds and caches the patched VeriFast `26.10` binaries from `verifast-patches/`):
+Or run Challenge 16 standalone (this builds and caches the patched VeriFast `26.10` binaries from `verifast-patches/`). `build-sysroot.sh` builds `core` from the `rust-src` of `nightly-2026-09-25`, while the repository's `rust-toolchain.toml` pins `nightly-2026-11-21`. `verify.sh` checks that the 13 adapter files in `original/` equal those in `library/`; the rest of `core` is the older nightly's.
 
 ```bash
 bash verifast-proofs/core/iter/adapters/verify.sh

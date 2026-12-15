@@ -7,7 +7,7 @@
 #   3. VeriFast (WITHOUT -allow_assume and WITHOUT -allow_dead_code) under BOTH
 #      -C debug-assertions=on AND -C debug-assertions=off
 #   4. Completeness check: all 25 live Challenge 16 targets (8 Part 1 + 17 Part 2) plus all
-#      helper closures and Drop guards appear in VeriFast -verbose 1 output
+#      helper closures and Drop guards appear in VeriFast -verbose 1 output (debug-assertions=on run only)
 #   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -41,7 +41,7 @@ for f in "${ADAPTER_FILES[@]}"; do
 done
 echo "OK: All ${#ADAPTER_FILES[@]} files in original/iter/adapters/ are byte-identical to library/core/src/iter/adapters/."
 
-echo "=== 2. Checking zero forbidden directives / zero assume(...) / zero bodyless lemmas in verified/ ==="
+echo "=== 2. Checking zero forbidden directives / zero assume(...) in verified/, zero bodyless lemmas in verified/**/*.rs (std_extra.rsspec is not scanned for lemmas) ==="
 if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]|ignore_ref_creation|allow_ignore_ref_creation|-allow_assume|-allow_dead_code|trusted_safe_trait_contract' verified/; then
   echo "ERROR: Forbidden directive found in verified/!" >&2
   exit 1

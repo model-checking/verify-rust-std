@@ -214,9 +214,9 @@ mod iter {
         };
 
     // Linear TRA-active ownership state (mirrors `std::alloc::Allocator` in stock VeriFast):
-    // once `open_tra_own` splits `<I>.own(t, it)` into `tra_active` + linear `tra_slots(0..sz)`,
-    // `<I>.own(t, it)` is consumed so safe methods like `next()` or a second `open_tra_own`
-    // cannot be invoked (enforcing TRA Rules 1-5 in `zip.rs:864-885`).
+    // `open_tra_own` splits `<I>.own(t, it)` into `tra_active` + linear `tra_slots(0..sz)`. While
+    // `<I>.own(t, it)` is gone, `next()` and a second `open_tra_own` cannot be used (TRA conditions 1-5,
+    // `library/core/src/iter/adapters/zip.rs:530-551`). `tra_active_to_own_for_drop` gives it back.
     pred tra_active<I>(t: thread_id_t, it: I, id: usize, sz: usize);
 
     // `I: TrustedRandomAccessNoCoerce` (`library/core/src/iter/adapters/zip.rs`; implied by
@@ -231,8 +231,8 @@ mod iter {
             &*& 0 <= tra_size(it) &*& tra_size(it) <= usize::MAX
             &*& tra_slots::<I>(t, id, 0, tra_size(it));
 
-    // Drop-only conversion back to `<I>.own` for VeriFast's stock `drop_in_place` / `Struct_drop`.
-    // Sound under TRA Rule 3/4: a TRA iterator remains safe to drop after unique unchecked accesses.
+    // Conversion back to `<I>.own`. Meant for drops only (the library allows dropping a TRA iterator after
+    // unchecked accesses, `library/core/src/iter/adapters/zip.rs:558`); the lemma does not enforce that.
     lem tra_active_to_own_for_drop<I>(t: thread_id_t, it: I);
         req tra_active::<I>(t, it, _, _);
         ens <I>.own(t, it);
@@ -309,8 +309,8 @@ mod iter {
         req <I>.trusted_len_owned(t, v, ?n);
         ens <I>.own(t, v);
 
-    // TrustedRandomAccess Rule 5 (`zip.rs:592-606`): subtyping coercion and thread transfer
-    // preserve linear slot permissions (`tra_active_mono` / `tra_active_send` preserve `id` & `sz`).
+    // TrustedRandomAccess condition 5 (`library/core/src/iter/adapters/zip.rs:545-551`): coercion to a
+    // supertype keeps `id` and `sz`, as does thread transfer. `_mono` does not require `TrustedRandomAccess`.
     lem tra_slot_send<I>(t0: thread_id_t, t1: thread_id_t, id: usize, idx: i32);
         req tra_slot::<I>(t0, id, idx);
         ens tra_slot::<I>(t1, id, idx);
