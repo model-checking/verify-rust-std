@@ -497,28 +497,30 @@ mod slice {
     fix slice_iter_len<S>(it: S) -> usize;
 
     // Linear borrow token for reading elements from `std::slice::Iter<'a, T>` when `T: Copy`.
-    pred slice_iter_copy_borrow<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>, f: real, vs: list<T>);
+    // It holds the fraction `qa` of the lifetime token of `'a` that `slice_iter_open_copy` took.
+    pred slice_iter_copy_borrow<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>, f: real, vs: list<T>, qa: real);
 
-    // Sound RustBelt borrow/unborrow pair for `std::slice::Iter<'a, T>` where `T: Copy`:
+    // Borrow/unborrow pair for `std::slice::Iter<'a, T>` where `T: Copy`:
     // `Iter<'a, T>` holds a shared borrow `&'a [T]` of length `slice_iter_len(it)` at `slice_iter_ptr(it)`.
     // For any `0 <= k <= slice_iter_len(it)`, reading the slice yields uniform fractional points-to
     // `[f]ptr[..len] |-> vs` and duplicates `<T>.own(t, v)` for the first `k` elements (`take(k, vs)`).
+    // The lifetime token is kept until `slice_iter_close_copy` takes the points-to chunk back, so `'a`
+    // cannot end while the chunk is out (as in `copy_share_open` / `copy_share_close`).
     lem slice_iter_open_copy<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>, k: usize);
         nonghost_callers_only
         req [_]std::marker::is_copy::<T>()
             &*& [?qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it)
             &*& 0 <= k &*& k <= slice_iter_len::<std::slice::Iter<'a, T>>(it);
-        ens [qa]lifetime_token('a)
-            &*& 0 <= slice_iter_len::<std::slice::Iter<'a, T>>(it) &*& slice_iter_len::<std::slice::Iter<'a, T>>(it) <= usize::MAX
+        ens 0 <= slice_iter_len::<std::slice::Iter<'a, T>>(it) &*& slice_iter_len::<std::slice::Iter<'a, T>>(it) <= usize::MAX
             &*& [?f]slice_iter_ptr::<std::slice::Iter<'a, T>, T>(it)[..slice_iter_len::<std::slice::Iter<'a, T>>(it)] |-> ?vs
             &*& foreach(take(k, vs), own::<T>(t))
-            &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs);
+            &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs, qa);
 
     lem slice_iter_close_copy<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>);
         nonghost_callers_only
         req [?f]slice_iter_ptr::<std::slice::Iter<'a, T>, T>(it)[..slice_iter_len::<std::slice::Iter<'a, T>>(it)] |-> ?vs
-            &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs);
-        ens <std::slice::Iter<'a, T>>.own(t, it);
+            &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs, ?qa);
+        ens [qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it);
 
     // For a zero-sized `Copy` type `T` with a real live witness `v0` satisfying `<T>.own(t, v0)`,
     // every `MaybeUninit<T>` has the same 0-byte representation as `MaybeUninit::new(v0)`.
