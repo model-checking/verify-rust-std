@@ -1567,3 +1567,75 @@ lem init_prefix_unpeek(p: *u8, n: usize)
 }
 
 @*/
+
+//@ use num::imp::flt2dec::{dts_at, init_prefix_unhole};
+
+/*@
+
+// After a panic in digits_to_dec_str or digits_to_exp_str, the caller ends the open borrows, gets the lifetime token
+// back, and gives up the rest. `s` (dts_at) says in which part of the body the panic was. Here because a lemma in mod.rs cannot call
+// the lemmas of this file.
+lem dts_recover<'a>(t: thread_id_t, q: real, buf: *[u8], parts: *[MaybeUninit<Part<'a>>])
+    nonghost_callers_only
+    req dts_at(?s) &*&
+    if s == 0 {
+        [q]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
+    } else if s == 1 {
+        [q/2]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*&
+        close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a) &*& [f0](*(buf as *u8) |-> ?_)
+    } else if s == 2 {
+        close_full_borrow_token(slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q, 'a) &*&
+        (parts as *MaybeUninit<Part<'a>>)[..parts.len()] |-> ?vs &*& foreach(vs, own::<MaybeUninit<Part<'a>>>(t)) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true
+    } else if s == 3 {
+        bytes_lent('a, t, buf as *u8, buf.len(), ?bvs, ?fb, q/2) &*& [fb]std::slice::elems_or_empty::<u8>(buf as *u8, buf.len(), bvs) &*&
+        0 < buf.len() &*& type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q/2) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*&
+        init_prefix_hole::<Part<'a>>(t, parts as *Part<'a>, parts.len(), ?n) &*& *((parts as *Part<'a>) as *MaybeUninit<Part<'a>> + n) |-> ?_
+    } else {
+        s == 4 &*& [q/2]lifetime_token('a) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q/2) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*& 0 < parts.len() &*&
+        exists::<list<Part<'a>>>(?vs) &*& prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, ?r, parts.len(), ?n) &*&
+        slice_ref_initialized::<MaybeUninit<Part<'a>>>(r, parts.len()) &*&
+        [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all) &*&
+        take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<Part<'a>>(t)) &*& length(vs) == n
+    };
+    ens [q]lifetime_token('a);
+{
+    open dts_at(s);
+    if s == 0 {
+        leak full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
+    } else if s == 1 {
+        assert close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a);
+        close [f0]u8_full_borrow_content(t, buf as *u8)();
+        close_frac_borrow(f0, u8_full_borrow_content(t, buf as *u8));
+        leak full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
+    } else if s == 2 {
+        close_after_len::<Part<'a>>('a, t, parts);
+        leak full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
+    } else if s == 3 {
+        // The range index gave the bytes back in one piece: end the loan of the bytes.
+        open std::slice::elems_or_empty::<u8>(buf as *u8, buf.len(), _);
+        end_lend_bytes(buf as *u8);
+        // The parts written so far are given up: the borrow of `parts` is closed again with any contents.
+        let p = parts as *Part<'a>;
+        assert init_prefix_hole::<Part<'a>>(t, p, parts.len(), ?n);
+        init_prefix_unhole::<Part<'a>>(p, n);
+        close slice_moved::<Part<'a>>(p as *MaybeUninit<Part<'a>>, parts, false);
+        give_back::<Part<'a>>('a, t, p, parts);
+        leak full_borrow('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts));
+        leak type_interp::<u8>() &*& type_interp::<Part<'a>>();
+    } else {
+        // `parts[..n]` gave its half of the elements back in one piece: cut it at n, as on the normal path, and end as it does.
+        assert prefix_kept::<Part<'a>>(_, ?r, _, ?n) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all);
+        open [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), all);
+        open prefix_kept::<Part<'a>>(_, r, _, n);
+        close prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, r, parts.len(), n);
+        array_split(r, n);
+        finish_parts::<'a>(t, parts, n);
+    }
+}
+
+@*/

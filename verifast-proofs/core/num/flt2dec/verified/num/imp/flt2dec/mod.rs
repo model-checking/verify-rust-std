@@ -169,6 +169,32 @@ pub fn round_up(d: &mut [u8]) -> Option<u8> {
     }
 }
 
+/*@
+
+// After a panic in digits_to_dec_str or digits_to_exp_str: `s` says in which part of the body it was, so which borrows were open.
+pred dts_at(s: i32) = true;
+
+lem dts_go(s: i32)
+    req dts_at(_);
+    ens dts_at(s);
+{
+    open dts_at(_);
+    close dts_at(s);
+}
+
+// The element being written is given back, written or not.
+lem init_prefix_unhole<T>(p: *T, n: usize)
+    req init_prefix_hole::<T>(?t, p, ?len, n) &*& *(p as *MaybeUninit<T> + n) |-> ?v;
+    ens init_prefix::<T>(t, p, len, n);
+{
+    open init_prefix_hole::<T>(t, p, len, n);
+    assert (p as *MaybeUninit<T> + n + 1)[..len - n - 1] |-> ?rest;
+    close array::<MaybeUninit<T>>(p as *MaybeUninit<T> + n, len - n, cons(v, rest));
+    close init_prefix::<T>(t, p, len, n);
+}
+
+@*/
+
 /// Formats given decimal digits `0.<...buf...> * 10^exp` into the decimal form
 /// with at least given number of fractional digits. The result is stored to
 /// the supplied parts array and a slice of written parts is returned.
@@ -186,26 +212,62 @@ fn digits_to_dec_str<'a>(
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]array_share::<u8>('a, t, buf as *u8, buf.len()) &*& slice_ptr_valid::<u8>(buf as *u8, buf.len()) == true &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_]array_share::<Part<'a>>('a, t, result as *Part<'a>, result.len()) &*& slice_ptr_valid::<Part<'a>>(result as *Part<'a>, result.len()) == true;
 /*@
+on_unwind_ens thread_token(t) &*& dts_at(?s) &*&
+    if s == 0 {
+        [q]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
+    } else if s == 1 {
+        [q/2]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*&
+        close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a) &*& [f0](*(buf as *u8) |-> ?_)
+    } else if s == 2 {
+        close_full_borrow_token(slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q, 'a) &*&
+        (parts as *MaybeUninit<Part<'a>>)[..parts.len()] |-> ?vs &*& foreach(vs, own::<MaybeUninit<Part<'a>>>(t)) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true
+    } else if s == 3 {
+        bytes_lent('a, t, buf as *u8, buf.len(), ?bvs, ?fb, q/2) &*& [fb]std::slice::elems_or_empty::<u8>(buf as *u8, buf.len(), bvs) &*&
+        0 < buf.len() &*& type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q/2) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*&
+        init_prefix_hole::<Part<'a>>(t, parts as *Part<'a>, parts.len(), ?n) &*& *((parts as *Part<'a>) as *MaybeUninit<Part<'a>> + n) |-> ?_
+    } else {
+        s == 4 &*& [q/2]lifetime_token('a) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q/2) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*& 0 < parts.len() &*&
+        exists::<list<Part<'a>>>(?vs) &*& prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, ?r, parts.len(), ?n) &*&
+        slice_ref_initialized::<MaybeUninit<Part<'a>>>(r, parts.len()) &*&
+        [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all) &*&
+        take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<Part<'a>>(t)) &*& length(vs) == n
+    };
+@*/
+/*@
 safety_proof {
     open slice_share::<u8>()('a, _t, buf);
-    let result = call();
-    assert [?f]array_share::<Part<'a>>('a, _t, result as *Part<'a>, result.len());
-    close [f]slice_share::<Part<'a>>()('a, _t, result);
-    leak [f]slice_share::<Part<'a>>()('a, _t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            assert [?f]array_share::<Part<'a>>('a, _t, result as *Part<'a>, result.len());
+            close [f]slice_share::<Part<'a>>()('a, _t, result);
+            leak [f]slice_share::<Part<'a>>()('a, _t, result);
+        }
+        unwinding => { dts_recover::<'a>(_t, _q_a, buf, parts); }
+    }
 }
 @*/
 {
+    //@ close dts_at(0);
     assert!(!buf.is_empty());
     //@ first_byte_share('a, t, buf as *u8, buf.len());
     //@ produce_limits(buf.len());
     //@ let f0 = open_frac_borrow('a, u8_full_borrow_content(t, buf as *u8), q/2);
     //@ open [f0]u8_full_borrow_content(t, buf as *u8)();
+    //@ dts_go(1);
     assert!(buf[0] > b'0');
     //@ close [f0]u8_full_borrow_content(t, buf as *u8)();
     //@ close_frac_borrow(f0, u8_full_borrow_content(t, buf as *u8));
     //@ open_for_len::<Part<'a>>('a, t, parts);
+    //@ dts_go(2);
     assert!(parts.len() >= 4);
     //@ close_after_len::<Part<'a>>('a, t, parts);
+    //@ dts_go(3);
     //@ let p = parts as *Part<'a>;
     //@ shared_bytes_limits('a, t, buf as *u8, buf.len());
     //@ lend_bytes('a, t, buf as *u8, buf.len(), q/2);
@@ -246,14 +308,18 @@ safety_proof {
             parts[3] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Zero((frac_digits - buf.len()) - minus_exp));
             //@ extend_part::<'a>(p, 3);
             //@ begin_ref_prefix::<Part<'a>>(p, 4);
+            //@ dts_go(4);
             // SAFETY: we just initialized the elements `..4`.
             unsafe { parts[..4].assume_init_ref() }
             //@ finish_parts::<'a>(t, parts, 4);
+            //@ leak dts_at(_);
         } else {
             //@ begin_ref_prefix::<Part<'a>>(p, 3);
+            //@ dts_go(4);
             // SAFETY: we just initialized the elements `..3`.
             unsafe { parts[..3].assume_init_ref() }
             //@ finish_parts::<'a>(t, parts, 3);
+            //@ leak dts_at(_);
         }
     } else {
         let exp = exp as usize;
@@ -279,14 +345,18 @@ safety_proof {
                 parts[3] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Zero(frac_digits - (buf.len() - exp)));
                 //@ extend_part::<'a>(p, 3);
                 //@ begin_ref_prefix::<Part<'a>>(p, 4);
+                //@ dts_go(4);
                 // SAFETY: we just initialized the elements `..4`.
                 unsafe { parts[..4].assume_init_ref() }
                 //@ finish_parts::<'a>(t, parts, 4);
+                //@ leak dts_at(_);
             } else {
                 //@ begin_ref_prefix::<Part<'a>>(p, 3);
+                //@ dts_go(4);
                 // SAFETY: we just initialized the elements `..3`.
                 unsafe { parts[..3].assume_init_ref() }
                 //@ finish_parts::<'a>(t, parts, 3);
+                //@ leak dts_at(_);
             }
         } else {
             // the decimal point is after rendered digits: [1234][____0000] or [1234][__][.][__].
@@ -305,14 +375,18 @@ safety_proof {
                 parts[3] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Zero(frac_digits));
                 //@ extend_part::<'a>(p, 3);
                 //@ begin_ref_prefix::<Part<'a>>(p, 4);
+                //@ dts_go(4);
                 // SAFETY: we just initialized the elements `..4`.
                 unsafe { parts[..4].assume_init_ref() }
                 //@ finish_parts::<'a>(t, parts, 4);
+                //@ leak dts_at(_);
             } else {
                 //@ begin_ref_prefix::<Part<'a>>(p, 2);
+                //@ dts_go(4);
                 // SAFETY: we just initialized the elements `..2`.
                 unsafe { parts[..2].assume_init_ref() }
                 //@ finish_parts::<'a>(t, parts, 2);
+                //@ leak dts_at(_);
             }
         }
     }
@@ -340,26 +414,62 @@ fn digits_to_exp_str<'a>(
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]array_share::<u8>('a, t, buf as *u8, buf.len()) &*& slice_ptr_valid::<u8>(buf as *u8, buf.len()) == true &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_]array_share::<Part<'a>>('a, t, result as *Part<'a>, result.len()) &*& slice_ptr_valid::<Part<'a>>(result as *Part<'a>, result.len()) == true;
 /*@
+on_unwind_ens thread_token(t) &*& dts_at(?s) &*&
+    if s == 0 {
+        [q]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
+    } else if s == 1 {
+        [q/2]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*&
+        close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a) &*& [f0](*(buf as *u8) |-> ?_)
+    } else if s == 2 {
+        close_full_borrow_token(slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q, 'a) &*&
+        (parts as *MaybeUninit<Part<'a>>)[..parts.len()] |-> ?vs &*& foreach(vs, own::<MaybeUninit<Part<'a>>>(t)) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true
+    } else if s == 3 {
+        bytes_lent('a, t, buf as *u8, buf.len(), ?bvs, ?fb, q/2) &*& [fb]std::slice::elems_or_empty::<u8>(buf as *u8, buf.len(), bvs) &*&
+        0 < buf.len() &*& type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q/2) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*&
+        init_prefix_hole::<Part<'a>>(t, parts as *Part<'a>, parts.len(), ?n) &*& *((parts as *Part<'a>) as *MaybeUninit<Part<'a>> + n) |-> ?_
+    } else {
+        s == 4 &*& [q/2]lifetime_token('a) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q/2) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*& 0 < parts.len() &*&
+        exists::<list<Part<'a>>>(?vs) &*& prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, ?r, parts.len(), ?n) &*&
+        slice_ref_initialized::<MaybeUninit<Part<'a>>>(r, parts.len()) &*&
+        [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all) &*&
+        take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<Part<'a>>(t)) &*& length(vs) == n
+    };
+@*/
+/*@
 safety_proof {
     open slice_share::<u8>()('a, _t, buf);
-    let result = call();
-    assert [?f]array_share::<Part<'a>>('a, _t, result as *Part<'a>, result.len());
-    close [f]slice_share::<Part<'a>>()('a, _t, result);
-    leak [f]slice_share::<Part<'a>>()('a, _t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            assert [?f]array_share::<Part<'a>>('a, _t, result as *Part<'a>, result.len());
+            close [f]slice_share::<Part<'a>>()('a, _t, result);
+            leak [f]slice_share::<Part<'a>>()('a, _t, result);
+        }
+        unwinding => { dts_recover::<'a>(_t, _q_a, buf, parts); }
+    }
 }
 @*/
 {
+    //@ close dts_at(0);
     assert!(!buf.is_empty());
     //@ produce_limits(buf.len());
     //@ first_byte_share('a, t, buf as *u8, buf.len());
     //@ let f0 = open_frac_borrow('a, u8_full_borrow_content(t, buf as *u8), q/2);
     //@ open [f0]u8_full_borrow_content(t, buf as *u8)();
+    //@ dts_go(1);
     assert!(buf[0] > b'0');
     //@ close [f0]u8_full_borrow_content(t, buf as *u8)();
     //@ close_frac_borrow(f0, u8_full_borrow_content(t, buf as *u8));
     //@ open_for_len::<Part<'a>>('a, t, parts);
+    //@ dts_go(2);
     assert!(parts.len() >= 6);
     //@ close_after_len::<Part<'a>>('a, t, parts);
+    //@ dts_go(3);
     //@ let p = parts as *Part<'a>;
     //@ shared_bytes_limits('a, t, buf as *u8, buf.len());
     //@ lend_bytes('a, t, buf as *u8, buf.len(), q/2);
@@ -427,9 +537,11 @@ safety_proof {
     }
     //@ end_lend_bytes(buf as *u8);
     //@ begin_ref_prefix::<Part<'a>>(p, n + 2);
+    //@ dts_go(4);
     // SAFETY: we just initialized the elements `..n + 2`.
     unsafe { parts[..n + 2].assume_init_ref() }
     //@ finish_parts::<'a>(t, parts, n + 2);
+    //@ leak dts_at(_);
 }
 
 /// Sign formatting options.
