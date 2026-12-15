@@ -148,6 +148,8 @@ mod ops {
     }
 
     /*@
+    // The share predicate of `std::ops::Range<Idx>`. VeriFast refers to `Range_share` when it processes a crate struct
+    // with a field of that type (`range::RangeIter<T>`, `lib.rs:263`); without these declarations it rejects that struct.
     pred Range_share_<Idx>(k: lifetime_t, t: thread_id_t, l: *_);
     pred_ctor Range_share<Idx>()(k: lifetime_t, t: thread_id_t, l: *_) =
         Range_share_::<Idx>(k, t, l);
@@ -247,7 +249,8 @@ mod iter {
 
     pred tra_active_share_end<I>(k: lifetime_t, t: thread_id_t, l: *I, f: real, s: I, id: usize, sz: usize);
 
-    // TRA Rule 4: `&self` inspection (`size_hint`, `size`, `len`) is permitted on a `tra_active` iterator.
+    // TRA condition 4 permits only `size_hint`, `size` and `len` on a `tra_active` iterator. The lemma gives a full share, so it
+    // permits every `&self` method, including `Clone::clone` (TRUSTED-BASE.md §6 item 11).
     lem tra_active_borrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I, p: *I);
         nonghost_callers_only
         req [?q]lifetime_token(k) &*& [?f](*l |-> ?s) &*& tra_active::<I>(t, s, ?id, ?sz) &*& ref_init_perm(p, l);
@@ -336,9 +339,11 @@ mod iter {
     @*/
 
     mod Iterator {
-        // Short-circuiting specification of `Iterator::try_for_each` (`is_cont` is the
-        // `Try::branch` continue predicate for `R`; documented in TRUSTED-BASE.md along
-        // with the custom `Iterator::try_for_each` override caveat).
+        // Short-circuiting specification of `Iterator::try_for_each`. Side condition (trusted, not checked by VeriFast;
+        // TRUSTED-BASE.md §6 item 11): `is_cont` must be the continue test of `R::branch`, true for `R::from_output(())`,
+        // and a break value returned by the closure must be the value `R::from_residual` gives back. The two closures
+        // of `verified/` use `R = ops::ControlFlow<(), ()>` and `ops::cf_is_continue`, for which this holds;
+        // `verify.sh` pins them. The spec also assumes that `try_for_each` stops after a break (§6 item 2).
         fn try_for_each<S, F, R, 'a>(self: &'a mut S, f: F) -> R;
         //@ req thread_token(?t) &*& *self |-> ?s0 &*& <S>.own(t, s0) &*& [_]std::iter::is_TryForEachFn::<'static, F, <S as std::iter::Iterator>::Item, R>(?cl_fn, ?is_cont, ?loop_inv, ?brk) &*& std::verifast::closure_fn::<F>(f, cl_fn) &*& loop_inv(t, f);
         //@ ens thread_token(t) &*& *self |-> ?s1 &*& <S>.own(t, s1) &*& if is_cont(result) { exists::<F>(?f1) &*& loop_inv(t, f1) } else { exists::<F>(?f1) &*& brk(t, f1, result) };
@@ -352,8 +357,9 @@ mod mem {
         req length(elems) == int_of_const(typeid(N));
         ens Array_elems::<T, N>(Array_of_elems::<T, N>(elems)) == elems;
 
+    // A const argument of a signed type can be negative, and an array has no negative length.
     lem length_Array_elems<T, N: ?Sized>(a: [T; N]);
-        req true;
+        req 0 <= int_of_const(typeid(N));
         ens length(Array_elems::<T, N>(a)) == int_of_const(typeid(N));
 
     pred_ctor maybe_uninit_init_own<T>(t: thread_id_t)(m: MaybeUninit<T>) =

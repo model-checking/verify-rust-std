@@ -235,7 +235,7 @@ echo "OK: Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted
 (cd "$SCRIPT_DIR" && python3 -I - <<'PY'
 PINNED_SHA256 = {
     "verified/std_extra.rsspec":
-        "7bd406928d62bd39809beb7e99ef7e6333694cc03ccb036ed070bb925a5f8b4e",
+        "081c664379ea0677e6f8299f57732c5ad8133b0b4729fb821dd57a60e2d43b99",
     "trusted-safe-trait-contracts.txt":
         "d114579b516e2c0b411bd62c74944b7dd203901dd409e7aee680f9c469979382",
 }
@@ -252,6 +252,8 @@ WORD_COUNTS = {
     "tra_active_borrow_share": 9,
     "tra_active_to_own_for_drop": 7,
     "copy_share_open": 1,
+    "TryForEachFn": 2,
+    "cf_is_continue": 4,
 }
 # Definitions of the form `pred<..> <Type>.name(..) = ..;` (instances of a type predicate), by name.
 # SHA-256 of the sorted lines (leading and trailing spaces removed) that contain each word.
@@ -265,6 +267,8 @@ LINE_SHA256 = {
     "tra_active_borrow_share": "843640f61cc0a1cdd12dbe861e3d54d5c3dac9453cf04e6ee69e0dfd49e49a00",
     "tra_active_to_own_for_drop": "d53f80870aedfac21cc76543ad91e9c85a6d4957bede57365d236706002f30a0",
     "copy_share_open": "d68dbd623b624237ccc5a0d48c0ba971002f90771b19d2e501e025d924ebfb0d",
+    "TryForEachFn": "a5f9be3e3225a2bbfe1adaefd5df81ddec0729c10719db6ed9a52bf7816c19c7",
+    "cf_is_continue": "1662bbcdc48143a67f5499f0e57ac8f2b78bc867e0b92fab5dd1eb4099d9cf59",
 }
 TYPE_PRED_INSTANCES = {"own": 17, "share": 1}
 FORBIDDEN = [

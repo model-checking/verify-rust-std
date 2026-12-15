@@ -1102,9 +1102,10 @@ pub mod iter {
         }
 
         // Higher-order short-circuiting specification for `Iterator::try_for_each`.
-        // Caveat (documented in TRUSTED-BASE.md): assumes the iterator honors short-circuiting
-        // and does not invoke `f` again after `f` returns a break value (a malicious custom
-        // `Iterator::try_for_each` override triggers live UB in core's `Filter`/`FilterMap`).
+        // Caveats (TRUSTED-BASE.md §6 items 2 and 11): it assumes that the iterator does not invoke `f` again after
+        // `f` returns a break value (a custom `Iterator::try_for_each` override that does triggers UB in core's
+        // `Filter`/`FilterMap`), and it is sound only when `is_cont` is the continue test of `R::branch` (it is
+        // `ops::cf_is_continue` with `R = ops::ControlFlow<(), ()>` at both uses; `verify.sh` pins them).
         fn try_for_each<F, R>(&mut self, mut f: F) -> R
         where
             Self: Sized,
