@@ -818,33 +818,66 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& digits_out(t, buf as *u8, buf
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
     };
 @*/
+// After a panic, the state at the panic site (see grisu_unwound_end, which gives the caller what the types promise).
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 10 {
+        opened_Decoded(kd, t, d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+        [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?_
+    } else {
+        [qd]lifetime_token(kd) &*&
+        if s == 1 {
+            prefix_kept::<u8>(buf as *MaybeUninit<u8>, ?r, buf.len(), ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+            slice_ref_initialized::<MaybeUninit<u8>>(r, buf.len()) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, buf.len(), ?all)
+        } else if s == 2 {
+            (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?all &*& len_held::<u8>(t, buf as *u8, buf.len(), ?n, ?vs, all)
+        } else if s == 3 {
+            (buf as *u8)[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (buf as *MaybeUninit<u8> + n)[..buf.len() - n] |-> ?_
+        } else {
+            s == 11 &*& init_prefix::<u8>(t, buf as *u8, buf.len(), ?n)
+        }
+    };
+@*/
 /*@
 safety_proof {
+    assert [_](<Decoded>.share)(?kd, _t, d) &*& [?qd]lifetime_token(kd);
     open_full_borrow_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf));
     open slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf)();
     leak foreach(_, own::<MaybeUninit<u8>>(_t));
-    let result = call();
-    close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
-    finish_digits('a, _t, buf as *u8, buf);
-    match result {
-        Option::None => {
-            leak full_borrow('a, _);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            finish_digits('a, _t, buf as *u8, buf);
+            match result {
+                Option::None => {
+                    leak full_borrow('a, _);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+                Option::Some(r) => {
+                    assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
+                    close [f]slice_share::<u8>()('a, _t, r.0);
+                    leak [f]slice_share::<u8>()('a, _t, r.0);
+                    share_ref_own::<'a, [u8]>(_t, r.0);
+                    close i16_own(_t, r.1);
+                    close_tuple_2_own::<&'a [u8], i16>(_t, r);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+            }
         }
-        Option::Some(r) => {
-            assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
-            close [f]slice_share::<u8>()('a, _t, r.0);
-            leak [f]slice_share::<u8>()('a, _t, r.0);
-            share_ref_own::<'a, [u8]>(_t, r.0);
-            close i16_own(_t, r.1);
-            close_tuple_2_own::<&'a [u8], i16>(_t, r);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+        unwinding => {
+            grisu_unwound_end(_t, kd, qd, buf as *u8, buf.len());
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            slice_back::<u8>(_t, buf as *MaybeUninit<u8>, buf);
+            grisu_close_whole('a, _t, buf);
+            leak full_borrow('a, _);
         }
     }
 }
 @*/
 {
     //@ open_Decoded(kd, t, d);
+    //@ close grisu_site(10);
     assert!(d.mant > 0);
     assert!(d.mant < (1 << 61)); // we need at least three bits of additional precision
     assert!(!buf.is_empty());
@@ -853,6 +886,7 @@ safety_proof {
     //@ assert [_](*d).mant |-> ?mant0 &*& [_](*d).exp |-> ?exp0;
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0, e: exp0 });
     let v = Fp { f: d.mant, e: d.exp }.normalize();
+    //@ open grisu_site(10);
     //@ close_Decoded(d);
     //@ leak <Fp>.own(t, _);
     //@ produce_limits(buf.len());
@@ -860,6 +894,7 @@ safety_proof {
     //@ foreach_MaybeUninit_own::<u8>(t, es0);
     //@ close slice_full_borrow_content::<MaybeUninit<u8>>(t, buf)();
     //@ init_prefix_start::<u8>(t, buf);
+    //@ close grisu_site(11);
     let (minusk, cached) = cached_power(ALPHA - v.e - 64, GAMMA - v.e - 64);
     //@ leak <(i16, Fp)>.own(t, _);
     //@ close Fp_own(t, v);
@@ -887,6 +922,7 @@ safety_proof {
     //      If vint < 10^(requested_digits - 1), vint cannot exhaust the count.
     //      Otherwise, vint might be able to exhaust the count and we need to execute the rest of the code.
     if (vfrac == 0) && ((requested_digits >= 11) || (vint < POW10_UP_TO_9[requested_digits - 1])) {
+        //@ open grisu_site(11);
         //@ digits_none(p);
         return None;
     }
@@ -927,6 +963,7 @@ safety_proof {
         // it can only matter noticeably when the mantissa is bigger than 60 bits.
         //
         // SAFETY: `len=0`, so the obligation of having initialized this memory is trivial.
+        //@ open grisu_site(11);
         return unsafe {
             possibly_round(buf, 0, exp, limit, v.f / 10, (max_ten_kappa as u64) << e, err << e)
         };
@@ -964,6 +1001,7 @@ safety_proof {
         if i == len {
             let vrem = ((r as u64) << e) + vfrac; // == (v % 10^kappa) * 2^e
             // SAFETY: we have initialized `len` many bytes.
+            //@ open grisu_site(11);
             return unsafe {
                 possibly_round(buf, len, exp, limit, vrem, (ten_kappa as u64) << e, err << e)
             };
@@ -1021,6 +1059,7 @@ safety_proof {
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
             // SAFETY: we have initialized `len` many bytes.
+            //@ open grisu_site(11);
             return unsafe { possibly_round(buf, len, exp, limit, r, 1 << e, err) };
         }
 
@@ -1029,6 +1068,7 @@ safety_proof {
     }
 
     // further calculation is useless (`possibly_round` definitely fails), so we give up.
+    //@ open grisu_site(11);
     //@ digits_none(p);
     return None;
 
