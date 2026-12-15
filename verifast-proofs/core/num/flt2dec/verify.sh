@@ -65,8 +65,8 @@ echo "ok: all 12 functions of the challenge are verified"
 
 # Second run: the functions named in panic_fns.txt (one full name per line, as VeriFast prints it after "Verifying function"),
 # also on the paths after a panic: without -ignore_unwind_paths, one function at a time (-focus), because the other functions
-# don't pass this run yet. -wrapping_arithmetic is allowed without -ignore_unwind_paths only because $ARGS ends with
-# `-C overflow-checks=off`: in such a build + - * << >> and negation wrap and never panic, so the MIR that VeriFast checks has
+# don't pass this run yet. -wrapping_arithmetic is allowed without -ignore_unwind_paths only because the last
+# `-C overflow-checks` setting in $ARGS is `-C overflow-checks=off`: in such a build + - * << >> and negation wrap and never panic, so the MIR that VeriFast checks has
 # every unwind edge of the build (README.md, assumption 3). VeriFast says so in its success message, which is checked below.
 # The same 10 helpers are trusted. If panic_fns.txt is empty, this run is skipped.
 panic_run() { # FILE LINE NAME

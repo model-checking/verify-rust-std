@@ -168,7 +168,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   struct's own `drop` contract is used also when the paths after a panic are checked; and (a soundness repair) the generic drop of a value now
   returns or unwinds, so a function that drops a value whose drop can panic can no longer claim `on_unwind_ens false`. They add no specification.
   With `-ignore_unwind_paths` (the first run) nothing changes.
-- **`-wrapping_arithmetic` with the paths after a panic checked,** only when the rustc arguments end with `-C overflow-checks=off`
+- **`-wrapping_arithmetic` with the paths after a panic checked,** only when the last `-C overflow-checks` setting in the rustc arguments is `off`
   (assumption 3). It adds no specification. Before, VeriFast refused `-wrapping_arithmetic` without `-ignore_unwind_paths`.
 - **More trusted contracts,** in `bin/rust/std/lib.rsspec`: `==` and `<` on `Ordering`; `Index` for `..end` on `[u64; 20]` and `[u8; 3]`; and
   `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those (assumption 2).
