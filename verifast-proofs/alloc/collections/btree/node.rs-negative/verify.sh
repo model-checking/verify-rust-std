@@ -4,6 +4,8 @@
 # accesses, wrong deallocation layouts, vf_01 to vf_11) and 5 bugs that break a B-tree invariant
 # stated in a contract without being undefined behavior by themselves (vf_12 to vf_16).
 # Also injects 5 code-tampering bugs that refinement-checker must reject (not rustc).
+# First both tools run on the unmutated proof and must accept it. A mutant passes only if its tool rejects it
+# with the message recorded for it in the MUTANTS table below.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -40,9 +42,10 @@ import tempfile
 
 pos_dir, vf_bin = sys.argv[1], sys.argv[2]
 
-# Each mutant: (id, mode, rel_file, old_snippet, new_snippet, occurrence_index_or_None)
-# mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
-# mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
+# Each mutant: (id, mode, rel_file, old_snippet, new_snippet, occurrence_index_or_None, expected_text)
+# mode == "vf": VeriFast must reject it, and the first "error:" line of its output must contain expected_text.
+# mode == "rc": refinement-checker must reject it, and its output must contain expected_text.
+# A rustc error does not count in either mode. The source position in a message is not compared.
 MUTANTS = [
     # --- 16 VeriFast mutants: 11 memory-safety (vf_01 to vf_11), 5 contract/invariant (vf_12 to vf_16) ---
     (
@@ -52,6 +55,7 @@ MUTANTS = [
         "let sub = unsafe { leaf.keys.get_unchecked(..usize::from(leaf.len)) };",
         "let sub = unsafe { leaf.keys.get_unchecked(..usize::from(leaf.len) + 1) };",
         None,
+        'Cannot prove std::slice::slice_index_end(std::ops::RangeTo_type_info(uintptr_t_typeid), set_std::ops::RangeTo_end(',
     ),
     (
         "vf_02_descend_oob_edge",
@@ -60,6 +64,7 @@ MUTANTS = [
         "let edge_ref = unsafe { (*parent_ptr).edges.get_unchecked(self.idx) };",
         "let edge_ref = unsafe { (*parent_ptr).edges.get_unchecked(self.idx + 1) };",
         None,
+        'Cannot prove std::slice::slice_index_end(uintptr_t_typeid, (get_btree::node::Handle_idx(self) + 1), ptr_len(',
     ),
     (
         "vf_03_into_kv_oob_key",
@@ -68,6 +73,7 @@ MUTANTS = [
         "let k_mu_ref = unsafe { leaf.keys.get_unchecked(self.idx) };",
         "let k_mu_ref = unsafe { leaf.keys.get_unchecked(self.idx + 1) };",
         0,
+        'Cannot prove std::slice::slice_index_end(uintptr_t_typeid, (get_btree::node::Handle_idx(mk_btree::node::Handle(',
     ),
     (
         "vf_04_pop_internal_level_wrong_layout",
@@ -76,6 +82,7 @@ MUTANTS = [
         "alloc.deallocate/*@::<A, 'a>@*/(top.cast(), Layout::new::<InternalNode<K, V>>());",
         "alloc.deallocate/*@::<A, 'a>@*/(top.cast(), Layout::new::<LeafNode<K, V>>());",
         None,
+        'No matching heap chunks: std::alloc::alloc_block_in(alloc_id, std::ptr::NonNull::as_ptr(uint8_t_typeid,',
     ),
     (
         "vf_05_deallocate_and_ascend_wrong_layout",
@@ -84,6 +91,7 @@ MUTANTS = [
         "                    node.cast(),\n                    if height > 0 {\n                        Layout::new::<InternalNode<K, V>>()\n                    } else {\n                        Layout::new::<LeafNode<K, V>>()\n                    },",
         "                    node.cast(),\n                    if height == 0 {\n                        Layout::new::<InternalNode<K, V>>()\n                    } else {\n                        Layout::new::<LeafNode<K, V>>()\n                    },",
         None,
+        'No matching heap chunks: std::alloc::alloc_block_in(alloc_id, std::ptr::NonNull::as_ptr(uint8_t_typeid,',
     ),
     (
         "vf_06_push_leaf_oob_slot",
@@ -92,6 +100,7 @@ MUTANTS = [
         "let k_slot = self.key_area_mut/*@::<'a, K, V, marker::Leaf, usize, std::mem::MaybeUninit<K>, 'a>@*/(idx);",
         "let k_slot = self.key_area_mut/*@::<'a, K, V, marker::Leaf, usize, std::mem::MaybeUninit<K>, 'a>@*/(idx + 1);",
         0,
+        'Cannot prove std::slice::slice_index_end(uintptr_t_typeid, (idx + 1), 11) <= 11.',
     ),
     (
         "vf_07_slice_insert_oob_copy",
@@ -100,6 +109,7 @@ MUTANTS = [
         "ptr::copy(slice_ptr.add(idx), slice_ptr.add(idx + 1), len - idx - 1);",
         "ptr::copy(slice_ptr.add(idx), slice_ptr.add(idx + 1), len - idx);",
         None,
+        'No matching heap chunks: array_<u8>(ptr_add_(strip_pointer_metadata(slice), idx, std::mem::MaybeUninit_type_info(T_typeid)), ((ptr_len(',
     ),
     (
         "vf_08_slice_remove_oob_copy",
@@ -108,6 +118,7 @@ MUTANTS = [
         "ptr::copy(slice_ptr.add(idx + 1), slice_ptr.add(idx), len - idx - 1);",
         "ptr::copy(slice_ptr.add(idx + 1), slice_ptr.add(idx), len - idx);",
         None,
+        'No matching heap chunks: array_<u8>(ptr_add_(strip_pointer_metadata(slice), (idx + 1), std::mem::MaybeUninit_type_info(T_typeid)), ((ptr_len(',
     ),
     (
         "vf_09_slice_shl_oob_copy",
@@ -116,6 +127,7 @@ MUTANTS = [
         "ptr::copy(slice_ptr.add(distance), slice_ptr, slice.len() - distance);",
         "ptr::copy(slice_ptr.add(distance), slice_ptr, slice.len());",
         None,
+        'No matching heap chunks: [_]array_<u8>(ptr_add_(strip_pointer_metadata(slice), distance, std::mem::MaybeUninit_type_info(T_typeid)), (ptr_len(',
     ),
     (
         "vf_10_slice_shr_oob_copy",
@@ -124,6 +136,7 @@ MUTANTS = [
         "ptr::copy(slice_ptr, slice_ptr.add(distance), slice.len() - distance);",
         "ptr::copy(slice_ptr, slice_ptr.add(distance), slice.len());",
         None,
+        'No matching heap chunks: [_]array_<u8>(strip_pointer_metadata(slice), (ptr_len(',
     ),
     (
         "vf_11_move_to_slice_skip_len_assert",
@@ -132,6 +145,7 @@ MUTANTS = [
         "assert!(src.len() == dst.len());",
         "// MUTANT: skipped slice length equality assertion",
         None,
+        'No matching heap chunks: array_<std::mem::MaybeUninit<T>>(strip_pointer_metadata(dst), ptr_len(',
     ),
     (
         "vf_12_do_merge_nodes_skip_parent_links",
@@ -140,6 +154,7 @@ MUTANTS = [
         "left_node_in.correct_childrens_parent_links_range/*@::<'a, K, V, 'a>@*/(old_left_len + 1..new_left_len + 1);",
         "// MUTANT: skipped updating moved children parent links",
         None,
+        'No matching heap chunks: [1]Subtrees<K, V>(t, alloc_id, mu_vals(std::ptr::NonNull_type_info(btree::node::LeafNode_type_info(K_typeid, V_typeid)), take((rlen + 1), e_mu0))',
     ),
     (
         "vf_13_do_merge_nodes_wrong_edge_idx",
@@ -148,6 +163,7 @@ MUTANTS = [
         "slice_remove_in_array({ p_edges }, parent_idx + 1);",
         "slice_remove_in_array({ p_edges }, parent_idx);",
         None,
+        "nth(get_btree::node::Handle_idx(get_btree::node::BalancingContext_parent(self)), pe_mu))' is not an instance of constructor 'none'",
     ),
     (
         "vf_14_bulk_steal_left_wrong_new_len",
@@ -156,6 +172,7 @@ MUTANTS = [
         "let new_right_len = old_right_len + count;",
         "let new_right_len = old_right_len + count + 1;",
         None,
+        '((old_right_len + count) + 1)), 11) <= 11.',
     ),
     (
         "vf_15_bulk_steal_right_wrong_new_len",
@@ -164,6 +181,7 @@ MUTANTS = [
         "let new_left_len = old_left_len + count;",
         "let new_left_len = old_left_len + count + 1;",
         None,
+        '((old_left_len + count) + 1)), 11) <= 11.',
     ),
     (
         "vf_16_steal_left_wrong_tracked_idx",
@@ -172,6 +190,7 @@ MUTANTS = [
         "let res = unsafe { Handle::new_edge(self.right_child, 1 + track_right_edge_idx) };",
         "let res = unsafe { Handle::new_edge(self.right_child, track_right_edge_idx) };",
         None,
+        'Cannot prove get_btree::node::Handle_idx(res) = (1 + track_right_edge_idx).',
     ),
     # --- 5 refinement-checker anti-tampering mutants ---
     (
@@ -181,6 +200,7 @@ MUTANTS = [
         "let h = *self_height_ref + 1;",
         "let h = *self_height_ref;",
         None,
+        'In function btree::node::NodeRef::<BorrowType, K, V, Type>::ascend, cannot prove that',
     ),
     (
         "rc_02_pop_internal_level_edge_index_tamper",
@@ -189,30 +209,34 @@ MUTANTS = [
         "self.node = unsafe { internal_node.edges[0].assume_init_read() };",
         "self.node = unsafe { internal_node.edges[1].assume_init_read() };",
         None,
+        '::pop_internal_level, at command 10 of basic block 5 in the original crate and command 10 of basic block 5 in the verified crate, the values',
     ),
     (
-        "rc_03_deallocate_drop_tamper",
+        "rc_03_deallocate_layout_tamper",
         "rc",
         "verified/btree/node.rs",
         "                    node.cast(),\n                    if height > 0 {\n                        Layout::new::<InternalNode<K, V>>()\n                    } else {\n                        Layout::new::<LeafNode<K, V>>()\n                    },",
         "                    node.cast(),\n                    if height == 0 {\n                        Layout::new::<InternalNode<K, V>>()\n                    } else {\n                        Layout::new::<LeafNode<K, V>>()\n                    },",
         None,
+        'BinaryOp: The operators do not match',
     ),
     (
         "rc_04_helper_body_tamper",
         "rc",
         "verified/btree/node.rs",
         "let ret = unsafe { slice_remove({ slice }, idx) };",
-        "let ret = unsafe { slice_remove({ slice }, 0) };",
+        "let ret = unsafe { slice_remove({ slice }, idx + 1) };",
         None,
+        'in the verified program: Command kinds do not match',
     ),
     (
         "rc_05_range_loop_helper_tamper",
         "rc",
         "verified/btree/node.rs",
         "unsafe { self.correct_edge_parent_link/*@::<'a, K, V, 'static>@*/(i); }",
-        "unsafe { self.correct_edge_parent_link/*@::<'a, K, V, 'static>@*/(0); }",
+        "let _ = i;",
         0,
+        '::insert_fit, cannot prove that statement 7 of basic block 19.12 in the original version refines the terminator of basic block 19.12 in the verified version',
     ),
 ]
 
@@ -229,7 +253,7 @@ def apply_mutation(path, old, new, occ):
     open(path, "w").write(text)
 
 def run_mutant(spec):
-    mid, mode, rel_file, old, new, occ = spec
+    mid, mode, rel_file, old, new, occ, expect = spec
     work = tempfile.mkdtemp(prefix=f"ch4_neg_{mid}_")
     try:
         shutil.copytree(os.path.join(pos_dir, "original"), os.path.join(work, "original"))
@@ -282,17 +306,23 @@ def run_mutant(spec):
             if "error:" not in combined:
                 return (mid, False, f"NO VERIFAST ERROR MESSAGE:\n{combined[-500:]}")
             err_line = next((l.strip() for l in combined.splitlines() if "error:" in l), "")
+            if expect not in err_line:
+                return (mid, False, f"REJECTED FOR ANOTHER REASON (expected {expect!r}): {err_line}")
             return (mid, True, err_line)
         else:
-            last_lines = [l.strip() for l in combined.splitlines() if l.strip()][-3:]
-            return (mid, True, " | ".join(last_lines))
+            diag = [l.strip() for l in combined.splitlines()
+                    if "cannot prove" in l or "Fatal error" in l or "Failure" in l or "do not match" in l or "Mismatch" in l]
+            shown = " | ".join(diag[:2]) if diag else " | ".join([l.strip() for l in combined.splitlines() if l.strip()][-3:])
+            if expect not in combined:
+                return (mid, False, f"REJECTED FOR ANOTHER REASON (expected {expect!r}): {shown[:700]}")
+            return (mid, True, shown[:400])
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 # Baselines: without a mutation, both commands must succeed. A mutant's rejection is then
 # caused by its mutation and not by an unrelated error in the proof or the toolchain.
 for mode in ("vf", "rc"):
-    mid, ok, detail = run_mutant((f"baseline_{mode}", mode, None, None, None, None))
+    mid, ok, detail = run_mutant((f"baseline_{mode}", mode, None, None, None, None, None))
     print(f"  [{'OK' if ok else 'FAILED'}] {mid}: {detail}", flush=True)
     if not ok:
         print("\nERROR: the unmutated proof does not pass; the negative suite cannot be evaluated.", file=sys.stderr)
@@ -312,5 +342,6 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (16 VeriFast: 11 memory-safety + 5 invariant; 5 refinement-checker anti-tampering).")
+assert len(MUTANTS) == 21 and len({m[0] for m in MUTANTS}) == 21
+print(f"\nNegative suite PASSED: both baselines pass; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (16 VeriFast: 11 memory-safety + 5 invariant; 5 refinement-checker anti-tampering).")
 PY

@@ -673,8 +673,8 @@ pred InsertRecursingPost<K, V>(t: thread_id_t, alloc_id: std::alloc::alloc_id_t,
     if !split_root_called {
         TreeNode::<K, V>(1, t, alloc_id, ?p, ?h, ?s, ?ctx)
     } else {
-        // `split_root` received the old root and the new right sibling by value and may have
-        // linked them under a new root, so nothing is known about the tree afterwards.
+        // Before the `split_root` call the proof leaks the `Subtree` chunks of the old root and
+        // of the new right sibling, so nothing is proved about the tree after a root split.
         true
     };
 
@@ -2105,7 +2105,7 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
     // references to the other elements of this node.
     req [?fk](*((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + idx) |-> ?k_e) &*&
         *((&(*(self.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + idx) |-> ?v_e &*&
-        // The node has not been deallocated: its key and value arrays are in bounds.
+        // A pure fact about addresses: each array starts within the limits of its provenance.
         pointer_within_limits(&(*(self.node.as_ptr())).keys) == true &*&
         pointer_within_limits(&(*(self.node.as_ptr())).vals) == true &*&
         0 <= idx &*& idx < 11 &*&
@@ -3828,7 +3828,7 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                     //@ close <btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>>.own(t, sr);
                     //@ std::close_tuple_1_own::<btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>>(t, std_tuple_1_::<btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>> { 0: sr });
                     //@ open own_val(t, sr_v);
-                    // Both subtrees are handed over to `split_root` together with `sr`.
+                    // The `own` predicate of `sr` holds no node ownership, so both `Subtree` chunks are leaked.
                     //@ leak Subtree::<K, V>(t, alloc_id, left_ptr, cur_h, _, _, _);
                     //@ leak Subtree::<K, V>(t, alloc_id, _, cur_h, _, _, _);
                     split_root(sr);
@@ -4116,7 +4116,7 @@ impl<'a, K, V, NodeType> Handle<NodeRef<marker::ValMut<'a>, K, V, NodeType>, mar
     // references to the other elements of this node.
     req [?fk](*((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + self.idx) |-> ?k_e) &*&
         *((&(*(self.node.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + self.idx) |-> ?v_e &*&
-        // The node has not been deallocated: its key and value arrays are in bounds.
+        // A pure fact about addresses: each array starts within the limits of its provenance.
         pointer_within_limits(&(*(self.node.node.as_ptr())).keys) == true &*&
         pointer_within_limits(&(*(self.node.node.as_ptr())).vals) == true &*&
         0 <= self.idx &*& self.idx < 11 &*&
