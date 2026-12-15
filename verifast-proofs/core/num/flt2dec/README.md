@@ -175,10 +175,10 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those (assumption 2).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `8a59cde2e0180b78146133d054bcd12e9e10dce9`, which is `8fa5c41b` plus
-  six commits: the three changes for the paths after a panic; the trusted specifications for `Index` on `[u64; 20]` and `[u8; 3]` and for
-  `iter().cloned().rev()` and `cmp`; `-wrapping_arithmetic` with the paths after a panic checked; and a test of those specifications, which
-  changes neither `src` nor `bin`. `8fa5c41b` is `204888d5` plus six commits (the trusted specifications for `IndexMut` on `[u64; 20]` and
+- **Where it comes from.** The patched `src` and `bin` are those of commit `aa8515da46e007de2f3b52e35ac1b3aa34a19015`, which is `8fa5c41b` plus
+  seven commits: the three changes for the paths after a panic; the trusted specifications for `Index` on `[u64; 20]` and `[u8; 3]` and for
+  `iter().cloned().rev()` and `cmp`; `-wrapping_arithmetic` with the paths after a panic checked; a test of those specifications, which
+  changes neither `src` nor `bin`; and a change to comments only, which marks those specifications and that flag approved. `8fa5c41b` is `204888d5` plus six commits (the trusted specifications for `IndexMut` on `[u64; 20]` and
   `[u8; 3]` and for `u8::carrying_mul`; the one for `u64::unbounded_shr`; two changes to closures, which add no specification; the trusted
   specifications for `==` and `<` on `Ordering`; and the change to reborrows, which adds none). They are in https://github.com/tonygair/verifast
   (branch `integration/ch28-panics-2026-12-15`), which has the history and the tests. Nothing is downloaded from there.

@@ -1108,7 +1108,7 @@ index a1e9a160..087c20b0 100644
  lem close_points_to_slice_at_lft<T>(p: *[T]);
      req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d6..b6a10f62 100644
+index a5d925d6..06324f12 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -26,6 +26,13 @@ mod hint {
@@ -1244,7 +1244,7 @@ index a5d925d6..b6a10f62 100644
 +        iter: I,
 +    }
 +
-+    // DRAFT S8 (bignum `Ord::cmp`): `iter().cloned().rev()` on a slice, and `cmp` of two of those, for T = u64 and T = u8 only.
++    // Approved 2026-12-15, S8 (bignum `Ord::cmp`): `iter().cloned().rev()` on a slice, and `cmp` of two of those, for T = u64 and T = u8 only.
 +    struct Cloned<I> {
 +        it: I,
 +    }
@@ -1272,7 +1272,7 @@ index a5d925d6..b6a10f62 100644
 +    }
 +
 +    /*@
-+    // DRAFT S8: the elements that remain in `other` of `cmp`, when it is a `Rev<Cloned<slice::Iter<T>>>`. Unspecified for other types.
++    // Approved 2026-12-15, S8: the elements that remain in `other` of `cmp`, when it is a `Rev<Cloned<slice::Iter<T>>>`. Unspecified for other types.
 +    fix rev_cloned_slice<T, I>(i: I) -> *[T];
 +
 +    lem_auto(rev_cloned_slice::<T, std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>>(i)) rev_cloned_slice_def<'a, T: ?Sized>(i: std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>);
@@ -2428,7 +2428,7 @@ index a5d925d6..b6a10f62 100644
 +        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <B>.own(t, result);
 +        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
 +
-+        // DRAFT S8 (bignum `Ord::cmp`): wraps the iterator.
++        // Approved 2026-12-15, S8 (bignum `Ord::cmp`): wraps the iterator.
 +        fn cloned<'c, U>(self: std::slice::Iter<'a, T>) -> std::iter::Cloned<std::slice::Iter<'a, T>>;
 +        //@ req true;
 +        //@ ens result == std::iter::Cloned::<std::slice::Iter<'a, T>> { it: self };
@@ -2768,7 +2768,7 @@ index a5d925d6..b6a10f62 100644
 +
 +    }
 +
-+    // DRAFT S5 (bignum): `&a[..end]` on an ARRAY, shared. As the approved `&mut a[..end]` array form above.
++    // Approved 2026-12-15, S5 (bignum): `&a[..end]` on an ARRAY, shared. As the approved `&mut a[..end]` array form above.
 +    impl std::ops::Index<std::ops::RangeTo<usize>> for [u64; 20] {
 +
 +        fn index<'a>(self: &'a [u64; 20], index: std::ops::RangeTo<usize>) -> &'a [u64];
@@ -2778,7 +2778,7 @@ index a5d925d6..b6a10f62 100644
 +
 +    }
 +
-+    // DRAFT S5 (bignum), `[u8; 3]` form.
++    // Approved 2026-12-15, S5 (bignum), `[u8; 3]` form.
 +    impl std::ops::Index<std::ops::RangeTo<usize>> for [u8; 3] {
 +
 +        fn index<'a>(self: &'a [u8; 3], index: std::ops::RangeTo<usize>) -> &'a [u8];
@@ -7876,7 +7876,7 @@ index 17b4917c..75c81bbd 100644
  let string_of_aggregate_kind = function
    | Array ty -> Printf.sprintf "array(%s)" (string_of_ty ty)
 diff --git a/src/rust_frontend/rust_fe.ml b/src/rust_frontend/rust_fe.ml
-index 4b412fc2..cde3cce6 100644
+index 4b412fc2..a3d22718 100644
 --- a/src/rust_frontend/rust_fe.ml
 +++ b/src/rust_frontend/rust_fe.ml
 @@ -8,6 +8,10 @@ module type RUST_FE_ARGS = sig
@@ -7909,7 +7909,7 @@ index 4b412fc2..cde3cce6 100644
    let parse_rs_file (rustc_args : string list) (extern_specs : string list) (rs_file_path : string) =
      Perf.init_windows_error_mode ();
 +    (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows.
-+       DRAFT (not approved): with the paths after a panic checked, -wrapping_arithmetic is allowed only for a run that
++       Approved 2026-12-15: with the paths after a panic checked, -wrapping_arithmetic is allowed only for a run that
 +       says, in its own rustc arguments, that the build has no overflow checks (the last -C overflow-checks wins, as
 +       in rustc). In such a build + - * << >> and negation wrap and never panic, so the MIR verified has every unwind
 +       edge that the build has. The success message names the build. *)
