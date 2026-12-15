@@ -453,9 +453,9 @@ mod iter {
     trait ExactSizeIterator {
 
         fn len<'a>(self: &'a Self) -> usize;
-        //@ req [?f](*self |-> ?self0);
-        //@ ens [f](*self |-> self0);
-        //@ on_unwind_ens false;
+        //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k);
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
 
     }
 
@@ -615,7 +615,7 @@ mod vec {
     impl<T> Vec<T> {
 
         fn with_capacity(capacity: usize) -> Vec<T, std::alloc::Global>;
-        //@ req true;
+        //@ req std::mem::size_of::<T>() > 0;
         //@ ens Vec(result, ?cap, []) &*& capacity <= cap;
         //@ on_unwind_ens true;
 

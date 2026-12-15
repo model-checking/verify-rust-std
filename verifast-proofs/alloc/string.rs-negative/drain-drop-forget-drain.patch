@@ -1,6 +1,6 @@
 --- verified/string.rs
 +++ verified/string.rs
-@@ -6418,7 +6418,7 @@
+@@ -6424,7 +6424,7 @@
          //@ std::vec::end_ref_Vec(vref);
          vec_len
      } { //~allow_dead_code

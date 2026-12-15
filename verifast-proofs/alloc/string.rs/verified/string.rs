@@ -1161,13 +1161,9 @@ impl String {
     /*@
     safety_proof {
         let outcome = call();
-        if ignore_unwind_paths() {
-            close <String>.own(_t, outcome);
-        } else {
-            match outcome {
-                returning(result) => { close <String>.own(_t, result); }
-                unwinding => {}
-            }
+        match outcome {
+            returning(result) => { close <String>.own(_t, result); }
+            unwinding => {}
         }
     }
     @*/
@@ -1433,13 +1429,9 @@ impl String {
     /*@
     safety_proof {
         let result = call();
-        if ignore_unwind_paths() {
-            own_utf16_units_result(_t, result);
-        } else {
-            match result {
-                returning(output) => { own_utf16_units_result(_t, output); }
-                unwinding => {}
-            }
+        match result {
+            returning(output) => { own_utf16_units_result(_t, output); }
+            unwinding => {}
         }
     }
     @*/
@@ -1507,13 +1499,9 @@ impl String {
     /*@
     safety_proof {
         let result = call();
-        if ignore_unwind_paths() {
-            close <String>.own(_t, result);
-        } else {
-            match result {
-                returning(output) => { close <String>.own(_t, output); }
-                unwinding => {}
-            }
+        match result {
+            returning(output) => { close <String>.own(_t, output); }
+            unwinding => {}
         }
     }
     @*/
@@ -1608,13 +1596,9 @@ impl String {
     /*@
     safety_proof {
         let result = call();
-        if ignore_unwind_paths() {
-            close <String>.own(_t, result);
-        } else {
-            match result {
-                returning(output) => { close <String>.own(_t, output); }
-                unwinding => {}
-            }
+        match result {
+            returning(output) => { close <String>.own(_t, output); }
+            unwinding => {}
         }
     }
     @*/
@@ -1717,13 +1701,9 @@ impl String {
     /*@
     safety_proof {
         let result = call();
-        if ignore_unwind_paths() {
-            close <String>.own(_t, result);
-        } else {
-            match result {
-                returning(output) => { close <String>.own(_t, output); }
-                unwinding => {}
-            }
+        match result {
+            returning(output) => { close <String>.own(_t, output); }
+            unwinding => {}
         }
     }
     @*/
@@ -1922,14 +1902,9 @@ impl String {
         close [f]sep_(String_header_fbc(self, v, cap, length(bs), buf), mk_array::<u8>(buf, length(bs), bs))();
         close_frac_borrow(f, sep_(String_header_fbc(self, v, cap, length(bs), buf), mk_array::<u8>(buf, length(bs), bs)));
         close exists(bs);
-        if ignore_unwind_paths() {
-            close str_share(k, _t, result);
-            leak str_share(k, _t, result);
-        } else {
-            let reference = fn_outcome_result(result);
-            close str_share(k, _t, reference);
-            leak str_share(k, _t, reference);
-        }
+        let reference = fn_outcome_result(result);
+        close str_share(k, _t, reference);
+        leak str_share(k, _t, reference);
     }
     @*/
     {
@@ -1977,11 +1952,7 @@ impl String {
         open <String>.own(_t, String { vec: v });
         let buf = std::vec::Vec_separate_elems(v);
         let result = call();
-        if ignore_unwind_paths() {
-            close_String_mut_str_borrow(k, klong, _t, self, result);
-        } else {
-            close_String_mut_str_borrow(k, klong, _t, self, fn_outcome_result(result));
-        }
+        close_String_mut_str_borrow(k, klong, _t, self, fn_outcome_result(result));
     }
     @*/
     {
@@ -2034,11 +2005,9 @@ impl String {
         let outcome = call();
         close [fs]mk_array::<u8>(string as *u8, string.len(), sbs)();
         close_frac_borrow(fs, mk_array::<u8>(string as *u8, string.len(), sbs));
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => { close_points_to(self); }
-            }
+        match outcome {
+            returning(value) => {}
+            unwinding => { close_points_to(self); }
         }
         assert *self |-> ?s1;
         close <String>.own(_t, s1);
@@ -2189,11 +2158,9 @@ impl String {
     safety_proof {
         open <String>.own(_t, ?s0);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => { close_points_to(self); }
-            }
+        match outcome {
+            returning(value) => {}
+            unwinding => { close_points_to(self); }
         }
         assert *self |-> ?s1;
         close <String>.own(_t, s1);
@@ -2414,11 +2381,9 @@ impl String {
         open <String>.own(_t, ?s0);
         open char_own(_t, ch);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => { close_points_to(self); }
-            }
+        match outcome {
+            returning(value) => {}
+            unwinding => { close_points_to(self); }
         }
         assert *self |-> ?s1;
         close <String>.own(_t, s1);
@@ -2606,17 +2571,15 @@ impl String {
         open <String>.own(_t, ?s0);
         assert std::vec::Vec(s0.vec, _, ?bytes);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    if !is_char_boundary(bytes, idx) {
-                        open exists(?r);
-                        end_ref_String_raw(r);
-                        std::vec::Vec_unseparate_elems(s0.vec);
-                        close_points_to(self);
-                        close <String>.own(_t, s0);
-                    }
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                if !is_char_boundary(bytes, idx) {
+                    open exists(?r);
+                    end_ref_String_raw(r);
+                    std::vec::Vec_unseparate_elems(s0.vec);
+                    close_points_to(self);
+                    close <String>.own(_t, s0);
                 }
             }
         }
@@ -2735,30 +2698,28 @@ impl String {
     safety_proof {
         assert *self |-> ?s0;
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    open exists(RemoveMatchesHaystack(?h, ?cap, ?buf, ?bytes, ?pending));
-                    match pending {
-                        none => {}
-                        some(r) => {
-                            assert [?f]ref_initialized(r);
-                            close [f]ref_initialized_::<String>(r)();
-                            close_frac_borrow(f, ref_initialized_(r));
-                            merge_fractions lifetime_token(h);
-                            leak str_share(h, _t, _);
-                        }
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                open exists(RemoveMatchesHaystack(?h, ?cap, ?buf, ?bytes, ?pending));
+                match pending {
+                    none => {}
+                    some(r) => {
+                        assert [?f]ref_initialized(r);
+                        close [f]ref_initialized_::<String>(r)();
+                        close_frac_borrow(f, ref_initialized_(r));
+                        merge_fractions lifetime_token(h);
+                        leak str_share(h, _t, _);
                     }
-                    end_lifetime(h);
-                    borrow_end(h, String_header_fbc(self, s0.vec, cap, length(bytes), buf));
-                    borrow_end(h, mk_array::<u8>(buf, length(bytes), bytes));
-                    open String_header_fbc(self, s0.vec, cap, length(bytes), buf)();
-                    open mk_array::<u8>(buf, length(bytes), bytes)();
-                    std::vec::Vec_unseparate_elems(s0.vec);
-                    close_points_to(self);
-                    close <String>.own(_t, s0);
                 }
+                end_lifetime(h);
+                borrow_end(h, String_header_fbc(self, s0.vec, cap, length(bytes), buf));
+                borrow_end(h, mk_array::<u8>(buf, length(bytes), bytes));
+                open String_header_fbc(self, s0.vec, cap, length(bytes), buf)();
+                open mk_array::<u8>(buf, length(bytes), bytes)();
+                std::vec::Vec_unseparate_elems(s0.vec);
+                close_points_to(self);
+                close <String>.own(_t, s0);
             }
         }
     }
@@ -3181,19 +3142,17 @@ impl String {
         open <String>.own(_t, ?s0);
         assert std::vec::Vec(s0.vec, _, ?bs);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    if !is_char_boundary(bs, idx) {
-                        open exists(?r);
-                        end_ref_String_raw(r);
-                        std::vec::Vec_unseparate_elems(s0.vec);
-                    }
-                    close_points_to(self);
-                    assert *self |-> ?s1;
-                    close <String>.own(_t, s1);
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                if !is_char_boundary(bs, idx) {
+                    open exists(?r);
+                    end_ref_String_raw(r);
+                    std::vec::Vec_unseparate_elems(s0.vec);
                 }
+                close_points_to(self);
+                assert *self |-> ?s1;
+                close <String>.own(_t, s1);
             }
         }
     }
@@ -3316,19 +3275,17 @@ impl String {
         open <String>.own(_t, ?s0);
         assert std::vec::Vec(s0.vec, _, ?bs);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    if !is_char_boundary(bs, idx) {
-                        open exists(?r);
-                        end_ref_String_raw(r);
-                        std::vec::Vec_unseparate_elems(s0.vec);
-                    }
-                    close_points_to(self);
-                    assert *self |-> ?s1;
-                    close <String>.own(_t, s1);
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                if !is_char_boundary(bs, idx) {
+                    open exists(?r);
+                    end_ref_String_raw(r);
+                    std::vec::Vec_unseparate_elems(s0.vec);
                 }
+                close_points_to(self);
+                assert *self |-> ?s1;
+                close <String>.own(_t, s1);
             }
         }
     }
@@ -3562,19 +3519,17 @@ impl String {
         open <String>.own(_t, ?s0);
         assert std::vec::Vec(s0.vec, _, ?bs);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    if !is_char_boundary(bs, at) {
-                        open exists(?r);
-                        end_ref_String_raw(r);
-                        std::vec::Vec_unseparate_elems(s0.vec);
-                    }
-                    close_points_to(self);
-                    assert *self |-> ?s1;
-                    close <String>.own(_t, s1);
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                if !is_char_boundary(bs, at) {
+                    open exists(?r);
+                    end_ref_String_raw(r);
+                    std::vec::Vec_unseparate_elems(s0.vec);
                 }
+                close_points_to(self);
+                assert *self |-> ?s1;
+                close <String>.own(_t, s1);
             }
         }
     }
@@ -3684,31 +3639,29 @@ impl String {
     /*@
     safety_proof {
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    assert close_full_borrow_token_strong(?klong, String_full_borrow_content(_t, self), _, 'a);
-                    open exists::<option<*String>>(?read_ref);
-                    match read_ref {
-                        none => {}
-                        some(r) => {
-                            end_ref_String_raw(r);
-                            std::vec::Vec_unseparate_elems((*self).vec);
-                        }
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                assert close_full_borrow_token_strong(?klong, String_full_borrow_content(_t, self), _, 'a);
+                open exists::<option<*String>>(?read_ref);
+                match read_ref {
+                    none => {}
+                    some(r) => {
+                        end_ref_String_raw(r);
+                        std::vec::Vec_unseparate_elems((*self).vec);
                     }
-                    assert (*self).vec |-> ?v;
-                    close <String>.own(_t, String { vec: v });
-                    let original = String_full_borrow_content(_t, self);
-                    close String_full_borrow_content(_t, self)();
-                    produce_lem_ptr_chunk full_borrow_convert_strong(True, original, klong, original)() {
-                        open True();
-                    } {
-                        close_full_borrow_strong(klong, original, original);
-                    }
-                    full_borrow_mono(klong, 'a, original);
-                    leak full_borrow('a, original);
                 }
+                assert (*self).vec |-> ?v;
+                close <String>.own(_t, String { vec: v });
+                let original = String_full_borrow_content(_t, self);
+                close String_full_borrow_content(_t, self)();
+                produce_lem_ptr_chunk full_borrow_convert_strong(True, original, klong, original)() {
+                    open True();
+                } {
+                    close_full_borrow_strong(klong, original, original);
+                }
+                full_borrow_mono(klong, 'a, original);
+                leak full_borrow('a, original);
             }
         }
     }
@@ -3897,22 +3850,20 @@ impl String {
     safety_proof {
         open <String>.own(_t, ?s0);
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    open exists::<option<*String>>(?read_ref);
-                    match read_ref {
-                        none => {}
-                        some(r) => {
-                            end_ref_String_raw(r);
-                            std::vec::Vec_unseparate_elems(s0.vec);
-                        }
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                open exists::<option<*String>>(?read_ref);
+                match read_ref {
+                    none => {}
+                    some(r) => {
+                        end_ref_String_raw(r);
+                        std::vec::Vec_unseparate_elems(s0.vec);
                     }
-                    close_points_to(self);
-                    assert *self |-> ?s1;
-                    close <String>.own(_t, s1);
                 }
+                close_points_to(self);
+                assert *self |-> ?s1;
+                close <String>.own(_t, s1);
             }
         }
     }
@@ -4468,19 +4419,17 @@ impl<T: IntoIterator<Item = char>> SpecExtendChars for T {
     /*@
     safety_proof {
         let outcome = call();
-        if !ignore_unwind_paths() {
-            match outcome {
-                returning(value) => {}
-                unwinding => {
-                    open exists::<option<lifetime_t>>(?pending);
-                    match pending {
-                        none => {}
-                        some(k) => {
-                            end_lifetime(k);
-                            borrow_end(k, String_full_borrow_content(_t, target));
-                            open String_full_borrow_content(_t, target)();
-                            close_points_to(target);
-                        }
+        match outcome {
+            returning(value) => {}
+            unwinding => {
+                open exists::<option<lifetime_t>>(?pending);
+                match pending {
+                    none => {}
+                    some(k) => {
+                        end_lifetime(k);
+                        borrow_end(k, String_full_borrow_content(_t, target));
+                        open String_full_borrow_content(_t, target)();
+                        close_points_to(target);
                     }
                 }
             }
@@ -4880,13 +4829,9 @@ impl Add<&str> for String {
         let result = call();
         close [fs]mk_array::<u8>(other as *u8, other.len(), sbs)();
         close_frac_borrow(fs, mk_array::<u8>(other as *u8, other.len(), sbs));
-        if ignore_unwind_paths() {
-            close <String>.own(_t, result);
-        } else {
-            match result {
-                returning(output) => { close <String>.own(_t, output); }
-                unwinding => {}
-            }
+        match result {
+            returning(output) => { close <String>.own(_t, output); }
+            unwinding => {}
         }
     }
     @*/
@@ -4970,14 +4915,9 @@ impl ops::Deref for String {
         close [f]sep_(String_header_fbc(self, v, cap, length(bs), buf), mk_array::<u8>(buf, length(bs), bs))();
         close_frac_borrow(f, sep_(String_header_fbc(self, v, cap, length(bs), buf), mk_array::<u8>(buf, length(bs), bs)));
         close exists(bs);
-        if ignore_unwind_paths() {
-            close str_share(k, _t, result);
-            leak str_share(k, _t, result);
-        } else {
-            let reference = fn_outcome_result(result);
-            close str_share(k, _t, reference);
-            leak str_share(k, _t, reference);
-        }
+        let reference = fn_outcome_result(result);
+        close str_share(k, _t, reference);
+        leak str_share(k, _t, reference);
     }
     @*/
     {
@@ -5009,11 +4949,7 @@ impl ops::DerefMut for String {
         open <String>.own(_t, String { vec: v });
         let buf = std::vec::Vec_separate_elems(v);
         let result = call();
-        if ignore_unwind_paths() {
-            close_String_mut_str_borrow(k, klong, _t, self, result);
-        } else {
-            close_String_mut_str_borrow(k, klong, _t, self, fn_outcome_result(result));
-        }
+        close_String_mut_str_borrow(k, klong, _t, self, fn_outcome_result(result));
     }
     @*/
     {
@@ -5971,6 +5907,84 @@ lem Drain_sync<'a>(t1: thread_id_t)
     leak Drain_share::<'a>(k, t1, l);
 }
 
+pred Drain_iter_open<'a>(
+    l: *Drain<'a>, q: real, d0: Drain<'a>, gid: i32,
+    v: std::vec::Vec<u8, std::alloc::Global>, cap: usize, buf: *u8,
+    bs: list<u8>, off: usize, iter_len: usize
+) =
+    (*l).string |-> d0.string &*&
+    (*l).start |-> d0.start &*&
+    (*l).end |-> d0.end &*&
+    struct_Drain_padding(l) &*&
+    ghost_cell::<Drain_state>(gid, Drain_active(v, cap, buf, bs, d0.start, d0.end)) &*&
+    close_full_borrow_token(Drain_fbc(gid, d0.string), q, 'a) &*&
+    (*d0.string).vec |-> v &*&
+    std::vec::Vec_minus_elems(v, cap, length(bs), buf) &*&
+    buf[..off] |-> take(off, bs) &*&
+    (buf + off + iter_len)[..length(bs) - off - iter_len] |-> drop(off + iter_len, bs) &*&
+    buf == std::vec::Vec_buf(v) &*&
+    is_valid_utf8(bs) == true &*&
+    0 <= d0.start &*& d0.start <= off &*&
+    0 <= iter_len &*& off + iter_len <= d0.end &*& d0.end <= length(bs) &*&
+    is_char_boundary(bs, d0.start) == true &*&
+    is_char_boundary(bs, d0.end) == true;
+
+lem open_drain_iter_slice<'a>(l: *Drain<'a>)
+    nonghost_callers_only
+    req [?q]lifetime_token('a) &*& *l |-> ?d0 &*& <Drain<'a>>.own(?t, d0);
+    ens Drain_iter_open::<'a>(l, q, d0, ?gid, ?v, ?cap, ?buf, ?bs, ?off, ?iter_len) &*&
+        *(&(*l).iter as *std::str::Chars<'static>) |-> d0.iter &*&
+        (buf + off)[..iter_len] |-> take(iter_len, drop(off, bs)) &*&
+        std::str::Chars::as_str::<'static>(d0.iter) as *u8 == buf + off &*&
+        std::str::Chars::as_str::<'static>(d0.iter).len() == iter_len &*&
+        d0.start <= off &*& 0 <= d0.start &*& 0 <= iter_len &*& off + iter_len <= d0.end &*& d0.end <= length(bs) &*&
+        is_valid_utf8(take(iter_len, drop(off, bs))) == true &*&
+        pointer_within_limits(&(*l).iter) == true;
+{
+    open_points_to(l);
+    open <Drain<'a>>.own(t, d0);
+    assert exists::<pair<i32, usize>>(pair(?gid, ?off));
+    assert [1/2]ghost_cell::<Drain_state>(gid, Drain_active(?v, ?cap, ?buf, ?bs, d0.start, d0.end));
+    open_full_borrow(q, 'a, Drain_fbc(gid, d0.string));
+    open Drain_fbc(gid, d0.string)();
+    assert ghost_cell::<Drain_state>(gid, _);
+    let iter_len = d0.iter.as_str().len();
+    let buf_ = std::vec::Vec_separate_elems(v);
+    array_split(buf, off);
+    array_split(buf + off, iter_len);
+    drop_twice(off, iter_len, bs);
+    points_to_limits(&(*l).iter);
+    std::str::points_to_Chars_lft::<'a, 'static>(&(*l).iter);
+    close Drain_iter_open::<'a>(l, q, d0, gid, v, cap, buf, bs, off, iter_len);
+}
+
+lem close_drain_iter_slice<'a>(l: *Drain<'a>, t: thread_id_t, off1: usize)
+    nonghost_callers_only
+    req Drain_iter_open::<'a>(l, ?q, ?d0, ?gid, ?v, ?cap, ?buf, ?bs, ?off, ?iter_len) &*&
+        *(&(*l).iter as *std::str::Chars<'static>) |-> ?chars1 &*&
+        (buf + off)[..iter_len] |-> take(iter_len, drop(off, bs)) &*&
+        d0.start <= off1 &*& 0 <= std::str::Chars::as_str::<'static>(chars1).len() &*&
+        off1 + std::str::Chars::as_str::<'static>(chars1).len() <= d0.end &*&
+        std::str::Chars::as_str::<'static>(chars1) as *u8 == buf + off1 &*&
+        is_valid_utf8(take(std::str::Chars::as_str::<'static>(chars1).len(), drop(off1, bs))) == true;
+    ens [q]lifetime_token('a) &*& *l |-> ?d1 &*& <Drain<'a>>.own(t, d1);
+{
+    open Drain_iter_open::<'a>(l, q, d0, gid, v, cap, buf, bs, off, iter_len);
+    std::str::points_to_Chars_lft::<'static, 'a>(&(*l).iter as *std::str::Chars<'static>);
+    array_join(buf + off);
+    array_join(buf);
+    drop_twice(off, iter_len, bs);
+    append_take_drop_n(drop(off, bs), iter_len);
+    append_take_drop_n(bs, off);
+    std::vec::Vec_unseparate_elems(v);
+    close Drain_fbc(gid, d0.string)();
+    close_full_borrow(Drain_fbc(gid, d0.string));
+    close_points_to(l);
+    assert *l |-> ?d1;
+    close exists::<pair<i32, usize>>(pair(gid, off1));
+    close <Drain<'a>>.own(t, d1);
+}
+
 @*/
 
 #[stable(feature = "collection_debug", since = "1.17.0")]
@@ -5999,11 +6013,7 @@ fn string_vec__VeriFast_wrapper(s: String) -> Vec<u8>
 /*@
 safety_proof {
     let result = call();
-    if ignore_unwind_paths() {
-        std::vec::Vec_u8_to_own(_t, result);
-    } else {
-        std::vec::Vec_u8_to_own(_t, fn_outcome_result(result));
-    }
+    std::vec::Vec_u8_to_own(_t, fn_outcome_result(result));
 }
 @*/
 {
@@ -6043,13 +6053,9 @@ fn retain_call_predicate__VeriFast_wrapper<F: FnMut(char) -> bool>(f: &mut F, ch
 safety_proof {
     open char_own(_t, ch);
     let result = call();
-    if ignore_unwind_paths() {
-        close bool_own(_t, result);
-    } else {
-        match result {
-            returning(value) => { close bool_own(_t, value); }
-            unwinding => {}
-        }
+    match result {
+        returning(value) => { close bool_own(_t, value); }
+        unwinding => {}
     }
 }
 @*/
@@ -6472,35 +6478,14 @@ impl Iterator for Drain<'_> {
     //@ ens thread_token(t) &*& [q]lifetime_token('_0) &*& *self |-> ?d1 &*& <Drain<'_0>>.own(t, d1) &*& <std::option::Option<char>>.own(t, result);
     //@ on_unwind_ens false;
     {
-        //@ open_points_to(self);
-        //@ open <Drain<'_0>>.own(t, d0);
-        //@ assert exists::<pair<i32, usize>>(pair(?gid, ?off));
-        //@ assert [1/2]ghost_cell::<Drain_state>(gid, Drain_active(?v, ?cap, ?buf, ?bs, d0.start, d0.end));
-        //@ open_full_borrow(q, '_0, Drain_fbc(gid, d0.string));
-        //@ open Drain_fbc(gid, d0.string)();
-        //@ assert ghost_cell::<Drain_state>(gid, _);
-        //@ let iter_len = d0.iter.as_str().len();
-        //@ let buf_ = std::vec::Vec_separate_elems(v);
-        //@ array_split(buf, off);
-        //@ array_split(buf + off, iter_len);
-        //@ drop_twice(off, iter_len, bs);
-        //@ std::str::points_to_Chars_lft::<'_0, 'static>(&(*self).iter);
+        //@ open_drain_iter_slice::<'_0>(self);
+        //@ assert Drain_iter_open::<'_0>(self, q, d0, ?gid, ?v, ?cap, ?buf, ?bs, ?off, ?iter_len);
         let r = self.iter.next();
-        //@ std::str::points_to_Chars_lft::<'static, '_0>(&(*self).iter as *std::str::Chars<'static>);
-        //@ array_join(buf + off);
-        //@ array_join(buf);
-        //@ append_take_drop_n(drop(off, bs), iter_len);
-        //@ append_take_drop_n(bs, off);
-        //@ std::vec::Vec_unseparate_elems(v);
-        //@ close Drain_fbc(gid, d0.string)();
-        //@ close_full_borrow(Drain_fbc(gid, d0.string));
-        //@ close_points_to(self);
-        //@ assert *self |-> ?d1;
         /*@
         match r {
             Option::None => {
-                close exists::<pair<i32, usize>>(pair(gid, off));
                 close <std::option::Option<char>>.own(t, std::option::Option::None);
+                close_drain_iter_slice::<'_0>(self, t, off);
             }
             Option::Some(ch) => {
                 let iter_bs = take(iter_len, drop(off, bs));
@@ -6508,13 +6493,12 @@ impl Iterator for Drain<'_> {
                 let step = utf8_seq_len(head(iter_bs));
                 drop_twice(off, step, bs);
                 drop_take_commute(step, iter_len, drop(off, bs));
-                close exists::<pair<i32, usize>>(pair(gid, off + step));
                 close char_own(t, ch);
                 close <std::option::Option<char>>.own(t, std::option::Option::Some(ch));
+                close_drain_iter_slice::<'_0>(self, t, off + step);
             }
         }
         @*/
-        //@ close <Drain<'_0>>.own(t, d1);
         r
     }
 
@@ -6536,30 +6520,9 @@ impl DoubleEndedIterator for Drain<'_> {
     //@ ens thread_token(t) &*& [q]lifetime_token('_0) &*& *self |-> ?d1 &*& <Drain<'_0>>.own(t, d1) &*& <std::option::Option<char>>.own(t, result);
     //@ on_unwind_ens false;
     {
-        //@ open_points_to(self);
-        //@ open <Drain<'_0>>.own(t, d0);
-        //@ assert exists::<pair<i32, usize>>(pair(?gid, ?off));
-        //@ assert [1/2]ghost_cell::<Drain_state>(gid, Drain_active(?v, ?cap, ?buf, ?bs, d0.start, d0.end));
-        //@ open_full_borrow(q, '_0, Drain_fbc(gid, d0.string));
-        //@ open Drain_fbc(gid, d0.string)();
-        //@ assert ghost_cell::<Drain_state>(gid, _);
-        //@ let iter_len = d0.iter.as_str().len();
-        //@ let buf_ = std::vec::Vec_separate_elems(v);
-        //@ array_split(buf, off);
-        //@ array_split(buf + off, iter_len);
-        //@ drop_twice(off, iter_len, bs);
-        //@ std::str::points_to_Chars_lft::<'_0, 'static>(&(*self).iter);
+        //@ open_drain_iter_slice::<'_0>(self);
+        //@ assert Drain_iter_open::<'_0>(self, q, d0, ?gid, ?v, ?cap, ?buf, ?bs, ?off, ?iter_len);
         let r = self.iter.next_back();
-        //@ std::str::points_to_Chars_lft::<'static, '_0>(&(*self).iter as *std::str::Chars<'static>);
-        //@ array_join(buf + off);
-        //@ array_join(buf);
-        //@ append_take_drop_n(drop(off, bs), iter_len);
-        //@ append_take_drop_n(bs, off);
-        //@ std::vec::Vec_unseparate_elems(v);
-        //@ close Drain_fbc(gid, d0.string)();
-        //@ close_full_borrow(Drain_fbc(gid, d0.string));
-        //@ close_points_to(self);
-        //@ assert *self |-> ?d1;
         /*@
         match r {
             Option::None => {
@@ -6572,8 +6535,7 @@ impl DoubleEndedIterator for Drain<'_> {
             }
         }
         @*/
-        //@ close exists::<pair<i32, usize>>(pair(gid, off));
-        //@ close <Drain<'_0>>.own(t, d1);
+        //@ close_drain_iter_slice::<'_0>(self, t, off);
         r
     }
 }
@@ -6604,9 +6566,12 @@ mod verify {
     use core::kani;
 
     use super::String;
+
     const MAX_BYTES: usize = 8;
     const MAX_CAPACITY: usize = MAX_BYTES + 1;
 
+    /// Builds a valid `String` of up to two Unicode scalar values with bounded
+    /// spare capacity, clamping via `.min()` so the harness needs no `kani::assume`.
     fn bounded_string(first: Option<char>, second: Option<char>) -> String {
         let len = first.map_or(0, char::len_utf8) + second.map_or(0, char::len_utf8);
         let spare = usize::from(kani::any::<u8>()).min(MAX_CAPACITY - len);
@@ -6620,28 +6585,33 @@ mod verify {
         string
     }
 
-    #[inline(always)]
-    fn check_remove(input: &str, idx: usize, removed: char, expected: &[u8]) {
+    /// Removes the scalar at `idx` from `input` and checks both the returned
+    /// character and the remaining UTF-8 contents.
+    fn check_remove(input: &str, idx: usize, removed: char, expected: &str) {
         let mut string = String::from(input);
-        kani::assert(string.remove(idx) == removed, "remove returns the selected scalar");
-        kani::assert(string.as_bytes() == expected, "remove preserves the remaining bytes");
+        assert_eq!(string.remove(idx), removed, "remove returns the selected scalar");
+        assert_eq!(string, expected, "remove preserves the remaining bytes");
         kani::cover(true, "remove completes the selected case");
     }
 
+    // Concrete multi-byte UTF-8 cases for `String::remove`, indexed with `%`
+    // rather than `kani::assume`.
     #[kani::proof]
     fn harness_string_remove() {
         match kani::any::<u8>() % 8 {
-            0 => check_remove("abc", 0, 'a', b"bc"),
-            1 => check_remove("aébc", 1, 'é', b"abc"),
-            2 => check_remove("€ab", 0, '€', b"ab"),
-            3 => check_remove("a🦀", 1, '🦀', b"a"),
-            4 => check_remove("a", 0, 'a', b""),
-            5 => check_remove("\0🐱é", 1, '🐱', "\0é".as_bytes()),
-            6 => check_remove("xé€🦀", 3, '€', "xé🦀".as_bytes()),
-            _ => check_remove("\u{10ffff}β", 0, '\u{10ffff}', "β".as_bytes()),
+            0 => check_remove("abc", 0, 'a', "bc"),
+            1 => check_remove("aébc", 1, 'é', "abc"),
+            2 => check_remove("€ab", 0, '€', "ab"),
+            3 => check_remove("a🦀", 1, '🦀', "a"),
+            4 => check_remove("a", 0, 'a', ""),
+            5 => check_remove("\0🐱é", 1, '🐱', "\0é"),
+            6 => check_remove("xé€🦀", 3, '€', "xé🦀"),
+            _ => check_remove("\u{10ffff}β", 0, '\u{10ffff}', "β"),
         }
     }
 
+    // Symbolic 1- to 4-byte scalar embedded in ASCII padding; `.min()` and `%`
+    // keep all indices in bounds without `kani::assume`.
     #[kani::proof]
     fn harness_string_remove_arbitrary_scalar() {
         let scalar: char = kani::any();
@@ -6651,13 +6621,13 @@ mod verify {
         // SAFETY: encode_utf8 writes one complete scalar. Every other byte is initialized ASCII.
         let mut string = unsafe { String::from_utf8_unchecked(bytes.to_vec()) };
 
-        kani::assert(string.remove(index) == scalar, "remove returns the arbitrary scalar");
-        kani::assert(string.len() == bytes.len() - width, "remove shortens by the scalar width");
+        assert_eq!(string.remove(index), scalar, "remove returns the arbitrary scalar");
+        assert_eq!(string.len(), bytes.len() - width, "remove shortens by the scalar width");
         let output_index = usize::from(kani::any::<u8>()) % bytes.len();
         if let Some(&byte) = string.as_bytes().get(output_index) {
             let input_index =
                 if output_index < index { output_index } else { output_index + width };
-            kani::assert(byte == bytes[input_index], "remove preserves the remaining bytes");
+            assert_eq!(byte, bytes[input_index], "remove preserves the remaining bytes");
         }
         kani::cover(output_index < string.len(), "check a byte in the result");
         kani::cover(width == 1, "remove a one-byte scalar");
@@ -6666,6 +6636,7 @@ mod verify {
         kani::cover(width == 4, "remove a four-byte scalar");
     }
 
+    // Expected-panic paths for `String::remove` (non-boundary, at end, past end).
     #[kani::proof]
     #[kani::should_panic]
     fn harness_string_remove_inside_char() {
@@ -6697,6 +6668,7 @@ mod verify {
         string.remove(index);
     }
 
+    // Allocation states (empty, full, and shrinking) for `String::into_boxed_str`.
     #[kani::proof]
     fn harness_string_into_boxed_str() {
         let string = bounded_string(kani::any(), kani::any());
@@ -6706,8 +6678,8 @@ mod verify {
         let byte = string.as_bytes().get(index).copied();
         let boxed = string.into_boxed_str();
 
-        kani::assert(boxed.len() == len, "boxing preserves the length");
-        kani::assert(boxed.as_bytes().get(index).copied() == byte, "boxing preserves the bytes");
+        assert_eq!(boxed.len(), len, "boxing preserves the length");
+        assert_eq!(boxed.as_bytes().get(index).copied(), byte, "boxing preserves the bytes");
         kani::cover(index < len, "check an initialized byte after boxing");
         kani::cover(capacity == 0, "box an empty allocation");
         kani::cover(capacity == len && len > 0, "box a full allocation");

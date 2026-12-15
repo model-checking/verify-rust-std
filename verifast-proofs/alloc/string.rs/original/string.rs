@@ -3852,9 +3852,12 @@ mod verify {
     use core::kani;
 
     use super::String;
+
     const MAX_BYTES: usize = 8;
     const MAX_CAPACITY: usize = MAX_BYTES + 1;
 
+    /// Builds a valid `String` of up to two Unicode scalar values with bounded
+    /// spare capacity, clamping via `.min()` so the harness needs no `kani::assume`.
     fn bounded_string(first: Option<char>, second: Option<char>) -> String {
         let len = first.map_or(0, char::len_utf8) + second.map_or(0, char::len_utf8);
         let spare = usize::from(kani::any::<u8>()).min(MAX_CAPACITY - len);
@@ -3868,28 +3871,33 @@ mod verify {
         string
     }
 
-    #[inline(always)]
-    fn check_remove(input: &str, idx: usize, removed: char, expected: &[u8]) {
+    /// Removes the scalar at `idx` from `input` and checks both the returned
+    /// character and the remaining UTF-8 contents.
+    fn check_remove(input: &str, idx: usize, removed: char, expected: &str) {
         let mut string = String::from(input);
-        kani::assert(string.remove(idx) == removed, "remove returns the selected scalar");
-        kani::assert(string.as_bytes() == expected, "remove preserves the remaining bytes");
+        assert_eq!(string.remove(idx), removed, "remove returns the selected scalar");
+        assert_eq!(string, expected, "remove preserves the remaining bytes");
         kani::cover(true, "remove completes the selected case");
     }
 
+    // Concrete multi-byte UTF-8 cases for `String::remove`, indexed with `%`
+    // rather than `kani::assume`.
     #[kani::proof]
     fn harness_string_remove() {
         match kani::any::<u8>() % 8 {
-            0 => check_remove("abc", 0, 'a', b"bc"),
-            1 => check_remove("aébc", 1, 'é', b"abc"),
-            2 => check_remove("€ab", 0, '€', b"ab"),
-            3 => check_remove("a🦀", 1, '🦀', b"a"),
-            4 => check_remove("a", 0, 'a', b""),
-            5 => check_remove("\0🐱é", 1, '🐱', "\0é".as_bytes()),
-            6 => check_remove("xé€🦀", 3, '€', "xé🦀".as_bytes()),
-            _ => check_remove("\u{10ffff}β", 0, '\u{10ffff}', "β".as_bytes()),
+            0 => check_remove("abc", 0, 'a', "bc"),
+            1 => check_remove("aébc", 1, 'é', "abc"),
+            2 => check_remove("€ab", 0, '€', "ab"),
+            3 => check_remove("a🦀", 1, '🦀', "a"),
+            4 => check_remove("a", 0, 'a', ""),
+            5 => check_remove("\0🐱é", 1, '🐱', "\0é"),
+            6 => check_remove("xé€🦀", 3, '€', "xé🦀"),
+            _ => check_remove("\u{10ffff}β", 0, '\u{10ffff}', "β"),
         }
     }
 
+    // Symbolic 1- to 4-byte scalar embedded in ASCII padding; `.min()` and `%`
+    // keep all indices in bounds without `kani::assume`.
     #[kani::proof]
     fn harness_string_remove_arbitrary_scalar() {
         let scalar: char = kani::any();
@@ -3899,13 +3907,13 @@ mod verify {
         // SAFETY: encode_utf8 writes one complete scalar. Every other byte is initialized ASCII.
         let mut string = unsafe { String::from_utf8_unchecked(bytes.to_vec()) };
 
-        kani::assert(string.remove(index) == scalar, "remove returns the arbitrary scalar");
-        kani::assert(string.len() == bytes.len() - width, "remove shortens by the scalar width");
+        assert_eq!(string.remove(index), scalar, "remove returns the arbitrary scalar");
+        assert_eq!(string.len(), bytes.len() - width, "remove shortens by the scalar width");
         let output_index = usize::from(kani::any::<u8>()) % bytes.len();
         if let Some(&byte) = string.as_bytes().get(output_index) {
             let input_index =
                 if output_index < index { output_index } else { output_index + width };
-            kani::assert(byte == bytes[input_index], "remove preserves the remaining bytes");
+            assert_eq!(byte, bytes[input_index], "remove preserves the remaining bytes");
         }
         kani::cover(output_index < string.len(), "check a byte in the result");
         kani::cover(width == 1, "remove a one-byte scalar");
@@ -3914,6 +3922,7 @@ mod verify {
         kani::cover(width == 4, "remove a four-byte scalar");
     }
 
+    // Expected-panic paths for `String::remove` (non-boundary, at end, past end).
     #[kani::proof]
     #[kani::should_panic]
     fn harness_string_remove_inside_char() {
@@ -3945,6 +3954,7 @@ mod verify {
         string.remove(index);
     }
 
+    // Allocation states (empty, full, and shrinking) for `String::into_boxed_str`.
     #[kani::proof]
     fn harness_string_into_boxed_str() {
         let string = bounded_string(kani::any(), kani::any());
@@ -3954,8 +3964,8 @@ mod verify {
         let byte = string.as_bytes().get(index).copied();
         let boxed = string.into_boxed_str();
 
-        kani::assert(boxed.len() == len, "boxing preserves the length");
-        kani::assert(boxed.as_bytes().get(index).copied() == byte, "boxing preserves the bytes");
+        assert_eq!(boxed.len(), len, "boxing preserves the length");
+        assert_eq!(boxed.as_bytes().get(index).copied(), byte, "boxing preserves the bytes");
         kani::cover(index < len, "check an initialized byte after boxing");
         kani::cover(capacity == 0, "box an empty allocation");
         kani::cover(capacity == len && len > 0, "box a full allocation");

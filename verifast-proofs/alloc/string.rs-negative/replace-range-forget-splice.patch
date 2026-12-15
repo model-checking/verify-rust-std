@@ -1,6 +1,6 @@
 --- verified/string.rs
 +++ verified/string.rs
-@@ -3974,7 +3974,7 @@
+@@ -3925,7 +3925,7 @@
          // unwind from `splice` that would leave the string in an invalid state
          // would be from an error growing the allocation, which we protect against
          // by reserving it preemptively.
