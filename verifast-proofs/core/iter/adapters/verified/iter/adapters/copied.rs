@@ -366,7 +366,9 @@ impl<'a, const N: usize, T: 'a> SpecNextChunk<'a, N, T> for crate::slice::Iter<'
 where
     T: Copy,
 {
-    fn spec_next_chunk(&mut self) -> Result<[T; N], array::IntoIter<T, N>>
+    // The lifetime of `&mut self` is named `'b` (the original elides it) so that the ghost calls of the
+    // `std::slice::slice_iter_mut_len_*` and `*_slice_iter_as_ref` lemmas below can name the type of `self`.
+    fn spec_next_chunk<'b>(&'b mut self) -> Result<[T; N], array::IntoIter<T, N>>
     //@ req thread_token(?t) &*& [_]std::marker::is_copy::<T>() &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <std::slice::Iter<'a, T>>.own(t, s0) &*& 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX;
     //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <std::slice::Iter<'a, T>>.own(t, s1) &*& <std::result::Result<[T; N], array::IntoIter<T, N>>>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <std::slice::Iter<'a, T>>.own(t, s1);
@@ -374,10 +376,10 @@ where
         let mut raw_array = [const { MaybeUninit::uninit() }; N];
 
         //@ let k_len = begin_lifetime();
-        //@ std::slice::slice_iter_mut_len_begin(k_len, t, &self, self, self as *std::slice::Iter<'a, T>);
+        //@ std::slice::slice_iter_mut_len_begin::<'b, 'a, T>(k_len, t, &self, self, self as *std::slice::Iter<'a, T>);
         let len = self.len();
         //@ end_lifetime(k_len);
-        //@ std::slice::slice_iter_mut_len_finish(k_len, t, &self);
+        //@ std::slice::slice_iter_mut_len_finish::<'b, 'a, T>(k_len, t, &self);
 
         if T::IS_ZST {
             if len < N {
@@ -463,13 +465,13 @@ where
                 //@ array_split::<std::mem::MaybeUninit<T>>(&raw_array as *std::mem::MaybeUninit<T>, len);
                 //@ assert ((&raw_array as *std::mem::MaybeUninit<T>) + len)[..int_of_const(typeid(N)) - len] |-> ?suf_c1;
                 //@ open_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, len);
-                //@ std::slice::open_slice_iter_as_ref(&self, self, self as *std::slice::Iter<'a, T>, 0 as *T);
+                //@ std::slice::open_slice_iter_as_ref::<'b, 'a, T>(&self, self, self as *std::slice::Iter<'a, T>, 0 as *T);
                 ptr::copy_nonoverlapping(
                     self.as_ref().as_ptr(),
                     raw_array.as_mut_ptr() as *mut T,
                     len,
                 );
-                //@ std::slice::close_slice_iter_as_ref(&self, 0 as *T);
+                //@ std::slice::close_slice_iter_as_ref::<'b, 'a, T>(&self, 0 as *T);
                 //@ close_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, len);
                 //@ array_join::<std::mem::MaybeUninit<T>>(&raw_array as *std::mem::MaybeUninit<T>);
                 //@ array_to_Array::<std::mem::MaybeUninit<T>, N>(&raw_array);
@@ -495,9 +497,9 @@ where
             //@ array_split::<T>(std::slice::slice_iter_ptr::<std::slice::Iter<'a, T>, T>(s0), int_of_const(typeid(N)));
             //@ Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_array);
             //@ open_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, int_of_const(typeid(N)));
-            //@ std::slice::open_slice_iter_as_ref(&self, self, self as *std::slice::Iter<'a, T>, 0 as *T);
+            //@ std::slice::open_slice_iter_as_ref::<'b, 'a, T>(&self, self, self as *std::slice::Iter<'a, T>, 0 as *T);
             ptr::copy_nonoverlapping(self.as_ref().as_ptr(), raw_array.as_mut_ptr() as *mut T, N);
-            //@ std::slice::close_slice_iter_as_ref(&self, 0 as *T);
+            //@ std::slice::close_slice_iter_as_ref::<'b, 'a, T>(&self, 0 as *T);
             //@ close_array_MaybeUninit::<T>(&raw_array as *std::mem::MaybeUninit<T>, int_of_const(typeid(N)));
             //@ array_to_Array::<std::mem::MaybeUninit<T>, N>(&raw_array);
             //@ length_map_mu::<T>(take(int_of_const(typeid(N)), vs_c2));
