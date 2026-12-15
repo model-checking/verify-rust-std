@@ -2,7 +2,7 @@
 
 This suite covers Steps 1A and 1B. VeriFast checks 20 of the 22 Challenge 24
 targets (including the polymorphic `IntoIter::drop` body via `drop_with_guard`
-and `IntoIterDropGuard::drop`), and the negative suite checks 19 mutations. The
+and `IntoIterDropGuard::drop`), and the negative suite checks 22 negative cases. The
 target table lists the two remaining Step 2 Kani-primary targets (`next_chunk`,
 `try_fold`) alongside Kani's complementary coverage of `IntoIter::drop`.
 
@@ -79,17 +79,20 @@ refinement.
 
 `IntoIter::fold` is verified under strict `-Cpanic=unwind` for arbitrary
 `T: Drop`, `A: Allocator`, and panicking callbacks `F: FnMut(B, T) -> B` on
-both ZST and non-ZST branches, proving that `iter.ptr` / `iter.end` is
-advanced before `f(accum, tmp)` so unwinding never double-drops the moved
-element. In `stage_unwind`, `if T::IS_ZST` is lowered to
-`if core::mem::size_of::<T>() == 0` in both the verified and native-base trees
-to avoid stock VeriFast 26.10's associated-const unwind bug, and after
-`dealloc_only` and `forget_remaining_elements_and_dealloc` are verified with
-full unwind contracts, `fold`'s focused run rules out only the post-loop
-double-panic (`A::drop` + `F::drop`) abort edge that VeriFast 26.10 mis-lowers
-as normal unwind return. The negative test `fold_advance_after_callback`
-verifies that moving `iter.ptr` advancement after `f(accum, tmp)` fails strict
-unwind verification.
+both ZST and non-ZST branches, preserving the `mut self` parameter drop order
+and proving that `self.ptr` / `self.end` is advanced before `f(accum, tmp)` so
+unwinding never double-drops the moved element. In `stage_unwind`, `if T::IS_ZST`
+is lowered to `if core::mem::size_of::<T>() == 0` in both the verified and
+native-base trees to avoid stock VeriFast 26.10's associated-const unwind bug.
+After independently verifying `dealloc_only` and
+`forget_remaining_elements_and_dealloc` under full `-Cpanic=unwind`, `fold`'s
+focused check treats post-loop `forget_remaining_elements_and_dealloc` as
+non-unwinding (`on_unwind_ens false`), grounded in `core::alloc::Allocator`'s
+no-unwind requirement for deallocation and allocator drops
+(`library/core/src/alloc/mod.rs:212-215`) and avoiding VeriFast 26.10's
+mis-lowering of double-panic `UnwindAction::Terminate` aborts as normal unwind
+returns. The negative test `fold_advance_after_callback` verifies that moving
+`self.ptr` advancement after `f(accum, tmp)` fails strict unwind verification.
 
 `ExtractIf::next` lends exactly the current element to the predicate.
 The callback frame records the retained prefix, holes, and unvisited tail,
@@ -131,7 +134,7 @@ and the Rust bridge diffs.
 | --- | --- |
 | `raw_vec/mod.rs` | The existing capacity upcast, grow-prefix preservation, and subtype layout equations remain pinned in `audit_assumptions`. |
 | `vec/mod.rs` | The approved Ch23 equations are in `Vec_len_upcast` and `upcast_prefix`. |
-| `IntoIter_share_full` and `IntoIter::as_mut_slice` | A well-formed `&'a IntoIter<T, A>` or `&'a mut IntoIter<T, A>` requires `T: 'a` and `A: 'a`. Each proof states these bounds in one assumption because VeriFast 26.10 omits the implicit type outlives facts. Stock VeriFast 26.10 uses the same premise in `tests/rust/safe_abstraction/vec/verified/vec/mod.rs:855`. |
+| `IntoIter_share_full` and `IntoIter::as_mut_slice` | A well-formed `&'a IntoIter<T, A>` or `&'a mut IntoIter<T, A>` requires `T: 'a` and `A: 'a`. The checked helper `share_into_iter` takes both bounds explicitly without `assume`; `IntoIter_share_full` keeps the one-line bridge required by stock VeriFast 26.10's fixed generated prototype (matching `tests/rust/safe_abstraction/vec/verified/vec/mod.rs:855`), and `as_mut_slice` records the same implicit reference bound. |
 | `full_borrow_slice_at_lft_to_full_borrow` | This staged trusted lemma is the `[T]` version of stock `bin/rust/rust_belt/points_to_at_lifetime.rsspec:42` (`full_borrow_at_lft_to_full_borrow<T>`). It lifts the full borrow of the initialized elements and their ownership to a full borrow of the same slice. The borrow lifetime must be contained in the allocation lifetime. |
 | `usize::unchecked_sub` and `Ord::min` on `usize` | The staged specifications give exact arithmetic results. Subtraction requires the subtrahend to be at most its receiver. |
 | `bounded_extract_range__VeriFast_wrapper` | A successful slice range conversion satisfies `start <= end <= old_len`. The wrapper passes `..old_len` to `slice::range`. [Rust source](../../../../library/core/src/slice/index.rs#L853-L904) |

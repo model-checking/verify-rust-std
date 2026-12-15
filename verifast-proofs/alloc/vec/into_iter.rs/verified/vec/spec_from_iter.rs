@@ -132,10 +132,16 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThre
     //@ assert has_advanced == (front != 0);
     //@ close vec::into_iter::iter_range(source, front, count);
     if !has_advanced || {
+        //@ open raw_vec::backing_allocation(currentThread, source.alloc, id, base, cap);
+        //@ close live_alloc::<alloc::Global>(owned_alloc(currentThread, source.alloc), id);
         //@ let receiver = precreate_ref(source_addr);
         //@ init_ref_readonly(receiver, 1/2);
+        //@ split_iter_header(receiver);
         let remaining = unsafe { super::into_iter::iter_len__VeriFast_wrapper(&input) };
+        //@ join_iter_header(receiver, 1/2);
         //@ end_ref_readonly(receiver);
+        //@ open live_alloc::<alloc::Global>(owned_alloc(currentThread, source.alloc), id);
+        //@ close raw_vec::backing_allocation(currentThread, source.alloc, id, base, cap);
         //@ open_points_to(source_addr);
         let allocated = input.cap;
         //@ close_points_to(source_addr);
@@ -163,10 +169,16 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThre
                 let dst = it.buf.as_ptr();
                 //@ close_points_to(dst_ref, 1/2);
                 //@ end_ref_readonly(dst_ref);
+                //@ open raw_vec::backing_allocation(currentThread, source.alloc, id, base, cap);
+                //@ close live_alloc::<alloc::Global>(owned_alloc(currentThread, source.alloc), id);
                 //@ let size_ref = precreate_ref(addr);
                 //@ init_ref_readonly(size_ref, 1/2);
-                let n = super::into_iter::iter_len__VeriFast_wrapper(&it);
+                //@ split_iter_header(size_ref);
+                let n = super::into_iter::iter_len__VeriFast_wrapper(&*it);
+                //@ join_iter_header(size_ref, 1/2);
                 //@ end_ref_readonly(size_ref);
+                //@ open live_alloc::<alloc::Global>(owned_alloc(currentThread, source.alloc), id);
+                //@ close raw_vec::backing_allocation(currentThread, source.alloc, id, base, cap);
                 //@ close exists(id);
                 //@ close exists(front);
                 super::shift_left__VeriFast_wrapper::<T, crate::alloc::Global>(src, dst, n);
@@ -180,7 +192,6 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThre
                     open array_at_lft_::<T>(id.lft, base, 0, _);
                 } @*/
             }
-            //@ reuse_collect_storage(currentThread, id, base, count, cap);
             //@ close_points_to(addr);
             //@ let buf_ref = precreate_ref(addr);
             //@ init_ref_readonly(buf_ref, 1/2);
@@ -188,10 +199,16 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThre
             let buf = it.buf;
             //@ close_points_to(buf_ref, 1/2);
             //@ end_ref_readonly(buf_ref);
+            //@ open raw_vec::backing_allocation(currentThread, source.alloc, id, base, cap);
+            //@ close live_alloc::<alloc::Global>(owned_alloc(currentThread, source.alloc), id);
             //@ let len_ref = precreate_ref(addr);
             //@ init_ref_readonly(len_ref, 1/2);
-            let len = super::into_iter::iter_len__VeriFast_wrapper(&it);
+            //@ split_iter_header(len_ref);
+            let len = super::into_iter::iter_len__VeriFast_wrapper(&*it);
+            //@ join_iter_header(len_ref, 1/2);
             //@ end_ref_readonly(len_ref);
+            //@ open live_alloc::<alloc::Global>(owned_alloc(currentThread, source.alloc), id);
+            //@ close raw_vec::backing_allocation(currentThread, source.alloc, id, base, cap);
             //@ let cap_ref = precreate_ref(addr);
             //@ init_ref_readonly(cap_ref, 1/2);
             //@ open_points_to(cap_ref);
@@ -199,6 +216,7 @@ ens thread_token(currentThread) &*& vec::Vec_own::<T, alloc::Global>(currentThre
             //@ close_points_to(cap_ref, 1/2);
             //@ end_ref_readonly(cap_ref);
             //@ open_points_to(addr);
+            //@ reuse_collect_storage(currentThread, id, base, count, cap);
             //@ open vec::into_iter::iter_range(source, front, count);
             //@ assert buf == source.buf &*& len == count &*& capacity == cap;
             //@ assert buf.as_ptr() == base;

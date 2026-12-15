@@ -214,26 +214,38 @@ lem join_spare_segments<T>(k: lifetime_t, p: *T, a: usize, b: usize, xs: list<op
     array_at_lft__join(p);
 }
 
-lem initialized_segment_aligned<T>(k: lifetime_t, p: *T, values: list<T>)
-    req array_at_lft(k, p, length(values), values);
-    ens array_at_lft(k, p, length(values), values) &*& p as usize % std::mem::align_of::<T>() == 0;
+lem aligned_step_mul(base: usize, step: usize, count: usize, align: usize)
+    req align > 0 &*& 0 <= base &*& 0 <= step &*& 0 <= count &*&
+        base % align == 0 &*& step % align == 0;
+    ens (base + count * step) % align == 0;
 {
-    let n = length(values);
-    array_at_lft_to_array_at_lft_(p);
-    array_at_lft__to_u8s_at_lft_(p, n);
-    u8s_at_lft__to_array_at_lft_(p, n);
-    array_at_lft__to_array_at_lft(p, values);
+    let done = 0;
+    let remaining = count;
+    while remaining > 0
+        inv 0 <= done &*& 0 <= remaining &*& done + remaining == count &*&
+            (base + done * step) % align == 0;
+        decreases remaining;
+    {
+        mul_mono_l(0, done, step);
+        div_rem_nonneg(base + done * step, align);
+        div_rem_nonneg(step, align);
+        let q1 = (base + done * step) / align;
+        let q2 = step / align;
+        div_rem_nonneg_unique(base + (done + 1) * step, align, q1 + q2, 0);
+        done = done + 1;
+        remaining = remaining - 1;
+    }
 }
 
-lem initialized_segment_end_aligned<T>(k: lifetime_t, p: *T, values: list<T>)
-    req array_at_lft(k, p, length(values), values);
-    ens array_at_lft(k, p, length(values), values) &*&
-        (p + length(values)) as usize % std::mem::align_of::<T>() == 0;
+lem aligned_offset<T>(base: *T, offset: usize)
+    req base as usize % std::mem::align_of::<T>() == 0 &*& 0 <= offset &*&
+        offset * std::mem::size_of::<T>() <= isize::MAX &*&
+        pointer_within_limits(base) == true &*& pointer_within_limits(base + offset) == true;
+    ens (base + offset) as usize % std::mem::align_of::<T>() == 0;
 {
-    let n = length(values);
-    array_at_lft_split(p, n);
-    initialized_segment_aligned::<T>(k, p + n, []);
-    join_initialized_segments(k, p, n, 0, values, []);
+    std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+    size_align::<T>();
+    aligned_step_mul(base as usize, std::mem::size_of::<T>(), offset, std::mem::align_of::<T>());
 }
 
 lem length_limit<T>(p: *T, n: usize)
@@ -709,6 +721,7 @@ unsafe fn shift_left__VeriFast_wrapper<T, A: Allocator>(src: *const T, dst: *mut
 /*@
 req exists::<std::alloc::alloc_id_t>(?id) &*& exists::<usize>(?distance) &*&
     lifetime_inclusion(lft_of_type::<A>(), id.lft) == true &*&
+    dst as usize % std::mem::align_of::<T>() == 0 &*&
     src == dst + distance &*& 0 < distance &*& distance + count <= usize::MAX &*&
     array_at_lft_(id.lft, dst, distance, ?spare) &*& array_at_lft(id.lft, src, count, ?values);
 @*/
@@ -730,7 +743,6 @@ ens array_at_lft(id.lft, dst, count, values) &*& array_at_lft_(id.lft, dst + cou
     /*@
     if size == 0 {
         assert src == dst;
-        initialized_segment_aligned(id.lft, source, values);
         close array_at_lft_::<u8>(id.lft, target_bytes, 0, []);
         open_array_at_lft_(target_bytes, loan);
         close exists::<option<isize>>(some(0));
@@ -822,7 +834,7 @@ unsafe fn into_iter_non_null__VeriFast_wrapper<T, A: Allocator>(source: (&Manual
 }
 
 unsafe fn into_iter_len__VeriFast_wrapper<T, A: Allocator>(source: (&ManuallyDrop<Vec<T, A>>,)) -> usize
-//@ req [?f](*source.0 |-> ?v);
+//@ req [?f](*source.0 |-> ?v) &*& v.len <= std::mem::MAX_SLICE_LEN::<T>();
 //@ ens [f](*source.0 |-> v) &*& result == v.len;
 //@ on_unwind_ens false;
 //@ assume_correct
@@ -5430,7 +5442,7 @@ impl<T, A: Allocator> IntoIterator for Vec<T, A> {
                 if cap == 0 {
                     close array_at_lft_::<T>(id.lft, begin, 0, []);
                 } else {
-                    initialized_segment_end_aligned(id.lft, begin, values);
+                    aligned_offset::<T>(begin, self.len);
                     u8s_at_lft__to_array_at_lft_(begin + self.len, cap - self.len);
                 }
             }

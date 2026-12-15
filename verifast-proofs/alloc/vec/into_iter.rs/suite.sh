@@ -897,7 +897,8 @@ run_unwind_check() {
     # After verifying `dealloc_only` and `forget_remaining_elements_and_dealloc`
     # above with full unwind contracts, check `IntoIter::fold` under strict
     # `-Cpanic=unwind` for arbitrary panicking callbacks `F` (ZST & non-ZST)
-    # and panicking `F::drop` by ruling out only that post-loop double-panic edge.
+    # and panicking `F::drop`, treating post-loop deallocation as non-unwinding
+    # per `core::alloc::Allocator` (`library/core/src/alloc/mod.rs:212-215`).
     awk '
         /^    pub\(crate\) fn forget_remaining_elements_and_dealloc\(self\)$/ { in_fn=1 }
         in_fn && $0 == "    //@ on_unwind_ens thread_token(currentThread);" {
@@ -1051,31 +1052,40 @@ unsafe fn bounded_extract_range__VeriFast_wrapper<R: RangeBounds<usize>>(range: 
     slice::range(range, ..old_len)
 }
 verified/vec/into_iter.rs
-pub(super) unsafe fn iter_len__VeriFast_wrapper<T, A: Allocator>(iter: &IntoIter<T, A>) -> usize
-//@ req [?f](*iter |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count);
-//@ ens [f](*iter |-> v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count;
+pub(super) unsafe fn iter_len__VeriFast_wrapper<T, A: Allocator>(iter: *const IntoIter<T, A>) -> usize
+//@ req [?f]iter_fields::<T, A>(iter, ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?fb]raw_vec::backing_block::<T>(?id, base_ptr(v), v.cap) &*& live_alloc::<A>(?mode, id);
+//@ ens [f]iter_fields::<T, A>(iter, v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& [fb]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap) &*& live_alloc::<A>(mode, id) &*& result == count;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
-    iter.len()
+    unsafe { (&*iter).len() }
 }
 verified/vec/into_iter.rs
 unsafe fn iter_len_mut__VeriFast_wrapper<'a, 'b, T, A: Allocator>(iter: (&'a &'b mut IntoIter<T, A>,)) -> usize
-//@ req [?f](*iter.0 |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count);
-//@ ens [f](*iter.0 |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count;
+//@ req [?f](*iter.0 |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?fb]raw_vec::backing_allocation::<T, A>(?at, v.alloc, ?id, base_ptr(v), v.cap);
+//@ ens [f](*iter.0 |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& [fb]raw_vec::backing_allocation::<T, A>(at, v.alloc, id, base_ptr(v), v.cap) &*& result == count;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
     <&mut IntoIter<T, A> as ExactSizeIterator>::len(iter.0)
 }
 verified/vec/into_iter.rs
-unsafe fn offset_from_unsigned__VeriFast_wrapper<T>(end: *const T, start: *const T) -> usize
+unsafe fn offset_from_unsigned__VeriFast_wrapper<T, A>(end: *const T, start: *const T) -> usize
 /*@
-req exists::<usize>(?n) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
+req exists::<pair<usize, usize>>(pair(?n, ?off)) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
     end == start + n &*& pointer_within_limits(start) == true &*& pointer_within_limits(end) == true &*&
-    n * std::mem::size_of::<T>() <= isize::MAX;
+    n * std::mem::size_of::<T>() <= isize::MAX &*&
+    if n == 0 {
+        ens result == 0
+        on_unwind_ens false
+    } else {
+        [?fa]raw_vec::backing_block::<T>(?id, ?base, ?cap) &*& live_alloc::<A>(?mode, id) &*&
+        start == base + off &*& 0 <= off &*& off + n <= cap &*&
+        ens result == n &*& [fa]raw_vec::backing_block::<T>(id, base, cap) &*& live_alloc::<A>(mode, id)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result == n;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -1154,24 +1164,44 @@ fn wrapping_byte_decrement__VeriFast_wrapper<T>(end: *const T) -> *const T
     end.wrapping_byte_sub(1)
 }
 verified/vec/into_iter.rs
-unsafe fn non_null_add__VeriFast_wrapper<T>(p: NonNull<T>, n: usize) -> NonNull<T>
+unsafe fn non_null_add__VeriFast_wrapper<T, A>(p: NonNull<T>, n: usize) -> NonNull<T>
 /*@
 req 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*&
-    pointer_within_limits(p.as_ptr() + n) == true &*& (p.as_ptr() + n) as usize != 0;
+    pointer_within_limits(p.as_ptr() + n) == true &*& (p.as_ptr() + n) as usize != 0 &*&
+    if n == 0 || std::mem::size_of::<T>() == 0 {
+        ens result.as_ptr() == p.as_ptr() + n
+        on_unwind_ens false
+    } else {
+        exists::<usize>(?off) &*&
+        [?fa]raw_vec::backing_allocation::<T, A>(?at, ?alloc, ?id, ?base, ?cap) &*&
+        p.as_ptr() == base + off &*& 0 <= off &*& off + n <= cap &*&
+        ens result.as_ptr() == p.as_ptr() + n &*& [fa]raw_vec::backing_allocation::<T, A>(at, alloc, id, base, cap)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result.as_ptr() == p.as_ptr() + n;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
     unsafe { p.add(n) }
 }
 verified/vec/into_iter.rs
-unsafe fn non_null_increment__VeriFast_wrapper<T>(p: NonNull<T>) -> NonNull<T>
+unsafe fn non_null_increment__VeriFast_wrapper<T, A>(p: NonNull<T>) -> NonNull<T>
 /*@
 req std::mem::size_of::<T>() <= isize::MAX &*&
-    pointer_within_limits(p.as_ptr() + 1) == true &*& (p.as_ptr() + 1) as usize != 0;
+    pointer_within_limits(p.as_ptr() + 1) == true &*& (p.as_ptr() + 1) as usize != 0 &*&
+    if std::mem::size_of::<T>() == 0 {
+        ens result.as_ptr() == p.as_ptr() + 1
+        on_unwind_ens false
+    } else {
+        exists::<usize>(?off) &*&
+        [?fa]raw_vec::backing_allocation::<T, A>(?at, ?alloc, ?id, ?base, ?cap) &*&
+        p.as_ptr() == base + off &*& 0 <= off &*& off + 1 <= cap &*&
+        ens result.as_ptr() == p.as_ptr() + 1 &*& [fa]raw_vec::backing_allocation::<T, A>(at, alloc, id, base, cap)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result.as_ptr() == p.as_ptr() + 1;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -1196,14 +1226,23 @@ unsafe fn take_manually_drop__VeriFast_wrapper<A>(slot: &mut ManuallyDrop<A>) ->
     unsafe { ManuallyDrop::take(slot) }
 }
 verified/vec/into_iter.rs
-unsafe fn non_null_offset__VeriFast_wrapper<T>(end: NonNull<T>, start: NonNull<T>) -> usize
+unsafe fn non_null_offset__VeriFast_wrapper<T, A>(end: NonNull<T>, start: NonNull<T>) -> usize
 /*@
-req exists::<usize>(?n) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
+req exists::<pair<usize, usize>>(pair(?n, ?off)) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
     end.as_ptr() == start.as_ptr() + n &*&
     pointer_within_limits(start.as_ptr()) == true &*& pointer_within_limits(end.as_ptr()) == true &*&
-    n * std::mem::size_of::<T>() <= isize::MAX;
+    n * std::mem::size_of::<T>() <= isize::MAX &*&
+    if n == 0 {
+        ens result == 0
+        on_unwind_ens false
+    } else {
+        [?fa]raw_vec::backing_allocation::<T, A>(?at, ?alloc, ?id, ?base, ?cap) &*&
+        start.as_ptr() == base + off &*& 0 <= off &*& off + n <= cap &*&
+        ens result == n &*& [fa]raw_vec::backing_allocation::<T, A>(at, alloc, id, base, cap)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result == n;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -1351,7 +1390,7 @@ unsafe fn into_iter_non_null__VeriFast_wrapper<T, A: Allocator>(source: (&Manual
 }
 verified/vec/mod.rs
 unsafe fn into_iter_len__VeriFast_wrapper<T, A: Allocator>(source: (&ManuallyDrop<Vec<T, A>>,)) -> usize
-//@ req [?f](*source.0 |-> ?v);
+//@ req [?f](*source.0 |-> ?v) &*& v.len <= std::mem::MAX_SLICE_LEN::<T>();
 //@ ens [f](*source.0 |-> v) &*& result == v.len;
 //@ on_unwind_ens false;
 //@ assume_correct
@@ -1400,20 +1439,20 @@ verified/vec/extract_if.rs|call_extract_pred__VeriFast_wrapper|unsafe fn call_ex
 verified/vec/extract_if.rs|drop|                super::shift_left__VeriFast_wrapper::<T, A>(source, destination, self.old_len - self.idx);
 verified/vec/extract_if.rs|new|        let Range { start, end } = unsafe { bounded_extract_range__VeriFast_wrapper(range, old_len) };
 verified/vec/extract_if.rs|next|                drained = unsafe { call_extract_pred__VeriFast_wrapper/*@::<'callback, T, F, 's>@*/(&mut self.pred, cur) };
-verified/vec/into_iter.rs|__iterator_get_unchecked|        let value = unsafe { non_null_read__VeriFast_wrapper(non_null_add__VeriFast_wrapper(self.ptr, i)) };
+verified/vec/into_iter.rs|__iterator_get_unchecked|        let value = unsafe { non_null_read__VeriFast_wrapper(non_null_add__VeriFast_wrapper::<T, A>(self.ptr, i)) };
 verified/vec/into_iter.rs|advance_back_by|            cast_mut__VeriFast_wrapper(same_type_cast__VeriFast_wrapper(self.end)).cast_slice(step_size)
 verified/vec/into_iter.rs|advance_back_by|            dangling__VeriFast_wrapper::<T>().as_ptr().cast_slice(step_size)
 verified/vec/into_iter.rs|advance_back_by|            self.end = wrapping_byte_sub__VeriFast_wrapper(self.end, step_size);
 verified/vec/into_iter.rs|advance_back_by|        advance_result__VeriFast_wrapper(n - step_size)
 verified/vec/into_iter.rs|advance_back_by|        let step_size = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(args) }.min(n);
 verified/vec/into_iter.rs|advance_by|            self.end = wrapping_byte_sub__VeriFast_wrapper(self.end, step_size);
-verified/vec/into_iter.rs|advance_by|            self.ptr = unsafe { non_null_add__VeriFast_wrapper(self.ptr, step_size) };
+verified/vec/into_iter.rs|advance_by|            self.ptr = unsafe { non_null_add__VeriFast_wrapper::<T, A>(self.ptr, step_size) };
 verified/vec/into_iter.rs|advance_by|        advance_result__VeriFast_wrapper(n - step_size)
 verified/vec/into_iter.rs|advance_by|        let step_size = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(args) }.min(n);
 verified/vec/into_iter.rs|advance_result__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|advance_result__VeriFast_wrapper|fn advance_result__VeriFast_wrapper(rest: usize) -> Result<(), NonZero<usize>>
 verified/vec/into_iter.rs|as_raw_mut_slice|        let len = unsafe { iter_len_mut__VeriFast_wrapper/*@::<T, A, 'a, 'a>@*/(args) };
-verified/vec/into_iter.rs|as_slice|        let count = unsafe { iter_len__VeriFast_wrapper(&*self_ptr) };
+verified/vec/into_iter.rs|as_slice|        let count = unsafe { iter_len__VeriFast_wrapper(self) };
 verified/vec/into_iter.rs|as_slice|        unsafe { shared_slice__VeriFast_wrapper/*@::<'a, T>@*/(p, count) }
 verified/vec/into_iter.rs|cast_mut__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|cast_mut__VeriFast_wrapper|fn cast_mut__VeriFast_wrapper<T>(p: *const T) -> *mut T
@@ -1426,19 +1465,19 @@ verified/vec/into_iter.rs|fold_element__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|fold_element__VeriFast_wrapper|unsafe fn fold_element__VeriFast_wrapper<B, T, F: FnMut(B, T) -> B>(f: &mut F, accum: B, elem: T) -> B
 verified/vec/into_iter.rs|fold|                    accum = unsafe { fold_element__VeriFast_wrapper(&mut f, accum, tmp) };
 verified/vec/into_iter.rs|fold|                    accum = unsafe { fold_element__VeriFast_wrapper(&mut f, accum, tmp) };
-verified/vec/into_iter.rs|fold|                    iter.end = wrapping_byte_decrement__VeriFast_wrapper(iter.end);
-verified/vec/into_iter.rs|fold|                    iter.ptr = unsafe { non_null_increment__VeriFast_wrapper(iter.ptr) };
-verified/vec/into_iter.rs|fold|                    let tmp = unsafe { non_null_read__VeriFast_wrapper(iter.ptr) };
-verified/vec/into_iter.rs|fold|                    let tmp = unsafe { non_null_read__VeriFast_wrapper(iter.ptr) };
-verified/vec/into_iter.rs|fold|                if pointer_ne__VeriFast_wrapper(iter.ptr.as_ptr(), cast_mut__VeriFast_wrapper(iter.end)) {
-verified/vec/into_iter.rs|fold|                if pointer_ne__VeriFast_wrapper(iter.ptr.as_ptr(), cast_mut__VeriFast_wrapper(iter.end)) {
-verified/vec/into_iter.rs|into_vecdeque|                let end = offset_from_unsigned__VeriFast_wrapper(last, buf);
-verified/vec/into_iter.rs|into_vecdeque|                let start = non_null_offset__VeriFast_wrapper(first, base);
-verified/vec/into_iter.rs|into_vecdeque|            let count = unsafe { iter_len__VeriFast_wrapper(&this) };
-verified/vec/into_iter.rs|into_vecdeque|            let len = unsafe { iter_len__VeriFast_wrapper(&this) };
+verified/vec/into_iter.rs|fold|                    let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
+verified/vec/into_iter.rs|fold|                    let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
+verified/vec/into_iter.rs|fold|                    self.end = wrapping_byte_decrement__VeriFast_wrapper(self.end);
+verified/vec/into_iter.rs|fold|                    self.ptr = unsafe { non_null_increment__VeriFast_wrapper::<T, A>(self.ptr) };
+verified/vec/into_iter.rs|fold|                if pointer_ne__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
+verified/vec/into_iter.rs|fold|                if pointer_ne__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
+verified/vec/into_iter.rs|into_vecdeque|                let end = offset_from_unsigned__VeriFast_wrapper::<T, A>(last, buf);
+verified/vec/into_iter.rs|into_vecdeque|                let start = non_null_offset__VeriFast_wrapper::<T, A>(first, base);
+verified/vec/into_iter.rs|into_vecdeque|            let count = unsafe { iter_len__VeriFast_wrapper(&*this) };
+verified/vec/into_iter.rs|into_vecdeque|            let len = unsafe { iter_len__VeriFast_wrapper(&*this) };
 verified/vec/into_iter.rs|into_vecdeque|        let alloc = unsafe { take_manually_drop__VeriFast_wrapper(&mut this.alloc) };
 verified/vec/into_iter.rs|iter_len__VeriFast_wrapper|//@ assume_correct
-verified/vec/into_iter.rs|iter_len__VeriFast_wrapper|pub(super) unsafe fn iter_len__VeriFast_wrapper<T, A: Allocator>(iter: &IntoIter<T, A>) -> usize
+verified/vec/into_iter.rs|iter_len__VeriFast_wrapper|pub(super) unsafe fn iter_len__VeriFast_wrapper<T, A: Allocator>(iter: *const IntoIter<T, A>) -> usize
 verified/vec/into_iter.rs|iter_len_mut__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|iter_len_mut__VeriFast_wrapper|unsafe fn iter_len_mut__VeriFast_wrapper<'a, 'b, T, A: Allocator>(iter: (&'a &'b mut IntoIter<T, A>,)) -> usize
 verified/vec/into_iter.rs|mutable_pointer_address__VeriFast_wrapper|//@ assume_correct
@@ -1449,18 +1488,18 @@ verified/vec/into_iter.rs|next_back|            self.end = wrapping_byte_decreme
 verified/vec/into_iter.rs|next|            if pointer_eq__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
 verified/vec/into_iter.rs|next|            if pointer_eq__VeriFast_wrapper(self.ptr.as_ptr(), self.end as *mut T) {
 verified/vec/into_iter.rs|next|            self.end = wrapping_byte_decrement__VeriFast_wrapper(self.end);
-verified/vec/into_iter.rs|next|            self.ptr = unsafe { non_null_increment__VeriFast_wrapper(old) };
+verified/vec/into_iter.rs|next|            self.ptr = unsafe { non_null_increment__VeriFast_wrapper::<T, A>(old) };
 verified/vec/into_iter.rs|next|        let value = unsafe { non_null_read__VeriFast_wrapper(ptr) };
 verified/vec/into_iter.rs|non_null_add__VeriFast_wrapper|//@ assume_correct
-verified/vec/into_iter.rs|non_null_add__VeriFast_wrapper|unsafe fn non_null_add__VeriFast_wrapper<T>(p: NonNull<T>, n: usize) -> NonNull<T>
+verified/vec/into_iter.rs|non_null_add__VeriFast_wrapper|unsafe fn non_null_add__VeriFast_wrapper<T, A>(p: NonNull<T>, n: usize) -> NonNull<T>
 verified/vec/into_iter.rs|non_null_increment__VeriFast_wrapper|//@ assume_correct
-verified/vec/into_iter.rs|non_null_increment__VeriFast_wrapper|unsafe fn non_null_increment__VeriFast_wrapper<T>(p: NonNull<T>) -> NonNull<T>
+verified/vec/into_iter.rs|non_null_increment__VeriFast_wrapper|unsafe fn non_null_increment__VeriFast_wrapper<T, A>(p: NonNull<T>) -> NonNull<T>
 verified/vec/into_iter.rs|non_null_offset__VeriFast_wrapper|//@ assume_correct
-verified/vec/into_iter.rs|non_null_offset__VeriFast_wrapper|unsafe fn non_null_offset__VeriFast_wrapper<T>(end: NonNull<T>, start: NonNull<T>) -> usize
+verified/vec/into_iter.rs|non_null_offset__VeriFast_wrapper|unsafe fn non_null_offset__VeriFast_wrapper<T, A>(end: NonNull<T>, start: NonNull<T>) -> usize
 verified/vec/into_iter.rs|non_null_read__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|non_null_read__VeriFast_wrapper|unsafe fn non_null_read__VeriFast_wrapper<T>(p: NonNull<T>) -> T
 verified/vec/into_iter.rs|offset_from_unsigned__VeriFast_wrapper|//@ assume_correct
-verified/vec/into_iter.rs|offset_from_unsigned__VeriFast_wrapper|unsafe fn offset_from_unsigned__VeriFast_wrapper<T>(end: *const T, start: *const T) -> usize
+verified/vec/into_iter.rs|offset_from_unsigned__VeriFast_wrapper|unsafe fn offset_from_unsigned__VeriFast_wrapper<T, A>(end: *const T, start: *const T) -> usize
 verified/vec/into_iter.rs|pointer_address__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|pointer_address__VeriFast_wrapper|fn pointer_address__VeriFast_wrapper<T>(p: *const T) -> usize
 verified/vec/into_iter.rs|pointer_eq__VeriFast_wrapper|//@ assume_correct
@@ -1473,7 +1512,7 @@ verified/vec/into_iter.rs|shared_slice__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|shared_slice__VeriFast_wrapper|unsafe fn shared_slice__VeriFast_wrapper<'a, T>(p: *const T, count: usize) -> &'a [T]
 verified/vec/into_iter.rs|size_hint|                .wrapping_sub(mutable_pointer_address__VeriFast_wrapper(self.ptr.as_ptr()))
 verified/vec/into_iter.rs|size_hint|            pointer_address__VeriFast_wrapper(self.end)
-verified/vec/into_iter.rs|size_hint|            unsafe { offset_from_unsigned__VeriFast_wrapper(self.end, self.ptr.as_ptr()) }
+verified/vec/into_iter.rs|size_hint|            unsafe { offset_from_unsigned__VeriFast_wrapper::<T, A>(self.end, self.ptr.as_ptr()) }
 verified/vec/into_iter.rs|size_hint|        exact_hint__VeriFast_wrapper(exact)
 verified/vec/into_iter.rs|take_manually_drop__VeriFast_wrapper|//@ assume_correct
 verified/vec/into_iter.rs|take_manually_drop__VeriFast_wrapper|unsafe fn take_manually_drop__VeriFast_wrapper<A>(slot: &mut ManuallyDrop<A>) -> A
@@ -1527,9 +1566,9 @@ verified/vec/spec_from_elem.rs|repeated_byte__VeriFast_wrapper|pub(super) unsafe
 verified/vec/spec_from_elem.rs|repeated_i8__VeriFast_wrapper|        ptr::write_bytes(v.as_mut_ptr(), i8_byte__VeriFast_wrapper(elem), n);
 verified/vec/spec_from_elem.rs|repeated_i8__VeriFast_wrapper|pub(super) unsafe fn repeated_i8__VeriFast_wrapper<A: Allocator>(elem: i8, n: usize, alloc: A) -> Vec<i8, A>
 verified/vec/spec_from_elem.rs|repeated_unit__VeriFast_wrapper|pub(super) unsafe fn repeated_unit__VeriFast_wrapper<A: Allocator>(n: usize, alloc: A) -> Vec<(), A>
-verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|                let n = super::into_iter::iter_len__VeriFast_wrapper(&it);
+verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|                let n = super::into_iter::iter_len__VeriFast_wrapper(&*it);
 verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|                super::shift_left__VeriFast_wrapper::<T, crate::alloc::Global>(src, dst, n);
-verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|            let len = super::into_iter::iter_len__VeriFast_wrapper(&it);
+verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|            let len = super::into_iter::iter_len__VeriFast_wrapper(&*it);
 verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|        let remaining = unsafe { super::into_iter::iter_len__VeriFast_wrapper(&input) };
 verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|    let has_advanced = super::into_iter::pointer_ne__VeriFast_wrapper(input.buf.as_ptr(), input.ptr.as_ptr());
 verified/vec/spec_from_iter.rs|collect_into_vec__VeriFast_wrapper|    unsafe { super::spec_extend::append_into_iter__VeriFast_wrapper(&mut vec, input) };

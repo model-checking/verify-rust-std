@@ -652,6 +652,11 @@ impl<'a, T, F, A: Allocator> Drop for ExtractIf<'a, T, F, A> {
                 let source = self.vec.as_ptr().add(self.idx);
                 //@ end_ref_readonly(receiver);
                 //@ mul_mono_l(kept, cap, std::mem::size_of::<T>());
+                //@ open raw_vec::RawVec(tid, empty.buf, id, base, cap);
+                //@ open raw_vec::RawVecInner(tid, empty.buf.inner, _, id, _, cap);
+                //@ vec::aligned_offset::<T>(base, kept);
+                //@ close raw_vec::RawVecInner(tid, empty.buf.inner, std::alloc::Layout::new::<T>(), id, base as *u8, cap);
+                //@ close raw_vec::RawVec(tid, empty.buf, id, base, cap);
                 let destination = self.vec.as_mut_ptr().add(self.idx - self.del);
                 //@ close exists(id);
                 //@ close exists(extractor.del);

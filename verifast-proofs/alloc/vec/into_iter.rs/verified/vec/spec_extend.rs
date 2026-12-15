@@ -101,8 +101,11 @@ ens thread_token(currentThread) &*& *target |-> ?out &*& vec::Vec_own::<T, A1>(c
     //@ let p = front_ptr(source);
     //@ let count = length(values);
     //@ let tid = currentThread;
-    //@ vec::initialized_segment_aligned(id.lft, p, values);
     //@ iter_lifetime(currentThread, source.alloc, id, base_ptr(source), source.cap);
+    //@ open vec::into_iter::iter_range(source, front, count);
+    //@ iter_element_layout::<T>();
+    //@ if std::mem::size_of::<T>() != 0 { mul_mono_l(front, source.cap, std::mem::size_of::<T>()); vec::aligned_offset::<T>(base_ptr(source), front); }
+    //@ close vec::into_iter::iter_range(source, front, count);
     //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A2>(), id.lft);
     //@ let time = begin_lifetime();
     //@ let loan = lifetime_token_trade(func_lft, 1/2, id.lft);
@@ -144,10 +147,16 @@ ens thread_token(currentThread) &*& *target |-> ?out &*& vec::Vec_own::<T, A1>(c
             let slice;
             {
                 //@ let_lft 's = k;
+                //@ open raw_vec::backing_allocation(tid, source.alloc, id, base_ptr(source), source.cap);
+                //@ close live_alloc::<A2>(owned_alloc(tid, source.alloc), id);
                 //@ let receiver = precreate_ref(src_addr);
                 //@ init_ref_readonly(receiver, 1/2);
+                //@ split_iter_header(receiver);
                 slice = input.as_slice/*@::<T, A2, 's>@*/() as *const [T];
+                //@ join_iter_header(receiver, 1/2);
                 //@ end_ref_readonly(receiver);
+                //@ open live_alloc::<A2>(owned_alloc(tid, source.alloc), id);
+                //@ close raw_vec::backing_allocation(tid, source.alloc, id, base_ptr(source), source.cap);
             }
             //@ open_lifetime_intersection_token(loan, time, id.lft);
             //@ merge_fractions lifetime_token(time);
@@ -255,8 +264,8 @@ mod verify {
     use super::*;
     use crate::alloc::Global;
     use crate::vec::into_iter::verify::{
-        AlignedZst, AllocState, Elem, LargeElem, Marker, OverAlloc, PaddedNiche, TrivialCloneElem,
-        Window, marked, marked_vec,
+        AlignedZst, Elem, LargeElem, Marker, OverAlloc, PaddedNiche, TrivialCloneElem, Window,
+        check_drop_alloc, marked, marked_vec,
     };
 
     fn destination<T: Elem>(src: Window, marker: Marker) -> (Window, Marker) {
@@ -300,50 +309,40 @@ mod verify {
         }
     }
 
-    fn cover_append<T: Elem>(dest: Window, source: Window) {
+    fn cover_extend<T: Elem>(dest: Window, source: Window, require_nonempty_grow: bool) -> bool {
         let total = dest.old_len.wrapping_add(source.len());
         let grows = total > dest.cap;
-        // Restrict the call sites too, since Kani also checks their reachability.
+        // Guard call sites for Kani's witness reachability check.
         let small = dest.small_witness::<T>()
             && source.small_witness::<T>()
-            // The grown capacity is max(total, 2 * cap, minimum capacity).
             && (!grows || (dest.cap <= 8 && total <= 16));
         if small {
             kani::cover(
                 !grows && source.len() != 0 && dest.old_len != 0,
-                "appends to a nonempty vector without reservation",
-            );
-            kani::cover(
-                if T::IS_ZST { total == usize::MAX } else { grows && dest.old_len != 0 },
-                "grows the existing allocation or fills ZST length space",
-            );
-        }
-    }
-
-    fn cover_move<T: Elem>(dest: Window, source: Window) {
-        let total = dest.old_len.wrapping_add(source.len());
-        let grows = total > dest.cap;
-        let small = source.small_witness::<T>()
-            && dest.small_witness::<T>()
-            && (!grows || (dest.cap <= 8 && total <= 16));
-        if small {
-            kani::cover(
-                !grows && source.len() != 0 && dest.old_len != 0,
-                "moves into a nonempty destination without growing",
+                "extends a nonempty vector without growing",
             );
             kani::cover(
                 if T::IS_ZST {
                     total == usize::MAX
                 } else {
-                    grows && dest.old_len != 0 && source.len() != 0
+                    grows && dest.old_len != 0 && (!require_nonempty_grow || source.len() != 0)
                 },
                 "grows the destination or fills ZST length space",
             );
-            kani::cover(
-                source.front > 0 && source.back() < source.old_len && source.len() != 0,
-                "moves the source after both ends advance",
-            );
         }
+        small
+    }
+
+    fn zst_overflow_pair() -> (Vec<AlignedZst>, IntoIter<AlignedZst>) {
+        let source = Window::arbitrary::<AlignedZst>();
+        let dest = Window::arbitrary::<AlignedZst>();
+        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
+        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
+        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
+        (
+            marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global),
+            marked::<AlignedZst, _>(source, source_mark, Global),
+        )
     }
 
     fn move_elements<T: Elem, A1: Allocator, A2: Allocator>(
@@ -353,7 +352,12 @@ mod verify {
         let source = Window::arbitrary::<T>();
         let source_mark = Marker::arbitrary::<T>(source.len());
         let (dest, dest_mark) = destination::<T>(source, source_mark);
-        cover_move::<T>(dest, source);
+        if cover_extend::<T>(dest, source, true) {
+            kani::cover(
+                source.front > 0 && source.back() < source.old_len && source.len() != 0,
+                "moves the source after both ends advance",
+            );
+        }
         let input = marked::<T, _>(source, source_mark, src_alloc);
         let mut dst = marked_vec::<T, _>(dest.cap, dest.old_len, dest_mark, dst_alloc);
         let base = dst.as_ptr();
@@ -367,16 +371,12 @@ mod verify {
 
     #[kani::proof]
     fn check_spec_extend_into_iter_dst_alloc() {
-        let state = AllocState::default();
-        let (allocated, _) = move_elements::<NonZero<u8>, _, _>(state.allocator(), OverAlloc);
-        state.check(allocated);
+        check_drop_alloc(|a| move_elements::<NonZero<u8>, _, _>(a, OverAlloc).0);
     }
 
     #[kani::proof]
     fn check_spec_extend_into_iter_src_alloc() {
-        let state = AllocState::default();
-        let (_, allocated) = move_elements::<NonZero<u8>, _, _>(OverAlloc, state.allocator());
-        state.check(allocated);
+        check_drop_alloc(|a| move_elements::<NonZero<u8>, _, _>(OverAlloc, a).1);
     }
 
     #[kani::proof]
@@ -387,13 +387,7 @@ mod verify {
     #[kani::proof]
     #[kani::should_panic]
     fn check_spec_extend_into_iter_zst_overflow() {
-        let source = Window::arbitrary::<AlignedZst>();
-        let dest = Window::arbitrary::<AlignedZst>();
-        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
-        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
-        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
-        let input = marked::<AlignedZst, _>(source, source_mark, Global);
-        let mut dst = marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global);
+        let (mut dst, input) = zst_overflow_pair();
         dst.spec_extend(input);
     }
 
@@ -401,7 +395,7 @@ mod verify {
         let source = Window::arbitrary::<T>();
         let source_mark = Marker::arbitrary::<T>(source.len());
         let (dest, dest_mark) = destination::<T>(source, source_mark);
-        cover_append::<T>(dest, source);
+        cover_extend::<T>(dest, source, false);
         let input = marked::<T, _>(source, source_mark, Global);
         let mut dst = marked_vec::<T, _>(dest.cap, dest.old_len, dest_mark, Global);
         let base = dst.as_ptr();
@@ -439,13 +433,7 @@ mod verify {
     #[kani::proof]
     #[kani::should_panic]
     fn check_spec_extend_slice_zst_overflow() {
-        let source = Window::arbitrary::<AlignedZst>();
-        let dest = Window::arbitrary::<AlignedZst>();
-        kani::assume(source.len() > usize::MAX.wrapping_sub(dest.old_len));
-        let source_mark = Marker::arbitrary::<AlignedZst>(source.len());
-        let dest_mark = Marker::arbitrary::<AlignedZst>(dest.old_len);
-        let input = marked::<AlignedZst, _>(source, source_mark, Global);
-        let mut dst = marked_vec::<AlignedZst, _>(dest.cap, dest.old_len, dest_mark, Global);
+        let (mut dst, input) = zst_overflow_pair();
         dst.extend_from_slice(input.as_slice());
     }
 }

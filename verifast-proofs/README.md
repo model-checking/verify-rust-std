@@ -6,7 +6,7 @@ Specifically, it currently contains the following proofs:
 
 - Partial proof of [LinkedList](alloc/collections/linked_list.rs/)
 - Partial proof of [RawVec](alloc/raw_vec/mod.rs/)
-- Vec Part 2 covers 19 Challenge 24 targets with VeriFast and checks 16
+- Vec Part 2 covers 20 Challenge 24 targets with VeriFast and checks 22
   negative cases. [Proofs](alloc/vec/into_iter.rs/), [negative checks](alloc/vec/into_iter.rs-negative/)
 
 See each proof's accompanying README for a tour of the proof and applicable caveats.

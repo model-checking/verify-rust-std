@@ -446,7 +446,7 @@ mod verify {
 
     use super::*;
     use crate::alloc::Global;
-    use crate::vec::into_iter::verify::{AllocState, MODEL_BYTES, OverAlloc};
+    use crate::vec::into_iter::verify::{MODEL_BYTES, OverAlloc, check_drop_alloc};
 
     macro_rules! byte_repeat {
         ($check:ident, $ty:ty $(, $negative:expr)?) => {
@@ -478,13 +478,14 @@ mod verify {
     byte_repeat!(signed, i8, i8::MIN);
     byte_repeat!(unsigned, u8);
 
-    fn unit<A: Allocator>(alloc: A) {
+    fn unit<A: Allocator>(alloc: A) -> bool {
         let n: usize = kani::any();
         let vec = <() as SpecFromElem>::from_elem((), n, alloc);
         assert!(vec.len() == n && vec.capacity() == usize::MAX);
         kani::cover(n == usize::MAX, "ZST uses the full usize range");
         kani::cover(n == 0, "empty ZST vector");
         drop(vec);
+        false
     }
 
     macro_rules! repeat {
@@ -501,30 +502,12 @@ mod verify {
 
             #[kani::proof]
             fn $tracked() {
-                let state = AllocState::default();
-                let allocated = $check(state.allocator());
-                state.check(allocated);
+                check_drop_alloc(|a| $check(a));
             }
         };
     }
 
     repeat!(signed; check_from_elem_i8, check_from_elem_i8_overalloc, check_from_elem_i8_drop_alloc);
     repeat!(unsigned; check_from_elem_u8, check_from_elem_u8_overalloc, check_from_elem_u8_drop_alloc);
-
-    #[kani::proof]
-    fn check_from_elem_unit() {
-        unit(Global);
-    }
-
-    #[kani::proof]
-    fn check_from_elem_unit_overalloc() {
-        unit(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_from_elem_unit_drop_alloc() {
-        let state = AllocState::default();
-        unit(state.allocator());
-        state.check(false);
-    }
+    repeat!(unit; check_from_elem_unit, check_from_elem_unit_overalloc, check_from_elem_unit_drop_alloc);
 }

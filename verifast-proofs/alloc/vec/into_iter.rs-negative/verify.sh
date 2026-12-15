@@ -121,30 +121,53 @@ replace_line "$strict_iter" 'fn forget_allocation_drop_remaining(' 'let empty = 
 vf_failure forget_without_reset "$strict_iter" 'fn forget_allocation_drop_remaining(' 'No matching heap chunks|Cannot prove|Assertion might not hold' unwind
 cp -- clean-strict-into-iter.rs "$strict_iter"
 
-# Move `iter.ptr` advancement after `f(accum, tmp)` in `IntoIter::fold`.
-# On callback unwind, the moved element would still sit in `iter`, causing a double-drop.
-awk '
-    /^    pub\(crate\) fn forget_remaining_elements_and_dealloc\(self\)$/ { in_dealloc=1 }
-    in_dealloc && $0 == "    //@ on_unwind_ens thread_token(currentThread);" {
-        print "    //@ on_unwind_ens false;"
-        in_dealloc=0; dealloc_replaced++; next
-    }
-    /^    fn fold<B, F>\(/ { active=1 }
-    active && /^                    iter\.ptr = unsafe \{ non_null_increment__VeriFast_wrapper\(iter\.ptr\) \};$/ {
-        saved=$0; removed++; next
-    }
-    active && removed == 1 && /^                    accum = unsafe \{ fold_element__VeriFast_wrapper\(&mut f, accum, tmp\) \};$/ {
-        print
-        print "                    //@ open_points_to(iter_addr);"
-        print saved
-        print "                    //@ close_points_to(iter_addr);"
-        inserted++; active=0; next
-    }
-    { print }
-    END { if (dealloc_replaced != 1 || removed != 1 || inserted != 1) exit 1 }
-' "$strict_iter" > mutation.rs
-mv -- mutation.rs "$strict_iter"
-vf_failure fold_advance_after_callback "$strict_iter" 'fn fold<B, F>(' 'No matching heap chunks|Cannot prove|Assertion might not hold' unwind
+# Move `self.ptr` advancement (and its cursor ghost update) after `f(accum, tmp)`
+# in `IntoIter::fold`. Under `-ignore_unwind_paths` (panic=abort) the mutated
+# loop still verifies; under strict `-Cpanic=unwind` it fails because `self`
+# would double-drop the already-moved element when the callback unwinds.
+mutate_fold_delay() {
+    awk '
+        /^    pub\(crate\) fn forget_remaining_elements_and_dealloc\(self\)$/ { in_dealloc=1 }
+        in_dealloc && $0 == "    //@ on_unwind_ens thread_token(currentThread);" {
+            print "    //@ on_unwind_ens false;"
+            in_dealloc=0; dealloc_replaced++; next
+        }
+        /^    fn fold<B, F>\(/ { active=1 }
+        active && $0 == "                    //@ iter_element_layout::<T>();" {
+            capturing=1; moved_block = $0 "\n"; next
+        }
+        capturing {
+            if ($0 == "                    //@ open_points_to(iter_addr);") {
+                capturing=0; removed++; next
+            }
+            moved_block = moved_block $0 "\n"
+            next
+        }
+        active && removed == 1 && /^                    accum = unsafe \{ fold_element__VeriFast_wrapper\(&mut f, accum, tmp\) \};$/ {
+            print
+            printf "%s", moved_block
+            inserted++; skip_close=1; next
+        }
+        skip_close && $0 == "                    //@ close_points_to(iter_addr);" {
+            skip_close=0; active=0; next
+        }
+        { print }
+        END { if (dealloc_replaced != 1 || removed != 1 || inserted != 1 || capturing || skip_close) exit 1 }
+    ' "$1" > mutation.rs
+    mv -- mutation.rs "$1"
+}
+mutate_fold_delay "$iter"
+iter_fold_line=$(awk 'index($0, "fn fold<B, F>(") { print NR; exit }' "$iter")
+typecheck verified "${rustc_args[@]}"
+if ! run_vf -focus "$iter:$iter_fold_line" > fold_advance_after_callback.abort.vf 2>&1 ||
+    ! grep -q '^0 errors found' fold_advance_after_callback.abort.vf; then
+    printf 'FAIL  fold_advance_after_callback did not pass abort control check\n' >&2
+    diagnostic fold_advance_after_callback.abort.vf >&2
+    exit 1
+fi
+cp -- clean-into-iter.rs "$iter"
+mutate_fold_delay "$strict_iter"
+vf_failure fold_advance_after_callback "$strict_iter" 'fn fold<B, F>(' 'No matching heap chunks: own\(vec::into_iter::IntoIter_type_info' unwind
 cp -- clean-strict-into-iter.rs "$strict_iter"
 
 replace_line "$iter" 'unsafe fn drop_with_guard<' 'ptr::drop_in_place(remaining);' ''
@@ -258,8 +281,8 @@ vf_failure u8_set_len_too_large "$filled" 'fn repeated_byte__VeriFast_wrapper' '
 cp -- clean-filled.rs "$filled"
 
 # Native refinement is tested with a valid Rust runtime change in verified/.
-replace_line "$iter" 'fn __iterator_get_unchecked(' 'non_null_add__VeriFast_wrapper(self.ptr, i)' \
-    'non_null_add__VeriFast_wrapper(self.ptr, i.wrapping_add(1))'
+replace_line "$iter" 'fn __iterator_get_unchecked(' 'non_null_add__VeriFast_wrapper::<T, A>(self.ptr, i)' \
+    'non_null_add__VeriFast_wrapper::<T, A>(self.ptr, i.wrapping_add(1))'
 typecheck verified "${rustc_args[@]}"
 if run_refinement with-directives/lib.rs verified/lib.rs > refinement-mutant.rc 2>&1 ||
     [[ $(awk '/^Checking function body / { last=$0 } END { print last }' refinement-mutant.rc) != \
@@ -288,6 +311,65 @@ for premise in true false; do
     (( ++passed ))
     cp -- clean-into-iter.rs "$iter"
 done
+
+cat >> "$iter" <<'RUST'
+
+unsafe fn neg_dangling_non_null_increment(p: NonNull<u8>)
+//@ req pointer_within_limits(p.as_ptr() + 1) == true &*& (p.as_ptr() + 1) as usize != 0;
+//@ ens true;
+{
+    //@ close exists::<usize>(0);
+    let _ = unsafe { non_null_increment__VeriFast_wrapper::<u8, Global>(p) };
+}
+RUST
+vf_failure dangling_non_null_increment "$iter" 'unsafe fn neg_dangling_non_null_increment(' 'No matching heap chunks: .*backing_allocation'
+cp -- clean-into-iter.rs "$iter"
+
+cat >> "$iter" <<'RUST'
+
+unsafe fn neg_dangling_offset_from_unsigned(start: *const u8, end: *const u8)
+//@ req end == start + 1 &*& pointer_within_limits(start) == true &*& pointer_within_limits(end) == true;
+//@ ens true;
+{
+    //@ close exists::<pair<usize, usize>>(pair(1, 0));
+    let _ = unsafe { offset_from_unsigned__VeriFast_wrapper::<u8, Global>(end, start) };
+}
+RUST
+vf_failure dangling_offset_from_unsigned "$iter" 'unsafe fn neg_dangling_offset_from_unsigned(' 'No matching heap chunks: .*backing_block'
+cp -- clean-into-iter.rs "$iter"
+
+cat >> "$iter" <<'RUST'
+
+unsafe fn neg_retired_alloc_after_drop<A: Allocator>(mut iter: IntoIter<u8, A>)
+/*@
+req thread_token(currentThread) &*&
+    vec::into_iter::iter_contents(currentThread, iter, ?id, 0, ?values) &*&
+    iter.cap == 1 &*& length(values) == 1 &*&
+    pointer_within_limits(iter.ptr.as_ptr() + 1) == true &*&
+    (iter.ptr.as_ptr() + 1) as usize != 0;
+@*/
+//@ ens thread_token(currentThread);
+{
+    //@ let iter_addr = &iter;
+    //@ assert *iter_addr |-> ?old_iter;
+    //@ open_points_to(iter_addr);
+    let p = iter.ptr;
+    //@ close_points_to(iter_addr);
+    //@ close exists(false);
+    //@ close exists::<real>(0);
+    iter.forget_allocation_drop_remaining();
+    //@ open reset_iterator(currentThread, iter_addr, old_iter.alloc, id);
+    //@ assert *iter_addr |-> ?reset;
+    //@ close vec::into_iter::IntoIter_own::<u8, A>(currentThread, reset);
+    //@ open_points_to(iter_addr);
+    drop(iter);
+    //@ open retired_allocation(id, base_ptr(old_iter), 1, 0, 1, ?remaining);
+    //@ close exists::<usize>(0);
+    let _ = unsafe { non_null_increment__VeriFast_wrapper::<u8, A>(p) };
+}
+RUST
+vf_failure retired_alloc_after_drop "$iter" 'unsafe fn neg_retired_alloc_after_drop<' 'No matching heap chunks: .*backing_allocation'
+cp -- clean-into-iter.rs "$iter"
 
 stage_smoke
 client=smoke-verified/vec/into_iter.rs

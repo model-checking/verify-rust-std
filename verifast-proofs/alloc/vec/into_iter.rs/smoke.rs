@@ -228,11 +228,17 @@ fn remaining_from_both_ends()
     drop(discarded);
     //@ assert *(&iter) |-> ?value &*& vec::into_iter::iter_contents(currentThread, value, ?id, 2, ?items);
     //@ open vec::into_iter::iter_contents(currentThread, value, id, 2, items);
+    //@ open raw_vec::backing_allocation(currentThread, value.alloc, id, base_ptr(value), value.cap);
+    //@ close live_alloc::<alloc::Global>(owned_alloc(currentThread, value.alloc), id);
     //@ let view = precreate_ref(&iter);
     //@ init_ref_readonly(view, 1/2);
+    //@ split_iter_header(view);
     let hint = iter.size_hint();
+    //@ join_iter_header(view, 1/2);
     //@ end_ref_readonly(view);
     drop(hint);
+    //@ open live_alloc::<alloc::Global>(owned_alloc(currentThread, value.alloc), id);
+    //@ close raw_vec::backing_allocation(currentThread, value.alloc, id, base_ptr(value), value.cap);
     //@ close vec::into_iter::iter_contents(currentThread, value, id, 2, items);
     //@ close u8_own(currentThread, nth(0, items));
     let observed = unsafe { iter.__iterator_get_unchecked(0) };

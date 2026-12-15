@@ -706,20 +706,20 @@ pub(super) mod verify {
     use crate::alloc::{AllocError, Layout};
     use crate::vec::Vec;
 
-    // Non-ZST symbolic allocation cap for CBMC's pointer model: CI runs Kani
-    // with `--cbmc-args --object-bits 12`, leaving 52 offset bits (signed
-    // offsets `< 2^51`). Capping non-ZST spans at `2^48` bytes matches 48-bit
-    // x86-64 virtual addressing and leaves headroom for `2 * cap` growth and
-    // alignment without pointer overflow, while keeping lengths symbolic.
-    // ZST lengths are unconstrained up to `usize::MAX`.
+    // Non-ZST symbolic cap for CBMC (`--object-bits 12` leaves 52 offset bits,
+    // signed `< 2^51`). `2^48` bytes matches 48-bit VA and leaves headroom for
+    // `2 * cap` growth and alignment. ZST lengths use the full `usize` range.
     pub(in crate::vec) const MODEL_BYTES: usize = 1 << 48;
+
+    // ---- loop invariants ----
 
     #[inline(always)]
     pub(super) fn zst_cursor<T>(buf: NonNull<T>, ptr: NonNull<T>) -> bool {
-        // SAFETY: NonNull<T> and a thin raw pointer have the same representation.
-        let (buf, ptr): (*mut T, *mut T) =
-            unsafe { (transmute_unchecked(buf), transmute_unchecked(ptr)) };
-        let addr: usize = unsafe { transmute_unchecked(ptr) };
+        // SAFETY: Thin pointers (`NonNull<T>`, `*mut T`) and `usize` share layout for sized `T`;
+        // provenance is discarded and the integer is only used for alignment checks.
+        let (buf, ptr, addr): (*mut T, *mut T, usize) = unsafe {
+            (transmute_unchecked(buf), transmute_unchecked(ptr), transmute_unchecked(ptr))
+        };
         ptr == buf && addr & const { align_of::<T>() - 1 } == 0
     }
 
@@ -731,14 +731,27 @@ pub(super) mod verify {
         cap: usize,
         (start_buf, start_ptr, start_end, start_cap): (NonNull<T>, NonNull<T>, *const T, usize),
     ) -> bool {
-        // SAFETY: T is sized, so all three pointer representations are one word.
-        let (buf, ptr): (*const T, *const T) =
-            unsafe { (transmute_unchecked(buf), transmute_unchecked(ptr)) };
-        let (base, front, back): (usize, usize, usize) = unsafe {
-            (transmute_unchecked(buf), transmute_unchecked(ptr), transmute_unchecked(end))
+        // SAFETY: Thin pointers (`NonNull<T>`, `*const T`) and `usize` share layout for sized `T`;
+        // provenance is discarded and the integers are only used for address comparisons.
+        let (buf, ptr, base, front, back, start_buf, first): (
+            *const T,
+            *const T,
+            usize,
+            usize,
+            usize,
+            *const T,
+            usize,
+        ) = unsafe {
+            (
+                transmute_unchecked(buf),
+                transmute_unchecked(ptr),
+                transmute_unchecked(buf),
+                transmute_unchecked(ptr),
+                transmute_unchecked(end),
+                transmute_unchecked(start_buf),
+                transmute_unchecked(start_ptr),
+            )
         };
-        let (start_buf, first): (*const T, usize) =
-            unsafe { (transmute_unchecked(start_buf), transmute_unchecked(start_ptr)) };
         let size = const { size_of::<T>() };
         let front_bytes = wrapping_sub(front, base);
         let back_bytes = wrapping_sub(back, base);
@@ -754,7 +767,10 @@ pub(super) mod verify {
             && back_bytes <= cap * size
             && stride::<T>(front_bytes)
             && stride::<T>(back_bytes)
+            // SAFETY: `arith_offset` is a wrapping byte offset (valid even on dangling `cap == 0` pointers);
+            // the result is only compared against `ptr` while bounds above keep `front_bytes <= cap * size < MODEL_BYTES <= isize::MAX`.
             && ptr == unsafe { arith_offset(buf as *const u8, front_bytes as isize) } as *const T
+            // SAFETY: Same wrapping comparison for `back_bytes`.
             && end == unsafe { arith_offset(buf as *const u8, back_bytes as isize) } as *const T
     }
 
@@ -775,8 +791,10 @@ pub(super) mod verify {
         }
     }
 
-    // All implementations are inhabited, have no element destructor, and admit
-    // a byte-filled background. The marker write preserves validity everywhere.
+    // ---- element and window fixtures ----
+
+    // All implementations are inhabited, `!needs_drop`, and valid under a
+    // repeated `FILL` byte; `write_marker` preserves validity.
     pub(in crate::vec) unsafe trait Elem: Sized {
         const FILL: u8 = 0;
 
@@ -786,12 +804,12 @@ pub(super) mod verify {
 
     macro_rules! element {
         ($ty:ty, $fill:literal, $make:expr, $read:expr) => {
-            // SAFETY: The repeated fill byte denotes a value of this type.
+            // SAFETY: The repeated fill byte denotes a valid value of `$ty`.
             unsafe impl Elem for $ty {
                 const FILL: u8 = $fill;
 
                 unsafe fn write_marker(dst: *mut Self, marker: u8) {
-                    // SAFETY: The caller supplies a writable slot and a valid marker byte.
+                    // SAFETY: Caller supplies a writable slot and valid marker byte.
                     unsafe { dst.write(($make)(marker)) };
                 }
 
@@ -889,8 +907,7 @@ pub(super) mod verify {
             kani::assume(len <= old_len.wrapping_sub(front));
             let span = if T::IS_ZST { len } else { len.wrapping_mul(size_of::<T>()) };
             if const { size_of::<T>() == 3 } {
-                // span = 3 * len < MODEL_BYTES. The exact signed quotient
-                // and zero remainder follow for every possible input.
+                // Exact signed division identity for `span = 3 * len < MODEL_BYTES`.
                 kani::assume((span as isize) % 3 == 0 && (span as isize) / 3 == len as isize);
             }
             Self { cap, old_len, front, len, span }
@@ -905,7 +922,7 @@ pub(super) mod verify {
         }
 
         pub(in crate::vec) fn small_witness<T>(self) -> bool {
-            // Guard the cover call, including Kani's implicit reachability check.
+            // Guard `kani::cover` call sites to avoid symbolic witness OOM.
             T::IS_ZST || self.cap <= 16
         }
     }
@@ -943,14 +960,13 @@ pub(super) mod verify {
             alloc.allocate_zeroed(layout).unwrap().cast()
         } else {
             let block = alloc.allocate(layout).unwrap();
-            // SAFETY: The allocation contains at least layout.size() writable bytes.
+            // SAFETY: Allocation holds at least `layout.size()` writable bytes.
             unsafe { block.cast::<u8>().as_ptr().write_bytes(fill, layout.size()) };
             block.cast()
         }
     }
 
-    // Model Vec::into_iter followed by consuming front and back elements.
-    // The byte-filled storage makes every element of the original Vec valid.
+    // Build an `IntoIter` after advancing both ends; `T::FILL` keeps all slots valid.
     pub(in crate::vec) fn marked<T: Elem, A: Allocator>(
         window: Window,
         marker: Marker,
@@ -958,13 +974,12 @@ pub(super) mod verify {
     ) -> IntoIter<T, A> {
         let buf = buffer::<T, _>(window.cap, &alloc, T::FILL);
         if !T::IS_ZST && window.len() != 0 {
-            // SAFETY: The symbolic marker is in the initialized window.
+            // SAFETY: Marker index lies inside the remaining initialized window.
             unsafe {
                 T::write_marker(buf.as_ptr().add(window.front).add(marker.index), marker.value)
             };
         }
-        // SAFETY: The allocated layout matches cap, all elements through old_len
-        // are initialized and the skipped elements have no destructor.
+        // SAFETY: `buf` matches `window.cap`, elements up to `old_len` are valid, and `T: !needs_drop`.
         unsafe { from_allocation(buf, alloc, window) }
     }
 
@@ -976,10 +991,10 @@ pub(super) mod verify {
     ) -> Vec<T, A> {
         let buf = buffer::<T, _>(cap, &alloc, T::FILL);
         if !T::IS_ZST && len != 0 {
-            // SAFETY: The marker index is within the initialized prefix.
+            // SAFETY: Marker index lies within `0..len`.
             unsafe { T::write_marker(buf.as_ptr().add(marker.index), marker.value) };
         }
-        // SAFETY: The allocated layout matches cap and len elements are valid.
+        // SAFETY: `buf` matches `cap` and `0..len` are initialized.
         unsafe { Vec::from_parts_in(buf, len, cap, alloc) }
     }
 
@@ -988,16 +1003,18 @@ pub(super) mod verify {
         alloc: A,
         window: Window,
     ) -> IntoIter<T, A> {
-        // SAFETY: The caller supplies a valid allocation and initialized elements.
+        // SAFETY: Caller supplies a valid allocation with `window.old_len` initialized elements.
         let v = unsafe { Vec::from_parts_in(buf, window.old_len, window.cap, alloc) };
         let mut iter = v.into_iter();
         if T::IS_ZST {
-            // The ZST end stores an address, with no alignment or provenance
-            // requirement. Encode the logical length in its full address word.
-            let addr: usize = unsafe { transmute_unchecked(iter.ptr) };
-            iter.end = unsafe { transmute_unchecked(addr.wrapping_add(window.span)) };
+            // SAFETY: Thin pointers (`NonNull<T>`, `*const T`) and `usize` share layout for sized `T`;
+            // provenance is discarded and the wrapped ZST `end` only encodes logical length.
+            unsafe {
+                let addr: usize = transmute_unchecked(iter.ptr);
+                iter.end = transmute_unchecked(addr.wrapping_add(window.span));
+            }
         } else {
-            // SAFETY: Both cursors are within the original allocation or one past it.
+            // SAFETY: `front` and `front + len` lie within `0..=cap`.
             unsafe {
                 iter.ptr = buf.add(window.front);
                 iter.end = iter.ptr.as_ptr().wrapping_byte_add(window.span);
@@ -1013,6 +1030,8 @@ pub(super) mod verify {
         let marker = Marker::arbitrary::<T>(window.len());
         (marked(window, marker, alloc), window, marker)
     }
+
+    // ---- allocator fixtures ----
 
     pub(in crate::vec) struct OverAlloc;
 
@@ -1061,22 +1080,28 @@ pub(super) mod verify {
     }
 
     #[derive(Default)]
-    pub(in crate::vec) struct AllocState {
+    struct AllocState {
         live: Cell<Option<(NonNull<u8>, Layout)>>,
         frees: Cell<usize>,
         drops: Cell<usize>,
     }
 
     impl AllocState {
-        pub(in crate::vec) fn allocator(&self) -> DropAlloc<'_> {
+        fn allocator(&self) -> DropAlloc<'_> {
             DropAlloc(self)
         }
 
-        pub(in crate::vec) fn check(&self, allocated: bool) {
+        fn check(&self, allocated: bool) {
             assert!(self.live.get().is_none());
             assert!(self.frees.get() == usize::from(allocated));
             assert!(self.drops.get() == 1);
         }
+    }
+
+    pub(in crate::vec) fn check_drop_alloc(f: impl FnOnce(DropAlloc<'_>) -> bool) {
+        let state = AllocState::default();
+        let allocated = f(state.allocator());
+        state.check(allocated);
     }
 
     pub(in crate::vec) struct DropAlloc<'a>(&'a AllocState);
@@ -1136,6 +1161,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::__iterator_get_unchecked ----
+
     fn get_unchecked<T: Elem + Copy, A: Allocator>(alloc: A) {
         let (mut iter, window, marker) = model::<T, _>(alloc);
         let start = (iter.ptr, iter.end);
@@ -1186,18 +1213,20 @@ pub(super) mod verify {
     }
 
     macro_rules! t7 {
-        ($name:ident, $ty:ty, $alloc:ty, $value:expr) => {
+        ($($name:ident: $ty:ty, $alloc:ident);+ $(;)?) => {$(
             #[kani::proof_for_contract(<IntoIter<$ty, $alloc> as core::iter::Iterator>::__iterator_get_unchecked)]
             fn $name() {
-                get_unchecked::<$ty, _>($value);
+                get_unchecked::<$ty, _>($alloc);
             }
-        };
+        )+};
     }
 
-    t7!(check_get_unchecked_u8, u8, Global, Global);
-    t7!(check_get_unchecked_padded, PaddedNiche, Global, Global);
-    t7!(check_get_unchecked_large, LargeElem, Global, Global);
-    t7!(check_get_unchecked_overalloc, u8, OverAlloc, OverAlloc);
+    t7! {
+        check_get_unchecked_u8: u8, Global;
+        check_get_unchecked_padded: PaddedNiche, Global;
+        check_get_unchecked_large: LargeElem, Global;
+        check_get_unchecked_overalloc: u8, OverAlloc;
+    }
 
     macro_rules! t7_zst {
         ($name:ident, $ty:ty) => {
@@ -1242,6 +1271,25 @@ pub(super) mod verify {
         )+};
     }
 
+    macro_rules! prove_alloc {
+        ($check:ident $(, overalloc: $over:ident)? $(, drop_alloc: $drop:ident)?) => {
+            $(
+                #[kani::proof]
+                fn $over() {
+                    $check::<u8, _>(OverAlloc);
+                }
+            )?
+            $(
+                #[kani::proof]
+                fn $drop() {
+                    check_drop_alloc(|a| $check::<u8, _>(a));
+                }
+            )?
+        };
+    }
+
+    // ---- IntoIter::as_slice / as_mut_slice / size_hint ----
+
     fn views<T: Elem, A: Allocator>(alloc: A) {
         let (mut iter, window, marker) = model::<T, _>(alloc);
         let len = window.len();
@@ -1276,10 +1324,18 @@ pub(super) mod verify {
     }
 
     prove!(views;
-        check_slice_views_u8: u8, check_slice_views_usize: usize, check_slice_views_nonpow2: NonPow2,
-        check_slice_views_nonzero: NonZero<u8>, check_slice_views_padded: PaddedNiche, check_slice_views_large: LargeElem,
-        check_slice_views_unit: (), check_slice_views_aligned_zst: AlignedZst, check_slice_views_trivial_clone: TrivialCloneElem,
+        check_slice_views_u8: u8,
+        check_slice_views_usize: usize,
+        check_slice_views_nonpow2: NonPow2,
+        check_slice_views_nonzero: NonZero<u8>,
+        check_slice_views_padded: PaddedNiche,
+        check_slice_views_large: LargeElem,
+        check_slice_views_unit: (),
+        check_slice_views_aligned_zst: AlignedZst,
+        check_slice_views_trivial_clone: TrivialCloneElem,
     );
+
+    // ---- IntoIter::next / next_back ----
 
     fn assert_cursors<T, A: Allocator>(
         iter: &IntoIter<T, A>,
@@ -1346,17 +1402,16 @@ pub(super) mod verify {
     }
 
     prove!(step;
-        check_iter_next_u8: u8, check_iter_next_usize: usize, check_iter_next_nonpow2: NonPow2,
-        check_iter_next_nonzero: NonZero<u8>, check_iter_next_padded: PaddedNiche, check_iter_next_large: LargeElem,
-        check_iter_next_unit: (), check_iter_next_aligned_zst: AlignedZst,
+        check_iter_next_u8: u8,
+        check_iter_next_usize: usize,
+        check_iter_next_nonpow2: NonPow2,
+        check_iter_next_nonzero: NonZero<u8>,
+        check_iter_next_padded: PaddedNiche,
+        check_iter_next_large: LargeElem,
+        check_iter_next_unit: (),
+        check_iter_next_aligned_zst: AlignedZst,
     );
-
-    #[kani::proof]
-    fn check_iter_next_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = step::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(step, drop_alloc: check_iter_next_drop_alloc);
 
     // Each proof has its own execution. Finite step and chunk proofs count
     // ownership transfers, and the loop instantiation checks the tag.
@@ -1432,6 +1487,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::advance_by / advance_back_by / forget_allocation_drop_remaining ----
+
     fn advance<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (mut iter, window, marker) = model::<T, _>(alloc);
         let len = window.len();
@@ -1492,23 +1549,21 @@ pub(super) mod verify {
     }
 
     prove!(advance;
-        check_advance_by_u8: u8, check_advance_by_usize: usize, check_advance_by_nonpow2: NonPow2,
-        check_advance_by_nonzero: NonZero<u8>, check_advance_by_padded: PaddedNiche, check_advance_by_large: LargeElem,
-        check_advance_by_unit: (), check_advance_by_aligned_zst: AlignedZst,
+        check_advance_by_u8: u8,
+        check_advance_by_usize: usize,
+        check_advance_by_nonpow2: NonPow2,
+        check_advance_by_nonzero: NonZero<u8>,
+        check_advance_by_padded: PaddedNiche,
+        check_advance_by_large: LargeElem,
+        check_advance_by_unit: (),
+        check_advance_by_aligned_zst: AlignedZst,
         check_advance_by_trivial_clone: TrivialCloneElem,
     );
-
-    #[kani::proof]
-    fn check_advance_by_overalloc() {
-        advance::<u8, _>(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_advance_by_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = advance::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(
+        advance,
+        overalloc: check_advance_by_overalloc,
+        drop_alloc: check_advance_by_drop_alloc
+    );
 
     #[kani::proof]
     fn check_advance_by_nonpow2_forget() {
@@ -1521,6 +1576,8 @@ pub(super) mod verify {
         }
         detach(iter, window);
     }
+
+    // ---- IntoIter::into_vecdeque ----
 
     fn deque<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (iter, window, marker) = model::<T, _>(alloc);
@@ -1554,16 +1611,15 @@ pub(super) mod verify {
     }
 
     prove!(deque;
-        check_into_vecdeque_u8: u8, check_into_vecdeque_nonpow2: NonPow2, check_into_vecdeque_large: LargeElem,
-        check_into_vecdeque_unit: (), check_into_vecdeque_aligned_zst: AlignedZst,
+        check_into_vecdeque_u8: u8,
+        check_into_vecdeque_nonpow2: NonPow2,
+        check_into_vecdeque_large: LargeElem,
+        check_into_vecdeque_unit: (),
+        check_into_vecdeque_aligned_zst: AlignedZst,
     );
+    prove_alloc!(deque, drop_alloc: check_into_vecdeque_drop_alloc);
 
-    #[kani::proof]
-    fn check_into_vecdeque_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = deque::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    // ---- IntoIter::next_chunk ----
 
     #[kani::proof]
     fn check_next_chunk_nonpow2() {
@@ -1624,11 +1680,6 @@ pub(super) mod verify {
                 "handles empty input for N=0 or returns a partial chunk",
             );
         }
-        check_chunk::<T, _, N>(window, alloc)
-    }
-
-    fn check_chunk<T: Elem, A: Allocator, const N: usize>(window: Window, alloc: A) -> bool {
-        let len = window.len();
         let marker = Marker::arbitrary::<T>(len);
         let mut iter = marked::<T, _>(window, marker, alloc);
         let (ptr, end) = (iter.ptr, iter.end);
@@ -1673,10 +1724,14 @@ pub(super) mod verify {
     }
 
     chunks! {
-        check_next_chunk_u8_0: u8, 0; check_next_chunk_u8_1: u8, 1; check_next_chunk_u8_2: u8, 2;
-        check_next_chunk_u8_4: u8, 4; check_next_chunk_u8_8: u8, 8;
+        check_next_chunk_u8_0: u8, 0;
+        check_next_chunk_u8_1: u8, 1;
+        check_next_chunk_u8_2: u8, 2;
+        check_next_chunk_u8_4: u8, 4;
+        check_next_chunk_u8_8: u8, 8;
         check_next_chunk_nonzero: NonZero<u8>, 4;
-        check_next_chunk_padded: PaddedNiche, 1; check_next_chunk_large_0: LargeElem, 0;
+        check_next_chunk_padded: PaddedNiche, 1;
+        check_next_chunk_large_0: LargeElem, 0;
         check_next_chunk_unit: (), 8;
         check_next_chunk_aligned_zst: AlignedZst, 4;
     }
@@ -1688,9 +1743,7 @@ pub(super) mod verify {
 
     #[kani::proof]
     fn check_next_chunk_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = chunk::<u8, _, 2>(state.allocator());
-        state.check(allocated);
+        check_drop_alloc(|a| chunk::<u8, _, 2>(a));
     }
 
     fn tracked_chunk<const N: usize, const ACTUAL: usize>() {
@@ -1753,6 +1806,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::fold ----
+
     fn fold<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (iter, window, _) = model::<T, _>(alloc);
         iter.fold((), |(), _| ());
@@ -1764,22 +1819,19 @@ pub(super) mod verify {
     }
 
     prove!(fold;
-        check_fold_u8: u8, check_fold_nonzero: NonZero<u8>, check_fold_padded: PaddedNiche,
-        check_fold_large: LargeElem, check_fold_unit: (), check_fold_aligned_zst: AlignedZst,
+        check_fold_u8: u8,
+        check_fold_nonzero: NonZero<u8>,
+        check_fold_padded: PaddedNiche,
+        check_fold_large: LargeElem,
+        check_fold_unit: (),
+        check_fold_aligned_zst: AlignedZst,
     );
-
-    #[kani::proof]
-    fn check_fold_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = fold::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(fold, drop_alloc: check_fold_drop_alloc);
 
     #[kani::proof]
     fn check_fold_drop_tracker() {
         let window = Window::arbitrary::<DropTracker>();
-        // The loop exercises the read-only destructor. The finite
-        // step and chunk cases exercise counted ownership transfers.
+        // `ObserveDrop` runs inside the loop; finite step/chunk harnesses count drops.
         let iter = tracked::<ObserveDrop>(window, 0);
         iter.fold((), |(), element| {
             if window.small_witness::<DropTracker>() {
@@ -1788,6 +1840,8 @@ pub(super) mod verify {
             drop(element);
         });
     }
+
+    // ---- IntoIter::try_fold ----
 
     fn try_fold<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (mut iter, window, marker) = model::<T, _>(alloc);
@@ -1841,25 +1895,22 @@ pub(super) mod verify {
     }
 
     prove!(try_fold;
-        check_try_fold_u8: u8, check_try_fold_padded: PaddedNiche,
+        check_try_fold_u8: u8,
+        check_try_fold_padded: PaddedNiche,
     );
     prove!(try_fold_continue;
-        check_try_fold_usize: usize, check_try_fold_nonzero: NonZero<u8>,
-        check_try_fold_large: LargeElem, check_try_fold_unit: (), check_try_fold_aligned_zst: AlignedZst,
+        check_try_fold_usize: usize,
+        check_try_fold_nonzero: NonZero<u8>,
+        check_try_fold_large: LargeElem,
+        check_try_fold_unit: (),
+        check_try_fold_aligned_zst: AlignedZst,
         check_try_fold_trivial_clone: TrivialCloneElem,
     );
-
-    #[kani::proof]
-    fn check_try_fold_overalloc() {
-        try_fold_continue::<u8, _>(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_try_fold_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = try_fold_continue::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(
+        try_fold_continue,
+        overalloc: check_try_fold_overalloc,
+        drop_alloc: check_try_fold_drop_alloc
+    );
 
     #[kani::proof]
     fn check_try_fold_option() {
@@ -1964,6 +2015,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::drop ----
+
     fn drop_iter<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (iter, window, _) = model::<T, _>(alloc);
         drop(iter);
@@ -1978,20 +2031,19 @@ pub(super) mod verify {
     }
 
     prove!(drop_iter;
-        check_into_iter_drop_u8: u8, check_into_iter_drop_usize: usize, check_into_iter_drop_nonpow2: NonPow2,
-        check_into_iter_drop_nonzero: NonZero<u8>, check_into_iter_drop_padded: PaddedNiche, check_into_iter_drop_large: LargeElem,
-        check_into_iter_drop_unit: (), check_into_iter_drop_aligned_zst: AlignedZst, check_into_iter_drop_trivial_clone: TrivialCloneElem,
+        check_into_iter_drop_u8: u8,
+        check_into_iter_drop_usize: usize,
+        check_into_iter_drop_nonpow2: NonPow2,
+        check_into_iter_drop_nonzero: NonZero<u8>,
+        check_into_iter_drop_padded: PaddedNiche,
+        check_into_iter_drop_large: LargeElem,
+        check_into_iter_drop_unit: (),
+        check_into_iter_drop_aligned_zst: AlignedZst,
+        check_into_iter_drop_trivial_clone: TrivialCloneElem,
     );
-
-    #[kani::proof]
-    fn check_into_iter_drop_overalloc() {
-        drop_iter::<u8, _>(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_into_iter_drop_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = drop_iter::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(
+        drop_iter,
+        overalloc: check_into_iter_drop_overalloc,
+        drop_alloc: check_into_iter_drop_drop_alloc
+    );
 }

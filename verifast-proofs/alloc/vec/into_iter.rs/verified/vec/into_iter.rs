@@ -186,20 +186,83 @@ lem iter_array_sync<T>(k: lifetime_t, t: thread_id_t, t1: thread_id_t, p: *T, co
     leak array_share(k, t1, p, count);
 }
 
+pred iter_fields<T, A>(l: *IntoIter<T, A>, v: IntoIter<T, A>) =
+    vec::into_iter::struct_IntoIter_padding(l) &*&
+    (*l).buf |-> v.buf &*&
+    (*l).cap |-> v.cap &*&
+    (*l).ptr |-> v.ptr &*&
+    (*l).end |-> v.end;
+
+pred_ctor iter_header<T, A>(l: *IntoIter<T, A>, v: IntoIter<T, A>)(;) =
+    vec::into_iter::struct_IntoIter_padding(l) &*&
+    (*l).buf |-> v.buf &*&
+    (*l).cap |-> v.cap &*&
+    (*l).ptr |-> v.ptr &*&
+    (*l).end |-> v.end;
+
+pred_ctor iter_backing_block<T>(id: alloc_id_t, base: *u8, cap: usize)(;) =
+    if std::mem::size_of::<T>() == 0 || cap == 0 {
+        true
+    } else {
+        std::alloc::alloc_block_in(
+            id,
+            base,
+            std::alloc::Layout::from_size_align(cap * std::mem::size_of::<T>(), std::mem::align_of::<T>())
+        )
+    };
+
+inductive alloc_liveness<A> =
+    owned_alloc(t: thread_id_t, alloc: A)
+|   shared_alloc(k: lifetime_t, t: thread_id_t, al: *A, q: real);
+
+pred live_alloc<A>(mode: alloc_liveness<A>, id: alloc_id_t) =
+    match mode {
+        owned_alloc(t, alloc) => std::alloc::Allocator::<A>(t, alloc, id),
+        shared_alloc(k, t, al, q) => [_]std::alloc::Allocator_share::<A>(k, t, al, id) &*& [q]lifetime_token(k),
+    };
+
+lem split_iter_header<T, A>(l: *IntoIter<T, A>)
+    req [?f](*l |-> ?v);
+    ens [f]iter_fields::<T, A>(l, v) &*& [f]((*l).alloc |-> v.alloc);
+{
+    open_points_to(l);
+    close [f]iter_fields::<T, A>(l, v);
+}
+
+lem join_iter_header<T, A>(l: *IntoIter<T, A>, f: real)
+    req [f]iter_fields::<T, A>(l, ?v) &*& [f]((*l).alloc |-> v.alloc);
+    ens [f](*l |-> v);
+{
+    open [f]iter_fields::<T, A>(l, v);
+    close_points_to(l, f);
+}
+
 pred<T, A> <vec::into_iter::IntoIter<T, A>>.share(k, t, l) =
     exists::<IntoIter<T, A>>(?v) &*&
-    [_]frac_borrow(k, mk_points_to(l, v)) &*&
+    exists::<std::alloc::alloc_id_t>(?id) &*&
+    [_]frac_borrow(k, iter_header::<T, A>(l, v)) &*&
+    [_]std::alloc::Allocator_share::<A>(k, t, &(*l).alloc, id) &*&
+    [_]frac_borrow(k, iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)) &*&
     [_]vec::into_iter::iter_range(v, ?front, ?count) &*&
     [_]array_share(k, t, front_ptr(v), count) &*&
+    base_ptr(v) as usize != 0 &*& pointer_within_limits(base_ptr(v)) == true &*&
+    base_ptr(v) as usize % std::mem::align_of::<T>() == 0 &*&
+    (std::mem::size_of::<T>() == 0 || v.cap == 0 ||
+        std::alloc::Layout::new::<T>().repeat(v.cap) == some(pair(
+            std::alloc::Layout::from_size_align(v.cap * std::mem::size_of::<T>(), std::mem::align_of::<T>()),
+            std::mem::size_of::<T>()
+        ))) &*&
     front_ptr(v) as usize % std::mem::align_of::<T>() == 0;
 
-lem vec::into_iter::IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
+lem share_into_iter<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
     req type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(MaskTop) &*&
-        full_borrow(k, vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
+        lifetime_inclusion(k, lft_of_type::<T>()) == true &*&
+        lifetime_inclusion(k, lft_of_type::<A>()) == true &*&
+        full_borrow(k, vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, l)) &*&
+        [?q]lifetime_token(k) &*& ref_origin(l) == l;
     ens type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(MaskTop) &*&
         [_]vec::into_iter::IntoIter_share::<T, A>(k, t, l) &*& [q]lifetime_token(k);
 {
-    assume(lifetime_inclusion(k, lft_of_type::<T>()) && lifetime_inclusion(k, lft_of_type::<A>()));
     let original = vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, l);
     open_full_borrow_strong_m_(k, original);
     open vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, l)();
@@ -208,46 +271,99 @@ lem vec::into_iter::IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: 
     open vec::into_iter::iter_contents(t, v, ?id, ?front, ?values);
     let count = length(values);
     let p = front_ptr(v);
-    vec::initialized_segment_aligned(id.lft, p, values);
     open raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap);
     std::alloc::Allocator_inv();
-    close raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap);
-    lifetime_inclusion_trans(k, lft_of_type::<A>(), id.lft);
-    let snapshot = mk_points_to(l, v);
-    let elements = iter_elements_at_lft(id.lft, t, p, count);
-    close mk_points_to::<IntoIter<T, A>>(l, v)();
-    close iter_elements_at_lft::<T>(id.lft, t, p, count)();
-    close sep(snapshot, elements)();
+    open raw_vec::backing_block(id, base_ptr(v), v.cap);
     open vec::into_iter::iter_range(v, front, count);
+    if std::mem::size_of::<T>() > 0 {
+        mul_mono_l(front, v.cap, std::mem::size_of::<T>());
+        vec::aligned_offset::<T>(base_ptr(v), front);
+    }
     close vec::into_iter::iter_range(v, front, count);
     close vec::into_iter::iter_range(v, front, count);
     leak vec::into_iter::iter_range(v, front, count);
+    std::ptr::NonNull_Sized_as_ptr(v.buf);
+    if std::mem::size_of::<T>() != 0 && v.cap != 0 {
+        assert std::alloc::alloc_block_in(id, base_ptr(v) as *u8, ?alloc_layout);
+        size_align::<T>();
+        std::alloc::is_valid_layout_size_of_align_of::<T>();
+        std::alloc::Layout_size_Layout_from_size_align(std::mem::size_of::<T>(), std::mem::align_of::<T>());
+        std::alloc::Layout_align_Layout_from_size_align(std::mem::size_of::<T>(), std::mem::align_of::<T>());
+        std::alloc::Layout_repeat_some_size_aligned(std::alloc::Layout::new::<T>(), v.cap);
+        std::alloc::Layout_from_size_align_Layout_size_Layout_align(alloc_layout);
+    }
+    lifetime_inclusion_trans(k, lft_of_type::<A>(), id.lft);
+    open_points_to(l);
+    let header = iter_header::<T, A>(l, v);
+    let alloc_fb = std::alloc::Allocator_full_borrow_content_::<A>(t, &(*l).alloc, id);
+    let backing = iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap);
+    let elements = iter_elements_at_lft(id.lft, t, p, count);
+    close iter_header::<T, A>(l, v)();
+    std::alloc::close_Allocator_full_borrow_content_(t, &(*l).alloc);
+    close iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)();
+    close iter_elements_at_lft::<T>(id.lft, t, p, count)();
+    close sep(backing, elements)();
+    close sep(alloc_fb, sep(backing, elements))();
+    close sep(header, sep(alloc_fb, sep(backing, elements)))();
     {
         pred Remainder() =
             vec::into_iter::iter_range(v, front, count) &*&
-            raw_vec::backing_allocation(t, v.alloc, id, base_ptr(v), v.cap) &*&
+            base_ptr(v) as usize != 0 &*& pointer_within_limits(base_ptr(v)) == true &*&
+            base_ptr(v) as usize % std::mem::align_of::<T>() == 0 &*&
+            0 <= v.cap &*& v.cap <= usize::MAX &*&
+            (std::mem::size_of::<T>() == 0 || v.cap * std::mem::size_of::<T>() <= isize::MAX) &*&
+            (std::mem::size_of::<T>() == 0 || v.cap == 0 ||
+                std::alloc::Layout::new::<T>().repeat(v.cap) == some(pair(
+                    std::alloc::Layout::from_size_align(v.cap * std::mem::size_of::<T>(), std::mem::align_of::<T>()),
+                    std::mem::size_of::<T>()
+                ))) &*&
             raw_vec::spare_ranges(id, base_ptr(v), v.cap, front, front + count);
         close Remainder();
-        produce_lem_ptr_chunk restore_full_borrow_(Remainder, sep(snapshot, elements), original)() {
+        produce_lem_ptr_chunk restore_full_borrow_(Remainder, sep(header, sep(alloc_fb, sep(backing, elements))), original)() {
             open Remainder();
-            open sep(snapshot, elements)();
+            open sep(header, sep(alloc_fb, sep(backing, elements)))();
+            open sep(alloc_fb, sep(backing, elements))();
+            open sep(backing, elements)();
+            std::alloc::open_Allocator_full_borrow_content_::<A>(t, &(*l).alloc, id);
+            open iter_header::<T, A>(l, v)();
+            close_points_to(l);
+            assert *l |-> ?v1;
+            open iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)();
+            close raw_vec::backing_block(id, base_ptr(v1), v1.cap);
+            close raw_vec::backing_allocation(t, v1.alloc, id, base_ptr(v1), v1.cap);
             open iter_elements_at_lft::<T>(id.lft, t, p, count)();
             assert array_at_lft(id.lft, p, count, ?restored);
-            close vec::into_iter::iter_contents(t, v, id, front, restored);
-            close vec::into_iter::IntoIter_own::<T, A>(t, v);
-            open mk_points_to::<IntoIter<T, A>>(l, v)();
+            open vec::into_iter::iter_range(v, front, count);
+            close vec::into_iter::iter_range(v1, front, count);
+            close vec::into_iter::iter_contents(t, v1, id, front, restored);
+            close vec::into_iter::IntoIter_own::<T, A>(t, v1);
             open_points_to(l);
             close vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, l)();
         } {
             close_full_borrow_strong_m_();
         }
     }
-    full_borrow_split_m(k, snapshot, elements);
-    full_borrow_into_frac_m(k, snapshot);
+    full_borrow_split_m(k, header, sep(alloc_fb, sep(backing, elements)));
+    full_borrow_split_m(k, alloc_fb, sep(backing, elements));
+    full_borrow_split_m(k, backing, elements);
+    full_borrow_into_frac_m(k, header);
+    std::alloc::share_Allocator_full_borrow_content_m(k, t, &(*l).alloc, id);
+    full_borrow_into_frac_m(k, backing);
     share_iter_elements(k, id.lft, t, p, count);
     close exists(v);
+    close exists(id);
     close vec::into_iter::IntoIter_share::<T, A>(k, t, l);
     leak vec::into_iter::IntoIter_share::<T, A>(k, t, l);
+}
+
+lem vec::into_iter::IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
+    req type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(MaskTop) &*&
+        full_borrow(k, vec::into_iter::IntoIter_full_borrow_content::<T, A>(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
+    ens type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(MaskTop) &*&
+        [_]vec::into_iter::IntoIter_share::<T, A>(k, t, l) &*& [q]lifetime_token(k);
+{
+    assume(lifetime_inclusion(k, lft_of_type::<T>()) && lifetime_inclusion(k, lft_of_type::<A>()));
+    share_into_iter(k, t, l);
 }
 
 lem vec::into_iter::IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
@@ -257,10 +373,15 @@ lem vec::into_iter::IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: 
 {
     open vec::into_iter::IntoIter_share::<T, A>(k, t, l);
     assert [_]exists::<IntoIter<T, A>>(?v);
-    frac_borrow_mono(k, k1, mk_points_to(l, v));
+    assert [_]exists::<std::alloc::alloc_id_t>(?id);
+    std::ptr::NonNull_Sized_as_ptr(v.buf);
+    frac_borrow_mono(k, k1, iter_header::<T, A>(l, v));
+    std::alloc::Allocator_share_mono::<A>(k, k1, t, &(*l).alloc);
+    frac_borrow_mono(k, k1, iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap));
     assert [_]array_share(k, t, front_ptr(v), ?count);
     iter_array_share_mono(k, k1, t, front_ptr(v), count);
     close exists(v);
+    close exists(id);
     close vec::into_iter::IntoIter_share::<T, A>(k1, t, l);
     leak vec::into_iter::IntoIter_share::<T, A>(k1, t, l);
 }
@@ -272,9 +393,12 @@ lem vec::into_iter::IntoIter_sync<T, A>(t1: thread_id_t)
 {
     open vec::into_iter::IntoIter_share::<T, A>(k, t, l);
     assert [_]exists::<IntoIter<T, A>>(?v);
+    assert [_]exists::<std::alloc::alloc_id_t>(?id);
+    std::alloc::Allocator_sync::<A>(t1);
     assert [_]array_share(k, t, front_ptr(v), ?count);
     iter_array_sync(k, t, t1, front_ptr(v), count);
     close exists(v);
+    close exists(id);
     close vec::into_iter::IntoIter_share::<T, A>(k, t1, l);
     leak vec::into_iter::IntoIter_share::<T, A>(k, t1, l);
 }
@@ -285,37 +409,67 @@ lem vec::into_iter::init_ref_IntoIter<T, A>(l: *IntoIter<T, A>)
     ens type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(Nlft) &*& [q]lifetime_token(k) &*&
         [_]vec::into_iter::IntoIter_share::<T, A>(k, t, l) &*& [_]frac_borrow(k, ref_initialized_(l));
 {
+    vec::into_iter::open_ref_init_perm_IntoIter(l);
     open vec::into_iter::IntoIter_share::<T, A>(k, t, src);
     assert [_]exists::<IntoIter<T, A>>(?v);
-    let from = mk_points_to(src, v);
-    let to = mk_points_to(l, v);
-    open_frac_borrow_strong__m(k, from, q);
-    open [?f]mk_points_to::<IntoIter<T, A>>(src, v)();
-    init_ref_readonly(l, 1/2);
-    close [f/2]mk_points_to::<IntoIter<T, A>>(l, v)();
-    close scaledp(f/2, to)();
-    close ref_initialized_::<IntoIter<T, A>>(l)();
-    let combined = sep_(scaledp(f/2, to), ref_initialized_(l));
-    close sep_(scaledp(f/2, to), ref_initialized_(l))();
+    assert [_]exists::<std::alloc::alloc_id_t>(?id);
+    std::alloc::init_ref_Allocator_share_m(k, t, &(*l).alloc);
+    let from = sep_(iter_header::<T, A>(src, v), ref_initialized_(&(*l).alloc));
+    frac_borrow_sep(k, iter_header::<T, A>(src, v), ref_initialized_(&(*l).alloc));
+    let klong = open_frac_borrow_strong_m(k, from, q);
+    open [?f]sep_(iter_header::<T, A>(src, v), ref_initialized_(&(*l).alloc))();
+    open [f]iter_header::<T, A>(src, v)();
+    open [f]ref_initialized_::<A>(&(*l).alloc)();
+    init_ref_readonly(&(*l).buf, 1/2);
+    init_ref_readonly(&(*l).cap, 1/2);
+    init_ref_readonly(&(*l).ptr, 1/2);
+    init_ref_readonly(&(*l).end, 1/2);
+    vec::into_iter::init_ref_padding_IntoIter(l, 1/2);
     {
-        pred Source() = ref_readonly_end_token(l, src, f/2) &*& [f/2](*src |-> v);
-        close Source();
-        produce_lem_ptr_chunk restore_frac_borrow(Source, combined, f, from)() {
-            open Source();
-            open sep_(scaledp(f/2, to), ref_initialized_(l))();
-            open scaledp(f/2, to)();
-            open [f/2]mk_points_to::<IntoIter<T, A>>(l, v)();
+        pred P() = ref_padding_initialized(l);
+        close [1 - f/2]P();
+        vec::into_iter::close_ref_initialized_IntoIter(l);
+        open P();
+    }
+    let to = scaledp(f/2, sep_(ref_initialized_(l), iter_header::<T, A>(l, v)));
+    {
+        pred Ctx() =
+            [f/2]ref_initialized(&(*l).alloc) &*&
+            ref_padding_end_token(l, src, f/2) &*& [f/2]vec::into_iter::struct_IntoIter_padding(src) &*& [1 - f/2]ref_padding_initialized(l) &*&
+            ref_readonly_end_token(&(*l).buf, &(*src).buf, f/2) &*& [f/2]((*src).buf |-> v.buf) &*& [1 - f/2]ref_initialized(&(*l).buf) &*&
+            ref_readonly_end_token(&(*l).cap, &(*src).cap, f/2) &*& [f/2]((*src).cap |-> v.cap) &*& [1 - f/2]ref_initialized(&(*l).cap) &*&
+            ref_readonly_end_token(&(*l).ptr, &(*src).ptr, f/2) &*& [f/2]((*src).ptr |-> v.ptr) &*& [1 - f/2]ref_initialized(&(*l).ptr) &*&
+            ref_readonly_end_token(&(*l).end, &(*src).end, f/2) &*& [f/2]((*src).end |-> v.end) &*& [1 - f/2]ref_initialized(&(*l).end);
+        produce_lem_ptr_chunk frac_borrow_convert_strong(Ctx, to, klong, f, from)() {
+            open scaledp(f/2, sep_(ref_initialized_(l), iter_header::<T, A>(l, v)))();
+            open sep_(ref_initialized_(l), iter_header::<T, A>(l, v))();
             open ref_initialized_::<IntoIter<T, A>>(l)();
-            end_ref_readonly(l);
-            close [f]mk_points_to::<IntoIter<T, A>>(src, v)();
+            open iter_header::<T, A>(l, v)();
+            vec::into_iter::open_ref_initialized_IntoIter(l);
+            open Ctx();
+            end_ref_readonly(&(*l).buf);
+            end_ref_readonly(&(*l).cap);
+            end_ref_readonly(&(*l).ptr);
+            end_ref_readonly(&(*l).end);
+            vec::into_iter::end_ref_padding_IntoIter(l);
+            close [f]iter_header::<T, A>(src, v)();
+            close [f]ref_initialized_::<A>(&(*l).alloc)();
+            close [f]sep_(iter_header::<T, A>(src, v), ref_initialized_(&(*l).alloc))();
         } {
-            close_frac_borrow_strong__m();
+            close Ctx();
+            close [f/2]ref_initialized_::<IntoIter<T, A>>(l)();
+            close [f/2]iter_header::<T, A>(l, v)();
+            close [f/2]sep_(ref_initialized_(l), iter_header::<T, A>(l, v))();
+            close scaledp(f/2, sep_(ref_initialized_(l), iter_header::<T, A>(l, v)))();
+            close_frac_borrow_strong_m();
+            full_borrow_mono(klong, k, to);
         }
     }
-    full_borrow_into_frac_m(k, combined);
-    frac_borrow_split(k, scaledp(f/2, to), ref_initialized_(l));
-    frac_borrow_implies_scaled(k, f/2, to);
+    full_borrow_into_frac_m(k, to);
+    frac_borrow_implies_scaled(k, f/2, sep_(ref_initialized_(l), iter_header::<T, A>(l, v)));
+    frac_borrow_split(k, ref_initialized_(l), iter_header::<T, A>(l, v));
     close exists(v);
+    close exists(id);
     close vec::into_iter::IntoIter_share::<T, A>(k, t, l);
     leak vec::into_iter::IntoIter_share::<T, A>(k, t, l);
 }
@@ -525,31 +679,40 @@ lem empty_range_at_base<T, A>(t: thread_id_t, v: IntoIter<T, A>, id: alloc_id_t,
 
 // ExactSizeIterator::len uses this implementation's size_hint and checks
 // upper == Some(lower). The size_hint proof establishes that equality.
-pub(super) unsafe fn iter_len__VeriFast_wrapper<T, A: Allocator>(iter: &IntoIter<T, A>) -> usize
-//@ req [?f](*iter |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count);
-//@ ens [f](*iter |-> v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count;
+pub(super) unsafe fn iter_len__VeriFast_wrapper<T, A: Allocator>(iter: *const IntoIter<T, A>) -> usize
+//@ req [?f]iter_fields::<T, A>(iter, ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?fb]raw_vec::backing_block::<T>(?id, base_ptr(v), v.cap) &*& live_alloc::<A>(?mode, id);
+//@ ens [f]iter_fields::<T, A>(iter, v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& [fb]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap) &*& live_alloc::<A>(mode, id) &*& result == count;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
-    iter.len()
+    unsafe { (&*iter).len() }
 }
 
 unsafe fn iter_len_mut__VeriFast_wrapper<'a, 'b, T, A: Allocator>(iter: (&'a &'b mut IntoIter<T, A>,)) -> usize
-//@ req [?f](*iter.0 |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count);
-//@ ens [f](*iter.0 |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& result == count;
+//@ req [?f](*iter.0 |-> ?inner) &*& *inner |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?fb]raw_vec::backing_allocation::<T, A>(?at, v.alloc, ?id, base_ptr(v), v.cap);
+//@ ens [f](*iter.0 |-> inner) &*& *inner |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& [fb]raw_vec::backing_allocation::<T, A>(at, v.alloc, id, base_ptr(v), v.cap) &*& result == count;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
     <&mut IntoIter<T, A> as ExactSizeIterator>::len(iter.0)
 }
 
-unsafe fn offset_from_unsigned__VeriFast_wrapper<T>(end: *const T, start: *const T) -> usize
+unsafe fn offset_from_unsigned__VeriFast_wrapper<T, A>(end: *const T, start: *const T) -> usize
 /*@
-req exists::<usize>(?n) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
+req exists::<pair<usize, usize>>(pair(?n, ?off)) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
     end == start + n &*& pointer_within_limits(start) == true &*& pointer_within_limits(end) == true &*&
-    n * std::mem::size_of::<T>() <= isize::MAX;
+    n * std::mem::size_of::<T>() <= isize::MAX &*&
+    if n == 0 {
+        ens result == 0
+        on_unwind_ens false
+    } else {
+        [?fa]raw_vec::backing_block::<T>(?id, ?base, ?cap) &*& live_alloc::<A>(?mode, id) &*&
+        start == base + off &*& 0 <= off &*& off + n <= cap &*&
+        ens result == n &*& [fa]raw_vec::backing_block::<T>(id, base, cap) &*& live_alloc::<A>(mode, id)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result == n;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -628,24 +791,44 @@ fn wrapping_byte_decrement__VeriFast_wrapper<T>(end: *const T) -> *const T
     end.wrapping_byte_sub(1)
 }
 
-unsafe fn non_null_add__VeriFast_wrapper<T>(p: NonNull<T>, n: usize) -> NonNull<T>
+unsafe fn non_null_add__VeriFast_wrapper<T, A>(p: NonNull<T>, n: usize) -> NonNull<T>
 /*@
 req 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*&
-    pointer_within_limits(p.as_ptr() + n) == true &*& (p.as_ptr() + n) as usize != 0;
+    pointer_within_limits(p.as_ptr() + n) == true &*& (p.as_ptr() + n) as usize != 0 &*&
+    if n == 0 || std::mem::size_of::<T>() == 0 {
+        ens result.as_ptr() == p.as_ptr() + n
+        on_unwind_ens false
+    } else {
+        exists::<usize>(?off) &*&
+        [?fa]raw_vec::backing_allocation::<T, A>(?at, ?alloc, ?id, ?base, ?cap) &*&
+        p.as_ptr() == base + off &*& 0 <= off &*& off + n <= cap &*&
+        ens result.as_ptr() == p.as_ptr() + n &*& [fa]raw_vec::backing_allocation::<T, A>(at, alloc, id, base, cap)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result.as_ptr() == p.as_ptr() + n;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
     unsafe { p.add(n) }
 }
 
-unsafe fn non_null_increment__VeriFast_wrapper<T>(p: NonNull<T>) -> NonNull<T>
+unsafe fn non_null_increment__VeriFast_wrapper<T, A>(p: NonNull<T>) -> NonNull<T>
 /*@
 req std::mem::size_of::<T>() <= isize::MAX &*&
-    pointer_within_limits(p.as_ptr() + 1) == true &*& (p.as_ptr() + 1) as usize != 0;
+    pointer_within_limits(p.as_ptr() + 1) == true &*& (p.as_ptr() + 1) as usize != 0 &*&
+    if std::mem::size_of::<T>() == 0 {
+        ens result.as_ptr() == p.as_ptr() + 1
+        on_unwind_ens false
+    } else {
+        exists::<usize>(?off) &*&
+        [?fa]raw_vec::backing_allocation::<T, A>(?at, ?alloc, ?id, ?base, ?cap) &*&
+        p.as_ptr() == base + off &*& 0 <= off &*& off + 1 <= cap &*&
+        ens result.as_ptr() == p.as_ptr() + 1 &*& [fa]raw_vec::backing_allocation::<T, A>(at, alloc, id, base, cap)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result.as_ptr() == p.as_ptr() + 1;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -670,14 +853,23 @@ unsafe fn take_manually_drop__VeriFast_wrapper<A>(slot: &mut ManuallyDrop<A>) ->
     unsafe { ManuallyDrop::take(slot) }
 }
 
-unsafe fn non_null_offset__VeriFast_wrapper<T>(end: NonNull<T>, start: NonNull<T>) -> usize
+unsafe fn non_null_offset__VeriFast_wrapper<T, A>(end: NonNull<T>, start: NonNull<T>) -> usize
 /*@
-req exists::<usize>(?n) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
+req exists::<pair<usize, usize>>(pair(?n, ?off)) &*& 0 <= n &*& std::mem::size_of::<T>() > 0 &*&
     end.as_ptr() == start.as_ptr() + n &*&
     pointer_within_limits(start.as_ptr()) == true &*& pointer_within_limits(end.as_ptr()) == true &*&
-    n * std::mem::size_of::<T>() <= isize::MAX;
+    n * std::mem::size_of::<T>() <= isize::MAX &*&
+    if n == 0 {
+        ens result == 0
+        on_unwind_ens false
+    } else {
+        [?fa]raw_vec::backing_allocation::<T, A>(?at, ?alloc, ?id, ?base, ?cap) &*&
+        start.as_ptr() == base + off &*& 0 <= off &*& off + n <= cap &*&
+        ens result == n &*& [fa]raw_vec::backing_allocation::<T, A>(at, alloc, id, base, cap)
+        on_unwind_ens false
+    };
 @*/
-//@ ens result == n;
+//@ ens true;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -775,35 +967,50 @@ impl<T, A: Allocator> IntoIter<T, A> {
     #[stable(feature = "vec_into_iter_as_slice", since = "1.15.0")]
     pub fn as_slice<'a>(&'a self) -> &'a [T]
     /*@
-    req [?f](*self |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?len) &*&
+    req [?f]iter_fields::<T, A>(self, ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?len) &*&
+        [?fb]raw_vec::backing_block::<T>(?id, base_ptr(v), v.cap) &*&
+        live_alloc::<A>(?mode, id) &*&
         [?q]lifetime_token('a) &*& [_]array_share('a, currentThread, front_ptr(v), len) &*&
         front_ptr(v) as usize % std::mem::align_of::<T>() == 0;
     @*/
     /*@
-    ens [f](*self |-> v) &*& [g]vec::into_iter::iter_range(v, front, len) &*& [q]lifetime_token('a) &*&
+    ens [f]iter_fields::<T, A>(self, v) &*& [g]vec::into_iter::iter_range(v, front, len) &*&
+        [fb]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap) &*& live_alloc::<A>(mode, id) &*&
+        [q]lifetime_token('a) &*&
         [_](<[T]>.share)('a, currentThread, result) &*& result as *T == front_ptr(v) &*& result.len() == len;
     @*/
     /*@
     safety_proof {
         open vec::into_iter::IntoIter_share::<T, A>('a, _t, self);
         assert [_]exists::<IntoIter<T, A>>(?v);
+        assert [_]exists::<std::alloc::alloc_id_t>(?id);
+        assert [?g]vec::into_iter::iter_range(v, ?front, ?count);
+        open [g]vec::into_iter::iter_range(v, front, count);
+        close [g]vec::into_iter::iter_range(v, front, count);
         assert [?q]lifetime_token('a);
-        let fraction = open_frac_borrow('a, mk_points_to(self, v), q/2);
-        open [fraction]mk_points_to::<IntoIter<T, A>>(self, v)();
+        let fraction = open_frac_borrow('a, iter_header::<T, A>(self, v), q/2);
+        open [fraction]iter_header::<T, A>(self, v)();
+        close [fraction]iter_fields::<T, A>(self, v);
+        std::ptr::NonNull_Sized_as_ptr(v.buf);
+        let bfrac = open_frac_borrow('a, iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap), q/4);
+        open [bfrac]iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)();
+        close [bfrac]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap);
+        close live_alloc::<A>(shared_alloc('a, _t, &(*self).alloc, q/8), id);
         call();
-        close [fraction]mk_points_to::<IntoIter<T, A>>(self, v)();
-        close_frac_borrow(fraction, mk_points_to(self, v));
+        open live_alloc::<A>(shared_alloc('a, _t, &(*self).alloc, q/8), id);
+        open [bfrac]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap);
+        close [bfrac]iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)();
+        close_frac_borrow(bfrac, iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap));
+        open [fraction]iter_fields::<T, A>(self, v);
+        close [fraction]iter_header::<T, A>(self, v)();
+        close_frac_borrow(fraction, iter_header::<T, A>(self, v));
     }
     @*/
     {
-        //@ open_points_to(self);
+        //@ open [f]iter_fields::<T, A>(self, v);
         let p: *const T = self.ptr.as_ptr();
-        //@ close_points_to(self, f);
-        let self_ptr: *const Self = self;
-        //@ let receiver = precreate_ref(self_ptr);
-        //@ init_ref_readonly(receiver, 1/2);
-        let count = unsafe { iter_len__VeriFast_wrapper(&*self_ptr) };
-        //@ end_ref_readonly(receiver);
+        //@ close [f]iter_fields::<T, A>(self, v);
+        let count = unsafe { iter_len__VeriFast_wrapper(self) };
         //@ iter_element_layout::<T>();
         //@ open [g]vec::into_iter::iter_range(v, front, len);
         //@ if std::mem::size_of::<T>() > 0 { mul_mono_l(len, v.cap, std::mem::size_of::<T>()); }
@@ -890,8 +1097,8 @@ impl<T, A: Allocator> IntoIter<T, A> {
 
     // The verifier has no generated safety contract for a raw slice result.
     unsafe fn as_raw_mut_slice<'a>(&'a mut self) -> *mut [T]
-    //@ req *self |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count);
-    //@ ens *self |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& result as *T == front_ptr(v) &*& result.len() == count;
+    //@ req *self |-> ?v &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?fb]raw_vec::backing_allocation::<T, A>(?at, v.alloc, ?id, base_ptr(v), v.cap);
+    //@ ens *self |-> v &*& [g]vec::into_iter::iter_range(v, front, count) &*& [fb]raw_vec::backing_allocation::<T, A>(at, v.alloc, id, base_ptr(v), v.cap) &*& result as *T == front_ptr(v) &*& result.len() == count;
     //@ on_unwind_ens false;
     {
         //@ open_points_to(self);
@@ -941,7 +1148,8 @@ impl<T, A: Allocator> IntoIter<T, A> {
         };
     @*/
     /*@
-    on_unwind_ens thread_token(currentThread) &*& reset_iterator(currentThread, self, v.alloc, id) &*&
+    on_unwind_ens strict == true &*& thread_token(currentThread) &*&
+        reset_iterator(currentThread, self, v.alloc, id) &*&
         retired_allocation(id, base_ptr(v), v.cap, front, length(values), ?remaining) &*&
         close_points_to_at_lft_token(1, id.lft, remaining, credit) &*& *remaining |-> _;
     @*/
@@ -1185,10 +1393,16 @@ impl<T, A: Allocator> IntoIter<T, A> {
         //@ close_points_to(buf_ref, 1/2);
         //@ end_ref_readonly(buf_ref);
         let initialized = if T::IS_ZST || {
+            //@ open raw_vec::backing_allocation(currentThread, self.alloc, id, base_ptr(self), self.cap);
+            //@ close live_alloc::<A>(owned_alloc(currentThread, self.alloc), id);
             //@ let check_ref = precreate_ref(&this);
             //@ init_ref_readonly(check_ref, 1/2);
-            let count = unsafe { iter_len__VeriFast_wrapper(&this) };
+            //@ split_iter_header(check_ref);
+            let count = unsafe { iter_len__VeriFast_wrapper(&*this) };
+            //@ join_iter_header(check_ref, 1/2);
             //@ end_ref_readonly(check_ref);
+            //@ open live_alloc::<A>(owned_alloc(currentThread, self.alloc), id);
+            //@ close raw_vec::backing_allocation(currentThread, self.alloc, id, base_ptr(self), self.cap);
             count == 0
         } {
             // All the pointers are the same for ZSTs, so it's fine to
@@ -1201,10 +1415,16 @@ impl<T, A: Allocator> IntoIter<T, A> {
             // this iterator. Because `init.start` = `0`, it follows that either
             // `init.start` < `cap` or `cap` = `init.start` = `0`; thus the range
             // satisfies the requirements of `from_contiguous_raw_parts_in`.
+            //@ open raw_vec::backing_allocation(currentThread, self.alloc, id, base_ptr(self), self.cap);
+            //@ close live_alloc::<A>(owned_alloc(currentThread, self.alloc), id);
             //@ let receiver = precreate_ref(&this);
             //@ init_ref_readonly(receiver, 1/2);
-            let len = unsafe { iter_len__VeriFast_wrapper(&this) };
+            //@ split_iter_header(receiver);
+            let len = unsafe { iter_len__VeriFast_wrapper(&*this) };
+            //@ join_iter_header(receiver, 1/2);
             //@ end_ref_readonly(receiver);
+            //@ open live_alloc::<A>(owned_alloc(currentThread, self.alloc), id);
+            //@ close raw_vec::backing_allocation(currentThread, self.alloc, id, base_ptr(self), self.cap);
             0..len
         } else {
             // SAFETY: `this.ptr` and `this.end` are created via offsets of `this.buf`,
@@ -1232,8 +1452,8 @@ impl<T, A: Allocator> IntoIter<T, A> {
                 //@ close_points_to(base_ref, 1/2);
                 //@ end_ref_readonly(base_ref);
                 //@ mul_mono_l(front, self.cap, std::mem::size_of::<T>());
-                //@ close exists(front);
-                let start = non_null_offset__VeriFast_wrapper(first, base);
+                //@ close exists::<pair<usize, usize>>(pair(front, 0));
+                let start = non_null_offset__VeriFast_wrapper::<T, A>(first, base);
                 //@ let end_ref = precreate_ref(&this);
                 //@ init_ref_readonly(end_ref, 1/2);
                 //@ open_points_to(end_ref);
@@ -1241,8 +1461,12 @@ impl<T, A: Allocator> IntoIter<T, A> {
                 //@ close_points_to(end_ref, 1/2);
                 //@ end_ref_readonly(end_ref);
                 //@ mul_mono_l(front + length(values), self.cap, std::mem::size_of::<T>());
-                //@ close exists::<usize>(front + length(values));
-                let end = offset_from_unsigned__VeriFast_wrapper(last, buf);
+                //@ open raw_vec::backing_allocation(currentThread, self.alloc, id, base_ptr(self), self.cap);
+                //@ close live_alloc::<A>(owned_alloc(currentThread, self.alloc), id);
+                //@ close exists::<pair<usize, usize>>(pair(front + length(values), 0));
+                let end = offset_from_unsigned__VeriFast_wrapper::<T, A>(last, buf);
+                //@ open live_alloc::<A>(owned_alloc(currentThread, self.alloc), id);
+                //@ close raw_vec::backing_allocation(currentThread, self.alloc, id, base_ptr(self), self.cap);
                 //@ close vec::into_iter::iter_range(self, front, length(values));
                 start..end
             }
@@ -1342,7 +1566,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             //@ assert array_at_lft(id.lft, front_ptr(v), length(values), values);
             //@ array_at_lft_split(front_ptr(v), 1);
             //@ array_at_lft_join(front_ptr(v));
-            self.ptr = unsafe { non_null_increment__VeriFast_wrapper(old) };
+            //@ close exists(front);
+            self.ptr = unsafe { non_null_increment__VeriFast_wrapper::<T, A>(old) };
             old
         };
         //@ close_points_to(self);
@@ -1376,24 +1601,39 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>)
-    //@ req [?f](*self |-> ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count);
-    //@ ens [f](*self |-> v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result) &*& result.0 == count &*& result.1 == std::option::Option::Some(count);
+    //@ req [?f]iter_fields::<T, A>(self, ?v) &*& [?g]vec::into_iter::iter_range(v, ?front, ?count) &*& [?fb]raw_vec::backing_block::<T>(?id, base_ptr(v), v.cap) &*& live_alloc::<A>(?mode, id);
+    //@ ens [f]iter_fields::<T, A>(self, v) &*& [g]vec::into_iter::iter_range(v, front, count) &*& [fb]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap) &*& live_alloc::<A>(mode, id) &*& <(usize, std::option::Option<usize>)>.own(currentThread, result) &*& result.0 == count &*& result.1 == std::option::Option::Some(count);
     //@ on_unwind_ens false;
     /*@
     safety_proof {
         open vec::into_iter::IntoIter_share::<T, A>(?k, _t, self);
         assert [_]exists::<IntoIter<T, A>>(?v);
+        assert [_]exists::<std::alloc::alloc_id_t>(?id);
+        assert [?g]vec::into_iter::iter_range(v, ?front, ?count);
+        open [g]vec::into_iter::iter_range(v, front, count);
+        close [g]vec::into_iter::iter_range(v, front, count);
         assert [?q]lifetime_token(k);
-        let f = open_frac_borrow(k, mk_points_to(self, v), q);
-        open [f]mk_points_to::<IntoIter<T, A>>(self, v)();
+        let f = open_frac_borrow(k, iter_header::<T, A>(self, v), q/2);
+        open [f]iter_header::<T, A>(self, v)();
+        close [f]iter_fields::<T, A>(self, v);
+        std::ptr::NonNull_Sized_as_ptr(v.buf);
+        let fb = open_frac_borrow(k, iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap), q/4);
+        open [fb]iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)();
+        close [fb]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap);
+        close live_alloc::<A>(shared_alloc(k, _t, &(*self).alloc, q/4), id);
         let r = call();
-        close [f]mk_points_to::<IntoIter<T, A>>(self, v)();
-        close_frac_borrow(f, mk_points_to(self, v));
+        open live_alloc::<A>(shared_alloc(k, _t, &(*self).alloc, q/4), id);
+        open [fb]raw_vec::backing_block::<T>(id, base_ptr(v), v.cap);
+        close [fb]iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap)();
+        close_frac_borrow(fb, iter_backing_block::<T>(id, base_ptr(v) as *u8, v.cap));
+        open [f]iter_fields::<T, A>(self, v);
+        close [f]iter_header::<T, A>(self, v)();
+        close_frac_borrow(f, iter_header::<T, A>(self, v));
     }
     @*/
     {
         //@ open [g]vec::into_iter::iter_range(v, front, count);
-        //@ open_points_to(self);
+        //@ open [f]iter_fields::<T, A>(self, v);
         let exact = if T::IS_ZST {
             pointer_address__VeriFast_wrapper(self.end)
                 .wrapping_sub(mutable_pointer_address__VeriFast_wrapper(self.ptr.as_ptr()))
@@ -1401,10 +1641,10 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             // ignore-tidy-undocumented-unsafe
             //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
             //@ mul_mono_l(count, v.cap, std::mem::size_of::<T>());
-            //@ close exists(count);
-            unsafe { offset_from_unsigned__VeriFast_wrapper(self.end, self.ptr.as_ptr()) }
+            //@ close exists::<pair<usize, usize>>(pair(count, front));
+            unsafe { offset_from_unsigned__VeriFast_wrapper::<T, A>(self.end, self.ptr.as_ptr()) }
         };
-        //@ close_points_to(self, f);
+        //@ close [f]iter_fields::<T, A>(self, v);
         //@ close [g]vec::into_iter::iter_range(v, front, count);
         exact_hint__VeriFast_wrapper(exact)
     }
@@ -1459,7 +1699,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
             //@ mul_mono_l(step_size, v.cap, size);
             //@ mul_mono_l(0, step_size, size);
             //@ std::ptr::NonNull_as_ptr_as_usize_nonzero(v.ptr);
-            self.ptr = unsafe { non_null_add__VeriFast_wrapper(self.ptr, step_size) };
+            //@ if step_size != 0 { close exists(front); }
+            self.ptr = unsafe { non_null_add__VeriFast_wrapper::<T, A>(self.ptr, step_size) };
         }
         //@ close_points_to(self);
         //@ let receiver = self;
@@ -1544,7 +1785,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     }
 
     #[inline]
-    fn fold<B, F>(self, mut accum: B, mut f: F) -> B
+    fn fold<B, F>(mut self, mut accum: B, mut f: F) -> B
     where
         F: FnMut(B, T) -> B,
     /*@
@@ -1555,21 +1796,19 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     //@ on_unwind_ens thread_token(currentThread);
     /*@ safety_proof { open vec::into_iter::IntoIter_own::<T, A>(_t, self); call(); } @*/
     {
-        let mut iter = self;
-        //@ let iter_addr = &iter;
+        //@ let iter_addr = &self;
         //@ let accum_addr = &accum;
         //@ let callback_addr = &f;
         //@ close_points_to(iter_addr);
         //@ assert *iter_addr |-> ?initial;
-        //@ assert initial == self;
         if T::IS_ZST {
-            //@ open vec::into_iter::iter_contents(currentThread, self, id, front0, values0);
-            //@ open vec::into_iter::iter_range(self, front0, length(values0));
-            //@ close vec::into_iter::iter_range(self, 0, length(values0));
-            //@ close vec::into_iter::iter_contents(currentThread, self, id, 0, values0);
+            //@ open vec::into_iter::iter_contents(currentThread, initial, id, front0, values0);
+            //@ open vec::into_iter::iter_range(initial, front0, length(values0));
+            //@ close vec::into_iter::iter_range(initial, 0, length(values0));
+            //@ close vec::into_iter::iter_contents(currentThread, initial, id, 0, values0);
             #[cfg_attr(
                 all(kani, not(no_global_oom_handling)),
-                safety::loop_invariant(verify::zst_cursor(iter.buf, iter.ptr))
+                safety::loop_invariant(verify::zst_cursor(self.buf, self.ptr))
             )]
             loop {
                 /*@
@@ -1581,20 +1820,20 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
                 //@ iter_range_equal(v, 0, length(values));
                 //@ open vec::into_iter::iter_range(v, 0, length(values));
                 //@ open_points_to(iter_addr);
-                if pointer_ne__VeriFast_wrapper(iter.ptr.as_ptr(), cast_mut__VeriFast_wrapper(iter.end)) {
+                if pointer_ne__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
                     //@ let p = front_ptr(v);
                     //@ iter_lifetime(currentThread, v.alloc, cur_id, base_ptr(v), v.cap);
                     //@ front_slot(currentThread, cur_id.lft, p, values);
                     //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), cur_id.lft);
                     //@ let loan = lifetime_token_trade(func_lft, 1/2, cur_id.lft);
                     //@ open_points_to_at_lft(p, loan);
-                    // SAFETY: we just checked that `iter.ptr` is in bounds.
-                    let tmp = unsafe { non_null_read__VeriFast_wrapper(iter.ptr) };
+                    // SAFETY: we just checked that `self.ptr` is in bounds.
+                    let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
                     //@ close_points_to_at_lft(p);
                     //@ lifetime_token_trade_back(loan, cur_id.lft);
                     //@ leak points_to_at_lft(cur_id.lft, p, head(values));
                     // See `next` for why we subtract from `end` here.
-                    iter.end = wrapping_byte_decrement__VeriFast_wrapper(iter.end);
+                    self.end = wrapping_byte_decrement__VeriFast_wrapper(self.end);
                     //@ close_points_to(iter_addr);
                     //@ assert *iter_addr |-> ?after;
                     //@ open raw_vec::spare_ranges(cur_id, base_ptr(v), v.cap, 0, length(values));
@@ -1602,7 +1841,9 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
                     //@ close vec::into_iter::iter_range(after, 0, length(values) - 1);
                     //@ close vec::into_iter::iter_contents(currentThread, after, cur_id, 0, tail(values));
                     //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
+                    //@ open_points_to(iter_addr);
                     accum = unsafe { fold_element__VeriFast_wrapper(&mut f, accum, tmp) };
+                    //@ close_points_to(iter_addr);
                     //@ open vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
                     //@ open vec::into_iter::iter_contents(currentThread, after, ?next_id, ?next_front, ?next_values);
                     //@ open vec::into_iter::iter_range(after, next_front, length(next_values));
@@ -1616,15 +1857,15 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
                 }
             }
         } else {
-            // SAFETY: `iter.end` can only be null if `T` is a ZST.
+            // SAFETY: `self.end` can only be null if `T` is a ZST.
             #[cfg_attr(
                 all(kani, not(no_global_oom_handling)),
                 safety::loop_invariant(verify::cursor_range(
-                    iter.buf,
-                    iter.ptr,
-                    iter.end,
-                    iter.cap,
-                    on_entry((iter.buf, iter.ptr, iter.end, iter.cap)),
+                    self.buf,
+                    self.ptr,
+                    self.end,
+                    self.cap,
+                    on_entry((self.buf, self.ptr, self.end, self.cap)),
                 ))
             )]
             loop {
@@ -1637,7 +1878,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
                 //@ iter_range_equal(v, front, length(values));
                 //@ open vec::into_iter::iter_range(v, front, length(values));
                 //@ open_points_to(iter_addr);
-                if pointer_ne__VeriFast_wrapper(iter.ptr.as_ptr(), cast_mut__VeriFast_wrapper(iter.end)) {
+                if pointer_ne__VeriFast_wrapper(self.ptr.as_ptr(), cast_mut__VeriFast_wrapper(self.end)) {
                     //@ let p = front_ptr(v);
                     //@ let base = base_ptr(v);
                     //@ iter_lifetime(currentThread, v.alloc, cur_id, base, v.cap);
@@ -1645,14 +1886,15 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
                     //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), cur_id.lft);
                     //@ let loan = lifetime_token_trade(func_lft, 1/2, cur_id.lft);
                     //@ open_points_to_at_lft(p, loan);
-                    // SAFETY: we just checked that `iter.ptr` is in bounds.
-                    let tmp = unsafe { non_null_read__VeriFast_wrapper(iter.ptr) };
+                    // SAFETY: we just checked that `self.ptr` is in bounds.
+                    let tmp = unsafe { non_null_read__VeriFast_wrapper(self.ptr) };
                     //@ close_points_to_at_lft(p);
                     //@ lifetime_token_trade_back(loan, cur_id.lft);
-                    // SAFETY: the maximum this can be is `iter.end`.
-                    // Increment `iter.ptr` first to avoid double dropping in the event of a panic.
+                    // SAFETY: the maximum this can be is `self.end`.
+                    // Increment `self.ptr` first to avoid double dropping in the event of a panic.
                     //@ iter_element_layout::<T>();
-                    iter.ptr = unsafe { non_null_increment__VeriFast_wrapper(iter.ptr) };
+                    //@ close exists(front);
+                    self.ptr = unsafe { non_null_increment__VeriFast_wrapper::<T, A>(self.ptr) };
                     //@ close_points_to(iter_addr);
                     //@ assert *iter_addr |-> ?after;
                     //@ open raw_vec::spare_ranges(cur_id, base, v.cap, front, front + length(values));
@@ -1661,7 +1903,9 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
                     //@ close vec::into_iter::iter_range(after, front + 1, length(values) - 1);
                     //@ close vec::into_iter::iter_contents(currentThread, after, cur_id, front + 1, tail(values));
                     //@ close vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
+                    //@ open_points_to(iter_addr);
                     accum = unsafe { fold_element__VeriFast_wrapper(&mut f, accum, tmp) };
+                    //@ close_points_to(iter_addr);
                     //@ open vec::into_iter::IntoIter_own::<T, A>(currentThread, after);
                 } else {
                     //@ close_points_to(iter_addr);
@@ -1683,7 +1927,9 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         //@ open foreach::<T>([], own(currentThread));
         //@ close iter_to_deallocate(currentThread, exhausted, end_id, end_front, 0);
         //@ open_points_to(iter_addr);
-        iter.forget_remaining_elements_and_dealloc();
+        self.forget_remaining_elements_and_dealloc();
+        //@ close_points_to(iter_addr);
+        //@ open_points_to_(iter_addr);
 
         accum
     }
@@ -1769,7 +2015,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         //@ open_points_to_at_lft(p + i, loan);
         //@ if std::mem::size_of::<T>() > 0 { mul_mono_l(i, v.cap, std::mem::size_of::<T>()); }
         //@ open_points_to(self);
-        let value = unsafe { non_null_read__VeriFast_wrapper(non_null_add__VeriFast_wrapper(self.ptr, i)) };
+        //@ if i != 0 && std::mem::size_of::<T>() != 0 { close exists(front); }
+        let value = unsafe { non_null_read__VeriFast_wrapper(non_null_add__VeriFast_wrapper::<T, A>(self.ptr, i)) };
         //@ close_points_to(self);
         //@ close_points_to_at_lft(p + i);
         //@ lifetime_token_trade_back(loan, k);
@@ -2215,20 +2462,20 @@ pub(super) mod verify {
     use crate::alloc::{AllocError, Layout};
     use crate::vec::Vec;
 
-    // Non-ZST symbolic allocation cap for CBMC's pointer model: CI runs Kani
-    // with `--cbmc-args --object-bits 12`, leaving 52 offset bits (signed
-    // offsets `< 2^51`). Capping non-ZST spans at `2^48` bytes matches 48-bit
-    // x86-64 virtual addressing and leaves headroom for `2 * cap` growth and
-    // alignment without pointer overflow, while keeping lengths symbolic.
-    // ZST lengths are unconstrained up to `usize::MAX`.
+    // Non-ZST symbolic cap for CBMC (`--object-bits 12` leaves 52 offset bits,
+    // signed `< 2^51`). `2^48` bytes matches 48-bit VA and leaves headroom for
+    // `2 * cap` growth and alignment. ZST lengths use the full `usize` range.
     pub(in crate::vec) const MODEL_BYTES: usize = 1 << 48;
+
+    // ---- loop invariants ----
 
     #[inline(always)]
     pub(super) fn zst_cursor<T>(buf: NonNull<T>, ptr: NonNull<T>) -> bool {
-        // SAFETY: NonNull<T> and a thin raw pointer have the same representation.
-        let (buf, ptr): (*mut T, *mut T) =
-            unsafe { (transmute_unchecked(buf), transmute_unchecked(ptr)) };
-        let addr: usize = unsafe { transmute_unchecked(ptr) };
+        // SAFETY: Thin pointers (`NonNull<T>`, `*mut T`) and `usize` share layout for sized `T`;
+        // provenance is discarded and the integer is only used for alignment checks.
+        let (buf, ptr, addr): (*mut T, *mut T, usize) = unsafe {
+            (transmute_unchecked(buf), transmute_unchecked(ptr), transmute_unchecked(ptr))
+        };
         ptr == buf && addr & const { align_of::<T>() - 1 } == 0
     }
 
@@ -2240,14 +2487,27 @@ pub(super) mod verify {
         cap: usize,
         (start_buf, start_ptr, start_end, start_cap): (NonNull<T>, NonNull<T>, *const T, usize),
     ) -> bool {
-        // SAFETY: T is sized, so all three pointer representations are one word.
-        let (buf, ptr): (*const T, *const T) =
-            unsafe { (transmute_unchecked(buf), transmute_unchecked(ptr)) };
-        let (base, front, back): (usize, usize, usize) = unsafe {
-            (transmute_unchecked(buf), transmute_unchecked(ptr), transmute_unchecked(end))
+        // SAFETY: Thin pointers (`NonNull<T>`, `*const T`) and `usize` share layout for sized `T`;
+        // provenance is discarded and the integers are only used for address comparisons.
+        let (buf, ptr, base, front, back, start_buf, first): (
+            *const T,
+            *const T,
+            usize,
+            usize,
+            usize,
+            *const T,
+            usize,
+        ) = unsafe {
+            (
+                transmute_unchecked(buf),
+                transmute_unchecked(ptr),
+                transmute_unchecked(buf),
+                transmute_unchecked(ptr),
+                transmute_unchecked(end),
+                transmute_unchecked(start_buf),
+                transmute_unchecked(start_ptr),
+            )
         };
-        let (start_buf, first): (*const T, usize) =
-            unsafe { (transmute_unchecked(start_buf), transmute_unchecked(start_ptr)) };
         let size = const { size_of::<T>() };
         let front_bytes = wrapping_sub(front, base);
         let back_bytes = wrapping_sub(back, base);
@@ -2263,7 +2523,10 @@ pub(super) mod verify {
             && back_bytes <= cap * size
             && stride::<T>(front_bytes)
             && stride::<T>(back_bytes)
+            // SAFETY: `arith_offset` is a wrapping byte offset (valid even on dangling `cap == 0` pointers);
+            // the result is only compared against `ptr` while bounds above keep `front_bytes <= cap * size < MODEL_BYTES <= isize::MAX`.
             && ptr == unsafe { arith_offset(buf as *const u8, front_bytes as isize) } as *const T
+            // SAFETY: Same wrapping comparison for `back_bytes`.
             && end == unsafe { arith_offset(buf as *const u8, back_bytes as isize) } as *const T
     }
 
@@ -2284,8 +2547,10 @@ pub(super) mod verify {
         }
     }
 
-    // All implementations are inhabited, have no element destructor, and admit
-    // a byte-filled background. The marker write preserves validity everywhere.
+    // ---- element and window fixtures ----
+
+    // All implementations are inhabited, `!needs_drop`, and valid under a
+    // repeated `FILL` byte; `write_marker` preserves validity.
     pub(in crate::vec) unsafe trait Elem: Sized {
         const FILL: u8 = 0;
 
@@ -2295,12 +2560,12 @@ pub(super) mod verify {
 
     macro_rules! element {
         ($ty:ty, $fill:literal, $make:expr, $read:expr) => {
-            // SAFETY: The repeated fill byte denotes a value of this type.
+            // SAFETY: The repeated fill byte denotes a valid value of `$ty`.
             unsafe impl Elem for $ty {
                 const FILL: u8 = $fill;
 
                 unsafe fn write_marker(dst: *mut Self, marker: u8) {
-                    // SAFETY: The caller supplies a writable slot and a valid marker byte.
+                    // SAFETY: Caller supplies a writable slot and valid marker byte.
                     unsafe { dst.write(($make)(marker)) };
                 }
 
@@ -2398,8 +2663,7 @@ pub(super) mod verify {
             kani::assume(len <= old_len.wrapping_sub(front));
             let span = if T::IS_ZST { len } else { len.wrapping_mul(size_of::<T>()) };
             if const { size_of::<T>() == 3 } {
-                // span = 3 * len < MODEL_BYTES. The exact signed quotient
-                // and zero remainder follow for every possible input.
+                // Exact signed division identity for `span = 3 * len < MODEL_BYTES`.
                 kani::assume((span as isize) % 3 == 0 && (span as isize) / 3 == len as isize);
             }
             Self { cap, old_len, front, len, span }
@@ -2414,7 +2678,7 @@ pub(super) mod verify {
         }
 
         pub(in crate::vec) fn small_witness<T>(self) -> bool {
-            // Guard the cover call, including Kani's implicit reachability check.
+            // Guard `kani::cover` call sites to avoid symbolic witness OOM.
             T::IS_ZST || self.cap <= 16
         }
     }
@@ -2452,14 +2716,13 @@ pub(super) mod verify {
             alloc.allocate_zeroed(layout).unwrap().cast()
         } else {
             let block = alloc.allocate(layout).unwrap();
-            // SAFETY: The allocation contains at least layout.size() writable bytes.
+            // SAFETY: Allocation holds at least `layout.size()` writable bytes.
             unsafe { block.cast::<u8>().as_ptr().write_bytes(fill, layout.size()) };
             block.cast()
         }
     }
 
-    // Model Vec::into_iter followed by consuming front and back elements.
-    // The byte-filled storage makes every element of the original Vec valid.
+    // Build an `IntoIter` after advancing both ends; `T::FILL` keeps all slots valid.
     pub(in crate::vec) fn marked<T: Elem, A: Allocator>(
         window: Window,
         marker: Marker,
@@ -2467,13 +2730,12 @@ pub(super) mod verify {
     ) -> IntoIter<T, A> {
         let buf = buffer::<T, _>(window.cap, &alloc, T::FILL);
         if !T::IS_ZST && window.len() != 0 {
-            // SAFETY: The symbolic marker is in the initialized window.
+            // SAFETY: Marker index lies inside the remaining initialized window.
             unsafe {
                 T::write_marker(buf.as_ptr().add(window.front).add(marker.index), marker.value)
             };
         }
-        // SAFETY: The allocated layout matches cap, all elements through old_len
-        // are initialized and the skipped elements have no destructor.
+        // SAFETY: `buf` matches `window.cap`, elements up to `old_len` are valid, and `T: !needs_drop`.
         unsafe { from_allocation(buf, alloc, window) }
     }
 
@@ -2485,10 +2747,10 @@ pub(super) mod verify {
     ) -> Vec<T, A> {
         let buf = buffer::<T, _>(cap, &alloc, T::FILL);
         if !T::IS_ZST && len != 0 {
-            // SAFETY: The marker index is within the initialized prefix.
+            // SAFETY: Marker index lies within `0..len`.
             unsafe { T::write_marker(buf.as_ptr().add(marker.index), marker.value) };
         }
-        // SAFETY: The allocated layout matches cap and len elements are valid.
+        // SAFETY: `buf` matches `cap` and `0..len` are initialized.
         unsafe { Vec::from_parts_in(buf, len, cap, alloc) }
     }
 
@@ -2497,16 +2759,18 @@ pub(super) mod verify {
         alloc: A,
         window: Window,
     ) -> IntoIter<T, A> {
-        // SAFETY: The caller supplies a valid allocation and initialized elements.
+        // SAFETY: Caller supplies a valid allocation with `window.old_len` initialized elements.
         let v = unsafe { Vec::from_parts_in(buf, window.old_len, window.cap, alloc) };
         let mut iter = v.into_iter();
         if T::IS_ZST {
-            // The ZST end stores an address, with no alignment or provenance
-            // requirement. Encode the logical length in its full address word.
-            let addr: usize = unsafe { transmute_unchecked(iter.ptr) };
-            iter.end = unsafe { transmute_unchecked(addr.wrapping_add(window.span)) };
+            // SAFETY: Thin pointers (`NonNull<T>`, `*const T`) and `usize` share layout for sized `T`;
+            // provenance is discarded and the wrapped ZST `end` only encodes logical length.
+            unsafe {
+                let addr: usize = transmute_unchecked(iter.ptr);
+                iter.end = transmute_unchecked(addr.wrapping_add(window.span));
+            }
         } else {
-            // SAFETY: Both cursors are within the original allocation or one past it.
+            // SAFETY: `front` and `front + len` lie within `0..=cap`.
             unsafe {
                 iter.ptr = buf.add(window.front);
                 iter.end = iter.ptr.as_ptr().wrapping_byte_add(window.span);
@@ -2522,6 +2786,8 @@ pub(super) mod verify {
         let marker = Marker::arbitrary::<T>(window.len());
         (marked(window, marker, alloc), window, marker)
     }
+
+    // ---- allocator fixtures ----
 
     pub(in crate::vec) struct OverAlloc;
 
@@ -2570,22 +2836,28 @@ pub(super) mod verify {
     }
 
     #[derive(Default)]
-    pub(in crate::vec) struct AllocState {
+    struct AllocState {
         live: Cell<Option<(NonNull<u8>, Layout)>>,
         frees: Cell<usize>,
         drops: Cell<usize>,
     }
 
     impl AllocState {
-        pub(in crate::vec) fn allocator(&self) -> DropAlloc<'_> {
+        fn allocator(&self) -> DropAlloc<'_> {
             DropAlloc(self)
         }
 
-        pub(in crate::vec) fn check(&self, allocated: bool) {
+        fn check(&self, allocated: bool) {
             assert!(self.live.get().is_none());
             assert!(self.frees.get() == usize::from(allocated));
             assert!(self.drops.get() == 1);
         }
+    }
+
+    pub(in crate::vec) fn check_drop_alloc(f: impl FnOnce(DropAlloc<'_>) -> bool) {
+        let state = AllocState::default();
+        let allocated = f(state.allocator());
+        state.check(allocated);
     }
 
     pub(in crate::vec) struct DropAlloc<'a>(&'a AllocState);
@@ -2645,6 +2917,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::__iterator_get_unchecked ----
+
     fn get_unchecked<T: Elem + Copy, A: Allocator>(alloc: A) {
         let (mut iter, window, marker) = model::<T, _>(alloc);
         let start = (iter.ptr, iter.end);
@@ -2695,18 +2969,20 @@ pub(super) mod verify {
     }
 
     macro_rules! t7 {
-        ($name:ident, $ty:ty, $alloc:ty, $value:expr) => {
+        ($($name:ident: $ty:ty, $alloc:ident);+ $(;)?) => {$(
             #[kani::proof_for_contract(<IntoIter<$ty, $alloc> as core::iter::Iterator>::__iterator_get_unchecked)]
             fn $name() {
-                get_unchecked::<$ty, _>($value);
+                get_unchecked::<$ty, _>($alloc);
             }
-        };
+        )+};
     }
 
-    t7!(check_get_unchecked_u8, u8, Global, Global);
-    t7!(check_get_unchecked_padded, PaddedNiche, Global, Global);
-    t7!(check_get_unchecked_large, LargeElem, Global, Global);
-    t7!(check_get_unchecked_overalloc, u8, OverAlloc, OverAlloc);
+    t7! {
+        check_get_unchecked_u8: u8, Global;
+        check_get_unchecked_padded: PaddedNiche, Global;
+        check_get_unchecked_large: LargeElem, Global;
+        check_get_unchecked_overalloc: u8, OverAlloc;
+    }
 
     macro_rules! t7_zst {
         ($name:ident, $ty:ty) => {
@@ -2751,6 +3027,25 @@ pub(super) mod verify {
         )+};
     }
 
+    macro_rules! prove_alloc {
+        ($check:ident $(, overalloc: $over:ident)? $(, drop_alloc: $drop:ident)?) => {
+            $(
+                #[kani::proof]
+                fn $over() {
+                    $check::<u8, _>(OverAlloc);
+                }
+            )?
+            $(
+                #[kani::proof]
+                fn $drop() {
+                    check_drop_alloc(|a| $check::<u8, _>(a));
+                }
+            )?
+        };
+    }
+
+    // ---- IntoIter::as_slice / as_mut_slice / size_hint ----
+
     fn views<T: Elem, A: Allocator>(alloc: A) {
         let (mut iter, window, marker) = model::<T, _>(alloc);
         let len = window.len();
@@ -2785,10 +3080,18 @@ pub(super) mod verify {
     }
 
     prove!(views;
-        check_slice_views_u8: u8, check_slice_views_usize: usize, check_slice_views_nonpow2: NonPow2,
-        check_slice_views_nonzero: NonZero<u8>, check_slice_views_padded: PaddedNiche, check_slice_views_large: LargeElem,
-        check_slice_views_unit: (), check_slice_views_aligned_zst: AlignedZst, check_slice_views_trivial_clone: TrivialCloneElem,
+        check_slice_views_u8: u8,
+        check_slice_views_usize: usize,
+        check_slice_views_nonpow2: NonPow2,
+        check_slice_views_nonzero: NonZero<u8>,
+        check_slice_views_padded: PaddedNiche,
+        check_slice_views_large: LargeElem,
+        check_slice_views_unit: (),
+        check_slice_views_aligned_zst: AlignedZst,
+        check_slice_views_trivial_clone: TrivialCloneElem,
     );
+
+    // ---- IntoIter::next / next_back ----
 
     fn assert_cursors<T, A: Allocator>(
         iter: &IntoIter<T, A>,
@@ -2855,17 +3158,16 @@ pub(super) mod verify {
     }
 
     prove!(step;
-        check_iter_next_u8: u8, check_iter_next_usize: usize, check_iter_next_nonpow2: NonPow2,
-        check_iter_next_nonzero: NonZero<u8>, check_iter_next_padded: PaddedNiche, check_iter_next_large: LargeElem,
-        check_iter_next_unit: (), check_iter_next_aligned_zst: AlignedZst,
+        check_iter_next_u8: u8,
+        check_iter_next_usize: usize,
+        check_iter_next_nonpow2: NonPow2,
+        check_iter_next_nonzero: NonZero<u8>,
+        check_iter_next_padded: PaddedNiche,
+        check_iter_next_large: LargeElem,
+        check_iter_next_unit: (),
+        check_iter_next_aligned_zst: AlignedZst,
     );
-
-    #[kani::proof]
-    fn check_iter_next_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = step::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(step, drop_alloc: check_iter_next_drop_alloc);
 
     // Each proof has its own execution. Finite step and chunk proofs count
     // ownership transfers, and the loop instantiation checks the tag.
@@ -2941,6 +3243,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::advance_by / advance_back_by / forget_allocation_drop_remaining ----
+
     fn advance<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (mut iter, window, marker) = model::<T, _>(alloc);
         let len = window.len();
@@ -3001,23 +3305,21 @@ pub(super) mod verify {
     }
 
     prove!(advance;
-        check_advance_by_u8: u8, check_advance_by_usize: usize, check_advance_by_nonpow2: NonPow2,
-        check_advance_by_nonzero: NonZero<u8>, check_advance_by_padded: PaddedNiche, check_advance_by_large: LargeElem,
-        check_advance_by_unit: (), check_advance_by_aligned_zst: AlignedZst,
+        check_advance_by_u8: u8,
+        check_advance_by_usize: usize,
+        check_advance_by_nonpow2: NonPow2,
+        check_advance_by_nonzero: NonZero<u8>,
+        check_advance_by_padded: PaddedNiche,
+        check_advance_by_large: LargeElem,
+        check_advance_by_unit: (),
+        check_advance_by_aligned_zst: AlignedZst,
         check_advance_by_trivial_clone: TrivialCloneElem,
     );
-
-    #[kani::proof]
-    fn check_advance_by_overalloc() {
-        advance::<u8, _>(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_advance_by_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = advance::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(
+        advance,
+        overalloc: check_advance_by_overalloc,
+        drop_alloc: check_advance_by_drop_alloc
+    );
 
     #[kani::proof]
     fn check_advance_by_nonpow2_forget() {
@@ -3030,6 +3332,8 @@ pub(super) mod verify {
         }
         detach(iter, window);
     }
+
+    // ---- IntoIter::into_vecdeque ----
 
     fn deque<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (iter, window, marker) = model::<T, _>(alloc);
@@ -3063,16 +3367,15 @@ pub(super) mod verify {
     }
 
     prove!(deque;
-        check_into_vecdeque_u8: u8, check_into_vecdeque_nonpow2: NonPow2, check_into_vecdeque_large: LargeElem,
-        check_into_vecdeque_unit: (), check_into_vecdeque_aligned_zst: AlignedZst,
+        check_into_vecdeque_u8: u8,
+        check_into_vecdeque_nonpow2: NonPow2,
+        check_into_vecdeque_large: LargeElem,
+        check_into_vecdeque_unit: (),
+        check_into_vecdeque_aligned_zst: AlignedZst,
     );
+    prove_alloc!(deque, drop_alloc: check_into_vecdeque_drop_alloc);
 
-    #[kani::proof]
-    fn check_into_vecdeque_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = deque::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    // ---- IntoIter::next_chunk ----
 
     #[kani::proof]
     fn check_next_chunk_nonpow2() {
@@ -3133,11 +3436,6 @@ pub(super) mod verify {
                 "handles empty input for N=0 or returns a partial chunk",
             );
         }
-        check_chunk::<T, _, N>(window, alloc)
-    }
-
-    fn check_chunk<T: Elem, A: Allocator, const N: usize>(window: Window, alloc: A) -> bool {
-        let len = window.len();
         let marker = Marker::arbitrary::<T>(len);
         let mut iter = marked::<T, _>(window, marker, alloc);
         let (ptr, end) = (iter.ptr, iter.end);
@@ -3182,10 +3480,14 @@ pub(super) mod verify {
     }
 
     chunks! {
-        check_next_chunk_u8_0: u8, 0; check_next_chunk_u8_1: u8, 1; check_next_chunk_u8_2: u8, 2;
-        check_next_chunk_u8_4: u8, 4; check_next_chunk_u8_8: u8, 8;
+        check_next_chunk_u8_0: u8, 0;
+        check_next_chunk_u8_1: u8, 1;
+        check_next_chunk_u8_2: u8, 2;
+        check_next_chunk_u8_4: u8, 4;
+        check_next_chunk_u8_8: u8, 8;
         check_next_chunk_nonzero: NonZero<u8>, 4;
-        check_next_chunk_padded: PaddedNiche, 1; check_next_chunk_large_0: LargeElem, 0;
+        check_next_chunk_padded: PaddedNiche, 1;
+        check_next_chunk_large_0: LargeElem, 0;
         check_next_chunk_unit: (), 8;
         check_next_chunk_aligned_zst: AlignedZst, 4;
     }
@@ -3197,9 +3499,7 @@ pub(super) mod verify {
 
     #[kani::proof]
     fn check_next_chunk_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = chunk::<u8, _, 2>(state.allocator());
-        state.check(allocated);
+        check_drop_alloc(|a| chunk::<u8, _, 2>(a));
     }
 
     fn tracked_chunk<const N: usize, const ACTUAL: usize>() {
@@ -3262,6 +3562,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::fold ----
+
     fn fold<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (iter, window, _) = model::<T, _>(alloc);
         iter.fold((), |(), _| ());
@@ -3273,22 +3575,19 @@ pub(super) mod verify {
     }
 
     prove!(fold;
-        check_fold_u8: u8, check_fold_nonzero: NonZero<u8>, check_fold_padded: PaddedNiche,
-        check_fold_large: LargeElem, check_fold_unit: (), check_fold_aligned_zst: AlignedZst,
+        check_fold_u8: u8,
+        check_fold_nonzero: NonZero<u8>,
+        check_fold_padded: PaddedNiche,
+        check_fold_large: LargeElem,
+        check_fold_unit: (),
+        check_fold_aligned_zst: AlignedZst,
     );
-
-    #[kani::proof]
-    fn check_fold_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = fold::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(fold, drop_alloc: check_fold_drop_alloc);
 
     #[kani::proof]
     fn check_fold_drop_tracker() {
         let window = Window::arbitrary::<DropTracker>();
-        // The loop exercises the read-only destructor. The finite
-        // step and chunk cases exercise counted ownership transfers.
+        // `ObserveDrop` runs inside the loop; finite step/chunk harnesses count drops.
         let iter = tracked::<ObserveDrop>(window, 0);
         iter.fold((), |(), element| {
             if window.small_witness::<DropTracker>() {
@@ -3297,6 +3596,8 @@ pub(super) mod verify {
             drop(element);
         });
     }
+
+    // ---- IntoIter::try_fold ----
 
     fn try_fold<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (mut iter, window, marker) = model::<T, _>(alloc);
@@ -3350,25 +3651,22 @@ pub(super) mod verify {
     }
 
     prove!(try_fold;
-        check_try_fold_u8: u8, check_try_fold_padded: PaddedNiche,
+        check_try_fold_u8: u8,
+        check_try_fold_padded: PaddedNiche,
     );
     prove!(try_fold_continue;
-        check_try_fold_usize: usize, check_try_fold_nonzero: NonZero<u8>,
-        check_try_fold_large: LargeElem, check_try_fold_unit: (), check_try_fold_aligned_zst: AlignedZst,
+        check_try_fold_usize: usize,
+        check_try_fold_nonzero: NonZero<u8>,
+        check_try_fold_large: LargeElem,
+        check_try_fold_unit: (),
+        check_try_fold_aligned_zst: AlignedZst,
         check_try_fold_trivial_clone: TrivialCloneElem,
     );
-
-    #[kani::proof]
-    fn check_try_fold_overalloc() {
-        try_fold_continue::<u8, _>(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_try_fold_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = try_fold_continue::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(
+        try_fold_continue,
+        overalloc: check_try_fold_overalloc,
+        drop_alloc: check_try_fold_drop_alloc
+    );
 
     #[kani::proof]
     fn check_try_fold_option() {
@@ -3473,6 +3771,8 @@ pub(super) mod verify {
         }
     }
 
+    // ---- IntoIter::drop ----
+
     fn drop_iter<T: Elem, A: Allocator>(alloc: A) -> bool {
         let (iter, window, _) = model::<T, _>(alloc);
         drop(iter);
@@ -3487,20 +3787,19 @@ pub(super) mod verify {
     }
 
     prove!(drop_iter;
-        check_into_iter_drop_u8: u8, check_into_iter_drop_usize: usize, check_into_iter_drop_nonpow2: NonPow2,
-        check_into_iter_drop_nonzero: NonZero<u8>, check_into_iter_drop_padded: PaddedNiche, check_into_iter_drop_large: LargeElem,
-        check_into_iter_drop_unit: (), check_into_iter_drop_aligned_zst: AlignedZst, check_into_iter_drop_trivial_clone: TrivialCloneElem,
+        check_into_iter_drop_u8: u8,
+        check_into_iter_drop_usize: usize,
+        check_into_iter_drop_nonpow2: NonPow2,
+        check_into_iter_drop_nonzero: NonZero<u8>,
+        check_into_iter_drop_padded: PaddedNiche,
+        check_into_iter_drop_large: LargeElem,
+        check_into_iter_drop_unit: (),
+        check_into_iter_drop_aligned_zst: AlignedZst,
+        check_into_iter_drop_trivial_clone: TrivialCloneElem,
     );
-
-    #[kani::proof]
-    fn check_into_iter_drop_overalloc() {
-        drop_iter::<u8, _>(OverAlloc);
-    }
-
-    #[kani::proof]
-    fn check_into_iter_drop_drop_alloc() {
-        let state = AllocState::default();
-        let allocated = drop_iter::<u8, _>(state.allocator());
-        state.check(allocated);
-    }
+    prove_alloc!(
+        drop_iter,
+        overalloc: check_into_iter_drop_overalloc,
+        drop_alloc: check_into_iter_drop_drop_alloc
+    );
 }
