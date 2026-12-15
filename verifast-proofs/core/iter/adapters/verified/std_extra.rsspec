@@ -249,8 +249,9 @@ mod iter {
 
     pred tra_active_share_end<I>(k: lifetime_t, t: thread_id_t, l: *I, f: real, s: I, id: usize, sz: usize);
 
-    // TRA condition 4 permits only `size_hint`, `size` and `len` on a `tra_active` iterator. The lemma gives a full share, so it
-    // permits every `&self` method, including `Clone::clone` (TRUSTED-BASE.md §6 item 11).
+    // TRA condition 4 (zip.rs) permits only `clone`, `size_hint`, `next_back`, `len`, `__iterator_get_unchecked` and `size` on a
+    // `tra_active` iterator and its clones. The lemma gives a full share, so it permits every `&self` method, and the trusted
+    // `Clone::clone` contract gives the clone a full `<I>.own`, which permits `next` on it (TRUSTED-BASE.md §6 item 11).
     lem tra_active_borrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I, p: *I);
         nonghost_callers_only
         req [?q]lifetime_token(k) &*& [?f](*l |-> ?s) &*& tra_active::<I>(t, s, ?id, ?sz) &*& ref_init_perm(p, l);
@@ -361,6 +362,14 @@ mod mem {
     lem length_Array_elems<T, N: ?Sized>(a: [T; N]);
         req 0 <= int_of_const(typeid(N));
         ens length(Array_elems::<T, N>(a)) == int_of_const(typeid(N));
+
+    // rustc rejects a program that uses an array type of more than isize::MAX bytes (its values are "too big for the
+    // target architecture"), and patch 01 gives size_of::<[T; N]>() == N * size_of::<T>() only under this bound. Side
+    // condition (trusted, not checked by VeriFast; TRUSTED-BASE.md §6 item 11): `[T; N]` is an array type of the
+    // program. verify.sh counts the calls and pins the items that contain them.
+    lem array_type_size_bound<T, N: ?Sized>();
+        req true;
+        ens 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
 
     pred_ctor maybe_uninit_init_own<T>(t: thread_id_t)(m: MaybeUninit<T>) =
         match m.inner() {

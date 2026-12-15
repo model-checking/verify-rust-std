@@ -65,6 +65,8 @@ lem flatten_2xN_mu<T, N>(p: *[[std::mem::MaybeUninit<T>; N]; 2])
     req [?f](*p |-> ?buf) &*& 0 <= int_of_const(typeid(N));
     ens [f](p as *std::mem::MaybeUninit<T>)[..2 * int_of_const(typeid(N))] |-> flat_2xN::<T, N>(buf);
 {
+    std::mem::array_type_size_bound::<std::mem::MaybeUninit<T>, N>();
+    std::mem::array_type_size_bound::<[std::mem::MaybeUninit<T>; N], 2>();
     Array_to_array::<[std::mem::MaybeUninit<T>; N], 2>(p);
     let p2 = p as *[std::mem::MaybeUninit<T>; N];
     open [f]array::<[std::mem::MaybeUninit<T>; N]>(p2, 2, ?hs);
@@ -79,6 +81,8 @@ lem unflatten_2xN_mu<T, N>(p: *[[std::mem::MaybeUninit<T>; N]; 2])
     req [?f](p as *std::mem::MaybeUninit<T>)[..2 * int_of_const(typeid(N))] |-> ?xs &*& 0 <= int_of_const(typeid(N));
     ens [f](*p |-> ?buf) &*& flat_2xN::<T, N>(buf) == xs;
 {
+    std::mem::array_type_size_bound::<std::mem::MaybeUninit<T>, N>();
+    std::mem::array_type_size_bound::<[std::mem::MaybeUninit<T>; N], 2>();
     let n = int_of_const(typeid(N));
     let pm = p as *std::mem::MaybeUninit<T>;
     array_split::<std::mem::MaybeUninit<T>>(pm, n);

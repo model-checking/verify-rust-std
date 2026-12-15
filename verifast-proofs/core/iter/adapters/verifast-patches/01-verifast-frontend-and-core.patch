@@ -3071,25 +3071,28 @@ index 2b64679..013ca18 100644
            end
          )
 diff --git a/src/verifast1.ml b/src/verifast1.ml
-index e0bff63..b346f0f 100644
+index e0bff63..caff1bf 100644
 --- a/src/verifast1.ml
 +++ b/src/verifast1.ml
-@@ -677,7 +677,26 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
-         ctxt#mk_eq app (width_size_term ptr_width)
-     in
-     ctxt#end_formal;
--    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel
-+    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel;
-+    (* Arrays: sizeof([T; N]) == N * sizeof(T) and alignof([T; N]) == alignof(T). Needed when the
-+       array type reaches sizeof/alignof through a type parameter (e.g. a lemma instantiated with
-+       `Chunk := [T; N]`), where the structural evaluation of StaticArrayType does not apply.
-+       Stated for all n, also for lengths of no Rust type (n < 0, n * size > isize::MAX); for those the stock
-+       lemma is_valid_layout_size_of_align_of contradicts it, so proofs must not name them (TRUSTED-BASE.md). *)
+@@ -732,6 +732,31 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       min_long_term, max_long_term, max_ulong_term,
+       min_intptr_term, max_intptr_term, max_uintptr_term
+   
++  (* Arrays: sizeof([T; N]) == N * sizeof(T) and alignof([T; N]) == alignof(T). Needed when the
++     array type reaches sizeof/alignof through a type parameter (e.g. a lemma instantiated with
++     `Chunk := [T; N]`), where the structural evaluation of StaticArrayType does not apply.
++     The size equation is stated only for 0 <= n and n * sizeof(t) <= isize::MAX, the bound that rustc
++     enforces for every array type. For another n, array_typeid(t, n) is the typeid of no Rust type,
++     and the equation would contradict the stock lemma std::alloc::is_valid_layout_size_of_align_of
++     (size <= isize::MAX for every type). The alignment equation contradicts no lemma for any n. *)
++  let () =
 +    ctxt#begin_formal;
 +    let t = ctxt#mk_bound 0 type_info_type_node in
 +    let n = ctxt#mk_bound 1 ctxt#type_int in
 +    let app = mk_sizeof (mk_array_typeid t n) in
-+    let rel = ctxt#mk_eq app (ctxt#mk_mul n (mk_sizeof t)) in
++    let size = ctxt#mk_mul n (mk_sizeof t) in
++    let in_bounds = ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) n) (ctxt#mk_le size max_intptr_term) in
++    let rel = ctxt#mk_implies in_bounds (ctxt#mk_eq app size) in
 +    ctxt#end_formal;
 +    ctxt#assume_forall "sizeof_array" [app] [type_info_type_node; ctxt#type_int] rel;
 +    ctxt#begin_formal;
@@ -3099,10 +3102,11 @@ index e0bff63..b346f0f 100644
 +    let rel = ctxt#mk_eq app (mk_alignof t) in
 +    ctxt#end_formal;
 +    ctxt#assume_forall "alignof_array" [app] [type_info_type_node; ctxt#type_int] rel
- 
-   let union_size_partial umap l un =
-     match try_assoc un umap with
-@@ -1991,35 +2010,137 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
++  
+   let limits_of_type t =
+     let Some (k, s) = int_rank_and_signedness t in
+     match s, width_of_rank k with
+@@ -1991,35 +2016,137 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      @ List.map (fun (cn, (l, _, _, _, _, _, _, tparams)) -> (cn, (l, List.length tparams))) interfmap1
      @ List.map (fun (cn, InterfaceInfo (l, _, _, _, _, tparams)) -> (cn, (l, List.length tparams))) interfmap0
  
@@ -3255,7 +3259,7 @@ index e0bff63..b346f0f 100644
        end
      | Slice t -> Slice (instantiate_type tpenv t)
      | _ -> t
-@@ -2238,7 +2359,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2238,7 +2365,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      | ProjectionTypeExpr (l, te, traitName, traitArgs, assocTypeName) ->
        let t = check te in
        let traitArgs = List.map check traitArgs in
@@ -3264,7 +3268,7 @@ index e0bff63..b346f0f 100644
      | InferredTypeExpr l ->
        let t = InferredType (object end, ref Unconstrained) in
        reportInferredType l t;
-@@ -2473,6 +2594,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2473,6 +2600,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      in
      iter [] structmap0 [] (List.rev structdeclmap)
  
@@ -3280,7 +3284,7 @@ index e0bff63..b346f0f 100644
    let struct_sizedness_map1 =
      let rec sizedness_of_type t: (bool, string) Either.t =
        match unfold_inferred_type t with
-@@ -2491,7 +2621,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2491,7 +2627,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        | BoundedGhostTypeParam (x, _) -> Right x
        | InferredType _ -> failwith "sizedness_of_type: called on unresolved inferred type"
        | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
@@ -3292,7 +3296,7 @@ index e0bff63..b346f0f 100644
      and get_struct_sizedness sn =
        match try_assoc sn struct_sizedness_map1 with
          Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
-@@ -2527,6 +2660,22 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2527,6 +2666,22 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
    let structmap = structmap1 @ structmap0
    let struct_sizedness_map = struct_sizedness_map1 @ struct_sizedness_map0
  
@@ -3315,7 +3319,7 @@ index e0bff63..b346f0f 100644
    let union_size = union_size_partial unionmap
  
    let is_polymorphic_struct sn =
-@@ -3216,6 +3365,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3216,6 +3371,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        StaticArrayType (t, _) when not is_rust -> normalize_pointee_type t
      | _ -> t
  
@@ -3323,7 +3327,7 @@ index e0bff63..b346f0f 100644
    let inferred_type_typeids = Hashtbl.create 100
    let resolve_inferred_type obj state tp =
      state := EqConstraint tp;
-@@ -3228,6 +3378,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3228,6 +3384,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      match (normalize_pointee_type t, normalize_pointee_type t0) with
        (_, Void) -> true
      | (Void, _) -> true
@@ -3340,7 +3344,7 @@ index e0bff63..b346f0f 100644
      | ((PtrType t | RustRefType (_, _, t)), (PtrType t0 | RustRefType (_, _, t0))) -> compatible_pointees t t0
      | t, t0 -> unify_relaxed t t0
    
-@@ -3257,7 +3417,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3257,7 +3423,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        let lft1 = unfold_inferred_type lft1 in
        let lft2 = unfold_inferred_type lft2 in
        begin match lft1, lft2 with
@@ -3350,7 +3354,7 @@ index e0bff63..b346f0f 100644
          ignore @@ unify_relaxed lft1 lft2
        | _ -> ()
        end;
-@@ -4100,25 +4261,23 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -4100,25 +4267,23 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                (rhs, rhs_type)
            | None ->
            match resolve Ghost (pn,ilist) lrhs rhs purefuncmap with
@@ -3381,7 +3385,7 @@ index e0bff63..b346f0f 100644
                expect_type lrhs (Some true) rhs_type predType';
                (rhs, rhs_type)
            | None ->
-@@ -4442,7 +4601,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -4442,7 +4607,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      | GhostTypeParam x -> None
      | BoundedGhostTypeParam (x, {sized}) -> if sized then Some true else None
      | InferredType _ -> None
@@ -3391,7 +3395,7 @@ index e0bff63..b346f0f 100644
      | _ -> failwith ("sizedness_of_type: unexpected type " ^ string_of_type t)
  
    let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
-@@ -4770,6 +4930,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -4770,6 +4936,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        let (w1, w2, t) = promote l e1 e2 in
        begin match t with PtrType _ -> static_error l "Operands should be arithmetic expressions, not pointer expressions" None | _ -> () end;
        (operation_expr funcmap l t operator w1 w2, t, None)
@@ -3408,7 +3412,7 @@ index e0bff63..b346f0f 100644
      | Operation (l, (ShiftLeft | ShiftRight as op), [e1; e2]) ->
        let w1, t1 = perform_integral_promotion e1 in
        let w2, _ = perform_integral_promotion e2 in
-@@ -5017,6 +5187,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -5017,6 +5193,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          | _ -> static_error l "List expression must not contain patterns" None
        in
        check (to_list_expr pats)
@@ -3421,7 +3425,7 @@ index e0bff63..b346f0f 100644
      | CallExpr (l, "#inductive_discriminant", [discrTp], [], LitPat e::discrExprs, Static) ->
        let discrTp = check_pure_type (pn,ilist) tparams Ghost discrTp in
        let w, t, _ = check e in
-@@ -5273,7 +5449,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -5273,7 +5455,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        end;
        begin match arr_t with
          ArrayType tp -> (WReadArray (l, w1, tp, w2), tp, None)
@@ -3432,7 +3436,7 @@ index e0bff63..b346f0f 100644
        | PtrType (StaticArrayType (tp, _)) -> (WOperation (l, Add, [w1; w2], arr_t), PtrType tp, None)
        | PtrType tp -> (WReadArray (l, w1, tp, w2), tp, None)
        | _ when language = Java -> static_error l "Target of array access is not an array." None
-@@ -5504,7 +5682,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -5504,7 +5688,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      check_expr_t_core_core functypemap funcmap classmap interfmap (pn, ilist) tparams tenv inAnnotation e t0 false
    and check_expr_t_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e t0 isCast =
      match (e, unfold_inferred_type t0) with
@@ -3452,7 +3456,7 @@ index e0bff63..b346f0f 100644
      | (IntLit (l, n, _, _, _), PtrType _) when eq_big_int n zero_big_int -> WPureFunCall (l, "null_pointer", [], [])
      | (IntLit (l, n, _, _, _), PtrType _) when isCast ->
        if is_rust then
-@@ -6455,7 +6644,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6455,7 +6650,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      begin match Hashtbl.find_opt inferred_type_typeids obj with
        None ->
        let typeid_term = mk_typeid_term (Printf.sprintf "placeholder_%d" (Oo.id obj)) in
@@ -3461,7 +3465,7 @@ index e0bff63..b346f0f 100644
        Hashtbl.replace inferred_type_typeids obj (typeid_term, resolve);
        typeid_term
      | Some (typeid_term, _) ->
-@@ -6516,7 +6705,29 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6516,7 +6711,29 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      in
      let packed = List.mem Packed attrs in
      let repr_c = dialect <> Some Rust || List.mem ReprC attrs in
@@ -3492,7 +3496,7 @@ index e0bff63..b346f0f 100644
      match body_opt with
      | Some (_, fmap, _) ->
        let rec offset_iter fields current is_first =
-@@ -6612,6 +6823,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -6612,6 +6829,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      | _ -> ()
      end
  
@@ -3518,7 +3522,7 @@ index e0bff63..b346f0f 100644
    let () = if fno_strict_aliasing && List.mem_assoc "has_type" purefuncmap then begin
      ctxt#begin_formal;
      let p = ctxt#mk_bound 0 ctxt#type_inductive in
-@@ -7695,11 +7925,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -7695,11 +7931,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
              let (_, pred_tparams, nbIndices, pts, predSymb, inputParamCount, inductiveness) = List.assoc rhs predfammap in
              predSymb
            | PureFuncType _ ->
@@ -3532,7 +3536,7 @@ index e0bff63..b346f0f 100644
          ctxt#begin_formal;
          let targs_env = List.mapi (fun i x -> (x ^ "_typeid", ctxt#mk_bound i ctxt#type_inductive)) tparams in
          let targs = List.map snd targs_env in
-@@ -8311,7 +8541,18 @@ let check_if_list_is_defined () =
+@@ -8311,7 +8547,18 @@ let check_if_list_is_defined () =
  
    let check_shift_amount ass_term l t v =
      match language, ass_term with
@@ -3552,7 +3556,7 @@ index e0bff63..b346f0f 100644
        let width =
          match t with
            Int (Signed, k) -> ctxt#mk_sub (ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k)) (ctxt#mk_intlit 1)
-@@ -8441,18 +8682,32 @@ let check_if_list_is_defined () =
+@@ -8441,18 +8688,32 @@ let check_if_list_is_defined () =
        ctxt#mk_mod v1 v2
      | ShiftLeft ->
        begin match language, t, ass_term with
@@ -3587,7 +3591,7 @@ index e0bff63..b346f0f 100644
      | _ -> static_error l "This operator is not supported in this position." None
      end
  
-@@ -8694,8 +8949,10 @@ let check_if_list_is_defined () =
+@@ -8694,8 +8955,10 @@ let check_if_list_is_defined () =
      | WOperation (l, ShiftRight, [e1; e2], t) ->
        evs state [e1; e2] $. fun state [v1; v2] ->
        check_shift_amount ass_term l t v2;
