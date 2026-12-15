@@ -1,0 +1,19 @@
+Mutant: P-char-next-match
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified
+Focus: str/pattern.rs:1187
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1187,7 +1187,7 @@
+     fn next_match(&mut self) -> Option<(usize, usize)>
+     //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <CharSearcher<'a>>.own(t, s0);
+     /*@
+-    ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <CharSearcher<'a>>.own(t, s1) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <CharSearcher<'a>>.own(t, s1) &*&
+         <std::option::Option<(usize, usize)>>.own(t, result) &*& s1.haystack == s0.haystack &*&
+         [_]Hay('a, s0.haystack)(?hb) &*&
+         match result {

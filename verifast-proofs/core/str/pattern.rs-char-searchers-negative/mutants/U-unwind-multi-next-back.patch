@@ -1,0 +1,19 @@
+Mutant: U-unwind-multi-next-back
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Copy: verified-unwind
+Focus: str/pattern.rs:1886
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1891,7 +1891,7 @@
+         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
+     @*/
+     /*@
+-    on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <C>.own(t, s1.char_eq) &*&
++    on_unwind_ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <C>.own(t, s1.char_eq) &*&
+         [_]str_bytes('a, s0.haystack, ?hb) &*& char_indices_ok::<'a, C>(s1, hb) == true &*& s1.haystack == s0.haystack &*&
+         back_moved_one_char::<'a, C>(s0, s1, hb) == true;
+     @*/

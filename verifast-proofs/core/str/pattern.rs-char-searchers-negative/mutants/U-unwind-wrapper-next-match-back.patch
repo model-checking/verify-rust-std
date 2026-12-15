@@ -1,0 +1,19 @@
+Mutant: U-unwind-wrapper-next-match-back
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Copy: verified-unwind
+Focus: str/pattern.rs:2098
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -2105,7 +2105,7 @@
+                 Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
+             };
+         @*/
+-        //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *&(*self).0 |-> ?m1 &*& MultiCharEqSearcher_own(t, m1) &*& Hay('a, m1.haystack) == Hay('a, (s0.0).haystack) &*& <Self>.len_ok();
++        //@ on_unwind_ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *&(*self).0 |-> ?m1 &*& MultiCharEqSearcher_own(t, m1) &*& Hay('a, m1.haystack) == Hay('a, (s0.0).haystack) &*& <Self>.len_ok();
+         /*@
+         safety_proof {
+             let r = call();

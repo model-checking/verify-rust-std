@@ -1,0 +1,19 @@
+Mutant: M-char-next-back-past-end
+Breaks: CharSearcher::next_back takes an unchecked slice one byte past the end of its window.
+Copy: verified
+Focus: str/pattern.rs:1332
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove end <= ptr_len(
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1346,7 +1346,7 @@
+         //@ let f0 = s0.finger;
+         //@ utf8_window_valid(hb, f0, old_finger);
+         // SAFETY: see the comment for next() above
+-        let slice = unsafe { self.haystack.get_unchecked(self.finger..old_finger) };
++        let slice = unsafe { self.haystack.get_unchecked(self.finger..old_finger + 1) };
+         let mut iter = slice.chars();
+         //@ let r0 = precreate_ref(&iter);
+         //@ init_ref_readonly(r0, 1/2);

@@ -1,0 +1,19 @@
+Mutant: P-multi-into-searcher
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified
+Focus: str/pattern.rs:1699
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1699,7 +1699,7 @@
+     fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C>
+     //@ req thread_token(?t) &*& [?q]lifetime_token('_) &*& <C>.own(t, self.0) &*& [_]str_share('_, t, haystack);
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('_) &*& <C>.own(t, result.char_eq) &*& [_]str_bytes('_, haystack, ?hb) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('_) &*& <C>.own(t, result.char_eq) &*& [_]str_bytes('_, haystack, ?hb) &*&
+         result.haystack == haystack &*& result.char_indices.as_str() as *u8 == haystack as *u8 &*&
+         result.char_indices.as_str().len() == haystack.len() &*& result.char_indices.offset() == 0 &*&
+         exists::<MultiCharEqSearcher<'_, C>>(result); // names the result in the safety proof, whether or not unwinding is checked

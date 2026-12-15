@@ -1,0 +1,19 @@
+Mutant: P-char-utf8-size
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified
+Focus: str/pattern.rs:539
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -538,7 +538,7 @@
+ impl CharSearcher<'_> {
+     fn utf8_size(&self) -> usize
+     //@ req [?f](*self).utf8_size |-> ?n;
+-    //@ ens [f](*self).utf8_size |-> n &*& result == n;
++    //@ ens 1 == 2 &*& [f](*self).utf8_size |-> n &*& result == n;
+     //@ on_unwind_ens false;
+     /*@
+     safety_proof {

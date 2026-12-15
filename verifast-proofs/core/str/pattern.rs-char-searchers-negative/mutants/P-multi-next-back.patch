@@ -1,0 +1,19 @@
+Mutant: P-multi-next-back
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified
+Focus: str/pattern.rs:1866
+Options: -ignore_unwind_paths
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1866,7 +1866,7 @@
+     fn next_back(&mut self) -> SearchStep
+     //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <MultiCharEqSearcher<'a, C>>.own(t, s0);
+     /*@
+-    ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
+         <SearchStep>.own(t, result) &*& s1.haystack == s0.haystack &*&
+         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
+     @*/
