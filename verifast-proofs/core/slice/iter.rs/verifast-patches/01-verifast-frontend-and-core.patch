@@ -255,7 +255,7 @@ index e27eee3..9da8cc9 100644
    in
    let tpText =
 diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
-index 4e237a6..9480892 100644
+index 4e237a6..a3afd66 100644
 --- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 +++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
 @@ -217,7 +217,8 @@ module Mir = struct
@@ -1119,7 +1119,7 @@ index 4e237a6..9480892 100644
            Some ret_ty,
            Printf.sprintf "%s::%s" trait_name name,
            vf_param_decls,
-@@ -4776,7 +5214,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4776,7 +5214,41 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            (*virtual*) false,
            (*overrides*) [] )
      in
@@ -1152,13 +1152,17 @@ index 4e237a6..9480892 100644
 +                false,
 +                [] );
 +          ]
-+      | _ -> []
++      | Some _ ->
++          Ast.static_error loc
++            "An explicit specification on a required function of a safe trait is checked against the generated specification only with -ignore_unwind_paths"
++            None
++      | None -> []
 +    in
 +    Ok (decl :: extra_decls)
  
    let translate_ty_alias_decl (ty_alias_cpn : VfMirStub.Reader.TyAlias.t) =
      let open VfMirStub.Reader.TyAlias in
-@@ -4792,16 +5260,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4792,16 +5264,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let* required_fns =
        CapnpAux.ind_list_get_list (TraitRd.required_fns_get trait_cpn)
      in
@@ -1202,7 +1206,7 @@ index 4e237a6..9480892 100644
  
    let decode_clause (clause_cpn : D.clause) =
      match clause_cpn with
-@@ -4938,7 +5429,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4938,7 +5433,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          (loop_spec_blocks_get_list body_cpn)
      in
      let ghost_stmts =
@@ -1225,7 +1229,7 @@ index 4e237a6..9480892 100644
      in
      let imp_span_cpn = imp_span_get body_cpn in
      let* imp_loc = translate_span_data imp_span_cpn in
-@@ -4954,12 +5459,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4954,12 +5463,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        Rocq_writer.rocq_suppress_output Args.rocq_writer @@ fun () ->
        ListAux.try_map translate_var_debug_info vdis_cpn
      in
@@ -1246,7 +1250,7 @@ index 4e237a6..9480892 100644
          let def_path = def_path_get body_cpn in
          let name = TrName.translate_def_path def_path in
          Rocq_writer.rocq_print_tuple Args.rocq_writer @@ fun () ->
-@@ -4971,6 +5481,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4971,6 +5485,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          let moduleName = module_def_path_get body_cpn in
          (* print_endline ("Translating Mod: " ^ moduleName ^ " --- Body: " ^ name); *)
          let split_name = TrName.split_def_path moduleName name in
@@ -1257,7 +1261,7 @@ index 4e237a6..9480892 100644
          let impl_block_gens = impl_block_generics_get_list body_cpn |> List.map translate_generic_param_def in
          let hir_gens_cpn = hir_generics_get body_cpn in
          let* gens, gens_loc = translate_hir_generics hir_gens_cpn in
-@@ -4985,7 +5499,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -4985,7 +5503,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                List.mem name early_bound_generic_param_names)
              gens
          in
@@ -1329,7 +1333,7 @@ index 4e237a6..9480892 100644
          let vf_tparams = List.map (fun (name, _) -> name) gens in
          let* primed_lft_param_names =
            ListAux.try_filter_map
-@@ -5000,16 +5577,82 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5000,16 +5581,82 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            if is_trait_fn_get body_cpn then "Self" :: vf_tparams else vf_tparams
          in
          let clauses =
@@ -1417,7 +1421,7 @@ index 4e237a6..9480892 100644
                 | _ -> [])
          in
          let* projection_clause_stmts =
-@@ -5023,14 +5666,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5023,14 +5670,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 | `Outlives (r1, r2) -> [ (r1, r2) ]
                 | _ -> [])
          in
@@ -1446,7 +1450,7 @@ index 4e237a6..9480892 100644
          Rocq_writer.rocq_print_big_record_field Args.rocq_writer "output" begin fun () ->
            Rocq_writer.rocq_print_data Args.rocq_writer Vf_mir_rocq.rocq_print_ty output
          end;
-@@ -5138,11 +5793,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5138,11 +5797,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  in
                  gen_drop_contract body_tr_defs_ctx.adt_defs self_ty
                    self_ty_targs self_lft_args fn_sig_loc
@@ -1482,7 +1486,7 @@ index 4e237a6..9480892 100644
              in
              let contract_template =
                (false, (None, None), Some pre_post_template, false)
-@@ -5161,6 +5835,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5161,6 +5839,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  (terminates : bool) ) =
              contract
            in
@@ -1532,7 +1536,7 @@ index 4e237a6..9480892 100644
            Ast.Func
              ( loc,
                Ast.Regular,
-@@ -5231,6 +5948,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5231,6 +5952,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                let body_sig = mk_fn_decl contract_template None in
                Some (split_name, body_sig)
          in
@@ -1541,7 +1545,7 @@ index 4e237a6..9480892 100644
          Ok
            ( body_sig_opt,
              (split_name, body),
-@@ -5596,9 +6315,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5596,9 +6319,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      let tp1 =
        StructTypeExpr (adt_def_loc, Some name, None, [], tparams_targs1)
      in
@@ -1563,7 +1567,7 @@ index 4e237a6..9480892 100644
          | PtrTypeExpr (_, _) | RustRefTypeExpr (_, _, _, _) ->
              CastExpr
                ( l,
-@@ -5905,11 +6636,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5905,11 +6640,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    [ lpat_var "k" ],
                    Static ) )
          in
@@ -1597,7 +1601,7 @@ index 4e237a6..9480892 100644
                   atomic_mask_token "MaskTop";
                   fbor_pred;
                   lft_token (VarPat (adt_def_loc, "q"));
-@@ -5926,7 +6678,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -5926,7 +6682,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                             Static );
                         Var (adt_def_loc, "l");
                       ] );
@@ -1606,7 +1610,7 @@ index 4e237a6..9480892 100644
              None
          in
          let pre =
-@@ -7614,7 +8366,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7614,7 +8370,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          | Some id1' -> if id1' = id2 then Some env else None
          end
      | Type ty1, Type ty2 -> match_types env ty1 ty2
@@ -1621,7 +1625,7 @@ index 4e237a6..9480892 100644
  
    and match_gen_arg_lists env args1 args2 =
      match (args1, args2) with
-@@ -7636,6 +8394,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7636,6 +8398,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
      | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
          if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
@@ -1629,7 +1633,7 @@ index 4e237a6..9480892 100644
      | ( RawPtr { ty = ty1; mutability = mut1 },
          RawPtr { ty = ty2; mutability = mut2 } ) ->
          if mut1 = mut2 then match_types env ty1 ty2 else None
-@@ -7649,6 +8408,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7649,6 +8412,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          match_type_lists env' rest1 rest2
      | _ -> None
  
@@ -1663,7 +1667,7 @@ index 4e237a6..9480892 100644
    let compute_trait_impl_fn_specialisations trait_impls =
      trait_impls
      |> Util.flatmap
-@@ -7671,49 +8457,75 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7671,49 +8461,75 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      with
                      | None -> None
                      | Some env ->
@@ -1775,7 +1779,7 @@ index 4e237a6..9480892 100644
             let items =
               List.map (fun ({ name } : D.trait_impl_item) -> name) items
             in
-@@ -7913,6 +8725,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -7913,6 +8729,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 3)) -> {kind = Type {kind=Int I64}}
      | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 4)) -> {kind = Type {kind=Int I128}}
      | Ast.ManifestTypeExpr (_, Int (Signed, PtrRank)) -> {kind = Type {kind=Int ISize}}
@@ -1785,7 +1789,7 @@ index 4e237a6..9480892 100644
      | te -> Ast.static_error (Ast.type_expr_loc te) "This type expression is not supported in function specializations" None
  
    let translate_vf_mir (extern_specs : string list)
-@@ -8029,6 +8844,42 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8029,6 +8848,42 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          compute_trait_impl_fn_specialisations trait_impls @
          fn_specializations
        in
@@ -1828,7 +1832,7 @@ index 4e237a6..9480892 100644
        let fn_specialisations_table = Hashtbl.create 10 in
        Hashtbl.add_seq fn_specialisations_table (List.to_seq fn_specialisations);
        let fn_specializer trait_fn substs =
-@@ -8082,30 +8933,93 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+@@ -8082,30 +8937,93 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        let* traits_cpn =
          CapnpAux.ind_list_get_list (VfMirRd.VfMir.traits_get vf_mir_cpn)
        in
