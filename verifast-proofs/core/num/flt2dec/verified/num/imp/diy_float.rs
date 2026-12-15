@@ -24,6 +24,7 @@ impl Fp {
     pub fn mul(self, other: Self) -> Self
     //@ req thread_token(?t) &*& <Fp>.own(t, self) &*& <Fp>.own(t, other);
     //@ ens thread_token(t) &*& <Fp>.own(t, result);
+    //@ on_unwind_ens false;
     //@ safety_proof { call(); }
     {
         //@ leak <Fp>.own(t, self) &*& <Fp>.own(t, other);
@@ -38,6 +39,7 @@ impl Fp {
     pub fn normalize(self) -> Self
     //@ req thread_token(?t) &*& <Fp>.own(t, self);
     //@ ens thread_token(t) &*& <Fp>.own(t, result);
+    //@ on_unwind_ens false;
     //@ safety_proof { call(); }
     {
         //@ leak <Fp>.own(t, self);
