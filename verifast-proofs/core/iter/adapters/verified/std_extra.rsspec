@@ -556,18 +556,24 @@ mod slice {
             &*& [_](<&'b mut std::slice::Iter<'a, T>>.size_hint_post(k, t, ref_origin(pp), ?r));
         ens [f](*pp |-> rv) &*& *p |-> s &*& <std::slice::Iter<'a, T>>.own(t, s) &*& r.0 == slice_iter_len::<std::slice::Iter<'a, T>>(s);
 
-    // Linear bridge for `<&mut std::slice::Iter<'a, T> as AsRef<[T]>>::as_ref`.
-    pred slice_iter_as_ref_held<R, S, T>(pp: *R, f_pp: real, rv: R, p: *S, f_p: real, it: S, res: *[T]);
+    // Linear bridge for `<&mut std::slice::Iter<'a, T> as AsRef<[T]>>::as_ref`, which returns the remaining
+    // slice of the iterator. `pp` is the address of the local that holds the reference `rv`, and `p` is the
+    // iterator that `rv` points to. `slice_iter_copy_borrow` shows that this iterator is a valid one that
+    // the caller owns (see `slice_iter_open_copy`). The `as_ref_target` chunk is tied to the type
+    // `&mut slice::Iter<'a, T>` and to the address `pp`, so it serves no other `as_ref` call.
+    pred slice_iter_as_ref_held<'b, 'a, T>(pp: *&'b mut std::slice::Iter<'a, T>, f_pp: real, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>, f_p: real, it: std::slice::Iter<'a, T>, res: *[T]);
 
-    lem open_slice_iter_as_ref<R, S, T>(pp: *R, rv: R, p: *S, tag: *T);
-        req [?f_pp](*pp |-> rv) &*& [?f_p](*p |-> ?it);
-        ens std::convert::as_ref_target::<[T]>(pp as pointer, ?res)
-            &*& res as *T == slice_iter_ptr::<S, T>(it) &*& res.len() == slice_iter_len::<S>(it)
-            &*& slice_iter_as_ref_held::<R, S, T>(pp, f_pp, rv, p, f_p, it, res);
+    lem open_slice_iter_as_ref<'b, 'a, T>(pp: *&'b mut std::slice::Iter<'a, T>, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>, tag: *T);
+        req [?f_pp](*pp |-> rv) &*& (rv as *std::slice::Iter<'a, T>) == p &*& [?f_p](*p |-> ?it)
+            &*& slice_iter_copy_borrow::<'a, T>(?t, it, ?f, ?vs, ?qa);
+        ens slice_iter_copy_borrow::<'a, T>(t, it, f, vs, qa)
+            &*& std::convert::as_ref_target::<&'b mut std::slice::Iter<'a, T>, [T]>(pp as pointer, ?res)
+            &*& res as *T == slice_iter_ptr::<std::slice::Iter<'a, T>, T>(it) &*& res.len() == slice_iter_len::<std::slice::Iter<'a, T>>(it)
+            &*& slice_iter_as_ref_held::<'b, 'a, T>(pp, f_pp, rv, p, f_p, it, res);
 
-    lem close_slice_iter_as_ref<R, S, T>(pp: *R, tag: *T);
-        req std::convert::as_ref_target::<[T]>(pp as pointer, ?res)
-            &*& slice_iter_as_ref_held::<R, S, T>(pp, ?f_pp, ?rv, ?p, ?f_p, ?it, res);
+    lem close_slice_iter_as_ref<'b, 'a, T>(pp: *&'b mut std::slice::Iter<'a, T>, tag: *T);
+        req std::convert::as_ref_target::<&'b mut std::slice::Iter<'a, T>, [T]>(pp as pointer, ?res)
+            &*& slice_iter_as_ref_held::<'b, 'a, T>(pp, ?f_pp, ?rv, ?p, ?f_p, ?it, res);
         ens [f_pp](*pp |-> rv) &*& [f_p](*p |-> it);
     @*/
 
@@ -590,12 +596,14 @@ mod slice {
 
 mod convert {
     /*@
-    pred as_ref_target<U>(addr: pointer; res: *U);
+    // `as_ref_target::<S, U>(addr, res)`: a call of `<S as AsRef<U>>::as_ref` on the `S` at `addr` returns
+    // `res`. Only `std::slice::open_slice_iter_as_ref` produces it, for `S = &mut slice::Iter<'a, T>`.
+    pred as_ref_target<S, U>(addr: pointer; res: *U);
     @*/
     mod AsRef {
         fn as_ref<S: ?Sized, U: ?Sized, 'b>(self: &'b S) -> &'b U;
-        //@ req std::convert::as_ref_target::<U>(self as pointer, ?res);
-        //@ ens std::convert::as_ref_target::<U>(self as pointer, res) &*& result == res;
+        //@ req std::convert::as_ref_target::<S, U>(self as pointer, ?res);
+        //@ ens std::convert::as_ref_target::<S, U>(self as pointer, res) &*& result == res;
         //@ on_unwind_ens false;
     }
 }
