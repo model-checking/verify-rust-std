@@ -1,0 +1,16 @@
+Mutant: P-compare-exchange-weak
+Breaks: the postcondition of sync::atomic::atomic_compare_exchange_weak is made false (1 == 2): the proof must not prove it.
+Function: sync::atomic::atomic_compare_exchange_weak
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4802,7 +4802,7 @@
+ ) -> Result<T, T>
+ //@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& atomic_failure_panics(failure) || inv_(new);
+ /*@
+-ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_failure_panics(failure) &*&
++ens 1 == 2 &*& thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_failure_panics(failure) &*&
+     match result { Result::Ok(v) => inv_(v) == true, Result::Err(v) => inv_(v) == true };
+ @*/
+ //@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_failure_panics(failure) == true;

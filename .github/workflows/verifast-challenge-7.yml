@@ -13,6 +13,7 @@ on:
       - 'library/core/src/sync/atomic_load_volatile.md'
       - 'library/core/src/sync/atomic_store_volatile.md'
       - 'verifast-proofs/core/sync/atomic.rs/**'
+      - 'verifast-proofs/core/sync/atomic.rs-negative/**'
       - '.github/workflows/verifast-challenge-7.yml'
   push:
     paths:
@@ -20,6 +21,7 @@ on:
       - 'library/core/src/sync/atomic_load_volatile.md'
       - 'library/core/src/sync/atomic_store_volatile.md'
       - 'verifast-proofs/core/sync/atomic.rs/**'
+      - 'verifast-proofs/core/sync/atomic.rs-negative/**'
       - '.github/workflows/verifast-challenge-7.yml'
 
 permissions:
@@ -46,4 +48,9 @@ jobs:
 
       # With debug assertions on and off, paths after a panic included; also the client and the comparison of the program text.
       - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      # The negative tests: every mutant in verifast-proofs/core/sync/atomic.rs-negative/mutants has to be refused.
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/sync/atomic.rs-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh

@@ -1,0 +1,16 @@
+Mutant: P-load
+Breaks: the postcondition of sync::atomic::atomic_load is made false (1 == 2): the proof must not prove it.
+Function: sync::atomic::atomic_load
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4633,7 +4633,7 @@
+ /*@
+ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_);
+ @*/
+-//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
++//@ ens 1 == 2 &*& thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
+ //@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_load_panics(order) == true;
+ {
+     // SAFETY: the caller must uphold the safety contract for `atomic_load`.

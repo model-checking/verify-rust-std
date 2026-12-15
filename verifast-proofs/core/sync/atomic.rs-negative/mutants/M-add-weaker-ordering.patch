@@ -1,0 +1,15 @@
+Mutant: M-add-weaker-ordering
+Breaks: atomic_add does a Relaxed add when asked for SeqCst: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4686,7 +4686,7 @@
+             Acquire => intrinsics::atomic_xadd::<T, U, { AO::Acquire }>(dst, val),
+             Release => intrinsics::atomic_xadd::<T, U, { AO::Release }>(dst, val),
+             AcqRel => intrinsics::atomic_xadd::<T, U, { AO::AcqRel }>(dst, val),
+-            SeqCst => intrinsics::atomic_xadd::<T, U, { AO::SeqCst }>(dst, val),
++            SeqCst => intrinsics::atomic_xadd::<T, U, { AO::Relaxed }>(dst, val),
+         }
+     }
+ }

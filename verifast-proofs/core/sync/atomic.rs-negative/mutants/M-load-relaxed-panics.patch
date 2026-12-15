@@ -1,0 +1,16 @@
+Mutant: M-load-relaxed-panics
+Breaks: atomic_load panics for Relaxed, where its contract says that it returns.
+Function: sync::atomic::atomic_load
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4639,7 +4639,7 @@
+     // SAFETY: the caller must uphold the safety contract for `atomic_load`.
+     unsafe {
+         match order {
+-            Relaxed => intrinsics::atomic_load::<T, { AO::Relaxed }, VOLATILE>(dst),
++            Relaxed => panic!("no relaxed load"),
+             Acquire => intrinsics::atomic_load::<T, { AO::Acquire }, VOLATILE>(dst),
+             SeqCst => intrinsics::atomic_load::<T, { AO::SeqCst }, VOLATILE>(dst),
+             Release => panic!("there is no such thing as a release load"),
