@@ -1,0 +1,316 @@
+align_ptr_add
+align_ptr_add_step
+align_to_offsets_arith
+array__split_first
+array_append_one
+array_extract_elem_own
+array_extract_two_own
+array_join_own
+array_mu_to_u8s
+array_restore_elem_own
+array_restore_two_own
+array_share_get_elem
+array_share_join
+array_share_split
+array_share_sync
+array_share_to_chunks
+array_size_of_typeid
+array_split_own
+array_to_chunks_own
+array_to_u8s
+bytes_encode_elems_drop
+bytes_encode_elems_take
+chunk_round_down_arith
+chunks_full_borrow_to_slice
+chunks_to_array_own
+chunks_to_array_share
+close_array_ref_own
+close_slice_ref_own
+copy_foreach_drop
+copy_foreach_dup
+copy_within_post
+copy_within_pre
+div_mod_add_zero
+drop_append_l
+drop_cons_nth
+drop_drop
+drop_length_nil
+drop_take
+empty_slice_full_borrow
+flatten_non_zst_arith
+foreach_append_one_own
+foreach_append_own
+foreach_rotate_own
+foreach_unappend_own
+list_all_in_bounds_append_one
+list_no_overlap_from_append_one
+list_no_overlap_with_append_one
+list_pairwise_disjoint_append_one
+mod_mul_zero
+mod_trans
+mul_assoc
+mul_dist_r
+mul_le_isize_max_div
+ptr_within_limits_flatten
+rotate_edge_zero
+rotate_swap_step_ge
+rotate_swap_step_lt
+slice::<core::ops::Range<usize> as slice::GetDisjointMutIndex>::is_in_bounds
+slice::<core::ops::Range<usize> as slice::GetDisjointMutIndex>::is_overlapping
+slice::<core::ops::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_in_bounds
+slice::<core::ops::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_overlapping
+slice::<core::range::Range<usize> as slice::GetDisjointMutIndex>::is_in_bounds
+slice::<core::range::Range<usize> as slice::GetDisjointMutIndex>::is_overlapping
+slice::<core::range::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_in_bounds
+slice::<core::range::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_overlapping
+slice::<impl [T]>::align_to
+slice::<impl [T]>::align_to_mut
+slice::<impl [T]>::align_to_offsets
+slice::<impl [T]>::align_to_offsets::gcd
+slice::<impl [T]>::align_to_offsets::{constant#0}
+slice::<impl [T]>::as_chunks
+slice::<impl [T]>::as_chunks_mut
+slice::<impl [T]>::as_chunks_unchecked
+slice::<impl [T]>::as_chunks_unchecked_mut
+slice::<impl [T]>::as_mut_ptr
+slice::<impl [T]>::as_mut_ptr_range
+slice::<impl [T]>::as_ptr
+slice::<impl [T]>::as_rchunks
+slice::<impl [T]>::as_simd
+slice::<impl [T]>::as_simd_mut
+slice::<impl [T]>::binary_search_by
+slice::<impl [T]>::copy_from_slice
+slice::<impl [T]>::copy_within
+slice::<impl [T]>::first_chunk
+slice::<impl [T]>::first_chunk_mut
+slice::<impl [T]>::get_disjoint_mut
+slice::<impl [T]>::get_disjoint_unchecked_mut
+slice::<impl [T]>::get_unchecked
+slice::<impl [T]>::get_unchecked_mut
+slice::<impl [T]>::iter
+slice::<impl [T]>::last_chunk
+slice::<impl [T]>::last_chunk_mut
+slice::<impl [T]>::len
+slice::<impl [T]>::partition_dedup_by
+slice::<impl [T]>::reverse
+slice::<impl [T]>::reverse::revswap
+slice::<impl [T]>::rotate_left
+slice::<impl [T]>::rotate_right
+slice::<impl [T]>::split_at
+slice::<impl [T]>::split_at_checked
+slice::<impl [T]>::split_at_mut
+slice::<impl [T]>::split_at_mut_checked
+slice::<impl [T]>::split_at_mut_unchecked
+slice::<impl [T]>::split_at_unchecked
+slice::<impl [T]>::split_first_chunk
+slice::<impl [T]>::split_first_chunk_mut
+slice::<impl [T]>::split_last_chunk
+slice::<impl [T]>::split_last_chunk_mut
+slice::<impl [T]>::swap_unchecked
+slice::<impl [T]>::swap_with_slice
+slice::<impl [[T; N]]>::as_flattened
+slice::<impl [[T; N]]>::as_flattened_mut
+slice::<usize as slice::GetDisjointMutIndex>::is_in_bounds
+slice::<usize as slice::GetDisjointMutIndex>::is_overlapping
+slice::GetDisjointMutIndex::is_in_bounds$safe_check
+slice::GetDisjointMutIndex::is_overlapping$safe_check
+slice::copy_from_slice_impl
+slice::copy_from_slice_impl::len_mismatch_fail
+slice::get_disjoint_check_valid
+slice::iter::Iter::<'a, T>::new
+slice::iter::Iter_own_mono
+slice::iter::Iter_send
+slice::iter::Iter_upcast
+slice::iter::close_ref_initialized_ArrayWindows
+slice::iter::close_ref_initialized_ChunkBy
+slice::iter::close_ref_initialized_ChunkByMut
+slice::iter::close_ref_initialized_Chunks
+slice::iter::close_ref_initialized_ChunksExact
+slice::iter::close_ref_initialized_ChunksExactMut
+slice::iter::close_ref_initialized_ChunksMut
+slice::iter::close_ref_initialized_Iter
+slice::iter::close_ref_initialized_IterMut
+slice::iter::close_ref_initialized_RChunks
+slice::iter::close_ref_initialized_RChunksExact
+slice::iter::close_ref_initialized_RChunksExactMut
+slice::iter::close_ref_initialized_RChunksMut
+slice::iter::close_ref_initialized_RSplit
+slice::iter::close_ref_initialized_RSplitMut
+slice::iter::close_ref_initialized_RSplitN
+slice::iter::close_ref_initialized_RSplitNMut
+slice::iter::close_ref_initialized_Split
+slice::iter::close_ref_initialized_SplitInclusive
+slice::iter::close_ref_initialized_SplitInclusiveMut
+slice::iter::close_ref_initialized_SplitMut
+slice::iter::close_ref_initialized_SplitN
+slice::iter::close_ref_initialized_SplitNMut
+slice::iter::close_ref_initialized_Windows
+slice::iter::end_ref_padding_ArrayWindows
+slice::iter::end_ref_padding_ChunkBy
+slice::iter::end_ref_padding_ChunkByMut
+slice::iter::end_ref_padding_Chunks
+slice::iter::end_ref_padding_ChunksExact
+slice::iter::end_ref_padding_ChunksExactMut
+slice::iter::end_ref_padding_ChunksMut
+slice::iter::end_ref_padding_Iter
+slice::iter::end_ref_padding_IterMut
+slice::iter::end_ref_padding_RChunks
+slice::iter::end_ref_padding_RChunksExact
+slice::iter::end_ref_padding_RChunksExactMut
+slice::iter::end_ref_padding_RChunksMut
+slice::iter::end_ref_padding_RSplit
+slice::iter::end_ref_padding_RSplitMut
+slice::iter::end_ref_padding_RSplitN
+slice::iter::end_ref_padding_RSplitNMut
+slice::iter::end_ref_padding_Split
+slice::iter::end_ref_padding_SplitInclusive
+slice::iter::end_ref_padding_SplitInclusiveMut
+slice::iter::end_ref_padding_SplitMut
+slice::iter::end_ref_padding_SplitN
+slice::iter::end_ref_padding_SplitNMut
+slice::iter::end_ref_padding_Windows
+slice::iter::init_ref_padding_ArrayWindows
+slice::iter::init_ref_padding_ChunkBy
+slice::iter::init_ref_padding_ChunkByMut
+slice::iter::init_ref_padding_Chunks
+slice::iter::init_ref_padding_ChunksExact
+slice::iter::init_ref_padding_ChunksExactMut
+slice::iter::init_ref_padding_ChunksMut
+slice::iter::init_ref_padding_Iter
+slice::iter::init_ref_padding_IterMut
+slice::iter::init_ref_padding_RChunks
+slice::iter::init_ref_padding_RChunksExact
+slice::iter::init_ref_padding_RChunksExactMut
+slice::iter::init_ref_padding_RChunksMut
+slice::iter::init_ref_padding_RSplit
+slice::iter::init_ref_padding_RSplitMut
+slice::iter::init_ref_padding_RSplitN
+slice::iter::init_ref_padding_RSplitNMut
+slice::iter::init_ref_padding_Split
+slice::iter::init_ref_padding_SplitInclusive
+slice::iter::init_ref_padding_SplitInclusiveMut
+slice::iter::init_ref_padding_SplitMut
+slice::iter::init_ref_padding_SplitN
+slice::iter::init_ref_padding_SplitNMut
+slice::iter::init_ref_padding_Windows
+slice::iter::is_Send_ArrayWindows_def
+slice::iter::is_Send_ChunkByMut_def
+slice::iter::is_Send_ChunkByMut_lemma
+slice::iter::is_Send_ChunkBy_def
+slice::iter::is_Send_ChunkBy_lemma
+slice::iter::is_Send_ChunksExactMut_def
+slice::iter::is_Send_ChunksExact_def
+slice::iter::is_Send_ChunksMut_def
+slice::iter::is_Send_Chunks_def
+slice::iter::is_Send_IterMut_def
+slice::iter::is_Send_Iter_def
+slice::iter::is_Send_RChunksExactMut_def
+slice::iter::is_Send_RChunksExact_def
+slice::iter::is_Send_RChunksMut_def
+slice::iter::is_Send_RChunks_def
+slice::iter::is_Send_RSplitMut_def
+slice::iter::is_Send_RSplitNMut_def
+slice::iter::is_Send_RSplitN_def
+slice::iter::is_Send_RSplit_def
+slice::iter::is_Send_SplitInclusiveMut_def
+slice::iter::is_Send_SplitInclusive_def
+slice::iter::is_Send_SplitMut_def
+slice::iter::is_Send_SplitNMut_def
+slice::iter::is_Send_SplitN_def
+slice::iter::is_Send_Split_def
+slice::iter::is_Send_Windows_def
+slice::iter::is_Sync_ArrayWindows_def
+slice::iter::is_Sync_ChunkByMut_def
+slice::iter::is_Sync_ChunkByMut_lemma
+slice::iter::is_Sync_ChunkBy_def
+slice::iter::is_Sync_ChunkBy_lemma
+slice::iter::is_Sync_ChunksExactMut_def
+slice::iter::is_Sync_ChunksExact_def
+slice::iter::is_Sync_ChunksMut_def
+slice::iter::is_Sync_Chunks_def
+slice::iter::is_Sync_IterMut_def
+slice::iter::is_Sync_Iter_def
+slice::iter::is_Sync_RChunksExactMut_def
+slice::iter::is_Sync_RChunksExact_def
+slice::iter::is_Sync_RChunksMut_def
+slice::iter::is_Sync_RChunks_def
+slice::iter::is_Sync_RSplitMut_def
+slice::iter::is_Sync_RSplitNMut_def
+slice::iter::is_Sync_RSplitN_def
+slice::iter::is_Sync_RSplit_def
+slice::iter::is_Sync_SplitInclusiveMut_def
+slice::iter::is_Sync_SplitInclusive_def
+slice::iter::is_Sync_SplitMut_def
+slice::iter::is_Sync_SplitNMut_def
+slice::iter::is_Sync_SplitN_def
+slice::iter::is_Sync_Split_def
+slice::iter::is_Sync_Windows_def
+slice::iter::open_ref_init_perm_ArrayWindows
+slice::iter::open_ref_init_perm_ChunkBy
+slice::iter::open_ref_init_perm_ChunkByMut
+slice::iter::open_ref_init_perm_Chunks
+slice::iter::open_ref_init_perm_ChunksExact
+slice::iter::open_ref_init_perm_ChunksExactMut
+slice::iter::open_ref_init_perm_ChunksMut
+slice::iter::open_ref_init_perm_Iter
+slice::iter::open_ref_init_perm_IterMut
+slice::iter::open_ref_init_perm_RChunks
+slice::iter::open_ref_init_perm_RChunksExact
+slice::iter::open_ref_init_perm_RChunksExactMut
+slice::iter::open_ref_init_perm_RChunksMut
+slice::iter::open_ref_init_perm_RSplit
+slice::iter::open_ref_init_perm_RSplitMut
+slice::iter::open_ref_init_perm_RSplitN
+slice::iter::open_ref_init_perm_RSplitNMut
+slice::iter::open_ref_init_perm_Split
+slice::iter::open_ref_init_perm_SplitInclusive
+slice::iter::open_ref_init_perm_SplitInclusiveMut
+slice::iter::open_ref_init_perm_SplitMut
+slice::iter::open_ref_init_perm_SplitN
+slice::iter::open_ref_init_perm_SplitNMut
+slice::iter::open_ref_init_perm_Windows
+slice::iter::open_ref_initialized_ArrayWindows
+slice::iter::open_ref_initialized_ChunkBy
+slice::iter::open_ref_initialized_ChunkByMut
+slice::iter::open_ref_initialized_Chunks
+slice::iter::open_ref_initialized_ChunksExact
+slice::iter::open_ref_initialized_ChunksExactMut
+slice::iter::open_ref_initialized_ChunksMut
+slice::iter::open_ref_initialized_Iter
+slice::iter::open_ref_initialized_IterMut
+slice::iter::open_ref_initialized_RChunks
+slice::iter::open_ref_initialized_RChunksExact
+slice::iter::open_ref_initialized_RChunksExactMut
+slice::iter::open_ref_initialized_RChunksMut
+slice::iter::open_ref_initialized_RSplit
+slice::iter::open_ref_initialized_RSplitMut
+slice::iter::open_ref_initialized_RSplitN
+slice::iter::open_ref_initialized_RSplitNMut
+slice::iter::open_ref_initialized_Split
+slice::iter::open_ref_initialized_SplitInclusive
+slice::iter::open_ref_initialized_SplitInclusiveMut
+slice::iter::open_ref_initialized_SplitMut
+slice::iter::open_ref_initialized_SplitN
+slice::iter::open_ref_initialized_SplitNMut
+slice::iter::open_ref_initialized_Windows
+slice::raw::from_raw_parts
+slice::raw::from_raw_parts_mut
+slice::rotate::const_min
+slice::rotate::ptr_rotate
+slice::rotate::ptr_rotate_dispatch
+slice::rotate::ptr_rotate_gcd
+slice::rotate::ptr_rotate_memmove
+slice::rotate::ptr_rotate_swap
+slice_full_borrow_eq
+slice_full_borrow_split
+slice_full_borrow_split_align_to
+slice_full_borrow_split_empty
+slice_full_borrow_to_array
+slice_full_borrow_to_chunks
+slice_full_borrow_to_prefix_array
+slice_suffix_valid
+take_drop_commute
+take_succ_append
+take_take
+u8s_to_array
+u8s_to_array_mu
