@@ -1,0 +1,138 @@
+Atomic proof model and scope
+===========================
+
+This is a conditional safety proof using VeriFast's Rust separation logic.
+It is not a proof of rustc, LLVM, the processor, or the separation logic.
+The 91 assume_correct annotations occur only on adapters for compiler
+intrinsics. The target helper bodies and the from_ptr adapter are checked.
+
+Storage and lifetime
+--------------------
+The upstream std::intrinsics::atomic_points_to<T>(p, 1, inv) predicate
+represents initialized, suitably aligned atomic storage whose values satisfy
+inv. A fractional permission to this predicate allows concurrent atomic
+operations that preserve inv. The inner fraction 1 means that the atomic
+invariant owns all of the underlying ordinary storage; it is different from
+the outer fractional permission used by callers.
+
+The upstream close_atomic_points_to_m lemma converts ordinary storage only
+at the top atomic mask. Its stated purpose is to exclude conflicting
+mixed-size accesses. Recovering ordinary storage requires the complete
+atomic permission. These rules, and their Rust memory-model interpretation,
+are trusted upstream primitives, not newly proved theorems in this package.
+
+The preparation lemmas borrow ordinary initialized primitive storage for a
+lifetime, convert it into atomic storage, and retain a restoration callback.
+from_ptr consumes a persistent fractional-borrow permission for that lifetime
+and creates a shared reference. The caller proofs create two shared views
+and recover ordinary storage only after ending the borrow. Arbitrary pointer
+payloads are allowed: the stored pointer is never dereferenced. The address
+of the storage itself must remain valid and suitably aligned.
+
+Initialization and volatile operations
+-------------------------------------
+The shared store case preserves the initialized atomic invariant and checks
+that the new value satisfies it. The separate exclusive store case owns a
+complete ordinary points_to_ permission, including an optional uninitialized
+value, plus atomic alignment. On success it returns initialized ordinary
+storage containing the supplied value. This case is currently enabled only
+for VOLATILE=true, whose documented contract explicitly permits storage
+valid only for writes. On panic, the helper preserves the original permission.
+The distinction uses the actual const-generic value, not an unrelated ghost
+argument; the false-flag negative control checks that distinction.
+
+Volatile operations on ordinary Rust allocations are covered. The nonvolatile
+store contract retains initialized storage because the current intrinsic
+documentation defines it through from_ptr followed by store.
+
+Runtime MMIO outside Rust allocations has a separate trusted interpretation.
+mmio_read_step<T> and mmio_write_step<T> are linear, single-use permissions
+indexed by the actual integer address and scalar type. They assert that the
+access has device-defined atomic semantics and does not trap, reads produce
+valid values satisfying the invariant, and effects cannot change Rust-allocated
+memory. The included overview permits aborting traps, but the explicit Safety
+sections of load_volatile/store_volatile require no trap. This model follows
+those stricter Safety sections. Device models must justify compatibility of concurrent and
+overlapping accesses, including widths. The permission is false during const
+evaluation. No pointer provenance is required in this branch; alignment is.
+
+Each step consumes its permission and supplies an abstract after(value)
+postcondition, which may authorize the next device step. There is no lemma
+that creates a device permission from ordinary storage or an integer address,
+and no automatic renewal of a consumed permission. Three symbolic callers
+exercise reads, writes, and a read-then-write protocol while framing unrelated
+Rust memory. Six negative controls check the permission boundary.
+
+These checks establish conditional composition with a device specification;
+they do not verify any actual hardware, establish that the abstract device
+permissions are inhabited, or independently prove their memory-model
+interpretation. The two opaque predicates and their interpretation enlarge
+the trusted intrinsic-model boundary.
+
+Values and intrinsic types
+--------------------------
+The bool view uses a u8 invariant restricting its representation to 0 or 1.
+Integer and pointer views allow every value of their primitive type.
+Store, load, swap, and compare-exchange accept only integer or thin-pointer
+scalar types. Arithmetic and bitwise operations require an operand of the
+same integer type, or usize for a pointer. Signed min/max require signed
+integers; unsigned min/max require unsigned integers.
+
+One explicit trusted ghost fact classifies a raw pointer to Sized T as thin.
+It does not classify pointers to slices or other unsized types. These rules
+come from the target's core/src/intrinsics/mod.rs documentation. A separate
+compiler probe instantiates 557 valid operation/type/ordering combinations;
+it checks compiler acceptance, not runtime safety.
+
+The arithmetic and bitwise contracts currently use an unrestricted value
+invariant. They do not provide a general invariant-preservation rule for
+every restricted invariant. The bool caller checks store, load, swap and both
+compare-exchange helpers under its 0/1 invariant, including returned values.
+It permits 255 as a comparison operand: only the new value must satisfy the
+invariant. This does not verify all public bool operations. Direct u8 NAND
+would not preserve
+the bool invariant, as the target's own fetch_nand documentation explains.
+
+Alignment and ordering
+----------------------
+The inherited abstract atomic_align_of<T> denotes the target's required
+atomic alignment. It is a memory-model primitive, not derived here from
+LLVM. Forty-one compiler assertions independently check the actual atomic
+layouts and pointer-pointee sizes 0,1,2,3,4 on the selected target. Review must
+assess the correspondence between this primitive and the compiler layout.
+
+Each adapter fixes a legal ordering combination. The target helper's match
+dispatch is checked, including panic branches. Store can unwind only for
+Acquire/AcqRel; load only for Release/AcqRel; compare-exchange only for a
+Release/AcqRel failure ordering. The other RMW helpers cannot unwind under
+their preconditions. The trusted intrinsic nounwind claims correspond to
+the target's rustc_nounwind declarations. No unwind path is suppressed.
+
+Proof boundary and reproducibility
+----------------------------------
+Functions without contracts are skipped deliberately. Coverage checks require
+all 14 from_ptr instances and all 15 helper bodies, including atomic_min.
+The default owned Atomic predicate is false. The checked from_ptr and caller
+proofs do not assume it; this package does not establish the complete owned
+atomic API or constructor correctness.
+
+The refinement checker relates the complete original target module to the
+annotated module. The source guard permits only removal of four duplicate
+diagnostic-item attributes when compiling core as an independent crate.
+It also guards the included volatile-operation documents and the intrinsic
+and pointer modules from which the safety contracts were derived. Changes
+to those inputs require review even if atomic.rs itself is unchanged.
+The local verifier repairs are enclosed separately from the proof and from
+the macOS build accommodations. They require independent review. A passing
+run with this patched tool is not an approval or prize decision.
+
+Primary sources:
+https://github.com/model-checking/verify-rust-std/blob/main/library/core/src/intrinsics/mod.rs
+https://github.com/model-checking/verify-rust-std/blob/main/library/core/src/sync/atomic.rs
+https://github.com/verifast/verifast/blob/26.10/bin/rust/std/lib.rsspec
+https://github.com/model-checking/verify-rust-std/blob/main/doc/src/challenges/0007-atomic-types.md
+
+Credit: the lifetime and atomic-permission primitives, and the starting bool
+conversion proof, are existing VeriFast work. The enclosed Cap'n Proto schema
+generator is https://github.com/btj/capnpc-ocaml-decoder; its license and source
+are included in tool-inputs/capnpc-decoder.tar.gz.
