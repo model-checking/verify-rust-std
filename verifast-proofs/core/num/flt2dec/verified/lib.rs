@@ -1568,7 +1568,7 @@ lem init_prefix_unpeek(p: *u8, n: usize)
 
 @*/
 
-//@ use num::imp::flt2dec::{dts_at, init_prefix_unhole};
+//@ use num::imp::flt2dec::{dts_at, tos_at, init_prefix_unhole};
 
 /*@
 
@@ -1629,6 +1629,51 @@ lem dts_recover<'a>(t: thread_id_t, q: real, buf: *[u8], parts: *[MaybeUninit<Pa
         leak type_interp::<u8>() &*& type_interp::<Part<'a>>();
     } else {
         // `parts[..n]` gave its half of the elements back in one piece: cut it at n, as on the normal path, and end as it does.
+        assert prefix_kept::<Part<'a>>(_, ?r, _, ?n) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all);
+        open [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), all);
+        open prefix_kept::<Part<'a>>(_, r, _, n);
+        close prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, r, parts.len(), n);
+        array_split(r, n);
+        finish_parts::<'a>(t, parts, n);
+    }
+}
+
+// After a panic in the to_*_str functions, the caller gets the lifetime token back and gives up the rest. `s` (tos_at)
+// says whether the panic was where they write `parts` themselves (the arms for NaN, infinity and zero; parts_begin
+// opened `parts`): 1 while element n is written, 2 while the reference to the prefix `..n` is made. Then the borrow of
+// `parts` is closed again with any contents, as in dts_recover.
+lem tos_recover<'a>(t: thread_id_t, q: real, parts: *[MaybeUninit<Part<'a>>])
+    nonghost_callers_only
+    req tos_at(?s) &*&
+    if s == 0 {
+        [q]lifetime_token('a)
+    } else {
+        type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*&
+        if s == 1 {
+            init_prefix_hole::<Part<'a>>(t, parts as *Part<'a>, parts.len(), ?n) &*& *((parts as *Part<'a>) as *MaybeUninit<Part<'a>> + n) |-> ?_
+        } else {
+            0 < parts.len() &*&
+            exists::<list<Part<'a>>>(?vs) &*& prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, ?r, parts.len(), ?n) &*&
+            slice_ref_initialized::<MaybeUninit<Part<'a>>>(r, parts.len()) &*&
+            [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all) &*&
+            take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<Part<'a>>(t)) &*& length(vs) == n
+        }
+    };
+    ens [q]lifetime_token('a);
+{
+    open tos_at(s);
+    if s == 0 {
+    } else if s == 1 {
+        let p = parts as *Part<'a>;
+        assert init_prefix_hole::<Part<'a>>(t, p, parts.len(), ?n);
+        init_prefix_unhole::<Part<'a>>(p, n);
+        close slice_moved::<Part<'a>>(p as *MaybeUninit<Part<'a>>, parts, false);
+        give_back::<Part<'a>>('a, t, p, parts);
+        leak full_borrow('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts));
+        leak type_interp::<u8>() &*& type_interp::<Part<'a>>();
+    } else {
         assert prefix_kept::<Part<'a>>(_, ?r, _, ?n) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all);
         open [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), all);
         open prefix_kept::<Part<'a>>(_, r, _, n);

@@ -22,3 +22,4 @@ num::imp::flt2dec::digits_to_dec_str
 num::imp::flt2dec::digits_to_exp_str
 num::imp::flt2dec::strategy::grisu::format_shortest_opt
 num::imp::flt2dec::strategy::grisu::format_exact_opt
+num::imp::flt2dec::to_shortest_str
