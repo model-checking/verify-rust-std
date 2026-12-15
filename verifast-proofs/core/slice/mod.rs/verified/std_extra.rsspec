@@ -73,15 +73,25 @@ lem type_size_align_multiple<T>();
     req true;
     ens 0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*& std::mem::size_of::<T>() % std::mem::align_of::<T>() == 0;
 
-// Stated for all type arguments `T` and `N`. Justified when `[T; N]` is a Rust array type with a layout, so `N` is
-// a `usize` constant. For another `N` (for example a const parameter of a signed type) the bounds on
-// `int_of_const(typeid(N))` are not justified. The proof uses it at `const N: usize` parameters and at 4 and 32.
+// Stated for all type arguments `T` and `N`. Ghost code can pass an integer literal as `N` (the proof passes 4 and
+// 32), also one above `usize::MAX`, so the lemma states no upper bound on `int_of_const(typeid(N))`: for a
+// `const N: usize` parameter that is used as a value, patched VeriFast gives both bounds by itself (patch 01). The
+// lower bound is justified for a literal and for a `usize` constant, and not for a const parameter of a signed
+// type; verify.sh rejects such a parameter. For a length that rustc rejects (`N * size_of::<T>() > isize::MAX`)
+// the equation is about a type that no program has; no declaration in this file bounds the size of an arbitrary
+// type from above.
 lem array_type_layout<T, N>();
     req true;
     ens std::mem::size_of::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>() &*&
         std::mem::align_of::<[T; N]>() == std::mem::align_of::<T>() &*&
-        0 <= int_of_const(typeid(N)) &*&
-        int_of_const(typeid(N)) <= usize::MAX;
+        0 <= int_of_const(typeid(N));
+
+// A parameter of type `[T; N]` whose address is taken, and a `&[T; N]` / `&mut [T; N]` parameter, are places of a
+// Rust array type, so `N` is a `usize` constant. `std::ptr::ref_valid` is produced only by patch 03, for such
+// parameters of a non-ghost function, so ghost code cannot obtain these bounds for a length that it made up.
+lem array_ref_valid_len<T, N>(p: *[T; N]);
+    req std::ptr::ref_valid::<[T; N]>(p) == true;
+    ens 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX;
 
 // Thin cast from *[T] to *T strips slice metadata.
 lem ptr_thin_cast_strip_metadata<T>(s: *[T]);
@@ -391,11 +401,12 @@ lem share_pinned_range_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, p: *s
 // `core::range::{Range, RangeInclusive}` impls of `GetDisjointMutIndex`, which convert `*self` and call the impls above
 // on a reference to the result). The guard keeps the fraction `f` of the local's points-to until `k` has ended, so
 // the local cannot be written while the share exists, and the share's pinned value is the local's value. Stated only
-// for these two types, which have no interior mutability. Here `l` is the local's own place. The lemmas produce no
-// `ref_initialized` for it. A shared reference to a local declared with `mut` therefore has to be created the stock
-// way (`precreate_ref`, `init_ref_share`), which gives a reference pointer distinct from `l` that can be read only
-// through the share, so only while `k` is alive. For a local declared without `mut`, of a type without a
-// destructor, VeriFast uses the address of the local as the reference and checks nothing.
+// for these two types, which have no interior mutability. Here `l` is the local's own place. These lemmas produce no
+// `ref_initialized` for it. With them alone, a shared reference to a local declared with `mut` has to be created the
+// stock way (`precreate_ref`, `init_ref_share`), which gives a reference pointer distinct from `l` that can be read
+// only through the share, so only while `k` is alive. For a local declared without `mut`, of a type without a
+// destructor, VeriFast uses the address of the local as the reference and checks nothing. The lemmas
+// `immut_local_ref_initialized_*` below do produce `ref_initialized` for a place; see their side condition.
 pred local_shared_guard_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>, f: real, v: std::ops::Range<usize>);
 
 lem begin_local_share_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>);
@@ -427,8 +438,9 @@ lem end_local_share_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std:
 // for that address. Stock VeriFast has no lemma that gives it for a place. These two lemmas do, for the two calls
 // `a.is_overlapping(&b)` in the `core::range` impls. They would be unsound for a local declared with `mut`: with
 // `ref_initialized` of its place, `reborrow_ref_` and `create_ref` make `&b` the place pointer, which stays readable
-// after `b` has been written. verify.sh (step 2b) checks that each argument is `&x` for an `x` bound by a `let`
-// without `mut` in the same function, and counts the calls.
+// after `b` has been written. VeriFast accepts such a call. verify.sh (step 2b) reads the source text instead: each
+// line with the lemma name must be exactly `//@ std::immut_local_ref_initialized_...(&x);`, and in the same function
+// `x` must occur first in one `let x` and then only as `&x`. Step 2c counts the occurrences of the names.
 lem immut_local_ref_initialized_Range_usize(l: *std::ops::Range<usize>);
     req [?f](*l |-> ?v);
     ens [f](*l |-> v) &*& [_]ref_initialized(l);
@@ -621,11 +633,20 @@ mod clone {
 
 /*@
 
-// Shared reference initialization token for an N-element array prefix of a valid shared slice. The address must be
-// non-null and aligned (callers get this from `slice_share_valid` / `slice_suffix_valid`): for `N == 0` or a ZST `T`
-// the share alone can be closed at any address, including 0.
-lem array_share_ref_init<T, N>(k: lifetime_t, t: thread_id_t, a: *[T; N]);
-    req [_]array_share::<T>(k, t, a as *T, int_of_const(typeid(N))) &*&
+// Shared reference initialization token for the `N` elements from index `i` of the slice reference `s`, seen as an
+// array `a`. `s` must be a slice reference that the calling function received as a parameter
+// (`std::ptr::ref_valid`, which only patch 03 produces), so ghost code cannot use the lemma for a place of its own,
+// such as a local variable. The address must be non-null and aligned (callers get this from `slice_share_valid` /
+// `slice_suffix_valid`): for `N == 0` or a ZST `T` the share alone can be closed at any address, including 0.
+// The reference is the pointer `a` itself, as stock `create_slice_ref` / `reborrow_slice_ref` give for a slice
+// reference; VeriFast does not see when such a reference stops being usable. Not checked: that the share is the one
+// that came with `s` (for a `&mut [T]` parameter a function can make a shorter share itself and write the place
+// again after it; TRUSTED-BASE.md, section 5).
+lem array_share_ref_init<T, N>(k: lifetime_t, t: thread_id_t, s: *[T], i: usize, a: *[T; N]);
+    req std::ptr::ref_valid::<[T]>(s) == true &*&
+        0 <= i &*& i + int_of_const(typeid(N)) <= s.len() &*&
+        (a as *T) == (if i == 0 { strip_pointer_metadata(s as pointer) as *T } else { (strip_pointer_metadata(s as pointer) as *T) + i }) &*&
+        [_]array_share::<T>(k, t, a as *T, int_of_const(typeid(N))) &*&
         (a as *T) != 0 &*& (a as *T) as usize % std::mem::align_of::<T>() == 0;
     ens ref_precreated_token(a, a) &*& [_]ref_initialized(a);
 
@@ -924,7 +945,8 @@ fix MaybeUninit_of_u8s<T>(bs: list<option<u8>>) -> std::mem::MaybeUninit<T>;
 
 // `0 < size_of::<T>()`: for a ZST the byte range is empty, so the precondition could be closed at any address
 // and the lemma would hand out arbitrarily many `*p |-> _` chunks. Declared for every `T`, but justified only for
-// a `T` without padding bytes. Used only with T = usize, in rotate.rs.
+// a `T` without padding bytes. Called by `u8s_to_array_mu` / `array_mu_to_u8s` (verified/lib.rs) at their own `U`;
+// those are used only with `usize`, in rotate.rs.
 lem u8s_to_MaybeUninit<T>(p: *std::mem::MaybeUninit<T>);
     req 0 < std::mem::size_of::<T>() &*& (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*&
         (p as usize) % std::mem::align_of::<T>() == 0;

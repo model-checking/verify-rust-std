@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Negative regression suite for Challenge 17 (core::slice).
-# Applies 34 mutations that VeriFast must reject and 5 that refinement-checker must reject.
+# Applies 39 mutations that VeriFast must reject and 5 that refinement-checker must reject.
 # Before the mutants, VeriFast and refinement-checker run on the unmutated proof (baseline_vf, baseline_rc)
 # and must succeed; otherwise the suite fails and no mutant is counted.
 # What "reject" means here (see run_mutant below and README.md):
 # - every mutant: the tool exits non-zero and its output has neither "error[E" nor "aborting due to"
 #   (the two markers used to detect a rustc compile error);
-# - vf_01 to vf_34: the first line containing "error:" must also contain the mutant's expected substring;
+# - vf_01 to vf_39: the first line containing "error:" must also contain the mutant's expected substring;
 # - rc_01 to rc_05: the output must contain each of the mutant's expected substrings.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -52,7 +52,7 @@ pos_dir, vf_bin, lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 34 VeriFast mutants ---
+    # --- 39 VeriFast mutants ---
     (
         "vf_01_split_at_unchecked_oob",
         "vf",
@@ -206,7 +206,7 @@ MUTANTS = [
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         "lem forged_empty_share_validity<T>(k: lifetime_t, t: thread_id_t, s: *[T])\n    req s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0;\n    ens false;\n{\n    close array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, 0);\n    leak array_share::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, 0);\n    std::slice_share_valid::<T>(k, t, s);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        "ref_valid",
+        "Cannot prove std::ptr::ref_valid(slice_typeid(T_typeid), s)",
     ),
     # Soundness: the slice validity lemmas must not turn a ghost-closed empty `array` at address 0 into `false`;
     # they require `std::ptr::ref_valid`, which ghost code cannot produce.
@@ -217,7 +217,7 @@ MUTANTS = [
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         "lem forged_empty_array_validity<T>(k: lifetime_t, t: thread_id_t, s: *[T])\n    req s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0;\n    ens false;\n{\n    close array::<T>(strip_pointer_metadata(s as pointer) as *T, 0, nil);\n    std::slice_array_valid::<T>(s);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        "ref_valid",
+        "Cannot prove std::ptr::ref_valid(slice_typeid(T_typeid), s)",
     ),
     # Soundness: the slice validity lemmas must not turn a full borrow of an empty slice at address 0 (obtainable with `borrow`) into `false`;
     # they require `std::ptr::ref_valid`, which ghost code cannot produce.
@@ -228,7 +228,7 @@ MUTANTS = [
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         "lem forged_empty_borrow_validity<T>(k: lifetime_t, t: thread_id_t, s: *[T])\n    req s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0 &*& full_borrow(k, <[T]>.full_borrow_content(t, s));\n    ens false;\n{\n    std::slice_mut_valid::<T>(k, t, s);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        "ref_valid",
+        "Cannot prove std::ptr::ref_valid(slice_typeid(T_typeid), s)",
     ),
     # Soundness: a local array's ownership must not come back while a share of it for a live
     # lifetime (here 'static) is still around; `end_local_array_share` requires `[_]lifetime_dead_token(k)`.
@@ -239,7 +239,7 @@ MUTANTS = [
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         "lem local_share_end_while_alive<N>(t: thread_id_t, l: *[u8; N])\n    req ref_readonly_end_token(l, ?x, ?f0) &*& std::ptr::ref_valid::<[u8; N]>(l) == true &*& *l |-> ?arr &*& <[u8; N]>.own(t, arr);\n    ens ref_readonly_end_token(l, x, f0) &*& *l |-> arr &*& <[u8; N]>.own(t, arr) &*& [_]array_share::<u8>('static, t, l as *u8, int_of_const(typeid(N)));\n{\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<u8, N>('static, t, l);\n    std::end_local_array_share::<u8, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        'lifetime_dead_token',
+        "No matching heap chunks: [_]lifetime_dead_token(lft_of('static_typeid))",
     ),
     # Soundness: the byte -> `MaybeUninit<T>` conversion must not mint `*p |-> _` chunks for a ZST
     # out of an empty byte range (twice at the same address); it requires `0 < size_of::<T>()`.
@@ -250,7 +250,7 @@ MUTANTS = [
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         "lem zst_maybe_uninit_twice<T>(p: *std::mem::MaybeUninit<T>)\n    req std::mem::size_of::<T>() == 0 &*& (p as usize) % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p as *u8) == true;\n    ens *p |-> _ &*& *p |-> _;\n{\n    close array_::<u8>(p as *u8, 0, nil);\n    std::u8s_to_MaybeUninit::<T>(p);\n    close array_::<u8>(p as *u8, 0, nil);\n    std::u8s_to_MaybeUninit::<T>(p);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        'Cannot prove',
+        "Cannot prove 0 < sizeof(T_typeid)",
     ),
     # Soundness: the value pinned by `array_local_shared_nth` is the referent's value only while the lifetime is
     # alive, so `Clone::clone` (like `is_in_bounds` / `is_overlapping`) requires a fraction of its token.
@@ -261,18 +261,19 @@ MUTANTS = [
         "                        let idx = indices.get_unchecked(i).clone();\n                        //@ end_lifetime(k_i);\n",
         "                        let idx_ref = indices.get_unchecked(i);\n                        //@ end_lifetime(k_i);\n                        let idx = idx_ref.clone();\n",
         None,
-        'lifetime_token',
+        "No matching heap chunks: [_]lifetime_token(k_i)",
     ),
     # Soundness: an empty (or ZST) array share can be closed at any address, so the reference-initialization lemma
-    # must not accept address 0; it requires a non-null, aligned address.
+    # must not accept a slice pointer that ghost code made up (here: length 0 at address 0); it requires
+    # `std::ptr::ref_valid` for the slice reference.
     (
         'vf_23_forged_null_array_ref',
         "vf",
         "verified/lib.rs",
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
-        "lem forged_null_array_ref<T, N>(k: lifetime_t, t: thread_id_t, a: *[T; N])\n    req int_of_const(typeid(N)) == 0 &*& (a as *T) == 0;\n    ens [_]ref_initialized(a) &*& (a as *T) == 0;\n{\n    close array_share::<T>(k, t, a as *T, 0);\n    leak array_share::<T>(k, t, a as *T, 0);\n    std::array_share_ref_init::<T, N>(k, t, a);\n    leak ref_precreated_token(a, a);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem forged_null_array_ref<T, N>(k: lifetime_t, t: thread_id_t, s: *[T], a: *[T; N])\n    req int_of_const(typeid(N)) == 0 &*& s.len() == 0 &*& (strip_pointer_metadata(s as pointer) as *T) == 0 &*& (a as *T) == 0;\n    ens [_]ref_initialized(a) &*& (a as *T) == 0;\n{\n    close array_share::<T>(k, t, a as *T, 0);\n    leak array_share::<T>(k, t, a as *T, 0);\n    std::array_share_ref_init::<T, N>(k, t, s, 0, a);\n    leak ref_precreated_token(a, a);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        'Cannot prove',
+        'Cannot prove std::ptr::ref_valid(slice_typeid(T_typeid), s)',
     ),
     # Soundness: stock `array_to_Array` builds `*l |-> arr` for an empty `[I; 0]` at any address within limits, also a
     # misaligned one, so the local-array share lemma (which ensures an aligned address) requires
@@ -284,7 +285,7 @@ MUTANTS = [
         "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         "lem forged_misaligned_local_share<I, N>(t: thread_id_t, l: *[I; N])\n    req ref_readonly_end_token(l, ?x, ?f0) &*& int_of_const(typeid(N)) == 0 &*& pointer_within_limits(l as *I) == true &*& (l as *I) != 0 &*&\n        (l as *I) as usize % std::mem::align_of::<I>() != 0;\n    ens false;\n{\n    close array::<I>(l as *I, 0, nil);\n    array_to_Array::<I, N>(l);\n    std::Array_elems_Array_of_elems::<I, N>(nil);\n    close foreach(nil, own::<I>(t));\n    close std::Array_own::<I, N>()(t, Array_of_elems::<I, N>(nil));\n    produce_lifetime_token_static();\n    std::begin_local_array_share::<I, N>('static, t, l);\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
         None,
-        'ref_valid',
+        "Cannot prove std::ptr::ref_valid(array_typeid(I_typeid, int_of_const(N_typeid)), l) || std::ptr::ref_valid(",
     ),
     # --- GetDisjointMutIndex impls, checked against the trait's specification (VeriFast patch 05) ---
     (
@@ -294,7 +295,7 @@ MUTANTS = [
         "let r = *self == *other;",
         "let r = *self != *other;",
         None,
-        "Cannot prove condition",
+        ") <==> std::slice_index_overlapping(uintptr_t_typeid, std::shared_ref_value(uintptr_t_typeid, k1, t, self)",
     ),
     (
         "vf_26_gdmi_range_overlapping_off_by_one",
@@ -303,7 +304,7 @@ MUTANTS = [
         "let r = (self.start < other.end) & (other.start < self.end);",
         "let r = (self.start <= other.end) & (other.start < self.end);",
         None,
-        "Cannot prove condition",
+        "Cannot prove get_std::ops::Range_start(std::shared_ref_value(std::ops::Range_type_info(uintptr_t_typeid), k2, t, other)) < get_std::ops::Range_end(",
     ),
     (
         "vf_27_gdmi_range_inclusive_in_bounds_off_by_one",
@@ -312,7 +313,7 @@ MUTANTS = [
         "let r = (self.start <= self.end) & (self.end < len);",
         "let r = (self.start <= self.end) & (self.end <= len);",
         None,
-        "Cannot prove condition",
+        "Cannot prove get_std::ops::RangeInclusive_end(std::shared_ref_value(std::ops::RangeInclusive_type_info(uintptr_t_typeid), k, t, self)) <= len <==> std::slice_index_in_bounds(",
     ),
     (
         # The impl's own contract no longer says anything about the result; the body still satisfies it, so only
@@ -323,7 +324,7 @@ MUTANTS = [
         "    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<usize>(std::shared_ref_value::<usize>(k, t, self), len);",
         "    //@ ens [q]lifetime_token(k);",
         None,
-        "Cannot prove condition",
+        "Cannot prove result <==> std::slice_index_in_bounds(Self_typeid, std::shared_ref_value(Self_typeid, k, t, self), len)",
     ),
     (
         # The core::range::Range impl passes the same converted range twice.
@@ -335,7 +336,7 @@ MUTANTS = [
         '        //@ std::immut_local_ref_initialized_Range_usize(&b);\n        //@ let kr = begin_lifetime();\n        //@ std::begin_local_share_Range_usize(kr, t, &a);\n        //@ std::begin_local_share_Range_usize(kr, t, &b);\n        //@ close std::lft_token_unless_eq(kr, kr);\n        let r = a.is_overlapping(&b);\n',
         '        //@ std::immut_local_ref_initialized_Range_usize(&a);\n        //@ let kr = begin_lifetime();\n        //@ std::begin_local_share_Range_usize(kr, t, &a);\n        //@ std::begin_local_share_Range_usize(kr, t, &b);\n        //@ close std::lft_token_unless_eq(kr, kr);\n        let r = a.is_overlapping(&a);\n',
         None,
-        "Cannot prove condition",
+        "Cannot prove r <==> std::slice_index_overlapping(std::range::Range_type_info(uintptr_t_typeid), std::shared_ref_value(std::range::Range_type_info(uintptr_t_typeid), k1, t, self)",
     ),
     (
         "vf_30_gdmi_core_range_inclusive_contract_weaker_than_trait",
@@ -344,7 +345,7 @@ MUTANTS = [
         "    //@ ens [q]lifetime_token(k) &*& result == std::slice_index_in_bounds::<std::range::RangeInclusive<usize>>(std::shared_ref_value::<std::range::RangeInclusive<usize>>(k, t, self), len);",
         "    //@ ens [q]lifetime_token(k);",
         None,
-        "Cannot prove condition",
+        "Cannot prove result <==> std::slice_index_in_bounds(Self_typeid, std::shared_ref_value(Self_typeid, k, t, self), len)",
     ),
     (
         # Soundness: the local's points-to fraction comes back only after the share's lifetime has ended.
@@ -354,7 +355,7 @@ MUTANTS = [
         "        //@ end_lifetime(kr);\n        //@ std::end_local_share_Range_usize(kr, t, &r);",
         "        //@ std::end_local_share_Range_usize(kr, t, &r);",
         None,
-        "lifetime_dead_token",
+        "No matching heap chunks: [_]lifetime_dead_token(kr)",
     ),
     # Soundness: the share lemmas for a local `Range<usize>` give no `ref_initialized` for the local's own place.
     # With one, `reborrow_ref_` would make `&r` the place pointer itself, and that reference would stay readable
@@ -388,7 +389,61 @@ MUTANTS = [
         "        //@ std::slice_array_valid::<T>(self);\n        //@ std::slice_array_valid::<T>(other);\n        unsafe {\n            ptr::swap_nonoverlapping(",
         "        //@ std::slice_array_valid::<T>(self);\n        unsafe {\n            ptr::swap_nonoverlapping(",
         None,
-        "Cannot prove",
+        "%(get_pointer_address($_16), alignof(T_typeid)) = 0",
+    ),
+    # Soundness: ghost code can pass an integer literal as the array length. The trusted layout lemma must not
+    # state a bound that is false for a literal above `usize::MAX`.
+    (
+        "vf_35_array_layout_literal_above_usize_max",
+        "vf",
+        "verified/lib.rs",
+        "lem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        "lem array_layout_false()\n    req true;\n    ens false;\n{\n    std::array_type_layout::<u8, 18446744073709551616>();\n}\n\nlem close_slice_ref_own<'a, T>(t: thread_id_t, s: &'a [T])\n",
+        None,
+        "Cannot prove false.",
+    ),
+    # Soundness: `array_share_ref_init` makes the array reference the place pointer itself. It must not accept a
+    # place that the function owns and a slice pointer that the function made up: the reference would stay
+    # readable after the share has ended and the place has been written. It requires `std::ptr::ref_valid`.
+    (
+        "vf_36_array_ref_of_an_owned_place",
+        "vf",
+        "verified/slice/mod.rs",
+        "/// This checks every index against each other, and against `len`.\n",
+        "unsafe fn stale_ref_via_array_share_ref_init(p: *mut crate::ops::Range<usize>, s: *const [crate::ops::Range<usize>]) -> usize\n//@ req thread_token(?t) &*& *p |-> ?v0 &*& p as usize != 0 &*& (p as usize) % std::mem::align_of::<std::ops::Range<usize>>() == 0 &*& s.len() == 1 &*& (strip_pointer_metadata(s as pointer) as *std::ops::Range<usize>) == p;\n//@ ens thread_token(t) &*& *p |-> ?v1;\n{\n    //@ let k = begin_lifetime();\n    //@ std::begin_local_share_Range_usize(k, t, p);\n    //@ close array_share::<std::ops::Range<usize>>(k, t, p + 1, 0);\n    //@ leak array_share::<std::ops::Range<usize>>(k, t, p + 1, 0);\n    //@ close array_share::<std::ops::Range<usize>>(k, t, p, 1);\n    //@ leak array_share::<std::ops::Range<usize>>(k, t, p, 1);\n    //@ std::array_share_ref_init::<std::ops::Range<usize>, 1>(k, t, s, 0, p as *[std::ops::Range<usize>; 1]);\n    let r: &[crate::ops::Range<usize>; 1] = &*(p as *const [crate::ops::Range<usize>; 1]);\n    //@ end_lifetime(k);\n    //@ std::end_local_share_Range_usize(k, t, p);\n    //@ open_points_to(p);\n    (*p).start = 7;\n    let q = r as *const [crate::ops::Range<usize>; 1] as *const crate::ops::Range<usize>;\n    let v = (*q).start;\n    //@ close_points_to(p);\n    v\n}\n\n/// This checks every index against each other, and against `len`.\n",
+        None,
+        "Cannot prove std::ptr::ref_valid(slice_typeid(",
+    ),
+    # Memory safety: `first_chunk` gets the non-null, aligned address that `array_share_ref_init` requires from
+    # `slice_share_valid`; without that fact the reference must not be created.
+    (
+        "vf_37_first_chunk_ref_without_slice_validity",
+        "vf",
+        "verified/slice/mod.rs",
+        "            //@ std::slice_share_valid::<T>(k, t, self);\n            //@ let p = strip_pointer_metadata(self as pointer) as *T;\n            //@ array_share_split::<T>(k, t, p, self.len(), int_of_const(typeid(N)));\n",
+        "            //@ let p = strip_pointer_metadata(self as pointer) as *T;\n            //@ array_share_split::<T>(k, t, p, self.len(), int_of_const(typeid(N)));\n",
+        None,
+        "Cannot prove !(strip_pointer_metadata(self) = null_pointer)",
+    ),
+    # Soundness: as vf_31, for the `RangeInclusive<usize>` lemmas.
+    (
+        "vf_38_gdmi_local_share_inclusive_end_while_alive",
+        "vf",
+        "verified/slice/mod.rs",
+        "        //@ end_lifetime(kr);\n        //@ std::end_local_share_RangeInclusive_usize(kr, t, &r);",
+        "        //@ std::end_local_share_RangeInclusive_usize(kr, t, &r);",
+        None,
+        "No matching heap chunks: [_]lifetime_dead_token(kr)",
+    ),
+    # Memory safety: as vf_34, for the first pointer of `ptr::swap_nonoverlapping`.
+    (
+        "vf_39_swap_with_slice_alignment_of_self_not_shown",
+        "vf",
+        "verified/slice/mod.rs",
+        "        //@ std::slice_array_valid::<T>(self);\n        //@ std::slice_array_valid::<T>(other);\n        unsafe {\n            ptr::swap_nonoverlapping(",
+        "        //@ std::slice_array_valid::<T>(other);\n        unsafe {\n            ptr::swap_nonoverlapping(",
+        None,
+        "%(get_pointer_address($_14), alignof(T_typeid)) = 0",
     ),
     # --- 5 refinement-checker anti-tampering mutants ---
     # rc_01: the checker reports the mismatch at the bounds check that precedes the indexed place (the
@@ -522,7 +577,7 @@ def run_mutant(spec):
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-# Baseline: the unmutated proof must pass both tools, so that a broken baseline is not counted as 39 rejections.
+# Baseline: the unmutated proof must pass both tools, so that a broken baseline is not counted as 44 rejections.
 for spec in [
     ("baseline_vf", "vf", "verified/lib.rs", None, None, None, None),
     ("baseline_rc", "rc", "verified/lib.rs", None, None, None, None),
@@ -547,5 +602,5 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: baseline ok; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (34 VeriFast + 5 refinement-checker).")
+print(f"\nNegative suite PASSED: baseline ok; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (39 VeriFast + 5 refinement-checker).")
 PY

@@ -37,7 +37,14 @@ patterns = [
     ("allow_ignore_ref_creation", re.compile(r"allow_ignore_ref_creation")),
     ("bodyless lem", re.compile(r"^\s*(?://@)?\s*(?:lem|lem_auto)\b[^;{]*;\s*$")),
 ]
-const_param = re.compile(r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^,>=;(){}]+?)\s*[,>]")
+# A const generic parameter, with or without a default: `const N: usize`, `const N: usize = 4`. A `const` item ends
+# with `;` and is not matched. The name `usize` must be the primitive type, so an alias of that name is forbidden.
+const_param = re.compile(r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^,>=;(){}]+?)\s*(?:=\s*[^,>;(){}=]*)?[,>]")
+usize_alias = re.compile(r"\btype\s+usize\b|\buse\b[^;]*\bas\s+usize\b|\b(?:struct|enum|union|trait|mod)\s+usize\b|\b(?:fn\s+\w+|impl)\s*<(?:[^<>]*,)?\s*usize\s*[,:>]")
+assert [m.group(2) for m in const_param.finditer("fn f<const N: usize, const M: isize = 0, const K: u8>() { const C: i32 = 1; }")] == ["usize", "isize", "u8"]
+for sample in ("type usize = isize;", "use core::primitive::isize as usize;", "struct usize;", "fn f<usize, const N: usize>()", "impl<T, usize: Copy> X"):
+    assert usize_alias.search(sample), sample
+assert not usize_alias.search("impl<T, const N: usize> [[T; N]] { fn f<const M: usize>(x: Vec<usize>) -> usize { x.len() as usize } }")
 hits = 0
 const_params = 0
 for dp, _, fns in os.walk(root):
@@ -50,6 +57,9 @@ for dp, _, fns in os.walk(root):
                 if rx.search(line):
                     print(f"FORBIDDEN [{name}] {p}:{i}: {line.rstrip()}", file=sys.stderr)
                     hits += 1
+        for m in usize_alias.finditer(open(p).read()):
+            print(f"FORBIDDEN [a declaration named usize] {p}: {m.group(0)}", file=sys.stderr)
+            hits += 1
         for m in const_param.finditer(open(p).read()):
             const_params += 1
             if m.group(2) != "usize":
@@ -186,36 +196,66 @@ if sorted(type_defs) != sorted(EXPECTED_TYPE_DEFS):
     print(f"ERROR: found {len(type_defs)} type_pred_def/type_proj_def in verified/**/*.rs, expected {len(EXPECTED_TYPE_DEFS)}", file=sys.stderr)
     sys.exit(1)
 # The immut_local_ref_initialized_* lemmas are sound only for the address of a local declared without `mut`
-# (std_extra.rsspec). VeriFast cannot check that. Each call must have the argument `&x`, and the function that
-# contains the call must bind `x` with exactly one `let x`, with no `let mut x` or `mut x:`, and must not take a raw
-# pointer to `x`.
+# (std_extra.rsspec). VeriFast cannot check that. This check fails closed: every line that contains the lemma name
+# must be exactly `//@ std::immut_local_ref_initialized_...(&x);`, and in the function that contains it (comments
+# removed) the name `x` must occur first in a single `let x`, and otherwise only as `&x`. Every line of that
+# function that contains `x` must also have one of the five forms in IMMUT_USES. That excludes `mut x`, a
+# parameter `x`, a second binding, a raw pointer to `x` (also one made from `&x`), a macro that receives `x`, and
+# any use the check does not know. No `loop`, `while` or `for` may stand between the start of the function and
+# the call.
 FN_START = r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:const[ \t]+)?(?:unsafe[ \t]+)?fn[ \t]+\w+"
+IMMUT_CALL = re.compile(r"[ \t]*//@ std::immut_local_ref_initialized_\w+\(&([A-Za-z_][A-Za-z0-9_]*)\);")
+IMMUT_USES = (r"let X = [A-Za-z_][A-Za-z0-9_:]*\(\*[a-z]+\);",
+              r"//@ std::immut_local_ref_initialized_[A-Za-z0-9_]+\(&X\);",
+              r"//@ std::begin_local_share_[A-Za-z0-9_]+\([a-z]+, [a-z]+, &X\);",
+              r"//@ std::end_local_share_[A-Za-z0-9_]+\([a-z]+, [a-z]+, &X\);",
+              r"let [a-z]+ = [a-z]+\.is_overlapping\(&X\);")
 def immut_local_problems(text):
     problems = []
     starts = [m.start() for m in re.finditer(FN_START, text)]
-    for m in re.finditer(r"\b(immut_local_ref_initialized_\w+)\s*\(([^()]*)\)", text):
-        arg = re.fullmatch(r"\s*&([A-Za-z_][A-Za-z0-9_]*)\s*", m.group(2))
-        before = [i for i in starts if i < m.start()]
-        if not arg or not before:
-            problems.append(f"{m.group(0)}: the argument is not `&x` inside a function")
+    offset = 0
+    for line in text.split("\n"):
+        here, offset = offset, offset + len(line) + 1
+        if "immut_local_ref_initialized_" not in line:
             continue
-        x = arg.group(1)
-        after = [i for i in starts if i > m.start()]
-        body = text[before[-1]:(after[0] if after else len(text))]
-        lets = len(re.findall(r"\blet[ \t]+" + x + r"\b", body))
-        muts = len(re.findall(r"\bmut[ \t]+" + x + r"\b", body))
-        raws = len(re.findall(r"&[ \t]*raw[ \t]+(?:const|mut)[ \t]+" + x + r"\b|addr_of(?:_mut)?!\s*\(\s*" + x + r"\b", body))
-        if lets != 1 or muts != 0 or raws != 0:
-            problems.append(f"{m.group(0)}: `{x}` must be bound by one `let {x}` without `mut`, with no raw pointer to it "
-                            f"(found {lets} `let {x}`, {muts} `mut {x}`, {raws} raw pointers)")
+        m = IMMUT_CALL.fullmatch(line)
+        before = [i for i in starts if i < here]
+        if not m or not before:
+            problems.append(f"{line.strip()}: the line must be exactly `//@ std::immut_local_ref_initialized_...(&x);`, inside a function")
+            continue
+        x = m.group(1)
+        after = [i for i in starts if i > here]
+        strip = lambda part: re.sub(r"//(?!@)[^\n]*", "", part)
+        head, body = strip(text[before[-1]:here]), strip(text[before[-1]:(after[0] if after else len(text))])
+        uses = [body[max(0, u.start() - 4):u.start()] for u in re.finditer(r"(?<![A-Za-z0-9_])" + x + r"(?![A-Za-z0-9_])", body)]
+        bad = [u for u in uses[1:] if not u.endswith("&")]
+        if not uses or uses[0] != "let " or bad or re.search(r"\b(?:loop|while|for)\b", head):
+            problems.append(f"{line.strip()}: in its function `{x}` must occur first in one `let {x}` and then only as `&{x}`, "
+                            f"with no loop before the call (text before each occurrence: {uses})")
+            continue
+        word = re.compile(r"(?<![A-Za-z0-9_])" + x + r"(?![A-Za-z0-9_])")
+        unknown = [l.strip() for l in body.split("\n") if word.search(l)
+                   and not any(re.fullmatch(u.replace("X", x), l.strip()) for u in IMMUT_USES)]
+        if unknown:
+            problems.append(f"{line.strip()}: a line of its function uses `{x}` in a form that is not in IMMUT_USES: {unknown}")
     return problems
-_ok = "fn f() {\n    let b = g();\n    //@ std::immut_local_ref_initialized_Range_usize(&b);\n    h(&b)\n}\n"
+_ok = ("fn f() {\n    let b = Range::from(*other);\n    //@ std::immut_local_ref_initialized_Range_usize(&b);\n"
+       "    //@ std::begin_local_share_Range_usize(kr, t, &b);\n    let r = a.is_overlapping(&b);\n"
+       "    //@ std::end_local_share_Range_usize(kr, t, &b);\n    r\n}\n")
 assert immut_local_problems(_ok) == []
-assert len(immut_local_problems(_ok.replace("let b", "let mut b"))) == 1
-assert len(immut_local_problems(_ok.replace("fn f() {", "fn f(mut b: R) {").replace("    let b = g();\n", ""))) == 1
-assert len(immut_local_problems(_ok.replace("(&b);", "(p);"))) == 1
-assert len(immut_local_problems(_ok.replace("h(&b)", "let p = &raw const b; h(&b)"))) == 1
+for _old, _new in (("let b", "let mut b"), ("let b", "let mut\n    b"), ("fn f() {", "fn f(mut b: R) {"), ("fn f() {", "fn f(b: R) {"),
+                   ("(&b);", "(p);"), ("(&b);", "((&b));"), ("(&b);", " (&b);"), ("(&b);", "(&b); //@ leak true;"),
+                   ("std::immut", "let b = 1; //@ std::immut"), ("//@ std", "let y = 1; //@ std"),
+                   ("    let r", "    let p = &raw const b;\n    let r"), ("    let r", "    let p = &raw const (b);\n    let r"),
+                   ("    r\n", "    let b = 2;\n    r\n"), ("    let r", "    m!(b);\n    let r"), ("is_overlapping(&b)", "is_overlapping(&mut b)"), ("    let r", "    b.start = 7;\n    let r"),
+                   ("    let b = Range::from(*other);\n", "    m!(b); // let b = Range::from(*other);\n"), ("    let b = Range::from(*other);\n", "    loop {\n    let b = Range::from(*other);\n"),
+                   ("    let b = Range::from(*other);\n", ""),
+                   ("    let r", "    let p = core::ptr::from_ref(&b) as *mut Range<usize>;\n    let r"),
+                   ("is_overlapping(&b)", "is_overlapping(core::ptr::from_ref(&b))"), ("    r\n", "    h(&b);\n    r\n"),
+                   ("Range::from(*other)", "Range::from(*other).f(&b)")):
+    assert _old in _ok and len(immut_local_problems(_ok.replace(_old, _new))) == 1, (_old, _new)
 assert len(immut_local_problems(_ok + "fn g2() {\n    //@ std::immut_local_ref_initialized_Range_usize(&b);\n}\n")) == 1
+assert len(immut_local_problems(_ok.replace("    //@ std", "    /*@ std").replace("(&b);", "(&b); @*/"))) == 1
 for path in sorted(glob.glob("verified/**/*.rs", recursive=True)):
     for problem in immut_local_problems(open(path).read()):
         print(f"ERROR: {path}: {problem}", file=sys.stderr)
@@ -231,6 +271,172 @@ if total != EXPECTED_LEMMAS:
     print(f"ERROR: found {total} lemmas in verified/**/*.rs, expected {EXPECTED_LEMMAS}; update this number together with the documents", file=sys.stderr)
     sys.exit(1)
 print(f"OK: all {total} lemmas in verified/**/*.rs have a body; {len(type_defs)} type_pred_def/type_proj_def, all in the expected list; calls of side-conditioned trusted lemmas as counted: {calls} (std_extra.rsspec is trusted and not covered).")
+PY
+)
+
+# 2c. Normal form of verified/ and pins. Steps 2 and 2b read the sources as text. This step rejects every text that
+#     VeriFast could read differently from them, pins the trusted files by hash, and counts, over the whole text
+#     (comments included), the words that TRUSTED-BASE.md gives numbers for. Every rule fails closed.
+(cd "$SCRIPT_DIR" && python3 -I - <<'PY'
+PINNED_SHA256 = {
+    "verified/std_extra.rsspec":
+        "ec86244212fb2d8b33628bed598ee77820ff68cc43302ba16e07e446510b1203",
+}
+OTHER_FILES = {"verified/std_extra.rsspec"}  # the only file under verified/ that is not a .rs file
+WORD_COUNTS = {
+    "lem": 71,
+    "lem_auto": 0,
+    "type_pred_def": 2,
+    "type_proj_def": 4,
+    "allow_dead_code": 25,
+    "leak": 46,
+    "array_share_ref_init": 4,
+    "array_ref_valid_len": 2,
+    "begin_local_array_share": 2,
+    "begin_local_share_Range_usize": 3,
+    "begin_local_share_RangeInclusive_usize": 3,
+    "copy_own_dup": 1,
+    "copy_foreach_dup": 6,
+    "open_copy_array_share": 1,
+    "immut_local_ref_initialized_Range_usize": 1,
+    "immut_local_ref_initialized_RangeInclusive_usize": 1,
+    "u8s_to_MaybeUninit": 1,
+    "MaybeUninit_to_u8s": 1,
+    "u8s_to_array_mu": 3,
+    "array_mu_to_u8s": 4,
+}
+# Definitions of the form `pred<..> <Type>.name(..) = ..;` (instances of a type predicate), by name.
+# SHA-256 of the sorted lines (leading and trailing spaces removed) that contain each word.
+LINE_SHA256 = {
+    "type_pred_def": "3e0962dadcb262795a83647b15468af95b4ea1a2e93b73a321bfdf31faa5d7bb",
+    "type_proj_def": "08db574c912c38e935a2e41e521bd92423b48cce68216d48f5d3b65da4fe9eba",
+    "allow_dead_code": "de9a566cfe16efccba9a94922a7924b885d78946f20f9231f58572eca6841a52",
+    "leak": "149969508caafc3847ce699eab7fbc0bec902d9e66be14e17825ff59ecb2d114",
+    "array_share_ref_init": "5632cbcb365865f29498552b563f81501d399d466f8056ad5fc5a1d413dc8446",
+    "array_ref_valid_len": "0fe8d7d71cfb7a5d07a95999e1a6d01ad34dd80f05e1fe4b1e82470813d5672f",
+    "begin_local_array_share": "7081fbaa34facf4b7775efe6c9a143f52e4fbc8ce9bf0209144871077e227299",
+    "begin_local_share_Range_usize": "305222d633be84d4741c272cfe18347ed805bedb9c09db1b0ebf303583a4361f",
+    "begin_local_share_RangeInclusive_usize": "abdfbd3d3a0aa90f08e708e421c44f0991c766fed7f09d55432ec555c53f1e20",
+    "copy_own_dup": "1b53158495fd47c1bbef6b590637f6d5df7fee38fd21357465a24ab598a1e875",
+    "copy_foreach_dup": "eb28257b38db7b49af5866639348e8e6741ba972bc975759d2d615ad79a19f67",
+    "open_copy_array_share": "a0e174a7bea81b2c74fe995aa237e41d28e1cd042ebadc18da493ab0e4aaca90",
+    "immut_local_ref_initialized_Range_usize": "734f90eec34bdf37cd16bc7a9824962f3930ebd2ed9c547993cb324645687017",
+    "immut_local_ref_initialized_RangeInclusive_usize": "230e049cfef9d3f6ff51054e85f8df46b0e36901079f0247887b3dce03cf59ed",
+    "u8s_to_MaybeUninit": "7ee5ff34eeba83109bac7778aaea7b158378c9da098dfa0d53dc2c688f58cca2",
+    "MaybeUninit_to_u8s": "d3b1a1a740445740e9cc87fe3e17864430ccd06d25f9347b406fa3bbb1f7e7ed",
+    "u8s_to_array_mu": "6e9a868a745c00f43253a0d49e424e9d1d4fa3f9b64770bea88174b4224e343c",
+    "array_mu_to_u8s": "55b5820382e8006d49859af0e6d28bdf9387e8f336096c2d906bbc4f4e54bf0e",
+}
+TYPE_PRED_INSTANCES = {"own": 1}
+FORBIDDEN = [
+    (r"(?<!kani::)\bassume\s*\(", "assume(...)"),
+    (r"\bassume_correct\b", "assume_correct"),
+    (r"__VeriFast_wrapper", "__VeriFast_wrapper"),
+    (r"verifast\s*::\s*trusted", "#[verifast::trusted]"),
+    (r"allow_assume", "allow_assume"),
+    (r"ignore_ref_creation", "ignore_ref_creation"),
+    (r"trusted_safe_trait_contract", "trusted_safe_trait_contract"),
+    (r"#\s*!?\s*\[\s*path\b", "#[path]"),
+    (r"\binclude(?:_str|_bytes)?\s*!", "include!"),
+]
+import hashlib, os, re, sys
+errors = []
+
+# Files. The trusted files are pinned by hash: a change to one of them is a change of what the proof assumes.
+for path, want in sorted(PINNED_SHA256.items()):
+    if os.path.islink(path) or not os.path.isfile(path):
+        errors.append(f"{path}: not a regular file")
+        continue
+    got = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    if got != want:
+        errors.append(f"{path}: sha256 is {got}, pinned is {want}. This file is part of what the proof assumes: "
+                      "review the change, update TRUSTED-BASE.md, then update the pin in verify.sh")
+sources = []
+for dp, dns, fns in os.walk("verified"):
+    for n in sorted(dns + fns):
+        p = os.path.join(dp, n)
+        if os.path.islink(p) or n.startswith("."):
+            errors.append(f"{p}: a symbolic link or dot-file under verified/")
+        elif n in fns and p.endswith(".rs"):
+            sources.append(p)
+        elif n in fns and p not in OTHER_FILES:
+            errors.append(f"{p}: a file under verified/ that is neither a .rs file nor one of {sorted(OTHER_FILES)}")
+
+# Text. VeriFast reads `//@` to the end of the line and `/*@ ... @*/` as annotations, wherever they start. Steps 2
+# and 2b read `//@` only at the start of a line, and end a block at the first `@*/`. The rules below reject every
+# text for which the two readings could differ.
+texts = {}
+for p in sorted(sources):
+    try:
+        t = open(p, "rb").read().decode("utf-8")
+    except UnicodeDecodeError as e:
+        errors.append(f"{p}: not UTF-8 ({e})")
+        continue
+    texts[p] = t
+    for m in re.finditer(r"[^\n\x20-\x7e]", t):
+        c = m.group(0)
+        if c.isspace() or not c.isprintable():
+            errors.append(f"{p}:{t.count(chr(10), 0, m.start()) + 1}: character U+{ord(c):04X}; "
+                          "the only white space allowed is the space and the line feed")
+            break
+    for i, line in enumerate(t.split("\n"), 1):
+        k = line.find("//@")
+        if k >= 0 and line[:k].strip(" ") != "":
+            errors.append(f"{p}:{i}: `//@` after other text on the line")
+        if k >= 0 and "/*" in line[k:]:
+            errors.append(f"{p}:{i}: `/*` in a `//@` line")
+    pos = 0
+    while True:
+        a = t.find("/*@", pos)
+        if a < 0:
+            break
+        b = t.find("@*/", a + 3)
+        if b < 0:
+            errors.append(f"{p}:{t.count(chr(10), 0, a) + 1}: `/*@` without `@*/`")
+            break
+        if "/*" in t[a + 3:b] or "*/" in t[a + 3:b]:
+            errors.append(f"{p}:{t.count(chr(10), 0, a) + 1}: a comment delimiter inside this `/*@ ... @*/` block")
+        pos = b + 3
+    if t.count("/*@") != t.count("@*/"):
+        errors.append(f"{p}: {t.count('/*@')} `/*@` but {t.count('@*/')} `@*/`")
+    for rx, what in FORBIDDEN:
+        for m in re.finditer(rx, t):
+            errors.append(f"{p}:{t.count(chr(10), 0, m.start()) + 1}: forbidden: {what}")
+
+# Counts over the whole text of verified/**/*.rs, comments and strings included, so that no spelling or position
+# of a word escapes them. A change of a count must be made here and in the documents together.
+whole = "\n".join(texts[p] for p in sorted(texts))
+counts = {}
+for word, want in WORD_COUNTS.items():
+    counts[word] = len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])", whole))
+    if counts[word] != want:
+        errors.append(f"the word `{word}` occurs {counts[word]} times in verified/**/*.rs, expected {want}")
+
+# Lines. The counts do not see a change inside a line, such as other arguments for a call of a trusted lemma
+# with a side condition or one more chunk in a `leak` command. Every line that contains one of these words is
+# pinned: the SHA-256 of the sorted lines is fixed here, so such a change is also a change of this script.
+for word, want in LINE_SHA256.items():
+    rx = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])")
+    lines = sorted(l.strip(" ") for l in whole.split("\n") if rx.search(l))
+    got = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    if got != want:
+        errors.append(f"the lines that contain `{word}` changed (sha256 {got}, pinned {want}); they are now:\n    "
+                      + "\n    ".join(lines))
+
+# Instances of type predicates. `pred<..> <Type>.own(..)` and `.share(..)` come with proof obligations; an instance
+# of another type predicate (one declared in std_extra.rsspec) is a definition that VeriFast takes as given, like a
+# `type_pred_def`. The number of instances per predicate name is fixed here.
+import collections
+inst = dict(collections.Counter(
+    m.group(1) for m in re.finditer(r"(?<![A-Za-z0-9_])pred\s*<[^;={}]*?\.\s*([A-Za-z0-9_]+)\s*\(", whole)))
+if inst != TYPE_PRED_INSTANCES:
+    errors.append(f"type predicate instances `pred<..> <Type>.name(..)` by name: {inst}, expected {TYPE_PRED_INSTANCES}")
+
+if errors:
+    for e in errors:
+        print("ERROR: " + e, file=sys.stderr)
+    sys.exit(1)
+print(f"OK: verified/ is in normal form ({len(texts)} .rs files); pinned: {sorted(PINNED_SHA256)}; word counts: {counts}; lines pinned for {len(LINE_SHA256)} words; type predicate instances: {inst}")
 PY
 )
 
@@ -380,7 +586,8 @@ for MODE in on off; do
   # names printed by `-verbose 1`, sorted; a name printed n times is listed n times). Under -skip_specless_fns a function that
   # loses its contract is skipped without an error; this comparison reports it. After a deliberate change of the
   # set of verified functions, regenerate the file with VF_UPDATE_FUNCTION_LIST=1 (written in the
-  # debug-assertions=on run; the debug-assertions=off run is then compared with it).
+  # debug-assertions=on run; the debug-assertions=off run is then compared with it). Such a run does not check the
+  # list, so it ends with exit status 3.
   python3 - "$VF_LOG" "$SCRIPT_DIR/verified-functions.txt" "${VF_UPDATE_FUNCTION_LIST:-0}" "$MODE" <<'PY'
 import collections, re, sys
 log, lst, update, mode = sys.argv[1:5]
@@ -394,6 +601,8 @@ for line in open(log, errors="replace"):
             sys.exit(f"ERROR: unexpected line in the VeriFast log: {line!r}")
         if m.group(1).startswith("verified/"):
             names.append(m.group(2))
+        elif not m.group(1).startswith("/"):
+            sys.exit(f"ERROR: the VeriFast log names a function of a file that is neither under verified/ nor a VeriFast library file: {line!r}")
 if not names:
     sys.exit("ERROR: the VeriFast log names no verified function under verified/")
 if update == "1" and mode == "on":
@@ -458,5 +667,10 @@ PY
 
   "$VF_BIN/refinement-checker" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
 done
+
+if [ "${VF_UPDATE_FUNCTION_LIST:-0}" = "1" ]; then
+  echo "verified-functions.txt was regenerated by this run, so this run did not check it. Run verify.sh again without VF_UPDATE_FUNCTION_LIST." >&2
+  exit 3
+fi
 
 echo "Challenge 17 (core::slice): ALL 37/37 targets + 6 rotate.rs functions + 10 GetDisjointMutIndex impl methods verified and refinement-checked (debug-assertions=on and off)."

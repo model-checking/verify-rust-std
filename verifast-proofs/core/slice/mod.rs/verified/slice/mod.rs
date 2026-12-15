@@ -368,7 +368,7 @@ impl<T> [T] {
             //@ std::slice_share_valid::<T>(k, t, self);
             //@ let p = strip_pointer_metadata(self as pointer) as *T;
             //@ array_share_split::<T>(k, t, p, self.len(), int_of_const(typeid(N)));
-            //@ std::array_share_ref_init::<T, N>(k, t, p as *[T; N]);
+            //@ std::array_share_ref_init::<T, N>(k, t, self, 0, p as *[T; N]);
             // SAFETY: We explicitly check for the correct number of elements,
             //   and do not let the reference outlive the slice.
             Some(unsafe { &*(self.as_ptr().cast_array()) })
@@ -484,7 +484,7 @@ impl<T> [T] {
     {
         let Some((first, tail)) = self.split_at_checked(N) else { return None };
         //@ std::slice_share_valid::<T>(k, t, self);
-        //@ std::array_share_ref_init::<T, N>(k, t, (strip_pointer_metadata(first as pointer) as *T) as *[T; N]);
+        //@ std::array_share_ref_init::<T, N>(k, t, self, 0, (strip_pointer_metadata(first as pointer) as *T) as *[T; N]);
 
         // SAFETY: We explicitly check for the correct number of elements,
         //   and do not let the references outlive the slice.
@@ -622,7 +622,7 @@ impl<T> [T] {
         let (init, last) = self.split_at(index);
         //@ std::slice_share_valid::<T>(k, t, self);
         //@ slice_suffix_valid::<T>(self, index, last);
-        //@ std::array_share_ref_init::<T, N>(k, t, (strip_pointer_metadata(last as pointer) as *T) as *[T; N]);
+        //@ std::array_share_ref_init::<T, N>(k, t, self, index, (strip_pointer_metadata(last as pointer) as *T) as *[T; N]);
 
         // SAFETY: We explicitly check for the correct number of elements,
         //   and do not let the references outlive the slice.
@@ -745,7 +745,7 @@ impl<T> [T] {
         let (_, last) = self.split_at(index);
         //@ std::slice_share_valid::<T>(k, t, self);
         //@ slice_suffix_valid::<T>(self, index, last);
-        //@ std::array_share_ref_init::<T, N>(k, t, (strip_pointer_metadata(last as pointer) as *T) as *[T; N]);
+        //@ std::array_share_ref_init::<T, N>(k, t, self, index, (strip_pointer_metadata(last as pointer) as *T) as *[T; N]);
 
         // SAFETY: We explicitly check for the correct number of elements,
         //   and do not let the references outlive the slice.
@@ -6572,6 +6572,7 @@ impl<T> [T] {
     @*/
     {
         //@ std::array_type_layout::<I, N>();
+        //@ std::array_ref_valid_len::<I, N>(&indices);
         //@ let indices_ref = precreate_ref(&indices);
         //@ init_ref_readonly(indices_ref, 1/2);
         get_disjoint_check_valid(&indices, self.len())?;
@@ -7150,6 +7151,7 @@ ens thread_token(t) &*&
 @*/
 {
     //@ std::array_type_layout::<I, N>();
+    //@ std::array_ref_valid_len::<I, N>(indices);
     //@ std::Array_elems_length::<I, N>(arr);
     //@ let elems = Array_elems(arr);
     //@ let k = begin_lifetime();

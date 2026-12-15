@@ -2,7 +2,7 @@
 
 Formal deductive separation-logic verification of all 37 target functions for [Challenge 17](../../../../doc/src/challenges/0017-slice.md) (Tracking Issue [#281](https://github.com/model-checking/verify-rust-std/issues/281)) in `library/core/src/slice/mod.rs`, together with the backing implementations in `library/core/src/slice/raw.rs` and `library/core/src/slice/rotate.rs`.
 
-The proof does not verify with a released VeriFast. `verify.sh` builds VeriFast 26.10 from source with the five patches in `verifast-patches/` and uses that build. The proof also relies on trusted declarations in `verified/std_extra.rsspec` (60 lemmas without proofs, 8 predicates and 12 `fix` functions without definitions, 46 function contracts). [TRUSTED-BASE.md](TRUSTED-BASE.md) lists the patches, these declarations and the caveats.
+The proof does not verify with a released VeriFast. `verify.sh` builds VeriFast 26.10 from source with the five patches in `verifast-patches/` and uses that build. The proof also relies on trusted declarations in `verified/std_extra.rsspec` (62 lemmas without proofs, 8 predicates and 12 `fix` functions without definitions, 46 function contracts). [TRUSTED-BASE.md](TRUSTED-BASE.md) lists the patches, these declarations and the caveats.
 
 ## Verification Coverage
 
@@ -65,7 +65,7 @@ All 26 `pub` safe functions pass both body verification and VeriFast's RustBelt 
 
 ### `GetDisjointMutIndex` Impls (`library/core/src/slice/mod.rs`)
 
-`get_disjoint_mut` and `get_disjoint_check_valid` are verified against the `GetDisjointMutIndex` trait's specification. All five impls of the trait are verified as well: VeriFast checks each method's contract against the trait's specification and verifies its body, and `verify.sh` requires both for all ten methods (negative tests `vf_25` to `vf_32`). The `core::range` impls convert `*self` to an `ops` range and call the impls above on a reference to it; in `verified/` the converted range is bound to a local (`let r = Range::from(*self); r.is_in_bounds(len)`) so that ghost code can share it before the call, and the refinement-checker checks this against the original. The two `is_overlapping` bodies call a trusted lemma whose side condition (the local is declared without `mut`) is checked by `verify.sh`, not by VeriFast (TRUSTED-BASE §3.5).
+`get_disjoint_mut` and `get_disjoint_check_valid` are verified against the `GetDisjointMutIndex` trait's specification. All five impls of the trait are verified as well: VeriFast checks each method's contract against the trait's specification and verifies its body, and `verify.sh` requires both for all ten methods (negative tests `vf_25` to `vf_31` and `vf_38`). The `core::range` impls convert `*self` to an `ops` range and call the impls above on a reference to it; in `verified/` the converted range is bound to a local (`let r = Range::from(*self); r.is_in_bounds(len)`) so that ghost code can share it before the call, and the refinement-checker checks this against the original. The two `is_overlapping` bodies call a trusted lemma whose side condition (the local is declared without `mut`) is checked by `verify.sh`, not by VeriFast (TRUSTED-BASE §3.5).
 
 | Impl | `is_in_bounds` | `is_overlapping` |
 |---|---|---|
@@ -93,7 +93,8 @@ bash verify.sh
 - `original/slice/{mod,raw,rotate}.rs` are byte-identical (`diff` exit 0) to `library/core/src/slice/{mod,raw,rotate}.rs`.
 - A line-by-line text scan of the `.rs` files under `verified/` (step 2 of `verify.sh`) finds zero `assume(...)`, zero `#[verifast::trusted]`, zero `assume_correct`, and zero `__VeriFast_wrapper`. `verify.sh` passes no `-allow_assume`, `-allow_dead_code`, or `-allow_ignore_ref_creation` flag.
 - Step 2b of `verify.sh` parses the ghost code of the same files: each of the 71 lemmas has a body, the four `type_pred_def` / `type_proj_def` declarations are the expected ones, and the calls of the trusted lemmas that have a side condition are counted against fixed numbers (TRUSTED-BASE §3.6).
+- Step 2c of `verify.sh` rejects a text that VeriFast could read differently from steps 2 and 2b (for example a `//@` after code on the same line), pins `verified/std_extra.rsspec` by SHA-256, and counts the words `lem`, `lem_auto`, `type_pred_def`, `type_proj_def`, `allow_dead_code` and the names of the side-conditioned lemmas over the whole text, and pins the lines that contain them (TRUSTED-BASE §1).
 - After each VeriFast run, `verify.sh` compares the functions of `verified/` that VeriFast verified with the list in `verified-functions.txt` (315 names), under `-C debug-assertions=on` and `off`.
-- These checks do not cover `verified/std_extra.rsspec`, where every declaration is trusted, or the assumptions built into the patched verifier. The two `type_proj_def` declarations in `verified/lib.rs` are trusted as well (TRUSTED-BASE §1 and §2.3).
+- These checks do not cover the content of `verified/std_extra.rsspec`, where every declaration is trusted, or the assumptions built into the patched verifier. The two `type_proj_def` declarations in `verified/lib.rs` are trusted as well (TRUSTED-BASE §1 and §2.3).
 - The stock VeriFast `bin/rust/` specification files are not modified (0 diff lines). The verifier binaries are built from patched sources.
 - [TRUSTED-BASE.md](TRUSTED-BASE.md) describes the patches and the trusted declarations by topic, and §3.7 is an index of every name declared in `std_extra.rsspec`.
