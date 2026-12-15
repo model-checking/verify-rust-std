@@ -528,16 +528,16 @@ mod slice {
             &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs, ?qa);
         ens [qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it);
 
-    // For a zero-sized `Copy` type `T` with a real live witness `v0` satisfying `<T>.own(t, v0)`,
-    // every `MaybeUninit<T>` has the same 0-byte representation as `MaybeUninit::new(v0)`.
-    // Requiring a real witness `v0` prevents conjuring uninhabited ZSTs (`enum Never {}`).
-    lem zst_copy_maybe_uninit_dup<T>(t: thread_id_t, v0: T, m: std::mem::MaybeUninit<T>);
-        req std::mem::size_of::<T>() == 0 &*& <T>.own(t, v0);
-        ens <T>.own(t, v0) &*& std::mem::maybe_uninit_init_own::<T>(t)(m);
-
-    lem zst_copy_maybe_uninit_consume<T>(t: thread_id_t, v0: T, m: std::mem::MaybeUninit<T>);
-        req std::mem::size_of::<T>() == 0 &*& <T>.own(t, v0);
-        ens std::mem::maybe_uninit_init_own::<T>(t)(m);
+    // For a zero-sized `Copy` type `T` with an owned witness `v0`, a `MaybeUninit<T>` place holds no
+    // bytes, so every such place holds a valid `T` (the ZST path of `spec_next_chunk`: "ZSTs can be
+    // conjured ex nihilo"). The lemma is about the contents of the `n` places at `p`: it replaces their
+    // values `ms0` by values `ms1` of which the first `k` are initialized and owned. It says nothing about
+    // an arbitrary `MaybeUninit<T>` value, which may have `inner() == none`. The witness `v0` rules out an
+    // uninhabited `T`, and `is_copy` makes `<T>.own` duplicable.
+    lem zst_copy_maybe_uninit_array_init<T>(t: thread_id_t, v0: T, p: *std::mem::MaybeUninit<T>, k: usize);
+        req [_]std::marker::is_copy::<T>() &*& std::mem::size_of::<T>() == 0 &*& <T>.own(t, v0)
+            &*& p[..?n] |-> ?ms0 &*& 0 <= k &*& k <= n;
+        ens p[..n] |-> ?ms1 &*& foreach(take(k, ms1), std::mem::maybe_uninit_init_own::<T>(t));
 
     // Linear borrow pair for calling `ExactSizeIterator::len(&self)` on `self: &mut std::slice::Iter<'a, T>`.
     // `pp` is the address of the local that holds the reference `rv`, and `p` is the iterator that `rv`

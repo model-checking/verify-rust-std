@@ -296,25 +296,14 @@ lem foreach_own_to_maybe_uninit<T>(vs: list<T>, t: thread_id_t)
     }
 }
 
-lem zst_foreach_maybe_uninit_consume<T>(xs: list<std::mem::MaybeUninit<T>>, t: thread_id_t, v0: T)
-    req length(xs) > 0 &*& std::mem::size_of::<T>() == 0 &*& <T>.own(t, v0);
-    ens foreach(xs, std::mem::maybe_uninit_init_own::<T>(t));
+lem take_all_eq_mu<T>(xs: list<T>, n: i32)
+    req length(xs) == n;
+    ens take(n, xs) == xs;
 {
     match xs {
         nil => {}
-        cons(x, xs0) => {
-            match xs0 {
-                nil => {
-                    std::slice::zst_copy_maybe_uninit_consume::<T>(t, v0, x);
-                    close foreach(nil, std::mem::maybe_uninit_init_own::<T>(t));
-                    close foreach(cons(x, nil), std::mem::maybe_uninit_init_own::<T>(t));
-                }
-                cons(x1, xs1) => {
-                    std::slice::zst_copy_maybe_uninit_dup::<T>(t, v0, x);
-                    zst_foreach_maybe_uninit_consume::<T>(xs0, t, v0);
-                    close foreach(cons(x, xs0), std::mem::maybe_uninit_init_own::<T>(t));
-                }
-            }
+        cons(h, t) => {
+            take_all_eq_mu::<T>(t, n - 1);
         }
     }
 }
@@ -405,9 +394,11 @@ where
                             open foreach(cons(v0, nil), own::<T>(t));
                             open own::<T>(t)(v0);
                             open foreach(nil, own::<T>(t));
-                            std::mem::length_Array_elems::<std::mem::MaybeUninit<T>, N>(raw_array);
-                            length_take_pos::<std::mem::MaybeUninit<T>>(Array_elems::<std::mem::MaybeUninit<T>, N>(raw_array), len);
-                            zst_foreach_maybe_uninit_consume::<T>(take(len, Array_elems::<std::mem::MaybeUninit<T>, N>(raw_array)), t, v0);
+                            Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_array);
+                            std::slice::zst_copy_maybe_uninit_array_init::<T>(t, v0, &raw_array as *std::mem::MaybeUninit<T>, len);
+                            assert (&raw_array as *std::mem::MaybeUninit<T>)[..int_of_const(typeid(N))] |-> ?ms_z;
+                            array_to_Array::<std::mem::MaybeUninit<T>, N>(&raw_array);
+                            std::mem::Array_elems_Array_of_elems::<std::mem::MaybeUninit<T>, N>(ms_z);
                         }
                     }
                     std::slice::slice_iter_close_copy::<'a, T>(t, s0);
@@ -440,8 +431,12 @@ where
                         open foreach(cons(v0, nil), own::<T>(t));
                         open own::<T>(t)(v0);
                         open foreach(nil, own::<T>(t));
-                        std::mem::length_Array_elems::<std::mem::MaybeUninit<T>, N>(raw_array);
-                        zst_foreach_maybe_uninit_consume::<T>(Array_elems::<std::mem::MaybeUninit<T>, N>(raw_array), t, v0);
+                        Array_to_array::<std::mem::MaybeUninit<T>, N>(&raw_array);
+                        std::slice::zst_copy_maybe_uninit_array_init::<T>(t, v0, &raw_array as *std::mem::MaybeUninit<T>, int_of_const(typeid(N)));
+                        assert (&raw_array as *std::mem::MaybeUninit<T>)[..int_of_const(typeid(N))] |-> ?ms_z2;
+                        array_to_Array::<std::mem::MaybeUninit<T>, N>(&raw_array);
+                        std::mem::Array_elems_Array_of_elems::<std::mem::MaybeUninit<T>, N>(ms_z2);
+                        take_all_eq_mu::<std::mem::MaybeUninit<T>>(ms_z2, int_of_const(typeid(N)));
                     }
                 }
                 std::slice::slice_iter_close_copy::<'a, T>(t, s0);
