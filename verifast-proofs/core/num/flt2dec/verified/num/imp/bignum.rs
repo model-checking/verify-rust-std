@@ -344,9 +344,34 @@ macro_rules! define_bignum {
             pub fn mul_pow2(&mut self, bits: usize) -> &mut $name
             //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
-            //@ safety_proof { call(); }
+            // After a panic (`assert!(digits < $n)` or an index out of the digits) the borrow of *self is open, as in mul_small; here
+            // the digits are always whole.
+            /*@
+            on_unwind_ens thread_token(t) &*& [q/2]lifetime_token(k) &*& close_full_borrow_token(<Self>.full_borrow_content(t, self), q/2, k) &*&
+                (*self).size |-> ?_ &*&
+                (if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::struct_Big64x20_padding(self as *num::imp::bignum::Big64x20)
+                } else {
+                    num::imp::bignum::tests::struct_Big8x3_padding(self as *num::imp::bignum::tests::Big8x3)
+                }) &*&
+                num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?_;
+            @*/
+            /*@
+            safety_proof {
+                assert [?q0]lifetime_token(?k0);
+                call();
+                assert [?q1]lifetime_token(k0);
+                if q1 != q0 {
+                    // After a panic: close the borrow.
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(_t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(_t, self));
+                    leak full_borrow(_, _);
+                }
+            }
+            @*/
             {
-                //@ open_full_borrow(q, k, <Self>.full_borrow_content(t, self));
+                //@ open_full_borrow(q/2, k, <Self>.full_borrow_content(t, self));
                 //@ open <Self>.full_borrow_content(t, self)();
                 //@ Array_to_array(&(*self).base);
                 //@ assert [1]array(?P, ?N, ?vs0);
