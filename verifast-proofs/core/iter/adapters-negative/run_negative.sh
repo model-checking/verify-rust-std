@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Negative soundness & anti-tampering test suite for Challenge 16 (core::iter::adapters).
-# Every single mutant MUST be rejected (non-zero exit) by VeriFast or refinement-checker.
+# Negative test suite for Challenge 16 (core::iter::adapters): 33 mutants (M01-M25, R01-R06, T01, T02).
+# First VeriFast and refinement-checker run on the unmutated proof and must accept it.
+# Then every mutant must make its tool exit with a non-zero status, with the expected message
+# (5th argument of run_mutant) in the output and without a rustc error: a mutant that does not
+# compile tests nothing. The source location of the message is not checked.
 set -uo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -34,12 +37,40 @@ trap 'rm -rf "$TMPDIR"' EXIT
 PASS=0
 FAIL=0
 
+# The unmutated proof must pass both tools. Otherwise every mutant would "fail" for that reason alone.
+run_baseline() {
+  local tool="$1"
+  local work="$TMPDIR/baseline_$tool"
+  mkdir -p "$work"
+  cp -r "$PROOF_DIR/original" "$PROOF_DIR/verified" "$work/"
+  cp "$PROOF_DIR/trusted-safe-trait-contracts.txt" "$work/"
+  local out="$work/out.log"
+  local rc=0
+  if [ "$tool" = "verifast" ]; then
+    local trusted_args=()
+    local m
+    while read -r m; do
+      case "$m" in ''|'#'*) continue ;; esac
+      trusted_args+=(-trusted_safe_trait_contract "$m")
+    done < "$work/trusted-safe-trait-contracts.txt"
+    (cd "$work" && "$VERIFAST_BIN" -rustc_args "$RUSTC_ARGS" -extern_spec "std=verified/std_extra.rsspec" -skip_specless_fns -ignore_unwind_paths ${trusted_args[@]+"${trusted_args[@]}"} verified/lib.rs > "$out" 2>&1) || rc=$?
+  else
+    (cd "$work" && "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$out" 2>&1) || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "[BASELINE FAILED (rc=$rc)] $tool does not accept the unmutated proof; no mutant was run."
+    tail -n 20 "$out" | cut -c1-300
+    exit 1
+  fi
+  echo "[BASELINE OK] $tool accepts the unmutated proof"
+}
+
 run_mutant() {
   local name="$1"
   local tool="$2"     # verifast | refinement-checker
   local rel_file="$3"
   local py_mut="$4"
-  local expect="${5:-}"  # if set, the rejection must print this text
+  local expect="${5:-}"  # the tool's output must contain this text
 
   local work="$TMPDIR/$name"
   mkdir -p "$work"
@@ -77,20 +108,33 @@ PY
     (cd "$work" && "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$out" 2>&1) || rc=$?
   fi
 
-  if [ "$rc" -ne 0 ] && [ -n "$expect" ] && ! grep -qF -- "$expect" "$out"; then
-    echo "[FAIL - REJECTED FOR ANOTHER REASON (rc=$rc)] $name ($tool): expected \"$expect\""
-    grep -E "error:|ERROR:|Fatal error:|Failure|mismatch|not match|cannot|dead code" "$out" | head -n 3 | cut -c1-200
+  if grep -qE 'error\[E|aborting due to' "$out"; then
+    echo "[FAIL - RUSTC ERROR, THE MUTANT DOES NOT COMPILE (rc=$rc)] $name ($tool)"
+    grep -E "^error" "$out" | head -n 3 | cut -c1-200
     FAIL=$((FAIL + 1))
-  elif [ "$rc" -ne 0 ]; then
-    local reason
-    reason="$(grep -E "error:|ERROR:|Fatal error:|Failure|mismatch|not match|cannot|dead code" "$out" | head -n 1 | cut -c1-120)"
-    echo "[PASS - REJECTED (rc=$rc)] $name ($tool): $reason"
-    PASS=$((PASS + 1))
-  else
+  elif [ "$rc" -eq 0 ]; then
     echo "[FAIL - UNEXPECTEDLY ACCEPTED!] $name ($tool)"
     FAIL=$((FAIL + 1))
+  elif [ -z "$expect" ]; then
+    echo "[FAIL - NO EXPECTED MESSAGE GIVEN (rc=$rc)] $name ($tool)"
+    grep -E "error:|ERROR:|Fatal error:|Failure|mismatch|not match|cannot|dead code" "$out" | head -n 3 | cut -c1-400
+    FAIL=$((FAIL + 1))
+  elif ! grep -qF -- "$expect" "$out"; then
+    echo "[FAIL - REJECTED FOR ANOTHER REASON (rc=$rc)] $name ($tool): expected \"$expect\""
+    grep -E "error:|ERROR:|Fatal error:|Failure|mismatch|not match|cannot|dead code" "$out" | head -n 3 | cut -c1-400
+    FAIL=$((FAIL + 1))
+  else
+    local reason
+    reason="$(grep -F -- "$expect" "$out" | head -n 1 | cut -c1-160)"
+    echo "[PASS - REJECTED (rc=$rc)] $name ($tool): $reason"
+    PASS=$((PASS + 1))
   fi
 }
+
+echo "=== BASELINE: the unmutated proof ==="
+run_baseline "verifast"
+run_baseline "refinement-checker"
+echo ""
 
 echo "=== LAYER 1: VeriFast UB & Soundness Mutants (25 mutants across all 13 adapters) ==="
 
@@ -99,140 +143,140 @@ old = "let r = unsafe { try_get_unchecked(&mut self.it, idx) };"
 new = "let r = unsafe { try_get_unchecked(&mut self.it, idx + 1) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove (idx + 1) < sz."
 
 run_mutant "M02_copied_get_unchecked_oob" "verifast" "verified/iter/adapters/copied.rs" '
 old = "let r = unsafe { try_get_unchecked(&mut self.it, idx) };"
 new = "let r = unsafe { try_get_unchecked(&mut self.it, idx + 1) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove (idx + 1) < sz."
 
 run_mutant "M03_enumerate_get_unchecked_oob" "verifast" "verified/iter/adapters/enumerate.rs" '
 old = "let value = unsafe { try_get_unchecked(&mut self.iter, idx) };"
 new = "let value = unsafe { try_get_unchecked(&mut self.iter, idx + 1) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove get_std_tuple_2__0(mk_std_tuple_2_(truncate_unsigned((idx + 1), 64)"
 
 run_mutant "M04_fuse_get_unchecked_oob" "verifast" "verified/iter/adapters/fuse.rs" '
 old = "let res = unsafe { try_get_unchecked(iter, idx) };"
 new = "let res = unsafe { try_get_unchecked(iter, idx + 1) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove (idx + 1) < sz."
 
 run_mutant "M05_map_get_unchecked_oob" "verifast" "verified/iter/adapters/map.rs" '
 old = "let item = unsafe { try_get_unchecked(&mut self.iter, idx) };"
 new = "let item = unsafe { try_get_unchecked(&mut self.iter, idx + 1) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove (idx + 1) < sz."
 
 run_mutant "M06_skip_get_unchecked_oob" "verifast" "verified/iter/adapters/skip.rs" '
 old = "try_get_unchecked(&mut self.iter, idx + self.n)"
 new = "try_get_unchecked(&mut self.iter, idx + self.n + 1)"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove ((idx + get_iter::adapters::skip::Skip_n(s0)) + 1) < sz."
 
 run_mutant "M07_step_by_original_step_zero" "verifast" "verified/iter/adapters/step_by.rs" '
 old = "let res = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) };"
 new = "let res = unsafe { NonZero::new_unchecked(0) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove std::num::NonZero_valid(uintptr_t_typeid, 0)"
 
 run_mutant "M08_take_spec_fold_oob" "verifast" "verified/iter/adapters/take.rs" '
 old = "let val = unsafe { self.iter.__iterator_get_unchecked(i) };"
 new = "let val = unsafe { self.iter.__iterator_get_unchecked(i + 1) };"
 assert src.count(old) == 2
 src = src.replace(old, new, 1)
-'
+' "Cannot prove (0_ + 1) < iter::tra_size(I_typeid, get_iter::adapters::take::Take_iter(self))."
 
 run_mutant "M09_zip_get_unchecked_oob" "verifast" "verified/iter/adapters/zip.rs" '
 old = "let res = unsafe { (self.a.__iterator_get_unchecked(idx), self.b.__iterator_get_unchecked(idx)) };"
 new = "let res = unsafe { (self.a.__iterator_get_unchecked(idx + 1), self.b.__iterator_get_unchecked(idx)) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove ((get_iter::adapters::zip::Zip_index(s0) + idx) + 1) < sz_a."
 
 run_mutant "M10_zip_next_double_slot" "verifast" "verified/iter/adapters/zip.rs" '
 old = "            let i = self.index;\n            // since get_unchecked executes code which can panic we increment the counters beforehand\n            // so that the same index won\x27t be accessed twice, as required by TrustedRandomAccess\n            self.index += 1;"
 new = "            let i = self.index;\n            // intentionally omit self.index += 1 to cause double slot access"
 assert src.count(old) >= 1
 src = src.replace(old, new, 1)
-'
+' "No matching heap chunks: iter::tra_slots<A>(t, id_a, get_iter::adapters::zip::Zip_index(mk_iter::adapters::zip::Zip("
 
 run_mutant "M11_zip_next_back_double_tail" "verifast" "verified/iter/adapters/zip.rs" '
 old = "            // Additionally this will ensure that the side-effects code won\x27t run a second time.\n            self.len -= 1;"
 new = "            // intentionally omit self.len -= 1 to reuse tail slot"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove get_iter::adapters::zip::Zip_len(s0) < (sz_a0 - get_std::ops::Range_start(ra_iter_))."
 
-run_mutant "M12_zip_spec_fold_unwrap_none" "verifast" "verified/iter/adapters/zip.rs" '
-old = "let val_a = unsafe { opt_a.unwrap_unchecked() };"
-new = "let val_a = unsafe { Option::<A::Item>::None.unwrap_unchecked() };"
+run_mutant "M12_zip_spec_fold_unwrap_none" "verifast" "verified/lib.rs" '
+old = "            next_counted(n) =>\n                <I>.trusted_len_owned(t, s1, n - 1) &*&\n                match r {\n                    Option::None => false,"
+new = old.replace("Option::None => false,", "Option::None => true,")
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "is not an instance of constructor 'Option::None'"
 
 run_mutant "M13_copied_spec_next_chunk_oob" "verifast" "verified/iter/adapters/copied.rs" '
 old = "ptr::copy_nonoverlapping(self.as_ref().as_ptr(), raw_array.as_mut_ptr() as *mut T, N);"
 new = "ptr::copy_nonoverlapping(self.as_ref().as_ptr(), raw_array.as_mut_ptr() as *mut T, N + 1);"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Potential arithmetic overflow. (Cannot prove (int_of_const(N_typeid) + 1) <= "
 
 run_mutant "M14_filter_next_chunk_n_zero_bug153803" "verifast" "verified/iter/adapters/filter.rs" '
 old = "//@ req thread_token(?t) &*& 0 < int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX &*& *self |-> ?s0 &*& <Filter<I, P>>.own(t, s0);"
 new = "//@ req thread_token(?t) &*& 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX &*& *self |-> ?s0 &*& <Filter<I, P>>.own(t, s0);"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove 0 < int_of_const(N_typeid)."
 
 run_mutant "M15_filter_map_guard_drop_uninit" "verifast" "verified/iter/adapters/filter_map.rs" '
 old = "self.array.get_unchecked_mut(..self.initialized).assume_init_drop();"
 new = "self.array.get_unchecked_mut(..self.initialized + 1).assume_init_drop();"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Potential arithmetic overflow. (Cannot prove (get_iter::adapters::filter_map::next_chunk__Guard_initialized(v) + 1) <= "
 
 run_mutant "M16_array_chunks_next_back_rem_oob" "verifast" "verified/iter/adapters/array_chunks.rs" '
 old = "let rem = iter_len % N;"
 new = "let rem = iter_len % N + 1;"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove std::result::is_err(array_typeid(iter::Iterator::Item_typeid(I_typeid), int_of_const(N_typeid)), array::IntoIter_type_info(iter::Iterator::Item_typeid(I_typeid), N_typeid), "
 
 run_mutant "M17_array_chunks_fold_closure_oob" "verifast" "verified/iter/adapters/array_chunks.rs" '
 old = "let idx = i + local;"
 new = "let idx = i + local + 1;"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove ((bi + local) + 1) < sz_cl."
 
 run_mutant "M18_map_windows_as_array_ref_oob" "verifast" "verified/iter/adapters/map_windows.rs" '
 old = "let res = unsafe { &*self.buffer_ptr().add(self.start).cast() };"
 new = "let res = unsafe { &*self.buffer_ptr().add(self.start + 1).cast() };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' ", (start + 1), std::mem::MaybeUninit_type_info(T_typeid))).)"
 
 run_mutant "M19_map_windows_push_copy_oob" "verifast" "verified/iter/adapters/map_windows.rs" '
 old = "ptr::copy_nonoverlapping(buffer_mut_ptr.add(self.start + 1), buffer_mut_ptr, N - 1);"
 new = "ptr::copy_nonoverlapping(buffer_mut_ptr.add(self.start + 2), buffer_mut_ptr, N - 1);"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove pointer_within_limits(ptr_add_(buffer_mut_ptr, (get_iter::adapters::map_windows::Buffer_start(s0) + 2), std::mem::MaybeUninit_type_info(T_typeid)))"
 
 run_mutant "M20_map_windows_drop_uninit_slice" "verifast" "verified/iter/adapters/map_windows.rs" '
 old = "self.buffer_mut_ptr().add(self.start).cast::<T>().cast_slice(N);"
 new = "self.buffer_mut_ptr().add(self.start).cast::<T>().cast_slice(N + 1);"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "No matching heap chunks: [_]array_at_lft<T>(_, strip_pointer_metadata(initialized_part), ptr_len(initialized_part), _)"
 
 run_mutant "M21_shared_borrow_keeps_iter_value" "verifast" "verified/iter/adapters/array_chunks.rs" '
 old = "        //@ let it_ref = precreate_ref(&(*self).iter);\n"
@@ -243,7 +287,7 @@ old = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@
 new = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ assert (*self).iter |-> it_before;\n        //@ div_rem_nonneg("
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove v == get_iter::adapters::array_chunks::ArrayChunks_iter(s0)"
 
 run_mutant "M22_len_is_function_of_iter_value" "verifast" "verified/iter/adapters/array_chunks.rs" '
 old = "        //@ let it_ref = precreate_ref(&(*self).iter);\n"
@@ -254,21 +298,21 @@ old = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@
 new = "        //@ open_full_borrow_content::<I>(t, &(*self).iter);\n        //@ assert iter_len == iter::iter_size_hint(it_before).0;\n        //@ div_rem_nonneg("
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove iter_len = get_std_tuple_2__0(iter::iter_size_hint(I_typeid, get_iter::adapters::array_chunks::ArrayChunks_iter(s0)))."
 
 run_mutant "M23_spec_fold_needs_trusted_len_bound" "verifast" "verified/iter/adapters/zip.rs" '
 old = "&*& [_]std::iter::trusted_len::<A>() &*& [_]std::iter::trusted_len::<B>() &*& <Acc>.own(t, init)"
 new = "&*& [_]std::iter::trusted_len::<B>() &*& <Acc>.own(t, init)"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "No matching heap chunks: [_]std::iter::trusted_len<A>()"
 
 run_mutant "M24_spec_fold_count_off_by_one" "verifast" "verified/iter/adapters/zip.rs" '
 old = "upper - r_iter_.start <= na"
 new = "upper - r_iter_.start - 1 <= na"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "Cannot prove 1 <= n."
 
 echo ""
 run_mutant "M25_take_spec_fold_needs_tra_bound" "verifast" "verified/iter/adapters/take.rs" '
@@ -276,7 +320,7 @@ old = "<iter::adapters::take::Take<I>>.own(t, self) &*& [_]std::iter::trusted_ra
 new = "<iter::adapters::take::Take<I>>.own(t, self) &*& <B>.own(t, init)"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "No matching heap chunks: [_]std::iter::trusted_random_access<I>()"
 
 echo "=== LAYER 2: refinement-checker Anti-Tampering Mutants (6 mutants) ==="
 
@@ -285,42 +329,42 @@ old = "let res = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.
 new = "let res = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 2)) };"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "In function iter::adapters::step_by::StepBy::<I>::original_step, at command 10 of basic block 0 in the original crate"
 
 run_mutant "R02_closure_body_tamper" "refinement-checker" "verified/iter/adapters/array_chunks.rs" '
 old = "let idx = i + local;"
 new = "let idx = i;"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "While checking that the command at 0:18 in the original program refines the command at 0:13 in the verified program: Command kinds do not match"
 
 run_mutant "R03_drop_impl_tamper" "refinement-checker" "verified/iter/adapters/map_windows.rs" '
 old = "self.buffer_mut_ptr().add(self.start).cast::<T>().cast_slice(N);"
 new = "self.buffer_mut_ptr().add(self.start).cast::<T>().cast_slice(0);"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "The constants TyConstTerm ParamConstExpr N at original/iter/adapters/map_windows.rs"
 
 run_mutant "R04_type_outlives_clause_tamper" "refinement-checker" "verified/iter/adapters/map_windows.rs" '
 old = "    pub(in crate::iter) const fn new(iter: I, f: F) -> Self {"
 new = "    pub(in crate::iter) const fn new(iter: I, f: F) -> Self where I: \x27static {"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "The two functions have a different number of clauses"
 
 run_mutant "R05_const_generic_branch_tamper" "refinement-checker" "verified/iter/adapters/map_windows.rs" '
 old = "let to_drop = if self.start == N {"
 new = "let to_drop = if self.start == 0 {"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
-'
+' "In function iter::adapters::map_windows::Buffer::<T, N>::push, at command 13 of basic block 6 in the original crate"
 
 run_mutant "R06_debug_assert_msg_tamper" "refinement-checker" "verified/iter/adapters/map_windows.rs" '
 old = "std::panicking::panic(\"assertion failed: self.start + N <= 2 * N\");"
 new = "std::panicking::panic(\"tampered\");"
 assert src.count(old) >= 1
 src = src.replace(old, new, 1)
-'
+' "Str Not tampered at verified/iter/adapters/map_windows.rs"
 
 echo "=== LAYER 3: Explicit specs on safe methods of public traits (trusted-safe-trait-contracts.txt, 2 mutants) ==="
 

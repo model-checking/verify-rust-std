@@ -11,14 +11,14 @@
   - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,aliasing.rsspec,rust_belt/*,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec` (615 lines)
   - **Zero custom `refinement-checker` inliners or ignored clauses:** `02-refinement-checker-upstream-fixes.patch` (+53/-7 lines) consists of changes that are also in upstream VeriFast PRs (`#1048`, `#1062`, `#1063`, `#1076`, `#1083`, `#1087`), including strict `TypeOutlives` checking and tuple reflexivity in `values_equal`, plus two that are not proposed upstream yet (decoding `Alias` types such as `<I as Iterator>::Item`, and binding `Self` for trait methods), and a 1-line soundness hardening in `main.ml` so modified closures inside `#![feature(specialization)]` impls are always refinement-checked
   - **Byte-identical `original/iter/adapters/*.rs` copies** (all 13 files, `diff` = 0 against `library/core/src/iter/adapters/`), checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
-  - **33/33 automated negative soundness and anti-tampering mutants** in [`../adapters-negative/`](../adapters-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
+  - **Negative suite:** both tools accept the unmutated proof, and all 33 mutants in [`../adapters-negative/`](../adapters-negative/) are rejected with the error text expected for each (Section 3). The suite is wired into `verifast-proofs/check-verifast-proofs-negative.sh`
   - **Zero regressions** on `verifast-proofs/alloc/raw_vec/mod.rs` (1,690 statements + dual `refinement-checker`), `verifast-proofs/alloc/collections/linked_list.rs` (1,543 statements + `refinement-checker`), and `tests/rust/purely_unsafe/arrays.rs` (112 statements)
 
 ---
 
 ## 1. Challenge 16 Target Coverage (25 / 25 Live Targets + 6 Inner Closures / Drop Guards / Helpers)
 
-Every live target listed in `doc/src/challenges/0016-iter.md` has a contract, and VeriFast verifies its body against that contract with zero errors under `debug-assertions=on` and `off`. `verify.sh` prints the number of verified statements of each run. It also checks that 31 names (the 25 targets and 6 closures, drop guards and helpers, hard-coded in `verify.sh`) appear in the `verifast -verbose 1` output; that check runs under `debug-assertions=on` only. VeriFast reports no dead code outside the 48 lines marked `//~allow_dead_code`. What a contract means for callers is limited as described in `TRUSTED-BASE.md` §6 items 8 to 11.
+Every live target listed in `doc/src/challenges/0016-iter.md` has a contract, and VeriFast verifies its body against that contract with zero errors under `debug-assertions=on` and `off`. `verify.sh` prints the number of verified statements of each run: 2,457 under `debug-assertions=on` and 2,406 under `off` for this version. It also checks that 31 names (the 25 targets and 6 closures, drop guards and helpers, hard-coded in `verify.sh`) appear in the `verifast -verbose 1` output; that check runs under `debug-assertions=on` only. VeriFast reports no dead code outside the 48 lines marked `//~allow_dead_code`. What a contract means for callers is limited as described in `TRUSTED-BASE.md` §6 items 8 to 11.
 
 > **Note on removed upstream targets (`verify-rust-std#687`):** `Cloned::next_unchecked` and `Map::next_unchecked` were removed upstream from `library/core/src/iter/adapters/{cloned,map}.rs` prior to this repository snapshot. All 25 remaining live targets (8 Part 1 + 17 Part 2) are present and verified.
 
@@ -87,10 +87,10 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../adapters
 | `M09_zip_get_unchecked_oob` | VeriFast | `ZipImpl::get_unchecked` accesses `self.a` at `idx + 1` | Rejected (bounds check) |
 | `M10_zip_next_double_slot` | VeriFast | `ZipImpl::next` omits `self.index += 1` (double TRA slot) | Rejected (missing linear `tra_slots`) |
 | `M11_zip_next_back_double_tail` | VeriFast | `ZipImpl::next_back` omits `self.len -= 1` (double tail slot) | Rejected (bounds/slot check) |
-| `M12_zip_spec_fold_unwrap_none` | VeriFast | `Zip::spec_fold` calls `Option::None.unwrap_unchecked()` | Rejected (invalid unwrap) |
-| `M13_copied_spec_next_chunk_oob` | VeriFast | `Copied::spec_next_chunk` copies `N + 1` elements | Rejected (overflow/OOB) |
+| `M12_zip_spec_fold_unwrap_none` | VeriFast | The postcondition of `next` in counted mode (`next_post`, `lib.rs`) allows `None`, so `Zip::spec_fold` unwraps a possibly-`None` value | Rejected (`unwrap_unchecked` needs `Some`) |
+| `M13_copied_spec_next_chunk_oob` | VeriFast | `Copied::spec_next_chunk` copies `N + 1` elements | Rejected (possible overflow of `N + 1`; VeriFast stops there, before the copy) |
 | `M14_filter_next_chunk_n_zero_bug153803` | VeriFast | Relax `0 < N` to `0 <= N` on `Filter::next_chunk_dropless` | Rejected (`0 < int_of_const(N)`) |
-| `M15_filter_map_guard_drop_uninit` | VeriFast | `Guard::drop` drops `..self.initialized + 1` (uninit slot) | Rejected (overflow/uninit) |
+| `M15_filter_map_guard_drop_uninit` | VeriFast | `Guard::drop` drops `..self.initialized + 1` (uninit slot) | Rejected (possible overflow of `initialized + 1`; VeriFast stops there, before the drop) |
 | `M16_array_chunks_next_back_rem_oob` | VeriFast | `ArrayChunks::next_back_remainder` uses `rem = iter_len % N + 1` | Rejected (`is_err` fails) |
 | `M17_array_chunks_fold_closure_oob` | VeriFast | `ArrayChunks::fold::{closure#0}` accesses `i + local + 1` | Rejected (bounds check) |
 | `M18_map_windows_as_array_ref_oob` | VeriFast | `Buffer::as_array_ref` reads `self.start + 1` | Rejected (pointer bounds) |
@@ -111,9 +111,10 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../adapters
 | `T02_unlisted_provided_method_spec` | VeriFast | Add a provided method `vf_always_true` with the spec `ens result == true` to `DoubleEndedIterator` | Rejected (unlisted explicit spec; message checked) |
 
 Limits of the suite:
-- A mutant counts as rejected when the tool exits with a non-zero status. The script checks the text of the rejection only for `T01` and `T02`. It does not check the reasons given in the last column for the other 31 mutants.
+- The suite first runs VeriFast and `refinement-checker` on the unmutated proof and stops if either rejects it. Without that step a broken proof makes every mutant look rejected.
+- A mutant counts as rejected only if the tool exits with an error, its output contains the text expected for that mutant (the 5th argument of `run_mutant` in `run_negative.sh`), and the output has no rustc error (`error[E` or `aborting due to`). A mutant that does not compile is a failure of the suite.
+- The expected text is a fragment of the error message without line numbers. It ties a mutant to one kind of error; it does not show that the error is at the mutated line.
 - The suite runs under `-C debug-assertions=on` only.
-- The suite does not run the unmutated proof. `verify.sh` does that.
 
 ---
 
