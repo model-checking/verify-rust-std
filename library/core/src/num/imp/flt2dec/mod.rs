@@ -683,3 +683,591 @@ where
         }
     }
 }
+
+#[cfg(kani)]
+pub(crate) mod ghost {
+    use crate::kani;
+    use crate::mem::MaybeUninit;
+    use crate::ptr::NonNull;
+
+    /// Maximum byte allocation whose one-past-the-end pointer CBMC represents
+    /// under CI's `--object-bits 12` (`2^51 - 1` bytes on 64-bit targets).
+    #[cfg(target_pointer_width = "64")]
+    pub(crate) const MAX_ALLOCATION_BYTES: usize = (1 << 51) - 1;
+    #[cfg(not(target_pointer_width = "64"))]
+    pub(crate) const MAX_ALLOCATION_BYTES: usize = (1usize << (usize::BITS - 13)) - 1;
+
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut u8;
+        fn free(ptr: *mut u8);
+    }
+
+    /// Symbolic-length heap buffer of uninitialized `MaybeUninit<u8>` bytes.
+    ///
+    /// CBMC's `malloc` leaves allocated bytes unconstrained symbolic `u8`, so any
+    /// unwritten byte checked by [`assert_digits_written`] fails immediately.
+    pub(crate) struct UninitBuf {
+        ptr: NonNull<MaybeUninit<u8>>,
+        len: usize,
+    }
+
+    impl UninitBuf {
+        /// Allocates an uninitialized buffer of `len` bytes (`len <= MAX_ALLOCATION_BYTES`).
+        pub(crate) fn new(len: usize) -> Self {
+            kani::assume(len <= MAX_ALLOCATION_BYTES);
+            if len == 0 {
+                return Self { ptr: NonNull::dangling(), len: 0 };
+            }
+            // SAFETY: CBMC's `malloc` model (`-Z c-ffi`) provides an allocation of
+            // `len` symbolic bytes up to `MAX_ALLOCATION_BYTES`.
+            let raw = unsafe { malloc(len) };
+            kani::assume(!raw.is_null());
+            // SAFETY: `!raw.is_null()` was just assumed.
+            let ptr = unsafe { NonNull::new_unchecked(raw.cast::<MaybeUninit<u8>>()) };
+            Self { ptr, len }
+        }
+
+        /// Allocates an uninitialized buffer of symbolic length in `min_len..=max_len`.
+        pub(crate) fn any_len(min_len: usize, max_len: usize) -> Self {
+            let bound =
+                if max_len <= MAX_ALLOCATION_BYTES { max_len } else { MAX_ALLOCATION_BYTES };
+            let len: usize = kani::any();
+            kani::assume(min_len <= len && len <= bound);
+            Self::new(len)
+        }
+
+        /// Returns a mutable slice over the uninitialized allocation.
+        pub(crate) fn as_mut_slice(&mut self) -> &mut [MaybeUninit<u8>] {
+            // SAFETY: `ptr` is non-null, aligned to 1, and valid for `len` bytes.
+            unsafe { crate::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
+        }
+
+        /// Returns a shared byte slice (`&[u8]`) with unconstrained symbolic contents.
+        pub(crate) fn as_symbolic_bytes(&self) -> &[u8] {
+            // SAFETY: `ptr` is non-null, aligned to 1, and `u8` has no invalid bit patterns.
+            unsafe { crate::slice::from_raw_parts(self.ptr.as_ptr().cast::<u8>(), self.len) }
+        }
+
+        /// Returns a mutable byte slice (`&mut [u8]`) with unconstrained symbolic contents.
+        pub(crate) fn as_symbolic_bytes_mut(&mut self) -> &mut [u8] {
+            // SAFETY: `ptr` is non-null, aligned to 1, and `u8` has no invalid bit patterns.
+            unsafe { crate::slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<u8>(), self.len) }
+        }
+    }
+
+    impl Drop for UninitBuf {
+        fn drop(&mut self) {
+            if self.len > 0 {
+                // SAFETY: `self.ptr` came from `malloc(self.len)` with `self.len > 0`.
+                unsafe { free(self.ptr.as_ptr().cast::<u8>()) };
+            }
+        }
+    }
+
+    /// Asserts that every element in `slice` has been written with an ASCII decimal digit (`b'0'..=b'9'`).
+    pub(crate) fn assert_digits_written(slice: &[MaybeUninit<u8>]) {
+        if !slice.is_empty() {
+            let idx: usize = kani::any();
+            kani::assume(idx < slice.len());
+            // SAFETY: Caller invokes this witness right before `assume_init*` to check
+            // that all bytes in `slice` were initialized to ASCII decimal digits.
+            let b = unsafe { slice[idx].assume_init() };
+            // SAFETY: `assert_unchecked` emits a non-panic UB check (`PropertyClass::Assume`)
+            // so `#[kani::should_panic]` cannot mask unwritten bytes.
+            unsafe { crate::hint::assert_unchecked(b >= b'0' && b <= b'9') };
+        }
+    }
+
+    /// Asserts that a single `MaybeUninit<u8>` slot holds an ASCII decimal digit (`b'0'..=b'9'`).
+    pub(crate) fn assert_digit_written(slot: &MaybeUninit<u8>) {
+        // SAFETY: Caller invokes this witness right before `slot.assume_init()` to check
+        // that the slot was initialized to an ASCII decimal digit.
+        let b = unsafe { slot.assume_init() };
+        // SAFETY: `assert_unchecked` emits a non-panic UB check (`PropertyClass::Assume`)
+        // so `#[kani::should_panic]` cannot mask an unwritten byte.
+        unsafe { crate::hint::assert_unchecked(b >= b'0' && b <= b'9') };
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::kani;
+
+    /// Private sentinel placed into uninitialized `parts` slots before calling
+    /// formatting functions, proving no uninitialized slot is returned via `assume_init_ref`.
+    static POISON: [u8; 1] = [0xFF];
+
+    fn assert_valid_parts(parts: &[Part<'_>]) {
+        kani::assert(
+            !parts.is_empty() && parts.len() <= 6,
+            "formatted parts slice must have 1..=6 elements",
+        );
+        for i in 0..6 {
+            if i < parts.len() {
+                match parts[i] {
+                    Part::Copy(bytes) => {
+                        kani::assert(
+                            !crate::ptr::eq(bytes.as_ptr(), POISON.as_ptr()),
+                            "returned Part::Copy must not alias POISON",
+                        );
+                        kani::assert(!bytes.is_empty(), "Part::Copy slice must be non-empty");
+                        let _first = bytes[0];
+                        let _last = bytes[bytes.len() - 1];
+                    }
+                    Part::Zero(_) | Part::Num(_) => {}
+                }
+            }
+        }
+    }
+
+    fn assert_valid_sign(sign: &str) {
+        let bytes = sign.as_bytes();
+        kani::assert(
+            bytes.is_empty() || (bytes.len() == 1 && (bytes[0] == b'-' || bytes[0] == b'+')),
+            "sign must be '', '-', or '+'",
+        );
+    }
+
+    fn assert_valid_decoded(d: &Decoded) {
+        kani::assert(d.mant > 0, "decoded mantissa must be positive");
+        kani::assert(d.minus > 0, "decoded minus bound must be positive");
+        kani::assert(d.plus > 0, "decoded plus bound must be positive");
+        kani::assert(d.mant.checked_add(d.plus).is_some(), "mant + plus must not overflow");
+        kani::assert(d.mant.checked_sub(d.minus).is_some(), "mant - minus must not underflow");
+    }
+
+    /// Sound over-approximation of `format_shortest` / non-empty `format_exact`
+    /// returning an arbitrary non-empty ASCII-digit subslice of `buf`.
+    fn model_format_digits<'a>(buf: &'a mut [MaybeUninit<u8>]) -> &'a [u8] {
+        kani::assert(!buf.is_empty(), "formatter callback requires non-empty buffer");
+        let start: usize = kani::any();
+        let len: usize = kani::any();
+        kani::assume(start < buf.len());
+        kani::assume(len >= 1 && len <= buf.len() - start);
+        let sub = &mut buf[start..start + len];
+        let fill_digit: u8 = kani::any();
+        kani::assume(fill_digit >= b'0' && fill_digit <= b'9');
+        // SAFETY: `sub` is valid for `len` byte writes.
+        unsafe { crate::ptr::write_bytes(sub.as_mut_ptr().cast::<u8>(), fill_digit, len) };
+        let first_digit: u8 = kani::any();
+        kani::assume(first_digit >= b'1' && first_digit <= b'9');
+        sub[0] = MaybeUninit::new(first_digit);
+        if len > 1 {
+            let last_digit: u8 = kani::any();
+            kani::assume(last_digit >= b'0' && last_digit <= b'9');
+            sub[len - 1] = MaybeUninit::new(last_digit);
+        }
+        ghost::assert_digits_written(sub);
+        // SAFETY: All `len` bytes in `sub` were initialized to ASCII digits above.
+        unsafe { sub.assume_init_ref() }
+    }
+
+    fn any_sign() -> Sign {
+        if kani::any() { Sign::Minus } else { Sign::MinusPlus }
+    }
+
+    #[kani::proof]
+    fn check_ghost_uninit_buf_witness() {
+        let mut buf = ghost::UninitBuf::any_len(1, ghost::MAX_ALLOCATION_BYTES);
+        let slice = buf.as_mut_slice();
+        let digit: u8 = kani::any();
+        kani::assume(digit >= b'0' && digit <= b'9');
+        // SAFETY: `slice` is valid for `slice.len()` `u8` writes.
+        unsafe { crate::ptr::write_bytes(slice.as_mut_ptr().cast::<u8>(), digit, slice.len()) };
+        ghost::assert_digits_written(slice);
+        ghost::assert_digit_written(&slice[0]);
+    }
+
+    #[kani::proof]
+    fn check_digits_to_dec_str() {
+        let buf_alloc = ghost::UninitBuf::any_len(1, ghost::MAX_ALLOCATION_BYTES);
+        let buf = buf_alloc.as_symbolic_bytes();
+        kani::assume(buf[0] > b'0');
+        let exp: i16 = kani::any();
+        let frac_digits: usize = kani::any();
+        let mut parts = [const { MaybeUninit::new(Part::Copy(&POISON)) }; 8];
+        let parts_len: usize = kani::any();
+        kani::assume(parts_len >= 4 && parts_len <= 8);
+
+        let res = digits_to_dec_str(buf, exp, frac_digits, &mut parts[..parts_len]);
+        assert_valid_parts(res);
+        kani::assert(res.len() >= 2 && res.len() <= 4, "digits_to_dec_str emits 2..=4 parts");
+
+        kani::cover(exp <= 0 && res.len() == 4, "exp <= 0 with trailing zeroes (4 parts)");
+        kani::cover(exp <= 0 && res.len() == 3, "exp <= 0 without trailing zeroes (3 parts)");
+        kani::cover(
+            exp > 0 && (exp as usize) < buf.len() && res.len() == 4,
+            "0 < exp < len with trailing zeroes (4 parts)",
+        );
+        kani::cover(
+            exp > 0 && (exp as usize) < buf.len() && res.len() == 3,
+            "0 < exp < len without trailing zeroes (3 parts)",
+        );
+        kani::cover(
+            exp > 0 && (exp as usize) >= buf.len() && res.len() == 4,
+            "exp >= len with frac_digits > 0 (4 parts)",
+        );
+        kani::cover(
+            exp > 0 && (exp as usize) >= buf.len() && res.len() == 2,
+            "exp >= len with frac_digits == 0 (2 parts)",
+        );
+        kani::cover(buf[0] >= b'1' && buf[0] <= b'9', "valid ASCII leading digit reachable");
+        kani::cover(buf.len() > 1024, "unbounded digit slice length > 1024 reachable");
+        kani::cover(exp == i16::MIN, "exp == i16::MIN reachable");
+        kani::cover(frac_digits == usize::MAX, "frac_digits == usize::MAX reachable");
+    }
+
+    #[kani::proof]
+    fn check_digits_to_exp_str() {
+        let buf_alloc = ghost::UninitBuf::any_len(1, ghost::MAX_ALLOCATION_BYTES);
+        let buf = buf_alloc.as_symbolic_bytes();
+        kani::assume(buf[0] > b'0');
+        let exp: i16 = kani::any();
+        let frac_digits: usize = kani::any();
+        let upper: bool = kani::any();
+        let mut parts = [const { MaybeUninit::new(Part::Copy(&POISON)) }; 8];
+        let parts_len: usize = kani::any();
+        kani::assume(parts_len >= 6 && parts_len <= 8);
+
+        let res = digits_to_exp_str(buf, exp, frac_digits, upper, &mut parts[..parts_len]);
+        assert_valid_parts(res);
+        kani::assert(res.len() >= 3 && res.len() <= 6, "digits_to_exp_str emits 3..=6 parts");
+
+        kani::cover(
+            buf.len() == 1 && frac_digits == 0 && res.len() == 3,
+            "1 digit, 0 frac_digits (3 parts)",
+        );
+        kani::cover(
+            buf.len() == 1 && frac_digits > 0 && res.len() == 5,
+            "1 digit, frac_digits > 0 (5 parts)",
+        );
+        kani::cover(
+            buf.len() > 1 && frac_digits <= buf.len() - 1 && res.len() == 5,
+            ">1 digits, no zero pad (5 parts)",
+        );
+        kani::cover(
+            buf.len() > 1 && frac_digits > buf.len() - 1 && res.len() == 6,
+            ">1 digits, with zero pad (6 parts)",
+        );
+        kani::cover(exp <= 0 && !upper, "negative vis_exp lowercase e-");
+        kani::cover(exp <= 0 && upper, "negative vis_exp uppercase E-");
+        kani::cover(exp > 0 && !upper, "non-negative vis_exp lowercase e");
+        kani::cover(exp > 0 && upper, "non-negative vis_exp uppercase E");
+        kani::cover(exp == i16::MIN, "exp == i16::MIN reachable");
+        kani::cover(buf[0] >= b'1' && buf[0] <= b'9', "valid ASCII leading digit reachable");
+        kani::cover(buf.len() > 1024, "unbounded digit slice length > 1024 reachable");
+        kani::cover(frac_digits == usize::MAX, "frac_digits == usize::MAX reachable");
+    }
+
+    macro_rules! generate_flt2dec_float_harnesses {
+        (
+            $ty:ty,
+            $shortest_str:ident,
+            $shortest_exp_str:ident,
+            $exact_exp_str:ident,
+            $exact_fixed_str:ident
+        ) => {
+            #[kani::proof]
+            fn $shortest_str() {
+                let v: $ty = kani::any();
+                let sign = any_sign();
+                let frac_digits: usize = kani::any();
+                let mut buf_alloc =
+                    ghost::UninitBuf::any_len(MAX_SIG_DIGITS, ghost::MAX_ALLOCATION_BYTES);
+                let mut parts = [const { MaybeUninit::new(Part::Copy(&POISON)) }; 8];
+                let parts_len: usize = kani::any();
+                kani::assume(parts_len >= 4 && parts_len <= 8);
+
+                let (_, full_decoded) = decode(v);
+                let mut called_finite = false;
+                let formatted = to_shortest_str(
+                    |d, b| {
+                        called_finite = true;
+                        assert_valid_decoded(d);
+                        (model_format_digits(b), kani::any())
+                    },
+                    v,
+                    sign,
+                    frac_digits,
+                    buf_alloc.as_mut_slice(),
+                    &mut parts[..parts_len],
+                );
+                assert_valid_sign(formatted.sign);
+                assert_valid_parts(formatted.parts);
+
+                kani::cover(matches!(full_decoded, FullDecoded::Nan), "Nan branch reachable");
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Infinite),
+                    "Infinite branch reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && frac_digits > 0,
+                    "Zero branch with frac_digits > 0 reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && frac_digits == 0,
+                    "Zero branch with frac_digits == 0 reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Finite(_)) && called_finite,
+                    "Finite branch reachable",
+                );
+            }
+
+            #[kani::proof]
+            fn $shortest_exp_str() {
+                let v: $ty = kani::any();
+                let sign = any_sign();
+                let dec_bounds: (i16, i16) = (kani::any(), kani::any());
+                kani::assume(dec_bounds.0 <= dec_bounds.1);
+                let upper: bool = kani::any();
+                let mut buf_alloc =
+                    ghost::UninitBuf::any_len(MAX_SIG_DIGITS, ghost::MAX_ALLOCATION_BYTES);
+                let mut parts = [const { MaybeUninit::new(Part::Copy(&POISON)) }; 8];
+                let parts_len: usize = kani::any();
+                kani::assume(parts_len >= 6 && parts_len <= 8);
+
+                let (_, full_decoded) = decode(v);
+                let mut finite_vis_exp: i32 = 0;
+                let mut called_finite = false;
+                let formatted = to_shortest_exp_str(
+                    |d, b| {
+                        called_finite = true;
+                        assert_valid_decoded(d);
+                        let exp: i16 = kani::any();
+                        finite_vis_exp = exp as i32 - 1;
+                        (model_format_digits(b), exp)
+                    },
+                    v,
+                    sign,
+                    dec_bounds,
+                    upper,
+                    buf_alloc.as_mut_slice(),
+                    &mut parts[..parts_len],
+                );
+                assert_valid_sign(formatted.sign);
+                assert_valid_parts(formatted.parts);
+
+                let in_bounds = |ve: i32| dec_bounds.0 as i32 <= ve && ve < dec_bounds.1 as i32;
+                kani::cover(matches!(full_decoded, FullDecoded::Nan), "Nan branch reachable");
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Infinite),
+                    "Infinite branch reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && in_bounds(0),
+                    "Zero decimal branch reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && !in_bounds(0) && upper,
+                    "Zero exponential upper branch reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && !in_bounds(0) && !upper,
+                    "Zero exponential lower branch reachable",
+                );
+                kani::cover(
+                    called_finite && in_bounds(finite_vis_exp),
+                    "Finite decimal branch reachable",
+                );
+                kani::cover(
+                    called_finite && !in_bounds(finite_vis_exp),
+                    "Finite exponential branch reachable",
+                );
+            }
+
+            #[kani::proof]
+            fn $exact_exp_str() {
+                let v: $ty = kani::any();
+                let sign = any_sign();
+                let frac_digits: usize = kani::any();
+                let upper: bool = kani::any();
+                let (_, full_decoded) = decode(v);
+                let required_buf = match full_decoded {
+                    FullDecoded::Finite(ref d) => {
+                        let maxlen = estimate_max_buf_len(d.exp);
+                        if frac_digits < maxlen { frac_digits + 1 } else { maxlen }
+                    }
+                    _ => 0,
+                };
+                let mut buf_alloc =
+                    ghost::UninitBuf::any_len(required_buf, ghost::MAX_ALLOCATION_BYTES);
+                let mut parts = [const { MaybeUninit::new(Part::Copy(&POISON)) }; 8];
+                let parts_len: usize = kani::any();
+                kani::assume(parts_len >= 6 && parts_len <= 8);
+
+                let mut called_finite = false;
+                let formatted = to_exact_exp_str(
+                    |d, b, limit| {
+                        called_finite = true;
+                        assert_valid_decoded(d);
+                        kani::assert(limit == i16::MIN, "to_exact_exp_str passes i16::MIN");
+                        (model_format_digits(b), kani::any())
+                    },
+                    v,
+                    sign,
+                    frac_digits,
+                    upper,
+                    buf_alloc.as_mut_slice(),
+                    &mut parts[..parts_len],
+                );
+                assert_valid_sign(formatted.sign);
+                assert_valid_parts(formatted.parts);
+
+                kani::cover(matches!(full_decoded, FullDecoded::Nan), "Nan branch reachable");
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Infinite),
+                    "Infinite branch reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && frac_digits > 0 && upper,
+                    "Zero branch with frac_digits > 0 upper reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && frac_digits == 0 && !upper,
+                    "Zero branch with frac_digits == 0 lower reachable",
+                );
+                kani::cover(
+                    called_finite && frac_digits == 0,
+                    "Finite branch with frac_digits == 0 reachable",
+                );
+                kani::cover(
+                    called_finite && frac_digits > 1024,
+                    "Finite branch with large frac_digits > 1024 reachable",
+                );
+            }
+
+            #[kani::proof]
+            fn $exact_fixed_str() {
+                let v: $ty = kani::any();
+                let sign = any_sign();
+                let frac_digits: usize = kani::any();
+                let (_, full_decoded) = decode(v);
+                let required_buf = match full_decoded {
+                    FullDecoded::Finite(ref d) => estimate_max_buf_len(d.exp),
+                    _ => 0,
+                };
+                let mut buf_alloc =
+                    ghost::UninitBuf::any_len(required_buf, ghost::MAX_ALLOCATION_BYTES);
+                let mut parts = [const { MaybeUninit::new(Part::Copy(&POISON)) }; 8];
+                let parts_len: usize = kani::any();
+                kani::assume(parts_len >= 4 && parts_len <= 8);
+
+                let mut saw_empty = false;
+                let mut saw_nonempty = false;
+                let formatted = to_exact_fixed_str(
+                    |d, b, limit| {
+                        assert_valid_decoded(d);
+                        let exp: i16 = kani::any();
+                        if exp <= limit {
+                            saw_empty = true;
+                            (&[], exp)
+                        } else {
+                            saw_nonempty = true;
+                            (model_format_digits(b), exp)
+                        }
+                    },
+                    v,
+                    sign,
+                    frac_digits,
+                    buf_alloc.as_mut_slice(),
+                    &mut parts[..parts_len],
+                );
+                assert_valid_sign(formatted.sign);
+                assert_valid_parts(formatted.parts);
+
+                kani::cover(matches!(full_decoded, FullDecoded::Nan), "Nan branch reachable");
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Infinite),
+                    "Infinite branch reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && frac_digits > 0,
+                    "Zero branch with frac_digits > 0 reachable",
+                );
+                kani::cover(
+                    matches!(full_decoded, FullDecoded::Zero) && frac_digits == 0,
+                    "Zero branch with frac_digits == 0 reachable",
+                );
+                kani::cover(
+                    saw_empty && frac_digits > 0,
+                    "Finite exp <= limit with frac_digits > 0 reachable",
+                );
+                kani::cover(
+                    saw_empty && frac_digits == 0,
+                    "Finite exp <= limit with frac_digits == 0 reachable",
+                );
+                kani::cover(
+                    saw_nonempty && frac_digits < 0x8000,
+                    "Finite exp > limit with frac_digits < 0x8000 reachable",
+                );
+                kani::cover(
+                    saw_nonempty && frac_digits >= 0x8000,
+                    "Finite exp > limit with frac_digits >= 0x8000 reachable",
+                );
+            }
+        };
+    }
+
+    generate_flt2dec_float_harnesses!(
+        f32,
+        check_to_shortest_str_f32,
+        check_to_shortest_exp_str_f32,
+        check_to_exact_exp_str_f32,
+        check_to_exact_fixed_str_f32
+    );
+
+    generate_flt2dec_float_harnesses!(
+        f64,
+        check_to_shortest_str_f64,
+        check_to_shortest_exp_str_f64,
+        check_to_exact_exp_str_f64,
+        check_to_exact_fixed_str_f64
+    );
+
+    #[cfg(target_has_reliable_f16)]
+    generate_flt2dec_float_harnesses!(
+        f16,
+        check_to_shortest_str_f16,
+        check_to_shortest_exp_str_f16,
+        check_to_exact_exp_str_f16,
+        check_to_exact_fixed_str_f16
+    );
+
+    #[kani::proof]
+    #[kani::unwind(130)]
+    fn check_round_up() {
+        const MAX_LEN: usize = 128;
+        let len: usize = kani::any();
+        kani::assume(len <= MAX_LEN);
+        let mut arr: [u8; MAX_LEN] = kani::any();
+        for i in 0..MAX_LEN {
+            kani::assume(arr[i] >= b'0' && arr[i] <= b'9');
+        }
+        // Suffix slicing anchors the backward scan end at constant `MAX_LEN`,
+        // cutting SAT solver time vs prefix slicing while still covering every length 0..=128.
+        let d = &mut arr[MAX_LEN - len..];
+        let res = round_up(d);
+        kani::assert(
+            matches!(res, None | Some(b'0') | Some(b'1')),
+            "round_up return value must be None, Some(b'0'), or Some(b'1')",
+        );
+        if !d.is_empty() {
+            let idx: usize = kani::any();
+            kani::assume(idx < d.len());
+            kani::assert(
+                d[idx] >= b'0' && d[idx] <= b'9',
+                "round_up must preserve ASCII decimal digit domain",
+            );
+        }
+        kani::cover(res.is_none(), "Some(i) non-all-9s branch reachable");
+        kani::cover(res == Some(b'1') && len == 0, "empty slice branch reachable");
+        kani::cover(
+            res == Some(b'0') && len == MAX_LEN,
+            "all-9s length-128 overflow branch reachable",
+        );
+        kani::cover(res.is_none() && len == MAX_LEN, "non-all-9s length-128 branch reachable");
+    }
+}
