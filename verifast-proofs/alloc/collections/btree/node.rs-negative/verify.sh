@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Negative soundness and anti-tampering regression suite for Challenge 4 (alloc::collections::btree::node).
-# Injects 21 bugs that VeriFast must reject (not rustc): 11 memory-safety bugs (out-of-bounds
+# Injects 21 mutants that VeriFast must reject (not rustc): 11 memory-safety bugs (out-of-bounds
 # accesses, wrong deallocation layouts, vf_01 to vf_11), 5 bugs that break a B-tree invariant
-# stated in a contract without being undefined behavior by themselves (vf_12 to vf_16), and 5 bugs
-# that only a precondition of a trusted contract or lemma in verified/std_extra.rsspec rejects (vf_17 to vf_21).
+# stated in a contract without being undefined behavior by themselves (vf_12 to vf_16), and 5 mutants
+# that only a precondition of a trusted contract or lemma in verified/std_extra.rsspec rejects (vf_17 to vf_21):
+# 4 bugs of the program and 1 misuse of a trusted ghost lemma (vf_21, which removes an `end_lifetime`).
 # Also injects 5 code-tampering bugs that refinement-checker must reject (not rustc).
 # First both tools run on the unmutated proof and must accept it. A mutant passes only if its tool rejects it
 # with the message recorded for it in the MUTANTS table below.
@@ -213,7 +214,7 @@ MUTANTS = [
         'Cannot prove condition. (Cannot prove std::mu_all_init(K_typeid, k_mu) <==> true.)',
     ),
     (
-        "vf_19_kv_mut_raw_slice_wrong_key",
+        "vf_19_into_key_val_mut_at_raw_slice_wrong_key",
         "vf",
         "verified/btree/node.rs",
         "let key_ptr = unsafe { keys.get_unchecked(idx) };",

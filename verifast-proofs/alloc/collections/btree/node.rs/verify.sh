@@ -16,6 +16,9 @@ done
 
 # 2. Enforce zero-cheat policy on verified/**/*.rs (no assume, trusted, wrappers, or bodyless lemmas)
 #    and count the `leak` commands, which must equal the number documented in TRUSTED-BASE.md
+# 2b. Parse every lemma declaration in verified/**/*.rs (each needs a body), compare the type_pred_def /
+#    type_proj_def set, and count the calls of the trusted lemmas with a side condition
+# 2c. Normal form of verified/, SHA-256 pin of verified/std_extra.rsspec, word counts, line and item pins
 python3 - "$SCRIPT_DIR/verified" <<'PY'
 import os, re, sys
 root = sys.argv[1]
@@ -200,6 +203,11 @@ LINE_SHA256 = {
     "init_ref_Allocator_at_lifetime_frac": "df4c1d6948152ea77109d02b1a9c574fd6dc891e93beef7cb003f0a3bb368135",
     "end_ref_Allocator_at_lifetime_frac": "504a3c1274bf57ce22a18530257b4167724457abd784071707dc49471fb1e63f",
 }
+# SHA-256 of the items (see below) in which each trusted lemma with a side condition occurs.
+ITEM_SHA256 = {
+    "init_ref_Allocator_at_lifetime_frac": "4cb97bc01c794a0648f1ed01ed385717d6004dfc31138a0e3009653b3b080cf2",
+    "end_ref_Allocator_at_lifetime_frac": "4cb97bc01c794a0648f1ed01ed385717d6004dfc31138a0e3009653b3b080cf2",
+}
 TYPE_PRED_INSTANCES = {"own": 2}
 FORBIDDEN = [
     (r"(?<!kani::)\bassume\s*\(", "assume(...)"),
@@ -212,7 +220,7 @@ FORBIDDEN = [
     (r"#\s*!?\s*\[\s*path\b", "#[path]"),
     (r"\binclude(?:_str|_bytes)?\s*!", "include!"),
 ]
-import hashlib, os, re, sys
+import bisect, hashlib, os, re, sys
 errors = []
 
 # Files. The trusted files are pinned by hash: a change to one of them is a change of what the proof assumes.
@@ -296,6 +304,34 @@ for word, want in LINE_SHA256.items():
         errors.append(f"the lines that contain `{word}` changed (sha256 {got}, pinned {want}); they are now:\n    "
                       + "\n    ".join(lines))
 
+# Items. A line pin does not see a call that moves to another function, nor a change on a line next to the call that
+# the side condition depends on. For each trusted lemma with a side condition (ITEM_SHA256), the whole text of every
+# item in which its name occurs is pinned as well: from the header line of the `fn`, `lem`, `lem_auto`, `fix`, `pred`
+# or `pred_ctor` at or before the occurrence to the next such header line, with the file name.
+ITEM_HEADER = re.compile(r"(?m)^[ ]*(?://@[ ]*)?(?:pub(?:\([^)\n]*\))?[ ]+)?(?:const[ ]+)?(?:unsafe[ ]+)?"
+                         r"(?:fn|lem|lem_auto|fix|pred|pred_ctor)[ ]+[A-Za-z_]")
+def item_texts(texts, word):
+    rx = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])")
+    out = []
+    for p in sorted(texts):
+        t = texts[p]
+        starts = [m.start() for m in ITEM_HEADER.finditer(t)]
+        seen = set()
+        for m in rx.finditer(t):
+            i = bisect.bisect_right(starts, m.start()) - 1
+            a = starts[i] if i >= 0 else 0
+            b = starts[i + 1] if i + 1 < len(starts) else len(t)
+            if (a, b) not in seen:
+                seen.add((a, b))
+                out.append(p + "\n" + t[a:b])
+    return out
+for word, want in ITEM_SHA256.items():
+    items = item_texts(texts, word)
+    got = hashlib.sha256("\n\x00\n".join(items).encode()).hexdigest()
+    if got != want:
+        errors.append(f"the items that contain `{word}` changed (sha256 {got}, pinned {want}); they start with:\n    "
+                      + "\n    ".join(i.split("\n")[0] + ": " + i.split("\n")[1].strip(" ") for i in items))
+
 # Instances of type predicates. `pred<..> <Type>.own(..)` and `.share(..)` come with proof obligations; an instance
 # of another type predicate (one declared in std_extra.rsspec) is a definition that VeriFast takes as given, like a
 # `type_pred_def`. The number of instances per predicate name is fixed here.
@@ -309,7 +345,7 @@ if errors:
     for e in errors:
         print("ERROR: " + e, file=sys.stderr)
     sys.exit(1)
-print(f"OK: verified/ is in normal form ({len(texts)} .rs files); pinned: {sorted(PINNED_SHA256)}; word counts: {counts}; lines pinned for {len(LINE_SHA256)} words; type predicate instances: {inst}")
+print(f"OK: verified/ is in normal form ({len(texts)} .rs files); pinned: {sorted(PINNED_SHA256)}; word counts: {counts}; lines pinned for {len(LINE_SHA256)} words; items pinned for {len(ITEM_SHA256)} words; type predicate instances: {inst}")
 PY
 )
 
