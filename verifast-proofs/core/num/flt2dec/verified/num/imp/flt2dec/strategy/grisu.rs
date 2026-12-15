@@ -138,13 +138,19 @@ pub fn cached_power(alpha: i16, gamma: i16) -> (i16, Fp) {
 pub fn max_pow10_no_more_than(x: u32) -> (u8, u32)
 //@ req thread_token(?t);
 //@ ens thread_token(t);
+//@ on_unwind_ens false; // no panic site: the comparisons do not panic and `debug_assert!` is off
 /*@
 safety_proof {
     leak u32_own(_t, x);
-    let result = call();
-    close u8_own(_t, result.0);
-    close u32_own(_t, result.1);
-    close_tuple_2_own::<u8, u32>(_t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            close u8_own(_t, result.0);
+            close u32_own(_t, result.1);
+            close_tuple_2_own::<u8, u32>(_t, result);
+        }
+        unwinding => {}
+    }
 }
 @*/
 {
