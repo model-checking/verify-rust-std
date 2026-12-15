@@ -28,7 +28,8 @@ nothing. One for each of the 12 functions of the challenge, and for the 12 helpe
 `estimate_max_buf_len`, Grisu's `max_pow10_no_more_than`, `round_and_weed` and `possibly_round`, and Dragon's `div_rem_upto_16`
 and six wrappers). There are no mutants of the postconditions after a panic (`on_unwind_ens`): the mutants are checked with the
 options of the first run, with `-ignore_unwind_paths`, so those postconditions are not checked here. The second run of
-`../flt2dec/verify.sh` (the functions in `panic_fns.txt`) has no negative tests yet.
+`../flt2dec/verify.sh` (the functions in `panic_fns.txt`) has no negative tests here yet; planted faults in the `on_unwind_ens`
+clauses and `on_unwind` blocks of the functions added to it were checked by hand (each refused by the second run).
 
 **`M-*` (18): a mutated body.**
 - `M-dec-str-uninit`: digits_to_dec_str hands out 4 parts where it wrote 3: the 4th is uninitialized. Refused by VeriFast.
@@ -41,7 +42,8 @@ options of the first run, with `-ignore_unwind_paths`, so those postconditions a
 - `M-grisu-shortest-assume-more`: Grisu format_shortest_opt takes one digit more than it wrote as initialized. Refused by VeriFast.
 - `M-grisu-exact-no-write`: Grisu format_exact_opt does not write the digit it counts as written. Refused by VeriFast.
 - `M-grisu-possibly-round-more`: Grisu possibly_round hands out one digit more than was written. Refused by VeriFast.
-- `M-dragon-shortest-no-write`: Dragon format_shortest does not write the digit it counts as written. Refused by VeriFast.
+- `M-dragon-shortest-no-write`: Dragon format_shortest does not write the digit it counts as written (it writes the old, uninitialized
+  byte back). Refused by VeriFast.
 - `M-dragon-shortest-more`: Dragon format_shortest hands out one digit more than it wrote. Refused by VeriFast.
 - `M-dragon-exact-last`: Dragon format_exact reads the digit after the last one it wrote. Refused by VeriFast.
 - `M-dragon-exact-more`: Dragon format_exact hands out one digit more than it wrote. Refused by VeriFast.

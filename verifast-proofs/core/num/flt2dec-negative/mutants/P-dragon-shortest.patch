@@ -1,17 +1,17 @@
 Mutant: P-dragon-shortest
 Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::format_shortest is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::format_shortest
-Focus: num/imp/flt2dec/strategy/dragon.rs:617
+Focus: num/imp/flt2dec/strategy/dragon.rs:692
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -619,7 +619,7 @@
+@@ -694,7 +694,7 @@
      buf: &'a mut [MaybeUninit<u8>],
  ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
  //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 -//@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
 +//@ ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
- /*@
- safety_proof {
-     let result = call();
+ // After a panic: the two lifetime tokens. At each place that can panic, an on_unwind block (T5) ends what is lent there,
+ // closes the buffer's borrow again and frees the big numbers' memory in the form VeriFast frees a local.
+ //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd);

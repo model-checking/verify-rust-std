@@ -4,12 +4,12 @@ Refused-by: refinement-checker
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -862,7 +862,7 @@
-         //@ unlend_Big(k1, &scale8);
-         debug_assert!(d < 10);
-         //@ init_prefix_try_next::<u8>(p, i);
--        buf[i] = MaybeUninit::new(b'0' + d);
-+        buf[i] = MaybeUninit::new(b'1' + d);
+@@ -988,7 +988,7 @@
+         // (Split: `MaybeUninit::new`, which cannot panic, would share the line with the index check.)
+         //@ on_unwind { big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
+         buf[i] =
+-            MaybeUninit::new(b'0' + d);
++            MaybeUninit::new(b'1' + d);
          //@ init_prefix_wrote_byte(p, i);
          i += 1;
 

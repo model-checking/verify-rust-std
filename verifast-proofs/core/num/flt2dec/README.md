@@ -147,10 +147,10 @@ paths after a panic, also with wrapping arithmetic allowed there (its own VeriFa
 | `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
 | `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
 | `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise; `to_shortest_str`, `to_shortest_exp_str`, `to_exact_exp_str` and `to_exact_fixed_str` (four of the 12): after a panic they give back the thread token and the lifetime token of `'a`, ending what they hold with `on_unwind` blocks (T5), except where they write `parts` themselves: there they say what is held (`tos_at`), and their safety proofs end it (`tos_recover`) |
-| `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` wrapper: gives back the thread token and its lifetime token, ending its loans in an `on_unwind` block (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local) |
+| `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` and `cmp_mul_small` wrappers: give back the thread token and their lifetime token (and `cmp_mul_small` its `*y`), ending their loans in `on_unwind` blocks (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local) |
 | `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in; `format_shortest` (one of the 12): after a panic in Dragon's fallback, what Dragon gives back; after one in `format_shortest_opt`, what that gives back, which its safety proof ends |
 
-So 33 functions are verified also on the paths after a panic (`panic_fns.txt`), 10 of them of the 12.
+So 34 functions are verified also on the paths after a panic (`panic_fns.txt`), 10 of them of the 12.
 
 For Dragon's `format_shortest`, three lines of code are laid out over two lines (an `assert!` whose condition calls two methods, and two
 writes `buf[i] = MaybeUninit::new(..)`), and the final `buf[..i].assume_init_ref()` takes a binding first, as the argument of `round_up`
@@ -169,8 +169,14 @@ Not yet verified on the paths after a panic, and why:
   loop leaks the big number's fields, which the loop holds but does not need: a loop with an invariant keeps everything, and the spec of
   `u64::unbounded_shr` (`ens true`) does not say that the loop runs at most once on a 64-bit digit.
 - Dragon's `format_exact` and Grisu's `format_exact` (which falls back to it): see "Dragon's `format_exact`" below.
-- The `cmp_mul_small` wrapper in `dragon.rs`: not written yet.
 - `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
+
+**Dragon's `format_exact`.** Its proof splits the body into blocks with a `req`/`ens` contract (written as a `loop` that ends in
+`break`), to keep VeriFast's time down. Inside them are calls that can panic (`mul_pow10`, `add`, `ge`, `mul_small`, the `mul_pow2` and
+`cmp` wrappers, a write into `buf`), and the path after such a panic leaves the block as a return: VeriFast refuses it with "Returning
+out of a requires-ensures loop is not yet supported", even with an `on_unwind` block at the call. Without those contracts (plain
+blocks) that error goes, but the first run of `format_exact` alone takes much longer (1511 s with them; without them it had not finished
+after 2550 s on the same machine), and about 40 places that can panic would each need an `on_unwind` block. So it is not done.
 
 **Negative tests.** `../flt2dec-negative/` holds 42 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
 the 12 functions and for 12 verified helpers) and 18 changed bodies. Its `verify.sh` checks that each one is refused: by VeriFast, or, for

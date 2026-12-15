@@ -1,12 +1,12 @@
 Mutant: P-grisu-exact-opt
 Breaks: the postcondition of num::imp::flt2dec::strategy::grisu::format_exact_opt is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::grisu::format_exact_opt
-Focus: num/imp/flt2dec/strategy/grisu.rs:753
+Focus: num/imp/flt2dec/strategy/grisu.rs:769
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/grisu.rs
 +++ b/num/imp/flt2dec/strategy/grisu.rs
-@@ -757,7 +757,7 @@
+@@ -773,7 +773,7 @@
  ) -> Option<(/*digits*/ &'a [u8], /*exp*/ i16)>
  //@ req thread_token(?t) &*& t == currentThread &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?es0 &*& slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true;
  /*@
