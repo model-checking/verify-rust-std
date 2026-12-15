@@ -270,21 +270,27 @@ mod iter {
 
     // VeriFast gives a function only half of the points-to chunk of an immutable local (`let x`, or a
     // parameter without `mut`) and never produces the other half: see `is_const_var` in `verifast.ml`
-    // and `const_params` in `verify_expr.ml`. The function owns such a local outright, so this pair
-    // gives back the whole chunk for a while, for example to share the local with the stock RustBelt
-    // idiom. Use it only with `l == &x` for such a local `x`. MIR never writes to `x` after its
-    // initialization, so no write can meet the restored half.
-    pred immut_local_token<T>(l: *T);
+    // and `const_params` in `verify_expr.ml`. The stock way to share a place (`share_full_borrow`) needs
+    // the whole chunk. This pair shares such a local for the lifetime `k` from the half chunk and the
+    // ownership of its value, and gives both back when `k` has ended. The value afterwards is a new one,
+    // because a type with interior mutability can change through the shared reference.
+    //
+    // Side condition that VeriFast does not check: `l == &x` for an immutable local `x` of the calling
+    // function, so that no other fraction of `*l` exists. If another fraction existed and `T` had
+    // interior mutability, its holder would not see the change. For a `T` without interior mutability
+    // the pair is sound for any half chunk. It never gives out more than the half chunk it took, so it
+    // does not allow a write to `*l`.
+    pred immut_local_shared<T>(k: lifetime_t, t: thread_id_t, l: *T);
 
-    lem immut_local_own<T>(l: *T);
+    lem immut_local_share<T>(k: lifetime_t, t: thread_id_t, l: *T);
         nonghost_callers_only
-        req [1/2](*l |-> ?v);
-        ens *l |-> v &*& immut_local_token::<T>(l);
+        req [?q]lifetime_token(k) &*& [1/2](*l |-> ?v) &*& <T>.own(t, v);
+        ens [q]lifetime_token(k) &*& [_](<T>.share(k, t, l)) &*& immut_local_shared::<T>(k, t, l);
 
-    lem immut_local_unown<T>(l: *T);
+    lem immut_local_unshare<T>(k: lifetime_t, t: thread_id_t, l: *T);
         nonghost_callers_only
-        req immut_local_token::<T>(l) &*& *l |-> ?v;
-        ens [1/2](*l |-> v);
+        req [_]lifetime_dead_token(k) &*& immut_local_shared::<T>(k, t, l);
+        ens [1/2](*l |-> ?v) &*& <T>.own(t, v);
 
     // `I: TrustedLen` (`library/core/src/iter/traits/marker.rs`). VeriFast turns only `Send` and `Sync`
     // bounds into ghost facts, so a function whose impl has the bound `I: TrustedLen` states it in its
