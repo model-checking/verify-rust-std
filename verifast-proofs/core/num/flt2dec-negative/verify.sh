@@ -16,7 +16,7 @@ export VFVERSION=26.10
 #
 # The proof is for aarch64 without NEON. On another host, run with VFTARGET=aarch64-unknown-linux-gnu.
 #
-# VeriFast takes about 25 minutes (53 on a GitHub runner) on the whole crate, so each VeriFast mutant is checked with
+# VeriFast takes about half an hour on the whole crate, so each VeriFast mutant is checked with
 # -focus on the function it changes: every mutation replaces one line by one line, so the line in the patch's Focus field
 # is the first line of that function both with and without the mutant. That function is first verified WITHOUT the
 # mutant, with the same options and the same -focus, so a refusal of the mutant counts only where the proof itself passes.

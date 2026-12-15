@@ -159,9 +159,10 @@ Not yet verified on the paths after a panic, and why:
 - The `cmp` and `cmp_mul_small` wrappers in `dragon.rs`: they depend on `Ord::cmp`'s contract after a panic, which is not yet proved in this run.
 - `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
 
-We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
-all 32 on VeriFast 204888d5, which is this VeriFast without its last eighteen commits (all those listed under "Where it comes from").
-They were not run again on this one, and are not included here.
+**Negative tests.** `../flt2dec-negative/` holds 42 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
+the 12 functions and for 12 verified helpers) and 18 changed bodies. Its `verify.sh` checks that each one is refused: by VeriFast, or, for
+the four that change only what the code computes, by the refinement checker. All 42 are refused on this VeriFast. They are checked with
+the options of the first run; the second run has no negative tests yet.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been

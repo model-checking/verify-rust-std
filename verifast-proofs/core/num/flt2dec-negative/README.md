@@ -10,8 +10,8 @@ of them is refused:
 - A mutant marked `Refused-by: refinement-checker` has to be refused by the refinement checker. These change what the code computes but
   keep it safe, so VeriFast accepts them. Only the comparison with `original-directives/` catches them.
 
-The options are those of the first run of `../flt2dec/verify.sh` (debug assertions off, `-ignore_unwind_paths`, the same 10 trusted
-functions), and step 2 of its refinement check. VeriFast takes about 25 minutes on the whole crate (53 on a GitHub runner), so each
+The options are those of the first run of `../flt2dec/verify.sh` (debug assertions off, `-ignore_unwind_paths`, the same 8 trusted
+functions), and step 2 of its refinement check. VeriFast takes about half an hour on the whole crate, so each
 VeriFast mutant is checked with `-focus` on the function it changes, given in the patch's `Focus` field. Every mutation replaces one
 line by one line, so that line is the first line of the function both with and without the mutant. Each function is first verified
 without mutants, with the same `-focus`.
