@@ -293,8 +293,10 @@ mod slice {
         ens <&'a mut [T]>.own(t, l);
 
     // Rust's validity invariant of a slice reference (verifast#1050). `ref_valid` is uninterpreted and is
-    // produced only by the specs of the real (non-ghost) functions `NonNull::from_ref` / `NonNull::from_mut`,
-    // so ghost code cannot obtain it for a pointer that is not a real reference.
+    // produced only by the specs of four real (non-ghost) functions in this file: `NonNull::from_ref` and
+    // `NonNull::from_mut` (for their argument), and `[T]::split_at_unchecked` and
+    // `[T]::split_at_mut_unchecked` (for the two references they return). Ghost code cannot obtain it
+    // for a pointer that is not a real reference. This lemma and those four specs are trusted.
     lem slice_ref_valid_inv<T>(l: *[T]);
         req std::ptr::ref_valid::<[T]>(l) == true;
         ens 0 <= l.len() &*& l.len() <= usize::MAX &*& (strip_pointer_metadata(l as pointer) as *T) != 0 &*& ((strip_pointer_metadata(l as pointer) as *T) as usize) % std::mem::align_of::<T>() == 0 &*& l.len() * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(strip_pointer_metadata(l as pointer) as *T) == true &*& pointer_within_limits((strip_pointer_metadata(l as pointer) as *T) + l.len()) == true &*& (l as *T) == (strip_pointer_metadata(l as pointer) as *T);

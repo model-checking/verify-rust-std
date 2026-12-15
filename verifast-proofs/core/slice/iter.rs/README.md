@@ -1,61 +1,91 @@
 # Challenge 18: Formal Verification of `core::slice::iter` with VeriFast
 
 - **Challenge:** [Challenge 18: Verify the safety of `slice` iter functions](../../../../doc/src/challenges/0018-slice-iter.md) (Tracking issue [#282](https://github.com/model-checking/verify-rust-std/issues/282))
-- **Tool:** VeriFast `26.10` (separation logic + RustBelt semantic typing) + `refinement-checker`
-- **Trusted Base Audit:** See [`TRUSTED-BASE.md`](./TRUSTED-BASE.md) for a 1-to-1 audit of every patch hunk, every external contract, and every bodyless lemma.
-- **Verification Guarantees:**
-  - **Unbounded slice lengths** (all `0 <= len <= usize::MAX` and `len * size_of::<T>() <= isize::MAX`, no loop unrolling or length bounds)
-  - **Fully generic `T` (including ZSTs `size_of::<T>() == 0`)**: zero monomorphization
-  - **Arbitrary const generic `const N: usize`** (`ArrayWindows<'a, T, N>`)
-  - **Zero `assume(...)`, zero `assume_correct`, zero `#[verifast::trusted]`, zero `__VeriFast_wrapper`, zero `ignore_ref_creation`**: VeriFast runs **without `-allow_assume`, without `-allow_dead_code`, and without `-allow_ignore_ref_creation`** (full Tree Borrows reference-creation checking enabled)
-  - **Zero VeriFast built-in stdlib patches:** VeriFast `26.10` `bin/rust/{prelude.rsspec,prelude_core.rsspec,std/lib.rsspec}` remain 100% unmodified (0 lines patched); crate-local external specs live in `verified/std_extra.rsspec`
-  - **Zero custom `refinement-checker` inliners:** all 5 `Option::map_or` sites and all 4 `ExactSizeIterator::len` sites are verified verbatim
-  - **Byte-identical `original/` copies** of `library/core/src/slice/iter.rs` and `library/core/src/slice/iter/macros.rs`, checked mechanically by `verify.sh` and `refinement-checker` under **both `-C debug-assertions=on` and `-C debug-assertions=off`**
-  - **28/28 automated negative soundness and anti-tampering mutants** in [`../iter.rs-negative/`](../iter.rs-negative/) wired into `verifast-proofs/check-verifast-proofs-negative.sh`
+- **Tool:** VeriFast `26.10` with the three patches in [`verifast-patches/`](./verifast-patches/) (separation logic, RustBelt-style semantic typing), and its `refinement-checker`
+- **Trusted base:** [`TRUSTED-BASE.md`](./TRUSTED-BASE.md) lists the tool patches, the external specs, the bodyless lemmas and the known caveats (its Section 6). The claims below hold only together with those caveats.
+- **Scope of the proof:**
+  - **What VeriFast verifies.** `verified/` is a standalone `#![no_core]` crate. It contains annotated copies of `slice/iter.rs` and `slice/iter/macros.rs`, and a harness `lib.rs` with crate-local `Iterator`, `DoubleEndedIterator`, `ExactSizeIterator` and `TrustedRandomAccess*` traits. It is compiled against a `core` built from the `rust-src` of `nightly-2026-09-25`, not against this repository's `library/core`. The proof is therefore about this re-hosted copy (TRUSTED-BASE.md, caveat 5).
+  - **Link to `library/core`.** `original/slice/iter.rs` and `original/slice/iter/macros.rs` are byte-identical to `library/core/src/slice/iter.rs` and `library/core/src/slice/iter/macros.rs` (`verify.sh` runs `diff`). `refinement-checker` checks `verified/` against `original/` under both `-C debug-assertions=on` and `-C debug-assertions=off`. The verified sources are not textually identical to the originals (TRUSTED-BASE.md, Section 4.3).
+  - **Unbounded slice lengths** (all `0 <= len <= usize::MAX` with `len * size_of::<T>() <= isize::MAX`; no loop unrolling, no length bound).
+  - **Generic `T`, including ZSTs (`size_of::<T>() == 0`).** No monomorphization.
+  - **Arbitrary `const N: usize`** for `ArrayWindows<'a, T, N>`.
+  - **Type invariants.** Verified constructors establish the type invariant (`own`) of `Iter`, `IterMut`, `ChunksExact`, `ChunksExactMut`, `RChunksExact` and `RChunksExactMut`. For every other iterator type the constructor has no spec and is not verified, so the type invariant is assumed, not established (Section 1.1). 18 of the 34 safe Part 2 functions depend on such an assumed invariant.
+  - **No `assume(...)`, `assume_correct`, `#[verifast::trusted]`, `__VeriFast_wrapper` or `ignore_ref_creation` in `verified/`.** VeriFast runs without `-allow_assume`, `-allow_dead_code` and `-allow_ignore_ref_creation`, so no directive exempts a reference creation from the checks VeriFast has. This is not full Tree Borrows checking: VeriFast `26.10` does not check the creation of `&mut` references, and its specs for creating `&[T]` and `&str` references are `req true; // TODO` (TRUSTED-BASE.md, caveat 7).
+  - **`-ignore_unwind_paths`.** Panic paths are not verified. This includes panics of the user closures in `fold`, `for_each`, `position`, `rposition` and `Split::next` (TRUSTED-BASE.md, caveat 1).
+  - **VeriFast's built-in specs are unmodified.** `bin/rust/{prelude.rsspec,prelude_core.rsspec,std/lib.rsspec}` of VeriFast `26.10` are used as released. The additional specs are in `verified/std_extra.rsspec` and are trusted (TRUSTED-BASE.md, Section 4).
+  - **No inlining rule is added to `refinement-checker`.** The 5 `Option::map_or` calls and the 4 `ExactSizeIterator::len` calls are kept as calls. The stock `Option::map` rule is relied on in one place: `ChunksExactMut::next` is written with a `match` in `verified/`, where the original calls `.map(|(chunk, rest)| ...)`.
+  - **Negative suite.** All 28 mutants in [`../iter.rs-negative/`](../iter.rs-negative/) are rejected. For 27 of them the suite checks only that the tool exits with an error, not which error (Section 3). The suite is wired into `verifast-proofs/check-verifast-proofs-negative.sh`.
   - **Zero regressions** on all existing `verifast-proofs/alloc/` proofs (`linked_list.rs`, `linked_list.rs-negative`, `raw_vec/mod.rs`)
 
 ---
 
-## 1. Challenge 18 Target Coverage (94 / 94 Targets + `Iter::as_slice` + `IterMut::as_slice` + Supporting Functions)
+## 1. Challenge 18 Target Coverage
 
-Every target listed in `doc/src/challenges/0018-slice-iter.md`, plus both public `Iter::as_slice` and `IterMut::as_slice` wrappers, is verified and explicitly checked (`96/96`) in `verifast -verbose 1` output by `verify.sh` (`5584` statements verified, zero errors, zero inconsistency warnings).
+`doc/src/challenges/0018-slice-iter.md` has 61 table rows: 16 function names in Part 1, 11 unsafe functions and 34 safe functions in Part 2. The 16 Part 1 names stand for 40 functions: 16 each for `Iter` and `IterMut`, and `next` and `size_hint` for each of the four `forward_iterator!` types. That makes 85 listed functions (40 + 11 + 34). The unsafe table names `ChunksExact` twice; this proof reads the second row as `ChunksExactMut`.
 
-> **Note on `ArrayChunks` and `ArrayChunksMut`:** Upstream Rust removed `ArrayChunks` and `ArrayChunksMut` from `library/core/src/slice/iter.rs` prior to this repository's snapshot. `ArrayWindows` is present and fully verified (arbitrary `const N: usize`, `__iterator_get_unchecked`, `next`, `nth`, `next_back`, `nth_back`).
+| | Listed | Verified as listed | Verified in a different form | Not in this snapshot |
+|---|---|---|---|---|
+| Part 1 | 40 | 39 | 1: `IterMut::make_slice` is verified as an `unsafe fn` with its own precondition, not as the safe function the challenge lists (Section 2) | 0 |
+| Part 2, unsafe | 11 | 9 | 0 | 2: `ArrayChunks` and `ArrayChunksMut` |
+| Part 2, safe | 34 | 34 | 0 | 0 |
+| Total | 85 | 82 | 1 | 2 |
 
-### Part 1: `library/core/src/slice/iter/macros.rs` (50 Verified Functions)
+So 82 of the 85 listed functions are verified as listed, not all of them. Of the 34 safe Part 2 functions, 18 are verified relative to a type invariant that no verified code establishes (Section 1.1).
+
+`verify.sh` checks that the `verifast -verbose 1` log names 96 functions as verified. These are the 83 functions above (82 + 1) and 13 functions the challenge does not list: the 8 unsafe helpers of `iterator!` (`next_back_unchecked`, `post_inc_start`, `pre_dec_end`, `__iterator_get_unchecked`, for `Iter` and for `IterMut`), `GenericSplitN::{next, size_hint}`, `ArrayWindows::__iterator_get_unchecked`, `Iter::as_slice` and `IterMut::as_slice`. The recorded run reports `5584` statements verified, zero errors, zero inconsistency warnings.
+
+> **Note on `ArrayChunks` and `ArrayChunksMut`:** Upstream Rust removed `ArrayChunks` and `ArrayChunksMut` from `library/core/src/slice/iter.rs` prior to this repository's snapshot, so these two listed rows have no counterpart here. `ArrayWindows` is present. Its `__iterator_get_unchecked` is verified but is not a listed row; its `next`, `nth`, `next_back` and `nth_back` are listed rows (arbitrary `const N: usize`).
+
+### 1.1 Type invariants that no verified code establishes
+
+Each iterator type has an `own` predicate, which is its type invariant. A safe method is verified under the assumption that `own` holds for `self` on entry, and it must re-establish `own` on exit. Such a proof says: the method is safe if the invariant holds. The invariant itself must come from the constructors.
+
+- **Established.** `Iter::new`, `IterMut::new`, `ChunksExact::new`, `ChunksExactMut::new`, `RChunksExact::new` and `RChunksExactMut::new` have contracts and are verified. They establish `own` for their types.
+- **Assumed.** Every other constructor in the file has no spec, and `-skip_specless_fns` skips it: `Split::new`, `SplitInclusive::new`, `SplitMut::new`, `SplitInclusiveMut::new`, `RSplit::new`, `RSplitMut::new`, `SplitN::new`, `RSplitN::new`, `SplitNMut::new`, `RSplitNMut::new`, `Windows::new`, `Chunks::new`, `ChunksMut::new`, `ArrayWindows::new`, `RChunks::new`, `RChunksMut::new`, `ChunkBy::new` and `ChunkByMut::new`. The challenge does not list these constructors. The `own` invariants of their types are assumed, not established.
+- **Not provable as written.** For six types the constructor could not be verified against the current `own` even with a spec: `Split`, `Chunks`, `ChunksMut`, `ArrayWindows`, `RChunks` and `RChunksMut`. There are two reasons.
+  1. Their `own` contains the validity facts of the slice (`shared_slice_valid` / `mut_slice_valid`: non-null, aligned, `len * size_of::<T>() <= isize::MAX`, within the address space). In this proof a `&[T]` or `&mut [T]` argument carries these facts only after a real call such as `NonNull::from_ref` or `split_at_unchecked` has returned `ref_valid` (TRUSTED-BASE.md, caveat 6). These constructors make no such call.
+  2. The `own` of `Chunks`, `ChunksMut`, `RChunks` and `RChunksMut` contains `0 < chunk_size`, and the `own` of `ArrayWindows` contains `0 < N`. The only place that enforces this is the `assert!` in `[T]::chunks`, `[T]::chunks_mut`, `[T]::rchunks`, `[T]::rchunks_mut` and `[T]::array_windows` in `library/core/src/slice/mod.rs`. That file is outside the verified crate. A safe function cannot have a precondition stronger than its generated contract, so `Chunks::new` cannot require `0 < size`.
+- **Affected rows.** 18 of the 34 safe Part 2 functions rely on one of these six invariants: `Split` 2, `Chunks` 1, `ChunksMut` 4, `ArrayWindows` 4, `RChunks` 2, `RChunksMut` 5. In Part 1, `SplitN` and `RSplitN` contain a `Split` and inherit its invariant.
+- **Where `0 < chunk_size` is established by verified code.** Only in the four exact-chunk constructors. There it follows from `slice.len() % chunk_size`: with `chunk_size == 0` this expression panics, and panic paths are ignored under `-ignore_unwind_paths`.
+
+### Part 1: `library/core/src/slice/iter/macros.rs` (50 Verified Functions: 40 Listed, 10 Not Listed)
 
 - **`iterator!` for `Iter<'a, T>` (16 safe + 4 unsafe helpers = 20/20):**
   `make_slice`, `ExactSizeIterator::{len, is_empty}`, `Iterator::{next, size_hint, count, nth, advance_by, last, fold, for_each, position, rposition, __iterator_get_unchecked}`, `DoubleEndedIterator::{next_back, nth_back, advance_back_by}`, `next_back_unchecked`, `post_inc_start`, `pre_dec_end`.
-- **`iterator!` for `IterMut<'a, T>` (16 safe + 4 unsafe helpers = 20/20):**
-  `make_slice` *(see Section 2 soundness finding below)*, `ExactSizeIterator::{len, is_empty}`, `Iterator::{next, size_hint, count, nth, advance_by, last, fold, for_each, position, rposition, __iterator_get_unchecked}`, `DoubleEndedIterator::{next_back, nth_back, advance_back_by}`, `next_back_unchecked`, `post_inc_start`, `pre_dec_end`.
+- **`iterator!` for `IterMut<'a, T>` (15 safe + `make_slice` as `unsafe fn` + 4 unsafe helpers = 20/20):**
+  `make_slice` *(verified as `unsafe fn`, see Section 2)*, `ExactSizeIterator::{len, is_empty}`, `Iterator::{next, size_hint, count, nth, advance_by, last, fold, for_each, position, rposition, __iterator_get_unchecked}`, `DoubleEndedIterator::{next_back, nth_back, advance_back_by}`, `next_back_unchecked`, `post_inc_start`, `pre_dec_end`.
 - **`forward_iterator!` (8/8) + generic `GenericSplitN<I>` (2/2):**
-  `SplitN::{next, size_hint}`, `RSplitN::{next, size_hint}`, `SplitNMut::{next, size_hint}`, `RSplitNMut::{next, size_hint}`, plus `GenericSplitN::{next, size_hint}` (including its `|upper| cmp::min(self.count, upper)` closure body) verified generically for all `I: SplitIter<Item = T>` with full RustBelt `.own`/`.share`/`_drop`/`_own_mono`/`_send`/`_share_mono`/`_share_full`/`_sync`/`init_ref_*` lemmas.
+  `SplitN::{next, size_hint}`, `RSplitN::{next, size_hint}`, `SplitNMut::{next, size_hint}`, `RSplitNMut::{next, size_hint}`, plus `GenericSplitN::{next, size_hint}` verified generically for all `I: SplitIter<Item = T>`, with `.own`/`.share`/`_drop`/`_own_mono`/`_send`/`_share_mono`/`_share_full`/`_sync`/`init_ref_*` lemmas. The `map_or` closure of `GenericSplitN::size_hint` is verified in a rewritten form: in `verified/` it reads `self_ref.count` through a reference obtained from `self` by a raw-pointer cast, where the original reads `self.count`. The proof of `GenericSplitN` uses the trait contracts of `I`. Of the four inner iterators, only `Split` has verified `next`, `next_back` and `finish`; those of `SplitMut`, `RSplit` and `RSplitMut` have no spec and are not verified (the challenge does not list them). `size_hint` is verified against the contract `size_hint_post`, which is `true` for these types, so the proof shows memory safety of `size_hint` and nothing about the returned bounds.
 
-### Part 2A: Unsafe Function Safety Contracts (`library/core/src/slice/iter.rs`, 10/10)
+### Part 2A: Unsafe Function Safety Contracts (`library/core/src/slice/iter.rs`, 9 of the 11 listed rows, plus `ArrayWindows`)
 
-All 10 `__iterator_get_unchecked` implementations have formal VeriFast safety preconditions matching `idx < self.len()` and are verified:
+The file has 10 `__iterator_get_unchecked` implementations in this snapshot. All 10 are verified. Each has a VeriFast precondition that corresponds to `idx < self.len()`, stated over the fields of the iterator together with the validity of the underlying slice:
 `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `ArrayWindows`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`.
+
+Nine of these are listed rows. `ArrayWindows` is not a listed row. The listed rows `ArrayChunks` and `ArrayChunksMut` do not exist in this snapshot. The precondition of `Windows::__iterator_get_unchecked` requires `shared_slice_valid` for the field `v`; `Windows` has no custom `own`, so this does not follow from `<Windows>.own`.
 
 ### Part 2B: Safe Abstractions Containing `unsafe` (`library/core/src/slice/iter.rs`, 34/34)
 
+All 34 listed functions are verified. The table also names the two unlisted `as_slice` functions and the supporting functions. The rows of `Split`, `Chunks`, `ChunksMut`, `ArrayWindows`, `RChunks` and `RChunksMut` (18 functions) are verified relative to an assumed type invariant (Section 1.1).
+
 | Type | Verified Safe Functions |
 |---|---|
-| `Iter<'a, T>` | `new`, `as_slice` (+ supporting `[T]::iter`) |
-| `IterMut<'a, T>` | `new`, `into_slice`, `as_slice`, `as_mut_slice` |
-| `Split<'a, T, P>` | `next`, `next_back` (+ both `\|x\| (self.pred)(x)` closures and `SplitIter::finish`) |
-| `Chunks<'a, T>` | `next_back` |
-| `ChunksMut<'a, T>` | `next`, `nth`, `next_back`, `nth_back` (+ supporting `size_hint`) |
+| `Iter<'a, T>` | `new` (+ unlisted `as_slice`, supporting `[T]::iter`) |
+| `IterMut<'a, T>` | `new`, `into_slice`, `as_mut_slice` (+ unlisted `as_slice`) |
+| `Split<'a, T, P>` | `next`, `next_back` (+ both `\|x\| (self.pred)(x)` closures and `SplitIter::finish`); invariant assumed |
+| `Chunks<'a, T>` | `next_back`; invariant assumed |
+| `ChunksMut<'a, T>` | `next`, `nth`, `next_back`, `nth_back` (+ supporting `size_hint`); invariant assumed |
 | `ChunksExact<'a, T>` | `new` |
 | `ChunksExactMut<'a, T>` | `new`, `next`, `nth`, `next_back`, `nth_back` (+ supporting `size_hint`) |
-| `ArrayWindows<'a, T, N>` | `next`, `nth`, `next_back`, `nth_back` |
-| `RChunks<'a, T>` | `next`, `next_back` |
-| `RChunksMut<'a, T>` | `next`, `nth`, `last`, `next_back`, `nth_back` (+ supporting `size_hint`) |
+| `ArrayWindows<'a, T, N>` | `next`, `nth`, `next_back`, `nth_back`; invariant assumed |
+| `RChunks<'a, T>` | `next`, `next_back`; invariant assumed |
+| `RChunksMut<'a, T>` | `next`, `nth`, `last`, `next_back`, `nth_back` (+ supporting `size_hint`); invariant assumed |
 | `RChunksExact<'a, T>` | `new` |
 | `RChunksExactMut<'a, T>` | `new`, `next`, `nth`, `next_back`, `nth_back` (+ supporting `size_hint`) |
 
 ---
 
-## 2. Stdlib Soundness Finding: `IterMut::make_slice`
+## 2. `IterMut::make_slice` Is Verified as an `unsafe fn`, Not as Listed
 
 In `library/core/src/slice/iter/macros.rs`, the `iterator!` macro generates the private helper:
 ```rust
@@ -66,19 +96,25 @@ fn make_slice(&self) -> &'a [T] {
 For `Iter<'a, T>`, returning `&'a [T]` from `&self` is sound because `Iter<'a, T>` owns an immutable shared slice of lifetime `'a`.
 For `IterMut<'a, T>`, the signature `fn make_slice(&self) -> &'a [T]` is not individually a sound safe abstraction: its return lifetime `'a` is detached from `&self`'s borrow lifetime `'_`, so a safe caller within `core::slice::iter` could obtain `s: &'a [T] = it.make_slice()`, drop the borrow of `it`, and call `it.next()` to obtain `&'a mut T` aliasing `s` (mutable-aliasing UB).
 
-In `core::slice::iter`, `IterMut::make_slice` is sound only because it is private (`Restricted` visibility) and its callers (`IterMut::as_slice(&self) -> &[T]` and `IterMut::Debug::fmt`) immediately shorten the returned lifetime `&'a [T]` to `&self`'s borrow lifetime.
+In `core::slice::iter`, `IterMut::make_slice` is sound only because it is private (`Restricted` visibility) and its callers (`IterMut::as_slice(&self) -> &[T]` and `IterMut::Debug::fmt`) immediately shorten the returned lifetime `&'a [T]` to `&self`'s borrow lifetime. This is not a bug in the standard library: no safe code outside the module can call the function.
 
-Accordingly, in `verified/slice/iter/macros.rs` and `verified/slice/iter.rs`:
-1. `Iter::make_slice` and `pub fn Iter::as_slice(&self) -> &'a [T]` remain **safe** functions verified against VeriFast's full unmodified RustBelt safe-abstraction prototype check.
-2. Private `IterMut::make_slice` is marked `unsafe fn make_slice(&self) -> &'a [T]` (explicitly permitted for private functions by upstream `refinement_checker.ml`), verified with its exact sound precondition tying the returned `<[T]>.share(k, t, result)` to `&self`'s borrow lifetime `k`.
-3. `IterMut_share` is strengthened (via `IterMut_share_full` using `full_borrow_unnest_m` + `array_fbc_share_full_m`) to expose `[_]array_share::<T>(k, t, s.ptr.as_ptr(), len)` for `&self`'s borrow lifetime `k`, and `pub fn IterMut::as_slice(&self) -> &[T]` is formally verified as a sound safe abstraction discharging every precondition of `unsafe { self.make_slice() }`.
-4. Mutants `M04_iter_mut_make_slice_unsound_safe` and `M15_iter_mut_as_slice_lifetime_escape` confirm that VeriFast rejects both removing `unsafe` from `IterMut::make_slice` and returning `&'a [T]` from `IterMut::as_slice`.
+Consequence for the challenge: the challenge lists `make_slice` among the Part 1 functions to be verified for `IterMut`. This proof does not verify it as the safe function that is listed. It verifies a function with the same body, declared `unsafe fn`, against a precondition written for this proof. Whether that satisfies the listed row is for the reviewers to decide. The row is counted separately in Section 1.
+
+In `verified/slice/iter/macros.rs` and `verified/slice/iter.rs`:
+1. `Iter::make_slice` and `pub fn Iter::as_slice(&self) -> &'a [T]` remain **safe** functions and are checked against the contract that VeriFast generates from their signatures.
+2. Private `IterMut::make_slice` is declared `unsafe fn make_slice(&self) -> &'a [T]`. `refinement-checker` accepts a safe-to-unsafe change for private functions. The precondition is stated over the two fields: fractions of `(*self).ptr` and `(*self).end_or_len`, `[_]array_share::<T>(k, t, ptr, len)` for some lifetime `k`, and `iter_valid(ptr, end_or_len, len)`. The postcondition gives `<[T]>.share(k, t, result)` at that same `k`, not at `'a`. Its two callers are edited accordingly: `IterMut::as_slice` calls it as `unsafe { (&*(self as *const Self)).make_slice() }` and `Debug::fmt` as `unsafe { self.make_slice() }`.
+3. `IterMut.share` contains `[_]array_share::<T>(k, t, s.ptr.as_ptr(), len)` at the borrow lifetime `k` of `&self`. `IterMut_share_full` proves it with `full_borrow_unnest_m` and `array_fbc_share_full_m`. This lemma needs `lifetime_inclusion(k, 'a) == true` in its precondition. Stock VeriFast `26.10` does not provide that fact in the `_share_full` proof obligation; patch 01 adds it (TRUSTED-BASE.md, Section 3.2, item 1). `IterMut_share_full` is the only lemma in the proof that uses it. With this `share`, the unlisted `pub fn IterMut::as_slice(&self) -> &[T]` is verified as a safe function and discharges the precondition of `make_slice`.
+4. Mutants `M04_iter_mut_make_slice_unsound_safe` and `M15_iter_mut_as_slice_lifetime_escape` check that VeriFast reports an error when `unsafe` is removed from `IterMut::make_slice` and when `IterMut::as_slice` returns `&'a [T]`. The suite does not check which error is reported (Section 3).
 
 ---
 
-## 3. Negative Soundness and Anti-Tampering Test Suite (27 / 27 Rejected)
+## 3. Negative Test Suite (28 Mutants, 28 Rejected)
 
-Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../iter.rs-negative/verify.sh`:
+Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../iter.rs-negative/verify.sh`.
+
+The suite has 28 mutants: 21 for VeriFast (`M01` to `M21`), 6 for `refinement-checker` (`R01` to `R06`) and 1 for the trusted-contract list (`T01`).
+
+**What the suite checks.** For 27 of the 28 mutants, a mutant counts as rejected when the tool exits with a non-zero status. The suite does not compare the error message or its location with an expected value. Only `T01` requires a specific message. The "Result" column below gives the error that each mutant is designed to trigger, as observed when the mutant was written. The suite does not enforce it. A mutant that failed for an unrelated reason (for example a parse error) would still count as rejected.
 
 | ID | Tool | Mutation Tested | Result |
 |---|---|---|---|
@@ -109,6 +145,7 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../iter.rs-
 | `R04_macro_export_rejected` | `refinement-checker` | Add `#[macro_export]` before `macro_rules! forward_iterator!` | Rejected (refused to skip) |
 | `R05_closure_body_tamper` | `refinement-checker` | Tamper `Split::next` closure `(self.pred)(x)` to `!(self.pred)(x)` | Rejected (closure MIR check) |
 | `R06_map_or_body_tamper` | `refinement-checker` | Tamper `GenericSplitN::size_hint` `map_or` default `self.count` to `0` | Rejected (MIR mismatch) |
+| `T01_trusted_list_drop_size_hint` | VeriFast | Remove `iter::Iterator::size_hint` from `trusted-safe-trait-contracts.txt` | Rejected; the output must contain `-trusted_safe_trait_contract iter::Iterator::size_hint to accept it` (checked by the suite) |
 
 ---
 

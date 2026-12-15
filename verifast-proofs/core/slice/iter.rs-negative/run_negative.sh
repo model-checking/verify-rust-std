@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Negative soundness & anti-tampering test suite for Challenge 18 (core::slice::iter).
-# Every single mutant MUST be rejected (non-zero exit) by VeriFast or refinement-checker.
+# Negative test suite for Challenge 18 (core::slice::iter): 28 mutants (M01-M21, R01-R06, T01).
+# Every mutant must make VeriFast or refinement-checker exit with a non-zero status.
+# Oracle: for 27 of the 28 mutants only the exit status is checked, not the error message or its
+# location. A mutant that fails for an unrelated reason (for example a parse error) also counts as
+# rejected. Only T01 passes an expected message (5th argument of run_mutant).
 set -uo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 

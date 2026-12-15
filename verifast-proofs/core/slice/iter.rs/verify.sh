@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Complete verification script for Challenge 18 (core::slice::iter).
-# Verifies:
+# Verification script for Challenge 18 (core::slice::iter).
+# Scope and limits of what this script establishes: see README.md and TRUSTED-BASE.md (Section 6).
+# Checks:
 #   1. Byte-identity of original/slice/iter.rs and original/slice/iter/macros.rs vs library/core/src/slice/
-#   2. Zero assume_correct, zero __VeriFast_wrapper, zero #[verifast::trusted], zero VeriFast assume(...), zero ignore_ref_creation, zero bodyless lemmas in verified/
+#   2. No forbidden directive and no VeriFast assume(...) anywhere in verified/; no bodyless lemma in verified/**/*.rs
+#      (the bodyless, trusted lemmas are in verified/std_extra.rsspec, which this check does not cover)
 #   3. VeriFast (WITHOUT -allow_assume, WITHOUT -allow_dead_code, WITHOUT -allow_ignore_ref_creation) under BOTH -C debug-assertions=on AND -C debug-assertions=off
-#   4. Completeness check: all 96 targets (94 Challenge 18 + Iter::as_slice + IterMut::as_slice) appear in VeriFast -verbose 1 output
+#   4. Target check: 96 function names appear as verified in the VeriFast -verbose 1 output. Of these, 82 are
+#      functions the challenge lists and are verified as listed, 1 is IterMut::make_slice (listed as a safe fn,
+#      verified here as an unsafe fn), and 13 are not listed by the challenge (8 unsafe helpers of iterator!,
+#      GenericSplitN::{next, size_hint}, ArrayWindows::__iterator_get_unchecked, Iter::as_slice, IterMut::as_slice).
+#      The challenge lists 85 functions; ArrayChunks and ArrayChunksMut (2 rows) do not exist in this snapshot.
 #   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -24,7 +30,7 @@ if ! diff -u "$REPO_ROOT/library/core/src/slice/iter/macros.rs" original/slice/i
 fi
 echo "OK: original/slice/iter.rs and original/slice/iter/macros.rs are byte-identical to library/core/src/slice/."
 
-echo "=== 2. Checking zero forbidden directives / zero assume(...) / zero ignore_ref_creation / zero bodyless lemmas in verified/ ==="
+echo "=== 2. Checking for forbidden directives and assume(...) in verified/, and for bodyless lemmas in verified/**/*.rs ==="
 if grep -rnE 'assume_correct|__VeriFast_wrapper|#\[verifast::trusted\]|ignore_ref_creation|allow_ignore_ref_creation|allow_assume|allow_dead_code|trusted_safe_trait_contract' verified/; then
   echo "ERROR: Forbidden directive found in verified/!" >&2
   exit 1
@@ -44,7 +50,7 @@ if bad:
     print("ERROR: Bodyless lemma(s) found in verified/**/*.rs:", bad, file=sys.stderr)
     sys.exit(1)
 PY
-echo "OK: Zero forbidden directives, zero assume(...), zero ignore_ref_creation, zero bodyless lemmas in verified/."
+echo "OK: No forbidden directive and no assume(...) in verified/; no bodyless lemma in verified/**/*.rs (std_extra.rsspec is trusted and not covered)."
 
 echo "=== 3. Ensuring patched VeriFast 26.10 toolchain and sysroot ==="
 VF_CH18_HOME="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch18}"
@@ -89,12 +95,12 @@ for DBG in on off; do
   tail -n 2 "$TMPLOG"
 
   if [ "$DBG" = "on" ]; then
-    echo "=== 5. Checking all 96 target functions (94 Challenge 18 + Iter/IterMut::as_slice) in VeriFast -verbose 1 log ==="
+    echo "=== 5. Checking that 96 functions (83 listed by Challenge 18, 13 not listed) appear as verified in the VeriFast -verbose 1 log ==="
     python3 - "$TMPLOG" <<'PY'
 import sys
 vf_out = open(sys.argv[1]).read()
 targets = [
-    # Part 1: iterator! for Iter (16 safe + 4 unsafe helpers = 20)
+    # Part 1: iterator! for Iter (16 listed safe fns + 4 unlisted unsafe helpers = 20)
     "slice::iter::Iter::<'a, T>::make_slice",
     "slice::iter::<slice::iter::Iter<'_, T> as iter::ExactSizeIterator>::len",
     "slice::iter::<slice::iter::Iter<'_, T> as iter::ExactSizeIterator>::is_empty",
@@ -115,7 +121,8 @@ targets = [
     "slice::iter::Iter::<'a, T>::post_inc_start",
     "slice::iter::Iter::<'a, T>::pre_dec_end",
     "slice::iter::<slice::iter::Iter<'a, T> as iter::Iterator>::__iterator_get_unchecked",
-    # Part 1: iterator! for IterMut (16 safe + 4 unsafe helpers = 20)
+    # Part 1: iterator! for IterMut (15 listed safe fns + make_slice, listed as safe but verified as unsafe fn,
+    # + 4 unlisted unsafe helpers = 20)
     "slice::iter::IterMut::<'a, T>::make_slice",
     "slice::iter::<slice::iter::IterMut<'_, T> as iter::ExactSizeIterator>::len",
     "slice::iter::<slice::iter::IterMut<'_, T> as iter::ExactSizeIterator>::is_empty",
@@ -136,7 +143,7 @@ targets = [
     "slice::iter::IterMut::<'a, T>::post_inc_start",
     "slice::iter::IterMut::<'a, T>::pre_dec_end",
     "slice::iter::<slice::iter::IterMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
-    # Part 1: forward_iterator! (4 types x 2 methods = 8) + GenericSplitN (2)
+    # Part 1: forward_iterator! (4 types x 2 methods = 8, listed) + GenericSplitN (2, not listed)
     "slice::iter::<slice::iter::SplitN<'a, T, P> as iter::Iterator>::next",
     "slice::iter::<slice::iter::SplitN<'a, T, P> as iter::Iterator>::size_hint",
     "slice::iter::<slice::iter::RSplitN<'a, T, P> as iter::Iterator>::next",
@@ -147,7 +154,7 @@ targets = [
     "slice::iter::<slice::iter::RSplitNMut<'a, T, P> as iter::Iterator>::size_hint",
     "slice::iter::<slice::iter::GenericSplitN<I> as iter::Iterator>::next",
     "slice::iter::<slice::iter::GenericSplitN<I> as iter::Iterator>::size_hint",
-    # Part 2A: 10 unsafe __iterator_get_unchecked contracts
+    # Part 2A: 10 unsafe __iterator_get_unchecked contracts (9 listed rows + ArrayWindows, not listed)
     "slice::iter::<slice::iter::Windows<'a, T> as iter::Iterator>::__iterator_get_unchecked",
     "slice::iter::<slice::iter::Chunks<'a, T> as iter::Iterator>::__iterator_get_unchecked",
     "slice::iter::<slice::iter::ChunksMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
@@ -158,7 +165,7 @@ targets = [
     "slice::iter::<slice::iter::RChunksMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
     "slice::iter::<slice::iter::RChunksExact<'a, T> as iter::Iterator>::__iterator_get_unchecked",
     "slice::iter::<slice::iter::RChunksExactMut<'a, T> as iter::Iterator>::__iterator_get_unchecked",
-    # Part 2B: 34 safe abstractions
+    # Part 2B: 34 listed safe abstractions + Iter::as_slice and IterMut::as_slice (not listed) = 36 names
     "slice::iter::Iter::<'a, T>::new",
     "slice::iter::Iter::<'a, T>::as_slice",
     "slice::iter::IterMut::<'a, T>::new",
@@ -198,9 +205,9 @@ targets = [
 ]
 missing = [t for t in targets if f"Verifying function '{t}'" not in vf_out]
 if missing:
-    print(f"ERROR: Missing {len(missing)}/{len(targets)} Challenge 18 targets:", missing, file=sys.stderr)
+    print(f"ERROR: Missing {len(missing)}/{len(targets)} expected functions:", missing, file=sys.stderr)
     sys.exit(1)
-print(f"OK: All {len(targets)}/{len(targets)} Challenge 18 target functions verified!")
+print(f"OK: {len(targets)}/{len(targets)} expected functions appear as verified in the log (83 listed by Challenge 18, 13 not listed).")
 PY
   fi
 
@@ -208,4 +215,4 @@ PY
   "$REFINEMENT_CHECKER_BIN" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
 done
 
-echo "=== CHALLENGE 18 VERIFICATION PASSED 100% (debug-assertions=on AND off) ==="
+echo "=== Challenge 18: VeriFast and refinement-checker passed (debug-assertions=on and off). Scope and caveats: TRUSTED-BASE.md ==="
