@@ -818,6 +818,34 @@ lem Big64x20_sync(t1: thread_id_t)
 fix digits_ptr<T, N>(x: *[T; N]) -> *T { x as *T }
 fix digits_count<T, N>(x: *[T; N]) -> i32 { int_of_const(typeid(N)) }
 
+// For callers of Big64x20::mul_small: what its on_unwind_ens gives back closes the borrow again, with the whole token. (No ghost code
+// runs after a panic, so a caller can only use this where it gets control back with the outcome, e.g. in a safety proof.)
+lem big_unwound_close(t: thread_id_t, x: *Big64x20, k: lifetime_t, q: real)
+    nonghost_callers_only
+    req [q/2]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), q/2, k) &*&
+        (*x).size |-> ?s &*& struct_Big64x20_padding(x) &*&
+        if s == 0 {
+            digits_ptr(&(*x).base)[..digits_count(&(*x).base)] |-> ?_ &*& digits_ptr(&(*x).base)[..0] |-> ?_ &*& digits_ptr(&(*x).base)[..0] |-> ?_
+        } else if s <= digits_count(&(*x).base) {
+            [1/2]digits_ptr(&(*x).base)[..digits_count(&(*x).base)] |-> ?vs &*& [1/2]digits_ptr(&(*x).base)[..s] |-> take(s, vs) &*&
+            [1/2](digits_ptr(&(*x).base) + s)[..digits_count(&(*x).base) - s] |-> drop(s, vs)
+        } else {
+            digits_ptr(&(*x).base)[..digits_count(&(*x).base)] |-> ?_
+        };
+    ens full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
+{
+    let D = digits_ptr(&(*x).base);
+    if s == 0 {
+        open array(D, 0, _);
+        open array(D, 0, _);
+    } else if s <= 20 {
+        array_join(D);
+    }
+    array_to_Array(&(*x).base);
+    close Big64x20_full_borrow_content(t, x)();
+    close_full_borrow(Big64x20_full_borrow_content(t, x));
+}
+
 // `&self.base[..n]` in `Ord::cmp`: a shared reference r to the digits, made from half of the caller's fraction f. A quarter goes
 // to the indexing (whole array) and, if n is within the array, a quarter of the first n digits goes to the iterator (elems_alive).
 // What is left is kept here, and base_unlend gives the caller's fraction back.
