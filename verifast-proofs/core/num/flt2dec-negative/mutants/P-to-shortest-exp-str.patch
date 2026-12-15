@@ -1,0 +1,17 @@
+Mutant: P-to-shortest-exp-str
+Breaks: the postcondition of num::imp::flt2dec::to_shortest_exp_str is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::to_shortest_exp_str
+Focus: num/imp/flt2dec/mod.rs:656
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -666,7 +666,7 @@
+     T: DecodableFloat,
+     F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>]) -> (&'a [u8], i16),
+ //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& <F>.own(t, format_shortest) &*& <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
+-//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<str>.share)('static, t, result.sign) &*& [_]array_share::<Part<'a>>('a, t, result.parts as *Part<'a>, result.parts.len()) &*& slice_ptr_valid::<Part<'a>>(result.parts as *Part<'a>, result.parts.len()) == true;
++//@ ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& [_](<str>.share)('static, t, result.sign) &*& [_]array_share::<Part<'a>>('a, t, result.parts as *Part<'a>, result.parts.len()) &*& slice_ptr_valid::<Part<'a>>(result.parts as *Part<'a>, result.parts.len()) == true;
+ /*@
+ safety_proof {
+     leak <(i16, i16)>.own(_t, dec_bounds);

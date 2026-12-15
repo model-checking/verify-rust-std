@@ -1,0 +1,15 @@
+Mutant: M-exp-str-sign
+Breaks: digits_to_exp_str writes E+ for a negative exponent: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -411,7 +411,7 @@
+     let exp = exp as i32 - 1; // avoid underflow when exp is i16::MIN
+     //@ init_prefix_next::<Part<'a>>(p, n);
+     if exp < 0 {
+-        parts[n] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(if upper { b"E-" } else { b"e-" }));
++        parts[n] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(if upper { b"E+" } else { b"e-" }));
+         //@ assert <&'static [u8; 2]>.own(t, ?le);
+         //@ extend_const::<'a, 2>(p, n, le);
+         //@ init_prefix_next::<Part<'a>>(p, n + 1);

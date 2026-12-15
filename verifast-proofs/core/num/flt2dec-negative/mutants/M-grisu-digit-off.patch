@@ -1,0 +1,15 @@
+Mutant: M-grisu-digit-off
+Breaks: Grisu format_shortest_opt writes each digit one too high: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -340,7 +340,7 @@
+         let r = remainder % ten_kappa;
+         debug_assert!(q < 10);
+         //@ init_prefix_try_next::<u8>(p, i);
+-        buf[i] = MaybeUninit::new(b'0' + q as u8);
++        buf[i] = MaybeUninit::new(b'1' + q as u8);
+         //@ init_prefix_wrote_byte(p, i);
+         i += 1;
+ 

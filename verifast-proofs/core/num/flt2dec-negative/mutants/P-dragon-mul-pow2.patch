@@ -1,0 +1,17 @@
+Mutant: P-dragon-mul-pow2
+Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::mul_pow2__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::mul_pow2__VeriFast_wrapper
+Focus: num/imp/flt2dec/strategy/dragon.rs:277
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -276,7 +276,7 @@
+ // so what is verified is the original sequence of operations. Those with a contract are verified, the others are trusted.
+ fn mul_pow2__VeriFast_wrapper(x: &mut Big, bits: usize)
+ //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
+-//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
++//@ ens 1 == 2 &*& thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
+ //@ safety_proof { call(); }
+ {
+     //@ big_mut_done(x);

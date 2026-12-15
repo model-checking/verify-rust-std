@@ -1,0 +1,17 @@
+Mutant: M-grisu-shortest-assume-more
+Breaks: Grisu format_shortest_opt takes one digit more than it wrote as initialized.
+Function: num::imp::flt2dec::strategy::grisu::format_shortest_opt
+Focus: num/imp/flt2dec/strategy/grisu.rs:183
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -352,7 +352,7 @@
+             return unsafe { round_and_weed(
+                 // SAFETY: we initialized that memory above.
+                 unsafe {
+-                    let buf1 = &mut buf[..i];
++                    let buf1 = &mut buf[..i + 1];
+                     //@ begin_mut_prefix(p, i);
+                     //@ leak foreach(_, own::<u8>(t));
+                     buf1.assume_init_mut()
