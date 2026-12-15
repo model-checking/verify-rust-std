@@ -1,12 +1,12 @@
 Mutant: P-dec-str
 Breaks: the postcondition of num::imp::flt2dec::digits_to_dec_str is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::digits_to_dec_str
-Focus: num/imp/flt2dec/mod.rs:206
+Focus: num/imp/flt2dec/mod.rs:220
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -210,7 +210,7 @@
+@@ -224,7 +224,7 @@
      parts: &'a mut [MaybeUninit<Part<'a>>],
  ) -> &'a [Part<'a>]
  //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]array_share::<u8>('a, t, buf as *u8, buf.len()) &*& slice_ptr_valid::<u8>(buf as *u8, buf.len()) == true &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));

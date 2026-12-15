@@ -1,17 +1,17 @@
 Mutant: M-to-shortest-exp-str-uninit
 Breaks: to_shortest_exp_str hands out 2 parts where it wrote 1.
 Function: num::imp::flt2dec::to_shortest_exp_str
-Focus: num/imp/flt2dec/mod.rs:769
+Focus: num/imp/flt2dec/mod.rs:826
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -870,7 +870,7 @@
-             @*/
+@@ -964,7 +964,7 @@
              //@ begin_ref_prefix::<Part<'a>>(p, 1);
+             //@ tos_go(2);
              // SAFETY: we just initialized the elements `..1`.
 -            Formatted { sign, parts: unsafe { parts[..1].assume_init_ref() } }
 +            Formatted { sign, parts: unsafe { parts[..2].assume_init_ref() } }
              //@ finish_parts::<'a>(t, parts, 1);
+             //@ leak tos_at(_);
          }
-         FullDecoded::Finite(ref decoded) => {

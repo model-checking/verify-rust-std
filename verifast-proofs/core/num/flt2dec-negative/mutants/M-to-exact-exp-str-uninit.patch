@@ -1,12 +1,12 @@
 Mutant: M-to-exact-exp-str-uninit
 Breaks: to_exact_exp_str hands out 4 parts where it wrote 3.
 Function: num::imp::flt2dec::to_exact_exp_str
-Focus: num/imp/flt2dec/mod.rs:964
+Focus: num/imp/flt2dec/mod.rs:1064
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -1060,7 +1060,7 @@
+@@ -1195,7 +1195,7 @@
                  Formatted {
                      sign,
                      // SAFETY: we just initialized the elements `..3`.
@@ -14,4 +14,4 @@ Refused-by: verifast
 +                    parts: unsafe { parts[..4].assume_init_ref() },
                  }
                  //@ finish_parts::<'a>(t, parts, 3);
-             } else {
+                 //@ leak tos_at(_);

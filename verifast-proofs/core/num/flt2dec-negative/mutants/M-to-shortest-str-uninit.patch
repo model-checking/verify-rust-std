@@ -1,12 +1,12 @@
 Mutant: M-to-shortest-str-uninit
 Breaks: to_shortest_str hands out 3 parts where it wrote 2.
 Function: num::imp::flt2dec::to_shortest_str
-Focus: num/imp/flt2dec/mod.rs:601
+Focus: num/imp/flt2dec/mod.rs:615
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -695,7 +695,7 @@
+@@ -745,7 +745,7 @@
                  Formatted {
                      sign,
                      // SAFETY: we just initialized the elements `..2`.
@@ -14,4 +14,4 @@ Refused-by: verifast
 +                    parts: unsafe { parts[..3].assume_init_ref() },
                  }
                  //@ finish_parts::<'a>(t, parts, 2);
-             } else {
+                 //@ leak tos_at(_);
