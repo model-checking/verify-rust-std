@@ -15,15 +15,11 @@ use crate::time;
     }
 
     property ShiftRightByFour[>>](x, y) {
-        16 * [>>](x, 4) == x
+        16 * [>>](x, 4) <= x
     }
 
     property MaskLess[&](x, y) {
-        [&](x, y) <= x && [&](x, y) <= y
-    }
-
-    property ShiftLeft[<<](n, k) {
-        0 < k => n <= [<<](n, k)
+        (0 <= x && 0 <= y) => ([&](x, y) <= x && [&](x, y) <= y)
     }
 
     fn is_ascii_uppercase(n: int) -> bool {
