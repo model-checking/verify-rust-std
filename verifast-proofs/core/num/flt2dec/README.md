@@ -143,7 +143,7 @@ run yet. If `panic_fns.txt` is empty, the second run is skipped.
 | (none yet) | |
 
 We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
-all 32 on VeriFast 204888d5, which is this VeriFast without its last six commits (the specs for two array `IndexMut`s, `u8::carrying_mul`, `u64::unbounded_shr` and `Ordering`'s `==` and `<`, and the closure and reborrow changes).
+all 32 on VeriFast 204888d5, which is this VeriFast without its last twelve commits (the six listed first under "Where it comes from", and the specs for two array `IndexMut`s, `u8::carrying_mul`, `u64::unbounded_shr` and `Ordering`'s `==` and `<`, and the closure and reborrow changes).
 They were not run again on this one, and are not included here.
 
 ## The changed VeriFast
