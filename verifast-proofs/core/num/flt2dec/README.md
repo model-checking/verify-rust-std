@@ -3,7 +3,7 @@
 `original/num/imp/` holds the library's files from `library/core/src/num/imp/`, unchanged. `verified/num/imp/` is the version that VeriFast
 verifies. The refinement checker shows that the verified version refines the original. `lib.rs` supplies what the files need from the rest of `core`.
 
-**This is a partial solution.** All 12 functions of the challenge are verified, with their real bodies. But 11 helper functions that they call
+**This is a partial solution.** All 12 functions of the challenge are verified, with their real bodies. But 8 helper functions that they call
 are not verified: VeriFast takes them on trust (`-trust_fn`), as described under "What is assumed". The challenge doesn't say that helpers may be
 assumed, so we don't claim the challenge as solved.
 
@@ -28,25 +28,26 @@ The functions are generic over the float type `T`. The proof covers any `T` whos
 function that uses them, is one of the trusted helpers.
 
 ## What is assumed
-1. **10 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
+1. **8 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
    the contract it generates from their signature, which says only what their Rust types say. So the proofs of the 12 rely on these helpers
-   being safe, and on nothing else about them (not on their results). None of the 10 has `unsafe` code in its source, so their safety rests on
-   Rust's type safety and on the safe library functions they call. VeriFast prints the 10 names in every run.
+   being safe, and on nothing else about them (not on their results). None of the 8 has `unsafe` code in its source, so their safety rests on
+   Rust's type safety and on the safe library functions they call. VeriFast prints the 8 names in every run.
 
    | Where | Helpers |
    |---|---|
    | `bignum` (`Big64x20`) | `add` |
    | `diy_float` | `Fp::normalize_to` |
    | `flt2dec` | `decoder::decode`, `round_up` |
-   | `strategy::grisu` | `cached_power` |
-   | `strategy::dragon` | `div_2pow10`, and 4 one-line wrappers of big-number operations: `mul_pow10`, `sub`, `ge`, `is_zero` |
+   | `strategy::dragon` | 4 one-line wrappers of big-number operations: `mul_pow10`, `sub`, `ge`, `is_zero` |
 
    Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`zip`, `rposition`, `fill`, `all`,
-   `assert_failed`), and VeriFast can't read a `static` table
-   (`cached_power`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `from_u64`, `mul_small`, `mul_pow2`, `clone`, `div_rem_upto_16`,
+   `assert_failed`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `from_u64`, `mul_small`, `mul_pow2`, `clone`, `div_rem_upto_16`,
+   `div_rem_small`, `full_div_rem`,
    `cmp` (`Ord::cmp`, using the contracts of `Index` on arrays and of `iter().cloned().rev()` and `cmp` in assumption 2), and the wrappers of
    `mul_pow2`, `mul_small`, `cmp` and `cmp_mul_small`. So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
    (they use the contracts of assumption 2). model-checking/verify-rust-std#601 checked `Ord::cmp` earlier, with Kani (bounded).
+   Dragon's `div_2pow10` and Grisu's `cached_power` are verified too: they read the `static` tables `POW10` and `CACHED_POW10`, which this
+   VeriFast can read (see "The changed VeriFast").
 2. **Contracts of library functions,** in VeriFast's `bin/rust/std/lib.rsspec`, which VeriFast takes as true: `MaybeUninit::new`,
    `assume_init`, `[MaybeUninit<T>]::assume_init_mut`, `IndexMut` for `..end` and `start..end` on slices and for `..end` on `[u64; 20]` and `[u8; 3]`,
    `Index` for `..end` on `[u64; 20]` and `[u8; 3]` (as `IndexMut`: it panics unless `end` is within the array, and otherwise gives the first
@@ -55,7 +56,7 @@ function that uses them, is one of the trusted helpers.
    memory, `u64::leading_zeros`, `unbounded_shr` and `carrying_mul` (on `u64` and `u8`); `==` and `<` on `Ordering`, which read both
    operands, leave them as they were, and say nothing about the answer; and `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of
    two of those, which never panic, read both slices, leave them as they were, and say nothing about the answer (for other element types the
-   contract can't be used).
+   contract can't be used); `iter_mut()` on a slice, `rev()` on its iterator, and `next` of the reversed iterator (for `div_rem_small`).
 3. **Arithmetic may wrap** (`-wrapping_arithmetic`), as in a build without overflow checks, which is how std is shipped. In the second run
    (paths after a panic, see "Run"), VeriFast allows `-wrapping_arithmetic` without `-ignore_unwind_paths` only because the last `-C overflow-checks`
    setting in the rustc arguments is `off`: in such a build `+ - * << >>` and negation wrap and never panic, so the code that VeriFast checks has every
@@ -91,7 +92,7 @@ function that uses them, is one of the trusted helpers.
   them on, `debug_assert!` makes references that the proof has no ghost code for, and 4 of the 12 don't verify (`format_shortest_opt`,
   `format_exact_opt`, `to_exact_fixed_str` and Dragon's `format_exact`). The helper `mul_pow2` doesn't either: its assertion passes a closure to
   `all`.
-- The 10 helpers (above).
+- The 8 helpers (above).
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), except in the functions of the table under "Run"; termination; and the
   absence of panics.
 - The results beyond safety, such as that the digits are correct.
@@ -123,14 +124,14 @@ Rust toolchain that this VeriFast uses, which `build-verifast.sh` installs.
 
 `verify.sh` stops with an error unless all of this holds:
 - the nine files of `original/num/imp/` are the library's;
-- VeriFast reports 0 errors, that 10 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
+- VeriFast reports 0 errors, that 8 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
 - in a second run, each function named in `panic_fns.txt` is verified also on the paths after a panic (see below);
 - the refinement checker finds no errors, with debug assertions on and off, in two steps (`original/` to `original-directives/` to `verified/`);
 - the proof has no `assume` statement and no assumed function body.
 
 The options for VeriFast: `-skip_specless_fns` (functions without a contract aren't verified), `-ignore_unwind_paths` (paths after a panic aren't
 checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumption 4), `-allow_dead_code` (the disabled `debug_assert!`s), and
-`-trust_fn` for each of the 10 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
+`-trust_fn` for each of the 8 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
 
 **Second run: the paths after a panic.** The first run is unchanged. A second one checks, one function at a time (`-focus`), each function named
 in `panic_fns.txt` (its full name, as VeriFast prints it) with the same options except `-ignore_unwind_paths`: so every path after a panic in
@@ -144,19 +145,21 @@ paths after a panic, also with wrapping arithmetic allowed there (its own VeriFa
 | `bignum.rs` | `from_small`, `clone` and `mul_small`, each for `Big64x20` and `Big8x3`; only `mul_small` can panic, and gives back its open borrow |
 | `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
 | `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
-| `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic |
+| `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise |
 | `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic |
-| `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in (`format_shortest_opt`, `format_exact_opt`) |
+| `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in |
 
 Not yet verified on the paths after a panic, and why:
 - `mul_pow2` and `from_u64` (`bignum.rs`): an index can panic inside a loop with a `req`/`ens` spec, and VeriFast does not yet support leaving such a loop by a panic.
 - Dragon's `format_shortest` and `format_exact`: they lend local big numbers to calls that can panic, and VeriFast cannot yet give a lent local back on the path after a panic.
-- `Ord::cmp` for `Big`, the `to_*_str` functions, `digits_to_dec_str`, `digits_to_exp_str`, and the safety proofs of Grisu's `format_*` functions: a safety proof that names the result cannot be written so that it passes both runs (in `mod.rs`, this run also loses a fact about byte-string literals).
-- The `cmp` and `cmp_mul_small` wrappers in `dragon.rs`: they depend on `Ord::cmp`'s contract after a panic, which is not yet proved in this run.
 - Grisu's `format_shortest` and `format_exact`: they fall back to Dragon's `format_*`, so they wait for those.
+- `Ord::cmp` for `Big` and the four `to_*_str` functions: not written yet. (A safety proof that names the result can now pass both runs, with the
+  VeriFast change T3 below.)
+- The `cmp` and `cmp_mul_small` wrappers in `dragon.rs`: they depend on `Ord::cmp`'s contract after a panic, which is not yet proved in this run.
+- `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
 
 We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
-all 32 on VeriFast 204888d5, which is this VeriFast without its last twelve commits (the six listed first under "Where it comes from", and the specs for two array `IndexMut`s, `u8::carrying_mul`, `u64::unbounded_shr` and `Ordering`'s `==` and `<`, and the closure and reborrow changes).
+all 32 on VeriFast 204888d5, which is this VeriFast without its last eighteen commits (all those listed under "Where it comes from").
 They were not run again on this one, and are not included here.
 
 ## The changed VeriFast
@@ -165,11 +168,11 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2729 | Contracts of library functions, and rules about Rust's types |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3565 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic |
-| `src/refinement_checker` | 2234 | Accepts that private functions become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 2779 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`), and soundness repairs |
+| `bin/rust` (specifications, trusted) | 2787 | Contracts of library functions, and rules about Rust's types |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7873 | Reads more of rustc's output (including the value of an immutable `static`), and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3623 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic, reads of a `static` |
+| `src/refinement_checker` | 2237 | Accepts that private functions become `unsafe`, and compares more than 26.10 does |
+| the rest of `src` | 2843 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`, safety proofs for both runs), and soundness repairs |
 
 - **The change to closures.** A verified closure can now read through a shared reference to a `bool`, `char` or integer, which the proof of
   `mul_pow2` needs. A closure whose signature mentions a lifetime can no longer be passed or called. We checked this with two rounds of attacks:
@@ -183,17 +186,35 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   With `-ignore_unwind_paths` (the first run) nothing changes.
 - **`-wrapping_arithmetic` with the paths after a panic checked,** only when the last `-C overflow-checks` setting in the rustc arguments is `off`
   (assumption 3). It adds no specification. Before, VeriFast refused `-wrapping_arithmetic` without `-ignore_unwind_paths`.
-- **More trusted contracts,** in `bin/rust/std/lib.rsspec`: `==` and `<` on `Ordering`; `Index` for `..end` on `[u64; 20]` and `[u8; 3]`; and
-  `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those (assumption 2).
+- **Reading a `static` (T1).** VeriFast 26.10 can't read a `static` table. Now, for a `static` that nothing can write (not `static mut`, not
+  foreign, not thread-local, no `UnsafeCell`, and no link attribute such as `#[no_mangle]` or `#[linkage]` that lets the linker swap it), the
+  exporter sends the value that rustc computed for it. VeriFast uses that value only when the reference has exactly the static's own type. Two
+  new trusted contracts in `lib.rsspec` give a read-only permission to that value; only the translator calls them. Writing such a `static` is
+  undefined behavior, so its memory holds that value for the whole run. The refinement checker now also compares the type of a pointer to a
+  `static`. Two rounds of attacks found holes (reading a `static` at another type; link attributes); both are closed, and every attack
+  program is now refused, except three whose claims are true. No new round of attacks was run on the final version.
+  `div_2pow10` and `cached_power` need it.
+- **One safety proof for both runs (T3).** With `-ignore_unwind_paths`, a call cannot unwind, so in a `safety_proof` VeriFast accepts exactly
+  `let o = call(); match o { returning(x) => { .. } unwinding => { .. } } ..` and checks it as if `x` were the call's result; the
+  `unwinding` arm is checked in the second run. Anything else is checked as before.
+- **A fact about results in the second run (T4).** When the paths after a panic are checked, a call made by real code that returns a pointer
+  to a `Sized` type now gets the fact it gets in the first run: the pointer has no metadata. It does not decide whether the call unwound.
+  `digits_to_dec_str` and `digits_to_exp_str` need it, for their byte-string literals. One round of attacks on T3 and T4 found that the first
+  T4 gave the fact to more values than calls' results; it was narrowed, and all the attack programs were run again.
+- **More trusted contracts,** in `bin/rust/std/lib.rsspec`: `==` and `<` on `Ordering`; `Index` for `..end` on `[u64; 20]` and `[u8; 3]`;
+  `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those; and `iter_mut()`, `rev()` and the reversed iterator's
+  `next` (assumption 2).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `aa8515da46e007de2f3b52e35ac1b3aa34a19015`, which is `8fa5c41b` plus
+- **Where it comes from.** The patched `src` and `bin` are those of commit `ffb07dde6122d52081ec51f34e53838436e11bb2`, which is `aa8515da` plus
+  five commits: T4; T3; T1; the trusted contracts that T1 uses and those for `iter_mut()`, `rev()` and `next`; and tests of T1, which change
+  neither `src` nor `bin`. `aa8515da` is `8fa5c41b` plus
   seven commits: the three changes for the paths after a panic; the trusted specifications for `Index` on `[u64; 20]` and `[u8; 3]` and for
   `iter().cloned().rev()` and `cmp`; `-wrapping_arithmetic` with the paths after a panic checked; a test of those specifications, which
   changes neither `src` nor `bin`; and a change to comments only, which marks those specifications and that flag approved. `8fa5c41b` is `204888d5` plus six commits (the trusted specifications for `IndexMut` on `[u64; 20]` and
   `[u8; 3]` and for `u8::carrying_mul`; the one for `u64::unbounded_shr`; two changes to closures, which add no specification; the trusted
   specifications for `==` and `<` on `Ordering`; and the change to reborrows, which adds none). They are in https://github.com/tonygair/verifast
-  (branch `integration/ch28-panics-2026-12-15`), which has the history and the tests. Nothing is downloaded from there.
+  (branch `integration/ch28-trust-2026-12-15`), which has the history and the tests. Nothing is downloaded from there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
