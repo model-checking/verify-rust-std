@@ -336,25 +336,69 @@ safety_proof {
 
 /*@
 
-// After a panic in `mul_pow2` or `mul_small`, *x is still lent to that call for the lifetime k: VeriFast runs no ghost code after a
-// panic, so the loan can't end in the wrapper. Half of k's token and the token that ends the loan are folded into this predicate
-// before the call (unwound == true); the call gives the other half back. The safety proof ends the loan. After a return,
-// a dummy fraction of the predicate with unwound == false tells the safety proof that there was no panic (a `match` on the outcome
-// of `call()` is refused in the run with -ignore_unwind_paths).
+// After a panic in `mul_pow2` or `mul_small`, *x is still lent to that call for the lifetime k, and the call has left the borrow
+// open (its on_unwind_ens, bignum.rs). VeriFast runs no ghost code after a panic, so the loan can't end in the wrapper. Half of k's
+// token and the token that ends the loan are folded into this predicate before the call (unwound == true). The safety proof closes
+// the borrow and ends the loan. After a return, a dummy fraction of the predicate with unwound == false tells the safety proof that
+// there was no panic (a `match` on the outcome of `call()` is refused in the run with -ignore_unwind_paths).
 pred big_mut_after(t: thread_id_t, x: *Big64x20, k: lifetime_t, unwound: bool) =
     if unwound { [1/2]lifetime_token(k) &*& borrow_end_token(k, Big64x20_full_borrow_content(t, x)) } else { true };
+
+// What Big::mul_pow2 leaves after a panic (its on_unwind_ens for Big64x20, with self = x: the borrow open, the digits whole)
+// closes the borrow again.
+lem big_unwound_whole_close(t: thread_id_t, x: *Big64x20, k: lifetime_t)
+    nonghost_callers_only
+    req [?q1]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), ?q2, k) &*&
+        (*x).size |-> ?_ &*& num::imp::bignum::struct_Big64x20_padding(x) &*& (&(*x).base as *u64)[..20] |-> ?_;
+    ens full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q1 + q2]lifetime_token(k);
+{
+    array_to_Array(&(*x).base);
+    close Big64x20_full_borrow_content(t, x)();
+    close_full_borrow(Big64x20_full_borrow_content(t, x));
+}
+
+// The same for what Big::mul_small leaves (the digits may be split at the size s).
+lem big_unwound_split_close(t: thread_id_t, x: *Big64x20, k: lifetime_t)
+    nonghost_callers_only
+    req [?q1]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), ?q2, k) &*&
+        (*x).size |-> ?s &*& num::imp::bignum::struct_Big64x20_padding(x) &*&
+        if s == 0 {
+            (&(*x).base as *u64)[..20] |-> ?_ &*& (&(*x).base as *u64)[..0] |-> ?_ &*& (&(*x).base as *u64)[..0] |-> ?_
+        } else if s <= 20 {
+            [1/2](&(*x).base as *u64)[..20] |-> ?vs &*& [1/2](&(*x).base as *u64)[..s] |-> take(s, vs) &*&
+            [1/2]((&(*x).base as *u64) + s)[..20 - s] |-> drop(s, vs)
+        } else {
+            (&(*x).base as *u64)[..20] |-> ?_
+        };
+    ens full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q1 + q2]lifetime_token(k);
+{
+    let D = &(*x).base as *u64;
+    if s == 0 {
+        open array(D, 0, _);
+        open array(D, 0, _);
+    } else if s <= 20 {
+        array_join(D);
+    }
+    big_unwound_whole_close(t, x, k);
+}
 
 @*/
 
 fn mul_pow2__VeriFast_wrapper(x: &mut Big, bits: usize)
 //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
 //@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [_]big_mut_after(t, x, _, false);
-//@ on_unwind_ens thread_token(t) &*& big_mut_after(t, x, ?k, true) &*& [1/2]lifetime_token(k);
+/*@
+on_unwind_ens thread_token(t) &*& big_mut_after(t, x, ?k, true) &*&
+    [?q1]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), ?q2, k) &*& q1 + q2 == 1/2 &*&
+    (*x).size |-> ?_ &*& num::imp::bignum::struct_Big64x20_padding(x) &*& (&(*x).base as *u64)[..20] |-> ?_;
+@*/
 /*@
 safety_proof {
     call();
     open [?f]big_mut_after(_t, x, ?k, ?unwound);
     if unwound {
+        big_unwound_whole_close(_t, x, k);
+        leak full_borrow(k, _);
         end_lifetime(k);
         borrow_end(k, Big64x20_full_borrow_content(_t, x));
         Big64x20_fbc_open(_t, x);
@@ -384,12 +428,26 @@ safety_proof {
 fn mul_small__VeriFast_wrapper(x: &mut Big, n: Digit)
 //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
 //@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [_]big_mut_after(t, x, _, false);
-//@ on_unwind_ens thread_token(t) &*& big_mut_after(t, x, ?k, true) &*& [1/2]lifetime_token(k);
+/*@
+on_unwind_ens thread_token(t) &*& big_mut_after(t, x, ?k, true) &*&
+    [?q1]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), ?q2, k) &*& q1 + q2 == 1/2 &*&
+    (*x).size |-> ?s &*& num::imp::bignum::struct_Big64x20_padding(x) &*&
+    if s == 0 {
+        (&(*x).base as *u64)[..20] |-> ?_ &*& (&(*x).base as *u64)[..0] |-> ?_ &*& (&(*x).base as *u64)[..0] |-> ?_
+    } else if s <= 20 {
+        [1/2](&(*x).base as *u64)[..20] |-> ?vs &*& [1/2](&(*x).base as *u64)[..s] |-> take(s, vs) &*&
+        [1/2]((&(*x).base as *u64) + s)[..20 - s] |-> drop(s, vs)
+    } else {
+        (&(*x).base as *u64)[..20] |-> ?_
+    };
+@*/
 /*@
 safety_proof {
     call();
     open [?f]big_mut_after(_t, x, ?k, ?unwound);
     if unwound {
+        big_unwound_split_close(_t, x, k);
+        leak full_borrow(k, _);
         end_lifetime(k);
         borrow_end(k, Big64x20_full_borrow_content(_t, x));
         Big64x20_fbc_open(_t, x);

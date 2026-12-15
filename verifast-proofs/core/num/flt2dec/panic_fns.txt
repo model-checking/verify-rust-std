@@ -1,3 +1,5 @@
 num::imp::flt2dec::strategy::dragon::order_eq__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::div_rem_upto_16
+num::imp::flt2dec::strategy::dragon::mul_pow2__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::mul_small__VeriFast_wrapper
