@@ -825,7 +825,8 @@ safety_proof {
 fn estimate_max_buf_len(exp: i16) -> usize
 //@ req thread_token(?t);
 //@ ens thread_token(t);
-//@ safety_proof { leak i16_own(_t, exp); let result = call(); close usize_own(_t, result); }
+//@ on_unwind_ens false;
+//@ safety_proof { leak i16_own(_t, exp); call(); }
 {
     21 + ((if exp < 0 { -12 } else { 5 } * exp as i32) as usize >> 4)
 }
