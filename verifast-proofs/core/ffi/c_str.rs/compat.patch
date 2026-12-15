@@ -1,0 +1,19 @@
+@@ -99,9 +99,7 @@
+ #[derive(Hash)]
+ #[derive_const(PartialEq, Eq)]
+ #[stable(feature = "core_c_str", since = "1.64.0")]
+-#[rustc_diagnostic_item = "cstr_type"]
+ #[rustc_has_incoherent_inherent_impls]
+-#[lang = "CStr"]
+ // `fn from` in `impl From<&CStr> for Box<CStr>` current implementation relies
+ // on `CStr` being layout-compatible with `[u8]`.
+ // However, `CStr` layout is considered an implementation detail and must not be relied upon. We
+@@ -189,7 +187,7 @@
+ const impl Default for &CStr {
+     #[inline]
+     fn default() -> Self {
+-        c""
++        unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") }
+     }
+ }
+ 
