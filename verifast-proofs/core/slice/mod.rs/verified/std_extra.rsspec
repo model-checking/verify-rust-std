@@ -78,8 +78,8 @@ lem type_size_align_multiple<T>();
 // `const N: usize` parameter that is used as a value, patched VeriFast gives both bounds by itself (patch 01). The
 // lower bound is justified for a literal and for a `usize` constant, and not for a const parameter of a signed
 // type; verify.sh rejects such a parameter. For a length that rustc rejects (`N * size_of::<T>() > isize::MAX`)
-// the equation is about a type that no program has; no declaration in this file bounds the size of an arbitrary
-// type from above.
+// the equation is about a type that no program has, and the stock lemma std::alloc::is_valid_layout_size_of_align_of
+// (size <= isize::MAX for every type) contradicts it; proofs must not name such a type (TRUSTED-BASE.md section 3.6).
 lem array_type_layout<T, N>();
     req true;
     ens std::mem::size_of::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>() &*&

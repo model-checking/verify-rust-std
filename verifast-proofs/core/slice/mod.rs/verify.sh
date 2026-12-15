@@ -87,6 +87,7 @@ EXPECTED_TYPE_DEFS = [
 # (TRUSTED-BASE.md). A new call fails this step until it is counted here and justified there.
 EXPECTED_CALLS = {
     'array_share_ref_init': 4,
+    'array_type_layout': 12,
     'begin_local_array_share': 2,
     'begin_local_share_Range_usize': 3,
     'begin_local_share_RangeInclusive_usize': 3,
@@ -280,7 +281,7 @@ PY
 (cd "$SCRIPT_DIR" && python3 -I - <<'PY'
 PINNED_SHA256 = {
     "verified/std_extra.rsspec":
-        "ec86244212fb2d8b33628bed598ee77820ff68cc43302ba16e07e446510b1203",
+        "c00580c781bea6b66cfa9a08185204f92f8b34524788a5d56ba7f47313c46482",
 }
 OTHER_FILES = {"verified/std_extra.rsspec"}  # the only file under verified/ that is not a .rs file
 WORD_COUNTS = {
@@ -304,6 +305,7 @@ WORD_COUNTS = {
     "MaybeUninit_to_u8s": 1,
     "u8s_to_array_mu": 3,
     "array_mu_to_u8s": 4,
+    "array_type_layout": 12,
 }
 # Definitions of the form `pred<..> <Type>.name(..) = ..;` (instances of a type predicate), by name.
 # SHA-256 of the sorted lines (leading and trailing spaces removed) that contain each word.
@@ -326,6 +328,7 @@ LINE_SHA256 = {
     "MaybeUninit_to_u8s": "d3b1a1a740445740e9cc87fe3e17864430ccd06d25f9347b406fa3bbb1f7e7ed",
     "u8s_to_array_mu": "6e9a868a745c00f43253a0d49e424e9d1d4fa3f9b64770bea88174b4224e343c",
     "array_mu_to_u8s": "55b5820382e8006d49859af0e6d28bdf9387e8f336096c2d906bbc4f4e54bf0e",
+    "array_type_layout": "dbeee8e1e5be4ae2a1cb1d8e3c4029a7cd66a326ccd2244bc41934c6ff8faea2",
 }
 TYPE_PRED_INSTANCES = {"own": 1}
 FORBIDDEN = [
