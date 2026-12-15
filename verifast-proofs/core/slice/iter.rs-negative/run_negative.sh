@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Negative test suite for Challenge 18 (core::slice::iter): 28 mutants (M01-M21, R01-R06, T01).
+# Negative test suite for Challenge 18 (core::slice::iter): 29 mutants (M01-M22, R01-R06, T01).
 # First VeriFast and refinement-checker run on the unmutated proof and must accept it.
 # Then every mutant must make its tool exit with a non-zero status, with the expected message
 # (5th argument of run_mutant) in the output and without a rustc error: a mutant that does not
@@ -82,7 +82,7 @@ import sys
 path, code = sys.argv[1], sys.argv[2]
 with open(path) as f:
     src = f.read()
-ns = {"src": src}
+ns = {"src": src, "path": path}
 exec(code, ns)
 assert ns["src"] != src, f"Mutant did not modify {path}!"
 with open(path, "w") as f:
@@ -136,7 +136,7 @@ run_baseline "verifast"
 run_baseline "refinement-checker"
 echo ""
 
-echo "=== LAYER 1: VeriFast UB & Soundness Mutants (21 mutants) ==="
+echo "=== LAYER 1: VeriFast UB & Soundness Mutants (22 mutants) ==="
 
 run_mutant "M01_iter_next_off_by_one" "verifast" "verified/slice/iter/macros.rs" '
 old = "                        self.ptr = ptr.add(1);\n                    }\n                    //@ close_points_to(self);"
@@ -286,6 +286,16 @@ assert src.count(old) == 1
 src = src.replace(old, new, 1)
 ' "Cannot prove ptr_len(l) <= 18446744073709551615."
 
+# M08, M10 and M13 pass an index built with `+`, and VeriFast stops at the overflow check of that addition. This
+# mutant passes an existing value that can exceed the length, so the precondition `mid <= self.len()` of
+# `split_at_unchecked` is what rejects it.
+run_mutant "M22_rchunks_next_split_past_len" "verifast" "verified/slice/iter.rs" '
+old = "            let (fst, snd) = unsafe { self.v.split_at_unchecked(chunksz) };"
+new = "            let (fst, snd) = unsafe { self.v.split_at_unchecked(self.chunk_size) };"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+' "Cannot prove get_slice::iter::RChunks_chunk_size(self0) <= ptr_len("
+
 echo "=== LAYER 2: refinement-checker Anti-Tampering Mutants (6 mutants) ==="
 
 run_mutant "R01_macro_iter_body_tamper" "refinement-checker" "verified/slice/iter/macros.rs" '
@@ -311,11 +321,20 @@ assert src.count(old) == 2
 src = src.replace(old, new, 1)
 ' "Clause counts do not match"
 
+# refinement-checker does not compare the text of a private `macro_rules!` definition (patch 02), but it must
+# compare an exported one. The definitions of `forward_iterator!` in original/ and verified/ differ (the verified
+# one carries the proof), so with `#[macro_export]` on both the checker must report the difference. Without the
+# `#[macro_export]` test in patch 02 it would skip both definitions and accept.
 run_mutant "R04_macro_export_rejected" "refinement-checker" "verified/slice/iter/macros.rs" '
 old = "macro_rules! forward_iterator {"
 new = "#[stable(feature = \"rust1\", since = \"1.0.0\")]\n#[macro_export]\nmacro_rules! forward_iterator {"
 assert src.count(old) == 1
 src = src.replace(old, new, 1)
+opath = path.replace("/verified/", "/original/")
+assert opath != path
+osrc = open(opath).read()
+assert osrc.count(old) == 1
+open(opath, "w").write(osrc.replace(old, new, 1))
 ' "Comparing original/slice/iter/macros.rs to verified/slice/iter/macros.rs: Mismatch at of"
 
 run_mutant "R05_closure_body_tamper" "refinement-checker" "verified/slice/iter.rs" '
@@ -344,4 +363,5 @@ echo ""
 echo "============================================"
 echo "NEGATIVE SUITE SUMMARY: $PASS passed (rejected), $FAIL failed"
 echo "============================================"
-[ "$FAIL" -eq 0 ]
+# Every mutant must have run and been rejected: a mutant that is skipped or removed must not go unnoticed.
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 29 ]
