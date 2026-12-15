@@ -313,7 +313,43 @@ fn mul_small__VeriFast_wrapper(x: &mut Big, n: Digit)
     //@ big_mut(t, x);
 }
 fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize) { mul_pow10({ x }, n); }
-fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering { x.cmp(y) }
+fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
+//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
+//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);
+//@ safety_proof { call(); }
+{
+    // `x.cmp(y)` reborrows x and y. A reference is made for each, from a fraction of the memory that the share lends; `cmp` lends
+    // a part of the digits to its iterators and gives it back (base_unlend).
+    //@ open Big64x20_share('b, t, x);
+    //@ open Big64x20_share('b, t, y);
+    //@ let fx = open_frac_borrow('b, Big64x20_full_borrow_content(t, x), q/2);
+    //@ let fy = open_frac_borrow('b, Big64x20_full_borrow_content(t, y), q/2);
+    //@ Big64x20_fbc_open(t, x);
+    //@ Big64x20_fbc_open(t, y);
+    //@ let px = precreate_ref(x);
+    //@ init_ref_readonly(px, 1/2);
+    //@ let py = precreate_ref(y);
+    //@ init_ref_readonly(py, 1/2);
+    //@ Big64x20_fbc_close(t, px);
+    //@ open [fx/2]Big64x20_full_borrow_content(t, px)();
+    //@ Big64x20_fbc_close(t, py);
+    //@ open [fy/2]Big64x20_full_borrow_content(t, py)();
+    let r = x.cmp(y);
+    //@ num::imp::bignum::base_unlend(&(*px).base);
+    //@ num::imp::bignum::base_unlend(&(*py).base);
+    //@ close [fx/2]Big64x20_full_borrow_content(t, px)();
+    //@ Big64x20_fbc_open(t, px);
+    //@ close [fy/2]Big64x20_full_borrow_content(t, py)();
+    //@ Big64x20_fbc_open(t, py);
+    //@ end_ref_readonly(px);
+    //@ end_ref_readonly(py);
+    //@ Big64x20_fbc_close(t, x);
+    //@ Big64x20_fbc_close(t, y);
+    //@ close_frac_borrow(fx, Big64x20_full_borrow_content(t, x));
+    //@ close_frac_borrow(fy, Big64x20_full_borrow_content(t, y));
+    //@ close std::cmp::Ordering_own(t, r);
+    r
+}
 fn ge__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> bool { *x >= *y }
 fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool { x.is_zero() }
 fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big) { { x }.sub(y); }

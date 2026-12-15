@@ -2,7 +2,6 @@ num::imp::bignum::Big64x20::add
 num::imp::diy_float::Fp::normalize_to
 num::imp::flt2dec::decoder::decode
 num::imp::flt2dec::round_up
-num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::div_2pow10
 num::imp::flt2dec::strategy::dragon::ge__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::is_zero__VeriFast_wrapper

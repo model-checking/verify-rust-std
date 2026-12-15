@@ -474,11 +474,47 @@ macro_rules! define_bignum {
         }
 
         impl crate::cmp::Ord for $name {
-            fn cmp(&self, other: &$name) -> crate::cmp::Ordering {
+            fn cmp(&self, other: &$name) -> crate::cmp::Ordering
+            /*@
+            req [?fs](*self).size |-> ?ss &*& [fs](*self).base |-> ?bs &*& [?fo](*other).size |-> ?so &*& [fo](*other).base |-> ?bo &*&
+                0 < fs &*& 0 < fo;
+            @*/
+            /*@
+            ens [fs](*self).size |-> ss &*& [fo](*other).size |-> so &*&
+                num::imp::bignum::base_lent(&(*self).base, ?rs, ?P, ?n, ?vs, fs) &*& [1/2]ref_initialized(rs) &*& [fs/4]P[..length(vs)] |-> vs &*& n <= length(vs) &*&
+                std::slice::elems_alive(P, n, std::slice::ReadAccess(fs/4, take(n, vs))) &*&
+                num::imp::bignum::base_lent(&(*other).base, ?ro, ?Q, n, ?ws, fo) &*& [1/2]ref_initialized(ro) &*& [fo/4]Q[..length(ws)] |-> ws &*& n <= length(ws) &*&
+                std::slice::elems_alive(Q, n, std::slice::ReadAccess(fo/4, take(n, ws)));
+            @*/
+            /*@
+            safety_proof {
+                assert [_](<Self>.share(?ks, _t, self)) &*& [_](<Self>.share(?ko, _t, other));
+                assert [?qs]lifetime_token(ks);
+                open <Self>.share(ks, _t, self);
+                open <Self>.share(ko, _t, other);
+                let gs = open_frac_borrow(ks, <Self>.full_borrow_content(_t, self), qs/2);
+                assert [?qo]lifetime_token(ko);
+                let go = open_frac_borrow(ko, <Self>.full_borrow_content(_t, other), qo/2);
+                open [gs]<Self>.full_borrow_content(_t, self)();
+                open [go]<Self>.full_borrow_content(_t, other)();
+                let result = call();
+                num::imp::bignum::base_unlend(&(*self).base);
+                num::imp::bignum::base_unlend(&(*other).base);
+                close [gs]<Self>.full_borrow_content(_t, self)();
+                close [go]<Self>.full_borrow_content(_t, other)();
+                close_frac_borrow(gs, <Self>.full_borrow_content(_t, self));
+                close_frac_borrow(go, <Self>.full_borrow_content(_t, other));
+                close std::cmp::Ordering_own(_t, result);            }
+            @*/
+            {
                 use crate::cmp::max;
                 let sz = max(self.size, other.size);
+                //@ let P = num::imp::bignum::base_lend(&(*self).base, sz);
+                //@ let Q = num::imp::bignum::base_lend(&(*other).base, sz);
                 let lhs = self.base[..sz].iter().cloned().rev();
                 let rhs = other.base[..sz].iter().cloned().rev();
+                //@ close std::slice::elems_alive(P, sz, std::slice::ReadAccess(fs/4, take(sz, Array_elems(bs))));
+                //@ close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(fo/4, take(sz, Array_elems(bo))));
                 lhs.cmp(rhs)
             }
         }
@@ -728,6 +764,60 @@ lem Big64x20_sync(t1: thread_id_t)
     }
     close Big64x20_share(k, t1, l);
     leak Big64x20_share(k, t1, l);
+}
+
+// `&self.base[..n]` in `Ord::cmp`: a shared reference r to the digits, made from half of the caller's fraction f. A quarter goes
+// to the indexing (whole array) and, if n is within the array, a quarter of the first n digits goes to the iterator (elems_alive).
+// What is left is kept here, and base_unlend gives the caller's fraction back.
+pred base_lent<T, N>(x: *[T; N], r: *[T; N], P: *T, n: i32, vs: list<T>, f: real) =
+    ref_readonly_end_token(r, x, f/2) &*& [1/2]ref_initialized(r) &*& P == r as *T &*& [f/2](*x |-> ?b) &*& vs == Array_elems(b) &*&
+    length(vs) == int_of_const(typeid(N)) &*& 0 < int_of_const(typeid(N)) &*&
+    if n <= int_of_const(typeid(N)) { [f/4](P + n)[..int_of_const(typeid(N)) - n] |-> drop(n, vs) } else { [f/4]P[..int_of_const(typeid(N))] |-> vs };
+
+lem base_lend<T, N>(x: *[T; N], n: i32) -> *T
+    nonghost_callers_only
+    req [?f](*x |-> ?b) &*& 0 <= n &*& 0 < int_of_const(typeid(N));
+    ens ref_precreated_token(x, ?r) &*& [1/2]ref_initialized(r) &*& result == r as *T &*& base_lent(x, r, result, n, Array_elems(b), f) &*&
+        [f/4]result[..int_of_const(typeid(N))] |-> Array_elems(b) &*&
+        slice_ptr_valid::<T>(result, int_of_const(typeid(N))) == true &*&
+        if n <= int_of_const(typeid(N)) { [f/4]result[..n] |-> take(n, Array_elems(b)) } else { true };
+{
+    let r = precreate_ref(x);
+    init_ref_readonly(r, 1/2);
+    Array_to_array(r);
+    let P = r as *T;
+    let len = int_of_const(typeid(N));
+    let vs = Array_elems(b);
+    open [?g]array(P, len, vs);
+    points_to_limits(P);
+    open [g]points_to(P, ?v0);
+    to_u8s_(P);
+    from_u8s_(P);
+    close [g]points_to(P, v0);
+    close [g]array(P, len, vs);
+    if n <= len {
+        close [f/4]std::slice::elems_or_empty(P, len, vs);
+        array_split(P, n);
+        open [f/4]std::slice::elems_or_empty(P, len, vs);
+    } else {
+        close [f/4]std::slice::elems_or_empty(P, len, vs);
+        open [f/4]std::slice::elems_or_empty(P, len, vs);
+    }
+    close base_lent(x, r, P, n, vs, f);
+    return P;
+}
+
+lem base_unlend<T, N>(x: *[T; N])
+    nonghost_callers_only
+    req base_lent(x, ?r, ?P, ?n, ?vs, ?f) &*& [1/2]ref_initialized(r) &*& [f/4]P[..length(vs)] |-> vs &*& n <= length(vs) &*&
+        std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(f/4, take(n, vs)));
+    ens [f](*x |-> Array_of_elems(vs));
+{
+    open base_lent(x, r, P, n, vs, f);
+    open std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(f/4, take(n, vs)));
+    array_join(P);
+    array_to_Array(r);
+    end_ref_readonly(r);
 }
 
 @*/

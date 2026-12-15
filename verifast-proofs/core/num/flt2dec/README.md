@@ -28,10 +28,10 @@ The functions are generic over the float type `T`. The proof covers any `T` whos
 function that uses them, is one of the trusted helpers.
 
 ## What is assumed
-1. **11 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
+1. **10 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
    the contract it generates from their signature, which says only what their Rust types say. So the proofs of the 12 rely on these helpers
-   being safe, and on nothing else about them (not on their results). None of the 11 has `unsafe` code in its source, so their safety rests on
-   Rust's type safety and on the safe library functions they call. VeriFast prints the 11 names in every run.
+   being safe, and on nothing else about them (not on their results). None of the 10 has `unsafe` code in its source, so their safety rests on
+   Rust's type safety and on the safe library functions they call. VeriFast prints the 10 names in every run.
 
    | Where | Helpers |
    |---|---|
@@ -39,12 +39,14 @@ function that uses them, is one of the trusted helpers.
    | `diy_float` | `Fp::normalize_to` |
    | `flt2dec` | `decoder::decode`, `round_up` |
    | `strategy::grisu` | `cached_power` |
-   | `strategy::dragon` | `div_2pow10`, and 5 one-line wrappers of big-number operations: `mul_pow10`, `sub`, `cmp`, `ge`, `is_zero` |
+   | `strategy::dragon` | `div_2pow10`, and 4 one-line wrappers of big-number operations: `mul_pow10`, `sub`, `ge`, `is_zero` |
 
    Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`zip`, `rposition`, `fill`, `all`,
    `assert_failed`), and VeriFast can't read a `static` table
    (`cached_power`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `from_u64`, `mul_small`, `mul_pow2`, `clone`, `div_rem_upto_16`,
-   and the wrappers of `mul_pow2`, `mul_small` and `cmp_mul_small`. So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
+   `cmp` (`Ord::cmp`), and the wrappers of `mul_pow2`, `mul_small`, `cmp` and `cmp_mul_small`. **DRAFT:** `cmp` and its wrapper verify only with
+   two library contracts that are not yet in this VeriFast's `lib.rsspec` and not yet approved: `Index` for `..end` on `[u64; 20]` and `[u8; 3]`,
+   and `iter().cloned().rev()` on a slice with `cmp` of two of those (for `u64` and `u8` only). So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
    (they use the contracts of assumption 2).
 2. **Contracts of library functions,** in VeriFast's `bin/rust/std/lib.rsspec`, which VeriFast takes as true: `MaybeUninit::new`,
    `assume_init`, `[MaybeUninit<T>]::assume_init_mut`, `IndexMut` for `..end` and `start..end` on slices and for `..end` on `[u64; 20]` and `[u8; 3]`, `[T]::last_mut`,
@@ -83,7 +85,7 @@ function that uses them, is one of the trusted helpers.
   them on, `debug_assert!` makes references that the proof has no ghost code for, and 4 of the 12 don't verify (`format_shortest_opt`,
   `format_exact_opt`, `to_exact_fixed_str` and Dragon's `format_exact`). The helper `mul_pow2` doesn't either: its assertion passes a closure to
   `all`.
-- The 11 helpers (above).
+- The 10 helpers (above).
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), termination, and the absence of panics.
 - The results beyond safety, such as that the digits are correct.
 - **Two functions that are safe in the original are `unsafe` in `verified/`:** `determine_sign` and `round_and_weed`. Their contracts are proved,
@@ -114,13 +116,13 @@ Rust toolchain that this VeriFast uses, which `build-verifast.sh` installs.
 
 `verify.sh` stops with an error unless all of this holds:
 - the nine files of `original/num/imp/` are the library's;
-- VeriFast reports 0 errors, that 11 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
+- VeriFast reports 0 errors, that 10 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
 - the refinement checker finds no errors, with debug assertions on and off, in two steps (`original/` to `original-directives/` to `verified/`);
 - the proof has no `assume` statement and no assumed function body.
 
 The options for VeriFast: `-skip_specless_fns` (functions without a contract aren't verified), `-ignore_unwind_paths` (paths after a panic aren't
 checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumption 4), `-allow_dead_code` (the disabled `debug_assert!`s), and
-`-trust_fn` for each of the 11 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
+`-trust_fn` for each of the 10 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
 
 We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
 all 32 on VeriFast 204888d5, which is this VeriFast without its last six commits (the specs for two array `IndexMut`s, `u8::carrying_mul`, `u64::unbounded_shr` and `Ordering`'s `==` and `<`, and the closure and reborrow changes).
