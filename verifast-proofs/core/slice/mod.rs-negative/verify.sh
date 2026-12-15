@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Negative regression suite for Challenge 17 (core::slice).
 # Applies 31 mutations that VeriFast must reject and 5 that refinement-checker must reject.
+# Before the mutants, VeriFast and refinement-checker run on the unmutated proof (baseline_vf, baseline_rc)
+# and must succeed; otherwise the suite fails and no mutant is counted.
 # What "reject" means here (see run_mutant below and README.md):
 # - every mutant: the tool exits non-zero and its output has neither "error[E" nor "aborting due to"
 #   (the two markers used to detect a rustc compile error);
-# - vf_01 to vf_16: the output has a line containing "error:"; any such line counts;
-# - vf_17 to vf_31: the first line containing "error:" must also contain the mutant's expected substring;
-# - rc_01 to rc_05: nothing more; any non-zero exit without the rustc markers counts.
-# So for vf_01 to vf_16 and rc_01 to rc_05 a tool crash would also count as a rejection.
+# - vf_01 to vf_31: the first line containing "error:" must also contain the mutant's expected substring;
+# - rc_01 to rc_05: the output must contain each of the mutant's expected substrings.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -48,11 +48,11 @@ import tempfile
 
 pos_dir, vf_bin, lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 
-# Each mutant: (id, mode, rel_file, old_snippet, new_snippet, occurrence_index_or_None[, expected_error_substring])
+# Each mutant: (id, mode, rel_file, old_snippet, new_snippet, occurrence_index_or_None, expected_substring)
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 31 VeriFast mutants (vf_01 to vf_16 have no expected error substring; vf_17 to vf_31 have one) ---
+    # --- 31 VeriFast mutants ---
     (
         "vf_01_split_at_unchecked_oob",
         "vf",
@@ -60,6 +60,7 @@ MUTANTS = [
         "unsafe { (from_raw_parts(ptr, mid), from_raw_parts(ptr.add(mid), unchecked_sub(len, mid))) }",
         "unsafe { (from_raw_parts(ptr, mid), from_raw_parts(ptr.add(mid), len)) }",
         None,
+        "Cannot prove pointer_within_limits(ptr_add_(ptr_add_(ptr, mid, T_typeid), len, T_typeid))",
     ),
     (
         "vf_02_split_at_mut_unchecked_alias",
@@ -68,6 +69,7 @@ MUTANTS = [
         "                from_raw_parts_mut(ptr, mid),\n                from_raw_parts_mut(ptr.add(mid), unchecked_sub(len, mid)),",
         "                from_raw_parts_mut(ptr, mid),\n                from_raw_parts_mut(ptr, unchecked_sub(len, mid)),",
         None,
+        "No matching heap chunks: array<T>(",
     ),
     (
         "vf_03_swap_unchecked_oob",
@@ -76,6 +78,7 @@ MUTANTS = [
         "ptr::swap(ptr.add(a), ptr.add(b));",
         "ptr::swap(ptr.add(a + 1), ptr.add(b));",
         None,
+        "No matching heap chunks: points_to<T>(ptr_add_(ptr, (a + 1), T_typeid), _)",
     ),
     (
         "vf_04_as_chunks_unchecked_bad_len",
@@ -84,6 +87,7 @@ MUTANTS = [
         "        // SAFETY: We cast a slice of `new_len * N` elements into\n        // a slice of `new_len` many `N` elements chunks.\n        unsafe { from_raw_parts(self.as_ptr().cast(), new_len) }",
         "        // SAFETY: We cast a slice of `new_len * N` elements into\n        // a slice of `new_len` many `N` elements chunks.\n        unsafe { from_raw_parts(self.as_ptr().cast(), self.len()) }",
         None,
+        "sizeof(array_typeid(T_typeid, int_of_const(N_typeid)))) <= 9223372036854775807",
     ),
     (
         "vf_05_first_chunk_mut_off_by_one",
@@ -92,6 +96,7 @@ MUTANTS = [
         "        if self.len() < N {\n            None\n        } else {\n            //@ slice_full_borrow_to_prefix_array::<T, N>(k, q, t, self, (strip_pointer_metadata(self as pointer) as *T) as *[T; N]);",
         "        if false && self.len() < N {\n            None\n        } else {\n            //@ slice_full_borrow_to_prefix_array::<T, N>(k, q, t, self, (strip_pointer_metadata(self as pointer) as *T) as *[T; N]);",
         None,
+        "Cannot prove int_of_const(N_typeid) <= ptr_len(self).",
     ),
     (
         "vf_06_as_chunks_zero_chunk_size",
@@ -100,6 +105,7 @@ MUTANTS = [
         'assert!(N != 0, "chunk size must be non-zero");',
         '// MUTANT: removed N != 0 check',
         0,
+        "Cannot prove 0 < int_of_const(N_typeid).",
     ),
     (
         "vf_07_as_flattened_zst_overflow",
@@ -108,6 +114,7 @@ MUTANTS = [
         '            self.len().checked_mul(N).expect("slice len overflow")',
         '            unsafe { self.len().unchecked_mul(N) }',
         0,
+        "* int_of_const(N_typeid)) <= 18446744073709551615",
     ),
     (
         "vf_08_as_simd_skip_size_assert",
@@ -116,6 +123,7 @@ MUTANTS = [
         "        assert_eq!(size_of::<Simd<T, LANES>>(), size_of::<[T; LANES]>());\n\n        //@ std::simd_align_to_share_sound::<T, LANES>();",
         "        // MUTANT: removed SIMD size assert\n\n        //@ std::simd_align_to_share_sound::<T, LANES>();",
         None,
+        "Cannot prove sizeof(std::simd::Simd_type_info(T_typeid, LANES_typeid)) = (sizeof(T_typeid) * int_of_const(LANES_typeid))",
     ),
     (
         "vf_09_get_disjoint_mut_skip_validation",
@@ -124,6 +132,7 @@ MUTANTS = [
         "        get_disjoint_check_valid(&indices, self.len())?;",
         "        // MUTANT: skipped disjointness & bounds validation",
         None,
+        "Cannot prove std::list_all_in_bounds(I_typeid, Array_elems(I_typeid, N_typeid, indices), ptr_len(self))",
     ),
     (
         "vf_10_copy_from_slice_skip_len_check",
@@ -132,14 +141,16 @@ MUTANTS = [
         "    if dest.len() != src.len() {\n        len_mismatch_fail(dest.len(), src.len());\n    }",
         "    if false && dest.len() != src.len() {\n        len_mismatch_fail(dest.len(), src.len());\n    }",
         None,
+        "No matching heap chunks: [_]array<T>(",
     ),
     (
         "vf_11_copy_within_oob_dest",
         "vf",
         "verified/slice/mod.rs",
         "            let dest_ptr = ptr.add(dest);",
-        "            let dest_ptr = ptr.add(dest + 1);",
+        "            let dest_ptr = ptr.add(dest).add(1);",
         None,
+        "Cannot prove pointer_within_limits(ptr_add_(ptr_add_(ptr, dest, T_typeid), 1, T_typeid))",
     ),
     (
         "vf_12_swap_with_slice_skip_len_assert",
@@ -148,6 +159,7 @@ MUTANTS = [
         '        assert!(self.len() == other.len(), "destination and source slices have different lengths");',
         '        // MUTANT: removed slice length equality assertion',
         None,
+        "No matching heap chunks: array<T>(",
     ),
     (
         "vf_13_binary_search_by_oob_mid",
@@ -156,6 +168,7 @@ MUTANTS = [
         "            let mid = base + half;",
         "            let mid = base + size;",
         None,
+        "Cannot prove (base + size0) < ptr_len(self).",
     ),
     (
         "vf_14_partition_dedup_by_alias",
@@ -164,6 +177,7 @@ MUTANTS = [
         "let prev_ptr_write = ptr.add(next_write - 1);",
         "let prev_ptr_write = ptr.add(next_write);",
         None,
+        "Cannot prove pointer_within_limits(ptr_add_(ptr, next_write, T_typeid))",
     ),
     (
         "vf_15_rotate_gcd_oob",
@@ -172,6 +186,7 @@ MUTANTS = [
         "    let x = unsafe { mid.sub(left) };",
         "    let x = unsafe { mid.sub(left + 1) };",
         None,
+        "Cannot prove pointer_within_limits(ptr_add_(mid, (0 - (left + 1)), T_typeid))",
     ),
     (
         "vf_16_rotate_swap_oob",
@@ -180,6 +195,7 @@ MUTANTS = [
         "                    ptr::swap_nonoverlapping(mid.sub(right), mid, right);",
         "                    ptr::swap_nonoverlapping(mid.sub(right), mid.add(1), right);",
         None,
+        "Cannot prove pointer_within_limits(ptr_add_(mid2, 1, T_typeid))",
     ),
     # Soundness: the slice validity lemmas must not turn a ghost-closed empty `array_share` at address 0 into `false`;
     # they require `std::ptr::ref_valid`, which ghost code cannot produce.
@@ -339,6 +355,9 @@ MUTANTS = [
         "lifetime_dead_token",
     ),
     # --- 5 refinement-checker anti-tampering mutants ---
+    # rc_01: the checker reports the mismatch at the bounds check that precedes the indexed place (the
+    # operands `i` and `0` of the `<` differ), so this mutant does not by itself exercise the comparison of
+    # `PlaceElement::Index` operands.
     (
         "rc_01_revswap_index_tamper",
         "rc",
@@ -346,6 +365,7 @@ MUTANTS = [
         "mem::swap(&mut a[i], &mut b[n - 1 - i]);",
         "mem::swap(&mut a[0], &mut b[n - 1 - i]);",
         None,
+        ("In function slice::<impl [T]>::reverse::revswap, at command", "are not equal"),
     ),
     (
         "rc_02_rotate_left_mid_tamper",
@@ -354,6 +374,7 @@ MUTANTS = [
         "rotate::ptr_rotate(mid, p.add(mid), k);",
         "rotate::ptr_rotate(mid, p, k);",
         0,
+        ("The constants FnDef std::ptr::mut_ptr::<impl *mut T>::add", "are not equal"),
     ),
     (
         "rc_03_copy_from_slice_drop_copy",
@@ -362,6 +383,7 @@ MUTANTS = [
         "        ptr::copy_nonoverlapping(src.as_ptr(), dest.as_mut_ptr(), dest.len());",
         "        let _ = (src.as_ptr(), dest.as_mut_ptr(), dest.len());",
         None,
+        ("Terminator kinds do not match", "fn slice::copy_from_slice_impl("),
     ),
     (
         "rc_04_swap_with_slice_drop_swap",
@@ -370,6 +392,7 @@ MUTANTS = [
         "            ptr::swap_nonoverlapping(self.as_mut_ptr(), other.as_mut_ptr(), self.len());",
         "            let _ = (self.as_mut_ptr(), other.as_mut_ptr(), self.len());",
         None,
+        ("Terminator kinds do not match", "fn slice::<impl [T]>::swap_with_slice("),
     ),
     (
         "rc_05_get_disjoint_mut_bypass_check",
@@ -378,6 +401,7 @@ MUTANTS = [
         "        get_disjoint_check_valid(&indices, self.len())?;",
         "        if false { get_disjoint_check_valid(&indices, self.len())?; }",
         None,
+        ("In function slice::<impl [T]>::get_disjoint_mut, cannot prove that",),
     ),
 ]
 
@@ -394,7 +418,7 @@ def apply_mutation(path, old, new, occ):
     open(path, "w").write(text)
 
 def run_mutant(spec):
-    mid, mode, rel_file, old, new, occ, *expect = spec
+    mid, mode, rel_file, old, new, occ, expect = spec
     work = tempfile.mkdtemp(prefix=f"ch17_neg_{mid}_")
     try:
         shutil.copytree(os.path.join(pos_dir, "original"), os.path.join(work, "original"))
@@ -402,8 +426,8 @@ def run_mutant(spec):
         out_dir = os.path.join(work, "out")
         os.makedirs(out_dir)
 
-        target = os.path.join(work, rel_file)
-        apply_mutation(target, old, new, occ)
+        if old is not None:
+            apply_mutation(os.path.join(work, rel_file), old, new, occ)
 
         rustc_args = (
             f"--edition=2024 --crate-type=lib --crate-name=vrs_slice_mod --out-dir {out_dir} "
@@ -436,6 +460,11 @@ def run_mutant(spec):
         proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
         combined = proc.stdout + "\n" + proc.stderr
 
+        # Baseline (no mutation): the tool must succeed.
+        if old is None:
+            if proc.returncode != 0:
+                return (mid, False, f"BASELINE FAILED (exit {proc.returncode}):\n{combined[-800:]}")
+            return (mid, True, "exit 0")
         # Must fail (non-zero exit), and the output must not have the two rustc error markers.
         if proc.returncode == 0:
             return (mid, False, f"UNEXPECTED PASS (exit 0)! Output tail:\n{combined[-500:]}")
@@ -445,15 +474,28 @@ def run_mutant(spec):
             if "error:" not in combined:
                 return (mid, False, f"NO VERIFAST ERROR MESSAGE:\n{combined[-500:]}")
             err_line = next((l.strip() for l in combined.splitlines() if "error:" in l), "")
-            if expect and expect[0] not in err_line:
-                return (mid, False, f"REJECTED FOR THE WRONG REASON (expected {expect[0]!r}): {err_line}")
+            if expect not in err_line:
+                return (mid, False, f"REJECTED FOR THE WRONG REASON (expected {expect!r}): {err_line}")
             return (mid, True, err_line)
         else:
-            err_line = next((l.strip() for l in combined.splitlines() if l.strip()), f"exit {proc.returncode}")
-            last_lines = [l.strip() for l in combined.splitlines() if l.strip()][-3:]
-            return (mid, True, " | ".join(last_lines))
+            missing = [e for e in expect if e not in combined]
+            if missing:
+                return (mid, False, f"REJECTED FOR THE WRONG REASON (expected {missing!r}):\n{combined[:600]}")
+            first_line = next((l.strip() for l in combined.splitlines() if l.strip()), f"exit {proc.returncode}")
+            return (mid, True, first_line[:300])
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+# Baseline: the unmutated proof must pass both tools, so that a broken baseline is not counted as 36 rejections.
+for spec in [
+    ("baseline_vf", "vf", "verified/lib.rs", None, None, None, None),
+    ("baseline_rc", "rc", "verified/lib.rs", None, None, None, None),
+]:
+    mid, ok, detail = run_mutant(spec)
+    print(f"  [{'OK' if ok else 'FAILED'}] {mid}: {detail}")
+    if not ok:
+        print("\nERROR: the unmutated proof does not pass; no mutant was run.", file=sys.stderr)
+        sys.exit(1)
 
 workers = min(4, max(1, os.cpu_count() or 2))
 print(f"Running {len(MUTANTS)} negative mutants with {workers} parallel workers...")
@@ -469,5 +511,5 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (31 VeriFast UB/soundness + 5 refinement-checker anti-tampering).")
+print(f"\nNegative suite PASSED: baseline ok; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (31 VeriFast + 5 refinement-checker).")
 PY

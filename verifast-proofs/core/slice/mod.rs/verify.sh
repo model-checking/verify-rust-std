@@ -21,6 +21,8 @@ done
 #    - The bodyless-lemma pattern matches only a declaration whose header, up to the ';', is on one line.
 #    - It does not look for type_proj_def (verified/lib.rs has two; VeriFast does not check them against rustc).
 #    - It cannot see what the patched verifier assumes by itself (std::ptr::ref_valid at function entry, patch 03).
+#    The same step checks that every const generic parameter declared in these files has type usize: the trusted
+#    lemma array_type_layout<T, N> is justified only for a usize N (TRUSTED-BASE.md, section 3.6).
 python3 - "$SCRIPT_DIR/verified" <<'PY'
 import os, re, sys
 root = sys.argv[1]
@@ -33,7 +35,9 @@ patterns = [
     ("allow_ignore_ref_creation", re.compile(r"allow_ignore_ref_creation")),
     ("bodyless lem", re.compile(r"^\s*(?://@)?\s*(?:lem|lem_auto)\b[^;{]*;\s*$")),
 ]
+const_param = re.compile(r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^,>=;(){}]+?)\s*[,>]")
 hits = 0
+const_params = 0
 for dp, _, fns in os.walk(root):
     for fn in sorted(fns):
         if not fn.endswith(".rs"):
@@ -44,9 +48,18 @@ for dp, _, fns in os.walk(root):
                 if rx.search(line):
                     print(f"FORBIDDEN [{name}] {p}:{i}: {line.rstrip()}", file=sys.stderr)
                     hits += 1
+        for m in const_param.finditer(open(p).read()):
+            const_params += 1
+            if m.group(2) != "usize":
+                print(f"FORBIDDEN [const generic parameter that is not usize] {p}: {m.group(0)}", file=sys.stderr)
+                hits += 1
 if hits != 0:
     sys.exit(1)
+if const_params == 0:
+    print("Static text audit: found no const generic parameter; the pattern no longer matches the sources", file=sys.stderr)
+    sys.exit(1)
 print("Static text audit of verified/**/*.rs (.rs files only; std_extra.rsspec is not scanned): 0 forbidden patterns")
+print(f"Const generic parameters in verified/**/*.rs: {const_params}, all of type usize")
 PY
 
 # 3. Build (or reuse a cached build of) the locally patched VeriFast 26.10 and the standalone core sysroot.

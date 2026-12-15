@@ -6453,7 +6453,7 @@ impl<T> [T] {
                     iter_.end == int_of_const(typeid(N)) &*&
                     std::array_local_shared_guard::<I, N>(k_idx, t, &indices, 1/2, arr0) &*& lifetime_token(k_idx) &*&
                     [_]array_share::<I>(k_idx, t, &indices as *I, int_of_const(typeid(N))) &*&
-                    [_]ref_initialized(&indices) &*&
+                    ref_initialized(&indices) &*&
                     std::slice_disjoint_rem::<I, T>('a, t, slice, drop(iter_.start, elems)) &*&
                     array::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(out_base, iter_.start, ?written) &*&
                     foreach(written, own::<&'a mut <I as std::slice::SliceIndex<[T]>>::Output>(t)) &*&
@@ -7166,7 +7166,7 @@ ens thread_token(t) &*&
             std::Enumerate_count(o_it) == oi &*&
             0 <= oi &*& oi <= int_of_const(typeid(N)) &*&
             std::array_local_shared_guard::<I, N>(k, t, indices, f, arr) &*&
-            lifetime_token(k) &*& [_]frac_borrow(k, ref_initialized_(indices)) &*& borrow_end_token(k, ref_initialized_(indices)) &*& ref_readonly_end_token(indices, orig_indices, f) &*&
+            lifetime_token(k) &*& ref_initialized(indices) &*& [_]frac_borrow(k, ref_initialized_(indices)) &*& borrow_end_token(k, ref_initialized_(indices)) &*& ref_readonly_end_token(indices, orig_indices, f) &*&
             std::list_all_in_bounds::<I>(take(oi, elems), len) == true &*&
             std::list_pairwise_disjoint::<I>(take(oi, elems)) == true;
         @*/
@@ -7188,7 +7188,6 @@ ens thread_token(t) &*&
                     //@ borrow_end(k, ref_initialized_(indices));
                     //@ open ref_initialized_::<[I; N]>(indices)();
                     //@ end_ref_readonly(indices);
-    //@ leak [_]ref_initialized(indices);
                     //@ close slice::GetDisjointMutError_own(t, slice::GetDisjointMutError::IndexOutOfBounds);
                     return Err(GetDisjointMutError::IndexOutOfBounds);
                 }
@@ -7201,7 +7200,7 @@ ens thread_token(t) &*&
                         std::SliceIter_len(i_it) == i &*&
                         0 <= std::SliceIter_idx(i_it) &*& std::SliceIter_idx(i_it) <= i &*&
                         std::array_local_shared_guard::<I, N>(k, t, indices, f, arr) &*&
-                        lifetime_token(k) &*& [_]frac_borrow(k, ref_initialized_(indices)) &*& borrow_end_token(k, ref_initialized_(indices)) &*& ref_readonly_end_token(indices, orig_indices, f) &*&
+                        lifetime_token(k) &*& ref_initialized(indices) &*& [_]frac_borrow(k, ref_initialized_(indices)) &*& borrow_end_token(k, ref_initialized_(indices)) &*& ref_readonly_end_token(indices, orig_indices, f) &*&
                         [_]frac_borrow(k, ref_initialized_(idx)) &*& [_](<I>.share(k, t, idx)) &*& std::shared_ref_value::<I>(k, t, idx) == nth(i, elems) &*&
                         std::list_no_overlap_with::<I>(nth(i, elems), take(std::SliceIter_idx(i_it), elems)) == true;
                     @*/
@@ -7220,7 +7219,6 @@ ens thread_token(t) &*&
                                 //@ borrow_end(k, ref_initialized_(indices));
                                 //@ open ref_initialized_::<[I; N]>(indices)();
                                 //@ end_ref_readonly(indices);
-    //@ leak [_]ref_initialized(indices);
                                 //@ close slice::GetDisjointMutError_own(t, slice::GetDisjointMutError::OverlappingIndices);
                                 return Err(GetDisjointMutError::OverlappingIndices);
                             }
@@ -7241,7 +7239,6 @@ ens thread_token(t) &*&
     //@ borrow_end(k, ref_initialized_(indices));
     //@ open ref_initialized_::<[I; N]>(indices)();
     //@ end_ref_readonly(indices);
-    //@ leak [_]ref_initialized(indices);
     Ok(())
 }
 

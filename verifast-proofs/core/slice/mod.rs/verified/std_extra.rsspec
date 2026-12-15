@@ -328,21 +328,23 @@ lem Option_own_Some<T>(t: thread_id_t, v: T);
 // interior mutability: `end` returns the value `arr` that `begin` took, and `array_local_shared_nth` pins each
 // element's value for all of `k`. The proof uses them at a generic `I: GetDisjointMutIndex`. Only `core::slice` can
 // implement that trait (`pub impl(self) unsafe trait`), for five types, none with interior mutability.
-// `begin` also produces `[_]ref_initialized(l)` for the place `l` itself. `end` does not take it back. Stock VeriFast
-// produces `ref_initialized` only for a pre-created reference (`precreate_ref`, `init_ref_readonly`).
+// `begin` also produces `ref_initialized(l)` for the place `l` itself, so that `&*l` can be reborrowed while the
+// share exists. `end` takes it back, so no `ref_initialized(l)` from these lemmas is left once the array can be
+// written again. Stock VeriFast produces `ref_initialized` only for a pre-created reference (`precreate_ref`,
+// `init_ref_readonly`).
 pred array_local_shared_guard<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N], f: real, arr: [I; N]);
 
 lem begin_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
     req std::ptr::ref_valid::<[I; N]>(l) == true &*& [?q]lifetime_token(k) &*& [?f](*l |-> ?arr) &*& <[I; N]>.own(t, arr);
     ens [q]lifetime_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, f, arr) &*&
         [_]array_share::<I>(k, t, l as *I, int_of_const(typeid(N))) &*&
-        [_]ref_initialized(l) &*&
+        ref_initialized(l) &*&
         (l as *I) != 0 &*& (l as *I) as usize % std::mem::align_of::<I>() == 0 &*&
         int_of_const(typeid(N)) * std::mem::size_of::<I>() <= isize::MAX &*&
         pointer_within_limits((l as *I) + int_of_const(typeid(N))) == true;
 
 lem end_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
-    req [_]lifetime_dead_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, ?f, ?arr);
+    req [_]lifetime_dead_token(k) &*& array_local_shared_guard::<I, N>(k, t, l, ?f, ?arr) &*& ref_initialized(l);
     ens [f](*l |-> arr) &*& <[I; N]>.own(t, arr);
 
 // Track the exact value of an immutable shared reference to an element of a local [I; N] array. The pinned value is
@@ -382,17 +384,17 @@ lem share_pinned_range_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, p: *s
 // on a reference to the result). The guard keeps the fraction `f` of the local's points-to until `k` has ended, so
 // the local cannot be written while the share exists, and the share's pinned value is the local's value. Stated only
 // for these two types, which have no interior mutability; like `begin_local_array_share`. As there, `begin` also
-// produces `[_]ref_initialized(l)` for the place `l` itself, and `end` does not take it back.
+// produces `ref_initialized(l)` for the place `l` itself, and `end` takes it back.
 pred local_shared_guard_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>, f: real, v: std::ops::Range<usize>);
 
 lem begin_local_share_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>);
     req [?q]lifetime_token(k) &*& [?f](*l |-> ?v);
     ens [q]lifetime_token(k) &*& local_shared_guard_Range_usize(k, t, l, f, v) &*&
-        [_](<std::ops::Range<usize>>.share(k, t, l)) &*& [_]ref_initialized(l) &*&
+        [_](<std::ops::Range<usize>>.share(k, t, l)) &*& ref_initialized(l) &*&
         shared_ref_value::<std::ops::Range<usize>>(k, t, l) == v;
 
 lem end_local_share_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>);
-    req [_]lifetime_dead_token(k) &*& local_shared_guard_Range_usize(k, t, l, ?f, ?v);
+    req [_]lifetime_dead_token(k) &*& local_shared_guard_Range_usize(k, t, l, ?f, ?v) &*& ref_initialized(l);
     ens [f](*l |-> v);
 
 pred local_shared_guard_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::RangeInclusive<usize>, f: real, v: std::ops::RangeInclusive<usize>);
@@ -400,11 +402,11 @@ pred local_shared_guard_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *
 lem begin_local_share_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::RangeInclusive<usize>);
     req [?q]lifetime_token(k) &*& [?f](*l |-> ?v);
     ens [q]lifetime_token(k) &*& local_shared_guard_RangeInclusive_usize(k, t, l, f, v) &*&
-        [_](<std::ops::RangeInclusive<usize>>.share(k, t, l)) &*& [_]ref_initialized(l) &*&
+        [_](<std::ops::RangeInclusive<usize>>.share(k, t, l)) &*& ref_initialized(l) &*&
         shared_ref_value::<std::ops::RangeInclusive<usize>>(k, t, l) == v;
 
 lem end_local_share_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::RangeInclusive<usize>);
-    req [_]lifetime_dead_token(k) &*& local_shared_guard_RangeInclusive_usize(k, t, l, ?f, ?v);
+    req [_]lifetime_dead_token(k) &*& local_shared_guard_RangeInclusive_usize(k, t, l, ?f, ?v) &*& ref_initialized(l);
     ens [f](*l |-> v);
 
 // A fraction of the token of `k2`, unless `k2` is `k1` (whose token the caller supplies anyway). Lets
@@ -555,10 +557,10 @@ mod slice {
 }
 
 mod ptr {
-    // core documents that the alignment `a` must be a non-zero power of two. This contract requires only `a > 0`.
+    // core requires the alignment `a` to be a power of two.
     // Both call sites (`align_to`, `align_to_mut`) pass `align_of::<U>()`.
     unsafe fn align_offset<T>(p: *const T, a: usize) -> usize;
-    //@ req a > 0;
+    //@ req is_power_of_2(a) == true;
     //@ ens result == usize::MAX || (p + result) as usize % a == 0;
     //@ on_unwind_ens false;
 

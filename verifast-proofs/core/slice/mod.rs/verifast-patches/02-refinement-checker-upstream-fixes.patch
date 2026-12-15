@@ -11,7 +11,7 @@ index 296680a..a75cbc1 100644
      match List.assoc_opt parent_def_path original_bodies, List.assoc_opt parent_def_path verified_bodies with
      | Some parent_body0, Some parent_body1 ->
 diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
-index 77c3c28..a3a5fb5 100644
+index 77c3c28..a1f7230 100644
 --- a/src/refinement_checker/refinement_checker.ml
 +++ b/src/refinement_checker/refinement_checker.ml
 @@ -105,6 +105,7 @@ type literal_const_expr =
@@ -131,7 +131,15 @@ index 77c3c28..a3a5fb5 100644
          | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
        end
      | ZeroSized ->
-@@ -1750,7 +1759,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
+@@ -1629,6 +1638,7 @@ let string_of_command c =
+   | RawPtr {place} -> Printf.sprintf "RawPtr %s" (string_of_place place)
+   | Cast ty -> Printf.sprintf "Cast %s" (string_of_ty ty)
+   | BinaryOp operator -> Printf.sprintf "BinaryOp %s" (string_of_bin_op operator)
++  | UnaryOp operator -> "UnaryOp"
+   | RuntimeChecks checks -> Printf.sprintf "RuntimeChecks"
+   | Aggregate (aggregate_kind, n) -> Printf.sprintf "Aggregate %s %d" (string_of_aggregate_kind aggregate_kind) n
+   | Discriminant -> "Discriminant"
+@@ -1750,7 +1760,7 @@ let rec process_commands bodies (env: env) opnds (i_bb: basic_block_info) i_s (s
          }
        } ->
        cont (Tuple [])
@@ -140,7 +148,7 @@ index 77c3c28..a3a5fb5 100644
    in
    let rec eval_operands operands fallback cont =
      match operands with
-@@ -1951,9 +1960,11 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
+@@ -1951,9 +1961,11 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
        | Address a1, Address a2 when values_equal env0 env1 a1 a2 -> true
        | _ -> false
        end
@@ -153,7 +161,7 @@ index 77c3c28..a3a5fb5 100644
    match elem0, elem1 with
    | Deref, Deref -> ()
    | Field field0, Field field1 ->
-@@ -1961,7 +1972,13 @@ let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_
+@@ -1961,7 +1973,13 @@ let check_place_element_refines_place_element (elem0: place_elem) (elem1: place_
        let fieldIndex1 = field1.index in
        if fieldIndex0 <> fieldIndex1 then failwith "Field indices do not match"
    | BoxAsNonNull _, BoxAsNonNull _ -> ()
@@ -168,7 +176,7 @@ index 77c3c28..a3a5fb5 100644
    | ConstantIndex, ConstantIndex -> failwith "PlaceElement::ConstantIndex not supported"
    | Subslice, Subslice -> failwith "PlaceElement::Subslice not supported"
    | Downcast variant_idx0, Downcast variant_idx1 ->
-@@ -1990,7 +2007,7 @@ let check_place_refines_place (env0: env) caller0 place0 (env1: env) caller1 pla
+@@ -1990,7 +2008,7 @@ let check_place_refines_place (env0: env) caller0 place0 (env1: env) caller1 pla
    let placeProjection1 = place1.projection in
    if List.length placeProjection0 <> List.length placeProjection1 then
      failwith "The two place expressions have a different number of projection elements";
@@ -177,7 +185,7 @@ index 77c3c28..a3a5fb5 100644
    match placeLocalState0, placeLocalState1 with
      Some (Address a1), Some (Address a2) ->
        if not (values_equal env0 env1 a1 a2) then failwith "The addresses of the two places are not equal";
-@@ -2257,6 +2274,16 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
+@@ -2257,6 +2275,16 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
        let generic_args0 = trait_clause0.args in
        let generic_args1 = trait_clause1.args in
        if List.map (decode_gen_arg genv0) generic_args0 <> List.map (decode_gen_arg genv1) generic_args1 then failwith "The two trait clauses have different generic arguments"
@@ -194,7 +202,7 @@ index 77c3c28..a3a5fb5 100644
    | Projection projection_clause0, Projection projection_clause1 ->
        let proj_term0 = projection_clause0.projection_term in
        let proj_term1 = projection_clause1.projection_term in
-@@ -2318,7 +2345,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2318,7 +2346,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
        | _ -> failwith (Printf.sprintf "The two functions have different kinds of generic parameters: %s and %s" (String.concat ", " (List.map fst generics0)) (String.concat ", " (List.map fst generics1)))
      in
      let {lifetimes=lifetimes0}, {lifetimes=lifetimes1} = iter [] [] [] [] [] [] lft_params0 lft_params1 in
@@ -204,7 +212,7 @@ index 77c3c28..a3a5fb5 100644
    in
    let clauses0 = body0.clauses in
    let clauses1 = body1.clauses in
-@@ -2335,6 +2363,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2335,6 +2364,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
    let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
    if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
    List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
@@ -219,7 +227,7 @@ index 77c3c28..a3a5fb5 100644
    if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
    let inputs0 = body0.inputs in
    let inputs1 = body1.inputs in
-@@ -2655,7 +2691,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+@@ -2655,7 +2692,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
                let v = fresh_symbol () in
                cont env0 (v::opnds0) env1 (v::opnds1)
              end
