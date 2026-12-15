@@ -138,6 +138,7 @@ pub const CACHED_POW10_LAST_E: i16 = 1039;
 pub fn cached_power(alpha: i16, gamma: i16) -> (i16, Fp)
 //@ req thread_token(?t);
 //@ ens thread_token(t) &*& <(i16, Fp)>.own(t, result);
+//@ on_unwind_ens thread_token(t); // its only panic is the bounds check of CACHED_POW10[idx]
 {
     //@ produce_lifetime_token_static();
     let offset = CACHED_POW10_FIRST_E as i32;

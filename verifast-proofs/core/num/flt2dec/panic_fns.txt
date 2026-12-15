@@ -17,3 +17,4 @@ num::imp::flt2dec::strategy::grisu::max_pow10_no_more_than
 num::imp::flt2dec::strategy::grisu::format_shortest_opt::round_and_weed
 num::imp::flt2dec::strategy::grisu::format_exact_opt::possibly_round
 num::imp::flt2dec::estimate_max_buf_len
+num::imp::flt2dec::strategy::grisu::cached_power
