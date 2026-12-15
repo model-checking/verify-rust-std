@@ -123,74 +123,9 @@ pub static CACHED_POW10: [(u64, i16, i16); 81] = [
 // sites. Ghost code closes `grisu_site(s)` just before site class s, and opens it again on the normal path after it.
 pred grisu_site(s: i32) = true;
 
-// The state in which format_shortest_opt and format_exact_opt leave their caller after a panic at site class s (the req
-// below), for the Decoded d and the buffer p of length len: either d's fields are still being read (10), or the caller's
-// token for d is back and the buffer is in one of the states of a digit generator: the range index of
-// `buf[..n].assume_init_ref()` (1), of `&mut buf[..n]` (2), after `round_up` (3), or filled up to some n (11).
-// After such a panic, this gives what the types promise the caller: d's lifetime token and the buffer's elements (contents unknown).
-lem grisu_unwound_end(t: thread_id_t, kd: lifetime_t, qd: real, p: *u8, len: usize)
-    nonghost_callers_only
-    req grisu_site(?s) &*&
-        if s == 10 {
-            opened_Decoded(kd, t, ?d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
-            [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (p as *MaybeUninit<u8>)[..len] |-> ?_
-        } else {
-            [qd]lifetime_token(kd) &*&
-            if s == 1 {
-                prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n) &*& foreach(?vs, own::<u8>(t)) &*&
-                slice_ref_initialized::<MaybeUninit<u8>>(r, len) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, len, ?all)
-            } else if s == 2 {
-                (p as *MaybeUninit<u8>)[..len] |-> ?all &*& len_held::<u8>(t, p, len, ?n, ?vs, all)
-            } else if s == 3 {
-                p[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (p as *MaybeUninit<u8> + n)[..len - n] |-> ?_
-            } else {
-                s == 11 &*& init_prefix::<u8>(t, p, len, ?n)
-            }
-        };
-    ens [qd]lifetime_token(kd) &*& (p as *MaybeUninit<u8>)[..len] |-> ?_;
-{
-    open grisu_site(s);
-    if s == 10 {
-        assert opened_Decoded(kd, t, ?d, qd, _, _, _, _, _);
-        close_Decoded(d);
-    } else if s == 1 {
-        open prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n);
-        leak foreach(_, own::<u8>(t));
-        open std::slice::elems_or_empty::<MaybeUninit<u8>>(r, len, _);
-        if len <= 0 { close [1/2]array::<MaybeUninit<u8>>(r, 0, nil); }
-        ro_finish::<MaybeUninit<u8>>(r);
-    } else if s == 2 {
-        open len_held::<u8>(t, p, len, _, _, _);
-        leak foreach(_, own::<u8>(t));
-    } else if s == 3 {
-        leak foreach(_, own::<u8>(t));
-        array_to_new(p);
-        array_join(p as *MaybeUninit<u8>);
-    } else {
-        open init_prefix::<u8>(t, p, len, _);
-        leak foreach(_, own::<u8>(t));
-        array_to_new(p);
-        array_join(p as *MaybeUninit<u8>);
-    }
-}
-
-// The borrow of l was opened for its whole content, which is back: close it again.
-lem grisu_close_whole(k: lifetime_t, t: thread_id_t, l: *[MaybeUninit<u8>])
-    nonghost_callers_only
-    req close_full_borrow_token_strong_(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), ?q) &*&
-        (slice_full_borrow_content::<MaybeUninit<u8>>(t, l))();
-    ens [q]lifetime_token(k) &*& full_borrow(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l));
-{
-    {
-        pred Ctx() = true;
-        produce_lem_ptr_chunk restore_full_borrow_(Ctx, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), slice_full_borrow_content::<MaybeUninit<u8>>(t, l))() {
-            open Ctx();
-        } {
-            close Ctx();
-            close_full_borrow_strong_();
-        }
-    }
-}
+// The lemmas that turn these site states back into what the types promise a caller (grisu_unwound_end, grisu_close_whole)
+// are used only by the second-run safety proofs, and call lib.rs lemmas, so they would have to live in lib.rs: CH28_pgrisu
+// notes, "Second-run safety proofs".
 
 @*/
 
@@ -214,16 +149,14 @@ pub fn cached_power(alpha: i16, gamma: i16) -> (i16, Fp) {
 #[doc(hidden)]
 pub fn max_pow10_no_more_than(x: u32) -> (u8, u32)
 //@ req thread_token(?t);
-//@ ens thread_token(t);
+//@ ens thread_token(t) &*& <(u8, u32)>.own(t, result);
 //@ on_unwind_ens false; // no panic site: the comparisons do not panic and `debug_assert!` is off
-// The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+// The `ens` gives the result's ownership (closed at each return by max_pow10_own), so the safety proof never names the
+// result and passes both runs.
 /*@
 safety_proof {
     leak u32_own(_t, x);
-    let result = call();
-    close u8_own(_t, result.0);
-    close u32_own(_t, result.1);
-    close_tuple_2_own::<u8, u32>(_t, result);
+    call();
 }
 @*/
 {
@@ -241,20 +174,32 @@ safety_proof {
 
     if x < X4 {
         if x < X2 {
-            if x < X1 { (0, 1) } else { (1, X1) }
+            if x < X1 { /*@ max_pow10_own(t, 0, 1); @*/ (0, 1) } else { /*@ max_pow10_own(t, 1, 10); @*/ (1, X1) }
         } else {
-            if x < X3 { (2, X2) } else { (3, X3) }
+            if x < X3 { /*@ max_pow10_own(t, 2, 100); @*/ (2, X2) } else { /*@ max_pow10_own(t, 3, 1000); @*/ (3, X3) }
         }
     } else {
         if x < X6 {
-            if x < X5 { (4, X4) } else { (5, X5) }
+            if x < X5 { /*@ max_pow10_own(t, 4, 10000); @*/ (4, X4) } else { /*@ max_pow10_own(t, 5, 100000); @*/ (5, X5) }
         } else if x < X8 {
-            if x < X7 { (6, X6) } else { (7, X7) }
+            if x < X7 { /*@ max_pow10_own(t, 6, 1000000); @*/ (6, X6) } else { /*@ max_pow10_own(t, 7, 10000000); @*/ (7, X7) }
         } else {
-            if x < X9 { (8, X8) } else { (9, X9) }
+            if x < X9 { /*@ max_pow10_own(t, 8, 100000000); @*/ (8, X8) } else { /*@ max_pow10_own(t, 9, 1000000000); @*/ (9, X9) }
         }
     }
 }
+
+/*@
+// The ownership of a (u8, u32) result; ghost code cannot read the local consts X1..X9, so the leaves pass their values.
+lem max_pow10_own(t: thread_id_t, k: u8, p: u32)
+    req true;
+    ens <(u8, u32)>.own(t, std_tuple_2_::<u8, u32> { 0: k, 1: p });
+{
+    close u8_own(t, k);
+    close u32_own(t, p);
+    close_tuple_2_own::<u8, u32>(t, std_tuple_2_::<u8, u32> { 0: k, 1: p });
+}
+@*/
 
 /// The shortest mode implementation for Grisu.
 ///
@@ -271,7 +216,7 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& weeded_out(t, buf as *u8, buf
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
     };
 @*/
-// After a panic, the state at the panic site (see grisu_unwound_end, which gives the caller what the types promise).
+// After a panic, the state at the panic site (see the comment at grisu_site).
 // The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
 /*@
 on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
@@ -408,6 +353,7 @@ safety_proof {
     // calculate the largest `10^max_kappa` no more than `plus1` (thus `plus1 < 10^(max_kappa+1)`).
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(plus1int);
+    //@ leak <(u8, u32)>.own(t, _);
 
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
@@ -787,7 +733,7 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& digits_out(t, buf as *u8, buf
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
     };
 @*/
-// After a panic, the state at the panic site (see grisu_unwound_end, which gives the caller what the types promise).
+// After a panic, the state at the panic site (see the comment at grisu_site).
 // The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
 /*@
 on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
@@ -901,6 +847,7 @@ safety_proof {
     // calculate the largest `10^max_kappa` no more than `v` (thus `v < 10^(max_kappa+1)`).
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(vint);
+    //@ leak <(u8, u32)>.own(t, _);
 
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
