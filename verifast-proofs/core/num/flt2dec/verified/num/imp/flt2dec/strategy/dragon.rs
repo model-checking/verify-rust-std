@@ -98,9 +98,18 @@ pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big {
     x.mul_pow2(n)
 }
 
-fn div_2pow10(x: &mut Big, mut n: usize) -> &mut Big {
+fn div_2pow10(x: &mut Big, mut n: usize) -> &mut Big
+//@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, Big64x20_full_borrow_content(t, x)) &*& [?q]lifetime_token(k);
+//@ ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+//@ safety_proof { call(); }
+{
+    //@ produce_lifetime_token_static();
     let largest = POW10.len() - 1;
     while n > largest {
+        /*@
+        req thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
+        ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
+        @*/
         x.div_rem_small(POW10[largest]);
         n -= largest;
     }

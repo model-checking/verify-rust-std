@@ -123,12 +123,31 @@ pub const CACHED_POW10_FIRST_E: i16 = -1087;
 pub const CACHED_POW10_LAST_E: i16 = 1039;
 
 #[doc(hidden)]
-pub fn cached_power(alpha: i16, gamma: i16) -> (i16, Fp) {
+pub fn cached_power(alpha: i16, gamma: i16) -> (i16, Fp)
+//@ req thread_token(?t);
+//@ ens thread_token(t) &*& <(i16, Fp)>.own(t, result);
+{
+    //@ produce_lifetime_token_static();
     let offset = CACHED_POW10_FIRST_E as i32;
     let range = (CACHED_POW10.len() as i32) - 1;
     let domain = (CACHED_POW10_LAST_E - CACHED_POW10_FIRST_E) as i32;
     let idx = ((gamma as i32) - offset) * range / domain;
+    // `idx as usize` is a valid index or the bounds check fails (a panic). For VeriFast to see that the read is in bounds,
+    // the sign of the quotient: 81 elements, so `range` is 80, and the domain is 1039 - (-1087).
+    //@ assert range == 80;
+    //@ assert domain == 2126;
+    //@ assert offset == -1087;
+    /*@
+    if (gamma as i32) - offset >= 0 {
+        div_rem_nonneg(((gamma as i32) - offset) * range, domain);
+    } else {
+        div_rem(((gamma as i32) - offset) * range, domain);
+    }
+    @*/
     let (f, e, k) = CACHED_POW10[idx as usize];
+    //@ close i16_own(t, k);
+    //@ close Fp_own(t, num::imp::diy_float::Fp { f: f, e: e });
+    //@ close_tuple_2_own::<i16, Fp>(t, std_tuple_2_::<i16, Fp> { 0: k, 1: num::imp::diy_float::Fp { f: f, e: e } });
     debug_assert!(alpha <= e && e <= gamma);
     (k, Fp { f, e })
 }

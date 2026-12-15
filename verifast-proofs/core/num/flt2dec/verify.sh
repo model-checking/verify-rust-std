@@ -27,7 +27,7 @@ echo "ok: the nine files of original/num/imp/ are those of library/core/src/num/
 # signature (README.md, "What is assumed").
 TRUST=()
 while IFS= read -r FN; do [ -n "$FN" ] && TRUST+=(-trust_fn "$FN"); done < trusted_fns.txt
-[ "${#TRUST[@]}" = 20 ] || stop "trusted_fns.txt should name 10 functions."
+[ "${#TRUST[@]}" = 16 ] || stop "trusted_fns.txt should name 8 functions."
 
 ARGS="--edition 2024 -C target-feature=-neon -C overflow-checks=off${VFTARGET:+ --target $VFTARGET}"
 
@@ -37,7 +37,7 @@ verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_f
   -wrapping_arithmetic -track_raw_ref_mut -allow_dead_code "${TRUST[@]}" verified/lib.rs > "$OUT" 2>&1 \
   || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof."; }
 grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors."
-grep -q '10 functions NOT VERIFIED (-trust_fn)' "$OUT" || stop "VeriFast did not report the 10 trusted functions."
+grep -qE '(^|[^0-9])8 functions NOT VERIFIED \(-trust_fn\)' "$OUT" || stop "VeriFast did not report the 8 trusted functions."
 
 # -skip_specless_fns skips a function without a contract. So each of the 12 functions of the challenge has to be among
 # the functions that VeriFast says it verifies.
@@ -68,7 +68,7 @@ echo "ok: all 12 functions of the challenge are verified"
 # don't pass this run yet. -wrapping_arithmetic is allowed without -ignore_unwind_paths only because the last
 # `-C overflow-checks` setting in $ARGS is `-C overflow-checks=off`: in such a build + - * << >> and negation wrap and never panic, so the MIR that VeriFast checks has
 # every unwind edge of the build (README.md, assumption 3). VeriFast says so in its success message, which is checked below.
-# The same 10 helpers are trusted. If panic_fns.txt is empty, this run is skipped.
+# The same 8 helpers are trusted. If panic_fns.txt is empty, this run is skipped.
 panic_run() { # FILE LINE NAME
   verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_fns -wrapping_arithmetic -track_raw_ref_mut \
     -allow_dead_code "${TRUST[@]}" -focus "$1:$2" verified/lib.rs > "$TMP/one" 2>&1 \
@@ -76,7 +76,7 @@ panic_run() { # FILE LINE NAME
   grep -q '^0 errors found' "$TMP/one" || stop "VeriFast did not report 0 errors for $3 with the paths after a panic."
   grep -qF 'with the paths after a panic checked: overflow of + - * << >> and negation is allowed, not excluded; ONLY for builds without overflow checks' "$TMP/one" \
     || stop "VeriFast did not report the run with the paths after a panic checked, for builds without overflow checks ($3)."
-  grep -q '10 functions NOT VERIFIED (-trust_fn)' "$TMP/one" || stop "VeriFast did not report the 10 trusted functions ($3)."
+  grep -qE '(^|[^0-9])8 functions NOT VERIFIED \(-trust_fn\)' "$TMP/one" || stop "VeriFast did not report the 8 trusted functions ($3)."
   grep -qF "Verifying function '$3'" "$TMP/one" || stop "Not verified with the paths after a panic: $3"
 }
 P=0

@@ -29,7 +29,51 @@ pub trait FullOps: Sized {
     /// and `0 <= rem < other`, where `W` is the number of bits in `Self`.
     fn full_div_rem(self, other: Self, borrow: Self)
     -> (Self /* quotient */, Self /* remainder */);
+    //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self) &*& <Self>.own(t, other) &*& <Self>.own(t, borrow);
+    //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
 }
+
+/*@
+
+// The value of the Rust cast `x as u8` / `x as u64`, written as VeriFast evaluates it (TruncatingExpr in verifast1.ml).
+// Definitions only, no trusted text.
+fix wrap_u8(x: i32) -> i32 {
+    if 0 <= x && x <= 255 { x }
+    else if 256 <= x && x <= 511 { x - 256 }
+    else if -256 <= x && x <= -1 { x + 256 }
+    else { truncate_unsigned(x, 8) }
+}
+
+fix wrap_u16(x: i32) -> i32 {
+    if 0 <= x && x <= 65535 { x }
+    else if 65536 <= x && x <= 131071 { x - 65536 }
+    else if -65536 <= x && x <= -1 { x + 65536 }
+    else { truncate_unsigned(x, 16) }
+}
+
+fix wrap_u32(x: i32) -> i32 {
+    if 0 <= x && x <= 4294967295 { x }
+    else if 4294967296 <= x && x <= 8589934591 { x - 4294967296 }
+    else if -4294967296 <= x && x <= -1 { x + 4294967296 }
+    else { truncate_unsigned(x, 32) }
+}
+
+fix wrap_u64(x: i32) -> i32 {
+    if 0 <= x && x <= 18446744073709551615 { x }
+    else if 18446744073709551616 <= x && x <= 36893488147419103231 { x - 18446744073709551616 }
+    else if -18446744073709551616 <= x && x <= -1 { x + 18446744073709551616 }
+    else { truncate_unsigned(x, 64) }
+}
+
+// Drops the ownership of a pair of digits (integers own nothing). `witness` only fixes T.
+lem leak_pair_own<T>(t: thread_id_t, witness: T)
+    req <(T, T)>.own(t, ?v);
+    ens true;
+{
+    leak <(T, T)>.own(t, v);
+}
+
+@*/
 
 macro_rules! impl_full_ops {
     ($($ty:ty: add($addfn:path), mul/div($bigty:ident);)*) => (
@@ -42,11 +86,46 @@ macro_rules! impl_full_ops {
                     (hi, lo)
                 }
 
-                fn full_div_rem(self, other: $ty, borrow: $ty) -> ($ty, $ty) {
+                fn full_div_rem(self, other: $ty, borrow: $ty) -> ($ty, $ty)
+                //@ req thread_token(?t);
+                //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
+                {
                     debug_assert!(borrow < other);
                     // This cannot overflow; the output is between `0` and `other * (2^nbits - 1)`.
                     let lhs = ((borrow as $bigty) << <$ty>::BITS) | (self as $bigty);
                     let rhs = other as $bigty;
+                    /*@
+                    if rhs != 0 {
+                        // The value of a Rust `as` cast to u8 / u64, as VeriFast states it (TruncatingExpr in verifast1.ml).
+                        let q = lhs / rhs;
+                        let r = lhs % rhs;
+                        if typeid(Self) == typeid(u8) {
+                            let q1 = num::imp::bignum::wrap_u8(q);
+                            let r1 = num::imp::bignum::wrap_u8(r);
+                            close u8_own(t, q1 as u8);
+                            close u8_own(t, r1 as u8);
+                            close_tuple_2_own::<u8, u8>(t, std_tuple_2_::<u8, u8> { 0: q1 as u8, 1: r1 as u8 });
+                        } else if typeid(Self) == typeid(u16) {
+                            let q1 = num::imp::bignum::wrap_u16(q);
+                            let r1 = num::imp::bignum::wrap_u16(r);
+                            close u16_own(t, q1 as u16);
+                            close u16_own(t, r1 as u16);
+                            close_tuple_2_own::<u16, u16>(t, std_tuple_2_::<u16, u16> { 0: q1 as u16, 1: r1 as u16 });
+                        } else if typeid(Self) == typeid(u32) {
+                            let q1 = num::imp::bignum::wrap_u32(q);
+                            let r1 = num::imp::bignum::wrap_u32(r);
+                            close u32_own(t, q1 as u32);
+                            close u32_own(t, r1 as u32);
+                            close_tuple_2_own::<u32, u32>(t, std_tuple_2_::<u32, u32> { 0: q1 as u32, 1: r1 as u32 });
+                        } else {
+                            let q1 = num::imp::bignum::wrap_u64(q);
+                            let r1 = num::imp::bignum::wrap_u64(r);
+                            close u64_own(t, q1 as u64);
+                            close u64_own(t, r1 as u64);
+                            close_tuple_2_own::<u64, u64>(t, std_tuple_2_::<u64, u64> { 0: q1 as u64, 1: r1 as u64 });
+                        }
+                    }
+                    @*/
                     ((lhs / rhs) as $ty, (lhs % rhs) as $ty)
                 }
             }
@@ -443,18 +522,97 @@ macro_rules! define_bignum {
 
             /// Divides itself by a digit-sized `other` and returns its own
             /// mutable reference *and* the remainder.
-            pub fn div_rem_small(&mut self, other: $ty) -> (&mut $name, $ty) {
+            pub fn div_rem_small(&mut self, other: $ty) -> (&mut $name, $ty)
+            //@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?qk]lifetime_token(k);
+            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result.0)) &*& [qk]lifetime_token(k) &*& result.0 == self;
+            /*@
+            safety_proof {
+                let result = call();
+                close_ref_mut_own(_t, result.0);
+                close u64_own(_t, result.1 as u64);
+                close u8_own(_t, result.1 as u8);
+                close_tuple_2_own(_t, result);
+            }
+            @*/
+            {
                 use crate::num::imp::bignum::FullOps;
 
                 assert!(other > 0);
 
+                //@ open_full_borrow(qk, k, <Self>.full_borrow_content(t, self));
+                //@ open <Self>.full_borrow_content(t, self)();
+                //@ Array_to_array(&(*self).base);
+                //@ assert [1]array(?P, ?N, ?vs0);
+                //@ open array(P, N, vs0);
+                //@ points_to_limits(P);
+                //@ open points_to(P, ?v0);
+                //@ to_u8s_(P);
+                //@ from_u8s_(P);
+                //@ close points_to(P, v0);
+                //@ close array(P, N, vs0);
                 let sz = self.size;
+                /*@
+                if sz == 0 {
+                    close array(P, 0, nil);
+                    close array(P, 0, nil);
+                } else if sz <= N {
+                    close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    array_split(P, sz);
+                    open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    open [1/2]array(P + sz, N - sz, ?rest);
+                    close [1/2]array(P + sz, N - sz, rest);
+                }
+                @*/
+                //@ if sz <= N { close array(P + sz, 0, nil); }
                 let mut borrow = 0;
                 for a in self.base[..sz].iter_mut().rev() {
+                    /*@
+                    req thread_token(t) &*& iter.iter |-> ?it &*& 0 <= std::slice::IterMut_len(it) &*& std::slice::IterMut_len(it) <= sz &*& sz <= N &*&
+                        std::slice::IterMut_ptr(it) == P &*&
+                        if std::slice::IterMut_len(it) == sz && sz != 0 {
+                            [1/2]P[..N] |-> vs0 &*& [1/2]P[..sz] |-> take(sz, vs0) &*& [1/2](P + sz)[..N - sz] |-> drop(sz, vs0) &*& (P + sz)[..0] |-> ?_
+                        } else {
+                            P[..std::slice::IterMut_len(it)] |-> ?_ &*& (P + std::slice::IterMut_len(it))[..sz - std::slice::IterMut_len(it)] |-> ?_ &*&
+                            (P + sz)[..N - sz] |-> ?_
+                        };
+                    ens thread_token(t) &*& iter.iter |-> ?_ &*& P[..0] |-> ?_ &*& P[..sz] |-> ?_ &*& (P + sz)[..N - sz] |-> ?_;
+                    @*/
+                    /*@
+                    if std::slice::IterMut_len(it) == sz {
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_split(P, sz);
+                    }
+                    @*/
+                    //@ let len = std::slice::IterMut_len(it);
+                    //@ array_split(P, len - 1);
+                    //@ open array(P + (len - 1), 1, _);
+                    //@ assert *(P + (len - 1)) |-> ?cur;
+                    // The digits are u64 in Big64x20 (20 of them) and u8 in Big8x3 (3); an integer owns nothing.
+                    /*@
+                    if N == 20 {
+                        close u64_own(t, cur as u64);
+                        close u64_own(t, other as u64);
+                        close u64_own(t, borrow as u64);
+                    } else {
+                        close u8_own(t, cur as u8);
+                        close u8_own(t, other as u8);
+                        close u8_own(t, borrow as u8);
+                    }
+                    @*/
                     let (q, r) = (*a).full_div_rem(other, borrow);
+                    //@ num::imp::bignum::leak_pair_own(t, q);
                     *a = q;
                     borrow = r;
+                    //@ close array(P + (len - 1), 1, _);
+                    //@ array_join(P + (len - 1));
                 }
+                //@ open array(P, 0, _);
+                //@ if sz == 0 { open array(P, 0, _); } else { array_join(P); }
+                //@ array_to_Array(&(*self).base);
+                //@ close <Self>.full_borrow_content(t, self)();
+                //@ close_full_borrow(<Self>.full_borrow_content(t, self));
                 (self, borrow)
             }
         }
