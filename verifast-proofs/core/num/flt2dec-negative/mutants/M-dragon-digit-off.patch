@@ -1,0 +1,15 @@
+Mutant: M-dragon-digit-off
+Breaks: Dragon format_shortest writes each digit one too high: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -689,7 +689,7 @@
+         //@ unlend_Big(k1, &scale8);
+         debug_assert!(d < 10);
+         //@ init_prefix_try_next::<u8>(p, i);
+-        buf[i] = MaybeUninit::new(b'0' + d);
++        buf[i] = MaybeUninit::new(b'1' + d);
+         //@ init_prefix_wrote_byte(p, i);
+         i += 1;
+ 
