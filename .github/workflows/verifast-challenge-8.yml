@@ -11,11 +11,13 @@ on:
     paths:
       - 'library/core/src/slice/sort/shared/smallsort.rs'
       - 'verifast-proofs/core/slice/sort/shared/smallsort.rs/**'
+      - 'verifast-proofs/core/slice/sort/shared/smallsort.rs-negative/**'
       - '.github/workflows/verifast-challenge-8.yml'
   push:
     paths:
       - 'library/core/src/slice/sort/shared/smallsort.rs'
       - 'verifast-proofs/core/slice/sort/shared/smallsort.rs/**'
+      - 'verifast-proofs/core/slice/sort/shared/smallsort.rs-negative/**'
       - '.github/workflows/verifast-challenge-8.yml'
 
 permissions:
@@ -41,4 +43,9 @@ jobs:
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      # The negative tests: every mutant in verifast-proofs/core/slice/sort/shared/smallsort.rs-negative/mutants has to be refused.
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/slice/sort/shared/smallsort.rs-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh

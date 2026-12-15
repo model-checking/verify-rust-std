@@ -1,0 +1,18 @@
+Mutant: U-swap-if-less
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:1260
+Run: panics
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1278,7 +1278,7 @@
+ // If the comparator panics, nothing has moved yet: the lemma swap_panicked gives both elements back, in their own places. VeriFast's
+ // contracts don't rule out a panic in two other calls (see panic_site). The one of ptr::copy doesn't give the memory back then.
+ /*@
+-on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& panic_at(?site) &*&
++on_unwind_ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& panic_at(?site) &*&
+     if site == in_is_less {
+         cmp_lent::<T>(?k, t, v_base + b_pos, v_base + a_pos, vb, va, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+         [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)

@@ -1,0 +1,18 @@
+Mutant: U-small-sort-fallback
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:355
+Run: panics
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -366,7 +366,7 @@
+ @*/
+ // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
+ /*@
+-on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
++on_unwind_ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     v.len() != 0 &*& array::<T>(v as *T, 0, nil) &*& shift_rest::<T>(t, v as *T, v.len(), vs, ?m, ?us, _) &*& tail_at(?in_loop) &*&
+     if in_loop {
+         tail_in_loop::<T>(t, v as *T, m, us, ?s, ?xs, ?x, ?ys, ?z, ?k, ?r, ?f) &*& [1/2]lifetime_token(k) &*& [f]ref_initialized::<T>(r) &*&

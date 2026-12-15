@@ -1,0 +1,18 @@
+Mutant: P-sort8-stable
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:2829
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2840,7 +2840,7 @@
+ @*/
+ /*@
+ // v is unchanged, and the eight elements' ownership ends in dst, which holds a permutation of v.
+-ens thread_token(t) &*& type_interp::<T>() &*&
++ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*&
+     v_base[..8] |-> vs &*& scratch_base[..8] |-> ?ss &*&
+     dst[..8] |-> ?ds &*& perm(ds, vs) == true &*& foreach(ds, own::<T>(t)) &*&
+     *is_less |-> ?f1 &*& <F>.own(t, f1);
