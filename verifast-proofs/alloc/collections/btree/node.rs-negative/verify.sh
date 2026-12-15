@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Negative soundness and anti-tampering regression suite for Challenge 4 (alloc::collections::btree::node).
-# Injects 16 genuine UB/safety bugs (must be rejected by VeriFast, not rustc) and
-# 5 code-tampering bugs (must be rejected by refinement-checker, not rustc).
+# Injects 16 bugs that VeriFast must reject (not rustc): 11 memory-safety bugs (out-of-bounds
+# accesses, wrong deallocation layouts, vf_01 to vf_11) and 5 bugs that break a B-tree invariant
+# stated in a contract without being undefined behavior by themselves (vf_12 to vf_16).
+# Also injects 5 code-tampering bugs that refinement-checker must reject (not rustc).
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -42,7 +44,7 @@ pos_dir, vf_bin = sys.argv[1], sys.argv[2]
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 16 VeriFast UB / safety / invariant mutants ---
+    # --- 16 VeriFast mutants: 11 memory-safety (vf_01 to vf_11), 5 contract/invariant (vf_12 to vf_16) ---
     (
         "vf_01_keys_oob_uninit_slice",
         "vf",
@@ -235,8 +237,9 @@ def run_mutant(spec):
         out_dir = os.path.join(work, "out")
         os.makedirs(out_dir)
 
-        target = os.path.join(work, rel_file)
-        apply_mutation(target, old, new, occ)
+        if old is not None:
+            target = os.path.join(work, rel_file)
+            apply_mutation(target, old, new, occ)
 
         rustc_args = (
             f"--edition=2024 --crate-type=lib --crate-name=vrs_btree_node --out-dir {out_dir} "
@@ -266,6 +269,10 @@ def run_mutant(spec):
         proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
         combined = proc.stdout + "\n" + proc.stderr
 
+        if old is None:
+            # Baseline: the unmutated proof must pass with exactly this command.
+            return (mid, proc.returncode == 0, combined[-600:] if proc.returncode != 0 else "passes unmutated")
+
         # Must fail (non-zero exit), and must NOT be a rustc compilation error!
         if proc.returncode == 0:
             return (mid, False, f"UNEXPECTED PASS (exit 0)! Output tail:\n{combined[-500:]}")
@@ -282,6 +289,15 @@ def run_mutant(spec):
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
+# Baselines: without a mutation, both commands must succeed. A mutant's rejection is then
+# caused by its mutation and not by an unrelated error in the proof or the toolchain.
+for mode in ("vf", "rc"):
+    mid, ok, detail = run_mutant((f"baseline_{mode}", mode, None, None, None, None))
+    print(f"  [{'OK' if ok else 'FAILED'}] {mid}: {detail}", flush=True)
+    if not ok:
+        print("\nERROR: the unmutated proof does not pass; the negative suite cannot be evaluated.", file=sys.stderr)
+        sys.exit(1)
+
 workers = min(4, max(1, os.cpu_count() or 2))
 print(f"Running {len(MUTANTS)} negative mutants with {workers} parallel workers...", flush=True)
 failures = []
@@ -296,5 +312,5 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (16 VeriFast UB + 5 refinement-checker anti-tampering).")
+print(f"\nNegative suite PASSED: all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected as expected (16 VeriFast: 11 memory-safety + 5 invariant; 5 refinement-checker anti-tampering).")
 PY

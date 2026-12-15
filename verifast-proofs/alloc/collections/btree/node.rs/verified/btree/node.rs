@@ -673,8 +673,9 @@ pred InsertRecursingPost<K, V>(t: thread_id_t, alloc_id: std::alloc::alloc_id_t,
     if !split_root_called {
         TreeNode::<K, V>(1, t, alloc_id, ?p, ?h, ?s, ?ctx)
     } else {
-        Subtree::<K, V>(t, alloc_id, ?p1, ?h, std::option::Option::None, 0, ?s1) &*&
-        Subtree::<K, V>(t, alloc_id, ?p2, h, std::option::Option::None, 0, ?s2)
+        // `split_root` received the old root and the new right sibling by value and may have
+        // linked them under a new root, so nothing is known about the tree afterwards.
+        true
     };
 
 pred BalancingState<K, V>(
@@ -2100,21 +2101,22 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
     /// - The node has more than `idx` initialized elements.
     unsafe fn into_key_val_mut_at(mut self, idx: usize) -> (&'a K, &'a mut V)
     /*@
-    req [?fk]((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>)[..11] |-> ?k_mu) &*&
-        (&(*(self.node.as_ptr())).vals as *std::mem::MaybeUninit<V>)[..11] |-> ?v_mu &*&
+    // Only the key and value at `idx` are required: the caller may already have handed out
+    // references to the other elements of this node.
+    req [?fk](*((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + idx) |-> ?k_e) &*&
+        *((&(*(self.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + idx) |-> ?v_e &*&
+        // The node has not been deallocated: its key and value arrays are in bounds.
+        pointer_within_limits(&(*(self.node.as_ptr())).keys) == true &*&
+        pointer_within_limits(&(*(self.node.as_ptr())).vals) == true &*&
         0 <= idx &*& idx < 11 &*&
-        nth(idx, k_mu).inner() == some(?k_val) &*&
-        nth(idx, v_mu).inner() == some(?v_val);
+        k_e.inner() == some(?k_val) &*&
+        v_e.inner() == some(?v_val);
     @*/
     /*@
-    ens [fk]((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>)[..idx] |-> take(idx, k_mu)) &*&
-        [fk](((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + (idx + 1))[..(11 - idx - 1)] |-> drop(idx + 1, k_mu)) &*&
-        [fk / 2](*((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + idx) |-> nth(idx, k_mu)) &*&
+    ens [fk / 2](*((&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + idx) |-> k_e) &*&
         ref_readonly_end_token(?k_ref, (&(*(self.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + idx, fk / 2) &*&
-        [fk / 2](*k_ref |-> nth(idx, k_mu)) &*&
+        [fk / 2](*k_ref |-> k_e) &*&
         ref_initialized(result.0) &*&
-        (&(*(self.node.as_ptr())).vals as *std::mem::MaybeUninit<V>)[..idx] |-> take(idx, v_mu) &*&
-        ((&(*(self.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + (idx + 1))[..(11 - idx - 1)] |-> drop(idx + 1, v_mu) &*&
         *(result.1) |-> v_val &*&
         result.0 == k_ref as *K &*&
         result.1 == ((&(*(self.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + idx) as *V;
@@ -2127,8 +2129,6 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         // in particular, those returned to the caller in earlier iterations.
         let leaf = Self::as_leaf_ptr(&mut self);
         //@ end_ref_readonly(r_ref);
-        //@ array_elem_get::<std::mem::MaybeUninit<K>>((&(*leaf).keys) as *std::mem::MaybeUninit<K>, 11, idx);
-        //@ array_elem_get::<std::mem::MaybeUninit<V>>((&(*leaf).vals) as *std::mem::MaybeUninit<V>, 11, idx);
         // ignore-tidy-undocumented-unsafe
         let keys = unsafe { &raw const (*leaf).keys };
         // ignore-tidy-undocumented-unsafe
@@ -3828,6 +3828,9 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
                     //@ close <btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>>.own(t, sr);
                     //@ std::close_tuple_1_own::<btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>>(t, std_tuple_1_::<btree::node::SplitResult<'a, K, V, btree::node::marker::LeafOrInternal>> { 0: sr });
                     //@ open own_val(t, sr_v);
+                    // Both subtrees are handed over to `split_root` together with `sr`.
+                    //@ leak Subtree::<K, V>(t, alloc_id, left_ptr, cur_h, _, _, _);
+                    //@ leak Subtree::<K, V>(t, alloc_id, _, cur_h, _, _, _);
                     split_root(sr);
                     //@ open_tuple_0_own(t);
                     //@ close InsertRecursingPost::<K, V>(t, alloc_id, true);
@@ -4109,21 +4112,22 @@ impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>
 impl<'a, K, V, NodeType> Handle<NodeRef<marker::ValMut<'a>, K, V, NodeType>, marker::KV> {
     pub(super) fn into_kv_valmut(self) -> (&'a K, &'a mut V)
     /*@
-    req [?fk]((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>)[..11] |-> ?k_mu) &*&
-        (&(*(self.node.node.as_ptr())).vals as *std::mem::MaybeUninit<V>)[..11] |-> ?v_mu &*&
+    // Only the key and value at `self.idx` are required: the caller may already have handed out
+    // references to the other elements of this node.
+    req [?fk](*((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + self.idx) |-> ?k_e) &*&
+        *((&(*(self.node.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + self.idx) |-> ?v_e &*&
+        // The node has not been deallocated: its key and value arrays are in bounds.
+        pointer_within_limits(&(*(self.node.node.as_ptr())).keys) == true &*&
+        pointer_within_limits(&(*(self.node.node.as_ptr())).vals) == true &*&
         0 <= self.idx &*& self.idx < 11 &*&
-        nth(self.idx, k_mu).inner() == some(?k_val) &*&
-        nth(self.idx, v_mu).inner() == some(?v_val);
+        k_e.inner() == some(?k_val) &*&
+        v_e.inner() == some(?v_val);
     @*/
     /*@
-    ens [fk]((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>)[..self.idx] |-> take(self.idx, k_mu)) &*&
-        [fk](((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + (self.idx + 1))[..(11 - self.idx - 1)] |-> drop(self.idx + 1, k_mu)) &*&
-        [fk / 2](*((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + self.idx) |-> nth(self.idx, k_mu)) &*&
+    ens [fk / 2](*((&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + self.idx) |-> k_e) &*&
         ref_readonly_end_token(?k_ref, (&(*(self.node.node.as_ptr())).keys as *std::mem::MaybeUninit<K>) + self.idx, fk / 2) &*&
-        [fk / 2](*k_ref |-> nth(self.idx, k_mu)) &*&
+        [fk / 2](*k_ref |-> k_e) &*&
         ref_initialized(result.0) &*&
-        (&(*(self.node.node.as_ptr())).vals as *std::mem::MaybeUninit<V>)[..self.idx] |-> take(self.idx, v_mu) &*&
-        ((&(*(self.node.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + (self.idx + 1))[..(11 - self.idx - 1)] |-> drop(self.idx + 1, v_mu) &*&
         *(result.1) |-> v_val &*&
         result.0 == k_ref as *K &*&
         result.1 == ((&(*(self.node.node.as_ptr())).vals as *std::mem::MaybeUninit<V>) + self.idx) as *V;
@@ -6601,7 +6605,7 @@ ens array::<std::mem::MaybeUninit<T>>(
     }
     let slice_ptr = slice.as_mut_ptr();
     //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
-    //@ std::type_size_align_multiple::<T>();
+    //@ size_align::<T>();
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, idx);
     // ignore-tidy-undocumented-unsafe
     unsafe {
@@ -6650,7 +6654,7 @@ ens result == val_ret &*&
     }
     let slice_ptr = slice.as_mut_ptr();
     //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
-    //@ std::type_size_align_multiple::<T>();
+    //@ size_align::<T>();
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, idx);
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, idx + 1);
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, len - 1);
@@ -6697,7 +6701,7 @@ ens array::<std::mem::MaybeUninit<T>>((slice as *std::mem::MaybeUninit<T>), slic
     let slice_ptr = slice.as_mut_ptr();
     //@ let len = slice.len();
     //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
-    //@ std::type_size_align_multiple::<T>();
+    //@ size_align::<T>();
     //@ let count = len - distance;
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, 0);
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, distance);
@@ -6762,7 +6766,7 @@ ens array::<std::mem::MaybeUninit<T>>((slice as *std::mem::MaybeUninit<T>), slic
     let slice_ptr = slice.as_mut_ptr();
     //@ let len = slice.len();
     //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
-    //@ std::type_size_align_multiple::<T>();
+    //@ size_align::<T>();
     //@ let count = len - distance;
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, 0);
     //@ ptr_within_limits_array_subrange::<std::mem::MaybeUninit<T>>(slice_ptr, len, distance);

@@ -67,15 +67,18 @@ In addition to all 34 explicit targets, the proof verifies 76 more functions in 
 cd verifast-proofs/alloc/collections/btree/node.rs
 bash verify.sh
 
-# Negative suite (16 VeriFast UB mutants + 5 refinement-checker anti-tampering mutants)
+# Negative suite (16 VeriFast mutants: 11 memory-safety + 5 invariant; 5 refinement-checker anti-tampering mutants)
+# It first runs the unmutated proof with the same two commands and stops if that does not pass.
 cd ../node.rs-negative
 bash verify.sh
 ```
 
-## Zero-Cheat Guarantees
+## Static Checks and Limits
 
 - Zero edits to `library/` or `.github/workflows/`.
 - `original/btree/{node,borrow}.rs` are byte-identical (`diff` exit 0) to `library/alloc/src/collections/btree/{node,borrow}.rs`.
 - Zero `assume(...)`, zero `-allow_assume`, zero `-allow_dead_code`, zero `-allow_ignore_ref_creation`, zero `#[verifast::trusted]`, zero `assume_correct`, zero `__VeriFast_wrapper`, and zero bodyless lemmas in `verified/**/*.rs`.
 - Stock VeriFast `bin/rust/` standard library specs are completely untouched (0 diff lines).
+- These checks cover `verified/**/*.rs`. The assumptions this proof trusts are in `verified/std_extra.rsspec`: 20 lemmas without proof and 24 contracts for standard-library functions ([TRUSTED-BASE.md](TRUSTED-BASE.md) §3), and in the three VeriFast patches (§2).
+- "Verified Body: Yes" in the tables above means: VeriFast proves the body memory-safe under the function's stated precondition, ignoring unwind paths. It does not mean the function is proved to be a safe abstraction for arbitrary callers (TRUSTED-BASE.md §5, caveat 3). VeriFast 26.10 does not check Rust's aliasing rules when a `&mut` reference is created: functions that return references (`into_leaf_mut`, `key_mut`, `kv_mut`, `into_val_mut`, `into_kv_mut`, `into_kv_valmut`) are specified through the returned pointer and the points-to chunk behind it.
 - Full trusted base, every VeriFast / MIR-exporter / `refinement-checker` patch hunk, every `std_extra.rsspec` declaration, and honest caveats are documented 1-to-1 in [TRUSTED-BASE.md](TRUSTED-BASE.md).

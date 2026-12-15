@@ -434,7 +434,7 @@ lem ptr_within_limits_array_subrange<T>(p: *T, n: usize, i: usize)
     if n == 0 {
     } else {
         std::alloc::is_valid_layout_size_of_align_of::<T>();
-        std::type_size_align_multiple::<T>();
+        size_align::<T>();
         if i == n {
             let bs = array_to_u8s_enc::<T>(p, n);
             let sz = std::mem::size_of::<T>();

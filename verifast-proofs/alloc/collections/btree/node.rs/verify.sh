@@ -75,6 +75,8 @@ REQUIRED_FNS=(
   "btree::node::NodeRef::<btree::node::marker::Dying, K, V, Type>::as_leaf_dying"
   "btree::node::NodeRef::<btree::node::marker::Owned, K, V, btree::node::marker::LeafOrInternal>::pop_internal_level"
   "btree::node::NodeRef::<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Leaf>::push"
+  # `NodeRef::push` exists for leaf and for internal nodes; both are required.
+  "btree::node::NodeRef::<btree::node::marker::Mut<'a>, K, V, btree::node::marker::Internal>::push"
   "btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::KV>::left_edge"
   "btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::KV>::right_edge"
   "btree::node::Handle::<btree::node::NodeRef<BorrowType, K, V, NodeType>, btree::node::marker::Edge>::left_kv"
@@ -147,4 +149,4 @@ for MODE in on off; do
   "$VF_BIN/refinement-checker" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
 done
 
-echo "Challenge 4 (alloc::collections::btree::node): ALL 34/34 explicit targets (110/119 original functions + 7 verified helpers) verified and refinement-checked (debug-assertions=on and off)."
+echo "Challenge 4 (alloc::collections::btree::node): ALL 34/34 explicit targets (110/119 original functions + 9 verified-only helpers) verified and refinement-checked (debug-assertions=on and off)."

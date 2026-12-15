@@ -91,11 +91,6 @@ mod mem {
         //@ ens *(self as *T) |-> val &*& result == (self as *T);
         //@ on_unwind_ens false;
         //@ terminates;
-
-        unsafe fn assume_init_drop<'a>(self: &'a mut MaybeUninit<T>);
-        //@ req thread_token(?t) &*& *self |-> ?v &*& v.inner() == some(?val) &*& <T>.own(t, val);
-        //@ ens thread_token(t) &*& *self |-> _;
-        //@ on_unwind_ens thread_token(t) &*& *self |-> _;
     }
 }
 
@@ -155,22 +150,10 @@ mod num {
     }
 }
 
-/*@
-lem type_size_align_multiple<T>();
-    req true;
-    ens std::mem::size_of::<T>() % std::mem::align_of::<T>() == 0;
-@*/
-
 mod ops {
     struct RangeTo<Idx> {
         end: Idx,
     }
-
-    struct RangeFrom<Idx> {
-        start: Idx,
-    }
-
-    struct RangeFull {}
 
     struct RangeInclusive<Idx> {
         start: Idx,
@@ -316,30 +299,6 @@ mod slice {
     lem_auto(slice_index_is_elem::<std::ops::RangeTo<usize>>()) slice_index_is_elem_range_to();
         req true;
         ens slice_index_is_elem::<std::ops::RangeTo<usize>>() == false;
-
-    lem_auto(slice_index_start::<std::ops::RangeFrom<usize>>(idx, len)) slice_index_start_range_from(idx: std::ops::RangeFrom<usize>, len: usize);
-        req true;
-        ens slice_index_start::<std::ops::RangeFrom<usize>>(idx, len) == idx.start;
-
-    lem_auto(slice_index_end::<std::ops::RangeFrom<usize>>(idx, len)) slice_index_end_range_from(idx: std::ops::RangeFrom<usize>, len: usize);
-        req true;
-        ens slice_index_end::<std::ops::RangeFrom<usize>>(idx, len) == len;
-
-    lem_auto(slice_index_is_elem::<std::ops::RangeFrom<usize>>()) slice_index_is_elem_range_from();
-        req true;
-        ens slice_index_is_elem::<std::ops::RangeFrom<usize>>() == false;
-
-    lem_auto(slice_index_start::<std::ops::RangeFull>(idx, len)) slice_index_start_range_full(idx: std::ops::RangeFull, len: usize);
-        req true;
-        ens slice_index_start::<std::ops::RangeFull>(idx, len) == 0;
-
-    lem_auto(slice_index_end::<std::ops::RangeFull>(idx, len)) slice_index_end_range_full(idx: std::ops::RangeFull, len: usize);
-        req true;
-        ens slice_index_end::<std::ops::RangeFull>(idx, len) == len;
-
-    lem_auto(slice_index_is_elem::<std::ops::RangeFull>()) slice_index_is_elem_range_full();
-        req true;
-        ens slice_index_is_elem::<std::ops::RangeFull>() == false;
     @*/
 
     impl<T> [T] {
@@ -444,14 +403,6 @@ mod ptr {
             //@ on_unwind_ens false;
             //@ terminates;
         }
-    }
-
-    impl<T> std::cmp::PartialEq for NonNull<T> {
-        fn eq<'a, 'b>(self: &'a NonNull<T>, other: &'b NonNull<T>) -> bool;
-        //@ req [?f1](*self |-> ?a) &*& [?f2](*other |-> ?b);
-        //@ ens [f1](*self |-> a) &*& [f2](*other |-> b) &*& result == ((a.as_ptr() as usize) == (b.as_ptr() as usize)); // Compares addresses, not provenance.
-        //@ on_unwind_ens false;
-        //@ terminates;
     }
 }
 
