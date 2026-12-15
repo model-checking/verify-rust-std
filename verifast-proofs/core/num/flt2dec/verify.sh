@@ -63,6 +63,37 @@ EOF
 [ "$N" = 12 ] || stop "The list of functions has $N names instead of 12."
 echo "ok: all 12 functions of the challenge are verified"
 
+# Second run: the functions named in panic_fns.txt (one full name per line, as VeriFast prints it after "Verifying function"),
+# also on the paths after a panic: without -ignore_unwind_paths, one function at a time (-focus), because the other functions
+# don't pass this run yet. -wrapping_arithmetic is allowed without -ignore_unwind_paths only because $ARGS ends with
+# `-C overflow-checks=off`: in such a build + - * << >> and negation wrap and never panic, so the MIR that VeriFast checks has
+# every unwind edge of the build (README.md, assumption 3). VeriFast says so in its success message, which is checked below.
+# The same 10 helpers are trusted. If panic_fns.txt is empty, this run is skipped.
+panic_run() { # FILE LINE NAME
+  verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_fns -wrapping_arithmetic -track_raw_ref_mut \
+    -allow_dead_code "${TRUST[@]}" -focus "$1:$2" verified/lib.rs > "$TMP/one" 2>&1 \
+    || { tail -n 20 "$TMP/one"; stop "VeriFast refuses $3 with the paths after a panic."; }
+  grep -q '^0 errors found' "$TMP/one" || stop "VeriFast did not report 0 errors for $3 with the paths after a panic."
+  grep -qF 'with the paths after a panic checked: overflow of + - * << >> and negation is allowed, not excluded; ONLY for builds without overflow checks' "$TMP/one" \
+    || stop "VeriFast did not report the run with the paths after a panic checked, for builds without overflow checks ($3)."
+  grep -q '10 functions NOT VERIFIED (-trust_fn)' "$TMP/one" || stop "VeriFast did not report the 10 trusted functions ($3)."
+  grep -qF "Verifying function '$3'" "$TMP/one" || stop "Not verified with the paths after a panic: $3"
+}
+P=0
+while IFS= read -r FN; do
+  [ -n "$FN" ] || continue
+  if grep -qxF "$FN" trusted_fns.txt; then stop "A function in panic_fns.txt is trusted: $FN"; fi
+  LOC=$(grep -F "Verifying function '$FN'" "$OUT" | head -n 1 | sed -n 's/.*\(verified\/[^(]*\)(\([0-9]*\),.*/\1 \2/p')
+  [ -n "$LOC" ] || stop "Not verified in the first run, so no line for: $FN"
+  panic_run $LOC "$FN"
+  P=$((P + 1))
+done < panic_fns.txt
+if [ "$P" = 0 ]; then
+  echo "skipped: panic_fns.txt is empty, so no function is verified with the paths after a panic"
+else
+  echo "ok: $P functions are verified also on the paths after a panic (panic_fns.txt)"
+fi
+
 # Refinement in two steps, with debug assertions on and off. original-directives/ is original/ with six `/*@~mut@*/`
 # directives (README.md); the first step checks that they change nothing.
 for DEBUG in on off; do
