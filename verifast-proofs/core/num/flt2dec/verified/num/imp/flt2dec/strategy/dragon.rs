@@ -344,6 +344,27 @@ safety_proof {
 pred big_mut_after(t: thread_id_t, x: *Big64x20, k: lifetime_t, unwound: bool) =
     if unwound { [1/2]lifetime_token(k) &*& borrow_end_token(k, Big64x20_full_borrow_content(t, x)) } else { true };
 
+// After a panic in `Ord::cmp` for Big (called by cmp__VeriFast_wrapper), x and y are still lent to the call through the refs px and py
+// (fractions fx/2 and fy/2). What the wrapper holds besides is folded into this predicate before the call (unwound == true); the
+// safety proof gives the loans back and closes the two fractional borrows. After a return, a dummy fraction with unwound == false.
+pred cmp_after(t: thread_id_t, x: *Big64x20, y: *Big64x20, k: lifetime_t, q: real, unwound: bool, px: *Big64x20, py: *Big64x20, fx: real, fy: real) =
+    if unwound {
+        close_frac_borrow_token(fx, Big64x20_full_borrow_content(t, x), q/2, k) &*&
+        close_frac_borrow_token(fy, Big64x20_full_borrow_content(t, y), q/2, k) &*&
+        [fx/2](*x |-> ?vx) &*& [fy/2](*y |-> ?vy) &*&
+        ref_readonly_end_token(px, x, fx/2) &*& [1/2]ref_initialized(px) &*& [fx/2]num::imp::bignum::struct_Big64x20_padding(px) &*&
+        ref_readonly_end_token(py, y, fy/2) &*& [1/2]ref_initialized(py) &*& [fy/2]num::imp::bignum::struct_Big64x20_padding(py)
+    } else { true };
+
+// cmp_mul_small__VeriFast_wrapper makes the lifetime k = lifetime_intersection(k1, kb) within its own kb, lends *y for k to
+// Big::mul_small (site 1) and then calls cmp__VeriFast_wrapper for k (site 2). What it holds besides at either call is folded into
+// this predicate before the call; the safety proof ends k and gets *y back. After a return, a dummy fraction with site == 0.
+pred cms_at(t: thread_id_t, y: *Big64x20, k1: lifetime_t, kb: lifetime_t, q: real, site: i32) =
+    if site == 0 { true } else {
+        [q/2]lifetime_token(kb) &*& lifetime_within(k1, kb, q) &*&
+        borrow_end_token(lifetime_intersection(k1, kb), Big64x20_full_borrow_content(t, y))
+    };
+
 // What Big::mul_pow2 leaves after a panic (its on_unwind_ens for Big64x20, with self = x: the borrow open, the digits whole)
 // closes the borrow again.
 lem big_unwound_whole_close(t: thread_id_t, x: *Big64x20, k: lifetime_t)
@@ -477,8 +498,36 @@ safety_proof {
 fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize) { mul_pow10({ x }, n); }
 fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
-//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);
-//@ safety_proof { call(); }
+//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result) &*& [_]cmp_after(t, x, y, 'b, q, false, _, _, _, _);
+/*@
+on_unwind_ens thread_token(t) &*& cmp_after(t, x, y, 'b, q, true, ?px, ?py, ?fx, ?fy) &*&
+    [1/2]ref_initialized(px) &*& [1/2]ref_initialized(py) &*&
+    [fx/2](*px).size |-> ?ss &*& [fy/2](*py).size |-> ?so &*&
+    num::imp::bignum::base_lent(&(*px).base, ?rs, ?P, ?n, ?vs, fx/2) &*& [1/2]ref_initialized(rs) &*& [fx/8]P[..length(vs)] |-> vs &*&
+    (if n <= length(vs) { std::slice::elems_alive(P, n, std::slice::ReadAccess(fx/8, take(n, vs))) } else { true }) &*&
+    num::imp::bignum::base_lent(&(*py).base, ?ro, ?Q, n, ?ws, fy/2) &*& [1/2]ref_initialized(ro) &*& [fy/8]Q[..length(ws)] |-> ws &*&
+    (if n <= length(ws) { std::slice::elems_alive(Q, n, std::slice::ReadAccess(fy/8, take(n, ws))) } else { true });
+@*/
+/*@
+safety_proof {
+    call();
+    open [?f]cmp_after(_t, x, y, ?k, ?q, ?unwound, ?px, ?py, ?fx, ?fy);
+    if unwound {
+        num::imp::bignum::base_unlend_any(&(*px).base);
+        num::imp::bignum::base_unlend_any(&(*py).base);
+        close [fx/2]Big64x20_full_borrow_content(_t, px)();
+        Big64x20_fbc_open(_t, px);
+        close [fy/2]Big64x20_full_borrow_content(_t, py)();
+        Big64x20_fbc_open(_t, py);
+        end_ref_readonly(px);
+        end_ref_readonly(py);
+        Big64x20_fbc_close(_t, x);
+        Big64x20_fbc_close(_t, y);
+        close_frac_borrow(fx, Big64x20_full_borrow_content(_t, x));
+        close_frac_borrow(fy, Big64x20_full_borrow_content(_t, y));
+    }
+}
+@*/
 {
     // `x.cmp(y)` reborrows x and y. A reference is made for each, from a fraction of the memory that the share lends; `cmp` lends
     // a part of the digits to its iterators and gives it back (base_unlend).
@@ -496,7 +545,9 @@ fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
     //@ open [fx/2]Big64x20_full_borrow_content(t, px)();
     //@ Big64x20_fbc_close(t, py);
     //@ open [fy/2]Big64x20_full_borrow_content(t, py)();
+    //@ close cmp_after(t, x, y, 'b, q, true, px, py, fx, fy);
     let r = x.cmp(y);
+    //@ open cmp_after(t, x, y, 'b, q, true, px, py, fx, fy);
     //@ num::imp::bignum::base_unlend(&(*px).base);
     //@ num::imp::bignum::base_unlend(&(*py).base);
     //@ close [fx/2]Big64x20_full_borrow_content(t, px)();
@@ -510,6 +561,8 @@ fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
     //@ close_frac_borrow(fx, Big64x20_full_borrow_content(t, x));
     //@ close_frac_borrow(fy, Big64x20_full_borrow_content(t, y));
     //@ close std::cmp::Ordering_own(t, r);
+    //@ close cmp_after(t, x, y, 'b, q, false, px, py, fx, fy);
+    //@ leak cmp_after(t, x, y, 'b, q, false, px, py, fx, fy);
     r
 }
 fn ge__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> bool { *x >= *y }
@@ -517,8 +570,66 @@ fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool { x.is_zero() }
 fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big) { { x }.sub(y); }
 fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ordering
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& *y |-> ?v0 &*& Big64x20_own(t, v0);
-//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& *y |-> ?v1 &*& Big64x20_own(t, v1) &*& <Ordering>.own(t, result);
-//@ safety_proof { call(); }
+//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& *y |-> ?v1 &*& Big64x20_own(t, v1) &*& <Ordering>.own(t, result) &*& [_]cms_at(t, y, _, 'b, q, 0);
+/*@
+on_unwind_ens thread_token(t) &*& cms_at(t, y, ?k1, 'b, q, ?site) &*&
+    if site == 1 {
+        // Big::mul_small(y) panicked (bignum.rs): the borrow of *y is open.
+        [?q1]lifetime_token(lifetime_intersection(k1, 'b)) &*&
+        close_full_borrow_token(Big64x20_full_borrow_content(t, y), ?q2, lifetime_intersection(k1, 'b)) &*& q1 + q2 == q/2 &*&
+        (*y).size |-> ?s &*& num::imp::bignum::struct_Big64x20_padding(y) &*&
+        if s == 0 {
+            (&(*y).base as *u64)[..20] |-> ?_ &*& (&(*y).base as *u64)[..0] |-> ?_ &*& (&(*y).base as *u64)[..0] |-> ?_
+        } else if s <= 20 {
+            [1/2](&(*y).base as *u64)[..20] |-> ?vs &*& [1/2](&(*y).base as *u64)[..s] |-> take(s, vs) &*&
+            [1/2]((&(*y).base as *u64) + s)[..20 - s] |-> drop(s, vs)
+        } else {
+            (&(*y).base as *u64)[..20] |-> ?_
+        }
+    } else {
+        // cmp__VeriFast_wrapper panicked: its on_unwind_ens, for the lifetime lifetime_intersection(k1, 'b), plus the part of
+        // that lifetime's token the call did not take.
+        site == 2 &*&
+        cmp_after(t, ?x1, ?m1, ?kc, ?qc, true, ?px, ?py, ?fx, ?fy) &*& kc == lifetime_intersection(k1, 'b) &*& [q/2 - qc]lifetime_token(kc) &*&
+        [1/2]ref_initialized(px) &*& [1/2]ref_initialized(py) &*&
+        [fx/2](*px).size |-> ?ss &*& [fy/2](*py).size |-> ?so &*&
+        num::imp::bignum::base_lent(&(*px).base, ?rs, ?P, ?nd, ?vs2, fx/2) &*& [1/2]ref_initialized(rs) &*& [fx/8]P[..length(vs2)] |-> vs2 &*&
+        (if nd <= length(vs2) { std::slice::elems_alive(P, nd, std::slice::ReadAccess(fx/8, take(nd, vs2))) } else { true }) &*&
+        num::imp::bignum::base_lent(&(*py).base, ?ro, ?Q, nd, ?ws, fy/2) &*& [1/2]ref_initialized(ro) &*& [fy/8]Q[..length(ws)] |-> ws &*&
+        (if nd <= length(ws) { std::slice::elems_alive(Q, nd, std::slice::ReadAccess(fy/8, take(nd, ws))) } else { true })
+    };
+@*/
+/*@
+safety_proof {
+    call();
+    open [?f]cms_at(_t, y, ?k1, ?kb, ?q, ?site);
+    if site != 0 {
+        let k = lifetime_intersection(k1, kb);
+        if site == 1 {
+            big_unwound_split_close(_t, y, k);
+            leak full_borrow(k, _);
+        } else {
+            open cmp_after(_t, ?x1, ?m1, ?kc, ?qc, true, ?px, ?py, ?fx, ?fy);
+            num::imp::bignum::base_unlend_any(&(*px).base);
+            num::imp::bignum::base_unlend_any(&(*py).base);
+            close [fx/2]Big64x20_full_borrow_content(_t, px)();
+            Big64x20_fbc_open(_t, px);
+            close [fy/2]Big64x20_full_borrow_content(_t, py)();
+            Big64x20_fbc_open(_t, py);
+            end_ref_readonly(px);
+            end_ref_readonly(py);
+            Big64x20_fbc_close(_t, x1);
+            Big64x20_fbc_close(_t, m1);
+            close_frac_borrow(fx, Big64x20_full_borrow_content(_t, x1));
+            close_frac_borrow(fy, Big64x20_full_borrow_content(_t, m1));
+        }
+        end_lifetime_within(k1, kb);
+        borrow_end(k, Big64x20_full_borrow_content(_t, y));
+        Big64x20_fbc_open(_t, y);
+        big_mut(_t, y);
+    }
+}
+@*/
 {
     //@ let k1 = begin_lifetime_within('b);
     //@ let k = lifetime_intersection(k1, 'b);
@@ -529,26 +640,32 @@ fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ord
     //@ big_mut_done(y);
     //@ Big64x20_fbc_close(t, y);
     //@ borrow(k, Big64x20_full_borrow_content(t, y));
+    //@ close cms_at(t, y, k1, 'b, q, 1);
     let m;
     {
         //@ let_lft 'c = k;
         m = { y }.mul_small/*@::<'c>@*/(n);
     }
+    //@ open cms_at(t, y, k1, 'b, q, 1);
     //@ produce_type_interp::<Big64x20>();
     //@ share_full_borrow::<Big64x20>(k, t, m);
     //@ leak type_interp::<Big64x20>();
     //@ relend_Big(k, t, m);
     let m1 = &*m;
     //@ relent_Big(k, m1);
+    //@ close cms_at(t, y, k1, 'b, q, 2);
     let r;
     {
         //@ let_lft 'c = k;
         r = cmp__VeriFast_wrapper/*@::<'c>@*/(x1, m1);
     }
+    //@ open cms_at(t, y, k1, 'b, q, 2);
     //@ end_lifetime_within(k1, 'b);
     //@ borrow_end(k, Big64x20_full_borrow_content(t, y));
     //@ Big64x20_fbc_open(t, y);
     //@ big_mut(t, y);
+    //@ close cms_at(t, y, k1, 'b, q, 0);
+    //@ leak cms_at(t, y, k1, 'b, q, 0);
     r
 }
 fn order_eq__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
