@@ -14,3 +14,4 @@ num::imp::flt2dec::strategy::dragon::mul_pow2__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::mul_small__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::cmp_mul_small__VeriFast_wrapper
+num::imp::flt2dec::determine_sign
