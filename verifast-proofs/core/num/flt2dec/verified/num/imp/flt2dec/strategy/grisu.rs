@@ -128,11 +128,11 @@ pred grisu_site(s: i32) = true;
 // token for d is back and the buffer is in one of the states of a digit generator: the range index of
 // `buf[..n].assume_init_ref()` (1), of `&mut buf[..n]` (2), after `round_up` (3), or filled up to some n (11).
 // After such a panic, this gives what the types promise the caller: d's lifetime token and the buffer's elements (contents unknown).
-lem grisu_unwound_end(t: thread_id_t, kd: lifetime_t, d: *Decoded, qd: real, p: *u8, len: usize)
+lem grisu_unwound_end(t: thread_id_t, kd: lifetime_t, qd: real, p: *u8, len: usize)
     nonghost_callers_only
     req grisu_site(?s) &*&
         if s == 10 {
-            opened_Decoded(kd, t, d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+            opened_Decoded(kd, t, ?d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
             [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (p as *MaybeUninit<u8>)[..len] |-> ?_
         } else {
             [qd]lifetime_token(kd) &*&
@@ -151,6 +151,7 @@ lem grisu_unwound_end(t: thread_id_t, kd: lifetime_t, d: *Decoded, qd: real, p: 
 {
     open grisu_site(s);
     if s == 10 {
+        assert opened_Decoded(kd, t, ?d, qd, _, _, _, _, _);
         close_Decoded(d);
     } else if s == 1 {
         open prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n);
@@ -317,7 +318,7 @@ safety_proof {
             }
         }
         unwinding => {
-            grisu_unwound_end(_t, kd, d, qd, buf as *u8, buf.len());
+            grisu_unwound_end(_t, kd, qd, buf as *u8, buf.len());
             close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
             slice_back::<u8>(_t, buf as *MaybeUninit<u8>, buf);
             grisu_close_whole('a, _t, buf);
@@ -706,15 +707,56 @@ pub fn format_shortest<'a>(
 ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
 //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
+// After a panic in the fallback (site class 13): the tokens. After a panic in format_shortest_opt: buf's borrow is open,
+// the laundered slice x (its own panic state, see there) has not ended; the safety proof ends both.
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 13 {
+        [qa]lifetime_token('a) &*& [qd]lifetime_token(kd)
+    } else {
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+        slice_mut_ends::<MaybeUninit<u8>>(?x, buf as *MaybeUninit<u8>, buf.len()) &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(x, buf.len()) == true &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true &*&
+        if s == 10 {
+            opened_Decoded(kd, t, ?dr, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*dr).mant |-> ?_ &*& [f2](*dr).minus |-> ?_ &*&
+            [f3](*dr).plus |-> ?_ &*& [f4](*dr).exp |-> ?_ &*& [f5](*dr).inclusive |-> ?_ &*& x[..buf.len()] |-> ?_
+        } else {
+            [qd]lifetime_token(kd) &*&
+            if s == 2 {
+                x[..buf.len()] |-> ?all &*& len_held::<u8>(t, x as *u8, buf.len(), ?n, ?vs, all)
+            } else {
+                s == 11 &*& init_prefix::<u8>(t, x as *u8, buf.len(), ?n)
+            }
+        }
+    };
+@*/
 /*@
 safety_proof {
-    let result = call();
-    assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
-    close [f]slice_share::<u8>()('a, _t, result.0);
-    leak [f]slice_share::<u8>()('a, _t, result.0);
-    share_ref_own::<'a, [u8]>(_t, result.0);
-    close i16_own(_t, result.1);
-    close_tuple_2_own::<&'a [u8], i16>(_t, result);
+    assert [_](<Decoded>.share)(?kd, _t, d) &*& [?qd]lifetime_token(kd);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
+            close [f]slice_share::<u8>()('a, _t, result.0);
+            leak [f]slice_share::<u8>()('a, _t, result.0);
+            share_ref_own::<'a, [u8]>(_t, result.0);
+            close i16_own(_t, result.1);
+            close_tuple_2_own::<&'a [u8], i16>(_t, result);
+        }
+        unwinding => {
+            open grisu_site(?s);
+            if s != 13 {
+                close grisu_site(s);
+                assert slice_mut_ends::<MaybeUninit<u8>>(?x, buf as *MaybeUninit<u8>, buf.len());
+                grisu_unwound_end(_t, kd, qd, x as *u8, buf.len());
+                close slice_moved::<u8>(x, buf, true);
+                slice_back::<u8>(_t, x, buf);
+                grisu_close_whole('a, _t, buf);
+                leak full_borrow('a, _);
+            }
+        }
+    }
 }
 @*/
 {
@@ -754,7 +796,8 @@ safety_proof {
             let d2 = unsafe { &*(d as *const Decoded) };
             //@ close [fd2]ref_initialized_::<Decoded>(dr2)();
             //@ close_frac_borrow(fd2, ref_initialized_(dr2));
-            fallback(d2, buf)
+            //@ close grisu_site(13);
+            fallback(d2, buf) /*@ { open grisu_site(13); } @*/
         }
     }
 }
