@@ -63,3 +63,64 @@ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
         vec
     }
 }
+
+#[cfg(kani)]
+mod verify {
+    use core::kani;
+    use core::mem::SizedTypeProperties;
+    use core::num::NonZero;
+
+    use super::*;
+    use crate::alloc::Global;
+    use crate::vec::into_iter::verify::{
+        AlignedZst, Elem, LargeElem, Marker, NonPow2, PaddedNiche, Window, marked,
+    };
+
+    // Verifies the direct-reuse (`!has_advanced`) path of `SpecFromIter<T, IntoIter<T>>`.
+    // The `has_advanced` `ptr::copy` (`memmove`) and `spec_extend` fallback paths are
+    // verified polymorphically and unboundedly in `verifast-proofs/alloc/vec/into_iter.rs/`.
+    fn collect_unadvanced<T: Elem>() {
+        let mut window = Window::arbitrary::<T>();
+        if !T::IS_ZST {
+            window.front = 0;
+        }
+        let len = window.len();
+        if window.small_witness::<T>() {
+            kani::cover(len != 0, "collects a nonempty unadvanced iterator");
+            kani::cover(len == 0, "collects an empty unadvanced iterator");
+        }
+        let marker = Marker::arbitrary::<T>(len);
+        let input = marked::<T, _>(window, marker, Global);
+        assert!(input.buf == input.ptr);
+        let base = input.buf;
+        let vec: Vec<T> = input.collect();
+        assert!(vec.len() == len && vec.capacity() == window.cap);
+        assert!(vec.as_ptr() == base.as_ptr());
+
+        if len != 0 {
+            // SAFETY: The checked output length includes the initialized marker slot.
+            let element = unsafe { &*vec.as_ptr().add(marker.index) };
+            assert!(element.marker() == marker.value);
+        }
+        drop(vec);
+    }
+
+    macro_rules! cases {
+        ($($name:ident: $ty:ty),+ $(,)?) => {$(
+            #[kani::proof]
+            fn $name() {
+                collect_unadvanced::<$ty>();
+            }
+        )+};
+    }
+
+    cases! {
+        check_from_iter_u8: u8,
+        check_from_iter_nonpow2: NonPow2,
+        check_from_iter_nonzero: NonZero<u8>,
+        check_from_iter_padded: PaddedNiche,
+        check_from_iter_large: LargeElem,
+        check_from_iter_unit: (),
+        check_from_iter_aligned_zst: AlignedZst,
+    }
+}
