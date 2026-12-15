@@ -729,6 +729,7 @@ macro_rules! uint_impl {
         #[must_use = "this returns the result of the operation, without modifying the original"]
         #[inline(always)]
         #[track_caller]
+        #[requires(n < <$ActualT>::BITS)]
         pub const unsafe fn unchecked_funnel_shl(self, right: Self, n: u32) -> Self {
             assert_unsafe_precondition!(
                 check_language_ub,
@@ -756,6 +757,7 @@ macro_rules! uint_impl {
         #[must_use = "this returns the result of the operation, without modifying the original"]
         #[inline(always)]
         #[track_caller]
+        #[requires(n < <$ActualT>::BITS)]
         pub const unsafe fn unchecked_funnel_shr(self, right: Self, n: u32) -> Self {
             assert_unsafe_precondition!(
                 check_language_ub,
