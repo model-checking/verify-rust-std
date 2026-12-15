@@ -47,7 +47,8 @@ function that uses them, is one of the trusted helpers.
    `mul_pow2`, `mul_small`, `cmp` and `cmp_mul_small`. So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
    (they use the contracts of assumption 2). model-checking/verify-rust-std#601 checked `Ord::cmp` earlier, with Kani (bounded).
    Dragon's `div_2pow10` and Grisu's `cached_power` are verified too: they read the `static` tables `POW10` and `CACHED_POW10`, which this
-   VeriFast can read (see "The changed VeriFast").
+   VeriFast can read (see "The changed VeriFast"). model-checking/verify-rust-std#850 verified `div_2pow10` earlier, with VeriFast (its own
+   change for reading `POW10`); #601 checked `div_2pow10` and #819 `cached_power` earlier, with Kani (bounded).
 2. **Contracts of library functions,** in VeriFast's `bin/rust/std/lib.rsspec`, which VeriFast takes as true: `MaybeUninit::new`,
    `assume_init`, `[MaybeUninit<T>]::assume_init_mut`, `IndexMut` for `..end` and `start..end` on slices and for `..end` on `[u64; 20]` and `[u8; 3]`,
    `Index` for `..end` on `[u64; 20]` and `[u8; 3]` (as `IndexMut`: it panics unless `end` is within the array, and otherwise gives the first
@@ -192,8 +193,9 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   new trusted contracts in `lib.rsspec` give a read-only permission to that value; only the translator calls them. Writing such a `static` is
   undefined behavior, so its memory holds that value for the whole run. The refinement checker now also compares the type of a pointer to a
   `static`. Two rounds of attacks found holes (reading a `static` at another type; link attributes); both are closed, and every attack
-  program is now refused, except three whose claims are true. No new round of attacks was run on the final version.
-  `div_2pow10` and `cached_power` need it.
+  program is now refused, except three whose claims are true. A third round, on the final version, found none. A linker script outside the
+  source could still swap a `static`; that is assumed not to happen. `div_2pow10` and `cached_power` need it. The same commit lets VeriFast
+  use `&`, `|` and `^` on two `bool`s; verifast/verifast#1110 makes that change too, written independently and published first.
 - **One safety proof for both runs (T3).** With `-ignore_unwind_paths`, a call cannot unwind, so in a `safety_proof` VeriFast accepts exactly
   `let o = call(); match o { returning(x) => { .. } unwinding => { .. } } ..` and checks it as if `x` were the call's result; the
   `unwinding` arm is checked in the second run. Anything else is checked as before.
