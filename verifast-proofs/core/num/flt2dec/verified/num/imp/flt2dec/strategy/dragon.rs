@@ -598,6 +598,8 @@ fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big) { { x }.sub(y); }
 fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ordering
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& *y |-> ?v0 &*& Big64x20_own(t, v0);
 //@ ens thread_token(t) &*& [q]lifetime_token('b) &*& *y |-> ?v1 &*& Big64x20_own(t, v1) &*& <Ordering>.own(t, result);
+// After a panic: as after a return, without the result. The two `on_unwind` blocks (T5) end the loan of *y.
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('b) &*& *y |-> ?v1 &*& Big64x20_own(t, v1);
 //@ safety_proof { call(); }
 {
     //@ let k1 = begin_lifetime_within('b);
@@ -612,6 +614,7 @@ fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ord
     let m;
     {
         //@ let_lft 'c = k;
+        //@ on_unwind { big_unwound_split_close(t, y, k); leak full_borrow(k, _); end_lifetime_within(k1, 'b); borrow_end(k, Big64x20_full_borrow_content(t, y)); Big64x20_fbc_open(t, y); big_mut(t, y); }
         m = { y }.mul_small/*@::<'c>@*/(n);
     }
     //@ produce_type_interp::<Big64x20>();
@@ -623,6 +626,7 @@ fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ord
     let r;
     {
         //@ let_lft 'c = k;
+        //@ on_unwind { end_lifetime_within(k1, 'b); borrow_end(k, Big64x20_full_borrow_content(t, y)); Big64x20_fbc_open(t, y); big_mut(t, y); }
         r = cmp__VeriFast_wrapper/*@::<'c>@*/(x1, m1);
     }
     //@ end_lifetime_within(k1, 'b);
