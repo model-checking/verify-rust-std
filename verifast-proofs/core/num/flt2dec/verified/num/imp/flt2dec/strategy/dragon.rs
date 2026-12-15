@@ -108,6 +108,23 @@ fn div_2pow10(x: &mut Big, mut n: usize) -> &mut Big {
     x
 }
 
+/*@
+
+// Where div_rem_upto_16 is: returned (site 0, r is the result), or after a panic in a `>=` (site 1) or in a `sub` (site 2), both
+// trusted calls that can panic. VeriFast runs no ghost code after a panic, so what is still lent at a call is folded into this
+// predicate before it: at a `>=`, x is lent for the lifetime kg ∩ k, inside k, through the reference rx (whose half of
+// ref_initialized stays outside: the creation of `&*x` needs it). The safety proof ends the loan. The result is carried here because
+// the safety proof can't name it in both runs (`call()` gives an outcome when the paths after a panic are checked, and a `match` on
+// it is refused when they are not).
+pred upto16_at<R>(t: thread_id_t, x: *Big64x20, k: lifetime_t, q: real, site: i32, kg: lifetime_t, rx: *Big64x20, r: R) =
+    if site == 1 {
+        [q/2]lifetime_token(k) &*& lifetime_within(kg, k, q) &*& lent_Big(lifetime_intersection(kg, k), t, x, rx)
+    } else {
+        true
+    };
+
+@*/
+
 // only usable when `x < 16 * scale`; `scaleN` should be `scale.mul_small(N)`
 fn div_rem_upto_16<'a>(
     x: &'a mut Big,
@@ -120,7 +137,15 @@ fn div_rem_upto_16<'a>(
 req thread_token(?t) &*& t == currentThread &*& *x |-> ?_ &*& common_lifetime(?k, ?q) &*&
     [_]Big64x20_share(k, t, scale) &*& [_]Big64x20_share(k, t, scale2) &*& [_]Big64x20_share(k, t, scale4) &*& [_]Big64x20_share(k, t, scale8);
 @*/
-//@ ens thread_token(t) &*& *x |-> ?_ &*& common_lifetime(k, q) &*& result.1 == x;
+//@ ens thread_token(t) &*& *x |-> ?_ &*& common_lifetime(k, q) &*& result.1 == x &*& [_]upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 0, _, _, result);
+/*@
+on_unwind_ens thread_token(t) &*& upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, ?site, ?kg, ?rx, _) &*&
+    if site == 1 {
+        [q/2]lifetime_token(lifetime_intersection(kg, k)) &*& [1/2]ref_initialized(rx)
+    } else {
+        site == 2 &*& [q]lifetime_token(k) &*& *x |-> ?v &*& Big64x20_own(t, v)
+    };
+@*/
 /*@
 safety_proof {
     assert [_]Big64x20_share(?k1, _t, scale) &*& [_]Big64x20_share(?k2, _t, scale2) &*& [_]Big64x20_share(?k4, _t, scale4) &*& [_]Big64x20_share(?k8, _t, scale8);
@@ -148,16 +173,28 @@ safety_proof {
     Big64x20_share_mono(k8, k, _t, scale8);
     assert [?q]lifetime_token(k);
     close common_lifetime(k, q);
-    let result = call();
-    open common_lifetime(k, q);
+    call();
+    open [?f]upto16_at::<(u8, &'a mut Big64x20)>(_t, x, k, q, ?site, ?kg, ?rx, ?r);
+    if site == 1 {
+        end_lifetime_within(kg, k);
+        unlend_Big(lifetime_intersection(kg, k), x);
+    } else if site == 2 {
+        leak Big64x20_own(_t, _);
+    } else {
+        open common_lifetime(k, q);
+    }
     unintersect_lifetimes(k12, k48);
     unintersect_lifetimes(k4, k8);
     unintersect_lifetimes(k1, k2);
     Big64x20_fbc_close(_t, x);
     close_full_borrow(Big64x20_full_borrow_content(_t, x));
-    close u8_own(_t, result.0);
-    close_ref_mut_own::<'a, Big64x20>(_t, result.1);
-    close_tuple_2_own::<u8, &'a mut Big64x20>(_t, result);
+    if site == 0 {
+        close u8_own(_t, r.0);
+        close_ref_mut_own::<'a, Big64x20>(_t, r.1);
+        close_tuple_2_own::<u8, &'a mut Big64x20>(_t, r);
+    } else {
+        leak full_borrow(_, _);
+    }
 }
 @*/
 {
@@ -170,10 +207,13 @@ safety_proof {
     //@ let kg8 = begin_lifetime_within(k);
     //@ lend_Big(lifetime_intersection(kg8, k), t, x);
     //@ shorten_Big(k, lifetime_intersection(kg8, k), t, s8);
+    //@ assert lent_Big(_, _, x, ?rx8);
+    //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg8, rx8, default_value);
     {
         //@ let_lft 'b = lifetime_intersection(kg8, k);
         ge8 = ge__VeriFast_wrapper/*@::<'b>@*/(&*x, s8);
     }
+    //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg8, rx8, _);
     //@ end_lifetime_within(kg8, k);
     //@ unlend_Big(lifetime_intersection(kg8, k), x);
     if ge8 {
@@ -181,11 +221,13 @@ safety_proof {
         let r8 = unsafe { &*(scale8 as *const Big) };
         //@ relent_Big(k, r8);
         //@ big_mut(t, x);
+        //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, default_value);
         {
             //@ let_lft 'b = k;
             //@ produce_lifetime_token_static();
             sub__VeriFast_wrapper/*@::<'b, 'static>@*/(x, r8);
         }
+        //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, _);
         //@ big_mut_done(x);
         d += 8;
     }
@@ -196,10 +238,13 @@ safety_proof {
     //@ let kg4 = begin_lifetime_within(k);
     //@ lend_Big(lifetime_intersection(kg4, k), t, x);
     //@ shorten_Big(k, lifetime_intersection(kg4, k), t, s4);
+    //@ assert lent_Big(_, _, x, ?rx4);
+    //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg4, rx4, default_value);
     {
         //@ let_lft 'b = lifetime_intersection(kg4, k);
         ge4 = ge__VeriFast_wrapper/*@::<'b>@*/(&*x, s4);
     }
+    //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg4, rx4, _);
     //@ end_lifetime_within(kg4, k);
     //@ unlend_Big(lifetime_intersection(kg4, k), x);
     if ge4 {
@@ -207,11 +252,13 @@ safety_proof {
         let r4 = unsafe { &*(scale4 as *const Big) };
         //@ relent_Big(k, r4);
         //@ big_mut(t, x);
+        //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, default_value);
         {
             //@ let_lft 'b = k;
             //@ produce_lifetime_token_static();
             sub__VeriFast_wrapper/*@::<'b, 'static>@*/(x, r4);
         }
+        //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, _);
         //@ big_mut_done(x);
         d += 4;
     }
@@ -222,10 +269,13 @@ safety_proof {
     //@ let kg2 = begin_lifetime_within(k);
     //@ lend_Big(lifetime_intersection(kg2, k), t, x);
     //@ shorten_Big(k, lifetime_intersection(kg2, k), t, s2);
+    //@ assert lent_Big(_, _, x, ?rx2);
+    //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg2, rx2, default_value);
     {
         //@ let_lft 'b = lifetime_intersection(kg2, k);
         ge2 = ge__VeriFast_wrapper/*@::<'b>@*/(&*x, s2);
     }
+    //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg2, rx2, _);
     //@ end_lifetime_within(kg2, k);
     //@ unlend_Big(lifetime_intersection(kg2, k), x);
     if ge2 {
@@ -233,11 +283,13 @@ safety_proof {
         let r2 = unsafe { &*(scale2 as *const Big) };
         //@ relent_Big(k, r2);
         //@ big_mut(t, x);
+        //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, default_value);
         {
             //@ let_lft 'b = k;
             //@ produce_lifetime_token_static();
             sub__VeriFast_wrapper/*@::<'b, 'static>@*/(x, r2);
         }
+        //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, _);
         //@ big_mut_done(x);
         d += 2;
     }
@@ -248,10 +300,13 @@ safety_proof {
     //@ let kg1 = begin_lifetime_within(k);
     //@ lend_Big(lifetime_intersection(kg1, k), t, x);
     //@ shorten_Big(k, lifetime_intersection(kg1, k), t, s1);
+    //@ assert lent_Big(_, _, x, ?rx1);
+    //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg1, rx1, default_value);
     {
         //@ let_lft 'b = lifetime_intersection(kg1, k);
         ge1 = ge__VeriFast_wrapper/*@::<'b>@*/(&*x, s1);
     }
+    //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 1, kg1, rx1, _);
     //@ end_lifetime_within(kg1, k);
     //@ unlend_Big(lifetime_intersection(kg1, k), x);
     if ge1 {
@@ -259,58 +314,107 @@ safety_proof {
         let r1 = unsafe { &*(scale as *const Big) };
         //@ relent_Big(k, r1);
         //@ big_mut(t, x);
+        //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, default_value);
         {
             //@ let_lft 'b = k;
             //@ produce_lifetime_token_static();
             sub__VeriFast_wrapper/*@::<'b, 'static>@*/(x, r1);
         }
+        //@ open upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 2, k, x, _);
         //@ big_mut_done(x);
         d += 1;
     }
     debug_assert!(*x < *scale);
     //@ close common_lifetime(k, q);
+    //@ close upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 0, k, x, std_tuple_2_::<u8, &'a mut Big64x20> { 0: d, 1: x });
+    //@ leak upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 0, k, x, _);
     (d, x)
 }
 
 // One big-number operation each. They have no unsafe code. The refinement checker inlines them (`__VeriFast_wrapper`),
 // so what is verified is the original sequence of operations. Those with a contract are verified, the others are trusted.
+
+/*@
+
+// After a panic in `mul_pow2` or `mul_small`, *x is still lent to that call for the lifetime k: VeriFast runs no ghost code after a
+// panic, so the loan can't end in the wrapper. Half of k's token and the token that ends the loan are folded into this predicate
+// before the call (unwound == true); the call gives the other half back. The safety proof ends the loan. After a return,
+// a dummy fraction of the predicate with unwound == false tells the safety proof that there was no panic (a `match` on the outcome
+// of `call()` is refused in the run with -ignore_unwind_paths).
+pred big_mut_after(t: thread_id_t, x: *Big64x20, k: lifetime_t, unwound: bool) =
+    if unwound { [1/2]lifetime_token(k) &*& borrow_end_token(k, Big64x20_full_borrow_content(t, x)) } else { true };
+
+@*/
+
 fn mul_pow2__VeriFast_wrapper(x: &mut Big, bits: usize)
 //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
-//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
-//@ safety_proof { call(); }
+//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [_]big_mut_after(t, x, _, false);
+//@ on_unwind_ens thread_token(t) &*& big_mut_after(t, x, ?k, true) &*& [1/2]lifetime_token(k);
+/*@
+safety_proof {
+    call();
+    open [?f]big_mut_after(_t, x, ?k, ?unwound);
+    if unwound {
+        end_lifetime(k);
+        borrow_end(k, Big64x20_full_borrow_content(_t, x));
+        Big64x20_fbc_open(_t, x);
+        big_mut(_t, x);
+    }
+}
+@*/
 {
     //@ big_mut_done(x);
     //@ Big64x20_fbc_close(t, x);
     //@ let k = begin_lifetime();
     //@ borrow(k, Big64x20_full_borrow_content(t, x));
+    //@ close big_mut_after(t, x, k, true);
     {
         //@ let_lft 'b = k;
         { x }.mul_pow2/*@::<'b>@*/(bits);
         //@ leak full_borrow(_, _);
     }
+    //@ open big_mut_after(t, x, k, true);
     //@ end_lifetime(k);
     //@ borrow_end(k, Big64x20_full_borrow_content(t, x));
     //@ Big64x20_fbc_open(t, x);
     //@ big_mut(t, x);
+    //@ close big_mut_after(t, x, k, false);
+    //@ leak big_mut_after(t, x, k, false);
 }
 fn mul_small__VeriFast_wrapper(x: &mut Big, n: Digit)
 //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
-//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
-//@ safety_proof { call(); }
+//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [_]big_mut_after(t, x, _, false);
+//@ on_unwind_ens thread_token(t) &*& big_mut_after(t, x, ?k, true) &*& [1/2]lifetime_token(k);
+/*@
+safety_proof {
+    call();
+    open [?f]big_mut_after(_t, x, ?k, ?unwound);
+    if unwound {
+        end_lifetime(k);
+        borrow_end(k, Big64x20_full_borrow_content(_t, x));
+        Big64x20_fbc_open(_t, x);
+        big_mut(_t, x);
+    }
+}
+@*/
 {
     //@ big_mut_done(x);
     //@ Big64x20_fbc_close(t, x);
     //@ let k = begin_lifetime();
     //@ borrow(k, Big64x20_full_borrow_content(t, x));
+    //@ close big_mut_after(t, x, k, true);
     {
         //@ let_lft 'b = k;
         { x }.mul_small/*@::<'b>@*/(n);
         //@ leak full_borrow(_, _);
     }
+    //@ open big_mut_after(t, x, k, true);
     //@ end_lifetime(k);
     //@ borrow_end(k, Big64x20_full_borrow_content(t, x));
     //@ Big64x20_fbc_open(t, x);
     //@ big_mut(t, x);
+    //@ close big_mut_after(t, x, k, false);
+    //@ leak big_mut_after(t, x, k, false);
 }
 fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize) { mul_pow10({ x }, n); }
 fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
