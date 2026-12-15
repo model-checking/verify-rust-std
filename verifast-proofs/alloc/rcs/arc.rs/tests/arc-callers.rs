@@ -223,6 +223,66 @@ unsafe fn check_get_mut_unchecked_active_weak<'a, T: ?Sized, A: Allocator>(
     unsafe { Arc::get_mut_unchecked(this) }
 }
 
+/*@
+// Shared ghost setup for the cross-lifetime `get_mut_unchecked` negative controls:
+// narrows a registered `Arc<&'long u32, Global>` owner to `Arc<&'short u32, Global>`,
+// splits the exclusive receiver borrow, and supplies `mutable_heap_origin`'s `none` branch
+// plus `pointer_within_limits` — leaving only `full_borrow` unsatisfied.
+lem prepare_narrowed_arc_none_origin<'long, 'short>(
+    k: lifetime_t,
+    t: thread_id_t,
+    this: *Arc<&'short u32, std::alloc::Global>,
+    v: Arc<&'short u32, std::alloc::Global>,
+    h: header_ticket,
+    long_ptr: std::ptr::NonNull<ArcInner<&'long u32>>
+)
+    nonghost_callers_only
+    req close_full_borrow_token_strong_(k, Arc_full_borrow_content::<&'short u32, std::alloc::Global>(t, this), ?q) &*&
+        *this |-> v &*& exists::<header_ticket>(h) &*&
+        registered_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: long_ptr, alloc: v.alloc }, h) &*&
+        heap_header(h) == true &*& v == Arc::<&'short u32, std::alloc::Global> { ptr: upcast(long_ptr), alloc: upcast(v.alloc) } &*&
+        is_subtype_of::<&'long u32, &'short u32>() == true &*& is_subtype_of::<std::alloc::Global, std::alloc::Global>() == true;
+    ens [q]lifetime_token(k) &*& [_]frac_borrow(k, arc_pointer::<&'short u32, std::alloc::Global>(this, v.ptr)) &*&
+        full_borrow(k, arc_exclusive_fields::<&'short u32, std::alloc::Global>(t, this, v.ptr)) &*&
+        exists::<std::ptr::NonNull<ArcInner<&'short u32>>>(v.ptr) &*&
+        [_]mutable_heap_origin::<&'short u32>(k, v.ptr.as_ptr()) &*&
+        pointer_within_limits(&(*v.ptr.as_ptr()).data) == true;
+{
+    open exists::<header_ticket>(h);
+    open registered_arc_owner::<&'long u32, std::alloc::Global>(t, _, h);
+    open arc_owner_context::<&'long u32>(long_ptr, h, t)();
+    open [_]header_at(long_ptr.as_ptr() as pointer, h);
+    close arc_owner_context::<&'long u32>(long_ptr, h, t)();
+    close registered_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: long_ptr, alloc: v.alloc }, h);
+    into_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: long_ptr, alloc: v.alloc }, h);
+    produce_type_interp::<&'long u32>();
+    produce_type_interp::<&'short u32>();
+    produce_type_interp::<std::alloc::Global>();
+    produce_type_interp::<std::alloc::Global>();
+    Arc_own_mono::<&'long u32, &'short u32, std::alloc::Global, std::alloc::Global>();
+    leak type_interp::<&'long u32>();
+    leak type_interp::<&'short u32>();
+    leak type_interp::<std::alloc::Global>();
+    leak type_interp::<std::alloc::Global>();
+    std::ptr::NonNull_upcast::<ArcInner<&'long u32>, ArcInner<&'short u32>>(long_ptr);
+    close exists::<option<private_header>>(none);
+    close mutable_heap_origin::<&'short u32>(k, v.ptr.as_ptr());
+    leak mutable_heap_origin::<&'short u32>(k, v.ptr.as_ptr());
+    open <Arc<&'short u32, std::alloc::Global>>.own(t, ?narrowed);
+    publish_owner::<&'short u32>(t, narrowed.ptr.as_ptr());
+    open strong_handle::<&'short u32>(narrowed.ptr.as_ptr() as pointer, t);
+    open exists::<header_ticket>(?nh);
+    open [_]header_at(narrowed.ptr.as_ptr() as pointer, nh);
+    open [_]heap_payload_view::<&'short u32>(t, narrowed.ptr.as_ptr() as pointer, heap_payload_site(nh));
+    close exists::<header_ticket>(nh);
+    close strong_handle::<&'short u32>(narrowed.ptr.as_ptr() as pointer, t);
+    published_owner::<&'short u32>(t, narrowed.ptr.as_ptr());
+    close <Arc<&'short u32, std::alloc::Global>>.own(t, narrowed);
+    split_exclusive_arc(k, t, this);
+    close exists::<std::ptr::NonNull<ArcInner<&'short u32>>>(v.ptr);
+}
+@*/
+
 // Negative control: cross-lifetime aliasing between a covariantly narrowed `Arc<&'short u32>`
 // and a surviving `Weak<&'long u32>` pointing to the exact same heap allocation (`strong == 1`, `weak == 2`).
 // Even with `mutable_heap_origin`'s `none` branch satisfied, `get_mut_unchecked` rejects the call
@@ -243,37 +303,7 @@ unsafe fn check_get_mut_unchecked_cross_lifetime_weak<'a, 'long: 'short, 'short>
 /*@ ens thread_token(t) &*& [q]lifetime_token('a); @*/
 //@ on_unwind_ens false;
 {
-    /*@ open exists::<header_ticket>(h); @*/
-    /*@ open registered_arc_owner::<&'long u32, std::alloc::Global>(t, _, h); @*/
-    /*@ open arc_owner_context::<&'long u32>(w.ptr, h, t)(); @*/
-    /*@ open [_]header_at(w.ptr.as_ptr() as pointer, h); @*/
-    /*@ close arc_owner_context::<&'long u32>(w.ptr, h, t)(); @*/
-    /*@ close registered_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: w.ptr, alloc: v.alloc }, h); @*/
-    /*@ into_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: w.ptr, alloc: v.alloc }, h); @*/
-    /*@ produce_type_interp::<&'long u32>(); @*/
-    /*@ produce_type_interp::<&'short u32>(); @*/
-    /*@ produce_type_interp::<std::alloc::Global>(); @*/
-    /*@ produce_type_interp::<std::alloc::Global>(); @*/
-    /*@ Arc_own_mono::<&'long u32, &'short u32, std::alloc::Global, std::alloc::Global>(); @*/
-    /*@ leak type_interp::<&'long u32>(); @*/
-    /*@ leak type_interp::<&'short u32>(); @*/
-    /*@ leak type_interp::<std::alloc::Global>(); @*/
-    /*@ leak type_interp::<std::alloc::Global>(); @*/
-    /*@ open <Arc<&'short u32, std::alloc::Global>>.own(t, ?narrowed); @*/
-    /*@ publish_owner::<&'short u32>(t, narrowed.ptr.as_ptr()); @*/
-    /*@ open strong_handle::<&'short u32>(narrowed.ptr.as_ptr() as pointer, t); @*/
-    /*@ open exists::<header_ticket>(?nh); @*/
-    /*@ open [_]header_at(narrowed.ptr.as_ptr() as pointer, nh); @*/
-    /*@ open [_]heap_payload_view::<&'short u32>(t, narrowed.ptr.as_ptr() as pointer, heap_payload_site(nh)); @*/
-    /*@ close exists::<header_ticket>(nh); @*/
-    /*@ close strong_handle::<&'short u32>(narrowed.ptr.as_ptr() as pointer, t); @*/
-    /*@ published_owner::<&'short u32>(t, narrowed.ptr.as_ptr()); @*/
-    /*@ close <Arc<&'short u32, std::alloc::Global>>.own(t, narrowed); @*/
-    /*@ split_exclusive_arc('a, t, this); @*/
-    /*@ close exists::<std::ptr::NonNull<ArcInner<&'short u32>>>(v.ptr); @*/
-    /*@ close exists::<option<private_header>>(none); @*/
-    /*@ close mutable_heap_origin::<&'short u32>('a, v.ptr.as_ptr()); @*/
-    /*@ leak mutable_heap_origin::<&'short u32>('a, v.ptr.as_ptr()); @*/
+    /*@ prepare_narrowed_arc_none_origin::<'long, 'short>('a, t, this, v, h, w.ptr); @*/
     let r: &mut &'short u32 = unsafe { Arc::get_mut_unchecked(this) };
     *r = short_ref;
 }
@@ -298,37 +328,7 @@ unsafe fn check_get_mut_unchecked_cross_lifetime_clone<'a, 'long: 'short, 'short
 /*@ ens thread_token(t) &*& [q]lifetime_token('a); @*/
 //@ on_unwind_ens false;
 {
-    /*@ open exists::<header_ticket>(h); @*/
-    /*@ open registered_arc_owner::<&'long u32, std::alloc::Global>(t, _, h); @*/
-    /*@ open arc_owner_context::<&'long u32>(peer.ptr, h, t)(); @*/
-    /*@ open [_]header_at(peer.ptr.as_ptr() as pointer, h); @*/
-    /*@ close arc_owner_context::<&'long u32>(peer.ptr, h, t)(); @*/
-    /*@ close registered_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: peer.ptr, alloc: v.alloc }, h); @*/
-    /*@ into_arc_owner::<&'long u32, std::alloc::Global>(t, Arc::<&'long u32, std::alloc::Global> { ptr: peer.ptr, alloc: v.alloc }, h); @*/
-    /*@ produce_type_interp::<&'long u32>(); @*/
-    /*@ produce_type_interp::<&'short u32>(); @*/
-    /*@ produce_type_interp::<std::alloc::Global>(); @*/
-    /*@ produce_type_interp::<std::alloc::Global>(); @*/
-    /*@ Arc_own_mono::<&'long u32, &'short u32, std::alloc::Global, std::alloc::Global>(); @*/
-    /*@ leak type_interp::<&'long u32>(); @*/
-    /*@ leak type_interp::<&'short u32>(); @*/
-    /*@ leak type_interp::<std::alloc::Global>(); @*/
-    /*@ leak type_interp::<std::alloc::Global>(); @*/
-    /*@ open <Arc<&'short u32, std::alloc::Global>>.own(t, ?narrowed); @*/
-    /*@ publish_owner::<&'short u32>(t, narrowed.ptr.as_ptr()); @*/
-    /*@ open strong_handle::<&'short u32>(narrowed.ptr.as_ptr() as pointer, t); @*/
-    /*@ open exists::<header_ticket>(?nh); @*/
-    /*@ open [_]header_at(narrowed.ptr.as_ptr() as pointer, nh); @*/
-    /*@ open [_]heap_payload_view::<&'short u32>(t, narrowed.ptr.as_ptr() as pointer, heap_payload_site(nh)); @*/
-    /*@ close exists::<header_ticket>(nh); @*/
-    /*@ close strong_handle::<&'short u32>(narrowed.ptr.as_ptr() as pointer, t); @*/
-    /*@ published_owner::<&'short u32>(t, narrowed.ptr.as_ptr()); @*/
-    /*@ close <Arc<&'short u32, std::alloc::Global>>.own(t, narrowed); @*/
-    /*@ split_exclusive_arc('a, t, this); @*/
-    /*@ close exists::<std::ptr::NonNull<ArcInner<&'short u32>>>(v.ptr); @*/
-    /*@ close exists::<option<private_header>>(none); @*/
-    /*@ close mutable_heap_origin::<&'short u32>('a, v.ptr.as_ptr()); @*/
-    /*@ leak mutable_heap_origin::<&'short u32>('a, v.ptr.as_ptr()); @*/
+    /*@ prepare_narrowed_arc_none_origin::<'long, 'short>('a, t, this, v, h, peer.ptr); @*/
     let r: &mut &'short u32 = unsafe { Arc::get_mut_unchecked(this) };
     *r = short_ref;
 }

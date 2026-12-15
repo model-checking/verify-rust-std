@@ -582,9 +582,10 @@ verify_heap_borrow_control() {
     awk '/^\/\/ Heap and make_mut caller proofs$/ { found++ } found { print } END { exit (found != 1) }' \
         "$proof_dir/tests/arc-callers.rs" >> heap-case/arc.rs || return 1
     local label target flags=(-extern_spec "$pointer_spec" -verbose 1 -allow_ignore_ref_creation -skip_specless_fns -allow_dead_code)
-    for target in check_heap_write_and_republish check_cloned_arc check_fresh_mut check_get_mut_unchecked_lifetime_write check_guard_write; do
-        line=$(awk -v fn="$target" '$0 ~ "^unsafe fn " fn "[(<]" {print NR; found++} END {exit found != 1}' heap-case/arc.rs) || return 1
+    for target in prepare_narrowed_arc_none_origin check_heap_write_and_republish check_cloned_arc check_fresh_mut check_get_mut_unchecked_lifetime_write check_guard_write; do
+        line=$(awk -v fn="$target" '$0 ~ "^(unsafe fn|lem) " fn "[(<]" {print NR; found++} END {exit found != 1}' heap-case/arc.rs) || return 1
         case $target in
+            prepare_narrowed_arc_none_origin) label='Cross-lifetime narrowed-owner setup lemma' ;;
             check_heap_write_and_republish) label='Heap write and republication' ;;
             check_cloned_arc) label='Clone with private payload' ;;
             check_fresh_mut) label='Borrow cloned payload with get_mut_unchecked' ;;
