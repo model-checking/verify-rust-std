@@ -1,17 +1,17 @@
 Mutant: P-dragon-div-rem-upto-16
 Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::div_rem_upto_16 is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::div_rem_upto_16
-Focus: num/imp/flt2dec/strategy/dragon.rs:112
+Focus: num/imp/flt2dec/strategy/dragon.rs:138
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -120,7 +120,7 @@
+@@ -146,7 +146,7 @@
  req thread_token(?t) &*& t == currentThread &*& *x |-> ?_ &*& common_lifetime(?k, ?q) &*&
      [_]Big64x20_share(k, t, scale) &*& [_]Big64x20_share(k, t, scale2) &*& [_]Big64x20_share(k, t, scale4) &*& [_]Big64x20_share(k, t, scale8);
  @*/
--//@ ens thread_token(t) &*& *x |-> ?_ &*& common_lifetime(k, q) &*& result.1 == x;
-+//@ ens 1 == 2 &*& thread_token(t) &*& *x |-> ?_ &*& common_lifetime(k, q) &*& result.1 == x;
+-//@ ens thread_token(t) &*& *x |-> ?_ &*& common_lifetime(k, q) &*& result.1 == x &*& [_]upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 0, _, _, result);
++//@ ens 1 == 2 &*& thread_token(t) &*& *x |-> ?_ &*& common_lifetime(k, q) &*& result.1 == x &*& [_]upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, 0, _, _, result);
  /*@
- safety_proof {
-     assert [_]Big64x20_share(?k1, _t, scale) &*& [_]Big64x20_share(?k2, _t, scale2) &*& [_]Big64x20_share(?k4, _t, scale4) &*& [_]Big64x20_share(?k8, _t, scale8);
+ on_unwind_ens thread_token(t) &*& upto16_at::<(u8, &'a mut Big64x20)>(t, x, k, q, ?site, ?kg, ?rx, _) &*&
+     if site == 1 {

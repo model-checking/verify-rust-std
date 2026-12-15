@@ -1,17 +1,17 @@
 Mutant: M-grisu-possibly-round-more
 Breaks: Grisu possibly_round hands out one digit more than was written.
 Function: num::imp::flt2dec::strategy::grisu::format_exact_opt::possibly_round
-Focus: num/imp/flt2dec/strategy/grisu.rs:882
+Focus: num/imp/flt2dec/strategy/grisu.rs:1033
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/grisu.rs
 +++ b/num/imp/flt2dec/strategy/grisu.rs
-@@ -960,7 +960,7 @@
-         if ten_kappa - remainder > remainder && ten_kappa - 2 * remainder >= 2 * ulp {
+@@ -1123,7 +1123,7 @@
              // SAFETY: our caller initialized that memory.
              //@ begin_ref_prefix::<u8>(p, len);
--            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { digits_some(t, p, len); } @*/;
-+            return Some((unsafe { buf[..len + 1].assume_init_ref() }, exp)) /*@ { digits_some(t, p, len); } @*/;
+             //@ close grisu_site(1);
+-            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { open grisu_site(1); digits_some(t, p, len); } @*/;
++            return Some((unsafe { buf[..len + 1].assume_init_ref() }, exp)) /*@ { open grisu_site(1); digits_some(t, p, len); } @*/;
          }
- 
+
          //   :<------- remainder ------>|   :

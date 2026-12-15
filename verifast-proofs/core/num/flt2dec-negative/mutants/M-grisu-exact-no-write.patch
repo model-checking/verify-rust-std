@@ -1,12 +1,12 @@
 Mutant: M-grisu-exact-no-write
 Breaks: Grisu format_exact_opt does not write the digit it counts as written.
 Function: num::imp::flt2dec::strategy::grisu::format_exact_opt
-Focus: num/imp/flt2dec/strategy/grisu.rs:643
+Focus: num/imp/flt2dec/strategy/grisu.rs:753
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/grisu.rs
 +++ b/num/imp/flt2dec/strategy/grisu.rs
-@@ -849,7 +849,7 @@
+@@ -998,7 +998,7 @@
          let r = remainder & ((1 << e) - 1);
          debug_assert!(q < 10);
          //@ init_prefix_try_next::<u8>(p, i);
@@ -14,4 +14,4 @@ Refused-by: verifast
 +        let _ = q;
          //@ init_prefix_wrote_byte(p, i);
          i += 1;
- 
+

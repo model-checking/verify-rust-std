@@ -1,12 +1,12 @@
 Mutant: M-dragon-shortest-no-write
 Breaks: Dragon format_shortest does not write the digit it counts as written.
 Function: num::imp::flt2dec::strategy::dragon::format_shortest
-Focus: num/imp/flt2dec/strategy/dragon.rs:444
+Focus: num/imp/flt2dec/strategy/dragon.rs:617
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -689,7 +689,7 @@
+@@ -862,7 +862,7 @@
          //@ unlend_Big(k1, &scale8);
          debug_assert!(d < 10);
          //@ init_prefix_try_next::<u8>(p, i);
@@ -14,4 +14,4 @@ Refused-by: verifast
 +        let _ = d;
          //@ init_prefix_wrote_byte(p, i);
          i += 1;
- 
+

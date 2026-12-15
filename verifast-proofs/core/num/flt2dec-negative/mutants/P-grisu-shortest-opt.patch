@@ -1,12 +1,12 @@
 Mutant: P-grisu-shortest-opt
 Breaks: the postcondition of num::imp::flt2dec::strategy::grisu::format_shortest_opt is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::grisu::format_shortest_opt
-Focus: num/imp/flt2dec/strategy/grisu.rs:183
+Focus: num/imp/flt2dec/strategy/grisu.rs:226
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/grisu.rs
 +++ b/num/imp/flt2dec/strategy/grisu.rs
-@@ -186,7 +186,7 @@
+@@ -229,7 +229,7 @@
  ) -> Option<(/*digits*/ &'a [u8], /*exp*/ i16)>
  //@ req thread_token(?t) &*& t == currentThread &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?es0 &*& slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true;
  /*@

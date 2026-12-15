@@ -1,12 +1,12 @@
 Mutant: M-to-exact-fixed-str-uninit
 Breaks: to_exact_fixed_str hands out 3 parts where it wrote 2.
 Function: num::imp::flt2dec::to_exact_fixed_str
-Focus: num/imp/flt2dec/mod.rs:1039
+Focus: num/imp/flt2dec/mod.rs:1153
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -1216,7 +1216,7 @@
+@@ -1330,7 +1330,7 @@
                      Formatted {
                          sign,
                          // SAFETY: we just initialized the elements `..2`.

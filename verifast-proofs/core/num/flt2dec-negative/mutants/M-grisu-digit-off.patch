@@ -4,7 +4,7 @@ Refused-by: refinement-checker
 
 --- a/num/imp/flt2dec/strategy/grisu.rs
 +++ b/num/imp/flt2dec/strategy/grisu.rs
-@@ -340,7 +340,7 @@
+@@ -416,7 +416,7 @@
          let r = remainder % ten_kappa;
          debug_assert!(q < 10);
          //@ init_prefix_try_next::<u8>(p, i);
@@ -12,4 +12,4 @@ Refused-by: refinement-checker
 +        buf[i] = MaybeUninit::new(b'1' + q as u8);
          //@ init_prefix_wrote_byte(p, i);
          i += 1;
- 
+

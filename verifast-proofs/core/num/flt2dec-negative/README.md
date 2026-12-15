@@ -26,8 +26,9 @@ of their own (`bash verify.sh '?-dragon-exact*'`; the other job sets `SKIP='?-dr
 **`P-*` (24): a false postcondition.** The postcondition of the function also says `1 == 2`. A proof that still passed would prove
 nothing. One for each of the 12 functions of the challenge, and for the 12 helpers that are verified with them (`determine_sign`,
 `estimate_max_buf_len`, Grisu's `max_pow10_no_more_than`, `round_and_weed` and `possibly_round`, and Dragon's `div_rem_upto_16`
-and six wrappers). There are no mutants of the postconditions after a panic: the proof is run with `-ignore_unwind_paths`, and
-`panic_fns.txt` is empty.
+and six wrappers). There are no mutants of the postconditions after a panic (`on_unwind_ens`): the mutants are checked with the
+options of the first run, with `-ignore_unwind_paths`, so those postconditions are not checked here. The second run of
+`../flt2dec/verify.sh` (the functions in `panic_fns.txt`) has no negative tests yet.
 
 **`M-*` (18): a mutated body.**
 - `M-dec-str-uninit`: digits_to_dec_str hands out 4 parts where it wrote 3: the 4th is uninitialized. Refused by VeriFast.
