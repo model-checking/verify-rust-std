@@ -117,6 +117,18 @@ pub static CACHED_POW10: [(u64, i16, i16); 81] = [
     (0xeb96bf6ebadf77d9, 1039, 332),
 ];
 
+/*@
+
+// No ghost code runs on the way out of a panic, so a function's on_unwind_ens has to describe the state at each of its panic
+// sites. Ghost code closes `grisu_site(s)` just before site class s, and opens it again on the normal path after it.
+pred grisu_site(s: i32) = true;
+
+// The lemmas that turn these site states back into what the types promise a caller (grisu_unwound_end, grisu_close_whole)
+// are used only by the second-run safety proofs, and call lib.rs lemmas, so they would have to live in lib.rs: CH28_pgrisu
+// notes, "Second-run safety proofs".
+
+@*/
+
 #[doc(hidden)]
 pub const CACHED_POW10_FIRST_E: i16 = -1087;
 #[doc(hidden)]
@@ -137,14 +149,14 @@ pub fn cached_power(alpha: i16, gamma: i16) -> (i16, Fp) {
 #[doc(hidden)]
 pub fn max_pow10_no_more_than(x: u32) -> (u8, u32)
 //@ req thread_token(?t);
-//@ ens thread_token(t);
+//@ ens thread_token(t) &*& <(u8, u32)>.own(t, result);
+//@ on_unwind_ens false; // no panic site: the comparisons do not panic and `debug_assert!` is off
+// The `ens` gives the result's ownership (closed at each return by max_pow10_own), so the safety proof never names the
+// result and passes both runs.
 /*@
 safety_proof {
     leak u32_own(_t, x);
-    let result = call();
-    close u8_own(_t, result.0);
-    close u32_own(_t, result.1);
-    close_tuple_2_own::<u8, u32>(_t, result);
+    call();
 }
 @*/
 {
@@ -162,20 +174,32 @@ safety_proof {
 
     if x < X4 {
         if x < X2 {
-            if x < X1 { (0, 1) } else { (1, X1) }
+            if x < X1 { /*@ max_pow10_own(t, 0, 1); @*/ (0, 1) } else { /*@ max_pow10_own(t, 1, 10); @*/ (1, X1) }
         } else {
-            if x < X3 { (2, X2) } else { (3, X3) }
+            if x < X3 { /*@ max_pow10_own(t, 2, 100); @*/ (2, X2) } else { /*@ max_pow10_own(t, 3, 1000); @*/ (3, X3) }
         }
     } else {
         if x < X6 {
-            if x < X5 { (4, X4) } else { (5, X5) }
+            if x < X5 { /*@ max_pow10_own(t, 4, 10000); @*/ (4, X4) } else { /*@ max_pow10_own(t, 5, 100000); @*/ (5, X5) }
         } else if x < X8 {
-            if x < X7 { (6, X6) } else { (7, X7) }
+            if x < X7 { /*@ max_pow10_own(t, 6, 1000000); @*/ (6, X6) } else { /*@ max_pow10_own(t, 7, 10000000); @*/ (7, X7) }
         } else {
-            if x < X9 { (8, X8) } else { (9, X9) }
+            if x < X9 { /*@ max_pow10_own(t, 8, 100000000); @*/ (8, X8) } else { /*@ max_pow10_own(t, 9, 1000000000); @*/ (9, X9) }
         }
     }
 }
+
+/*@
+// The ownership of a (u8, u32) result; ghost code cannot read the local consts X1..X9, so the leaves pass their values.
+lem max_pow10_own(t: thread_id_t, k: u8, p: u32)
+    req true;
+    ens <(u8, u32)>.own(t, std_tuple_2_::<u8, u32> { 0: k, 1: p });
+{
+    close u8_own(t, k);
+    close u32_own(t, p);
+    close_tuple_2_own::<u8, u32>(t, std_tuple_2_::<u8, u32> { 0: k, 1: p });
+}
+@*/
 
 /// The shortest mode implementation for Grisu.
 ///
@@ -190,6 +214,22 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& weeded_out(t, buf as *u8, buf
     match result {
         Option::None => some == false,
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
+    };
+@*/
+// After a panic, the state at the panic site (see the comment at grisu_site).
+// The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 10 {
+        opened_Decoded(kd, t, d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+        [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?_
+    } else {
+        [qd]lifetime_token(kd) &*&
+        if s == 2 {
+            (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?all &*& len_held::<u8>(t, buf as *u8, buf.len(), ?n, ?vs, all)
+        } else {
+            s == 11 &*& init_prefix::<u8>(t, buf as *u8, buf.len(), ?n)
+        }
     };
 @*/
 /*@
@@ -219,6 +259,7 @@ safety_proof {
 @*/
 {
     //@ open_Decoded(kd, t, d);
+    //@ close grisu_site(10);
     assert!(d.mant > 0);
     assert!(d.minus > 0);
     assert!(d.plus > 0);
@@ -231,17 +272,21 @@ safety_proof {
     //@ assert [_](*d).mant |-> ?mant0 &*& [_](*d).minus |-> ?minus0 &*& [_](*d).plus |-> ?plus0 &*& [_](*d).exp |-> ?exp0;
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0 + plus0, e: exp0 });
     let plus = Fp { f: d.mant + d.plus, e: d.exp }.normalize();
+    //@ leak <Fp>.own(t, _);
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0 - minus0, e: exp0 });
     let minus = Fp { f: d.mant - d.minus, e: d.exp }.normalize_to(plus.e);
+    //@ leak <Fp>.own(t, _);
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0, e: exp0 });
     let v = Fp { f: d.mant, e: d.exp }.normalize_to(plus.e);
-    //@ leak <Fp>.own(t, _) &*& <Fp>.own(t, _) &*& <Fp>.own(t, _);
+    //@ leak <Fp>.own(t, _);
+    //@ open grisu_site(10);
     //@ close_Decoded(d);
     //@ produce_limits(buf.len());
     //@ let p = buf as *u8;
     //@ foreach_MaybeUninit_own::<u8>(t, es0);
     //@ close slice_full_borrow_content::<MaybeUninit<u8>>(t, buf)();
     //@ init_prefix_start::<u8>(t, buf);
+    //@ close grisu_site(11);
 
     // find any `cached = 10^minusk` such that `ALPHA <= minusk + plus.e + 64 <= GAMMA`.
     // since `plus` is normalized, this means `2^(62 + ALPHA) <= plus * cached < 2^(64 + GAMMA)`;
@@ -308,6 +353,7 @@ safety_proof {
     // calculate the largest `10^max_kappa` no more than `plus1` (thus `plus1 < 10^(max_kappa+1)`).
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(plus1int);
+    //@ leak <(u8, u32)>.own(t, _);
 
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
@@ -349,10 +395,13 @@ safety_proof {
             // `plus1 % 10^kappa < delta1 = plus1 - minus1`; we've found the correct `kappa`.
             let ten_kappa = (ten_kappa as u64) << e; // scale 10^kappa back to the shared exponent
             //@ prefix_for_len::<u8>(p, i);
+            //@ open grisu_site(11);
+            //@ close grisu_site(2);
             return unsafe { round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe {
                     let buf1 = &mut buf[..i];
+                    //@ open grisu_site(2);
                     //@ begin_mut_prefix(p, i);
                     //@ leak foreach(_, own::<u8>(t));
                     buf1.assume_init_mut()
@@ -407,10 +456,13 @@ safety_proof {
         if r < threshold {
             let ten_kappa = 1 << e; // implicit divisor
             //@ prefix_for_len::<u8>(p, i);
+            //@ open grisu_site(11);
+            //@ close grisu_site(2);
             return unsafe { round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe {
                     let buf1 = &mut buf[..i];
+                    //@ open grisu_site(2);
                     //@ begin_mut_prefix(p, i);
                     //@ leak foreach(_, own::<u8>(t));
                     buf1.assume_init_mut()
@@ -467,6 +519,8 @@ safety_proof {
             Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == buf.len()
         };
     @*/
+    // It panics only for an empty `buf` (the assert below; `unwrap` then cannot fail), and gives the elements back unchanged.
+    //@ on_unwind_ens buf.len() == 0 &*& (buf as *u8)[..buf.len()] |-> vs;
     {
         assert!(!buf.is_empty());
         //@ let p = buf as *u8;
@@ -584,6 +638,31 @@ pub fn format_shortest<'a>(
 ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
 //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
+// After a panic in the fallback (site class 13): the tokens. After a panic in format_shortest_opt: buf's borrow is open,
+// the laundered slice x (its own panic state, see there) has not ended; the safety proof would end both. The safety proof
+// is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 13 {
+        [qa]lifetime_token('a) &*& [qd]lifetime_token(kd)
+    } else {
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+        slice_mut_ends::<MaybeUninit<u8>>(?x, buf as *MaybeUninit<u8>, buf.len()) &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(x, buf.len()) == true &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true &*&
+        if s == 10 {
+            opened_Decoded(kd, t, ?dr, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*dr).mant |-> ?_ &*& [f2](*dr).minus |-> ?_ &*&
+            [f3](*dr).plus |-> ?_ &*& [f4](*dr).exp |-> ?_ &*& [f5](*dr).inclusive |-> ?_ &*& x[..buf.len()] |-> ?_
+        } else {
+            [qd]lifetime_token(kd) &*&
+            if s == 2 {
+                x[..buf.len()] |-> ?all &*& len_held::<u8>(t, x as *u8, buf.len(), ?n, ?vs, all)
+            } else {
+                s == 11 &*& init_prefix::<u8>(t, x as *u8, buf.len(), ?n)
+            }
+        }
+    };
+@*/
 /*@
 safety_proof {
     let result = call();
@@ -632,7 +711,8 @@ safety_proof {
             let d2 = unsafe { &*(d as *const Decoded) };
             //@ close [fd2]ref_initialized_::<Decoded>(dr2)();
             //@ close_frac_borrow(fd2, ref_initialized_(dr2));
-            fallback(d2, buf)
+            //@ close grisu_site(13);
+            fallback(d2, buf) /*@ { open grisu_site(13); } @*/
         }
     }
 }
@@ -651,6 +731,27 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& digits_out(t, buf as *u8, buf
     match result {
         Option::None => some == false,
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
+    };
+@*/
+// After a panic, the state at the panic site (see the comment at grisu_site).
+// The safety proof is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 10 {
+        opened_Decoded(kd, t, d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+        [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?_
+    } else {
+        [qd]lifetime_token(kd) &*&
+        if s == 1 {
+            prefix_kept::<u8>(buf as *MaybeUninit<u8>, ?r, buf.len(), ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+            slice_ref_initialized::<MaybeUninit<u8>>(r, buf.len()) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, buf.len(), ?all)
+        } else if s == 2 {
+            (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?all &*& len_held::<u8>(t, buf as *u8, buf.len(), ?n, ?vs, all)
+        } else if s == 3 {
+            (buf as *u8)[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (buf as *MaybeUninit<u8> + n)[..buf.len() - n] |-> ?_
+        } else {
+            s == 11 &*& init_prefix::<u8>(t, buf as *u8, buf.len(), ?n)
+        }
     };
 @*/
 /*@
@@ -680,6 +781,7 @@ safety_proof {
 @*/
 {
     //@ open_Decoded(kd, t, d);
+    //@ close grisu_site(10);
     assert!(d.mant > 0);
     assert!(d.mant < (1 << 61)); // we need at least three bits of additional precision
     assert!(!buf.is_empty());
@@ -688,6 +790,7 @@ safety_proof {
     //@ assert [_](*d).mant |-> ?mant0 &*& [_](*d).exp |-> ?exp0;
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0, e: exp0 });
     let v = Fp { f: d.mant, e: d.exp }.normalize();
+    //@ open grisu_site(10);
     //@ close_Decoded(d);
     //@ leak <Fp>.own(t, _);
     //@ produce_limits(buf.len());
@@ -695,6 +798,7 @@ safety_proof {
     //@ foreach_MaybeUninit_own::<u8>(t, es0);
     //@ close slice_full_borrow_content::<MaybeUninit<u8>>(t, buf)();
     //@ init_prefix_start::<u8>(t, buf);
+    //@ close grisu_site(11);
     let (minusk, cached) = cached_power(ALPHA - v.e - 64, GAMMA - v.e - 64);
     //@ leak <(i16, Fp)>.own(t, _);
     //@ close Fp_own(t, v);
@@ -722,6 +826,7 @@ safety_proof {
     //      If vint < 10^(requested_digits - 1), vint cannot exhaust the count.
     //      Otherwise, vint might be able to exhaust the count and we need to execute the rest of the code.
     if (vfrac == 0) && ((requested_digits >= 11) || (vint < POW10_UP_TO_9[requested_digits - 1])) {
+        //@ open grisu_site(11);
         //@ digits_none(p);
         return None;
     }
@@ -742,6 +847,7 @@ safety_proof {
     // calculate the largest `10^max_kappa` no more than `v` (thus `v < 10^(max_kappa+1)`).
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(vint);
+    //@ leak <(u8, u32)>.own(t, _);
 
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
@@ -762,6 +868,7 @@ safety_proof {
         // it can only matter noticeably when the mantissa is bigger than 60 bits.
         //
         // SAFETY: `len=0`, so the obligation of having initialized this memory is trivial.
+        //@ open grisu_site(11);
         return unsafe {
             possibly_round(buf, 0, exp, limit, v.f / 10, (max_ten_kappa as u64) << e, err << e)
         };
@@ -799,6 +906,7 @@ safety_proof {
         if i == len {
             let vrem = ((r as u64) << e) + vfrac; // == (v % 10^kappa) * 2^e
             // SAFETY: we have initialized `len` many bytes.
+            //@ open grisu_site(11);
             return unsafe {
                 possibly_round(buf, len, exp, limit, vrem, (ten_kappa as u64) << e, err << e)
             };
@@ -856,6 +964,7 @@ safety_proof {
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
             // SAFETY: we have initialized `len` many bytes.
+            //@ open grisu_site(11);
             return unsafe { possibly_round(buf, len, exp, limit, r, 1 << e, err) };
         }
 
@@ -864,6 +973,7 @@ safety_proof {
     }
 
     // further calculation is useless (`possibly_round` definitely fails), so we give up.
+    //@ open grisu_site(11);
     //@ digits_none(p);
     return None;
 
@@ -894,6 +1004,17 @@ safety_proof {
         match result {
             Option::None => some == false,
             Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
+        };
+    @*/
+    /*@
+    on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+        if s == 1 {
+            prefix_kept::<u8>(buf as *MaybeUninit<u8>, ?r, buf.len(), ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+            slice_ref_initialized::<MaybeUninit<u8>>(r, buf.len()) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, buf.len(), ?all)
+        } else if s == 2 {
+            (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?all &*& len_held::<u8>(t, buf as *u8, buf.len(), ?n, ?vs, all)
+        } else {
+            s == 3 &*& (buf as *u8)[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (buf as *MaybeUninit<u8> + n)[..buf.len() - n] |-> ?_
         };
     @*/
     {
@@ -960,7 +1081,8 @@ safety_proof {
         if ten_kappa - remainder > remainder && ten_kappa - 2 * remainder >= 2 * ulp {
             // SAFETY: our caller initialized that memory.
             //@ begin_ref_prefix::<u8>(p, len);
-            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { digits_some(t, p, len); } @*/;
+            //@ close grisu_site(1);
+            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { open grisu_site(1); digits_some(t, p, len); } @*/;
         }
 
         //   :<------- remainder ------>|   :
@@ -982,11 +1104,17 @@ safety_proof {
         // so the second check does not overflow.
         if remainder > ulp && ten_kappa - (remainder - ulp) <= remainder - ulp {
             //@ prefix_for_len::<u8>(p, len);
+            // In the run with panic paths, VeriFast gives `round_up`'s elided lifetime the value 'static (in the other run, this
+            // function's own lifetime), and asks for a dummy fraction of its token; that token never ends.
+            //@ produce_lifetime_token_static();
+            //@ close grisu_site(2);
             if let Some(c) =
                 // SAFETY: our caller must have initialized that memory.
                 round_up(unsafe {
                     let buf1 = &mut buf[..len];
+                    //@ open grisu_site(2);
                     //@ begin_mut_prefix(p, len);
+                    //@ close grisu_site(3);
                     buf1.assume_init_mut()
                 })
             {
@@ -1008,10 +1136,13 @@ safety_proof {
                 //@ prefix_after_len::<u8>(p, len);
                 //@ open init_prefix::<u8>(t, p, buf.len(), len);
             }
+            //@ open grisu_site(3);
+            //@ leak <Option<u8>>.own(t, _);
             //@ close init_prefix::<u8>(t, p, buf.len(), len);
             //@ begin_ref_prefix::<u8>(p, len);
+            //@ close grisu_site(1);
             // SAFETY: we and our caller initialized that memory.
-            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { digits_some(t, p, len); leak <Option<u8>>.own(t, _); } @*/;
+            return Some((unsafe { buf[..len].assume_init_ref() }, exp)) /*@ { open grisu_site(1); digits_some(t, p, len); } @*/;
         }
 
         // otherwise we are doomed (i.e., some values between `v - 1 ulp` and `v + 1 ulp` are
@@ -1031,6 +1162,36 @@ pub fn format_exact<'a>(
 ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
 //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
+// After a panic in the fallback (site class 13): the tokens. After a panic in format_exact_opt: buf's borrow is open,
+// the laundered slice x (its own panic state, see there) has not ended; the safety proof would end both. The safety proof
+// is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 13 {
+        [qa]lifetime_token('a) &*& [qd]lifetime_token(kd)
+    } else {
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+        slice_mut_ends::<MaybeUninit<u8>>(?x, buf as *MaybeUninit<u8>, buf.len()) &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(x, buf.len()) == true &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true &*&
+        if s == 10 {
+            opened_Decoded(kd, t, ?dr, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*dr).mant |-> ?_ &*& [f2](*dr).minus |-> ?_ &*&
+            [f3](*dr).plus |-> ?_ &*& [f4](*dr).exp |-> ?_ &*& [f5](*dr).inclusive |-> ?_ &*& x[..buf.len()] |-> ?_
+        } else {
+            [qd]lifetime_token(kd) &*&
+            if s == 1 {
+                prefix_kept::<u8>(x, ?r, buf.len(), ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+                slice_ref_initialized::<MaybeUninit<u8>>(r, buf.len()) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, buf.len(), ?all)
+            } else if s == 2 {
+                x[..buf.len()] |-> ?all &*& len_held::<u8>(t, x as *u8, buf.len(), ?n, ?vs, all)
+            } else if s == 3 {
+                (x as *u8)[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (x + n)[..buf.len() - n] |-> ?_
+            } else {
+                s == 11 &*& init_prefix::<u8>(t, x as *u8, buf.len(), ?n)
+            }
+        }
+    };
+@*/
 /*@
 safety_proof {
     let result = call();
@@ -1079,7 +1240,8 @@ safety_proof {
             let d2 = unsafe { &*(d as *const Decoded) };
             //@ close [fd2]ref_initialized_::<Decoded>(dr2)();
             //@ close_frac_borrow(fd2, ref_initialized_(dr2));
-            fallback(d2, buf, limit)
+            //@ close grisu_site(13);
+            fallback(d2, buf, limit) /*@ { open grisu_site(13); } @*/
         }
     }
 }
