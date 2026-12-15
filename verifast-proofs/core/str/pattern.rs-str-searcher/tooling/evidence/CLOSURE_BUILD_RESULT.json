@@ -1,0 +1,14 @@
+{
+  "started_utc": "2026-12-08T01:27:50.094497+00:00",
+  "command": [
+    "/workspace/scratch/c67137a61d72/review_20261208/pr827_replay/cargo/bin/cargo",
+    "build",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/upstream/closure_support/source/src/rust_frontend/vf_mir_exporter/Cargo.toml"
+  ],
+  "exit_code": 0,
+  "seconds": 31.683488169000157,
+  "log_sha256": "2ad3247f2282d4cd4eddb4b4b50b9229d883ae92c1d6981eea1750936a2069f2"
+}

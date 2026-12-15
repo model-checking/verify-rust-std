@@ -1,0 +1,123 @@
+{
+  "status": "PORTABLE_BUILD_INPUTS_AND_SOURCE_PREPARATION_VALIDATED",
+  "upstream_proof": {
+    "author": "Anthony Gair",
+    "pull_request": 827,
+    "repository": "https://github.com/model-checking/verify-rust-std",
+    "commit": "f19eca32db4873c353d918b1d7e6de1a1c4a032a"
+  },
+  "upstream_build_script": {
+    "path": "upstream/build-verifast.original.sh",
+    "sha256": "3a29480d7e5d2f86fb7ec87c71e8cfc16edd961328c6c74a8700df31a66607a0",
+    "byte_identical_to_provided_upstream": true
+  },
+  "base_release": {
+    "version": "26.10",
+    "repository": "https://github.com/verifast/verifast",
+    "commit": "f76012fb518703b1d98e243ac4f487f16877cfcb"
+  },
+  "ordered_patches": [
+    {
+      "path": "patches/00-verifast-26.10.patch",
+      "sha256": "87f02ac0bae78b1017ecf2fa1f7a3f7e9ca35d4dd68a9a87eebfe82cc04114a7",
+      "bytes": 950338
+    },
+    {
+      "path": "patches/10-parameter_free_enum_variance.patch",
+      "sha256": "06878d1d182ba2675aa2250c8c08257de32b30fd03af3982b95c76746fdb1f98",
+      "bytes": 719
+    },
+    {
+      "path": "patches/20-closure_annotation_routing.patch",
+      "sha256": "ea2aecd1b017fd1aa33ef44b614adb3d5ce3a6a8964518dfcc5e6b4ca3fbef5f",
+      "bytes": 1977
+    },
+    {
+      "path": "patches/30-slice_iter_contract.patch",
+      "sha256": "4468c647de3ab23c9c1aa917c8f191b0e7ebf0f0313ebfb83725ffd035dfb268",
+      "bytes": 467
+    }
+  ],
+  "stage_trees": [
+    {
+      "stage": "release",
+      "tree": "d7e55e183ecabfdb0a79cfe600fd0f2419124926"
+    },
+    {
+      "stage": "00-verifast-26.10.patch",
+      "tree": "039758d8fd49043f56b9897420372aa285fa2542"
+    },
+    {
+      "stage": "10-parameter_free_enum_variance.patch",
+      "tree": "c88e5afaf7ba073ca3d3610ac7829eb5cd40a9c4"
+    },
+    {
+      "stage": "20-closure_annotation_routing.patch",
+      "tree": "3d54c4a6550694988904031c94b462db5b028e6b"
+    },
+    {
+      "stage": "30-slice_iter_contract.patch",
+      "tree": "ab8652c76d298a5274ac7c05b48aa9a458040720"
+    }
+  ],
+  "final_tree": "ab8652c76d298a5274ac7c05b48aa9a458040720",
+  "entrypoint": {
+    "path": "build-verifast.sh",
+    "sha256": "ad13923157f515cc5525b2b9814a9e7bb4f094132f8ea239915adaa0dd627696",
+    "finished_marker": "strsearcher-toolchain:ab8652c76d298a5274ac7c05b48aa9a458040720:nightly-2026-09-25"
+  },
+  "dependencies": {
+    "rust": {
+      "toolchain": "nightly-2026-09-25",
+      "manifest_url": "https://static.rust-lang.org/dist/2026-09-25/channel-rust-nightly.toml",
+      "manifest_sha256": "de893791a35cf258434a767d6d9009c261e052b741f420b99be64907014f5a70"
+    },
+    "vfdeps": {
+      "package": "vfdeps-adf88dc",
+      "url_prefix": "https://github.com/verifast/vfdeps/releases/download/25.01",
+      "linux_x86_64_sha256": "8d022c93d51a1d13ec1e782d767c60462405f6865d5ee416f82d6234e93ee580",
+      "macos_arm64_sha256": "8bd48b02aa1887321d28b8490fe5803ea045845324f5d2adf49e72ddb6643bc1"
+    },
+    "decoder": {
+      "repository": "https://github.com/btj/capnpc-ocaml-decoder",
+      "commit": "2d6606d9b59cd0c88a66729f3f076c10c0c8e0b2",
+      "cargo_locked": true
+    }
+  },
+  "executed_runtime_fingerprints": {
+    "verifast": "ed1ab5d17cf9fabe7dd1a2ede369b72462084d51c34776a3cf6417618d3cca93",
+    "refinement-checker": "9fac5a00b5839ac6f18900cfbddf82914b34b600cdef1a3dfda02ccef78f2b74",
+    "vf-rust-mir-exporter": "9bd81950864b9f501d27476f11447ef305f751f34d4cb2ab88a7114b6edb4c23"
+  },
+  "changed_component_source_matches": [
+    {
+      "source": "src/rust_frontend/vf_mir_translator/vf_mir_translator.ml",
+      "sha256": "9fd17ba2fa83b03ecdf0e6fa3a5039dabe6433d76616af28745fbf52cb8f9a9a",
+      "matches_executed_component_source": true,
+      "executed_component_source": "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/native/a3_closure/tool_source/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml"
+    },
+    {
+      "source": "src/rust_frontend/vf_mir_exporter/src/lib.rs",
+      "sha256": "d7101086dd25764c221ee31b09d8ca9de2c477692e3b82e244e6e94bfe3e906b",
+      "matches_executed_component_source": true,
+      "executed_component_source": "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/upstream/closure_support/source/src/rust_frontend/vf_mir_exporter/src/lib.rs"
+    },
+    {
+      "source": "bin/rust/std/lib.rsspec",
+      "sha256": "f1254164df03c71a066cd09cf5b20b6a15c1f26396f5cb2615735d071e5ae92f",
+      "matches_executed_component_source": true,
+      "executed_component_source": "/workspace/scratch/5d7427ac0c3f/strsearcher_push_2026_12_08/integration/runtime/bin/rust/std/lib.rsspec"
+    }
+  ],
+  "runtime_spec_files_matched": 25,
+  "new_entrypoint_validation": "evidence/ENTRYPOINT_VALIDATION.json",
+  "existing_component_builds": [
+    "evidence/A3_BUILD_RESULT.json",
+    "evidence/CLOSURE_BUILD_RESULT.json"
+  ],
+  "fresh_combined_binary_build_performed": false,
+  "fresh_network_build_performed": false,
+  "whole_tool_soundness_established": false,
+  "upstream_accepted": false,
+  "challenge_complete": false
+}

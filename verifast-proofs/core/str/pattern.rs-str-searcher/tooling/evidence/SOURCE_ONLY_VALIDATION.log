@@ -1,0 +1,7 @@
+== Fetching VeriFast release 26.10 commit f76012fb518703b1d98e243ac4f487f16877cfcb
+== Applying 00-verifast-26.10.patch
+== Applying 10-parameter_free_enum_variance.patch
+== Applying 20-closure_annotation_routing.patch
+== Applying 30-slice_iter_contract.patch
+== Source-only validation passed: ab8652c76d298a5274ac7c05b48aa9a458040720
+== No compiler build or dependency download was performed
