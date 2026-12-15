@@ -446,6 +446,7 @@ pub enum Sign {
 unsafe fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static str
 //@ req [?f](*decoded) |-> ?d;
 //@ ens [f](*decoded) |-> d &*& [_](result as *u8)[..result.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+//@ on_unwind_ens false;
 {
     match (*decoded, sign) {
         (FullDecoded::Nan, _) => "",
