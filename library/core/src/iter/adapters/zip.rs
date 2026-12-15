@@ -827,13 +827,14 @@ mod verify {
 
     // nth (TRA specialized -- an index-advance loop whose own get_unchecked
     // calls are live only for side-effecting sources, then super_nth -> next).
-    // Bounded end-to-end: small lengths let the advance loop and super_nth
-    // unroll without an unwind bound; the assert pins the Some/None boundary.
+    // Bounded end-to-end under an explicit unwind bound (trip counts are
+    // <= MAX_LEN + 2); the assert pins the Some/None boundary.
     // A receiver-unbounded nth is blocked by the same capability gap as
     // spec_fold below: the advance loop's safety rests on the inner iterators'
     // remaining counts, which no loop_invariant can name for generic sources
     // (model-checking/kani#4993).
     #[kani::proof]
+    #[kani::unwind(8)]
     fn check_zip_nth_bounded_e2e() {
         const MAX_LEN: usize = 4;
         let arr_a: [u8; MAX_LEN] = kani::any();
@@ -854,6 +855,7 @@ mod verify {
     // per-step get_unchecked calls live (that loop is dead code for pure
     // slice/Range sources).
     #[kani::proof]
+    #[kani::unwind(8)]
     fn check_zip_nth_sideeffect_source_u8() {
         const MAX_LEN: usize = 4;
         let arr_a: [u8; MAX_LEN] = kani::any();
