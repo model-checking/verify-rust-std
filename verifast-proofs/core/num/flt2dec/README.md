@@ -141,7 +141,19 @@ paths after a panic, also with wrapping arithmetic allowed there (its own VeriFa
 
 | Module | Functions verified also on the paths after a panic |
 |---|---|
-| (none yet) | |
+| `bignum.rs` | `from_small`, `clone` and `mul_small`, each for `Big64x20` and `Big8x3`; only `mul_small` can panic, and gives back its open borrow |
+| `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
+| `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
+| `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic |
+| `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic |
+| `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in (`format_shortest_opt`, `format_exact_opt`) |
+
+Not yet verified on the paths after a panic, and why:
+- `mul_pow2` and `from_u64` (`bignum.rs`): an index can panic inside a loop with a `req`/`ens` spec, and VeriFast does not yet support leaving such a loop by a panic.
+- Dragon's `format_shortest` and `format_exact`: they lend local big numbers to calls that can panic, and VeriFast cannot yet give a lent local back on the path after a panic.
+- `Ord::cmp` for `Big`, the `to_*_str` functions, `digits_to_dec_str`, `digits_to_exp_str`, and the safety proofs of Grisu's `format_*` functions: a safety proof that names the result cannot be written so that it passes both runs (in `mod.rs`, this run also loses a fact about byte-string literals).
+- The `cmp` and `cmp_mul_small` wrappers in `dragon.rs`: they depend on `Ord::cmp`'s contract after a panic, which is not yet proved in this run.
+- Grisu's `format_shortest` and `format_exact`: they fall back to Dragon's `format_*`, so they wait for those.
 
 We also planted 32 faults, one at a time (false postconditions, changed code, wrong uses of a contract, and laundering mistakes): VeriFast refused
 all 32 on VeriFast 204888d5, which is this VeriFast without its last twelve commits (the six listed first under "Where it comes from", and the specs for two array `IndexMut`s, `u8::carrying_mul`, `u64::unbounded_shr` and `Ordering`'s `==` and `<`, and the closure and reborrow changes).

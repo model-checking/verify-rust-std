@@ -171,6 +171,7 @@ macro_rules! define_bignum {
             pub fn from_small(v: $ty) -> $name
             //@ req thread_token(?t);
             //@ ens thread_token(t) &*& <Self>.own(t, result);
+            //@ on_unwind_ens false;
             //@ safety_proof { call(); }
             {
                 let mut base = [0; $n];
@@ -182,6 +183,7 @@ macro_rules! define_bignum {
             pub fn from_u64(mut v: u64) -> $name
             //@ req thread_token(?t);
             //@ ens thread_token(t) &*& <Self>.own(t, result);
+            //@ on_unwind_ens thread_token(t);
             //@ safety_proof { call(); }
             {
                 let mut base = [0; $n];
@@ -295,9 +297,54 @@ macro_rules! define_bignum {
             pub fn mul_small(&mut self, other: $ty) -> &mut $name
             //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
-            //@ safety_proof { call(); }
+            // After a panic (`&mut self.base[..sz]` or `self.base[sz]`, the two places that can panic) the borrow of *self is still open:
+            // VeriFast runs no ghost code after a panic. So this gives back what is open: half of the lifetime token is outside the borrow,
+            // the other half waits in the close token. The digits are in one of three forms, by the size. The safety proof closes the
+            // borrow again (see big_unwound_close below for callers).
+            /*@
+            on_unwind_ens thread_token(t) &*& [q/2]lifetime_token(k) &*& close_full_borrow_token(<Self>.full_borrow_content(t, self), q/2, k) &*&
+                (*self).size |-> ?s &*&
+                (if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::struct_Big64x20_padding(self as *num::imp::bignum::Big64x20)
+                } else {
+                    num::imp::bignum::tests::struct_Big8x3_padding(self as *num::imp::bignum::tests::Big8x3)
+                }) &*&
+                if s == 0 {
+                    num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?_ &*&
+                    num::imp::bignum::digits_ptr(&(*self).base)[..0] |-> ?_ &*& num::imp::bignum::digits_ptr(&(*self).base)[..0] |-> ?_
+                } else if s <= num::imp::bignum::digits_count(&(*self).base) {
+                    [1/2]num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?vs &*&
+                    [1/2]num::imp::bignum::digits_ptr(&(*self).base)[..s] |-> take(s, vs) &*&
+                    [1/2](num::imp::bignum::digits_ptr(&(*self).base) + s)[..num::imp::bignum::digits_count(&(*self).base) - s] |-> drop(s, vs)
+                } else {
+                    num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?_
+                };
+            @*/
+            /*@
+            safety_proof {
+                assert [?q0]lifetime_token(?k0);
+                call();
+                assert [?q1]lifetime_token(k0);
+                if q1 != q0 {
+                    // After a panic: close the borrow.
+                    assert (*self).size |-> ?s;
+                    let D = num::imp::bignum::digits_ptr(&(*self).base);
+                    let C = num::imp::bignum::digits_count(&(*self).base);
+                    if s == 0 {
+                        open array(D, 0, _);
+                        open array(D, 0, _);
+                    } else if s <= C {
+                        array_join(D);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(_t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(_t, self));
+                    leak full_borrow(_, _);
+                }
+            }
+            @*/
             {
-                //@ open_full_borrow(q, k, <Self>.full_borrow_content(t, self));
+                //@ open_full_borrow(q/2, k, <Self>.full_borrow_content(t, self));
                 //@ open <Self>.full_borrow_content(t, self)();
                 //@ Array_to_array(&(*self).base);
                 //@ assert [1]array(?P, ?N, ?vs0);
@@ -358,8 +405,8 @@ macro_rules! define_bignum {
                 }
                 @*/
                 if carry > 0 {
-                    //@ array_split(P, sz);
-                    //@ open array(P + sz, N - sz, _);
+                    // If sz == N, `self.base[sz]` panics with the digits whole; on_unwind_ens's second form takes them for s == N.
+                    //@ if sz < N { array_split(P, sz); open array(P + sz, N - sz, _); }
                     self.base[sz] = carry;
                     //@ close array(P + sz, N - sz, _);
                     //@ if sz == 0 { open array(P, 0, _); } else { array_join(P); }
@@ -376,9 +423,34 @@ macro_rules! define_bignum {
             pub fn mul_pow2(&mut self, bits: usize) -> &mut $name
             //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
-            //@ safety_proof { call(); }
+            // After a panic (`assert!(digits < $n)` or an index out of the digits) the borrow of *self is open, as in mul_small; here
+            // the digits are always whole.
+            /*@
+            on_unwind_ens thread_token(t) &*& [q/2]lifetime_token(k) &*& close_full_borrow_token(<Self>.full_borrow_content(t, self), q/2, k) &*&
+                (*self).size |-> ?_ &*&
+                (if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::struct_Big64x20_padding(self as *num::imp::bignum::Big64x20)
+                } else {
+                    num::imp::bignum::tests::struct_Big8x3_padding(self as *num::imp::bignum::tests::Big8x3)
+                }) &*&
+                num::imp::bignum::digits_ptr(&(*self).base)[..num::imp::bignum::digits_count(&(*self).base)] |-> ?_;
+            @*/
+            /*@
+            safety_proof {
+                assert [?q0]lifetime_token(?k0);
+                call();
+                assert [?q1]lifetime_token(k0);
+                if q1 != q0 {
+                    // After a panic: close the borrow.
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(_t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(_t, self));
+                    leak full_borrow(_, _);
+                }
+            }
+            @*/
             {
-                //@ open_full_borrow(q, k, <Self>.full_borrow_content(t, self));
+                //@ open_full_borrow(q/2, k, <Self>.full_borrow_content(t, self));
                 //@ open <Self>.full_borrow_content(t, self)();
                 //@ Array_to_array(&(*self).base);
                 //@ assert [1]array(?P, ?N, ?vs0);
@@ -644,6 +716,16 @@ macro_rules! define_bignum {
                 num::imp::bignum::base_lent(&(*other).base, ?ro, ?Q, n, ?ws, fo) &*& [1/2]ref_initialized(ro) &*& [fo/4]Q[..length(ws)] |-> ws &*& n <= length(ws) &*&
                 std::slice::elems_alive(Q, n, std::slice::ReadAccess(fo/4, take(n, ws)));
             @*/
+            // After a panic (`self.base[..sz]` or `other.base[..sz]`, when sz > N): as after a return, except that sz <= N is not known,
+            // and so the iterators' parts are there only if sz <= N. base_unlend_any gives both fractions back after either.
+            /*@
+            on_unwind_ens [fs](*self).size |-> ss &*& [fo](*other).size |-> so &*&
+                num::imp::bignum::base_lent(&(*self).base, ?rs, ?P, ?n, ?vs, fs) &*& [1/2]ref_initialized(rs) &*& [fs/4]P[..length(vs)] |-> vs &*&
+                (if n <= length(vs) { std::slice::elems_alive(P, n, std::slice::ReadAccess(fs/4, take(n, vs))) } else { true }) &*&
+                num::imp::bignum::base_lent(&(*other).base, ?ro, ?Q, n, ?ws, fo) &*& [1/2]ref_initialized(ro) &*& [fo/4]Q[..length(ws)] |-> ws &*&
+                (if n <= length(ws) { std::slice::elems_alive(Q, n, std::slice::ReadAccess(fo/4, take(n, ws))) } else { true }) &*&
+                num::imp::bignum::cmp_site(&(*other).base, _, _);
+            @*/
             /*@
             safety_proof {
                 assert [_](<Self>.share(?ks, _t, self)) &*& [_](<Self>.share(?ko, _t, other));
@@ -655,24 +737,39 @@ macro_rules! define_bignum {
                 let go = open_frac_borrow(ko, <Self>.full_borrow_content(_t, other), qo/2);
                 open [gs]<Self>.full_borrow_content(_t, self)();
                 open [go]<Self>.full_borrow_content(_t, other)();
+                // The first run's form. The second run needs, in place of the next two lines (one text cannot serve both runs, see
+                // the pbig notes): let outcome = call(); match outcome { returning(result) => { close std::cmp::Ordering_own(_t, result); }
+                // unwinding => { open num::imp::bignum::cmp_site(&(*other).base, _, ?second); if !second { leak ref_precreated_token(_, _); } } }
                 let result = call();
-                num::imp::bignum::base_unlend(&(*self).base);
-                num::imp::bignum::base_unlend(&(*other).base);
+                close std::cmp::Ordering_own(_t, result);
+                num::imp::bignum::base_unlend_any(&(*self).base);
+                num::imp::bignum::base_unlend_any(&(*other).base);
                 close [gs]<Self>.full_borrow_content(_t, self)();
                 close [go]<Self>.full_borrow_content(_t, other)();
                 close_frac_borrow(gs, <Self>.full_borrow_content(_t, self));
                 close_frac_borrow(go, <Self>.full_borrow_content(_t, other));
-                close std::cmp::Ordering_own(_t, result);            }
+            }
             @*/
             {
                 use crate::cmp::max;
                 let sz = max(self.size, other.size);
                 //@ let P = num::imp::bignum::base_lend(&(*self).base, sz);
                 //@ let Q = num::imp::bignum::base_lend(&(*other).base, sz);
+                // The iterators' parts are set aside before the two indexes, which panic if sz > N, so that both panics leave the
+                // same state.
+                /*@
+                if sz <= num::imp::bignum::digits_count(&(*self).base) {
+                    close std::slice::elems_alive(P, sz, std::slice::ReadAccess(fs/4, take(sz, Array_elems(bs))));
+                    close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(fo/4, take(sz, Array_elems(bo))));
+                }
+                @*/
+                //@ assert ref_precreated_token(&(*other).base, ?ro0);
+                //@ close num::imp::bignum::cmp_site(&(*other).base, ro0, false);
                 let lhs = self.base[..sz].iter().cloned().rev();
+                //@ open num::imp::bignum::cmp_site(&(*other).base, ro0, false);
+                //@ close num::imp::bignum::cmp_site(&(*other).base, ro0, true);
                 let rhs = other.base[..sz].iter().cloned().rev();
-                //@ close std::slice::elems_alive(P, sz, std::slice::ReadAccess(fs/4, take(sz, Array_elems(bs))));
-                //@ close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(fo/4, take(sz, Array_elems(bo))));
+                //@ open num::imp::bignum::cmp_site(&(*other).base, ro0, true);
                 lhs.cmp(rhs)
             }
         }
@@ -681,6 +778,7 @@ macro_rules! define_bignum {
             fn clone(&self) -> Self
             //@ req thread_token(?t) &*& [_](<Self>.share)(?k, t, self) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <Self>.own(t, result);
+            //@ on_unwind_ens false;
             //@ safety_proof { call(); }
             {
                 //@ open <Self>.share(k, t, self);
@@ -924,6 +1022,38 @@ lem Big64x20_sync(t1: thread_id_t)
     leak Big64x20_share(k, t1, l);
 }
 
+// The digits of a big number as an array chunk, for both digit types (the text of a contract in define_bignum! is shared by both).
+fix digits_ptr<T, N>(x: *[T; N]) -> *T { x as *T }
+fix digits_count<T, N>(x: *[T; N]) -> i32 { int_of_const(typeid(N)) }
+
+// For callers of Big64x20::mul_small: what its on_unwind_ens gives back closes the borrow again, with the whole token. (No ghost code
+// runs after a panic, so a caller can only use this where it gets control back with the outcome, e.g. in a safety proof.)
+lem big_unwound_close(t: thread_id_t, x: *Big64x20, k: lifetime_t, q: real)
+    nonghost_callers_only
+    req [q/2]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), q/2, k) &*&
+        (*x).size |-> ?s &*& struct_Big64x20_padding(x) &*&
+        if s == 0 {
+            digits_ptr(&(*x).base)[..digits_count(&(*x).base)] |-> ?_ &*& digits_ptr(&(*x).base)[..0] |-> ?_ &*& digits_ptr(&(*x).base)[..0] |-> ?_
+        } else if s <= digits_count(&(*x).base) {
+            [1/2]digits_ptr(&(*x).base)[..digits_count(&(*x).base)] |-> ?vs &*& [1/2]digits_ptr(&(*x).base)[..s] |-> take(s, vs) &*&
+            [1/2](digits_ptr(&(*x).base) + s)[..digits_count(&(*x).base) - s] |-> drop(s, vs)
+        } else {
+            digits_ptr(&(*x).base)[..digits_count(&(*x).base)] |-> ?_
+        };
+    ens full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
+{
+    let D = digits_ptr(&(*x).base);
+    if s == 0 {
+        open array(D, 0, _);
+        open array(D, 0, _);
+    } else if s <= 20 {
+        array_join(D);
+    }
+    array_to_Array(&(*x).base);
+    close Big64x20_full_borrow_content(t, x)();
+    close_full_borrow(Big64x20_full_borrow_content(t, x));
+}
+
 // `&self.base[..n]` in `Ord::cmp`: a shared reference r to the digits, made from half of the caller's fraction f. A quarter goes
 // to the indexing (whole array) and, if n is within the array, a quarter of the first n digits goes to the iterator (elems_alive).
 // What is left is kept here, and base_unlend gives the caller's fraction back.
@@ -976,6 +1106,25 @@ lem base_unlend<T, N>(x: *[T; N])
     array_join(P);
     array_to_Array(r);
     end_ref_readonly(r);
+}
+
+// Ord::cmp after a panic: in the first index (second == false), the reference to other's digits is not made yet.
+pred cmp_site<T, N>(x: *[T; N], r: *[T; N], second: bool) = if second { true } else { ref_precreated_token(x, r) };
+
+// As base_unlend, also after a panic of `&x[..n]` with n > N (then no part went to an iterator).
+lem base_unlend_any<T, N>(x: *[T; N])
+    nonghost_callers_only
+    req base_lent(x, ?r, ?P, ?n, ?vs, ?f) &*& [1/2]ref_initialized(r) &*& [f/4]P[..length(vs)] |-> vs &*&
+        if n <= length(vs) { std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(f/4, take(n, vs))) } else { true };
+    ens [f](*x |-> Array_of_elems(vs));
+{
+    if n <= length(vs) {
+        base_unlend(x);
+    } else {
+        open base_lent(x, r, P, n, vs, f);
+        array_to_Array(r);
+        end_ref_readonly(r);
+    }
 }
 
 @*/
