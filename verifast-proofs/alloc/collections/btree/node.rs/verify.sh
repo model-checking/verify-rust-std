@@ -170,6 +170,144 @@ print(f"OK: all {total} lemmas in verified/**/*.rs have a body; {len(type_defs)}
 PY
 )
 
+# 2c. Normal form of verified/ and pins. Steps 2 and 2b read the sources as text. This step rejects every text that
+#     VeriFast could read differently from them, pins the trusted files by hash, and counts, over the whole text
+#     (comments included), the words that TRUSTED-BASE.md gives numbers for. Every rule fails closed.
+(cd "$SCRIPT_DIR" && python3 -I - <<'PY'
+PINNED_SHA256 = {
+    "verified/std_extra.rsspec":
+        "66248d6397a26db4f7d56e5616f0307e1fa08311756b0bb0122ab65849ed8f3f",
+}
+OTHER_FILES = {"verified/std_extra.rsspec"}  # the only file under verified/ that is not a .rs file
+WORD_COUNTS = {
+    "lem": 61,
+    "lem_auto": 0,
+    "type_pred_def": 0,
+    "type_proj_def": 0,
+    "allow_dead_code": 80,
+    "leak": 7,
+}
+# Definitions of the form `pred<..> <Type>.name(..) = ..;` (instances of a type predicate), by name.
+# SHA-256 of the sorted lines (leading and trailing spaces removed) that contain each word.
+LINE_SHA256 = {
+    "type_pred_def": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "type_proj_def": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "allow_dead_code": "251070bf330703046353e3a3e1c34077994614a18d0c096ac0b4531a591ff841",
+    "leak": "9271200be607bd6079f3990af31c5d8cc515122c8daf361297cae7e2d0cf3ae0",
+}
+TYPE_PRED_INSTANCES = {"own": 2}
+FORBIDDEN = [
+    (r"(?<!kani::)\bassume\s*\(", "assume(...)"),
+    (r"\bassume_correct\b", "assume_correct"),
+    (r"__VeriFast_wrapper", "__VeriFast_wrapper"),
+    (r"verifast\s*::\s*trusted", "#[verifast::trusted]"),
+    (r"allow_assume", "allow_assume"),
+    (r"ignore_ref_creation", "ignore_ref_creation"),
+    (r"trusted_safe_trait_contract", "trusted_safe_trait_contract"),
+    (r"#\s*!?\s*\[\s*path\b", "#[path]"),
+    (r"\binclude(?:_str|_bytes)?\s*!", "include!"),
+]
+import hashlib, os, re, sys
+errors = []
+
+# Files. The trusted files are pinned by hash: a change to one of them is a change of what the proof assumes.
+for path, want in sorted(PINNED_SHA256.items()):
+    if os.path.islink(path) or not os.path.isfile(path):
+        errors.append(f"{path}: not a regular file")
+        continue
+    got = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    if got != want:
+        errors.append(f"{path}: sha256 is {got}, pinned is {want}. This file is part of what the proof assumes: "
+                      "review the change, update TRUSTED-BASE.md, then update the pin in verify.sh")
+sources = []
+for dp, dns, fns in os.walk("verified"):
+    for n in sorted(dns + fns):
+        p = os.path.join(dp, n)
+        if os.path.islink(p) or n.startswith("."):
+            errors.append(f"{p}: a symbolic link or dot-file under verified/")
+        elif n in fns and p.endswith(".rs"):
+            sources.append(p)
+        elif n in fns and p not in OTHER_FILES:
+            errors.append(f"{p}: a file under verified/ that is neither a .rs file nor one of {sorted(OTHER_FILES)}")
+
+# Text. VeriFast reads `//@` to the end of the line and `/*@ ... @*/` as annotations, wherever they start. Steps 2
+# and 2b read `//@` only at the start of a line, and end a block at the first `@*/`. The rules below reject every
+# text for which the two readings could differ.
+texts = {}
+for p in sorted(sources):
+    try:
+        t = open(p, "rb").read().decode("utf-8")
+    except UnicodeDecodeError as e:
+        errors.append(f"{p}: not UTF-8 ({e})")
+        continue
+    texts[p] = t
+    for m in re.finditer(r"[^\n\x20-\x7e]", t):
+        c = m.group(0)
+        if c.isspace() or not c.isprintable():
+            errors.append(f"{p}:{t.count(chr(10), 0, m.start()) + 1}: character U+{ord(c):04X}; "
+                          "the only white space allowed is the space and the line feed")
+            break
+    for i, line in enumerate(t.split("\n"), 1):
+        k = line.find("//@")
+        if k >= 0 and line[:k].strip(" ") != "":
+            errors.append(f"{p}:{i}: `//@` after other text on the line")
+        if k >= 0 and "/*" in line[k:]:
+            errors.append(f"{p}:{i}: `/*` in a `//@` line")
+    pos = 0
+    while True:
+        a = t.find("/*@", pos)
+        if a < 0:
+            break
+        b = t.find("@*/", a + 3)
+        if b < 0:
+            errors.append(f"{p}:{t.count(chr(10), 0, a) + 1}: `/*@` without `@*/`")
+            break
+        if "/*" in t[a + 3:b] or "*/" in t[a + 3:b]:
+            errors.append(f"{p}:{t.count(chr(10), 0, a) + 1}: a comment delimiter inside this `/*@ ... @*/` block")
+        pos = b + 3
+    if t.count("/*@") != t.count("@*/"):
+        errors.append(f"{p}: {t.count('/*@')} `/*@` but {t.count('@*/')} `@*/`")
+    for rx, what in FORBIDDEN:
+        for m in re.finditer(rx, t):
+            errors.append(f"{p}:{t.count(chr(10), 0, m.start()) + 1}: forbidden: {what}")
+
+# Counts over the whole text of verified/**/*.rs, comments and strings included, so that no spelling or position
+# of a word escapes them. A change of a count must be made here and in the documents together.
+whole = "\n".join(texts[p] for p in sorted(texts))
+counts = {}
+for word, want in WORD_COUNTS.items():
+    counts[word] = len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])", whole))
+    if counts[word] != want:
+        errors.append(f"the word `{word}` occurs {counts[word]} times in verified/**/*.rs, expected {want}")
+
+# Lines. The counts do not see a change inside a line, such as other arguments for a call of a trusted lemma
+# with a side condition or one more chunk in a `leak` command. Every line that contains one of these words is
+# pinned: the SHA-256 of the sorted lines is fixed here, so such a change is also a change of this script.
+for word, want in LINE_SHA256.items():
+    rx = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])")
+    lines = sorted(l.strip(" ") for l in whole.split("\n") if rx.search(l))
+    got = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    if got != want:
+        errors.append(f"the lines that contain `{word}` changed (sha256 {got}, pinned {want}); they are now:\n    "
+                      + "\n    ".join(lines))
+
+# Instances of type predicates. `pred<..> <Type>.own(..)` and `.share(..)` come with proof obligations; an instance
+# of another type predicate (one declared in std_extra.rsspec) is a definition that VeriFast takes as given, like a
+# `type_pred_def`. The number of instances per predicate name is fixed here.
+import collections
+inst = dict(collections.Counter(
+    m.group(1) for m in re.finditer(r"(?<![A-Za-z0-9_])pred\s*<[^;={}]*?\.\s*([A-Za-z0-9_]+)\s*\(", whole)))
+if inst != TYPE_PRED_INSTANCES:
+    errors.append(f"type predicate instances `pred<..> <Type>.name(..)` by name: {inst}, expected {TYPE_PRED_INSTANCES}")
+
+if errors:
+    for e in errors:
+        print("ERROR: " + e, file=sys.stderr)
+    sys.exit(1)
+print(f"OK: verified/ is in normal form ({len(texts)} .rs files); pinned: {sorted(PINNED_SHA256)}; word counts: {counts}; lines pinned for {len(LINE_SHA256)} words; type predicate instances: {inst}")
+PY
+)
+
 # 3. Reproducibly build/cache patched VeriFast 26.10
 VF_OUT_DIR="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch4}"
 bash "$SCRIPT_DIR/verifast-patches/build.sh" "$VF_OUT_DIR"
@@ -270,7 +408,8 @@ for MODE in on off; do
   # names printed by `-verbose 1`, sorted; a name printed n times is listed n times). Under -skip_specless_fns a function that
   # loses its contract is skipped without an error; this comparison reports it. After a deliberate change of the
   # set of verified functions, regenerate the file with VF_UPDATE_FUNCTION_LIST=1 (written in the
-  # debug-assertions=on run; the debug-assertions=off run is then compared with it).
+  # debug-assertions=on run; the debug-assertions=off run is then compared with it). Such a run does not check the
+  # list, so it ends with exit status 3.
   python3 - "$VF_LOG" "$SCRIPT_DIR/verified-functions.txt" "${VF_UPDATE_FUNCTION_LIST:-0}" "$MODE" <<'PY'
 import collections, re, sys
 log, lst, update, mode = sys.argv[1:5]
@@ -284,6 +423,8 @@ for line in open(log, errors="replace"):
             sys.exit(f"ERROR: unexpected line in the VeriFast log: {line!r}")
         if m.group(1).startswith("verified/"):
             names.append(m.group(2))
+        elif not m.group(1).startswith("/"):
+            sys.exit(f"ERROR: the VeriFast log names a function of a file that is neither under verified/ nor a VeriFast library file: {line!r}")
 if not names:
     sys.exit("ERROR: the VeriFast log names no verified function under verified/")
 if update == "1" and mode == "on":
@@ -312,5 +453,10 @@ PY
 
   "$VF_BIN/refinement-checker" --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs
 done
+
+if [ "${VF_UPDATE_FUNCTION_LIST:-0}" = "1" ]; then
+  echo "verified-functions.txt was regenerated by this run, so this run did not check it. Run verify.sh again without VF_UPDATE_FUNCTION_LIST." >&2
+  exit 3
+fi
 
 echo "Challenge 4 (alloc::collections::btree::node): ALL 34/34 explicit targets (110/119 original functions + 9 verified-only helpers) verified and refinement-checked (debug-assertions=on and off)."
