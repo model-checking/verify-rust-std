@@ -225,7 +225,8 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   are refused; where the `to_*_str` functions write `parts`, they say in `on_unwind_ens` what is held instead (`tos_at`). Ghost names declared
   inside a `let_lft` block around the site may not be used in S. VeriFast keeps such names in scope after the block, so this rule is an
   explicit refusal (VeriFast checks the names S uses), not ordinary scoping. One round of attacks (15 programs) found no false claim accepted
-  in the second run. It adds no specification. VeriFast's maintainers have not reviewed it.
+  in the second run. It adds no specification. VeriFast's maintainers have not reviewed it. model-checking/verify-rust-std#850 was first
+  to run user ghost code on the path after a panic (its own change, one block per function); T5 is written independently, one block per site.
 - **More trusted contracts,** in `bin/rust/std/lib.rsspec`: `==` and `<` on `Ordering`; `Index` for `..end` on `[u64; 20]` and `[u8; 3]`;
   `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those; and `iter_mut()`, `rev()` and the reversed iterator's
   `next` (assumption 2).
