@@ -534,22 +534,27 @@ mod slice {
         ens std::mem::maybe_uninit_init_own::<T>(t)(m);
 
     // Linear borrow pair for calling `ExactSizeIterator::len(&self)` on `self: &mut std::slice::Iter<'a, T>`.
-    pred slice_iter_mut_len_end<R, S>(k: lifetime_t, t: thread_id_t, pp: *R, f: real, rv: R, p: *S, s: S);
+    // `pp` is the address of the local that holds the reference `rv`, and `p` is the iterator that `rv`
+    // points to. The caller owns that iterator, so it may share the reference to it for `k`.
+    // `slice::Iter` has no interior mutability, so the iterator has the same value `s` afterwards, and
+    // `len` returns its length, which is what `slice_iter_len(s)` stands for. The pair is stated for
+    // `&mut slice::Iter` only: for other types neither of the two facts holds.
+    pred slice_iter_mut_len_end<'b, 'a, T>(k: lifetime_t, t: thread_id_t, pp: *&'b mut std::slice::Iter<'a, T>, f: real, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>, s: std::slice::Iter<'a, T>);
 
-    lem slice_iter_mut_len_begin<R, S>(k: lifetime_t, t: thread_id_t, pp: *R, rv: R, p: *S);
+    lem slice_iter_mut_len_begin<'b, 'a, T>(k: lifetime_t, t: thread_id_t, pp: *&'b mut std::slice::Iter<'a, T>, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>);
         nonghost_callers_only
-        req [?q]lifetime_token(k) &*& [?f](*pp |-> rv) &*& *p |-> ?s &*& <S>.own(t, s);
+        req [?q]lifetime_token(k) &*& [?f](*pp |-> rv) &*& (rv as *std::slice::Iter<'a, T>) == p &*& *p |-> ?s &*& <std::slice::Iter<'a, T>>.own(t, s);
         ens [q]lifetime_token(k)
-            &*& [_](<R>.share(k, t, pp))
+            &*& [_](<&'b mut std::slice::Iter<'a, T>>.share(k, t, pp))
             &*& [_]frac_borrow(k, ref_initialized_(pp))
-            &*& 0 <= slice_iter_len::<S>(s) &*& slice_iter_len::<S>(s) <= usize::MAX
-            &*& slice_iter_mut_len_end::<R, S>(k, t, pp, f, rv, p, s);
+            &*& 0 <= slice_iter_len::<std::slice::Iter<'a, T>>(s) &*& slice_iter_len::<std::slice::Iter<'a, T>>(s) <= usize::MAX
+            &*& slice_iter_mut_len_end::<'b, 'a, T>(k, t, pp, f, rv, p, s);
 
-    lem slice_iter_mut_len_finish<R, S>(k: lifetime_t, t: thread_id_t, pp: *R);
+    lem slice_iter_mut_len_finish<'b, 'a, T>(k: lifetime_t, t: thread_id_t, pp: *&'b mut std::slice::Iter<'a, T>);
         nonghost_callers_only
-        req [_]lifetime_dead_token(k) &*& slice_iter_mut_len_end::<R, S>(k, t, pp, ?f, ?rv, ?p, ?s)
-            &*& [_](<R>.size_hint_post(k, t, ref_origin(pp), ?r));
-        ens [f](*pp |-> rv) &*& *p |-> s &*& <S>.own(t, s) &*& r.0 == slice_iter_len::<S>(s);
+        req [_]lifetime_dead_token(k) &*& slice_iter_mut_len_end::<'b, 'a, T>(k, t, pp, ?f, ?rv, ?p, ?s)
+            &*& [_](<&'b mut std::slice::Iter<'a, T>>.size_hint_post(k, t, ref_origin(pp), ?r));
+        ens [f](*pp |-> rv) &*& *p |-> s &*& <std::slice::Iter<'a, T>>.own(t, s) &*& r.0 == slice_iter_len::<std::slice::Iter<'a, T>>(s);
 
     // Linear bridge for `<&mut std::slice::Iter<'a, T> as AsRef<[T]>>::as_ref`.
     pred slice_iter_as_ref_held<R, S, T>(pp: *R, f_pp: real, rv: R, p: *S, f_p: real, it: S, res: *[T]);
