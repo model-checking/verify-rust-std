@@ -123,6 +123,10 @@ jobs:
       # - unicode::unicode_data::conversions::to_* are not listed for now: since the
       #   Unicode tables were regenerated (nightly-2026-09-25) they exceed the 10m
       #   timeout on macOS and the ubuntu runner died while verifying them.
+      # - isize::carrying_mul is not listed: the CarryingMulAdd fallback in
+      #   intrinsics/fallback.rs widens isize to the unsigned UDoubleSize, so the
+      #   multiplication and additions overflow for negative operands
+      #   (https://github.com/rust-lang/rust/issues/166858).
       - name: Run Kani Verification
         if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || inputs.autoharness
         run: |
@@ -139,6 +143,17 @@ jobs:
             --include-pattern char::convert::from_u32_unchecked \
             --include-pattern core_arch::x86::__m128d::as_f64x2 \
             --include-pattern "convert::num::<impl.convert::From<num::nonzero::NonZero<" \
+            --include-pattern "num::<impl.i8>::carrying_mul$" \
+            --include-pattern "num::<impl.i16>::carrying_mul$" \
+            --include-pattern "num::<impl.i32>::carrying_mul$" \
+            --include-pattern "num::<impl.i64>::carrying_mul$" \
+            --include-pattern "num::<impl.i128>::carrying_mul$" \
+            --include-pattern "num::<impl.u8>::carrying_mul$" \
+            --include-pattern "num::<impl.u16>::carrying_mul$" \
+            --include-pattern "num::<impl.u32>::carrying_mul$" \
+            --include-pattern "num::<impl.u64>::carrying_mul$" \
+            --include-pattern "num::<impl.u128>::carrying_mul$" \
+            --include-pattern "num::<impl.usize>::carrying_mul$" \
             --include-pattern "num::<impl.i8>::unchecked_add" \
             --include-pattern "num::<impl.i16>::unchecked_add" \
             --include-pattern "num::<impl.i32>::unchecked_add" \
