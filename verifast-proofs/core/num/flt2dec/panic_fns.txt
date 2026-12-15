@@ -12,8 +12,6 @@ num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::div_rem_upto_16
 num::imp::flt2dec::strategy::dragon::mul_pow2__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::mul_small__VeriFast_wrapper
-num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
-num::imp::flt2dec::strategy::dragon::cmp_mul_small__VeriFast_wrapper
 num::imp::flt2dec::determine_sign
 num::imp::flt2dec::strategy::grisu::max_pow10_no_more_than
 num::imp::flt2dec::strategy::grisu::format_shortest_opt::round_and_weed
