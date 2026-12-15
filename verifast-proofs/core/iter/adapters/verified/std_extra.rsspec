@@ -71,10 +71,13 @@ mod option {
         }
     }
 
-    // Rust enum memory-layout axiom for `(&raw const val).byte_add(offset_of!(Option<T>, Some.0)).cast::<MaybeUninit<T>>()`
-    // (analogous to VeriFast's built-in `open_points_to_Option_Some` in `bin/rust/std/lib.rsspec:1514`,
-    // valid for both `Some(x)` and `None` because reading inactive enum payload bytes as `MaybeUninit<T>` is defined).
-    pred Option_payload_borrowed<T>(l: *Option<T>, v: Option<T>);
+    // Rust enum memory-layout axiom for `(&raw const val).byte_add(offset_of!(Option<T>, Some.0)).cast::<MaybeUninit<T>>()`.
+    // It is modelled on VeriFast's built-in `open_points_to_Option_Some` (`bin/rust/std/lib.rsspec`), with two
+    // differences. It also applies to `None`, because reading the payload bytes of an inactive variant as
+    // `MaybeUninit<T>` is defined. And it is a read-only view: `close_Option_payload_as_MaybeUninit` gives the
+    // `Option` chunk back with its original value `v`, so it requires the payload to hold the value `mu` that
+    // `open_Option_payload_as_MaybeUninit` produced. The token records `mu` for that purpose.
+    pred Option_payload_borrowed<T>(l: *Option<T>, v: Option<T>, mu: std::mem::MaybeUninit<T>);
 
     lem Option_Some_0_offset_within_limits<T>(l: *Option<T>);
         req [?f](*l |-> ?v);
@@ -85,16 +88,16 @@ mod option {
 
     lem open_Option_payload_as_MaybeUninit<T>(l: *Option<T>);
         req [?f](*l |-> ?v);
-        ens [f]Option_payload_borrowed::<T>(l, v)
-            &*& [f](*(ptr_add(l as pointer, Option_Some_0_offset::<T>()) as *std::mem::MaybeUninit<T>) |-> ?mu)
+        ens [f](*(ptr_add(l as pointer, Option_Some_0_offset::<T>()) as *std::mem::MaybeUninit<T>) |-> ?mu)
+            &*& [f]Option_payload_borrowed::<T>(l, v, mu)
             &*& match v {
                 Option::Some(x) => mu == std::mem::MaybeUninit::new(x),
                 Option::None => true,
             };
 
     lem close_Option_payload_as_MaybeUninit<T>(l: *Option<T>);
-        req [?f]Option_payload_borrowed::<T>(l, ?v)
-            &*& [f](*(ptr_add(l as pointer, Option_Some_0_offset::<T>()) as *std::mem::MaybeUninit<T>) |-> _);
+        req [?f]Option_payload_borrowed::<T>(l, ?v, ?mu)
+            &*& [f](*(ptr_add(l as pointer, Option_Some_0_offset::<T>()) as *std::mem::MaybeUninit<T>) |-> mu);
         ens [f](*l |-> v);
     @*/
 }
