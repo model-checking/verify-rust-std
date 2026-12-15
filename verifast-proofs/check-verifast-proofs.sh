@@ -18,3 +18,5 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+bash alloc/rcs/arc.rs/verify.sh
