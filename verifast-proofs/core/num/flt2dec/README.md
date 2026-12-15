@@ -46,7 +46,7 @@ function that uses them, is one of the trusted helpers.
    (`cached_power`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `from_u64`, `mul_small`, `mul_pow2`, `clone`, `div_rem_upto_16`,
    `cmp` (`Ord::cmp`, using the contracts of `Index` on arrays and of `iter().cloned().rev()` and `cmp` in assumption 2), and the wrappers of
    `mul_pow2`, `mul_small`, `cmp` and `cmp_mul_small`. So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
-   (they use the contracts of assumption 2).
+   (they use the contracts of assumption 2). model-checking/verify-rust-std#601 checked `Ord::cmp` earlier, with Kani (bounded).
 2. **Contracts of library functions,** in VeriFast's `bin/rust/std/lib.rsspec`, which VeriFast takes as true: `MaybeUninit::new`,
    `assume_init`, `[MaybeUninit<T>]::assume_init_mut`, `IndexMut` for `..end` and `start..end` on slices and for `..end` on `[u64; 20]` and `[u8; 3]`,
    `Index` for `..end` on `[u64; 20]` and `[u8; 3]` (as `IndexMut`: it panics unless `end` is within the array, and otherwise gives the first
@@ -136,7 +136,8 @@ checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumptio
 in `panic_fns.txt` (its full name, as VeriFast prints it) with the same options except `-ignore_unwind_paths`: so every path after a panic in
 that function is checked too, and its contract says what holds if it panics (`on_unwind_ens`). It runs with `-wrapping_arithmetic` and
 `-C overflow-checks=off` (assumption 3), and `verify.sh` checks that VeriFast's success message says so. The other functions don't pass this
-run yet. If `panic_fns.txt` is empty, the second run is skipped.
+run yet. If `panic_fns.txt` is empty, the second run is skipped. model-checking/verify-rust-std#850 was the first Ch28 entry to check the
+paths after a panic, also with wrapping arithmetic allowed there (its own VeriFast change, written differently from ours).
 
 | Module | Functions verified also on the paths after a panic |
 |---|---|
