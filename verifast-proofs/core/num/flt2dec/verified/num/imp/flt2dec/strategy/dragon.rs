@@ -391,6 +391,56 @@ lem big_unwound_split_close(t: thread_id_t, x: *Big64x20, k: lifetime_t)
     big_unwound_whole_close(t, x, k);
 }
 
+// For the on_unwind blocks of format_shortest and format_exact. A big number local, in the form in which VeriFast frees a local
+// at the end of a path after a panic: field by field, the digits as `array_`.
+lem big_local_end(x: *Big64x20)
+    req *x |-> ?_;
+    ens (*x).size |-> ?_ &*& num::imp::bignum::struct_Big64x20_padding(x) &*& (&(*x).base as *u64)[..20] |-?-> _;
+{
+    open_points_to(x);
+    array_to_array_(&(*x).base as *u64);
+}
+
+// What mul_pow2__VeriFast_wrapper (whole digits) or mul_small__VeriFast_wrapper (split digits) leaves after a panic: the loan
+// ends, and *x is back.
+lem big_mut_unwound_whole(t: thread_id_t, x: *Big64x20)
+    nonghost_callers_only
+    req big_mut_after(t, x, ?k, true) &*&
+        [?q1]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), ?q2, k) &*& q1 + q2 == 1/2 &*&
+        (*x).size |-> ?_ &*& num::imp::bignum::struct_Big64x20_padding(x) &*& (&(*x).base as *u64)[..20] |-> ?_;
+    ens *x |-> ?_;
+{
+    open big_mut_after(t, x, k, true);
+    big_unwound_whole_close(t, x, k);
+    leak full_borrow(k, _);
+    end_lifetime(k);
+    borrow_end(k, Big64x20_full_borrow_content(t, x));
+    Big64x20_fbc_open(t, x);
+}
+
+lem big_mut_unwound_split(t: thread_id_t, x: *Big64x20)
+    nonghost_callers_only
+    req big_mut_after(t, x, ?k, true) &*&
+        [?q1]lifetime_token(k) &*& close_full_borrow_token(Big64x20_full_borrow_content(t, x), ?q2, k) &*& q1 + q2 == 1/2 &*&
+        (*x).size |-> ?s &*& num::imp::bignum::struct_Big64x20_padding(x) &*&
+        if s == 0 {
+            (&(*x).base as *u64)[..20] |-> ?_ &*& (&(*x).base as *u64)[..0] |-> ?_ &*& (&(*x).base as *u64)[..0] |-> ?_
+        } else if s <= 20 {
+            [1/2](&(*x).base as *u64)[..20] |-> ?vs &*& [1/2](&(*x).base as *u64)[..s] |-> take(s, vs) &*&
+            [1/2]((&(*x).base as *u64) + s)[..20 - s] |-> drop(s, vs)
+        } else {
+            (&(*x).base as *u64)[..20] |-> ?_
+        };
+    ens *x |-> ?_;
+{
+    open big_mut_after(t, x, k, true);
+    big_unwound_split_close(t, x, k);
+    leak full_borrow(k, _);
+    end_lifetime(k);
+    borrow_end(k, Big64x20_full_borrow_content(t, x));
+    Big64x20_fbc_open(t, x);
+}
+
 @*/
 
 fn mul_pow2__VeriFast_wrapper(x: &mut Big, bits: usize)
@@ -487,6 +537,9 @@ fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize) { mul_pow10({ x }, n); }
 fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
 //@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);
+// After a panic in Ord::cmp (an index out of range), the on_unwind block gives the digits back (base_unlend_any) and closes the
+// borrows, as after a return.
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('b);
 //@ safety_proof { call(); }
 {
     // `x.cmp(y)` reborrows x and y. A reference is made for each, from a fraction of the memory that the share lends; `cmp` lends
@@ -505,6 +558,24 @@ fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
     //@ open [fx/2]Big64x20_full_borrow_content(t, px)();
     //@ Big64x20_fbc_close(t, py);
     //@ open [fy/2]Big64x20_full_borrow_content(t, py)();
+    /*@
+    on_unwind {
+        num::imp::bignum::base_unlend_any(&(*px).base);
+        num::imp::bignum::base_unlend_any(&(*py).base);
+        open num::imp::bignum::cmp_site(&(*py).base, _, ?second);
+        if !second { leak ref_precreated_token(_, _); }
+        close [fx/2]Big64x20_full_borrow_content(t, px)();
+        Big64x20_fbc_open(t, px);
+        close [fy/2]Big64x20_full_borrow_content(t, py)();
+        Big64x20_fbc_open(t, py);
+        end_ref_readonly(px);
+        end_ref_readonly(py);
+        Big64x20_fbc_close(t, x);
+        Big64x20_fbc_close(t, y);
+        close_frac_borrow(fx, Big64x20_full_borrow_content(t, x));
+        close_frac_borrow(fy, Big64x20_full_borrow_content(t, y));
+    }
+    @*/
     let r = x.cmp(y);
     //@ num::imp::bignum::base_unlend(&(*px).base);
     //@ num::imp::bignum::base_unlend(&(*py).base);
@@ -620,15 +691,23 @@ pub fn format_shortest<'a>(
 ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
 //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
+// After a panic: the two lifetime tokens. At each place that can panic, an on_unwind block (T5) ends what is lent there,
+// closes the buffer's borrow again and frees the big numbers' memory in the form VeriFast frees a local.
+//@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd);
 /*@
 safety_proof {
-    let result = call();
-    assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
-    close [f]slice_share::<u8>()('a, _t, result.0);
-    leak [f]slice_share::<u8>()('a, _t, result.0);
-    share_ref_own::<'a, [u8]>(_t, result.0);
-    close i16_own(_t, result.1);
-    close_tuple_2_own::<&'a [u8], i16>(_t, result);
+    let o = call();
+    match o {
+        returning(result) => {
+            assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
+            close [f]slice_share::<u8>()('a, _t, result.0);
+            leak [f]slice_share::<u8>()('a, _t, result.0);
+            share_ref_own::<'a, [u8]>(_t, result.0);
+            close i16_own(_t, result.1);
+            close_tuple_2_own::<&'a [u8], i16>(_t, result);
+        }
+        unwinding => {}
+    }
 }
 @*/
 {
@@ -647,12 +726,24 @@ safety_proof {
     // `high = (mant + plus) * 2^exp` will map to this exact floating point number,
     // with bounds included when the original mantissa was even (i.e., `!mant_was_odd`).
 
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(d.mant > 0);
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(d.minus > 0);
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(d.plus > 0);
-    assert!(d.mant.checked_add(d.plus).is_some());
-    assert!(d.mant.checked_sub(d.minus).is_some());
+    // (The condition on a line of its own: the calls in it are places that VeriFast counts as able to panic, and an on_unwind
+    // block is for the one place on the line after it.)
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
+    assert!(
+        d.mant.checked_add(d.plus).is_some()
+    );
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
+    assert!(
+        d.mant.checked_sub(d.minus).is_some()
+    );
     //@ open_for_len::<u8>('a, t, buf);
+    //@ on_unwind { close_after_len::<u8>('a, t, buf); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(buf.len() >= MAX_SIG_DIGITS);
     //@ close_after_len::<u8>('a, t, buf);
 
@@ -667,12 +758,15 @@ safety_proof {
     // - `v = mant / scale`
     // - `low = (mant - minus) / scale`
     // - `high = (mant + plus) / scale`
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     let mut mant = Big::from_u64(d.mant);
     //@ leak Big64x20_own(t, _);
     //@ close_points_to(&mant);
+    //@ on_unwind { big_local_end(&mant); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     let mut minus = Big::from_u64(d.minus);
     //@ leak Big64x20_own(t, _);
     //@ close_points_to(&minus);
+    //@ on_unwind { big_local_end(&mant); big_local_end(&minus); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     let mut plus = Big::from_u64(d.plus);
     //@ leak Big64x20_own(t, _);
     //@ close_points_to(&plus);
@@ -681,16 +775,20 @@ safety_proof {
     //@ close_points_to(&scale);
     if d.exp < 0 {
         //@ big_mut(t, &scale);
+        //@ on_unwind { big_mut_unwound_whole(t, &scale); big_local_end(&scale); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow2__VeriFast_wrapper(&mut scale, -d.exp as usize);
         //@ big_mut_done(&scale);
     } else {
         //@ big_mut(t, &mant);
+        //@ on_unwind { big_mut_unwound_whole(t, &mant); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow2__VeriFast_wrapper(&mut mant, d.exp as usize);
         //@ big_mut_done(&mant);
         //@ big_mut(t, &minus);
+        //@ on_unwind { big_mut_unwound_whole(t, &minus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow2__VeriFast_wrapper(&mut minus, d.exp as usize);
         //@ big_mut_done(&minus);
         //@ big_mut(t, &plus);
+        //@ on_unwind { big_mut_unwound_whole(t, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow2__VeriFast_wrapper(&mut plus, d.exp as usize);
         //@ big_mut_done(&plus);
     }
@@ -699,16 +797,20 @@ safety_proof {
     // divide `mant` by `10^k`. now `scale / 10 < mant + plus <= scale * 10`.
     if k >= 0 {
         //@ big_mut(t, &scale);
+        //@ on_unwind { leak Big64x20_own(t, _); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow10__VeriFast_wrapper(&mut scale, k as usize);
         //@ big_mut_done(&scale);
     } else {
         //@ big_mut(t, &mant);
+        //@ on_unwind { leak Big64x20_own(t, _); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow10__VeriFast_wrapper(&mut mant, -k as usize);
         //@ big_mut_done(&mant);
         //@ big_mut(t, &minus);
+        //@ on_unwind { leak Big64x20_own(t, _); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow10__VeriFast_wrapper(&mut minus, -k as usize);
         //@ big_mut_done(&minus);
         //@ big_mut(t, &plus);
+        //@ on_unwind { leak Big64x20_own(t, _); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow10__VeriFast_wrapper(&mut plus, -k as usize);
         //@ big_mut_done(&plus);
     }
@@ -738,6 +840,7 @@ safety_proof {
             //@ borrow(k0, Big64x20_full_borrow_content(t, &sum));
             {
                 //@ let_lft 'c = k0p;
+                //@ on_unwind { end_lifetime(k0); borrow_end(k0, Big64x20_full_borrow_content(t, &sum)); Big64x20_fbc_open(t, &sum); big_local_end(&sum); unlend_Big(k0, &scale); unlend_Big(k0, &mant); end_lifetime(k0p); unlend_Big(k0p, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
                 let added = sum.add/*@::<'b, 'c>@*/(&plus);
                 //@ full_borrow_into_frac(k0, Big64x20_full_borrow_content(t, added));
                 //@ close Big64x20_share(k0, t, added);
@@ -751,6 +854,7 @@ safety_proof {
                 let total = &*added;
                 //@ close [f0]ref_initialized_::<Big64x20>(r0)();
                 //@ close_frac_borrow(f0, ref_initialized_(r0));
+                //@ on_unwind { end_lifetime(k0); borrow_end(k0, Big64x20_full_borrow_content(t, &sum)); Big64x20_fbc_open(t, &sum); big_local_end(&sum); unlend_Big(k0, &scale); unlend_Big(k0, &mant); end_lifetime(k0p); unlend_Big(k0p, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
                 ord = cmp__VeriFast_wrapper/*@::<'b>@*/(s, total);
             }
             //@ leak <Ordering>.own(t, _);
@@ -777,12 +881,15 @@ safety_proof {
         k += 1;
     } else {
         //@ big_mut(t, &mant);
+        //@ on_unwind { big_mut_unwound_split(t, &mant); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_small__VeriFast_wrapper(&mut mant, 10);
         //@ big_mut_done(&mant);
         //@ big_mut(t, &minus);
+        //@ on_unwind { big_mut_unwound_split(t, &minus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_small__VeriFast_wrapper(&mut minus, 10);
         //@ big_mut_done(&minus);
         //@ big_mut(t, &plus);
+        //@ on_unwind { big_mut_unwound_split(t, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_small__VeriFast_wrapper(&mut plus, 10);
         //@ big_mut_done(&plus);
     }
@@ -800,6 +907,7 @@ safety_proof {
     //@ end_lifetime(kc1);
     //@ unlend_Big(kc1, &scale);
     //@ big_mut(t, &scale2);
+    //@ on_unwind { big_mut_unwound_whole(t, &scale2); big_local_end(&scale2); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     mul_pow2__VeriFast_wrapper(&mut scale2, 1);
     //@ big_mut_done(&scale2);
     //@ let kc2 = begin_lifetime();
@@ -814,6 +922,7 @@ safety_proof {
     //@ end_lifetime(kc2);
     //@ unlend_Big(kc2, &scale);
     //@ big_mut(t, &scale4);
+    //@ on_unwind { big_mut_unwound_whole(t, &scale4); big_local_end(&scale4); big_local_end(&scale2); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     mul_pow2__VeriFast_wrapper(&mut scale4, 2);
     //@ big_mut_done(&scale4);
     //@ let kc3 = begin_lifetime();
@@ -828,6 +937,7 @@ safety_proof {
     //@ end_lifetime(kc3);
     //@ unlend_Big(kc3, &scale);
     //@ big_mut(t, &scale8);
+    //@ on_unwind { big_mut_unwound_whole(t, &scale8); big_local_end(&scale8); big_local_end(&scale4); big_local_end(&scale2); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     mul_pow2__VeriFast_wrapper(&mut scale8, 3);
     //@ big_mut_done(&scale8);
 
@@ -853,6 +963,15 @@ safety_proof {
         //@ lend_Big(k1, t, &scale4);
         //@ lend_Big(k1, t, &scale8);
         //@ close common_lifetime(k1, 1);
+        /*@
+        on_unwind {
+            open upto16_at(t, &mant, k1, 1, ?us, ?ukg, ?urx, _);
+            if us == 1 { end_lifetime_within(ukg, k1); unlend_Big(lifetime_intersection(ukg, k1), &mant); } else { leak Big64x20_own(t, _); }
+            end_lifetime(k1); unlend_Big(k1, &scale); unlend_Big(k1, &scale2); unlend_Big(k1, &scale4); unlend_Big(k1, &scale8);
+            big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8);
+            dragon_prefix_unwound('a, t, buf);
+        }
+        @*/
         let (d, _) = div_rem_upto_16(&mut mant, &scale, &scale2, &scale4, &scale8);
         //@ open common_lifetime(k1, 1);
         //@ end_lifetime(k1);
@@ -862,7 +981,10 @@ safety_proof {
         //@ unlend_Big(k1, &scale8);
         debug_assert!(d < 10);
         //@ init_prefix_try_next::<u8>(p, i);
-        buf[i] = MaybeUninit::new(b'0' + d);
+        // (Split: `MaybeUninit::new`, which cannot panic, would share the line with the index check.)
+        //@ on_unwind { big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
+        buf[i] =
+            MaybeUninit::new(b'0' + d);
         //@ init_prefix_wrote_byte(p, i);
         i += 1;
 
@@ -904,6 +1026,7 @@ safety_proof {
             let ord_down;
             {
                 //@ let_lft 'b = k2;
+                //@ on_unwind { end_lifetime(k2); unlend_Big(k2, &mant); unlend_Big(k2, &minus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                 ord_down = cmp__VeriFast_wrapper/*@::<'b>@*/(&mant, &minus);
                 //@ leak <Ordering>.own(t, _);
                 let o = &ord_down;
@@ -937,6 +1060,7 @@ safety_proof {
                 //@ borrow(k3, Big64x20_full_borrow_content(t, &sum_1));
                 {
                     //@ let_lft 'c = k3p;
+                    //@ on_unwind { end_lifetime(k3); borrow_end(k3, Big64x20_full_borrow_content(t, &sum_1)); Big64x20_fbc_open(t, &sum_1); big_local_end(&sum_1); unlend_Big(k3, &scale); unlend_Big(k3, &mant); end_lifetime(k3p); unlend_Big(k3p, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                     let added_up = sum.add/*@::<'b, 'c>@*/(&plus);
                     //@ full_borrow_into_frac(k3, Big64x20_full_borrow_content(t, added_up));
                     //@ close Big64x20_share(k3, t, added_up);
@@ -950,6 +1074,7 @@ safety_proof {
                     let total_up = &*added_up;
                     //@ close [fu]ref_initialized_::<Big64x20>(ru)();
                     //@ close_frac_borrow(fu, ref_initialized_(ru));
+                    //@ on_unwind { end_lifetime(k3); borrow_end(k3, Big64x20_full_borrow_content(t, &sum_1)); Big64x20_fbc_open(t, &sum_1); big_local_end(&sum_1); unlend_Big(k3, &scale); unlend_Big(k3, &mant); end_lifetime(k3p); unlend_Big(k3p, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                     ord_up = cmp__VeriFast_wrapper/*@::<'b>@*/(s, total_up);
                 }
                 //@ leak <Ordering>.own(t, _);
@@ -980,12 +1105,15 @@ safety_proof {
         // this makes the algorithm always terminating: `minus` and `plus` always increases,
         // but `mant` is clipped modulo `scale` and `scale` is fixed.
         //@ big_mut(t, &mant);
+        //@ on_unwind { big_mut_unwound_split(t, &mant); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
         mul_small__VeriFast_wrapper(&mut mant, 10);
         //@ big_mut_done(&mant);
         //@ big_mut(t, &minus);
+        //@ on_unwind { big_mut_unwound_split(t, &minus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
         mul_small__VeriFast_wrapper(&mut minus, 10);
         //@ big_mut_done(&minus);
         //@ big_mut(t, &plus);
+        //@ on_unwind { big_mut_unwound_split(t, &plus); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
         mul_small__VeriFast_wrapper(&mut plus, 10);
         //@ big_mut_done(&plus);
     }
@@ -1002,6 +1130,7 @@ safety_proof {
             //@ lend_Big(k4, t, &scale);
             {
                 //@ let_lft 'b = k4;
+                //@ on_unwind { big_unwound_whole_close(t, &mant, k4); leak full_borrow(k4, _); end_lifetime(k4); borrow_end(k4, Big64x20_full_borrow_content(t, &mant)); Big64x20_fbc_open(t, &mant); unlend_Big(k4, &scale); leak ref_precreated_token(&scale, _); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                 let m = mant.mul_pow2/*@::<'b>@*/(1);
                 //@ full_borrow_into_frac(k4, Big64x20_full_borrow_content(t, m));
                 //@ close Big64x20_share(k4, t, m);
@@ -1015,6 +1144,7 @@ safety_proof {
                 let m = &*m;
                 //@ close [fr]ref_initialized_::<Big64x20>(mr)();
                 //@ close_frac_borrow(fr, ref_initialized_(mr));
+                //@ on_unwind { end_lifetime(k4); borrow_end(k4, Big64x20_full_borrow_content(t, &mant)); Big64x20_fbc_open(t, &mant); unlend_Big(k4, &scale); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                 c = ge__VeriFast_wrapper/*@::<'b>@*/(m, &scale);
             }
             //@ end_lifetime(k4);
@@ -1029,14 +1159,21 @@ safety_proof {
         // but we are just being safe and consistent here.
         //@ prefix_for_len::<u8>(p, i);
         // SAFETY: we initialized that memory above.
+        // In the run with the paths after a panic, VeriFast gives `round_up`'s elided lifetime the value 'static and asks for a
+        // dummy fraction of its token (as in Grisu's possibly_round).
+        //@ produce_lifetime_token_static();
+        //@ on_unwind { leak foreach(_, own::<u8>(t)); array_to_new(p); array_join(p as *MaybeUninit<u8>); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); }
         if let Some(c) = round_up(unsafe {
+            //@ on_unwind { open len_held::<u8>(t, p, buf.len(), _, _, _); leak foreach(_, own::<u8>(t)); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); }
             let buf1 = &mut buf[..i];
             //@ begin_mut_prefix(p, i);
             buf1.assume_init_mut()
         }) {
             //@ close init_prefix::<u8>(t, p, buf.len(), i);
             //@ init_prefix_try_next::<u8>(p, i);
-            buf[i] = MaybeUninit::new(c);
+            //@ on_unwind { leak <std::option::Option<u8>>.own(t, _); big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
+            buf[i] =
+                MaybeUninit::new(c);
             //@ init_prefix_wrote_byte(p, i);
             i += 1;
             k += 1;
@@ -1055,7 +1192,12 @@ safety_proof {
     //@ open_points_to(&scale2);
     //@ open_points_to(&scale4);
     //@ open_points_to(&scale8);
-    (unsafe { buf[..i].assume_init_ref() }, k)
+    // (`buf1`, as for `round_up` above: `assume_init_ref`, which cannot panic, would share the line with the range check.)
+    (unsafe {
+        //@ on_unwind { leak exists::<list<u8>>(_); close num::imp::flt2dec::strategy::grisu::grisu_site(1); grisu_unwound_end(t, kd, qd, p, buf.len()); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); }
+        let buf1 = &buf[..i];
+        buf1.assume_init_ref()
+    }, k)
     //@ close_ref_prefix::<u8>(t, p, i);
     //@ finish_bytes('a, t, buf);
     //@ leak type_interp::<u8>();

@@ -737,11 +737,15 @@ macro_rules! define_bignum {
                 let go = open_frac_borrow(ko, <Self>.full_borrow_content(_t, other), qo/2);
                 open [gs]<Self>.full_borrow_content(_t, self)();
                 open [go]<Self>.full_borrow_content(_t, other)();
-                // The first run's form. The second run needs, in place of the next two lines (one text cannot serve both runs, see
-                // the pbig notes): let outcome = call(); match outcome { returning(result) => { close std::cmp::Ordering_own(_t, result); }
-                // unwinding => { open num::imp::bignum::cmp_site(&(*other).base, _, ?second); if !second { leak ref_precreated_token(_, _); } } }
-                let result = call();
-                close std::cmp::Ordering_own(_t, result);
+                // The `match` on the outcome (T3) serves both runs.
+                let outcome = call();
+                match outcome {
+                    returning(result) => { close std::cmp::Ordering_own(_t, result); }
+                    unwinding => {
+                        open num::imp::bignum::cmp_site(&(*other).base, _, ?second);
+                        if !second { leak ref_precreated_token(_, _); }
+                    }
+                }
                 num::imp::bignum::base_unlend_any(&(*self).base);
                 num::imp::bignum::base_unlend_any(&(*other).base);
                 close [gs]<Self>.full_borrow_content(_t, self)();

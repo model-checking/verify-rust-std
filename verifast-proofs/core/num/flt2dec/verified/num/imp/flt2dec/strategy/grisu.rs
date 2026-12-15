@@ -668,9 +668,8 @@ pub fn format_shortest<'a>(
 ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
 //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
-// After a panic in the fallback (site class 13): the tokens. After a panic in format_shortest_opt: buf's borrow is open,
-// the laundered slice x (its own panic state, see there) has not ended; the safety proof would end both. The safety proof
-// is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+// After a panic in the fallback (site class 13): the tokens (Dragon's on_unwind_ens). After a panic in format_shortest_opt:
+// buf's borrow is open, the laundered slice x (its own panic state, see there) has not ended; the safety proof ends both.
 /*@
 on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
     if s == 13 {
@@ -695,13 +694,30 @@ on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
 @*/
 /*@
 safety_proof {
-    let result = call();
-    assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
-    close [f]slice_share::<u8>()('a, _t, result.0);
-    leak [f]slice_share::<u8>()('a, _t, result.0);
-    share_ref_own::<'a, [u8]>(_t, result.0);
-    close i16_own(_t, result.1);
-    close_tuple_2_own::<&'a [u8], i16>(_t, result);
+    assert [_](<Decoded>.share)(?kd, _t, d) &*& [?qd]lifetime_token(kd);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
+            close [f]slice_share::<u8>()('a, _t, result.0);
+            leak [f]slice_share::<u8>()('a, _t, result.0);
+            share_ref_own::<'a, [u8]>(_t, result.0);
+            close i16_own(_t, result.1);
+            close_tuple_2_own::<&'a [u8], i16>(_t, result);
+        }
+        unwinding => {
+            open grisu_site(?s);
+            if s != 13 {
+                close grisu_site(s);
+                assert slice_mut_ends::<MaybeUninit<u8>>(?x, buf as *MaybeUninit<u8>, buf.len());
+                grisu_unwound_end(_t, kd, qd, x as *u8, buf.len());
+                close slice_moved::<u8>(x, buf, true);
+                slice_back::<u8>(_t, x, buf);
+                grisu_close_whole('a, _t, buf);
+                leak full_borrow('a, _);
+            }
+        }
+    }
 }
 @*/
 {

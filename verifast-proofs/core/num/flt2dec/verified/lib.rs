@@ -1767,4 +1767,37 @@ lem grisu_close_whole(k: lifetime_t, t: thread_id_t, l: *[MaybeUninit<u8>])
     }
 }
 
+// For the on_unwind blocks of Dragon's format_shortest and format_exact (after a panic). The borrow of the buffer l was opened
+// for its whole content. With the elements back (contents unknown), it is closed again and given up: that gives back the
+// lifetime token, which is what the types promise the caller after a panic.
+lem dragon_close_buf(k: lifetime_t, t: thread_id_t, l: *[MaybeUninit<u8>])
+    nonghost_callers_only
+    req close_full_borrow_token_strong_(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), ?q) &*&
+        (strip_pointer_metadata(l as pointer) as *MaybeUninit<u8>)[..l.len()] |-> ?es &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(strip_pointer_metadata(l as pointer) as *MaybeUninit<u8>, l.len()) == true;
+    ens [q]lifetime_token(k);
+{
+    foreach_MaybeUninit_own(t, es);
+    close slice_full_borrow_content::<MaybeUninit<u8>>(t, l)();
+    grisu_close_whole(k, t, l);
+    leak full_borrow(k, _);
+}
+
+// The same, from a buffer filled up to some n (init_prefix); the type_interp that the digit generation used is dropped.
+lem dragon_prefix_unwound(k: lifetime_t, t: thread_id_t, l: *[MaybeUninit<u8>])
+    nonghost_callers_only
+    req close_full_borrow_token_strong_(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), ?q) &*&
+        init_prefix::<u8>(t, strip_pointer_metadata(l as pointer) as *u8, l.len(), ?n) &*& type_interp::<u8>() &*&
+        slice_ptr_valid::<MaybeUninit<u8>>(strip_pointer_metadata(l as pointer) as *MaybeUninit<u8>, l.len()) == true;
+    ens [q]lifetime_token(k);
+{
+    let p = strip_pointer_metadata(l as pointer) as *u8;
+    open init_prefix::<u8>(t, p, l.len(), n);
+    leak foreach(_, own::<u8>(t));
+    array_to_new(p);
+    array_join(p as *MaybeUninit<u8>);
+    leak type_interp::<u8>();
+    dragon_close_buf(k, t, l);
+}
+
 @*/

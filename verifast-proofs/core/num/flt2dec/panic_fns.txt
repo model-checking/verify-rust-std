@@ -26,3 +26,8 @@ num::imp::flt2dec::to_shortest_str
 num::imp::flt2dec::to_shortest_exp_str
 num::imp::flt2dec::to_exact_exp_str
 num::imp::flt2dec::to_exact_fixed_str
+num::imp::bignum::<num::imp::bignum::Big64x20 as core::cmp::Ord>::cmp
+num::imp::bignum::tests::<num::imp::bignum::tests::Big8x3 as core::cmp::Ord>::cmp
+num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::format_shortest
+num::imp::flt2dec::strategy::grisu::format_shortest
