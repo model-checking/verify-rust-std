@@ -123,6 +123,74 @@ pub static CACHED_POW10: [(u64, i16, i16); 81] = [
 // sites. Ghost code closes `grisu_site(s)` just before site class s, and opens it again on the normal path after it.
 pred grisu_site(s: i32) = true;
 
+// The state in which format_shortest_opt and format_exact_opt leave their caller after a panic at site class s (the req
+// below), for the Decoded d and the buffer p of length len: either d's fields are still being read (10), or the caller's
+// token for d is back and the buffer is in one of the states of a digit generator: the range index of
+// `buf[..n].assume_init_ref()` (1), of `&mut buf[..n]` (2), after `round_up` (3), or filled up to some n (11).
+// After such a panic, this gives what the types promise the caller: d's lifetime token and the buffer's elements (contents unknown).
+lem grisu_unwound_end(t: thread_id_t, kd: lifetime_t, d: *Decoded, qd: real, p: *u8, len: usize)
+    nonghost_callers_only
+    req grisu_site(?s) &*&
+        if s == 10 {
+            opened_Decoded(kd, t, d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+            [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (p as *MaybeUninit<u8>)[..len] |-> ?_
+        } else {
+            [qd]lifetime_token(kd) &*&
+            if s == 1 {
+                prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n) &*& foreach(?vs, own::<u8>(t)) &*&
+                slice_ref_initialized::<MaybeUninit<u8>>(r, len) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<u8>>(r, len, ?all)
+            } else if s == 2 {
+                (p as *MaybeUninit<u8>)[..len] |-> ?all &*& len_held::<u8>(t, p, len, ?n, ?vs, all)
+            } else if s == 3 {
+                p[..?n] |-> ?vs &*& foreach(vs, own::<u8>(t)) &*& (p as *MaybeUninit<u8> + n)[..len - n] |-> ?_
+            } else {
+                s == 11 &*& init_prefix::<u8>(t, p, len, ?n)
+            }
+        };
+    ens [qd]lifetime_token(kd) &*& (p as *MaybeUninit<u8>)[..len] |-> ?_;
+{
+    open grisu_site(s);
+    if s == 10 {
+        close_Decoded(d);
+    } else if s == 1 {
+        open prefix_kept::<u8>(p as *MaybeUninit<u8>, ?r, len, ?n);
+        leak foreach(_, own::<u8>(t));
+        open std::slice::elems_or_empty::<MaybeUninit<u8>>(r, len, _);
+        if len <= 0 { close [1/2]array::<MaybeUninit<u8>>(r, 0, nil); }
+        ro_finish::<MaybeUninit<u8>>(r);
+    } else if s == 2 {
+        open len_held::<u8>(t, p, len, _, _, _);
+        leak foreach(_, own::<u8>(t));
+    } else if s == 3 {
+        leak foreach(_, own::<u8>(t));
+        array_to_new(p);
+        array_join(p as *MaybeUninit<u8>);
+    } else {
+        open init_prefix::<u8>(t, p, len, _);
+        leak foreach(_, own::<u8>(t));
+        array_to_new(p);
+        array_join(p as *MaybeUninit<u8>);
+    }
+}
+
+// The borrow of l was opened for its whole content, which is back: close it again.
+lem grisu_close_whole(k: lifetime_t, t: thread_id_t, l: *[MaybeUninit<u8>])
+    nonghost_callers_only
+    req close_full_borrow_token_strong_(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), ?q) &*&
+        (slice_full_borrow_content::<MaybeUninit<u8>>(t, l))();
+    ens [q]lifetime_token(k) &*& full_borrow(k, slice_full_borrow_content::<MaybeUninit<u8>>(t, l));
+{
+    {
+        pred Ctx() = true;
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, slice_full_borrow_content::<MaybeUninit<u8>>(t, l), slice_full_borrow_content::<MaybeUninit<u8>>(t, l))() {
+            open Ctx();
+        } {
+            close Ctx();
+            close_full_borrow_strong_();
+        }
+    }
+}
+
 @*/
 
 #[doc(hidden)]
@@ -206,33 +274,61 @@ ens thread_token(t) &*& [qd]lifetime_token(kd) &*& weeded_out(t, buf as *u8, buf
         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n
     };
 @*/
+// After a panic, the state at the panic site (see grisu_unwound_end, which gives the caller what the types promise).
+/*@
+on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
+    if s == 10 {
+        opened_Decoded(kd, t, d, qd, ?f1, ?f2, ?f3, ?f4, ?f5) &*& [f1](*d).mant |-> ?_ &*& [f2](*d).minus |-> ?_ &*&
+        [f3](*d).plus |-> ?_ &*& [f4](*d).exp |-> ?_ &*& [f5](*d).inclusive |-> ?_ &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?_
+    } else {
+        [qd]lifetime_token(kd) &*&
+        if s == 2 {
+            (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?all &*& len_held::<u8>(t, buf as *u8, buf.len(), ?n, ?vs, all)
+        } else {
+            s == 11 &*& init_prefix::<u8>(t, buf as *u8, buf.len(), ?n)
+        }
+    };
+@*/
 /*@
 safety_proof {
+    assert [_](<Decoded>.share)(?kd, _t, d) &*& [?qd]lifetime_token(kd);
     open_full_borrow_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf));
     open slice_full_borrow_content::<MaybeUninit<u8>>(_t, buf)();
     leak foreach(_, own::<MaybeUninit<u8>>(_t));
-    let result = call();
-    close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
-    finish_weeded('a, _t, buf as *u8, buf);
-    match result {
-        Option::None => {
-            leak full_borrow('a, _);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            finish_weeded('a, _t, buf as *u8, buf);
+            match result {
+                Option::None => {
+                    leak full_borrow('a, _);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+                Option::Some(r) => {
+                    assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
+                    close [f]slice_share::<u8>()('a, _t, r.0);
+                    leak [f]slice_share::<u8>()('a, _t, r.0);
+                    share_ref_own::<'a, [u8]>(_t, r.0);
+                    close i16_own(_t, r.1);
+                    close_tuple_2_own::<&'a [u8], i16>(_t, r);
+                    close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+                }
+            }
         }
-        Option::Some(r) => {
-            assert [?f]array_share::<u8>('a, _t, r.0 as *u8, r.0.len());
-            close [f]slice_share::<u8>()('a, _t, r.0);
-            leak [f]slice_share::<u8>()('a, _t, r.0);
-            share_ref_own::<'a, [u8]>(_t, r.0);
-            close i16_own(_t, r.1);
-            close_tuple_2_own::<&'a [u8], i16>(_t, r);
-            close std::option::Option_own::<(&'a [u8], i16)>(_t, result);
+        unwinding => {
+            grisu_unwound_end(_t, kd, d, qd, buf as *u8, buf.len());
+            close slice_moved::<u8>(buf as *MaybeUninit<u8>, buf, false);
+            slice_back::<u8>(_t, buf as *MaybeUninit<u8>, buf);
+            grisu_close_whole('a, _t, buf);
+            leak full_borrow('a, _);
         }
     }
 }
 @*/
 {
     //@ open_Decoded(kd, t, d);
+    //@ close grisu_site(10);
     assert!(d.mant > 0);
     assert!(d.minus > 0);
     assert!(d.plus > 0);
@@ -245,17 +341,21 @@ safety_proof {
     //@ assert [_](*d).mant |-> ?mant0 &*& [_](*d).minus |-> ?minus0 &*& [_](*d).plus |-> ?plus0 &*& [_](*d).exp |-> ?exp0;
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0 + plus0, e: exp0 });
     let plus = Fp { f: d.mant + d.plus, e: d.exp }.normalize();
+    //@ leak <Fp>.own(t, _);
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0 - minus0, e: exp0 });
     let minus = Fp { f: d.mant - d.minus, e: d.exp }.normalize_to(plus.e);
+    //@ leak <Fp>.own(t, _);
     //@ close Fp_own(t, num::imp::diy_float::Fp { f: mant0, e: exp0 });
     let v = Fp { f: d.mant, e: d.exp }.normalize_to(plus.e);
-    //@ leak <Fp>.own(t, _) &*& <Fp>.own(t, _) &*& <Fp>.own(t, _);
+    //@ leak <Fp>.own(t, _);
+    //@ open grisu_site(10);
     //@ close_Decoded(d);
     //@ produce_limits(buf.len());
     //@ let p = buf as *u8;
     //@ foreach_MaybeUninit_own::<u8>(t, es0);
     //@ close slice_full_borrow_content::<MaybeUninit<u8>>(t, buf)();
     //@ init_prefix_start::<u8>(t, buf);
+    //@ close grisu_site(11);
 
     // find any `cached = 10^minusk` such that `ALPHA <= minusk + plus.e + 64 <= GAMMA`.
     // since `plus` is normalized, this means `2^(62 + ALPHA) <= plus * cached < 2^(64 + GAMMA)`;
@@ -363,10 +463,13 @@ safety_proof {
             // `plus1 % 10^kappa < delta1 = plus1 - minus1`; we've found the correct `kappa`.
             let ten_kappa = (ten_kappa as u64) << e; // scale 10^kappa back to the shared exponent
             //@ prefix_for_len::<u8>(p, i);
+            //@ open grisu_site(11);
+            //@ close grisu_site(2);
             return unsafe { round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe {
                     let buf1 = &mut buf[..i];
+                    //@ open grisu_site(2);
                     //@ begin_mut_prefix(p, i);
                     //@ leak foreach(_, own::<u8>(t));
                     buf1.assume_init_mut()
@@ -421,10 +524,13 @@ safety_proof {
         if r < threshold {
             let ten_kappa = 1 << e; // implicit divisor
             //@ prefix_for_len::<u8>(p, i);
+            //@ open grisu_site(11);
+            //@ close grisu_site(2);
             return unsafe { round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe {
                     let buf1 = &mut buf[..i];
+                    //@ open grisu_site(2);
                     //@ begin_mut_prefix(p, i);
                     //@ leak foreach(_, own::<u8>(t));
                     buf1.assume_init_mut()
