@@ -1,0 +1,17 @@
+Mutant: P-new-kv
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3818
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3817,7 +3817,7 @@
+     /// Unsafe because the caller must ensure that `idx < node.len()`.
+     pub(super) unsafe fn new_kv(/*@~mut@*/ node: NodeRef<BorrowType, K, V, NodeType>, idx: usize) -> Self
+     //@ req [?g](*node.node.as_ptr()).len |-> ?n &*& idx < n;
+-    //@ ens [g](*node.node.as_ptr()).len |-> n &*& result.node == node &*& result.idx == idx;
++    //@ ens 1 == 2 &*& [g](*node.node.as_ptr()).len |-> n &*& result.node == node &*& result.idx == idx;
+     {
+         if cfg!(debug_assertions) {
+             //@ let tracked_ref = precreate_ref(&node);

@@ -1,0 +1,17 @@
+Mutant: P-append-vals-wrapper
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3088
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3099,7 +3099,7 @@
+     inited(Array_elems(n.vals), old_left_len + 1) == true;
+ @*/
+ /*@
+-ens (src as *MaybeUninit<V>)[..src.len()] |-> vs &*&
++ens 1 == 2 &*& (src as *MaybeUninit<V>)[..src.len()] |-> vs &*&
+     *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.vals), new_left_len) == true &*&
+     n1.keys == n.keys &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+ @*/

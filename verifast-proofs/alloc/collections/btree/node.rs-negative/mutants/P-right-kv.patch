@@ -1,0 +1,17 @@
+Mutant: P-right-kv
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3948
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3950,7 +3950,7 @@
+     ) -> Result<Handle<NodeRef<BorrowType, K, V, NodeType>, marker::KV>, Self>
+     //@ req [?g](*self.node.node.as_ptr()).len |-> ?n &*& 0 <= self.idx &*& self.idx <= n;
+     /*@
+-    ens [g](*self.node.node.as_ptr()).len |-> n &*&
++    ens 1 == 2 &*& [g](*self.node.node.as_ptr()).len |-> n &*&
+         match result {
+             Result::Ok(kv) => self.idx < n &*& kv.node == self.node &*& kv.idx == self.idx,
+             Result::Err(e) => self.idx == n &*& e == self

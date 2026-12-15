@@ -1,0 +1,17 @@
+Mutant: P-edge-area-mut-usize
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2390
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2390,7 +2390,7 @@
+     unsafe fn edge_area_mut__VeriFast_specialized_usize(&mut self, index: usize) -> &mut MaybeUninit<BoxedNode<K, V>>
+     //@ req *self |-> ?r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n &*& 0 <= index &*& index < 12;
+     /*@
+-    ens *self |-> r &*& internal_no_edges::<K, V>(_, ?es, r.node.as_ptr() as *InternalNode<K, V>, n) &*& length(Array_elems(n.edges)) == 12 &*&
++    ens 1 == 2 &*& *self |-> r &*& internal_no_edges::<K, V>(_, ?es, r.node.as_ptr() as *InternalNode<K, V>, n) &*& length(Array_elems(n.edges)) == 12 &*&
+         (es as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..index] |-> take(index, Array_elems(n.edges)) &*&
+         (es as *MaybeUninit<NonNull<LeafNode<K, V>>>)[index + 1..12] |-> drop(index + 1, Array_elems(n.edges)) &*&
+         ref_mut_end_token::<MaybeUninit<NonNull<LeafNode<K, V>>>>(result, es as *MaybeUninit<NonNull<LeafNode<K, V>>> + index) &*&

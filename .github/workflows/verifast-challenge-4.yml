@@ -12,12 +12,14 @@ on:
       - 'library/alloc/src/collections/btree/node.rs'
       - 'library/alloc/src/collections/btree/mem.rs'
       - 'verifast-proofs/alloc/collections/btree/node.rs/**'
+      - 'verifast-proofs/alloc/collections/btree/node.rs-negative/**'
       - '.github/workflows/verifast-challenge-4.yml'
   push:
     paths:
       - 'library/alloc/src/collections/btree/node.rs'
       - 'library/alloc/src/collections/btree/mem.rs'
       - 'verifast-proofs/alloc/collections/btree/node.rs/**'
+      - 'verifast-proofs/alloc/collections/btree/node.rs-negative/**'
       - '.github/workflows/verifast-challenge-4.yml'
 
 permissions:
@@ -43,4 +45,9 @@ jobs:
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      # The negative tests: every mutant in verifast-proofs/alloc/collections/btree/node.rs-negative/mutants has to be refused.
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/alloc/collections/btree/node.rs-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh

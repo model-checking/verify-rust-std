@@ -1,0 +1,17 @@
+Mutant: P-push-val-wrapper
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3061
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3068,7 +3068,7 @@
+     0 <= old_left_len &*& old_left_len < 11 &*& inited(Array_elems(n.vals), old_left_len) == true;
+ @*/
+ /*@
+-ens *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.vals), old_left_len + 1) == true &*&
++ens 1 == 2 &*& *left_node |-> r &*& *r.node.as_ptr() |-> ?n1 &*& inited(Array_elems(n1.vals), old_left_len + 1) == true &*&
+     n1.keys == n.keys &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx;
+ @*/
+ {
