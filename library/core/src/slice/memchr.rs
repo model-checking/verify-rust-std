@@ -212,6 +212,9 @@ pub mod verify {
         // Implicit precondition of `memchr_aligned`, established by its only
         // caller `memchr`: short slices are handled by `memchr_naive` there.
         kani::assume(slice.len() >= 2 * USIZE_BYTES);
-        assert_eq!(memchr_aligned(x, slice), memchr_naive(x, slice));
+        let res = memchr_aligned(x, slice);
+        assert_eq!(res, memchr_naive(x, slice));
+        kani::cover(res.is_some(), "needle found in memchr_aligned");
+        kani::cover(res.is_none(), "needle absent in memchr_aligned");
     }
 }
