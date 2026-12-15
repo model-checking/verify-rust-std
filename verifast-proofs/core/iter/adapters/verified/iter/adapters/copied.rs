@@ -137,7 +137,7 @@ where
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
-    //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& std::iter::tra_active::<I>(t, s0.it, ?id, ?sz) &*& 0 <= idx &*& idx < sz &*& sz <= usize::MAX &*& iter::tra_slot::<I>(t, id, idx);
+    //@ req thread_token(?t) &*& [_]std::marker::is_copy::<T>() &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& std::iter::tra_active::<I>(t, s0.it, ?id, ?sz) &*& 0 <= idx &*& idx < sz &*& sz <= usize::MAX &*& iter::tra_slot::<I>(t, id, idx);
     //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& std::iter::tra_active::<I>(t, s1.it, id, sz) &*& <T>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& std::iter::tra_active::<I>(t, s1.it, id, sz);
     {
@@ -378,7 +378,7 @@ where
     T: Copy,
 {
     fn spec_next_chunk(&mut self) -> Result<[T; N], array::IntoIter<T, N>>
-    //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <std::slice::Iter<'a, T>>.own(t, s0) &*& 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX;
+    //@ req thread_token(?t) &*& [_]std::marker::is_copy::<T>() &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <std::slice::Iter<'a, T>>.own(t, s0) &*& 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX;
     //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <std::slice::Iter<'a, T>>.own(t, s1) &*& <std::result::Result<[T; N], array::IntoIter<T, N>>>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <std::slice::Iter<'a, T>>.own(t, s1);
     {

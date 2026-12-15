@@ -466,15 +466,21 @@ mod marker {
         req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
         ens <(T1, T2)>.own(t, v);
 
+    // `T: Copy`. VeriFast turns only `Send` and `Sync` bounds into ghost facts, so a function whose impl
+    // has the bound `T: Copy` and whose proof relies on it states it in its precondition. This predicate
+    // has no body and no lemma produces it, so the lemmas below that require it apply only to such types.
+    pred is_copy<T>();
+
     // RustBelt semantic characterization of `T: Copy` (Jung et al., POPL 2018):
     // A shared borrow of a `Copy` value allows reading a bitwise copy while the
     // borrow lifetime `k` is live, yielding an owned copy `<T>.own(t, v)` without
-    // invalidating the shared borrow.
+    // invalidating the shared borrow. This is false for a type that is not `Copy`
+    // (it would duplicate a `Box`, and a `Cell` has no stable contents), hence `is_copy`.
     pred close_copy_share<T>(k: lifetime_t, t: thread_id_t, r: *T, f: real, v: T, q: real);
 
     lem copy_share_open<T>(k: lifetime_t, t: thread_id_t, r: *T, q: real);
         nonghost_callers_only
-        req [q]lifetime_token(k) &*& [_](<T>.share(k, t, r));
+        req [_]is_copy::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share(k, t, r));
         ens exists::<real>(?f) &*& [f](*r |-> ?v) &*& <T>.own(t, v)
             &*& close_copy_share::<T>(k, t, r, f, v, q);
 
@@ -499,7 +505,8 @@ mod slice {
     // `[f]ptr[..len] |-> vs` and duplicates `<T>.own(t, v)` for the first `k` elements (`take(k, vs)`).
     lem slice_iter_open_copy<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>, k: usize);
         nonghost_callers_only
-        req [?qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it)
+        req [_]std::marker::is_copy::<T>()
+            &*& [?qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it)
             &*& 0 <= k &*& k <= slice_iter_len::<std::slice::Iter<'a, T>>(it);
         ens [qa]lifetime_token('a)
             &*& 0 <= slice_iter_len::<std::slice::Iter<'a, T>>(it) &*& slice_iter_len::<std::slice::Iter<'a, T>>(it) <= usize::MAX
