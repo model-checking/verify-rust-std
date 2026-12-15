@@ -392,6 +392,7 @@ fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ord
 fn order_eq__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]std::cmp::Ordering_share('b, t, x) &*& [_]std::cmp::Ordering_share('b, t, y);
 //@ ens thread_token(t) &*& [q]lifetime_token('b);
+//@ on_unwind_ens false; // can't panic: `==` on Ordering doesn't (lib.rsspec, S3)
 //@ safety_proof { call(); }
 {
     // `*x == *y` reborrows x and y. A reference is made for each, from a fraction of the memory that the share lends.
@@ -417,6 +418,7 @@ fn order_eq__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
 fn order_lt__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]std::cmp::Ordering_share('b, t, x) &*& [_]std::cmp::Ordering_share('b, t, y);
 //@ ens thread_token(t) &*& [q]lifetime_token('b);
+//@ on_unwind_ens false; // can't panic: `<` on Ordering doesn't (lib.rsspec, S4)
 //@ safety_proof { call(); }
 {
     // As in order_eq__VeriFast_wrapper.
