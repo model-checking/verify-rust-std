@@ -1,0 +1,57 @@
+{
+  "status": "PASS_SOURCE_EXTENSION_BINDING",
+  "base_native_statement_count": 2399,
+  "extended_statement_count": 2506,
+  "base_files": {
+    "original/lib.rs": {
+      "baseline_sha256": "dada248c5c2604655b569bd86f15878f2a6a8b72158ffbac0b01c667b523c5c5",
+      "client_sha256": "dada248c5c2604655b569bd86f15878f2a6a8b72158ffbac0b01c667b523c5c5",
+      "relation": "byte-identical"
+    },
+    "original/str/iter.rs": {
+      "baseline_sha256": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
+      "client_sha256": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
+      "relation": "byte-identical"
+    },
+    "original/str/mod.rs": {
+      "baseline_sha256": "bd86738bd028729ef73455b8edac2779839cc63bdaeee37818042b9129474410",
+      "client_sha256": "bd86738bd028729ef73455b8edac2779839cc63bdaeee37818042b9129474410",
+      "relation": "byte-identical"
+    },
+    "original/str/validations.rs": {
+      "baseline_sha256": "05ab34cf5b448d94f6ec62a6950409bc72df15bf38aa5c982ec59bdbe3801068",
+      "client_sha256": "05ab34cf5b448d94f6ec62a6950409bc72df15bf38aa5c982ec59bdbe3801068",
+      "relation": "byte-identical"
+    },
+    "safety-stub/safety.rs": {
+      "baseline_sha256": "44865874324517aea358bea671ea60d41fe602a8367f1977deda05c872fa70aa",
+      "client_sha256": "44865874324517aea358bea671ea60d41fe602a8367f1977deda05c872fa70aa",
+      "relation": "byte-identical"
+    },
+    "verified/lib.rs": {
+      "baseline_sha256": "5e49e8e41bd1a6f9e6f838b961364643e53a39f963d28de9544429c1d3d0c5b2",
+      "client_sha256": "5e49e8e41bd1a6f9e6f838b961364643e53a39f963d28de9544429c1d3d0c5b2",
+      "relation": "byte-identical"
+    },
+    "verified/str/iter.rs": {
+      "baseline_sha256": "6ec8a6ba0189d414a8708ca5b8af25fb949d3224752e78e38bac080625ea9571",
+      "client_sha256": "6ec8a6ba0189d414a8708ca5b8af25fb949d3224752e78e38bac080625ea9571",
+      "relation": "byte-identical"
+    },
+    "verified/str/mod.rs": {
+      "baseline_sha256": "38fef7a38ba802a9e26bc7b4ded0571d0cbaa43a5d2a76c4065e27df841e6981",
+      "client_sha256": "40c555838b1ae4a23d7fa584d86c968dfa66d1de7074aaa3739957a8f8528920",
+      "relation": "exact original plus client module declaration"
+    },
+    "verified/str/validations.rs": {
+      "baseline_sha256": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
+      "client_sha256": "a4d42109bbcc4bc04546f2475031ed42e0302ab425c1326a297d3b56ec2197c4",
+      "relation": "byte-identical"
+    }
+  },
+  "new_client_file": {
+    "path": "verified/str/composed_clients.rs",
+    "sha256": "fdaf2f024ff15c2a9dc8584cd58b8b6d3a06bfe9710346932b549b911c1403b3"
+  },
+  "pattern_spec_identical": true
+}

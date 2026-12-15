@@ -1,0 +1,7 @@
+{
+  "source_sha256": "b20c42f240a9d718574c80d9ac6479f34c98c03caf0d8e0f7e84f0b88ab924af",
+  "exit_code": 0,
+  "kani_source_commit": "87c87010eda7797d7fa14033ca68bcbe17184a63",
+  "harnesses_passed": 2,
+  "checks": "Default checks plus valid-value-checks; fixed32 unwind34"
+}
