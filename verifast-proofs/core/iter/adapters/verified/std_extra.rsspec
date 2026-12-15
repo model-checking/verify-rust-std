@@ -452,7 +452,7 @@ mod marker {
         req true;
         ens upcast::<T, T>(x) == x;
 
-    // Inverse of VeriFast's built-in `close_ref_own` (`rust_belt/general.rsspec:193`),
+    // Inverse of VeriFast's built-in `close_ref_own` (`rust_belt/general.rsspec:194`),
     // matching RustBelt's definition `[[&'a T]]_own(t, l) := [_][[T]]_shr('a, t, l)`.
     lem open_ref_own<'a, T>(t: thread_id_t, l: &'a T);
         req <&'a T>.own(t, l);

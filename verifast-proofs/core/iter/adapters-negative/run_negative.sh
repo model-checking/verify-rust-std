@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Negative test suite for Challenge 16 (core::iter::adapters): 33 mutants (M01-M25, R01-R06, T01, T02).
+# Negative test suite for Challenge 16 (core::iter::adapters): 36 mutants (M01-M25, R01-R06, T01, T02, S01-S03).
 # First VeriFast and refinement-checker run on the unmutated proof and must accept it.
 # Then every mutant must make its tool exit with a non-zero status, with the expected message
 # (5th argument of run_mutant) in the output and without a rustc error: a mutant that does not
@@ -381,8 +381,64 @@ assert src.count(old) == 1
 src = src.replace(old, new, 1)
 ' "-trusted_safe_trait_contract iter::DoubleEndedIterator::vf_always_true to accept it"
 
+echo "=== LAYER 4: Misuse of trusted lemmas of std_extra.rsspec (3 mutants) ==="
+# These are not bugs injected into the library code. Each one uses a trusted lemma of std_extra.rsspec the
+# way an unsound proof would, and VeriFast must refuse. They keep the side conditions of those lemmas
+# (TRUSTED-BASE.md) from being weakened unnoticed.
+
+# S01: the `Copy` lemmas need the witness `is_copy::<T>()`. A function that reads a `T` out of a shared
+# reference for an arbitrary `T` (it would duplicate a `Box`) does not have it.
+run_mutant "S01_copy_lemma_without_is_copy" "verifast" "verified/lib.rs" '
+src += """
+mod vf_negative_s01 {
+    unsafe fn copy_out<T>(r: &T) -> T
+    //@ req thread_token(?t) &*& [_](<T>.share(?k, t, r)) &*& [?q]lifetime_token(k);
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <T>.own(t, result);
+    //@ on_unwind_ens false;
+    {
+        //@ std::marker::copy_share_open::<T>(k, t, r, q);
+        let v = crate::ptr::read(r as *const T);
+        //@ std::marker::copy_share_close::<T>(k, t, r);
+        v
+    }
+}
+"""
+' "No matching heap chunks: [_]std::marker::is_copy<T>()"
+
+# S02: `Copied::__iterator_get_unchecked` copies an element out of a shared reference, so its contract
+# requires `is_copy::<T>()`. Without the witness in the contract the body must not verify.
+run_mutant "S02_copied_get_unchecked_without_is_copy" "verifast" "verified/iter/adapters/copied.rs" '
+old = "    //@ req thread_token(?t) &*& [_]std::marker::is_copy::<T>() &*& [?qa]lifetime_token(\x27a) &*& *self |-> ?s0 &*& std::iter::tra_active::<I>(t, s0.it, ?id, ?sz)"
+new = "    //@ req thread_token(?t) &*& [?qa]lifetime_token(\x27a) &*& *self |-> ?s0 &*& std::iter::tra_active::<I>(t, s0.it, ?id, ?sz)"
+assert src.count(old) == 1
+src = src.replace(old, new, 1)
+' "No matching heap chunks: [_]std::marker::is_copy<T>()"
+
+# S03: the payload of an `Option<T>` may be viewed as a `MaybeUninit<T>` and must be given back unchanged.
+# Writing another value through the view and closing it would change the `Option` behind a `*l |-> v` chunk.
+run_mutant "S03_option_payload_overwrite" "verifast" "verified/lib.rs" '
+src += """
+mod vf_negative_s03 {
+    use crate::mem::MaybeUninit;
+    unsafe fn overwrite<T>(l: *mut Option<T>, x: MaybeUninit<T>)
+    //@ req *l |-> ?v;
+    //@ ens *l |-> v;
+    //@ on_unwind_ens false;
+    {
+        //@ std::option::Option_Some_0_offset_within_limits::<T>(l);
+        let p: *const MaybeUninit<T> =
+            (l as *const Option<T>).byte_add(core::mem::offset_of!(Option<T>, Some.0)).cast();
+        //@ std::option::open_Option_payload_as_MaybeUninit::<T>(l);
+        crate::ptr::write(p as *mut MaybeUninit<T>, x);
+        //@ std::option::close_Option_payload_as_MaybeUninit::<T>(l);
+    }
+}
+"""
+' "Cannot prove x == mu"
+
 echo ""
 echo "============================================"
 echo "NEGATIVE SUITE SUMMARY: $PASS passed (rejected), $FAIL failed"
 echo "============================================"
-[ "$FAIL" -eq 0 ]
+# Every mutant must have run and been rejected: a mutant that is skipped or removed must not go unnoticed.
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 36 ]
