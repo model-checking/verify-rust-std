@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Negative soundness and anti-tampering regression suite for Challenge 17 (core::slice).
-# Injects 31 genuine UB/soundness bugs (must be rejected by VeriFast, not rustc) and
-# 5 code-tampering bugs (must be rejected by refinement-checker, not rustc).
+# Negative regression suite for Challenge 17 (core::slice).
+# Applies 31 mutations that VeriFast must reject and 5 that refinement-checker must reject.
+# What "reject" means here (see run_mutant below and README.md):
+# - every mutant: the tool exits non-zero and its output has neither "error[E" nor "aborting due to"
+#   (the two markers used to detect a rustc compile error);
+# - vf_01 to vf_16: the output has a line containing "error:"; any such line counts;
+# - vf_17 to vf_31: the first line containing "error:" must also contain the mutant's expected substring;
+# - rc_01 to rc_05: nothing more; any non-zero exit without the rustc markers counts.
+# So for vf_01 to vf_16 and rc_01 to rc_05 a tool crash would also count as a rejection.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -46,7 +52,7 @@ pos_dir, vf_bin, lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 # mode == "vf": must fail VeriFast verification (valid Rust, rejected by VeriFast proof check)
 # mode == "rc": must fail refinement-checker (valid Rust, rejected by MIR refinement check)
 MUTANTS = [
-    # --- 31 VeriFast UB/soundness mutants ---
+    # --- 31 VeriFast mutants (vf_01 to vf_16 have no expected error substring; vf_17 to vf_31 have one) ---
     (
         "vf_01_split_at_unchecked_oob",
         "vf",
@@ -430,7 +436,7 @@ def run_mutant(spec):
         proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
         combined = proc.stdout + "\n" + proc.stderr
 
-        # Must fail (non-zero exit), and must NOT be a rustc compilation error!
+        # Must fail (non-zero exit), and the output must not have the two rustc error markers.
         if proc.returncode == 0:
             return (mid, False, f"UNEXPECTED PASS (exit 0)! Output tail:\n{combined[-500:]}")
         if "error[E" in combined or "aborting due to" in combined:

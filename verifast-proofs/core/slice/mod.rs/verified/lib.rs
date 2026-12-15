@@ -181,6 +181,7 @@ pub mod slice;
 
 /*@
 
+// Trusted. VeriFast (patch 01) does not compare a hand-written `type_proj_def` with rustc; it gives the equation to the SMT solver. This one restates `type Output = T` of the `SliceIndex<[T]>` impl for `usize` (core, slice/index.rs).
 type_proj_def for<T> <usize as std::slice::SliceIndex<[T]>>::Output = T;
 
 lem array_share_split<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize, mid: usize)
@@ -832,6 +833,7 @@ lem flatten_non_zst_arith(len: usize, cn: usize, sz: usize)
 }
 
 
+// Trusted, like the `type_proj_def` above. This one restates `type Item = &'a T` of the stub iterator's `Iterator` impl (verified/slice/iter.rs).
 type_proj_def for<'a, T> <slice::iter::Iter<'a, T> as std::iter::Iterator>::Item = &'a T;
 
 pred_ctor slice_iter_view_impl<'a, T>()(it: slice::iter::Iter<'a, T>, base: pointer, elem_sz: usize, idx: usize, len: usize) =

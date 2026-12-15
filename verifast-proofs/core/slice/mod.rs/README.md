@@ -2,6 +2,8 @@
 
 Formal deductive separation-logic verification of all 37 target functions for [Challenge 17](../../../../doc/src/challenges/0017-slice.md) (Tracking Issue [#281](https://github.com/model-checking/verify-rust-std/issues/281)) in `library/core/src/slice/mod.rs`, together with the backing implementations in `library/core/src/slice/raw.rs` and `library/core/src/slice/rotate.rs`.
 
+The proof does not verify with a released VeriFast. `verify.sh` builds VeriFast 26.10 from source with the five patches in `verifast-patches/` and uses that build. The proof also relies on trusted declarations in `verified/std_extra.rsspec` (60 lemmas without proofs, 8 predicates and 12 `fix` functions without definitions, 46 function contracts). [TRUSTED-BASE.md](TRUSTED-BASE.md) lists the patches, these declarations and the caveats.
+
 ## Verification Coverage
 
 All proofs are unbounded (arbitrary slice length, arbitrary `const N: usize` / `const LANES: usize`) and parametrically polymorphic in generic `T` (no monomorphization, satisfying Issue #734). All proofs run under both `-C debug-assertions=on` and `-C debug-assertions=off` and pass MIR `refinement-checker` against byte-identical copies of `library/core/src/slice/{mod,raw,rotate}.rs`.
@@ -10,20 +12,20 @@ All proofs are unbounded (arbitrary slice length, arbitrary `const N: usize` / `
 
 | Function | Verified Body | Notes |
 |---|---|---|
-| `get_unchecked` | Yes | Generic `I: SliceIndex<[T]>` |
-| `get_unchecked_mut` | Yes | Generic `I: SliceIndex<[T]>` |
+| `get_unchecked` | Yes | Generic `I: SliceIndex<[T]>`. The body is one call to the trusted `SliceIndex` contract; the impls in `slice/index.rs` are not verified (TRUSTED-BASE §5, item 2) |
+| `get_unchecked_mut` | Yes | Generic `I: SliceIndex<[T]>`. Same as `get_unchecked` |
 | `swap_unchecked` | Yes | In-bounds `a < len`, `b < len`, handles `a == b` and `a != b` |
 | `as_chunks_unchecked` | Yes | Generic `T`, `const N: usize` (`N != 0`, `len % N == 0`) |
 | `as_chunks_unchecked_mut` | Yes | Generic `T`, `const N: usize` (`N != 0`, `len % N == 0`) |
 | `split_at_unchecked` | Yes | Arbitrary `mid <= len` |
 | `split_at_mut_unchecked` | Yes | Arbitrary `mid <= len`, disjoint mutable halves |
-| `align_to` | Yes | Generic `T`, `U`; also verifies `align_to_offsets`, `gcd`, and `const { gcd(...) }` |
-| `align_to_mut` | Yes | Generic `T`, `U`; full round-trip transmute borrow closure |
-| `get_disjoint_unchecked_mut` | Yes | Generic `T`, `I: SliceIndex<[T]>`, `const N: usize`; arbitrary loop over `0..N` |
+| `align_to` | Yes | Generic `T`, `U`; also verifies `align_to_offsets`, `gcd`, and `const { gcd(...) }`. The contract requires a witness predicate that only the SIMD lemmas produce, so it is usable only with `U = Simd<T, N>` (TRUSTED-BASE §3.4) |
+| `align_to_mut` | Yes | Generic `T`, `U`; full round-trip transmute borrow closure. Same witness predicate as `align_to` |
+| `get_disjoint_unchecked_mut` | Yes | Generic `T`, `I: SliceIndex<[T]>`, `const N: usize`; arbitrary loop over `0..N`. The disjointness of the `N` results is a trusted axiom, not derived (TRUSTED-BASE §3.3) |
 
 ### Part 2: 27/27 Safe Abstractions (`library/core/src/slice/mod.rs`)
 
-All 26 `pub` safe functions pass both body verification and VeriFast's RustBelt `safety_proof` semantic-typecheck (`Function prototype implementation check`). Private helper `get_disjoint_check_valid` is verified directly.
+All 26 `pub` safe functions pass both body verification and VeriFast's RustBelt `safety_proof` semantic-typecheck (`Function prototype implementation check`). The private helper `get_disjoint_check_valid` has no `safety_proof`. Its body is verified against a contract whose precondition is stronger than the one its type gives (the precondition its only caller, `get_disjoint_mut`, establishes), and over the proof's own stub slice iterator and trusted iterator contracts (TRUSTED-BASE §4 and §5, item 6).
 
 | Function | Verified Body | `safety_proof` |
 |---|---|---|
@@ -85,10 +87,11 @@ cd ../mod.rs-negative
 bash verify.sh
 ```
 
-## Zero-Cheat Guarantees
+## Static Checks
 
 - Zero edits to `library/` or `.github/workflows/`.
 - `original/slice/{mod,raw,rotate}.rs` are byte-identical (`diff` exit 0) to `library/core/src/slice/{mod,raw,rotate}.rs`.
-- Zero `assume(...)`, zero `-allow_assume`, zero `-allow_dead_code`, zero `-allow_ignore_ref_creation`, zero `#[verifast::trusted]`, zero `assume_correct`, zero `__VeriFast_wrapper`, and zero bodyless lemmas in `verified/**/*.rs`.
-- Stock VeriFast `bin/rust/` standard library specs are completely untouched (0 diff lines).
-- Full trusted base, every VeriFast/refinement-checker patch hunk, and every `std_extra.rsspec` declaration are documented 1-to-1 in [TRUSTED-BASE.md](TRUSTED-BASE.md).
+- A line-by-line text scan of the `.rs` files under `verified/` (step 2 of `verify.sh`) finds zero `assume(...)`, zero `#[verifast::trusted]`, zero `assume_correct`, zero `__VeriFast_wrapper`, and zero bodyless lemmas. `verify.sh` passes no `-allow_assume`, `-allow_dead_code`, or `-allow_ignore_ref_creation` flag.
+- The scan does not cover `verified/std_extra.rsspec`, where every declaration is trusted, the two `type_proj_def` declarations in `verified/lib.rs`, or the assumptions built into the patched verifier (TRUSTED-BASE §1 and §2.3).
+- The stock VeriFast `bin/rust/` specification files are not modified (0 diff lines). The verifier binaries are built from patched sources.
+- [TRUSTED-BASE.md](TRUSTED-BASE.md) describes the patches and the trusted declarations by topic, and §3.7 is an index of every name declared in `std_extra.rsspec`.

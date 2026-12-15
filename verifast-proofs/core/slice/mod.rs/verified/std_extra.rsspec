@@ -1,6 +1,8 @@
 // External Rust core library specifications for Challenge 17 (core::slice).
 // Stock VeriFast 26.10 bin/rust/ files remain 100% unmodified.
-// Every declaration below is documented 1-to-1 in TRUSTED-BASE.md.
+// Everything in this file is trusted: VeriFast does not check these lemmas, predicates, fixpoint functions and
+// function contracts against any implementation. TRUSTED-BASE.md, section 3, lists every declaration (index in
+// section 3.6). The static audit in verify.sh scans only the .rs files under verified/, not this file.
 
 /*@
 
@@ -71,6 +73,9 @@ lem type_size_align_multiple<T>();
     req true;
     ens 0 <= std::mem::size_of::<T>() &*& 0 < std::mem::align_of::<T>() &*& std::mem::size_of::<T>() % std::mem::align_of::<T>() == 0;
 
+// Stated for all type arguments `T` and `N`. Justified when `[T; N]` is a Rust array type with a layout, so `N` is
+// a `usize` constant. For another `N` (for example a const parameter of a signed type) the bounds on
+// `int_of_const(typeid(N))` are not justified. The proof uses it at `const N: usize` parameters and at 4 and 32.
 lem array_type_layout<T, N>();
     req true;
     ens std::mem::size_of::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>() &*&
@@ -129,6 +134,8 @@ mod ptr {
     //@ ens true;
     //@ on_unwind_ens false;
 
+    // core also requires `x` and `y` to be aligned. This contract does not state it. For `count == 0` or a
+    // zero-sized `T` the array chunks below can be closed at any address, so they do not imply it.
     unsafe fn swap_nonoverlapping<T>(x: *mut T, y: *mut T, count: usize);
     //@ req x[..count] |-> ?vx &*& y[..count] |-> ?vy;
     //@ ens x[..count] |-> vy &*& y[..count] |-> vx;
@@ -317,6 +324,12 @@ lem Option_own_Some<T>(t: thread_id_t, v: T);
 // `std::ptr::ref_valid` for `l` (patch 03 assumes it for `&[I; N]` parameters and for parameters whose address is
 // taken): for `N == 0` the points-to chunk alone can be built with the stock `array_to_Array` at any address within
 // limits, also a misaligned one.
+// These lemmas and `array_local_shared_nth` are stated for every `I`. They are sound only for an `I` without
+// interior mutability: `end` returns the value `arr` that `begin` took, and `array_local_shared_nth` pins each
+// element's value for all of `k`. The proof uses them at a generic `I: GetDisjointMutIndex`. Only `core::slice` can
+// implement that trait (`pub impl(self) unsafe trait`), for five types, none with interior mutability.
+// `begin` also produces `[_]ref_initialized(l)` for the place `l` itself. `end` does not take it back. Stock VeriFast
+// produces `ref_initialized` only for a pre-created reference (`precreate_ref`, `init_ref_readonly`).
 pred array_local_shared_guard<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N], f: real, arr: [I; N]);
 
 lem begin_local_array_share<I, N>(k: lifetime_t, t: thread_id_t, l: *[I; N]);
@@ -368,7 +381,8 @@ lem share_pinned_range_RangeInclusive_usize(k: lifetime_t, t: thread_id_t, p: *s
 // `core::range::{Range, RangeInclusive}` impls of `GetDisjointMutIndex`, which convert `*self` and call the impls above
 // on a reference to the result). The guard keeps the fraction `f` of the local's points-to until `k` has ended, so
 // the local cannot be written while the share exists, and the share's pinned value is the local's value. Stated only
-// for these two types, which have no interior mutability; like `begin_local_array_share`.
+// for these two types, which have no interior mutability; like `begin_local_array_share`. As there, `begin` also
+// produces `[_]ref_initialized(l)` for the place `l` itself, and `end` does not take it back.
 pred local_shared_guard_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>, f: real, v: std::ops::Range<usize>);
 
 lem begin_local_share_Range_usize(k: lifetime_t, t: thread_id_t, l: *std::ops::Range<usize>);
@@ -419,7 +433,10 @@ lem_auto(slice_index_ptr::<usize, T>(base, i)) slice_index_usize_ptr<T: ?Sized>(
     ens slice_index_ptr::<usize, T>(base, i) == (((base as *T) + i) as pointer);
 
 
-// Caller-supplied transmute soundness witnesses for slice::align_to and slice::align_to_mut.
+// Witness predicates required by slice::align_to and slice::align_to_mut. They have no definition. Their only
+// meaning is given by the three trusted transmute lemmas below, and only `simd_align_to_share_sound` /
+// `simd_align_to_mut_sound` produce them. So verified code can call `align_to` / `align_to_mut` only with
+// `U = Simd<T, N>`, and the validity of the transmute is assumed through these lemmas, not stated in terms of `T`, `U`.
 pred align_to_share_sound<T, U>();
 
 lem transmute_array_share<T, U>(k: lifetime_t, t: thread_id_t, p: *T, n_t: usize, n_u: usize);
@@ -518,6 +535,10 @@ mod range {
 }
 
 mod slice {
+    // Trusted contracts for the `SliceIndex` methods. Their implementations are in core's slice/index.rs,
+    // which this proof does not verify. `slice_index_in_bounds` has a defining lemma for five index types only
+    // (above). For every other index type (`RangeTo`, `RangeFrom`, `RangeFull`, `RangeToInclusive`, `(Bound, Bound)`)
+    // nothing is known about it, so no caller can establish the precondition.
     trait SliceIndex<T: ?Sized> {
         type Output;
 
@@ -534,12 +555,18 @@ mod slice {
 }
 
 mod ptr {
+    // core documents that the alignment `a` must be a non-zero power of two. This contract requires only `a > 0`.
+    // Both call sites (`align_to`, `align_to_mut`) pass `align_of::<U>()`.
     unsafe fn align_offset<T>(p: *const T, a: usize) -> usize;
     //@ req a > 0;
     //@ ens result == usize::MAX || (p + result) as usize % a == 0;
     //@ on_unwind_ens false;
 
     mod mut_ptr {
+        // Trusted contract for `core::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut`, used only by
+        // `get_disjoint_unchecked_mut`. With `slice_borrow_to_disjoint_rem` it is the axiom that in-bounds, pairwise
+        // non-overlapping indices denote disjoint places: each call hands out a full borrow of one indexed place.
+        // The proof does not derive this disjointness from the memory layout.
         impl<T> *mut [T] {
             unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut <I as std::slice::SliceIndex<[T]>>::Output;
             //@ req std::slice_disjoint_rem::<I, T>(?k, ?t, self, cons(index, ?rest));
@@ -553,6 +580,9 @@ mod clone {
     trait Clone {
         fn clone<'a>(self: &'a Self) -> Self;
         // `shared_ref_val` chunks outlive `k`; the live token ensures that `v` is still the referent's value.
+        // Stated for every `Clone` type. `result == v` holds only if `clone` returns a value equal to its argument.
+        // Only `array_local_shared_nth` produces `shared_ref_val`, and the proof calls `clone` once, in
+        // `get_disjoint_unchecked_mut`, at a generic `I: GetDisjointMutIndex` (five implementors; see above).
         //@ req [_]std::shared_ref_val::<Self>(?k, ?t, self, ?v) &*& [?q]lifetime_token(k);
         //@ ens [q]lifetime_token(k) &*& result == v;
         //@ on_unwind_ens false;
@@ -640,6 +670,8 @@ mod panicking {
 /*@
 // Portable SIMD layout-transmute soundness witness: #[repr(simd)] Simd<T, N>
 // has the same element layout as [T; N] when size_of::<Simd<T, N>>() == size_of::<[T; N]>().
+// Declared for every `T` and `N`. Justified only where `Simd<T, N>` is a Rust type (`T: SimdElement`). Used only
+// in `as_simd` / `as_simd_mut`, where rustc enforces that bound.
 lem simd_align_to_share_sound<T, N>();
     req std::mem::size_of::<std::simd::Simd<T, N>>() == std::mem::size_of::<[T; N]>();
     ens [_]align_to_share_sound::<T, std::simd::Simd<T, N>>();
@@ -795,6 +827,9 @@ lem array_share_mono<'a0, 'a1, T0, T1>(t: thread_id_t, p: *T0, n: usize);
 
 /*@
 // RustBelt T: Copy witnesses (Copy implies !UnsafeCell and trivial Drop).
+// Declared for every `T`, because ghost code cannot state a `Copy` bound. For a `T` that is not `Copy` they are
+// false: `copy_own_dup` would duplicate ownership. The proof calls them only where rustc enforces `T: Copy`
+// (TRUSTED-BASE.md, section 5, item 5).
 pred copy_slice_read_guard<T>(k: lifetime_t, q: real, t: thread_id_t, p: *T, n: usize, f: real, vs: list<T>);
 
 lem open_copy_array_share<T>(k: lifetime_t, q: real, t: thread_id_t, p: *T, n: usize);
@@ -862,7 +897,8 @@ mod cmp {
 fix MaybeUninit_of_u8s<T>(bs: list<option<u8>>) -> std::mem::MaybeUninit<T>;
 
 // `0 < size_of::<T>()`: for a ZST the byte range is empty, so the precondition could be closed at any address
-// and the lemma would hand out arbitrarily many `*p |-> _` chunks. (Used only with T = usize, in rotate.rs.)
+// and the lemma would hand out arbitrarily many `*p |-> _` chunks. Declared for every `T`, but justified only for
+// a `T` without padding bytes. Used only with T = usize, in rotate.rs.
 lem u8s_to_MaybeUninit<T>(p: *std::mem::MaybeUninit<T>);
     req 0 < std::mem::size_of::<T>() &*& (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*&
         (p as usize) % std::mem::align_of::<T>() == 0;

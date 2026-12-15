@@ -26,6 +26,9 @@ PATCHES=(
   04-rust-bool-bitwise-ops.patch
   05-rust-trait-impl-specs.patch
 )
+# Cache key only. This hash is computed here, at run time, over the concatenated patch files; a changed patch
+# triggers a rebuild. No expected patch hash is stored in this script: the patches are fixed by the git commit
+# that contains them. (The release tarball and vfdeps archive above are checked against stored SHA-256 values.)
 PATCH_SHA="$(cd "$PATCH_DIR" && cat "${PATCHES[@]}" | sha256sum | awk '{print $1}')"
 
 if [ -x "$OUT_DIR/bin/verifast" ] \

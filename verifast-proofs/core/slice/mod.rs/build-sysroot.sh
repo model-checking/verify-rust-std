@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Build cached Rust sysroot artifacts needed to verify core::slice standalone
 # with zero modifications to library/ or original/slice/{mod,raw,rotate}.rs.
+#
+# libcore_noslice.rlib is built from the rust-src component of the pinned toolchain, not from this repository's
+# library/core, and from an edited copy of it (see the Python block below): two attributes are removed from
+# slice/mod.rs and three from slice/raw.rs, the inherent methods of core's own slice impls become pub(crate), and
+# ptr::align_offset, the pub(crate) functions among five named ub_checks functions, and the start and end fields
+# of ops::RangeInclusive become public. Despite its name the rlib still contains core's own slice module. Every
+# core item that the proof calls outside slice/{mod,raw,rotate}.rs is therefore the toolchain's version, trusted
+# through its contract.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -113,8 +121,7 @@ srng = srng.replace("    pub(crate) start: Idx,\n    pub(crate) end: Idx,",
                     '    #[unstable(feature = "range_inclusive_fields", issue = "none")]\n    pub start: Idx,\n    #[unstable(feature = "range_inclusive_fields", issue = "none")]\n    pub end: Idx,', 1)
 open(p_rng, "w").write(srng)
 
-# 4. slice/iter.rs: strip SliceIter diagnostic item if needed? Keep core's SliceIter,
-#    and expose Iter::new / other constructors only if needed; check first with clean core!
+# slice/iter.rs is not edited: the rlib keeps core's own slice iterators.
 PY
 
 "$RUSTC" --crate-name core --crate-type lib --edition=2024 \

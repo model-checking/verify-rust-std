@@ -14,7 +14,13 @@ for f in mod.rs raw.rs rotate.rs; do
   fi
 done
 
-# 2. Enforce zero-cheat policy on verified/**/*.rs (no assume, trusted, wrappers, or bodyless lemmas)
+# 2. Static text audit of the .rs files under verified/: no assume(...), #[verifast::trusted], assume_correct,
+#    __VeriFast_wrapper, allow_assume, allow_ignore_ref_creation, and no bodyless lem / lem_auto.
+#    Limits of this audit (see TRUSTED-BASE.md, section 1):
+#    - It does not scan verified/std_extra.rsspec, where the trusted lemmas, predicates and contracts are.
+#    - The bodyless-lemma pattern matches only a declaration whose header, up to the ';', is on one line.
+#    - It does not look for type_proj_def (verified/lib.rs has two; VeriFast does not check them against rustc).
+#    - It cannot see what the patched verifier assumes by itself (std::ptr::ref_valid at function entry, patch 03).
 python3 - "$SCRIPT_DIR/verified" <<'PY'
 import os, re, sys
 root = sys.argv[1]
@@ -40,10 +46,11 @@ for dp, _, fns in os.walk(root):
                     hits += 1
 if hits != 0:
     sys.exit(1)
-print("Zero-cheat static audit on verified/**/*.rs: 0 violations")
+print("Static text audit of verified/**/*.rs (.rs files only; std_extra.rsspec is not scanned): 0 forbidden patterns")
 PY
 
-# 3. Reproducibly build/cache patched VeriFast 26.10 and standalone core sysroot
+# 3. Build (or reuse a cached build of) the locally patched VeriFast 26.10 and the standalone core sysroot.
+#    The proof does not verify with the stock VeriFast 26.10 release.
 VF_OUT_DIR="${VF_OUT_DIR:-$HOME/.verifast/toolchains/verifast-26.10-ch17}"
 bash "$SCRIPT_DIR/verifast-patches/build.sh" "$VF_OUT_DIR"
 bash "$SCRIPT_DIR/build-sysroot.sh"
