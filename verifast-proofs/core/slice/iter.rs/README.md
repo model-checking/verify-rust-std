@@ -119,11 +119,11 @@ The suite has 29 mutants: 22 for VeriFast (`M01` to `M22`), 6 for `refinement-ch
 
 | ID | Tool | Mutation Tested | Result |
 |---|---|---|---|
-| `M01_iter_next_off_by_one` | VeriFast | `Iter::next` advances `ptr.add(2)` instead of `ptr.add(1)` | Rejected (pointer bounds) |
+| `M01_iter_next_off_by_one` | VeriFast | `Iter::next` advances `ptr.add(2)` instead of `ptr.add(1)` | Rejected (the `count * size_of::<T>() <= isize::MAX` conjunct of the `NonNull::add` contract fails first; the message is not a bounds message) |
 | `M02_iter_get_unchecked_oob` | VeriFast | `Iter::__iterator_get_unchecked` dereferences `add(idx + 1)` | Rejected (OOB pointer) |
 | `M03_iter_mut_aliasing_next` | VeriFast | `IterMut::next` does `ptr.add(0)` (aliasing `&mut T`) | Rejected (missing `full_borrow`) |
-| `M04_iter_mut_make_slice_unsound_safe` | VeriFast | Remove `unsafe` from `IterMut::make_slice(&self) -> &'a [T]` | Rejected (no `points_to` chunk for the field `ptr`) |
-| `M05_iter_mut_fold_oob` | VeriFast | `IterMut::fold` reads `ptr.add(i + 1)` | Rejected (pointer bounds) |
+| `M04_iter_mut_make_slice_unsound_safe` | VeriFast | Remove `unsafe` from `IterMut::make_slice(&self) -> &'a [T]` | Rejected (no `points_to` chunk for the field `ptr`: as a safe function it gets the default contract, which gives only a share of `*self`; the message shows a contract mismatch, not the lifetime escape itself) |
+| `M05_iter_mut_fold_oob` | VeriFast | `IterMut::fold` reads `ptr.add(i + 1)` | Rejected (the `count * size_of::<T>() <= isize::MAX` conjunct of the `NonNull::add` contract for `i + 1` fails first; the message is not a bounds message) |
 | `M06_iter_mut_nth_wrong_bounds` | VeriFast | `IterMut::nth` changes `n >= len` to `n > len` | Rejected (`1 <= len - n`) |
 | `M07_windows_get_unchecked_oob` | VeriFast | `Windows::__iterator_get_unchecked` uses `add(idx + 1)` | Rejected (OOB pointer) |
 | `M08_chunks_next_back_oob` | VeriFast | `Chunks::next_back` splits at `v.len() + 1` | Rejected (overflow/OOB) |

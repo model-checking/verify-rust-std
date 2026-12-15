@@ -2,8 +2,8 @@
 # trusted assumption, passed as `-trusted_safe_trait_contract <name>` by
 # verify.sh and by the negative suite. Callers that are generic over the trait
 # use the explicit spec, but an implementation in another crate is only known
-# to satisfy the generated spec. TRUSTED-BASE.md, section "Explicit specs on
-# safe methods of public traits", gives the reason each one holds for such
-# implementations. Any other explicit spec on a safe method of a public trait
+# to satisfy the generated spec. TRUSTED-BASE.md, section 3.3 "Contracts on
+# Safe Required Trait Methods", item "Implementations in other crates", gives
+# the reason each one holds for such implementations. Any other explicit spec on a safe method of a public trait
 # is rejected by VeriFast.
 iter::Iterator::size_hint

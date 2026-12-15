@@ -721,7 +721,8 @@ lem iter_valid_offset_from<T>(ptr: std::ptr::NonNull<T>, end_or_len: *T, len: us
     req iter_valid::<T>(ptr, end_or_len, len) == true &*& std::mem::size_of::<T>() > 0;
     ens (end_or_len as usize - ptr.as_ptr() as usize) % std::mem::size_of::<T>() == 0 &*&
         (end_or_len as usize - ptr.as_ptr() as usize) / std::mem::size_of::<T>() == len &*&
-        (ptr.as_ptr() == end_or_len) == (len == 0);
+        (ptr.as_ptr() == end_or_len) == (len == 0) &*&
+        ((ptr.as_ptr() as usize) == (end_or_len as usize)) == (len == 0);
 {
     div_rem_nonneg_unique(len * std::mem::size_of::<T>(), std::mem::size_of::<T>(), len, 0);
     std::ptr::NonNull_Sized_as_ptr(ptr);

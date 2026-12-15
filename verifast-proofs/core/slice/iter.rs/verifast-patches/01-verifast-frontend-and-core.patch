@@ -458,8 +458,8 @@ index 4e237a6..a3afd66 100644
 -    let own tid vs =
 -      Error "Expressing ownership of an array is not yet supported"
 +    (* Ownership of `[T; N]` values and places is given by the type predicates
-+       `<[T; N]>.own`, `<[T; N]>.share` and `<[T; N]>.full_borrow_content`, defined in
-+       bin/rust/prelude_core.rsspec (`Array_own`, `Array_share`, `Array_full_borrow_content`). *)
++       `<[T; N]>.own`, `<[T; N]>.share` and `<[T; N]>.full_borrow_content`, which the proof defines
++       (`Array_own`, `Array_share`, `Array_full_borrow_content`) in verified/, not in bin/rust/. *)
 +    let own tid v =
 +      Ok
 +        (Ast.ExprCallExpr
@@ -2154,8 +2154,8 @@ index e0bff63..de2ba73 100644
 +    (* Arrays: sizeof([T; N]) == N * sizeof(T) and alignof([T; N]) == alignof(T). Needed when the
 +       array type reaches sizeof/alignof through a type parameter (e.g. a lemma instantiated with
 +       `Chunk := [T; N]`), where the structural evaluation of StaticArrayType does not apply.
-+       Stated for all n: `array_typeid(t, n)` with n < 0 is not the typeid of any Rust type, and
-+       no other axiom constrains sizeof/alignof of such a term. *)
++       Stated for all n, also for lengths of no Rust type (n < 0, n * size > isize::MAX); for those the stock
++       lemma is_valid_layout_size_of_align_of contradicts it, so proofs must not name them (TRUSTED-BASE.md). *)
 +    ctxt#begin_formal;
 +    let t = ctxt#mk_bound 0 type_info_type_node in
 +    let n = ctxt#mk_bound 1 ctxt#type_int in

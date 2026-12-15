@@ -5,13 +5,14 @@
 #   1. Byte-identity of original/slice/iter.rs and original/slice/iter/macros.rs vs library/core/src/slice/
 #   2. No forbidden directive and no VeriFast assume(...) anywhere in verified/; no bodyless lemma in verified/**/*.rs
 #      (the bodyless, trusted lemmas are in verified/std_extra.rsspec, which this check does not cover)
-#   3. VeriFast (WITHOUT -allow_assume, WITHOUT -allow_dead_code, WITHOUT -allow_ignore_ref_creation) under BOTH -C debug-assertions=on AND -C debug-assertions=off
-#   4. Target check: 96 function names appear as verified in the VeriFast -verbose 1 output. Of these, 82 are
+#   3. The patched VeriFast 26.10 toolchain and the sysroot are built (or found already built)
+#   4. VeriFast (WITHOUT -allow_assume, WITHOUT -allow_dead_code, WITHOUT -allow_ignore_ref_creation) under BOTH -C debug-assertions=on AND -C debug-assertions=off
+#   5. Target check: 96 function names appear as verified in the VeriFast -verbose 1 output. Of these, 82 are
 #      functions the challenge lists and are verified as listed, 1 is IterMut::make_slice (listed as a safe fn,
 #      verified here as an unsafe fn), and 13 are not listed by the challenge (8 unsafe helpers of iterator!,
 #      GenericSplitN::{next, size_hint}, ArrayWindows::__iterator_get_unchecked, Iter::as_slice, IterMut::as_slice).
 #      The challenge lists 85 functions; ArrayChunks and ArrayChunksMut (2 rows) do not exist in this snapshot.
-#   5. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
+#   6. refinement-checker under BOTH -C debug-assertions=on AND -C debug-assertions=off
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -151,7 +152,7 @@ if calls != EXPECTED_CALLS:
 if total != EXPECTED_LEMMAS:
     print(f"ERROR: found {total} lemmas in verified/**/*.rs, expected {EXPECTED_LEMMAS}; update this number together with the documents", file=sys.stderr)
     sys.exit(1)
-print(f"OK: all {total} lemmas in verified/**/*.rs have a body; {len(type_defs)} type_pred_def/type_proj_def, all in the expected list; calls of side-conditioned trusted lemmas as counted: {calls} (std_extra.rsspec is trusted and not covered).")
+print(f"OK: all {total} lemmas in verified/**/*.rs have a body; {len(type_defs)} type_pred_def/type_proj_def, all in the expected list; " + (f"calls of side-conditioned trusted lemmas as counted: {calls}" if EXPECTED_CALLS else "no trusted lemma of std_extra.rsspec has a side condition that this step counts") + " (std_extra.rsspec is trusted and not covered).")
 PY
 echo "OK: No forbidden directive and no assume(...) in verified/."
 
@@ -161,9 +162,9 @@ echo "OK: No forbidden directive and no assume(...) in verified/."
 (cd "$SCRIPT_DIR" && python3 -I - <<'PY'
 PINNED_SHA256 = {
     "verified/std_extra.rsspec":
-        "8449ebf4ec579c1e536c5655bdf4dda5724acfc2ecea70d193674917335d2613",
+        "83571f05dbdfd303f2fa001f6b6bbe729564bf130f68888a790244a27c2869de",
     "trusted-safe-trait-contracts.txt":
-        "66e76073007edfb39668de262e4759d9d6b60b7a0ad67d2f809fd7384490a0f8",
+        "d512352cfa6bbf3911de002e471a146a6eb6fde30b80a7c6e961a8e0d2eb1b53",
 }
 OTHER_FILES = {"verified/std_extra.rsspec"}  # the only file under verified/ that is not a .rs file
 WORD_COUNTS = {

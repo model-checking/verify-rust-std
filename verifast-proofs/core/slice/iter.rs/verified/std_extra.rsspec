@@ -173,9 +173,11 @@ mod ptr {
     //@ ens result == std::ptr::NonNull::new(p) &*& result.as_ptr() == p;
     //@ on_unwind_ens false;
 
+    // `<NonNull<T> as PartialEq>::eq` is `self.as_ptr() == other.as_ptr()`, which compares addresses (`T: Sized`, so there is
+    // no metadata), not provenance.
     fn nonnull_eq<T>(a: *const std::ptr::NonNull<T>, b: *const std::ptr::NonNull<T>) -> bool;
     //@ req [?f1](*a |-> ?v1) &*& [?f2](*b |-> ?v2);
-    //@ ens [f1](*a |-> v1) &*& [f2](*b |-> v2) &*& result == (v1.as_ptr() == v2.as_ptr());
+    //@ ens [f1](*a |-> v1) &*& [f2](*b |-> v2) &*& result == ((v1.as_ptr() as usize) == (v2.as_ptr() as usize));
     //@ on_unwind_ens false;
 
     /*@
@@ -188,9 +190,11 @@ mod ptr {
         req *p |-> ?v;
         ens *(p as *usize) |-> (v as usize);
 
+    // The bytes of the cell may still carry the provenance of a pointer written there earlier, so the pointer read back has
+    // address `n` and a provenance that is not known.
     lem usize_cell_to_ptr_cell<T>(p: **T);
         req *(p as *usize) |-> ?n;
-        ens *p |-> (n as *T);
+        ens *p |-> ?v &*& (v as usize) == n;
 
     lem ptr_cell_to_nonnull_cell<T>(p: **T);
         req *p |-> ?v &*& v != 0 &*& pointer_within_limits(v) == true;
@@ -231,8 +235,10 @@ mod ptr {
         //@ ens result.as_ptr() == self.as_ptr() - count;
         //@ on_unwind_ens false;
 
+        // As stock `std::intrinsics::ptr_offset_from`, the two pointers must have the same provenance (be derived from the same
+        // allocation).
         unsafe fn offset_from_unsigned(self: std::ptr::NonNull<T>, origin: std::ptr::NonNull<T>) -> usize;
-        //@ req std::mem::size_of::<T>() > 0 &*& origin.as_ptr() <= self.as_ptr() &*& (self.as_ptr() as usize - origin.as_ptr() as usize) % std::mem::size_of::<T>() == 0 &*& (self.as_ptr() as usize - origin.as_ptr() as usize) <= isize::MAX;
+        //@ req (self.as_ptr() as pointer).provenance == (origin.as_ptr() as pointer).provenance &*& std::mem::size_of::<T>() > 0 &*& origin.as_ptr() <= self.as_ptr() &*& (self.as_ptr() as usize - origin.as_ptr() as usize) % std::mem::size_of::<T>() == 0 &*& (self.as_ptr() as usize - origin.as_ptr() as usize) <= isize::MAX;
         //@ ens result == (self.as_ptr() as usize - origin.as_ptr() as usize) / std::mem::size_of::<T>() &*& self.as_ptr() == origin.as_ptr() + result;
         //@ on_unwind_ens false;
     }
