@@ -146,17 +146,23 @@ paths after a panic, also with wrapping arithmetic allowed there (its own VeriFa
 | `bignum.rs` | `from_small`, `clone` and `mul_small`, each for `Big64x20` and `Big8x3`; only `mul_small` can panic, and gives back its open borrow |
 | `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
 | `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
-| `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise |
+| `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise; `to_shortest_str`, `to_shortest_exp_str`, `to_exact_exp_str` and `to_exact_fixed_str` (four of the 12): after a panic they give back the thread token and the lifetime token of `'a`, ending what they hold with `on_unwind` blocks (T5), except where they write `parts` themselves: there they say what is held (`tos_at`), and their safety proofs end it (`tos_recover`) |
 | `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic |
 | `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in |
 
+So 28 functions are verified also on the paths after a panic (`panic_fns.txt`), 8 of them of the 12.
+
+One result in the table rests on a contract that this run does not check: **the second-run result of `mul_pow2__VeriFast_wrapper` relies on
+`Big::mul_pow2`'s `on_unwind_ens`, which is not verified in that run** (`mul_pow2` is in the list below). If that clause were false, the
+wrapper's result after a panic could be false too.
+
 Not yet verified on the paths after a panic, and why:
 - `mul_pow2` and `from_u64` (`bignum.rs`): an index can panic inside a loop with a `req`/`ens` spec, and VeriFast does not yet support leaving such a loop by a panic.
-- Dragon's `format_shortest` and `format_exact`: they lend local big numbers to calls that can panic, and VeriFast cannot yet give a lent local back on the path after a panic.
-  Before that, VeriFast cannot free a local big number that the trusted `mul_pow10` wrapper gives back whole after a panic (a struct with an
-  array field must be split into its fields first, which takes ghost code, and none runs after a panic).
+- Dragon's `format_shortest` and `format_exact`: they lend local big numbers to calls that can panic, and a local big number that the trusted
+  `mul_pow10` wrapper gives back whole after a panic must be split into its fields before it is freed. Both take ghost code on the path after
+  the panic; T5's `on_unwind` blocks can now run it, but it is not written yet. They also call the `cmp` and `cmp_mul_small` wrappers and
+  `from_u64` and `mul_pow2`, which are not yet verified in this run.
 - Grisu's `format_shortest` and `format_exact`: they fall back to Dragon's `format_*`, so they wait for those.
-- The four `to_*_str` functions: they lend the local `full_decoded` to the closure `F`, which can panic; the same gap as in Dragon's functions.
 - `Ord::cmp` for `Big`: not written yet.
 - The `cmp` and `cmp_mul_small` wrappers in `dragon.rs`: they depend on `Ord::cmp`'s contract after a panic, which is not yet proved in this run.
 - `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
@@ -174,7 +180,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 |---|---|---|
 | `bin/rust` (specifications, trusted) | 2787 | Contracts of library functions, and rules about Rust's types |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7873 | Reads more of rustc's output (including the value of an immutable `static`), and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3623 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic, reads of a `static` |
+| `src/rust_frontend/vf_mir_translator` | 3882 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic, reads of a `static`, `on_unwind` blocks |
 | `src/refinement_checker` | 2237 | Accepts that private functions become `unsafe`, and compares more than 26.10 does |
 | the rest of `src` | 2843 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`, safety proofs for both runs), and soundness repairs |
 
@@ -206,13 +212,28 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   to a `Sized` type now gets the fact it gets in the first run: the pointer has no metadata. It does not decide whether the call unwound.
   `digits_to_dec_str` and `digits_to_exp_str` need it, for their byte-string literals. One round of attacks on T3 and T4 found that the first
   T4 gave the fact to more values than calls' results; it was narrowed, and all the attack programs were run again.
+- **Ghost code on the path after a panic (T5).** Without it, no ghost code runs after a panic. So a function that has lent a local (the four
+  `to_*_str` functions lend `full_decoded` to the closure `F`) cannot end the loan there, and VeriFast cannot free the local. Now a ghost block
+  `//@ on_unwind { S }` on the line just before a call, an `assert!` without a message, or a statement with a drop means: if that call, check
+  or drop panics, run S first, before the locals are freed, `on_unwind_ens` is checked and the leak check runs. S is checked as ordinary ghost
+  code: it cannot write real memory or real locals, name the call's result, return, or make a resource from nothing; it can only use, rearrange
+  or give up (`leak`) what is held. In the first run (`-ignore_unwind_paths`) S is only parsed, so the first run says nothing about S.
+  VeriFast refuses a block with no such site on the next line ("no site"), with more than one, or with only a call that VeriFast evaluates
+  itself; two blocks for one line; and a block inside other ghost code, a lemma or a safety proof. These are not sites, so a block before them
+  is refused as "no site": `assert!` with a message, `assert_eq!`, `panic!` (with or without a message), and any line in a closure's body.
+  A line with `?` has two sites (the call and the `?`), and a line such as `parts[0] = MaybeUninit::new(..)` has more than one too, so both
+  are refused; where the `to_*_str` functions write `parts`, they say in `on_unwind_ens` what is held instead (`tos_at`). Ghost names declared
+  inside a `let_lft` block around the site may not be used in S. VeriFast keeps such names in scope after the block, so this rule is an
+  explicit refusal (VeriFast checks the names S uses), not ordinary scoping. One round of attacks (15 programs) found no false claim accepted
+  in the second run. It adds no specification. VeriFast's maintainers have not reviewed it.
 - **More trusted contracts,** in `bin/rust/std/lib.rsspec`: `==` and `<` on `Ordering`; `Index` for `..end` on `[u64; 20]` and `[u8; 3]`;
   `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those; and `iter_mut()`, `rev()` and the reversed iterator's
   `next` (assumption 2).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `ffb07dde6122d52081ec51f34e53838436e11bb2`, which is `aa8515da` plus
-  five commits: T4; T3; T1; the trusted contracts that T1 uses and those for `iter_mut()`, `rev()` and `next`; and tests of T1, which change
+- **Where it comes from.** The patched `src` and `bin` are those of commit `6bfe678dfe8a8772459968d4b8abbf5c526f5d7b`, which is
+  `ffb07dde6122d52081ec51f34e53838436e11bb2` plus one commit, T5 (with its tests); that commit is not yet published.
+  `ffb07dde` is `aa8515da` plus five commits: T4; T3; T1; the trusted contracts that T1 uses and those for `iter_mut()`, `rev()` and `next`; and tests of T1, which change
   neither `src` nor `bin`. `aa8515da` is `8fa5c41b` plus
   seven commits: the three changes for the paths after a panic; the trusted specifications for `Index` on `[u64; 20]` and `[u8; 3]` and for
   `iter().cloned().rev()` and `cmp`; `-wrapping_arithmetic` with the paths after a panic checked; a test of those specifications, which
