@@ -57,8 +57,8 @@ function that uses them, is one of the trusted helpers.
    two of those, which never panic, read both slices, leave them as they were, and say nothing about the answer (for other element types the
    contract can't be used).
 3. **Arithmetic may wrap** (`-wrapping_arithmetic`), as in a build without overflow checks, which is how std is shipped. In the second run
-   (paths after a panic, see "Run"), VeriFast allows `-wrapping_arithmetic` without `-ignore_unwind_paths` only because the rustc arguments end
-   with `-C overflow-checks=off`: in such a build `+ - * << >>` and negation wrap and never panic, so the code that VeriFast checks has every
+   (paths after a panic, see "Run"), VeriFast allows `-wrapping_arithmetic` without `-ignore_unwind_paths` only because the last `-C overflow-checks`
+   setting in the rustc arguments is `off`: in such a build `+ - * << >>` and negation wrap and never panic, so the code that VeriFast checks has every
    path after a panic that the build has. VeriFast's success message then says that the result is only for builds without overflow checks.
 4. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
    We looked for uses of them in this proof, by searching the source and reading the compiled code. The ones closest to this proof:
