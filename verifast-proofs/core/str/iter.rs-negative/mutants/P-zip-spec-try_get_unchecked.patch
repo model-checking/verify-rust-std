@@ -1,0 +1,16 @@
+Mutant: P-zip-spec-try_get_unchecked
+Breaks: The postcondition of SpecTrustedRandomAccess>::try_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: SpecTrustedRandomAccess>::try_get_unchecked
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -155,7 +155,7 @@
+         #[inline]
+         unsafe fn try_get_unchecked(&mut self, index: usize) -> &'a T
+         //@ req *self |-> ?i &*& index < i.as_slice().len() &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), ?a);
+-        //@ ens ref_mut_end_token(?p, self) &*& *p |-> i &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), a) &*& result as *T == i.as_slice() as *T + index;
++        //@ ens 1 == 2 &*& ref_mut_end_token(?p, self) &*& *p |-> i &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), a) &*& result as *T == i.as_slice() as *T + index;
+         //@ on_unwind_ens false;
+         {
+             // SAFETY: the caller must uphold the contract for

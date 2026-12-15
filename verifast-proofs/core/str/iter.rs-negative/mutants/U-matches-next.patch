@@ -1,0 +1,16 @@
+Mutant: U-matches-next
+Breaks: The postcondition after a panic of MatchesInternal::<'a, P>::next also says 1 == 2: a proof that still passed would not reach its panics.
+Function: MatchesInternal::<'a, P>::next
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2929,7 +2929,7 @@
+     @*/
+     // The searcher's methods can panic (user code). In `haystack` (here `in_haystack`), the match just found is lost: the searcher is past it.
+     /*@
+-    on_unwind_ens
++    on_unwind_ens 1 == 2 &*&
+         panicked_at::<MatchesInternal<'a, P>>(self, ?site) &*&
+         match site {
+             in_haystack =>

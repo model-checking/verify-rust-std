@@ -1,0 +1,16 @@
+Mutant: M-split-next_back-end
+Breaks: next_back moves the end to one byte after the match's start, which may be inside a character.
+Function: SplitInternal::<'a, P>::next_back
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2174,7 +2174,7 @@
+                 //@ str_window_share('a, t, hay, hb, b, s3.end, elt_1);
+                 //@ close Shared_ref_own::<'a, str>()(t, elt_1);
+                 //@ close <std::option::Option<&'a str>>.own(t, std::option::Option::Some(elt_1));
+-                self.end = a;
++                self.end = a + 1;
+                 //@ close_points_to(self);
+                 //@ assert *self |-> ?s2;
+                 //@ close SplitInternal_inv::<'a, P>(t, s2, hay, hb, front, _);

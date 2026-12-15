@@ -1,0 +1,15 @@
+Mutant: M-adv-no-cont-check
+Breaks: advance_by skips every byte after the chunks, not just continuation bytes: the count of characters is wrong.
+Refused-by: refinement-checker
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1032,7 +1032,7 @@
+                 //@ open std::slice::elems_alive::<u8>(p + k, n - k, _);
+                 //@ end_ref_readonly(r1b);
+                 //@ array_join(p);
+-                if !super::validations::utf8_is_cont_byte(b) {
++                if false {
+                     break;
+                 }
+                 //@ lend_rest(p, k);

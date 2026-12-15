@@ -1,0 +1,16 @@
+Mutant: P-saw-remainder
+Breaks: The postcondition of SplitAsciiWhitespace::<'a>::remainder also says 1 == 2: a proof that still passed would prove nothing.
+Function: SplitAsciiWhitespace::<'a>::remainder
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -3485,7 +3485,7 @@
+     pub fn remainder(&self) -> Option<&'a str>
+     //@ req [?f](*self |-> ?c) &*& [?qa]lifetime_token('a) &*& [_]utf8_slice('a, c.inner.iter.iter.v, ?bs);
+     /*@
+-    ens [f](*self |-> c) &*& [qa]lifetime_token('a) &*&
++    ens 1 == 2 &*& [f](*self |-> c) &*& [qa]lifetime_token('a) &*&
+         match result {
+             Option::None => c.inner.iter.iter.finished == true,
+             Option::Some(r) => c.inner.iter.iter.finished == false &*& r as *u8 == c.inner.iter.iter.v as *u8 &*& r.len() == c.inner.iter.iter.v.len()

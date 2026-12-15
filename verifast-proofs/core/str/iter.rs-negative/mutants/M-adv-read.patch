@@ -1,0 +1,16 @@
+Mutant: M-adv-read
+Breaks: advance_by reads the byte after each byte of a chunk, one past the chunk at the end.
+Function: start_bytes__VeriFast_wrapper
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -856,7 +856,7 @@
+         ens iter |-> ?r1 &*& sb[..32] |-> ?fl1 &*& [f]p[..32] |-> bs;
+         @*/
+         //@ array_split(sb, i);
+-        start_bytes[i] = !super::validations::utf8_is_cont_byte((*chunk)[i]);
++        start_bytes[i] = !super::validations::utf8_is_cont_byte((*(chunk as *const u8).add(i + 1)));
+         //@ close array::<bool>(sb + i, 32 - i, _);
+         //@ array_join(sb);
+     }

@@ -1,0 +1,16 @@
+Mutant: P-matches-next_back-closure
+Breaks: The postcondition of MatchesInternal::<'a, P>::next_back__VeriFast_closure also says 1 == 2: a proof that still passed would prove nothing.
+Function: MatchesInternal::<'a, P>::next_back__VeriFast_closure
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2988,7 +2988,7 @@
+         0 <= x.0 &*& x.0 <= x.1 &*& x.1 <= hay.len() &*& is_char_boundary(hb, x.0) == true &*& is_char_boundary(hb, x.1) == true;
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(m) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(m) &*&
+         [f]std::str::pattern::Searcher_ref::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, m, id, hay, hb, front, back) &*&
+         <&'a str>.own(t, result);
+     @*/

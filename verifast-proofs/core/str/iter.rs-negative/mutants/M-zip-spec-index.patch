@@ -1,0 +1,16 @@
+Mutant: M-zip-spec-index
+Breaks: slice::Iter's try_get_unchecked reads index 0 instead of index.
+Function: SpecTrustedRandomAccess>::try_get_unchecked
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -160,7 +160,7 @@
+         {
+             // SAFETY: the caller must uphold the contract for
+             // `Iterator::__iterator_get_unchecked`.
+-            unsafe { self.__iterator_get_unchecked(index) }
++            unsafe { self.__iterator_get_unchecked(0) }
+         }
+     }
+ 

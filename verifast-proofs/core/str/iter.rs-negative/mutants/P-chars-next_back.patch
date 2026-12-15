@@ -1,0 +1,16 @@
+Mutant: P-chars-next_back
+Breaks: The postcondition of <str::iter::Chars<'a> as core::iter::DoubleEndedIterator>::next_back also says 1 == 2: a proof that still passed would prove nothing.
+Function: <str::iter::Chars<'a> as core::iter::DoubleEndedIterator>::next_back
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1132,7 +1132,7 @@
+     #[inline]
+     fn next_back(&mut self) -> Option<char>
+     //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& *self |-> ?c0 &*& <Chars<'a>>.own(t, c0);
+-    //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?c1 &*& <Chars<'a>>.own(t, c1) &*& <std::option::Option<char>>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?c1 &*& <Chars<'a>>.own(t, c1) &*& <std::option::Option<char>>.own(t, result);
+     //@ on_unwind_ens false;
+     {
+         //@ open <Chars<'a>>.own(t, c0);

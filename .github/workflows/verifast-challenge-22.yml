@@ -11,11 +11,13 @@ on:
     paths:
       - 'library/core/src/str/iter.rs'
       - 'verifast-proofs/core/str/iter.rs/**'
+      - 'verifast-proofs/core/str/iter.rs-negative/**'
       - '.github/workflows/verifast-challenge-22.yml'
   push:
     paths:
       - 'library/core/src/str/iter.rs'
       - 'verifast-proofs/core/str/iter.rs/**'
+      - 'verifast-proofs/core/str/iter.rs-negative/**'
       - '.github/workflows/verifast-challenge-22.yml'
 
 permissions:
@@ -30,7 +32,7 @@ jobs:
   str-iter:
     name: Verify the functions of str::iter
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Checkout Repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -41,4 +43,8 @@ jobs:
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/str/iter.rs-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh

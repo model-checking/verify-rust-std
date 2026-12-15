@@ -1,0 +1,16 @@
+Mutant: M-split-next-range
+Breaks: next swaps the ends of the piece it returns.
+Function: SplitInternal::<'a, P>::next
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1937,7 +1937,7 @@
+             Some((a, b)) => unsafe {
+                 //@ open panicked_at::<SplitInternal<'a, P>>(self, _);
+                 //@ let qp = open_str_utf8('a, hay, hb, q);
+-                let elt = haystack.get_unchecked(self.start..a);
++                let elt = haystack.get_unchecked(a..self.start);
+                 //@ close_str_utf8_parts('a, hay, hb, s0.start, a);
+                 //@ str_window_share('a, t, hay, hb, s0.start, a, elt);
+                 //@ close Shared_ref_own::<'a, str>()(t, elt);

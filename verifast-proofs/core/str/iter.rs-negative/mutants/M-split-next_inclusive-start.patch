@@ -1,0 +1,16 @@
+Mutant: M-split-next_inclusive-start
+Breaks: next_inclusive resumes one byte after the match, which may be inside a character.
+Function: SplitInternal::<'a, P>::next_inclusive
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2030,7 +2030,7 @@
+                 //@ str_window_share('a, t, hay, hb, s0.start, b, elt);
+                 //@ close Shared_ref_own::<'a, str>()(t, elt);
+                 //@ close <std::option::Option<&'a str>>.own(t, std::option::Option::Some(elt));
+-                self.start = b;
++                self.start = b + 1;
+                 //@ close_points_to(self);
+                 //@ assert *self |-> ?s2;
+                 //@ close SplitInternal_inv::<'a, P>(t, s2, hay, hb, b, back);

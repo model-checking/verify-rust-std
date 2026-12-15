@@ -1,0 +1,16 @@
+Mutant: U-split-remainder
+Breaks: The postcondition after a panic of SplitInternal::<'a, P>::remainder also says 1 == 2: a proof that still passed would not reach its panics.
+Function: SplitInternal::<'a, P>::remainder
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2364,7 +2364,7 @@
+     @*/
+     // Only `haystack`, which is user code, can panic. The fields haven't changed then.
+     /*@
+-    on_unwind_ens
++    on_unwind_ens 1 == 2 &*&
+         [f](*self).start |-> start &*& [f](*self).end |-> end &*& [f](*self).allow_trailing_empty |-> allow &*& [f](*self).finished |-> finished &*&
+         start <= end &*& end <= hay.len() &*& is_char_boundary(hb, start) == true &*& is_char_boundary(hb, end) == true &*&
+         [?qp](hay as *u8)[..hay.len()] |-> hb &*& str_utf8_token('a, hay, hb, qp, q/2) &*&

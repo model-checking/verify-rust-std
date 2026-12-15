@@ -1,0 +1,16 @@
+Mutant: M-matchind-next-range
+Breaks: MatchIndices' next returns a match that may start inside a character.
+Function: MatchIndicesInternal::<'a, P>::next__VeriFast_closure
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2694,7 +2694,7 @@
+         let (start, end) = x;
+         let h = haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'b>@*/(&*m);
+         //@ let qp = open_str_utf8('a, hay, hb, q);
+-        let elt = h.get_unchecked(start..end);
++        let elt = h.get_unchecked(start + 1..end);
+         //@ close_str_utf8_parts('a, hay, hb, start, end);
+         //@ str_window_share('a, t, hay, hb, start, end, elt);
+         //@ close Shared_ref_own::<'a, str>()(t, elt);

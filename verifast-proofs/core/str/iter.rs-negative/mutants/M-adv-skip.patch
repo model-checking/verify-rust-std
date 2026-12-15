@@ -1,0 +1,16 @@
+Mutant: M-adv-skip
+Breaks: advance_by skips one byte past the chunks, which may be past the end (unwrap_unchecked of an Err).
+Function: <str::iter::Chars<'a> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1006,7 +1006,7 @@
+             //@ lend_rest(p, 0);
+             // SAFETY: The amount of bytes exists since we just iterated over them,
+             // so advance_by will succeed.
+-            unsafe { self.iter.advance_by(bytes_skipped).unwrap_unchecked() };
++            unsafe { self.iter.advance_by(bytes_skipped + 1).unwrap_unchecked() };
+             //@ end_ref_mut_::<core::slice::Iter<'a, u8>>();
+             //@ return_rest(p, 0, bs);
+ 

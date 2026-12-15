@@ -1,0 +1,16 @@
+Mutant: M-matches-next_back-range
+Breaks: Matches' next_back returns a match one byte too long (may read out of bounds).
+Function: MatchesInternal::<'a, P>::next_back__VeriFast_closure
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2998,7 +2998,7 @@
+         let (a, b) = x;
+         let h = haystack_rev__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'b>@*/(&*m);
+         //@ let qp = open_str_utf8('a, hay, hb, q);
+-        let elt = h.get_unchecked(a..b);
++        let elt = h.get_unchecked(a..b + 1);
+         //@ close_str_utf8_parts('a, hay, hb, a, b);
+         //@ str_window_share('a, t, hay, hb, a, b, elt);
+         //@ close Shared_ref_own::<'a, str>()(t, elt);

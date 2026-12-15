@@ -1,0 +1,16 @@
+Mutant: M-chars-next-char
+Breaks: Chars' next makes a char of a value that may not be a char (a surrogate or past 0x10FFFF).
+Function: <str::iter::Chars<'a> as core::iter::Iterator>::next
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -901,7 +901,7 @@
+                     //@ take_length(drop(n, bs));
+                     //@ utf8_slice_window('a, l0, bs, n, l0.len(), i1.as_slice());
+                     //@ close <Chars<'a>>.own(t, Chars::<'a> { iter: i1 });
+-                    let c = char::from_u32_unchecked(ch);
++                    let c = char::from_u32_unchecked(ch + 1);
+                     //@ close char_own(t, c);
+                     //@ close <std::option::Option<char>>.own(t, std::option::Option::Some(c));
+                     Some(c)

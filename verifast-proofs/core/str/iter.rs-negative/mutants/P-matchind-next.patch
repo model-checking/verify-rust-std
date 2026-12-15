@@ -1,0 +1,16 @@
+Mutant: P-matchind-next
+Breaks: The postcondition of MatchIndicesInternal::<'a, P>::next also says 1 == 2: a proof that still passed would prove nothing.
+Function: MatchIndicesInternal::<'a, P>::next
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2710,7 +2710,7 @@
+         back == hay.len() || is_double_ended_searcher::<'a, P>();
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& Searcher_inv::<'a, P>(t, s1.0, hay, hb, _, back) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& Searcher_inv::<'a, P>(t, s1.0, hay, hb, _, back) &*&
+         <std::option::Option<(usize, &'a str)>>.own(t, result);
+     @*/
+     // The searcher's methods can panic (user code). In `haystack` (here `in_haystack`), the match just found is lost: the searcher is past it.
