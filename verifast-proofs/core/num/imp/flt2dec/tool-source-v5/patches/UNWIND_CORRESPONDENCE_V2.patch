@@ -1,0 +1,145 @@
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -2102,6 +2102,9 @@
+   to_string: string;
+   sibling: int -> basic_block_info;
+   caller: (string (* callee result variable *) * place (* destination place *) * basic_block_info (* destination basic block *)) option;
++  (* An inlined callee unwinds through its actual call-site action. *)
++  unwind_caller: (unwind_action * basic_block_info) option;
++  is_cleanup: bool;
+ >
+ 
+ let rec basic_block_info_of genv bbs predecessors bb_idx: basic_block_info =
+@@ -2119,6 +2122,36 @@
+     method to_string = string_of_basic_block_path id
+     method sibling i = basic_block_info_of genv bbs (bb_idx::predecessors) i
+     method caller = None
++    method unwind_caller = None
++    method is_cleanup = bb.is_cleanup
++  end
++
++(* Keep the caller block so cleanup identifiers retain their correct namespace. *)
++let rec resolve_unwind (bb: basic_block_info) (action: unwind_action) =
++  match action with
++    Continue ->
++      begin match bb#unwind_caller with
++        None -> `Resume
++      | Some (action, caller) -> resolve_unwind caller action
++      end
++  | Cleanup {index} -> `Cleanup (bb#sibling (Stdint.Uint32.to_int index))
++  | Terminate -> `Terminate
++  | Unreachable -> `Unreachable
++
++let unwind_terminal_block (bb: basic_block_info) kind: basic_block_info =
++  object
++    method id = bb#id
++    method predecessors = bb#predecessors
++    method genv = bb#genv
++    method statements = []
++    method fn_statements = bb#fn_statements
++    method commands = []
++    method terminator = {bb#terminator with kind}
++    method to_string = bb#to_string
++    method sibling i = bb#sibling i
++    method caller = None
++    method unwind_caller = None
++    method is_cleanup = bb#is_cleanup
+   end
+ 
+ (* The types of the locals of the function being checked and of the functions inlined into it. (Lazy because not all types are supported.) *)
+@@ -2325,9 +2358,11 @@
+       method to_string = string_of_basic_block_path callee_bb_id
+       method sibling i' = bb_info_of (i::predecessors) i'
+       method caller = caller_info
++      method unwind_caller = Some (unwind_action, i_bb)
++      method is_cleanup = bbs.(i).is_cleanup
+     end in
+     let bb0 = bb_info_of [] 0 in
+-    process_commands is_call_not_to_inline bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
++    process_commands is_call_not_to_inline bodies local_tys env [] bb0 0 bb0#commands
+   in
+   let inline_call funcName substs call (body: body) =
+     inline_call0 funcName body.generics substs call body
+@@ -2358,6 +2393,14 @@
+         Some _ when is_call_not_to_inline i_bb ||List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
+       | Some body -> inline_call funcName substs call body
+       | None -> done_ ()
++      end
++    | UnwindResume when i_bb#unwind_caller <> None ->
++      begin match resolve_unwind i_bb Continue with
++        `Cleanup destinationBb ->
++          process_commands is_call_not_to_inline bodies local_tys env [] destinationBb 0 destinationBb#commands
++      | `Resume -> (env, [], unwind_terminal_block i_bb UnwindResume, 0, [])
++      | `Terminate -> (env, [], unwind_terminal_block i_bb UnwindTerminate, 0, [])
++      | `Unreachable -> (env, [], unwind_terminal_block i_bb Unreachable, 0, [])
+       end
+     | Return when i_bb#caller <> None ->
+       let Some (returnLocalName, destinationPlace, destinationBb) = i_bb#caller in
+@@ -2948,6 +2991,8 @@
+     let env1 = address_taken1 @ env1 in
+     let bblocks0_statuses: (basic_block_path, basic_block_status) Hashtbl.t = Hashtbl.create 100 in
+     let rec check_basic_block_refines_basic_block (env0: env) (i_bb0: basic_block_info) (env1: env) (i_bb1: basic_block_info) =
++      if i_bb0#is_cleanup <> i_bb1#is_cleanup then
++        error (Printf.sprintf "Cleanup block classification mismatch: %s versus %s" i_bb0#to_string i_bb1#to_string);
+       if !verbosity >= verbosity_basic_block then Printf.printf "INFO: In function %s, checking basic block %s against basic block %s, with env0 = [%s] and env1 = [%s]\n" def_path i_bb0#to_string i_bb1#to_string (string_of_env env0) (string_of_env env1);
+       match Hashtbl.find_opt bblocks0_statuses i_bb0#id with
+         None ->
+@@ -3075,6 +3120,13 @@
+         in
+         if opnds0 <> [] then failwith "opnds0 <> [] at terminator";
+         if opnds1 <> [] then failwith "opnds1 <> [] at terminator";
++        let check_unwind env0 env1 action0 action1 =
++          match resolve_unwind i_bb0 action0, resolve_unwind i_bb1 action1 with
++            `Resume, `Resume | `Terminate, `Terminate | `Unreachable, `Unreachable -> ()
++          | `Cleanup target0, `Cleanup target1 ->
++            check_basic_block_refines_basic_block env0 target0 env1 target1
++          | _ -> error "Unwind actions or inlined caller unwind routes do not match"
++        in
+         let terminatorKind0 = terminator0.kind in
+         let terminatorKind1 = terminator1.kind in
+         match (terminatorKind0, terminatorKind1) with
+@@ -3109,7 +3161,7 @@
+             let retVal1 = List.assoc {lv_caller=None; lv_name=locals1.(0).id.name} env1 in
+             if not (local_states_equal env0 env1 retVal0 retVal1) then
+               error (Printf.sprintf "In function %s, at basic block %s in the original crate and basic block %s in the verified crate, the return values %s and %s are not equal" def_path i_bb0#to_string i_bb1#to_string (string_of_local_var_state retVal0) (string_of_local_var_state retVal1))
+-        | _, Unreachable -> ()
++        | Unreachable, Unreachable -> () (* Strict: do not erase a differing unwind endpoint. *)
+         | (Call call0, Call call1) ->
+           let func0 = call0.func in
+           let func1 = call1.func in
+@@ -3119,6 +3171,8 @@
+           List.combine args0 args1 |> List.iteri (fun i (arg0, arg1) ->
+             check_operand_refines_operand (i + 1) i_bb0#genv env0 span0 caller0 arg0 i_bb1#genv env1 span1 caller1 arg1
+           );
++          (* The destination has no successful result on the unwind edge. *)
++          check_unwind env0 env1 call0.unwind_action call1.unwind_action;
+           let dest0 = call0.destination in
+           let dest1 = call1.destination in
+           begin match call0.target, call1.target with
+@@ -3141,7 +3195,7 @@
+               check_basic_block_refines_basic_block env0 (i_bb0#sibling dest0bbidx) env1 (i_bb1#sibling dest1bbidx)
+             end
+           end
+-          (* TODO: Check that unwindAction0 refines unwindAction1 *)
++          (* Both the normal successor and the actual unwind successor were checked. *)
+         | Drop drop_data0, Drop drop_data1 ->
+           let env0, env1 =
+             match check_place_refines_place env0 caller0 drop_data0.place env1 caller1 drop_data1.place with
+@@ -3153,7 +3207,7 @@
+           in
+           let i_bb_target0 = i_bb0#sibling (Stdint.Uint32.to_int drop_data0.target.index) in
+           let i_bb_target1 = i_bb1#sibling (Stdint.Uint32.to_int drop_data1.target.index) in
+-          (* Todo: follow unwind path *)
++          check_unwind env0 env1 drop_data0.unwind_action drop_data1.unwind_action;
+           check_basic_block_refines_basic_block env0 i_bb_target0 env1 i_bb_target1
+         | TailCall, TailCall -> error "TailCall not supported"
+         | Assert assert0, Assert assert1 ->
+@@ -3161,7 +3215,7 @@
+           if assert0.expected <> assert1.expected then error "The two assert terminators expect different values";
+           let i_bb_target0 = i_bb0#sibling (Stdint.Uint32.to_int assert0.target.index) in
+           let i_bb_target1 = i_bb1#sibling (Stdint.Uint32.to_int assert1.target.index) in
+-          (* Todo: follow unwind path *)
++          check_unwind env0 env1 assert0.unwind_action assert1.unwind_action;
+           check_basic_block_refines_basic_block env0 i_bb_target0 env1 i_bb_target1
+         | Yield, Yield -> error "Yield not supported"
+         | CoroutineDrop, CoroutineDrop -> error "CoroutineDrop not supported"

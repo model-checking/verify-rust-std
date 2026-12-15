@@ -1,0 +1,34 @@
+{
+  "boundary": "Explicit strict-rposition-v2 candidate/model repin before execution; the unchanged fixture wrapper does not export the new reverse-result bound. Explicit v1 expectations before execution. Ten old cases + one new ghost-only case; two separately counted baselines; one retired witness separately. Historical model/fixture/expectation bytes remain immutable. No generalized tool or native semantic soundness claim. Future profile changes require an explicit reviewed candidate/model/expectation repin, not learning from verifier output.",
+  "candidate_sha256": "fd1ff2f1b8990c6b15e9785f43048b3f0540ff50bb6e43eb93264e6c4604fd26",
+  "control_library_sha256": "3726298ca2fbfeebe002f9f138d43ba0635c5f4d710cf85af735b5f3985224ea",
+  "expectation_reason_before_execution": "The legacy control fixtures do not export the newly strengthened rposition result bound from their unchanged find_last wrapper. Therefore strict v1 caller reachability and proof counts are predicted unchanged. The inherited strict fill contract still has no unwind; old missing_fill_join remains a separate retired witness. These expectations were fixed before this run, not learned from observations.",
+  "id": "strict-rposition-v2",
+  "legacy": {
+    "controls_manifest.json": "bace485f135092403938185464b3071b182b8a1a721f03f1a100cb516437e938",
+    "environment_manifest.json": "ef347525e14423582e3ad0e7effb02f2a7843c1d128c680654a82992455df9e5",
+    "run_round_up_controls.py": "bb8c7b953a64b98759107c9381677a77c499e7ed3d28282ac1939d2f03306c3a"
+  },
+  "positive_baseline_statements": 262,
+  "prior_independent_strict_pair_controls_archive_sha256": "5ead0db5aee2df4bef465309106406ba7219e426047765977206ea528b1c7d5b",
+  "public_submission": false,
+  "replacement": {
+    "exact_ghost_only_candidate_sha256": "5c5622387ba6ccfc56176cb4c710f771af70c7897f8516303850047b7287d7c6",
+    "expected_diagnostics_all": [
+      "No matching heap chunks: array<u8>(strip_pointer_metadata(d), ptr_len(d), _)",
+      "Verifying function 'round_up'"
+    ],
+    "expected_exit_code": 1,
+    "name": "missing_post_fill_normal_join_some_arm",
+    "reason": "Omit just the named normal-return ghost join in the Some arm immediately after the fill. The exact executable Rust is unchanged. The reachable return obligation must still reject with the expected whole-array diagnostic."
+  },
+  "retired_case": {
+    "legacy_expected_exit_code": 1,
+    "name": "missing_fill_join",
+    "reason": "This fixture omits the ghost join only while tail_active is true on unwind. This phase spans the specialized u8 fill and ghost lemmas; the strict fill contract has no modeled unwind. It remains a negative control under the immutable V5 profile, and is replayed separately as a non-distinguishing witness in this strict profile; neither is relabeled.",
+    "strict_witness_expected_exit_code": 0,
+    "strict_witness_expected_statements": 262
+  },
+  "runtime_std_sha256": "513a717f0286d6673165e65783471c2e0ee5f52740d471c0923ee324e8a35b5b",
+  "schema": "ch28.private.strict-round-up-control-profile.v1"
+}

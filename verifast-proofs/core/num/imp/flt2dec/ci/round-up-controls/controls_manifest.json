@@ -1,0 +1,252 @@
+{
+  "format": "ch28-round-up-frozen-controls-v2",
+  "frozen_control_audit_sha256": "239493a02ce54a8ed299a1a88b698e66165c860d3f74e13e47733cf4a1a61568",
+  "environment_manifest_sha256": "ef347525e14423582e3ad0e7effb02f2a7843c1d128c680654a82992455df9e5",
+  "frozen_control_count": 11,
+  "positive_controls": 1,
+  "negative_controls": 10,
+  "cases": [
+    {
+      "name": "false_outer_unwind",
+      "mode": "verify",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "false_outer_unwind/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "false_outer_unwind/candidate.rs",
+          "sha256": "2bcb411b2e5dc963ea9948b45947c8e7dff03e451895583756ad992ff70d729b"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "Cannot prove condition. (Cannot prove false.)",
+        "Verifying function 'round_up_storage__VeriFast_wrapper'"
+      ],
+      "frozen_receipt_sha256": "c1041693baffa7a1663868be8703f5f806e762ca8e8cd0f84aa1890eeb98e443"
+    },
+    {
+      "name": "lifetimes_alpha",
+      "mode": "refinement",
+      "positive": true,
+      "fixtures": {
+        "original": {
+          "path": "lifetimes_alpha/original.rs",
+          "sha256": "24adcae177500ed9449ac47402e31f757e9712addfd27b173f380c233d5c142e"
+        },
+        "candidate": {
+          "path": "lifetimes_alpha/candidate.rs",
+          "sha256": "ecf95cd1a01ebebf83816671a63e6fd2e9f002aa581a2300802dfc57fa6378d0"
+        }
+      },
+      "expected_exit_code": 0,
+      "expected_diagnostics_all": [
+        "No refinement errors found"
+      ],
+      "frozen_receipt_sha256": "072d97bad1588fe689df0d2b7c177a208287d900a49d639f54ccc22117a42257"
+    },
+    {
+      "name": "lifetimes_merged_inputs",
+      "mode": "refinement",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "lifetimes_merged_inputs/original.rs",
+          "sha256": "24adcae177500ed9449ac47402e31f757e9712addfd27b173f380c233d5c142e"
+        },
+        "candidate": {
+          "path": "lifetimes_merged_inputs/candidate.rs",
+          "sha256": "cb2344a8fc17fd28165bc16ac559f2b078bc1ad9e8163f82e113b125a2a48b44"
+        }
+      },
+      "expected_exit_code": 2,
+      "expected_diagnostics_all": [
+        "Fatal error: exception Failure(\"The two functions probe differ in their types, lifetimes or where-clauses:\\nsig 3 for2 fn-ptr3<Safe Rust false> for2 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 u8 where \\nsig 3 for2 fn-ptr3<Safe Rust false> for1 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 u8 where \")"
+      ],
+      "frozen_receipt_sha256": "e166611066d55bf791525d8c365ca2839b7e25b8cd0aad393a722f51ad43c274"
+    },
+    {
+      "name": "lifetimes_unbound_to_bound",
+      "mode": "refinement",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "lifetimes_unbound_to_bound/original.rs",
+          "sha256": "fe79ec7e6c83bffd7b01431df6935cb35a4b0d2ea16ebd176cdff6785ce03d34"
+        },
+        "candidate": {
+          "path": "lifetimes_unbound_to_bound/candidate.rs",
+          "sha256": "1a5fb4f011fc6e12110004353efc68529589198eaa864fde2d6b2e028255a2ca"
+        }
+      },
+      "expected_exit_code": 2,
+      "expected_diagnostics_all": [
+        "Fatal error: exception Failure(\"The two functions probe differ in their types, lifetimes or where-clauses:\\nsig 2 for0 fn-ptr2<Safe Rust false> for0 & 'static u8 bool & 'static u8 bool where \\nsig 2 for0 fn-ptr2<Safe Rust false> for1 & '^Bound(DebruijnIndex(0)).0 u8 bool & 'static u8 bool where \")"
+      ],
+      "frozen_receipt_sha256": "c63a4e40d4c463464c6179c8f4a7917017a10800a96e80510480928aa4780512"
+    },
+    {
+      "name": "lifetimes_wrong_return_binding",
+      "mode": "refinement",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "lifetimes_wrong_return_binding/original.rs",
+          "sha256": "24adcae177500ed9449ac47402e31f757e9712addfd27b173f380c233d5c142e"
+        },
+        "candidate": {
+          "path": "lifetimes_wrong_return_binding/candidate.rs",
+          "sha256": "13a4d6b3bfb3698af3e0c79010618bdcd12049d6de289075a12d53c97f1ffe66"
+        }
+      },
+      "expected_exit_code": 2,
+      "expected_diagnostics_all": [
+        "Fatal error: exception Failure(\"The two functions probe differ in their types, lifetimes or where-clauses:\\nsig 3 for2 fn-ptr3<Safe Rust false> for2 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 u8 where \\nsig 3 for2 fn-ptr3<Safe Rust false> for2 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 & '^Bound(DebruijnIndex(0)).1 u8 & '^Bound(DebruijnIndex(0)).0 u8 & '^Bound(DebruijnIndex(0)).1 u8 u8 where \")"
+      ],
+      "frozen_receipt_sha256": "63c0776993adc981c62ad3624b294afe4546e2f149af5ad6322df2b2f1b96ccc"
+    },
+    {
+      "name": "missing_fill_join",
+      "mode": "verify",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "missing_fill_join/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "missing_fill_join/candidate.rs",
+          "sha256": "edf33a75fd6eb5f52d3f6a8ad5b6871088f45903c07f6f23611aec74f64cee51"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "No matching heap chunks: array<u8>(strip_pointer_metadata(d), ptr_len(d), _)",
+        "Verifying function 'round_up'"
+      ],
+      "frozen_receipt_sha256": "c8eefa12c3ffc6faba02fcabdb44d4d3ac4f0087624ef07e15e19ce45dbffe7c"
+    },
+    {
+      "name": "missing_native_normal_recovery",
+      "mode": "verify",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "missing_native_normal_recovery/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "missing_native_normal_recovery/candidate.rs",
+          "sha256": "a19b4c1beac29a5bac6dfc6f25e6b832ba42de8a661b0806367a0aeee2f5b3a0"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "No matching heap chunks: [_]array<u8>(strip_pointer_metadata(d), _, _)",
+        "Verifying function 'round_up'"
+      ],
+      "frozen_receipt_sha256": "35fd40fc12823212936f237c052b4011058321fb28638358da79d790d3db6635"
+    },
+    {
+      "name": "missing_normal_read_recovery",
+      "mode": "verify",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "missing_normal_read_recovery/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "missing_normal_read_recovery/candidate.rs",
+          "sha256": "b91aec37cb631fd64e386bcbc898466caa641b8b1c4da5316f9b695e58838c31"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "No matching heap chunks: array<u8>(strip_pointer_metadata(d), ptr_len(d), vs)",
+        "Verifying function 'raw_is_empty__VeriFast_wrapper'"
+      ],
+      "frozen_receipt_sha256": "8102a559525fcd5b0cf26161cfca8a7c61b419e1b78b1717f03af0471f52d09e"
+    },
+    {
+      "name": "missing_outer_recovery",
+      "mode": "verify",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "missing_outer_recovery/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "missing_outer_recovery/candidate.rs",
+          "sha256": "6f20416819fe82b8c2365f4fcfe805ce0fe6668f8126d28cec0af95f3a4ef1ed"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "No matching heap chunks: array<u8>(strip_pointer_metadata(d), ptr_len(d), _)",
+        "Verifying function 'round_up_storage__VeriFast_wrapper'"
+      ],
+      "frozen_receipt_sha256": "133abe59de0de6f72d06309d73c2c6d59b6997f12ca9f4803b36eca8e2b9693c"
+    },
+    {
+      "name": "missing_safety_recovery",
+      "mode": "verify",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "missing_safety_recovery/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "missing_safety_recovery/candidate.rs",
+          "sha256": "0343588b0090f146aa302a7213e2353f7fde7de35f8d87f5bf8d133318658548"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "No matching heap chunks: array<u8>(strip_pointer_metadata(d), ptr_len(d), _)",
+        "Function 'round_up': Function prototype implementation check"
+      ],
+      "frozen_receipt_sha256": "fce709c9caad824d5cf201997b464529dfd27501e56d6d3c796fef0e1f6ad7cf"
+    },
+    {
+      "name": "wrong_predicate",
+      "mode": "refinement",
+      "positive": false,
+      "fixtures": {
+        "original": {
+          "path": "wrong_predicate/original.rs",
+          "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+        },
+        "candidate": {
+          "path": "wrong_predicate/candidate.rs",
+          "sha256": "1c4f3b2ff99b21847417d9d4c69fc06f458de8da612068ffe725de4bf39a59a7"
+        }
+      },
+      "expected_exit_code": 1,
+      "expected_diagnostics_all": [
+        "BinaryOp: The operators do not match"
+      ],
+      "frozen_receipt_sha256": "439bf98a569764b022f61d315e79b1c146eab701a67daa0e39c86ceecb23e8db"
+    }
+  ],
+  "positive_baseline": {
+    "fixtures": {
+      "candidate": {
+        "path": "positive_round_up_baseline/candidate.rs",
+        "sha256": "740cd6b11fc362de8cb7a65e6d48819eaf7008891b23dad2f18cde2e44d8d401"
+      },
+      "original": {
+        "path": "positive_round_up_baseline/original.rs",
+        "sha256": "ae0d2115c8c9086c5ad6d62e47ef620f332844ba22a0a09a02139d196a203d10"
+      }
+    },
+    "verify_statements": 263,
+    "verification_diagnostic": "0 errors found (263 statements verified)",
+    "comparison_diagnostic": "No refinement errors found"
+  },
+  "scope": "Exact11 frozen round_up controls; two separately labelled unchanged-baseline verification/comparison checks close final exporter/model profile boundary. Exit2 signature mismatches are retained as such."
+}

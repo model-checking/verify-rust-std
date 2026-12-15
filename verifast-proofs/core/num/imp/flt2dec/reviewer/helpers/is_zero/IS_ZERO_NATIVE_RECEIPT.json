@@ -1,0 +1,53 @@
+{
+  "checked_capture_call_sites": 4,
+  "checkout_binding": "PASS_EXACT_PINNED_PROOF_AND_MODEL_BYTES",
+  "fresh_regeneration": {
+    "bitcode_sha256": "96e29a56c4132ab73f10a2f65cc9dc0fd429df71461e06a970bda5d0b18f2de4",
+    "object_sha256": "836df99b55ff2b29f11f6dfac5212fa869f7d815c524d2591c28db94f7a8891d",
+    "rlib_sha256": "c27d7ee2b166ba90a42535415e04125271f6f7b8ce51f47663642971e8a0d2ed",
+    "source_compilations": 4,
+    "status": "PASS_REEXTRACTED_OFFICIAL_ARCHIVE_AND_FOUR_CURRENT_CALL_SITES",
+    "target_code_executed": false
+  },
+  "llvm": {
+    "boundary": "Exact normalized LLVM shape and scalar/active-prefix invariants, not global LLVM or Rust semantics.",
+    "checked_ir_records": 22,
+    "embedded_body_sha256": "90ed81dd5cc36d946d9c4e469b349d0464fd15f736f89b56759b1d5fa4c67090",
+    "query_sha256": "44cc9f5ab55778a54a5bce7678f6a8391c590eb9d06127e178d183db1dc2f439",
+    "solver_mode": "PINNED_Z3_SHARED_LIBRARY",
+    "status": "PASS_SHIPPED_LLVM_IS_ZERO_INVARIANT",
+    "unsat_obligations": [
+      "entry_prefix_empty",
+      "pointer_equality_exact_on_live_domain",
+      "next_address_is_aligned_and_read_inside_prefix",
+      "zero_read_reestablishes_prefix_and_progress",
+      "nonzero_read_refutes_full_active_zero",
+      "terminal_true_requires_all_active_zero",
+      "oversized_guard_excludes_every_size_above_twenty"
+    ]
+  },
+  "model_use_boundary": "Separate replay_caller.py checks use; the main proof keeps an imported contract.",
+  "native": {
+    "boundaries": "Assumes the selected ABI, aligned live typed input and disjoint valid stack. Checks this instruction/relocation leaf, not arbitrary panic hooks or Rust aliasing.",
+    "bytes_per_limb": 8,
+    "instructions_checked": 27,
+    "normal_classes": 231,
+    "normal_contract": "Return is true iff all active limbs are zero; read only the metadata and the active prefix until the first nonzero; no object writes.",
+    "normal_sizes": [
+      0,
+      20
+    ],
+    "object_sha256_reference": "836df99b55ff2b29f11f6dfac5212fa869f7d815c524d2591c28db94f7a8891d",
+    "official_core_rlib_sha256_reference": "c27d7ee2b166ba90a42535415e04125271f6f7b8ce51f47663642971e8a0d2ed",
+    "opaque_input_limbs": 20,
+    "oversize_contract": "Delegate (0,size,20,location) to selected noreturn slice_index_fail before any limb read or object write.",
+    "oversize_unsigned_interval": [
+      21,
+      18446744073709551615
+    ],
+    "status": "PASS_SELECTED_LIBCORE_IS_ZERO_AARCH64_EXHAUSTIVE_SYMBOLIC_LEAF",
+    "subject_text_sha256": "9a17e19d65bf6fbdd785efcbe291cd1b1b4cca7c1bb33a3ee2eee1eb58046f17"
+  },
+  "public_head_reference": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "status": "PASS_IS_ZERO_REVIEWER_LANE"
+}
