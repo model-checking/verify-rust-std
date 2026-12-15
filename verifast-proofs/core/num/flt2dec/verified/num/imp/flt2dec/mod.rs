@@ -1076,19 +1076,46 @@ where
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& <F>.own(t, format_exact) &*& <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<str>.share)('static, t, result.sign) &*& [_]array_share::<Part<'a>>('a, t, result.parts as *Part<'a>, result.parts.len()) &*& slice_ptr_valid::<Part<'a>>(result.parts as *Part<'a>, result.parts.len()) == true;
 /*@
+on_unwind_ens thread_token(t) &*& tos_at(?s) &*&
+    if s == 0 {
+        [q]lifetime_token('a)
+    } else {
+        type_interp::<u8>() &*& type_interp::<Part<'a>>() &*&
+        close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<Part<'a>>>(t, parts), q) &*&
+        slice_ptr_valid::<MaybeUninit<Part<'a>>>(parts as *MaybeUninit<Part<'a>>, parts.len()) == true &*&
+        if s == 1 {
+            init_prefix_hole::<Part<'a>>(t, parts as *Part<'a>, parts.len(), ?n) &*& *((parts as *Part<'a>) as *MaybeUninit<Part<'a>> + n) |-> ?_
+        } else {
+            0 < parts.len() &*&
+            exists::<list<Part<'a>>>(?vs) &*& prefix_kept::<Part<'a>>(parts as *MaybeUninit<Part<'a>>, ?r, parts.len(), ?n) &*&
+            slice_ref_initialized::<MaybeUninit<Part<'a>>>(r, parts.len()) &*&
+            [1/2]std::slice::elems_or_empty::<MaybeUninit<Part<'a>>>(r, parts.len(), ?all) &*&
+            take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<Part<'a>>(t)) &*& length(vs) == n
+        }
+    };
+@*/
+/*@
 safety_proof {
-    let result = call();
-    assert [?f]array_share::<Part<'a>>('a, _t, result.parts as *Part<'a>, result.parts.len());
-    close [f]slice_share::<Part<'a>>()('a, _t, result.parts);
-    leak [f]slice_share::<Part<'a>>()('a, _t, result.parts);
-    close num::imp::fmt::Formatted_own::<'a>(_t, result);
+    let o = call();
+    match o {
+        returning(result) => {
+            assert [?f]array_share::<Part<'a>>('a, _t, result.parts as *Part<'a>, result.parts.len());
+            close [f]slice_share::<Part<'a>>()('a, _t, result.parts);
+            leak [f]slice_share::<Part<'a>>()('a, _t, result.parts);
+            close num::imp::fmt::Formatted_own::<'a>(_t, result);
+        }
+        unwinding => { tos_recover::<'a>(_t, _q_a, parts); }
+    }
 }
 @*/
 {
+    //@ close tos_at(0);
     //@ open_for_len::<Part<'a>>('a, t, parts);
+    //@ on_unwind { close_after_len::<Part<'a>>('a, t, parts); leak <T>.own(t, v) &*& <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)); }
     assert!(parts.len() >= 6);
     //@ close_after_len::<Part<'a>>('a, t, parts);
 
+    //@ on_unwind { leak <Sign>.own(t, sign) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)); }
     let (negative, /*@~mut@*/ full_decoded) = decode(v);
     //@ let sign0 = sign;
     //@ let fp = precreate_ref(&full_decoded);
@@ -1118,32 +1145,39 @@ safety_proof {
             //@ close_enum_variant_shared(&full_decoded);
             //@ leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
             //@ parts_begin::<'a>(t, parts);
+            //@ tos_go(1);
             parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"NaN"));
             //@ assert <&'static [u8; 3]>.own(t, ?l0);
             //@ extend_const::<'a, 3>(p, 0, l0);
             //@ begin_ref_prefix::<Part<'a>>(p, 1);
+            //@ tos_go(2);
             // SAFETY: we just initialized the elements `..1`.
             Formatted { sign, parts: unsafe { parts[..1].assume_init_ref() } }
             //@ finish_parts::<'a>(t, parts, 1);
+            //@ leak tos_at(_);
         }
         FullDecoded::Infinite => {
             //@ end_lifetime(k);
             //@ close_enum_variant_shared(&full_decoded);
             //@ leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
             //@ parts_begin::<'a>(t, parts);
+            //@ tos_go(1);
             parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"inf"));
             //@ assert <&'static [u8; 3]>.own(t, ?l0);
             //@ extend_const::<'a, 3>(p, 0, l0);
             //@ begin_ref_prefix::<Part<'a>>(p, 1);
+            //@ tos_go(2);
             // SAFETY: we just initialized the elements `..1`.
             Formatted { sign, parts: unsafe { parts[..1].assume_init_ref() } }
             //@ finish_parts::<'a>(t, parts, 1);
+            //@ leak tos_at(_);
         }
         FullDecoded::Zero => {
             //@ end_lifetime(k);
             //@ close_enum_variant_shared(&full_decoded);
             //@ leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
             //@ parts_begin::<'a>(t, parts);
+            //@ tos_go(1);
             if frac_digits > 0 {
                 // [0.][0000][e0]
                 parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"0."));
@@ -1157,23 +1191,27 @@ safety_proof {
                 //@ assert <&'static [u8; 2]>.own(t, ?l2);
                 //@ extend_const::<'a, 2>(p, 2, l2);
                 //@ begin_ref_prefix::<Part<'a>>(p, 3);
+                //@ tos_go(2);
                 Formatted {
                     sign,
                     // SAFETY: we just initialized the elements `..3`.
                     parts: unsafe { parts[..3].assume_init_ref() },
                 }
                 //@ finish_parts::<'a>(t, parts, 3);
+                //@ leak tos_at(_);
             } else {
                 parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(if upper { b"0E0" } else { b"0e0" }));
                 //@ assert <&'static [u8; 3]>.own(t, ?l0);
                 //@ extend_const::<'a, 3>(p, 0, l0);
                 //@ begin_ref_prefix::<Part<'a>>(p, 1);
+                //@ tos_go(2);
                 Formatted {
                     sign,
                     // SAFETY: we just initialized the elements `..1`.
                     parts: unsafe { parts[..1].assume_init_ref() },
                 }
                 //@ finish_parts::<'a>(t, parts, 1);
+                //@ leak tos_at(_);
             }
         }
         FullDecoded::Finite(ref decoded) => {
@@ -1186,6 +1224,7 @@ safety_proof {
             // `Part::Zero`.
             let sig_digits = if frac_digits < maxlen { frac_digits + 1 } else { maxlen };
             //@ open_for_len::<u8>('a, t, buf);
+            //@ on_unwind { close_after_len::<u8>('a, t, buf); end_lifetime(k); end_ref_readonly(decoded); close_enum_variant_shared(&full_decoded); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>(); }
             assert!(buf.len() >= sig_digits);
             //@ close_after_len::<u8>('a, t, buf);
 
@@ -1202,10 +1241,12 @@ safety_proof {
                 let decoded1 = unsafe { &*(decoded as *const Decoded) };
                 //@ close [fd]ref_initialized_::<Decoded>(dr)();
                 //@ close_frac_borrow(fd, ref_initialized_(dr));
+                //@ on_unwind { end_lifetime(k); unlend_Decoded(k, t, decoded); end_ref_readonly(decoded); close_enum_variant_shared(&full_decoded); leak full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>(); }
                 r = format_exact/*@::<F, (&'x Decoded, &'a mut [MaybeUninit<u8>], i16), 'static>@*/(
                     decoded1,
                     {
                         //@ open_for_len::<u8>('a, t, buf);
+                        //@ on_unwind { close_after_len::<u8>('a, t, buf); end_lifetime(k); unlend_Decoded(k, t, decoded); end_ref_readonly(decoded); close_enum_variant_shared(&full_decoded); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*& type_interp::<u8>() &*& type_interp::<Part<'a>>(); }
                         let buf1 = &mut buf[..sig_digits];
                         //@ close_after_len::<u8>('a, t, buf);
                         //@ shrink_slice_borrow::<MaybeUninit<u8>>('a, t, buf, buf1);
@@ -1229,9 +1270,12 @@ safety_proof {
             //@ open slice_share::<u8>()('a, t, r0.0);
             //@ leak type_interp::<u8>() &*& type_interp::<Part<'a>>();
             let (buf, exp) = r;
+            //@ on_unwind { dts_recover::<'a>(t, q, r0.0, parts); }
             Formatted { sign, parts: digits_to_exp_str/*@::<'a>@*/(buf, exp, frac_digits, upper, parts) }
+            //@ leak tos_at(_);
         }
     }
+    //@ on_unwind { close tos_at(0); }
 }
 
 /// Formats given floating point number into the decimal form with exactly
