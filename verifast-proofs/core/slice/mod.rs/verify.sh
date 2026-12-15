@@ -76,7 +76,7 @@ PY
 
 # 2b. Every lemma in verified/**/*.rs has a body, and the type_pred_def/type_proj_def set is the expected one.
 (cd "$SCRIPT_DIR" && python3 - <<'PY'
-EXPECTED_LEMMAS = 71
+EXPECTED_LEMMAS = 72
 EXPECTED_TYPE_DEFS = [
     'type_proj_def for<T> <usize as std::slice::SliceIndex<[T]>>::Output = T;',
     "type_proj_def for<'a, T> <slice::iter::Iter<'a, T> as std::iter::Iterator>::Item = &'a T;",
@@ -88,6 +88,7 @@ EXPECTED_TYPE_DEFS = [
 EXPECTED_CALLS = {
     'array_share_ref_init': 4,
     'array_type_layout': 12,
+    'array_type_size_bound': 7,
     'begin_local_array_share': 2,
     'begin_local_share_Range_usize': 3,
     'begin_local_share_RangeInclusive_usize': 3,
@@ -281,11 +282,11 @@ PY
 (cd "$SCRIPT_DIR" && python3 -I - <<'PY'
 PINNED_SHA256 = {
     "verified/std_extra.rsspec":
-        "c00580c781bea6b66cfa9a08185204f92f8b34524788a5d56ba7f47313c46482",
+        "e2a69425c3aedf9676b13dd3954560c156858581f56af761e8c7aec298cce6cc",
 }
 OTHER_FILES = {"verified/std_extra.rsspec"}  # the only file under verified/ that is not a .rs file
 WORD_COUNTS = {
-    "lem": 71,
+    "lem": 72,
     "lem_auto": 0,
     "type_pred_def": 2,
     "type_proj_def": 4,
@@ -298,6 +299,7 @@ WORD_COUNTS = {
     "begin_local_share_RangeInclusive_usize": 3,
     "copy_own_dup": 1,
     "copy_foreach_dup": 6,
+    "copy_within_pre": 2,
     "open_copy_array_share": 1,
     "immut_local_ref_initialized_Range_usize": 1,
     "immut_local_ref_initialized_RangeInclusive_usize": 1,
@@ -306,6 +308,9 @@ WORD_COUNTS = {
     "u8s_to_array_mu": 3,
     "array_mu_to_u8s": 4,
     "array_type_layout": 12,
+    "slice_full_borrow_to_prefix_array": 2,
+    "ptr_within_limits_flatten": 3,
+    "array_type_size_bound": 8,
 }
 # Definitions of the form `pred<..> <Type>.name(..) = ..;` (instances of a type predicate), by name.
 # SHA-256 of the sorted lines (leading and trailing spaces removed) that contain each word.
@@ -321,6 +326,7 @@ LINE_SHA256 = {
     "begin_local_share_RangeInclusive_usize": "abdfbd3d3a0aa90f08e708e421c44f0991c766fed7f09d55432ec555c53f1e20",
     "copy_own_dup": "1b53158495fd47c1bbef6b590637f6d5df7fee38fd21357465a24ab598a1e875",
     "copy_foreach_dup": "eb28257b38db7b49af5866639348e8e6741ba972bc975759d2d615ad79a19f67",
+    "copy_within_pre": "a09dcac0f86a89aafdf991b8c923bbac036d2a845a95c2c9d1dac0af96946a47",
     "open_copy_array_share": "a0e174a7bea81b2c74fe995aa237e41d28e1cd042ebadc18da493ab0e4aaca90",
     "immut_local_ref_initialized_Range_usize": "734f90eec34bdf37cd16bc7a9824962f3930ebd2ed9c547993cb324645687017",
     "immut_local_ref_initialized_RangeInclusive_usize": "230e049cfef9d3f6ff51054e85f8df46b0e36901079f0247887b3dce03cf59ed",
@@ -329,6 +335,31 @@ LINE_SHA256 = {
     "u8s_to_array_mu": "6e9a868a745c00f43253a0d49e424e9d1d4fa3f9b64770bea88174b4224e343c",
     "array_mu_to_u8s": "55b5820382e8006d49859af0e6d28bdf9387e8f336096c2d906bbc4f4e54bf0e",
     "array_type_layout": "dbeee8e1e5be4ae2a1cb1d8e3c4029a7cd66a326ccd2244bc41934c6ff8faea2",
+    "slice_full_borrow_to_prefix_array": "4f72c828d51f5bc4fdaa7dd7f84b2348aead173aab12a0bac0f67cc8f4d9e363",
+    "ptr_within_limits_flatten": "bac78f57319eb77dfe6bfdc2c5d8e0d7fed466a87f928e1532a3d7d7e59a8981",
+    "array_type_size_bound": "4bebdb87b6c563abf5bb9af98e5af1a85f108b020c39b65940a836ea61e4179e",
+}
+# SHA-256 of the items (see below) in which each trusted lemma with a side condition occurs.
+ITEM_SHA256 = {
+    "array_share_ref_init": "d74a21a24399e419376f017b84e9ca6ec1da6f812637259cb13841fa7555b510",
+    "array_ref_valid_len": "75a1feb266d343a7970e8bf6037f7a1b5fd0d61c4837f5f5511b6e5b95ffed6d",
+    "begin_local_array_share": "b0c4f4d169bb3f10ffe47221b56f0f79527901e0ee65dc957d78ad764f4e29b3",
+    "begin_local_share_Range_usize": "74d4781ddac2e831bb12c7e26ef42169640e6dd538859203e49b5046ecc2444b",
+    "begin_local_share_RangeInclusive_usize": "25c901822ae11189103ffb8d6a4ca7bd7ac4a70f827c48020f8b8bf8fe0221d2",
+    "copy_own_dup": "e4e58af88310fbe29bffd167551a90b35b3f05869eeae1fd1937b5a37254e875",
+    "copy_foreach_dup": "14ea9e6c62a8d803e85db4c6aa102be091bf5c215ab77181a54e0ec4cb56aded",
+    "copy_within_pre": "a45ffc45721d785a9ee172a8f9aeb10ceb1d92130baae77136a556150bb868ff",
+    "open_copy_array_share": "4d3e80f65f4a338f303440d708c294bb20b01bcf82ff98260b031b09fb278ba5",
+    "immut_local_ref_initialized_Range_usize": "aa28c4ae2378dba356ae459d5bb5e98f0da1077b7732a4917ad17fcb74e0efe5",
+    "immut_local_ref_initialized_RangeInclusive_usize": "61d605623024f9efb498310dc35b818a19577abf0905151c106c27cd37a7498a",
+    "u8s_to_MaybeUninit": "c28f3e088051221e11b031881cc6d4203bd42eb48a57ede69db05345763b99e7",
+    "MaybeUninit_to_u8s": "33093936bfdd75881f37b7b195079a022aa37140933889e88fd7ca49ee0a4e27",
+    "u8s_to_array_mu": "b6df677284252205c1ec9a2dc52fb42c1759238141bbf3af5a4578cefb1944dc",
+    "array_mu_to_u8s": "fa90ff0f2069c81c80259acf91be659e4ee73c9c051a49582d509dbba1c2f006",
+    "array_type_layout": "fcfa1f991db931937097a86d96511edad5f857e6482b3732baa0b318ce1bf421",
+    "slice_full_borrow_to_prefix_array": "65b64aa88bc06cf733ab8b88e314c69b5db05f421fad5d44687fce93efbfb878",
+    "ptr_within_limits_flatten": "8ab2398c942a703f86a4fb79bcf69be59576eecbd9a16fae758a4ba70b5c5ef3",
+    "array_type_size_bound": "0fbdeac673faf3442cbf724e341744c7d6ac03a02fa2a31536726319cfb1c246",
 }
 TYPE_PRED_INSTANCES = {"own": 1}
 FORBIDDEN = [
@@ -342,7 +373,7 @@ FORBIDDEN = [
     (r"#\s*!?\s*\[\s*path\b", "#[path]"),
     (r"\binclude(?:_str|_bytes)?\s*!", "include!"),
 ]
-import hashlib, os, re, sys
+import bisect, hashlib, os, re, sys
 errors = []
 
 # Files. The trusted files are pinned by hash: a change to one of them is a change of what the proof assumes.
@@ -426,6 +457,34 @@ for word, want in LINE_SHA256.items():
         errors.append(f"the lines that contain `{word}` changed (sha256 {got}, pinned {want}); they are now:\n    "
                       + "\n    ".join(lines))
 
+# Items. A line pin does not see a call that moves to another function, nor a change on a line next to the call that
+# the side condition depends on. For each trusted lemma with a side condition (ITEM_SHA256), the whole text of every
+# item in which its name occurs is pinned as well: from the header line of the `fn`, `lem`, `lem_auto`, `fix`, `pred`
+# or `pred_ctor` at or before the occurrence to the next such header line, with the file name.
+ITEM_HEADER = re.compile(r"(?m)^[ ]*(?://@[ ]*)?(?:pub(?:\([^)\n]*\))?[ ]+)?(?:const[ ]+)?(?:unsafe[ ]+)?"
+                         r"(?:fn|lem|lem_auto|fix|pred|pred_ctor)[ ]+[A-Za-z_]")
+def item_texts(texts, word):
+    rx = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])")
+    out = []
+    for p in sorted(texts):
+        t = texts[p]
+        starts = [m.start() for m in ITEM_HEADER.finditer(t)]
+        seen = set()
+        for m in rx.finditer(t):
+            i = bisect.bisect_right(starts, m.start()) - 1
+            a = starts[i] if i >= 0 else 0
+            b = starts[i + 1] if i + 1 < len(starts) else len(t)
+            if (a, b) not in seen:
+                seen.add((a, b))
+                out.append(p + "\n" + t[a:b])
+    return out
+for word, want in ITEM_SHA256.items():
+    items = item_texts(texts, word)
+    got = hashlib.sha256("\n\x00\n".join(items).encode()).hexdigest()
+    if got != want:
+        errors.append(f"the items that contain `{word}` changed (sha256 {got}, pinned {want}); they start with:\n    "
+                      + "\n    ".join(i.split("\n")[0] + ": " + i.split("\n")[1].strip(" ") for i in items))
+
 # Instances of type predicates. `pred<..> <Type>.own(..)` and `.share(..)` come with proof obligations; an instance
 # of another type predicate (one declared in std_extra.rsspec) is a definition that VeriFast takes as given, like a
 # `type_pred_def`. The number of instances per predicate name is fixed here.
@@ -439,7 +498,7 @@ if errors:
     for e in errors:
         print("ERROR: " + e, file=sys.stderr)
     sys.exit(1)
-print(f"OK: verified/ is in normal form ({len(texts)} .rs files); pinned: {sorted(PINNED_SHA256)}; word counts: {counts}; lines pinned for {len(LINE_SHA256)} words; type predicate instances: {inst}")
+print(f"OK: verified/ is in normal form ({len(texts)} .rs files); pinned: {sorted(PINNED_SHA256)}; word counts: {counts}; lines pinned for {len(LINE_SHA256)} words; items pinned for {len(ITEM_SHA256)} words; type predicate instances: {inst}")
 PY
 )
 

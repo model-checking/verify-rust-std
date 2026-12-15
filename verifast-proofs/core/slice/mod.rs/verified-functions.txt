@@ -14,6 +14,7 @@ array_share_join
 array_share_split
 array_share_sync
 array_share_to_chunks
+array_size_of_typeid
 array_split_own
 array_to_chunks_own
 array_to_u8s

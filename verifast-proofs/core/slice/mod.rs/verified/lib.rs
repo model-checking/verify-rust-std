@@ -213,11 +213,21 @@ lem array_share_join<T>(k: lifetime_t, t: thread_id_t, p: *T, n1: usize, n2: usi
     }
 }
 
+// The size of `[T; N]` under the bound of `std::array_type_size_bound`. The body is empty: patch 01 states this
+// equation for an array type whose size is at most isize::MAX. A proof calls this lemma where it needs the equation,
+// because the prover does not always apply the conditional axiom of patch 01 by itself.
+lem array_size_of_typeid<T, N>()
+    req 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
+    ens std::mem::size_of(typeid([T; N])) == int_of_const(typeid(N)) * std::mem::size_of(typeid(T));
+{
+}
+
 lem array_share_to_chunks<T, N>(k: lifetime_t, t: thread_id_t, p: *T, n_chunks: usize)
     req [_]array_share::<T>(k, t, p, n_chunks * int_of_const(typeid(N))) &*&
-        0 < int_of_const(typeid(N)) &*& 0 <= n_chunks;
+        0 < int_of_const(typeid(N)) &*& 0 <= n_chunks &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
     ens [_]array_share::<[T; N]>(k, t, p as *[T; N], n_chunks);
 {
+    array_size_of_typeid::<T, N>();
     let cn = int_of_const(typeid(N));
     let i = n_chunks;
     close array_share::<[T; N]>(k, t, (p as *[T; N]) + i, 0);
@@ -242,9 +252,10 @@ lem array_share_to_chunks<T, N>(k: lifetime_t, t: thread_id_t, p: *T, n_chunks: 
 
 lem chunks_to_array_share<T, N>(k: lifetime_t, t: thread_id_t, p: *[T; N], n_chunks: usize)
     req [_]array_share::<[T; N]>(k, t, p, n_chunks) &*&
-        0 <= int_of_const(typeid(N)) &*& 0 <= n_chunks;
+        0 <= int_of_const(typeid(N)) &*& 0 <= n_chunks &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
     ens [_]array_share::<T>(k, t, p as *T, n_chunks * int_of_const(typeid(N)));
 {
+    array_size_of_typeid::<T, N>();
     let cn = int_of_const(typeid(N));
     if n_chunks == 0 {
         close array_share::<T>(k, t, p as *T, 0);
@@ -309,10 +320,11 @@ lem array_join_own<T>(t: thread_id_t, p: *T, n1: usize, n2: usize)
 lem array_to_chunks_own<T, N>(t: thread_id_t, p: *T, n_chunks: usize)
     req array::<T>(p, n_chunks * int_of_const(typeid(N)), ?elems) &*&
         foreach(elems, own::<T>(t)) &*&
-        0 <= int_of_const(typeid(N)) &*& 0 <= n_chunks;
+        0 <= int_of_const(typeid(N)) &*& 0 <= n_chunks &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
     ens array::<[T; N]>(p as *[T; N], n_chunks, ?chunks) &*&
         foreach(chunks, own::<[T; N]>(t));
 {
+    array_size_of_typeid::<T, N>();
     let cn = int_of_const(typeid(N));
     let i = n_chunks;
     close array::<[T; N]>( (p as *[T; N]) + i, 0, nil);
@@ -345,10 +357,11 @@ lem array_to_chunks_own<T, N>(t: thread_id_t, p: *T, n_chunks: usize)
 lem chunks_to_array_own<T, N>(t: thread_id_t, p: *[T; N], n_chunks: usize)
     req array::<[T; N]>(p, n_chunks, ?chunks) &*&
         foreach(chunks, own::<[T; N]>(t)) &*&
-        0 <= int_of_const(typeid(N)) &*& 0 <= n_chunks;
+        0 <= int_of_const(typeid(N)) &*& 0 <= n_chunks &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
     ens array::<T>(p as *T, n_chunks * int_of_const(typeid(N)), ?elems) &*&
         foreach(elems, own::<T>(t));
 {
+    array_size_of_typeid::<T, N>();
     let cn = int_of_const(typeid(N));
     if n_chunks == 0 {
         open array::<[T; N]>(p, 0, chunks);
@@ -454,7 +467,7 @@ lem slice_full_borrow_split<T>(k: lifetime_t, q: real, t: thread_id_t, s: *[T], 
 lem slice_full_borrow_to_chunks<T, N>(k: lifetime_t, q: real, t: thread_id_t, s: *[T], c: *[[T; N]])
     nonghost_callers_only
     req full_borrow(k, <[T]>.full_borrow_content(t, s)) &*& [q]lifetime_token(k) &*&
-        0 < int_of_const(typeid(N)) &*& 0 <= c.len() &*&
+        0 < int_of_const(typeid(N)) &*& 0 <= c.len() &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX &*&
         s.len() == c.len() * int_of_const(typeid(N)) &*&
         (strip_pointer_metadata(c as pointer) as *[T; N]) == ((strip_pointer_metadata(s as pointer) as *T) as *[T; N]);
     ens full_borrow(k, <[[T; N]]>.full_borrow_content(t, c)) &*& [q]lifetime_token(k);
@@ -483,7 +496,7 @@ lem slice_full_borrow_to_chunks<T, N>(k: lifetime_t, q: real, t: thread_id_t, s:
 lem chunks_full_borrow_to_slice<T, N>(k: lifetime_t, q: real, t: thread_id_t, c: *[[T; N]], s: *[T])
     nonghost_callers_only
     req full_borrow(k, <[[T; N]]>.full_borrow_content(t, c)) &*& [q]lifetime_token(k) &*&
-        0 <= int_of_const(typeid(N)) &*& 0 <= c.len() &*&
+        0 <= int_of_const(typeid(N)) &*& 0 <= c.len() &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX &*&
         s.len() == c.len() * int_of_const(typeid(N)) &*&
         (strip_pointer_metadata(s as pointer) as *T) == ((strip_pointer_metadata(c as pointer) as *[T; N]) as *T);
     ens full_borrow(k, <[T]>.full_borrow_content(t, s)) &*& [q]lifetime_token(k);
@@ -816,10 +829,12 @@ lem chunk_round_down_arith(len: usize, cn: usize)
 
 lem ptr_within_limits_flatten<T, N>(p: *[T; N], len: usize)
     req pointer_within_limits(ptr_add_(p as pointer, len, typeid([T; N])) as *_) == true &*&
-        0 <= len &*& 0 <= int_of_const(typeid(N)) &*& 0 <= std::mem::size_of::<T>();
+        0 <= len &*& 0 <= int_of_const(typeid(N)) &*& 0 <= std::mem::size_of::<T>() &*&
+        int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
     ens pointer_within_limits((p as *T) + (len * int_of_const(typeid(N)))) == true;
 {
     std::array_type_layout::<T, N>();
+    array_size_of_typeid::<T, N>();
     mul_assoc(len, int_of_const(typeid(N)), std::mem::size_of::<T>());
 }
 

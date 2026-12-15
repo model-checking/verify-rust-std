@@ -78,13 +78,22 @@ lem type_size_align_multiple<T>();
 // `const N: usize` parameter that is used as a value, patched VeriFast gives both bounds by itself (patch 01). The
 // lower bound is justified for a literal and for a `usize` constant, and not for a const parameter of a signed
 // type; verify.sh rejects such a parameter. For a length that rustc rejects (`N * size_of::<T>() > isize::MAX`)
-// the equation is about a type that no program has, and the stock lemma std::alloc::is_valid_layout_size_of_align_of
-// (size <= isize::MAX for every type) contradicts it; proofs must not name such a type (TRUSTED-BASE.md section 3.6).
+// the statements are about a type that no program has; proofs must not name such a type (TRUSTED-BASE.md section 3.6).
 lem array_type_layout<T, N>();
     req true;
     ens std::mem::size_of::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>() &*&
         std::mem::align_of::<[T; N]>() == std::mem::align_of::<T>() &*&
         0 <= int_of_const(typeid(N));
+
+// rustc rejects a program that uses an array type of more than isize::MAX bytes (its values are "too big for the
+// target architecture"). Patch 01 states the size of `[T; N]` as `N * size_of::<T>()` only under this bound, and the
+// lemma `array_size_of_typeid` of verified/lib.rs gives the equation from it. Side condition (trusted, not checked by
+// VeriFast; TRUSTED-BASE.md section 3.6): `[T; N]` is an array type of the program. For another type the
+// postcondition can be false, and ghost code that calls the lemma there proves `false`. verify.sh counts the calls
+// and pins the items that contain them.
+lem array_type_size_bound<T, N>();
+    req true;
+    ens 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
 
 // A parameter of type `[T; N]` whose address is taken, and a `&[T; N]` / `&mut [T; N]` parameter, are places of a
 // Rust array type, so `N` is a `usize` constant. `std::ptr::ref_valid` is produced only by patch 03, for such

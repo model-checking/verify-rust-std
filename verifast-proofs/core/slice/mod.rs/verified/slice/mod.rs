@@ -1839,6 +1839,7 @@ impl<T> [T] {
     {
         //@ std::slice_share_valid::<T>(k, t, self);
         //@ std::array_type_layout::<T, N>();
+        //@ std::array_type_size_bound::<T, N>();
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         //@ let cn = int_of_const(typeid(N));
         assert_unsafe_precondition!(
@@ -2065,6 +2066,7 @@ impl<T> [T] {
     {
         //@ std::slice_array_valid::<T>(self);
         //@ std::array_type_layout::<T, N>();
+        //@ std::array_type_size_bound::<T, N>();
         //@ let p = strip_pointer_metadata(self as pointer) as *T;
         assert_unsafe_precondition!(
             check_language_ub,
@@ -2157,6 +2159,7 @@ impl<T> [T] {
         // SAFETY: We already panicked for zero, and ensured by construction
         // that the length of the subslice is a multiple of N.
         let array_slice = unsafe { multiple_of_n.as_chunks_unchecked_mut() };
+        //@ std::array_type_size_bound::<T, N>();
         //@ chunks_to_array_own::<T, N>(t, strip_pointer_metadata(array_slice as pointer) as *[T; N], array_slice.len());
         //@ array_join_own::<T>(t, p, len_rounded_down, self.len() - len_rounded_down);
         //@ close slice_full_borrow_content::<T>(t, self)();
@@ -5891,6 +5894,8 @@ impl<T> [T] {
     }
     @*/
     {
+        //@ std::array_type_size_bound::<T, LANES>();
+        //@ array_size_of_typeid::<T, LANES>();
         // These are expected to always match, as vector types are laid out like
         // arrays per <https://llvm.org/docs/LangRef.html#vector-type>, but we
         // might as well double-check since it'll optimize away anyhow.
@@ -5955,6 +5960,8 @@ impl<T> [T] {
     }
     @*/
     {
+        //@ std::array_type_size_bound::<T, LANES>();
+        //@ array_size_of_typeid::<T, LANES>();
         // These are expected to always match, as vector types are laid out like
         // arrays per <https://llvm.org/docs/LangRef.html#vector-type>, but we
         // might as well double-check since it'll optimize away anyhow.
@@ -6849,6 +6856,8 @@ impl<T, const N: usize> [[T; N]] {
     {
         //@ std::slice_share_valid::<[T; N]>(k, t, self);
         //@ std::array_type_layout::<T, N>();
+        //@ std::array_type_size_bound::<T, N>();
+        //@ array_size_of_typeid::<T, N>();
         let len = if T::IS_ZST {
             self.len().checked_mul(N).expect("slice len overflow")
         } else {
@@ -6913,6 +6922,8 @@ impl<T, const N: usize> [[T; N]] {
     {
         //@ std::slice_mut_valid::<[T; N]>(k, t, self);
         //@ std::array_type_layout::<T, N>();
+        //@ std::array_type_size_bound::<T, N>();
+        //@ array_size_of_typeid::<T, N>();
         let len = if T::IS_ZST {
             self.len().checked_mul(N).expect("slice len overflow")
         } else {
