@@ -177,16 +177,20 @@ mod ops {
         //@ terminates;
     }
 
+    // `impl<A: Step> Iterator for ops::RangeInclusive<A>` in `core/src/iter/range.rs` of the pinned toolchain
+    // (`nightly-2026-09-25`): `next` returns `None` if `self.is_empty()`, that is `self.exhausted || !(self.start <= self.end)`
+    // (`core/src/ops/range.rs`); otherwise `let (n, o) = Step::forward_overflowing(self.start.clone(), 1); self.exhausted = o;`
+    // and it returns `Some(mem::replace(&mut self.start, n))`. For `usize`, `forward_overflowing(s, 1)` is `s.overflowing_add(1)`.
     impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
         fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
         //@ req *self |-> ?self0;
         /*@
         ens if !self0.exhausted && self0.start <= self0.end {
-                if self0.start < self0.end {
+                if self0.start < usize::MAX {
                     *self |-> RangeInclusive::<usize> { start: self0.start + 1, end: self0.end, exhausted: false } &*&
                     result == std::option::Option::Some(self0.start)
                 } else {
-                    *self |-> RangeInclusive::<usize> { start: self0.start, end: self0.end, exhausted: true } &*&
+                    *self |-> RangeInclusive::<usize> { start: 0, end: self0.end, exhausted: true } &*&
                     result == std::option::Option::Some(self0.start)
                 }
             } else {

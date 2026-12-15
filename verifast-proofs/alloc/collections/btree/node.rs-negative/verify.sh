@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Negative soundness and anti-tampering regression suite for Challenge 4 (alloc::collections::btree::node).
-# Injects 16 bugs that VeriFast must reject (not rustc): 11 memory-safety bugs (out-of-bounds
-# accesses, wrong deallocation layouts, vf_01 to vf_11) and 5 bugs that break a B-tree invariant
-# stated in a contract without being undefined behavior by themselves (vf_12 to vf_16).
+# Injects 21 bugs that VeriFast must reject (not rustc): 11 memory-safety bugs (out-of-bounds
+# accesses, wrong deallocation layouts, vf_01 to vf_11), 5 bugs that break a B-tree invariant
+# stated in a contract without being undefined behavior by themselves (vf_12 to vf_16), and 5 bugs
+# that only a precondition of a trusted contract or lemma in verified/std_extra.rsspec rejects (vf_17 to vf_21).
 # Also injects 5 code-tampering bugs that refinement-checker must reject (not rustc).
 # First both tools run on the unmutated proof and must accept it. A mutant passes only if its tool rejects it
 # with the message recorded for it in the MUTANTS table below.
@@ -192,6 +193,52 @@ MUTANTS = [
         None,
         'Cannot prove get_btree::node::Handle_idx(res) = (1 + track_right_edge_idx).',
     ),
+    # --- 5 VeriFast mutants for preconditions of trusted contracts and lemmas in std_extra.rsspec (vf_17 to vf_21) ---
+    (
+        "vf_17_pop_internal_level_read_uninit_edge",
+        "vf",
+        "verified/btree/node.rs",
+        '        //@ array_elem_get::<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>((&(*internal_node).edges) as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>, 12, 0);\n        //@ open Subtrees::<K, V>(t, alloc_id, mu_vals(take(1, e_mu)), r.height - 1, std::option::Option::Some(std::ptr::NonNull::new(internal_node)), 0, cons(child_s, nil));\n        //@ open Subtrees::<K, V>(t, alloc_id, nil, r.height - 1, std::option::Option::Some(std::ptr::NonNull::new(internal_node)), 1, nil);\n        //@ let child_nn = head(mu_vals(take(1, e_mu)));\n        //@ open_points_to(self);\n        //@ let e0_ref = precreate_ref((&(*internal_node).edges) as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>);\n        //@ init_ref_readonly(e0_ref, 1/2);\n        // SAFETY: the first edge is always initialized.\n        self.node = unsafe { internal_node.edges[0].assume_init_read() };',
+        '        //@ array_elem_get::<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>((&(*internal_node).edges) as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>, 12, 1);\n        //@ open Subtrees::<K, V>(t, alloc_id, mu_vals(take(1, e_mu)), r.height - 1, std::option::Option::Some(std::ptr::NonNull::new(internal_node)), 0, cons(child_s, nil));\n        //@ open Subtrees::<K, V>(t, alloc_id, nil, r.height - 1, std::option::Option::Some(std::ptr::NonNull::new(internal_node)), 1, nil);\n        //@ let child_nn = head(mu_vals(take(1, e_mu)));\n        //@ open_points_to(self);\n        //@ let e0_ref = precreate_ref((&(*internal_node).edges) as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>> + 1);\n        //@ init_ref_readonly(e0_ref, 1/2);\n        // SAFETY: the first edge is always initialized.\n        self.node = unsafe { internal_node.edges[1].assume_init_read() };',
+        None,
+        "Cannot prove that 'std::mem::MaybeUninit::inner(std::ptr::NonNull_type_info(btree::node::LeafNode_type_info(K_typeid, V_typeid)), nth(1, e_mu))' is not an instance of constructor 'none'",
+    ),
+    (
+        "vf_18_keys_assume_init_past_len",
+        "vf",
+        "verified/btree/node.rs",
+        '        let sub = unsafe { leaf.keys.get_unchecked(..usize::from(leaf.len)) };\n        //@ btree::node::close_ref_initialized_LeafNode(leaf);\n        //@ array_split((&(*leaf).keys) as *std::mem::MaybeUninit<K>, len);\n        //@ all_init_to_mu_all_init(take(len, k_mu));',
+        '        let sub = unsafe { leaf.keys.get_unchecked(..CAPACITY) };\n        //@ btree::node::close_ref_initialized_LeafNode(leaf);',
+        None,
+        'Cannot prove condition. (Cannot prove std::mu_all_init(K_typeid, k_mu) <==> true.)',
+    ),
+    (
+        "vf_19_kv_mut_raw_slice_wrong_key",
+        "vf",
+        "verified/btree/node.rs",
+        "let key_ptr = unsafe { keys.get_unchecked(idx) };",
+        "let key_ptr = unsafe { keys.get_unchecked(idx + 1) };",
+        None,
+        'Cannot prove std::slice::slice_index_end(uintptr_t_typeid, (idx + 1), ptr_len(keys_1)) <= ptr_len(keys_1).',
+    ),
+    (
+        "vf_20_split_nonzero_height_minus_one",
+        "vf",
+        "verified/btree/node.rs",
+        "let height = NonZero::new_unchecked(self.node.height);",
+        "let height = NonZero::new_unchecked(self.node.height - 1);",
+        None,
+        'Cannot prove condition. (Cannot prove std::num::is_nonzero(uintptr_t_typeid, (get_btree::node::NodeRef_height(',
+    ),
+    (
+        "vf_21_frac_allocator_end_without_lifetime_end",
+        "vf",
+        "verified/btree/node.rs",
+        "        //@ end_lifetime(a_lft);\n        //@ std::alloc::end_ref_Allocator_at_lifetime_frac::<A>();",
+        "        //@ std::alloc::end_ref_Allocator_at_lifetime_frac::<A>();",
+        0,
+        'No matching heap chunks: [_]lifetime_dead_token(lft_of(typeid_of_lft(a_lft)))',
+    ),
     # --- 5 refinement-checker anti-tampering mutants ---
     (
         "rc_01_ascend_height_tamper",
@@ -342,6 +389,6 @@ if failures:
     print(f"\nERROR: {len(failures)}/{len(MUTANTS)} negative tests did not behave as expected!", file=sys.stderr)
     sys.exit(1)
 
-assert len(MUTANTS) == 21 and len({m[0] for m in MUTANTS}) == 21
-print(f"\nNegative suite PASSED: both baselines pass; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (16 VeriFast: 11 memory-safety + 5 invariant; 5 refinement-checker anti-tampering).")
+assert len(MUTANTS) == 26 and len({m[0] for m in MUTANTS}) == 26
+print(f"\nNegative suite PASSED: both baselines pass; all {len(MUTANTS)}/{len(MUTANTS)} mutants rejected with the expected message (21 VeriFast: 11 memory-safety + 5 invariant + 5 trusted-precondition; 5 refinement-checker anti-tampering).")
 PY

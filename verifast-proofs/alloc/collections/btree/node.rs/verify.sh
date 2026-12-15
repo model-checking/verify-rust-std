@@ -57,7 +57,8 @@ PY
 (cd "$SCRIPT_DIR" && python3 - <<'PY'
 EXPECTED_LEMMAS = 61
 EXPECTED_TYPE_DEFS = []
-EXPECTED_CALLS = {}
+# Trusted lemmas with a side condition that VeriFast does not check (TRUSTED-BASE.md §3, group 5).
+EXPECTED_CALLS = {"init_ref_Allocator_at_lifetime_frac": 5, "end_ref_Allocator_at_lifetime_frac": 5}
 import glob, re, sys
 # Every lemma in the ghost code of verified/**/*.rs must have a body. A lemma without a body is an axiom; axioms
 # belong in std_extra.rsspec, where TRUSTED-BASE.md lists them. The declaration is parsed, not pattern-matched:
@@ -176,7 +177,7 @@ PY
 (cd "$SCRIPT_DIR" && python3 -I - <<'PY'
 PINNED_SHA256 = {
     "verified/std_extra.rsspec":
-        "66248d6397a26db4f7d56e5616f0307e1fa08311756b0bb0122ab65849ed8f3f",
+        "5ad2d2dce2915386ee62faf243aa95c73c085ff1fd8959c420d5b83f9714aa66",
 }
 OTHER_FILES = {"verified/std_extra.rsspec"}  # the only file under verified/ that is not a .rs file
 WORD_COUNTS = {
@@ -186,6 +187,8 @@ WORD_COUNTS = {
     "type_proj_def": 0,
     "allow_dead_code": 80,
     "leak": 7,
+    "init_ref_Allocator_at_lifetime_frac": 5,
+    "end_ref_Allocator_at_lifetime_frac": 5,
 }
 # Definitions of the form `pred<..> <Type>.name(..) = ..;` (instances of a type predicate), by name.
 # SHA-256 of the sorted lines (leading and trailing spaces removed) that contain each word.
@@ -194,6 +197,8 @@ LINE_SHA256 = {
     "type_proj_def": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "allow_dead_code": "251070bf330703046353e3a3e1c34077994614a18d0c096ac0b4531a591ff841",
     "leak": "9271200be607bd6079f3990af31c5d8cc515122c8daf361297cae7e2d0cf3ae0",
+    "init_ref_Allocator_at_lifetime_frac": "df4c1d6948152ea77109d02b1a9c574fd6dc891e93beef7cb003f0a3bb368135",
+    "end_ref_Allocator_at_lifetime_frac": "504a3c1274bf57ce22a18530257b4167724457abd784071707dc49471fb1e63f",
 }
 TYPE_PRED_INSTANCES = {"own": 2}
 FORBIDDEN = [

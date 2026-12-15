@@ -2323,11 +2323,10 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
                 [f]((*p_leaf).len |-> len_u16) &*&
                 [fe]((&(*p_in).edges as *std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>)[..12] |-> e_mu) &*&
                 iter |-> ?it &*&
-                it.end == len &*&
-                0 <= it.start &*& it.start <= len &*&
-                (if it.exhausted { it.start == len } else { true }) &*&
-                Subtrees::<K, V>(t, alloc_id, take(if it.exhausted { len + 1 } else { it.start }, edge_ptrs), r.height - 1, std::option::Option::Some(par_nn), 0, take(if it.exhausted { len + 1 } else { it.start }, shapes)) &*&
-                SubtreesUnlinked::<K, V>(t, alloc_id, drop(if it.exhausted { len + 1 } else { it.start }, edge_ptrs), r.height - 1, drop(if it.exhausted { len + 1 } else { it.start }, shapes));
+                it.end == len &*& !it.exhausted &*&
+                0 <= it.start &*& it.start <= len + 1 &*&
+                Subtrees::<K, V>(t, alloc_id, take(it.start, edge_ptrs), r.height - 1, std::option::Option::Some(par_nn), 0, take(it.start, shapes)) &*&
+                SubtreesUnlinked::<K, V>(t, alloc_id, drop(it.start, edge_ptrs), r.height - 1, drop(it.start, shapes));
             @*/
             let iter_ref = &mut iter;
             match iter_ref.next() {
