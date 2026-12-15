@@ -14,7 +14,7 @@
   - **`-ignore_unwind_paths`.** Panic paths are not verified. This includes panics of the user closures in `fold`, `for_each`, `position`, `rposition` and `Split::next` (TRUSTED-BASE.md, caveat 1).
   - **VeriFast's built-in specs are unmodified.** `bin/rust/{prelude.rsspec,prelude_core.rsspec,std/lib.rsspec}` of VeriFast `26.10` are used as released. The additional specs are in `verified/std_extra.rsspec` and are trusted (TRUSTED-BASE.md, Section 4).
   - **No inlining rule is added to `refinement-checker`.** The 5 `Option::map_or` calls and the 4 `ExactSizeIterator::len` calls are kept as calls. The stock `Option::map` rule is relied on in one place: `ChunksExactMut::next` is written with a `match` in `verified/`, where the original calls `.map(|(chunk, rest)| ...)`.
-  - **Negative suite.** All 28 mutants in [`../iter.rs-negative/`](../iter.rs-negative/) are rejected. For 27 of them the suite checks only that the tool exits with an error, not which error (Section 3). The suite is wired into `verifast-proofs/check-verifast-proofs-negative.sh`.
+  - **Negative suite.** Both tools accept the unmutated proof, and all 28 mutants in [`../iter.rs-negative/`](../iter.rs-negative/) are rejected with the error text expected for each (Section 3). The suite is wired into `verifast-proofs/check-verifast-proofs-negative.sh`.
   - **Zero regressions** on all existing `verifast-proofs/alloc/` proofs (`linked_list.rs`, `linked_list.rs-negative`, `raw_vec/mod.rs`)
 
 ---
@@ -114,7 +114,7 @@ Run via `verifast-proofs/check-verifast-proofs-negative.sh` or `bash ../iter.rs-
 
 The suite has 28 mutants: 21 for VeriFast (`M01` to `M21`), 6 for `refinement-checker` (`R01` to `R06`) and 1 for the trusted-contract list (`T01`).
 
-**What the suite checks.** For 27 of the 28 mutants, a mutant counts as rejected when the tool exits with a non-zero status. The suite does not compare the error message or its location with an expected value. Only `T01` requires a specific message. The "Result" column below gives the error that each mutant is designed to trigger, as observed when the mutant was written. The suite does not enforce it. A mutant that failed for an unrelated reason (for example a parse error) would still count as rejected.
+**What the suite checks.** The suite first runs VeriFast and `refinement-checker` on the unmutated proof and stops if either rejects it; otherwise every mutant would fail for that reason alone. A mutant then counts as rejected only if the tool exits with an error, its output contains the text expected for that mutant (the 5th argument of `run_mutant` in `run_negative.sh`), and the output has no rustc error (`error[E` or `aborting due to`), so a mutant that does not compile is a failure of the suite. The expected text is a fragment of the error message, without line numbers. It ties each mutant to one kind of error. It does not show that the error is at the mutated line. For the `refinement-checker` mutants the text names the kind of mismatch and, for `R02`, `R05` and `R06`, the function.
 
 | ID | Tool | Mutation Tested | Result |
 |---|---|---|---|
@@ -131,10 +131,10 @@ The suite has 28 mutants: 21 for VeriFast (`M01` to `M21`), 6 for `refinement-ch
 | `M11_array_windows_next_oob` | VeriFast | `ArrayWindows::next` slices `&self.v[2..]` instead of `[1..]` | Rejected (`start <= end`) |
 | `M12_rchunks_mut_last_oob` | VeriFast | `RChunksMut::last` ignores remainder (`end = chunk_size`) | Rejected (`end <= len`) |
 | `M13_split_next_oob` | VeriFast | `Split::next` calls `get_unchecked(idx + 2..)` | Rejected (overflow/OOB) |
-| `M14_split_next_closure_ub` | VeriFast | Inject null-pointer dereference UB inside `Split::next`'s closure | Rejected (null deref) |
+| `M14_split_next_closure_ub` | VeriFast | After the predicate call in `Split::next`'s closure, read a `bool` through `ptr::without_provenance(0)` | Rejected (no `points_to` chunk for the null pointer) |
 | `M15_iter_mut_as_slice_lifetime_escape` | VeriFast | `IterMut::as_slice` returns `&'a [T]` instead of `&[T]` | Rejected (missing `'a` share) |
 | `M16_chunks_mut_size_hint_wrong_len` | VeriFast | `ChunksMut::size_hint` returns `(1, Some(1))` on empty slice | Rejected (`size_hint_post` check) |
-| `M17_generic_splitn_closure_null_deref_ub` | VeriFast | Inject null-pointer dereference UB inside `GenericSplitN::size_hint`'s closure | Rejected (null deref) |
+| `M17_generic_splitn_closure_null_deref_ub` | VeriFast | `GenericSplitN::size_hint`'s closure reads `self_ref.count` and then returns a `usize` read through `ptr::without_provenance(0)` | Rejected (no `points_to` chunk for the null pointer) |
 | `M18_forged_empty_slice_validity` | VeriFast | Ghost lemma closes `<[T]>.share` for an empty slice at address 0 and asks for its validity facts (`ens false`) | Rejected (no `ref_valid` for a ghost-made pointer) |
 | `M19_chunks_exact_new_validity_of_input_slice` | VeriFast | `ChunksExact::new` asks for the validity facts of its input slice, which no real call has returned | Rejected (cannot prove `ref_valid`) |
 | `M20_iter_new_validity_before_from_ref` | VeriFast | `Iter::new` asks for the validity facts before the `NonNull::from_ref` call | Rejected (cannot prove `ref_valid`) |
@@ -143,7 +143,7 @@ The suite has 28 mutants: 21 for VeriFast (`M01` to `M21`), 6 for `refinement-ch
 | `R02_macro_fwd_body_tamper` | `refinement-checker` | Tamper `SplitNMut::next` inside `forward_iterator!` to return `None` | Rejected (MIR mismatch) |
 | `R03_macro_trait_impl_tamper` | `refinement-checker` | Add `T: Copy` bound to `TrustedLen` inside `iterator!` | Rejected (clause count mismatch) |
 | `R04_macro_export_rejected` | `refinement-checker` | Add `#[macro_export]` before `macro_rules! forward_iterator!` | Rejected (refused to skip) |
-| `R05_closure_body_tamper` | `refinement-checker` | Tamper `Split::next` closure `(self.pred)(x)` to `!(self.pred)(x)` | Rejected (closure MIR check) |
+| `R05_closure_body_tamper` | `refinement-checker` | Tamper `Split::next` closure `(self.pred)(x)` to `!(self.pred)(x)` | Rejected (closure MIR check: the original's terminator against the added negation) |
 | `R06_map_or_body_tamper` | `refinement-checker` | Tamper `GenericSplitN::size_hint` `map_or` default `self.count` to `0` | Rejected (MIR mismatch) |
 | `T01_trusted_list_drop_size_hint` | VeriFast | Remove `iter::Iterator::size_hint` from `trusted-safe-trait-contracts.txt` | Rejected; the output must contain `-trusted_safe_trait_contract iter::Iterator::size_hint to accept it` (checked by the suite) |
 
