@@ -25,3 +25,4 @@ num::imp::flt2dec::strategy::grisu::format_exact_opt
 num::imp::flt2dec::to_shortest_str
 num::imp::flt2dec::to_shortest_exp_str
 num::imp::flt2dec::to_exact_exp_str
+num::imp::flt2dec::to_exact_fixed_str
