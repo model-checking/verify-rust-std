@@ -44,12 +44,12 @@
 
 #[cfg(not(no_global_oom_handling))]
 use core::ascii;
-#[cfg(all(kani, ch10_proofs))]
-use core::kani;
 use core::error::Error;
 use core::iter::FusedIterator;
 #[cfg(not(no_global_oom_handling))]
 use core::iter::from_fn;
+#[cfg(all(kani, ch10_proofs))]
+use core::kani;
 #[cfg(not(no_global_oom_handling))]
 use core::mem::MaybeUninit;
 #[cfg(not(no_global_oom_handling))]
@@ -4408,9 +4408,8 @@ mod verify_ch10 {
         parity: Option<usize>,
         f: F,
     ) {
-        let len: usize = kani::any_where(|l: &usize| {
-            *l <= max_len && parity.map_or(true, |p| (*l & 1) == p)
-        });
+        let len: usize =
+            kani::any_where(|l: &usize| *l <= max_len && parity.map_or(true, |p| (*l & 1) == p));
         let alloc_len = len + offset;
         if alloc_len == 0 {
             f(&[]);
@@ -4492,7 +4491,11 @@ mod verify_ch10 {
         });
     }
 
-    fn any_bounds(start: usize, end: usize, len: usize) -> (core::ops::Bound<usize>, core::ops::Bound<usize>) {
+    fn any_bounds(
+        start: usize,
+        end: usize,
+        len: usize,
+    ) -> (core::ops::Bound<usize>, core::ops::Bound<usize>) {
         use core::ops::Bound;
         let lo = match kani::any::<u8>() {
             0 if start == 0 => Bound::Unbounded,

@@ -1,6 +1,6 @@
-use core::ptr;
 #[cfg(all(kani, ch10_proofs))]
 use core::kani;
+use core::ptr;
 
 use super::{Drain, Vec};
 use crate::alloc::{Allocator, Global};
@@ -258,8 +258,9 @@ impl<T, A: Allocator> Drain<'_, T, A> {
 #[cfg(all(kani, ch10_proofs))]
 #[unstable(feature = "kani", issue = "none")]
 mod verify_splice {
-    use super::*;
     use core::kani;
+
+    use super::*;
 
     const MAX_ALLOC: usize = 1usize << 47;
 
