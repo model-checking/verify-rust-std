@@ -31,7 +31,7 @@ prove nothing. One for each declaration of the char searchers with a contract an
 for the six of the eight declarations that are checked there and may panic. A proof that still passed would not reach the paths
 after a panic. Declarations that say `on_unwind_ens false` have no such mutant.
 
-**`M-*` (8): a mutated body.**
+**`M-*` (12): a mutated body or contract.**
 - `M-char-next-past-end`: CharSearcher::next takes an unchecked slice one byte past the end of its window. Refused by VeriFast.
 - `M-char-next-finger-off`: CharSearcher::next moves its finger one byte too far, off a char boundary. Refused by VeriFast.
 - `M-char-next-match-byte`: CharSearcher::next_match reads the byte after the needle's last byte, unchecked. Refused by VeriFast.
@@ -40,5 +40,9 @@ after a panic. Declarations that say `on_unwind_ens false` have no such mutant.
 - `M-char-next-match-back-byte`: CharSearcher::next_match_back reads the byte after the needle's last byte, unchecked. Refused by VeriFast.
 - `M-char-next-match-skip`: CharSearcher::next_match goes on one byte too far after a candidate: it can miss a match. Refused by the refinement checker.
 - `M-char-next-reject-as-match`: CharSearcher::next calls a match a reject. Refused by the refinement checker.
+- `M-fn-matches-cannot-panic`: the closure's `matches` says that it never panics (`on_unwind_ens false`), but the closure may. Refused by VeriFast, on the path after the closure panics.
+- `M-fn-matches-state-kept`: the closure's `matches` says that the closure's state is unchanged, but an `FnMut` may change it. Refused by VeriFast.
+- `M-fn-matches-no-argument`: the closure's `matches` calls the closure without the ghost step that makes its argument valid. Refused by VeriFast.
+- `M-fn-matches-negated`: the closure's `matches` returns the opposite of what the closure says. Refused by the refinement checker.
 
 Each patch was made by changing one line and running `diff -u`; its header says what it breaks.

@@ -81,7 +81,9 @@ as panics. Stack overflow, running out of memory and aborts do not.
 
 - **Three of the four `MultiCharEq::matches` bodies**: `[char; N]`, `&[char; N]` and `&[char]`. They are safe code,
   `self.contains(&c)`, and have no contract here. The searchers rely on the contract of the trait method, which says only that the
-  pattern stays valid, also after a panic. The closure's body is proved.
+  pattern stays valid, also after a panic. The closure's body is proved. VeriFast's library has no contract for `<[T]>::contains`,
+  and none is added here. Also, with a contract, the `[char; N]` one makes this VeriFast stop with an internal error (any safe
+  function with a contract and a `&mut [char; N]` parameter does).
 - How far a search had got when a panic stopped it, for the methods other than `next` and `next_back`.
 - Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
