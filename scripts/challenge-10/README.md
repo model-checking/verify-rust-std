@@ -30,3 +30,25 @@ On x86-64 Linux with sudo for the setup dependencies:
 ```bash
 scripts/challenge-10/verify.sh
 ```
+
+## Soundness notes
+
+- The harnesses for the `(unbounded)` functions use symbolic lengths up to
+  `MAX_ALLOC = 2^51 - 1`. With `--object-bits 10` CBMC has 54 pointer-offset bits;
+  the 2^51 bound leaves headroom for internal allocation growth factors (up to
+  ~2x/3x) inside a single object. There is no fixed-length or unwind bound.
+- `check_remove_matches_unbounded` abstracts `Pattern`/`Searcher` with
+  `AnyPattern`/`AnySearcher`, which nondeterministically returns any in-order,
+  non-overlapping match sequence within the haystack. `REMOVE_MATCHES_BUDGET`
+  matches the headroom of the rejection vector allocation; the loop invariants
+  prove the collected rejections are ordered, in-bounds, and non-overlapping, and
+  that the compaction loop preserves validity of the `String` buffer.
+- `check_retain_unbounded` assumes a byte-level UTF-8 invariant and tracks an
+  untouched-tail snapshot plus a char-boundary condition at the write cursor.
+  Kept characters are re-encoded at `idx - del_bytes`, so the buffer is valid
+  UTF-8 at each loop boundary and after `SetLenOnDrop` restores the length.
+- `stub_verified` contracts for `Vec::splice` are proved first
+  (`Drain::fill`, `Drain::move_tail`, no-op `RawVec::reserve`, and `Splice::drop`
+  for `core::str::Bytes`); the slice modifies targets are derived from the live
+  vector pointer, and the CBMC patch includes the SMT2 cyclic-datatype ordering
+  fix required for the recursive iterator/pointer types.

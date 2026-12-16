@@ -432,10 +432,10 @@ index 98d05cfbee..1bff3942cf 100644
      }
      return 0;
 diff --git a/src/goto-checker/multi_path_symex_checker.cpp b/src/goto-checker/multi_path_symex_checker.cpp
-index 40f60b6ed8..46025534ff 100644
+index 40f60b6ed8..b4af034540 100644
 --- a/src/goto-checker/multi_path_symex_checker.cpp
 +++ b/src/goto-checker/multi_path_symex_checker.cpp
-@@ -13,16 +13,1714 @@ Author: Daniel Kroening, Peter Schrammel
+@@ -13,16 +13,1716 @@ Author: Daniel Kroening, Peter Schrammel
  
  #include <util/ui_message.h>
  
@@ -662,6 +662,15 @@ index 40f60b6ed8..46025534ff 100644
 +    weaken_quantifiers_to_true(op);
 +}
 +
++void clear_step_conversion(SSA_stept &step)
++{
++  step.converted = false;
++  step.guard_handle = false_exprt();
++  step.cond_handle = false_exprt();
++  step.converted_function_arguments.clear();
++  step.converted_io_args.clear();
++}
++
 +void reset_equation_conversion(
 +  symex_target_equationt &equation,
 +  const std::vector<bool> &orig_ignore)
@@ -670,24 +679,14 @@ index 40f60b6ed8..46025534ff 100644
 +  for(auto &step : equation.SSA_steps)
 +  {
 +    step.ignore = orig_ignore[idx++];
-+    step.converted = false;
-+    step.guard_handle = false_exprt();
-+    step.cond_handle = false_exprt();
-+    step.converted_function_arguments.clear();
-+    step.converted_io_args.clear();
++    clear_step_conversion(step);
 +  }
 +}
 +
 +void clear_equation_conversion(symex_target_equationt &equation)
 +{
 +  for(auto &step : equation.SSA_steps)
-+  {
-+    step.converted = false;
-+    step.guard_handle = false_exprt();
-+    step.cond_handle = false_exprt();
-+    step.converted_function_arguments.clear();
-+    step.converted_io_args.clear();
-+  }
++    clear_step_conversion(step);
 +}
 +
 +/// Runs a single-property SMT2 check of `condition` as the assertion condition
@@ -751,6 +750,13 @@ index 40f60b6ed8..46025534ff 100644
 +    const namespacet &_ns)
 +    : defs(_defs), ns(_ns), bv_width(_ns)
 +  {
++  }
++
++  std::size_t pointer_offset_bits(const typet &ptr_type) const
++  {
++    const std::size_t ptr_width = bv_width(ptr_type);
++    const std::size_t obj_bits = config.bv_encoding.object_bits;
++    return ptr_width > obj_bits ? ptr_width - obj_bits : 0;
 +  }
 +
 +  std::vector<exprt> added_assumptions;
@@ -1063,11 +1069,9 @@ index 40f60b6ed8..46025534ff 100644
 +      {
 +        return compute_canonical(to_typecast_expr(op).op(), depth + 1);
 +      }
-+      const std::size_t ptr_width = bv_width(ptr.type());
-+      const std::size_t obj_bits = config.bv_encoding.object_bits;
-+      if(ptr_width <= obj_bits)
++      const std::size_t offset_bits = pointer_offset_bits(ptr.type());
++      if(offset_bits == 0)
 +        return from_integer(0, size_type());
-+      const std::size_t offset_bits = ptr_width - obj_bits;
 +      if(
 +        op.type().id() == ID_unsignedbv || op.type().id() == ID_signedbv ||
 +        op.type().id() == ID_bv)
@@ -1127,10 +1131,9 @@ index 40f60b6ed8..46025534ff 100644
 +    {
 +      const exprt &op = to_byte_extract_expr(ptr).op();
 +      const std::size_t ptr_width = bv_width(ptr.type());
-+      const std::size_t obj_bits = config.bv_encoding.object_bits;
-+      if(ptr_width > obj_bits)
++      const std::size_t offset_bits = pointer_offset_bits(ptr.type());
++      if(offset_bits != 0)
 +      {
-+        const std::size_t offset_bits = ptr_width - obj_bits;
 +        if(op.type().id() == ID_pointer && bv_width(op.type()) == ptr_width)
 +          return compute_canonical(op, depth + 1);
 +        if(
@@ -1148,10 +1151,9 @@ index 40f60b6ed8..46025534ff 100644
 +    if(ptr.id() == ID_constant)
 +    {
 +      const std::size_t ptr_width = bv_width(ptr.type());
-+      const std::size_t obj_bits = config.bv_encoding.object_bits;
-+      if(ptr_width <= obj_bits)
++      const std::size_t offset_bits = pointer_offset_bits(ptr.type());
++      if(offset_bits == 0)
 +        return from_integer(0, size_type());
-+      const std::size_t offset_bits = ptr_width - obj_bits;
 +      mp_integer value =
 +        bvrep2integer(to_constant_expr(ptr).get_value(), ptr_width, false);
 +      if(value < 0)
@@ -2150,7 +2152,7 @@ index 40f60b6ed8..46025534ff 100644
  multi_path_symex_checkert::multi_path_symex_checkert(
    const optionst &options,
    ui_message_handlert &ui_message_handler,
-@@ -66,6 +1764,528 @@ operator()(propertiest &properties)
+@@ -66,6 +1766,528 @@ operator()(propertiest &properties)
      if(!has_properties_to_check(properties))
        return result;
  

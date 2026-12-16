@@ -4318,6 +4318,11 @@ mod verify_ch10 {
         }
     }
 
+    fn with_utf16_bytes<F: FnOnce(&[u8])>(f: F) {
+        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, f);
+    }
+
     fn with_arbitrary_u16s<F: FnOnce(&[u16])>(max_len: usize, f: F) {
         let len: usize = kani::any_where(|l: &usize| *l <= max_len);
         if len == 0 {
@@ -4344,8 +4349,7 @@ mod verify_ch10 {
     #[kani::stub_verified(String::from_utf16)]
     #[kani::solver(kissat)]
     pub fn check_from_utf16le_unbounded() {
-        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
+        with_utf16_bytes(|v| {
             let _ = String::from_utf16le(v);
         });
     }
@@ -4353,8 +4357,7 @@ mod verify_ch10 {
     #[kani::proof]
     #[kani::solver(kissat)]
     pub fn check_from_utf16be_unbounded() {
-        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
+        with_utf16_bytes(|v| {
             let _ = String::from_utf16be(v);
         });
     }
@@ -4371,8 +4374,7 @@ mod verify_ch10 {
     #[kani::stub_verified(String::from_utf16_lossy)]
     #[kani::solver(kissat)]
     pub fn check_from_utf16le_lossy_unbounded() {
-        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
+        with_utf16_bytes(|v| {
             let _ = String::from_utf16le_lossy(v);
         });
     }
@@ -4380,8 +4382,7 @@ mod verify_ch10 {
     #[kani::proof]
     #[kani::solver(kissat)]
     pub fn check_from_utf16be_lossy_unbounded() {
-        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
+        with_utf16_bytes(|v| {
             let _ = String::from_utf16be_lossy(v);
         });
     }
