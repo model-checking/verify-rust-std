@@ -3764,6 +3764,8 @@ use index::{WrappedIndex, wrap_index};
 // going through wrapping.
 mod index {
     use core::cmp::Ordering;
+    #[cfg(kani)]
+    use core::kani;
 
     /// Returns the index in the underlying buffer for a given logical element index.
     #[inline]
