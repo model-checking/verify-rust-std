@@ -44,6 +44,8 @@
 
 #[cfg(not(no_global_oom_handling))]
 use core::ascii;
+#[cfg(all(kani, ch10_proofs))]
+use core::kani;
 use core::error::Error;
 use core::iter::FusedIterator;
 #[cfg(not(no_global_oom_handling))]
@@ -724,6 +726,11 @@ impl String {
     /// ```
     #[cfg(not(no_global_oom_handling))]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(all(kani, ch10_proofs), kani::requires(v.len() <= (1usize << 47)))]
+    #[cfg_attr(all(kani, ch10_proofs), kani::ensures(|res: &Result<String, FromUtf16Error>| match res {
+        Ok(s) => s.len() <= 3 * v.len() && s.len() <= s.capacity(),
+        Err(_) => true,
+    }))]
     pub fn from_utf16(v: &[u16]) -> Result<String, FromUtf16Error> {
         Self::from_utf16_units(v.iter().cloned(), v.len())
     }
@@ -740,6 +747,15 @@ impl String {
         capacity: usize,
     ) -> Result<String, FromUtf16Error> {
         let mut ret = String::with_capacity(capacity);
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_modifies(&ret))]
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_invariant(
+            kani::iter_remaining <= capacity
+                && ret.vec.kani_len_raw() <= 3 * (capacity - kani::iter_remaining)
+                && ret.vec.kani_len_raw() <= ret.capacity()
+                && ret.capacity() > 0
+                && ret.capacity() <= (ret.vec.kani_len_raw() * 2).max(capacity).max(8)
+                && kani::mem::is_fresh(&ret, ret.capacity())
+        ))]
         for c in char::decode_utf16(units) {
             let Ok(c) = c else {
                 return Err(FromUtf16Error { kind: FromUtf16ErrorKind::LoneSurrogate });
@@ -775,6 +791,10 @@ impl String {
     #[must_use]
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(all(kani, ch10_proofs), kani::requires(v.len() <= (1usize << 47)))]
+    #[cfg_attr(all(kani, ch10_proofs), kani::ensures(|res: &String| {
+        res.len() <= 3 * v.len() && res.len() <= res.capacity()
+    }))]
     pub fn from_utf16_lossy(v: &[u16]) -> String {
         char::decode_utf16(v.iter().cloned())
             .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
@@ -1618,6 +1638,13 @@ impl String {
     pub fn remove_matches<P: Pattern>(&mut self, pat: P) {
         use core::str::pattern::Searcher;
 
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_orig_ptr = self.as_ptr();
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_orig_len = self.len();
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_cap = self.capacity();
+
         let rejections = {
             let mut searcher = pat.into_searcher(self);
             // Per Searcher::next:
@@ -1630,6 +1657,38 @@ impl String {
             // be more efficient, so we use it here and do some work to invert
             // matches into rejections since that's what we want to copy below.
             let mut front = 0;
+            // Loop contract for the `extend_desugared` loop behind `collect()`: the collected
+            // rejection ranges are ordered, non-overlapping and end at or before `front`.
+            #[cfg_attr(all(kani, ch10_proofs), kani::loop_modifies(&front, &searcher))]
+            #[cfg_attr(all(kani, ch10_proofs), kani::loop_invariant(|vec: &Vec<(usize, usize)>| {
+                let n = vec.kani_len_raw();
+                let cap = vec.capacity();
+                let valid = (front <= kani_orig_len)
+                    & searcher.kani_valid_state(kani_orig_ptr, front, kani_orig_len, n)
+                    & (n >= 1)
+                    & (n <= isize::MAX as usize / 64)
+                    & (n <= cap)
+                    & (cap <= n.wrapping_mul(2).max(4))
+                    & kani::mem::is_fresh(
+                        vec,
+                        cap.wrapping_mul(core::mem::size_of::<(usize, usize)>())
+                            & ((1usize << 50) - 1),
+                    );
+                if valid & (n >= 1) {
+                    let sl = vec.as_slice();
+                    let last = sl[n.wrapping_sub(1)];
+                    (last.0 <= last.1)
+                        & (last.1 <= front)
+                        & core::forall!(|i in (0, n.wrapping_sub(1))| {
+                            let i: usize = i;
+                            let i1 = core::intrinsics::wrapping_add(i, 1);
+                            let a = sl[i];
+                            (a.0 <= a.1) & (a.1 <= sl[i1].0) & (a.1 <= kani_orig_len)
+                        })
+                } else {
+                    false
+                }
+            }))]
             let rejections: Vec<_> = from_fn(|| {
                 let (start, end) = searcher.next_match()?;
                 let prev_front = front;
@@ -1643,6 +1702,22 @@ impl String {
         let mut len = 0;
         let ptr = self.vec.as_mut_ptr();
 
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_modifies(&len, kani::mem::object_whole(ptr, kani_cap > 0)))]
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_invariant(
+            if kani::index < kani::iter_len {
+                let (s, e) = kani::iter_nth(kani::index);
+                (len <= s)
+                    & (s <= e)
+                    & (e <= kani_orig_len)
+                    & (if kani::index.wrapping_add(1) < kani::iter_len {
+                        e <= kani::iter_nth(kani::index.wrapping_add(1)).0
+                    } else {
+                        true
+                    })
+            } else {
+                len <= kani_orig_len
+            }
+        ))]
         for (start, end) in rejections {
             let count = end - start;
             if start != len {
@@ -1715,6 +1790,95 @@ impl String {
         let len = self.len();
         let mut guard = SetLenOnDrop { s: self, idx: 0, del_bytes: 0 };
 
+        #[cfg(all(kani, ch10_proofs))]
+        macro_rules! kani_utf8_byte_ok {
+            ($b:expr, $k:expr, $len:expr) => {{
+                let k: usize = $k;
+                let k1 = core::intrinsics::wrapping_add(k, 1);
+                let k2 = core::intrinsics::wrapping_add(k, 2);
+                let k3 = core::intrinsics::wrapping_add(k, 3);
+                let k4 = core::intrinsics::wrapping_add(k, 4);
+                let x = $b[k];
+                let b1 = if k1 < $len { $b[k1] } else { 0u8 };
+                let b2 = if k2 < $len { $b[k2] } else { 0u8 };
+                let b3 = if k3 < $len { $b[k3] } else { 0u8 };
+                let b4 = if k4 < $len { $b[k4] } else { 0u8 };
+                let c1 = (b1 & 0xC0) == 0x80;
+                let c2 = (b2 & 0xC0) == 0x80;
+                let c3 = (b3 & 0xC0) == 0x80;
+                let c4 = (b4 & 0xC0) == 0x80;
+                let ok1 = (x < 0x80) & (!c1);
+                let ok_cont = (x & 0xC0) == 0x80;
+                let ok2 = (x >= 0xC2) & (x <= 0xDF) & (k1 < $len) & c1 & (!c2);
+                let ok3 = (x >= 0xE0)
+                    & (x <= 0xEF)
+                    & (k2 < $len)
+                    & c1
+                    & c2
+                    & (!c3)
+                    & !((x == 0xE0) & (b1 < 0xA0))
+                    & !((x == 0xED) & (b1 >= 0xA0));
+                let ok4 = (x >= 0xF0)
+                    & (x <= 0xF4)
+                    & (k3 < $len)
+                    & c1
+                    & c2
+                    & c3
+                    & (!c4)
+                    & !((x == 0xF0) & (b1 < 0x90))
+                    & !((x == 0xF4) & (b1 >= 0x90));
+                ok1 | ok_cont | ok2 | ok3 | ok4
+            }};
+        }
+
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_cap = guard.s.capacity();
+        #[cfg(all(kani, ch10_proofs))]
+        struct KaniOrigGuard(*mut u8, usize);
+        #[cfg(all(kani, ch10_proofs))]
+        impl Drop for KaniOrigGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    crate::alloc::dealloc(
+                        self.0,
+                        crate::alloc::Layout::from_size_align_unchecked(self.1, 1),
+                    );
+                }
+            }
+        }
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_orig_alloc_len = if len == 0 { 1 } else { len };
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_orig_guard = {
+            let p = unsafe {
+                crate::alloc::alloc(crate::alloc::Layout::from_size_align_unchecked(
+                    kani_orig_alloc_len,
+                    1,
+                ))
+            };
+            kani::assume(!p.is_null());
+            KaniOrigGuard(p, kani_orig_alloc_len)
+        };
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_orig: &[u8] = {
+            let orig = unsafe { core::slice::from_raw_parts(kani_orig_guard.0, len) };
+            let b0 = guard.s.as_bytes();
+            kani::assume(core::forall!(|k in (0, len)| orig[k] == b0[k]));
+            orig
+        };
+
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_modifies(
+            &guard.idx,
+            &guard.del_bytes,
+            kani::mem::object_whole(guard.s.as_ptr(), kani_cap > 0)
+        ))]
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_invariant({
+            let b = guard.s.as_bytes();
+            guard.idx <= len
+                && guard.del_bytes <= guard.idx
+                && (guard.idx == len || (b[guard.idx] & 0xC0) != 0x80)
+                && core::forall!(|k in (guard.idx, len)| b[k] == kani_orig[k])
+        }))]
         while guard.idx < len {
             let ch =
                 // SAFETY: `guard.idx` is positive-or-zero and less that len so the `get_unchecked`
@@ -2596,6 +2760,24 @@ impl<T: IntoIterator<Item = char>> SpecExtendChars for T {
         let iterator = self.into_iter();
         let (lower_bound, _) = iterator.size_hint();
         target.reserve(lower_bound);
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_init_rem = kani::mem::iter_remaining(&iterator);
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_init_len = target.vec.kani_len_raw();
+        #[cfg(all(kani, ch10_proofs))]
+        let kani_init_cap = target.capacity();
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_modifies(&*target))]
+        #[cfg_attr(all(kani, ch10_proofs), kani::loop_invariant(|iter: &T::IntoIter| {
+            let rem = kani::mem::iter_remaining(iter);
+            rem <= kani_init_rem
+                && target.vec.kani_len_raw() <= kani_init_len + 3 * (kani_init_rem - rem)
+                && target.vec.kani_len_raw() <= target.capacity()
+                && target.capacity()
+                    <= (target.vec.kani_len_raw() * 2).max(kani_init_cap).max(8)
+                && ((target.capacity() == 0
+                    && target.vec.as_ptr() == core::ptr::NonNull::<u8>::dangling().as_ptr())
+                    || (target.capacity() > 0 && kani::mem::is_fresh(&*target, target.capacity())))
+        }))]
         iterator.for_each(move |c| target.push(c));
     }
 }
@@ -3843,5 +4025,585 @@ impl From<char> for String {
     #[inline]
     fn from(c: char) -> Self {
         c.to_string()
+    }
+}
+
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+impl core::kani::Arbitrary for FromUtf16Error {
+    fn any() -> Self {
+        let kind = if core::kani::any() {
+            FromUtf16ErrorKind::LoneSurrogate
+        } else {
+            FromUtf16ErrorKind::OddBytes
+        };
+        FromUtf16Error { kind }
+    }
+}
+
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+impl core::kani::Arbitrary for String {
+    fn any() -> Self {
+        let cap: usize = core::kani::any_where(|c: &usize| *c <= (1usize << 50));
+        let len: usize = core::kani::any_where(|l: &usize| *l <= cap);
+        let v: Vec<u8> = if cap == 0 {
+            Vec::new()
+        } else {
+            let layout = crate::alloc::Layout::array::<u8>(cap).unwrap();
+            // Zero bytes are valid UTF-8, so every length up to `cap` is a valid `String`.
+            let ptr = unsafe { crate::alloc::alloc_zeroed(layout) };
+            core::kani::assume(!ptr.is_null());
+            unsafe { Vec::from_raw_parts(ptr, len, cap) }
+        };
+        unsafe { String::from_utf8_unchecked(v) }
+    }
+}
+
+/// Kani iterator model for `alloc::vec::IntoIter` in the `verify-std` sysroot (cfg(all(kani, ch10_proofs)) only).
+/// Having `KaniIntoIter` for `vec::IntoIter<T>` makes `Chain<vec::IntoIter<T>, _>` implement
+/// `core::kani::KaniIntoIter`, so contracted `for` loops over such chains use the indexed
+/// (immutable) loop driver instead of the `Iterator::next` fallback.
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+mod kani_vec_iter_model {
+    use crate::vec;
+
+    #[kanitool::fn_marker = "IsAllocatedHook"]
+    #[inline(never)]
+    unsafe fn kani_is_allocated(_ptr: *const (), _size: usize) -> bool {
+        core::unreachable!("IsAllocatedHook must be lowered by Kani codegen")
+    }
+
+    pub struct KaniVecIter<T> {
+        ptr: *const T,
+        len: usize,
+        _owner: vec::IntoIter<T>,
+    }
+
+    impl<T> KaniVecIter<T> {
+        pub fn new(iter: vec::IntoIter<T>) -> Self {
+            let slice = iter.as_slice();
+            KaniVecIter { ptr: slice.as_ptr(), len: slice.len(), _owner: iter }
+        }
+    }
+
+    impl<T: Clone> core::kani::KaniIter for KaniVecIter<T> {
+        type Item = T;
+        fn nth(&self, i: usize) -> Self::Item {
+            // SAFETY: loop contracts only call `nth` with `i < self.len`, and `_owner` keeps
+            // the backing allocation alive for the lifetime of `self`.
+            unsafe { (&*self.ptr.wrapping_add(i)).clone() }
+        }
+        fn first(&self) -> Self::Item {
+            // SAFETY: loop contracts only call `first` when `self.len > 0`, and `_owner` keeps
+            // the backing allocation alive for the lifetime of `self`.
+            unsafe { (&*self.ptr).clone() }
+        }
+        fn assumption(&self) -> bool {
+            // SAFETY: `_owner` is a live `vec::IntoIter<T>`, so `self.ptr` points to `self.len`
+            // initialized elements of `T`.
+            unsafe {
+                kani_is_allocated(self.ptr as *const (), self.len * core::mem::size_of::<T>())
+            }
+        }
+        fn len(&self) -> usize {
+            self.len
+        }
+    }
+
+    impl<T: Clone> core::kani::KaniIntoIter for vec::IntoIter<T> {
+        type Iter = KaniVecIter<T>;
+        fn kani_into_iter(self) -> Self::Iter {
+            KaniVecIter::new(self)
+        }
+    }
+}
+
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_ch10 {
+    use core::kani;
+
+    use crate::string::String;
+    use crate::vec::Vec;
+
+    /// Largest positive offset CBMC can represent within one object under `--object-bits 12`.
+    const MAX_ALLOC: usize = (1usize << 51) - 1;
+
+    fn any_zero_string(max_len: usize) -> String {
+        let cap: usize = kani::any_where(|c: &usize| *c <= MAX_ALLOC);
+        let len: usize = kani::any_where(|l: &usize| *l <= cap && *l <= max_len);
+        let mut v: Vec<u8> = crate::vec![0u8; cap];
+        v.truncate(len);
+        // SAFETY (harness): all bytes are 0, which is valid UTF-8.
+        unsafe { String::from_utf8_unchecked(v) }
+    }
+
+    fn with_char_at() -> (String, usize, char) {
+        let c: char = kani::any();
+        let c_len = c.len_utf8();
+        let prefix: usize = kani::any_where(|p: &usize| *p <= MAX_ALLOC - c_len);
+        let suffix: usize = kani::any_where(|s: &usize| *s <= MAX_ALLOC - c_len - prefix);
+        let len = prefix + c_len + suffix;
+        let cap: usize = kani::any_where(|k: &usize| *k >= len && *k <= MAX_ALLOC);
+        let mut v: Vec<u8> = crate::vec![0u8; cap];
+        unsafe {
+            c.encode_utf8(core::slice::from_raw_parts_mut(v.as_mut_ptr().add(prefix), c_len));
+        }
+        v.truncate(len);
+        (unsafe { String::from_utf8_unchecked(v) }, prefix, c)
+    }
+
+    #[kani::proof]
+    pub fn check_pop() {
+        let (mut s, start, c) = with_char_at();
+        let has_last_char: bool = kani::any();
+        unsafe { s.as_mut_vec().set_len(if has_last_char { start + c.len_utf8() } else { 0 }) };
+        let res = s.pop();
+        if has_last_char {
+            assert!(res == Some(c));
+            assert!(s.len() == start);
+        } else {
+            assert!(res.is_none());
+            assert!(s.len() == 0);
+        }
+    }
+
+    // `self[idx..]` has an infeasible panic path with loops; the bound only cuts it.
+    #[kani::proof]
+    #[kani::unwind(2)]
+    pub fn check_remove() {
+        let (mut s, idx, c) = with_char_at();
+        let len = s.len();
+        let res = s.remove(idx);
+        assert!(res == c);
+        assert!(s.len() == len - c.len_utf8());
+    }
+
+    #[kani::proof]
+    pub fn check_insert() {
+        let mut s = any_zero_string(MAX_ALLOC - 4);
+        let len = s.len();
+        let ch: char = kani::any();
+        let idx: usize = kani::any_where(|i: &usize| *i <= len);
+        assert!(s.is_char_boundary(idx));
+        s.insert(idx, ch);
+        assert!(s.len() == len + ch.len_utf8());
+    }
+
+    #[kani::proof]
+    pub fn check_drain_drop() {
+        let mut s = any_zero_string(MAX_ALLOC);
+        let len = s.len();
+        let start: usize = kani::any_where(|x: &usize| *x <= len);
+        let end: usize = kani::any_where(|x: &usize| *x >= start && *x <= len);
+        assert!(s.is_char_boundary(start) && s.is_char_boundary(end));
+        drop(s.drain(any_bounds(start, end, len)));
+        assert!(s.len() == len - (end - start));
+    }
+
+    #[kani::proof]
+    pub fn check_drain_next() {
+        let (mut s, start, c) = with_char_at();
+        let len = s.len();
+        let end: usize = kani::any_where(|x: &usize| *x >= start + c.len_utf8() && *x <= len);
+        assert!(s.is_char_boundary(start) && s.is_char_boundary(end));
+        let mut d = s.drain(any_bounds(start, end, len));
+        assert!(d.next() == Some(c));
+        drop(d);
+        assert!(s.len() == len - (end - start));
+    }
+
+    #[kani::proof]
+    pub fn check_into_boxed_str() {
+        let s = any_zero_string(MAX_ALLOC);
+        let len = s.len();
+        let b = s.into_boxed_str();
+        assert!(b.len() == len);
+    }
+
+    #[kani::proof]
+    pub fn check_leak() {
+        let s = any_zero_string(MAX_ALLOC);
+        let len = s.len();
+        let r: &'static mut str = s.leak();
+        assert!(r.len() == len);
+    }
+
+    fn any_utf8_string_unbounded() -> String {
+        let cap: usize = kani::any_where(|c: &usize| *c <= MAX_ALLOC);
+        let len: usize = kani::any_where(|l: &usize| *l <= cap);
+        let v: Vec<u8> = if cap == 0 {
+            Vec::new()
+        } else {
+            let layout = crate::alloc::Layout::array::<u8>(cap).unwrap();
+            let ptr = unsafe { crate::alloc::alloc(layout) };
+            kani::assume(!ptr.is_null());
+            let v = unsafe { Vec::from_raw_parts(ptr, len, cap) };
+            let b = v.as_slice();
+            kani::assume(len == 0 || (b[0] & 0xC0) != 0x80);
+            kani::assume(core::forall!(|k in (0, len)| {
+                let k: usize = k;
+                let k1 = core::intrinsics::wrapping_add(k, 1);
+                let k2 = core::intrinsics::wrapping_add(k, 2);
+                let k3 = core::intrinsics::wrapping_add(k, 3);
+                let k4 = core::intrinsics::wrapping_add(k, 4);
+                let x = b[k];
+                let b1 = if k1 < len { b[k1] } else { 0u8 };
+                let b2 = if k2 < len { b[k2] } else { 0u8 };
+                let b3 = if k3 < len { b[k3] } else { 0u8 };
+                let b4 = if k4 < len { b[k4] } else { 0u8 };
+                let c1 = (b1 & 0xC0) == 0x80;
+                let c2 = (b2 & 0xC0) == 0x80;
+                let c3 = (b3 & 0xC0) == 0x80;
+                let c4 = (b4 & 0xC0) == 0x80;
+                let ok1 = (x < 0x80) & (!c1);
+                let ok_cont = (x & 0xC0) == 0x80;
+                let ok2 = (x >= 0xC2) & (x <= 0xDF) & (k1 < len) & c1 & (!c2);
+                let ok3 = (x >= 0xE0)
+                    & (x <= 0xEF)
+                    & (k2 < len)
+                    & c1
+                    & c2
+                    & (!c3)
+                    & !((x == 0xE0) & (b1 < 0xA0))
+                    & !((x == 0xED) & (b1 >= 0xA0));
+                let ok4 = (x >= 0xF0)
+                    & (x <= 0xF4)
+                    & (k3 < len)
+                    & c1
+                    & c2
+                    & c3
+                    & (!c4)
+                    & !((x == 0xF0) & (b1 < 0x90))
+                    & !((x == 0xF4) & (b1 >= 0x90));
+                ok1 | ok_cont | ok2 | ok3 | ok4
+            }));
+            v
+        };
+        unsafe { String::from_utf8_unchecked(v) }
+    }
+
+    #[kani::proof]
+    pub fn check_insert_str_unbounded() {
+        let mut s = any_zero_string(MAX_ALLOC / 2);
+        let other = any_zero_string(MAX_ALLOC / 2);
+        let idx: usize = kani::any_where(|i: &usize| *i <= s.len());
+        let old_len = s.len();
+        s.insert_str(idx, other.as_str());
+        assert!(s.len() == old_len + other.len());
+    }
+
+    #[kani::proof]
+    pub fn check_split_off_unbounded() {
+        let mut s = any_zero_string(MAX_ALLOC);
+        let at: usize = kani::any_where(|i: &usize| *i <= s.len());
+        let old_len = s.len();
+        let right = s.split_off(at);
+        assert!(s.len() == at);
+        assert!(right.len() == old_len - at);
+    }
+
+    #[kani::proof_for_contract(<core::str::Chars as core::iter::Iterator>::next)]
+    pub fn verify_chars_next_contract() {
+        let len: usize = kani::any_where(|l: &usize| *l <= MAX_ALLOC);
+        if len == 0 {
+            let _ = "".chars().next();
+        } else {
+            let layout = crate::alloc::Layout::array::<u8>(len).unwrap();
+            let raw = unsafe { crate::alloc::alloc(layout) };
+            kani::assume(!raw.is_null());
+            let bytes = unsafe { core::slice::from_raw_parts(raw, len) };
+            kani::assume((bytes[0] & 0xC0) != 0x80 && core::str::kani_utf8_byte_ok(bytes, 0, len));
+            let s = unsafe { core::str::from_utf8_unchecked(bytes) };
+            let _ = s.chars().next();
+            unsafe { crate::alloc::dealloc(raw, layout) };
+        }
+    }
+
+    #[kani::proof_for_contract(core::char::encode_utf8_raw_unchecked)]
+    pub fn verify_encode_utf8_raw_unchecked_contract() {
+        let ch: char = kani::any();
+        let n = ch.len_utf8();
+        let mut buf = [0u8; 4];
+        unsafe {
+            core::char::encode_utf8_raw_unchecked(ch as u32, buf.as_mut_ptr().add(4 - n));
+        }
+    }
+
+    fn any_utf8_string_unbounded_nonempty_cap() -> String {
+        let cap: usize = kani::any_where(|c: &usize| *c >= 1 && *c <= MAX_ALLOC);
+        let len: usize = kani::any_where(|l: &usize| *l <= cap);
+        let layout = crate::alloc::Layout::array::<u8>(cap).unwrap();
+        let ptr = unsafe { crate::alloc::alloc(layout) };
+        kani::assume(!ptr.is_null());
+        let v = unsafe { Vec::from_raw_parts(ptr, len, cap) };
+        let b = v.as_slice();
+        kani::assume(len == 0 || (b[0] & 0xC0) != 0x80);
+        kani::assume(core::forall!(|k in (0, len)| {
+            let k: usize = k;
+            let k1 = core::intrinsics::wrapping_add(k, 1);
+            let k2 = core::intrinsics::wrapping_add(k, 2);
+            let k3 = core::intrinsics::wrapping_add(k, 3);
+            let k4 = core::intrinsics::wrapping_add(k, 4);
+            let x = b[k];
+            let b1 = if k1 < len { b[k1] } else { 0u8 };
+            let b2 = if k2 < len { b[k2] } else { 0u8 };
+            let b3 = if k3 < len { b[k3] } else { 0u8 };
+            let b4 = if k4 < len { b[k4] } else { 0u8 };
+            let c1 = (b1 & 0xC0) == 0x80;
+            let c2 = (b2 & 0xC0) == 0x80;
+            let c3 = (b3 & 0xC0) == 0x80;
+            let c4 = (b4 & 0xC0) == 0x80;
+            let ok1 = (x < 0x80) & (!c1);
+            let ok_cont = (x & 0xC0) == 0x80;
+            let ok2 = (x >= 0xC2) & (x <= 0xDF) & (k1 < len) & c1 & (!c2);
+            let ok3 = (x >= 0xE0)
+                & (x <= 0xEF)
+                & (k2 < len)
+                & c1
+                & c2
+                & (!c3)
+                & !((x == 0xE0) & (b1 < 0xA0))
+                & !((x == 0xED) & (b1 >= 0xA0));
+            let ok4 = (x >= 0xF0)
+                & (x <= 0xF4)
+                & (k3 < len)
+                & c1
+                & c2
+                & c3
+                & (!c4)
+                & !((x == 0xF0) & (b1 < 0x90))
+                & !((x == 0xF4) & (b1 >= 0x90));
+            ok1 | ok_cont | ok2 | ok3 | ok4
+        }));
+        unsafe { String::from_utf8_unchecked(v) }
+    }
+
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    #[kani::stub_verified(<core::str::Chars as core::iter::Iterator>::next)]
+    #[kani::stub_verified(core::char::encode_utf8_raw_unchecked)]
+    pub fn check_retain_empty_unbounded() {
+        let mut s = String::new();
+        s.retain(|_c| kani::any::<bool>());
+        assert_eq!(s.len(), 0);
+    }
+
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    #[kani::stub_verified(<core::str::Chars as core::iter::Iterator>::next)]
+    #[kani::stub_verified(core::char::encode_utf8_raw_unchecked)]
+    pub fn check_retain_unbounded() {
+        let mut s = any_utf8_string_unbounded_nonempty_cap();
+        let old_len = s.len();
+        s.retain(|_c| kani::any::<bool>());
+        assert!(s.len() <= old_len);
+    }
+
+    fn with_arbitrary_bytes_offset<F: FnOnce(&[u8])>(
+        max_len: usize,
+        offset: usize,
+        parity: Option<usize>,
+        f: F,
+    ) {
+        let len: usize = kani::any_where(|l: &usize| {
+            *l <= max_len && parity.map_or(true, |p| (*l & 1) == p)
+        });
+        let alloc_len = len + offset;
+        if alloc_len == 0 {
+            f(&[]);
+        } else {
+            let layout = crate::alloc::Layout::array::<u8>(alloc_len).unwrap();
+            let raw = unsafe { crate::alloc::alloc(layout) };
+            kani::assume(!raw.is_null());
+            let slice = unsafe { core::slice::from_raw_parts(raw.add(offset), len) };
+            f(slice);
+            unsafe { crate::alloc::dealloc(raw, layout) };
+        }
+    }
+
+    fn with_arbitrary_u16s<F: FnOnce(&[u16])>(max_len: usize, f: F) {
+        let len: usize = kani::any_where(|l: &usize| *l <= max_len);
+        if len == 0 {
+            f(&[]);
+        } else {
+            let layout = crate::alloc::Layout::array::<u16>(len).unwrap();
+            let raw = unsafe { crate::alloc::alloc(layout) } as *mut u16;
+            kani::assume(!raw.is_null());
+            let slice = unsafe { core::slice::from_raw_parts(raw, len) };
+            f(slice);
+            unsafe { crate::alloc::dealloc(raw as *mut u8, layout) };
+        }
+    }
+
+    #[kani::proof_for_contract(String::from_utf16)]
+    #[kani::solver(kissat)]
+    pub fn verify_from_utf16_contract_unbounded() {
+        with_arbitrary_u16s(1usize << 47, |v| {
+            let _ = String::from_utf16(v);
+        });
+    }
+
+    #[kani::proof]
+    #[kani::stub_verified(String::from_utf16)]
+    #[kani::solver(kissat)]
+    pub fn check_from_utf16le_unbounded() {
+        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+            let _ = String::from_utf16le(v);
+        });
+    }
+
+    #[kani::proof]
+    #[kani::solver(kissat)]
+    pub fn check_from_utf16be_unbounded() {
+        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+            let _ = String::from_utf16be(v);
+        });
+    }
+
+    #[kani::proof_for_contract(String::from_utf16_lossy)]
+    #[kani::solver(kissat)]
+    pub fn verify_from_utf16_lossy_contract_unbounded() {
+        with_arbitrary_u16s(1usize << 47, |v| {
+            let _ = String::from_utf16_lossy(v);
+        });
+    }
+
+    #[kani::proof]
+    #[kani::stub_verified(String::from_utf16_lossy)]
+    #[kani::solver(kissat)]
+    pub fn check_from_utf16le_lossy_unbounded() {
+        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+            let _ = String::from_utf16le_lossy(v);
+        });
+    }
+
+    #[kani::proof]
+    #[kani::solver(kissat)]
+    pub fn check_from_utf16be_lossy_unbounded() {
+        let offset: usize = kani::any_where(|o: &usize| *o <= 1);
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+            let _ = String::from_utf16be_lossy(v);
+        });
+    }
+
+    fn any_bounds(start: usize, end: usize, len: usize) -> (core::ops::Bound<usize>, core::ops::Bound<usize>) {
+        use core::ops::Bound;
+        let lo = match kani::any::<u8>() {
+            0 if start == 0 => Bound::Unbounded,
+            1 if start > 0 => Bound::Excluded(start - 1),
+            _ => Bound::Included(start),
+        };
+        let hi = match kani::any::<u8>() {
+            0 if end == len => Bound::Unbounded,
+            1 if end > 0 => Bound::Included(end - 1),
+            _ => Bound::Excluded(end),
+        };
+        (lo, hi)
+    }
+
+    #[kani::proof]
+    #[kani::stub_verified(<crate::vec::Splice<'_, core::str::Bytes<'_>> as core::ops::Drop>::drop)]
+    #[kani::solver(kissat)]
+    pub fn check_replace_range_unbounded() {
+        let mut s = any_zero_string(MAX_ALLOC / 2);
+        let repl = any_zero_string(MAX_ALLOC / 2);
+        let len = s.len();
+        let start: usize = kani::any_where(|a: &usize| *a <= len);
+        let end: usize = kani::any_where(|b: &usize| *b >= start && *b <= len);
+        let removed = end - start;
+        let rl = repl.len();
+        s.replace_range(any_bounds(start, end, len), repl.as_str());
+        assert!(s.len() == len - removed + rl);
+    }
+
+    /// Upper bound on the number of matches an `AnySearcher` may report (models the fact that
+    /// a real searcher reports at most `haystack.len() + 1` matches).
+    const REMOVE_MATCHES_BUDGET: usize = MAX_ALLOC / 64;
+
+    /// A searcher that reports arbitrary non-overlapping, in-order matches within the haystack,
+    /// i.e. any behavior allowed by the `Searcher::next_match` guarantees.
+    struct AnySearcher<'a> {
+        haystack: &'a str,
+        cursor: usize,
+        remaining: usize,
+    }
+
+    unsafe impl<'a> core::str::pattern::Searcher<'a> for AnySearcher<'a> {
+        fn haystack(&self) -> &'a str {
+            self.haystack
+        }
+
+        fn next(&mut self) -> core::str::pattern::SearchStep {
+            core::str::pattern::SearchStep::Done
+        }
+
+        fn next_match(&mut self) -> Option<(usize, usize)> {
+            if self.remaining == 0 || kani::any::<bool>() {
+                return None;
+            }
+            let len = self.haystack.len();
+            let cursor = self.cursor;
+            let start: usize = kani::any_where(|a: &usize| *a >= cursor && *a <= len);
+            let end: usize = kani::any_where(|b: &usize| *b >= start && *b <= len);
+            self.cursor = end;
+            self.remaining -= 1;
+            Some((start, end))
+        }
+
+        fn kani_valid_state(
+            &self,
+            haystack_ptr: *const u8,
+            front: usize,
+            len: usize,
+            consumed: usize,
+        ) -> bool {
+            self.haystack.as_ptr() == haystack_ptr
+                && self.haystack.len() == len
+                && self.cursor == front
+                && self.cursor <= len
+                && consumed <= REMOVE_MATCHES_BUDGET
+                && self.remaining <= REMOVE_MATCHES_BUDGET - consumed
+        }
+    }
+
+    struct AnyPattern {
+        budget: usize,
+    }
+
+    unsafe impl core::str::pattern::Pattern for AnyPattern {
+        type Searcher<'a> = AnySearcher<'a>;
+
+        fn into_searcher(self, haystack: &str) -> AnySearcher<'_> {
+            AnySearcher { haystack, cursor: 0, remaining: self.budget }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    pub fn check_remove_matches_empty_unbounded() {
+        let mut s = String::new();
+        let budget: usize = kani::any_where(|b: &usize| *b <= REMOVE_MATCHES_BUDGET);
+        s.remove_matches(AnyPattern { budget });
+        assert_eq!(s.len(), 0);
+    }
+
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    pub fn check_remove_matches_unbounded() {
+        let cap: usize = kani::any_where(|c: &usize| *c >= 1 && *c <= MAX_ALLOC);
+        let len: usize = kani::any_where(|l: &usize| *l <= cap);
+        let mut v: Vec<u8> = crate::vec![0u8; cap];
+        v.truncate(len);
+        let mut s = unsafe { String::from_utf8_unchecked(v) };
+        let old_len = s.len();
+        let budget: usize = kani::any_where(|b: &usize| *b <= REMOVE_MATCHES_BUDGET);
+        s.remove_matches(AnyPattern { budget });
+        assert!(s.len() <= old_len);
     }
 }

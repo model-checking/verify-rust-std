@@ -94,7 +94,27 @@ unsafe impl<T: Sync> Sync for Iter<'_, T> {}
 #[stable(feature = "rust1", since = "1.0.0")]
 unsafe impl<T: Sync> Send for Iter<'_, T> {}
 
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+impl<'a> crate::kani::Arbitrary for Iter<'a, u8> {
+    fn any() -> Self {
+        let p: usize = crate::kani::any_where(|p: &usize| *p != 0);
+        let e: usize = crate::kani::any();
+        Iter {
+            ptr: unsafe { NonNull::new_unchecked(p as *mut u8) },
+            end_or_len: e as *const u8,
+            _marker: PhantomData,
+        }
+    }
+}
+
 impl<'a, T> Iter<'a, T> {
+    #[cfg(all(kani, ch10_proofs))]
+    #[inline]
+    pub(crate) const fn kani_ptr(&self) -> *const T {
+        self.ptr.as_ptr()
+    }
+
     #[inline]
     pub(super) const fn new(slice: &'a [T]) -> Self {
         let len = slice.len();

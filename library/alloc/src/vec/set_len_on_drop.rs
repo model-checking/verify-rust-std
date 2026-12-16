@@ -23,6 +23,12 @@ impl<'a> SetLenOnDrop<'a> {
     pub(super) fn current_len(&self) -> usize {
         self.local_len
     }
+
+    #[cfg(all(kani, ch10_proofs))]
+    #[inline]
+    pub(super) fn kani_local_len(&self) -> &usize {
+        &self.local_len
+    }
 }
 
 impl Drop for SetLenOnDrop<'_> {

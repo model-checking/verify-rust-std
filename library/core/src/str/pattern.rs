@@ -239,6 +239,23 @@ pub unsafe trait Searcher<'a> {
     /// Will always return the same [`&str`][str].
     fn haystack(&self) -> &'a str;
 
+    /// Verification-only hook: a searcher-specific invariant relating the searcher state to
+    /// the consumer's progress (`front`: end of the last match, `len`: haystack length,
+    /// `consumed`: number of results consumed so far). Defaults to `true`.
+    #[cfg(all(kani, ch10_proofs))]
+    #[doc(hidden)]
+    #[unstable(feature = "kani", issue = "none")]
+    fn kani_valid_state(
+        &self,
+        haystack_ptr: *const u8,
+        front: usize,
+        len: usize,
+        consumed: usize,
+    ) -> bool {
+        let _ = (haystack_ptr, front, len, consumed);
+        true
+    }
+
     /// Performs the next search step starting from the front.
     ///
     /// - Returns [`Match(a, b)`][SearchStep::Match] if `haystack[a..b]` matches

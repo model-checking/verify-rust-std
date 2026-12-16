@@ -43,6 +43,9 @@ pub use iter::SplitAsciiWhitespace;
 pub use iter::SplitInclusive;
 #[stable(feature = "rust1", since = "1.0.0")]
 pub use iter::{Bytes, CharIndices, Chars, Lines, SplitWhitespace};
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+pub use iter::{kani_utf8_byte_ok, kani_utf8_lead_len};
 #[stable(feature = "str_escape", since = "1.34.0")]
 pub use iter::{EscapeDebug, EscapeDefault, EscapeUnicode};
 #[stable(feature = "str_match_indices", since = "1.5.0")]
