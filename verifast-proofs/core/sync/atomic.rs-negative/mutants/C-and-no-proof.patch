@@ -1,0 +1,24 @@
+Mutant: C-and-no-proof
+Breaks: a caller calls AND on the byte of an AtomicBool without proving that the bit is kept.
+Function: sync::atomic::neg_and_no_proof
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -5334,3 +5334,16 @@
+ pub fn spin_loop_hint() {
+     spin_loop()
+ }
++
++/*@
++fix neg_is_bit(v: u8) -> bool { v == 0 || v == 1 }
++@*/
++
++
++unsafe fn neg_and_no_proof(b: *mut u8, val: bool)
++//@ req [?f]std::intrinsics::atomic_points_to::<u8>(b, 1, neg_is_bit);
++//@ ens [f]std::intrinsics::atomic_points_to::<u8>(b, 1, neg_is_bit);
++//@ on_unwind_ens false;
++{
++    unsafe { atomic_and(b, val as u8, SeqCst) };
++}

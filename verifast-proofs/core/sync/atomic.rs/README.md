@@ -15,7 +15,7 @@ bash build-verifast.sh ~/vf-ch7 && PATH=~/vf-ch7/bin:$PATH VFTARGET=aarch64-unkn
 
 `VFTARGET` makes sure that the 128-bit `from_ptr` methods are compiled. `.github/workflows/verifast-challenge-7.yml`
 runs the same two scripts. On a Mac, `gcc` must be Apple's: the build fails if a GNU `gcc` comes first on the PATH.
-Expected: 0 errors, 686 statements verified (722 with the client, see "Panics"), no refinement errors. `verify.sh` checks
+Expected: 0 errors, 686 statements verified (792 with the clients, see "Panics" and Part 2), no refinement errors. `verify.sh` checks
 everything twice, with debug assertions on and off, and gets the same numbers.
 
 ## What is proved
@@ -37,6 +37,12 @@ everything twice, with debug assertions on and off, and gets the same numbers.
   `atomic_xor`, `atomic_max`, `atomic_min`, `atomic_umax`, `atomic_umin`. All of them need an
   atomic slot that was made from the full permission for the memory. That includes `atomic_load`: std asks for memory that is valid for writes there
   too, because an atomic load from read-only memory can be undefined behaviour.
+  `atomic_and`, `atomic_or` and `atomic_xor` also accept a slot with any invariant on the values, if the caller proves that the
+  operation keeps it; they then also say that the old value they return satisfies it. That covers `AtomicBool::fetch_and`,
+  `fetch_or` and `fetch_xor`, which call them on the bool's byte, which has to stay 0 or 1. For a slot whose invariant is
+  `atomic_inv_true` (integers, raw pointers) nothing more is asked than before. `client/and_or_xor.rs` calls the three as
+  `AtomicBool` does, and takes an ordinary `bool` through atomic use and back. Callers that put 2 into the byte, use the
+  proof for one operation for another, prove nothing, or use `atomic_add` on the byte are refused (the negative tests `C-*`).
 - **Part 3:** the contracts of the intrinsics they call (A1-A5 below).
 - 29 functions of `atomic.rs`: 14 `from_ptr` methods and 15 helpers. VeriFast also checks 70 lemmas (proof steps,
   most of them generated; counted on an earlier VeriFast version). 686 statements, 0 errors. Refinement checker
@@ -84,7 +90,8 @@ aborts do not count as panics here.
   `atomic_store` never panics, or only for `AcqRel`; a clause that loses the thread token, one that loses the slot, and one
   that gives the slot back twice; a store that writes before it panics; a load that returns for `Release`; a swap that panics
   for `SeqCst`; the claim that `success` makes `atomic_compare_exchange` panic; and a `Release` store of a value that may break the
-  invariant.
+  invariant. The negative tests in `../atomic.rs-negative` are run by CI; for `atomic_and`, `atomic_or` and `atomic_xor` they
+  include `false` after a call on a bool's byte (`V-*`).
 
 ## Trust list
 
@@ -97,7 +104,10 @@ aborts do not count as panics here.
   - A4 `atomic_xadd/xsub/and/nand/or/xor/max/min/umax/umin`: need the full fraction on a slot whose
     invariant is `atomic_inv_true` (every value valid: integers, raw pointers); any ordering. In this VeriFast,
     `atomic_and`, `atomic_or` and `atomic_xor` also accept a slot with another invariant if a fact
-    `is_atomic_op_keeps` shows that the operation keeps it; this proof does not use that.
+    `is_atomic_op_keeps` shows that the operation keeps it. The helpers `atomic_and`, `atomic_or` and `atomic_xor` pass this
+    on to their callers. The three rules `atomic_and_value_bit`, `atomic_or_value_bit` and `atomic_xor_value_bit` say what the
+    operations give for 0 and 1; only the client uses them. These texts are in the patch unchanged from VeriFast commit
+    `4d12cf95` of https://github.com/tonygair/verifast.
   - A5 `atomic_cxchg/cxchgweak`: need the full fraction and `inv(new)`; return the old value with
     `inv(old)`; the failure ordering is not Release or AcqRel.
   Each precondition is at least std's documented one; postconditions claim nothing beyond the model.

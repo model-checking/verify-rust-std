@@ -1,0 +1,32 @@
+Mutant: V-and-bit-false
+Breaks: false is claimed after atomic_and on the byte of an AtomicBool: the widened contract must not make it provable.
+Function: sync::atomic::neg_and_bit_false
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -5333,4 +5333,24 @@
+ #[deprecated(since = "1.51.0", note = "use hint::spin_loop instead")]
+ pub fn spin_loop_hint() {
+     spin_loop()
++}
++
++/*@
++fix neg_is_bit(v: u8) -> bool { v == 0 || v == 1 }
++@*/
++
++
++unsafe fn neg_and_bit_false(b: *mut u8, val: bool)
++//@ req [?f]std::intrinsics::atomic_points_to::<u8>(b, 1, neg_is_bit);
++//@ ens [f]std::intrinsics::atomic_points_to::<u8>(b, 1, neg_is_bit);
++//@ on_unwind_ens false;
++{
++    /*@
++    produce_lem_ptr_chunk std::intrinsics::atomic_op_keeps<u8, u8>(std::intrinsics::atomic_and_value, neg_is_bit, if val { 1 } else { 0 })(old) {
++        std::intrinsics::atomic_and_value_bit(old, if val { 1 } else { 0 });
++    };
++    @*/
++    //@ leak std::intrinsics::is_atomic_op_keeps::<u8, u8>(_, _, _, _);
++    let r = unsafe { atomic_and(b, val as u8, SeqCst) };
++    //@ assert false;
+ }

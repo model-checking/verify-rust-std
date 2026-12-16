@@ -36,5 +36,18 @@ the paths after a panic. The other functions say `on_unwind_ens false`, which `1
 - `M-store-acquire-no-panic`: atomic_store returns for Acquire, where its contract says that it panics. Refused by VeriFast.
 - `M-sub-adds`: atomic_sub adds: safe, but not the original. Refused by the refinement checker.
 
-Each patch was made from `../atomic.rs/verified/` by changing one line and running `diff -u`; its header says what it breaks.
+**`K-*` (4): `atomic_and`, `atomic_or` or `atomic_xor` asks for less than the intrinsic needs.** These three accept a slot with
+any invariant if the caller proves that the operation keeps it (for an `AtomicBool`: the byte stays 0 or 1).
+- `K-and-no-keeps`, `K-or-no-keeps`, `K-xor-no-keeps`: the helper no longer asks for that proof. Refused by VeriFast.
+- `K-xor-asks-and-rule`: `atomic_xor` asks for the proof about AND. Refused by VeriFast.
+
+**`C-*` (4): a wrong caller**, added to the end of the file, refused while VeriFast verifies it.
+- `C-or-two`: ORs 2 into a bool's byte. `C-xor-with-and-rule`: proves that AND keeps the bit, then calls XOR.
+  `C-and-no-proof`: calls AND on a bool's byte with no proof. `C-add-on-bit`: uses `atomic_add`, which was not widened, on a bool's byte.
+
+**`V-*` (3): `false` after a call** of `atomic_and`, `atomic_or` or `atomic_xor` on a bool's byte, with the proof that the bit is
+kept. A proof that still passed would show that the wider contracts can prove anything.
+
+Each patch was made from `../atomic.rs/verified/` by changing one line (or adding a caller) and running `diff -u`; its header says
+what it breaks.
 The whole run takes a few seconds.

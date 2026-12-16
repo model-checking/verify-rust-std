@@ -14,9 +14,10 @@ OUT=$(mktemp)
 WORK=$(mktemp -d)
 trap 'rm -rf "$OUT" "$WORK"' EXIT
 
-# client/after_panic.rs uses private functions, so it is added to the end of a copy of verified/sync/atomic.rs.
+# client/after_panic.rs and client/and_or_xor.rs use private functions, so they are added to the end of a copy of
+# verified/sync/atomic.rs.
 cp -R verified "$WORK/with-client"
-cat client/after_panic.rs >> "$WORK/with-client/sync/atomic.rs"
+cat client/after_panic.rs client/and_or_xor.rs >> "$WORK/with-client/sync/atomic.rs"
 
 # The program text of a crate, with its macros expanded and without its comments, so without the annotations.
 text() { rustup run nightly-2026-09-25 rustc $RUSTC_ARGS --crate-type lib -Zunpretty=expanded "$1/lib.rs"; }
@@ -33,7 +34,7 @@ for DEBUG_ASSERTIONS in on off; do
 
   # The same with the client. Four of its functions never return, so their ends are dead code (-allow_dead_code).
   verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_assume -allow_dead_code "$WORK/with-client/lib.rs" > "$OUT" 2>&1 || { cat "$OUT"; false; }
-  grep '^0 errors found (722 statements verified)' "$OUT" || { cat "$OUT"; false; }
+  grep '^0 errors found (792 statements verified)' "$OUT" || { cat "$OUT"; false; }
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$OUT" 2>&1 || { cat "$OUT"; false; }
   grep 'No refinement errors found' "$OUT"
@@ -65,5 +66,5 @@ diff original/sync/atomic_load_volatile.md $LIB/atomic_load_volatile.md
 diff original/sync/atomic_store_volatile.md $LIB/atomic_store_volatile.md
 
 # The only assume statements are the bodies of the 4 trusted lemmas T7a-T7d (README.md).
-[ "$(cat verified/sync/atomic.rs client/after_panic.rs | grep -c 'assume')" = 4 ]
+[ "$(cat verified/sync/atomic.rs client/after_panic.rs client/and_or_xor.rs | grep -c 'assume')" = 4 ]
 [ "$(grep -c '{ assume(false); } // TRUST T7[abcd]$' verified/sync/atomic.rs)" = 4 ]

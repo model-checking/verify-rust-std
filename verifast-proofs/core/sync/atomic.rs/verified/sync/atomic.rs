@@ -4867,8 +4867,11 @@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_and<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
-//@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
-//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+/*@
+req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*&
+    if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_and_value, inv_, val) };
+@*/
+//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
 //@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_and`
@@ -4909,8 +4912,11 @@ const unsafe fn atomic_nand<T: Copy, U: Copy>(dst: *mut T, val: U, order: Orderi
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
-//@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
-//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+/*@
+req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*&
+    if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_or_value, inv_, val) };
+@*/
+//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
 //@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_or`
@@ -4930,8 +4936,11 @@ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering
 #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
-//@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
-//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+/*@
+req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*&
+    if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_xor_value, inv_, val) };
+@*/
+//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
 //@ on_unwind_ens false;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_xor`
