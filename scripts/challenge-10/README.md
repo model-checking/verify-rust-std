@@ -15,7 +15,8 @@ unbounded Kani proof of all 15 Challenge 10 `String` functions.
   `library/target/ch10_tools/<hash>/` and prints the installation path.
 - `verify.sh`: builds the tools (if necessary) and verifies all Challenge 10
   harnesses with `--object-bits 10` (54-bit offsets, which cover the
-`MAX_ALLOC = 2^51 - 1` harness bound without the memory blow-up of 12 object bits).
+  `MAX_ALLOC = 2^51 - 1` harness bound without the memory blow-up of 12 object
+  bits).
 
 The proof annotations and harnesses in `library/` are gated by
 `#[cfg(all(kani, ch10_proofs))]`; `verify.sh` enables them with

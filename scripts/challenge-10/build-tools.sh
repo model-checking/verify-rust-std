@@ -24,7 +24,7 @@ cbmc_commit=0e8fb3b7efde9b85416cbfecbef186f79d8d15ac
 kani_repo="${CH10_KANI_REPO:-https://github.com/model-checking/kani.git}"
 jobs="${CH10_BUILD_JOBS:-$(nproc)}"
 
-if [[ "$(uname -s)" != "Linux" ]]; then
+if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   echo "Challenge 10 toolchain builds on x86-64 Linux only" >&2
   exit 1
 fi
