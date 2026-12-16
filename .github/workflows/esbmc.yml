@@ -35,3 +35,7 @@ jobs:
       # Step 3: Run ESBMC on the GOTO binaries Kani generated
       - name: Run ESBMC
         run: ./scripts/run-esbmc.sh kani/contracts checked_unchecked.*.out
+
+      # Step 4: Run ESBMC on the integer logarithm harnesses (Challenge 30)
+      - name: Run ESBMC on integer logarithms
+        run: ./scripts/run-esbmc.sh kani/contracts 'verify_ilog.*\.out'

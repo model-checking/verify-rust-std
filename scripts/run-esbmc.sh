@@ -37,6 +37,16 @@ if [ ! -x "$esbmc" ]; then
     chmod +x $esbmc
 fi
 
+# Kani records #[kani::should_panic] in its harness metadata, not in the goto binary.
+should_panic=$(python3 - "$contract_folder" <<'PY'
+import glob, json, sys
+for path in glob.glob(sys.argv[1] + "/*.kani-metadata.json"):
+    for harness in json.load(open(path)).get("proof_harnesses", []):
+        if harness["attributes"].get("should_panic"):
+            print(harness["mangled_name"])
+PY
+)
+
 checked=0
 ls $contract_folder | grep "$supported_regex" | grep -v .symtab.out > _contracts.txt
 
@@ -49,9 +59,14 @@ while IFS= read -r line; do
         continue
     fi
     echo "Processing: $contract"
+    panic_args=()
+    if grep -qxF "$contract" <<< "$should_panic"; then
+        panic_args=(--should-panic)
+    fi
     # A failed reachability_check or cover means "reachable" or "satisfiable", not a bug.
     $esbmc --binary $contract_folder/$line --function $contract \
-        --ignore-property-class reachability_check --ignore-property-class cover < /dev/null
+        --ignore-property-class reachability_check --ignore-property-class cover \
+        "${panic_args[@]}" < /dev/null
     checked=$((checked + 1))
 done < "_contracts.txt"
 
