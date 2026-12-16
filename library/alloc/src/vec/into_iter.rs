@@ -66,6 +66,24 @@ pub struct IntoIter<
     pub(super) end: *const T,
 }
 
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+impl core::kani::Arbitrary for IntoIter<u8, Global> {
+    fn any() -> Self {
+        let bp: usize = core::kani::any_where(|p: &usize| *p != 0);
+        let p: usize = core::kani::any_where(|p: &usize| *p != 0);
+        let e: usize = core::kani::any();
+        IntoIter {
+            buf: unsafe { NonNull::new_unchecked(bp as *mut u8) },
+            phantom: PhantomData,
+            cap: core::kani::any(),
+            alloc: ManuallyDrop::new(Global),
+            ptr: unsafe { NonNull::new_unchecked(p as *mut u8) },
+            end: e as *const u8,
+        }
+    }
+}
+
 // Manually mirroring what `Vec` has,
 // because otherwise we get `T: RefUnwindSafe` from `NonNull`.
 #[stable(feature = "catch_unwind", since = "1.9.0")]
