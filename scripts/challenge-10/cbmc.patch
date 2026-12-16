@@ -1,0 +1,4614 @@
+diff --git a/src/ansi-c/library/cprover_contracts.c b/src/ansi-c/library/cprover_contracts.c
+index 98d05cfbee..9b22df544c 100644
+--- a/src/ansi-c/library/cprover_contracts.c
++++ b/src/ansi-c/library/cprover_contracts.c
+@@ -20,6 +20,13 @@ int __builtin_clzl(unsigned long);
+ __CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
+ __CPROVER_size_t __VERIFIER_nondet_size(void);
+ 
++/// \brief Number of live dynamic objects recorded in the `allocated` set of
++/// some write set (by add_allocated, or by is_fresh in an assumed ensures
++/// clause). Loop contracts whose invariants use `__CPROVER_is_fresh` check at
++/// the step latch that every object allocated during an iteration is either
++/// freed or claimed by `__CPROVER_is_fresh`.
++__CPROVER_size_t __CPROVER_contracts_nof_live_allocated = 0;
++
+ /// \brief A conditionally writable range of bytes.
+ typedef struct
+ {
+@@ -67,6 +74,11 @@ typedef struct
+ /// \brief Type of pointers to \ref __CPROVER_contracts_obj_set_t.
+ typedef __CPROVER_contracts_obj_set_t *__CPROVER_contracts_obj_set_ptr_t;
+ 
++/// \brief Maximum number of objects that a loop whose invariant uses
++/// is_fresh records as owned, see
++/// \ref __CPROVER_contracts_ptr_pred_ctx_t::owned.
++#define __CPROVER_CONTRACTS_MAX_OWNED 16
++
+ /// \brief Stores context information supporting the evaluation of pointer
+ /// predicates in both assume and assert contexts for all predicates:
+ /// pointer equals, pointer_in_range_dfcc, pointer_is_fresh, obeys_contract.
+@@ -74,6 +86,15 @@ typedef struct
+ {
+   __CPROVER_contracts_car_t fresh_car;
+   void **ptr_pred;
++  /// \brief Number of distinct objects claimed by `__CPROVER_is_fresh` during
++  /// the current invariant evaluation.
++  __CPROVER_size_t nof_fresh;
++  /// \brief Number of elements of \ref owned in use
++  __CPROVER_size_t nof_owned;
++  /// \brief Objects owned by a loop whose invariant uses is_fresh. A small
++  /// list rather than a set indexed by object id, which is costly to read
++  /// with many object bits.
++  void *owned[__CPROVER_CONTRACTS_MAX_OWNED];
+ } __CPROVER_contracts_ptr_pred_ctx_t;
+ 
+ /// \brief Type of pointers to \ref __CPROVER_contracts_ptr_pred_ctx_t.
+@@ -102,6 +123,19 @@ typedef struct
+   __CPROVER_contracts_obj_set_ptr_t linked_allocated;
+   /// \brief Object set recording the deallocations (used by was_freed)
+   __CPROVER_contracts_obj_set_ptr_t linked_deallocated;
++  /// \brief Write set of a loop that owns the objects described by is_fresh
++  /// (used at loop entry and step assume), or null
++  void *linked_transfer_owner;
++  /// \brief Write set of a loop that must own the objects described by
++  /// is_fresh in an assertion ctx (used at the end of the step), or null
++  void *linked_check_owner;
++  /// \brief Enclosing function/outer-loop write set (or null) so fresh objects
++  /// assumed by a loop step remain allocated/freeable after the loop exits
++  void *linked_outer_write_set;
++  /// \brief True iff the objects that this write set owns are recorded in
++  /// the linked ptr_pred_ctx (the write set of a loop whose invariant uses
++  /// is_fresh)
++  unsigned char track_owned;
+   /// \brief True iff the write set checks requires clauses in an assumption ctx
+   unsigned char assume_requires_ctx;
+   /// \brief True iff the write set checks requires clauses in an assertion ctx
+@@ -119,6 +153,22 @@ typedef struct
+ /// \brief Type of pointers to \ref __CPROVER_contracts_write_set_t.
+ typedef __CPROVER_contracts_write_set_t *__CPROVER_contracts_write_set_ptr_t;
+ 
++/// \brief Write set that carries the context of the evaluation of a loop
++/// invariant, or null. The loop contract instrumentation sets it while it
++/// evaluates an invariant that uses is_fresh, and passes a null write set to
++/// the functions that the invariant calls, so that they are not instrumented
++/// with write set checks; is_fresh in these functions uses this write set.
++__CPROVER_contracts_write_set_ptr_t
++  __CPROVER_contracts_loop_invariant_write_set = 0;
++
++/// \brief Context that carries the objects owned by the loop whose invariant
++/// is being evaluated, or null. Like the write set above, the loop contract
++/// instrumentation sets it around each evaluation. The check reads it from
++/// this global rather than from the write set: reading a write set member in
++/// the invariant makes the formula explode in the propositional reduction.
++__CPROVER_contracts_ptr_pred_ctx_ptr_t
++  __CPROVER_contracts_loop_invariant_owned = 0;
++
+ /// \brief Creates a __CPROVER_car_t struct from \p ptr and  \p size
+ /// \param[in] ptr Start address of the range
+ /// \param[in] size Size in bytes
+@@ -416,6 +466,19 @@ __CPROVER_HIDE:;
+   set->fresh_car = (__CPROVER_contracts_car_t){
+     .is_writable = 0, .size = 0, .lb = (void *)0, .ub = (void *)0};
+   set->ptr_pred = (void **)0;
++  set->nof_fresh = 0;
++}
++
++/// \brief Initializes the ownership bookkeeping of a loop whose invariant
++/// uses is_fresh. Unlike ptr_pred_ctx_init, this is called only when the
++/// loop is entered or at the start of the step case, so that owned objects
++/// survive re-initialization of the pointer predicate context before each
++/// invariant evaluation.
++void __CPROVER_contracts_ptr_pred_ctx_init_owned(
++  __CPROVER_contracts_ptr_pred_ctx_ptr_t set)
++{
++__CPROVER_HIDE:;
++  set->nof_owned = 0;
+ }
+ 
+ /// \brief Resets the nondet tracker for pointer predicates in \p set.
+@@ -472,6 +535,10 @@ __CPROVER_HIDE:;
+   set->linked_ptr_pred_ctx = 0;
+   set->linked_allocated = 0;
+   set->linked_deallocated = 0;
++  set->linked_transfer_owner = 0;
++  set->linked_check_owner = 0;
++  set->linked_outer_write_set = 0;
++  set->track_owned = 0;
+   set->assume_requires_ctx = assume_requires_ctx;
+   set->assert_requires_ctx = assert_requires_ctx;
+   set->assume_ensures_ctx = assume_ensures_ctx;
+@@ -547,8 +614,8 @@ __CPROVER_HIDE:;
+   __CPROVER_contracts_car_set_insert(
+     &(set->contract_assigns),
+     idx,
+-    ((unsigned char *)ptr) - __CPROVER_POINTER_OFFSET(ptr),
+-    __CPROVER_OBJECT_SIZE(ptr));
++    ptr ? ((unsigned char *)ptr) - __CPROVER_POINTER_OFFSET(ptr) : (void *)0,
++    ptr ? __CPROVER_OBJECT_SIZE(ptr) : 0);
+ }
+ 
+ /// \brief Inserts a snapshot of the range of bytes starting at \p ptr and
+@@ -591,6 +658,119 @@ __CPROVER_HIDE:;
+   __CPROVER_contracts_car_set_insert(&(set->contract_assigns), idx, ptr, size);
+ }
+ 
++/// \brief Initialises a lightweight \ref __CPROVER_contracts_write_set_t used
++/// exclusively to carry evaluation context flags and links for
++/// `__CPROVER_is_fresh` inside a loop invariant. Does not allocate the
++/// object-id-indexed sets that are never read during invariant evaluation.
++void __CPROVER_contracts_write_set_create_loop_invariant(
++  __CPROVER_contracts_write_set_ptr_t set,
++  __CPROVER_contracts_ptr_pred_ctx_ptr_t ptr_pred_ctx,
++  __CPROVER_contracts_write_set_ptr_t loop_write_set,
++  __CPROVER_contracts_write_set_ptr_t outer_write_set)
++{
++__CPROVER_HIDE:;
++  set->contract_assigns.max_elems = 0;
++  set->contract_assigns.elems = 0;
++  set->contract_frees.max_elems = 0;
++  set->contract_frees.watermark = 0;
++  set->contract_frees.nof_elems = 0;
++  set->contract_frees.is_empty = 1;
++  set->contract_frees.indexed_by_object_id = 0;
++  set->contract_frees.elems = 0;
++  set->contract_frees_append.max_elems = 0;
++  set->contract_frees_append.watermark = 0;
++  set->contract_frees_append.nof_elems = 0;
++  set->contract_frees_append.is_empty = 1;
++  set->contract_frees_append.indexed_by_object_id = 0;
++  set->contract_frees_append.elems = 0;
++  set->allocated.max_elems = 0;
++  set->allocated.watermark = 0;
++  set->allocated.nof_elems = 0;
++  set->allocated.is_empty = 1;
++  set->allocated.indexed_by_object_id = 0;
++  set->allocated.elems = 0;
++  set->deallocated.max_elems = 0;
++  set->deallocated.watermark = 0;
++  set->deallocated.nof_elems = 0;
++  set->deallocated.is_empty = 1;
++  set->deallocated.indexed_by_object_id = 0;
++  set->deallocated.elems = 0;
++  set->linked_ptr_pred_ctx = ptr_pred_ctx;
++  set->linked_allocated = &(loop_write_set->allocated);
++  set->linked_deallocated = 0;
++  set->linked_transfer_owner = 0;
++  set->linked_check_owner = 0;
++  set->linked_outer_write_set = outer_write_set;
++  set->track_owned = 0;
++  set->assume_requires_ctx = 0;
++  set->assert_requires_ctx = 0;
++  set->assume_ensures_ctx = 0;
++  set->assert_ensures_ctx = 0;
++  set->allow_allocate = 1;
++  set->allow_deallocate = 1;
++  loop_write_set->linked_ptr_pred_ctx = ptr_pred_ctx;
++  loop_write_set->track_owned = 1;
++}
++
++/// \brief Configures \p set for one of the three loop-invariant evaluation
++/// phases:
++/// - mode 0: entry assert (transfer ownership of fresh objects to \p owner)
++/// - mode 1: step assume (allocate fresh objects owned by \p owner)
++/// - mode 2: step-end assert (require fresh objects to be owned by \p owner)
++void __CPROVER_contracts_write_set_set_loop_invariant_ctx(
++  __CPROVER_contracts_write_set_ptr_t set,
++  __CPROVER_contracts_write_set_ptr_t owner,
++  unsigned char mode)
++{
++__CPROVER_HIDE:;
++  set->assume_ensures_ctx = (mode == 1);
++  set->assert_ensures_ctx = (mode == 0) | (mode == 2);
++  set->linked_transfer_owner = (mode == 0 || mode == 1) ? owner : 0;
++  set->linked_check_owner = (mode == 2) ? owner : 0;
++}
++
++/// \brief Records \p ptr among the objects owned by the loop whose
++/// write set links the pointer predicate context that records them.
++void __CPROVER_contracts_write_set_record_owned(
++  __CPROVER_contracts_write_set_ptr_t set,
++  void *ptr)
++{
++__CPROVER_HIDE:;
++  __CPROVER_contracts_ptr_pred_ctx_ptr_t ctx = set->linked_ptr_pred_ctx;
++  __CPROVER_assert(
++    ctx != 0,
++    "a loop whose invariant uses __CPROVER_is_fresh has a pointer predicate "
++    "context");
++  __CPROVER_assert(
++    ctx->nof_owned < __CPROVER_CONTRACTS_MAX_OWNED,
++    "a loop whose invariant uses __CPROVER_is_fresh owns at most "
++    "__CPROVER_CONTRACTS_MAX_OWNED objects");
++  ctx->owned[ctx->nof_owned] = ptr;
++  ctx->nof_owned += 1;
++}
++
++/// \brief True iff \p ptr is one of the objects owned by the loop whose
++/// invariant is being evaluated. \p set is unused: the loop's ownership
++/// context is read from a global variable because reading a write set member
++/// in the invariant makes the formula explode in the propositional reduction.
++__CPROVER_bool __CPROVER_contracts_write_set_is_owned(
++  __CPROVER_contracts_write_set_ptr_t set,
++  void *ptr)
++{
++__CPROVER_HIDE:;
++  (void)set;
++  __CPROVER_contracts_ptr_pred_ctx_ptr_t ctx =
++    __CPROVER_contracts_loop_invariant_owned;
++  __CPROVER_assert(
++    ctx != 0,
++    "a loop whose invariant uses __CPROVER_is_fresh has a pointer predicate "
++    "context");
++  __CPROVER_bool owned = 0;
++  for(__CPROVER_size_t i = 0; i < __CPROVER_CONTRACTS_MAX_OWNED; ++i)
++    owned |= (i < ctx->nof_owned) & (ctx->owned[i] == ptr);
++  return owned;
++}
++
+ /// \brief Adds the freeable pointer \p ptr to \p set->contract_frees.
+ /// \param[inout] set The set to update
+ /// \param[in] ptr The pointer to add
+@@ -636,11 +816,15 @@ void __CPROVER_contracts_write_set_add_allocated(
+ {
+ __CPROVER_HIDE:;
+   __CPROVER_assert(set->allow_allocate, "dynamic allocation is allowed");
++  __CPROVER_size_t object_id = __CPROVER_POINTER_OBJECT(ptr);
++  __CPROVER_contracts_nof_live_allocated +=
++    (set->allocated.elems[object_id] == 0);
++  if(set->track_owned)
++    __CPROVER_contracts_write_set_record_owned(set, ptr);
+ #if __CPROVER_DFCC_DEBUG_LIB
+   // call inlined below
+   __CPROVER_contracts_obj_set_add(&(set->allocated), ptr);
+ #else
+-  __CPROVER_size_t object_id = __CPROVER_POINTER_OBJECT(ptr);
+   set->allocated.nof_elems = (set->allocated.elems[object_id] != 0)
+                                ? set->allocated.nof_elems
+                                : set->allocated.nof_elems + 1;
+@@ -707,6 +891,11 @@ void __CPROVER_contracts_write_set_record_deallocated(
+   void *ptr)
+ {
+ __CPROVER_HIDE:;
++  __CPROVER_size_t object_id = __CPROVER_POINTER_OBJECT(ptr);
++  // only dynamic objects are counted (tracked locals are not)
++  __CPROVER_contracts_nof_live_allocated -=
++    (set->allocated.elems[object_id] != 0) &
++    (__CPROVER_DYNAMIC_OBJECT(ptr) != 0);
+ #if __CPROVER_DFCC_DEBUG_LIB
+   // we record the deallocation to be able to evaluate was_freed post conditions
+   __CPROVER_contracts_obj_set_add(&(set->deallocated), ptr);
+@@ -715,8 +904,6 @@ __CPROVER_HIDE:;
+   __CPROVER_contracts_car_set_remove(&(set->contract_assigns), ptr);
+   // Manually inlined below
+ #else
+-  __CPROVER_size_t object_id = __CPROVER_POINTER_OBJECT(ptr);
+-
+   // __CPROVER_contracts_obj_set_add
+   set->deallocated.nof_elems = set->deallocated.elems[object_id]
+                                  ? set->deallocated.nof_elems
+@@ -1046,7 +1233,7 @@ __CPROVER_HIDE:;
+ /// \remark Uses of this function will be remapped to the instrumented version
+ /// of the `free` found in the goto model.
+ __CPROVER_bool
+-__CPROVER_contracts_free(void *, __CPROVER_contracts_write_set_ptr_t);
++__CPROVER_contracts_free(__CPROVER_contracts_write_set_ptr_t, void *);
+ 
+ /// \brief Non-deterministically call \ref __CPROVER_contracts_free on all
+ /// elements of \p set->contract_frees, and records the freed pointers in
+@@ -1078,7 +1265,7 @@ __CPROVER_HIDE:;
+     // the same pointer twice
+     if((ptr != 0) & preconditions & __VERIFIER_nondet___CPROVER_bool())
+     {
+-      __CPROVER_contracts_free(ptr, 0);
++      __CPROVER_contracts_free(0, ptr);
+       __CPROVER_contracts_write_set_record_deallocated(set, ptr);
+       // also record effects in the caller write set
+       if(target != 0)
+@@ -1089,6 +1276,41 @@ __CPROVER_HIDE:;
+   }
+ }
+ 
++/// \brief Models what a loop may have done with the objects it owns since it
++/// was entered: nondeterministically frees each object of
++/// \p set->contract_frees_append that is still live, and havocs the others.
++///
++/// \param[in] set Write set of the loop
++void __CPROVER_contracts_write_set_deallocate_or_havoc_freeable(
++  __CPROVER_contracts_write_set_ptr_t set)
++{
++__CPROVER_HIDE:;
++  void **current = set->contract_frees_append.elems;
++  __CPROVER_size_t idx = set->contract_frees_append.max_elems;
++SET_DEALLOCATE_OR_HAVOC_FREEABLE_LOOP:
++  while(idx != 0)
++  {
++    void *ptr = *current;
++    __CPROVER_bool live = (ptr != 0) & ((int)__CPROVER_r_ok(ptr, 0) &
++                                        (int)__CPROVER_DYNAMIC_OBJECT(ptr) &
++                                        (__CPROVER_POINTER_OFFSET(ptr) == 0));
++    if(live)
++    {
++      if(__VERIFIER_nondet___CPROVER_bool())
++      {
++        __CPROVER_contracts_free(0, ptr);
++        __CPROVER_contracts_write_set_record_deallocated(set, ptr);
++      }
++      else
++      {
++        __CPROVER_havoc_object(ptr);
++      }
++    }
++    --idx;
++    ++current;
++  }
++}
++
+ /// \brief Links \p is_fresh_set to
+ /// \p write_set->linked_ptr_pred_ctx to share evaluation context between
+ /// requires and ensures clauses for separation checks.
+@@ -1294,6 +1516,12 @@ __CPROVER_bool __CPROVER_contracts_is_fresh(
+   __CPROVER_contracts_write_set_ptr_t write_set)
+ {
+ __CPROVER_HIDE:;
++  if(write_set == 0)
++    write_set = __CPROVER_contracts_loop_invariant_write_set;
++  __CPROVER_assert(
++    write_set != 0,
++    "__CPROVER_is_fresh is only called in contract clauses or loop "
++    "invariants");
+   if(write_set->assume_requires_ctx)
+   {
+ #ifdef __CPROVER_DFCC_DEBUG_LIB
+@@ -1425,6 +1653,22 @@ __CPROVER_HIDE:;
+     write_set->linked_allocated->elems[object_id] = ptr;
+     write_set->linked_allocated->is_empty = 0;
+ #endif
++    __CPROVER_contracts_nof_live_allocated += 1;
++    write_set->linked_ptr_pred_ctx->nof_fresh += 1;
++    // at the start of the step of a loop, the loop owns the fresh object
++    if(write_set->linked_transfer_owner != 0)
++    {
++      __CPROVER_contracts_write_set_record_owned(
++        (__CPROVER_contracts_write_set_ptr_t)write_set->linked_transfer_owner,
++        ptr);
++      if(write_set->linked_outer_write_set != 0)
++      {
++        __CPROVER_contracts_write_set_add_allocated(
++          (__CPROVER_contracts_write_set_ptr_t)
++            write_set->linked_outer_write_set,
++          ptr);
++      }
++    }
+     return 1;
+   }
+   else if(write_set->assert_requires_ctx | write_set->assert_ensures_ctx)
+@@ -1445,6 +1689,22 @@ __CPROVER_HIDE:;
+       (!__CPROVER_same_object(car.lb, fresh_car.lb) ||
+        (car.ub <= fresh_car.lb) || (fresh_car.ub <= car.lb)))
+     {
++      // For loop invariants, is_fresh describes whole dynamic objects that
++      // the loop may reallocate and free.
++      if(
++        (write_set->linked_transfer_owner != 0 ||
++         write_set->linked_check_owner != 0) &&
++        (!__CPROVER_DYNAMIC_OBJECT(ptr) || __CPROVER_POINTER_OFFSET(ptr) != 0))
++      {
++        return 0;
++      }
++      // at the end of the step of a loop, the object must be owned by the loop
++      if(
++        write_set->linked_check_owner != 0 &&
++        !__CPROVER_contracts_write_set_is_owned(write_set, ptr))
++      {
++        return 0;
++      }
+       __CPROVER_assert(
+         write_set->linked_ptr_pred_ctx->ptr_pred != elem,
+         "__CPROVER_is_fresh does not conflict with other pointer predicate in "
+@@ -1457,6 +1717,27 @@ __CPROVER_HIDE:;
+         __VERIFIER_nondet___CPROVER_bool()
+           ? car
+           : write_set->linked_ptr_pred_ctx->fresh_car;
++      // when entering a loop, the loop becomes the owner of the object
++      if(write_set->linked_transfer_owner != 0)
++      {
++        if(write_set->linked_outer_write_set != 0)
++        {
++          __CPROVER_contracts_write_set_ptr_t outer =
++            (__CPROVER_contracts_write_set_ptr_t)
++              write_set->linked_outer_write_set;
++          if(!__CPROVER_contracts_write_set_check_deallocate(outer, ptr))
++            return 0;
++        }
++        __CPROVER_contracts_write_set_ptr_t owner =
++          (__CPROVER_contracts_write_set_ptr_t)write_set->linked_transfer_owner;
++        __CPROVER_assert(
++          owner->contract_frees_append.watermark <
++            owner->contract_frees_append.max_elems,
++          "a loop owns at most as many objects as its frees clause size");
++        __CPROVER_contracts_write_set_add_allocated(owner, ptr);
++        __CPROVER_contracts_write_set_add_freeable(owner, ptr);
++      }
++      write_set->linked_ptr_pred_ctx->nof_fresh += 1;
+       return 1;
+     }
+     return 0;
+diff --git a/src/goto-checker/multi_path_symex_checker.cpp b/src/goto-checker/multi_path_symex_checker.cpp
+index 40f60b6ed8..da179d557c 100644
+--- a/src/goto-checker/multi_path_symex_checker.cpp
++++ b/src/goto-checker/multi_path_symex_checker.cpp
+@@ -13,16 +13,1739 @@ Author: Daniel Kroening, Peter Schrammel
+ 
+ #include <util/ui_message.h>
+ 
++#include <cstdlib>
++
+ #include <goto-programs/remove_function_pointers.h>
+ #include <goto-programs/remove_vector.h>
+ 
+ #include <assembler/remove_asm.h>
++#include <goto-symex/slice.h>
+ #include <goto-symex/solver_hardness.h>
++#include <util/arith_tools.h>
++#include <util/bitvector_expr.h>
++#include <util/bitvector_types.h>
++#include <util/byte_operators.h>
++#include <util/c_types.h>
++#include <util/config.h>
++#include <util/expr_iterator.h>
++#include <util/format_expr.h>
++#include <util/irep.h>
++#include <util/mathematical_expr.h>
++#include <util/pointer_expr.h>
++#include <util/pointer_offset_size.h>
++#include <util/pointer_predicates.h>
++#include <util/simplify_expr.h>
++#include <solvers/flattening/boolbv_width.h>
++#include <sstream>
++#include <algorithm>
++#include <map>
++#include <optional>
++#include <unordered_set>
+ 
+ #include "bmc_util.h"
+ #include "counterexample_beautification.h"
+ #include "goto_symex_fault_localizer.h"
+ 
++namespace
++{
++bool expr_has_quantifier(const exprt &expr)
++{
++  for(auto it = expr.depth_cbegin(), end = expr.depth_cend(); it != end; ++it)
++  {
++    if(it->id() == ID_forall || it->id() == ID_exists)
++      return true;
++  }
++  return false;
++}
++
++bool expr_uses_quantified(
++  const exprt &expr,
++  const std::unordered_set<irep_idt> &qsyms)
++{
++  for(auto it = expr.depth_cbegin(), end = expr.depth_cend(); it != end; ++it)
++  {
++    if(it->id() == ID_forall || it->id() == ID_exists)
++      return true;
++    if(
++      it->id() == ID_symbol &&
++      qsyms.count(to_symbol_expr(*it).get_identifier()) > 0)
++    {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool expr_uses_symbols(
++  const exprt &expr,
++  const std::unordered_set<irep_idt> &syms)
++{
++  if(syms.empty())
++    return false;
++  for(auto it = expr.depth_cbegin(), end = expr.depth_cend(); it != end; ++it)
++  {
++    if(
++      it->id() == ID_symbol &&
++      syms.count(to_symbol_expr(*it).get_identifier()) > 0)
++    {
++      return true;
++    }
++  }
++  return false;
++}
++
++void mark_all_qsyms(
++  const exprt &expr,
++  const std::unordered_set<irep_idt> &qsyms,
++  std::unordered_set<irep_idt> &bad_qsyms)
++{
++  for(auto it = expr.depth_cbegin(), end = expr.depth_cend(); it != end; ++it)
++  {
++    if(it->id() == ID_symbol)
++    {
++      const auto &id = to_symbol_expr(*it).get_identifier();
++      if(qsyms.count(id) > 0)
++        bad_qsyms.insert(id);
++    }
++  }
++}
++
++bool is_bool_or_c_bool(const typet &t)
++{
++  return t.id() == ID_bool || t.id() == ID_c_bool;
++}
++
++/// Checks whether `expr` is monotone in all `qsyms` and direct quantifiers
++/// according to `positive` polarity. Any `qsym` used non-monotonically (or in
++/// negative polarity when `positive == true`) is added to `bad_qsyms`.
++/// Returns false if a direct quantifier (`ID_forall`/`ID_exists`) appears in a
++/// non-positive or non-monotone position.
++bool check_monotone_quantifiers(
++  const exprt &expr,
++  bool positive,
++  const std::unordered_set<irep_idt> &qsyms,
++  std::unordered_set<irep_idt> &bad_qsyms)
++{
++  if(!expr_uses_quantified(expr, qsyms))
++    return true;
++
++  if(expr.id() == ID_forall || expr.id() == ID_exists)
++    return positive;
++
++  if(expr.id() == ID_symbol)
++  {
++    const auto &id = to_symbol_expr(expr).get_identifier();
++    if(qsyms.count(id) > 0 && !positive)
++      bad_qsyms.insert(id);
++    return true;
++  }
++
++  if(expr.id() == ID_and || expr.id() == ID_or)
++  {
++    bool ok = true;
++    for(const auto &op : expr.operands())
++      ok &= check_monotone_quantifiers(op, positive, qsyms, bad_qsyms);
++    return ok;
++  }
++
++  if(expr.id() == ID_not)
++  {
++    return check_monotone_quantifiers(
++      to_not_expr(expr).op(), !positive, qsyms, bad_qsyms);
++  }
++
++  if(expr.id() == ID_implies)
++  {
++    const auto &imp = to_implies_expr(expr);
++    bool ok = check_monotone_quantifiers(imp.lhs(), !positive, qsyms, bad_qsyms);
++    ok &= check_monotone_quantifiers(imp.rhs(), positive, qsyms, bad_qsyms);
++    return ok;
++  }
++
++  if(expr.id() == ID_typecast)
++  {
++    const auto &tc = to_typecast_expr(expr);
++    if(is_bool_or_c_bool(tc.type()) && is_bool_or_c_bool(tc.op().type()))
++      return check_monotone_quantifiers(tc.op(), positive, qsyms, bad_qsyms);
++  }
++
++  if(expr.id() == ID_if)
++  {
++    const auto &ite = to_if_expr(expr);
++    if(!expr_uses_quantified(ite.cond(), qsyms))
++    {
++      bool ok =
++        check_monotone_quantifiers(ite.true_case(), positive, qsyms, bad_qsyms);
++      ok &=
++        check_monotone_quantifiers(ite.false_case(), positive, qsyms, bad_qsyms);
++      return ok;
++    }
++    if(
++      (ite.true_case().is_true() || ite.true_case().is_one()) &&
++      (ite.false_case().is_false() || ite.false_case().is_zero()))
++    {
++      return check_monotone_quantifiers(ite.cond(), positive, qsyms, bad_qsyms);
++    }
++    if(
++      (ite.true_case().is_false() || ite.true_case().is_zero()) &&
++      (ite.false_case().is_true() || ite.false_case().is_one()))
++    {
++      return check_monotone_quantifiers(
++        ite.cond(), !positive, qsyms, bad_qsyms);
++    }
++  }
++
++  if(expr.id() == ID_notequal || expr.id() == ID_equal)
++  {
++    const auto &bin = to_binary_expr(expr);
++    const exprt *var_op = nullptr;
++    const exprt *const_op = nullptr;
++    if(bin.lhs().is_constant() && !bin.rhs().is_constant())
++    {
++      const_op = &bin.lhs();
++      var_op = &bin.rhs();
++    }
++    else if(bin.rhs().is_constant() && !bin.lhs().is_constant())
++    {
++      const_op = &bin.rhs();
++      var_op = &bin.lhs();
++    }
++    if(var_op != nullptr && is_bool_or_c_bool(var_op->type()))
++    {
++      if(const_op->is_zero())
++      {
++        const bool eff_pos = (expr.id() == ID_notequal) ? positive : !positive;
++        return check_monotone_quantifiers(*var_op, eff_pos, qsyms, bad_qsyms);
++      }
++      if(const_op->is_one())
++      {
++        const bool eff_pos = (expr.id() == ID_equal) ? positive : !positive;
++        return check_monotone_quantifiers(*var_op, eff_pos, qsyms, bad_qsyms);
++      }
++    }
++  }
++
++  mark_all_qsyms(expr, qsyms, bad_qsyms);
++  return false;
++}
++
++void weaken_quantifiers_to_true(exprt &expr)
++{
++  if(expr.id() == ID_forall || expr.id() == ID_exists)
++  {
++    expr = true_exprt();
++    return;
++  }
++  for(auto &op : expr.operands())
++    weaken_quantifiers_to_true(op);
++}
++
++void reset_equation_conversion(
++  symex_target_equationt &equation,
++  const std::vector<bool> &orig_ignore)
++{
++  std::size_t idx = 0;
++  for(auto &step : equation.SSA_steps)
++  {
++    step.ignore = orig_ignore[idx++];
++    step.converted = false;
++    step.guard_handle = false_exprt();
++    step.cond_handle = false_exprt();
++    step.converted_function_arguments.clear();
++    step.converted_io_args.clear();
++  }
++}
++
++void clear_equation_conversion(symex_target_equationt &equation)
++{
++  for(auto &step : equation.SSA_steps)
++  {
++    step.converted = false;
++    step.guard_handle = false_exprt();
++    step.cond_handle = false_exprt();
++    step.converted_function_arguments.clear();
++    step.converted_io_args.clear();
++  }
++}
++
++/// Runs a single-property SMT2 check of `condition` as the assertion condition
++/// for property `pid`, restoring the assertion condition and equation
++/// conversion state before returning.
++decision_proceduret::resultt
++check_condition_with_smt2(
++  symex_target_equationt &equation,
++  propertiest properties,
++  const optionst &options,
++  const namespacet &ns,
++  const irep_idt &pid,
++  const exprt &condition,
++  ui_message_handlert &ui_message_handler)
++{
++  symex_target_equationt::SSA_stepst::iterator assert_step =
++    equation.SSA_steps.end();
++  for(auto it = equation.SSA_steps.begin(); it != equation.SSA_steps.end();
++      ++it)
++  {
++    if(
++      !it->ignore && it->is_assert() && it->property_id == pid)
++    {
++      assert_step = it;
++      break;
++    }
++  }
++  if(assert_step == equation.SSA_steps.end())
++    return decision_proceduret::resultt::D_ERROR;
++  exprt saved_cond = assert_step->cond_expr;
++  assert_step->cond_expr = condition;
++  clear_equation_conversion(equation);
++
++  optionst opts = options;
++  opts.set_option("smt2-no-produce-models", true);
++  propertiest props;
++  props.emplace(pid, properties.at(pid));
++  goto_symex_property_decidert decider(
++    opts, ui_message_handler, equation, ns);
++  ::prepare_property_decider(props, equation, decider, ui_message_handler);
++  decider.add_constraint_from_goals(
++    [&pid](const irep_idt &id) { return id == pid; });
++  const auto res = decider.solve();
++
++  assert_step->cond_expr = std::move(saved_cond);
++  clear_equation_conversion(equation);
++  return res;
++}
++
++/// Rewrites `pointer_offset(p)` sub-expressions into the symbolic offset implied
++/// by the SSA definitions of any pointer symbols occurring in `p` (following
++/// `if`, pointer `plus`, pointer casts, and integer-to-pointer casts), and
++/// replaces non-trivial results by fresh symbols with definitional assumptions.
++/// Every replacement is an identity entailed by the SSA assignment equations,
++/// so satisfiability of the equation is preserved.
++class pointer_offset_rewritert
++{
++public:
++  pointer_offset_rewritert(
++    const std::unordered_map<irep_idt, const SSA_stept *> &_defs,
++    const namespacet &_ns)
++    : defs(_defs), ns(_ns), bv_width(_ns)
++  {
++  }
++
++  struct added_definitiont
++  {
++    exprt equality;
++    exprt fresh_symbol;
++  };
++
++  std::vector<exprt> added_assumptions;
++
++  std::vector<std::pair<exprt, std::size_t>> candidate_zeroable_offsets() const
++  {
++    std::vector<std::pair<exprt, std::size_t>> out;
++    for(const auto &[key, val] : inline_candidates)
++      out.push_back(val);
++    std::sort(
++      out.begin(),
++      out.end(),
++      [](const auto &a, const auto &b) { return a.second > b.second; });
++    return out;
++  }
++
++  void rewrite_expr(exprt &expr)
++  {
++    rewrite_top(expr);
++  }
++
++private:
++  const std::unordered_map<irep_idt, const SSA_stept *> &defs;
++  const namespacet &ns;
++  boolbv_widtht bv_width;
++  std::unordered_map<irep_idt, exprt> symbol_offset_cache;
++  std::unordered_set<irep_idt> visiting;
++  std::unordered_map<irep_idt, exprt> integer_expr_cache;
++  std::unordered_set<irep_idt> integer_visiting;
++  std::size_t integer_budget = 0;
++  bool integer_budget_exceeded = false;
++  std::map<std::pair<std::string, std::string>, exprt> fresh_symbols;
++  std::map<std::string, std::pair<exprt, std::size_t>> inline_candidates;
++  std::map<std::string, symbol_exprt> canonical_offset_symbols;
++  std::size_t fresh_counter = 0;
++  std::size_t inline_node_threshold = 32;
++  std::size_t canonical_symbol_threshold = 12;
++  std::size_t recursion_depth_limit = 160;
++
++  symbol_exprt get_or_create_canonical_symbol(const exprt &canonical)
++  {
++    if(
++      canonical.is_constant() ||
++      node_count(canonical, canonical_symbol_threshold + 1) <=
++        canonical_symbol_threshold)
++    {
++      return symbol_exprt("", canonical.type()); // sentinel empty symbol
++    }
++    std::ostringstream oss;
++    oss << format(canonical);
++    const std::string key = oss.str();
++    auto it = canonical_offset_symbols.find(key);
++    if(it != canonical_offset_symbols.end())
++      return it->second;
++    symbol_exprt fresh(
++      "__cbmc_pointer_offset$" + std::to_string(fresh_counter++),
++      canonical.type());
++    added_assumptions.push_back(equal_exprt(fresh, canonical));
++    canonical_offset_symbols.emplace(key, fresh);
++    return fresh;
++  }
++
++  static std::size_t node_count(const exprt &e, std::size_t stop_at)
++  {
++    std::size_t count = 0;
++    std::vector<const exprt *> work{&e};
++    while(!work.empty())
++    {
++      const exprt *cur = work.back();
++      work.pop_back();
++      ++count;
++      if(count >= stop_at)
++        return count;
++      for(const auto &op : cur->operands())
++        work.push_back(&op);
++    }
++    return count;
++  }
++
++  exprt fallback(const exprt &ptr) const
++  {
++    return pointer_offset_exprt(ptr, size_type());
++  }
++
++  bool is_integer_like(const typet &t) const
++  {
++    return t.id() == ID_unsignedbv || t.id() == ID_signedbv ||
++           t.id() == ID_c_bool || t.id() == ID_bv ||
++           t.id() == ID_bool || t.id() == ID_c_enum ||
++           t.id() == ID_struct || t.id() == ID_union;
++  }
++
++  static exprt substitute_symbol_plain(
++    const exprt &e,
++    const irep_idt &id,
++    const exprt &replacement)
++  {
++    if(e.id() == ID_symbol)
++    {
++      if(to_symbol_expr(e).get_identifier() == id)
++        return replacement;
++      return e;
++    }
++    if(e.id() == ID_forall || e.id() == ID_exists || e.id() == ID_let)
++    {
++      // Bound variables inside these binders use distinct identifiers, so
++      // descending into the body is safe; skip shadowed cases defensively.
++      if(e.id() == ID_let)
++      {
++        const auto &let = to_let_expr(e);
++        if(let.symbol().get_identifier() == id)
++          return e;
++        return let_exprt(
++          let.symbol(),
++          substitute_symbol_plain(let.value(), id, replacement),
++          substitute_symbol_plain(let.where(), id, replacement));
++      }
++      const auto &binding = to_binding_expr(e);
++      for(const auto &v : binding.variables())
++        if(v.get_identifier() == id)
++          return e;
++      exprt result = e;
++      for(auto &op : result.operands())
++        op = substitute_symbol_plain(op, id, replacement);
++      return result;
++    }
++    if(e.operands().empty())
++      return e;
++    exprt result = e;
++    for(auto &op : result.operands())
++      op = substitute_symbol_plain(op, id, replacement);
++    return result;
++  }
++
++  exprt simplify_integer_expr(const exprt &e, std::size_t depth)
++  {
++    if(depth > 64 || integer_budget_exceeded)
++      return e;
++    if(e.is_constant())
++      return e;
++    if(integer_budget == 0)
++    {
++      integer_budget_exceeded = true;
++      return e;
++    }
++    --integer_budget;
++
++    if(e.id() == ID_symbol)
++    {
++      const auto &id = to_symbol_expr(e).get_identifier();
++      if(!is_integer_like(e.type()))
++        return e;
++      auto cit = integer_expr_cache.find(id);
++      if(cit != integer_expr_cache.end())
++        return cit->second;
++      auto dit = defs.find(id);
++      if(dit == defs.end() || dit->second == nullptr)
++        return e;
++      if(!integer_visiting.insert(id).second)
++        return e;
++      exprt res = simplify_integer_expr(dit->second->ssa_rhs, depth + 1);
++      integer_visiting.erase(id);
++      if(!integer_budget_exceeded)
++        integer_expr_cache.emplace(id, res);
++      return res;
++    }
++    if(e.id() == ID_typecast)
++    {
++      exprt op = simplify_integer_expr(to_typecast_expr(e).op(), depth + 1);
++      exprt res = typecast_exprt(op, e.type());
++      return simplify_expr(res, ns);
++    }
++    if(e.id() == ID_member)
++    {
++      const auto &mem = to_member_expr(e);
++      exprt compound =
++        simplify_integer_expr(mem.compound(), depth + 1);
++      // Beta-reduce lets that wrap the compound expression so that the
++      // simplifier can see struct constructors directly.
++      for(int i = 0; i < 8 && compound.id() == ID_let; ++i)
++      {
++        const auto &let = to_let_expr(compound);
++        compound = substitute_symbol_plain(
++          let.where(), let.symbol().get_identifier(), let.value());
++        compound = simplify_integer_expr(compound, depth + 1);
++      }
++      if(
++        compound.operands().size() == 2 &&
++        (compound.id() == ID_overflow_result_mult ||
++         compound.id() == ID_overflow_result_plus ||
++         compound.id() == ID_overflow_result_minus) &&
++        e.type() == compound.operands()[0].type())
++      {
++        const irep_idt op_id = compound.id() == ID_overflow_result_mult
++                                 ? ID_mult
++                                 : (compound.id() == ID_overflow_result_plus
++                                      ? ID_plus
++                                      : ID_minus);
++        exprt lhs =
++          simplify_integer_expr(compound.operands()[0], depth + 1);
++        exprt rhs =
++          simplify_integer_expr(compound.operands()[1], depth + 1);
++        return simplify_expr(binary_exprt(lhs, op_id, rhs), ns);
++      }
++      exprt res = e;
++      to_member_expr(res).compound() = std::move(compound);
++      return simplify_expr(res, ns);
++    }
++    if(e.id() == ID_if)
++    {
++      const auto &ite = to_if_expr(e);
++      exprt t = simplify_integer_expr(ite.true_case(), depth + 1);
++      exprt f = simplify_integer_expr(ite.false_case(), depth + 1);
++      exprt res = if_exprt(ite.cond(), std::move(t), std::move(f));
++      return simplify_expr(res, ns);
++    }
++    if(e.id() == ID_let)
++    {
++      const auto &let = to_let_expr(e);
++      exprt value = simplify_integer_expr(let.value(), depth + 1);
++      exprt where = simplify_integer_expr(let.where(), depth + 1);
++      exprt res = let_exprt(let.symbol(), std::move(value), std::move(where));
++      return simplify_expr(res, ns);
++    }
++    if(e.operands().empty())
++      return e;
++    exprt res = e;
++    bool changed = false;
++    for(auto &op : res.operands())
++    {
++      if(op.type().id() == ID_pointer)
++        continue;
++      exprt simplified = simplify_integer_expr(op, depth + 1);
++      if(simplified != op)
++      {
++        op = std::move(simplified);
++        changed = true;
++      }
++    }
++    if(!changed)
++      return e;
++    return simplify_expr(res, ns);
++  }
++
++  exprt compute_canonical(const exprt &ptr, std::size_t depth)
++  {
++    if(depth > recursion_depth_limit || ptr.type().id() != ID_pointer)
++      return fallback(ptr);
++
++    if(ptr.id() == ID_if)
++    {
++      const auto &ite = to_if_expr(ptr);
++      exprt t = compute_canonical(ite.true_case(), depth + 1);
++      exprt f = compute_canonical(ite.false_case(), depth + 1);
++      if(t == f)
++        return t;
++      exprt res = if_exprt(ite.cond(), std::move(t), std::move(f));
++      return simplify_expr(res, ns);
++    }
++
++    if(ptr.id() == ID_plus)
++    {
++      exprt::operandst ptr_ops, int_ops;
++      for(const auto &op : ptr.operands())
++      {
++        if(op.type().id() == ID_pointer)
++          ptr_ops.push_back(op);
++        else if(!op.is_zero())
++          int_ops.push_back(op);
++      }
++      if(ptr_ops.size() == 1 && !int_ops.empty())
++      {
++        typet base_type = to_pointer_type(ptr_ops.front().type()).base_type();
++        if(base_type.id() == ID_empty)
++          base_type = char_type();
++        auto elem_size = pointer_offset_size(base_type, ns);
++        if(elem_size.has_value())
++        {
++          exprt base_off = compute_canonical(ptr_ops.front(), depth + 1);
++          integer_budget = 20000;
++          integer_budget_exceeded = false;
++          exprt sum =
++            simplify_integer_expr(int_ops.front(), depth + 1);
++          for(std::size_t i = 1; i < int_ops.size(); ++i)
++            sum = plus_exprt(
++              sum, simplify_integer_expr(int_ops[i], depth + 1));
++          sum = typecast_exprt::conditional_cast(sum, size_type());
++          sum = simplify_expr(sum, ns);
++          exprt prod = simplify_expr(
++            mult_exprt(sum, from_integer(*elem_size, size_type())), ns);
++          return simplify_expr(plus_exprt(base_off, prod), ns);
++        }
++      }
++      exprt po = pointer_offset_exprt(ptr, size_type());
++      exprt simplified = simplify_expr(po, ns);
++      if(simplified != po)
++        return simplified;
++      return fallback(ptr);
++    }
++
++    if(ptr.id() == ID_typecast)
++    {
++      const auto &tc = to_typecast_expr(ptr);
++      const exprt &op = tc.op();
++      if(op.type().id() == ID_pointer)
++        return compute_canonical(op, depth + 1);
++      // pointer -> int -> pointer of the same bit-width: only low offset bits
++      if(
++        op.id() == ID_typecast &&
++        to_typecast_expr(op).op().type().id() == ID_pointer &&
++        bv_width(op.type()) == bv_width(ptr.type()))
++      {
++        return compute_canonical(to_typecast_expr(op).op(), depth + 1);
++      }
++      const std::size_t ptr_width = bv_width(ptr.type());
++      const std::size_t obj_bits = config.bv_encoding.object_bits;
++      if(ptr_width <= obj_bits)
++        return from_integer(0, size_type());
++      const std::size_t offset_bits = ptr_width - obj_bits;
++      if(
++        op.type().id() == ID_unsignedbv || op.type().id() == ID_signedbv ||
++        op.type().id() == ID_bv)
++      {
++        const std::size_t op_width = bv_width(op.type());
++        exprt low;
++        if(op_width == offset_bits)
++          low = op;
++        else if(op_width > offset_bits)
++          low = typecast_exprt(op, unsignedbv_typet(offset_bits));
++        else
++        {
++          // The SMT2 pointer-target cast sign-extends sub-pointer-width
++          // integers to the pointer width before extracting offset bits.
++          exprt signed_op = op;
++          if(op.type().id() != ID_signedbv)
++            signed_op = typecast_exprt(op, signedbv_typet(op_width));
++          low = typecast_exprt(signed_op, signedbv_typet(offset_bits));
++        }
++        exprt res = typecast_exprt::conditional_cast(low, size_type());
++        return simplify_expr(res, ns);
++      }
++      exprt po = pointer_offset_exprt(ptr, size_type());
++      exprt simplified = simplify_expr(po, ns);
++      if(simplified != po && simplified.id() != ID_pointer_offset)
++        return simplified;
++      return fallback(ptr);
++    }
++
++    if(ptr.id() == ID_symbol)
++    {
++      const irep_idt &id = to_symbol_expr(ptr).get_identifier();
++      auto mit = symbol_offset_cache.find(id);
++      if(mit != symbol_offset_cache.end())
++        return mit->second;
++      auto dit = defs.find(id);
++      if(dit == defs.end() || dit->second == nullptr)
++      {
++        exprt fb = fallback(ptr);
++        symbol_offset_cache.emplace(id, fb);
++        return fb;
++      }
++      if(!visiting.insert(id).second)
++        return fallback(ptr);
++      exprt res = compute_canonical(dit->second->ssa_rhs, depth + 1);
++      visiting.erase(id);
++      symbol_exprt shared = get_or_create_canonical_symbol(res);
++      if(!shared.get_identifier().empty())
++        res = shared;
++      symbol_offset_cache.emplace(id, res);
++      return res;
++    }
++
++    if(
++      ptr.id() == ID_byte_extract_little_endian &&
++      to_byte_extract_expr(ptr).offset().is_zero())
++    {
++      const exprt &op = to_byte_extract_expr(ptr).op();
++      const std::size_t ptr_width = bv_width(ptr.type());
++      const std::size_t obj_bits = config.bv_encoding.object_bits;
++      if(ptr_width > obj_bits)
++      {
++        const std::size_t offset_bits = ptr_width - obj_bits;
++        if(op.type().id() == ID_pointer && bv_width(op.type()) == ptr_width)
++          return compute_canonical(op, depth + 1);
++        if(
++          (op.type().id() == ID_unsignedbv || op.type().id() == ID_signedbv ||
++           op.type().id() == ID_bv) &&
++          bv_width(op.type()) == ptr_width)
++        {
++          exprt low = typecast_exprt(op, unsignedbv_typet(offset_bits));
++          exprt res = typecast_exprt::conditional_cast(low, size_type());
++          return simplify_expr(res, ns);
++        }
++      }
++    }
++
++    if(ptr.id() == ID_constant)
++    {
++      const std::size_t ptr_width = bv_width(ptr.type());
++      const std::size_t obj_bits = config.bv_encoding.object_bits;
++      if(ptr_width <= obj_bits)
++        return from_integer(0, size_type());
++      const std::size_t offset_bits = ptr_width - obj_bits;
++      mp_integer value =
++        bvrep2integer(to_constant_expr(ptr).get_value(), ptr_width, false);
++      if(value < 0)
++        value = -value;
++      mp_integer modulus = power(2, offset_bits);
++      mp_integer off = value % modulus;
++      return from_integer(off, size_type());
++    }
++
++    exprt po = pointer_offset_exprt(ptr, size_type());
++    exprt simplified = simplify_expr(po, ns);
++    if(simplified != po && simplified.id() != ID_pointer_offset)
++      return simplified;
++    return fallback(ptr);
++  }
++
++  void rewrite_top(exprt &expr)
++  {
++    rewrite_children(expr);
++    if(
++      (expr.id() == ID_byte_extract_little_endian ||
++       expr.id() == ID_byte_update_little_endian ||
++       expr.id() == ID_index) &&
++      expr.operands().size() >= 2)
++    {
++      integer_budget = 20000;
++      integer_budget_exceeded = false;
++      exprt &off = expr.operands()[1];
++      exprt simplified = simplify_integer_expr(off, 1);
++      if(simplified != off)
++      {
++        off = std::move(simplified);
++      }
++    }
++    if(expr.id() == ID_pointer_offset)
++    {
++      auto &po = to_pointer_offset_expr(expr);
++      const exprt original_operand = po.pointer();
++      exprt canonical = compute_canonical(original_operand, 0);
++      exprt original_canonical =
++        pointer_offset_exprt(original_operand, size_type());
++      if(canonical == original_canonical)
++        return;
++      exprt replacement =
++        typecast_exprt::conditional_cast(canonical, expr.type());
++      if(node_count(replacement, inline_node_threshold + 1) <=
++         inline_node_threshold)
++      {
++        if(!replacement.is_constant())
++        {
++          std::ostringstream oss;
++          oss << format(replacement);
++          const std::string key = oss.str();
++          auto it = inline_candidates.find(key);
++          if(it == inline_candidates.end())
++            inline_candidates.emplace(
++              key, std::make_pair(replacement, std::size_t{1}));
++          else
++            ++it->second.second;
++        }
++        expr = std::move(replacement);
++        return;
++      }
++      const std::string key_expr = canonical.pretty();
++      const std::string key_type = expr.type().pretty();
++      auto key = std::make_pair(key_expr, key_type);
++      auto fit = fresh_symbols.find(key);
++      if(fit != fresh_symbols.end())
++      {
++        expr = fit->second;
++        return;
++      }
++      symbol_exprt fresh(
++        "__cbmc_pointer_offset$" + std::to_string(fresh_counter++),
++        expr.type());
++      added_assumptions.push_back(equal_exprt(fresh, replacement));
++      fresh_symbols.emplace(key, fresh);
++      expr = fresh;
++    }
++  }
++
++  void rewrite_children(exprt &expr)
++  {
++    if(expr.id() == ID_forall || expr.id() == ID_exists)
++    {
++      auto &binding = to_binding_expr(expr);
++      rewrite_children(binding.where());
++      return;
++    }
++    if(expr.id() == ID_let)
++    {
++      auto &let = to_let_expr(expr);
++      rewrite_children(let.value());
++      rewrite_children(let.where());
++      return;
++    }
++    for(auto &op : expr.operands())
++      rewrite_top(op);
++  }
++};
++
++void apply_pointer_offset_simplification(
++  symex_target_equationt &equation,
++  const namespacet &ns,
++  const messaget &log,
++  std::vector<exprt> &out_assumptions,
++  exprt &out_zero_candidate)
++{
++  std::unordered_map<irep_idt, const SSA_stept *> defs;
++  std::unordered_map<irep_idt, std::size_t> def_count;
++  for(auto &s : equation.SSA_steps)
++  {
++    if(!s.ignore && s.is_assignment())
++    {
++      const auto &id = s.ssa_lhs.get_identifier();
++      def_count[id]++;
++      if(def_count[id] == 1)
++        defs[id] = &s;
++      else
++        defs[id] = nullptr;
++    }
++  }
++  pointer_offset_rewritert rewrite(defs, ns);
++  for(auto &step : equation.SSA_steps)
++  {
++    if(step.ignore)
++      continue;
++    if(step.is_assignment())
++    {
++      rewrite.rewrite_expr(step.ssa_rhs);
++      rewrite.rewrite_expr(step.guard);
++      step.cond_expr = equal_exprt(step.ssa_lhs, step.ssa_rhs);
++    }
++    else if(
++      step.is_assert() || step.is_assume() || step.is_constraint() ||
++      step.is_goto())
++    {
++      rewrite.rewrite_expr(step.cond_expr);
++      rewrite.rewrite_expr(step.guard);
++    }
++    else
++      rewrite.rewrite_expr(step.guard);
++  }
++  auto candidates = rewrite.candidate_zeroable_offsets();
++  for(const auto &[cand_expr, count] : candidates)
++  {
++    if(
++      count >= 1 && cand_expr.id() == ID_if &&
++      (cand_expr.type().id() == ID_unsignedbv ||
++       cand_expr.type().id() == ID_signedbv))
++    {
++      out_zero_candidate = cand_expr;
++      break;
++    }
++  }
++  if(!rewrite.added_assumptions.empty())
++  {
++    log.status() << "Pointer-offset simplification: adding "
++                 << rewrite.added_assumptions.size()
++                 << " definitional assumption(s)" << messaget::eom;
++    for(auto &assumption : rewrite.added_assumptions)
++      out_assumptions.push_back(std::move(assumption));
++  }
++}
++
++std::vector<symex_target_equationt::SSA_stepst::iterator>
++insert_assumptions_before_first_assert(
++  symex_target_equationt &equation,
++  std::vector<exprt> &assumptions)
++{
++  std::vector<symex_target_equationt::SSA_stepst::iterator> added;
++  if(assumptions.empty())
++    return added;
++  auto insert_pos = equation.SSA_steps.end();
++  for(auto it = equation.SSA_steps.begin(); it != equation.SSA_steps.end();
++      ++it)
++  {
++    if(!it->ignore && it->is_assert())
++    {
++      insert_pos = it;
++      break;
++    }
++  }
++  if(insert_pos == equation.SSA_steps.end())
++    return added;
++  added.reserve(assumptions.size());
++  for(auto &assumption : assumptions)
++  {
++    SSA_stept step(insert_pos->source, goto_trace_stept::typet::ASSUME);
++    step.guard = true_exprt();
++    step.cond_expr = std::move(assumption);
++    step.hidden = true;
++    step.ignore = false;
++    auto inserted =
++      equation.SSA_steps.insert(insert_pos, std::move(step));
++    added.push_back(inserted);
++  }
++  return added;
++}
++
++
++/// Relaxes quantified sub-expressions into quantifier-free ones by
++/// Skolemising each quantifier occurrence `forall x. P(x)` / `exists x. P(x)`
++/// to `P(sk)` where `sk` is a fresh unconstrained constant. Every model of the
++/// original formula can be extended to a model of the relaxed formula (choose
++/// `sk` to agree with the original quantifier truth value), and additionally
++/// array-comprehension expressions are replaced by fresh uninterpreted arrays.
++/// Therefore UNSAT of the relaxed formula implies UNSAT of the original one.
++class quantifier_relaxert
++{
++public:
++  quantifier_relaxert(
++    const namespacet &_ns,
++    const std::string &_fresh_prefix)
++    : ns(_ns), fresh_prefix(_fresh_prefix)
++  {
++  }
++
++  std::size_t skolem_count() const
++  {
++    return counter;
++  }
++
++  exprt relax(const exprt &expr)
++  {
++    if(expr.id() == ID_forall || expr.id() == ID_exists)
++    {
++      const auto &binding = to_binding_expr(expr);
++      if(binding.variables().empty())
++        return relax(binding.where());
++      exprt::operandst witnesses;
++      witnesses.reserve(binding.variables().size());
++      for(const auto &var : binding.variables())
++      {
++        symbol_exprt sk(
++          "__cbmc_" + fresh_prefix + "$" + std::to_string(counter++),
++          var.type());
++        witnesses.push_back(std::move(sk));
++      }
++      exprt body = binding.instantiate(witnesses);
++      return relax(body);
++    }
++    if(expr.id() == ID_array_comprehension)
++    {
++      // Handled separately after byte-operator lowering, with ground
++      // definitional instances added for the collected index terms.
++      return expr;
++    }
++    if(expr.id() == ID_let)
++    {
++      const auto &let = to_let_expr(expr);
++      exprt value = relax(let.value());
++      exprt where = relax(let.where());
++      return let_exprt(let.symbol(), std::move(value), std::move(where));
++    }
++    if(expr.operands().empty())
++      return expr;
++    exprt result = expr;
++    for(auto &op : result.operands())
++      op = relax(op);
++    return result;
++  }
++
++private:
++  const namespacet &ns;
++  std::string fresh_prefix;
++  std::size_t counter = 0;
++  std::map<std::string, symbol_exprt> comprehension_symbols;
++};
++
++/// Returns the set of SSA symbol identifiers transitively reachable from the
++/// condition/guard expressions of steps of the selected kind.
++std::unordered_set<irep_idt> collect_step_cone(
++  const symex_target_equationt &equation,
++  bool assertions)
++{
++  std::unordered_map<irep_idt, const exprt *> defs;
++  for(const auto &s : equation.SSA_steps)
++  {
++    if(!s.ignore && s.is_assignment())
++      defs[s.ssa_lhs.get_identifier()] = &s.ssa_rhs;
++  }
++  std::unordered_set<irep_idt> cone;
++  std::vector<const exprt *> work;
++  auto add_symbols = [&](const exprt &root) {
++    std::vector<const exprt *> stack{&root};
++    while(!stack.empty())
++    {
++      const exprt *e = stack.back();
++      stack.pop_back();
++      if(e->id() == ID_symbol)
++      {
++        const auto &id = to_symbol_expr(*e).get_identifier();
++        if(cone.insert(id).second)
++        {
++          auto dit = defs.find(id);
++          if(dit != defs.end())
++            stack.push_back(dit->second);
++        }
++      }
++      for(const auto &op : e->operands())
++        stack.push_back(&op);
++    }
++  };
++  for(const auto &s : equation.SSA_steps)
++  {
++    if(s.ignore)
++      continue;
++    if((assertions && s.is_assert()) || (!assertions && s.is_assume()))
++    {
++      if(s.cond_expr.is_not_nil())
++        add_symbols(s.cond_expr);
++      if(s.guard.is_not_nil())
++        add_symbols(s.guard);
++    }
++  }
++  return cone;
++}
++
++void relax_quantifiers_in_equation(
++  symex_target_equationt &equation,
++  const namespacet &ns,
++  const messaget &log,
++  bool only_assertion_cone,
++  const std::unordered_set<irep_idt> &assume_cone)
++{
++  const auto assert_cone = collect_step_cone(equation, true);
++  quantifier_relaxert relaxer(
++    ns, only_assertion_cone ? "skolem_a" : "skolem_c");
++  auto process = [&](exprt &e) { e = relaxer.relax(e); };
++  for(auto &step : equation.SSA_steps)
++  {
++    if(step.ignore)
++      continue;
++    if(step.is_assignment())
++    {
++      const auto &lhs_id = step.ssa_lhs.get_identifier();
++      if(
++        only_assertion_cone &&
++        (assume_cone.count(lhs_id) > 0 || assert_cone.count(lhs_id) == 0))
++      {
++        continue;
++      }
++      process(step.ssa_rhs);
++      process(step.guard);
++      step.cond_expr = equal_exprt(step.ssa_lhs, step.ssa_rhs);
++    }
++    else if(
++      only_assertion_cone && (step.is_assume() || step.is_goto() ||
++                              step.is_constraint() || step.is_decl()))
++    {
++      continue;
++    }
++    else
++    {
++      if(step.cond_expr.is_not_nil())
++        process(step.cond_expr);
++      if(step.guard.is_not_nil())
++        process(step.guard);
++    }
++  }
++  if(relaxer.skolem_count() > 0)
++  {
++    log.status() << "Quantifier relaxation ("
++                 << (only_assertion_cone ? "assertion-cone" : "remaining")
++                 << "): introduced " << relaxer.skolem_count()
++                 << " fresh symbol(s)" << messaget::eom;
++  }
++}
++
++
++/// Lowers byte operators in all non-ignored SSA steps.
++static void lower_byte_operators_in_equation(
++  symex_target_equationt &equation,
++  const namespacet &ns)
++{
++  auto lower = [&](exprt &e) {
++    if(has_byte_operator(e))
++      e = lower_byte_operators(e, ns);
++  };
++  for(auto &step : equation.SSA_steps)
++  {
++    if(step.ignore)
++      continue;
++    if(step.is_assignment())
++    {
++      lower(step.ssa_rhs);
++      lower(step.guard);
++      step.cond_expr = equal_exprt(step.ssa_lhs, step.ssa_rhs);
++    }
++    else
++    {
++      if(step.cond_expr.is_not_nil())
++        lower(step.cond_expr);
++      if(step.guard.is_not_nil())
++        lower(step.guard);
++    }
++  }
++}
++
++/// Returns whether any non-ignored SSA step contains an array
++/// comprehension, or a byte update on an array (which lowering turns into an
++/// array comprehension). Such formulas need the array-comprehension
++/// relaxation path rather than a direct quantifier-preserving solve.
++static bool equation_requires_array_relaxation(
++  const symex_target_equationt &equation)
++{
++  auto needs = [](const exprt &e) {
++    for(auto it = e.depth_cbegin(), end = e.depth_cend(); it != end; ++it)
++    {
++      if(it->id() == ID_array_comprehension)
++        return true;
++      if(
++        (it->id() == ID_byte_update_little_endian ||
++         it->id() == ID_byte_update_big_endian) &&
++        (it->type().id() == ID_array ||
++         (!it->operands().empty() &&
++          it->operands().front().type().id() == ID_array)))
++      {
++        return true;
++      }
++    }
++    return false;
++  };
++  for(const auto &step : equation.SSA_steps)
++  {
++    if(step.ignore)
++      continue;
++    if(step.is_assignment())
++    {
++      if(needs(step.ssa_rhs) || needs(step.guard))
++        return true;
++    }
++    else
++    {
++      if(step.cond_expr.is_not_nil() && needs(step.cond_expr))
++        return true;
++      if(step.guard.is_not_nil() && needs(step.guard))
++        return true;
++    }
++  }
++  return false;
++}
++
++/// Lowers byte operators, replaces remaining `array_comprehension` expressions
++/// by fresh uninterpreted array symbols, and adds ground instances of the
++/// comprehension semantics at all index terms occurring in the equation:
++///
++///   for each index term t:  (0 <= t < size) => select(a, t) == body[t]
++///
++/// This is a relaxation of the universal SMT2 comprehension axiom originally
++/// emitted by the SMT2 converter; keeping the instances at the ground terms
++/// used by the assertions preserves the memory-copy facts needed by the proof
++/// while eliminating quantified array-comprehension assertions.
++void relax_and_lower_array_comprehensions(
++  symex_target_equationt &equation,
++  const namespacet &ns,
++  const messaget &log,
++  std::vector<exprt> &out_assumptions)
++{
++  lower_byte_operators_in_equation(equation, ns);
++
++  struct ac_recordt
++  {
++    exprt ac;
++    symbol_exprt fresh;
++  };
++  std::map<std::string, ac_recordt> records;
++  std::size_t ac_counter = 0;
++  std::function<void(exprt &)> replace_ac = [&](exprt &e) {
++    if(e.id() == ID_array_comprehension)
++    {
++      const auto &ac = to_array_comprehension_expr(e);
++      exprt new_body = ac.body();
++      replace_ac(new_body);
++      array_comprehension_exprt rebuilt(ac.arg(), new_body, ac.type());
++      std::ostringstream oss;
++      oss << format(rebuilt);
++      const std::string key = oss.str();
++      auto it = records.find(key);
++      if(it == records.end())
++      {
++        symbol_exprt fresh(
++          "__cbmc_array_comprehension$" + std::to_string(ac_counter++),
++          rebuilt.type());
++        records.emplace(key, ac_recordt{rebuilt, fresh});
++        e = fresh;
++      }
++      else
++        e = it->second.fresh;
++      return;
++    }
++    if(e.id() == ID_forall || e.id() == ID_exists)
++    {
++      auto &binding = to_binding_expr(e);
++      replace_ac(binding.where());
++      return;
++    }
++    if(e.id() == ID_let)
++    {
++      auto &let = to_let_expr(e);
++      replace_ac(let.value());
++      replace_ac(let.where());
++      return;
++    }
++    for(auto &op : e.operands())
++      replace_ac(op);
++  };
++  for(auto &step : equation.SSA_steps)
++  {
++    if(step.ignore)
++      continue;
++    if(step.is_assignment())
++    {
++      replace_ac(step.ssa_rhs);
++      replace_ac(step.guard);
++      step.cond_expr = equal_exprt(step.ssa_lhs, step.ssa_rhs);
++    }
++    else
++    {
++      if(step.cond_expr.is_not_nil())
++        replace_ac(step.cond_expr);
++      if(step.guard.is_not_nil())
++        replace_ac(step.guard);
++    }
++  }
++
++  // Build array-symbol dependency graph and associate each index expression
++  // with the array-comprehension symbols it may depend on.
++  std::unordered_map<irep_idt, std::unordered_set<irep_idt>> arr_deps;
++  auto collect_arr_syms = [&](const exprt &root,
++                              std::unordered_set<irep_idt> &out) {
++    std::vector<const exprt *> stack{&root};
++    while(!stack.empty())
++    {
++      const exprt *e = stack.back();
++      stack.pop_back();
++      if(e->id() == ID_symbol && e->type().id() == ID_array)
++        out.insert(to_symbol_expr(*e).get_identifier());
++      for(const auto &op : e->operands())
++        stack.push_back(&op);
++    }
++  };
++  struct select_recordt
++  {
++    exprt index;
++    std::unordered_set<irep_idt> arrays;
++  };
++  std::vector<select_recordt> select_records;
++  auto scan_selects = [&](const exprt &root) {
++    std::vector<const exprt *> stack{&root};
++    while(!stack.empty())
++    {
++      const exprt *e = stack.back();
++      stack.pop_back();
++      if(e->id() == ID_index && e->operands().size() == 2)
++      {
++        const exprt &idx = e->operands()[1];
++        if(
++          idx.type().id() == ID_unsignedbv ||
++          idx.type().id() == ID_signedbv)
++        {
++          select_recordt rec;
++          rec.index = idx;
++          collect_arr_syms(e->operands()[0], rec.arrays);
++          select_records.push_back(std::move(rec));
++        }
++      }
++      for(const auto &op : e->operands())
++        stack.push_back(&op);
++    }
++  };
++  for(const auto &step : equation.SSA_steps)
++  {
++    if(step.ignore)
++      continue;
++    if(step.is_assignment())
++    {
++      if(
++        step.ssa_lhs.type().id() == ID_array &&
++        step.ssa_rhs.type().id() == ID_array)
++      {
++        std::unordered_set<irep_idt> deps;
++        collect_arr_syms(step.ssa_rhs, deps);
++        const auto &lhs_id = step.ssa_lhs.get_identifier();
++        deps.erase(lhs_id);
++        if(!deps.empty())
++          arr_deps[lhs_id].insert(deps.begin(), deps.end());
++      }
++      scan_selects(step.ssa_rhs);
++      if(step.guard.is_not_nil())
++        scan_selects(step.guard);
++    }
++    else
++    {
++      if(step.cond_expr.is_not_nil())
++        scan_selects(step.cond_expr);
++      if(step.guard.is_not_nil())
++        scan_selects(step.guard);
++    }
++  }
++
++  std::unordered_map<irep_idt, std::string> ac_id_to_key;
++  for(const auto &[key, rec] : records)
++    ac_id_to_key.emplace(rec.fresh.get_identifier(), key);
++
++  std::map<irep_idt, std::unordered_set<std::string>> ac_reach_cache;
++  std::unordered_set<irep_idt> reach_visiting;
++  std::function<std::unordered_set<std::string>(irep_idt)> reach_ac =
++    [&](irep_idt id) -> std::unordered_set<std::string> {
++    auto cit = ac_reach_cache.find(id);
++    if(cit != ac_reach_cache.end())
++      return cit->second;
++    if(!reach_visiting.insert(id).second)
++      return {};
++    std::unordered_set<std::string> res;
++    auto ait = ac_id_to_key.find(id);
++    if(ait != ac_id_to_key.end())
++      res.insert(ait->second);
++    auto dit = arr_deps.find(id);
++    if(dit != arr_deps.end())
++    {
++      for(const auto &dep : dit->second)
++      {
++        auto sub = reach_ac(dep);
++        res.insert(sub.begin(), sub.end());
++      }
++    }
++    reach_visiting.erase(id);
++    ac_reach_cache.emplace(id, res);
++    return res;
++  };
++
++  std::map<std::string, std::map<std::string, exprt>> needed_terms;
++  for(const auto &sel_rec : select_records)
++  {
++    std::unordered_set<std::string> ac_keys;
++    for(const auto &arr_sym : sel_rec.arrays)
++    {
++      auto reach = reach_ac(arr_sym);
++      ac_keys.insert(reach.begin(), reach.end());
++    }
++    if(ac_keys.empty())
++      continue;
++    std::ostringstream oss;
++    oss << format(sel_rec.index);
++    const std::string tkey = oss.str();
++    for(const auto &ac_key : ac_keys)
++      needed_terms[ac_key].emplace(tkey, sel_rec.index);
++  }
++
++  // Any comprehension whose body reads another comprehension array needs that
++  // inner comprehension instantiated at the same ground index terms.
++  bool propagated = true;
++  while(propagated)
++  {
++    propagated = false;
++    for(const auto &[key, rec] : records)
++    {
++      const auto &ac = to_array_comprehension_expr(rec.ac);
++      std::unordered_set<irep_idt> body_arr_syms;
++      collect_arr_syms(ac.body(), body_arr_syms);
++      std::unordered_set<std::string> body_ac_keys;
++      for(const auto &sym : body_arr_syms)
++      {
++        auto reach = reach_ac(sym);
++        body_ac_keys.insert(reach.begin(), reach.end());
++      }
++      body_ac_keys.erase(key);
++      if(body_ac_keys.empty())
++        continue;
++      auto nit = needed_terms.find(key);
++      if(nit == needed_terms.end())
++        continue;
++      for(const auto &[tkey, term] : nit->second)
++      {
++        for(const auto &bkey : body_ac_keys)
++        {
++          if(needed_terms[bkey].emplace(tkey, term).second)
++            propagated = true;
++        }
++      }
++    }
++  }
++
++  std::size_t instances = 0;
++  for(const auto &[key, rec] : records)
++  {
++    const auto &ac = to_array_comprehension_expr(rec.ac);
++    const typet &arg_type = ac.arg().type();
++    const typet &array_index_type = ac.type().index_type();
++    if(
++      arg_type.id() != ID_unsignedbv && arg_type.id() != ID_signedbv)
++      continue;
++    const std::size_t arg_width = to_bitvector_type(arg_type).get_width();
++    const std::size_t index_width =
++      to_bitvector_type(array_index_type).get_width();
++    if(arg_width != index_width)
++      continue;
++    const unsignedbv_typet cmp_type(arg_width);
++    exprt size_expr =
++      typecast_exprt::conditional_cast(ac.type().size(), cmp_type);
++    const auto needed_it = needed_terms.find(key);
++    if(needed_it == needed_terms.end())
++      continue;
++    for(const auto &[term_key, term] : needed_it->second)
++    {
++      (void)term_key;
++      if(
++        term.type().id() != ID_unsignedbv &&
++        term.type().id() != ID_signedbv)
++        continue;
++      if(to_bitvector_type(term.type()).get_width() != arg_width)
++        continue;
++      exprt t_idx =
++        typecast_exprt::conditional_cast(term, array_index_type);
++      exprt t_arg = typecast_exprt::conditional_cast(term, arg_type);
++      exprt t_cmp = typecast_exprt::conditional_cast(term, cmp_type);
++      exprt zero_cmp = from_integer(0, cmp_type);
++      exprt ge0 = binary_predicate_exprt(zero_cmp, ID_le, t_cmp);
++      exprt lt_size = binary_predicate_exprt(t_cmp, ID_lt, size_expr);
++      exprt guard = and_exprt(ge0, lt_size);
++      exprt body = to_binding_expr(rec.ac).instantiate({t_arg});
++      exprt sel = index_exprt(rec.fresh, t_idx, ac.type().element_type());
++      out_assumptions.push_back(
++        implies_exprt(std::move(guard), equal_exprt(std::move(sel), body)));
++      ++instances;
++    }
++  }
++  if(!records.empty())
++  {
++    log.status() << "Array-comprehension relaxation: arrays=" << records.size()
++                 << " ground_instances=" << instances << messaget::eom;
++  }
++}
++
++/// Extracts a `forall` expression whose truth value flows monotonically into the
++/// boolean/c_bool result of `expr` (through boolean typecasts and 0/1 if-casts).
++bool unwrap_forall_truth(const exprt &expr, const exprt *&forall_expr)
++{
++  if(expr.id() == ID_forall)
++  {
++    forall_expr = &expr;
++    return true;
++  }
++  if(expr.id() == ID_typecast)
++  {
++    const auto &op = to_typecast_expr(expr).op();
++    if(is_bool_or_c_bool(expr.type()) && is_bool_or_c_bool(op.type()))
++      return unwrap_forall_truth(op, forall_expr);
++  }
++  if(expr.id() == ID_if)
++  {
++    const auto &ite = to_if_expr(expr);
++    if(
++      (ite.true_case().is_true() || ite.true_case().is_one()) &&
++      (ite.false_case().is_false() || ite.false_case().is_zero()))
++    {
++      return unwrap_forall_truth(ite.cond(), forall_expr);
++    }
++  }
++  return false;
++}
++
++/// Soundly adds ground quantifier-instantiation lemmas for quantified
++/// assignments that survive slicing for one property:
++///
++///   V = wrap(forall x. P(x))   ==>   assume (V truthy => P(t))
++///
++/// The added assumption is entailed by the SSA definition of `V` and by the
++/// semantics of the universal quantifier, so it cannot remove any model of the
++/// original equation. It gives SMT solvers the ground instances needed to
++/// reason about quantified loop invariants without depending on incomplete
++/// quantifier instantiation heuristics.
++void add_quantifier_instantiation_lemmas(
++  symex_target_equationt &equation,
++  const namespacet &,
++  const messaget &log,
++  std::vector<exprt> &out_assumptions)
++{
++  struct pending_lemmat
++  {
++    symex_targett::sourcet source;
++    exprt cond;
++  };
++  std::vector<pending_lemmat> lemmas;
++
++  // Map SSA identifiers to their defining assignment steps.
++  std::unordered_map<irep_idt, const SSA_stept *> defs;
++  for(const auto &s : equation.SSA_steps)
++  {
++    if(!s.ignore && s.is_assignment())
++      defs[s.ssa_lhs.get_identifier()] = &s;
++  }
++
++  // Compute the assertion cone (assignments reachable from non-ignored
++  // assertions) and collect "index-like" expressions: operands of pointer
++  // arithmetic, and indices of byte_extract/index expressions. These are the
++  // ground terms at which quantified invariants over collection elements need
++  // to be instantiated.
++  std::unordered_set<irep_idt> cone_syms;
++  std::vector<const exprt *> cone_work;
++  std::vector<exprt> index_terms;
++  auto scan_expr = [&](const exprt &root) {
++    std::vector<const exprt *> stack{&root};
++    while(!stack.empty())
++    {
++      const exprt *e = stack.back();
++      stack.pop_back();
++      if(e->id() == ID_symbol)
++      {
++        const auto &id = to_symbol_expr(*e).get_identifier();
++        if(cone_syms.insert(id).second)
++        {
++          auto dit = defs.find(id);
++          if(dit != defs.end())
++            stack.push_back(&dit->second->ssa_rhs);
++        }
++      }
++      if(e->id() == ID_plus)
++      {
++        const exprt *offset = nullptr;
++        if(e->type().id() == ID_pointer)
++        {
++          for(const auto &op : e->operands())
++          {
++            if(op.type().id() != ID_pointer)
++              offset = &op;
++          }
++        }
++        else
++        {
++          for(const auto &op : e->operands())
++          {
++            if(op.type().id() == ID_pointer && offset == nullptr)
++            {
++              auto dit = defs.find(to_symbol_expr(op).get_identifier());
++              if(dit != defs.end())
++              {
++                const exprt &rhs = dit->second->ssa_rhs;
++                if(rhs.id() == ID_plus && rhs.type().id() == ID_pointer)
++                {
++                  for(const auto &ro : rhs.operands())
++                    if(ro.type().id() != ID_pointer)
++                      offset = &ro;
++                }
++              }
++            }
++          }
++        }
++        if(offset != nullptr)
++          index_terms.push_back(*offset);
++      }
++      if(e->id() == ID_byte_extract_little_endian)
++      {
++        if(e->operands().size() >= 2)
++          index_terms.push_back(e->operands()[1]);
++      }
++      for(const auto &op : e->operands())
++        stack.push_back(&op);
++    }
++  };
++  for(const auto &s : equation.SSA_steps)
++  {
++    if(s.ignore || !s.is_assert())
++      continue;
++    scan_expr(s.cond_expr);
++    if(s.guard.is_not_nil())
++      scan_expr(s.guard);
++  }
++
++  const auto is_int_bv = [](const typet &t) {
++    return t.id() == ID_unsignedbv || t.id() == ID_signedbv;
++  };
++  std::vector<exprt> terms;
++  std::set<std::string> term_keys;
++  auto push_term = [&](const exprt &term, const typet &var_type) {
++    if(
++      term.type().id() != ID_unsignedbv &&
++      term.type().id() != ID_signedbv)
++      return;
++    if(
++      to_bitvector_type(term.type()).get_width() !=
++      to_bitvector_type(var_type).get_width())
++      return;
++    exprt cast_term =
++      typecast_exprt::conditional_cast(term, var_type);
++    std::ostringstream oss;
++    oss << format(cast_term);
++    if(term_keys.insert(oss.str()).second)
++      terms.push_back(std::move(cast_term));
++  };
++  auto add_alias_symbols = [&](const exprt &start_term, const typet &var_type) {
++    std::vector<const exprt *> work{&start_term};
++    std::unordered_set<irep_idt> chain;
++    while(!work.empty())
++    {
++      const exprt *e = work.back();
++      work.pop_back();
++      if(e->id() == ID_typecast)
++      {
++        const auto &op = to_typecast_expr(*e).op();
++        if(
++          is_int_bv(e->type()) && is_int_bv(op.type()) &&
++          to_bitvector_type(e->type()).get_width() ==
++            to_bitvector_type(op.type()).get_width())
++          work.push_back(&op);
++        continue;
++      }
++      if(e->id() != ID_symbol)
++        continue;
++      const auto &sym = to_symbol_expr(*e);
++      const auto &id = sym.get_identifier();
++      if(!chain.insert(id).second)
++        continue;
++      push_term(sym, var_type);
++      auto dit = defs.find(id);
++      if(
++        dit != defs.end() && is_int_bv(sym.type()) &&
++        to_bitvector_type(sym.type()).get_width() ==
++          to_bitvector_type(var_type).get_width())
++      {
++        work.push_back(&dit->second->ssa_rhs);
++      }
++    }
++  };
++
++  for(const auto &step : equation.SSA_steps)
++  {
++    if(step.ignore || !step.is_assignment())
++      continue;
++    const exprt *for_expr = nullptr;
++    if(!unwrap_forall_truth(step.ssa_rhs, for_expr))
++      continue;
++    const auto &forall = to_forall_expr(*for_expr);
++    if(forall.variables().size() != 1)
++      continue;
++    const typet &var_type = forall.symbol().type();
++
++    // Collect candidate ground terms of the quantified variable's type from
++    // the index-like expressions of the assertion cone and their SSA alias
++    // chains.
++    terms.clear();
++    term_keys.clear();
++    for(const auto &it : index_terms)
++    {
++      if(it.is_constant())
++      {
++        mp_integer const_val;
++        if(
++          !to_integer(to_constant_expr(it), const_val) &&
++          (const_val == 0 || const_val == 1))
++          push_term(it, var_type);
++      }
++      if(
++        it.type() == var_type ||
++        (is_int_bv(it.type()) && is_int_bv(var_type) &&
++         to_bitvector_type(it.type()).get_width() ==
++           to_bitvector_type(var_type).get_width()))
++      {
++        add_alias_symbols(it, var_type);
++      }
++      else
++      {
++        for(auto s = it.depth_cbegin(); s != it.depth_cend(); ++s)
++        {
++          if(
++            s->id() == ID_symbol &&
++            (s->type() == var_type ||
++             (is_int_bv(s->type()) && is_int_bv(var_type) &&
++              to_bitvector_type(s->type()).get_width() ==
++                to_bitvector_type(var_type).get_width())))
++            add_alias_symbols(*s, var_type);
++        }
++      }
++    }
++
++    exprt v_truth = step.ssa_lhs;
++    if(v_truth.type().id() != ID_bool)
++    {
++      if(
++        v_truth.type().id() == ID_c_bool ||
++        v_truth.type().id() == ID_unsignedbv ||
++        v_truth.type().id() == ID_signedbv)
++      {
++        v_truth = notequal_exprt(v_truth, from_integer(0, v_truth.type()));
++      }
++      else
++        continue;
++    }
++
++
++    for(const auto &term : terms)
++    {
++      if(term.type() != var_type)
++        continue;
++      const binding_exprt &binding = to_binding_expr(*for_expr);
++      exprt inst = binding.instantiate(exprt::operandst{term});
++      lemmas.push_back({step.source, implies_exprt(v_truth, inst)});
++    }
++  }
++
++  for(auto &l : lemmas)
++    out_assumptions.push_back(std::move(l.cond));
++}
++
++} // namespace
++
+ multi_path_symex_checkert::multi_path_symex_checkert(
+   const optionst &options,
+   ui_message_handlert &ui_message_handler,
+@@ -66,6 +1789,528 @@ operator()(propertiest &properties)
+     if(!has_properties_to_check(properties))
+       return result;
+ 
++    // For quantified SMT2 formulas with multiple properties, monolithic solving
++    // of the disjunction of all properties often blows up in SMT2 solvers.
++    // Soundly discharge quantifier-free properties first (by dropping only
++    // quantified ASSUME steps — a sound over-approximation — and skipping
++    // quantified ASSERT steps), then solve any remaining properties sliced
++    // individually with the configured SMT2 solver.
++    if(
++      options.get_bool_option("smt2") &&
++      options.get_option("outfile").empty() && !equation.has_threads())
++    {
++      std::size_t to_check_count = 0;
++      for(const auto &p : properties)
++      {
++        if(is_property_to_check(p.second.status))
++          ++to_check_count;
++      }
++
++      std::unordered_set<irep_idt> qsyms;
++      bool has_any_quantifier = false;
++      for(const auto &step : equation.SSA_steps)
++      {
++        if(step.ignore)
++          continue;
++        if(step.is_assignment())
++        {
++          if(
++            expr_uses_quantified(step.ssa_rhs, qsyms) ||
++            expr_uses_quantified(step.guard, qsyms))
++          {
++            has_any_quantifier = true;
++            qsyms.insert(step.ssa_lhs.get_identifier());
++          }
++        }
++        else if(step.is_assume() || step.is_assert())
++        {
++          if(
++            expr_has_quantifier(step.cond_expr) ||
++            expr_has_quantifier(step.guard))
++          {
++            has_any_quantifier = true;
++          }
++        }
++      }
++
++      if(has_any_quantifier && to_check_count > 1)
++      {
++        std::vector<bool> orig_ignore;
++        orig_ignore.reserve(equation.SSA_steps.size());
++        for(const auto &step : equation.SSA_steps)
++          orig_ignore.push_back(step.ignore);
++
++        // Phase 1: sound quantifier-free fast discharge via SAT.
++        // 1. Skip every ASSERT that depends on a quantified symbol.
++        // 2. For ASSUMEs and ASSIGNs, detect quantified symbols that only flow
++        //    through monotone positive boolean contexts into ASSUMEs: those
++        //    direct quantifiers can be soundly replaced by `true`, preserving
++        //    all quantifier-free conjuncts of the same loop invariant! Any
++        //    remaining non-monotone quantified ASSUME is soundly ignored.
++        std::unordered_set<irep_idt> qf_active_ids;
++        for(auto &step : equation.SSA_steps)
++        {
++          if(step.ignore)
++            continue;
++          if(step.is_assert())
++          {
++            if(
++              expr_uses_quantified(step.cond_expr, qsyms) ||
++              expr_uses_quantified(step.guard, qsyms))
++            {
++              step.ignore = true;
++            }
++            else if(
++              properties.count(step.property_id) > 0 &&
++              is_property_to_check(properties.at(step.property_id).status))
++            {
++              qf_active_ids.insert(step.property_id);
++            }
++          }
++        }
++
++        std::unordered_set<irep_idt> bad_qsyms;
++        for(const auto &step : equation.SSA_steps)
++        {
++          if(step.ignore)
++            continue;
++          // Any qsym in a control-flow guard cannot be weakened.
++          mark_all_qsyms(step.guard, qsyms, bad_qsyms);
++          if(step.is_assignment())
++          {
++            const auto &lhs_id = step.ssa_lhs.get_identifier();
++            if(qsyms.count(lhs_id) > 0)
++            {
++              if(
++                !is_bool_or_c_bool(step.ssa_lhs.type()) ||
++                !check_monotone_quantifiers(
++                  step.ssa_rhs, true, qsyms, bad_qsyms))
++              {
++                bad_qsyms.insert(lhs_id);
++                mark_all_qsyms(step.ssa_rhs, qsyms, bad_qsyms);
++              }
++            }
++          }
++          else if(step.is_assume())
++          {
++            check_monotone_quantifiers(step.cond_expr, true, qsyms, bad_qsyms);
++          }
++          else
++          {
++            mark_all_qsyms(step.cond_expr, qsyms, bad_qsyms);
++          }
++        }
++
++        // Propagate `bad_qsyms` both backwards (if LHS is bad, RHS qsyms are
++        // bad) and forwards (if RHS uses a bad qsym, LHS cannot be kept in
++        // Phase 1 assumptions) to a fixed point.
++        bool bad_changed = true;
++        while(bad_changed)
++        {
++          bad_changed = false;
++          for(auto it = equation.SSA_steps.rbegin();
++              it != equation.SSA_steps.rend();
++              ++it)
++          {
++            if(it->ignore || !it->is_assignment())
++              continue;
++            const auto &lhs_id = it->ssa_lhs.get_identifier();
++            if(bad_qsyms.count(lhs_id) > 0)
++            {
++              const std::size_t before = bad_qsyms.size();
++              mark_all_qsyms(it->ssa_rhs, qsyms, bad_qsyms);
++              if(bad_qsyms.size() != before)
++                bad_changed = true;
++            }
++          }
++          for(const auto &step : equation.SSA_steps)
++          {
++            if(step.ignore || !step.is_assignment())
++              continue;
++            const auto &lhs_id = step.ssa_lhs.get_identifier();
++            if(
++              qsyms.count(lhs_id) > 0 && bad_qsyms.count(lhs_id) == 0 &&
++              expr_uses_symbols(step.ssa_rhs, bad_qsyms))
++            {
++              bad_qsyms.insert(lhs_id);
++              bad_changed = true;
++            }
++          }
++        }
++
++        // Save modified expressions so we restore the exact original equation
++        // before Phase 2.
++        std::vector<std::pair<
++          symex_target_equationt::SSA_stepst::iterator,
++          exprt>>
++          saved_rhs;
++        std::vector<std::pair<
++          symex_target_equationt::SSA_stepst::iterator,
++          exprt>>
++          saved_cond;
++
++        for(auto it = equation.SSA_steps.begin();
++            it != equation.SSA_steps.end();
++            ++it)
++        {
++          if(it->ignore)
++            continue;
++          if(it->is_assignment())
++          {
++            const auto &lhs_id = it->ssa_lhs.get_identifier();
++            if(
++              bad_qsyms.count(lhs_id) == 0 &&
++              (expr_has_quantifier(it->ssa_rhs) ||
++               expr_has_quantifier(it->cond_expr)))
++            {
++              saved_rhs.emplace_back(it, it->ssa_rhs);
++              saved_cond.emplace_back(it, it->cond_expr);
++              weaken_quantifiers_to_true(it->ssa_rhs);
++              weaken_quantifiers_to_true(it->cond_expr);
++            }
++          }
++          else if(it->is_assume())
++          {
++            if(
++              expr_uses_symbols(it->cond_expr, bad_qsyms) ||
++              expr_uses_symbols(it->guard, bad_qsyms) ||
++              expr_has_quantifier(it->guard))
++            {
++              it->ignore = true;
++            }
++            else if(expr_has_quantifier(it->cond_expr))
++            {
++              std::unordered_set<irep_idt> tmp_bad;
++              if(check_monotone_quantifiers(
++                   it->cond_expr, true, qsyms, tmp_bad) &&
++                 tmp_bad.empty())
++              {
++                saved_cond.emplace_back(it, it->cond_expr);
++                weaken_quantifiers_to_true(it->cond_expr);
++              }
++              else
++              {
++                it->ignore = true;
++              }
++            }
++          }
++        }
++
++        ::slice(equation);
++
++        bool qf_clean = !qf_active_ids.empty();
++        if(qf_clean)
++        {
++          for(const auto &step : equation.SSA_steps)
++          {
++            if(step.ignore)
++              continue;
++            if(
++              expr_has_quantifier(step.cond_expr) ||
++              expr_has_quantifier(step.guard) ||
++              (step.is_assignment() && expr_has_quantifier(step.ssa_rhs)))
++            {
++              qf_clean = false;
++              break;
++            }
++          }
++        }
++
++        if(qf_clean)
++        {
++          optionst qf_opts = options;
++          qf_opts.set_option("smt2", false);
++          qf_opts.set_option("cvc5", false);
++          qf_opts.set_option("z3", false);
++          qf_opts.set_option("bitwuzla", false);
++          qf_opts.set_option("boolector", false);
++          qf_opts.set_option("mathsat", false);
++          qf_opts.set_option("yices", false);
++          qf_opts.set_option("cprover-smt2", false);
++          qf_opts.set_option("generic", false);
++
++          propertiest qf_props;
++          for(const auto &pid : qf_active_ids)
++            qf_props.emplace(pid, properties.at(pid));
++
++          goto_symex_property_decidert qf_decider(
++            qf_opts, ui_message_handler, equation, ns);
++          ::prepare_property_decider(
++            qf_props, equation, qf_decider, ui_message_handler);
++
++          std::size_t qf_sat_iters = 0;
++          std::size_t qf_failed_total = 0;
++          for(std::size_t iter = 0; iter < 256; ++iter)
++          {
++            bool any_unknown = false;
++            for(const auto &p : qf_props)
++            {
++              if(p.second.status == property_statust::UNKNOWN)
++              {
++                any_unknown = true;
++                break;
++              }
++            }
++            if(!any_unknown)
++              break;
++
++            qf_decider.add_constraint_from_goals(
++              [&qf_props](const irep_idt &pid) {
++                return qf_props.at(pid).status == property_statust::UNKNOWN;
++              });
++            const auto qf_res = qf_decider.solve();
++            if(qf_res == decision_proceduret::resultt::D_UNSATISFIABLE)
++            {
++              std::size_t qf_passed = 0;
++              for(const auto &p : qf_props)
++              {
++                if(p.second.status == property_statust::UNKNOWN)
++                {
++                  properties.at(p.first).status = property_statust::PASS;
++                  result.updated_properties.insert(p.first);
++                  ++qf_passed;
++                }
++              }
++              log.status() << "Phase 1 QF-SAT: discharged " << qf_passed
++                           << " properties (" << qf_failed_total
++                           << " deferred to SMT2 in " << qf_sat_iters
++                           << " iterations)" << messaget::eom;
++              break;
++            }
++            else if(qf_res == decision_proceduret::resultt::D_SATISFIABLE)
++            {
++              ++qf_sat_iters;
++              std::unordered_set<irep_idt> failed_qf;
++              qf_decider.update_properties_status_from_goals(
++                qf_props, failed_qf, qf_res, false);
++              qf_failed_total += failed_qf.size();
++              for(const auto &fid : failed_qf)
++                log.status() << "Phase 1 QF-SAT defer #" << qf_sat_iters
++                             << ": " << fid << messaget::eom;
++              if(failed_qf.empty())
++                break;
++            }
++            else
++            {
++              break;
++            }
++          }
++        }
++
++        for(auto &entry : saved_rhs)
++          entry.first->ssa_rhs = std::move(entry.second);
++        for(auto &entry : saved_cond)
++          entry.first->cond_expr = std::move(entry.second);
++        reset_equation_conversion(equation, orig_ignore);
++
++        // Phase 2: check any remaining properties individually, sliced per
++        // property, with the configured SMT2 solver.
++        std::vector<irep_idt> remaining;
++        for(const auto &p : properties)
++        {
++          if(is_property_to_check(p.second.status))
++            remaining.push_back(p.first);
++        }
++
++        if(remaining.empty())
++        {
++          equation_generated = true;
++          return result;
++        }
++
++        // Snapshot the mutable expression fields of all steps so that each
++        // per-property pass sees the original equation, and the equation is
++        // restored before the standard decider fallback.
++        struct saved_equation_stepst
++        {
++          exprt ssa_rhs;
++          exprt guard;
++          exprt cond_expr;
++        };
++        std::vector<saved_equation_stepst> saved_equation_steps;
++        saved_equation_steps.reserve(equation.SSA_steps.size());
++        for(const auto &step : equation.SSA_steps)
++          saved_equation_steps.push_back(
++            saved_equation_stepst{step.ssa_rhs, step.guard, step.cond_expr});
++
++        for(const auto &pid : remaining)
++        {
++          log.status() << "Phase 2 SMT2 (" << remaining.size()
++                       << " remaining): checking " << pid << messaget::eom;
++          for(auto &step : equation.SSA_steps)
++          {
++            if(!step.ignore && step.is_assert() && step.property_id != pid)
++              step.ignore = true;
++          }
++          ::slice(equation);
++
++          auto solve_single_property = [&]() {
++            propertiest single_props;
++            single_props.emplace(pid, properties.at(pid));
++            optionst single_opts = options;
++            single_opts.set_option("smt2-no-produce-models", true);
++            clear_equation_conversion(equation);
++            goto_symex_property_decidert single_decider(
++              single_opts, ui_message_handler, equation, ns);
++            ::prepare_property_decider(
++              single_props, equation, single_decider, ui_message_handler);
++            single_decider.add_constraint_from_goals(
++              [&pid](const irep_idt &id) { return id == pid; });
++            const auto res = single_decider.solve();
++            clear_equation_conversion(equation);
++            return res;
++          };
++
++          decision_proceduret::resultt smt_res =
++            decision_proceduret::resultt::D_ERROR;
++          bool need_relaxed_solve = true;
++          if(!equation_requires_array_relaxation(equation))
++          {
++            // Quantifier relaxation is an over-approximation: it is sound for
++            // proving UNSAT but may lose enough information to produce a
++            // spurious SAT witness. Try the unmodified formula first and only
++            // fall back to relaxation when the solver cannot decide it.
++            const auto direct_res = solve_single_property();
++            if(
++              direct_res == decision_proceduret::resultt::D_UNSATISFIABLE ||
++              direct_res == decision_proceduret::resultt::D_SATISFIABLE)
++            {
++              smt_res = direct_res;
++              need_relaxed_solve = false;
++            }
++          }
++
++          std::vector<exprt> pending_assumptions;
++          exprt zero_offset_candidate = nil_exprt();
++          std::vector<symex_target_equationt::SSA_stepst::iterator>
++            added_assumptions;
++          std::vector<symex_target_equationt::SSA_stepst::iterator>
++            lemma_steps;
++          if(need_relaxed_solve)
++          {
++            apply_pointer_offset_simplification(
++              equation, ns, log, pending_assumptions, zero_offset_candidate);
++
++            const auto assume_cone = collect_step_cone(equation, false);
++            relax_quantifiers_in_equation(
++              equation, ns, log, true, assume_cone);
++
++            add_quantifier_instantiation_lemmas(
++              equation, ns, log, pending_assumptions);
++
++            relax_quantifiers_in_equation(
++              equation, ns, log, false, assume_cone);
++
++            relax_and_lower_array_comprehensions(
++              equation, ns, log, pending_assumptions);
++
++            added_assumptions =
++              insert_assumptions_before_first_assert(
++                equation, pending_assumptions);
++
++            if(!zero_offset_candidate.is_nil())
++            {
++              exprt attr_lemma =
++                equal_exprt(
++                  zero_offset_candidate,
++                  from_integer(0, zero_offset_candidate.type()));
++              const auto lemma_res = check_condition_with_smt2(
++                equation,
++                properties,
++                options,
++                ns,
++                pid,
++                attr_lemma,
++                ui_message_handler);
++              if(lemma_res == decision_proceduret::resultt::D_UNSATISFIABLE)
++              {
++                log.status() << "Zero-offset lemma proved ("
++                             << format(attr_lemma)
++                             << "); adding as assumption" << messaget::eom;
++                std::vector<exprt> lemma_vec;
++                lemma_vec.push_back(std::move(attr_lemma));
++                lemma_steps = insert_assumptions_before_first_assert(
++                  equation, lemma_vec);
++              }
++              else
++              {
++                log.status() << "Zero-offset lemma not proved; skipping"
++                             << messaget::eom;
++              }
++            }
++
++            smt_res = solve_single_property();
++          }
++
++          for(auto it = lemma_steps.rbegin(); it != lemma_steps.rend(); ++it)
++            equation.SSA_steps.erase(*it);
++          for(auto it = added_assumptions.rbegin();
++              it != added_assumptions.rend();
++              ++it)
++          {
++            equation.SSA_steps.erase(*it);
++          }
++
++          {
++            std::size_t restore_idx = 0;
++            for(auto &step : equation.SSA_steps)
++            {
++              if(restore_idx < saved_equation_steps.size())
++              {
++                step.ssa_rhs = saved_equation_steps[restore_idx].ssa_rhs;
++                step.guard = saved_equation_steps[restore_idx].guard;
++                step.cond_expr = saved_equation_steps[restore_idx].cond_expr;
++              }
++              ++restore_idx;
++            }
++          }
++          reset_equation_conversion(equation, orig_ignore);
++
++          if(smt_res == decision_proceduret::resultt::D_UNSATISFIABLE)
++          {
++            log.status() << "Phase 2 SMT2: " << pid << " -> PASS (UNSAT)"
++                         << messaget::eom;
++            properties.at(pid).status = property_statust::PASS;
++            result.updated_properties.insert(pid);
++          }
++          else if(smt_res == decision_proceduret::resultt::D_ERROR)
++          {
++            log.status() << "Phase 2 SMT2: " << pid << " -> ERROR"
++                         << messaget::eom;
++            properties.at(pid).status = property_statust::ERROR;
++            result.updated_properties.insert(pid);
++          }
++          else
++          {
++            log.status() << "Phase 2 SMT2: " << pid << " -> FAIL (SAT)"
++                         << messaget::eom;
++            // Leave failing property for the standard decider below so trace
++            // generation works natively, but continue discharging the rest.
++          }
++        }
++
++        if(!has_properties_to_check(properties))
++        {
++          equation_generated = true;
++          return result;
++        }
++
++        // Restrict equation to only remaining unchecked properties before
++        // falling through to the standard property decider.
++        for(auto &step : equation.SSA_steps)
++        {
++          if(
++            !step.ignore && step.is_assert() &&
++            (properties.count(step.property_id) == 0 ||
++             !is_property_to_check(properties.at(step.property_id).status)))
++          {
++            step.ignore = true;
++          }
++        }
++        ::slice(equation);
++      }
++    }
++
+     solver_runtime += prepare_property_decider(properties);
+ 
+     equation_generated = true;
+diff --git a/src/goto-checker/solver_factory.cpp b/src/goto-checker/solver_factory.cpp
+index 63526fd564..5ddb1e6080 100644
+--- a/src/goto-checker/solver_factory.cpp
++++ b/src/goto-checker/solver_factory.cpp
+@@ -537,7 +537,8 @@ solver_factoryt::get_smt2(smt2_dect::solvert solver)
+       logic,
+       solver,
+       options.get_option("external-smt2-solver"),
+-      message_handler);
++      message_handler,
++      !options.get_bool_option("smt2-no-produce-models"));
+ 
+     if(options.get_bool_option("fpa"))
+       smt2_dec->use_FPA_theory = true;
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc.cpp b/src/goto-instrument/contracts/dynamic-frames/dfcc.cpp
+index d4976e0d95..a4e334f0e8 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc.cpp
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc.cpp
+@@ -26,6 +26,8 @@ Author: Remi Delmas, delmarsd@amazon.com
+ #include "dfcc_lift_memory_predicates.h"
+ #include "dfcc_utils.h"
+ 
++#include <deque>
++
+ invalid_function_contract_pair_exceptiont::
+   invalid_function_contract_pair_exceptiont(
+     std::string reason,
+@@ -296,6 +298,54 @@ static void collect_contract_clause_functions(
+     find_used_functions(function_id, goto_model.goto_functions, dest);
+ }
+ 
++/// Adds to \p dest the functions referenced in loop invariant and decreases
++/// clauses of reachable functions (and their transitive callees) when side
++/// effect checks on loop contracts are disabled, so they are instrumented
++/// with a write set parameter matching the calls generated for those clauses.
++static void
++collect_loop_clause_functions(goto_modelt &goto_model, std::set<irep_idt> &dest)
++{
++  std::deque<irep_idt> worklist(dest.begin(), dest.end());
++  while(!worklist.empty())
++  {
++    const irep_idt fn_id = worklist.front();
++    worklist.pop_front();
++
++    const auto it = goto_model.goto_functions.function_map.find(fn_id);
++    if(
++      it == goto_model.goto_functions.function_map.end() ||
++      !it->second.body_available())
++      continue;
++
++    std::set<irep_idt> clause_functions;
++    for(const auto &inst : it->second.body.instructions)
++    {
++      if(!inst.is_goto())
++        continue;
++      const auto &cond = inst.condition();
++      const auto &inv = cond.find(ID_C_spec_loop_invariant);
++      if(inv.is_not_nil())
++        find_referenced_functions(
++          inv, goto_model.symbol_table, clause_functions);
++      const auto &dec = cond.find(ID_C_spec_decreases);
++      if(dec.is_not_nil())
++        find_referenced_functions(
++          dec, goto_model.symbol_table, clause_functions);
++    }
++
++    for(const auto &callee : clause_functions)
++    {
++      std::set<irep_idt> reachable;
++      find_used_functions(callee, goto_model.goto_functions, reachable);
++      for(const auto &reached : reachable)
++      {
++        if(dest.insert(reached).second)
++          worklist.push_back(reached);
++      }
++    }
++  }
++}
++
+ void dfcct::partition_function_symbols(
+   std::set<irep_idt> &contract_symbols,
+   std::set<irep_idt> &other_symbols)
+@@ -306,6 +356,12 @@ void dfcct::partition_function_symbols(
+     goto_model.goto_functions,
+     called_functions);
+   collect_contract_clause_functions(goto_model, called_functions);
++  if(
++    loop_contract_config.apply_loop_contracts &&
++    !loop_contract_config.check_side_effect)
++  {
++    collect_loop_clause_functions(goto_model, called_functions);
++  }
+ 
+   // collect contract and other symbols
+   for(auto &entry : goto_model.symbol_table)
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_cfg_info.cpp b/src/goto-instrument/contracts/dynamic-frames/dfcc_cfg_info.cpp
+index 4fb02c419e..ca590777fd 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_cfg_info.cpp
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_cfg_info.cpp
+@@ -526,16 +526,23 @@ dfcc_cfg_infot::dfcc_cfg_infot(
+ 
+     auto topsorted = loop_nesting_graph.topsort();
+ 
+-    bool has_loops_with_contracts = false;
++    bool needs_inferred_assigns = false;
+     for(const auto idx : topsorted)
+     {
+       topsorted_loops.push_back(idx);
+-      has_loops_with_contracts |= has_contract(
++      const bool contracted = has_contract(
+         loop_nesting_graph[idx].latch, loop_contract_config.check_side_effect);
++      if(contracted)
++      {
++        // Inferred assigns are only consumed by contracted loops that lack an
++        // explicit assigns clause. Skip full-function inlining and may-alias
++        // analysis when every contracted loop already specifies assigns.
++        needs_inferred_assigns |=
++          get_loop_assigns(loop_nesting_graph[idx].latch).operands().empty();
++      }
+     }
+ 
+-    // We infer loop assigns for all loops in the function.
+-    if(has_loops_with_contracts)
++    if(needs_inferred_assigns)
+     {
+       dfcc_infer_loop_assigns_for_function(
+         inferred_loop_assigns_map,
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_infer_loop_assigns.cpp b/src/goto-instrument/contracts/dynamic-frames/dfcc_infer_loop_assigns.cpp
+index e7471007f9..6ce963817e 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_infer_loop_assigns.cpp
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_infer_loop_assigns.cpp
+@@ -10,6 +10,7 @@ Author: Remi Delmas, delmasrd@amazon.com
+ #include <util/c_types.h>
+ #include <util/find_symbols.h>
+ #include <util/pointer_expr.h>
++#include <util/prefix.h>
+ #include <util/std_code.h>
+ 
+ #include <goto-programs/goto_inline.h>
+@@ -784,39 +785,141 @@ static void remove_dead_object_assignment(goto_functiont &goto_function)
+   }
+ }
+ 
+-/// The calls in \p program are not instrumented yet, and hence lack the write
+-/// set argument. A callee that has been instrumented already, however, has the
+-/// write set as its first parameter (see dfcc_utilst::add_parameter). Add a
+-/// nil argument (meaning "do not assign" to the inliner) for that parameter,
+-/// so that the other arguments bind to the parameters they belong to.
+-static void add_write_set_argument_placeholders(
+-  goto_programt &program,
+-  const namespacet &ns)
++/// Returns the type of the leading DFCC write-set parameter of \p id if \p id
++/// has already been instrumented, or std::nullopt otherwise.
++static std::optional<typet>
++write_set_parameter_type(const irep_idt &id, const namespacet &ns)
+ {
+-  for(auto &instruction : program.instructions)
++  const symbolt *symbol = nullptr;
++  if(ns.lookup(id, symbol))
++    return std::nullopt;
++
++  const auto &parameters = to_code_type(symbol->type).parameters();
++  if(
++    !parameters.empty() && parameters.front().get_base_name() ==
++                             dfcc_utilst::write_set_to_check_base_name)
+   {
+-    if(
+-      !instruction.is_function_call() ||
+-      instruction.call_function().id() != ID_symbol)
+-    {
+-      continue;
++    return parameters.front().type();
++  }
++
++  return std::nullopt;
++}
++
++/// Aligns write-set arguments across \p root_body and all transitively
++/// reachable callees in \p goto_functions for the duration of inlining during
++/// loop-assigns inference, restoring any modified callee call instructions on
++/// destruction.
++///
++/// Loop-assigns inference runs while DFCC is partway through instrumenting
++/// functions in arbitrary order, so reachable call chains can cross between
++/// uninstrumented and already-instrumented functions in either direction:
++/// - uninstrumented caller -> instrumented callee: prepend a nil_exprt
++///   placeholder so the inliner leaves the write-set parameter unassigned and
++///   binds the remaining arguments to their matching parameters;
++/// - instrumented caller -> uninstrumented callee: temporarily strip the
++///   prepended write-set argument so it is not bound to the callee's first
++///   original parameter.
++class write_set_argument_alignert
++{
++public:
++  write_set_argument_alignert(
++    goto_functionst &goto_functions,
++    goto_programt &root_body,
++    const namespacet &ns)
++  {
++    std::vector<irep_idt> worklist;
++    std::unordered_set<irep_idt> visited;
++
++    align_program(
++      root_body,
++      std::nullopt,
++      /*record_undo=*/false,
++      goto_functions,
++      ns,
++      worklist,
++      visited);
++
++    while(!worklist.empty())
++    {
++      const irep_idt caller_id = worklist.back();
++      worklist.pop_back();
++
++      auto &caller_body = goto_functions.function_map.at(caller_id).body;
++      const auto caller_ws_type = write_set_parameter_type(caller_id, ns);
++
++      align_program(
++        caller_body,
++        caller_ws_type,
++        /*record_undo=*/true,
++        goto_functions,
++        ns,
++        worklist,
++        visited);
+     }
++  }
+ 
+-    const symbolt *callee = nullptr;
+-    if(ns.lookup(
+-         to_symbol_expr(instruction.call_function()).identifier(), callee))
+-      continue;
++  ~write_set_argument_alignert()
++  {
++    for(auto &entry : saved_arguments)
++      entry.first->call_arguments() = std::move(entry.second);
++  }
+ 
+-    const auto &parameters = to_code_type(callee->type).parameters();
+-    if(
+-      !parameters.empty() && parameters.front().get_base_name() ==
+-                               dfcc_utilst::write_set_to_check_base_name)
++private:
++  std::vector<std::pair<goto_programt::targett, exprt::operandst>>
++    saved_arguments;
++
++  void align_program(
++    goto_programt &program,
++    const std::optional<typet> &caller_ws_type,
++    bool record_undo,
++    const goto_functionst &goto_functions,
++    const namespacet &ns,
++    std::vector<irep_idt> &worklist,
++    std::unordered_set<irep_idt> &visited)
++  {
++    Forall_goto_program_instructions(it, program)
+     {
+-      auto &arguments = instruction.call_arguments();
+-      arguments.insert(arguments.begin(), nil_exprt{});
++      if(!it->is_function_call() || it->call_function().id() != ID_symbol)
++        continue;
++
++      const irep_idt &callee_id =
++        to_symbol_expr(it->call_function()).identifier();
++
++      auto fn_it = goto_functions.function_map.find(callee_id);
++      if(
++        fn_it != goto_functions.function_map.end() &&
++        fn_it->second.body_available() && visited.insert(callee_id).second)
++      {
++        worklist.push_back(callee_id);
++      }
++
++      const auto callee_ws_type = write_set_parameter_type(callee_id, ns);
++
++      if(!caller_ws_type.has_value() && callee_ws_type.has_value())
++      {
++        auto &arguments = it->call_arguments();
++        if(record_undo)
++          saved_arguments.emplace_back(it, arguments);
++        arguments.insert(arguments.begin(), nil_exprt{});
++      }
++      else if(caller_ws_type.has_value() && !callee_ws_type.has_value())
++      {
++        const bool is_instrumentable_callee =
++          has_prefix(id2string(callee_id), CPROVER_PREFIX "file_local") ||
++          !dfcc_is_cprover_function_symbol(callee_id);
++        auto &arguments = it->call_arguments();
++        if(
++          is_instrumentable_callee && !arguments.empty() &&
++          arguments.front().type() == *caller_ws_type)
++        {
++          if(record_undo)
++            saved_arguments.emplace_back(it, arguments);
++          arguments.erase(arguments.begin());
++        }
++      }
+     }
+   }
+-}
++};
+ 
+ void dfcc_infer_loop_assigns_for_function(
+   std::map<std::size_t, assignst> &inferred_loop_assigns_map,
+@@ -862,13 +965,16 @@ void dfcc_infer_loop_assigns_for_function(
+   // summaries of their writes, see `write_summary_bodiest`.
+   write_summary_bodiest summary_bodies(goto_functions, ns);
+ 
+-  add_write_set_argument_placeholders(goto_function_copy.body, ns);
+-
+-  // Inline all function calls in goto_function_copy; this is best-effort
+-  // inlining, we can safely ignore warnings here.
+-  null_message_handlert null_message_handler;
+-  goto_program_inline(
+-    goto_functions, goto_function_copy.body, ns, null_message_handler);
++  {
++    write_set_argument_alignert align_args(
++      goto_functions, goto_function_copy.body, ns);
++
++    // Inline all function calls in goto_function_copy; this is best-effort
++    // inlining, we can safely ignore warnings here.
++    null_message_handlert null_message_handler;
++    goto_program_inline(
++      goto_functions, goto_function_copy.body, ns, null_message_handler);
++  }
+   // Update the body to make sure all goto correctly jump to valid targets.
+   goto_function_copy.body.update();
+   // Build the loop graph after inlining.
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument.cpp b/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument.cpp
+index 9353c462c0..5fa2882353 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument.cpp
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument.cpp
+@@ -63,7 +63,13 @@ dfcc_instrumentt::dfcc_instrumentt(
+       message_handler,
+       library,
+       spec_functions,
+-      contract_clauses_codegen),
++      contract_clauses_codegen,
++      [this](
++        const exprt &write_set,
++        goto_programt::targett &target,
++        goto_programt &goto_program) {
++        instrument_call_instruction(write_set, target, goto_program);
++      }),
+     ns(goto_model.symbol_table)
+ {
+   // these come from different assert.h implementation on different systems
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.cpp b/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.cpp
+index 314890a5ca..1e38efc233 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.cpp
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.cpp
+@@ -16,6 +16,8 @@ Date: April 2023
+ #include <util/arith_tools.h>
+ #include <util/c_types.h>
+ #include <util/expr_util.h>
++#include <util/prefix.h>
++#include <util/std_code.h>
+ 
+ #include <goto-instrument/contracts/utils.h>
+ 
+@@ -26,19 +28,233 @@ Date: April 2023
+ #include "dfcc_spec_functions.h"
+ #include "dfcc_utils.h"
+ 
++/// True iff \p expr is a call to `__CPROVER_is_fresh`.
++static bool is_fresh_call(const exprt &expr)
++{
++  if(
++    expr.id() != ID_side_effect ||
++    to_side_effect_expr(expr).get_statement() != ID_function_call)
++  {
++    return false;
++  }
++  const exprt &function = to_side_effect_expr_function_call(expr).function();
++  return function.id() == ID_symbol &&
++         has_prefix(
++           id2string(to_symbol_expr(function).identifier()),
++           CPROVER_PREFIX "is_fresh");
++}
++
++/// Rewrites direct calls to `__CPROVER_is_fresh` in \p program into calls to
++/// `__CPROVER_contracts_is_fresh` with \p write_set.
++static void rewrite_is_fresh_calls(
++  goto_programt &program,
++  dfcc_libraryt &library,
++  const exprt &write_set)
++{
++  for(auto &instruction : program.instructions)
++  {
++    if(!instruction.is_function_call())
++      continue;
++    const exprt &function = instruction.call_function();
++    if(
++      function.id() != ID_symbol ||
++      !has_prefix(
++        id2string(to_symbol_expr(function).identifier()),
++        CPROVER_PREFIX "is_fresh"))
++    {
++      continue;
++    }
++    const bool may_fail = !function.source_location().get_bool("no_fail");
++    to_symbol_expr(instruction.call_function())
++      .identifier(library.dfcc_fun_symbol[dfcc_funt::IS_FRESH].name);
++    auto &arguments = instruction.call_arguments();
++    arguments[0] = address_of_exprt(arguments[0]);
++    arguments.push_back(make_boolean_expr(may_fail));
++    arguments.push_back(write_set);
++  }
++}
++
++/// True iff \p invariant calls `__CPROVER_is_fresh`, directly or transitively
++/// through functions it calls.
++static bool uses_is_fresh(
++  const exprt &invariant,
++  const goto_functionst &goto_functions,
++  const irep_idt &library_is_fresh)
++{
++  if(has_subexpr(invariant, is_fresh_call))
++    return true;
++  const auto is_is_fresh = [&library_is_fresh](const irep_idt &id)
++  {
++    return id == library_is_fresh ||
++           has_prefix(id2string(id), CPROVER_PREFIX "is_fresh");
++  };
++  std::vector<irep_idt> worklist;
++  invariant.visit_pre(
++    [&worklist](const exprt &expr)
++    {
++      if(
++        expr.id() == ID_side_effect &&
++        to_side_effect_expr(expr).get_statement() == ID_function_call)
++      {
++        const exprt &function =
++          to_side_effect_expr_function_call(expr).function();
++        if(function.id() == ID_symbol)
++          worklist.push_back(to_symbol_expr(function).identifier());
++      }
++    });
++  std::set<irep_idt> visited;
++  while(!worklist.empty())
++  {
++    const irep_idt id = worklist.back();
++    worklist.pop_back();
++    if(!visited.insert(id).second)
++      continue;
++    const auto function = goto_functions.function_map.find(id);
++    if(function == goto_functions.function_map.end())
++      continue;
++    for(const auto &instruction : function->second.body.instructions)
++    {
++      if(
++        !instruction.is_function_call() ||
++        instruction.call_function().id() != ID_symbol)
++      {
++        continue;
++      }
++      const irep_idt &callee =
++        to_symbol_expr(instruction.call_function()).identifier();
++      if(is_is_fresh(callee))
++        return true;
++      worklist.push_back(callee);
++    }
++  }
++  return false;
++}
++
++/// Maximum number of objects that `__CPROVER_is_fresh` predicates in a loop
++/// invariant may describe when entering the loop.
++static const std::size_t max_objects_owned_on_entry = 8;
++
++/// Global library counter of live dynamic objects owned by write sets.
++static symbol_exprt nof_live_allocated(const namespacet &ns)
++{
++  return ns.lookup(CPROVER_PREFIX "contracts_nof_live_allocated").symbol_expr();
++}
++
++void dfcc_instrument_loopt::add_fresh_context_instructions(
++  const symbol_exprt &addr_of_loop_write_set,
++  const exprt &outer_write_set,
++  const source_locationt &location,
++  goto_programt &dest)
++{
++  PRECONDITION(fresh_context.has_value());
++  const fresh_contextt &ctx = fresh_context.value();
++
++  dest.add(goto_programt::make_decl(ctx.ptr_pred_ctx, location));
++  dest.add(goto_programt::make_decl(ctx.addr_of_ptr_pred_ctx, location));
++  dest.add(goto_programt::make_assignment(
++    ctx.addr_of_ptr_pred_ctx, address_of_exprt(ctx.ptr_pred_ctx), location));
++  dest.add(goto_programt::make_function_call(
++    library.ptr_pred_ctx_init_call(ctx.addr_of_ptr_pred_ctx, location),
++    location));
++  dest.add(goto_programt::make_function_call(
++    library.ptr_pred_ctx_init_owned_call(ctx.addr_of_ptr_pred_ctx, location),
++    location));
++
++  dest.add(goto_programt::make_decl(ctx.invariant_write_set, location));
++  dest.add(goto_programt::make_decl(ctx.addr_of_invariant_write_set, location));
++  dest.add(goto_programt::make_assignment(
++    ctx.addr_of_invariant_write_set,
++    address_of_exprt(ctx.invariant_write_set),
++    location));
++  dest.add(goto_programt::make_function_call(
++    library.write_set_create_loop_invariant_call(
++      ctx.addr_of_invariant_write_set,
++      ctx.addr_of_ptr_pred_ctx,
++      addr_of_loop_write_set,
++      outer_write_set,
++      location),
++    location));
++}
++
++void dfcc_instrument_loopt::add_invariant_evaluation(
++  goto_programt &evaluation,
++  std::optional<fresh_eval_modet> fresh_mode,
++  const source_locationt &location,
++  goto_programt &dest)
++{
++  if(!fresh_mode.has_value())
++  {
++    instrument_clause_calls(evaluation);
++    dest.destructive_append(evaluation);
++    return;
++  }
++
++  PRECONDITION(fresh_context.has_value());
++  const fresh_contextt &ctx = fresh_context.value();
++  const null_pointer_exprt null_write_set(
++    to_pointer_type(library.dfcc_type[dfcc_typet::WRITE_SET_PTR]));
++
++  rewrite_is_fresh_calls(evaluation, library, ctx.addr_of_invariant_write_set);
++  instrument_clause_calls(evaluation);
++
++  dest.add(goto_programt::make_function_call(
++    library.ptr_pred_ctx_init_call(ctx.addr_of_ptr_pred_ctx, location),
++    location));
++  dest.add(goto_programt::make_function_call(
++    library.write_set_set_loop_invariant_ctx_call(
++      ctx.addr_of_invariant_write_set,
++      ctx.addr_of_loop_write_set,
++      static_cast<unsigned char>(*fresh_mode),
++      location),
++    location));
++
++  const symbol_exprt invariant_write_set =
++    ns.lookup(CPROVER_PREFIX "contracts_loop_invariant_write_set")
++      .symbol_expr();
++  const symbol_exprt invariant_owned =
++    ns.lookup(CPROVER_PREFIX "contracts_loop_invariant_owned").symbol_expr();
++  dest.add(goto_programt::make_assignment(
++    invariant_write_set, ctx.addr_of_invariant_write_set, location));
++  dest.add(goto_programt::make_assignment(
++    invariant_owned, ctx.addr_of_ptr_pred_ctx, location));
++  dest.destructive_append(evaluation);
++  dest.add(goto_programt::make_assignment(
++    invariant_owned,
++    null_pointer_exprt(to_pointer_type(invariant_owned.type())),
++    location));
++  dest.add(goto_programt::make_assignment(
++    invariant_write_set, null_write_set, location));
++}
++
+ dfcc_instrument_loopt::dfcc_instrument_loopt(
+   goto_modelt &goto_model,
+   message_handlert &message_handler,
+   dfcc_libraryt &library,
+   dfcc_spec_functionst &spec_functions,
+-  dfcc_contract_clauses_codegent &contract_clauses_codegen)
++  dfcc_contract_clauses_codegent &contract_clauses_codegen,
++  std::function<void(const exprt &, goto_programt::targett &, goto_programt &)>
++    instrument_call)
+   : goto_model(goto_model),
+     log(message_handler),
+     library(library),
+     spec_functions(spec_functions),
+     contract_clauses_codegen(contract_clauses_codegen),
+-    ns(goto_model.symbol_table)
++    ns(goto_model.symbol_table),
++    instrument_call(std::move(instrument_call))
++{
++}
++
++void dfcc_instrument_loopt::instrument_clause_calls(
++  goto_programt &program) const
+ {
++  const auto null_write_set = null_pointer_exprt(
++    to_pointer_type(library.dfcc_type[dfcc_typet::WRITE_SET_PTR]));
++  for(auto it = program.instructions.begin(); it != program.instructions.end();
++      ++it)
++  {
++    if(it->is_function_call())
++      instrument_call(null_write_set, it, program);
++  }
+ }
+ 
+ void dfcc_instrument_loopt::operator()(
+@@ -136,6 +352,39 @@ void dfcc_instrument_loopt::operator()(
+   goto_programt::targett loop_latch =
+     loop.find_latch(goto_function.body).value();
+   exprt invariant(loop.invariant);
++
++  fresh_context.reset();
++  if(uses_is_fresh(
++       invariant,
++       goto_model.goto_functions,
++       library.dfcc_fun_symbol[dfcc_funt::IS_FRESH].name))
++  {
++    const auto make_variable = [&](const typet &type, const std::string &name)
++    {
++      return dfcc_utilst::create_symbol(
++        symbol_table,
++        type,
++        function_id,
++        name + "_loop_" + std::to_string(cbmc_loop_id),
++        head_location);
++    };
++    fresh_context = fresh_contextt{
++      loop.addr_of_write_set_var,
++      make_variable(
++        library.dfcc_type[dfcc_typet::PTR_PRED_CTX], "__ptr_pred_ctx"),
++      make_variable(
++        library.dfcc_type[dfcc_typet::PTR_PRED_CTX_PTR],
++        "__address_of_ptr_pred_ctx"),
++      make_variable(
++        library.dfcc_type[dfcc_typet::WRITE_SET], "__write_set_invariant"),
++      make_variable(
++        library.dfcc_type[dfcc_typet::WRITE_SET_PTR],
++        "__address_of_write_set_invariant"),
++      make_variable(size_type(), "__saved_nof_live"),
++      make_variable(size_type(), "__nof_live_step"),
++      make_variable(size_type(), "__nof_fresh_step")};
++  }
++
+   const auto history_var_map = add_prehead_instructions(
+     loop_id,
+     function_id,
+@@ -148,6 +397,7 @@ void dfcc_instrument_loopt::operator()(
+     assigns,
+     loop.write_set_var,
+     loop.addr_of_write_set_var,
++    outer_write_set,
+     entered_loop,
+     initial_invariant,
+     in_base_case,
+@@ -217,6 +467,7 @@ dfcc_instrument_loopt::add_prehead_instructions(
+   const exprt::operandst &assigns,
+   const symbol_exprt &loop_write_set,
+   const symbol_exprt &addr_of_loop_write_set,
++  const exprt &outer_write_set,
+   const symbol_exprt &entered_loop,
+   const symbol_exprt &initial_invariant,
+   const symbol_exprt &in_base_case,
+@@ -247,6 +498,7 @@ dfcc_instrument_loopt::add_prehead_instructions(
+   invariant.swap(replace_history_result.expression_after_replacement);
+   goto_programt &pre_loop_head_instrs =
+     replace_history_result.history_construction;
++  instrument_clause_calls(pre_loop_head_instrs);
+ 
+   // entered_loop = false
+   {
+@@ -256,24 +508,6 @@ dfcc_instrument_loopt::add_prehead_instructions(
+       entered_loop, false_exprt{}, loop_head_location));
+   }
+ 
+-  // initial_invariant = <loop_invariant>;
+-  {
+-    // Create a snapshot of the invariant so that we can check the base case,
+-    // if the loop is not vacuous and must be abstracted with contracts.
+-    pre_loop_head_instrs.add(
+-      goto_programt::make_decl(initial_invariant, loop_head_location));
+-
+-    // Although the invariant at this point will not have side effects,
+-    // it is still a C expression, and needs to be "goto_convert"ed.
+-    // Note that this conversion may emit many GOTO instructions.
+-    code_frontend_assignt initial_invariant_assignment{
+-      initial_invariant, invariant, loop_head_location};
+-    goto_convertt converter(symbol_table, log.get_message_handler());
+-    converter.set_prefix(id2string(function_id) + "::$tmp");
+-    converter.goto_convert(
+-      initial_invariant_assignment, pre_loop_head_instrs, language_mode);
+-  }
+-
+   {
+     // Create a temporary variable to track base case vs inductive case
+     // instrumentation of the loop.
+@@ -302,9 +536,19 @@ dfcc_instrument_loopt::add_prehead_instructions(
+       address_of_exprt(loop_write_set),
+       loop_head_location));
+ 
++    const bool allow_allocation = fresh_context.has_value();
++    const std::size_t nof_frees =
++      allow_allocation ? max_objects_owned_on_entry : 0;
+     code_function_callt call = library.write_set_create_call(
+       addr_of_loop_write_set,
+       from_integer(assigns.size(), size_type()),
++      from_integer(nof_frees, size_type()),
++      false_exprt(),
++      false_exprt(),
++      false_exprt(),
++      false_exprt(),
++      make_boolean_expr(allow_allocation),
++      make_boolean_expr(allow_allocation),
+       loop_head_location);
+     pre_loop_head_instrs.add(
+       goto_programt::make_function_call(call, loop_head_location));
+@@ -312,6 +556,59 @@ dfcc_instrument_loopt::add_prehead_instructions(
+     pre_loop_head_instrs.destructive_append(assigns_instrs);
+   }
+ 
++  if(fresh_context.has_value())
++  {
++    add_fresh_context_instructions(
++      addr_of_loop_write_set,
++      outer_write_set,
++      loop_head_location,
++      pre_loop_head_instrs);
++    // Entry evaluation only transfers existing objects into the loop write
++    // set; preserve the global live-allocation count across it so 0-iteration
++    // loops do not perturb enclosing counters.
++    pre_loop_head_instrs.add(goto_programt::make_decl(
++      fresh_context->saved_nof_live, loop_head_location));
++    pre_loop_head_instrs.add(goto_programt::make_assignment(
++      fresh_context->saved_nof_live,
++      nof_live_allocated(ns),
++      loop_head_location));
++  }
++
++  // initial_invariant = <loop_invariant>;
++  {
++    // Create a snapshot of the invariant so that we can check the base case,
++    // if the loop is not vacuous and must be abstracted with contracts.
++    pre_loop_head_instrs.add(
++      goto_programt::make_decl(initial_invariant, loop_head_location));
++
++    // Although the invariant at this point will not have side effects other
++    // than calls to `__CPROVER_is_fresh`, it is still a C expression, and
++    // needs to be "goto_convert"ed.
++    // Note that this conversion may emit many GOTO instructions.
++    code_frontend_assignt initial_invariant_assignment{
++      initial_invariant, invariant, loop_head_location};
++    goto_programt initial_invariant_instrs;
++    goto_convertt converter(symbol_table, log.get_message_handler());
++    converter.set_prefix(id2string(function_id) + "::$tmp");
++    converter.goto_convert(
++      initial_invariant_assignment, initial_invariant_instrs, language_mode);
++    add_invariant_evaluation(
++      initial_invariant_instrs,
++      fresh_context.has_value()
++        ? std::optional<fresh_eval_modet>{fresh_eval_modet::ENTRY_ASSERT}
++        : std::nullopt,
++      loop_head_location,
++      pre_loop_head_instrs);
++  }
++
++  if(fresh_context.has_value())
++  {
++    pre_loop_head_instrs.add(goto_programt::make_assignment(
++      nof_live_allocated(ns),
++      fresh_context->saved_nof_live,
++      loop_head_location));
++  }
++
+   // goto HEAD;
+   pre_loop_head_instrs.add(
+     goto_programt::make_goto(loop_head, true_exprt{}, loop_head_location));
+@@ -428,6 +725,21 @@ dfcc_instrument_loopt::add_step_instructions(
+       in_loop_havoc_block, false_exprt{}, loop_head_location));
+   }
+ 
++  if(fresh_context.has_value())
++  {
++    // Model that previous iterations may have freed or modified entry-owned
++    // objects, then reset the owned list so only objects created by the step
++    // assumption or step body count as owned at the end of the step.
++    step_instrs.add(goto_programt::make_function_call(
++      library.write_set_deallocate_or_havoc_freeable_call(
++        addr_of_loop_write_set, loop_head_location),
++      loop_head_location));
++    step_instrs.add(goto_programt::make_function_call(
++      library.ptr_pred_ctx_init_owned_call(
++        fresh_context->addr_of_ptr_pred_ctx, loop_head_location),
++      loop_head_location));
++  }
++
+   goto_convertt converter(symbol_table, log.get_message_handler());
+   converter.set_prefix(id2string(function_id) + "::$tmp");
+   const irep_idt &language_mode =
+@@ -436,33 +748,59 @@ dfcc_instrument_loopt::add_step_instructions(
+     // Assume the loop invariant after havocing the state; produce one
+     // assumption per conjunct to ease analysis of counterexamples, and possibly
+     // also improve solver performance (observed with Bitwuzla)
++    goto_programt assume_instrs;
+     if(invariant.id() == ID_and)
+     {
+       for(const auto &op : invariant.operands())
+       {
+         code_assumet assumption{op};
+         assumption.add_source_location() = loop_head_location;
+-        converter.goto_convert(assumption, step_instrs, language_mode);
++        converter.goto_convert(assumption, assume_instrs, language_mode);
+       }
+     }
+     else
+     {
+       code_assumet assumption{invariant};
+       assumption.add_source_location() = loop_head_location;
+-      converter.goto_convert(assumption, step_instrs, language_mode);
++      converter.goto_convert(assumption, assume_instrs, language_mode);
++    }
++    add_invariant_evaluation(
++      assume_instrs,
++      fresh_context.has_value()
++        ? std::optional<fresh_eval_modet>{fresh_eval_modet::STEP_ASSUME}
++        : std::nullopt,
++      loop_head_location,
++      step_instrs);
++    if(fresh_context.has_value())
++    {
++      step_instrs.add(goto_programt::make_decl(
++        fresh_context->nof_live_step, loop_head_location));
++      step_instrs.add(goto_programt::make_assignment(
++        fresh_context->nof_live_step,
++        nof_live_allocated(ns),
++        loop_head_location));
++      step_instrs.add(goto_programt::make_decl(
++        fresh_context->nof_fresh_step, loop_head_location));
++      step_instrs.add(goto_programt::make_assignment(
++        fresh_context->nof_fresh_step,
++        member_exprt{fresh_context->ptr_pred_ctx, "nof_fresh", size_type()},
++        loop_head_location));
+     }
+   }
+ 
+   {
+     // Generate assignments to store the multidimensional decreases clause's
+     // value just before the loop_head.
++    goto_programt decreases_instrs;
+     for(size_t i = 0; i < old_decreases_vars.size(); i++)
+     {
+       code_frontend_assignt old_decreases_assignment{
+         old_decreases_vars[i], decreases_clauses[i], loop_head_location};
+       converter.goto_convert(
+-        old_decreases_assignment, step_instrs, language_mode);
++        old_decreases_assignment, decreases_instrs, language_mode);
+     }
++    instrument_clause_calls(decreases_instrs);
++    step_instrs.destructive_append(decreases_instrs);
+   }
+ 
+   goto_function.body.destructive_insert(loop_head, step_instrs);
+@@ -533,20 +871,49 @@ void dfcc_instrument_loopt::add_body_instructions(
+     // Assert the loop invariant after havocing the state; produce one assertion
+     // per conjunct to ease analysis of counterexamples, and possibly also
+     // improve solver performance (observed with Bitwuzla)
++    goto_programt assert_instrs;
+     if(invariant.id() == ID_and)
+     {
+       for(const auto &op : invariant.operands())
+       {
+         code_assertt assertion{op};
+         assertion.add_source_location() = check_location;
+-        converter.goto_convert(assertion, pre_loop_latch_instrs, language_mode);
++        converter.goto_convert(assertion, assert_instrs, language_mode);
+       }
+     }
+     else
+     {
+       code_assertt assertion{invariant};
+       assertion.add_source_location() = check_location;
+-      converter.goto_convert(assertion, pre_loop_latch_instrs, language_mode);
++      converter.goto_convert(assertion, assert_instrs, language_mode);
++    }
++    add_invariant_evaluation(
++      assert_instrs,
++      fresh_context.has_value()
++        ? std::optional<fresh_eval_modet>{fresh_eval_modet::STEP_END_ASSERT}
++        : std::nullopt,
++      loop_head_location,
++      pre_loop_latch_instrs);
++
++    if(fresh_context.has_value())
++    {
++      source_locationt alloc_check_location(loop_head_location);
++      alloc_check_location.set_property_class("loop_allocations");
++      alloc_check_location.set_comment(
++        "Check that the step accounts for all dynamic objects for loop " +
++        id2string(alloc_check_location.get_function()) + "." +
++        std::to_string(cbmc_loop_id));
++      // Conservation law:
++      //   nof_live_allocated - nof_live_step == nof_fresh_end - nof_fresh_step
++      // Supports constant count, empty->allocated (0->1), and freed (1->0).
++      pre_loop_latch_instrs.add(goto_programt::make_assertion(
++        equal_exprt{
++          plus_exprt{nof_live_allocated(ns), fresh_context->nof_fresh_step},
++          plus_exprt{
++            fresh_context->nof_live_step,
++            member_exprt{
++              fresh_context->ptr_pred_ctx, "nof_fresh", size_type()}}},
++        alloc_check_location));
+     }
+   }
+ 
+@@ -555,13 +922,16 @@ void dfcc_instrument_loopt::add_body_instructions(
+     // value after one iteration of the loop.
+     if(!decreases_clauses.empty())
+     {
++      goto_programt decreases_instrs;
+       for(size_t i = 0; i < new_decreases_vars.size(); i++)
+       {
+         code_frontend_assignt new_decreases_assignment{
+           new_decreases_vars[i], decreases_clauses[i], loop_head_location};
+         converter.goto_convert(
+-          new_decreases_assignment, pre_loop_latch_instrs, language_mode);
++          new_decreases_assignment, decreases_instrs, language_mode);
+       }
++      instrument_clause_calls(decreases_instrs);
++      pre_loop_latch_instrs.destructive_append(decreases_instrs);
+ 
+       // Generate assertion that the multidimensional decreases clause's value
+       // after the loop is lexicographically smaller than its initial value.
+@@ -679,6 +1049,24 @@ void dfcc_instrument_loopt::add_exit_instructions(
+     loop_exit_program.add(goto_programt::make_dead(
+       to_symbol_expr(addr_of_loop_write_set), exit_location));
+ 
++    if(fresh_context.has_value())
++    {
++      loop_exit_program.add(
++        goto_programt::make_dead(fresh_context->ptr_pred_ctx, exit_location));
++      loop_exit_program.add(goto_programt::make_dead(
++        fresh_context->addr_of_ptr_pred_ctx, exit_location));
++      loop_exit_program.add(goto_programt::make_dead(
++        fresh_context->invariant_write_set, exit_location));
++      loop_exit_program.add(goto_programt::make_dead(
++        fresh_context->addr_of_invariant_write_set, exit_location));
++      loop_exit_program.add(
++        goto_programt::make_dead(fresh_context->saved_nof_live, exit_location));
++      loop_exit_program.add(
++        goto_programt::make_dead(fresh_context->nof_live_step, exit_location));
++      loop_exit_program.add(
++        goto_programt::make_dead(fresh_context->nof_fresh_step, exit_location));
++    }
++
+     // Mark history variables as going out of scope.
+     for(const auto &v : history_var_map)
+       loop_exit_program.add(goto_programt::make_dead(v.second, exit_location));
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.h b/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.h
+index 0db2bb5889..dca6559ca4 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.h
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_instrument_loop.h
+@@ -23,6 +23,9 @@ Date: April 2023
+ 
+ #include <analyses/local_may_alias.h>
+ 
++#include <functional>
++#include <optional>
++
+ class dfcc_spec_functionst;
+ class dfcc_libraryt;
+ class dfcc_instrumentt;
+@@ -43,12 +46,18 @@ class dfcc_instrument_loopt
+   /// to GOTO instructions.
+   /// \param[inout] contract_clauses_codegen Class used to generate GOTO
+   /// instructions from contract clauses.
++  /// \param[in] instrument_call Instruments a call instruction in a loop
++  /// contract clause by passing a write set argument when the callee is
++  /// instrumented.
+   dfcc_instrument_loopt(
+     goto_modelt &goto_model,
+     message_handlert &message_handler,
+     dfcc_libraryt &library,
+     dfcc_spec_functionst &spec_functions,
+-    dfcc_contract_clauses_codegent &contract_clauses_codegen);
++    dfcc_contract_clauses_codegent &contract_clauses_codegen,
++    std::function<
++      void(const exprt &, goto_programt::targett &, goto_programt &)>
++      instrument_call);
+ 
+   /// \brief Replaces a loop by a base + step abstraction generated from its
+   /// contract.
+@@ -152,6 +161,57 @@ class dfcc_instrument_loopt
+   dfcc_spec_functionst &spec_functions;
+   dfcc_contract_clauses_codegent &contract_clauses_codegen;
+   namespacet ns;
++  std::function<void(const exprt &, goto_programt::targett &, goto_programt &)>
++    instrument_call;
++
++  /// Instruments calls inside GOTO instructions generated for loop contract
++  /// clauses (`loop_entry`, loop invariants, decreases clauses) by passing a
++  /// null write set to instrumented callees.
++  void instrument_clause_calls(goto_programt &program) const;
++
++  /// Loop-invariant evaluation mode for loops whose invariant uses
++  /// `__CPROVER_is_fresh`.
++  enum class fresh_eval_modet : unsigned char
++  {
++    ENTRY_ASSERT = 0,
++    STEP_ASSUME = 1,
++    STEP_END_ASSERT = 2
++  };
++
++  /// Appends \p evaluation to \p dest, instrumenting clause calls and, when
++  /// \p fresh_mode is set, configuring the loop's `__CPROVER_is_fresh`
++  /// evaluation context around \p evaluation.
++  void add_invariant_evaluation(
++    goto_programt &evaluation,
++    std::optional<fresh_eval_modet> fresh_mode,
++    const source_locationt &location,
++    goto_programt &dest);
++
++  /// Variables used to evaluate `__CPROVER_is_fresh` predicates in the
++  /// invariant of the loop being instrumented (directly or via callees).
++  struct fresh_contextt
++  {
++    symbol_exprt addr_of_loop_write_set;
++    symbol_exprt ptr_pred_ctx;
++    symbol_exprt addr_of_ptr_pred_ctx;
++    symbol_exprt invariant_write_set;
++    symbol_exprt addr_of_invariant_write_set;
++    symbol_exprt saved_nof_live;
++    symbol_exprt nof_live_step;
++    symbol_exprt nof_fresh_step;
++  };
++
++  /// Set when the invariant of the loop being instrumented uses
++  /// `__CPROVER_is_fresh`.
++  std::optional<fresh_contextt> fresh_context;
++
++  /// Declares and initializes \ref fresh_context variables after the loop's
++  /// write set is created.
++  void add_fresh_context_instructions(
++    const symbol_exprt &addr_of_loop_write_set,
++    const exprt &outer_write_set,
++    const source_locationt &location,
++    goto_programt &dest);
+ 
+   /// \brief Adds instructions of prehead block, and return history variables.
+   ///
+@@ -206,6 +266,7 @@ class dfcc_instrument_loopt
+     const exprt::operandst &assigns,
+     const symbol_exprt &loop_write_set,
+     const symbol_exprt &addr_of_loop_write_set,
++    const exprt &outer_write_set,
+     const symbol_exprt &entered_loop,
+     const symbol_exprt &initial_invariant,
+     const symbol_exprt &in_base_case,
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_library.cpp b/src/goto-instrument/contracts/dynamic-frames/dfcc_library.cpp
+index b59659cb5c..740ee91a57 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_library.cpp
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_library.cpp
+@@ -8,10 +8,12 @@ Author: Remi Delmas, delmarsd@amazon.com
+ 
+ #include "dfcc_library.h"
+ 
++#include <util/arith_tools.h>
+ #include <util/arith_tools.h>
+ #include <util/c_types.h>
+ #include <util/config.h>
+ #include <util/cprover_prefix.h>
++#include <util/expr_util.h>
+ #include <util/format_type.h>
+ #include <util/message.h>
+ #include <util/pointer_expr.h>
+@@ -81,6 +83,13 @@ const std::map<dfcc_funt, irep_idt> create_dfcc_fun_to_name()
+     {dfcc_funt::OBJ_SET_CONTAINS_EXACT,
+      CONTRACTS_PREFIX "obj_set_contains_exact"},
+     {dfcc_funt::WRITE_SET_CREATE, CONTRACTS_PREFIX "write_set_create"},
++    {dfcc_funt::WRITE_SET_CREATE_LOOP_INVARIANT,
++     CONTRACTS_PREFIX "write_set_create_loop_invariant"},
++    {dfcc_funt::WRITE_SET_SET_LOOP_INVARIANT_CTX,
++     CONTRACTS_PREFIX "write_set_set_loop_invariant_ctx"},
++    {dfcc_funt::WRITE_SET_RECORD_OWNED,
++     CONTRACTS_PREFIX "write_set_record_owned"},
++    {dfcc_funt::WRITE_SET_IS_OWNED, CONTRACTS_PREFIX "write_set_is_owned"},
+     {dfcc_funt::WRITE_SET_RELEASE, CONTRACTS_PREFIX "write_set_release"},
+     {dfcc_funt::WRITE_SET_INSERT_ASSIGNABLE,
+      CONTRACTS_PREFIX "write_set_insert_assignable"},
+@@ -119,6 +128,8 @@ const std::map<dfcc_funt, irep_idt> create_dfcc_fun_to_name()
+      CONTRACTS_PREFIX "write_set_check_frees_clause_inclusion"},
+     {dfcc_funt::WRITE_SET_DEALLOCATE_FREEABLE,
+      CONTRACTS_PREFIX "write_set_deallocate_freeable"},
++    {dfcc_funt::WRITE_SET_DEALLOCATE_OR_HAVOC_FREEABLE,
++     CONTRACTS_PREFIX "write_set_deallocate_or_havoc_freeable"},
+     {dfcc_funt::WRITE_SET_HAVOC_GET_ASSIGNABLE_TARGET,
+      CONTRACTS_PREFIX "write_set_havoc_get_assignable_target"},
+     {dfcc_funt::WRITE_SET_HAVOC_OBJECT_WHOLE,
+@@ -130,6 +141,8 @@ const std::map<dfcc_funt, irep_idt> create_dfcc_fun_to_name()
+     {dfcc_funt::LINK_DEALLOCATED, CONTRACTS_PREFIX "link_deallocated"},
+     {dfcc_funt::PTR_PRED_CTX_INIT, CONTRACTS_PREFIX "ptr_pred_ctx_init"},
+     {dfcc_funt::PTR_PRED_CTX_RESET, CONTRACTS_PREFIX "ptr_pred_ctx_reset"},
++    {dfcc_funt::PTR_PRED_CTX_INIT_OWNED,
++     CONTRACTS_PREFIX "ptr_pred_ctx_init_owned"},
+     {dfcc_funt::POINTER_EQUALS, CONTRACTS_PREFIX "pointer_equals"},
+     {dfcc_funt::IS_FRESH, CONTRACTS_PREFIX "is_fresh"},
+     {dfcc_funt::POINTER_IN_RANGE_DFCC,
+@@ -503,6 +516,7 @@ void dfcc_libraryt::specialize(const std::size_t contract_assigns_size)
+ /// Set of functions that contain calls to assignable_malloc or assignable_free
+ static const std::set<dfcc_funt> fix_malloc_free_set = {
+   dfcc_funt::WRITE_SET_DEALLOCATE_FREEABLE,
++  dfcc_funt::WRITE_SET_DEALLOCATE_OR_HAVOC_FREEABLE,
+   dfcc_funt::IS_FRESH};
+ 
+ /// True iff the library functions have already been fixed
+@@ -954,3 +968,56 @@ const code_function_callt dfcc_libraryt::ptr_pred_ctx_reset_call(
+   call.add_source_location() = source_location;
+   return call;
+ }
++
++const code_function_callt dfcc_libraryt::ptr_pred_ctx_init_owned_call(
++  const exprt &ptr_pred_ctx_ptr,
++  const source_locationt &source_location)
++{
++  code_function_callt call(
++    dfcc_fun_symbol[dfcc_funt::PTR_PRED_CTX_INIT_OWNED].symbol_expr(),
++    {ptr_pred_ctx_ptr});
++  call.add_source_location() = source_location;
++  return call;
++}
++
++const code_function_callt dfcc_libraryt::write_set_create_loop_invariant_call(
++  const exprt &write_set_ptr,
++  const exprt &ptr_pred_ctx_ptr,
++  const exprt &loop_write_set_ptr,
++  const exprt &outer_write_set_ptr,
++  const source_locationt &source_location)
++{
++  code_function_callt call(
++    dfcc_fun_symbol[dfcc_funt::WRITE_SET_CREATE_LOOP_INVARIANT].symbol_expr(),
++    {write_set_ptr, ptr_pred_ctx_ptr, loop_write_set_ptr, outer_write_set_ptr});
++  call.add_source_location() = source_location;
++  return call;
++}
++
++const code_function_callt dfcc_libraryt::write_set_set_loop_invariant_ctx_call(
++  const exprt &write_set_ptr,
++  const exprt &owner_write_set_ptr,
++  unsigned char mode,
++  const source_locationt &source_location)
++{
++  code_function_callt call(
++    dfcc_fun_symbol[dfcc_funt::WRITE_SET_SET_LOOP_INVARIANT_CTX].symbol_expr(),
++    {write_set_ptr,
++     owner_write_set_ptr,
++     from_integer(mode, unsigned_char_type())});
++  call.add_source_location() = source_location;
++  return call;
++}
++
++const code_function_callt
++dfcc_libraryt::write_set_deallocate_or_havoc_freeable_call(
++  const exprt &write_set_ptr,
++  const source_locationt &source_location)
++{
++  code_function_callt call(
++    dfcc_fun_symbol[dfcc_funt::WRITE_SET_DEALLOCATE_OR_HAVOC_FREEABLE]
++      .symbol_expr(),
++    {write_set_ptr});
++  call.add_source_location() = source_location;
++  return call;
++}
+diff --git a/src/goto-instrument/contracts/dynamic-frames/dfcc_library.h b/src/goto-instrument/contracts/dynamic-frames/dfcc_library.h
+index a103da404a..25be6b39d2 100644
+--- a/src/goto-instrument/contracts/dynamic-frames/dfcc_library.h
++++ b/src/goto-instrument/contracts/dynamic-frames/dfcc_library.h
+@@ -69,6 +69,8 @@ enum class dfcc_funt
+   PTR_PRED_CTX_INIT,
+   /// \see __CPROVER_contracts_ptr_pred_ctx_reset
+   PTR_PRED_CTX_RESET,
++  /// \see __CPROVER_contracts_ptr_pred_ctx_init_owned
++  PTR_PRED_CTX_INIT_OWNED,
+   /// \see __CPROVER_contracts_obj_set_add
+   OBJ_SET_ADD,
+   /// \see __CPROVER_contracts_obj_set_append
+@@ -81,6 +83,14 @@ enum class dfcc_funt
+   OBJ_SET_CONTAINS_EXACT,
+   /// \see __CPROVER_contracts_write_set_create
+   WRITE_SET_CREATE,
++  /// \see __CPROVER_contracts_write_set_create_loop_invariant
++  WRITE_SET_CREATE_LOOP_INVARIANT,
++  /// \see __CPROVER_contracts_write_set_set_loop_invariant_ctx
++  WRITE_SET_SET_LOOP_INVARIANT_CTX,
++  /// \see __CPROVER_contracts_write_set_record_owned
++  WRITE_SET_RECORD_OWNED,
++  /// \see __CPROVER_contracts_write_set_is_owned
++  WRITE_SET_IS_OWNED,
+   /// \see __CPROVER_contracts_write_set_release
+   WRITE_SET_RELEASE,
+   /// \see __CPROVER_contracts_write_set_insert_assignable
+@@ -121,6 +131,8 @@ enum class dfcc_funt
+   WRITE_SET_CHECK_FREES_CLAUSE_INCLUSION,
+   /// \see __CPROVER_contracts_write_set_deallocate_freeable
+   WRITE_SET_DEALLOCATE_FREEABLE,
++  /// \see __CPROVER_contracts_write_set_deallocate_or_havoc_freeable
++  WRITE_SET_DEALLOCATE_OR_HAVOC_FREEABLE,
+   /// \see __CPROVER_contracts_write_set_havoc_get_assignable_target
+   WRITE_SET_HAVOC_GET_ASSIGNABLE_TARGET,
+   /// \see __CPROVER_contracts_write_set_havoc_object_whole
+@@ -468,6 +480,35 @@ class dfcc_libraryt
+   const code_function_callt ptr_pred_ctx_reset_call(
+     const exprt &ptr_pred_ctx_ptr,
+     const source_locationt &source_location);
++
++  /// \brief Builds call to
++  /// \ref __CPROVER_contracts_ptr_pred_ctx_init_owned
++  const code_function_callt ptr_pred_ctx_init_owned_call(
++    const exprt &ptr_pred_ctx_ptr,
++    const source_locationt &source_location);
++
++  /// \brief Builds call to
++  /// \ref __CPROVER_contracts_write_set_create_loop_invariant
++  const code_function_callt write_set_create_loop_invariant_call(
++    const exprt &write_set_ptr,
++    const exprt &ptr_pred_ctx_ptr,
++    const exprt &loop_write_set_ptr,
++    const exprt &outer_write_set_ptr,
++    const source_locationt &source_location);
++
++  /// \brief Builds call to
++  /// \ref __CPROVER_contracts_write_set_set_loop_invariant_ctx
++  const code_function_callt write_set_set_loop_invariant_ctx_call(
++    const exprt &write_set_ptr,
++    const exprt &owner_write_set_ptr,
++    unsigned char mode,
++    const source_locationt &source_location);
++
++  /// \brief Builds call to
++  /// \ref __CPROVER_contracts_write_set_deallocate_or_havoc_freeable
++  const code_function_callt write_set_deallocate_or_havoc_freeable_call(
++    const exprt &write_set_ptr,
++    const source_locationt &source_location);
+ };
+ 
+ #endif
+diff --git a/src/goto-instrument/contracts/utils.cpp b/src/goto-instrument/contracts/utils.cpp
+index 48e0e937a1..fd0e0949ec 100644
+--- a/src/goto-instrument/contracts/utils.cpp
++++ b/src/goto-instrument/contracts/utils.cpp
+@@ -20,6 +20,7 @@ Date: September 2021
+ #include <util/pointer_predicates.h>
+ #include <util/prefix.h>
+ #include <util/simplify_expr.h>
++#include <util/std_code.h>
+ #include <util/symbol.h>
+ 
+ #include <goto-programs/cfg.h>
+@@ -693,7 +694,22 @@ exprt get_loop_invariants(
+   auto invariant = extract_loop_invariants(loop_end);
+   if(!invariant.is_nil() && check_side_effect)
+   {
+-    if(has_subexpr(invariant, ID_side_effect))
++    // `__CPROVER_is_fresh` is allowed: it describes objects that the loop
++    // owns, and the loop contract instrumentation evaluates it.
++    const auto is_side_effect = [](const exprt &expr)
++    {
++      if(expr.id() != ID_side_effect)
++        return false;
++      if(to_side_effect_expr(expr).get_statement() != ID_function_call)
++        return true;
++      const exprt &function =
++        to_side_effect_expr_function_call(expr).function();
++      return function.id() != ID_symbol ||
++             !has_prefix(
++               id2string(to_symbol_expr(function).identifier()),
++               CPROVER_PREFIX "is_fresh");
++    };
++    if(has_subexpr(invariant, is_side_effect))
+     {
+       throw incorrect_goto_program_exceptiont(
+         "Loop invariant is not side-effect free.",
+diff --git a/src/goto-symex/simplify_expr_with_value_set.cpp b/src/goto-symex/simplify_expr_with_value_set.cpp
+index 24a519f636..b7eb9d75e3 100644
+--- a/src/goto-symex/simplify_expr_with_value_set.cpp
++++ b/src/goto-symex/simplify_expr_with_value_set.cpp
+@@ -63,6 +63,8 @@ static std::optional<exprt> try_evaluate_pointer_comparison(
+     if(
+       value_set_element.id() == ID_unknown ||
+       value_set_element.id() == ID_invalid ||
++      to_object_descriptor_expr(value_set_element).root_object().id() ==
++        ID_integer_address ||
+       is_failed_symbol(
+         to_object_descriptor_expr(value_set_element).root_object()) ||
+       to_object_descriptor_expr(value_set_element).offset().id() == ID_unknown)
+@@ -182,6 +184,8 @@ simplify_expr_with_value_sett::simplify_inequality_pointer_object(
+         if(
+           value_set_element.id() == ID_unknown ||
+           value_set_element.id() == ID_invalid ||
++          to_object_descriptor_expr(value_set_element).root_object().id() ==
++            ID_integer_address ||
+           is_failed_symbol(
+             to_object_descriptor_expr(value_set_element).root_object()))
+         {
+@@ -253,6 +257,8 @@ simplify_expr_with_value_sett::simplify_pointer_offset(
+     if(
+       value_set_element.id() == ID_unknown ||
+       value_set_element.id() == ID_invalid ||
++      to_object_descriptor_expr(value_set_element).root_object().id() ==
++        ID_integer_address ||
+       is_failed_symbol(
+         to_object_descriptor_expr(value_set_element).root_object()) ||
+       to_object_descriptor_expr(value_set_element).offset().id() == ID_unknown)
+diff --git a/src/goto-symex/slice.cpp b/src/goto-symex/slice.cpp
+index ddbe1df405..7c4079a1a0 100644
+--- a/src/goto-symex/slice.cpp
++++ b/src/goto-symex/slice.cpp
+@@ -241,7 +241,7 @@ void simple_slice(symex_target_equationt &equation)
+       it=equation.SSA_steps.begin();
+       it!=equation.SSA_steps.end();
+       it++)
+-    if(it->is_assert())
++    if(it->is_assert() && !it->ignore)
+       last_assertion=it;
+ 
+   // slice away anything after it
+diff --git a/src/pointer-analysis/value_set_dereference.cpp b/src/pointer-analysis/value_set_dereference.cpp
+index 450a66e9cc..f1701cdcbb 100644
+--- a/src/pointer-analysis/value_set_dereference.cpp
++++ b/src/pointer-analysis/value_set_dereference.cpp
+@@ -247,7 +247,7 @@ exprt value_set_dereferencet::handle_dereference_base_case(
+   auto values =
+     make_range(retained_values)
+       .map([&](const exprt &value) {
+-        return build_reference_to(value, compare_against_pointer, ns);
++        return build_reference_to(value, compare_against_pointer, ns, &pointer);
+       })
+       .collect<std::deque<valuet>>();
+ 
+@@ -460,10 +460,13 @@ bool value_set_dereferencet::should_ignore_value(
+ value_set_dereferencet::valuet value_set_dereferencet::build_reference_to(
+   const exprt &what,
+   const exprt &pointer_expr,
+-  const namespacet &ns)
++  const namespacet &ns,
++  const exprt *offset_pointer)
+ {
++  const exprt &offset_pointer_expr =
++    offset_pointer != nullptr ? *offset_pointer : pointer_expr;
+   const pointer_typet &pointer_type =
+-    type_checked_cast<pointer_typet>(pointer_expr.type());
++    type_checked_cast<pointer_typet>(offset_pointer_expr.type());
+   const typet &dereference_type = pointer_type.base_type();
+ 
+   if(what.id()==ID_unknown ||
+@@ -606,7 +609,7 @@ value_set_dereferencet::valuet value_set_dereferencet::build_reference_to(
+     if(o.offset().is_constant())
+       offset = o.offset();
+     else
+-      offset = simplify_expr(pointer_offset(pointer_expr), ns);
++      offset = simplify_expr(pointer_offset(offset_pointer_expr), ns);
+ 
+     if(
+       root_object_type.id() == ID_array &&
+diff --git a/src/pointer-analysis/value_set_dereference.h b/src/pointer-analysis/value_set_dereference.h
+index 96552e66af..20cfd8ce73 100644
+--- a/src/pointer-analysis/value_set_dereference.h
++++ b/src/pointer-analysis/value_set_dereference.h
+@@ -76,7 +76,8 @@ class value_set_dereferencet final
+   static valuet build_reference_to(
+     const exprt &what,
+     const exprt &pointer,
+-    const namespacet &ns);
++    const namespacet &ns,
++    const exprt *offset_pointer = nullptr);
+ 
+   static bool dereference_type_compare(
+     const typet &object_type,
+diff --git a/src/solvers/flattening/boolbv.h b/src/solvers/flattening/boolbv.h
+index 44cea5afc2..ff049aa15f 100644
+--- a/src/solvers/flattening/boolbv.h
++++ b/src/solvers/flattening/boolbv.h
+@@ -25,6 +25,10 @@ Author: Daniel Kroening, kroening@kroening.com
+ #include "boolbv_width.h"
+ #include "bv_utils.h" // IWYU pragma: keep
+ 
++#include <cstdint>
++#include <functional>
++#include <optional>
++
+ class binary_overflow_exprt;
+ class bitreverse_exprt;
+ class bswap_exprt;
+@@ -157,6 +161,20 @@ class boolbvt:public arrayst
+ 
+   virtual bvt convert_index(const exprt &array, const mp_integer &index);
+   virtual bvt convert_index(const index_exprt &expr);
++
++  /// If \p index has a fixed-width integer type and every literal in
++  /// \p index_bv is constant, return its integer value.
++  std::optional<mp_integer>
++  try_get_constant_index(const exprt &index, const bvt &index_bv) const;
++
++  /// Invoke \p fn(i, eq_lit) for every \p i in `[0, array_size)` that is
++  /// consistent with the constant bits of \p index_bv and for which
++  /// `eq_lit` (`index == i`) is not statically false.
++  void for_each_matching_array_index(
++    const exprt &index,
++    const bvt &index_bv,
++    const mp_integer &array_size,
++    const std::function<void(const mp_integer &, literalt)> &fn);
+   virtual bvt convert_bswap(const bswap_exprt &expr);
+   virtual bvt convert_byte_extract(const byte_extract_exprt &expr);
+   virtual bvt convert_byte_update(const byte_update_exprt &expr);
+diff --git a/src/solvers/flattening/boolbv_index.cpp b/src/solvers/flattening/boolbv_index.cpp
+index 2e400a5734..4809bbb965 100644
+--- a/src/solvers/flattening/boolbv_index.cpp
++++ b/src/solvers/flattening/boolbv_index.cpp
+@@ -18,6 +18,105 @@ Author: Daniel Kroening, kroening@kroening.com
+ #include <util/simplify_expr.h>
+ #include <util/std_expr.h>
+ 
++std::optional<mp_integer> boolbvt::try_get_constant_index(
++  const exprt &index,
++  const bvt &index_bv) const
++{
++  const irep_idt &type_id = index.type().id();
++  if((type_id != ID_unsignedbv && type_id != ID_signedbv) || index_bv.empty())
++    return std::nullopt;
++
++  mp_integer result = 0;
++  for(std::size_t bit = index_bv.size(); bit > 0; --bit)
++  {
++    const literalt l = index_bv[bit - 1];
++    if(!l.is_constant())
++      return std::nullopt;
++    result = result * 2;
++    if(l.is_true())
++      result += 1;
++  }
++
++  if(type_id == ID_signedbv && index_bv.back().is_true())
++    result -= power(2, index_bv.size());
++
++  return result;
++}
++
++void boolbvt::for_each_matching_array_index(
++  const exprt &index,
++  const bvt &index_bv,
++  const mp_integer &array_size,
++  const std::function<void(const mp_integer &, literalt)> &fn)
++{
++  if(array_size <= 0)
++    return;
++
++  const irep_idt &type_id = index.type().id();
++  const mp_integer max_fast_size = power(2, 62);
++  if(
++    (type_id == ID_unsignedbv || type_id == ID_signedbv) &&
++    !index_bv.empty() && array_size <= max_fast_size)
++  {
++    const std::uint64_t size_u64 = numeric_cast_v<std::uint64_t>(array_size);
++    const bool is_signed = type_id == ID_signedbv;
++    // A statically negative signed index can never match any i >= 0.
++    if(is_signed && index_bv.back().is_constant() && index_bv.back().is_true())
++      return;
++
++    const std::size_t nonneg_bits =
++      is_signed ? (index_bv.size() - 1) : index_bv.size();
++
++    // Any statically true bit at position >= 62 forces the index >= 2^62 >=
++    // array_size.
++    for(std::size_t b = 62; b < nonneg_bits; ++b)
++    {
++      if(index_bv[b].is_constant() && index_bv[b].is_true())
++        return;
++    }
++
++    // Lock all bits outside [0, min(nonneg_bits, 62)) to 0 and lock every
++    // constant bit inside that range to its constant value.
++    std::uint64_t const_mask = ~std::uint64_t{0};
++    std::uint64_t const_val = 0;
++    const std::size_t active_bits = std::min<std::size_t>(nonneg_bits, 62);
++    for(std::size_t b = 0; b < active_bits; ++b)
++    {
++      if(index_bv[b].is_constant())
++      {
++        if(index_bv[b].is_true())
++          const_val |= (std::uint64_t{1} << b);
++      }
++      else
++      {
++        const_mask &= ~(std::uint64_t{1} << b);
++      }
++    }
++
++    std::uint64_t v = const_val;
++    while(v < size_u64)
++    {
++      const literalt eq_lit =
++        bv_utils.equal(index_bv, bv_utils.build_constant(v, index_bv.size()));
++      if(!eq_lit.is_false())
++        fn(mp_integer(v), eq_lit);
++
++      if((v | const_mask) == UINT64_MAX)
++        break;
++      v = (((v | const_mask) + 1) & ~const_mask) | const_val;
++    }
++    return;
++  }
++
++  for(mp_integer i = 0; i < array_size; i = i + 1)
++  {
++    const literalt eq_lit =
++      convert(equal_exprt(index, from_integer(i, index.type())));
++    if(!eq_lit.is_false())
++      fn(i, eq_lit);
++  }
++}
++
+ bvt boolbvt::convert_index(const index_exprt &expr)
+ {
+   const exprt &array=expr.array();
+@@ -50,11 +149,7 @@ bvt boolbvt::convert_index(const index_exprt &expr)
+         if(
+           final_array.id() == ID_symbol || final_array.id() == ID_nondet_symbol)
+         {
+-          const auto &array_width_opt = bv_width.get_width_opt(array_type);
+-          (void)map.get_literals(
+-            final_array.get(ID_identifier),
+-            array_type,
+-            array_width_opt.value_or(0));
++          map.record_type(final_array.get(ID_identifier), final_array.type());
+         }
+ 
+         // make sure we have the index in the cache
+@@ -70,9 +165,7 @@ bvt boolbvt::convert_index(const index_exprt &expr)
+         // record type if array is a symbol
+         if(array.id() == ID_symbol || array.id() == ID_nondet_symbol)
+         {
+-          const auto &array_width_opt = bv_width.get_width_opt(array_type);
+-          (void)map.get_literals(
+-            array.get(ID_identifier), array_type, array_width_opt.value_or(0));
++          map.record_type(array.get(ID_identifier), array_type);
+         }
+ 
+         // make sure we have the index in the cache
+@@ -86,11 +179,18 @@ bvt boolbvt::convert_index(const index_exprt &expr)
+     mp_integer array_size =
+       numeric_cast_v<mp_integer>(to_constant_expr(array_type.size()));
+ 
++    bvt index_bv;
+     {
+       // see if the index address is constant
+       // many of these are compacted by simplify_expr
+-      // but variable location writes will block this
++      // but variable location writes or pointer_object expressions can block
++      // syntactic constant folding even when the flattened index is constant
+       auto maybe_index_value = numeric_cast<mp_integer>(index);
++      if(!maybe_index_value.has_value())
++      {
++        index_bv = convert_bv(index);
++        maybe_index_value = try_get_constant_index(index, index_bv);
++      }
+       if(maybe_index_value.has_value())
+       {
+         return convert_index(array, maybe_index_value.value());
+@@ -176,20 +276,19 @@ bvt boolbvt::convert_index(const index_exprt &expr)
+       bv_utils.equal_const_register(convert_bv(result)); // Maybe
+ #endif
+ 
+-      exprt::operandst::const_iterator it = array.operands().begin();
++      const auto &operands = array.operands();
++      INVARIANT(
++        mp_integer(operands.size()) == array_size,
++        "this loop iterates over the array, so `operands.size()` should match "
++        "`array_size`");
+ 
+-      for(mp_integer i=0; i<array_size; i=i+1)
+-      {
+-        INVARIANT(
+-          it != array.operands().end(),
+-          "this loop iterates over the array, so `it` shouldn't be increased "
+-          "past the array's end");
+-
+-        // Cache comparisons and equalities
+-        prop.l_set_to_true(convert(implies_exprt(
+-          equal_exprt(index, from_integer(i, index.type())),
+-          equal_exprt(result, *it++))));
+-      }
++      for_each_matching_array_index(
++        index, index_bv, array_size, [&](const mp_integer &i, literalt eq_lit) {
++          prop.l_set_to_true(prop.limplies(
++            eq_lit,
++            convert(
++              equal_exprt(result, operands[numeric_cast_v<std::size_t>(i)]))));
++        });
+ 
+       return bv;
+     }
+@@ -219,56 +318,53 @@ bvt boolbvt::convert_index(const index_exprt &expr)
+       // add implications
+ 
+ #ifdef COMPACT_EQUAL_CONST
+-      bv_utils.equal_const_register(convert_bv(index));  // Definitely
++      bv_utils.equal_const_register(index_bv);  // Definitely
+ #endif
+ 
+       bvt equal_bv;
+       equal_bv.resize(width);
+ 
+-      for(mp_integer i=0; i<array_size; i=i+1)
+-      {
+-        mp_integer offset=i*width;
++      for_each_matching_array_index(
++        index, index_bv, array_size, [&](const mp_integer &i, literalt eq_lit) {
++          const std::size_t offset = numeric_cast_v<std::size_t>(i * width);
+ 
+-        for(std::size_t j=0; j<width; j++)
+-          equal_bv[j] = prop.lequal(
+-            bv[j], array_bv[numeric_cast_v<std::size_t>(offset + j)]);
++          for(std::size_t j = 0; j < width; j++)
++            equal_bv[j] = prop.lequal(bv[j], array_bv[offset + j]);
+ 
+-        prop.l_set_to_true(prop.limplies(
+-          convert(equal_exprt(index, from_integer(i, index.type()))),
+-          prop.land(equal_bv)));
+-      }
++          prop.l_set_to_true(prop.limplies(eq_lit, prop.land(equal_bv)));
++        });
+     }
+     else
+     {
+       bv.resize(width);
+ 
+ #ifdef COMPACT_EQUAL_CONST
+-      bv_utils.equal_const_register(convert_bv(index));  // Definitely
++      bv_utils.equal_const_register(index_bv);  // Definitely
+ #endif
+ 
+-      typet constant_type=index.type(); // type of index operand
+-
+       DATA_INVARIANT(
+         array_size > 0,
+         "non-positive array sizes are forbidden in goto programs");
+ 
+-      for(mp_integer i=0; i<array_size; i=i+1)
+-      {
+-        literalt e =
+-          convert(equal_exprt(index, from_integer(i, constant_type)));
+-
+-        mp_integer offset=i*width;
+-
+-        for(std::size_t j=0; j<width; j++)
+-        {
+-          literalt l = array_bv[numeric_cast_v<std::size_t>(offset + j)];
+-
+-          if(i==0) // this initializes bv
+-            bv[j]=l;
+-          else
+-            bv[j]=prop.lselect(e, l, bv[j]);
+-        }
+-      }
++      bool first = true;
++      for_each_matching_array_index(
++        index, index_bv, array_size, [&](const mp_integer &i, literalt e) {
++          const std::size_t offset = numeric_cast_v<std::size_t>(i * width);
++
++          for(std::size_t j = 0; j < width; j++)
++          {
++            literalt l = array_bv[offset + j];
++
++            if(first) // this initializes bv
++              bv[j] = l;
++            else
++              bv[j] = prop.lselect(e, l, bv[j]);
++          }
++          first = false;
++        });
++
++      if(first)
++        bv = prop.new_variables(width);
+     }
+   }
+   else
+diff --git a/src/solvers/flattening/boolbv_let.cpp b/src/solvers/flattening/boolbv_let.cpp
+index e9fe463296..4db103382a 100644
+--- a/src/solvers/flattening/boolbv_let.cpp
++++ b/src/solvers/flattening/boolbv_let.cpp
+@@ -40,8 +40,12 @@ bvt boolbvt::convert_let(const let_exprt &expr)
+ 
+   for(auto &value : values)
+   {
+-    if(!bv_width.get_width_opt(value.type()).has_value())
++    if(
++      is_unbounded_array(value.type()) ||
++      !bv_width.get_width_opt(value.type()).has_value())
++    {
+       converted_values.emplace_back();
++    }
+     else
+       converted_values.push_back(convert_bv(value));
+   }
+diff --git a/src/solvers/flattening/boolbv_map.cpp b/src/solvers/flattening/boolbv_map.cpp
+index 9c1b274794..6937cc157a 100644
+--- a/src/solvers/flattening/boolbv_map.cpp
++++ b/src/solvers/flattening/boolbv_map.cpp
+@@ -49,9 +49,11 @@ const bvt &boolbv_mapt::get_literals(
+ 
+   map_entryt &map_entry=result.first->second;
+ 
+-  if(result.second)
+-  { // actually inserted
+-    map_entry.type=type;
++  if(result.second || (map_entry.literal_map.empty() && width > 0))
++  {
++    if(result.second)
++      map_entry.type = type;
++
+     map_entry.literal_map.reserve(width);
+ 
+     for(std::size_t bit = 0; bit < width; ++bit)
+@@ -72,6 +74,15 @@ const bvt &boolbv_mapt::get_literals(
+   return map_entry.literal_map;
+ }
+ 
++void boolbv_mapt::record_type(const irep_idt &identifier, const typet &type)
++{
++  std::pair<mappingt::iterator, bool> result =
++    mapping.insert(std::pair<irep_idt, map_entryt>(identifier, map_entryt()));
++
++  if(result.second)
++    result.first->second.type = type;
++}
++
+ void boolbv_mapt::set_literals(
+   const irep_idt &identifier,
+   const typet &type,
+@@ -82,9 +93,10 @@ void boolbv_mapt::set_literals(
+ 
+   map_entryt &map_entry = result.first->second;
+ 
+-  if(result.second)
+-  { // actually inserted
+-    map_entry.type = type;
++  if(result.second || map_entry.literal_map.empty())
++  {
++    if(result.second)
++      map_entry.type = type;
+ 
+     for(const auto &literal : literals)
+     {
+diff --git a/src/solvers/flattening/boolbv_map.h b/src/solvers/flattening/boolbv_map.h
+index a9ba306307..52e6913ec1 100644
+--- a/src/solvers/flattening/boolbv_map.h
++++ b/src/solvers/flattening/boolbv_map.h
+@@ -44,6 +44,8 @@ class boolbv_mapt
+     const typet &type,
+     std::size_t width);
+ 
++  void record_type(const irep_idt &identifier, const typet &type);
++
+   void set_literals(
+     const irep_idt &identifier,
+     const typet &type,
+diff --git a/src/solvers/flattening/boolbv_with.cpp b/src/solvers/flattening/boolbv_with.cpp
+index c7c335ff96..ba32db7d53 100644
+--- a/src/solvers/flattening/boolbv_with.cpp
++++ b/src/solvers/flattening/boolbv_with.cpp
+@@ -135,8 +135,15 @@ void boolbvt::convert_with_array(
+     "convert_with_array: unexpected new_value operand width",
+     irep_pretty_diagnosticst{type});
+ 
+-  // Is the index a constant?
+-  if(const auto index_value_opt = numeric_cast<mp_integer>(index))
++  // Is the index a constant (either syntactically or after flattening)?
++  auto index_value_opt = numeric_cast<mp_integer>(index);
++  bvt index_bv;
++  if(!index_value_opt.has_value())
++  {
++    index_bv = convert_bv(index);
++    index_value_opt = try_get_constant_index(index, index_bv);
++  }
++  if(index_value_opt.has_value())
+   {
+     // Yes, it is!
+     next_bv=prev_bv;
+@@ -153,21 +160,17 @@ void boolbvt::convert_with_array(
+     return;
+   }
+ 
+-  typet counter_type = index.type();
+-
+-  for(mp_integer i=0; i<size; i=i+1)
+-  {
+-    exprt counter=from_integer(i, counter_type);
+-
+-    literalt eq_lit = convert(equal_exprt(index, counter));
++  next_bv = prev_bv;
+ 
+-    const std::size_t offset =
+-      numeric_cast_v<std::size_t>(i * new_value_bv.size());
++  for_each_matching_array_index(
++    index, index_bv, *size, [&](const mp_integer &i, literalt eq_lit) {
++      const std::size_t offset =
++        numeric_cast_v<std::size_t>(i * new_value_bv.size());
+ 
+-    for(std::size_t j = 0; j < new_value_bv.size(); j++)
+-      next_bv[offset + j] =
+-        prop.lselect(eq_lit, new_value_bv[j], prev_bv[offset + j]);
+-  }
++      for(std::size_t j = 0; j < new_value_bv.size(); j++)
++        next_bv[offset + j] =
++          prop.lselect(eq_lit, new_value_bv[j], prev_bv[offset + j]);
++    });
+ }
+ 
+ void boolbvt::convert_with_struct(
+diff --git a/src/solvers/smt2/smt2_conv.cpp b/src/solvers/smt2/smt2_conv.cpp
+index db27148d38..27f6e2b233 100644
+--- a/src/solvers/smt2/smt2_conv.cpp
++++ b/src/solvers/smt2/smt2_conv.cpp
+@@ -65,8 +65,10 @@ smt2_convt::smt2_convt(
+   const std::string &_notes,
+   const std::string &_logic,
+   solvert _solver,
+-  std::ostream &_out)
+-  : ns(_ns),
++  std::ostream &_out,
++  bool _produce_models)
++  : produce_models(_produce_models),
++    ns(_ns),
+     out(_out),
+     benchmark(_benchmark),
+     notes(_notes),
+@@ -185,7 +187,8 @@ void smt2_convt::write_header()
+ 
+   out << "(set-info :source \"" << notes << "\")" << "\n";
+ 
+-  out << "(set-option :produce-models true)" << "\n";
++  if(produce_models)
++    out << "(set-option :produce-models true)" << "\n";
+ 
+   // We use a broad mixture of logics, so on some solvers
+   // its better not to declare here.
+@@ -232,7 +235,7 @@ void smt2_convt::write_footer()
+ 
+   out << "\n";
+ 
+-  if(solver!=solvert::BOOLECTOR)
++  if(produce_models && solver != solvert::BOOLECTOR)
+   {
+     // Output get-value commands for all identifiers
+     // Note: smt2_identifiers is std::set, so iteration is deterministic
+diff --git a/src/solvers/smt2/smt2_conv.h b/src/solvers/smt2/smt2_conv.h
+index 519cbbc61a..0a35f04447 100644
+--- a/src/solvers/smt2/smt2_conv.h
++++ b/src/solvers/smt2/smt2_conv.h
+@@ -59,7 +59,8 @@ class smt2_convt : public stack_decision_proceduret
+     const std::string &_notes,
+     const std::string &_logic,
+     solvert _solver,
+-    std::ostream &_out);
++    std::ostream &_out,
++    bool _produce_models = true);
+ 
+   ~smt2_convt() override = default;
+ 
+@@ -70,6 +71,7 @@ class smt2_convt : public stack_decision_proceduret
+   bool use_datatypes = false;
+   bool use_lambda_for_array = false;
+   bool emit_set_logic = true;
++  bool produce_models = true;
+ 
+   exprt handle(const exprt &expr) override;
+   void set_to(const exprt &expr, bool value) override;
+diff --git a/src/solvers/smt2/smt2_dec.cpp b/src/solvers/smt2/smt2_dec.cpp
+index 29fe8e1546..0e05376912 100644
+--- a/src/solvers/smt2/smt2_dec.cpp
++++ b/src/solvers/smt2/smt2_dec.cpp
+@@ -230,9 +230,9 @@ decision_proceduret::resultt smt2_dect::read_result(std::istream &in)
+     }
+   }
+ 
+-  // If the result is not satisfiable don't bother updating the assignments and
+-  // values (since we didn't get any), just return.
+-  if(res != resultt::D_SATISFIABLE)
++  // If the result is not satisfiable (or model production was disabled), don't
++  // bother updating the assignments and values, just return.
++  if(res != resultt::D_SATISFIABLE || !produce_models)
+     return res;
+ 
+   for(auto &assignment : identifier_map)
+diff --git a/src/solvers/smt2/smt2_dec.h b/src/solvers/smt2/smt2_dec.h
+index 2b51118aee..7ea96b6afd 100644
+--- a/src/solvers/smt2/smt2_dec.h
++++ b/src/solvers/smt2/smt2_dec.h
+@@ -32,8 +32,16 @@ class smt2_dect : protected smt2_stringstreamt, public smt2_convt
+     const std::string &_logic,
+     solvert _solver,
+     const std::string &_solver_binary_or_empty,
+-    message_handlert &_message_handler)
+-    : smt2_convt(_ns, _benchmark, _notes, _logic, _solver, stringstream),
++    message_handlert &_message_handler,
++    bool _produce_models = true)
++    : smt2_convt(
++        _ns,
++        _benchmark,
++        _notes,
++        _logic,
++        _solver,
++        stringstream,
++        _produce_models),
+       solver_binary_or_empty(_solver_binary_or_empty),
+       message_handler(_message_handler)
+   {
