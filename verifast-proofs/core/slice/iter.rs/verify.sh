@@ -66,6 +66,24 @@ for DEBUG in on off; do
   [ "$N" = 70 ] || stop "functions.txt has $N names instead of 70."
   echo "ok: the 70 functions are verified (debug assertions $DEBUG)"
 
+  # Paths after a panic. The run above has -ignore_unwind_paths: VeriFast cannot yet check the whole crate without it (see README.md,
+  # "Paths after a panic"). The functions of unwind-functions.txt are checked without it, one at a time (-focus at the place where the
+  # run above says it verifies the function): every path on which a call or an arithmetic check panics, against the function's
+  # on_unwind_ens (none is `on_unwind_ens` false unless VeriFast proves it).
+  N=0
+  while IFS= read -r FN; do
+    grep -qxF "$FN" functions.txt || stop "unwind-functions.txt names a function that is not in functions.txt: $FN"
+    LOC=$(grep -F "Verifying function 'slice::iter::$FN'" "$OUT" | head -n 1 | sed -E 's/^ *[0-9.]+s: ([^(]+)\(([0-9]+),.*$/\1:\2/')
+    [ -n "$LOC" ] || stop "No place found for $FN."
+    verifast -verbose 1 -allow_dead_code -rustc_args "$RUSTC_ARGS" -skip_specless_fns -track_ref_mut $SPECS -focus "$LOC" verified/lib.rs > "$TMP/uw" 2>&1 \
+      || { grep -m 1 ': error:' "$TMP/uw"; stop "VeriFast refuses a path after a panic (debug assertions $DEBUG): $FN"; }
+    grep -qF "Verifying function 'slice::iter::$FN'" "$TMP/uw" || stop "-focus $LOC did not verify $FN (debug assertions $DEBUG)."
+    grep -q '^0 errors found' "$TMP/uw" || stop "VeriFast did not report 0 errors for the paths after a panic of $FN (debug assertions $DEBUG)."
+    N=$((N + 1))
+  done < unwind-functions.txt
+  [ "$N" = 28 ] || stop "unwind-functions.txt has $N names instead of 28."
+  echo "ok: the 28 functions of unwind-functions.txt are verified on the paths after a panic too (debug assertions $DEBUG)"
+
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/rc" 2>&1 \
     || { tail -n 20 "$TMP/rc"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/rc" || stop "The refinement checker did not report success (debug assertions $DEBUG)."

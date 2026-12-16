@@ -72,9 +72,11 @@ A rule without a mark isn't a rule that somebody has checked: except for the lem
 
 - **`-skip_specless_fns`.** Only functions with a contract are verified. `verify.sh` checks that each of the 70 names in `functions.txt` was. The other 14 functions of
   the challenge, and helpers without a contract, are not checked for undefined behavior; the README lists the 14 with the reasons.
-- **`-ignore_unwind_paths`.** What happens after a panic isn't checked.
+- **`-ignore_unwind_paths`.** What happens after a panic isn't checked, and a failed overflow or `debug_assert!` check counts as an abort. `verify.sh`
+  then checks the 28 functions of `unwind-functions.txt` without it, one at a time with `-focus` (and `-allow_dead_code`, as everything else counts as
+  dead code then); for those 28 this option gives up nothing. Their proofs rely on the `on_unwind_ens` of the library contracts they call (section 5).
 - **`-track_ref_mut`.** VeriFast follows a `&mut` made from another `&mut` or from a raw pointer. The README ("Assumptions" 3) says what it doesn't cover.
-- There is no `-allow_assume`, `-allow_dead_code` or `-trust_fn`, and no `assume` or assumed body in `verified/`, other than the library's own Kani harnesses, which
+- There is no `-allow_assume` or `-trust_fn`, no `-allow_dead_code` outside the focused runs, and no `assume` or assumed body in `verified/`, other than the library's own Kani harnesses, which
   aren't compiled.
 
 ## 4. How the verified text relates to the library

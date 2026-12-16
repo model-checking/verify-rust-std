@@ -9,7 +9,7 @@ The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3241 statements, 0 errors):
+(3288 statements, 0 errors). 28 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
 
 | Part | Functions |
 |---|---|
@@ -36,10 +36,35 @@ Part 2 has 10 unsafe and 34 safe ones: 32 + 8 + 10 + 34 = 84.
   The function keeps the library's body and has no contract here; `-skip_specless_fns` skips it, and it isn't in `functions.txt`.
 - **The results beyond safety.** The contracts don't say that a function returns the right elements; only the refinement check against the
   original does.
-- **Paths after a panic** (`-ignore_unwind_paths`). `new` with chunk size 0 panics, so that case is one of them.
+- **Paths after a panic, for 42 of the 70 functions** (see "Paths after a panic"). The whole-crate run has `-ignore_unwind_paths`, which also
+  treats a failed overflow or `debug_assert!` check as an abort: for these 42, "overflow checks on" does not show that no overflow happens.
 - **The `ub_checks()` test inside `split_at_mut_unchecked`.** VeriFast takes `ub_checks()` to be false, so it treats the test as dead code, also
   with debug assertions on.
 - **`size_hint` of the four chunk types** is called by `len` (see assumption 2) and isn't checked in this proof.
+
+## Paths after a panic
+`verify.sh` also runs VeriFast without `-ignore_unwind_paths` on the 28 functions of `unwind-functions.txt`, one at a time (`-focus`, so
+`-allow_dead_code` there): every path on which a call, an overflow check or a division panics is checked against the function's
+`on_unwind_ens`, and against what Rust's types ask of a safe function after a caught panic (`*self` still a valid iterator, the tokens back).
+Debug assertions and overflow checks on and off.
+
+| After a panic | Functions |
+|---|---|
+| Never panics (`on_unwind_ens false`) (11) | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`; `RChunks::next`, `RChunksMut::next` |
+| Panics only if `chunk_size` is 0 (9); then `next_back` leaves the iterator as it was, and `new` and `last` give back what they were given | `new` of `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `next_back` of `Chunks`, `ChunksMut`, `RChunks`, `RChunksMut`; `RChunksMut::last` |
+| May panic as far as VeriFast's library contracts say (8); the iterator is then as it was | `ChunksMut::next`, `nth`, `nth_back`; `RChunksMut::nth`, `nth_back`; `RChunksExactMut::next`; `ArrayWindows::next`, `next_back` |
+
+In the last row no panic can really happen, but the contracts of `<*mut [T]>::split_at_mut`, `&v[i..]`, `&v[..n]` and `len` (`iter_len.rsspec`)
+don't say when they panic, so VeriFast can't rule it out. `split_at_unchecked`, `first_chunk`, `min` and the other library functions that these
+functions call have contracts that say they never panic.
+
+Not checked after a panic (42):
+- **`Iter` and `IterMut`, all 35** (with `new`, `into_slice` and `as_mut_slice`). VeriFast 26.10, also with our patch, cannot verify `if T::IS_ZST`
+  without `-ignore_unwind_paths` ("Type mismatch. Actual: fn_outcome<bool>. Expected: bool."): its translator turns `T::IS_ZST` into a call whose
+  result it doesn't unwrap. Fixing that is a change to VeriFast.
+- **`ChunksExactMut::next_back`, `nth_back`; `RChunksExactMut::nth`, `next_back`, `nth_back`; `ArrayWindows::nth`, `nth_back`.** With the
+  library contracts above, a panic could come from two places that leave different states, or after the borrow of the last chunk is split off
+  (`next_back`); VeriFast has no ghost code on the path after a panic, so their contracts can't say both.
 
 ## Assumptions
 `TRUSTED-BASE.md` lists everything that a reviewer has to trust, item by item: the four `-extern_spec` files, the trusted specifications of `bin/rust`
@@ -90,7 +115,8 @@ bash build-verifast.sh ~/vf-ch18 && PATH=~/vf-ch18/bin:$PATH VFTARGET=aarch64-un
 ```
 
 `.github/workflows/verifast-challenge-18.yml` runs the same two scripts, and then the negative tests (next section). The options for VeriFast:
-`-skip_specless_fns`, `-ignore_unwind_paths`, `-track_ref_mut`, and the four `-extern_spec` files. (There is no `-allow_dead_code`: VeriFast reports no dead
+`-skip_specless_fns`, `-ignore_unwind_paths`, `-track_ref_mut`, and the four `-extern_spec` files; for the paths after a panic, the same without
+`-ignore_unwind_paths`, with `-focus` and `-allow_dead_code` (with `-focus`, all other code counts as dead). (The whole-crate run has no `-allow_dead_code`: VeriFast reports no dead
 code, in a function or in a ghost command, in the functions it verifies. The one place that had some was the `iterator!` arm for `Iter`, which is never
 used for `IterMut`: its ghost `if m { ... } else { ... }` has `m == false` there, so the `then` part was unreachable; it is left out now.)
 
@@ -106,9 +132,14 @@ like `verify.sh` above, makes wrong variants of `verified/` by one small edit ea
   refused by the refinement checker;
 - each of 70 variants in `postcondition-mutants.txt`, one for each function of `functions.txt`, is refused by VeriFast while it verifies that
   function, with `Cannot prove 1 = 2`. Each adds `1 == 2` to the postcondition of its function; a proof that still passed would prove nothing
-  about that function.
+  about that function;
+- each of 53 variants in `unwind-mutants.txt` is refused, with the message and in the function listed there, by VeriFast without
+  `-ignore_unwind_paths`, run as `verify.sh` runs it for the paths after a panic. 8 are faults planted on those paths: a false "never panics",
+  a wrong cause of a panic, a leaked and a doubled permission, state left broken before a call that may panic (three), and a missing `leak`
+  after a panic in a safe caller. 45 add `1 == 2` to the postcondition (28) or to the `on_unwind_ens` (17, where it isn't `false`) of a function
+  of `unwind-functions.txt`.
 
-Every case runs with debug assertions on and off. With `JOBS=4` the 198 cases take a few minutes. The script is not called from
+Every case runs with debug assertions on and off. With `JOBS=4` the 304 cases take a few minutes. The script is not called from
 `check-verifast-proofs-negative.sh`, which uses the released VeriFast; the workflow above runs it.
 
 Earlier we also planted other faults and wrote client programs. Those ran on earlier builds of our VeriFast, not on this one, and are not included. The variants above
