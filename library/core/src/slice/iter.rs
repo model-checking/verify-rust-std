@@ -109,12 +109,6 @@ impl<'a> crate::kani::Arbitrary for Iter<'a, u8> {
 }
 
 impl<'a, T> Iter<'a, T> {
-    #[cfg(all(kani, ch10_proofs))]
-    #[inline]
-    pub(crate) const fn kani_ptr(&self) -> *const T {
-        self.ptr.as_ptr()
-    }
-
     #[inline]
     pub(super) const fn new(slice: &'a [T]) -> Self {
         let len = slice.len();

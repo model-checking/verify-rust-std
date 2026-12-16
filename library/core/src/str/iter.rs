@@ -88,45 +88,6 @@ pub const fn kani_utf8_byte_ok(b: &[u8], k: usize, len: usize) -> bool {
     }
 }
 
-#[cfg(all(kani, ch10_proofs))]
-#[unstable(feature = "kani", issue = "none")]
-pub unsafe fn kani_utf8_byte_ok_ptr(p: *const u8, len: usize) -> bool {
-    let x = unsafe { *p };
-    if x == 0xC0 || x == 0xC1 || x > 0xF4 {
-        return false;
-    }
-    let b1 = if 1 < len { unsafe { *p.wrapping_add(1) } } else { 0u8 };
-    let b2 = if 2 < len { unsafe { *p.wrapping_add(2) } } else { 0u8 };
-    let b3 = if 3 < len { unsafe { *p.wrapping_add(3) } } else { 0u8 };
-    let b4 = if 4 < len { unsafe { *p.wrapping_add(4) } } else { 0u8 };
-    let c1 = (b1 & 0xC0) == 0x80;
-    let c2 = (b2 & 0xC0) == 0x80;
-    let c3 = (b3 & 0xC0) == 0x80;
-    let c4 = (b4 & 0xC0) == 0x80;
-    if x < 0x80 {
-        1 == len || !c1
-    } else if (x & 0xC0) == 0x80 {
-        true
-    } else if x <= 0xDF {
-        1 < len && c1 && (2 == len || !c2)
-    } else if x <= 0xEF {
-        2 < len
-            && c1
-            && c2
-            && !(x == 0xE0 && b1 < 0xA0)
-            && !(x == 0xED && b1 >= 0xA0)
-            && (3 == len || !c3)
-    } else {
-        3 < len
-            && c1
-            && c2
-            && c3
-            && !(x == 0xF0 && b1 < 0x90)
-            && !(x == 0xF4 && b1 >= 0x90)
-            && (4 == len || !c4)
-    }
-}
-
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> Iterator for Chars<'a> {
     type Item = char;

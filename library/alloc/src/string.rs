@@ -1791,47 +1791,6 @@ impl String {
         let mut guard = SetLenOnDrop { s: self, idx: 0, del_bytes: 0 };
 
         #[cfg(all(kani, ch10_proofs))]
-        macro_rules! kani_utf8_byte_ok {
-            ($b:expr, $k:expr, $len:expr) => {{
-                let k: usize = $k;
-                let k1 = core::intrinsics::wrapping_add(k, 1);
-                let k2 = core::intrinsics::wrapping_add(k, 2);
-                let k3 = core::intrinsics::wrapping_add(k, 3);
-                let k4 = core::intrinsics::wrapping_add(k, 4);
-                let x = $b[k];
-                let b1 = if k1 < $len { $b[k1] } else { 0u8 };
-                let b2 = if k2 < $len { $b[k2] } else { 0u8 };
-                let b3 = if k3 < $len { $b[k3] } else { 0u8 };
-                let b4 = if k4 < $len { $b[k4] } else { 0u8 };
-                let c1 = (b1 & 0xC0) == 0x80;
-                let c2 = (b2 & 0xC0) == 0x80;
-                let c3 = (b3 & 0xC0) == 0x80;
-                let c4 = (b4 & 0xC0) == 0x80;
-                let ok1 = (x < 0x80) & (!c1);
-                let ok_cont = (x & 0xC0) == 0x80;
-                let ok2 = (x >= 0xC2) & (x <= 0xDF) & (k1 < $len) & c1 & (!c2);
-                let ok3 = (x >= 0xE0)
-                    & (x <= 0xEF)
-                    & (k2 < $len)
-                    & c1
-                    & c2
-                    & (!c3)
-                    & !((x == 0xE0) & (b1 < 0xA0))
-                    & !((x == 0xED) & (b1 >= 0xA0));
-                let ok4 = (x >= 0xF0)
-                    & (x <= 0xF4)
-                    & (k3 < $len)
-                    & c1
-                    & c2
-                    & c3
-                    & (!c4)
-                    & !((x == 0xF0) & (b1 < 0x90))
-                    & !((x == 0xF4) & (b1 >= 0x90));
-                ok1 | ok_cont | ok2 | ok3 | ok4
-            }};
-        }
-
-        #[cfg(all(kani, ch10_proofs))]
         let kani_cap = guard.s.capacity();
         #[cfg(all(kani, ch10_proofs))]
         struct KaniOrigGuard(*mut u8, usize);
@@ -4060,7 +4019,7 @@ impl core::kani::Arbitrary for String {
     }
 }
 
-/// Kani iterator model for `alloc::vec::IntoIter` in the `verify-std` sysroot (cfg(all(kani, ch10_proofs)) only).
+/// Kani iterator model for `alloc::vec::IntoIter` in the verify-std sysroot (cfg(all(kani, ch10_proofs)) only).
 /// Having `KaniIntoIter` for `vec::IntoIter<T>` makes `Chain<vec::IntoIter<T>, _>` implement
 /// `core::kani::KaniIntoIter`, so contracted `for` loops over such chains use the indexed
 /// (immutable) loop driver instead of the `Iterator::next` fallback.
@@ -4079,13 +4038,6 @@ mod kani_vec_iter_model {
         ptr: *const T,
         len: usize,
         _owner: vec::IntoIter<T>,
-    }
-
-    impl<T> KaniVecIter<T> {
-        pub fn new(iter: vec::IntoIter<T>) -> Self {
-            let slice = iter.as_slice();
-            KaniVecIter { ptr: slice.as_ptr(), len: slice.len(), _owner: iter }
-        }
     }
 
     impl<T: Clone> core::kani::KaniIter for KaniVecIter<T> {
@@ -4115,7 +4067,9 @@ mod kani_vec_iter_model {
     impl<T: Clone> core::kani::KaniIntoIter for vec::IntoIter<T> {
         type Iter = KaniVecIter<T>;
         fn kani_into_iter(self) -> Self::Iter {
-            KaniVecIter::new(self)
+            let ptr = self.as_slice().as_ptr();
+            let len = self.as_slice().len();
+            KaniVecIter { ptr, len, _owner: self }
         }
     }
 }
@@ -4128,7 +4082,8 @@ mod verify_ch10 {
     use crate::string::String;
     use crate::vec::Vec;
 
-    /// Largest positive offset CBMC can represent within one object under `--object-bits 12`.
+    /// Largest positive offset CBMC can represent within one object under `--object-bits 10`
+    /// with headroom for the internal capacity growth factors.
     const MAX_ALLOC: usize = (1usize << 51) - 1;
 
     fn any_zero_string(max_len: usize) -> String {
@@ -4229,60 +4184,6 @@ mod verify_ch10 {
         let len = s.len();
         let r: &'static mut str = s.leak();
         assert!(r.len() == len);
-    }
-
-    fn any_utf8_string_unbounded() -> String {
-        let cap: usize = kani::any_where(|c: &usize| *c <= MAX_ALLOC);
-        let len: usize = kani::any_where(|l: &usize| *l <= cap);
-        let v: Vec<u8> = if cap == 0 {
-            Vec::new()
-        } else {
-            let layout = crate::alloc::Layout::array::<u8>(cap).unwrap();
-            let ptr = unsafe { crate::alloc::alloc(layout) };
-            kani::assume(!ptr.is_null());
-            let v = unsafe { Vec::from_raw_parts(ptr, len, cap) };
-            let b = v.as_slice();
-            kani::assume(len == 0 || (b[0] & 0xC0) != 0x80);
-            kani::assume(core::forall!(|k in (0, len)| {
-                let k: usize = k;
-                let k1 = core::intrinsics::wrapping_add(k, 1);
-                let k2 = core::intrinsics::wrapping_add(k, 2);
-                let k3 = core::intrinsics::wrapping_add(k, 3);
-                let k4 = core::intrinsics::wrapping_add(k, 4);
-                let x = b[k];
-                let b1 = if k1 < len { b[k1] } else { 0u8 };
-                let b2 = if k2 < len { b[k2] } else { 0u8 };
-                let b3 = if k3 < len { b[k3] } else { 0u8 };
-                let b4 = if k4 < len { b[k4] } else { 0u8 };
-                let c1 = (b1 & 0xC0) == 0x80;
-                let c2 = (b2 & 0xC0) == 0x80;
-                let c3 = (b3 & 0xC0) == 0x80;
-                let c4 = (b4 & 0xC0) == 0x80;
-                let ok1 = (x < 0x80) & (!c1);
-                let ok_cont = (x & 0xC0) == 0x80;
-                let ok2 = (x >= 0xC2) & (x <= 0xDF) & (k1 < len) & c1 & (!c2);
-                let ok3 = (x >= 0xE0)
-                    & (x <= 0xEF)
-                    & (k2 < len)
-                    & c1
-                    & c2
-                    & (!c3)
-                    & !((x == 0xE0) & (b1 < 0xA0))
-                    & !((x == 0xED) & (b1 >= 0xA0));
-                let ok4 = (x >= 0xF0)
-                    & (x <= 0xF4)
-                    & (k3 < len)
-                    & c1
-                    & c2
-                    & c3
-                    & (!c4)
-                    & !((x == 0xF0) & (b1 < 0x90))
-                    & !((x == 0xF4) & (b1 >= 0x90));
-                ok1 | ok_cont | ok2 | ok3 | ok4
-            }));
-            v
-        };
-        unsafe { String::from_utf8_unchecked(v) }
     }
 
     #[kani::proof]
@@ -4402,14 +4303,8 @@ mod verify_ch10 {
         assert!(s.len() <= old_len);
     }
 
-    fn with_arbitrary_bytes_offset<F: FnOnce(&[u8])>(
-        max_len: usize,
-        offset: usize,
-        parity: Option<usize>,
-        f: F,
-    ) {
-        let len: usize =
-            kani::any_where(|l: &usize| *l <= max_len && parity.map_or(true, |p| (*l & 1) == p));
+    fn with_arbitrary_bytes_offset<F: FnOnce(&[u8])>(max_len: usize, offset: usize, f: F) {
+        let len: usize = kani::any_where(|l: &usize| *l <= max_len);
         let alloc_len = len + offset;
         if alloc_len == 0 {
             f(&[]);
@@ -4450,7 +4345,7 @@ mod verify_ch10 {
     #[kani::solver(kissat)]
     pub fn check_from_utf16le_unbounded() {
         let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
             let _ = String::from_utf16le(v);
         });
     }
@@ -4459,7 +4354,7 @@ mod verify_ch10 {
     #[kani::solver(kissat)]
     pub fn check_from_utf16be_unbounded() {
         let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
             let _ = String::from_utf16be(v);
         });
     }
@@ -4477,7 +4372,7 @@ mod verify_ch10 {
     #[kani::solver(kissat)]
     pub fn check_from_utf16le_lossy_unbounded() {
         let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
             let _ = String::from_utf16le_lossy(v);
         });
     }
@@ -4486,7 +4381,7 @@ mod verify_ch10 {
     #[kani::solver(kissat)]
     pub fn check_from_utf16be_lossy_unbounded() {
         let offset: usize = kani::any_where(|o: &usize| *o <= 1);
-        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, None, |v| {
+        with_arbitrary_bytes_offset(MAX_ALLOC / 8, offset, |v| {
             let _ = String::from_utf16be_lossy(v);
         });
     }
