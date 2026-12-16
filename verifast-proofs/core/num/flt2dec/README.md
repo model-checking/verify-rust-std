@@ -139,7 +139,8 @@ in `panic_fns.txt` (its full name, as VeriFast prints it) with the same options 
 that function is checked too, and its contract says what holds if it panics (`on_unwind_ens`). It runs with `-wrapping_arithmetic` and
 `-C overflow-checks=off` (assumption 3), and `verify.sh` checks that VeriFast's success message says so. The other functions don't pass this
 run yet. If `panic_fns.txt` is empty, the second run is skipped. model-checking/verify-rust-std#850 was the first Ch28 entry to check the
-paths after a panic, also with wrapping arithmetic allowed there (its own VeriFast change, written differently from ours).
+paths after a panic, also with wrapping arithmetic allowed there (its own VeriFast change, written differently from ours), and the first to
+check Dragon's `format_shortest` and `format_exact` there.
 
 | Module | Functions verified also on the paths after a panic |
 |---|---|
