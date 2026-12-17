@@ -9,7 +9,7 @@ The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3299 statements, 0 errors). 58 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
+(3315 statements, 0 errors). 58 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
 
 | Part | Functions |
 |---|---|
@@ -20,6 +20,9 @@ For slices of any length and any element type `T` (no monomorphization), with de
 
 `functions.txt` names the 70 as VeriFast does, and `verify.sh` checks that VeriFast verifies each of them. The safe functions are proved free of
 undefined behavior for any call that their Rust types allow.
+
+The invariant of `ChunksExactMut` also says that the part still iterated is a whole number of chunks (`v.len() % chunk_size == 0`):
+`new`, `next_back` and `nth_back` are proved to keep it, with three lemmas at the end of `verified/slice/iter.rs`.
 
 ## Counting
 The challenge's Part 2 table lists `ChunksExact` twice and names `ArrayChunks` and `ArrayChunksMut`, which are no longer in `slice/iter.rs`. We

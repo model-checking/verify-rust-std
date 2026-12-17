@@ -3840,7 +3840,8 @@ pub struct ChunksExactMut<'a, T: 'a> {
 
 // Without this it would be `false`, as for Chunks.
 pred<'a, T> <ChunksExactMut<'a, T>>.own(t, c) =
-    mut_rest::<'a, T>(t, c.v as *T, c.v.len()) &*& mut_part::<'a, T>(t, c.rem as *T, c.rem.len()) &*& 0 < c.chunk_size; // `new` divides by it
+    mut_rest::<'a, T>(t, c.v as *T, c.v.len()) &*& mut_part::<'a, T>(t, c.rem as *T, c.rem.len()) &*& 0 < c.chunk_size &*& // `new` divides by it
+    c.v.len() % c.chunk_size == 0; // the part still iterated is whole chunks
 
 pred<'a, T> <ChunksExactMut<'a, T>>.exact_len(c, n) = n == chunks_down(c.v.len(), c.chunk_size);
 pred<'a, T> <ChunksExactMut<'a, T>>.len_limits(c) = 0 <= c.v.len() &*& c.v.len() <= usize::MAX;
@@ -3905,6 +3906,7 @@ impl<'a, T> ChunksExactMut<'a, T> {
         //@ mut_rest_close::<'a, T>(fst as *T);
         //@ produce_limits(chunk_size);
         let r = Self { v: fst, rem: snd, chunk_size, _marker: PhantomData };
+        //@ chunks_exact_split_is_whole_chunks(n, chunk_size);
         //@ close ChunksExactMut_own::<'a, T>(t, r);
         r
     }
@@ -4016,6 +4018,7 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
         if c.chunk_size <= c.v.len() { mut_rest_to_end::<'a, T>(c.v as *T, c.chunk_size); }
         let r = call();
         assert *self |-> ?c1;
+        if c.chunk_size <= c.v.len() { chunks_exact_next_back_keeps_whole_chunks(c.v.len(), c.chunk_size); }
         close ChunksExactMut_own::<'a, T>(_t, c1);
     }
     @*/
@@ -4086,6 +4089,8 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
             // SAFETY: The self.v contract ensures that any split_at_mut is valid.
             let (head, nth_back) = unsafe { temp.split_at_mut(start) };
             self.v = head;
+            //@ chunks_exact_nth_back_rest_is_whole_chunks(l, s, n);
+            //@ mul_subst(k, l / s - 1 - n, s);
             //@ assert *me |-> ?c1;
             //@ close ChunksExactMut_own::<'a, T>(t, c1);
             //@ lend_part_begin::<'a, T>(t, nth_back as *T, s);
@@ -4096,6 +4101,7 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
         } else {
             //@ leak mut_rest::<'a, T>(t, c.v as *T, c.v.len());
             self.v = &mut [];
+            //@ chunks_exact_nth_back_rest_is_whole_chunks(c.v.len(), c.chunk_size, n);
             //@ assert *me |-> ?c1;
             //@ close mut_rest::<'a, T>(t, c1.v as *T, c1.v.len());
             //@ close ChunksExactMut_own::<'a, T>(t, c1);
@@ -5967,3 +5973,47 @@ mod verify {
     check_iter_with_ty!(verify_char, char, 50);
     check_iter_with_ty!(verify_tup, (char, u8), 50);
 }
+
+/*@
+
+// The part of a ChunksExactMut still iterated (`v`) is a whole number of chunks (see its `own`): `new` makes it so, and
+// `next_back` and `nth_back` keep it. (Placed last in the file so that the occurrence counts of ../iter.rs-negative stay as they were.)
+
+// `new`: fst_len = len - len % chunk_size lies inside the slice and is a multiple of the chunk size.
+fix chunks_exact_split_position(l: i32, c: i32) -> i32 { l - l % c }
+
+lem chunks_exact_split_is_whole_chunks(l: i32, c: i32)
+    req 0 <= l &*& 0 < c;
+    ens chunks_exact_split_position(l, c) <= l &*& 0 <= chunks_exact_split_position(l, c) &*& chunks_exact_split_position(l, c) % c == 0;
+{
+    div_rem_nonneg(l, c);
+    mul_mono_l(0, l / c, c);
+    div_rem_nonneg_unique(l - l % c, c, l / c, 0);
+}
+
+// `next_back`: taking the last chunk off whole chunks leaves whole chunks, and the chunk taken is chunk_size long.
+lem chunks_exact_next_back_keeps_whole_chunks(v: i32, c: i32)
+    req 0 <= v &*& 0 < c &*& v % c == 0 &*& v >= c;
+    ens (v - c) % c == 0 &*& v - (v - c) == c;
+{
+    div_rem_nonneg(v, c);
+    div_rem_nonneg_unique(v - c, c, v / c - 1, 0);
+}
+
+// `nth_back(b)`: what is left before the chunk taken, (v / c - 1 - b) * c elements, or none if b is past the end, is whole chunks.
+fix chunks_exact_rest_len(v: i32, c: i32, b: i32) -> i32 { if b < v / c { (v / c - 1 - b) * c } else { 0 } }
+
+lem chunks_exact_nth_back_rest_is_whole_chunks(v: i32, c: i32, b: i32)
+    req 0 <= v &*& 0 < c &*& 0 <= b &*& v % c == 0;
+    ens chunks_exact_rest_len(v, c, b) % c == 0;
+{
+    if b < v / c {
+        div_rem_nonneg(v, c);
+        mul_mono_l(0, v / c - 1 - b, c);
+        div_rem_nonneg_unique((v / c - 1 - b) * c, c, v / c - 1 - b, 0);
+    } else {
+        div_rem_nonneg_unique(0, c, 0, 0);
+    }
+}
+
+@*/
