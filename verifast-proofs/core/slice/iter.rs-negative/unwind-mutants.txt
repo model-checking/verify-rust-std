@@ -27,10 +27,22 @@ unwind_chunks_exact_mut_new_borrow_open @@ slice/iter.rs @@ 2 @@ //@ close_full_
 # iterator's elements, which its on_unwind_ens hands back, when the safe caller unwinds.
 unwind_rchunksmut_last_safety_proof_leak @@ slice/iter.rs @@ 1 @@ if self.v.len() != 0 && self.chunk_size == 0 { leak <RChunksMut<'a, T>>.own(_t, self); } @@ // removed @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::last @@ Function prototype implementation check: Implementation leaks heap chunks: @(@(@slice::iter::RChunksMut_own, 'a_typeid), T_typeid)(_t, self)
 
+# nth_back of ChunksExactMut and RChunksExactMut (added 2026-12-17). A false "cannot panic": `self.len()` may panic as far as its contract says.
+unwind_chunksexactmut_nth_back_cannot_panic @@ slice/iter.rs @@ 1 @@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <ChunksExactMut<'a, T>>.own(t, c); @@ on_unwind_ens false; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove false.)
+unwind_rchunksexactmut_nth_back_cannot_panic @@ slice/iter.rs @@ 1 @@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <RChunksExactMut<'a, T>>.own(t, c); @@ on_unwind_ens false; @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove false.)
+
+# A leaked permission: after a panic, nth_back would no longer hand back the iterator's elements.
+unwind_chunksexactmut_nth_back_leaks_elements @@ slice/iter.rs @@ 1 @@ [qb]lifetime_token('b) &*& *self |-> c &*& <ChunksExactMut<'a, T>>.own(t, c); @@ [qb]lifetime_token('b) &*& *self |-> c; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ No matching heap chunks: slice::iter::ChunksExactMut_own
+unwind_rchunksexactmut_nth_back_leaks_elements @@ slice/iter.rs @@ 1 @@ [qb]lifetime_token('b) &*& *self |-> c &*& <RChunksExactMut<'a, T>>.own(t, c); @@ [qb]lifetime_token('b) &*& *self |-> c; @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ No matching heap chunks: slice::iter::RChunksExactMut_own
+
+# State left broken before a call that may panic: ChunksExactMut::nth_back opens the iterator's predicate before `self.len()`, so after a
+# panic there the iterator can't be handed back.
+unwind_chunksexactmut_nth_back_open_before_len @@ slice/iter.rs @@ 1 @@ // As for ChunksMut. The iterator's `own` stays closed across `self.len()`, the only call here that may panic (the `split_at_mut` calls are @@ //@ open ChunksExactMut_own::<'a, T>(t, c); @@ slice/iter.rs @@ 2 @@ //@ open ChunksExactMut_own::<'a, T>(t, c); @@ // removed @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ No matching heap chunks: @(@(@slice::iter::ChunksExactMut_own, 'a_typeid), T_typeid)(t, c)
+
 # ---- Probes against vacuity. probe_ens_: the function's postcondition gets `1 == 2` (the normal path is reachable, also with the paths
 # after a panic checked). probe_unwind_: its on_unwind_ens gets `1 == 2` (a panic is possible, where the clause is not `false`).
-probe_ens_ArrayWindows--a--T--N--next_back @@ slice/iter.rs @@ 128 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ArrayWindows<'a, T, N> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_ArrayWindows--a--T--N--next @@ slice/iter.rs @@ 125 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ArrayWindows<'a, T, N> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_ArrayWindows--a--T--N--next_back @@ slice/iter.rs @@ 129 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ArrayWindows<'a, T, N> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_ArrayWindows--a--T--N--next @@ slice/iter.rs @@ 126 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ArrayWindows<'a, T, N> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_Chunks-next_back @@ slice/iter.rs @@ 93 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::Chunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_unwind_Chunks-next_back @@ slice/iter.rs @@ 7 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::Chunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_Chunks-__iterator_get_unchecked @@ slice/iter.rs @@ 91 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::Chunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
@@ -43,31 +55,35 @@ probe_unwind_ChunksMut-nth_back @@ slice/iter.rs @@ 12 @@ on_unwind_ens  @@ on_u
 probe_ens_ChunksMut-__iterator_get_unchecked @@ slice/iter.rs @@ 101 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_ChunksMut-next @@ slice/iter.rs @@ 97 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_ChunksMut-nth @@ slice/iter.rs @@ 99 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunks-next_back @@ slice/iter.rs @@ 137 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_unwind_RChunks-next_back @@ slice/iter.rs @@ 22 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunks-__iterator_get_unchecked @@ slice/iter.rs @@ 135 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunks-next @@ slice/iter.rs @@ 133 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExact-__iterator_get_unchecked @@ slice/iter.rs @@ 157 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExact<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExactMut-__iterator_get_unchecked @@ slice/iter.rs @@ 167 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExactMut-next @@ slice/iter.rs @@ 163 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksMut-next_back @@ slice/iter.rs @@ 149 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_unwind_RChunksMut-next_back @@ slice/iter.rs @@ 27 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksMut-nth_back @@ slice/iter.rs @@ 151 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_unwind_RChunksMut-nth_back @@ slice/iter.rs @@ 28 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksMut-__iterator_get_unchecked @@ slice/iter.rs @@ 147 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksMut-last @@ slice/iter.rs @@ 145 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::last @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_unwind_RChunksMut-last @@ slice/iter.rs @@ 25 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::last @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksMut-next @@ slice/iter.rs @@ 141 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksMut-nth @@ slice/iter.rs @@ 143 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunks-next_back @@ slice/iter.rs @@ 138 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunks-next_back @@ slice/iter.rs @@ 23 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunks-__iterator_get_unchecked @@ slice/iter.rs @@ 136 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunks-next @@ slice/iter.rs @@ 134 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunks<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExact-__iterator_get_unchecked @@ slice/iter.rs @@ 158 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExact<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExactMut-__iterator_get_unchecked @@ slice/iter.rs @@ 168 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExactMut-next @@ slice/iter.rs @@ 164 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksMut-next_back @@ slice/iter.rs @@ 150 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunksMut-next_back @@ slice/iter.rs @@ 28 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksMut-nth_back @@ slice/iter.rs @@ 152 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunksMut-nth_back @@ slice/iter.rs @@ 29 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_ChunksExactMut-nth_back @@ slice/iter.rs @@ 121 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_ChunksExactMut-nth_back @@ slice/iter.rs @@ 18 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExactMut-nth_back @@ slice/iter.rs @@ 172 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunksExactMut-nth_back @@ slice/iter.rs @@ 37 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksMut-__iterator_get_unchecked @@ slice/iter.rs @@ 148 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksMut-last @@ slice/iter.rs @@ 146 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::last @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunksMut-last @@ slice/iter.rs @@ 26 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::last @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksMut-next @@ slice/iter.rs @@ 142 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksMut-nth @@ slice/iter.rs @@ 144 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_Windows-__iterator_get_unchecked @@ slice/iter.rs @@ 87 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::Windows<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_ChunksExact----new @@ slice/iter.rs @@ 109 @@ ens  @@ ens 1 == 2 &*&  @@ ChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_unwind_ChunksExact----new @@ slice/iter.rs @@ 13 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ ChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_ChunksExactMut----new @@ slice/iter.rs @@ 115 @@ ens  @@ ens 1 == 2 &*&  @@ ChunksExactMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_unwind_ChunksExactMut----new @@ slice/iter.rs @@ 15 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ ChunksExactMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExact----new @@ slice/iter.rs @@ 155 @@ ens  @@ ens 1 == 2 &*&  @@ RChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_unwind_RChunksExact----new @@ slice/iter.rs @@ 29 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ RChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExactMut----new @@ slice/iter.rs @@ 161 @@ ens  @@ ens 1 == 2 &*&  @@ RChunksExactMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_unwind_RChunksExactMut----new @@ slice/iter.rs @@ 31 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ RChunksExactMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExact----new @@ slice/iter.rs @@ 156 @@ ens  @@ ens 1 == 2 &*&  @@ RChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunksExact----new @@ slice/iter.rs @@ 30 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ RChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExactMut----new @@ slice/iter.rs @@ 162 @@ ens  @@ ens 1 == 2 &*&  @@ RChunksExactMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_unwind_RChunksExactMut----new @@ slice/iter.rs @@ 32 @@ on_unwind_ens  @@ on_unwind_ens 1 == 2 &*&  @@ RChunksExactMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
 # ---- Iter and IterMut (with the VeriFast fix for `T::IS_ZST` on the paths after a panic; see ../iter.rs/README.md).
 # Planted panics: for each function whose on_unwind_ens is `false` (and the six helpers whose `false` the others rely on), `panic!()`
 # is put at the start of the body. `false` must then be refused.
@@ -164,8 +180,8 @@ unwind_panic_call_IterMut-next @@ slice/iter/macros.rs @@ 164 @@ { @@ { panic!()
 unwind_panic_call_Iter--new @@ slice/iter.rs @@ 154 @@ { @@ { panic!(); @@ Iter::<'a, T>::new @@ Cannot prove condition. (Cannot prove false.)
 unwind_panic_call_IterMut--new @@ slice/iter.rs @@ 276 @@ { @@ { panic!(); @@ IterMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove false.)
 probe_ens_ChunksExactMut-next_back @@ slice/iter.rs @@ 119 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExactMut-nth @@ slice/iter.rs @@ 165 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove 1 = 2.)
-probe_ens_RChunksExactMut-next_back @@ slice/iter.rs @@ 169 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExactMut-nth @@ slice/iter.rs @@ 166 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove 1 = 2.)
+probe_ens_RChunksExactMut-next_back @@ slice/iter.rs @@ 170 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_IterMut----new @@ slice/iter.rs @@ 81 @@ ens  @@ ens 1 == 2 &*&  @@ IterMut::<'a, T>::new @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_Iter-position @@ slice/iter/macros.rs @@ 28 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::Iter<'a, T> as core::iter::Iterator>::position @@ Cannot prove condition. (Cannot prove 1 = 2.)
 probe_ens_IterMut-position @@ slice/iter/macros.rs @@ 63 @@ ens  @@ ens 1 == 2 &*&  @@ <slice::iter::IterMut<'a, T> as core::iter::Iterator>::position @@ Cannot prove condition. (Cannot prove 1 = 2.)

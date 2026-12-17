@@ -4048,6 +4048,8 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <ChunksExactMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <ChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
+    // As for ChunksMut: the contract of `self.len()` (iter_len.rsspec) doesn't rule out a panic. After one, the iterator is as it was.
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <ChunksExactMut<'a, T>>.own(t, c);
     /*@
     safety_proof {
         open_full_borrow(_q_b/2, 'b, ChunksExactMut_full_borrow_content::<'a, T>(_t, self));
@@ -4059,14 +4061,15 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
     }
     @*/
     {
-        //@ open ChunksExactMut_own::<'a, T>(t, c);
-        // As for ChunksMut.
+        // As for ChunksMut. The iterator's `own` stays closed across `self.len()`, the only call here that may panic (the `split_at_mut` calls are
+        // in bounds).
         //@ close token_aside('a, q);
         //@ close <ChunksExactMut<'a, T>>.exact_len(c, chunks_down(c.v.len(), c.chunk_size));
         //@ let me = self;
         let len = self.len();
         //@ open <ChunksExactMut<'a, T>>.len_limits(c);
         //@ open token_aside('a, q);
+        //@ open ChunksExactMut_own::<'a, T>(t, c);
         //@ produce_limits(len);
         //@ produce_limits(n);
         if n < len {
@@ -5529,6 +5532,8 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <RChunksExactMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <RChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
+    // As for ChunksMut: the contract of `self.len()` (iter_len.rsspec) doesn't rule out a panic. After one, the iterator is as it was.
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <RChunksExactMut<'a, T>>.own(t, c);
     /*@
     safety_proof {
         open_full_borrow(_q_b/2, 'b, RChunksExactMut_full_borrow_content::<'a, T>(_t, self));
@@ -5540,14 +5545,12 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
     }
     @*/
     {
-        //@ open RChunksExactMut_own::<'a, T>(t, c);
-        // As for ChunksMut.
+        // As for ChunksMut: the iterator's `own` stays closed, and the token of 'a aside, until the `split_at_mut` calls are done.
         //@ close token_aside('a, q);
         //@ close <RChunksExactMut<'a, T>>.exact_len(c, chunks_down(c.v.len(), c.chunk_size));
         //@ let me = self;
         let len = self.len();
         //@ open <RChunksExactMut<'a, T>>.len_limits(c);
-        //@ open token_aside('a, q);
         //@ produce_limits(len);
         //@ produce_limits(n);
         if n < len {
@@ -5561,13 +5564,19 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
             let offset = k * s;
             let start = self.v.len() - offset;
             let end = start + self.chunk_size;
-            //@ mut_rest_take::<'a, T>(c.v as *T, end);
-            //@ mut_part_split::<'a, T>(c.v as *T, start);
-            //@ leak mut_part::<'a, T>(t, c.v as *T, start);
+            //@ open RChunksExactMut_own::<'a, T>(t, c);
+            //@ mut_rest_facts::<'a, T>(c.v as *T, end);
+            //@ mut_rest_facts::<'a, T>(c.v as *T, start);
+            //@ close RChunksExactMut_own::<'a, T>(t, c);
             // SAFETY: The self.v contract ensures that any split_at_mut is valid.
             let (tmp, tail) = unsafe { self.v.split_at_mut(end) };
             // SAFETY: The self.v contract ensures that any split_at_mut is valid.
             let (_, nth_back) = unsafe { tmp.split_at_mut(start) };
+            //@ open token_aside('a, q);
+            //@ open RChunksExactMut_own::<'a, T>(t, c);
+            //@ mut_rest_take::<'a, T>(c.v as *T, end);
+            //@ mut_part_split::<'a, T>(c.v as *T, start);
+            //@ leak mut_part::<'a, T>(t, c.v as *T, start);
             self.v = tail;
             //@ assert *me |-> ?c1;
             //@ close RChunksExactMut_own::<'a, T>(t, c1);
@@ -5577,6 +5586,8 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
             //@ lend_part_end::<'a, T>(t, nth_back as *T, s, r);
             Some(r)
         } else {
+            //@ open token_aside('a, q);
+            //@ open RChunksExactMut_own::<'a, T>(t, c);
             //@ leak mut_rest::<'a, T>(t, c.v as *T, c.v.len());
             self.v = &mut [];
             //@ assert *me |-> ?c1;

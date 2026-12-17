@@ -9,7 +9,7 @@ The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3315 statements, 0 errors). 64 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
+(3321 statements, 0 errors). 66 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
 
 | Part | Functions |
 |---|---|
@@ -46,14 +46,14 @@ Part 2 has 10 unsafe and 34 safe ones: 32 + 8 + 10 + 34 = 84.
 - **`size_hint` of the four chunk types** is called by `len` (see assumption 2) and isn't checked in this proof.
 
 ## Paths after a panic
-`verify.sh` also runs VeriFast without `-ignore_unwind_paths` on the 64 functions of `unwind-functions.txt`, one at a time (`-focus`, so
+`verify.sh` also runs VeriFast without `-ignore_unwind_paths` on the 66 functions of `unwind-functions.txt`, one at a time (`-focus`, so
 `-allow_dead_code` there): every path on which a call, an overflow check or a division panics is checked against the function's
 `on_unwind_ens`, and against what Rust's types ask of a safe function after a caught panic (`*self` still a valid iterator, the tokens back).
 Debug assertions and overflow checks on and off. The six unsafe helpers of `Iter` and `IterMut` in `unwind-helpers.txt` (`next_back_unchecked`,
 `post_inc_start`, `pre_dec_end`; not among the 70) have `on_unwind_ens false` too, which the functions that call them rely on, and are checked
 in the same way.
 
-**The 33 functions of `Iter` and `IterMut` among the 64 need a VeriFast fix that the patch includes.** Without it, VeriFast cannot verify
+**The 33 functions of `Iter` and `IterMut` among the 66 need a VeriFast fix that the patch includes.** Without it, VeriFast cannot verify
 `if T::IS_ZST` without `-ignore_unwind_paths` ("Type mismatch. Actual: fn_outcome<bool>. Expected: bool."): it used the outcome of the call
 `std::mem::IS_ZST::<T>()` as its value. The fix takes the call's result, which is sound because that call's contract says it never panics.
 
@@ -66,21 +66,21 @@ had to assume that each call may panic.
 |---|---|
 | Never panics (`on_unwind_ens false`) (47) | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`; `RChunks::next`; `ChunksMut::next`, `nth`; `ChunksExactMut::next_back`; `RChunksMut::next`, `nth`; `RChunksExactMut::next`, `nth`, `next_back`; `ArrayWindows::next`, `next_back`; of both `Iter` and `IterMut`: `new`, `len`, `is_empty`, `next`, `size_hint`, `count`, `nth`, `advance_by`, `last`, `next_back`, `nth_back`, `advance_back_by`; `Iter::make_slice`; `IterMut::into_slice`, `as_mut_slice` |
 | Panics only if `chunk_size` is 0 (9); then `next_back` leaves the iterator as it was, and `new` and `last` give back what they were given | `new` of `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `next_back` of `Chunks`, `ChunksMut`, `RChunks`, `RChunksMut`; `RChunksMut::last` |
-| May panic as far as the contract of `len` (`iter_len.rsspec`) says (2); the iterator is then as it was | `nth_back` of `ChunksMut` and `RChunksMut` |
+| May panic as far as the contract of `len` (`iter_len.rsspec`) says (4); the iterator is then as it was | `nth_back` of `ChunksMut`, `RChunksMut`, `ChunksExactMut` and `RChunksExactMut` |
 | Calls a closure, which may panic (6); then the tokens are back, and `position` and `rposition` leave a valid iterator with no more elements than at the start, `for_each` hands back the iterator (its `safety_proof` drops it) | `for_each`, `position` and `rposition` of `Iter` and `IterMut` |
 
 In the third row no panic can really happen, but the contract of `len` doesn't say when it panics, so VeriFast can't rule it out (see
 "Not checked after a panic" below). `split_at_unchecked`, `first_chunk`, `min` and the other library functions that these functions call have
 contracts that say they never panic.
 
-Not checked after a panic (6):
+Not checked after a panic (4):
 - **`fold` of `Iter` and `IterMut`.** `fold` gives each element to the closure as a reference made in the call's argument: the fraction of the
   token of 'a lent to it (`Iter`), or the half of the iterator's field that the loop holds (`IterMut`), can be given back only after the call.
   It needs ghost code on the path after a panic, or the body changed.
-- **`nth_back` of `ChunksExactMut` and `RChunksExactMut`.** They call `len` (`iter_len.rsspec`), whose contract doesn't rule out a panic. A
-  contract of `len` that says it never panics would need more than that file's premise gives: `size_hint` of the chunk types divides by
-  `chunk_size`, and what the proof knows of an iterator (`exact_len`) doesn't rule out a `chunk_size` of 0. A sound one is not written yet.
-- **`ArrayWindows::nth` and `nth_back`.** With the contracts above, VeriFast still can't show that they never panic. We have not traced why.
+- **`ArrayWindows::nth` and `nth_back`.** They end with `self.next()` (`self.next_back()`), which VeriFast checks against the contract of the
+  trait method (`Iterator::next` in VeriFast's `std` library; `next_back` in `double_ended.rsspec`), and that contract may unwind, even though
+  `ArrayWindows::next` itself never panics. After that panic `*self` is back only once `end_ref_mut_` ends the reborrow, which is ghost code,
+  and VeriFast runs none on the path after a panic.
 
 ## Assumptions
 `TRUSTED-BASE.md` lists everything that a reviewer has to trust, item by item: the four `-extern_spec` files, the trusted specifications of `bin/rust`
