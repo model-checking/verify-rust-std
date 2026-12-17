@@ -4218,3 +4218,54 @@ mod verify {
         }
     }
 }
+
+// Harnesses for wrap_add / wrap_sub (private methods, so this module is a child of vec_deque).
+// Draft: proof/contracts/wrap_add_sub_harness_DRAFT.rs (v2). Not compiled or run under Kani yet.
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_wrap_add_sub {
+    use core::kani;
+
+    use super::index;
+    use crate::collections::VecDeque;
+
+    const CAP: usize = 4;
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_wrap_add_contract() {
+        let deque: VecDeque<u8> = VecDeque::with_capacity(CAP);
+        let cap = deque.capacity();
+        kani::assume(cap > 0);
+
+        let idx_raw: usize = kani::any();
+        kani::assume(idx_raw < cap);
+        let addend: usize = kani::any();
+        kani::assume(addend < cap);
+
+        let idx = index::WrappedIndex::from_arbitrary_number(idx_raw);
+        let r = deque.wrap_add(idx, addend);
+
+        let expected = ((idx_raw as u128 + addend as u128) % cap as u128) as usize;
+        assert_eq!(r.as_index(), expected);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_wrap_sub_contract() {
+        let deque: VecDeque<u8> = VecDeque::with_capacity(CAP);
+        let cap = deque.capacity();
+        kani::assume(cap > 0);
+
+        let idx_raw: usize = kani::any();
+        kani::assume(idx_raw < cap);
+        let sub: usize = kani::any();
+        kani::assume(sub < cap);
+
+        let idx = index::WrappedIndex::from_arbitrary_number(idx_raw);
+        let r = deque.wrap_sub(idx, sub);
+
+        let expected = ((idx_raw as u128 + cap as u128 - sub as u128) % cap as u128) as usize;
+        assert_eq!(r.as_index(), expected);
+    }
+}
