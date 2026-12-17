@@ -14,7 +14,7 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch21 && PATH=~/vf-ch21/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2431 statements verified, no refinement errors. With `DEBUG_ASSERTIONS=off`, 2427 statements.
+Expected: 0 errors, 2390 statements verified, no refinement errors. With `DEBUG_ASSERTIONS=off`, 2386 statements.
 
 `.github/workflows/verifast-challenge-21.yml` runs the same two scripts. The present form has been run on an arm64 Mac and
 on x86_64 Linux. On the Mac, `gcc` must be Apple's and `rustc` must be rustup's.
@@ -159,16 +159,23 @@ VeriFast's flags: `-skip_specless_fns` (functions without a contract are not ver
 
 ## The changed VeriFast
 
-Release 26.10 cannot check this file. The patch adds about 19,700 lines: support for `str`, associated types and contracts on
+Release 26.10 cannot check this file. The patch adds about 16,500 lines: support for `str`, associated types and contracts on
 trait methods, contracts of library functions, and repairs. It has not been reviewed by VeriFast's maintainers.
-**Whoever accepts this proof also relies on the patch.**
+**Whoever accepts this proof also relies on the patch.** Of the patch, 914 added lines are in VeriFast's specification files
+(`bin/`): the contracts and rules that are taken on trust. The rest is the tool's source (`src/`).
 
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `43650984a086b689d354e855f18042714800e9cc` of
-  https://github.com/tonygair/verifast (branch `ch21-byteset-2026-12-17`). Nothing is downloaded from there.
-- New since the previous version of this patch (156ffe53), used by the proof of `byteset_create`: an integer or `bool`
+- The patched `src` and `bin` are those of commit `bf0a80cd4ea8cb999441f275fb7e2274555cdcb6` of
+  https://github.com/tonygair/verifast (branch `ch21-minimal-2026-12-17`). Nothing is downloaded from there.
+- This patch is cut down, for this proof, from our VeriFast with the changes for all our challenges (commit 43650984, branch
+  `ch21-byteset-2026-12-17`, a patch of about 27,800 lines). Taken out: features that this proof does not use (with their
+  repairs), and contracts of library functions that it does not call (their text is release 26.10's again). Kept: every
+  repair of a rule that any proof can use, and every repair of something this proof uses. The branch has one commit per
+  part that was taken out. The statement count is 41 lower: those were proved lemmas in the specification files that went
+  with their features.
+- Used by the proof of `byteset_create` (new in the previous version of this patch): an integer or `bool`
   can be read through a shared reference from its share and a lifetime token (the open, read, close step that
   VeriFast's own lemmas do by hand); `//@ let_lft 'k = k;` may stand in front of a single statement; a ghost step may be
   attached to a value in the middle of a call chain (`/*@ |x| ... @*/`); and `/*@ on_unwind { ... } @*/` after a call

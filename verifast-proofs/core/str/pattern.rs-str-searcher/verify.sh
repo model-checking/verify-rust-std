@@ -13,8 +13,8 @@ RUSTC_ARGS="--edition 2021 -C target-feature=-neon${VFTARGET:+ --target $VFTARGE
 
 # The number of verified statements. A function that loses its contract is skipped without a message, but then fewer
 # statements are verified. If the proof changes, update these numbers and the ones in README.md.
-STATEMENTS=2431
-[ "$DEBUG_ASSERTIONS" != off ] || STATEMENTS=2427
+STATEMENTS=2390
+[ "$DEBUG_ASSERTIONS" != off ] || STATEMENTS=2386
 
 HERE=$PWD
 OUT=$(mktemp)
