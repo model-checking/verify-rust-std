@@ -19,8 +19,9 @@ out=$(cd "$1" && pwd)
 
 # The commit of VeriFast release 26.10, and the Git tree of the source once the patch is applied. A Git tree hash
 # covers the name, the mode and the content of every file. After the patch, the folders src and bin are those of
-# commit 39bb7fca42590ace7ff6d5d9760a87fda6e54eb4 of https://github.com/tonygair/verifast, with two more changes
-# that README.md lists ("Where it comes from").
+# commit f8144515a3812d3ea138e9c4572c0e2b1754343c of https://github.com/tonygair/verifast (branch
+# ch18-trusted-2026-12-17): commit 39bb7fca (branch ch18-minimal) with the two changes that README.md lists
+# ("Where it comes from").
 VF_REPO=https://github.com/verifast/verifast
 VF_COMMIT=f76012fb518703b1d98e243ac4f487f16877cfcb
 VF_PATCHED_TREE=a4b6a7931c93b2aa9cc9bd12bddd1152dcf3d068
