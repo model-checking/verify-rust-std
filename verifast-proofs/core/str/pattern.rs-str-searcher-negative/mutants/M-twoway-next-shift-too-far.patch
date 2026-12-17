@@ -1,11 +1,11 @@
 Mutant: M-twoway-next-shift-too-far
 Breaks: TwoWaySearcher::next shifts one byte more than the period: it can miss a match.
-Focus: str/pattern.rs:3875
+Focus: str/pattern.rs:3963
 Refused-by: refinement-checker
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -4062,7 +4062,7 @@
+@@ -4150,7 +4150,7 @@
                          window_shift(hb, nb, p, per, i_1);
                      }
                      @*/

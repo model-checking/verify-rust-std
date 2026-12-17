@@ -1,12 +1,12 @@
 Mutant: P-matchonly-rejecting
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: str/pattern.rs:4601
+Focus: str/pattern.rs:4689
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -4600,7 +4600,7 @@
+@@ -4688,7 +4688,7 @@
      #[inline]
      unsafe fn rejecting(_a: usize, _b: usize) -> Self::Output
      //@ req thread_token(currentThread);

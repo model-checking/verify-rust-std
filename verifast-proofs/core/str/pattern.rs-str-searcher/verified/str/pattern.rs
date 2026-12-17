@@ -1359,6 +1359,54 @@ lem close_u8_slice_share(k: lifetime_t, l: *u8, n: usize)
     }
 }
 
+// For byteset_create: a part q of the n bytes at l is lent to lifetime k, one byte at a time, as a share of each byte for k
+// (u8_share, which is what slice::Iter and fold need). The bytes come back when k has ended (array_unlend).
+pred array_lent(k: lifetime_t, t: thread_id_t, l: *u8, n: usize, q: real) =
+    pointer_within_limits(l) == true &*& 0 < q &*&
+    if n == 0 { true } else {
+        borrow_end_token(k, scaledp(q, u8_full_borrow_content(t, l))) &*& array_lent(k, t, l + 1, n - 1, q)
+    };
+
+lem array_lend(k: lifetime_t, t: thread_id_t, l: *u8, n: usize, q: real)
+    nonghost_callers_only
+    req [q]array::<u8>(l, n, ?vs) &*& 0 < q;
+    ens array_share::<u8>(k, t, l, n) &*& array_lent(k, t, l, n, q);
+{
+    open [q]array::<u8>(l, n, vs);
+    if n == 0 {
+        close array_share::<u8>(k, t, l, n);
+    } else {
+        array_lend(k, t, l + 1, n - 1, q);
+        leak array_share::<u8>(k, t, l + 1, n - 1);
+        close [q]u8_full_borrow_content(t, l)();
+        close scaledp(q, u8_full_borrow_content(t, l))();
+        borrow(k, scaledp(q, u8_full_borrow_content(t, l)));
+        full_borrow_into_frac(k, scaledp(q, u8_full_borrow_content(t, l)));
+        frac_borrow_implies_scaled(k, q, u8_full_borrow_content(t, l));
+        close u8_share(k, t, l);
+        leak u8_share(k, t, l);
+        close array_share::<u8>(k, t, l, n);
+    }
+    close array_lent(k, t, l, n, q);
+}
+
+lem array_unlend(k: lifetime_t, t: thread_id_t, l: *u8, n: usize, q: real)
+    nonghost_callers_only
+    req array_lent(k, t, l, n, q) &*& [_]lifetime_dead_token(k);
+    ens [q]array::<u8>(l, n, ?vs);
+{
+    open array_lent(k, t, l, n, q);
+    if n == 0 {
+        close [q]array::<u8>(l, n, nil);
+    } else {
+        borrow_end(k, scaledp(q, u8_full_borrow_content(t, l)));
+        open scaledp(q, u8_full_borrow_content(t, l))();
+        open [q]u8_full_borrow_content(t, l)();
+        array_unlend(k, t, l + 1, n - 1, q);
+        close [q]array::<u8>(l, n, _);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The invariant C, TwoWaySearcher part (constants and mode). n = |needle|, nb = needle bytes.
 // The facts marked OWED are what match soundness (hence boundary safety of Match) needs; `new`
@@ -3619,9 +3667,10 @@ lem window_shift_back(hb: list<u8>, nb: list<u8>, e: i32, per: i32, cb: i32)
 
 impl TwoWaySearcher {
     fn new(needle: &[u8], end: usize) -> TwoWaySearcher
-    //@ req [?f]bytes(needle as *u8, needle.len(), ?nb);
+    // The thread token is for byteset_create (its `fold`).
+    //@ req thread_token(?t) &*& [?f]bytes(needle as *u8, needle.len(), ?nb);
     /*@
-    ens [f]bytes(needle as *u8, needle.len(), nb) &*&
+    ens thread_token(t) &*& [f]bytes(needle as *u8, needle.len(), nb) &*&
         needle.len() <= 0 ||
         // tw_consts_ok(result, needle.len()), inlined (the fixpoint cannot be declared here)
         1 <= result.period && result.period <= needle.len() &&
@@ -3643,9 +3692,9 @@ impl TwoWaySearcher {
          needle.len() - result.crit_pos_back < result.period);
     @*/
     // If a call in the body panics, the caller gets the needle's bytes back, in the pieces in which that call left them
-    // (no ghost code can run on the way out). `needle_back` puts them together again.
+    // (no ghost code runs on the way out). `needle_back` puts them together again.
     /*@
-    on_unwind_ens
+    on_unwind_ens thread_token(t) &*&
         if needle.len() <= 0 { nb == nil } else {
             [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
             if h == f/3 {
@@ -3808,15 +3857,16 @@ impl TwoWaySearcher {
 
     #[inline]
     fn byteset_create(bytes: &[u8]) -> u64
-    // ASSUMED (README.md, T1): the body, which passes a closure to `fold`, is not verified.
-    // The spec only frames the bytes; byteset contents are not used by C.
-    //@ req [?f]bytes(bytes as *u8, bytes.len(), ?all);
-    //@ ens [f]bytes(bytes as *u8, bytes.len(), all);
-    // Also assumed, with the body: if the body panicked, the bytes would be back too. (It does not panic, but this does not say so.)
-    //@ on_unwind_ens if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
+    // The spec only frames the bytes; byteset contents are not used by C. `fold` needs the thread token. An empty slice's
+    // pointer is not null (for its share, which `iter` needs; `bytes` says nothing about the pointer of an empty slice).
+    //@ req thread_token(?t) &*& [?f]bytes(bytes as *u8, bytes.len(), ?all) &*& (0 < bytes.len() || bytes.len() == 0 && bytes as *u8 as usize != 0);
+    //@ ens thread_token(t) &*& [f]bytes(bytes as *u8, bytes.len(), all);
+    // If `fold` panicked (the closure cannot, but fold's contract does not say so), the bytes are back too (on_unwind below).
+    //@ on_unwind_ens thread_token(t) &*& if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
     /*@
     safety_proof {
         assert [?q]lifetime_token(?k);
+        std::slice::slice_share_length_nonneg::<u8>(k, _t, bytes);
         open slice_share::<u8>()(k, _t, bytes);
         let qp = open_u8_slice_share(k, _t, bytes as *u8, bytes.len(), q);
         assert [qp]bytes(bytes as *u8, bytes.len(), ?all0);
@@ -3825,9 +3875,47 @@ impl TwoWaySearcher {
         close_u8_slice_share(k, bytes as *u8, bytes.len());
     }
     @*/
-    //@ assume_correct
     {
-        bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)
+        // Half of the bytes is lent to a new lifetime k, as a share of each byte for k; `iter` and `fold` are named at k
+        // (let_lft, for this one expression); the iterator gets its ownership from the share (Iter::iter_own_from_share).
+        // After `fold`, on both paths, k ends and the bytes come back.
+        //@ let k = begin_lifetime();
+        /*@
+        if bytes.len() <= 0 {
+            open [f]bytes(bytes as *u8, bytes.len(), all);
+            close array_share::<u8>(k, t, bytes as *u8, 0);
+        } else {
+            open [f]bytes(bytes as *u8, bytes.len(), all);
+            open [f/2]array::<u8>(bytes as *u8, bytes.len(), all);
+            points_to_limits(bytes as *u8);
+            close [f/2]array::<u8>(bytes as *u8, bytes.len(), all);
+            array_inv::<u8>();
+            array_lend(k, t, bytes as *u8, bytes.len(), f/2);
+        }
+        @*/
+        //@ div_rem_nonneg_unique((bytes as *u8) as usize, 1, (bytes as *u8) as usize, 0);
+        //@ close slice_share::<u8>()(k, t, bytes);
+        //@ leak slice_share::<u8>()(k, t, bytes);
+        //@ close_closure_own::<{closure 0}>(t);
+        //@ close u64_own(t, 0);
+        //@ let_lft 'k = k;
+        bytes.iter/*@::<u8, 'k>@*/() /*@ |it| std::slice::iter_own_from_share::<'k, u8>(it); @*/
+            .fold/*@::<'k, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
+            /*@ on_unwind {
+                end_lifetime(k);
+                if 0 < bytes.len() { array_unlend(k, t, bytes as *u8, bytes.len(), f/2); }
+            } @*/
+        /*@
+        {
+            end_lifetime(k);
+            if bytes.len() <= 0 {
+                close [f]bytes(bytes as *u8, 0, nil);
+            } else {
+                array_unlend(k, t, bytes as *u8, bytes.len(), f/2);
+                close [f]bytes(bytes as *u8, bytes.len(), all);
+            }
+        }
+        @*/
     }
 
     #[inline]

@@ -47,7 +47,7 @@ verified/str/pattern.rs: pred never_holds() = false;
 verified/str/pattern.rs: fix StrSearcher_may_panic<'a, 'b>(s: StrSearcher<'a, 'b>) -> pred() { never_holds }
 verified/str/pattern.rs: type_pred_def for<'a, 'b> <StrSearcher<'a, 'b>>.may_panic = StrSearcher_may_panic::<'a, 'b>;
 verified/str/pattern.rs: fn new(needle: &[u8], end: usize) -> TwoWaySearcher
-    on_unwind_ens
+    on_unwind_ens thread_token(t) &*&
     if needle.len() <= 0 { nb == nil } else {
     [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&
     if h == f/3 {
@@ -58,7 +58,7 @@ verified/str/pattern.rs: fn new(needle: &[u8], end: usize) -> TwoWaySearcher
     }
     };
 verified/str/pattern.rs: fn byteset_create(bytes: &[u8]) -> u64
-    //@ on_unwind_ens if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
+    //@ on_unwind_ens thread_token(t) &*& if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
 verified/str/pattern.rs: fn byteset_contains(&self, byte: u8) -> bool
     //@ on_unwind_ens false;
 verified/str/pattern.rs: unsafe fn next<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output

@@ -13,8 +13,8 @@ RUSTC_ARGS="--edition 2021 -C target-feature=-neon${VFTARGET:+ --target $VFTARGE
 
 # The number of verified statements. A function that loses its contract is skipped without a message, but then fewer
 # statements are verified. If the proof changes, update these numbers and the ones in README.md.
-STATEMENTS=2349
-[ "$DEBUG_ASSERTIONS" != off ] || STATEMENTS=2345
+STATEMENTS=2431
+[ "$DEBUG_ASSERTIONS" != off ] || STATEMENTS=2427
 
 HERE=$PWD
 OUT=$(mktemp)
@@ -77,8 +77,8 @@ if ! sed -e 's/iter\.as_str()\.len()/iter.iter.len()/' -e 's/ s\.as_str()\.len()
   false
 fi
 
-# No assume is left (A3 is now the rule in upcast_rule.rsspec, which must hold exactly one lemma), and the one function
-# with an assumed body (README.md, T1).
+# No assume is left (A3 is now the rule in upcast_rule.rsspec, which must hold exactly one lemma), and no function has an
+# assumed body (T1, byteset_create's, is now proved).
 [ "$(cat verified/lib.rs verified/str/*.rs client/*.rs | grep -v 'kani::assume' | grep -c 'assume(')" = 0 ]
 [ "$(grep -c '^lem ' upcast_rule.rsspec)" = 1 ]
-[ "$(cat verified/lib.rs verified/str/*.rs client/*.rs | grep -c 'assume_correct')" = 1 ]
+[ "$(cat verified/lib.rs verified/str/*.rs client/*.rs | grep -c 'assume_correct')" = 0 ]

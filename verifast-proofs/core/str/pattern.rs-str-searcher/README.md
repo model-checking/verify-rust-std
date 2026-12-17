@@ -14,9 +14,10 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch21 && PATH=~/vf-ch21/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2349 statements verified, no refinement errors. With `DEBUG_ASSERTIONS=off`, 2345 statements.
-`.github/workflows/verifast-challenge-21.yml` runs the same two scripts. The present form has been run only on an arm64 Mac.
-There, `gcc` must be Apple's and `rustc` must be rustup's.
+Expected: 0 errors, 2431 statements verified, no refinement errors. With `DEBUG_ASSERTIONS=off`, 2427 statements.
+
+`.github/workflows/verifast-challenge-21.yml` runs the same two scripts. The present form has been run on an arm64 Mac and
+on x86_64 Linux. On the Mac, `gcc` must be Apple's and `rustc` must be rustup's.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`.
 
@@ -31,8 +32,10 @@ The type invariant `C` is the predicate `<StrSearcher>.own`. Haystack and needle
   and suffix (`memory`, `memory_back`) do match the haystack, unless the window no longer fits in it.
 
 1. **A new searcher satisfies `C`.** `StrSearcher::new` and `<&str as Pattern>::into_searcher` are verified, with
-   `TwoWaySearcher::new`, `maximal_suffix` and `reverse_maximal_suffix`. The body of one helper, `byteset_create`, is
-   assumed (T1 below).
+   `TwoWaySearcher::new`, `maximal_suffix`, `reverse_maximal_suffix` and `byteset_create` (no longer assumed: it
+   lends half of the bytes to a local lifetime as shares, names `iter` and `fold` at it with a statement-scoped
+   `let_lft`, gives the iterator its ownership with a mid-chain ghost step, and takes the bytes back after `fold` on
+   both paths, with `on_unwind` on the panic path).
 2. **and 3.** Each method below is proved to have no undefined behaviour when `C` holds, to keep `C` and the
    haystack, and to return only indices `a <= b <= haystack.len()` that both lie on char boundaries.
 
@@ -53,12 +56,12 @@ functions' own `debug_assert!`s count as panics. Stack overflow, running out of 
 | Function | Panics | State afterwards |
 |---|---|---|
 | `StrSearcher`: `next`, `next_match`, `next_reject`, `next_back`, `next_match_back`, `next_reject_back` | never | |
-| `StrSearcher::new`, `<&str as Pattern>::into_searcher` | only if `byteset_create` does (T1) | no searcher was made; all permissions are back |
+| `StrSearcher::new`, `<&str as Pattern>::into_searcher` | only if `byteset_create` does | no searcher was made; all permissions are back |
 | `TwoWaySearcher::next`, `next_back`, `byteset_contains`, `maximal_suffix`; the functions of `TwoWayStrategy` | never | |
-| `TwoWaySearcher::new` | on an empty needle (by reading the code); `StrSearcher::new`, its only caller, never passes one. Otherwise only if `byteset_create` does (T1) | no searcher was made; permission to read the needle is back |
+| `TwoWaySearcher::new` | on an empty needle (by reading the code); `StrSearcher::new`, its only caller, never passes one. Otherwise only if `byteset_create` does | no searcher was made; permission to read the needle is back |
 | `TwoWaySearcher::reverse_maximal_suffix` | only if `known_period` is 0 or not a period of the needle (its `debug_assert!`); its only caller passes a period | permission to read the needle is back |
 | default bodies of `next_match`, `next_reject`, `next_match_back`, `next_reject_back`, for any searcher | only if the searcher's own `next` or `next_back` does | the searcher keeps its invariant and its haystack; all permissions are back |
-| `TwoWaySearcher::byteset_create` | assumed (T1): if it panicked, permission to read the bytes would be back | |
+| `TwoWaySearcher::byteset_create` | only if `fold` does: its contract allows it, though the closure cannot panic (by reading the code: the shift is by less than 64) | permission to read the bytes is back (proved, with `on_unwind`) |
 
 - "Only if `byteset_create` does" was checked by assuming, in a trial copy, that it never panics: VeriFast then accepts that
   the constructors never panic for a needle that `StrSearcher::new` can pass.
@@ -73,7 +76,8 @@ functions' own `debug_assert!`s count as panics. Stack overflow, running out of 
 
 ## What is not proved
 
-- The body of `byteset_create` (T1), and so that the constructors never panic.
+- That the constructors never panic: `fold`'s contract allows a panic, though the closure that `byteset_create` passes
+  cannot panic.
 - Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
 - `haystack()`, the derived `Clone` and `Debug`, and the other methods of `Pattern`.
@@ -100,8 +104,14 @@ nothing else differs from `library/`.
 
 ## Taken on trust
 
-- **T1, the one `assume_correct`**: the body of `TwoWaySearcher::byteset_create`. Its contract says only that it reads the
-  bytes and leaves them as they are, also if it panics. It says nothing about the result, and not that it never panics.
+- (T1, the body of `TwoWaySearcher::byteset_create`, is no longer taken on trust: it is proved. Its contract now also
+  asks for the thread token, which `fold` needs, and, for an empty slice, a non-null pointer; `TwoWaySearcher::new` passes
+  the thread token on. It still says nothing about the result.)
+- **What owning a `slice::Iter` means** (in the patched VeriFast's `bin/rust/std/lib.rsspec`): `<Iter<'a, T>>.own(t, it)`
+  is defined as: the elements still to come are the rest of a slice that thread `t` shares for the iterator's own
+  lifetime `'a`. VeriFast does not check std's code for `Iter`, so some meaning has to be given. From it,
+  `iter_own_from_share` (a share of a slice gives an owned `Iter` over it) is proved, and so are `lend_iter_elems` and
+  `return_iter_elems`, which unpatched VeriFast takes on trust.
 - **A3**: the rule `upcast_refl<T>(x: T)` in `upcast_rule.rsspec`, loaded with `-extern_spec`. It says
   `upcast::<T, T>(x) == x`: casting a value to its own type changes nothing.
 - **Contracts of library functions** (in VeriFast's `bin/rust`).
@@ -141,23 +151,30 @@ Besides VeriFast and the refinement checker, it fails if:
 - paths after a panic are skipped, or anything that a function says about panics differs from `panic-contracts.txt`;
 - the number of verified statements differs (a function that loses its contract is skipped without a message), or a method of
   `StrSearcher` is skipped;
-- there is an `assume(`, a second `assume_correct`, or a second rule in `upcast_rule.rsspec`;
+- there is an `assume(`, an `assume_correct`, or a second rule in `upcast_rule.rsspec`;
 - `verified/` differs from `original/`, or `original/` from `library/`, in more than is listed here.
 
-VeriFast's flags: `-skip_specless_fns` (functions without a contract are not verified), `-allow_assume` (for T1),
+VeriFast's flags: `-skip_specless_fns` (functions without a contract are not verified), `-allow_assume` (was for T1; kept, no proof step needs it now),
 `-extern_spec` (loads A3), `-allow_dead_code` (VeriFast does not report code that it finds to be unreachable).
 
 ## The changed VeriFast
 
-Release 26.10 cannot check this file. The patch adds about 18,700 lines: support for `str`, associated types and contracts on
+Release 26.10 cannot check this file. The patch adds about 19,700 lines: support for `str`, associated types and contracts on
 trait methods, contracts of library functions, and repairs. It has not been reviewed by VeriFast's maintainers.
 **Whoever accepts this proof also relies on the patch.**
 
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `156ffe53b2c596faaf41718fd4d065625f516f99` of
-  https://github.com/tonygair/verifast (branch `integration/range-index-2026-12-14`). Nothing is downloaded from there.
+- The patched `src` and `bin` are those of commit `43650984a086b689d354e855f18042714800e9cc` of
+  https://github.com/tonygair/verifast (branch `ch21-byteset-2026-12-17`). Nothing is downloaded from there.
+- New since the previous version of this patch (156ffe53), used by the proof of `byteset_create`: an integer or `bool`
+  can be read through a shared reference from its share and a lifetime token (the open, read, close step that
+  VeriFast's own lemmas do by hand); `//@ let_lft 'k = k;` may stand in front of a single statement; a ghost step may be
+  attached to a value in the middle of a call chain (`/*@ |x| ... @*/`); and `/*@ on_unwind { ... } @*/` after a call
+  runs checked ghost steps on the path where that call panics. Forms these can't handle safely are refused with an
+  error. Also: `T::IS_ZST` and `T::LAYOUT` with paths after a panic, ownership of arrays `[T; N]`, and ghost commands in
+  a verified closure.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the

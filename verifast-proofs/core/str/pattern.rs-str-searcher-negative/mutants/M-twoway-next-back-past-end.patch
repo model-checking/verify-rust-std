@@ -1,12 +1,12 @@
 Mutant: M-twoway-next-back-past-end
 Breaks: TwoWaySearcher::next_back reads the haystack one byte further than it checked (left part).
-Focus: str/pattern.rs:4124
+Focus: str/pattern.rs:4212
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove i0 < ptr_len(
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -4252,7 +4252,7 @@
+@@ -4340,7 +4340,7 @@
                  //   before reaching this loop again, or returns on match, so the invariant holds.
                  //@ bytes_open_at(needle as *u8, n, i);
                  //@ bytes_open_elem(haystack as *u8, h, e - n + i);

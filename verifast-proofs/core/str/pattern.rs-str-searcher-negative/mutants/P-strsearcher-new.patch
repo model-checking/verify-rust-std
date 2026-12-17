@@ -1,12 +1,12 @@
 Mutant: P-strsearcher-new
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: str/pattern.rs:2271
+Focus: str/pattern.rs:2319
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -2274,7 +2274,7 @@
+@@ -2322,7 +2322,7 @@
          [?f]bytes(needle as *u8, needle.len(), nb);
      @*/
      /*@

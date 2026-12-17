@@ -1,0 +1,17 @@
+Mutant: U-twoway-byteset-create
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must reach the path where fold panics.
+Focus: str/pattern.rs:3859
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3862,7 +3862,7 @@
+     //@ req thread_token(?t) &*& [?f]bytes(bytes as *u8, bytes.len(), ?all) &*& (0 < bytes.len() || bytes.len() == 0 && bytes as *u8 as usize != 0);
+     //@ ens thread_token(t) &*& [f]bytes(bytes as *u8, bytes.len(), all);
+     // If `fold` panicked (the closure cannot, but fold's contract does not say so), the bytes are back too (on_unwind below).
+-    //@ on_unwind_ens thread_token(t) &*& if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
++    //@ on_unwind_ens 1 == 2 &*& thread_token(t) &*& if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
+     /*@
+     safety_proof {
+         assert [?q]lifetime_token(?k);
