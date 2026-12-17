@@ -901,6 +901,8 @@ impl<'a, T> Iter<'a, T> {
     pub(super) const fn new(slice: &'a [T]) -> Self
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, t, slice);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <Iter<'a, T>>.own(t, result);
+    // The contract of `NonNull::cast` doesn't rule out a panic. The slice was given by value.
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
     {
         //@ open [_]slice_share::<T>()('a, t, slice);
         let len = slice.len();
@@ -1697,6 +1699,7 @@ impl<'a, T> IterMut<'a, T> {
     pub fn into_slice(self) -> &'a mut [T]
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <IterMut<'a, T>>.own(t, self);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& full_borrow('a, <[T]>.full_borrow_content(t, result));
+    //@ on_unwind_ens false;
     {
         //@ open IterMut_own::<'a, T>(t, ?self0);
         //@ open iter_rep::<'a, T>(_, t, ?p0, ?e0, ?n);
@@ -1782,6 +1785,7 @@ impl<'a, T> IterMut<'a, T> {
     pub fn as_mut_slice<'b>(&'b mut self) -> &'b mut [T]
     //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& [?q]lifetime_token('b) &*& lifetime_inclusion('b, 'a) == true &*& full_borrow('b, IterMut_full_borrow_content::<'a, T>(t, self));
     //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [q]lifetime_token('b) &*& full_borrow('b, <[T]>.full_borrow_content(t, result));
+    //@ on_unwind_ens false;
     {
         //@ open_full_borrow_strong_('b, IterMut_full_borrow_content::<'a, T>(t, self));
         //@ open IterMut_full_borrow_content::<'a, T>(t, self)();

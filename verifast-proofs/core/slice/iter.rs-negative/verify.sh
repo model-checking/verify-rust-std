@@ -208,10 +208,10 @@ NP=$(printf '%s\n' "$POSTS" | wc -l | tr -d ' '); NU=$(printf '%s\n' "$UNWINDS" 
 # Every function of unwind-mutants.txt is one whose paths after a panic ../iter.rs/verify.sh checks, and each of those has its
 # false postcondition for the normal path there.
 awk -F ' @@ ' '!/^#/ && NF > 1 { print $(NF - 1) }' unwind-mutants.txt | sort -u | while IFS= read -r FN; do
-  grep -qxF "$FN" "$PROOF/unwind-functions.txt" || { echo "not in ../iter.rs/unwind-functions.txt: $FN"; exit 1; }
+  grep -qxF "$FN" "$PROOF/unwind-functions.txt" "$PROOF/unwind-helpers.txt" || { echo "not in ../iter.rs/unwind-functions.txt or unwind-helpers.txt: $FN"; exit 1; }
 done || stop "unwind-mutants.txt names a function whose paths after a panic ../iter.rs/verify.sh does not check."
-[ "$(awk -F ' @@ ' '!/^#/ && NF > 1 && $1 ~ /^probe_ens_/ { print $(NF - 1) }' unwind-mutants.txt | sort)" = "$(sort "$PROOF/unwind-functions.txt")" ] \
-  || stop "unwind-mutants.txt does not have exactly one probe_ens_ variant for each function of ../iter.rs/unwind-functions.txt."
+[ "$(awk -F ' @@ ' '!/^#/ && NF > 1 && $1 ~ /^probe_ens_/ { print $(NF - 1) }' unwind-mutants.txt | sort)" = "$(cat "$PROOF/unwind-functions.txt" "$PROOF/unwind-helpers.txt" | sort)" ] \
+  || stop "unwind-mutants.txt does not have exactly one probe_ens_ variant for each function of ../iter.rs/unwind-functions.txt and unwind-helpers.txt."
 # Every function of ../iter.rs/functions.txt has its false postcondition.
 [ "$(awk -F ' @@ ' '!/^#/ && NF > 1 { print $6 }' postcondition-mutants.txt | sort)" = "$(sort "$PROOF/functions.txt")" ] \
   || stop "postcondition-mutants.txt does not have exactly one variant for each function of ../iter.rs/functions.txt."

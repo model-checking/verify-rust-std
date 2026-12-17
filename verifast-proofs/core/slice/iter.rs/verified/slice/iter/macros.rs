@@ -86,6 +86,7 @@ macro_rules! iterator {
             unsafe fn next_back_unchecked(&mut self) -> $elem
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.iter_own_n(t, self0, ?n) &*& 1 <= n;
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.iter_own_n(t, self1, n - 1) &*& < <Self as std::iter::Iterator>::Item>.own(t, result) &*& <Self>.iter_is_mut(?m1) &*& ref_ready::<'a, T>(m1, result as *T);
+            //@ on_unwind_ens false;
             {
                 // SAFETY: the caller promised it's not empty, so
                 // the offsetting is in-bounds and there's an element to return.
@@ -117,6 +118,7 @@ macro_rules! iterator {
             unsafe fn make_slice(&self) -> &'a [T]
             //@ req [?f](*self |-> ?self0) &*& [_]array_share::<T>(?k, ?t, self0.ptr.as_ptr(), ?n) &*& [?q]lifetime_token(k) &*& iter_inv::<T>(self0.ptr.as_ptr(), self0.end_or_len, n) == true;
             //@ ens [f](*self |-> self0) &*& [q]lifetime_token(k) &*& ref_origin(result as *T) == ref_origin(self0.ptr.as_ptr()) &*& result.len() == n &*& [_](<[T]>.share)(k, t, result);
+            //@ on_unwind_ens false;
             {
                 //@ iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end_or_len, n);
                 //@ close exists::<usize>(n);
@@ -144,6 +146,7 @@ macro_rules! iterator {
             unsafe fn post_inc_start(&mut self, offset: usize) -> NonNull<T>
             //@ req *self |-> ?self0 &*& iter_rep::<'a, T>(?m, ?t, self0.ptr, self0.end_or_len, ?n) &*& offset <= n;
             //@ ens *self |-> ?self1 &*& iter_rep::<'a, T>(m, t, self1.ptr, self1.end_or_len, n - offset) &*& iter_elems::<'a, T>(m, t, self0.ptr.as_ptr(), offset) &*& result == self0.ptr;
+            //@ on_unwind_ens false;
             {
                 //@ open_points_to(self);
                 //@ open iter_rep::<'a, T>(m, t, ?p0, ?e0, n);
@@ -181,6 +184,7 @@ macro_rules! iterator {
             unsafe fn pre_dec_end(&mut self, offset: usize) -> NonNull<T>
             //@ req *self |-> ?self0 &*& iter_rep::<'a, T>(?m, ?t, self0.ptr, self0.end_or_len, ?n) &*& offset <= n;
             //@ ens *self |-> ?self1 &*& iter_rep::<'a, T>(m, t, self1.ptr, self1.end_or_len, n - offset) &*& iter_elems::<'a, T>(m, t, result.as_ptr(), offset) &*& elems_in_limits::<T>(result.as_ptr(), offset) == true;
+            //@ on_unwind_ens false;
             {
                 //@ open_points_to(self);
                 //@ open iter_rep::<'a, T>(m, t, ?p0, ?e0, n);
@@ -220,6 +224,7 @@ macro_rules! iterator {
             fn len(&self) -> usize
             //@ req [_](<Self>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
             //@ ens [q]lifetime_token(k);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.share(k, t, self);
                 //@ assert [_]iter_shr::<T>(?m, ?a, t, ?p0, ?e0, ?n);
@@ -238,6 +243,7 @@ macro_rules! iterator {
             fn is_empty(&self) -> bool
             //@ req [_](<Self>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
             //@ ens [q]lifetime_token(k);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.share(k, t, self);
                 //@ assert [_]iter_shr::<T>(?m, ?a, t, ?p0, ?e0, ?n);
@@ -267,6 +273,8 @@ macro_rules! iterator {
             ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result) &*&
                 match result { Option::None => iter_len::<T>(self0.ptr, self0.end_or_len) == 0, Option::Some(r_) => [_](<Self>.iter_item_ready)(r_ as *T) &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len) &*& iter_len::<T>(self1.ptr, self1.end_or_len) == iter_len::<T>(self0.ptr, self0.end_or_len) - 1 };
             @*/
+            // Only `without_provenance_mut`, for a zero-sized T and a non-empty iterator, may panic as far as its contract says. The iterator is then as it was.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> self0 &*& <Self>.own(t, self0) &*& std::mem::size_of::<T>() == 0 &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len);
             {
                 // intentionally not using the helpers because this is
                 // one of the most mono'd things in the library.
@@ -296,7 +304,14 @@ macro_rules! iterator {
                         // cannot wrap.  (Ideally this would be `checked_sub`, which
                         // does the same thing internally, but as of 2025-02 that
                         // doesn't optimize quite as small in MIR.)
+                        // The contract of `without_provenance_mut` doesn't rule out a panic, so the iterator is whole again before the call.
+                        //@ close_points_to(self);
+                        //@ close iter_rep::<'a, T>(m, t, p0, e0, n);
+                        //@ close <Self>.own(t, self0);
                         self.end_or_len = without_provenance_mut(len.unchecked_sub(1));
+                        //@ open <Self>.own(t, self0);
+                        //@ open iter_rep::<'a, T>(m, t, p0, e0, ?n1);
+                        //@ iter_len_eq::<T>(p0, e0, n1);
                     } else {
                         // SAFETY: by type invariant, the `end_or_len` field is always
                         // non-null for a non-ZST pointee.  (This transmute ensures we
@@ -359,6 +374,7 @@ macro_rules! iterator {
             fn size_hint(&self) -> (usize, Option<usize>)
             //@ req thread_token(?t) &*& [_](<Self>.share)(?k, t, self) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.share(k, t, self);
                 //@ assert [_]iter_shr::<T>(?m, ?a, t, ?p0, ?e0, ?n);
@@ -381,6 +397,7 @@ macro_rules! iterator {
             fn count(self) -> usize
             //@ req thread_token(?t) &*& <Self>.own(t, self);
             //@ ens thread_token(t);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?n);
@@ -396,6 +413,7 @@ macro_rules! iterator {
             fn nth(&mut self, n: usize) -> Option<$elem>
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -459,6 +477,7 @@ macro_rules! iterator {
                 iter_len::<T>(self1.ptr, self1.end_or_len) == (if n < iter_len::<T>(self0.ptr, self0.end_or_len) { iter_len::<T>(self0.ptr, self0.end_or_len) - n } else { 0 }) &*&
                 match result { Result::Ok(u_) => true, Result::Err(k_) => iter_len::<T>(self0.ptr, self0.end_or_len) < n &*& k_.get() == n - iter_len::<T>(self0.ptr, self0.end_or_len) };
             @*/
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -498,6 +517,7 @@ macro_rules! iterator {
             fn last(mut self) -> Option<$elem>
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+            //@ on_unwind_ens false;
             {
                 let r = self.next_back();
                 //@ leak <Self>.own(t, _);
@@ -571,7 +591,16 @@ macro_rules! iterator {
                 Self: Sized,
                 F: FnMut(Self::Item),
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& <F>.own(t, f);
-            //@ ens thread_token(t) &*& [q]lifetime_token('a);
+            // The iterator is handed back, also after a panic, so that the safety_proof drops it on both paths.
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <Self>.own(t, ?self2);
+            // The closure (and dropping it) may panic.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& <Self>.own(t, ?self2);
+            /*@
+            safety_proof {
+                let r = call();
+                leak <Self>.own(_t, _);
+            }
+            @*/
             {
                 loop {
                     //@ inv thread_token(t) &*& [q]lifetime_token('a) &*& self |-> ?self1 &*& <Self>.own(t, self1) &*& f |-> ?f1 &*& <F>.own(t, f1);
@@ -583,7 +612,6 @@ macro_rules! iterator {
                     //@ open_tuple_0_own(t);
                 };
                 //@ open <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, _);
-                //@ leak <Self>.own(t, _);
             }
 
             // We override the default implementation, which uses `try_fold`,
@@ -708,6 +736,8 @@ macro_rules! iterator {
                 Self: Sized + ExactSizeIterator + DoubleEndedIterator
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <P>.own(t, predicate);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option<usize>>.own(t, result) &*& match result { Option::None => true, Option::Some(i_) => i_ < iter_len::<T>(self0.ptr, self0.end_or_len) };
+            // The closure (and dropping it) may panic. The iterator is then valid, with no more elements than at the start.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& iter_len::<T>(self1.ptr, self1.end_or_len) <= iter_len::<T>(self0.ptr, self0.end_or_len);
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -772,6 +802,7 @@ macro_rules! iterator {
             ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result) &*&
                 match result { Option::None => iter_len::<T>(self0.ptr, self0.end_or_len) == 0, Option::Some(r_) => [_](<Self>.iter_item_ready)(r_ as *T) &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len) &*& iter_len::<T>(self1.ptr, self1.end_or_len) == iter_len::<T>(self0.ptr, self0.end_or_len) - 1 };
             @*/
+            //@ on_unwind_ens false;
             {
                 // could be implemented with slices, but this avoids bounds checks
 
@@ -819,6 +850,7 @@ macro_rules! iterator {
             fn nth_back(&mut self, n: usize) -> Option<$elem>
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -876,6 +908,7 @@ macro_rules! iterator {
                 iter_len::<T>(self1.ptr, self1.end_or_len) == (if n < iter_len::<T>(self0.ptr, self0.end_or_len) { iter_len::<T>(self0.ptr, self0.end_or_len) - n } else { 0 }) &*&
                 match result { Result::Ok(u_) => true, Result::Err(k_) => iter_len::<T>(self0.ptr, self0.end_or_len) < n &*& k_.get() == n - iter_len::<T>(self0.ptr, self0.end_or_len) };
             @*/
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -957,6 +990,7 @@ macro_rules! iterator {
             // Asks only for the last element (see iter_last).
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& iter_range::<T>(self0.ptr, self0.end_or_len, ?n) &*& 1 <= n &*& iter_elems::<'a, T>(true, t, self0.ptr.as_ptr() + (n - 1), 1);
             //@ ens thread_token(t) &*& *self |-> ?self1 &*& self1.ptr == self0.ptr &*& iter_range::<T>(self1.ptr, self1.end_or_len, n - 1) &*& ref_mut_end_token::<T>(result as *T, ?y) &*& ref_mut_end_token::<T>(y, ?x) &*& close_full_borrow_token_strong_('a, <T>.full_borrow_content(t, x), q) &*& *(result as *T) |-> ?v &*& <T>.own(t, v);
+            //@ on_unwind_ens false;
             {
                 // SAFETY: the caller promised it's not empty, so
                 // the offsetting is in-bounds and there's an element to return.
@@ -991,6 +1025,7 @@ macro_rules! iterator {
             unsafe fn post_inc_start(&mut self, offset: usize) -> NonNull<T>
             //@ req *self |-> ?self0 &*& iter_rep::<'a, T>(?m, ?t, self0.ptr, self0.end_or_len, ?n) &*& offset <= n;
             //@ ens *self |-> ?self1 &*& iter_rep::<'a, T>(m, t, self1.ptr, self1.end_or_len, n - offset) &*& iter_elems::<'a, T>(m, t, self0.ptr.as_ptr(), offset) &*& result == self0.ptr;
+            //@ on_unwind_ens false;
             {
                 //@ open_points_to(self);
                 //@ open iter_rep::<'a, T>(m, t, ?p0, ?e0, n);
@@ -1029,6 +1064,7 @@ macro_rules! iterator {
             // Only moves a pointer, so it asks for no elements.
             //@ req *self |-> ?self0 &*& iter_range::<T>(self0.ptr, self0.end_or_len, ?n) &*& offset <= n;
             //@ ens *self |-> ?self1 &*& self1.ptr == self0.ptr &*& iter_range::<T>(self1.ptr, self1.end_or_len, n - offset) &*& result.as_ptr() == self0.ptr.as_ptr() + (n - offset) &*& elems_in_limits::<T>(result.as_ptr(), offset) == true;
+            //@ on_unwind_ens false;
             {
                 //@ open_points_to(self);
                 //@ open iter_range::<T>(?p0, ?e0, n);
@@ -1067,6 +1103,7 @@ macro_rules! iterator {
             fn len(&self) -> usize
             //@ req [_](<Self>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
             //@ ens [q]lifetime_token(k);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.share(k, t, self);
                 //@ assert [_]iter_shr::<T>(?m, ?a, t, ?p0, ?e0, ?n);
@@ -1085,6 +1122,7 @@ macro_rules! iterator {
             fn is_empty(&self) -> bool
             //@ req [_](<Self>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
             //@ ens [q]lifetime_token(k);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.share(k, t, self);
                 //@ assert [_]iter_shr::<T>(?m, ?a, t, ?p0, ?e0, ?n);
@@ -1114,6 +1152,8 @@ macro_rules! iterator {
             ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result) &*&
                 match result { Option::None => iter_len::<T>(self0.ptr, self0.end_or_len) == 0, Option::Some(r_) => [_](<Self>.iter_item_ready)(r_ as *T) &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len) &*& iter_len::<T>(self1.ptr, self1.end_or_len) == iter_len::<T>(self0.ptr, self0.end_or_len) - 1 };
             @*/
+            // Only `without_provenance_mut`, for a zero-sized T and a non-empty iterator, may panic as far as its contract says. The iterator is then as it was.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> self0 &*& <Self>.own(t, self0) &*& std::mem::size_of::<T>() == 0 &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len);
             {
                 // intentionally not using the helpers because this is
                 // one of the most mono'd things in the library.
@@ -1143,7 +1183,14 @@ macro_rules! iterator {
                         // cannot wrap.  (Ideally this would be `checked_sub`, which
                         // does the same thing internally, but as of 2025-02 that
                         // doesn't optimize quite as small in MIR.)
+                        // The contract of `without_provenance_mut` doesn't rule out a panic, so the iterator is whole again before the call.
+                        //@ close_points_to(self);
+                        //@ close iter_rep::<'a, T>(true, t, p0, e0, n);
+                        //@ close <Self>.own(t, self0);
                         self.end_or_len = without_provenance_mut(len.unchecked_sub(1));
+                        //@ open <Self>.own(t, self0);
+                        //@ open iter_rep::<'a, T>(true, t, p0, e0, ?n1);
+                        //@ iter_len_eq::<T>(p0, e0, n1);
                     } else {
                         // SAFETY: by type invariant, the `end_or_len` field is always
                         // non-null for a non-ZST pointee.  (This transmute ensures we
@@ -1214,6 +1261,7 @@ macro_rules! iterator {
             fn size_hint(&self) -> (usize, Option<usize>)
             //@ req thread_token(?t) &*& [_](<Self>.share)(?k, t, self) &*& [?q]lifetime_token(k);
             //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.share(k, t, self);
                 //@ assert [_]iter_shr::<T>(?m, ?a, t, ?p0, ?e0, ?n);
@@ -1236,6 +1284,7 @@ macro_rules! iterator {
             fn count(self) -> usize
             //@ req thread_token(?t) &*& <Self>.own(t, self);
             //@ ens thread_token(t);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?n);
@@ -1251,6 +1300,7 @@ macro_rules! iterator {
             fn nth(&mut self, n: usize) -> Option<$elem>
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(true, t, ?p0, ?e0, ?len0);
@@ -1322,6 +1372,7 @@ macro_rules! iterator {
                 iter_len::<T>(self1.ptr, self1.end_or_len) == (if n < iter_len::<T>(self0.ptr, self0.end_or_len) { iter_len::<T>(self0.ptr, self0.end_or_len) - n } else { 0 }) &*&
                 match result { Result::Ok(u_) => true, Result::Err(k_) => iter_len::<T>(self0.ptr, self0.end_or_len) < n &*& k_.get() == n - iter_len::<T>(self0.ptr, self0.end_or_len) };
             @*/
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -1361,6 +1412,7 @@ macro_rules! iterator {
             fn last(mut self) -> Option<$elem>
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+            //@ on_unwind_ens false;
             {
                 //@ assert self |-> ?self0;
                 //@ IterMut_to_last::<'a, T>(t, self0);
@@ -1441,7 +1493,16 @@ macro_rules! iterator {
                 Self: Sized,
                 F: FnMut(Self::Item),
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Self>.own(t, self) &*& <F>.own(t, f);
-            //@ ens thread_token(t) &*& [q]lifetime_token('a);
+            // The iterator is handed back, also after a panic, so that the safety_proof drops it on both paths.
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <Self>.own(t, ?self2);
+            // The closure (and dropping it) may panic.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& <Self>.own(t, ?self2);
+            /*@
+            safety_proof {
+                let r = call();
+                leak <Self>.own(_t, _);
+            }
+            @*/
             {
                 let mut args: ($elem,);
                 loop {
@@ -1462,7 +1523,6 @@ macro_rules! iterator {
                     //@ open_tuple_0_own(t);
                 };
                 //@ open <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, _);
-                //@ leak <Self>.own(t, _);
             }
 
             // We override the default implementation, which uses `try_fold`,
@@ -1596,6 +1656,8 @@ macro_rules! iterator {
                 Self: Sized + ExactSizeIterator + DoubleEndedIterator
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <P>.own(t, predicate);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option<usize>>.own(t, result) &*& match result { Option::None => true, Option::Some(i_) => i_ < iter_len::<T>(self0.ptr, self0.end_or_len) };
+            // The closure (and dropping it) may panic. The iterator is then valid, with no more elements than at the start.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& iter_len::<T>(self1.ptr, self1.end_or_len) <= iter_len::<T>(self0.ptr, self0.end_or_len);
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(true, t, ?p0, ?e0, ?len0);
@@ -1668,6 +1730,7 @@ macro_rules! iterator {
                 <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result) &*&
                 match result { Option::None => n == 0, Option::Some(r_) => [_](<Self>.iter_item_ready)(r_ as *T) &*& 1 <= n };
             @*/
+            //@ on_unwind_ens false;
             /*@
             safety_proof {
                 assert *self |-> ?self0;
@@ -1675,7 +1738,6 @@ macro_rules! iterator {
                 let r = call();
                 assert *self |-> ?self1;
                 IterMut_from_rest::<'a, T>(_t, self1);
-                match r { Option::None => {} Option::Some(r_) => {} }
             }
             @*/
             {
@@ -1725,6 +1787,7 @@ macro_rules! iterator {
             fn nth_back(&mut self, n: usize) -> Option<$elem>
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(true, t, ?p0, ?e0, ?len0);
@@ -1792,6 +1855,7 @@ macro_rules! iterator {
                 iter_len::<T>(self1.ptr, self1.end_or_len) == (if n < iter_len::<T>(self0.ptr, self0.end_or_len) { iter_len::<T>(self0.ptr, self0.end_or_len) - n } else { 0 }) &*&
                 match result { Result::Ok(u_) => true, Result::Err(k_) => iter_len::<T>(self0.ptr, self0.end_or_len) < n &*& k_.get() == n - iter_len::<T>(self0.ptr, self0.end_or_len) };
             @*/
+            //@ on_unwind_ens false;
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
