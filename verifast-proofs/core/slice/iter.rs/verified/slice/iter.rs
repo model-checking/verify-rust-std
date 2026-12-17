@@ -901,8 +901,8 @@ impl<'a, T> Iter<'a, T> {
     pub(super) const fn new(slice: &'a [T]) -> Self
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, t, slice);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <Iter<'a, T>>.own(t, result);
-    // The contract of `NonNull::cast` doesn't rule out a panic. The slice was given by value.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+    // Nothing here panics: `NonNull::cast` and `without_provenance` cannot (see ../../TRUSTED-BASE.md).
+    //@ on_unwind_ens false;
     {
         //@ open [_]slice_share::<T>()('a, t, slice);
         let len = slice.len();
@@ -1631,6 +1631,7 @@ impl<'a, T> IterMut<'a, T> {
     pub(super) const fn new(slice: &'a mut [T]) -> Self
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& full_borrow('a, <[T]>.full_borrow_content(t, slice));
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <IterMut<'a, T>>.own(t, result);
+    //@ on_unwind_ens false;
     {
         // `len` takes a shared slice, and making that needs the elements, so the borrow is open during the call.
         //@ open_full_borrow(q, 'a, <[T]>.full_borrow_content(t, slice));
@@ -3274,9 +3275,8 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
     fn next(&mut self) -> Option<&'a mut [T]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // VeriFast's contract of `<*mut [T]>::split_at_mut` does not say that it panics only if mid > len, so a panic there is not ruled out.
-    // After it, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& <ChunksMut<'a, T>>.own(t, c);
+    // Nothing here panics: `<*mut [T]>::split_at_mut` panics only if mid > len (see ../../TRUSTED-BASE.md), and here mid <= len.
+    //@ on_unwind_ens false;
     {
         if self.v.is_empty() {
             //@ close std::option::Option_own::<&'a mut [T]>(t, std::option::Option::None);
@@ -3321,8 +3321,8 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
     fn nth(&mut self, n: usize) -> Option<&'a mut [T]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // As for `next`: a panic in either `split_at_mut` is not ruled out by its contract; after it, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& <ChunksMut<'a, T>>.own(t, c);
+    // As for `next`: both calls of `split_at_mut` have mid <= len, so nothing here panics.
+    //@ on_unwind_ens false;
     {
         if let Some(start) = n.checked_mul(self.chunk_size)
             && start < self.v.len()
@@ -3477,8 +3477,7 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <ChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <ChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // Neither the contract of `self.len()` (iter_len.rsspec) nor that of `<*mut [T]>::split_at_mut` rules out a panic. After one, the
-    // iterator is as it was.
+    // The contract of `self.len()` (iter_len.rsspec) does not rule out a panic. After one, the iterator is as it was.
     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <ChunksMut<'a, T>>.own(t, c);
     /*@
     safety_proof {
@@ -4011,6 +4010,7 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
                 r.len() == c.chunk_size &*& (r as *T as pointer).address == ((c.v as *T + c1.v.len()) as pointer).address
         };
     @*/
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert *self |-> ?c;
@@ -4228,8 +4228,8 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
     fn next(&mut self) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
-    // VeriFast's contract of `&v[1..]` does not say that it panics only if v is empty. After a panic there the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& <ArrayWindows<'a, T, N>>.own(t, c);
+    // Nothing here panics: `&v[1..]` panics only if v is empty (see ../../TRUSTED-BASE.md), and here v has at least N >= 1 elements.
+    //@ on_unwind_ens false;
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let ret = self.v.first_chunk();
@@ -4294,9 +4294,8 @@ impl<'a, T, const N: usize> DoubleEndedIterator for ArrayWindows<'a, T, N> {
     fn next_back(&mut self) -> Option<&'a [T; N]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
-    // VeriFast's contract of `&v[..len - 1]` does not say that it panics only if the end is past the length. After a panic there the iterator is
-    // as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& <ArrayWindows<'a, T, N>>.own(t, c);
+    // Nothing here panics: `&v[..len - 1]` panics only if the end is past the length (see ../../TRUSTED-BASE.md), and here it is not.
+    //@ on_unwind_ens false;
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let ret = self.v.last_chunk();
@@ -4716,8 +4715,8 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
     fn nth(&mut self, n: usize) -> Option<&'a mut [T]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <RChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <RChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // As for `ChunksMut::nth`: a panic in either `split_at_mut` is not ruled out by its contract; after it, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& <RChunksMut<'a, T>>.own(t, c);
+    // As for `ChunksMut::nth`: both calls of `split_at_mut` have mid <= len, so nothing here panics.
+    //@ on_unwind_ens false;
     {
         if let Some(end) = n.checked_mul(self.chunk_size)
             && end < self.v.len()
@@ -4913,7 +4912,7 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <RChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <RChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // As for ChunksMut: a panic in `self.len()` or `split_at_mut` is not ruled out by their contracts. After one, the iterator is as it was.
+    // As for ChunksMut: the contract of `self.len()` does not rule out a panic. After one, the iterator is as it was.
     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <RChunksMut<'a, T>>.own(t, c);
     /*@
     safety_proof {
@@ -5363,8 +5362,8 @@ impl<'a, T> Iterator for RChunksExactMut<'a, T> {
     fn next(&mut self) -> Option<&'a mut [T]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <RChunksExactMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <RChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // VeriFast's contract of `<*mut [T]>::split_at_mut` does not rule out a panic. After one, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& <RChunksExactMut<'a, T>>.own(t, c);
+    // Nothing here panics: `<*mut [T]>::split_at_mut` panics only if mid > len (see ../../TRUSTED-BASE.md), and here mid <= len.
+    //@ on_unwind_ens false;
     {
         let n = self.v.len();
         //@ produce_limits(n);
@@ -5408,6 +5407,7 @@ impl<'a, T> Iterator for RChunksExactMut<'a, T> {
     fn nth(&mut self, n: usize) -> Option<&'a mut [T]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <RChunksExactMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <RChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
+    //@ on_unwind_ens false;
     {
         //@ open RChunksExactMut_own::<'a, T>(t, c);
         if let Some(end) = n.checked_mul(self.chunk_size)
@@ -5492,6 +5492,7 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
                 r.len() == c.chunk_size &*& (r as *T as pointer).address == (c.v as *T as pointer).address
         };
     @*/
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert *self |-> ?c;

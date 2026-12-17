@@ -86,9 +86,9 @@ for DEBUG in on off; do
     grep -qF "Verifying function 'slice::iter::$FN'" "$TMP/uw" || stop "-focus $LOC did not verify $FN (debug assertions $DEBUG)."
     grep -q '^0 errors found' "$TMP/uw" || stop "VeriFast did not report 0 errors for the paths after a panic of $FN (debug assertions $DEBUG)."
   done < <(cat unwind-functions.txt unwind-helpers.txt)
-  [ "$N" = 58 ] || stop "unwind-functions.txt has $N names instead of 58."
+  [ "$N" = 64 ] || stop "unwind-functions.txt has $N names instead of 64."
   [ "$H" = 6 ] || stop "unwind-helpers.txt has $H names instead of 6."
-  echo "ok: the 58 functions of unwind-functions.txt, and the 6 helpers of unwind-helpers.txt, are verified on the paths after a panic too (debug assertions $DEBUG)"
+  echo "ok: the 64 functions of unwind-functions.txt, and the 6 helpers of unwind-helpers.txt, are verified on the paths after a panic too (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/rc" 2>&1 \
     || { tail -n 20 "$TMP/rc"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }

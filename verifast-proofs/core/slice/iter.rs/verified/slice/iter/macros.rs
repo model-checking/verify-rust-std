@@ -273,8 +273,8 @@ macro_rules! iterator {
             ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result) &*&
                 match result { Option::None => iter_len::<T>(self0.ptr, self0.end_or_len) == 0, Option::Some(r_) => [_](<Self>.iter_item_ready)(r_ as *T) &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len) &*& iter_len::<T>(self1.ptr, self1.end_or_len) == iter_len::<T>(self0.ptr, self0.end_or_len) - 1 };
             @*/
-            // Only `without_provenance_mut`, for a zero-sized T and a non-empty iterator, may panic as far as its contract says. The iterator is then as it was.
-            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> self0 &*& <Self>.own(t, self0) &*& std::mem::size_of::<T>() == 0 &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len);
+            // Nothing here panics: `without_provenance_mut` cannot (see ../../../TRUSTED-BASE.md).
+            //@ on_unwind_ens false;
             {
                 // intentionally not using the helpers because this is
                 // one of the most mono'd things in the library.
@@ -304,7 +304,7 @@ macro_rules! iterator {
                         // cannot wrap.  (Ideally this would be `checked_sub`, which
                         // does the same thing internally, but as of 2025-02 that
                         // doesn't optimize quite as small in MIR.)
-                        // The contract of `without_provenance_mut` doesn't rule out a panic, so the iterator is whole again before the call.
+                        // The iterator is whole again before the call of `without_provenance_mut`.
                         //@ close_points_to(self);
                         //@ close iter_rep::<'a, T>(m, t, p0, e0, n);
                         //@ close <Self>.own(t, self0);
@@ -691,6 +691,8 @@ macro_rules! iterator {
                 P: FnMut(Self::Item) -> bool,
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <P>.own(t, predicate);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option<usize>>.own(t, result) &*& match result { Option::None => true, Option::Some(i_) => i_ < iter_len::<T>(self0.ptr, self0.end_or_len) };
+            // The closure (and dropping it) may panic. The iterator is then valid, with no more elements than at the start.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& iter_len::<T>(self1.ptr, self1.end_or_len) <= iter_len::<T>(self0.ptr, self0.end_or_len);
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(?m, t, ?p0, ?e0, ?len0);
@@ -1152,8 +1154,8 @@ macro_rules! iterator {
             ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result) &*&
                 match result { Option::None => iter_len::<T>(self0.ptr, self0.end_or_len) == 0, Option::Some(r_) => [_](<Self>.iter_item_ready)(r_ as *T) &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len) &*& iter_len::<T>(self1.ptr, self1.end_or_len) == iter_len::<T>(self0.ptr, self0.end_or_len) - 1 };
             @*/
-            // Only `without_provenance_mut`, for a zero-sized T and a non-empty iterator, may panic as far as its contract says. The iterator is then as it was.
-            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> self0 &*& <Self>.own(t, self0) &*& std::mem::size_of::<T>() == 0 &*& 1 <= iter_len::<T>(self0.ptr, self0.end_or_len);
+            // Nothing here panics: `without_provenance_mut` cannot (see ../../../TRUSTED-BASE.md).
+            //@ on_unwind_ens false;
             {
                 // intentionally not using the helpers because this is
                 // one of the most mono'd things in the library.
@@ -1183,7 +1185,7 @@ macro_rules! iterator {
                         // cannot wrap.  (Ideally this would be `checked_sub`, which
                         // does the same thing internally, but as of 2025-02 that
                         // doesn't optimize quite as small in MIR.)
-                        // The contract of `without_provenance_mut` doesn't rule out a panic, so the iterator is whole again before the call.
+                        // The iterator is whole again before the call of `without_provenance_mut`.
                         //@ close_points_to(self);
                         //@ close iter_rep::<'a, T>(true, t, p0, e0, n);
                         //@ close <Self>.own(t, self0);
@@ -1602,6 +1604,8 @@ macro_rules! iterator {
                 P: FnMut(Self::Item) -> bool,
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <P>.own(t, predicate);
             //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option<usize>>.own(t, result) &*& match result { Option::None => true, Option::Some(i_) => i_ < iter_len::<T>(self0.ptr, self0.end_or_len) };
+            // The closure (and dropping it) may panic. The iterator is then valid, with no more elements than at the start.
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& iter_len::<T>(self1.ptr, self1.end_or_len) <= iter_len::<T>(self0.ptr, self0.end_or_len);
             {
                 //@ open <Self>.own(t, self0);
                 //@ open iter_rep::<'a, T>(true, t, ?p0, ?e0, ?len0);

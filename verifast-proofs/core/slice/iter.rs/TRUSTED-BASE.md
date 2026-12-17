@@ -11,8 +11,8 @@ In short:
 |---|---|
 | Contracts in this folder for functions of `core` (section 1) | 6 functions, in 4 files |
 | Doubts marked in VeriFast's own files, on rules that this proof uses (section 2) | 4 |
-| Lemmas and contracts of VeriFast's library that the proof uses (section 5) | 114: 42 that the patch adds or changes, 72 as in release 26.10 |
-| The patch to VeriFast (section 6) | 12210 lines added, 999 removed; 722 of the added lines are trusted specifications |
+| Lemmas and contracts of VeriFast's library that the proof uses (section 5) | 114: 44 that the patch adds or changes, 70 as in release 26.10 |
+| The patch to VeriFast (section 6) | 12224 lines added, 1001 removed; 724 of the added lines are trusted specifications |
 
 ## 1. Contracts in this folder
 
@@ -48,11 +48,11 @@ comments (`TODO`, "not checked", "only sound where" and the like). These are the
    RustBelt; TODO: check soundness!". RustBelt is the published model of Rust's types that most of that file's rules come from; these two
    aren't from it, and we know of no proof of them. *Used by* the proof's lemmas `init_ref_Iter` and `init_ref_IterMut`, that is, wherever a shared reference is made to an `Iter`
    or an `IterMut`.
-3. **`slice::from_raw_parts_mut`** (`std/lib.rsspec`, line 1003; the contract is from our patch). Its comment says that VeriFast doesn't check that a `&mut [T]`
+3. **`slice::from_raw_parts_mut`** (`std/lib.rsspec`, line 1005; the contract is from our patch). Its comment says that VeriFast doesn't check that a `&mut [T]`
    still has its elements when it is borrowed again or moved. *Used by* `__iterator_get_unchecked` of the four mutable chunk iterators,
    `IterMut::as_mut_slice` and `into_slice`. So for these, look by eye at what happens to the new slice: each function returns it, and uses it for nothing
    else.
-4. **`&v[i..]` and `&v[..n]`** (`std/lib.rsspec`, lines 1057 and 1085; the contracts are from our patch). The comment says that the case of a shared slice is only
+4. **`&v[i..]` and `&v[..n]`** (`std/lib.rsspec`, lines 1059 and 1087; the contracts are from our patch). The comment says that the case of a shared slice is only
    sound where `T` is a type parameter, and that VeriFast doesn't check that. *Used by* `ArrayWindows::next`, `nth`, `next_back`, `nth_back`, where `T` is a
    type parameter.
 
@@ -73,9 +73,10 @@ A rule without a mark isn't a rule that somebody has checked: except for the lem
 - **`-skip_specless_fns`.** Only functions with a contract are verified. `verify.sh` checks that each of the 70 names in `functions.txt` was. The other 14 functions of
   the challenge, and helpers without a contract, are not checked for undefined behavior; the README lists the 14 with the reasons.
 - **`-ignore_unwind_paths`.** What happens after a panic isn't checked, and a failed overflow or `debug_assert!` check counts as an abort. `verify.sh`
-  then checks the 58 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
-  `-allow_dead_code`, as everything else counts as dead code then); for those 58 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
-  of the library contracts they call (section 5). The 30 of `Iter` and `IterMut` among them need VeriFast commit `8e1900d8` (README, "Paths after a panic").
+  then checks the 64 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
+  `-allow_dead_code`, as everything else counts as dead code then); for those 64 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
+  of the library contracts they call (section 5), among them the five of "Contracts that say when a call panics" there. The 33 of `Iter` and `IterMut`
+  among them need the `T::IS_ZST` fix in the patch (README, "Paths after a panic"). For the other 6 of the 70, this option gives up the paths after a panic.
 - **`-track_ref_mut`.** VeriFast follows a `&mut` made from another `&mut` or from a raw pointer. The README ("Assumptions" 3) says what it doesn't cover.
 - There is no `-allow_assume` or `-trust_fn`, no `-allow_dead_code` outside the focused runs, and no `assume` or assumed body in `verified/`, other than the library's own Kani harnesses, which
   aren't compiled.
@@ -97,9 +98,9 @@ VeriFast takes these lemmas and contracts as true. We made the list from VeriFas
 as it is used. So it is a list of uses in a run. The numbers are lines in the files under `bin/rust/` that `build-verifast.sh` builds.
 "std docs" means that the contract says what the documentation of the Rust function says. "Lemma *x*" under "Used by" is one of the proof's own lemmas.
 
-### Added or changed by the patch (42)
+### Added or changed by the patch (44)
 
-All are added, except the three marked "changed", of which release 26.10 has another form.
+All are added, except the five marked "changed", of which release 26.10 has another form.
 
 **`std/lib.rsspec`: contracts of functions.** We believe these because of the std docs, unless another reason is given.
 
@@ -110,24 +111,47 @@ All are added, except the three marked "changed", of which release 26.10 has ano
 | `usize::unchecked_sub` (208), `unchecked_add` (214) | The caller shows that there is no overflow; the exact result | `Iter`, `IterMut`: `next`, `fold`; `Chunks`, `ChunksMut`: `__iterator_get_unchecked` |
 | `NonZero::new` for `usize` (325), `NonZero::get` (331) | The value. Nothing is said of when `new` returns `None` | `Iter`, `IterMut`: `advance_by`, `advance_back_by`; `Windows::__iterator_get_unchecked` |
 | `ptr::without_provenance` (650) | A pointer with that address and no provenance | `Iter::new` |
-| `NonNull::add` (773), `NonNull::sub` (780) | The caller shows that the offset is at most `isize::MAX` bytes and that the result stays inside the allocation | `Iter`, `IterMut`: `next`, `fold`; lemmas `post_inc_start`, `pre_dec_end` |
-| `NonNull::offset_from_unsigned` (789) | The distance, which the caller shows, between two pointers inside the allocation | `Iter`, `IterMut`: 10 functions each, and `make_slice`, `as_mut_slice`, `into_slice` |
-| `NonNull ==` (801) | `true`: same address. `false`: not the same pointer (their origins differ); nothing is said of the addresses. From the body, `self.as_ptr() == other.as_ptr()` | `Iter`, `IterMut`: `is_empty`, `next`, `next_back`, `fold` |
-| `NonNull::from_ref` (812), `from_mut` (818) | The same pointer | `Iter::new`, `IterMut::new` |
-| `<*mut [T]>::is_empty` (937), `<[T]>::is_empty` (1027) | Whether the length is 0 | `next`, `next_back` of `ChunksMut`, `RChunksMut`, `RChunks`; `Chunks::next_back`; `RChunksMut::last` |
-| `<*mut [T]>::split_at_mut_unchecked` (942), `split_at_mut` (951) | Two raw slices of lengths `mid` and `len - mid`. The first asks for `mid <= len` and a split point inside the allocation; the second may panic instead. The README ("Assumptions" 3) says what the first doesn't check | The mutable chunk iterators: 14 functions |
-| `<*mut [T]>::get_unchecked_mut` with a range (971) | The raw slice `start..end`; the caller has the elements and shows `start <= end <= len` | `RChunksMut::last` |
-| `slice::from_raw_parts_mut` (1003; changed) | A `&mut [T]` that holds the elements of `data[..len]`, and the right to give them back. See section 2, item 3 | See section 2 |
-| `slice::from_raw_parts` (1015) | A `&[T]` at a pointer that was set up beforehand. The body is `&*slice_from_raw_parts(data, len)`, so this is the rule for creating a reference | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksExact`, `RChunks`, `RChunksExact`; `Iter::make_slice` |
-| `&v[i..]` (1057), `&v[..n]` (1085) | The part of the slice. See section 2, item 4 | `ArrayWindows`: `next`, `nth`, `next_back`, `nth_back` |
+| `ptr::without_provenance_mut` (655; changed) | The same, and it never panics (see "Contracts that say when a call panics" below) | `Iter::next`, `IterMut::next`, `IterMut::new` |
+| `NonNull::add` (774), `NonNull::sub` (781) | The caller shows that the offset is at most `isize::MAX` bytes and that the result stays inside the allocation | `Iter`, `IterMut`: `next`, `fold`; lemmas `post_inc_start`, `pre_dec_end` |
+| `NonNull::offset_from_unsigned` (790) | The distance, which the caller shows, between two pointers inside the allocation | `Iter`, `IterMut`: 10 functions each, and `make_slice`, `as_mut_slice`, `into_slice` |
+| `NonNull ==` (802) | `true`: same address. `false`: not the same pointer (their origins differ); nothing is said of the addresses. From the body, `self.as_ptr() == other.as_ptr()` | `Iter`, `IterMut`: `is_empty`, `next`, `next_back`, `fold` |
+| `NonNull::from_ref` (813), `from_mut` (819) | The same pointer | `Iter::new`, `IterMut::new` |
+| `NonNull::cast` (848; changed) | The same address, and it never panics (see below) | `Iter::new`, `IterMut::new` |
+| `<*mut [T]>::is_empty` (939), `<[T]>::is_empty` (1029) | Whether the length is 0 | `next`, `next_back` of `ChunksMut`, `RChunksMut`, `RChunks`; `Chunks::next_back`; `RChunksMut::last` |
+| `<*mut [T]>::split_at_mut_unchecked` (944), `split_at_mut` (953) | Two raw slices of lengths `mid` and `len - mid`. The first asks for `mid <= len` and a split point inside the allocation; the second panics instead, and only if `mid > len` (see below). The README ("Assumptions" 3) says what the first doesn't check | The mutable chunk iterators: 14 functions |
+| `<*mut [T]>::get_unchecked_mut` with a range (973) | The raw slice `start..end`; the caller has the elements and shows `start <= end <= len` | `RChunksMut::last` |
+| `slice::from_raw_parts_mut` (1005; changed) | A `&mut [T]` that holds the elements of `data[..len]`, and the right to give them back. See section 2, item 3 | See section 2 |
+| `slice::from_raw_parts` (1017) | A `&[T]` at a pointer that was set up beforehand. The body is `&*slice_from_raw_parts(data, len)`, so this is the rule for creating a reference | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksExact`, `RChunks`, `RChunksExact`; `Iter::make_slice` |
+| `&v[i..]` (1059), `&v[..n]` (1087) | The part of the slice; a panic only if `i` or `n` is past the end (see below). See section 2, item 4 | `ArrayWindows`: `next`, `nth`, `next_back`, `nth_back` |
+
+**Contracts that say when a call panics.** Five lines of `std/lib.rsspec` say when a call unwinds (`on_unwind_ens`). In release 26.10 and in
+earlier versions of the patch, they said nothing (`true`), or had no such line, so VeriFast had to assume that the call may panic. Each line
+says what the library's code does, as we read it (the file and line are in this repository's `library/`):
+
+| Line of `std/lib.rsspec` | What it says | The library's code |
+|---|---|---|
+| `<*mut [T]>::split_at_mut`, 959: `on_unwind_ens self.len() < mid;` | It panics only if `mid > len` | `core/src/ptr/mut_ptr.rs:1969-1974`: `assert!(mid <= self.len())`, then `split_at_mut_unchecked`. That one's checks are `assert_unsafe_precondition!`, which is `#[rustc_nounwind]` and aborts (`core/src/ub_checks.rs:66-73`); it never unwinds |
+| `&v[i..]` (`Index<RangeFrom<usize>>`), 1076: `on_unwind_ens self.len() < index.start &*& ...` | It panics only if `i > len` | `core/src/slice/index.rs:543-552`: `if self.start > slice.len() { slice_index_fail(...) }`, then no other check. `slice_index_fail` (line 39) panics and unwinds |
+| `&v[..n]` (`Index<RangeTo<usize>>`), 1104: `on_unwind_ens self.len() < index.end &*& ...` | It panics only if `n > len` | `core/src/slice/index.rs:502-504` calls `(0..self.end).index(slice)`, lines 405-415: it panics (`slice_index_fail`) only if `end > len`, as the start is 0 |
+| `ptr::without_provenance_mut`, 658: `on_unwind_ens false;` | It never panics | `core/src/ptr/mod.rs:996-1003`: the body is `mem::transmute(addr)`. `without_provenance` (650), which calls it, already said `false` |
+| `NonNull::cast`, 851: `on_unwind_ens false;` | It never panics | `core/src/ptr/non_null.rs:558-561`: `transmute(self.as_ptr() as *mut U)`; `as_ptr` (lines 443-450) is a transmute. The `#[ensures]` on it is for Kani and adds no code otherwise (`contracts/safety/src/runtime.rs:13-15`) |
+
+None of these depends on `T`, or on whether debug assertions or overflow checks are on. They matter only on the paths after a panic. *Used by:*
+the callers listed in the rows above; with them, `ChunksMut::next`, `nth`; `ChunksExactMut::next_back`; `ArrayWindows::next`, `next_back`;
+`RChunksMut::nth`; `RChunksExactMut::next`, `nth`, `next_back`; and `next` and `new` of `Iter` and `IterMut` are proved never to panic
+(`on_unwind_ens false`), and `position` of `Iter` and `IterMut` is checked after a panic. The negative tests plant a `panic!()` in each of those
+13 functions and check that it is refused (README, "Negative tests").
+
+`len` of `&mut S` (`iter_len.rsspec`, section 1) still has no such line. It can't simply say `false`: `size_hint` of the four chunk types divides
+by `chunk_size`, and what the proof knows of an iterator (`exact_len`) does not rule out a `chunk_size` of 0.
 
 **Lemmas and reference rules**
 
 | Item (file, line) | What is taken as true, and why | Used by |
 |---|---|---|
 | `close_NonZero_usize_own` (`std/lib`, 315) | Any `NonZero<usize>` value is owned: it is `Copy` and owns nothing | `Iter`, `IterMut`: `advance_by`, `advance_back_by` |
-| `ptr_place_to_usize` (`std/lib`, 747), `usize_place_to_ptr` (751) | A place with a `*T` can be read as a `usize`, its address, and the other way round: the Rust Reference gives them the same size and alignment. Nothing is said of provenance | `Iter`, `IterMut`: `nth`, `nth_back`; lemmas `end_or_len_open`, `post_inc_start`, `pre_dec_end` |
-| `ptr_place_to_NonNull` (757), `NonNull_place_to_ptr` (761) | A place with a non-null `*T` holds a `NonNull<T>`, and the other way round: `NonNull` is `repr(transparent)` | The same |
+| `ptr_place_to_usize` (`std/lib`, 748), `usize_place_to_ptr` (752) | A place with a `*T` can be read as a `usize`, its address, and the other way round: the Rust Reference gives them the same size and alignment. Nothing is said of provenance | `Iter`, `IterMut`: `nth`, `nth_back`; lemmas `end_or_len_open`, `post_inc_start`, `pre_dec_end` |
+| `ptr_place_to_NonNull` (758), `NonNull_place_to_ptr` (762) | A place with a non-null `*T` holds a `NonNull<T>`, and the other way round: `NonNull` is `repr(transparent)` | The same |
 | `precreate_slice_ref` (`aliasing`, 156) | Sets up the pointer of a new shared slice: the rule for a single value, for slices | Lemma `new_slice_begin` |
 | `create_slice_ref_for_len` (`aliasing`, 177) | A shared slice that is made only to read its length is the same slice; the caller has the elements | `new` of `IterMut`, `ChunksExactMut`, `RChunksExactMut` |
 | `create_slice_ref_mut` (`aliasing`, 220) | `&mut *x` of a raw slice: as `from_raw_parts_mut` | The mutable chunk iterators: 14 functions |
@@ -137,12 +161,12 @@ All are added, except the three marked "changed", of which release 26.10 has ano
 | `is_Send_slice_ref` (`general`, 324) | If `&[T]` is `Send` then `T` is `Sync`: the only such impl is `unsafe impl<T: Sync> Send for &T` | The `Send` lemmas of `ArrayWindows`, `Chunks`, `ChunksExact`, `RChunks`, `RChunksExact` |
 | `upcast_usize` (`general`, 389), `share_subtype` (400), `subtype_layout` (405), `points_to_upcast` (412), `points_to_downcast` (416) | A type and its subtype differ only in lifetimes, so they have the same layout and values, and what is shared at one is shared at the other: RustBelt's type inclusion | The variance lemmas of `Iter`, `IterMut`, `ChunksExactMut`, `RChunksExactMut`, arrays and slices |
 
-### As in release 26.10 (72)
+### As in release 26.10 (70)
 
 - **`std/lib.rsspec`:** `verifast::unevaluated_constant` (15), `hint::assert_unchecked` (24), `FnMut::call_mut` (46), `usize::checked_add` (185), `usize::saturating_sub`
-  (219), `NonZero_usize_limits` (309), `T::IS_ZST` (461), `mem::replace` (485), `ptr::without_provenance_mut` (655), `ptr::drop_in_place` (664), `NonNull_upcast` (718),
-  `init_ref_NonNull` (722), `end_ref_NonNull` (726), `NonNull::new_unchecked` (823), `NonNull::as_ptr` (838), `NonNull::cast` (847), `is_valid_layout_size_of_align_of`
-  (1280), `process::abort` (1802), `Option::is_some` (1863), `Iterator::next` (2331).
+  (219), `NonZero_usize_limits` (309), `T::IS_ZST` (461), `mem::replace` (485), `ptr::drop_in_place` (665), `NonNull_upcast` (719),
+  `init_ref_NonNull` (723), `end_ref_NonNull` (727), `NonNull::new_unchecked` (824), `NonNull::as_ptr` (839), `is_valid_layout_size_of_align_of`
+  (1282), `process::abort` (1804), `Option::is_some` (1865), `Iterator::next` (2333).
 - **`aliasing.rsspec`:** `ref_init_perm_inv` (30), `init_ref_readonly` (72), `end_ref_readonly` (76), `create_ref_mut` (82), `end_ref_mut` (94), `end_ref_mut_` (98),
   `precreate_ref` (104), `create_ref` (114), `reborrow_ref` (119), `reborrow_slice_ref` (228; section 2, item 1).
 - **`list.rsspec`:** `length_nonnegative` (39), `foreach_split` (184), `foreach_append` (188). **`prelude.rsspec`:** `open_tuple_0_own` (37), `close_tuple_0_own` (41).
@@ -176,9 +200,9 @@ hash, so it's certain which text is used. VeriFast's maintainers haven't reviewe
 
 | Part of the patch | Lines added | What a reviewer relies on |
 |---|---|---|
-| `bin/rust` (specifications) | 722 | The contracts and lemmas of section 5 |
+| `bin/rust` (specifications) | 724 | The contracts and lemmas of section 5 |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 5433 | The program that VeriFast reads is the one that rustc compiles |
-| `src/rust_frontend/vf_mir_translator` | 2381 | The translation into VeriFast's language keeps the meaning of the Rust code |
+| `src/rust_frontend/vf_mir_translator` | 2393 | The translation into VeriFast's language keeps the meaning of the Rust code |
 | `src/refinement_checker` | 1380 | "No refinement errors" means that `verified/` does what `original/` does |
 | the rest of `src` | 2294 | The verifier uses the specifications as they are written |
 
