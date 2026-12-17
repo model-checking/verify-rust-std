@@ -1,0 +1,140 @@
+# Keeps library/ in sync with Rust beta and stable releases (issue #790).
+#
+# Every 4 hours this job checks static.rust-lang.org for a beta or stable build
+# that is newer than the pin in rust-toolchain.toml (see
+# scripts/update-library.sh for the rules). If there is one, it applies
+# upstream's library/ change on top of our contracts and harnesses, updates the
+# pin, and opens a PR from the branch `update-library/next`.
+#
+# If that PR is still open when a newer build comes out, the job adds the newer
+# update on top of the PR branch and pushes normally, so commits made by hand
+# on the branch are kept. Once the PR is merged or closed, the next run starts
+# a fresh branch from main.
+#
+# PRs opened with the default GITHUB_TOKEN don't trigger CI. Set the secrets
+# UPDATE_APP_ID and UPDATE_APP_PRIVATE_KEY (a GitHub App with contents and
+# pull-requests write access) so the PR runs CI right away.
+
+name: Update library
+
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only print what would be done'
+        type: boolean
+        default: false
+      target:
+        description: 'Toolchain to update to (e.g. beta-2026-12-22 or 1.102.0); empty picks the newest allowed build'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: library-update
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: update-library/next
+
+jobs:
+  update-library:
+    if: github.repository == 'model-checking/verify-rust-std'
+    runs-on: ubuntu-24.04
+    env:
+      HAS_APP: ${{ secrets.UPDATE_APP_ID != '' && secrets.UPDATE_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Create a GitHub App token
+        id: app-token
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.UPDATE_APP_ID }}
+          private-key: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}
+
+      - name: Choose the token
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          if [ -z "$APP_TOKEN" ]; then
+            msg="Using GITHUB_TOKEN: PRs opened by this job won't trigger CI. Set UPDATE_APP_ID and UPDATE_APP_PRIVATE_KEY to fix this."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          fetch-depth: 1
+
+      - name: Find the open update PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if [ -n "$number" ]; then
+            echo "Updating the open PR #$number"
+            git fetch --depth=1 origin "$BRANCH"
+            git checkout -B "$BRANCH" FETCH_HEAD
+          else
+            echo "No open update PR; starting from main"
+            git checkout -B "$BRANCH"
+          fi
+
+      - name: Update library/
+        id: update
+        env:
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          args=(--pr-body "$RUNNER_TEMP/pr-body.md")
+          if [ -n "$DRY_RUN" ]; then args+=(--dry-run); fi
+          if [ -n "$TARGET" ]; then args+=(--target "$TARGET"); fi
+          scripts/update-library.sh "${args[@]}"
+
+      - name: Push and open or update the PR
+        if: steps.update.outputs.changed == 'yes'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          VERSION: ${{ steps.update.outputs.target_version }}
+          CONFLICTS: ${{ steps.update.outputs.conflicts }}
+        run: |
+          title="Update library/ to Rust $VERSION"
+          if [ "$CONFLICTS" = yes ]; then title="$title (conflicts)"; fi
+          if [ -n "$PR" ]; then
+            git push origin "HEAD:$BRANCH"
+            gh pr edit "$PR" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+            gh pr comment "$PR" --body "Added the update to Rust $VERSION on top of this branch."
+          else
+            # No open PR uses this branch, so any old copy of it is stale.
+            git push --force origin "HEAD:$BRANCH"
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
+
+      - name: Summary
+        if: always()
+        env:
+          CHANGED: ${{ steps.update.outputs.changed }}
+          BASE: ${{ steps.update.outputs.base_pin }}
+          TARGET_PIN: ${{ steps.update.outputs.target_pin }}
+        run: |
+          if [ "$CHANGED" = yes ]; then
+            echo "Updated library/ from $BASE to $TARGET_PIN." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No update made${TARGET_PIN:+ (dry run: $BASE -> $TARGET_PIN)}." >> "$GITHUB_STEP_SUMMARY"
+          fi
