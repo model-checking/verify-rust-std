@@ -1,0 +1,16 @@
+Mutant: M-split-next_back_inclusive-range
+Breaks: next_back_inclusive returns a piece that may start inside a character.
+Function: SplitInternal::<'a, P>::next_back_inclusive
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2317,7 +2317,7 @@
+             Some((_, b)) => unsafe {
+                 //@ open panicked_at::<SplitInternal<'a, P>>(self, _);
+                 //@ let qp = open_str_utf8('a, hay, hb, q);
+-                let elt = haystack.get_unchecked(b..self.end);
++                let elt = haystack.get_unchecked(b + 1..self.end);
+                 //@ close_str_utf8_parts('a, hay, hb, b, s3.end);
+                 //@ str_window_share('a, t, hay, hb, b, s3.end, elt_1);
+                 //@ close Shared_ref_own::<'a, str>()(t, elt_1);

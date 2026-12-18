@@ -1,0 +1,16 @@
+Mutant: P-start_bytes
+Breaks: The postcondition of start_bytes__VeriFast_wrapper also says 1 == 2: a proof that still passed would prove nothing.
+Function: start_bytes__VeriFast_wrapper
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -810,7 +810,7 @@
+ // is assigned in a loop. The refinement checker inlines it. `chunk` is a raw pointer because the original has no reborrow of it either.
+ unsafe fn start_bytes__VeriFast_wrapper(chunk: *const [u8; 32]) -> core::array::IntoIter<bool, 32>
+ //@ req thread_token(?t) &*& [?f](chunk as *u8)[..32] |-> ?bs;
+-//@ ens thread_token(t) &*& [f](chunk as *u8)[..32] |-> bs &*& <std::array::IntoIter<bool, 32>>.own(t, result);
++//@ ens 1 == 2 &*& thread_token(t) &*& [f](chunk as *u8)[..32] |-> bs &*& <std::array::IntoIter<bool, 32>>.own(t, result);
+ //@ on_unwind_ens false;
+ {
+     let mut start_bytes = [false; 32];

@@ -1,0 +1,16 @@
+Mutant: P-split-next
+Breaks: The postcondition of SplitInternal::<'a, P>::next also says 1 == 2: a proof that still passed would prove nothing.
+Function: SplitInternal::<'a, P>::next
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1883,7 +1883,7 @@
+         back == hay.len() || is_double_ended_searcher::<'a, P>();
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& SplitInternal_inv::<'a, P>(t, s1, hay, hb, _, back) &*& s0.start <= s1.start &*& s1.end == s0.end &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& SplitInternal_inv::<'a, P>(t, s1, hay, hb, _, back) &*& s0.start <= s1.start &*& s1.end == s0.end &*&
+         <std::option::Option<&'a str>>.own(t, result);
+     @*/
+     // The searcher's methods can panic (user code). `start` and `end` haven't changed then: no piece was taken. In `get_end`, `finished` is set.

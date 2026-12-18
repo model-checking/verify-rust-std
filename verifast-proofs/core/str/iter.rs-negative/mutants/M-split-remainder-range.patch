@@ -1,0 +1,16 @@
+Mutant: M-split-remainder-range
+Breaks: remainder returns a piece that may start inside a character, or past its end.
+Function: SplitInternal::<'a, P>::remainder
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2384,7 +2384,7 @@
+         //@ reborrow_ref_(&(*self).matcher);
+         //@ let qp = open_str_utf8('a, hay, hb, q/2); // haystack needs the other half
+         // SAFETY: `self.start` and `self.end` always lie on unicode boundaries.
+-        let elt = unsafe { haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher).get_unchecked(self.start..self.end) };
++        let elt = unsafe { haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher).get_unchecked(self.start + 1..self.end) };
+         //@ close_ref_initialized_SplitInternal(self);
+         //@ close_str_utf8_parts('a, hay, hb, start, end);
+         //@ str_window_share('a, t, hay, hb, start, end, elt);

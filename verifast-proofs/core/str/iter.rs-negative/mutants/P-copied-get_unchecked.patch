@@ -1,0 +1,16 @@
+Mutant: P-copied-get_unchecked
+Breaks: The postcondition of __iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: __iterator_get_unchecked
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -298,7 +298,7 @@
+     /*@
+     req *self |-> ?c &*& [?f](c.it.as_slice() as *T)[..c.it.as_slice().len()] |-> ?vs &*& idx < c.it.as_slice().len();
+     @*/
+-    //@ ens *self |-> c &*& [f](c.it.as_slice() as *T)[..c.it.as_slice().len()] |-> vs &*& result == nth(idx, vs);
++    //@ ens 1 == 2 &*& *self |-> c &*& [f](c.it.as_slice() as *T)[..c.it.as_slice().len()] |-> vs &*& result == nth(idx, vs);
+     //@ on_unwind_ens false;
+     {
+         //@ open_points_to(self);

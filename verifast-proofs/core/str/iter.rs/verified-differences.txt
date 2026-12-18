@@ -1,0 +1,544 @@
+=== lib.rs
+154c154,156
+<         *unsafe { iter::try_get_unchecked(&mut self.it, idx) }
+---
+>         let r = unsafe { iter::try_get_unchecked(&mut self.it, idx) };
+>         let v = *r;
+>         v
+=== str/mod.rs
+12c12,14
+<     iter::Chars { iter: s.as_bytes().iter() }
+---
+>     let bytes = s.as_bytes();
+>     let iter = bytes.iter();
+>     iter::Chars { iter }
+54a57,69
+> }
+> unsafe fn chars_panic__VeriFast_wrapper<'a>(chars: &mut iter::Chars<'a>, n: usize) -> Result<(), crate::num::NonZero<usize>>
+> {
+>     let r = chars.advance_by(n);
+>     r
+> }
+> unsafe fn chars_after_panic__VeriFast_wrapper<'a>(chars: &mut iter::Chars<'a>, n: usize) -> Option<char>
+> {
+>     let first = chars.next();
+>     let last = chars.next_back();
+>     let r = chars.advance_by(n);
+>     let c = chars.next();
+>     c
+=== str/validations.rs
+2c2,3
+< const fn utf8_first_byte(byte: u8, width: u32) -> u32 {
+---
+> const unsafe fn utf8_first_byte(byte: u8, width: u32) -> u32
+> {
+6c7,8
+< const fn utf8_acc_cont_byte(ch: u32, byte: u8) -> u32 {
+---
+> const fn utf8_acc_cont_byte(ch: u32, byte: u8) -> u32
+> {
+10c12,13
+< pub(super) const fn utf8_is_cont_byte(byte: u8) -> bool {
+---
+> pub(super) const fn utf8_is_cont_byte(byte: u8) -> bool
+> {
+15c18,19
+< pub unsafe fn next_code_point<'a, I: Iterator<Item = &'a u8>>(bytes: &mut I) -> Option<u32> {
+---
+> pub unsafe fn next_code_point<'a, I: Iterator<Item = &'a u8>>(bytes: &mut I) -> Option<u32>
+> {
+33a38,57
+> unsafe fn next_code_point_slice_iter__VeriFast_wrapper<'a>(bytes: &mut core::slice::Iter<'a, u8>) -> Option<u32>
+> {
+>     let x = *bytes.next()?;
+>     if x < 128 {
+>         return Some(x as u32);
+>     }
+>     let init = utf8_first_byte(x, 2);
+>     let y = unsafe { *bytes.next().unwrap_unchecked() };
+>     let mut ch = utf8_acc_cont_byte(init, y);
+>     if x >= 0xE0 {
+>         let z = unsafe { *bytes.next().unwrap_unchecked() };
+>         let y_z = utf8_acc_cont_byte((y & CONT_MASK) as u32, z);
+>         ch = init << 12 | y_z;
+>         if x >= 0xF0 {
+>             let w = unsafe { *bytes.next().unwrap_unchecked() };
+>             ch = (init & 7) << 18 | utf8_acc_cont_byte(y_z, w);
+>         }
+>     }
+>     Some(ch)
+> }
+80c104,105
+< pub const fn utf8_char_width(b: u8) -> usize {
+---
+> pub const fn utf8_char_width(b: u8) -> usize
+> {
+=== str/iter.rs
+24a25,32
+> unsafe fn start_bytes__VeriFast_wrapper(chunk: *const [u8; 32]) -> core::array::IntoIter<bool, 32>
+> {
+>     let mut start_bytes = [false; 32];
+>     for i in 0..32 {
+>         start_bytes[i] = !super::validations::utf8_is_cont_byte((*chunk)[i]);
+>     }
+>     start_bytes.into_iter()
+> }
+29,30c37,50
+<     fn next(&mut self) -> Option<char> {
+<         unsafe { next_code_point(&mut self.iter).map(|ch| char::from_u32_unchecked(ch)) }
+---
+>     fn next(&mut self) -> Option<char>
+>     {
+>         unsafe {
+>             let r = next_code_point(&mut self.iter);
+>             match r {
+>                 None => {
+>                     None
+>                 }
+>                 Some(ch) => {
+>                     let c = char::from_u32_unchecked(ch);
+>                     Some(c)
+>                 }
+>             }
+>         }
+37c57,58
+<     fn advance_by(&mut self, mut remainder: usize) -> Result<(), NonZero<usize>> {
+---
+>     fn advance_by(&mut self, mut remainder: usize) -> Result<(), NonZero<usize>>
+>     {
+40c61,62
+<             let mut chunks = self.iter.as_slice().as_chunks::<CHUNK_SIZE>().0.iter();
+---
+>             let chunks_and_rest = self.iter.as_slice().as_chunks::<CHUNK_SIZE>();
+>             let mut chunks = chunks_and_rest.0.iter();
+42,48c64,66
+<             while remainder > CHUNK_SIZE
+<                 && let Some(chunk) = chunks.next()
+<             {
+<                 bytes_skipped += CHUNK_SIZE;
+<                 let mut start_bytes = [false; CHUNK_SIZE];
+<                 for i in 0..CHUNK_SIZE {
+<                     start_bytes[i] = !super::validations::utf8_is_cont_byte(chunk[i]);
+---
+>             loop {
+>                 if !(remainder > CHUNK_SIZE) {
+>                     break;
+50c68,74
+<                 remainder -= start_bytes.into_iter().map(|i| i as u8).sum::<u8>() as usize;
+---
+>                 if let Some(chunk) = chunks.next() {
+>                     bytes_skipped += CHUNK_SIZE;
+>                     let start_bytes = unsafe { start_bytes__VeriFast_wrapper(chunk) };
+>                     remainder -=start_bytes.map(|i| i as u8).sum::<u8>() as usize;
+>                 } else {
+>                     break;
+>                 }
+53c77,81
+<             while self.iter.len() > 0 {
+---
+>             loop {
+>                 let len = self.iter.len();
+>                 if !(len > 0) {
+>                     break;
+>                 }
+61c89,96
+<         while (remainder > 0) && (self.iter.len() > 0) {
+---
+>         loop {
+>             if !(remainder > 0) {
+>                 break;
+>             }
+>             let len = self.iter.len();
+>             if !(len > 0) {
+>                 break;
+>             }
+67c102,109
+<         NonZero::new(remainder).map_or(Ok(()), Err)
+---
+>         match NonZero::new(remainder) {
+>             None => {
+>                 Ok(())
+>             }
+>             Some(left) => {
+>                 Err(left)
+>             }
+>         }
+91,92c133,146
+<     fn next_back(&mut self) -> Option<char> {
+<         unsafe { next_code_point_reverse(&mut self.iter).map(|ch| char::from_u32_unchecked(ch)) }
+---
+>     fn next_back(&mut self) -> Option<char>
+>     {
+>         unsafe {
+>             let r = next_code_point_reverse(&mut self.iter);
+>             match r {
+>                 None => {
+>                     None
+>                 }
+>                 Some(ch) => {
+>                     let c = char::from_u32_unchecked(ch);
+>                     Some(c)
+>                 }
+>             }
+>         }
+101c155,156
+<     pub fn as_str(&self) -> &'a str {
+---
+>     pub fn as_str(&self) -> &'a str
+>     {
+231c286,287
+<     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> u8 {
+---
+>     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> u8
+>     {
+322c378
+<                 self.0.next()
+---
+>                 unsafe { self.0.next() }
+356c412
+<                 self.0.next_back()
+---
+>                 unsafe { self.0.next_back() }
+391c447
+<                 self.0.next_back()
+---
+>                 unsafe { self.0.next_back() }
+401c457
+<                 self.0.next()
+---
+>                 unsafe { self.0.next() }
+421a478,493
+> unsafe fn haystack__VeriFast_wrapper<'a, 'b, S: Searcher<'a>>(s: &'b S) -> &'a str
+> {
+>     Searcher::haystack(&*s)
+> }
+> unsafe fn haystack_rev__VeriFast_wrapper<'a, 'b, S: ReverseSearcher<'a>>(s: &'b S) -> &'a str
+> {
+>     Searcher::haystack(&*s)
+> }
+> unsafe fn next_match__VeriFast_wrapper<'a, 'b, S: Searcher<'a>>(s: &'b mut S) -> Option<(usize, usize)>
+> {
+>     s.next_match()
+> }
+> unsafe fn next_match_back__VeriFast_wrapper<'a, 'b, S: ReverseSearcher<'a>>(s: &'b mut S) -> Option<(usize, usize)>
+> {
+>     s.next_match_back()
+> }
+438c510,511
+<     fn get_end(&mut self) -> Option<&'a str> {
+---
+>     unsafe fn get_end(&mut self) -> Option<&'a str>
+>     {
+442c515
+<                 let string = unsafe { self.matcher.haystack().get_unchecked(self.start..self.end) };
+---
+>                 let string = unsafe { haystack__VeriFast_wrapper(&self.matcher).get_unchecked(self.start..self.end) };
+449c522,523
+<     fn next(&mut self) -> Option<&'a str> {
+---
+>     unsafe fn next(&mut self) -> Option<&'a str>
+>     {
+453,454c527,528
+<         let haystack = self.matcher.haystack();
+<         match self.matcher.next_match() {
+---
+>         let haystack = haystack__VeriFast_wrapper(&self.matcher);
+>         match next_match__VeriFast_wrapper(&mut self.matcher) {
+460c534,537
+<             None => self.get_end(),
+---
+>             None => {
+>                 let r = self.get_end();
+>                 r
+>             }
+464c541,542
+<     fn next_inclusive(&mut self) -> Option<&'a str> {
+---
+>     unsafe fn next_inclusive(&mut self) -> Option<&'a str>
+>     {
+468,469c546,547
+<         let haystack = self.matcher.haystack();
+<         match self.matcher.next_match() {
+---
+>         let haystack = haystack__VeriFast_wrapper(&self.matcher);
+>         match next_match__VeriFast_wrapper(&mut self.matcher) {
+475c553,556
+<             None => self.get_end(),
+---
+>             None => {
+>                 let r = self.get_end();
+>                 r
+>             }
+479c560
+<     fn next_back(&mut self) -> Option<&'a str>
+---
+>     unsafe fn next_back(&mut self) -> Option<&'a str>
+488,493c569,572
+<             match self.next_back() {
+<                 Some(elt) if !elt.is_empty() => return Some(elt),
+<                 _ => {
+<                     if self.finished {
+<                         return None;
+<                     }
+---
+>             let r = self.next_back();
+>             if let Some(elt) = r {
+>                 if !elt.is_empty() {
+>                     return Some(elt);
+495a575,578
+>             if self.finished {
+>                 return None;
+>             }
+>         } else {
+497,498c580,581
+<         let haystack = self.matcher.haystack();
+<         match self.matcher.next_match_back() {
+---
+>         let haystack = haystack_rev__VeriFast_wrapper(&self.matcher);
+>         match next_match_back__VeriFast_wrapper(&mut self.matcher) {
+506c589,590
+<                 Some(haystack.get_unchecked(self.start..self.end))
+---
+>                 let rest = haystack.get_unchecked(self.start..self.end);
+>                 Some(rest)
+511c595
+<     fn next_back_inclusive(&mut self) -> Option<&'a str>
+---
+>     unsafe fn next_back_inclusive(&mut self) -> Option<&'a str>
+520,525c604,607
+<             match self.next_back_inclusive() {
+<                 Some(elt) if !elt.is_empty() => return Some(elt),
+<                 _ => {
+<                     if self.finished {
+<                         return None;
+<                     }
+---
+>             let r = self.next_back_inclusive();
+>             if let Some(elt) = r {
+>                 if !elt.is_empty() {
+>                     return Some(elt);
+527a610,613
+>             if self.finished {
+>                 return None;
+>             }
+>         } else {
+529,530c615,616
+<         let haystack = self.matcher.haystack();
+<         match self.matcher.next_match_back() {
+---
+>         let haystack = haystack_rev__VeriFast_wrapper(&self.matcher);
+>         match next_match_back__VeriFast_wrapper(&mut self.matcher) {
+538c624,625
+<                 Some(haystack.get_unchecked(self.start..self.end))
+---
+>                 let rest = haystack.get_unchecked(self.start..self.end);
+>                 Some(rest)
+543c630,631
+<     fn remainder(&self) -> Option<&'a str> {
+---
+>     unsafe fn remainder(&self) -> Option<&'a str>
+>     {
+547c635,636
+<         Some(unsafe { self.matcher.haystack().get_unchecked(self.start..self.end) })
+---
+>         let elt = unsafe { haystack__VeriFast_wrapper(&self.matcher).get_unchecked(self.start..self.end) };
+>         Some(elt)
+565c654
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }
+572c661
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }
+590c679
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }
+597c686
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }
+626c715
+<                 self.iter.get_end()
+---
+>                 unsafe { self.iter.get_end() }
+630c719
+<                 self.iter.next()
+---
+>                 unsafe { self.iter.next() }
+643c732
+<                 self.iter.get_end()
+---
+>                 unsafe { self.iter.get_end() }
+647c736
+<                 self.iter.next_back()
+---
+>                 unsafe { self.iter.next_back() }
+653c742
+<         self.iter.remainder()
+---
+>         unsafe { self.iter.remainder() }
+671c760
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }
+678c767
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }
+694a784,790
+>     unsafe fn next__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> (usize, &'a str)
+>     {
+>         let (start, end) = x;
+>         let h = haystack__VeriFast_wrapper(&*m);
+>         let elt = h.get_unchecked(start..end);
+>         (start, elt)
+>     }
+696,699c792,804
+<     fn next(&mut self) -> Option<(usize, &'a str)> {
+<         self.0
+<             .next_match()
+<             .map(|(start, end)| unsafe { (start, self.0.haystack().get_unchecked(start..end)) })
+---
+>     unsafe fn next(&mut self) -> Option<(usize, &'a str)>
+>     {
+>         let r = next_match__VeriFast_wrapper(&mut self.0);
+>         let m = &self.0;
+>         match r {
+>             None => {
+>                 None
+>             }
+>             Some(x) => {
+>                 let y = Self::next__VeriFast_closure(&*m, x);
+>                 Some(y)
+>             }
+>         }
+700a806,814
+>     unsafe fn next_back__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> (usize, &'a str)
+>     where
+>         P::Searcher<'a>: ReverseSearcher<'a>,
+>     {
+>         let (start, end) = x;
+>         let h = haystack_rev__VeriFast_wrapper(&*m);
+>         let elt = h.get_unchecked(start..end);
+>         (start, elt)
+>     }
+702c816
+<     fn next_back(&mut self) -> Option<(usize, &'a str)>
+---
+>     unsafe fn next_back(&mut self) -> Option<(usize, &'a str)>
+706,708c820,830
+<         self.0
+<             .next_match_back()
+<             .map(|(start, end)| unsafe { (start, self.0.haystack().get_unchecked(start..end)) })
+---
+>         let r = next_match_back__VeriFast_wrapper(&mut self.0);
+>         let m = &self.0;
+>         match r {
+>             None => {
+>                 None
+>             }
+>             Some(x) => {
+>                 let y = Self::next_back__VeriFast_closure(&*m, x);
+>                 Some(y)
+>             }
+>         }
+735a858,864
+>     unsafe fn next__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> &'a str
+>     {
+>         let (a, b) = x;
+>         let h = haystack__VeriFast_wrapper(&*m);
+>         let elt = h.get_unchecked(a..b);
+>         elt
+>     }
+737,740c866,878
+<     fn next(&mut self) -> Option<&'a str> {
+<         self.0.next_match().map(|(a, b)| unsafe {
+<             self.0.haystack().get_unchecked(a..b)
+<         })
+---
+>     unsafe fn next(&mut self) -> Option<&'a str>
+>     {
+>         let r = next_match__VeriFast_wrapper(&mut self.0);
+>         let m = &self.0;
+>         match r {
+>             None => {
+>                 None
+>             }
+>             Some(x) => {
+>                 let y = Self::next__VeriFast_closure(&*m, x);
+>                 Some(y)
+>             }
+>         }
+741a880,888
+>     unsafe fn next_back__VeriFast_closure<'b>(m: &'b P::Searcher<'a>, x: (usize, usize)) -> &'a str
+>     where
+>         P::Searcher<'a>: ReverseSearcher<'a>,
+>     {
+>         let (a, b) = x;
+>         let h = haystack_rev__VeriFast_wrapper(&*m);
+>         let elt = h.get_unchecked(a..b);
+>         elt
+>     }
+743c890
+<     fn next_back(&mut self) -> Option<&'a str>
+---
+>     unsafe fn next_back(&mut self) -> Option<&'a str>
+747,749c894,904
+<         self.0.next_match_back().map(|(a, b)| unsafe {
+<             self.0.haystack().get_unchecked(a..b)
+<         })
+---
+>         let r = next_match_back__VeriFast_wrapper(&mut self.0);
+>         let m = &self.0;
+>         match r {
+>             None => {
+>                 None
+>             }
+>             Some(x) => {
+>                 let y = Self::next_back__VeriFast_closure(&*m, x);
+>                 Some(y)
+>             }
+>         }
+772c927
+<         self.0.next()
+---
+>         unsafe { self.0.next() }
+787c942
+<         self.0.next_back()
+---
+>         unsafe { self.0.next_back() }
+797c952
+<         self.0.iter.remainder()
+---
+>         unsafe { self.0.iter.remainder() }
+812c967
+<         self.0.next()
+---
+>         unsafe { self.0.next() }
+824c979
+<         self.0.next_back()
+---
+>         unsafe { self.0.next_back() }
+873c1028
+<         self.inner.iter.remainder()
+---
+>         unsafe { self.inner.iter.remainder() }
+905c1060,1061
+<     pub fn remainder(&self) -> Option<&'a str> {
+---
+>     pub fn remainder(&self) -> Option<&'a str>
+>     {
+917c1073
+<         self.0.next_inclusive()
+---
+>         unsafe { self.0.next_inclusive() }
+938c1094
+<         self.0.next_back_inclusive()
+---
+>         unsafe { self.0.next_back_inclusive() }
+947c1103
+<         self.0.remainder()
+---
+>         unsafe { self.0.remainder() }

@@ -1,0 +1,16 @@
+Mutant: M-split-get_end-range
+Breaks: get_end returns one byte past the end of the string (reads out of bounds).
+Function: SplitInternal::<'a, P>::get_end
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1855,7 +1855,7 @@
+                 //@ std::str::pattern::init_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                 //@ let qp = open_str_utf8('a, hay, hb, q/2); // haystack needs the other half
+                 // SAFETY: `self.start` and `self.end` always lie on unicode boundaries.
+-                let string = unsafe { haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher).get_unchecked(self.start..self.end) };
++                let string = unsafe { haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(&self.matcher).get_unchecked(self.start..self.end + 1) };
+                 //@ std::str::pattern::end_ref_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(rm);
+                 //@ std::str::pattern::unshare_Searcher::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(sx);
+                 //@ close_str_utf8_parts('a, hay, hb, s0.start, s0.end);

@@ -1,0 +1,16 @@
+Mutant: P-split-remainder
+Breaks: The postcondition of SplitInternal::<'a, P>::remainder also says 1 == 2: a proof that still passed would prove nothing.
+Function: SplitInternal::<'a, P>::remainder
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2358,7 +2358,7 @@
+         SplitInternal_ref::<'a, P>(t, self, ?f, ?id, ?start, ?end, ?allow, ?finished, ?hay, ?hb, ?front, ?back);
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(self) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& [g]ref_initialized(self) &*&
+         SplitInternal_ref::<'a, P>(t, self, f, id, start, end, allow, finished, hay, hb, front, back) &*&
+         <std::option::Option<&'a str>>.own(t, result);
+     @*/

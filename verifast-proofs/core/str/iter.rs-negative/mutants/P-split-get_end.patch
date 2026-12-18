@@ -1,0 +1,16 @@
+Mutant: P-split-get_end
+Breaks: The postcondition of SplitInternal::<'a, P>::get_end also says 1 == 2: a proof that still passed would prove nothing.
+Function: SplitInternal::<'a, P>::get_end
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1828,7 +1828,7 @@
+     unsafe fn get_end(&mut self) -> Option<&'a str>
+     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& SplitInternal_inv::<'a, P>(t, s0, ?hay, ?hb, ?front, ?back);
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& SplitInternal_inv::<'a, P>(t, s1, hay, hb, front, back) &*& s1.start == s0.start &*& s1.end == s0.end &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& SplitInternal_inv::<'a, P>(t, s1, hay, hb, front, back) &*& s1.start == s0.start &*& s1.end == s0.end &*&
+         <std::option::Option<&'a str>>.own(t, result) &*& s1.finished == true;
+     @*/
+     // Only `haystack`, which is user code, can panic. `finished` is set by then: the rest of the string will not be returned.

@@ -1,0 +1,16 @@
+Mutant: U-split-next_back
+Breaks: The postcondition after a panic of SplitInternal::<'a, P>::next_back also says 1 == 2: a proof that still passed would not reach its panics.
+Function: SplitInternal::<'a, P>::next_back
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2065,7 +2065,7 @@
+     // The searcher's methods can panic (user code). `start` hasn't changed then. `end` can only have moved inwards, to a char boundary, if
+     // the first of the two searches for a trailing empty piece was done. `finished` is not set.
+     /*@
+-    on_unwind_ens
++    on_unwind_ens 1 == 2 &*&
+         panicked_at::<SplitInternal<'a, P>>(self, ?site) &*&
+         s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*&
+         match site {

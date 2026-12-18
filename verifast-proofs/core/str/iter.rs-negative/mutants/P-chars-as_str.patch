@@ -1,0 +1,16 @@
+Mutant: P-chars-as_str
+Breaks: The postcondition of Chars::<'a>::as_str also says 1 == 2: a proof that still passed would prove nothing.
+Function: Chars::<'a>::as_str
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1195,7 +1195,7 @@
+     pub fn as_str(&self) -> &'a str
+     //@ req [?f](*self |-> ?c) &*& [?qa]lifetime_token('a) &*& [_]utf8_slice('a, c.iter.as_slice(), ?bs);
+     /*@
+-    ens [f](*self |-> c) &*& [qa]lifetime_token('a) &*&
++    ens 1 == 2 &*& [f](*self |-> c) &*& [qa]lifetime_token('a) &*&
+         result as *u8 == c.iter.as_slice() as *u8 &*& result.len() == c.iter.as_slice().len();
+     @*/
+     //@ on_unwind_ens false;

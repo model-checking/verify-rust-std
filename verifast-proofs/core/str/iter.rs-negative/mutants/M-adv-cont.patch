@@ -1,0 +1,16 @@
+Mutant: M-adv-cont
+Breaks: advance_by skips two bytes per continuation byte, which may be past the end.
+Function: <str::iter::Chars<'a> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1037,7 +1037,7 @@
+                 }
+                 //@ lend_rest(p, k);
+                 // SAFETY: We just peeked at the byte, therefore it exists
+-                unsafe { self.iter.advance_by(1).unwrap_unchecked() };
++                unsafe { self.iter.advance_by(2).unwrap_unchecked() };
+                 //@ end_ref_mut_::<core::slice::Iter<'a, u8>>();
+                 //@ return_rest(p, k, bs);
+             }
