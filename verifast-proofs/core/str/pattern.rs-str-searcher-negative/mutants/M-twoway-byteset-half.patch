@@ -1,0 +1,16 @@
+Mutant: M-twoway-byteset-half
+Breaks: TwoWaySearcher::byteset_create builds another byte set: early rejects go wrong.
+Focus: str/pattern.rs:3859
+Refused-by: refinement-checker
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3900,7 +3900,7 @@
+         //@ close u64_own(t, 0);
+         //@ let_lft 'k = k;
+         bytes.iter/*@::<u8, 'k>@*/() /*@ |it| std::slice::iter_own_from_share::<'k, u8>(it); @*/
+-            .fold/*@::<'k, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
++            .fold/*@::<'k, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x1f)) | a)
+             /*@ on_unwind {
+                 end_lifetime(k);
+                 if 0 < bytes.len() { array_unlend(k, t, bytes as *u8, bytes.len(), f/2); }

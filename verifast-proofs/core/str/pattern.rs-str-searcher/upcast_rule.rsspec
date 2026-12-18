@@ -1,0 +1,14 @@
+/*@
+
+// TRUSTED (README.md, A3). Loaded by verify.sh with `-extern_spec upcast_rule=upcast_rule.rsspec`; the proof calls it as
+// `upcast_rule::upcast_refl::<T>(x)`. Subtyping in Rust only concerns lifetimes, so casting a value to its own type changes nothing.
+//
+// Keep the capital T: type parameters whose names start with a capital letter are arguments in the logic too (see G390 on
+// `upcast` in VeriFast's rust_belt/general.rsspec); with a lowercase name the rule would not be about one type.
+// Do not add `?Sized`: for unsized pointees the pointer metadata is involved, and this rule is not meant to cover that.
+// The rule relies on `cast_pointer_metadata` staying the identity between equal pointee types.
+lem upcast_refl<T>(x: T);
+    req true;
+    ens upcast::<T, T>(x) == x;
+
+@*/

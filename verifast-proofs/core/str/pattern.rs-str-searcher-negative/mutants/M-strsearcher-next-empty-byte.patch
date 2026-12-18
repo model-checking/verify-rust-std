@@ -1,0 +1,17 @@
+Mutant: M-strsearcher-next-empty-byte
+Breaks: StrSearcher::next with an empty needle steps one byte instead of one char: off a char boundary.
+Focus: str/pattern.rs:2416
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove str::pattern::searcher_ok(
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2463,7 +2463,7 @@
+                     Some(ch) => {
+                         //@ drop_n_plus_one(pos, hb);
+                         //@ utf8_next_char_boundary(hb, pos);
+-                        searcher.position += ch.len_utf8();
++                        searcher.position += 1;
+                         SearchStep::Reject(pos, searcher.position)
+                     }
+                 }

@@ -1,0 +1,27 @@
+// verifast_options{skip_specless_fns ignore_unwind_paths}
+
+// Crate root for verifying StrSearcher in library/core/src/str/pattern.rs (Challenge 21) with VeriFast.
+// str/pattern.rs is a copy of that file (see README.md for the lines that differ). The `crate::` and
+// `super::` paths it uses are re-exported from core below. Build for aarch64 with
+// `-C target-feature=-neon`, which turns off `simd_contains` / `small_slice_eq` (they need the `safety` crate).
+
+#![no_std]
+#![allow(internal_features)]
+#![allow(dead_code)]
+#![allow(unused_imports)]
+#![feature(staged_api)]
+#![feature(rustc_attrs)]
+#![feature(pattern)]
+#![feature(slice_internals)]
+#![feature(portable_simd)]
+#![stable(feature = "rust1", since = "1.0.0")]
+
+mod cmp { pub use core::cmp::*; }
+mod fmt { pub use core::fmt::*; }
+mod convert { pub use core::convert::*; }
+mod ops { pub use core::ops::*; }
+mod simd { pub use core::simd::*; }
+mod slice { pub use core::slice::memchr; }
+
+#[stable(feature = "rust1", since = "1.0.0")]
+pub mod str;

@@ -1,0 +1,17 @@
+Mutant: M-twoway-next-past-end
+Breaks: TwoWaySearcher::next reads the haystack one byte further than it checked (right part).
+Focus: str/pattern.rs:3963
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove i0 < ptr_len(
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4086,7 +4086,7 @@
+                 // which re-runs the check before reaching the loop again.
+                 //@ bytes_open_at(needle as *u8, n, i);
+                 //@ bytes_open_elem(haystack as *u8, h, p + i);
+-                if needle[i] != unsafe { *haystack.get_unchecked(self.position + i) } {
++                if needle[i] != unsafe { *haystack.get_unchecked(self.position + i + 1) } {
+                     //@ bytes_close_at(needle as *u8, n, i, nb);
+                     //@ bytes_close_elem(haystack as *u8, h, p + i, hb);
+                     self.position += i - self.crit_pos + 1;

@@ -1,0 +1,17 @@
+Mutant: P-matchonly-use-early-reject
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:4679
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4678,7 +4678,7 @@
+     #[inline]
+     unsafe fn use_early_reject() -> bool
+     //@ req thread_token(currentThread);
+-    //@ ens thread_token(currentThread) &*& [_](<MatchOnly>.tw_early)(result);
++    //@ ens 1 == 2 &*& thread_token(currentThread) &*& [_](<MatchOnly>.tw_early)(result);
+     //@ on_unwind_ens false;
+     {
+         //@ close mo_early(false);

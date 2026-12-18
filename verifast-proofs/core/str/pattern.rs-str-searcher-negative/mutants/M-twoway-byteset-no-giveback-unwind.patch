@@ -1,0 +1,17 @@
+Mutant: M-twoway-byteset-no-giveback-unwind
+Breaks: if fold panics, byteset_create's on_unwind ends the lifetime but does not take the lent half of the bytes back.
+Focus: str/pattern.rs:3859
+Refused-by: verifast
+Expect: No matching heap chunks: [f]array<u8>(strip_pointer_metadata(bytes), ptr_len(bytes), all)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3903,7 +3903,7 @@
+             .fold/*@::<'k, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
+             /*@ on_unwind {
+                 end_lifetime(k);
+-                if 0 < bytes.len() { array_unlend(k, t, bytes as *u8, bytes.len(), f/2); }
++                if 0 < bytes.len() { }
+             } @*/
+         /*@
+         {

@@ -1,0 +1,16 @@
+Mutant: M-twoway-next-shift-too-far
+Breaks: TwoWaySearcher::next shifts one byte more than the period: it can miss a match.
+Focus: str/pattern.rs:3963
+Refused-by: refinement-checker
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4150,7 +4150,7 @@
+                         window_shift(hb, nb, p, per, i_1);
+                     }
+                     @*/
+-                    self.position += self.period;
++                    self.position += self.period + 1;
+                     if !long_period {
+                         self.memory = needle.len() - self.period;
+                     }

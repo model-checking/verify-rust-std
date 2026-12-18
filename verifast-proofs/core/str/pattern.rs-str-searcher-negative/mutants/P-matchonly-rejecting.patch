@@ -1,0 +1,17 @@
+Mutant: P-matchonly-rejecting
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:4689
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4688,7 +4688,7 @@
+     #[inline]
+     unsafe fn rejecting(_a: usize, _b: usize) -> Self::Output
+     //@ req thread_token(currentThread);
+-    //@ ens thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_reject(_a, _b));
++    //@ ens 1 == 2 &*& thread_token(currentThread) &*& <std::option::Option<(usize, usize)>>.own(currentThread, result) &*& [_](<std::option::Option<(usize, usize)>>.tw_view)(result, tw_reject(_a, _b));
+     //@ on_unwind_ens false;
+     {
+         //@ close <std::option::Option<(usize, usize)>>.own(currentThread, std::option::Option::None);

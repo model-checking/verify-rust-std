@@ -1,0 +1,17 @@
+Mutant: P-strsearcher-new
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:2319
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2322,7 +2322,7 @@
+         [?f]bytes(needle as *u8, needle.len(), nb);
+     @*/
+     /*@
+-    ens thread_token(t) &*& [f]bytes(needle as *u8, needle.len(), nb) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [f]bytes(needle as *u8, needle.len(), nb) &*&
+         result.haystack == haystack &*& result.needle == needle &*& searcher_ok(result.searcher, hb, nb) == true;
+     @*/
+     // Only for a needle of two or more bytes can a panic not be excluded (see `TwoWaySearcher::new`, whose clause this repeats).

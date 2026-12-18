@@ -1,0 +1,17 @@
+Mutant: M-twoway-next-left-past-end
+Breaks: TwoWaySearcher::next reads the haystack one byte further than it checked (left part).
+Focus: str/pattern.rs:3963
+Refused-by: verifast
+Expect: No matching heap chunks: [_]points_to<u8>(
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4141,7 +4141,7 @@
+                     bytes_open_elem(haystack as *u8, h, p + i_1);
+                 }
+                 @*/
+-                if needle[i] != unsafe { *haystack.get_unchecked(self.position + i) } {
++                if needle[i] != unsafe { *haystack.get_unchecked(self.position + i + 1) } {
+                     //@ bytes_close_at(needle as *u8, n, i_1, nb);
+                     //@ bytes_close_elem(haystack as *u8, h, p + i_1, hb);
+                     /*@
