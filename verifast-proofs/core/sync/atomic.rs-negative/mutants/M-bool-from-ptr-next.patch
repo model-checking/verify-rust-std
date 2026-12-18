@@ -1,0 +1,16 @@
+Mutant: M-bool-from-ptr-next
+Breaks: AtomicBool::from_ptr makes a reference to the byte after the one it was given.
+Function: sync::atomic::Atomic::<bool>::from_ptr
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -846,7 +846,7 @@
+             }
+             @*/
+             //@ let p = atomic_open_and_precreate::<bool>('a, t, l, q);
+-            let r = &*ptr.cast();
++            let r = &*ptr.wrapping_add(1).cast();
+             //@ atomic_close_and_share::<bool>('a, t, l, p);
+             r
+         }
