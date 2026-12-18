@@ -1673,8 +1673,60 @@ where
 
 impl<const N: usize> MultiCharEq for [char; N] {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
+    fn matches(&mut self, c: char) -> bool
+    // Proved here, not in verified/: its on_unwind block cannot be in a file where some paths after a panic are skipped.
+    // The array is shared, and so is `c` (from the half of it that an immutable parameter holds), for a lifetime k that
+    // ends after the call, also if `contains` panics. The array is then given back.
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <[char; N]>.own(t, v0) &*& char_own(t, c);
+    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <[char; N]>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <[char; N]>.own(t, v1);
+    {
+        //@ let k = begin_lifetime();
+        //@ close_full_borrow_content::<[char; N]>(t, self);
+        //@ borrow(k, <[char; N]>.full_borrow_content(t, self));
+        //@ produce_type_interp::<[char; N]>();
+        //@ share_full_borrow::<[char; N]>(k, t, self);
+        //@ let sp = precreate_ref(self);
+        //@ init_ref_share::<[char; N]>(k, t, sp);
+        // The share of the array is the share of the slice that `self.contains` is called on: the same elements.
+        //@ open [?fa]Array_share::<char, N>()(k, t, sp);
+        //@ let sl = ptr_unsize_array::<char>(sp as pointer, int_of_const(typeid(N)));
+        //@ close [fa]slice_share::<char>()(k, t, sl);
+        //@ leak [fa]slice_share::<char>()(k, t, sl);
+        //@ close [1/2]char_full_borrow_content(t, &c)();
+        //@ close scaledp(1/2, char_full_borrow_content(t, &c))();
+        //@ borrow(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+        //@ full_borrow_into_frac(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+        //@ frac_borrow_implies_scaled(k, 1/2, char_full_borrow_content(t, &c));
+        //@ close char_share(k, t, &c);
+        //@ leak char_share(k, t, &c);
+        //@ let fs = open_frac_borrow(k, ref_initialized_(sp), 1/2);
+        //@ open [fs]ref_initialized_::<[char; N]>(sp)();
         self.contains(&c)
+        /*@ on_unwind {
+            close [fs]ref_initialized_::<[char; N]>(sp)();
+            close_frac_borrow(fs, ref_initialized_(sp));
+            end_lifetime(k);
+            borrow_end(k, <[char; N]>.full_borrow_content(t, self));
+            open_full_borrow_content::<[char; N]>(t, self);
+            borrow_end(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+            open scaledp(1/2, char_full_borrow_content(t, &c))();
+            open char_full_borrow_content(t, &c)();
+            leak type_interp::<[char; N]>() &*& [_]char_own(t, _) &*& [_]char_own(t, _);
+        } @*/
+        /*@
+        {
+            close [fs]ref_initialized_::<[char; N]>(sp)();
+            close_frac_borrow(fs, ref_initialized_(sp));
+            end_lifetime(k);
+            borrow_end(k, <[char; N]>.full_borrow_content(t, self));
+            open_full_borrow_content::<[char; N]>(t, self);
+            borrow_end(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+            open scaledp(1/2, char_full_borrow_content(t, &c))();
+            open char_full_borrow_content(t, &c)();
+            leak type_interp::<[char; N]>() &*& [_]char_own(t, _) &*& [_]char_own(t, _);
+        }
+        @*/
     }
 }
 

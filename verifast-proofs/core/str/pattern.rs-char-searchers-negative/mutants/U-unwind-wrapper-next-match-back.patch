@@ -1,14 +1,14 @@
 Mutant: U-unwind-wrapper-next-match-back
 Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
 Copy: verified-unwind
-Focus: str/pattern.rs:2098
+Focus: str/pattern.rs:2150
 Options: 
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified-unwind/str/pattern.rs
 +++ b/verified-unwind/str/pattern.rs
-@@ -2105,7 +2105,7 @@
+@@ -2157,7 +2157,7 @@
                  Option::Some(p) => p.0 <= p.1 &*& p.1 <= length(hb) &*& is_char_boundary(hb, p.0) == true &*& is_char_boundary(hb, p.1) == true
              };
          @*/

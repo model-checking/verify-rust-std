@@ -14,7 +14,7 @@ bash build-verifast.sh ~/vf-ch20 && PATH=~/vf-ch20/bin:$PATH VFTARGET=aarch64-un
 ```
 
 Expected: no refinement errors; then 2571 statements for `verified/` with debug assertions on, and 2567 with them off; and, both
-times, 1000 for the two copies ("Panics"). These are sums over separate runs, so shared source lines count more than once. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. The present
+times, 1050 for the two copies ("Panics"). These are sums over separate runs, so shared source lines count more than once. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. The present
 form has been run only on an arm64 Mac. There, `gcc` must be Apple's and `rustc` must be rustup's.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`.
@@ -58,12 +58,16 @@ as panics. Stack overflow, running out of memory and aborts do not.
 | closure's `matches` | only if the closure does | the closure's state is some valid value, which may have changed |
 | `next`, `next_back` of `MultiCharEqSearcher` and the four wrappers | only if `matches` does | `C` holds, same haystack; exactly the char that was being tested is gone from the end being searched |
 | their other four methods | only if `matches` does | `C` holds, same haystack |
-| `matches` of `[char; N]`, `&[char; N]`, `&[char]` | not proved (see "What is not proved") | not proved |
+| `matches` of `[char; N]` | only if `<[char]>::contains` does (its contract allows it) | the array is a valid value |
+| `matches` of `&[char; N]`, `&[char]` | not proved (see "What is not proved") | not proved |
 
 - **Two copies.** The contracts after a panic of eight functions are stated in `verified/`, but checked in `verified-unwind/`:
   `next` and `next_back` of `MultiCharEqSearcher`, and the wrappers' six methods (macro `searcher_methods!`). There the search
   methods and `into_searcher` are `unsafe fn`, and some are written out for each type. In `verified/`, these eight are the only
   functions checked with `-ignore_unwind_paths`.
+- **`matches` of `[char; N]` is proved in `verified-unwind/` only.** Its proof ends a lifetime on the path where `contains` panics,
+  with an `on_unwind` block after the call, and VeriFast refuses such a block in a file that is also checked with
+  `-ignore_unwind_paths`. In `verified/` it has no contract and is skipped, as before; the code is the same in both copies.
 - The functions of `StrSearcher` and `TwoWaySearcher` that have a contract here are checked without that option too; what they
   promise is in the Challenge 21 proof.
 - "Only if `matches` does" is checked on `verified-calm/`, which is `verified/` with `on_unwind_ens false` for every function of the
@@ -79,11 +83,12 @@ as panics. Stack overflow, running out of memory and aborts do not.
 
 ## What is not proved
 
-- **Three of the four `MultiCharEq::matches` bodies**: `[char; N]`, `&[char; N]` and `&[char]`. They are safe code,
-  `self.contains(&c)`, and have no contract here. The searchers rely on the contract of the trait method, which says only that the
-  pattern stays valid, also after a panic. The closure's body is proved. VeriFast's library has no contract for `<[T]>::contains`,
-  and none is added here. Also, with a contract, the `[char; N]` one makes this VeriFast stop with an internal error (any safe
-  function with a contract and a `&mut [char; N]` parameter does).
+- **Two of the four `MultiCharEq::matches` bodies**: `&[char; N]` and `&[char]`. They are safe code, `self.contains(&c)`, and
+  have no contract here. The searchers rely on the contract of the trait method, which says only that the pattern stays valid,
+  also after a panic. The bodies of the closure and of `[char; N]` (in `verified-unwind/`) are proved. For the other two, `Self` is a shared reference
+  with a lifetime that the impl does not name. The trait's contract gives no lifetime token for it, and `contains` needs one;
+  and VeriFast's check of a contract against the one it makes for a safe function does not match `<Self>.own` for that type.
+  Proving them needs a stronger contract on the trait method, which every searcher that calls it would then have to give.
 - How far a search had got when a panic stopped it, for the methods other than `next` and `next_back`.
 - Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
@@ -114,13 +119,14 @@ neither panics or drops anything. That is by reading, not machine-checked. `veri
 
 - **Contracts of library functions** (in VeriFast's `bin/rust`).
   - In the `slice` module, which the challenge lets us assume: `get`, `get_unchecked`, range indexing, `==` on
-    `[u8]`, and `memchr`/`memrchr` (only that a returned index is in range and holds the byte).
+    `[u8]`, `memchr`/`memrchr` (only that a returned index is in range and holds the byte), and `contains` (only the
+    contract of a safe function with two shared references: nothing about the result, and it may panic).
   - Beyond the challenge's own list: `next`, `next_back` and `as_str` of `Chars` and `CharIndices`, and `CharIndices::offset`;
     `str::get_unchecked`, `chars`, `char_indices`, `as_bytes`, `len`; `char::encode_utf8` and `len_utf8`, including that the
     encoding is one UTF-8 sequence; the conversions between `usize` and `u8`; `Result::expect`; `?` on `Option`; and
     the call of a closure (`FnMut::call_mut`), which may change the closure's state, also if it panics.
-- **When these library functions panic.** Range indexing: only if the range is out of bounds. The closure: at any time. The others:
-  never, when used as their contracts ask. The evidence is the library's own code (lines of `library/core/src`):
+- **When these library functions panic.** Range indexing: only if the range is out of bounds. The closure, and `<[T]>::contains`
+  (it calls `T::eq`): at any time. The others: never, when used as their contracts ask. The evidence is the library's own code (lines of `library/core/src`):
 
   | Function | Where |
   |---|---|
@@ -132,7 +138,7 @@ neither panics or drops anything. That is by reading, not machine-checked. `veri
   | `char::len_utf8`, `encode_utf8` | `char/methods.rs:667`, `736`, `2580` |
   | `u8` to `usize`, `usize` to `u8`; `Result::expect` on `Ok`; `?` on `Option` | `convert/num.rs:162`, `394`; `result.rs:1178`; `option.rs:2875`, `2889` |
 
-- **Rules of VeriFast's library without a proof**: `frac_borrow_sep`, `open_frac_borrow_for_init_ref_lemma`,
+- **Rules of VeriFast's library without a proof**: `frac_borrow_sep`, `frac_borrow_implies_scaled`, `open_frac_borrow_for_init_ref_lemma`,
   `close_frac_borrow_for_init_ref_lemma`, `reborrow_str_ref`, `reborrow_slice_ref`, `close_tuple_1_own`, `close_tuple_2_own`,
   `CharIndices_upcast`, the `upcast` lemmas for `usize`, `u8`, `char` and `[u8; N]`, `points_to_upcast` and
   `points_to_downcast`; and, as in every VeriFast proof for Rust, its basic rules for lifetimes, references, arrays and lists.
@@ -164,15 +170,15 @@ VeriFast's other flags: `-skip_specless_fns` (functions without a contract are n
 
 ## The changed VeriFast
 
-Release 26.10 cannot check this file. The patch adds about 18,700 lines: support for `str`, associated types and contracts on
+Release 26.10 cannot check this file. The patch adds about 19,800 lines: support for `str`, associated types and contracts on
 trait methods, contracts of library functions, and repairs. It has not been reviewed by VeriFast's maintainers.
 **Whoever accepts this proof also relies on the patch.**
 
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `156ffe53b2c596faaf41718fd4d065625f516f99` of
-  https://github.com/tonygair/verifast (branch `integration/range-index-2026-12-14`). Nothing is downloaded from there.
+- The patched `src` and `bin` are those of commit `f7f2bbeb9a8b07424b94383f8de96bef7f6345b8` of
+  https://github.com/tonygair/verifast (branch `ch20-matches-vf-2026-12-18`). Nothing is downloaded from there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the

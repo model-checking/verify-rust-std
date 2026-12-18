@@ -81,6 +81,9 @@ check verified-unwind $P "unsafe impl<'a, 'b> ReverseSearcher<'a> for CharSliceS
 check verified-unwind $P "unsafe impl<'a, F> Searcher<'a> for CharPredicateSearcher<'a, F>" next 25
 check verified-unwind $P "unsafe impl<'a, F> ReverseSearcher<'a> for CharPredicateSearcher<'a, F>" next_back 25
 
+# `matches` of `[char; N]`: it has an `on_unwind` block, which VeriFast refuses in a file that is also checked with $skip_panics (1).
+check verified-unwind $P "impl<const N: usize> MultiCharEq for [char; N] {" matches 50
+
 # `into_searcher` of the wrappers runs no user code. It is checked here, and not in 1, because only an unsafe fn can have this contract.
 check verified-unwind $P "macro_rules! array_into_searcher {" into_searcher 19
 check verified-unwind $P "macro_rules! array_ref_into_searcher {" into_searcher 19

@@ -1,0 +1,19 @@
+Mutant: M-arr-matches-no-slice-share
+Breaks: the matches of [char; N] calls contains without making the share of the slice from the share of the array.
+Copy: verified-unwind
+Focus: str/pattern.rs:1676
+Options:
+Refused-by: verifast
+Expect: No matching heap chunks
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1691,7 +1691,7 @@
+         // The share of the array is the share of the slice that `self.contains` is called on: the same elements.
+         //@ open [?fa]Array_share::<char, N>()(k, t, sp);
+         //@ let sl = ptr_unsize_array::<char>(sp as pointer, int_of_const(typeid(N)));
+-        //@ close [fa]slice_share::<char>()(k, t, sl);
++        //@ assert true;
+         //@ leak [fa]slice_share::<char>()(k, t, sl);
+         //@ close [1/2]char_full_borrow_content(t, &c)();
+         //@ close scaledp(1/2, char_full_borrow_content(t, &c))();
