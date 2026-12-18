@@ -220,15 +220,17 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 8649 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 4369 | `str`, associated types, contracts on trait methods, loops (and what a loop holds after a panic), references into enum variants, `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, `is_empty` on the temporary slice made for a length |
 | `src/refinement_checker` | 2237 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 3168 | Support for the above in the verifier, and soundness repairs |
+| the rest of `src` | 3278 | Support for the above in the verifier, and soundness repairs |
 
 - **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the version that has had the most
   testing over the shortest one.
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless the
   result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and one code generator) are pinned
   by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `3df56d8f97f7be4ad4e7377214ebbbfbbf7f9e38` of
-  https://github.com/tonygair/verifast (branch `merged-2026-12-18`), which has the history and the tests. Nothing is downloaded from there. It
+- **Where it comes from.** The patched `src` and `bin` are those of commit `cfc70522b68a5155a90811ee84c145078d2c7eb1` of
+  https://github.com/tonygair/verifast (branch `merged-oldx-2026-12-18`), which has the history and the tests. Nothing is downloaded from there.
+  That commit is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer
+  reach past the loop (normal exit, back edge, panic), and the loop body may not assign them. The proof passes unchanged on it. `3df56d8f`
   is one line that holds the changes our challenge PRs need: everything of the version this proof used before (`c81e9c06`, branch
   `integration/ch22-g338-2026-12-13`, described below), together with soundness repairs and library contracts made since for other proofs. One
   of those changes how this proof shows that a slice is alive: `slice_alive` is now stated on the slice's element pointer and length, not on the
