@@ -9,7 +9,7 @@ The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3321 statements, 0 errors). 66 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
+(3331 statements, 0 errors). 66 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
 
 | Part | Functions |
 |---|---|
@@ -43,7 +43,8 @@ Part 2 has 10 unsafe and 34 safe ones: 32 + 8 + 10 + 34 = 84.
   treats a failed overflow or `debug_assert!` check as an abort: for these 6, "overflow checks on" does not show that no overflow happens.
 - **The `ub_checks()` test inside `split_at_mut_unchecked`.** VeriFast takes `ub_checks()` to be false, so it treats the test as dead code, also
   with debug assertions on.
-- **`size_hint` of the four chunk types** is called by `len` (see assumption 2) and isn't checked in this proof.
+- **`size_hint` of the four chunk types** is called by `len` (see assumption 1) and isn't checked in this proof: neither the number it returns
+  nor that it doesn't panic.
 
 ## Paths after a panic
 `verify.sh` also runs VeriFast without `-ignore_unwind_paths` on the 66 functions of `unwind-functions.txt`, one at a time (`-focus`, so
@@ -64,14 +65,14 @@ had to assume that each call may panic.
 
 | After a panic | Functions |
 |---|---|
-| Never panics (`on_unwind_ens false`) (47) | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`; `RChunks::next`; `ChunksMut::next`, `nth`; `ChunksExactMut::next_back`; `RChunksMut::next`, `nth`; `RChunksExactMut::next`, `nth`, `next_back`; `ArrayWindows::next`, `next_back`; of both `Iter` and `IterMut`: `new`, `len`, `is_empty`, `next`, `size_hint`, `count`, `nth`, `advance_by`, `last`, `next_back`, `nth_back`, `advance_back_by`; `Iter::make_slice`; `IterMut::into_slice`, `as_mut_slice` |
+| Never panics (`on_unwind_ens false`) (51) | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`; `RChunks::next`; `ChunksMut::next`, `nth`, `nth_back`; `ChunksExactMut::next_back`, `nth_back`; `RChunksMut::next`, `nth`, `nth_back`; `RChunksExactMut::next`, `nth`, `next_back`, `nth_back`; `ArrayWindows::next`, `next_back`; of both `Iter` and `IterMut`: `new`, `len`, `is_empty`, `next`, `size_hint`, `count`, `nth`, `advance_by`, `last`, `next_back`, `nth_back`, `advance_back_by`; `Iter::make_slice`; `IterMut::into_slice`, `as_mut_slice` |
 | Panics only if `chunk_size` is 0 (9); then `next_back` leaves the iterator as it was, and `new` and `last` give back what they were given | `new` of `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `next_back` of `Chunks`, `ChunksMut`, `RChunks`, `RChunksMut`; `RChunksMut::last` |
-| May panic as far as the contract of `len` (`iter_len.rsspec`) says (4); the iterator is then as it was | `nth_back` of `ChunksMut`, `RChunksMut`, `ChunksExactMut` and `RChunksExactMut` |
 | Calls a closure, which may panic (6); then the tokens are back, and `position` and `rposition` leave a valid iterator with no more elements than at the start, `for_each` hands back the iterator (its `safety_proof` drops it) | `for_each`, `position` and `rposition` of `Iter` and `IterMut` |
 
-In the third row no panic can really happen, but the contract of `len` doesn't say when it panics, so VeriFast can't rule it out (see
-"Not checked after a panic" below). `split_at_unchecked`, `first_chunk`, `min` and the other library functions that these functions call have
-contracts that say they never panic.
+The four `nth_back` of the mutable chunk types call `len` (`iter_len.rsspec`), whose contract says that it never panics. That is true because
+what the proof knows of such an iterator (`exact_len`, and `own` of all four types) says that `chunk_size` is not 0, which `chunks_mut` and
+the three other constructors assert; `size_hint` divides by it (`TRUSTED-BASE.md`, section 1, gives the code). `split_at_unchecked`,
+`first_chunk`, `min` and the other library functions that these functions call have contracts that say they never panic.
 
 Not checked after a panic (4):
 - **`fold` of `Iter` and `IterMut`.** `fold` gives each element to the closure as a reference made in the call's argument: the fraction of the
@@ -93,7 +94,8 @@ that the run uses (with the functions that use each), the parts of the patch, th
    - `proved_split.rsspec`: `<[T]>::split_at_mut_unchecked`, used by the two `new` of the exact chunk iterators. A separate proof verifies it
      for the library's body (195 statements); it isn't part of this PR either.
    - `iter_len.rsspec`: `len` of `&mut S` for an exact-size iterator `S`, which the library implements as `(**self).len()` and, for these
-     types, by the default `len` over `size_hint`. The file explains the reasoning.
+     types, by the default `len` over `size_hint`: it returns the number that the proof calls `exact_len`, and never panics, as `exact_len`
+     says that the chunk size is not 0 (`size_hint` divides by it). The file explains the reasoning; `TRUSTED-BASE.md` gives the library code.
 2. **Contracts of library functions** in VeriFast's `bin/rust/std/lib.rsspec`, and the rules for mutable chunks and raw slices in this VeriFast,
    which VeriFast takes as true.
    - **`&v[i..]` and `&v[..n]` of a shared slice,** used by the four `ArrayWindows` functions. The patch changes VeriFast's two contracts so
@@ -151,15 +153,16 @@ like `verify.sh` above, makes wrong variants of `verified/` by one small edit ea
 - each of 70 variants in `postcondition-mutants.txt`, one for each function of `functions.txt`, is refused by VeriFast while it verifies that
   function, with `Cannot prove 1 = 2`. Each adds `1 == 2` to the postcondition of its function; a proof that still passed would prove nothing
   about that function;
-- each of 138 variants in `unwind-mutants.txt` is refused, with the message and in the function listed there, by VeriFast without
-  `-ignore_unwind_paths`, run as `verify.sh` runs it for the paths after a panic. 51 are faults planted on those paths: a false "never panics",
+- each of 142 variants in `unwind-mutants.txt` is refused, with the message and in the function listed there, by VeriFast without
+  `-ignore_unwind_paths`, run as `verify.sh` runs it for the paths after a panic. 55 are faults planted on those paths: a false "never panics",
   a wrong cause of a panic, a leaked permission (two) and a doubled one, state left broken before an operation that may panic, a missing
-  `leak` after a panic in a safe caller, a false state after a panic (two), and a `panic!()` put at the start of the body of each of 42
-  functions and helpers whose `on_unwind_ens` is `false`: the 29 of `Iter` and `IterMut` that had it before, and the 13 that have it now
-  because of the five contracts of "Paths after a panic". 87 add `1 == 2` to the postcondition (70) or to the `on_unwind_ens` (17, where it
+  `leak` after a panic in a safe caller, a false state after a panic (two), and a `panic!()` put at the start of the body of each of 46
+  functions and helpers whose `on_unwind_ens` is `false`: the 29 of `Iter` and `IterMut` that had it before, the 13 that have it because of
+  the five contracts of "Paths after a panic", and the 4 `nth_back` that call `len`. 87 add `1 == 2` to the postcondition (72) or to the
+  `on_unwind_ens` (15, where it
   isn't `false`) of a function of `unwind-functions.txt` or `unwind-helpers.txt`.
 
-Every case runs with debug assertions on and off. With `JOBS=4` the 474 cases take a few minutes. The script is not called from
+Every case runs with debug assertions on and off. With `JOBS=4` the 482 cases take a few minutes. The script is not called from
 `check-verifast-proofs-negative.sh`, which uses the released VeriFast; the workflow above runs it.
 
 Earlier we also planted other faults and wrote client programs. Those ran on earlier builds of our VeriFast, not on this one, and are not included. The variants above

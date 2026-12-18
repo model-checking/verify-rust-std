@@ -26,10 +26,23 @@ In short:
 - **`proved_split.rsspec`: `<[T]>::split_at_mut_unchecked`.** From a mutable slice with `mid <= len` it returns two mutable slices of lengths `mid` and
   `len - mid`. *Why:* the std documentation, and a separate proof for the library's body that isn't part of this PR and that we haven't run on this
   build. *Used by:* `ChunksExactMut::new`, `RChunksExactMut::new`.
-- **`iter_len.rsspec`: `len` of `&mut S`** for an exact-size iterator `S`. It returns the number that the proof calls `<S>.exact_len`. *Why:* the library's
-  body is `(**self).len()`, and the default `len` is `size_hint` and an `assert_eq!`; the file explains this. **What can go wrong:** VeriFast doesn't
-  check that `exact_len` and `len_limits` in `verified/` are what `size_hint` of `S` does. If one of them were wrong, the proof could show something
-  false. *Used by:* `nth_back` of `ChunksMut`, `ChunksExactMut`, `RChunksMut` and `RChunksExactMut`.
+- **`iter_len.rsspec`: `len` of `&mut S`** for an exact-size iterator `S`. It returns the number that the proof calls `<S>.exact_len`, and it never
+  panics (`on_unwind_ens false`). *Why:* the library's body is `(**self).len()` (`core/src/iter/traits/exact_size.rs:154-156`), and the default `len`
+  is `size_hint` and an `assert_eq!(upper, Some(lower))` (lines 116-124); none of the four chunk types overrides `len` (`core/src/slice/iter.rs:1849`,
+  2189, 2663, 3020). The premise is that when `<S>.exact_len(it, n)` holds, `size_hint` of `it` returns `(n, Some(n))` **and does not panic**; then
+  the `assert_eq!` holds and `len` returns `n` without a panic. For the four chunk types `exact_len` says `0 < chunk_size`, and that is what makes
+  "does not panic" true: their `size_hint` is `self.v.len() / self.chunk_size` (`ChunksExactMut`, `core/src/slice/iter.rs:2116-2118`; `RChunksExactMut`,
+  2941-2943) or, for a non-empty `v`, `self.v.len().div_ceil(self.chunk_size)` (`ChunksMut`, 1748-1755; `RChunksMut`, 2568-2575). `div_ceil`
+  (`core/src/num/uint_macros.rs:3898-3906`) is `self / rhs`, `self % rhs` and, if the remainder is positive, `d + 1`, which can't overflow as
+  then `rhs >= 2`. On `usize`, `/` and `%` panic only when the divisor is 0. So with a chunk size that is not 0, `size_hint` does not panic.
+  The proof can close `exact_len` only where it knows `0 < chunk_size`: from `own` of `ChunksExactMut` and `RChunksExactMut` (as before), and now from
+  `own` of `ChunksMut` and `RChunksMut`, which says it too. That is true of every such iterator that safe code can have: the only constructors,
+  `ChunksMut::new` and the three others (`pub(super)`), are called only by `chunks_mut`, `chunks_exact_mut`, `rchunks_mut` and `rchunks_exact_mut`,
+  each after `assert!(chunk_size != 0, ...)` (`core/src/slice/mod.rs:1228`, 1319, 1778 and 1872), and no code changes `chunk_size` afterwards.
+  **What can go wrong:** VeriFast doesn't check that `exact_len` and `len_limits` in `verified/` are what `size_hint` of `S` does. If one of them were
+  wrong, the proof could show something false. Earlier, `exact_len` did not say `0 < chunk_size`; with that text, `on_unwind_ens false` on `len` would
+  have let a proof claim that a call with a chunk size of 0 never panics, which is false. *Used by:* `nth_back` of `ChunksMut`, `ChunksExactMut`,
+  `RChunksMut` and `RChunksExactMut`.
 - **`double_ended.rsspec`: `DoubleEndedIterator::next_back`**, the trait method. It has the contract that VeriFast gives `Iterator::next`: ownership
   in, ownership out. *Why:* it is what Rust's types say of a safe method with this signature. It can't be proved, and a `next_back` in this crate
   without a contract of its own isn't checked against it. *Used by:* `ArrayWindows::nth_back`.
@@ -75,8 +88,9 @@ A rule without a mark isn't a rule that somebody has checked: except for the lem
 - **`-ignore_unwind_paths`.** What happens after a panic isn't checked, and a failed overflow or `debug_assert!` check counts as an abort. `verify.sh`
   then checks the 66 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
   `-allow_dead_code`, as everything else counts as dead code then); for those 66 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
-  of the library contracts they call (section 5), among them the five of "Contracts that say when a call panics" there. The 33 of `Iter` and `IterMut`
-  among them need the `T::IS_ZST` fix in the patch (README, "Paths after a panic"). For the other 6 of the 70, this option gives up the paths after a panic.
+  of the library contracts they call (section 5), among them the five of "Contracts that say when a call panics" there, and on that of `len` in
+  `iter_len.rsspec` (section 1). The 33 of `Iter` and `IterMut` among them need the `T::IS_ZST` fix in the patch (README, "Paths after a panic").
+  For the other 4 of the 70, this option gives up the paths after a panic.
 - **`-track_ref_mut`.** VeriFast follows a `&mut` made from another `&mut` or from a raw pointer. The README ("Assumptions" 3) says what it doesn't cover.
 - There is no `-allow_assume` or `-trust_fn`, no `-allow_dead_code` outside the focused runs, and no `assume` or assumed body in `verified/`, other than the library's own Kani harnesses, which
   aren't compiled.
@@ -142,8 +156,9 @@ the callers listed in the rows above; with them, `ChunksMut::next`, `nth`; `Chun
 (`on_unwind_ens false`), and `position` of `Iter` and `IterMut` is checked after a panic. The negative tests plant a `panic!()` in each of those
 13 functions and check that it is refused (README, "Negative tests").
 
-`len` of `&mut S` (`iter_len.rsspec`, section 1) still has no such line. It can't simply say `false`: `size_hint` of the four chunk types divides
-by `chunk_size`, and what the proof knows of an iterator (`exact_len`) does not rule out a `chunk_size` of 0.
+`len` of `&mut S` (`iter_len.rsspec`, section 1) now says `on_unwind_ens false` too, which is true because `exact_len` says `0 < chunk_size`
+(section 1 gives the code). With it, `nth_back` of `ChunksMut`, `ChunksExactMut`, `RChunksMut` and `RChunksExactMut` are proved never to panic;
+the negative tests plant a `panic!()` in each of these 4 as well.
 
 **Lemmas and reference rules**
 
@@ -220,4 +235,5 @@ proof doesn't use. That is our reading of the repairs and of the log, not someth
 - Which of the 70 functions depend on an item only through one of the proof's own lemmas.
 - Whether the rules in section 2, items 1 and 2, can be derived from RustBelt's model.
 - Whether the contracts in `proved_ch17.rsspec` are word for word those of Challenge 17's proof, and whether `exact_len` and `len_limits` in `verified/` match
-  `size_hint` for the chunk types. The files that would show this aren't part of this PR.
+  the value that `size_hint` returns for the chunk types. The files that would show this aren't part of this PR. (That `size_hint` doesn't panic when
+  `0 < chunk_size` is read off the library's code in section 1, not checked by a tool.)

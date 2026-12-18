@@ -3,11 +3,13 @@
 //     let (lower, upper) = self.size_hint();
 //     assert_eq!(upper, Some(lower));
 //     lower
-// So if S's `size_hint` returns (n, Some(n)), `len` returns n, if it returns. verified/ says for each type S that uses it:
-// - `<S>.exact_len(it, n)`: n is that number;
+// So if S's `size_hint` returns (n, Some(n)) and does not panic, `len` returns n and does not panic. verified/ says for each type S that uses it:
+// - `<S>.exact_len(it, n)`: n is that number, and `size_hint` of `it` does not panic (for the chunk types: the chunk size is not 0, as
+//   `size_hint` divides by it);
 // - `<S>.len_limits(it)`: the slice's length is in the range of usize. `size_hint` reads it. (For zero-sized elements nothing else in the proof says so.)
 // TRUSTED: that this is what `size_hint` of S does. VeriFast doesn't check that: with a wrong `exact_len` or `len_limits` one could prove something false.
-// A separate proof, which isn't part of this folder, shows it for copies of the bodies.
+// A separate proof, which isn't part of this folder, shows the value n for copies of the bodies. That they don't panic: their only
+// operations that can panic are `/` and `div_ceil` by the chunk size, of usize values, which panic only when it is 0 (TRUSTED-BASE.md).
 
 /*@
 
@@ -23,7 +25,7 @@ mod iter {
         fn len<'b>(self: &'b &'a mut S) -> usize;
         //@ req [?f](*self |-> ?p) &*& [?g](*p |-> ?it) &*& <S>.exact_len(it, ?n);
         //@ ens [f](*self |-> p) &*& [g](*p |-> it) &*& <S>.len_limits(it) &*& result == n;
-        //@ on_unwind_ens [f](*self |-> p) &*& [g](*p |-> it);
+        //@ on_unwind_ens false;
 
     }
 

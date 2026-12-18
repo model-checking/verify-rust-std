@@ -3234,10 +3234,10 @@ pub struct ChunksMut<'a, T: 'a> {
 /*@
 
 // Without this it would be `false`, as for Chunks.
-pred<'a, T> <ChunksMut<'a, T>>.own(t, c) = mut_rest::<'a, T>(t, c.v as *T, c.v.len());
+pred<'a, T> <ChunksMut<'a, T>>.own(t, c) = mut_rest::<'a, T>(t, c.v as *T, c.v.len()) &*& 0 < c.chunk_size; // `chunks_mut` asserts it; `size_hint` divides by it
 
-// What `size_hint` returns, for `len` (see iter_len.rsspec).
-pred<'a, T> <ChunksMut<'a, T>>.exact_len(c, n) = n == chunks_up(c.v.len(), c.chunk_size);
+// What `size_hint` returns, and that it does not panic (it divides by the chunk size), for `len` (see iter_len.rsspec).
+pred<'a, T> <ChunksMut<'a, T>>.exact_len(c, n) = 0 < c.chunk_size &*& n == chunks_up(c.v.len(), c.chunk_size);
 pred<'a, T> <ChunksMut<'a, T>>.len_limits(c) = 0 <= c.v.len() &*& c.v.len() <= usize::MAX;
 
 lem ChunksMut_own_mono<'a0, 'a1, T>()
@@ -3246,6 +3246,7 @@ lem ChunksMut_own_mono<'a0, 'a1, T>()
 {
     open ChunksMut_own::<'a0, T>(t, v);
     mut_rest_mono::<'a0, 'a1, T>(v.v as *T);
+    upcast_usize(v.chunk_size);
     close ChunksMut_own::<'a1, T>(t, ChunksMut::<'a1, T> { v: v.v as *[T], chunk_size: upcast(v.chunk_size) });
 }
 
@@ -3477,8 +3478,8 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <ChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <ChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // The contract of `self.len()` (iter_len.rsspec) does not rule out a panic. After one, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <ChunksMut<'a, T>>.own(t, c);
+    // Nothing here panics: `self.len()` does not, as the chunk size is not 0 (iter_len.rsspec), and both calls of `split_at_mut` have mid <= len.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         open_full_borrow(_q_b/2, 'b, ChunksMut_full_borrow_content::<'a, T>(_t, self));
@@ -3491,7 +3492,9 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
     @*/
     {
         // `self.len()` is the `len` of `&'b mut Self` (see iter_len.rsspec). MIR doesn't say that it's 'b. VeriFast takes a lifetime whose token it sees.
-        // The token of 'a stays aside until the `split_at_mut` calls are done, so that a panic leaves it as the contract says.
+        // The token of 'a stays aside until the `split_at_mut` calls are done.
+        //@ open ChunksMut_own::<'a, T>(t, c); // for 0 < chunk_size
+        //@ close ChunksMut_own::<'a, T>(t, c);
         //@ close token_aside('a, q);
         //@ close <ChunksMut<'a, T>>.exact_len(c, chunks_up(c.v.len(), c.chunk_size));
         //@ let me = self; // `self.len()` borrows the variable `self`, so `*self` can't be used in an assertion
@@ -3842,7 +3845,7 @@ pred<'a, T> <ChunksExactMut<'a, T>>.own(t, c) =
     mut_rest::<'a, T>(t, c.v as *T, c.v.len()) &*& mut_part::<'a, T>(t, c.rem as *T, c.rem.len()) &*& 0 < c.chunk_size &*& // `new` divides by it
     c.v.len() % c.chunk_size == 0; // the part still iterated is whole chunks
 
-pred<'a, T> <ChunksExactMut<'a, T>>.exact_len(c, n) = n == chunks_down(c.v.len(), c.chunk_size);
+pred<'a, T> <ChunksExactMut<'a, T>>.exact_len(c, n) = 0 < c.chunk_size &*& n == chunks_down(c.v.len(), c.chunk_size);
 pred<'a, T> <ChunksExactMut<'a, T>>.len_limits(c) = 0 <= c.v.len() &*& c.v.len() <= usize::MAX;
 
 lem ChunksExactMut_own_mono<'a0, 'a1, T>()
@@ -4048,8 +4051,8 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <ChunksExactMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <ChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // As for ChunksMut: the contract of `self.len()` (iter_len.rsspec) doesn't rule out a panic. After one, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <ChunksExactMut<'a, T>>.own(t, c);
+    // As for ChunksMut, nothing here panics.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         open_full_borrow(_q_b/2, 'b, ChunksExactMut_full_borrow_content::<'a, T>(_t, self));
@@ -4061,8 +4064,9 @@ impl<'a, T> DoubleEndedIterator for ChunksExactMut<'a, T> {
     }
     @*/
     {
-        // As for ChunksMut. The iterator's `own` stays closed across `self.len()`, the only call here that may panic (the `split_at_mut` calls are
-        // in bounds).
+        // As for ChunksMut. The iterator's `own` stays closed across `self.len()`.
+        //@ open ChunksExactMut_own::<'a, T>(t, c); // for 0 < chunk_size
+        //@ close ChunksExactMut_own::<'a, T>(t, c);
         //@ close token_aside('a, q);
         //@ close <ChunksExactMut<'a, T>>.exact_len(c, chunks_down(c.v.len(), c.chunk_size));
         //@ let me = self;
@@ -4631,9 +4635,9 @@ pub struct RChunksMut<'a, T: 'a> {
 /*@
 
 // Without this it would be `false`, as for Chunks.
-pred<'a, T> <RChunksMut<'a, T>>.own(t, c) = mut_rest::<'a, T>(t, c.v as *T, c.v.len());
+pred<'a, T> <RChunksMut<'a, T>>.own(t, c) = mut_rest::<'a, T>(t, c.v as *T, c.v.len()) &*& 0 < c.chunk_size; // `rchunks_mut` asserts it; `size_hint` divides by it
 
-pred<'a, T> <RChunksMut<'a, T>>.exact_len(c, n) = n == chunks_up(c.v.len(), c.chunk_size);
+pred<'a, T> <RChunksMut<'a, T>>.exact_len(c, n) = 0 < c.chunk_size &*& n == chunks_up(c.v.len(), c.chunk_size);
 pred<'a, T> <RChunksMut<'a, T>>.len_limits(c) = 0 <= c.v.len() &*& c.v.len() <= usize::MAX;
 
 lem RChunksMut_own_mono<'a0, 'a1, T>()
@@ -4642,6 +4646,7 @@ lem RChunksMut_own_mono<'a0, 'a1, T>()
 {
     open RChunksMut_own::<'a0, T>(t, v);
     mut_rest_mono::<'a0, 'a1, T>(v.v as *T);
+    upcast_usize(v.chunk_size);
     close RChunksMut_own::<'a1, T>(t, RChunksMut::<'a1, T> { v: v.v as *[T], chunk_size: upcast(v.chunk_size) });
 }
 
@@ -4915,8 +4920,8 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <RChunksMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <RChunksMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // As for ChunksMut: the contract of `self.len()` does not rule out a panic. After one, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <RChunksMut<'a, T>>.own(t, c);
+    // As for ChunksMut, nothing here panics.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         open_full_borrow(_q_b/2, 'b, RChunksMut_full_borrow_content::<'a, T>(_t, self));
@@ -4928,7 +4933,9 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
     }
     @*/
     {
-        // As for ChunksMut, also after a panic.
+        // As for ChunksMut.
+        //@ open RChunksMut_own::<'a, T>(t, c); // for 0 < chunk_size
+        //@ close RChunksMut_own::<'a, T>(t, c);
         //@ close token_aside('a, q);
         //@ close <RChunksMut<'a, T>>.exact_len(c, chunks_up(c.v.len(), c.chunk_size));
         //@ let me = self;
@@ -5284,7 +5291,7 @@ pub struct RChunksExactMut<'a, T: 'a> {
 pred<'a, T> <RChunksExactMut<'a, T>>.own(t, c) =
     mut_rest::<'a, T>(t, c.v as *T, c.v.len()) &*& mut_part::<'a, T>(t, c.rem as *T, c.rem.len()) &*& 0 < c.chunk_size; // `new` divides by it
 
-pred<'a, T> <RChunksExactMut<'a, T>>.exact_len(c, n) = n == chunks_down(c.v.len(), c.chunk_size);
+pred<'a, T> <RChunksExactMut<'a, T>>.exact_len(c, n) = 0 < c.chunk_size &*& n == chunks_down(c.v.len(), c.chunk_size);
 pred<'a, T> <RChunksExactMut<'a, T>>.len_limits(c) = 0 <= c.v.len() &*& c.v.len() <= usize::MAX;
 
 lem RChunksExactMut_own_mono<'a0, 'a1, T>()
@@ -5532,8 +5539,8 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
     fn nth_back<'b>(&'b mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?qb]lifetime_token('b) &*& *self |-> ?c &*& <RChunksExactMut<'a, T>>.own(t, c);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> ?c1 &*& <RChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
-    // As for ChunksMut: the contract of `self.len()` (iter_len.rsspec) doesn't rule out a panic. After one, the iterator is as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [qb]lifetime_token('b) &*& *self |-> c &*& <RChunksExactMut<'a, T>>.own(t, c);
+    // As for ChunksMut, nothing here panics.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         open_full_borrow(_q_b/2, 'b, RChunksExactMut_full_borrow_content::<'a, T>(_t, self));
@@ -5546,6 +5553,8 @@ impl<'a, T> DoubleEndedIterator for RChunksExactMut<'a, T> {
     @*/
     {
         // As for ChunksMut: the iterator's `own` stays closed, and the token of 'a aside, until the `split_at_mut` calls are done.
+        //@ open RChunksExactMut_own::<'a, T>(t, c); // for 0 < chunk_size
+        //@ close RChunksExactMut_own::<'a, T>(t, c);
         //@ close token_aside('a, q);
         //@ close <RChunksExactMut<'a, T>>.exact_len(c, chunks_down(c.v.len(), c.chunk_size));
         //@ let me = self;
