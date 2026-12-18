@@ -5325,6 +5325,7 @@ impl<T> [T] {
         // SAFETY: We expect `indices` to contain disjunct values that are
         // in bounds of `self`.
         unsafe {
+            #[cfg_attr(rapx, rapx::loops::invariant(i <= N))]
             for i in 0..N {
                 let idx = indices.get_unchecked(i).clone();
                 arr_ptr.cast::<&mut I::Output>().add(i).write(&mut *slice.get_unchecked_mut(idx));
