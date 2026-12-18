@@ -1,0 +1,38 @@
+num::imp::bignum::Big64x20::from_small
+num::imp::bignum::tests::Big8x3::from_small
+num::imp::bignum::<num::imp::bignum::Big64x20 as core::clone::Clone>::clone
+num::imp::bignum::tests::<num::imp::bignum::tests::Big8x3 as core::clone::Clone>::clone
+num::imp::diy_float::Fp::mul
+num::imp::diy_float::Fp::normalize
+num::imp::flt2dec::estimator::estimate_scaling_factor
+num::imp::bignum::Big64x20::mul_small
+num::imp::bignum::tests::Big8x3::mul_small
+num::imp::flt2dec::strategy::dragon::order_eq__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::div_rem_upto_16
+num::imp::flt2dec::strategy::dragon::mul_pow2__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::mul_small__VeriFast_wrapper
+num::imp::flt2dec::determine_sign
+num::imp::flt2dec::strategy::grisu::max_pow10_no_more_than
+num::imp::flt2dec::strategy::grisu::format_shortest_opt::round_and_weed
+num::imp::flt2dec::strategy::grisu::format_exact_opt::possibly_round
+num::imp::flt2dec::estimate_max_buf_len
+num::imp::flt2dec::strategy::grisu::cached_power
+num::imp::flt2dec::digits_to_dec_str
+num::imp::flt2dec::digits_to_exp_str
+num::imp::flt2dec::strategy::grisu::format_shortest_opt
+num::imp::flt2dec::strategy::grisu::format_exact_opt
+num::imp::flt2dec::to_shortest_str
+num::imp::flt2dec::to_shortest_exp_str
+num::imp::flt2dec::to_exact_exp_str
+num::imp::flt2dec::to_exact_fixed_str
+num::imp::bignum::<num::imp::bignum::Big64x20 as core::cmp::Ord>::cmp
+num::imp::bignum::tests::<num::imp::bignum::tests::Big8x3 as core::cmp::Ord>::cmp
+num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::cmp_mul_small__VeriFast_wrapper
+num::imp::flt2dec::strategy::dragon::format_shortest
+num::imp::flt2dec::strategy::grisu::format_shortest
+num::imp::bignum::Big64x20::from_u64
+num::imp::bignum::tests::Big8x3::from_u64
+num::imp::bignum::Big64x20::mul_pow2
+num::imp::bignum::tests::Big8x3::mul_pow2

@@ -1,0 +1,17 @@
+Mutant: P-estimate-max-buf-len
+Breaks: the postcondition of num::imp::flt2dec::estimate_max_buf_len is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::estimate_max_buf_len
+Focus: num/imp/flt2dec/mod.rs:1037
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -1036,7 +1036,7 @@
+ /// the actual number for the worst case: 770 bytes (when `exp = -1074`).
+ fn estimate_max_buf_len(exp: i16) -> usize
+ //@ req thread_token(?t);
+-//@ ens thread_token(t);
++//@ ens 1 == 2 &*& thread_token(t);
+ //@ on_unwind_ens false;
+ //@ safety_proof { leak i16_own(_t, exp); call(); }
+ {

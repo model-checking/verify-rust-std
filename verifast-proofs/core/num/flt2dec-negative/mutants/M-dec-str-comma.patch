@@ -1,0 +1,15 @@
+Mutant: M-dec-str-comma
+Breaks: digits_to_dec_str writes a comma for the decimal point: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -346,7 +346,7 @@
+             //@ join_bytes(buf as *u8, exp);
+             //@ extend_part::<'a>(p, 0);
+             //@ init_prefix_next::<Part<'a>>(p, 1);
+-            parts[1] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"."));
++            parts[1] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b","));
+             //@ assert <&'static [u8; 1]>.own(t, ?l1);
+             //@ extend_const::<'a, 1>(p, 1, l1);
+             //@ init_prefix_next::<Part<'a>>(p, 2);
