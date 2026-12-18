@@ -194,7 +194,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 8649 | Reads more of rustc's output (including the value of an immutable `static`), and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 4369 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic, reads of a `static`, `on_unwind` blocks, `on_unwind_ens` on loop specifications |
 | `src/refinement_checker` | 2237 | Accepts that private functions become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 3168 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`, safety proofs for both runs), and soundness repairs |
+| the rest of `src` | 3278 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`, safety proofs for both runs), and soundness repairs |
 
 - **The change to closures.** A verified closure can now read through a shared reference to a `bool`, `char` or integer, which the proof of
   `mul_pow2` needs. A closure whose signature mentions a lifetime can no longer be passed or called. We checked this with two rounds of attacks:
@@ -253,8 +253,11 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `slice_alive_unlend` in `bignum.rs`).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `3df56d8f97f7be4ad4e7377214ebbbfbbf7f9e38` of
-  https://github.com/tonygair/verifast (branch `merged-2026-12-18`), which has the history and the tests. It holds every change above, on top
+- **Where it comes from.** The patched `src` and `bin` are those of commit `cfc70522b68a5155a90811ee84c145078d2c7eb1` of
+  https://github.com/tonygair/verifast (branch `merged-oldx-2026-12-18`), which has the history and the tests. Nothing is downloaded from there.
+  That commit is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer
+  reach past the loop (normal exit, back edge, panic), and the loop body may not assign them. The proof passes unchanged on it.
+  `3df56d8f` holds every change above, on top
   of `204888d5`, together with the soundness repairs and library contracts made since for other proofs (among them the stricter slice and
   `str` contracts, and `UnsafeCell` and `ManuallyDrop` as types of their own). Its last two commits state `slice_alive` and `whole_slice` on
   the element pointer and length (trusted text only; no code changed). Nothing is downloaded from there.
