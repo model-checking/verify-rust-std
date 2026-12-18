@@ -82,12 +82,14 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7913 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 3455 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | The step from an array to a slice, closures, and more comparisons than 26.10 |
-| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+| the rest of `src` | 2853 | Support for the above in the verifier, and soundness repairs |
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `337f5baf9ee5d42b1af9e911955060b43ecca3d1` of
-  https://github.com/tonygair/verifast (branch `ch4/strict-slice-rules`), which has the history and the tests.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `f85e00a44b1df8445a00081c4312c3817e0a43e9` of
+  https://github.com/tonygair/verifast (branch `ch4-oldx-2026-12-18`), which has the history and the tests. That commit is `337f5baf` (branch
+  `ch4/strict-slice-rules`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the
+  loop body may not assign them.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
