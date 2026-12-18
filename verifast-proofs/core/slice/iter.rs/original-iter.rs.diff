@@ -1,0 +1,10 @@
+20a21
+> #[cfg(any())] // PREP: orphan rule (core's own impl is used)
+23a25
+> #[cfg(any())] // PREP: orphan rule (core's own impl is used)
+33a36
+> #[cfg(any())] // PREP: orphan rule (core's own impl is used)
+71c74
+< #[rustc_diagnostic_item = "SliceIter"]
+---
+> #[doc = "PREP: rustc_diagnostic_item = SliceIter"]

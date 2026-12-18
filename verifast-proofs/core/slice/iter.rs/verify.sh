@@ -1,0 +1,101 @@
+set -e
+
+export VFVERSION=26.10
+
+# This proof needs VeriFast changes that are not yet in a released VeriFast (see README.md), so it is not yet called from
+# check-verifast-proofs.sh. Put the `bin` directory of the VeriFast named in README.md on the PATH.
+#
+# On a host other than aarch64, run with
+#   VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+# after `rustup target add aarch64-unknown-linux-gnu` for the toolchain of that VeriFast.
+
+cd "$(dirname "$0")"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+stop() { echo "::error::$1"; exit 1; }
+
+# original/ is the library's iter.rs and iter/macros.rs with the changes listed in README.md ("How original/ differs from the
+# library"). Undo exactly those changes, and the result must be the library's file, byte for byte. (original-iter.rs.diff and
+# original-macros.rs.diff show the changes for reading; they are not used here.)
+LIB=../../../../library/core/src/slice
+ORPHAN='#[cfg(any())] // PREP: orphan rule (core'"'"'s own impl is used)'
+awk -v o="$ORPHAN" '
+  (NR == 21 || NR == 25 || NR == 36) && $0 == o { next }
+  NR == 74 && $0 == "#[doc = \"PREP: rustc_diagnostic_item = SliceIter\"]" { print "#[rustc_diagnostic_item = \"SliceIter\"]"; next }
+  { print }' original/slice/iter.rs > "$TMP/iter.rs"
+cmp "$TMP/iter.rs" $LIB/iter.rs || stop "original/slice/iter.rs differs from the library in other ways than README.md lists."
+
+M=original/slice/iter/macros.rs
+PREP='                $name::new(& $( $mut_ )? []) // PREP: was (& $( $mut_ )? []).into_iter(), the same call inlined'
+UP='                (& $( $mut_ )? []).into_iter()'
+# Lines 65-66: a comment and the line that sends IterMut to the second arm. Line 504: the first arm now ends with `};`, as
+# another arm follows. Lines 505-945: three comments and the second arm.
+awk -v p="$PREP" -v u="$UP" '
+  NR == 66 && index($0, "(struct IterMut -> $($rest:tt)*) => { iterator! {@mut struct IterMut") != 5 { bad = 1 }
+  NR == 65 || NR == 66 || (NR >= 505 && NR <= 945) { next }
+  NR == 501 && $0 == p { print u; next }
+  NR == 504 && $0 == "    };" { print "    }"; next }
+  { print }
+  END { if (bad) exit 1 }' $M > "$TMP/macros.rs" || stop "Line 66 of $M is not the IterMut redirect."
+cmp "$TMP/macros.rs" $LIB/iter/macros.rs || stop "$M differs from the library in other ways than README.md lists."
+
+# The second arm of `iterator!` (lines 508-945, for IterMut) is the first arm (lines 67-504, the library's arm with the PREP
+# line), word for word, except its second line (`@mut struct` for `struct`) and the first arm's `;` at its end.
+awk 'NR >= 67 && NR <= 504 { if (NR == 504) sub(/};$/, "}"); print }' $M > "$TMP/arm1"
+awk 'NR >= 508 && NR <= 945 { if (NR == 509) sub(/@mut struct/, "struct"); print }' $M > "$TMP/arm2"
+cmp "$TMP/arm1" "$TMP/arm2" || stop "The IterMut arm of iterator! in original/ is not a copy of the library's arm."
+echo "ok: original/ is the library's text with only the changes README.md lists, and the IterMut arm is the library's"
+
+SPECS="-extern_spec std=proved_ch17.rsspec -extern_spec std=proved_split.rsspec -extern_spec std=iter_len.rsspec -extern_spec std=double_ended.rsspec"
+
+for DEBUG in on off; do
+  RUSTC_ARGS="--edition 2024 -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG${VFTARGET:+ --target $VFTARGET}"
+  OUT=$TMP/verifast-$DEBUG
+
+  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -track_ref_mut $SPECS verified/lib.rs > "$OUT" 2>&1 \
+    || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
+  grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors (debug assertions $DEBUG)."
+
+  # -skip_specless_fns skips a function without a contract. So each of the 70 functions has to be among the functions that
+  # VeriFast says it verifies.
+  N=0
+  while IFS= read -r FN; do
+    grep -qF "Verifying function 'slice::iter::$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
+    N=$((N + 1))
+  done < functions.txt
+  [ "$N" = 70 ] || stop "functions.txt has $N names instead of 70."
+  echo "ok: the 70 functions are verified (debug assertions $DEBUG)"
+
+  # Paths after a panic. The run above has -ignore_unwind_paths: VeriFast cannot yet check the whole crate without it (see README.md,
+  # "Paths after a panic"). The functions of unwind-functions.txt are checked without it, one at a time (-focus at the place where the
+  # run above says it verifies the function): every path on which a call or an arithmetic check panics, against the function's
+  # on_unwind_ens (none is `on_unwind_ens` false unless VeriFast proves it). The helpers of unwind-helpers.txt (unsafe functions of
+  # `Iter` and `IterMut` that are not among the 70, whose `on_unwind_ens false` the others rely on) are checked in the same way.
+  N=0; H=0
+  while IFS= read -r FN; do
+    if grep -qxF "$FN" unwind-helpers.txt; then
+      H=$((H + 1))
+    else
+      grep -qxF "$FN" functions.txt || stop "unwind-functions.txt names a function that is not in functions.txt: $FN"
+      N=$((N + 1))
+    fi
+    LOC=$(grep -F "Verifying function 'slice::iter::$FN'" "$OUT" | head -n 1 | sed -E 's/^ *[0-9.]+s: ([^(]+)\(([0-9]+),.*$/\1:\2/')
+    [ -n "$LOC" ] || stop "No place found for $FN."
+    verifast -verbose 1 -allow_dead_code -rustc_args "$RUSTC_ARGS" -skip_specless_fns -track_ref_mut $SPECS -focus "$LOC" verified/lib.rs > "$TMP/uw" 2>&1 \
+      || { grep -m 1 ': error:' "$TMP/uw"; stop "VeriFast refuses a path after a panic (debug assertions $DEBUG): $FN"; }
+    grep -qF "Verifying function 'slice::iter::$FN'" "$TMP/uw" || stop "-focus $LOC did not verify $FN (debug assertions $DEBUG)."
+    grep -q '^0 errors found' "$TMP/uw" || stop "VeriFast did not report 0 errors for the paths after a panic of $FN (debug assertions $DEBUG)."
+  done < <(cat unwind-functions.txt unwind-helpers.txt)
+  [ "$N" = 66 ] || stop "unwind-functions.txt has $N names instead of 66."
+  [ "$H" = 6 ] || stop "unwind-helpers.txt has $H names instead of 6."
+  echo "ok: the 66 functions of unwind-functions.txt, and the 6 helpers of unwind-helpers.txt, are verified on the paths after a panic too (debug assertions $DEBUG)"
+
+  refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/rc" 2>&1 \
+    || { tail -n 20 "$TMP/rc"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
+  grep '^No refinement errors found' "$TMP/rc" || stop "The refinement checker did not report success (debug assertions $DEBUG)."
+done
+
+# kani::assume is in the library's own Kani harnesses (#[cfg(kani)], not compiled here).
+if grep -rnE '(^|[^_[:alnum:]])assume\(|assume_correct' verified | grep -v 'kani::assume('; then stop "An assume statement or an assumed function."; fi
+echo "ok: no assume statement and no assumed function body (other than the library's Kani harnesses)"
+echo "ALL CHECKS PASSED"

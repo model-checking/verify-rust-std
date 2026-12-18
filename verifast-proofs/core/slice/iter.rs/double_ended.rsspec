@@ -1,0 +1,15 @@
+// For this crate only: the trait DoubleEndedIterator, which VeriFast's std specs don't declare. The contract of `next_back` is the one that they give
+// `Iterator::next`: what Rust's type system says of a safe method with this signature. It's needed so that `self.next_back()` finds the contract of
+// the impl in this crate.
+mod iter {
+
+    trait DoubleEndedIterator {
+
+        fn next_back<'a>(self: &'a mut Self) -> std::option::Option< <Self as std::iter::Iterator>::Item>;
+        //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
+        //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
+        //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
+
+    }
+
+}
