@@ -1,0 +1,17 @@
+Mutant: P-remove-edge-wrapper
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3126
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3136,7 +3136,7 @@
+     children(alloc_id, p.node.as_ptr() as *InternalNode<K, V>, h, parent_idx + 2, old_parent_len + 1, drop(parent_idx + 2, Array_elems(pn.edges)));
+ @*/
+ /*@
+-ens *parent_node |-> p &*& *(p.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& pn1.data == pn.data &*&
++ens 1 == 2 &*& *parent_node |-> p &*& *(p.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& pn1.data == pn.data &*&
+     nth(parent_idx, Array_elems(pn1.edges)) == nth(parent_idx, Array_elems(pn.edges)) &*& length(Array_elems(pn1.edges)) == 12 &*&
+     children(alloc_id, p.node.as_ptr() as *InternalNode<K, V>, h, 0, parent_idx, Array_elems(pn1.edges)) &*&
+     orphans(alloc_id, h, parent_idx + 1, old_parent_len, drop(parent_idx + 1, Array_elems(pn1.edges)));

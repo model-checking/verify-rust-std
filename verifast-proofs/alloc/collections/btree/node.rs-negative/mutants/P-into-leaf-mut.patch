@@ -1,0 +1,17 @@
+Mutant: P-into-leaf-mut
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2051
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2050,7 +2050,7 @@
+     /// Offers exclusive access to the leaf portion of a leaf or internal node.
+     /*VF*/unsafe fn into_leaf_mut(mut self) -> &'a mut LeafNode<K, V>
+     //@ req *self.node.as_ptr() |-> ?n;
+-    //@ ens *result |-> n &*& ref_mut_end_token::<LeafNode<K, V>>(result, self.node.as_ptr());
++    //@ ens 1 == 2 &*& *result |-> n &*& ref_mut_end_token::<LeafNode<K, V>>(result, self.node.as_ptr());
+     {
+         //@ let self_ref = precreate_ref(&self);
+         //@ init_ref_readonly(self_ref, 1/2);

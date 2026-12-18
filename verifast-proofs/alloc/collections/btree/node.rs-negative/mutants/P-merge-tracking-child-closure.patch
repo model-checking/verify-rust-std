@@ -1,0 +1,17 @@
+Mutant: P-merge-tracking-child-closure
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:5156
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -5158,7 +5158,7 @@
+         child: NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
+     ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>
+     //@ req true;
+-    //@ ens result == child;
++    //@ ens 1 == 2 &*& result == child;
+     {
+         child
+     }

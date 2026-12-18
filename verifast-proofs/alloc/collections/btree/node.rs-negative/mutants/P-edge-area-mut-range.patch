@@ -1,0 +1,17 @@
+Mutant: P-edge-area-mut-range
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2457
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2457,7 +2457,7 @@
+     unsafe fn edge_area_mut__VeriFast_specialized_Range(&mut self, index: std::ops::Range<usize>) -> &mut [MaybeUninit<BoxedNode<K, V>>]
+     //@ req *self |-> ?r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n &*& 0 <= index.start &*& index.start <= index.end &*& index.end <= 12;
+     /*@
+-    ens *self |-> r &*& internal_no_edges::<K, V>(_, ?a, r.node.as_ptr() as *InternalNode<K, V>, n) &*&
++    ens 1 == 2 &*& *self |-> r &*& internal_no_edges::<K, V>(_, ?a, r.node.as_ptr() as *InternalNode<K, V>, n) &*&
+         length(Array_elems(n.edges)) == 12 &*& result.len() == index.end - index.start &*&
+         (a as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..index.start] |-> take(index.start, Array_elems(n.edges)) &*&
+         (result as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..index.end - index.start] |-> take(index.end - index.start, drop(index.start, Array_elems(n.edges))) &*&

@@ -1,0 +1,17 @@
+Mutant: P-slice-remove
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:6040
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -6043,7 +6043,7 @@
+     nth(idx, vs).inner() == some(?v);
+ @*/
+ /*@
+-ens result == v &*&
++ens 1 == 2 &*& result == v &*&
+     (slice as *MaybeUninit<T>)[..slice.len() - 1] |-> append(take(idx, vs), drop(idx + 1, vs)) &*&
+     *(slice as *MaybeUninit<T> + (slice.len() - 1)) |-> ?gap;
+ @*/

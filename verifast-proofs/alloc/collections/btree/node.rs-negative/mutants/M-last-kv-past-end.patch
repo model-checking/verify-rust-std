@@ -1,0 +1,17 @@
+Mutant: M-last-kv-past-end
+Breaks: last_kv makes a handle one past the last pair.
+Focus: btree/node.rs:1871
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1879,7 +1879,7 @@
+         assert!(len > 0);
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            Handle::new_kv(self, len - 1)
++            Handle::new_kv(self, len)
+             //@ close_points_to(&self);
+         }
+     }

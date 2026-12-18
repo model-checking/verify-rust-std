@@ -1,0 +1,17 @@
+Mutant: M-push-with-handle-len-two
+Breaks: push_with_handle counts two new pairs for one.
+Focus: btree/node.rs:3566
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3582,7 +3582,7 @@
+         //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>>();
+         let idx = usize::from(*len);
+         assert!(idx < CAPACITY);
+-        *len += 1;
++        *len += 2;
+         //@ end_len_mut::<K, V>(len);
+         // ignore-tidy-undocumented-unsafe
+         unsafe {

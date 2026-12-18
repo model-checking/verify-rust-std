@@ -1,0 +1,17 @@
+Mutant: P-merge-edges-wrapper
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3167
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3180,7 +3180,7 @@
+     [?q]lifetime_token(alloc_id.lft);
+ @*/
+ /*@
+-ens *left_node.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left_node.node.as_ptr(), left_node.height, ql, new_left_len) &*&
++ens 1 == 2 &*& *left_node.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left_node.node.as_ptr(), left_node.height, ql, new_left_len) &*&
+     result.as_ptr() == right_node.node.as_ptr() as *u8 &*&
+     points_to_at_lft(alloc_id.lft, right_node.node.as_ptr() as *InternalNode<K, V>, _) &*&
+     alloc_block_in(alloc_id, right_node.node.as_ptr() as *u8, Layout::new::<InternalNode<K, V>>()) &*&

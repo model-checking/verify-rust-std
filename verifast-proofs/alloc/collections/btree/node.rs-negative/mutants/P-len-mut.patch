@@ -1,0 +1,17 @@
+Mutant: P-len-mut
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2708
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2707,7 +2707,7 @@
+     /// Borrows exclusive access to the length of the node.
+     pub(super) /*VF*/unsafe fn len_mut(&mut self) -> &mut u16
+     //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n;
+-    //@ ens *self |-> r &*& leaf_no_len::<K, V>(_, ?l, r.node.as_ptr(), n) &*& ref_mut_end_token::<u16>(result, l) &*& *result |-> n.len;
++    //@ ens 1 == 2 &*& *self |-> r &*& leaf_no_len::<K, V>(_, ?l, r.node.as_ptr(), n) &*& ref_mut_end_token::<u16>(result, l) &*& *result |-> n.len;
+     {
+         let leaf = self.as_leaf_mut(); // VF: split, to open the node
+         //@ let lf = leaf as *LeafNode<K, V>;
