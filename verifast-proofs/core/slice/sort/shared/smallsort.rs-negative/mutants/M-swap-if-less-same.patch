@@ -1,0 +1,18 @@
+Mutant: M-swap-if-less-same
+Breaks: swap_if_less compares and swaps an element with itself.
+Focus: slice/sort/shared/smallsort.rs:1260
+Run: first
+Refused-by: verifast
+Expect: No matching heap chunks: points_to<T>(ptr_add_(v_base, a_pos,
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1294,7 +1294,7 @@
+     // pointers into `v_base`, and are properly aligned, and part of the same allocation.
+     unsafe {
+         let v_a = v_base.add(a_pos);
+-        let v_b = v_base.add(b_pos);
++        let v_b = v_base.add(a_pos);
+ 
+         // PANIC SAFETY: if is_less panics, no scratch memory was created and the slice should still be
+         // in a well defined state, without duplicates.

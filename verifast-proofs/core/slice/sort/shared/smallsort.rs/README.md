@@ -1,0 +1,131 @@
+# Challenge 8: `SmallSort` (VeriFast) — PARTIAL: memory safety only
+
+`original/` holds the library's `slice/sort/shared/smallsort.rs`, unchanged; `verify.sh` checks that. `verified/` is the same code with contracts
+and proofs. `with-directives/` is a step between the two for the refinement checker: `original/` plus two annotations for VeriFast,
+`let /*@~mut@*/ v_b_swap_tmp` and `let /*@~mut@*/ tmp`. The refinement checker shows that `verified/` refines `original/`, in two steps.
+The runtime code differs in one way: `verified/` names the results of some calls in a `let` of their own. These are the comparator's answers, one
+pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`.
+
+**This is a partial solution.** The challenge asks for two things: memory safety of seven functions, and contracts saying that the three
+`small_sort` functions sort. **Only the first is done. No contract says that the result is sorted.**
+
+## What is proved
+For any `T` and slices of any length (2577 statements, 0 errors), free of undefined behavior when the contract is met:
+- `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
+  `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
+- `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
+
+`verify.sh` checks that VeriFast names each of them as verified. The functions they call are verified too, each against its own contract:
+`insert_tail`, `sort8_stable`, `sort9_optimal`, `sort13_optimal`, `bidirectional_merge`, `merge_up`, `merge_down`, `small_sort_fallback`,
+`small_sort_general`, `small_sort_general_with_scratch`, `small_sort_network`, and the guard's `drop`.
+
+**The same elements.** For types without a cell inside (`Freeze`), most of these contracts also promise that the same elements are there
+afterwards, in some order. Not the unstable `small_sort` for `Freeze` types, which calls another version through a trait; and the two default
+`small_sort` versions promise it only for `Freeze` types, which Rust never uses them for.
+
+## What is not proved
+- **Order.** No contract says that the result is sorted. This part of the challenge isn't met for any function.
+- **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
+  promised then: not safety, and not that the same elements are still there. That includes four of the six versions of `small_sort`: all but the
+  default ones for types that aren't `Freeze`.
+- **Builds with overflow checks, for the same functions.** `len + 16` in `small_sort_general_with_scratch` can overflow for types of size zero, and
+  `size_of::<T>() * 48` in two versions of `small_sort_threshold` for types of more than about 3.8 * 10^17 bytes. With overflow checks, those panic.
+- **Some uses of a `&mut` after its memory was touched through another pointer.** VeriFast doesn't notice all of them. We read the functions for
+  this by hand.
+
+## Panics
+`verify.sh` runs VeriFast twice. The first run covers every function, without the paths after a panic. The second covers those paths and overflow
+too, for these functions:
+
+| Function | Can it panic? | After the panic |
+|---|---|---|
+| `has_efficient_in_place_swap`, `CopyOnDrop::drop`, `StableSmallSortTypeImpl::small_sort_threshold`, `StableSmallSortTypeImpl::small_sort_threshold#1`, `UnstableSmallSortTypeImpl::small_sort_threshold` | never | |
+| `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `StableSmallSortTypeImpl::small_sort`, `UnstableSmallSortTypeImpl::small_sort` | only if `is_less` does | every element is in the slice, once. They are the same elements for `Freeze` types, in some order. If `insert_tail` had made a gap, its guard has filled it |
+| `merge_up`, `merge_down` | only if `is_less` does | nothing has been written to `dst` |
+| `sort4_stable` | only if `is_less` does (1) | the four elements are in their own places, each once. Nothing has been written to `dst` |
+| `swap_if_less` | only if `is_less` does (1) | both elements are in their own places, each once (2) |
+| `panic_on_ord_violation` | always | it touches nothing |
+
+A name with `#1` is the specialized version of a trait function, and the same name without it the default version. "In their own places" means
+unchanged for `Freeze` types. The comparator can change other elements through a cell inside them.
+
+(1) VeriFast's contract of `select_unpredictable` doesn't rule out a panic. The same holds after one. (2) Nor does its contract of `ptr::copy`, and
+after that one the proof promises nothing about the two places. `ptr::copy` only copies memory, so this can't happen, but it isn't proved.
+
+Not proved, for these functions. That includes the use of the guard in `small_sort_general_with_scratch`.
+
+| Function | Can it panic? (from reading the code) |
+|---|---|
+| `sort9_optimal`, `sort13_optimal`, `small_sort_network` | if `is_less` does |
+| `bidirectional_merge`, `sort8_stable` | if `is_less` does, or through `panic_on_ord_violation`, if the answers of `is_less` contradict each other so that some element would be taken twice and another never |
+| `small_sort_general_with_scratch`, `small_sort_general` | for the same two reasons, or if `len + 16` overflows in a build with overflow checks |
+| the other four `small_sort` | if the function they call does |
+| the other three versions of `small_sort_threshold` | only in a build with overflow checks, for types of more than about 3.8 * 10^17 bytes |
+
+model-checking/verify-rust-std#762 was the first to write down what should hold after a panic, for some of these functions, among them
+`insertion_sort_shift_left`, `small_sort_fallback` and `small_sort`. Ours was done separately.
+
+## Contracts that are narrower than the code
+Every call in the standard library meets these contracts. Other callers might not.
+
+| Function | Narrower than | The contract asks for |
+|---|---|---|
+| `bidirectional_merge` | **the signature,** which takes a plain `&[T]` | elements that are known not to change during a loan. For a general `T: Freeze` we can only get that from full ownership, not from a shared slice alone. All three callers own the elements |
+| `merge_up`, `merge_down` | the comment: valid to read, no aliasing | elements that can't change, so in practice a `T` without a cell inside |
+| `sort4_stable` | the comment: "valid for 4 reads" | full permission for the four elements |
+| `swap_if_less` | the comment, which doesn't exclude equal positions | `a_pos != b_pos` |
+
+## Assumptions
+1. **Contracts of library functions** in VeriFast's `bin/rust/std/lib.rsspec`, and the rules this VeriFast has for `Freeze` types
+   (`share_Freeze_begin`, `share_Freeze_end`, `init_ref_frozen`), which VeriFast takes as true. `swap_if_less` and `insert_tail`, and so their
+   callers, rest on these.
+2. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
+3. **Two rules of VeriFast's library that are marked as unchecked**, both already in release 26.10 and unchanged by the patch.
+   - `frac_borrow_sep` in `bin/rust/rust_belt/lifetime_logic.rsspec`. The proof calls it by name, once, in the lemma `frozen_seg_ref`, to
+     join the borrow for the first element of a frozen slice with the one for the rest. The comment above it reads: "Not in RustBelt; TODO: check soundness!". We rely on the
+     rule being true as VeriFast states it. The mark says that nobody has checked it, and we have not either. That is not a claim that it is wrong.
+   - `reborrow_slice_ref` in `bin/rust/aliasing.rsspec`. It does not appear in the proof by name: VeriFast inserts a call wherever the code takes a new
+     shared reference to a slice from an existing shared reference. `small_sort_general_with_scratch`, `sort8_stable` and `bidirectional_merge` use it.
+     It says that the new reference equals the old one, and that this does not panic. It asks for nothing (`req true; // TODO`), so VeriFast
+     does not check here that the memory is still there. It gives no permission to read it. So we rely on the old reference being valid, which nothing here checks.
+     The mark says that nobody has checked the rule, and we have not either. That is not a claim that it is wrong.
+
+There is no `assume` and no assumed function body in `verified/`; the one `assume` is the library's own call of `intrinsics::assume`.
+
+We also planted 153 faults, each a single change to `verified/` before the panic paths were added, and checked that VeriFast refuses each one in the
+expected function, at the expected line and for the expected reason. For the second run we planted 27 more, 12 of them
+about the guard and the elements after a panic. Each is refused in the expected function and for the expected reason. They are not included here.
+
+## Run
+**This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To build it and check everything, on
+Linux (x86_64) or macOS (arm64), in this folder:
+
+```
+bash build-verifast.sh ~/vf-ch8 && PATH=~/vf-ch8/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+```
+
+`.github/workflows/verifast-challenge-8.yml` runs the same two scripts. The options for VeriFast: `-skip_specless_fns` in both runs,
+`-ignore_unwind_paths` and `-wrapping_arithmetic` in the first, `-allow_dead_code` and `-focus` (one function at a time) in the second.
+
+## The changed VeriFast
+Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
+reviewed by VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073. **Whoever accepts this proof also relies on the patch.**
+
+| Part of VeriFast | Lines added | What changes |
+|---|---|---|
+| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 3400 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `src/refinement_checker` | 2234 | Compares more than 26.10 does |
+| the rest of `src` | 2853 | Support for the above in the verifier, and soundness repairs |
+
+- **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
+  the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `4ea566a271f6926781cd53d9b4736e006c52b483` of
+  https://github.com/tonygair/verifast (branch `ch8-oldx-2026-12-18`), which has the history and the tests. That commit is `289a36c9` (branch
+  `fix/drop-contract-unwind`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the
+  loop body may not assign them. The last three changes of `289a36c9` are for the second run: loops that have something to drop after a panic,
+  the contract of a guard's own `drop` after a panic, and drops that can panic.
+
+The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
+can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
