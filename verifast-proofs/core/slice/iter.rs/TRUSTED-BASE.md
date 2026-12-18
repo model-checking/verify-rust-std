@@ -47,7 +47,8 @@ In short:
   **What can go wrong:** VeriFast doesn't check that `exact_len` and `len_limits` in `verified/` are what `size_hint` of `S` does. If one of them were
   wrong, the proof could show something false. Earlier, `exact_len` did not say `0 < chunk_size`; with that text, `on_unwind_ens false` on `len` would
   have let a proof claim that a call with a chunk size of 0 never panics, which is false. *Used by:* `nth_back` of `ChunksMut`, `ChunksExactMut`,
-  `RChunksMut` and `RChunksExactMut`.
+  `RChunksMut` and `RChunksExactMut`. The premise in `own` of `ChunksMut` and `RChunksMut` is also used, without `len`, by `next_back` of
+  both and by `RChunksMut::last`, which divide by `chunk_size`.
 - **`double_ended.rsspec`: `DoubleEndedIterator::next_back`**, the trait method. It has the contract that VeriFast gives `Iterator::next`: ownership
   in, ownership out. *Why:* it is what Rust's types say of a safe method with this signature. It can't be proved, and a `next_back` in this crate
   without a contract of its own isn't checked against it. *Used by:* `ArrayWindows::nth_back`.
@@ -163,7 +164,8 @@ the callers listed in the rows above; with them, `ChunksMut::next`, `nth`; `Chun
 
 `len` of `&mut S` (`iter_len.rsspec`, section 1) now says `on_unwind_ens false` too, which is true because `exact_len` says `0 < chunk_size`
 (section 1 gives the code). With it, `nth_back` of `ChunksMut`, `ChunksExactMut`, `RChunksMut` and `RChunksExactMut` are proved never to panic;
-the negative tests plant a `panic!()` in each of these 4 as well.
+the negative tests plant a `panic!()` in each of these 4 as well. `next_back` of `ChunksMut` and `RChunksMut`, and `RChunksMut::last`, divide
+by `chunk_size`, which `own` says is not 0 (section 1): they are proved never to panic, and the negative tests plant a `panic!()` in each of these 3.
 
 **Lemmas and reference rules**
 

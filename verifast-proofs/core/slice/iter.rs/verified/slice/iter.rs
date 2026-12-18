@@ -3417,10 +3417,10 @@ impl<'a, T> Iterator for ChunksMut<'a, T> {
 impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
     #[inline]
     fn next_back(&mut self) -> Option<&'a mut [T]>
-    // Asks only for the last chunk (see mut_end). The safety_proof shows that whoever owns the whole iterator can call it too. With chunk_size 0 it panics.
+    // Asks only for the last chunk (see mut_end), and 0 < chunk_size. The safety_proof shows that whoever owns the whole iterator can call it too.
     /*@
-    req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*&
-        if c.v.len() == 0 || c.chunk_size <= 0 { true } else { mut_end::<'a, T>(t, c.v as *T, c.v.len(), last_len(c.v.len(), c.chunk_size)) };
+    req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& 0 < c.chunk_size &*&
+        if c.v.len() == 0 { true } else { mut_end::<'a, T>(t, c.v as *T, c.v.len(), last_len(c.v.len(), c.chunk_size)) };
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <std::option::Option<&'a mut [T]>>.own(t, result) &*&
@@ -3432,14 +3432,14 @@ impl<'a, T> DoubleEndedIterator for ChunksMut<'a, T> {
                 r.len() == last_len(c.v.len(), c.chunk_size) &*& (r as *T as pointer).address == ((c.v as *T + c1.v.len()) as pointer).address
         };
     @*/
-    // Panics only on `n % s` with chunk_size 0, and then leaves the iterator as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& c.v.len() != 0 &*& c.chunk_size == 0;
+    // Never panics: `n % s` divides by chunk_size, which is not 0.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert *self |-> ?c;
         open ChunksMut_own::<'a, T>(_t, c);
         mut_rest_len::<'a, T>(c.v as *T);
-        if c.v.len() != 0 && 0 < c.chunk_size {
+        if c.v.len() != 0 {
             last_chunk_fits(c.v.len(), c.chunk_size);
             mut_rest_to_end::<'a, T>(c.v as *T, last_len(c.v.len(), c.chunk_size));
         }
@@ -4776,13 +4776,11 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
     fn last(self) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <RChunksMut<'a, T>>.own(t, self);
     //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <std::option::Option<&'a mut [T]>>.own(t, result) &*& (self.v.len() == 0 || self.chunk_size != 0);
-    // Panics only on `n % s` with chunk_size 0, and then hands back the iterator's elements as they were.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& <RChunksMut<'a, T>>.own(t, self) &*& self.v.len() != 0 &*& self.chunk_size == 0;
+    // Never panics: `n % s` divides by chunk_size, which `own` says is not 0.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         let r = call();
-        // Only after a panic: then nothing is left to use the elements.
-        if self.v.len() != 0 && self.chunk_size == 0 { leak <RChunksMut<'a, T>>.own(_t, self); }
     }
     @*/
     {
@@ -4796,8 +4794,8 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
             //@ produce_limits(n);
             let s = self.chunk_size;
             //@ produce_limits(s);
+            //@ open RChunksMut_own::<'a, T>(t, self); // for 0 < chunk_size
             let rem = n % s;
-            //@ open RChunksMut_own::<'a, T>(t, self);
             //@ last_chunk_fits(n, s);
             let end = if rem == 0 { self.chunk_size } else { rem };
             //@ let p = self.v as *T;
@@ -4860,10 +4858,10 @@ impl<'a, T> Iterator for RChunksMut<'a, T> {
 impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
     #[inline]
     fn next_back(&mut self) -> Option<&'a mut [T]>
-    // As for ChunksMut: asks only for the last chunk, which is at the beginning here.
+    // As for ChunksMut: asks only for the last chunk, which is at the beginning here, and 0 < chunk_size.
     /*@
-    req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*&
-        if c.v.len() == 0 || c.chunk_size <= 0 { true } else { mut_begin::<'a, T>(t, c.v as *T, c.v.len(), last_len(c.v.len(), c.chunk_size)) };
+    req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& 0 < c.chunk_size &*&
+        if c.v.len() == 0 { true } else { mut_begin::<'a, T>(t, c.v as *T, c.v.len(), last_len(c.v.len(), c.chunk_size)) };
     @*/
     /*@
     ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <std::option::Option<&'a mut [T]>>.own(t, result) &*&
@@ -4875,14 +4873,14 @@ impl<'a, T> DoubleEndedIterator for RChunksMut<'a, T> {
                 r.len() == last_len(c.v.len(), c.chunk_size) &*& (r as *T as pointer).address == (c.v as *T as pointer).address
         };
     @*/
-    // Panics only on `n % s` with chunk_size 0, and then leaves the iterator as it was.
-    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> c &*& c.v.len() != 0 &*& c.chunk_size == 0;
+    // Never panics: `n % s` divides by chunk_size, which is not 0.
+    //@ on_unwind_ens false;
     /*@
     safety_proof {
         assert *self |-> ?c;
         open RChunksMut_own::<'a, T>(_t, c);
         mut_rest_len::<'a, T>(c.v as *T);
-        if c.v.len() != 0 && 0 < c.chunk_size {
+        if c.v.len() != 0 {
             last_chunk_fits(c.v.len(), c.chunk_size);
             mut_rest_to_begin::<'a, T>(c.v as *T, last_len(c.v.len(), c.chunk_size));
         }

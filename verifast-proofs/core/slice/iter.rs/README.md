@@ -9,7 +9,7 @@ The others are listed under "What is not proved".
 
 ## What is proved
 For slices of any length and any element type `T` (no monomorphization), with debug assertions and overflow checks on, and with both off
-(3331 statements, 0 errors). 66 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
+(3330 statements, 0 errors). 66 of the 70 are also checked on the paths after a panic (see "Paths after a panic"):
 
 | Part | Functions |
 |---|---|
@@ -65,14 +65,16 @@ had to assume that each call may panic.
 
 | After a panic | Functions |
 |---|---|
-| Never panics (`on_unwind_ens false`) (51) | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`; `RChunks::next`; `ChunksMut::next`, `nth`, `nth_back`; `ChunksExactMut::next_back`, `nth_back`; `RChunksMut::next`, `nth`, `nth_back`; `RChunksExactMut::next`, `nth`, `next_back`, `nth_back`; `ArrayWindows::next`, `next_back`; of both `Iter` and `IterMut`: `new`, `len`, `is_empty`, `next`, `size_hint`, `count`, `nth`, `advance_by`, `last`, `next_back`, `nth_back`, `advance_back_by`; `Iter::make_slice`; `IterMut::into_slice`, `as_mut_slice` |
-| Panics only if `chunk_size` is 0 (9); then `next_back` leaves the iterator as it was, and `new` and `last` give back what they were given | `new` of `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `next_back` of `Chunks`, `ChunksMut`, `RChunks`, `RChunksMut`; `RChunksMut::last` |
+| Never panics (`on_unwind_ens false`) (54) | `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksMut`, `ChunksExact`, `ChunksExactMut`, `RChunks`, `RChunksMut`, `RChunksExact`, `RChunksExactMut`; `RChunks::next`; `ChunksMut::next`, `nth`, `next_back`, `nth_back`; `ChunksExactMut::next_back`, `nth_back`; `RChunksMut::next`, `nth`, `last`, `next_back`, `nth_back`; `RChunksExactMut::next`, `nth`, `next_back`, `nth_back`; `ArrayWindows::next`, `next_back`; of both `Iter` and `IterMut`: `new`, `len`, `is_empty`, `next`, `size_hint`, `count`, `nth`, `advance_by`, `last`, `next_back`, `nth_back`, `advance_back_by`; `Iter::make_slice`; `IterMut::into_slice`, `as_mut_slice` |
+| Panics only if `chunk_size` is 0 (6); then `next_back` leaves the iterator as it was, and `new` gives back what it was given | `new` of `ChunksExact`, `ChunksExactMut`, `RChunksExact`, `RChunksExactMut`; `next_back` of `Chunks` and `RChunks` |
 | Calls a closure, which may panic (6); then the tokens are back, and `position` and `rposition` leave a valid iterator with no more elements than at the start, `for_each` hands back the iterator (its `safety_proof` drops it) | `for_each`, `position` and `rposition` of `Iter` and `IterMut` |
 
 The four `nth_back` of the mutable chunk types call `len` (`iter_len.rsspec`), whose contract says that it never panics. That is true because
 what the proof knows of such an iterator (`exact_len`, and `own` of all four types) says that `chunk_size` is not 0, which `chunks_mut` and
 the three other constructors assert; `size_hint` divides by it (`TRUSTED-BASE.md`, section 1, gives the code). `split_at_unchecked`,
 `first_chunk`, `min` and the other library functions that these functions call have contracts that say they never panic.
+`next_back` of `ChunksMut` and `RChunksMut`, and `RChunksMut::last`, divide by `chunk_size` (`n % s`); `last` opens `own` first, which says
+that `chunk_size` is not 0, and the two `next_back` ask for `0 < chunk_size` in their precondition, which their `safety_proof` gets from `own`.
 
 Not checked after a panic (4):
 - **`fold` of `Iter` and `IterMut`.** `fold` gives each element to the closure as a reference made in the call's argument: the fraction of the
@@ -154,12 +156,12 @@ like `verify.sh` above, makes wrong variants of `verified/` by one small edit ea
   function, with `Cannot prove 1 = 2`. Each adds `1 == 2` to the postcondition of its function; a proof that still passed would prove nothing
   about that function;
 - each of 142 variants in `unwind-mutants.txt` is refused, with the message and in the function listed there, by VeriFast without
-  `-ignore_unwind_paths`, run as `verify.sh` runs it for the paths after a panic. 55 are faults planted on those paths: a false "never panics",
-  a wrong cause of a panic, a leaked permission (two) and a doubled one, state left broken before an operation that may panic, a missing
-  `leak` after a panic in a safe caller, a false state after a panic (two), and a `panic!()` put at the start of the body of each of 46
+  `-ignore_unwind_paths`, run as `verify.sh` runs it for the paths after a panic. 58 are faults planted on those paths: a false "never panics",
+  a wrong cause of a panic, a leaked permission (two) and a doubled one (refused by the check against the type of the safe function), state left broken before an operation that may panic, a missing
+  `leak` after a panic in a safe caller, a false state after a panic (two), and a `panic!()` put at the start of the body of each of 49
   functions and helpers whose `on_unwind_ens` is `false`: the 29 of `Iter` and `IterMut` that had it before, the 13 that have it because of
-  the five contracts of "Paths after a panic", and the 4 `nth_back` that call `len`. 87 add `1 == 2` to the postcondition (72) or to the
-  `on_unwind_ens` (15, where it
+  the five contracts of "Paths after a panic", the 4 `nth_back` that call `len`, and `next_back` of `ChunksMut` and `RChunksMut` and `RChunksMut::last`. 84 add `1 == 2` to the
+  postcondition (72) or to the `on_unwind_ens` (12, where it
   isn't `false`) of a function of `unwind-functions.txt` or `unwind-helpers.txt`.
 
 Every case runs with debug assertions on and off. With `JOBS=4` the 482 cases take a few minutes. The script is not called from
