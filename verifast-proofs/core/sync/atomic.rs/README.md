@@ -140,7 +140,7 @@ way. It has not been reviewed by VeriFast's maintainers; we offered the changes 
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 3354 | Const generic arguments, associated types, contracts on trait methods, loops, references into enum variants |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does, among it functions with const generic parameters |
-| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+| the rest of `src` | 2853 | Support for the above in the verifier, and soundness repairs |
 
 - **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the
   version that has had the most testing over the shortest one.
@@ -148,10 +148,12 @@ way. It has not been reviewed by VeriFast's maintainers; we offered the changes 
   the patch, and stops unless the result has the expected Git tree hash. The other downloads (the Rust toolchain,
   VeriFast's package of OCaml and Z3, and one code generator) are pinned by SHA-256 or by Git commit.
 - **Where it comes from.** The patched `src` and `bin` are those of commit
-  `204888d5463c80879101abc26e5f24655cd991f9` of https://github.com/tonygair/verifast (branch
-  `integration/repairs-2026-12-11`), which has the history and the tests. Nothing is downloaded from there. The proof
-  was written on the earlier commit `9054500d` there, and passes unchanged on this one; the
-  panic clauses were written on this one.
+  `8a38b346306bdf6c69e8988100508fa8cad2d592` of https://github.com/tonygair/verifast (branch
+  `ch7-oldx-2026-12-18`), which has the history and the tests. Nothing is downloaded from there. That commit is
+  `204888d5` (branch `integration/repairs-2026-12-11`) plus a soundness repair of requires/ensures loops: a loop's
+  `old_x` values no longer reach past the loop, and the loop body may not assign them. The proof was written on the
+  earlier commit `9054500d`, and passes unchanged on `204888d5` and on this one; the panic clauses were written on
+  `204888d5`.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the
