@@ -6059,3 +6059,47 @@ pub mod verify {
         );
     }
 }
+
+/*@
+
+// For `matches` of `&[char]` (in verified-unwind/): the share of the chars, made at the lifetime of the reference, also
+// holds at a shorter lifetime k1. `share_mono` does this for one char; these do it for an array of them, and for a slice
+// behind a shared reference.
+
+lem char_array_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, p: *char, n: usize)
+    req [_]array_share::<char>(k, t, p, n) &*& type_interp::<char>() &*& lifetime_inclusion(k1, k) == true;
+    ens [_]array_share::<char>(k1, t, p, n) &*& type_interp::<char>();
+{
+    open array_share::<char>(k, t, p, n);
+    if n == 0 {
+        close [1/2]array_share::<char>(k1, t, p, n);
+        leak [1/2]array_share::<char>(k1, t, p, n);
+    } else {
+        share_mono::<char>(k, k1, t, p);
+        char_array_share_mono(k, k1, t, p + 1, n - 1);
+        close [1/2]array_share::<char>(k1, t, p, n);
+        leak [1/2]array_share::<char>(k1, t, p, n);
+    }
+}
+
+lem char_slice_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *[char])
+    req type_interp::<char>() &*& lifetime_inclusion(k1, k) == true &*& [_](<[char]>.share(k, t, l));
+    ens type_interp::<char>() &*& [_](<[char]>.share(k1, t, l));
+{
+    open slice_share::<char>()(k, t, l);
+    char_array_share_mono(k, k1, t, strip_pointer_metadata(l as pointer) as *char, l.len());
+    assert [?f]array_share::<char>(k1, t, _, _);
+    close [f]slice_share::<char>()(k1, t, l);
+    leak [f]slice_share::<char>()(k1, t, l);
+}
+
+lem slice_ref_own_share_mono<'b>(k1: lifetime_t, t: thread_id_t, l: &'b [char])
+    req <&'b [char]>.own(t, l) &*& type_interp::<char>() &*& lifetime_inclusion(k1, 'b) == true;
+    ens <&'b [char]>.own(t, l) &*& type_interp::<char>() &*& [_](<[char]>.share(k1, t, l));
+{
+    open Shared_ref_own::<'b, [char]>()(t, l);
+    char_slice_share_mono('b, k1, t, l);
+    close Shared_ref_own::<'b, [char]>()(t, l);
+}
+
+@*/

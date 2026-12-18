@@ -1830,8 +1830,55 @@ impl<const N: usize> MultiCharEq for &[char; N] {
 
 impl MultiCharEq for &[char] {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
+    fn matches(&mut self, c: char) -> bool
+    // Proved here, not in verified/, as for [char; N]. `*self` is a shared reference with the impl's lifetime '_0. The
+    // function's own token (func_lft, inside '_0) is traded for part of '_0's token; `contains` is called at the
+    // intersection kk of '_0 and a fresh lifetime k, at which `&c` is borrowed and the slice is shared (moved from '_0 to
+    // kk by slice_ref_own_share_mono). On both paths after the call, k ends, `c` is taken back, and the token is given
+    // back.
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <&'_0 [char]>.own(t, v0) &*& char_own(t, c);
+    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
+    {
+        //@ let qb = lifetime_token_trade(func_lft, 1/2, '_0);
+        //@ let k = begin_lifetime();
+        //@ let kk = lifetime_intersection(k, '_0);
+        //@ lifetime_inclusion_intersection(k, '_0);
+        //@ lifetime_intersection_symm(k, '_0);
+        //@ lifetime_inclusion_intersection('_0, k);
+        //@ produce_type_interp::<char>();
+        //@ slice_ref_own_share_mono::<'_0>(kk, t, v0);
+        //@ close [1/2]char_full_borrow_content(t, &c)();
+        //@ close scaledp(1/2, char_full_borrow_content(t, &c))();
+        //@ borrow(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+        //@ full_borrow_into_frac(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+        //@ frac_borrow_implies_scaled(k, 1/2, char_full_borrow_content(t, &c));
+        //@ close char_share(k, t, &c);
+        //@ leak char_share(k, t, &c);
+        //@ share_mono::<char>(k, kk, t, &c);
+        //@ lifetime_token_inv('_0);
+        //@ close_lifetime_intersection_token(qb/2, k, '_0);
         self.contains(&c)
+        /*@ on_unwind {
+            open_lifetime_intersection_token(qb/2, k, '_0);
+            end_lifetime(k);
+            borrow_end(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+            open scaledp(1/2, char_full_borrow_content(t, &c))();
+            open char_full_borrow_content(t, &c)();
+            lifetime_token_trade_back(qb, '_0);
+            leak type_interp::<char>() &*& [_]char_own(t, _) &*& [_]char_own(t, _);
+        } @*/
+        /*@
+        {
+            open_lifetime_intersection_token(qb/2, k, '_0);
+            end_lifetime(k);
+            borrow_end(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+            open scaledp(1/2, char_full_borrow_content(t, &c))();
+            open char_full_borrow_content(t, &c)();
+            lifetime_token_trade_back(qb, '_0);
+            leak type_interp::<char>() &*& [_]char_own(t, _) &*& [_]char_own(t, _);
+        }
+        @*/
     }
 }
 
@@ -6376,3 +6423,47 @@ pub mod verify {
         );
     }
 }
+
+/*@
+
+// For `matches` of `&[char]` (in verified-unwind/): the share of the chars, made at the lifetime of the reference, also
+// holds at a shorter lifetime k1. `share_mono` does this for one char; these do it for an array of them, and for a slice
+// behind a shared reference.
+
+lem char_array_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, p: *char, n: usize)
+    req [_]array_share::<char>(k, t, p, n) &*& type_interp::<char>() &*& lifetime_inclusion(k1, k) == true;
+    ens [_]array_share::<char>(k1, t, p, n) &*& type_interp::<char>();
+{
+    open array_share::<char>(k, t, p, n);
+    if n == 0 {
+        close [1/2]array_share::<char>(k1, t, p, n);
+        leak [1/2]array_share::<char>(k1, t, p, n);
+    } else {
+        share_mono::<char>(k, k1, t, p);
+        char_array_share_mono(k, k1, t, p + 1, n - 1);
+        close [1/2]array_share::<char>(k1, t, p, n);
+        leak [1/2]array_share::<char>(k1, t, p, n);
+    }
+}
+
+lem char_slice_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *[char])
+    req type_interp::<char>() &*& lifetime_inclusion(k1, k) == true &*& [_](<[char]>.share(k, t, l));
+    ens type_interp::<char>() &*& [_](<[char]>.share(k1, t, l));
+{
+    open slice_share::<char>()(k, t, l);
+    char_array_share_mono(k, k1, t, strip_pointer_metadata(l as pointer) as *char, l.len());
+    assert [?f]array_share::<char>(k1, t, _, _);
+    close [f]slice_share::<char>()(k1, t, l);
+    leak [f]slice_share::<char>()(k1, t, l);
+}
+
+lem slice_ref_own_share_mono<'b>(k1: lifetime_t, t: thread_id_t, l: &'b [char])
+    req <&'b [char]>.own(t, l) &*& type_interp::<char>() &*& lifetime_inclusion(k1, 'b) == true;
+    ens <&'b [char]>.own(t, l) &*& type_interp::<char>() &*& [_](<[char]>.share(k1, t, l));
+{
+    open Shared_ref_own::<'b, [char]>()(t, l);
+    char_slice_share_mono('b, k1, t, l);
+    close Shared_ref_own::<'b, [char]>()(t, l);
+}
+
+@*/

@@ -20,25 +20,25 @@ every mutant would fail, but for the wrong reason.
 
 ## The mutants
 
-**`P-*` (21): a false postcondition.** The postcondition of the declaration also says `1 == 2`. A proof that still passed would
+**`P-*` (22): a false postcondition.** The postcondition of the declaration also says `1 == 2`. A proof that still passed would
 prove nothing. One for each declaration of the char searchers with a contract and a body in `verified/`: the default methods of
 `Searcher` and `ReverseSearcher`, `CharSearcher` (`utf8_size`, `next`, `next_match`, `next_back`, `next_match_back`),
 `into_searcher` of `char` and of `MultiCharEqPattern`, `MultiCharEq::matches` of a closure, `MultiCharEqSearcher` (`next`,
-`next_back`) and the six methods of `searcher_methods!`; and `MultiCharEq::matches` of `[char; N]`, whose proof is in
-`verified-unwind/` (`P-arr-matches`).
+`next_back`) and the six methods of `searcher_methods!`; and `MultiCharEq::matches` of `[char; N]` and of `&[char]`, whose proofs
+are in `verified-unwind/` (`P-arr-matches`, `P-slice-matches`).
 
-**`U-*` (16): a false postcondition after a panic.** The same, in `on_unwind_ens`, for each declaration that may panic: in
+**`U-*` (17): a false postcondition after a panic.** The same, in `on_unwind_ens`, for each declaration that may panic: in
 `verified/` (the four default methods, the closure's `matches`, `next` and `next_back` of `MultiCharEqSearcher`, and `next` and
 `next_back` of `searcher_methods!`), and in `verified-unwind/` for the six declarations that are checked there too and may panic,
-and for `matches` of `[char; N]`. A proof that still passed would not reach the paths after a panic. Declarations that say
-`on_unwind_ens false` have no such mutant.
+and for `matches` of `[char; N]` and of `&[char]`. A proof that still passed would not reach the paths after a panic. Declarations
+that say `on_unwind_ens false` have no such mutant.
 
 **`L-*` (3): a false lemma about UTF-8.** The lemmas that replace what the specs of `encode_utf8` and `next_back` used to assume:
 - `L-char-utf8-facts-lead`: the lead byte of an encoding gives one byte more than its length. Refused by VeriFast.
 - `L-utf8-four-bytes-bound`: the lead digit of a four-byte code is at most 3 (it can be 4). Refused by VeriFast.
 - `L-char-back-valid-lead`: where `next_back` cuts, the lead byte gives one byte more than the char's length. Refused by VeriFast.
 
-**`M-*` (19): a mutated body or contract.**
+**`M-*` (22): a mutated body or contract.**
 - `M-char-next-back-no-lemma`: CharSearcher::next_back without the lemma that its new back finger is a char boundary (the spec of `Chars::next_back` no longer says so). Refused by VeriFast.
 - `M-multi-next-no-unwind-close`, `M-multi-next-back-no-unwind-close`: `next`, `next_back` of `MultiCharEqSearcher` without the ghost step that shows `C` again where `matches` panics. Refused by VeriFast.
 - `M-wrapper-next-no-unwind-close`: `next` of `searcher_methods!` without the ghost step that shows `C` again where the inner `next` panics. Refused by VeriFast.
@@ -57,6 +57,9 @@ and for `matches` of `[char; N]`. A proof that still passed would not reach the 
 - `M-arr-matches-cannot-panic`: the `matches` of `[char; N]` says that it never panics (`on_unwind_ens false`), but `contains` may (it calls `T::eq`). Refused by VeriFast, on the path after `contains` panics.
 - `M-arr-matches-no-slice-share`: the `matches` of `[char; N]` calls `contains` without the ghost step that makes the share of the slice from that of the array. Refused by VeriFast.
 - `M-arr-matches-negated`: the `matches` of `[char; N]` returns the opposite of `contains` (in `verified/`; the proved copy in `verified-unwind/` has the same code, which `verify.sh` checks as text). Refused by the refinement checker.
+- `M-slice-matches-cannot-panic`: the `matches` of `&[char]` says that it never panics (`on_unwind_ens false`), but `contains` may. Refused by VeriFast, on the path after `contains` panics.
+- `M-slice-matches-no-share-mono`: the `matches` of `&[char]` calls `contains` without the ghost step that moves the slice's share to the shorter lifetime at which `c` is shared; `contains` then takes the slice at the reference's own lifetime, where `c` has no share. Refused by VeriFast.
+- `M-slice-matches-negated`: the `matches` of `&[char]` returns the opposite of `contains` (in `verified/`, as for `[char; N]`). Refused by the refinement checker.
 
 Each patch was made by changing one line and running `diff -u`; its header says what it breaks. It must apply exactly where its
 hunk says: `verify.sh` refuses a patch that applies only with an offset, because where several methods have the same lines around

@@ -1,0 +1,19 @@
+Mutant: M-slice-matches-cannot-panic
+Breaks: the matches of &[char] claims that it cannot panic (on_unwind_ens false); <[T]>::contains may panic (it calls T::eq).
+Copy: verified-unwind
+Focus: str/pattern.rs:1833
+Options:
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove false.)
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1838,7 +1838,7 @@
+     // back.
+     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <&'_0 [char]>.own(t, v0) &*& char_own(t, c);
+     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
+-    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
++    //@ on_unwind_ens false;
+     {
+         //@ let qb = lifetime_token_trade(func_lft, 1/2, '_0);
+         //@ let k = begin_lifetime();
