@@ -947,9 +947,9 @@ impl<'a> Iterator for Chars<'a> {
             //@ bytes_to_chunks(q32, n32);
             //@ array_to_elems_or_empty(q32, n32);
             //@ assert [qp]std::slice::elems_or_empty::<[u8; 32]>(q32, n32, ?chs);
-            //@ close std::slice::slice_alive::<[u8; 32]>(chunks_and_rest.0, std::slice::SliceRead(qp, chs));
+            //@ close std::slice::slice_alive::<[u8; 32]>(chunks_and_rest.0 as *[u8; 32], chunks_and_rest.0.len(), std::slice::SliceRead(qp, chs));
             let mut chunks = chunks_and_rest.0.iter();
-            //@ open std::slice::slice_alive::<[u8; 32]>(chunks_and_rest.0, _);
+            //@ open std::slice::slice_alive::<[u8; 32]>(chunks_and_rest.0 as *[u8; 32], chunks_and_rest.0.len(), _);
             //@ chunks_or_empty_join(q32, n32, p);
             //@ end_ref_readonly(r0);
             let mut bytes_skipped: usize = 0;

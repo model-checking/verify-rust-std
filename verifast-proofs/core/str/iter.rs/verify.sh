@@ -139,7 +139,7 @@ for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 -C target-feature=-neon -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY${VFTARGET:+ --target $VFTARGET}"
 
   # 1. Everything, with the paths after a panic. -disable_overflow_check is for one subtraction in advance_by (README.md, assumption 5).
-  verify "1. all functions, with panics" 1728 verified/lib.rs -disable_overflow_check
+  verify "1. all functions, with panics" 1747 verified/lib.rs -disable_overflow_check
   all_verified 16
 
   # The control, with the same options.
@@ -148,7 +148,7 @@ for DEBUG in on off; do
   echo "ok: the false claim that a searcher can't panic is refused"
 
   # 2. Everything but advance_by, with the paths after a panic, and nothing overflows.
-  verify "2. all but advance_by, with panics, no overflow" 1524 "$TMP/rest/lib.rs"
+  verify "2. all but advance_by, with panics, no overflow" 1543 "$TMP/rest/lib.rs"
   all_verified 15 "$ADVANCE_BY"
 
   # rustc makes cleanup code for panics that can't happen. That is the only dead code (-allow_dead_code accepts any).
@@ -160,7 +160,7 @@ for DEBUG in on off; do
   echo "ok: the only dead code is cleanup code for panics that can't happen"
 
   # 3. With the hypothesis that the searcher's methods never panic, no function does.
-  verify "3. if the searcher can't panic, none of these can" 1514 "$TMP/searcher/lib.rs"
+  verify "3. if the searcher can't panic, none of these can" 1533 "$TMP/searcher/lib.rs"
   all_verified 15 "$ADVANCE_BY"
 
   # 4. advance_by as in a build without overflow checks: the subtraction wraps.

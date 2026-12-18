@@ -181,11 +181,11 @@ bash build-verifast.sh ~/vf-ch22 && PATH=~/vf-ch22/bin:$PATH VFTARGET=aarch64-un
 - Only the three functions of `validations.rs` are assumed.
 
 And, with debug assertions on and off:
-1. VeriFast verifies all 16 functions, with the paths after a panic: 0 errors, 1728 statements. As a control, it refuses a copy that says without a
+1. VeriFast verifies all 16 functions, with the paths after a panic: 0 errors, 1747 statements. As a control, it refuses a copy that says without a
    proof that `next_match` can't panic, so it does check these paths.
-2. The same without `-disable_overflow_check`, on a copy in which `advance_by` has no contract and the two clients are removed: 1524 statements. So nothing
+2. The same without `-disable_overflow_check`, on a copy in which `advance_by` has no contract and the two clients are removed: 1543 statements. So nothing
    overflows in the other functions. The only dead code is rustc's cleanup code in `split_internal` and `matches_internal`, for panics that can't happen.
-3. The same on a copy of that with the hypothesis about the searcher (see "Panics"): 1514 statements.
+3. The same on a copy of that with the hypothesis about the searcher (see "Panics"): 1533 statements.
 4. `advance_by`, with subtraction that wraps and without the paths after a panic: 196 statements.
 5. The refinement checker finds no errors.
 
@@ -206,7 +206,7 @@ the versions named in this file, and aren't included here. For the shared `remai
 postcondition that always says `None`, giving back a larger part, giving back a part with another `id`, moving a part to another thread without
 `is_Sync`, returning the string from its start, using a part that belongs to another thread, leaving out an `unshare_Searcher` in `next`, and
 leaving out the `finished` check. We first ran them with an earlier build that had the same searcher rules but only the `UnsafeCell` change, and
-again with the VeriFast used now (`c81e9c06`) on this version of the proof. For the second run they were planted again from our notes, so three of
+again with the VeriFast used then (`c81e9c06`) on this version of the proof. For the second run they were planted again from our notes, so three of
 them (the fourth, seventh and eighth) may differ a little from the first. Both times `verify.sh` refused all 8: VeriFast refused 7, and the refinement
 checker the other one.
 
@@ -216,21 +216,27 @@ VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2684 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7720 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3437 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, `is_empty` on the temporary slice made for a length |
-| `src/refinement_checker` | 2234 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 2887 | Support for the above in the verifier, and soundness repairs |
+| `bin/rust` (specifications, trusted) | 3059 | Contracts of library functions, and rules about Rust's types. This proof uses the rules listed in the next section; many of the others are for other proofs |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 8649 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 4369 | `str`, associated types, contracts on trait methods, loops (and what a loop holds after a panic), references into enum variants, `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, `is_empty` on the temporary slice made for a length |
+| `src/refinement_checker` | 2237 | Accepts that functions of a private trait become `unsafe`, and compares more than 26.10 does |
+| the rest of `src` | 3168 | Support for the above in the verifier, and soundness repairs |
 
 - **Why the patch is this large.** Most of the lines are soundness repairs, and support for other proofs. We chose the version that has had the most
   testing over the shortest one.
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless the
   result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and one code generator) are pinned
   by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `c81e9c06b7ebf20735d15044615d11e972dd43b2` of
-  https://github.com/tonygair/verifast (branch `integration/ch22-g338-2026-12-13`), which has the history and the tests. Nothing is downloaded
-  from there. It is `204888d5` (branch `integration/repairs-2026-12-11`, which the other challenge PRs use) plus two things that the shared
-  `remainder` needs:
+- **Where it comes from.** The patched `src` and `bin` are those of commit `3df56d8f97f7be4ad4e7377214ebbbfbbf7f9e38` of
+  https://github.com/tonygair/verifast (branch `merged-2026-12-18`), which has the history and the tests. Nothing is downloaded from there. It
+  is one line that holds the changes our challenge PRs need: everything of the version this proof used before (`c81e9c06`, branch
+  `integration/ch22-g338-2026-12-13`, described below), together with soundness repairs and library contracts made since for other proofs. One
+  of those changes how this proof shows that a slice is alive: `slice_alive` is now stated on the slice's element pointer and length, not on the
+  slice value (see "G338" below). VeriFast's tests (`tests/rust`) on it: 1562 pass and none fail on macOS and Linux once four lines are left
+  out. Those four test closures whose signature names a lifetime, which a stricter rule in this version refuses; as committed they fail.
+
+  The version used before, `c81e9c06`, was `204888d5` (branch `integration/repairs-2026-12-11`) plus two things that the shared `remainder`
+  needs:
   - `UnsafeCell<T>` and `ManuallyDrop<T>` as types of their own, not as `T` (branch `ucell/stage5`, commit `65932442`), so that `is_Sync` is not
     true of a searcher that has a cell;
   - the rules for shared searchers in `bin/rust/std/lib.rsspec`, marked `TRUSTED, approved by Tony 2026-12-12`, with the test of the searcher
@@ -257,6 +263,9 @@ The repair adds these trusted items. Each is marked in the source and was approv
   that the chunks are alive. Approved by Tony 2026-12-13.
 - **`slice_alive`** (for `[T]::is_empty` and `[T]::iter`): the evidence is either permission to read the elements, or the slice's share at a
   lifetime together with a part of that lifetime's token, which is what any safe function given a `&[T]` holds. Approved by Tony 2026-12-13.
+  Since `merged-2026-12-18` it is stated on the slice's element pointer and length rather than on the slice value, so that ghost code can show
+  it for a slice that exists only inside one expression; the share it accepts is that of a slice with the same pointer and length, which is
+  how VeriFast defines a slice's share. In this proof that changes two `close`/`open` pairs (`chars` in `str/mod.rs`, `Chars::advance_by`).
 - **`create_slice_ref_for_len` gives the pointer:** the temporary slice that VeriFast makes to take a length now has the same address as the
   original, not only the same length. It gives no permission by itself. Approved by Tony 2026-12-13.
 - **A change to the translator:** `is_empty` called on that temporary slice is read as "its length is 0", as `len` already is. This relies on the
