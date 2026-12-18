@@ -159,7 +159,7 @@ VeriFast's flags: `-skip_specless_fns` (functions without a contract are not ver
 
 ## The changed VeriFast
 
-Release 26.10 cannot check this file. The patch adds about 16,500 lines: support for `str`, associated types and contracts on
+Release 26.10 cannot check this file. The patch adds about 16,600 lines: support for `str`, associated types and contracts on
 trait methods, contracts of library functions, and repairs. It has not been reviewed by VeriFast's maintainers.
 **Whoever accepts this proof also relies on the patch.** Of the patch, 914 added lines are in VeriFast's specification files
 (`bin/`): the contracts and rules that are taken on trust. The rest is the tool's source (`src/`).
@@ -167,8 +167,10 @@ trait methods, contracts of library functions, and repairs. It has not been revi
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `bf0a80cd4ea8cb999441f275fb7e2274555cdcb6` of
-  https://github.com/tonygair/verifast (branch `ch21-minimal-2026-12-17`). Nothing is downloaded from there.
+- The patched `src` and `bin` are those of commit `795c3f04ab714ec256599fa83863aba012afa375` of
+  https://github.com/tonygair/verifast (branch `ch21-oldx-2026-12-18`). Nothing is downloaded from there. That commit is
+  `bf0a80cd` (branch `ch21-minimal-2026-12-17`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values
+  no longer reach past the loop, and the loop body may not assign them.
 - This patch is cut down, for this proof, from our VeriFast with the changes for all our challenges (commit 43650984, branch
   `ch21-byteset-2026-12-17`, a patch of about 27,800 lines). Taken out: features that this proof does not use (with their
   repairs), and contracts of library functions that it does not call (their text is release 26.10's again). Kept: every
