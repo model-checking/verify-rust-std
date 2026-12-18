@@ -150,6 +150,38 @@ lem lend_bytes(k: lifetime_t, t: thread_id_t, p: *u8, n: usize, q: real)
     }
 }
 
+// `buf.is_empty()` (G338): the evidence that buf is alive is its share for k and a part of k's token, lent for the call, and given
+// back after it. After a panic in the `assert!` around the call, the caller's state holds the evidence.
+lem lend_shared_alive(k: lifetime_t, t: thread_id_t, s: *[u8], q: real)
+    req [_]array_share::<u8>(k, t, s as *u8, s.len()) &*& slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& [q]lifetime_token(k) &*& 0 < q;
+    ens std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared(k, t, q));
+{
+    assert [?f]array_share::<u8>(k, t, s as *u8, s.len());
+    close [f]slice_share::<u8>()(k, t, s);
+    leak [f]slice_share::<u8>()(k, t, s);
+    close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared(k, t, q));
+}
+
+lem return_shared_alive(k: lifetime_t, t: thread_id_t, s: *[u8], q: real)
+    req std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared(k, t, q));
+    ens [q]lifetime_token(k) &*& [_]array_share::<u8>(k, t, s as *u8, s.len());
+{
+    open std::slice::slice_alive::<u8>(s as *u8, s.len(), _);
+    assert [_]slice_share::<u8>()(k, t, ?l);
+    open [?g]slice_share::<u8>()(k, t, l);
+}
+
+// Before `&s[..i]` or `&s[i..]`: the index asks for the read permission as whole_slice, on the element pointer and length (G338).
+lem show_whole_slice<T>(p: *T, n: usize)
+    req [?f]p[..n] |-> ?vs;
+    ens std::slice::whole_slice::<T>(p, n, std::slice::ReadPart(f, vs));
+{
+    match vs { nil => {} cons(v0, vs0) => {} }
+    if n <= 0 { open [f]array::<T>(p, n, vs); }
+    close [f]std::slice::elems_or_empty::<T>(p, n, vs);
+    close std::slice::whole_slice::<T>(p, n, std::slice::ReadPart(f, vs));
+}
+
 // After `&s[..i]` or `&s[i..]`, which gives the access back in two pieces.
 lem join_bytes(p: *u8, i: usize)
     req bytes_lent(?k, ?t, p, ?n, ?vs, ?f, ?q) &*& [f]p[..i] |-> take(i, vs) &*& [f](p + i)[..n - i] |-> drop(i, vs) &*& 0 <= i &*& i <= length(vs);
@@ -520,11 +552,12 @@ pred prefix_kept<T>(x: *MaybeUninit<T>, r: *MaybeUninit<T>, len: i32, n: i32) =
     0 <= n &*& n <= len &*& ro_end::<MaybeUninit<T>>(r, x, len, 1/2) &*& [1/2]x[..len] |-> ?_ &*&
     (r as pointer).address == (x as pointer).address &*& ref_origin(r) == ref_origin(x);
 
-// Before `buf[..n].assume_init_ref()`.
+// Before `buf[..n].assume_init_ref()`. The index's read permission is shown as whole_slice, on the new slice's element pointer
+// and length (G338).
 lem begin_ref_prefix<T>(p: *T, n: usize)
     req init_prefix::<T>(?t, p, ?len, n);
     ens exists::<list<T>>(?vs) &*& slice_ref_precreated_token(p as *MaybeUninit<T>, len, ?r) &*& slice_ref_initialized::<MaybeUninit<T>>(r, len) &*&
-        prefix_kept::<T>(p as *MaybeUninit<T>, r, len, n) &*& [1/2]std::slice::elems_or_empty::<MaybeUninit<T>>(r, len, ?all) &*&
+        prefix_kept::<T>(p as *MaybeUninit<T>, r, len, n) &*& std::slice::whole_slice::<MaybeUninit<T>>(r, len, std::slice::ReadPart(1/2, ?all)) &*&
         (if len <= 0 { [1/2]r[..0] |-> nil } else { true }) &*&
         take(n, all) == map(MaybeUninit::new, vs) &*& foreach(vs, own::<T>(t)) &*& length(vs) == n &*&
         forall(map(MaybeUninit::new, vs), MaybeUninit_is_init) == true &*& 0 <= n &*& n <= len;
@@ -540,6 +573,7 @@ lem begin_ref_prefix<T>(p: *T, n: usize)
     close prefix_kept::<T>(p as *MaybeUninit<T>, r, len, n);
     assert [1/2]r[..len] |-> ?all;
     close [1/2]std::slice::elems_or_empty::<MaybeUninit<T>>(r, len, all);
+    close std::slice::whole_slice::<MaybeUninit<T>>(r, len, std::slice::ReadPart(1/2, all));
     close exists(vs);
 }
 
@@ -1579,7 +1613,7 @@ lem dts_recover<'a>(t: thread_id_t, q: real, buf: *[u8], parts: *[MaybeUninit<Pa
     nonghost_callers_only
     req dts_at(?s) &*&
     if s == 0 {
-        [q]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
+        std::slice::slice_alive::<u8>(buf as *u8, buf.len(), std::slice::SliceShared('a, t, q)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
     } else if s == 1 {
         [q/2]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*&
         close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a) &*& [f0](*(buf as *u8) |-> ?_)
@@ -1606,6 +1640,7 @@ lem dts_recover<'a>(t: thread_id_t, q: real, buf: *[u8], parts: *[MaybeUninit<Pa
 {
     open dts_at(s);
     if s == 0 {
+        open std::slice::slice_alive::<u8>(buf as *u8, buf.len(), _);
         leak full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts));
     } else if s == 1 {
         assert close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a);

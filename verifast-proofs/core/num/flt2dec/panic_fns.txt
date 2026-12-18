@@ -32,3 +32,7 @@ num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::cmp_mul_small__VeriFast_wrapper
 num::imp::flt2dec::strategy::dragon::format_shortest
 num::imp::flt2dec::strategy::grisu::format_shortest
+num::imp::bignum::Big64x20::from_u64
+num::imp::bignum::tests::Big8x3::from_u64
+num::imp::bignum::Big64x20::mul_pow2
+num::imp::bignum::tests::Big8x3::mul_pow2

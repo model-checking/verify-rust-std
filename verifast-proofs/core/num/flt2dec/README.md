@@ -58,6 +58,12 @@ function that uses them, is one of the trusted helpers.
    operands, leave them as they were, and say nothing about the answer; and `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of
    two of those, which never panic, read both slices, leave them as they were, and say nothing about the answer (for other element types the
    contract can't be used); `iter_mut()` on a slice, `rev()` on its iterator, and `next` of the reversed iterator (for `div_rem_small`).
+   `[T]::iter`, `[T]::is_empty`, and `Index` for `..end` and `start..` on slices ask for evidence that the slice's memory is still there:
+   read permission for its elements, or the share of a slice with the same element pointer and length together with a part of the
+   lifetime's token (`slice_alive` and `whole_slice`). Both rules are stated on the slice's element pointer and length, not on the slice
+   value, so that ghost code can show them for a slice that exists only inside one expression (`self.base[..sz].iter()`, `parts[..n]`).
+   What is trusted beyond the rule on the slice value: that a slice's share depends only on its element pointer and length, which is how
+   VeriFast defines it.
 3. **Arithmetic may wrap** (`-wrapping_arithmetic`), as in a build without overflow checks, which is how std is shipped. In the second run
    (paths after a panic, see "Run"), VeriFast allows `-wrapping_arithmetic` without `-ignore_unwind_paths` only because the last `-C overflow-checks`
    setting in the rustc arguments is `off`: in such a build `+ - * << >>` and negation wrap and never panic, so the code that VeriFast checks has every
@@ -144,40 +150,34 @@ check Dragon's `format_shortest` and `format_exact` there.
 
 | Module | Functions verified also on the paths after a panic |
 |---|---|
-| `bignum.rs` | `from_small`, `clone`, `mul_small` and `Ord::cmp`, each for `Big64x20` and `Big8x3`; `mul_small` gives back its open borrow, `Ord::cmp` what it has lent (its safety proof ends it); `from_small` and `clone` cannot panic |
+| `bignum.rs` | `from_small`, `from_u64`, `clone`, `mul_small`, `mul_pow2` and `Ord::cmp`, each for `Big64x20` and `Big8x3`; `from_u64` and `mul_pow2` say what their loops hold after a panic (G1, `on_unwind_ens` on a loop specification); `mul_small` gives back its open borrow, `Ord::cmp` what it has lent (its safety proof ends it); `from_small` and `clone` cannot panic |
 | `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
 | `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
 | `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise; `to_shortest_str`, `to_shortest_exp_str`, `to_exact_exp_str` and `to_exact_fixed_str` (four of the 12): after a panic they give back the thread token and the lifetime token of `'a`, ending what they hold with `on_unwind` blocks (T5), except where they write `parts` themselves: there they say what is held (`tos_at`), and their safety proofs end it (`tos_recover`) |
 | `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` and `cmp_mul_small` wrappers: give back the thread token and their lifetime token (and `cmp_mul_small` its `*y`), ending their loans in `on_unwind` blocks (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local) |
 | `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in; `format_shortest` (one of the 12): after a panic in Dragon's fallback, what Dragon gives back; after one in `format_shortest_opt`, what that gives back, which its safety proof ends |
 
-So 34 functions are verified also on the paths after a panic (`panic_fns.txt`), 10 of them of the 12.
+So 38 functions are verified also on the paths after a panic (`panic_fns.txt`), 10 of them of the 12.
 
 For Dragon's `format_shortest`, three lines of code are laid out over two lines (an `assert!` whose condition calls two methods, and two
 writes `buf[i] = MaybeUninit::new(..)`), and the final `buf[..i].assume_init_ref()` takes a binding first, as the argument of `round_up`
 already did: an `on_unwind` block covers the one call, `assert!` or index on its next line. The code is otherwise unchanged; the
 refinement checker checks that.
 
-Some results in the table rest on contracts that this run does not check. **The second-run results of `mul_pow2__VeriFast_wrapper` and of
-Dragon's `format_shortest` rely on `Big::mul_pow2`'s `on_unwind_ens`, and that of `format_shortest` also on `Big::from_u64`'s; neither
-is verified in that run** (both are in the list below). Grisu's `format_shortest` relies on Dragon's, so on both too. If either clause
-were false, those results after a panic could be false too.
+`mul_pow2` and `from_u64` (`bignum.rs`) can panic at an index inside a loop with a `req`/`ens` spec. Their loop specifications now also say
+what the loop holds if it panics (`on_unwind_ens`, G1 in "The changed VeriFast"), so both are verified in this run, for both big-number
+types. The second-run results of `mul_pow2__VeriFast_wrapper`, of Dragon's `format_shortest` and of Grisu's `format_shortest` used to rest
+on their unchecked `on_unwind_ens`; they no longer do.
 
 Not yet verified on the paths after a panic, and why:
-- `mul_pow2` and `from_u64` (`bignum.rs`): an index can panic inside a loop with a `req`/`ens` spec, and VeriFast does not yet support
-  leaving such a loop by a panic ("Returning out of a requires-ensures loop is not yet supported"). An `on_unwind` block in the loop does
-  not help: the path after the panic still leaves the loop as a return. With an invariant in place of the `req`/`ens`, `from_u64`'s
-  loop leaks the big number's fields, which the loop holds but does not need: a loop with an invariant keeps everything, and the spec of
-  `u64::unbounded_shr` (`ens true`) does not say that the loop runs at most once on a 64-bit digit.
 - Dragon's `format_exact` and Grisu's `format_exact` (which falls back to it): see "Dragon's `format_exact`" below.
 - `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
 
 **Dragon's `format_exact`.** Its proof splits the body into blocks with a `req`/`ens` contract (written as a `loop` that ends in
 `break`), to keep VeriFast's time down. Inside them are calls that can panic (`mul_pow10`, `add`, `ge`, `mul_small`, the `mul_pow2` and
-`cmp` wrappers, a write into `buf`), and the path after such a panic leaves the block as a return: VeriFast refuses it with "Returning
-out of a requires-ensures loop is not yet supported", even with an `on_unwind` block at the call. Without those contracts (plain
-blocks) that error goes, but the first run of `format_exact` alone takes much longer (1511 s with them; without them it had not finished
-after 2550 s on the same machine), and about 40 places that can panic would each need an `on_unwind` block. So it is not done.
+`cmp` wrappers, a write into `buf`). Without an `on_unwind_ens` clause on such a block, VeriFast refuses the path after the panic
+("Returning out of a requires-ensures loop is not yet supported"). Each block would need that clause, and about 40 places that can panic
+would each need an `on_unwind` block; the first run of `format_exact` alone already takes 1511 s. So it is not done yet.
 
 **Negative tests.** `../flt2dec-negative/` holds 42 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
 the 12 functions and for 12 verified helpers) and 18 changed bodies. Its `verify.sh` checks that each one is refused: by VeriFast, or, for
@@ -190,11 +190,11 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2787 | Contracts of library functions, and rules about Rust's types |
-| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7873 | Reads more of rustc's output (including the value of an immutable `static`), and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3882 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic, reads of a `static`, `on_unwind` blocks |
+| `bin/rust` (specifications, trusted) | 3059 | Contracts of library functions, and rules about Rust's types |
+| `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 8649 | Reads more of rustc's output (including the value of an immutable `static`), and refuses programs on which VeriFast would be unsound |
+| `src/rust_frontend/vf_mir_translator` | 4369 | `str`, associated types, contracts on trait methods, loops, references into enum variants, `-track_raw_ref_mut`, drops and loops on the paths after a panic, reads of a `static`, `on_unwind` blocks, `on_unwind_ens` on loop specifications |
 | `src/refinement_checker` | 2237 | Accepts that private functions become `unsafe`, and compares more than 26.10 does |
-| the rest of `src` | 2843 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`, safety proofs for both runs), and soundness repairs |
+| the rest of `src` | 3168 | Support for the above in the verifier (`-trust_fn`, `-wrapping_arithmetic`, safety proofs for both runs), and soundness repairs |
 
 - **The change to closures.** A verified closure can now read through a shared reference to a `bool`, `char` or integer, which the proof of
   `mul_pow2` needs. A closure whose signature mentions a lifetime can no longer be passed or called. We checked this with two rounds of attacks:
@@ -242,18 +242,22 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 - **More trusted contracts,** in `bin/rust/std/lib.rsspec`: `==` and `<` on `Ordering`; `Index` for `..end` on `[u64; 20]` and `[u8; 3]`;
   `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of two of those; and `iter_mut()`, `rev()` and the reversed iterator's
   `next` (assumption 2).
+- **`on_unwind_ens` on a loop specification (G1).** A loop with a `req`/`ens` specification may also say what holds if its body panics;
+  the clause is checked on each path out of the loop after a panic, and the function's own `on_unwind_ens` is then checked from it. `from_u64`
+  and `mul_pow2` use it (four loops), which is how they join the second run. It adds no specification. It came with a repair of an older
+  bug (G426, also on the path after a panic): in a loop with a `req`/`ens` specification, `old_x` after the loop could name a stale value.
+- **Evidence that a slice is alive** (trusted, assumption 2). `[T]::iter`, `[T]::is_empty`, and `Index` for `..end` and `start..` on slices
+  ask for read permission for the slice's elements or for the slice's share with a part of the lifetime's token (`slice_alive`,
+  `whole_slice`), so that they can no longer be called on freed memory. Both are stated on the slice's element pointer and length. The proof
+  shows them with a few ghost lines (`show_whole_slice`, `lend_shared_alive`/`return_shared_alive` in `lib.rs`, `slice_alive_lend`/
+  `slice_alive_unlend` in `bignum.rs`).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `6bfe678dfe8a8772459968d4b8abbf5c526f5d7b`, which is
-  `ffb07dde6122d52081ec51f34e53838436e11bb2` plus one commit, T5 (with its tests); that commit is not yet published.
-  `ffb07dde` is `aa8515da` plus five commits: T4; T3; T1; the trusted contracts that T1 uses and those for `iter_mut()`, `rev()` and `next`; and tests of T1, which change
-  neither `src` nor `bin`. `aa8515da` is `8fa5c41b` plus
-  seven commits: the three changes for the paths after a panic; the trusted specifications for `Index` on `[u64; 20]` and `[u8; 3]` and for
-  `iter().cloned().rev()` and `cmp`; `-wrapping_arithmetic` with the paths after a panic checked; a test of those specifications, which
-  changes neither `src` nor `bin`; and a change to comments only, which marks those specifications and that flag approved. `8fa5c41b` is `204888d5` plus six commits (the trusted specifications for `IndexMut` on `[u64; 20]` and
-  `[u8; 3]` and for `u8::carrying_mul`; the one for `u64::unbounded_shr`; two changes to closures, which add no specification; the trusted
-  specifications for `==` and `<` on `Ordering`; and the change to reborrows, which adds none). They are in https://github.com/tonygair/verifast
-  (branch `integration/ch28-trust-2026-12-15`), which has the history and the tests. Nothing is downloaded from there.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `3df56d8f97f7be4ad4e7377214ebbbfbbf7f9e38` of
+  https://github.com/tonygair/verifast (branch `merged-2026-12-18`), which has the history and the tests. It holds every change above, on top
+  of `204888d5`, together with the soundness repairs and library contracts made since for other proofs (among them the stricter slice and
+  `str` contracts, and `UnsafeCell` and `ManuallyDrop` as types of their own). Its last two commits state `slice_alive` and `whole_slice` on
+  the element pointer and length (trusted text only; no code changed). Nothing is downloaded from there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.

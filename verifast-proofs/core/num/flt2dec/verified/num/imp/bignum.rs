@@ -195,6 +195,7 @@ macro_rules! define_bignum {
                     /*@
                     req array(P, N, _);
                     ens array(P, N, _);
+                    on_unwind_ens array(P, N, _);
                     @*/
                     //@ produce_limits(sz);
                     //@ if sz < N { array_split(P, sz); open array(P + sz, N - sz, _); }
@@ -469,6 +470,7 @@ macro_rules! define_bignum {
                     /*@
                     req iter.iter |-> ?_ &*& array(P, N, ?_);
                     ens iter.iter |-> ?_ &*& array(P, N, ?_);
+                    on_unwind_ens iter.iter |-> ?_ &*& array(P, N, ?_);
                     @*/
                     //@ produce_limits(i);
                     //@ if i + digits < N { array_split(P, i + digits); open array(P + i + digits, N - i - digits, _); }
@@ -480,6 +482,7 @@ macro_rules! define_bignum {
                     /*@
                     req iter_1 |-> ?_ &*& P[..N] |-> ?_;
                     ens iter_1 |-> ?_ &*& P[..N] |-> ?_;
+                    on_unwind_ens iter_1 |-> ?_ &*& P[..N] |-> ?_;
                     @*/
                     //@ produce_limits(i_1);
                     //@ if i_1 < N { array_split(P, i_1); open array(P + i_1, N - i_1, _); }
@@ -503,6 +506,7 @@ macro_rules! define_bignum {
                         /*@
                         req iter_2.iter |-> ?r &*& r.start == digits + 1 &*& P[..N] |-> ?_;
                         ens iter_2.iter |-> ?_ &*& P[..N] |-> ?_;
+                        on_unwind_ens iter_2.iter |-> ?_ &*& P[..N] |-> ?_;
                         @*/
                         //@ produce_limits(i_2);
                         //@ if i_2 < N { array_split(P, i_2); open array(P + i_2, N - i_2, _); }
@@ -769,10 +773,16 @@ macro_rules! define_bignum {
                 @*/
                 //@ assert ref_precreated_token(&(*other).base, ?ro0);
                 //@ close num::imp::bignum::cmp_site(&(*other).base, ro0, false);
-                let lhs = self.base[..sz].iter().cloned().rev();
+                let lhs_digits = &self.base[..sz];
+                //@ num::imp::bignum::slice_alive_lend(P, sz);
+                let lhs = lhs_digits.iter().cloned().rev();
+                //@ num::imp::bignum::slice_alive_unlend(P, sz);
                 //@ open num::imp::bignum::cmp_site(&(*other).base, ro0, false);
                 //@ close num::imp::bignum::cmp_site(&(*other).base, ro0, true);
-                let rhs = other.base[..sz].iter().cloned().rev();
+                let rhs_digits = &other.base[..sz];
+                //@ num::imp::bignum::slice_alive_lend(Q, sz);
+                let rhs = rhs_digits.iter().cloned().rev();
+                //@ num::imp::bignum::slice_alive_unlend(Q, sz);
                 //@ open num::imp::bignum::cmp_site(&(*other).base, ro0, true);
                 lhs.cmp(rhs)
             }
@@ -1114,6 +1124,30 @@ lem base_unlend<T, N>(x: *[T; N])
 
 // Ord::cmp after a panic: in the first index (second == false), the reference to other's digits is not made yet.
 pred cmp_site<T, N>(x: *[T; N], r: *[T; N], second: bool) = if second { true } else { ref_precreated_token(x, r) };
+
+// `x[..n].iter()` (G338): iter() asks for evidence that the n elements at P are alive. Half of the iterator's read permission is
+// lent as that evidence, and given back.
+lem slice_alive_lend<T>(P: *T, n: i32)
+    req std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(?f, ?vs));
+    ens std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(f/2, vs)) &*& std::slice::slice_alive::<T>(P, n, std::slice::SliceRead(f/2, vs));
+{
+    open std::slice::elems_alive::<T>(P, n, _);
+    match vs { nil => {} cons(v0, vs0) => {} }
+    close [f/2]std::slice::elems_or_empty::<T>(P, n, vs);
+    close std::slice::slice_alive::<T>(P, n, std::slice::SliceRead(f/2, vs));
+    close std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(f/2, vs));
+}
+
+lem slice_alive_unlend<T>(P: *T, n: i32)
+    req std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(?f, ?vs)) &*& std::slice::slice_alive::<T>(P, n, std::slice::SliceRead(f, vs));
+    ens std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(2 * f, vs));
+{
+    open std::slice::elems_alive::<T>(P, n, _);
+    open std::slice::slice_alive::<T>(P, n, _);
+    open std::slice::elems_or_empty::<T>(P, n, _);
+    if n <= 0 { close [f]array::<T>(P, 0, nil); }
+    close std::slice::elems_alive::<T>(P, n, std::slice::ReadAccess(2 * f, vs));
+}
 
 // As base_unlend, also after a panic of `&x[..n]` with n > N (then no part went to an iterator).
 lem base_unlend_any<T, N>(x: *[T; N])

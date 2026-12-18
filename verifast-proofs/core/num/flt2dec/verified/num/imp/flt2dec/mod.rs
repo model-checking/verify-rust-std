@@ -228,7 +228,7 @@ fn digits_to_dec_str<'a>(
 /*@
 on_unwind_ens thread_token(t) &*& dts_at(?s) &*&
     if s == 0 {
-        [q]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
+        std::slice::slice_alive::<u8>(buf as *u8, buf.len(), std::slice::SliceShared('a, t, q)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
     } else if s == 1 {
         [q/2]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*&
         close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a) &*& [f0](*(buf as *u8) |-> ?_)
@@ -267,9 +267,9 @@ safety_proof {
 }
 @*/
 {
-    //@ close dts_at(0);
+    //@ { close dts_at(0); lend_shared_alive('a, t, buf, q); }
     assert!(!buf.is_empty());
-    //@ first_byte_share('a, t, buf as *u8, buf.len());
+    //@ { return_shared_alive('a, t, buf, q); first_byte_share('a, t, buf as *u8, buf.len()); }
     //@ produce_limits(buf.len());
     //@ let f0 = open_frac_borrow('a, u8_full_borrow_content(t, buf as *u8), q/2);
     //@ open [f0]u8_full_borrow_content(t, buf as *u8)();
@@ -341,7 +341,7 @@ safety_proof {
             // the decimal point is inside rendered digits: [12][.][34][____]
             //@ array_share_split::<u8>('a, t, buf as *u8, buf.len(), exp);
             //@ bytes_valid_sub(buf as *u8, buf.len(), 0, exp);
-            //@ bytes_valid_sub(buf as *u8, buf.len(), exp, buf.len() - exp);
+            //@ { bytes_valid_sub(buf as *u8, buf.len(), exp, buf.len() - exp); show_whole_slice(buf as *u8, buf.len()); }
             parts[0] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(&buf[..exp]));
             //@ join_bytes(buf as *u8, exp);
             //@ extend_part::<'a>(p, 0);
@@ -349,7 +349,7 @@ safety_proof {
             parts[1] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b"."));
             //@ assert <&'static [u8; 1]>.own(t, ?l1);
             //@ extend_const::<'a, 1>(p, 1, l1);
-            //@ init_prefix_next::<Part<'a>>(p, 2);
+            //@ { init_prefix_next::<Part<'a>>(p, 2); show_whole_slice(buf as *u8, buf.len()); }
             parts[2] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(&buf[exp..]));
             //@ join_bytes(buf as *u8, exp);
             //@ end_lend_bytes(buf as *u8);
@@ -430,7 +430,7 @@ fn digits_to_exp_str<'a>(
 /*@
 on_unwind_ens thread_token(t) &*& dts_at(?s) &*&
     if s == 0 {
-        [q]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
+        std::slice::slice_alive::<u8>(buf as *u8, buf.len(), std::slice::SliceShared('a, t, q)) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts))
     } else if s == 1 {
         [q/2]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<Part<'a>>]>.full_borrow_content)(t, parts)) &*&
         close_frac_borrow_token(?f0, u8_full_borrow_content(t, buf as *u8), q/2, 'a) &*& [f0](*(buf as *u8) |-> ?_)
@@ -469,9 +469,9 @@ safety_proof {
 }
 @*/
 {
-    //@ close dts_at(0);
+    //@ { close dts_at(0); lend_shared_alive('a, t, buf, q); }
     assert!(!buf.is_empty());
-    //@ produce_limits(buf.len());
+    //@ { return_shared_alive('a, t, buf, q); produce_limits(buf.len()); }
     //@ first_byte_share('a, t, buf as *u8, buf.len());
     //@ let f0 = open_frac_borrow('a, u8_full_borrow_content(t, buf as *u8), q/2);
     //@ open [f0]u8_full_borrow_content(t, buf as *u8)();
@@ -497,7 +497,7 @@ safety_proof {
 
     let mut n = 0;
 
-    //@ init_prefix_next::<Part<'a>>(p, 0);
+    //@ { init_prefix_next::<Part<'a>>(p, 0); show_whole_slice(buf as *u8, buf.len()); }
     parts[n] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(&buf[..1]));
     //@ join_bytes(buf as *u8, 1);
     //@ extend_part::<'a>(p, 0);
@@ -515,7 +515,7 @@ safety_proof {
         //@ extend_const::<'a, 1>(p, n, l1);
         n += 1;
         if actual_frac_digits > 0 {
-            //@ init_prefix_next::<Part<'a>>(p, n);
+            //@ { init_prefix_next::<Part<'a>>(p, n); show_whole_slice(buf as *u8, buf.len()); }
             parts[n] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(&buf[1..]));
             //@ join_bytes(buf as *u8, 1);
             //@ extend_part::<'a>(p, n);
