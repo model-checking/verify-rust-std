@@ -117,13 +117,15 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 3400 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does |
-| the rest of `src` | 2736 | Support for the above in the verifier, and soundness repairs |
+| the rest of `src` | 2853 | Support for the above in the verifier, and soundness repairs |
 
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `289a36c97d813ced8fa62a00473ab4784bac3c9c` of
-  https://github.com/tonygair/verifast (branch `fix/drop-contract-unwind`), which has the history and the tests. Its last three changes are for the
-  second run: loops that have something to drop after a panic, the contract of a guard's own `drop` after a panic, and drops that can panic.
+- **Where it comes from.** The patched `src` and `bin` are those of commit `4ea566a271f6926781cd53d9b4736e006c52b483` of
+  https://github.com/tonygair/verifast (branch `ch8-oldx-2026-12-18`), which has the history and the tests. That commit is `289a36c9` (branch
+  `fix/drop-contract-unwind`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the
+  loop body may not assign them. The last three changes of `289a36c9` are for the second run: loops that have something to drop after a panic,
+  the contract of a guard's own `drop` after a panic, and drops that can panic.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
 can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.

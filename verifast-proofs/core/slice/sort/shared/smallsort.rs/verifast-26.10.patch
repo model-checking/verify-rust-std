@@ -22222,7 +22222,7 @@ index 4e237a61..73a3c88f 100644
        Ok
          ( headers,
 diff --git a/src/verifast.ml b/src/verifast.ml
-index 2b64679e..529055b0 100644
+index 2b64679e..6b847a31 100644
 --- a/src/verifast.ml
 +++ b/src/verifast.ml
 @@ -172,6 +172,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
@@ -22906,56 +22906,207 @@ index 2b64679e..529055b0 100644
        consume_asn rules [] h' env ghostenv env p true real_unit $. fun _ h''' _ env''' _ ->
        begin fun cont ->
        match (t_dec, dec) with
-@@ -2074,8 +2466,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2074,20 +2466,95 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          | _ -> (ss, ref [])
        in
        let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
++      let assigned_in_loop = xs in
 +      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
        let e = check_condition (pn,ilist) tparams tenv e in
 -      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
 +      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
++      (* SOUNDNESS: inside the body, the loop's own `old_x` is a ghost name (in ghostenv), and ghost code may assign a
++         variable whose name is in ghostenv. If a non-ghost variable named old_x is in scope, ghost code in the body could
++         then assign that real variable, and on the way out of the loop it would keep the ghost value, while at run time
++         it is unchanged (found by the attack on the old_x fix: VeriFast proved `result == 42` of a function that returns
++         0). Such a loop is refused. The test is on `env`, not `tenv`: only a variable bound at the loop's entry is carried
++         out of the loop by exit_loop, and an enclosing loop's own `old_y` is in `tenv` but, when y was not yet bound at
++         that loop's entry (a Rust MIR temporary), in neither `env` nor `ghostenv`. *)
++      List.iter
++        begin fun x ->
++          let old_name = "old_" ^ x in
++          if List.mem_assoc old_name env && not (List.mem old_name ghostenv) then
++            static_error l (Printf.sprintf "A requires/ensures loop that assigns %s cannot be used where a non-ghost variable %s is in scope." x old_name) None
++        end
++        xs;
        let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in
        let old_xs_tenv = List.map (fun x -> ("old_" ^ x, List.assoc x tenv)) xs in
++      (* SOUNDNESS: inside the loop, `old_x` names the loop's own binding (x at the start of the pass), and the pattern
++         variables of `requires` name their values at the start of the pass. The body may not assign them. An assignment
++         adds a binding in front of the loop's own one, so removing the loop's bindings by name (at the back edge and on the
++         exits) would then remove the wrong one: a false `requires`, ghost assertion or lemma `ens` was accepted. This also
++         applies when an enclosing ghost local has the same name: inside the loop, the name is the loop's. *)
++      begin
++        let pre_pattern_vars = List.filter (fun (x, _) -> not (List.mem_assoc x tenv)) tenv' in
++        List.iter
++          begin fun y ->
++            if List.mem_assoc y old_xs_tenv then
++              static_error l (Printf.sprintf "The body of a requires/ensures loop cannot assign '%s': inside the loop it names the value of '%s' at the start of the pass." y (String.sub y 4 (String.length y - 4))) None;
++            if List.mem_assoc y pre_pattern_vars then
++              static_error l (Printf.sprintf "The body of a requires/ensures loop cannot assign '%s': it is a pattern variable of the loop's requires clause." y) None
++          end
++          assigned_in_loop
++      end;
        let tenv'' = old_xs_tenv @ tenv' in
-@@ -2083,11 +2476,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let (post, tenv''') = check_asn (pn,ilist) tparams tenv'' post in
        let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
        let ghostenv' = ghostenv in
        let env' = env in
++      (* SOUNDNESS: this loop's `old_x` bindings are for its `ensures` only. On every way out of it (normal exit, an
++         exception, the back edge where the next pass's `requires` and `decreases` are checked) they are removed again, so
++         that an enclosing binding of the same name (an enclosing requires/ensures loop's `old_x`, or a ghost local) is the
++         one seen there.
++         They are removed BY POSITION, not by name: `xs` is `front @ own @ rest`, where `own` was put in front of `rest`
++         and `front` is what was put in front since (an assignment adds a binding in front). Removing the first binding
++         of a name instead goes wrong when the body assigns a ghost local of the same name: the assignment's binding is
++         then the first one, and the loop's own binding stays (found by the attack on the old_x fix). The bindings
++         found at that place must be the very ones put there (physical equality); if they are not, the loop is
++         refused rather than guessed at. *)
++      let remove_own_bindings ~own ~rest xs =
++        let n_own = List.length own in
++        let n_front = List.length xs - List.length rest - n_own in
++        let refuse () =
++          static_error l "VeriFast does not support this requires/ensures loop: it cannot find the loop's own old_x bindings where it put them." None
++        in
++        if n_front < 0 then refuse ();
++        let (front, tail) = take_drop n_front xs in
++        let (own', rest') = take_drop n_own tail in
++        if not (List.length own' = n_own && List.for_all2 (==) own' own) then refuse ();
++        front @ rest'
++      in
 +      consume_loop_temporaries l h env temps $. fun h ->
        consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
        let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
-       let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
+-      let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
++      (* SOUNDNESS: EVERY variable x the loop assigns gets its own old_x, in the same set of names as old_xs_tenv: at the
++         start of the pass (here), at the back edge, and on the exit. Its value is x's value there; if x has no value
++         there (declared, not yet assigned), a fresh symbol. Before, a variable with no value at the loop's entry got no
++         own old_x, though old_x was in the loop's tenv: `ensures` then read an enclosing binding named old_x (a ghost
++         local) at the end of the pass and on the exit, but x's value in the hypothesis made at the back edge, so the
++         induction rested on two different old_x (found by the attack on the old_x fix; ea2af504 and f7f2bbeb accept it). *)
++      let old_xs_names = list_remove_dups xs in
++      let old_bindings_from env =
++        List.map
++          begin fun x ->
++            match try_assoc x env with
++              Some t -> ("old_" ^ x, t)
++            | None -> ("old_" ^ x, get_unique_var_symb_ ("old_" ^ x) (List.assoc x tenv) true)
++          end
++          old_xs_names
++      in
++      let old_xs_env = old_bindings_from bs in
        let env' = bs @ env' in
++      let env_before_pre = env' in
        produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
++      (* SOUNDNESS: the names this pass's `requires` binds (its pattern variables), with their values at the start of the pass. *)
++      let pre_bound = List.filter (fun (x, _) -> not (List.mem_assoc x env_before_pre)) env' in
 +      produce_loop_temporaries l h' env' temps $. fun h' ->
        begin fun cont ->
          match dec with
            None -> cont None
-@@ -2098,6 +2493,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2095,9 +2562,21 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+           eval_h_pure h' env' dec $. fun _ _ t_dec ->
+           cont (Some t_dec)
+       end $. fun t_dec ->
++      (* The environment of the pass without this loop's own `old_x` (see remove_own_bindings). *)
++      let env_pass = env' in
++      let strip_own_old env = remove_own_bindings ~own:old_xs_env ~rest:env_pass env in
        let env' = old_xs_env @ env' in
        let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
++      (* SOUNDNESS: `ensures` is about this pass: its `old_x` and the pattern variables of `requires` mean the values at the
++         start of the pass. Ghost code in the body can assign those names (`old_x = x;`); so they are looked up in
++         `pass_start`, put in front of the environment at the end of the body, not in what the body left. Before, such an
++         assignment made a false `ensures` provable (a lemma's loop proved `false`). *)
++      let pass_start = old_xs_env @ pre_bound in
++      (* An exception out of the body leaves the loop; this loop's `old_x` must not reach the handler. *)
++      let econt throwl h env exceptp excep = econt throwl h (strip_own_old env) exceptp excep in
        let check_post h' env' =
++        let env' = pass_start @ env' in
 +        consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
          consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
          check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
        in
-@@ -2130,6 +2526,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2115,21 +2594,44 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let xs_ss_after = block_assigned_variables ss_after in
+       let exit_loop h' env' cont =
+         execute_branch (fun () -> check_post h' env');
+-        let env =
+-          flatmap
+-            begin fun (x, t) ->
++        (* SOUNDNESS: the values the loop's variables have on the way out are read from the environment of the pass
++           WITHOUT this loop's own `old_x`: a ghost local named old_x that the loop assigns then has its own value, not
++           the loop's old_x (x at the start of the pass). Found by the attack on the old_x fix. *)
++        let env_out = strip_own_old env' in
++        (* The old_x bindings go at the front of the environment, as for the body check above:
++           lookup takes the first match, so an earlier binding named old_x (a ghost local named old_x,
++           or the old_x of an enclosing requires/ensures loop) must not hide them. *)
++        let old_xs_env_exit = old_bindings_from env in
++        (* Bindings that do not change keep their identity (`b`), so that an enclosing loop finds its own old_x
++           bindings again (remove_own_bindings). *)
++        let env_after =
++          List.map
++            begin fun ((x, t) as b) ->
+               if List.mem x xs then
+                 if List.mem x xs_ss_after then
+-                  [(x, get_unique_var_symb_ x (List.assoc x tenv) true); ("old_" ^ x, t)]
++                  (x, get_unique_var_symb_ x (List.assoc x tenv) true)
+                 else
+-                  [(x, List.assoc x env'); ("old_" ^ x, t)]
++                  (x, List.assoc x env_out)
+               else
+-                [(x, t)]
++                b
+             end
+             env
          in
-         let ghostenv = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
-         produce_asn env [] h ghostenv env post real_unit None None $. fun h ghostenv env ->
+-        let ghostenv = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
+-        produce_asn env [] h ghostenv env post real_unit None None $. fun h ghostenv env ->
++        let env_post = old_xs_env_exit @ env_after in
++        let ghostenv_after = ghostenv in
++        let old_names_tenv = List.map (fun (x, _) -> x) old_xs_tenv in
++        let ghostenv_post = old_names_tenv @ ghostenv_after in
++        produce_asn env_post [] h ghostenv_post env_post post real_unit None None $. fun h ghostenv env ->
 +        produce_loop_temporaries l h env temps $. fun h ->
++        (* SOUNDNESS: this loop's `old_x` bindings are for its `ensures` only. After the loop they are removed again (by
++           position, see remove_own_bindings), so that an enclosing requires/ensures loop's `old_x`, or a ghost local of
++           that name, is the one seen after it. Before, the inner loop's binding stayed at the front, and an outer
++           `ensures x == old_x` was checked against x's value at the INNER loop's entry: a false `ensures` could be
++           proved, and code after the loop went unchecked (stock VeriFast 26.10 too, C and Rust). Only what `ensures`
++           binds (its pattern variables, in front) stays. *)
++        let env = remove_own_bindings ~own:old_xs_env_exit ~rest:env_after env in
++        let ghostenv = remove_own_bindings ~own:old_names_tenv ~rest:ghostenv_after ghostenv in
++        let tenv''' = remove_own_bindings ~own:old_xs_tenv ~rest:tenv' tenv''' in
          cont tenv''' ghostenv h env
        in
        let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
-@@ -2160,6 +2557,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2159,7 +2661,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+           econt
        end $. fun h' tenv''' env' ->
        begin match recursiveCallLoc with Some l -> reportStmtExec l | None -> () end;
-       let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) env' in
+-      let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) env' in
++      (* SOUNDNESS: the back edge: the next pass's `requires` and `decreases` are checked without this pass's `old_x`. *)
++      let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) (strip_own_old env') in
 +      consume_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
        consume_asn rules [] h' env ghostenv env'' pre true real_unit $. fun _ h' ghostenv'' env'' _ ->
        execute_branch begin fun () -> match (t_dec, dec) with
          (None, None) -> success()
-@@ -2192,6 +2590,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2173,14 +2677,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       end;
+       let bs' = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) xs in
+       let env'' =
+-        (flatmap
+-          begin fun (x, t) ->
+-            if List.mem x xs then
+-                [("old_" ^ x, t)]
+-            else
+-                []
+-          end
+-          env'')
++        old_bindings_from env''
+         @
+         (List.map
+           begin fun (x, t) ->
+@@ -2192,6 +2689,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            env'')
        in
        produce_asn env [] h' ghostenv'' env'' post real_unit None None $. fun h' _ _ ->
@@ -22963,7 +23114,7 @@ index 2b64679e..529055b0 100644
        let env' = bs' @ env' in
        if not pure then
          List.iter (function PureStmt _ -> () | s -> static_error (stmt_loc s) "Only pure statements are allowed after the recursive call." None) ss_after;
-@@ -2546,12 +2945,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2546,12 +3044,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                  (lems, ((p, i), (l, predinst_tparams, xs, body))::predinsts, localpreds, localpredinsts, typedecls)
                end
              | Func (l, Lemma(auto, trigger), tparams_with_bounds, rt, fn, xs, nonghost_callers_only, (functype_opt, None), contract_opt, terminates, Some body, is_virtual, overrides) ->
@@ -22980,7 +23131,7 @@ index 2b64679e..529055b0 100644
                let w = check_expr_t_pure tenv e voidPtrType in
                let typeid_term = eval_non_pure true h env w in
                (lems, predinsts, localpreds, localpredinsts, (tn, (l, typeid_term))::typedecls)
-@@ -2561,7 +2963,25 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2561,7 +3062,25 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            ds
        in
        let tparams = List.map fst typedecls @ tparams in
@@ -23007,7 +23158,7 @@ index 2b64679e..529055b0 100644
        let tenv = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", voidPtrType) typedecls @ tenv in
        let (lems, predinsts, localpreds, localpredinsts) = (List.rev lems, List.rev predinsts, List.rev localpreds, List.rev localpredinsts) in
        let funcnameterms' =
-@@ -2575,6 +2995,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2575,6 +3094,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        let env = List.map (fun (p, (l, ts, inputParamCount, ptype, psymb)) -> (p, psymb)) localpreds @ env in
        let ghostenv = List.map fst localpreds @ ghostenv in
        let tenv = List.map (fun (p, (l, ts, inputParamCount, ptype, psymb)) -> (p, ptype)) localpreds @ tenv in
@@ -23016,7 +23167,7 @@ index 2b64679e..529055b0 100644
        let predinstmap' =
          List.map
            begin fun ((p, (li, i)), (l, predinst_tparams, xs, body)) ->
-@@ -2589,12 +3011,40 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2589,12 +3110,40 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
              check_predinst0 [] 0 ts psymb inputParamCount (pn, ilist) tparams tenv env l p [] [] xs body
            end
        in
@@ -23057,7 +23208,7 @@ index 2b64679e..529055b0 100644
              (fn, FuncInfo (env, fterm, l, Lemma(auto, trigger), tparams', rt, xmap, nonghost_callers_only, pre, pre_tenv, post, terminates, (functype_opt, (None, None)), Some (Some (const_params, body)), false, []))
            end
            lems
-@@ -2605,6 +3055,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2605,6 +3154,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          List.fold_left
            begin fun lems0 (fn, FuncInfo (funenv, fterm, l, k, tparams', rt, xmap, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, Some (Some (const_params, (ss, closeBraceLoc))), _, _)) ->
              let gs', lems' = verify_func pn ilist [] lems0 boxes predinstmap funcmap tparams funenv l k tparams' rt fn xmap const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc in
@@ -23065,7 +23216,7 @@ index 2b64679e..529055b0 100644
              lems'
            end
            lems0
-@@ -2642,20 +3093,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2642,20 +3192,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            in
            consume_lifetime_tokens [] h typedecls
        end @@ fun h consumed_lifetime_token_chunks ->
@@ -23088,7 +23239,7 @@ index 2b64679e..529055b0 100644
          | Chunk (symb, targs, coef, ts, size)::chunks ->
            produce_chunk h symb targs coef (Some 1) ts size $. fun h ->
            iter h chunks
-@@ -2933,6 +3374,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -2933,6 +3473,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                  end
                  env
              in
@@ -23117,7 +23268,7 @@ index 2b64679e..529055b0 100644
              produce_asn env [] [] ghostenv env inv real_unit None None (fun h ghostenv env ->
                let blocks_done = block::blocks_done in
                verify_miniblock (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env ss (cont blocks_done) return_cont econt
-@@ -3315,7 +3778,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3315,7 +3877,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      in
      let tparam_typeid_tenv = tparam_typeid_env |> List.map (fun (x, t) -> (x, voidPtrType)) in
      let pre_tenv = tparam_typeid_tenv @ pre_tenv in
@@ -23127,7 +23278,7 @@ index 2b64679e..529055b0 100644
      let penv, heapy_ps, varargsLastParam = compute_heapy_params l k ps const_params pre_tenv ss in
      let sizemap, indinfo = compute_size_info penv ss in
      let prolog, ss = partition_ss k ss in
-@@ -3331,6 +3795,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3331,6 +3894,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          (false, RealFuncInfo (gs, g, terminates), g::gs, lems, [])
      in
      let env = [(current_thread_name, get_unique_var_symb current_thread_name current_thread_type)] @ penv @ env in
@@ -23136,7 +23287,7 @@ index 2b64679e..529055b0 100644
      let _ =
        check_focus l closeBraceLoc $. fun () ->
        check_should_fail () $. fun () ->
-@@ -3356,6 +3822,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3356,6 +3921,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
              let lifetime_inclusion_func_symb = get_pure_func_symb "lifetime_inclusion" in
              let lft_of_typeid_func_symb = get_pure_func_symb "lft_of" in
              let lft_of_type_func_symb = get_pure_func_symb "lft_of_type" in
@@ -23149,7 +23300,7 @@ index 2b64679e..529055b0 100644
              let rec iter tparam_typeid_env cont =
                match tparam_typeid_env with
                  [] -> cont ()
-@@ -3369,7 +3841,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3369,7 +3940,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                  assume (mk_app lifetime_inclusion_func_symb [func_lft; lft_term]) @@ fun () ->
                  iter tparam_typeid_env cont
              in
@@ -23160,7 +23311,7 @@ index 2b64679e..529055b0 100644
              let lifetime_token_pred_symb = get_pred_symb "lifetime_token" in
              let h =
                Chunk ((lifetime_token_pred_symb, true), [], real_unit, [func_lft], None) :: h
-@@ -3395,6 +3869,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3395,6 +3968,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                consume_chunk rules h env [] [] [] l (lifetime_token_pred_symb, true) [] real_unit real_unit_pat (Some 1) [TermPat func_lft] $. fun _ h _ _ _ _ _ _ ->
                cont h
              in
@@ -23168,7 +23319,7 @@ index 2b64679e..529055b0 100644
              cont h tenv env ghostenv consume_func_lft_token
            end else
              cont h tenv env ghostenv (fun h cont -> cont h)
-@@ -3960,7 +4435,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3960,7 +4534,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        let FuncInfo ([], fterm, _, k, tparams', rt, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, body, virt, overrides) = List.assoc g funcmap in
        if body = None && dialect = Some Rust && not (Filename.check_suffix g_file_name ".rsspec") then
          static_error l "A lemma function outside a .rsspec file must have a body. To assume a lemma, use the body '{ assume(false); }'." None;
@@ -23178,7 +23329,7 @@ index 2b64679e..529055b0 100644
          register_prototype_used l g (Some fterm);
          create_auto_lemma l (pn,ilist) g trigger pre post ps pre_tenv tparams'
        end;
-@@ -3987,6 +4463,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -3987,6 +4562,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        record_fun_timing l g begin fun () ->
        let FuncInfo ([], fterm, l, k, tparams', rt, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, (_, (prototype_opt, prototypeImplementationProof_opt)), Some (Some (const_params, (ss, closeBraceLoc))), is_virtual, overrides) = List.assoc g funcmap in
        push_tparam_bounds_table ();
@@ -23187,7 +23338,7 @@ index 2b64679e..529055b0 100644
        begin match prototype_opt, prototypeImplementationProof_opt with
          None, None -> ()
        | Some (k0, tparams0_with_bounds, rt0, ps0, nonghost_callers_only0, fenv, pre0, pre_tenv0, post0, terminates0), _ ->
-@@ -4056,15 +4534,24 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+@@ -4056,15 +4633,24 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
              prolog, lproof_end
          in
          Rocq_writer.rocq_suppress_output rocq_writer begin fun () ->
@@ -23214,7 +23365,7 @@ index 2b64679e..529055b0 100644
        verify_func pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams' rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc
        end in
        verify_funcs (pn, ilist) boxes gs' lems' ds
-@@ -4365,6 +4852,10 @@ Qed.
+@@ -4365,6 +4951,10 @@ Qed.
              let allow_ignore_ref_creation = allow_ignore_ref_creation
              let ignore_ref_creation = Vfbindings.get Vfparam_ignore_ref_creation vfbindings
              let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings
@@ -23225,7 +23376,7 @@ index 2b64679e..529055b0 100644
              let rocq_writer = rocq_writer
            end
          )
-@@ -4376,6 +4867,10 @@ Qed.
+@@ -4376,6 +4966,10 @@ Qed.
        end
      in
      check_should_fail ([], [], [], [], [], []) $. fun () ->
