@@ -1,14 +1,14 @@
 Mutant: M-char-next-finger-off
 Breaks: CharSearcher::next moves its finger one byte too far, off a char boundary.
 Copy: verified
-Focus: str/pattern.rs:1116
+Focus: str/pattern.rs:1203
 Options: 
 Refused-by: verifast
 Expect: No matching heap chunks: @(@str::pattern::CharSearcher_own
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1153,7 +1153,7 @@
+@@ -1240,7 +1240,7 @@
              //@ let k = utf8_seq_len(head(w));
              //@ utf8_first_char(w);
              //@ array_split_n(slice as *u8, fb - old_finger, k);

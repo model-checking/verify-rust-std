@@ -1,14 +1,14 @@
 Mutant: M-fn-matches-state-kept
 Breaks: the closure's matches claims that the closure's state is unchanged (v0 after the call); an FnMut closure may change it.
 Copy: verified
-Focus: str/pattern.rs:1654
+Focus: str/pattern.rs:1745
 Options:
 Refused-by: verifast
 Expect: Cannot prove self1 == v0
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1654,7 +1654,7 @@
+@@ -1745,7 +1745,7 @@
      fn matches(&mut self, c: char) -> bool
      // The closure may change its own state (`v1` is any owned value), also if it panics.
      //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <F>.own(t, v0) &*& char_own(t, c);

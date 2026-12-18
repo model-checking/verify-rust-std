@@ -240,7 +240,7 @@ index e7e07fef..19fda823 100644
  lem open_tuple_4_own<T1, T2, T3, T4>(t: thread_id_t, v: (T1, T2, T3, T4));
      req <(T1, T2, T3, T4)>.own(t, v);
 diff --git a/bin/rust/prelude_core.rsspec b/bin/rust/prelude_core.rsspec
-index 34d3057d..f49699cd 100644
+index 34d3057d..8effd257 100644
 --- a/bin/rust/prelude_core.rsspec
 +++ b/bin/rust/prelude_core.rsspec
 @@ -34,6 +34,10 @@ fix truncate_signed(x: i32, nbBits: i32) -> i32; // nbBits does not include the
@@ -549,7 +549,41 @@ index 34d3057d..f49699cd 100644
  
  fix is_utf8_tail(b: u8) -> bool {
      0x80 <= b && b <= 0xBF
-@@ -416,14 +576,15 @@ fix char_utf8(c: char) -> list<u8>;
+@@ -406,24 +566,43 @@ fix char_len_utf8(c: char) -> i32 {
+     if c as u32 < 0x80 { 1 } else if c as u32 < 0x800 { 2 } else if c as u32 < 0x10000 { 3 } else { 4 }
+ }
+ 
+-// The bytes that `char::encode_utf8` writes for `c`. For a Unicode scalar value, this is its UTF-8
+-// encoding. For other values (which VeriFast does not rule out for type `char`) it is whatever the
+-// encoder writes; it is then not necessarily valid UTF-8, and different values may give the same bytes.
+-// This function is left abstract; the specs of `char::encode_utf8` and `Chars::next` in
+-// std/lib.rsspec state what is known about it.
+-fix char_utf8(c: char) -> list<u8>;
++// The bytes that `char::encode_utf8` writes for `c`: std's `encode_utf8_raw_unchecked` (library/core/src/char/methods.rs),
++// written out. Its length is `char_len_utf8(c)`, chosen by the same bounds as std's `len_utf8`. A byte there is
++// `x | TAG` with `x = (code >> s & 0x3F) as u8`; as `x < 64`, that is `TAG + x % m`, where `m` is 64 for the tags 0x80 and
++// 0xC0, 32 for 0xE0 and 16 for 0xF0 (the bits of `x` that the tag has already are dropped). So the list is what the encoder
++// writes for every `u32` code, also for a `char` that is not a Unicode scalar value (which VeriFast does not rule out).
++// For a Unicode scalar value it is its UTF-8 encoding; that it is valid UTF-8 and one sequence is for a proof to show, not
++// an assumption.
++fix char_utf8(c: char) -> list<u8> {
++    if (c as u32) < 0x80 {
++        cons((c as u32) as u8, nil)
++    } else if (c as u32) < 0x800 {
++        cons((0xC0 + ((c as u32) / 64) % 64) as u8,
++        cons((0x80 + (c as u32) % 64) as u8, nil))
++    } else if (c as u32) < 0x10000 {
++        cons((0xE0 + ((c as u32) / 4096) % 32) as u8,
++        cons((0x80 + ((c as u32) / 64) % 64) as u8,
++        cons((0x80 + (c as u32) % 64) as u8, nil)))
++    } else {
++        cons((0xF0 + ((c as u32) / 262144) % 16) as u8,
++        cons((0x80 + ((c as u32) / 4096) % 64) as u8,
++        cons((0x80 + ((c as u32) / 64) % 64) as u8,
++        cons((0x80 + (c as u32) % 64) as u8, nil))))
++    }
++}
+ 
  pred str_share(k: lifetime_t, t: thread_id_t, l: *str) = exists(?bs) &*& [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true;
  type_pred_def <str>.share = str_share;
  
@@ -567,7 +601,7 @@ index 34d3057d..f49699cd 100644
  type_pred_def <str>.full_borrow_content = str_full_borrow_content;
  
  // Per-element shared ownership of an array of `length` elements, using <T>.share for each
-@@ -433,11 +594,24 @@ pred array_share<T>(k: lifetime_t, t: thread_id_t, l: *T, length: usize) =
+@@ -433,11 +612,24 @@ pred array_share<T>(k: lifetime_t, t: thread_id_t, l: *T, length: usize) =
      if length == 0 { true }
      else { [_](<T>.share(k, t, l)) &*& [_]array_share(k, t, l + 1, length - 1) };
  
@@ -592,7 +626,7 @@ index 34d3057d..f49699cd 100644
      array_share::<T>(k, t, strip_pointer_metadata(l as pointer) as *T, l.len());
  type_pred_def for<T> <[T]>.share = slice_share::<T>;
  
-@@ -447,11 +621,30 @@ type_pred_def for<T> <[T]>.share = slice_share::<T>;
+@@ -447,11 +639,30 @@ type_pred_def for<T> <[T]>.share = slice_share::<T>;
  // src/rust_frontend/vf_mir_translator/vf_mir_translator.ml (in-out `&mut [T]` parameters of generated
  // contracts); keep the two in sync.
  pred_ctor slice_full_borrow_content<T>(t: thread_id_t, l: *[T])() =
@@ -1108,7 +1142,7 @@ index a1e9a160..087c20b0 100644
  lem close_points_to_slice_at_lft<T>(p: *[T]);
      req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d6..0894dbe7 100644
+index a5d925d6..2f073b91 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -26,6 +26,13 @@ mod hint {
@@ -3048,7 +3082,15 @@ index a5d925d6..0894dbe7 100644
      impl<'a> std::iter::Iterator for std::str::Chars<'a> {
  
          // Decodes the first UTF-8 sequence of the remaining bytes, which must be valid UTF-8
-@@ -885,6 +2413,115 @@ mod str {
+@@ -875,7 +2403,6 @@ mod str {
+                 Option::Some(c) =>
+                     bs != [] &*&
+                     char_utf8(c) == take(utf8_seq_len(head(bs)), bs) &*&
+-                    char_len_utf8(c) == utf8_seq_len(head(bs)) &*&
+                     is_unicode_scalar_value(c) == true &*&
+                     chars1.as_str() as *u8 == chars0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
+                     chars1.as_str().len() == chars0.as_str().len() - utf8_seq_len(head(bs))
+@@ -885,6 +2412,110 @@ mod str {
  
      }
  
@@ -3082,9 +3124,9 @@ index a5d925d6..0894dbe7 100644
 +
 +        // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8
 +        // (`core::str::validations::next_code_point_reverse`). The remaining string shrinks at the end by
-+        // the char's length; the removed bytes are the char's UTF-8 encoding, so (UTF-8 sequences being
-+        // self-delimiting) the bytes that remain are valid UTF-8, and the first removed byte is the lead
-+        // byte of a sequence of the char's length.
++        // the char's length; the removed bytes are the char's UTF-8 encoding. (That the bytes that remain are
++        // valid UTF-8, and that the first removed byte is the lead byte of a sequence of the char's length, follow
++        // from this and the definitions; they are not assumed here.)
 +        fn next_back<'b>(self: &'b mut std::str::Chars<'a>) -> std::option::Option<char>;
 +        //@ req *self |-> ?chars0 &*& [?f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 +        /*@
@@ -3097,9 +3139,7 @@ index a5d925d6..0894dbe7 100644
 +                    chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c) &*&
 +                    char_len_utf8(c) <= chars0.as_str().len() &*&
 +                    is_unicode_scalar_value(c) == true &*&
-+                    drop(chars1.as_str().len(), bs) == char_utf8(c) &*&
-+                    utf8_seq_len(nth(chars1.as_str().len(), bs)) == char_len_utf8(c) &*&
-+                    is_valid_utf8(take(chars1.as_str().len(), bs)) == true
++                    drop(chars1.as_str().len(), bs) == char_utf8(c)
 +            };
 +        @*/
 +        //@ on_unwind_ens false;
@@ -3123,7 +3163,6 @@ index a5d925d6..0894dbe7 100644
 +                    bs != [] &*&
 +                    r.0 == ci0.offset() &*&
 +                    char_utf8(r.1) == take(utf8_seq_len(head(bs)), bs) &*&
-+                    char_len_utf8(r.1) == utf8_seq_len(head(bs)) &*&
 +                    is_unicode_scalar_value(r.1) == true &*&
 +                    ci1.as_str() as *u8 == ci0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
 +                    ci1.as_str().len() == ci0.as_str().len() - utf8_seq_len(head(bs)) &*&
@@ -3152,9 +3191,7 @@ index a5d925d6..0894dbe7 100644
 +                    ci1.offset() == ci0.offset() &*&
 +                    r.0 == ci0.offset() + ci1.as_str().len() &*&
 +                    is_unicode_scalar_value(r.1) == true &*&
-+                    drop(ci1.as_str().len(), bs) == char_utf8(r.1) &*&
-+                    utf8_seq_len(nth(ci1.as_str().len(), bs)) == char_len_utf8(r.1) &*&
-+                    is_valid_utf8(take(ci1.as_str().len(), bs)) == true
++                    drop(ci1.as_str().len(), bs) == char_utf8(r.1)
 +            };
 +        @*/
 +        //@ on_unwind_ens false;
@@ -3164,7 +3201,7 @@ index a5d925d6..0894dbe7 100644
  }
  
  mod char {
-@@ -893,6 +2530,12 @@ mod char {
+@@ -893,6 +2524,12 @@ mod char {
  
          impl char {
  
@@ -3177,20 +3214,27 @@ index a5d925d6..0894dbe7 100644
              // "Returns the number of bytes this char would need if encoded in UTF-8."
              fn len_utf8(self: char) -> usize;
              //@ req true;
-@@ -909,7 +2552,11 @@ mod char {
+@@ -901,15 +2538,15 @@ mod char {
+ 
+             // "Encodes this character as UTF-8 into the provided byte buffer, and then returns the subslice of
+             // the buffer that contains the encoded character." Panics if the buffer is not large enough;
+-            // this spec requires it to be large enough. The validity claim relies on is_valid_utf8 accepting
+-            // ED 9F 80..BF (U+D7C0..U+D7FF).
++            // this spec requires it to be large enough. It writes `char_utf8(self)` (prelude_core.rsspec: std's
++            // encoder written out). That those bytes are valid UTF-8 and one sequence is not assumed here: a proof
++            // that needs it shows it from the definitions.
+             fn encode_utf8<'a>(self: char, dst: &'a mut [u8]) -> &'a mut str;
+             //@ req (dst as *u8)[..dst.len()] |-> ?bs0 &*& char_len_utf8(self) <= dst.len();
+             /*@
              ens (dst as *u8)[..char_len_utf8(self)] |-> char_utf8(self) &*&
                  (dst as *u8 + char_len_utf8(self))[..dst.len() - char_len_utf8(self)] |-> drop(char_len_utf8(self), bs0) &*&
-                 result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
+-                result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
 -                if is_unicode_scalar_value(self) { is_valid_utf8(char_utf8(self)) == true } else { true };
-+                if is_unicode_scalar_value(self) {
-+                    is_valid_utf8(char_utf8(self)) == true &*&
-+                    // TRUSTED: the encoding is ONE UTF-8 sequence; its lead byte encodes its length.
-+                    utf8_seq_len(head(char_utf8(self))) == char_len_utf8(self)
-+                } else { true };
++                result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self);
              @*/
              //@ on_unwind_ens false;
  
-@@ -974,12 +2621,13 @@ mod alloc {
+@@ -974,12 +2611,13 @@ mod alloc {
          req true;
          ens Layout::from_size_align(l.size(), l.align()) == l;
      
@@ -3205,7 +3249,7 @@ index a5d925d6..0894dbe7 100644
              result.align() == layout.align();
      
      lem Layout_repeat_some_size_aligned(layout: Layout, n: usize);
-@@ -1034,6 +2682,16 @@ mod alloc {
+@@ -1034,6 +2672,16 @@ mod alloc {
          //@ ens [f](*self |-> l) &*& result == l.align() &*& is_power_of_2(result) == true;
          //@ on_unwind_ens false;
          
@@ -3222,7 +3266,7 @@ index a5d925d6..0894dbe7 100644
          fn alignment<'a>(self: &'a Layout) -> std::mem::Alignment;
          //@ req [?f](*self |-> ?l);
          //@ ens [f](*self |-> l) &*& result == std::mem::Alignment::new(l.align()) &*& result.as_nonzero_usize().get() == l.align();
-@@ -1045,7 +2703,7 @@ mod alloc {
+@@ -1045,7 +2693,7 @@ mod alloc {
              match result {
                  Result::Ok(r) =>
                      l.repeat(n) == some(pair(r.0, r.1)) &*&
@@ -3231,7 +3275,7 @@ index a5d925d6..0894dbe7 100644
                      l.size() <= r.1 &*&
                      r.1 % l.align() == 0 &*&
                      r.1 - l.size() < l.align() &*&
-@@ -1212,7 +2870,11 @@ mod alloc {
+@@ -1212,7 +2860,11 @@ mod alloc {
      //@ terminates;
      
      fn realloc(buffer: *u8, layout: Layout, new_size: usize) -> *u8;
@@ -3244,7 +3288,7 @@ index a5d925d6..0894dbe7 100644
      /*@
      ens
          if result == 0 {
-@@ -1407,13 +3069,14 @@ mod boxed {
+@@ -1407,13 +3059,14 @@ mod boxed {
          //@ on_unwind_ens thread_token(t);
          
          fn from_raw(x: *T) -> Box<T, std::alloc::Global>;
@@ -3261,7 +3305,7 @@ index a5d925d6..0894dbe7 100644
          //@ on_unwind_ens false;
          
      }
-@@ -1432,16 +3095,20 @@ mod boxed {
+@@ -1432,16 +3085,20 @@ mod boxed {
      
          fn leak<'a>(b: Box<T, A>) -> &'a mut T;
          //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
@@ -3285,7 +3329,7 @@ index a5d925d6..0894dbe7 100644
          @*/
          //@ on_unwind_ens false;
      
-@@ -1519,6 +3186,16 @@ mod option {
+@@ -1519,6 +3176,16 @@ mod option {
          req [?f]Option_Some(l) &*& [f](*Option_Some_0_ptr(l) |-> ?v0);
          ens [f](*l |-> Option::Some(v0));
      
@@ -3302,7 +3346,7 @@ index a5d925d6..0894dbe7 100644
      lem init_ref_Option_None<T>(p: *Option<T>, coef: real);
          req ref_init_perm::<Option<T>>(p, ?x) &*& [?f](*x |-> Option::None) &*& 0 < coef &*& coef < 1;
          ens ref_initialized::<Option<T>>(p) &*& ref_end_token(p, x, coef*f) &*& [(1-coef)*f](*x |-> Option::None) &*& [coef*f](*p |-> Option::None);
-@@ -1550,6 +3227,19 @@ mod option {
+@@ -1550,6 +3217,19 @@ mod option {
          //@ ens [f](*self |-> v) &*& result == (v != Option::None);
          //@ on_unwind_ens false;
          
@@ -3322,7 +3366,7 @@ index a5d925d6..0894dbe7 100644
          fn take<'a>(self: &'a mut Option<T>) -> Option<T>;
          //@ req *self |-> ?v;
          //@ ens *self |-> Option::None &*& result == v;
-@@ -1610,6 +3300,12 @@ mod result {
+@@ -1610,6 +3290,12 @@ mod result {
      }
      
      impl<T, E> Result<T, E> {
@@ -3335,7 +3379,7 @@ index a5d925d6..0894dbe7 100644
      
          fn unwrap(self: Result<T, E>) -> T;
          /*@
-@@ -1621,7 +3317,27 @@ mod result {
+@@ -1621,7 +3307,27 @@ mod result {
          @*/
          //@ ens true;
          //@ on_unwind_ens thread_token(t);
@@ -3364,7 +3408,7 @@ index a5d925d6..0894dbe7 100644
      }
  
      impl<T, E> std::ops::Try for std::result::Result<T, E> {
-@@ -1699,9 +3415,10 @@ mod vec {
+@@ -1699,9 +3405,10 @@ mod vec {
      
      /*@
      
@@ -3376,7 +3420,7 @@ index a5d925d6..0894dbe7 100644
      
      lem Vec_separate_buffer<T, A>(self: Vec<T, A>) -> *T;
          req [?f]Vec::<T, A>(self, ?capacity, ?elems);
-@@ -1811,8 +3528,13 @@ mod io {
+@@ -1811,8 +3518,13 @@ mod io {
  mod sync {
      mod atomic {
  
@@ -3390,7 +3434,7 @@ index a5d925d6..0894dbe7 100644
              SeqCst
          }
  
-@@ -1885,14 +3607,18 @@ mod sync {
+@@ -1885,14 +3597,18 @@ mod sync {
              //@ on_unwind_ens false;
  
              fn from_ptr<'a>(ptr: *mut usize) -> &'a AtomicUsize;
@@ -3411,7 +3455,7 @@ index a5d925d6..0894dbe7 100644
                      Ordering::SeqCst => is_AtomicUsize_fetch_add_ghop(?ghop, self, val, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
                  };
              @*/
-@@ -2017,9 +3743,111 @@ mod iter {
+@@ -2017,9 +3733,111 @@ mod iter {
          //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
          //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
          //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
@@ -3525,7 +3569,7 @@ index a5d925d6..0894dbe7 100644
  }
  
  mod fmt {
-@@ -2075,7 +3903,48 @@ mod convert {
+@@ -2075,7 +3893,48 @@ mod convert {
          fn into(self: Self) -> T;
          //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
          //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);
@@ -10502,7 +10546,7 @@ index 00000000..e6a22ba1
 +}
 \ No newline at end of file
 diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
-index 9621ba91..63296acc 100644
+index 9621ba91..ce651157 100644
 --- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
 +++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
 @@ -30,17 +30,42 @@
@@ -10881,7 +10925,7 @@ index 9621ba91..63296acc 100644
          // See what bodies were borrow checked.
          // let bodies_and_facts = get_bodies(tcx);
  
-@@ -271,13 +517,32 @@ impl rustc_driver::Callbacks for CompilerCalls {
+@@ -271,13 +517,45 @@ impl rustc_driver::Callbacks for CompilerCalls {
          //     .collect();
  
          let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
@@ -10895,23 +10939,36 @@ index 9621ba91..63296acc 100644
 +        vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
 +        let mut errors = helpers.rewrite_errors(tcx);
 +        errors.extend(exposed_macros::exposed_macros(tcx));
-+        // Part C: each `on_unwind { .. }` belongs to the one call whose span ends where the range's preceding token ends. If no
-+        // call or more than one call ends there, it is an ordinary error here (reported before any body is verified), and the
-+        // range is attached to no call (see encode_fn_call_data and encode_body).
++        // Part C: each `on_unwind { .. }` belongs to the one call, in each body, whose span ends where the range's preceding
++        // token ends. Calls are counted per body, as encode_fn_call_data attaches the range per body: a macro that is expanded
++        // more than once gives one body per expansion, all with a call at the same place, and the range then belongs to that
++        // call in each of them (as any other ghost range in the macro belongs to each expansion). If no body has a call that
++        // ends there, or some body has more than one, it is an ordinary error here (reported before any body is verified),
++        // and the range is attached to no call (see encode_fn_call_data and encode_body). As for every ghost range, a body
++        // only gets the ranges that lie in its own source span: a `macro_rules!` defined inside one function and used in a
++        // function nested in it gives the steps to the outer function only. That is sound (ghost steps left out can only make
++        // a proof fail, never pass), but the nested function then fails as if it had no `on_unwind`.
 +        for gr in ghost_ranges.iter_mut() {
 +            if gr.kind != preprocessor::GhostRangeKind::OnUnwind {
 +                continue;
 +            }
 +            let (Some(pos), Some(span)) = (gr.end_of_preceding_token_pos(), gr.span()) else { continue };
-+            let calls_ending_here = bodies
++            let calls_ending_here_per_body: Vec<usize> = bodies
 +                .iter()
-+                .flat_map(|(body, _)| body.basic_blocks.iter())
-+                .filter(|bb| matches!(&bb.terminator().kind, mir::TerminatorKind::Call { fn_span, .. } if fn_span.hi() == pos))
-+                .count();
-+            let message = match calls_ending_here {
-+                1 => continue,
-+                0 => "on_unwind is not directly after a call: write it right after the call's closing parenthesis",
-+                _ => "on_unwind is not supported here: more than one call ends at this point (for example an overloaded operator, a `?`, or a `for` loop), so which call it is for is not clear. Put the call in a statement of its own, such as `let r = f(..) /*@ on_unwind { .. } @*/;`",
++                .map(|(body, _)| {
++                    body.basic_blocks
++                        .iter()
++                        .filter(|bb| matches!(&bb.terminator().kind, mir::TerminatorKind::Call { fn_span, .. } if fn_span.hi() == pos))
++                        .count()
++                })
++                .filter(|&n| n > 0)
++                .collect();
++            let message = if calls_ending_here_per_body.is_empty() {
++                "on_unwind is not directly after a call: write it right after the call's closing parenthesis"
++            } else if calls_ending_here_per_body.iter().all(|&n| n == 1) {
++                continue;
++            } else {
++                "on_unwind is not supported here: more than one call ends at this point (for example an overloaded operator, a `?`, or a `for` loop), so which call it is for is not clear. Put the call in a statement of its own, such as `let r = f(..) /*@ on_unwind { .. } @*/;`"
 +            };
 +            gr.on_unwind_refused = true;
 +            errors.push((span, message));
@@ -10921,7 +10978,7 @@ index 9621ba91..63296acc 100644
  
          trace!("Ghost Ranges:\n{:#?}", ghost_ranges);
          for gr in &ghost_ranges {
-@@ -289,6 +554,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
+@@ -289,6 +567,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
          vf_mir_capnp_builder.set_ty_aliases(visitor.ty_aliases);
          vf_mir_capnp_builder.set_trait_impls(visitor.trait_impls);
          vf_mir_capnp_builder.add_bodies(bodies);
@@ -10929,7 +10986,7 @@ index 9621ba91..63296acc 100644
          let msg_cpn = vf_mir_capnp_builder.build(compiler);
          capnp::serialize::write_message(&mut ::std::io::stdout(), msg_cpn.borrow_inner())
              .unwrap();
-@@ -331,9 +597,81 @@ impl rustc_driver::Callbacks for CompilerCalls {
+@@ -331,9 +610,81 @@ impl rustc_driver::Callbacks for CompilerCalls {
  //     original_mir_borrowck(tcx, def_id)
  // }
  
@@ -11011,7 +11068,7 @@ index 9621ba91..63296acc 100644
  }
  
  struct TraitImplInfo {
-@@ -342,20 +680,22 @@ struct TraitImplInfo {
+@@ -342,20 +693,22 @@ struct TraitImplInfo {
      is_unsafe: bool,
      is_negative: bool,
      of_trait: rustc_hir::def_id::DefId,
@@ -11037,7 +11094,7 @@ index 9621ba91..63296acc 100644
  
      type NestedFilter = rustc_middle::hir::nested_filter::All;
  
-@@ -366,8 +706,8 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+@@ -366,8 +719,8 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
      fn visit_item(&mut self, item: &'tcx rustc_hir::Item<'tcx>) {
          match &item.kind {
              rustc_hir::ItemKind::Fn{ident, sig, generics, body, has_body} => {
@@ -11048,7 +11105,7 @@ index 9621ba91..63296acc 100644
                      return;
                  }
                  self.bodies.push((item.owner_id.def_id, sig.span))
-@@ -377,39 +717,61 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+@@ -377,39 +730,61 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
              rustc_hir::ItemKind::Impl(impl_) => {
                  if let Some(trait_impl_header) = &impl_.of_trait {
                      if let Some(of_trait) = trait_impl_header.trait_ref.trait_def_id() {
@@ -11142,7 +11199,7 @@ index 9621ba91..63296acc 100644
                          }
                      }
                  }
-@@ -570,6 +932,30 @@ use rustc_span::RemapPathScopeComponents;
+@@ -570,6 +945,30 @@ use rustc_span::RemapPathScopeComponents;
          ghost_decl_batches: LinkedList<Box<GhostRange>>,
      }
  
@@ -11173,7 +11230,7 @@ index 9621ba91..63296acc 100644
      fn collect_submodules<'tcx, 'a>(
          tcx: TyCtxt<'tcx>,
          annots: &'a mut LinkedList<Box<GhostRange>>,
-@@ -593,9 +979,18 @@ use rustc_span::RemapPathScopeComponents;
+@@ -593,9 +992,18 @@ use rustc_span::RemapPathScopeComponents;
                      Arc::as_ptr(&self.tcx.sess.source_map().lookup_source_file(body_span.lo())) {
                      body_span = header_span.to(body_span);
                  }
@@ -11193,7 +11250,7 @@ index 9621ba91..63296acc 100644
                      .collect();
                  let mod_submodules = collect_submodules(
                      self.tcx,
-@@ -675,7 +1070,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -675,7 +1083,11 @@ use rustc_span::RemapPathScopeComponents;
          ty_aliases: Vec<rustc_hir::def_id::LocalDefId>,
          trait_impls: Vec<super::TraitImplInfo>,
          bodies: Vec<(mir::Body<'tcx>, Span)>,
@@ -11206,7 +11263,7 @@ index 9621ba91..63296acc 100644
      }
  
      impl<'tcx: 'a, 'a> VfMirCapnpBuilder<'tcx> {
-@@ -687,10 +1086,26 @@ use rustc_span::RemapPathScopeComponents;
+@@ -687,10 +1099,26 @@ use rustc_span::RemapPathScopeComponents;
                  ty_aliases: Vec::new(),
                  trait_impls: Vec::new(),
                  bodies: Vec::new(),
@@ -11234,7 +11291,7 @@ index 9621ba91..63296acc 100644
          pub(super) fn set_directives(&mut self, directives: Vec<Box<GhostRange>>) {
              self.directives = directives;
          }
-@@ -719,6 +1134,10 @@ use rustc_span::RemapPathScopeComponents;
+@@ -719,6 +1147,10 @@ use rustc_span::RemapPathScopeComponents;
              self.bodies = bodies;
          }
  
@@ -11245,7 +11302,7 @@ index 9621ba91..63296acc 100644
          pub fn build(
              mut self,
              compiler: &Compiler,
-@@ -727,12 +1146,415 @@ use rustc_span::RemapPathScopeComponents;
+@@ -727,12 +1159,415 @@ use rustc_span::RemapPathScopeComponents;
              let mut vf_mir_cpn = msg_cpn.init_root();
              vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
              vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
@@ -11662,7 +11719,7 @@ index 9621ba91..63296acc 100644
              let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
              vf_mir_cpn.fill_trait_impls(&self.trait_impls, |mut trait_impl_cpn, trait_impl| {
                  trace!("Encoding trait impl");
-@@ -750,24 +1572,354 @@ use rustc_span::RemapPathScopeComponents;
+@@ -750,27 +1585,357 @@ use rustc_span::RemapPathScopeComponents;
                  );
                  trait_impl_cpn.set_is_unsafe(trait_impl.is_unsafe);
                  trait_impl_cpn.set_is_negative(trait_impl.is_negative);
@@ -11695,10 +11752,10 @@ index 9621ba91..63296acc 100644
                      item_cpn.set_name(&item.name); 
                      item_cpn.set_def_id(&item.def_id);
 +                    item_cpn.set_is_external_unsafe(item.is_external_unsafe);
-+                });
-+            });
-+        }
-+
+                 });
+             });
+         }
+ 
 +        /// The types that VeriFast might not tell apart from `ty` (G190), as patterns with inference variables, or None if
 +        /// this is not known. VeriFast drops `UnsafeCell` and `ManuallyDrop` and does not distinguish `*const T` from
 +        /// `*mut T`. It also drops the parameter types of function pointers and maps closures to `()`; such types are not
@@ -12000,7 +12057,7 @@ index 9621ba91..63296acc 100644
 +                let gen_args: Vec<ty::GenericArg<'tcx>> = trait_ref.args.iter().chain(args.iter().skip(impl_args_count)).collect();
 +                def_cpn.fill_gen_args(gen_args.iter().copied(), |gen_arg_cpn, gen_arg| {
 +                    Self::encode_gen_arg(enc_ctx.tcx, &mut enc_ctx, gen_arg, gen_arg_cpn);
-                 });
++                });
 +                def_cpn.fill_params(params.iter().map(|s| s.as_str()));
 +                def_cpn.set_name(name.as_str());
 +                // The other impls of the trait, for the check that VeriFast tells their headers apart from this one (G190)
@@ -12021,10 +12078,13 @@ index 9621ba91..63296acc 100644
 +                });
 +                let ty = self.tcx.type_of(*item_def_id).instantiate(self.tcx, args).skip_normalization();
 +                Self::encode_ty(enc_ctx.tcx, &mut enc_ctx, ty, def_cpn.init_ty());
-             });
-         }
- 
-@@ -784,8 +1936,23 @@ use rustc_span::RemapPathScopeComponents;
++            });
++        }
++
+         fn encode_traits(
+             &mut self,
+             req_adt_defs: &mut Vec<ty::AdtDef<'tcx>>,
+@@ -784,8 +1949,23 @@ use rustc_span::RemapPathScopeComponents;
                  }
                  let mut traits_cons_cpn = traits_cpn.init_cons();
                  let mut trait_cpn = traits_cons_cpn.reborrow().init_h();
@@ -12049,7 +12109,7 @@ index 9621ba91..63296acc 100644
                  let mut required_fns_cpn = trait_cpn.reborrow().init_required_fns();
                  for item in self
                      .tcx
-@@ -809,6 +1976,18 @@ use rustc_span::RemapPathScopeComponents;
+@@ -809,6 +1989,18 @@ use rustc_span::RemapPathScopeComponents;
                                          &hir_item.ident.span.data(),
                                          required_fn_cpn.reborrow().init_name_span(),
                                      );
@@ -12068,7 +12128,7 @@ index 9621ba91..63296acc 100644
                                      Self::encode_unsafety(
                                          match fn_sig.header.safety {
                                              hir::HeaderSafety::SafeTargetFeatures => todo!(),
-@@ -816,22 +1995,75 @@ use rustc_span::RemapPathScopeComponents;
+@@ -816,22 +2008,75 @@ use rustc_span::RemapPathScopeComponents;
                                          },
                                          required_fn_cpn.reborrow().init_unsafety(),
                                      );
@@ -12149,7 +12209,7 @@ index 9621ba91..63296acc 100644
                                      required_fn_cpn.fill_inputs(
                                          sig.inputs(),
                                          |input_cpn, input| {
-@@ -854,8 +2086,8 @@ use rustc_span::RemapPathScopeComponents;
+@@ -854,8 +2099,8 @@ use rustc_span::RemapPathScopeComponents;
                                      let contract: Vec<Box<GhostRange>> = self
                                          .annots
                                          .extract_if(|annot| {
@@ -12160,7 +12220,7 @@ index 9621ba91..63296acc 100644
                                          })
                                          .collect();
                                      required_fn_cpn.fill_contract(&contract, |annot_cpn, annot| {
-@@ -868,6 +2100,39 @@ use rustc_span::RemapPathScopeComponents;
+@@ -868,6 +2113,39 @@ use rustc_span::RemapPathScopeComponents;
                          }
                      }
                  }
@@ -12200,7 +12260,7 @@ index 9621ba91..63296acc 100644
                  traits_cpn = traits_cons_cpn.init_t();
              }
              req_adt_defs.extend(enc_ctx.get_req_adts());
-@@ -937,17 +2202,40 @@ use rustc_span::RemapPathScopeComponents;
+@@ -937,17 +2215,40 @@ use rustc_span::RemapPathScopeComponents;
                      body_cpn.reborrow().init_fn_sig_span(),
                  );
                  let body_span = body.span.data();
@@ -12251,7 +12311,7 @@ index 9621ba91..63296acc 100644
                  let mut_annots = annots.extract_if(|annot| {
                      annot.kind == GhostRangeKind::Mut
                  }).map(|annot| {
-@@ -958,6 +2246,20 @@ use rustc_span::RemapPathScopeComponents;
+@@ -958,6 +2259,20 @@ use rustc_span::RemapPathScopeComponents;
                  Self::encode_body(&mut enc_ctx, body_cpn);
                  req_adt_defs.extend(enc_ctx.get_req_adts());
              });
@@ -12272,7 +12332,7 @@ index 9621ba91..63296acc 100644
  
              // Encode directives
              vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
-@@ -1037,7 +2339,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1037,7 +2352,7 @@ use rustc_span::RemapPathScopeComponents;
              adt_did: hir::def_id::DefId,
              mut adt_did_cpn: adt_def_id_cpn::Builder<'_>,
          ) {
@@ -12281,7 +12341,7 @@ index 9621ba91..63296acc 100644
          }
  
          fn encode_adt_def(
-@@ -1098,6 +2400,63 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1098,6 +2413,63 @@ use rustc_span::RemapPathScopeComponents;
              });
              adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
              adt_def_cpn.set_is_repr_c(adt_def.repr().c());
@@ -12345,7 +12405,7 @@ index 9621ba91..63296acc 100644
          }
  
          fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
-@@ -1134,6 +2493,43 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1134,6 +2506,43 @@ use rustc_span::RemapPathScopeComponents;
              }
          }
  
@@ -12389,7 +12449,7 @@ index 9621ba91..63296acc 100644
          fn encode_field_def(
              tcx: TyCtxt<'tcx>,
              enc_ctx: &mut EncCtx<'tcx, 'a>,
-@@ -1146,6 +2542,10 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1146,6 +2555,10 @@ use rustc_span::RemapPathScopeComponents;
              let ty_cpn = fdef_cpn.reborrow().init_ty();
              let ty = tcx.type_of(fdef.did).instantiate_identity().skip_normalization();
              Self::encode_ty(tcx, enc_ctx, ty, ty_cpn);
@@ -12400,7 +12460,7 @@ index 9621ba91..63296acc 100644
              let vis_cpn = fdef_cpn.reborrow().init_vis();
              Self::encode_visibility(fdef.vis, vis_cpn);
              let span_cpn = fdef_cpn.init_span();
-@@ -1163,56 +2563,80 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1163,56 +2576,80 @@ use rustc_span::RemapPathScopeComponents;
              }
          }
  
@@ -12512,7 +12572,7 @@ index 9621ba91..63296acc 100644
                      proj_term_cpn.fill_args(projection_clause.projection_term.args, |arg_cpn, arg| {
                          Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, arg, arg_cpn);
                      });
-@@ -1224,6 +2648,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1224,6 +2661,11 @@ use rustc_span::RemapPathScopeComponents;
                              Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, term_cpn.init_const()),
                      }
                  }
@@ -12524,7 +12584,7 @@ index 9621ba91..63296acc 100644
                  _ => clause_cpn.set_ignored(()),
              }
          }
-@@ -1243,7 +2672,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1243,7 +2685,7 @@ use rustc_span::RemapPathScopeComponents;
              if generic_param.is_anonymous_lifetime() {
                  generic_param_cpn.set_name(&Self::anonymous_early_bound_lifetime_name(generic_param.index));
              } else {
@@ -12533,7 +12593,7 @@ index 9621ba91..63296acc 100644
              }
              let mut kind_cpn = generic_param_cpn.init_kind();
              match generic_param.kind {
-@@ -1266,6 +2695,23 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1266,6 +2708,23 @@ use rustc_span::RemapPathScopeComponents;
  
              let def_id = body.source.def_id();
  
@@ -12557,7 +12617,7 @@ index 9621ba91..63296acc 100644
              let kind = tcx.def_kind(def_id);
              let is_closure = match kind {
                  hir::def::DefKind::Fn | hir::def::DefKind::AssocFn => {
-@@ -1281,6 +2727,9 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1281,6 +2740,9 @@ use rustc_span::RemapPathScopeComponents;
                                      if let Some(drop_did) = tcx.lang_items().drop_trait() {
                                          if trait_did == drop_did {
                                              body_cpn.set_is_drop_fn(true);
@@ -12567,7 +12627,7 @@ index 9621ba91..63296acc 100644
                                          }
                                      }
                                  }
-@@ -1297,7 +2746,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1297,7 +2759,7 @@ use rustc_span::RemapPathScopeComponents;
                  _ => std::todo!("Unsupported definition kind"),
              };
  
@@ -12576,7 +12636,7 @@ index 9621ba91..63296acc 100644
              body_cpn.set_def_path(&def_path);
  
              let parent_module = tcx.parent_module_from_def_id(def_id.expect_local());
-@@ -1305,12 +2754,10 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1305,12 +2767,10 @@ use rustc_span::RemapPathScopeComponents;
                  body_cpn.set_module_def_path(&tcx.def_path_str(parent_module.to_def_id()));
              }
  
@@ -12593,7 +12653,7 @@ index 9621ba91..63296acc 100644
  
              if let Some(impl_did) = tcx.impl_of_assoc(def_id) {
                  let impl_hir_gens = tcx.hir_get_generics(impl_did.expect_local()).unwrap();
-@@ -1327,9 +2774,27 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1327,9 +2787,27 @@ use rustc_span::RemapPathScopeComponents;
                  );
  
                  let impl_clauses = tcx.clauses_of(impl_did).clauses;
@@ -12622,7 +12682,7 @@ index 9621ba91..63296acc 100644
              }
  
              if !is_closure {
-@@ -1348,6 +2813,21 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1348,6 +2826,21 @@ use rustc_span::RemapPathScopeComponents;
                  },
              );
  
@@ -12644,7 +12704,7 @@ index 9621ba91..63296acc 100644
              let clauses = tcx.clauses_of(def_id).clauses;
              trace!("Encoding clauses: {:?}", clauses);
              body_cpn
-@@ -1356,6 +2836,30 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1356,6 +2849,30 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_clause(enc_ctx, clause, clause_cpn);
                  });
  
@@ -12675,7 +12735,7 @@ index 9621ba91..63296acc 100644
              if !is_closure {
                  let contract_cpn = body_cpn.reborrow().init_contract();
                  let body_contract_span = crate::span_utils::body_contract_span(tcx, body);
-@@ -1390,24 +2894,21 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1390,24 +2907,21 @@ use rustc_span::RemapPathScopeComponents;
                  );
              } else {
                  let closure_ty = tcx.type_of(def_id).skip_binder();
@@ -12711,7 +12771,7 @@ index 9621ba91..63296acc 100644
                          def_path
                      );
                  }
-@@ -1469,6 +2970,20 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1469,6 +2983,20 @@ use rustc_span::RemapPathScopeComponents;
              let loop_spec_blocks = ghost_stmts
                  .extract_if(|annot| annot.kind == GhostRangeKind::LoopSpec)
                  .collect::<LinkedList<_>>();
@@ -12732,7 +12792,7 @@ index 9621ba91..63296acc 100644
              for b in &ghost_decl_blocks {
                  if b.kind == GhostRangeKind::GenericArgs {
                      panic!(
-@@ -1568,7 +3083,14 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1568,7 +3096,14 @@ use rustc_span::RemapPathScopeComponents;
              match n {
                  hir::ParamName::Plain(ident) => {
                      let ident_cpn = n_cpn.init_plain();
@@ -12748,7 +12808,7 @@ index 9621ba91..63296acc 100644
                  }
                  hir::ParamName::Fresh => {
                      let id_cpn = n_cpn.init_fresh();
-@@ -1758,6 +3280,145 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1758,6 +3293,145 @@ use rustc_span::RemapPathScopeComponents;
              local_decl.mutability
          }
  
@@ -12894,7 +12954,7 @@ index 9621ba91..63296acc 100644
          fn encode_local_decl(
              tcx: TyCtxt<'tcx>,
              enc_ctx: &mut EncCtx<'tcx, 'a>,
-@@ -1840,15 +3501,48 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1840,15 +3514,48 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_ty_fn_def(tcx, enc_ctx, def_id, substs, fn_def_ty_cpn);
                  }
                  ty::TyKind::FnPtr(binder, header) => {
@@ -12945,7 +13005,7 @@ index 9621ba91..63296acc 100644
                      if preds.len() == 1 {
                          let pred = preds[0];
                          if let Some(pred) = pred.no_bound_vars() {
-@@ -1856,7 +3550,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1856,7 +3563,7 @@ use rustc_span::RemapPathScopeComponents;
                                  ty::ExistentialPredicate::Trait(trait_ref) => {
                                      if trait_ref.args.is_empty() {
                                          dynamic_ty_cpn.set_is_just_trait(true);
@@ -12954,7 +13014,7 @@ index 9621ba91..63296acc 100644
                                      }
                                  }
                                  _ => {}
-@@ -1866,7 +3560,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1866,7 +3573,7 @@ use rustc_span::RemapPathScopeComponents;
                  }
                  ty::TyKind::Closure(def_id, gen_args) => {
                      let mut closure_ty_cpn = ty_kind_cpn.init_closure();
@@ -12963,7 +13023,7 @@ index 9621ba91..63296acc 100644
                      closure_ty_cpn.fill_substs(gen_args.iter(), |gen_arg_cpn, gen_arg| {
                          Self::encode_gen_arg(tcx, enc_ctx, gen_arg, gen_arg_cpn);
                      });
-@@ -1889,13 +3583,13 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1889,13 +3596,13 @@ use rustc_span::RemapPathScopeComponents;
                          ty::AliasTyKind::Free { def_id } => (crate::vf_mir_capnp::AliasTyKind::Free, def_id),
                      };
                      alias_ty_cpn.set_kind(kind_cpn);
@@ -12979,7 +13039,7 @@ index 9621ba91..63296acc 100644
                  }
                  ty::TyKind::Bound(_, _) => ty_kind_cpn.set_bound(()),
                  ty::TyKind::Placeholder(_) => ty_kind_cpn.set_placeholder(()),
-@@ -1994,7 +3688,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -1994,7 +3701,7 @@ use rustc_span::RemapPathScopeComponents;
              substs: ty::GenericArgsRef<'tcx>,
              mut fn_def_ty_cpn: fn_def_ty_cpn::Builder<'_>,
          ) {
@@ -12988,7 +13048,7 @@ index 9621ba91..63296acc 100644
              let late_bound_generic_param_count =
                  tcx.fn_sig(*def_id).skip_binder().bound_vars().len();
              debug!(
-@@ -2006,7 +3700,16 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2006,7 +3713,16 @@ use rustc_span::RemapPathScopeComponents;
              );
              let mut id_cpn = fn_def_ty_cpn.reborrow().init_id();
              id_cpn.set_name(&def_path);
@@ -13006,7 +13066,7 @@ index 9621ba91..63296acc 100644
              let substs_cpn = fn_def_ty_cpn.init_substs(substs.len());
              Self::encode_ty_args(enc_ctx, substs, substs_cpn);
          }
-@@ -2042,6 +3745,15 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2042,6 +3758,15 @@ use rustc_span::RemapPathScopeComponents;
                  },
                  ty::RegionKind::ReLateParam(_debruijn_index) => bug!(),
                  ty::RegionKind::ReStatic => region_cpn.set_id("'static"),
@@ -13022,7 +13082,7 @@ index 9621ba91..63296acc 100644
                  ty::RegionKind::ReVar(_) | ty::RegionKind::ReErased => {
                      // Todo @Nima: We should find a mapping of `RegionVid`s and lifetime variable names at `hir`
                      region_cpn.set_id(/*&format!("{:?}", region)*/ "'<erased>");
-@@ -2218,6 +3930,34 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2218,6 +3943,34 @@ use rustc_span::RemapPathScopeComponents;
              }
          }
  
@@ -13057,7 +13117,7 @@ index 9621ba91..63296acc 100644
          fn encode_rvalue(
              tcx: TyCtxt<'tcx>,
              enc_ctx: &mut EncCtx<'tcx, 'a>,
-@@ -2257,6 +3997,26 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2257,6 +4010,26 @@ use rustc_span::RemapPathScopeComponents;
                      }
                      let typing_env = enc_ctx.body().typing_env(tcx);
                      ref_data_cpn.set_place_does_not_need_drop(!place_ty.ty.needs_drop(tcx, typing_env));
@@ -13084,7 +13144,7 @@ index 9621ba91..63296acc 100644
                  }
                  mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
                  mir::Rvalue::RawPtr(raw_ptr_kind, place) => {
-@@ -2267,6 +4027,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2267,6 +4040,7 @@ use rustc_span::RemapPathScopeComponents;
                          mir::RawPtrKind::Const => mir::Mutability::Not,
                          mir::RawPtrKind::FakeForPtrMetadata => mir::Mutability::Mut,
                      }, mutability_cpn);
@@ -13092,7 +13152,7 @@ index 9621ba91..63296acc 100644
                      let place_cpn = raw_ptr_data_cpn.init_place();
                      Self::encode_place(enc_ctx, place, place_cpn);
                  }
-@@ -2276,6 +4037,11 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2276,6 +4050,11 @@ use rustc_span::RemapPathScopeComponents;
                      match cast_kind {
                          mir::CastKind::PointerExposeProvenance => cast_kind_cpn.set_pointer_expose_provenance(()),
                          mir::CastKind::PointerWithExposedProvenance => cast_kind_cpn.set_pointer_with_exposed_provenance(()),
@@ -13104,7 +13164,7 @@ index 9621ba91..63296acc 100644
                          mir::CastKind::PointerCoercion { .. } => cast_kind_cpn.set_pointer_coercion(()),
                          mir::CastKind::IntToInt => cast_kind_cpn.set_int_to_int(()),
                          mir::CastKind::FloatToInt => cast_kind_cpn.set_float_to_int(()),
-@@ -2290,6 +4056,22 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2290,6 +4069,22 @@ use rustc_span::RemapPathScopeComponents;
                      }
                      let operand_cpn = cast_data_cpn.reborrow().init_operand();
                      Self::encode_operand(tcx, enc_ctx, operand, operand_cpn);
@@ -13127,7 +13187,7 @@ index 9621ba91..63296acc 100644
                      let ty_cpn = cast_data_cpn.init_ty();
                      Self::encode_ty(tcx, enc_ctx, *ty, ty_cpn);
                  }
-@@ -2385,6 +4167,8 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2385,6 +4180,8 @@ use rustc_span::RemapPathScopeComponents;
                      let adt_def = enc_ctx.tcx.adt_def(*def_id);
                      let variant = adt_def.variant(*variant_idx);
                      adt_data_cpn.set_variant_id(variant.name.as_str());
@@ -13136,7 +13196,7 @@ index 9621ba91..63296acc 100644
                      Self::encode_adt_kind(
                          adt_def.adt_kind(),
                          adt_data_cpn.reborrow().init_adt_kind(),
-@@ -2402,7 +4186,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2402,7 +4199,7 @@ use rustc_span::RemapPathScopeComponents;
                  }
                  mir::AggregateKind::Closure(def_id, gen_args) => {
                      let mut closure_data_cpn = agg_kind_cpn.init_closure();
@@ -13145,7 +13205,7 @@ index 9621ba91..63296acc 100644
                      closure_data_cpn.fill_gen_args(gen_args.iter(), |gen_arg_cpn, gen_arg| {
                          Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, gen_arg, gen_arg_cpn);
                      });
-@@ -2440,6 +4224,9 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2440,6 +4237,9 @@ use rustc_span::RemapPathScopeComponents;
                  mir::BinOp::Ge => bin_op_cpn.set_ge(()),
                  mir::BinOp::Gt => bin_op_cpn.set_gt(()),
                  mir::BinOp::Offset => bin_op_cpn.set_offset(()),
@@ -13155,7 +13215,7 @@ index 9621ba91..63296acc 100644
                  _ => todo!(),
              }
          }
-@@ -2507,7 +4294,8 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2507,7 +4307,8 @@ use rustc_span::RemapPathScopeComponents;
                      call_source,
                      fn_span,
                  } => {
@@ -13165,7 +13225,7 @@ index 9621ba91..63296acc 100644
                      Self::encode_fn_call_data(
                          tcx,
                          enc_ctx,
-@@ -2532,6 +4320,35 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2532,6 +4333,35 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
                      Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
                      Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
@@ -13201,7 +13261,7 @@ index 9621ba91..63296acc 100644
                  }
                  mir::TerminatorKind::TailCall { .. } => terminator_kind_cpn.set_tail_call(()),
                  mir::TerminatorKind::Assert {
-@@ -2603,8 +4420,16 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2603,8 +4433,16 @@ use rustc_span::RemapPathScopeComponents;
              let func_cpn = fn_call_data_cpn.reborrow().init_func();
              let func_span_opt = Self::encode_operand(tcx, enc_ctx, func, func_cpn);
  
@@ -13220,7 +13280,7 @@ index 9621ba91..63296acc 100644
                  Self::encode_operand(tcx, enc_ctx, &arg.node, arg_cpn);
              });
  
-@@ -2625,6 +4450,22 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2625,6 +4463,22 @@ use rustc_span::RemapPathScopeComponents;
              let call_span_data_cpn = fn_call_data_cpn.reborrow().init_call_span();
              Self::encode_span_data(tcx, &fn_span.data(), call_span_data_cpn);
  
@@ -13243,7 +13303,7 @@ index 9621ba91..63296acc 100644
              if let Some(func_span) = func_span_opt {
                  let func_span_hi = func_span.hi();
                  let ghost_generic_arg_lists: Vec<_> = enc_ctx
-@@ -2641,6 +4482,42 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2641,6 +4495,42 @@ use rustc_span::RemapPathScopeComponents;
                      Self::encode_annotation(tcx, &ghost_generic_arg_lists[0], annot_cpn);
                  }
              }
@@ -13286,7 +13346,7 @@ index 9621ba91..63296acc 100644
          }
  
          fn encode_operand(
-@@ -2724,7 +4601,12 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2724,7 +4614,12 @@ use rustc_span::RemapPathScopeComponents;
                          Self::encode_ty(tcx, enc_ctx, *ty, val_cpn.init_ty());
                      } else {
                          let mut unevaluated_cpn = const_cpn.init_unevaluated();
@@ -13300,7 +13360,7 @@ index 9621ba91..63296acc 100644
                          unevaluated_cpn.fill_args(unevaluated_const.args, |arg_cpn, arg| {
                              Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
                          });
-@@ -2734,6 +4616,36 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2734,6 +4629,36 @@ use rustc_span::RemapPathScopeComponents;
              }
          }
  
@@ -13337,7 +13397,7 @@ index 9621ba91..63296acc 100644
          fn encode_typesystem_constant(
              tcx: TyCtxt<'tcx>,
              enc_ctx: &mut EncCtx<'tcx, 'a>,
-@@ -2780,6 +4692,7 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2780,6 +4705,7 @@ use rustc_span::RemapPathScopeComponents;
                  // Used to hold computed value.
                  CK::Value(value) => {
                      let mut value_cpn = const_kind_cpn.init_value();
@@ -13345,7 +13405,7 @@ index 9621ba91..63296acc 100644
                      Self::encode_ty(tcx, enc_ctx, value.ty, value_cpn.reborrow().init_ty());
                      Self::encode_val_tree(tcx, enc_ctx, &value.valtree, value_cpn.init_val_tree());
                  }
-@@ -2821,14 +4734,33 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2821,14 +4747,33 @@ use rustc_span::RemapPathScopeComponents;
              match alloc {
                  rustc_middle::mir::interpret::GlobalAlloc::Function{..} => global_alloc_cpn.set_function(()),
                  rustc_middle::mir::interpret::GlobalAlloc::VTable(_, _) => global_alloc_cpn.set_v_table(()),
@@ -13381,7 +13441,7 @@ index 9621ba91..63296acc 100644
                  }
                  rustc_middle::mir::interpret::GlobalAlloc::TypeId{..} => global_alloc_cpn.set_type_id(()),
              }
-@@ -2880,7 +4812,23 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2880,7 +4825,23 @@ use rustc_span::RemapPathScopeComponents;
                      });
                      const_value_cpn.set_slice(bytes);
                  }
@@ -13406,7 +13466,7 @@ index 9621ba91..63296acc 100644
              }
          }
  
-@@ -2977,12 +4925,29 @@ use rustc_span::RemapPathScopeComponents;
+@@ -2977,12 +4938,29 @@ use rustc_span::RemapPathScopeComponents;
                       */
                      PlaceKind::Other
                  }

@@ -13,8 +13,8 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch20 && PATH=~/vf-ch20/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: no refinement errors; then 2571 statements for `verified/` with debug assertions on, and 2567 with them off; and, both
-times, 1050 for the two copies ("Panics"). These are sums over separate runs, so shared source lines count more than once. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. The present
+Expected: no refinement errors; then 2639 statements for `verified/` with debug assertions on, and 2635 with them off; and, both
+times, 1056 for the two copies ("Panics"). These are sums over separate runs, so shared source lines count more than once. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. The present
 form has been run only on an arm64 Mac. There, `gcc` must be Apple's and `rustc` must be rustup's.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`.
@@ -61,13 +61,14 @@ as panics. Stack overflow, running out of memory and aborts do not.
 | `matches` of `[char; N]` | only if `<[char]>::contains` does (its contract allows it) | the array is a valid value |
 | `matches` of `&[char; N]`, `&[char]` | not proved (see "What is not proved") | not proved |
 
-- **Two copies.** The contracts after a panic of eight functions are stated in `verified/`, but checked in `verified-unwind/`:
-  `next` and `next_back` of `MultiCharEqSearcher`, and the wrappers' six methods (macro `searcher_methods!`). There the search
-  methods and `into_searcher` are `unsafe fn`, and some are written out for each type. In `verified/`, these eight are the only
-  functions checked with `-ignore_unwind_paths`.
+- **Every function's paths after a panic are checked in `verified/`**, with no exception. The eight functions that call the
+  user's pattern (`next` and `next_back` of `MultiCharEqSearcher`, and the wrappers' six methods, macro `searcher_methods!`) have
+  ghost steps on the path where that call panics (`f(..) /*@ on_unwind { .. } @*/`), which show `C` again.
+- **A second copy, `verified-unwind/`**, checks the same eight with their contracts after a panic written out field by field, and
+  the `into_searcher` of the wrappers, with the search methods and `into_searcher` as `unsafe fn` (some written out for each type).
 - **`matches` of `[char; N]` is proved in `verified-unwind/` only.** Its proof ends a lifetime on the path where `contains` panics,
-  with an `on_unwind` block after the call, and VeriFast refuses such a block in a file that is also checked with
-  `-ignore_unwind_paths`. In `verified/` it has no contract and is skipped, as before; the code is the same in both copies.
+  with an `on_unwind` block after the call. In `verified/` it has no contract and is skipped, as before; the code is the same in
+  both copies.
 - The functions of `StrSearcher` and `TwoWaySearcher` that have a contract here are checked without that option too; what they
   promise is in the Challenge 21 proof.
 - "Only if `matches` does" is checked on `verified-calm/`, which is `verified/` with `on_unwind_ens false` for every function of the
@@ -122,9 +123,16 @@ neither panics or drops anything. That is by reading, not machine-checked. `veri
     `[u8]`, `memchr`/`memrchr` (only that a returned index is in range and holds the byte), and `contains` (only the
     contract of a safe function with two shared references: nothing about the result, and it may panic).
   - Beyond the challenge's own list: `next`, `next_back` and `as_str` of `Chars` and `CharIndices`, and `CharIndices::offset`;
-    `str::get_unchecked`, `chars`, `char_indices`, `as_bytes`, `len`; `char::encode_utf8` and `len_utf8`, including that the
-    encoding is one UTF-8 sequence; the conversions between `usize` and `u8`; `Result::expect`; `?` on `Option`; and
-    the call of a closure (`FnMut::call_mut`), which may change the closure's state, also if it panics.
+    `str::get_unchecked`, `chars`, `char_indices`, `as_bytes`, `len`; `char::encode_utf8` and `len_utf8`; the conversions
+    between `usize` and `u8`; `Result::expect`; `?` on `Option`; and the call of a closure (`FnMut::call_mut`), which may change
+    the closure's state, also if it panics.
+  - What these say about UTF-8 is kept to what the functions do. `encode_utf8` writes `char_utf8(c)`, which is std's encoder
+    (`encode_utf8_raw_unchecked`) written out in VeriFast's library; `len_utf8` gives `char_len_utf8(c)`, std's `len_utf8`
+    written out. `next` of `Chars` and `CharIndices` decodes the first char, whose bytes are those at the front; `next_back`
+    the last one, whose bytes are those at the end. **Proved here, not assumed:** that `char_utf8(c)` is, for every `char`,
+    valid UTF-8 that is one sequence of `char_len_utf8(c)` bytes, 1 to 4, whose first byte gives that length (lemma
+    `char_utf8_facts`); and so that what `next` leaves starts at a char boundary, and that where `next_back` cuts is a char
+    boundary with valid UTF-8 before it (lemma `char_back_valid`).
 - **When these library functions panic.** Range indexing: only if the range is out of bounds. The closure, and `<[T]>::contains`
   (it calls `T::eq`): at any time. The others: never, when used as their contracts ask. The evidence is the library's own code (lines of `library/core/src`):
 
@@ -158,7 +166,7 @@ neither panics or drops anything. That is by reading, not machine-checked. `veri
 
 Each declaration of `verified/` has a VeriFast run of its own (`verify-panics.sh`). The scripts fail if:
 
-- `-ignore_unwind_paths` is used anywhere but for the eight functions named above;
+- `-ignore_unwind_paths` (which skips the paths after a panic) is used anywhere;
 - anything that a function promises after a panic differs from `panic-contracts.txt`;
 - the number of verified statements differs (a function that loses its contract is skipped without a message), or a method of one of
   the six searchers is skipped, other than the hand-written `Debug::fmt` of `CharPredicateSearcher`;
@@ -177,8 +185,8 @@ trait methods, contracts of library functions, and repairs. It has not been revi
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `f7f2bbeb9a8b07424b94383f8de96bef7f6345b8` of
-  https://github.com/tonygair/verifast (branch `ch20-matches-vf-2026-12-18`). Nothing is downloaded from there.
+- The patched `src` and `bin` are those of commit `c45bc72e3f2b3138947a4f4d4b12466825a82874` of
+  https://github.com/tonygair/verifast (branch `ch20-trusted-vf-2026-12-18`). Nothing is downloaded from there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the

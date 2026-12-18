@@ -915,6 +915,93 @@ lem utf8_take_boundary(bs: list<u8>, j: i32)
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The UTF-8 encoding of a char. `char_utf8` is std's encoder written out (VeriFast's prelude_core.rsspec). That it gives,
+// for a Unicode scalar value, valid UTF-8 that is one sequence of `char_len_utf8` bytes is proved here, not assumed.
+// ---------------------------------------------------------------------------------------------
+
+// The base-64 digits of a natural number: dividing by 64 twice is dividing by 4096, and so on.
+lem utf8_div64(x: i32)
+    req 0 <= x;
+    ens x / 64 / 64 == x / 4096 &*& x / 4096 / 64 == x / 262144 &*&
+        x == x / 64 * 64 + x % 64 &*& 0 <= x % 64 &*& x % 64 < 64 &*&
+        x / 64 == x / 4096 * 64 + x / 64 % 64 &*& 0 <= x / 64 % 64 &*& x / 64 % 64 < 64 &*&
+        x / 4096 == x / 262144 * 64 + x / 4096 % 64 &*& 0 <= x / 4096 % 64 &*& x / 4096 % 64 < 64 &*&
+        0 <= x / 262144;
+{
+    div_rem_nonneg(x, 64);
+    div_rem_nonneg(x / 64, 64);
+    div_rem_nonneg_unique(x, 4096, x / 64 / 64, x / 64 % 64 * 64 + x % 64);
+    div_rem_nonneg(x / 4096, 64);
+    div_rem_nonneg_unique(x, 262144, x / 4096 / 64, x / 4096 % 64 * 4096 + x / 64 % 64 * 64 + x % 64);
+}
+
+// A number below m is its own remainder modulo m.
+lem utf8_small_mod(q: i32, m: i32)
+    req 0 <= q &*& q < m;
+    ens q % m == q;
+{
+    div_rem_nonneg_unique(q, m, 0, q);
+}
+
+// The digits of a four-byte code, up to 0x10FFFF: the lead digit is 0 to 4, and the next one is in range for it.
+lem utf8_four_bytes(x: i32)
+    req 0x10000 <= x &*& x <= 0x10FFFF;
+    ens x / 262144 % 16 == x / 262144 &*& 0 <= x / 262144 &*& x / 262144 <= 4 &*&
+        (x / 262144 != 0 || 16 <= x / 4096 % 64) &*& (x / 262144 < 4 || x / 4096 % 64 <= 15);
+{
+    utf8_div64(x);
+    utf8_small_mod(x / 262144, 16);
+    if x / 262144 < 4 {
+    } else {
+        assert x / 4096 % 64 <= 15;
+    }
+}
+
+// `encode_utf8` writes, for a Unicode scalar value, valid UTF-8 that is one sequence of `char_len_utf8` bytes, 1 to 4,
+// whose lead byte says that length.
+lem char_utf8_facts(c: char)
+    req is_unicode_scalar_value(c) == true;
+    ens length(char_utf8(c)) == char_len_utf8(c) &*& 1 <= char_len_utf8(c) &*& char_len_utf8(c) <= 4 &*&
+        is_valid_utf8(char_utf8(c)) == true &*& utf8_seq_len(head(char_utf8(c))) == char_len_utf8(c);
+{
+    let x = c as u32;
+    utf8_div64(x);
+    if x < 0x80 {
+    } else if x < 0x800 {
+        utf8_small_mod(x / 64, 64);
+        assert 0xC2 <= 0xC0 + x / 64 % 64;
+        assert is_valid_utf8(char_utf8(c)) == true;
+    } else if x < 0x10000 {
+        assert x / 4096 < 16;
+        utf8_small_mod(x / 4096, 32);
+        if x / 4096 == 0 {
+            assert 32 <= x / 64 % 64;
+        }
+        if x / 4096 == 13 {
+            assert x / 64 % 64 <= 31;
+        }
+        assert is_valid_utf8(char_utf8(c)) == true;
+    } else {
+        utf8_four_bytes(x);
+    }
+}
+
+// `Chars::next_back` on valid UTF-8 `w` leaves `m` bytes and gives the char whose encoding is the rest. Then `m` is a char
+// boundary: the `m` bytes are valid UTF-8, and the byte at `m` is the lead byte of a sequence of the char's length.
+lem char_back_valid(c: char, w: list<u8>, m: i32)
+    req is_valid_utf8(w) == true &*& is_unicode_scalar_value(c) == true &*& 0 <= m &*& m <= length(w) &*&
+        drop(m, w) == char_utf8(c);
+    ens is_valid_utf8(take(m, w)) == true &*& utf8_seq_len(nth(m, w)) == char_len_utf8(c) &*&
+        m + char_len_utf8(c) == length(w) &*& is_char_boundary(w, m) == true;
+{
+    char_utf8_facts(c);
+    length_drop(m, w);
+    drop_n_plus_one(m, w);
+    utf8_valid_head(char_utf8(c));
+    utf8_take_boundary(w, m);
+}
+
 // The window between two char boundaries of valid UTF-8 is valid UTF-8.
 lem utf8_window_valid(hb: list<u8>, a: i32, b: i32)
     req is_valid_utf8(hb) == true &*& 0 <= a &*& a <= b &*& b <= length(hb) &*&
@@ -1352,6 +1439,9 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
             //@ let r1 = precreate_ref(&iter);
             //@ init_ref_readonly(r1, 1/2);
             //@ let m = old_finger - f0 - char_len_utf8(ch);
+            //@ length_drop(f0, hb);
+            //@ length_take(old_finger - f0, drop(f0, hb));
+            //@ char_back_valid(ch, take(old_finger - f0, drop(f0, hb)), m);
             //@ char_back_boundary(hb, f0, old_finger, m);
             //@ array_split_n(slice as *u8, old_finger - f0, m);
             self.finger_back -= old_len - iter.as_str().len();
@@ -1556,6 +1646,7 @@ unsafe impl Pattern for char {
     {
         //@ open char_own(t, self);
         //@ str_share_to_bytes('a, t, haystack, q);
+        //@ char_utf8_facts(self);
         //@ assert [_]str_bytes('a, haystack, ?hb);
         //@ str_bytes_facts('a, haystack, hb);
         let mut utf8_encoded = [0; char::MAX_LEN_UTF8];
@@ -1781,8 +1872,7 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
         [_]Hay('a, s0.haystack)(?hb) &*& step_ok(result, hb) == true;
     @*/
     /*@
-    // If `matches` panics, C holds again and the char it was testing has been taken off the front. This is checked in
-    // ../../verified-unwind (README.md, "Panics").
+    // If `matches` panics, C holds again and the char it was testing has been taken off the front (README.md, "Panics").
     on_unwind_ens false;
     @*/
     {
@@ -1889,6 +1979,9 @@ unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, 
             //@ let r1 = precreate_ref(s);
             //@ init_ref_readonly(r1, 1/2);
             //@ let m = pl - char_len_utf8(c);
+            //@ length_drop(o, hb);
+            //@ length_take(pl, drop(o, hb));
+            //@ char_back_valid(c, take(pl, drop(o, hb)), m);
             //@ array_split_n(s0.haystack as *u8 + o, pl, m);
             let len = s.as_str/*@::<'a, '_>@*/().len();
             //@ array_join_two(s0.haystack as *u8 + o, m, pl - m);

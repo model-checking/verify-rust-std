@@ -43,23 +43,23 @@ verified/str/pattern.rs: fn next_back(&mut self) -> SearchStep
 verified/str/pattern.rs: fn next(&mut self) -> SearchStep
     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
     (s1.0).haystack == (s0.0).haystack &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
-    front_moved_one_char(s0.0, s1.0, hb) == true; // checked in ../../verified-unwind
+    front_moved_one_char(s0.0, s1.0, hb) == true;
 verified/str/pattern.rs: fn next_match(&mut self) -> Option<(usize, usize)>
     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
-    (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
+    (<Self>.hay)(s1) == (<Self>.hay)(s0);
 verified/str/pattern.rs: fn next_reject(&mut self) -> Option<(usize, usize)>
     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
-    (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
+    (<Self>.hay)(s1) == (<Self>.hay)(s0);
 verified/str/pattern.rs: fn next_back(&mut self) -> SearchStep
     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
     (s1.0).haystack == (s0.0).haystack &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
-    back_moved_one_char(s0.0, s1.0, hb) == true; // checked in ../../verified-unwind
+    back_moved_one_char(s0.0, s1.0, hb) == true;
 verified/str/pattern.rs: fn next_match_back(&mut self) -> Option<(usize, usize)>
     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
-    (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
+    (<Self>.hay)(s1) == (<Self>.hay)(s0);
 verified/str/pattern.rs: fn next_reject_back(&mut self) -> Option<(usize, usize)>
     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
-    (<Self>.hay)(s1) == (<Self>.hay)(s0); // checked in ../../verified-unwind
+    (<Self>.hay)(s1) == (<Self>.hay)(s0);
 verified/str/pattern.rs: fn new(haystack: &'a str, needle: &'b str) -> StrSearcher<'a, 'b>
     on_unwind_ens thread_token(t) &*& 2 <= needle.len() &*&
     [?h]std::slice::elems_or_empty::<u8>(needle as *u8, needle.len(), nb) &*&

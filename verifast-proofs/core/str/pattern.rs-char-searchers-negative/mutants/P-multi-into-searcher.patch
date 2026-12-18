@@ -1,14 +1,14 @@
 Mutant: P-multi-into-searcher
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
 Copy: verified
-Focus: str/pattern.rs:1699
+Focus: str/pattern.rs:1790
 Options: 
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1699,7 +1699,7 @@
+@@ -1790,7 +1790,7 @@
      fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C>
      //@ req thread_token(?t) &*& [?q]lifetime_token('_) &*& <C>.own(t, self.0) &*& [_]str_share('_, t, haystack);
      /*@

@@ -1,14 +1,14 @@
 Mutant: P-char-into-searcher
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
 Copy: verified
-Focus: str/pattern.rs:1558
+Focus: str/pattern.rs:1648
 Options: 
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1557,7 +1557,7 @@
+@@ -1647,7 +1647,7 @@
      #[inline]
      fn into_searcher<'a>(self, haystack: &'a str) -> Self::Searcher<'a>
      //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& char_own(t, self) &*& [_]str_share('a, t, haystack);

@@ -13,9 +13,9 @@ RUSTC_ARGS="--edition 2021 -C target-feature=-neon${VFTARGET:+ --target $VFTARGE
 OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
 
-# The option that skips the paths after a panic may be used in one place only: for the eight functions that verify-panics.sh names.
-if [ "$(grep -rn 'ignore_unwind[_]paths' --include='*.sh' --include='*.rs' . | wc -l)" -ne 1 ] || [ "$(grep -cx '    skip_panics=-ignore_unwind[_]paths' verify-panics.sh)" -ne 1 ]; then
-  echo "::error::The option that skips the paths after a panic is used where it is not expected."
+# The option that skips the paths after a panic is not used: every function's paths after a panic are checked.
+if grep -rn 'ignore_unwind[_]paths' --include='*.sh' --include='*.rs' .; then
+  echo "::error::The option that skips the paths after a panic is used."
   false
 fi
 
@@ -50,5 +50,5 @@ code_diff verified verified-unwind
 
 # The VeriFast runs, with debug assertions on (the default) and off. STATEMENTS is for verified/. If the proof changes, update
 # these numbers and the ones in README.md.
-RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=on" STATEMENTS=2571 bash verify-panics.sh
-RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=off" STATEMENTS=2567 bash verify-panics.sh
+RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=on" STATEMENTS=2639 bash verify-panics.sh
+RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=off" STATEMENTS=2635 bash verify-panics.sh

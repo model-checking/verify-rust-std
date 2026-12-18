@@ -12,8 +12,8 @@ the code. `verify.sh` checks that every one of them is refused, with debug asser
 - A mutant marked `Refused-by: refinement-checker` has to be refused by the refinement checker. These change what the code computes
   but keep it safe. Only the comparison with `original/` catches them.
 
-The options are those of `../pattern.rs-char-searchers/verify-panics.sh`: paths after a panic included, overflow checks on, and
-`-ignore_unwind_paths` only for the eight declarations that it names (their paths after a panic are checked in `verified-unwind/`).
+The options are those of `../pattern.rs-char-searchers/verify-panics.sh`: paths after a panic included for every declaration,
+overflow checks on.
 Like that script, this needs the changed VeriFast that `../pattern.rs-char-searchers/README.md` names, so it is run by
 `.github/workflows/verifast-challenge-20.yml` and is not called from `check-verifast-proofs-negative.sh`. With release 26.10,
 every mutant would fail, but for the wrong reason.
@@ -27,12 +27,21 @@ prove nothing. One for each declaration of the char searchers with a contract an
 `next_back`) and the six methods of `searcher_methods!`; and `MultiCharEq::matches` of `[char; N]`, whose proof is in
 `verified-unwind/` (`P-arr-matches`).
 
-**`U-*` (12): a false postcondition after a panic.** The same, in `on_unwind_ens`, for each declaration that may panic: in
-`verified/` where its paths after a panic are checked there (the four default methods and `matches`), and in `verified-unwind/`
-for the six of the eight declarations that are checked there and may panic, and for `matches` of `[char; N]`. A proof that still passed would not reach the paths
-after a panic. Declarations that say `on_unwind_ens false` have no such mutant.
+**`U-*` (16): a false postcondition after a panic.** The same, in `on_unwind_ens`, for each declaration that may panic: in
+`verified/` (the four default methods, the closure's `matches`, `next` and `next_back` of `MultiCharEqSearcher`, and `next` and
+`next_back` of `searcher_methods!`), and in `verified-unwind/` for the six declarations that are checked there too and may panic,
+and for `matches` of `[char; N]`. A proof that still passed would not reach the paths after a panic. Declarations that say
+`on_unwind_ens false` have no such mutant.
 
-**`M-*` (15): a mutated body or contract.**
+**`L-*` (3): a false lemma about UTF-8.** The lemmas that replace what the specs of `encode_utf8` and `next_back` used to assume:
+- `L-char-utf8-facts-lead`: the lead byte of an encoding gives one byte more than its length. Refused by VeriFast.
+- `L-utf8-four-bytes-bound`: the lead digit of a four-byte code is at most 3 (it can be 4). Refused by VeriFast.
+- `L-char-back-valid-lead`: where `next_back` cuts, the lead byte gives one byte more than the char's length. Refused by VeriFast.
+
+**`M-*` (19): a mutated body or contract.**
+- `M-char-next-back-no-lemma`: CharSearcher::next_back without the lemma that its new back finger is a char boundary (the spec of `Chars::next_back` no longer says so). Refused by VeriFast.
+- `M-multi-next-no-unwind-close`, `M-multi-next-back-no-unwind-close`: `next`, `next_back` of `MultiCharEqSearcher` without the ghost step that shows `C` again where `matches` panics. Refused by VeriFast.
+- `M-wrapper-next-no-unwind-close`: `next` of `searcher_methods!` without the ghost step that shows `C` again where the inner `next` panics. Refused by VeriFast.
 - `M-char-next-past-end`: CharSearcher::next takes an unchecked slice one byte past the end of its window. Refused by VeriFast.
 - `M-char-next-finger-off`: CharSearcher::next moves its finger one byte too far, off a char boundary. Refused by VeriFast.
 - `M-char-next-match-byte`: CharSearcher::next_match reads the byte after the needle's last byte, unchecked. Refused by VeriFast.
@@ -49,4 +58,6 @@ after a panic. Declarations that say `on_unwind_ens false` have no such mutant.
 - `M-arr-matches-no-slice-share`: the `matches` of `[char; N]` calls `contains` without the ghost step that makes the share of the slice from that of the array. Refused by VeriFast.
 - `M-arr-matches-negated`: the `matches` of `[char; N]` returns the opposite of `contains` (in `verified/`; the proved copy in `verified-unwind/` has the same code, which `verify.sh` checks as text). Refused by the refinement checker.
 
-Each patch was made by changing one line and running `diff -u`; its header says what it breaks.
+Each patch was made by changing one line and running `diff -u`; its header says what it breaks. It must apply exactly where its
+hunk says: `verify.sh` refuses a patch that applies only with an offset, because where several methods have the same lines around
+them (the bodies of a macro), an offset could put the change in another method than the one VeriFast checks.

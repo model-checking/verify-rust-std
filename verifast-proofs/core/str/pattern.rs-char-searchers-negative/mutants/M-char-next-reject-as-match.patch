@@ -1,13 +1,13 @@
 Mutant: M-char-next-reject-as-match
 Breaks: CharSearcher::next calls a match a reject.
 Copy: verified
-Focus: str/pattern.rs:1116
+Focus: str/pattern.rs:1203
 Options: 
 Refused-by: refinement-checker
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1167,7 +1167,7 @@
+@@ -1254,7 +1254,7 @@
              //@ close <CharSearcher<'a>>.own(t, CharSearcher::<'a> { haystack: s0.haystack, finger: f1, finger_back: fb, needle: s0.needle, utf8_size: s0.utf8_size, utf8_encoded: s0.utf8_encoded });
              //@ if ch == s0.needle { close SearchStep_own(t, SearchStep::Match(old_finger, f1)); } else { close SearchStep_own(t, SearchStep::Reject(old_finger, f1)); }
              if ch == self.needle {

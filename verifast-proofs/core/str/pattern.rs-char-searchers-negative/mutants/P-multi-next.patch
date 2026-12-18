@@ -1,14 +1,14 @@
 Mutant: P-multi-next
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
 Copy: verified
-Focus: str/pattern.rs:1782
-Options: -ignore_unwind_paths
+Focus: str/pattern.rs:1873
+Options: 
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1782,7 +1782,7 @@
+@@ -1873,7 +1873,7 @@
      fn next(&mut self) -> SearchStep
      //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <MultiCharEqSearcher<'a, C>>.own(t, s0);
      /*@

@@ -1,0 +1,19 @@
+Mutant: M-wrapper-next-no-unwind-close
+Breaks: the wrappers' next (searcher_methods!) does not show C again on the path where the inner next panics.
+Copy: verified
+Focus: str/pattern.rs:2102
+Options: 
+Refused-by: verifast
+Expect: No matching heap chunks: @(@(@str::pattern::CharArraySearcher_own
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2115,7 +2115,7 @@
+             //@ open <Self>.own(t, s0);
+             //@ open_points_to(self);
+             //@ close_points_to(&(*self).0);
+-            self.0.next()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/ /*@ on_unwind { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1u; close <Self>.own(t, s1u); } @*/
++            self.0.next()/*@ { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1; close <Self>.own(t, s1); } @*/ /*@ on_unwind { open_points_to(&(*self).0); close_points_to(self); assert *self |-> ?s1u; } @*/
+         }
+         #[inline]
+         fn next_match(&mut self) -> Option<(usize, usize)>

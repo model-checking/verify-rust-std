@@ -1,13 +1,13 @@
 Mutant: M-char-next-match-skip
 Breaks: CharSearcher::next_match goes on one byte too far after a candidate: it can miss a match.
 Copy: verified
-Focus: str/pattern.rs:1187
+Focus: str/pattern.rs:1274
 Options: 
 Refused-by: refinement-checker
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1256,7 +1256,7 @@
+@@ -1343,7 +1343,7 @@
                  //@ produce_limits(index);
                  //@ array_join(h as *u8 + f);
                  //@ array_join(h as *u8);

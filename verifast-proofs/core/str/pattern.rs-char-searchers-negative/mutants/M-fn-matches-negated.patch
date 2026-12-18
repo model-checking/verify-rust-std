@@ -1,13 +1,13 @@
 Mutant: M-fn-matches-negated
 Breaks: the closure's matches returns the opposite of what the closure says. Safe, so only the refinement checker sees it.
 Copy: verified
-Focus: str/pattern.rs:1654
+Focus: str/pattern.rs:1745
 Options:
 Refused-by: refinement-checker
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1658,7 +1658,7 @@
+@@ -1749,7 +1749,7 @@
      //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
      {
          //@ close_tuple_1_own::<char>(t, std_tuple_1_::<char> { 0: c });

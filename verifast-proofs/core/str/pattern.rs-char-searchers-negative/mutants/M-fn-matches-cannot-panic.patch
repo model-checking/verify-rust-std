@@ -1,14 +1,14 @@
 Mutant: M-fn-matches-cannot-panic
 Breaks: the closure's matches claims that the closure cannot panic (on_unwind_ens false); a closure is user code and may panic.
 Copy: verified
-Focus: str/pattern.rs:1654
+Focus: str/pattern.rs:1745
 Options:
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove false.)
 
 --- a/verified/str/pattern.rs
 +++ b/verified/str/pattern.rs
-@@ -1655,7 +1655,7 @@
+@@ -1746,7 +1746,7 @@
      // The closure may change its own state (`v1` is any owned value), also if it panics.
      //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <F>.own(t, v0) &*& char_own(t, c);
      //@ ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);

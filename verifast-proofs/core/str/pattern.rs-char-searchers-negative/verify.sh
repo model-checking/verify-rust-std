@@ -4,8 +4,8 @@ export VFVERSION=26.10
 
 # Negative tests of the proof in ../pattern.rs-char-searchers: every patch in mutants/ breaks the proof or the code, and has to be
 # refused. Each patch says in its header what it breaks, which copy of the proof it changes (verified/ or verified-unwind/),
-# which declaration VeriFast checks (Focus), with which extra option (the eight declarations of verify-panics.sh that are checked
-# with -ignore_unwind_paths in verified/), which tool has to refuse it, and, for VeriFast, the start of the expected message.
+# which declaration VeriFast checks (Focus), with which extra option (none at present: every declaration is checked with its
+# paths after a panic), which tool has to refuse it, and, for VeriFast, the start of the expected message.
 #
 # Like ../pattern.rs-char-searchers/verify.sh, this needs the changed VeriFast that ../pattern.rs-char-searchers/README.md names,
 # so it is not called from check-verifast-proofs-negative.sh: with release 26.10 every mutant would fail for the wrong reason. It is
@@ -58,7 +58,10 @@ for DEBUG in on off; do
     [ "mutants/$NAME.patch" = "$M" ] || stop "$M: the header names another mutant."
     rm -rf "$TMP/m"
     cp -R "$PROOF" "$TMP/m"
-    patch -s -d "$TMP/m" -p1 < "$M" || stop "$NAME: the patch does not apply to ../pattern.rs-char-searchers."
+    # Exactly where it says: where several methods have the same lines around them (macro bodies), a patch that applies with an
+    # offset could change another method than the one that VeriFast then checks.
+    APPLIED=$(patch -F 0 -d "$TMP/m" -p1 < "$M" 2>&1) || stop "$NAME: the patch does not apply to ../pattern.rs-char-searchers."
+    case "$APPLIED" in *offset*|*fuzz*) stop "$NAME: the patch applies only with an offset; make it again against the proof." ;; esac
     N=$((N + 1))
     case "$BY" in
       verifast)
