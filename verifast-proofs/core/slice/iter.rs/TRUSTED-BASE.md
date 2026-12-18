@@ -36,9 +36,14 @@ In short:
   (`core/src/num/uint_macros.rs:3898-3906`) is `self / rhs`, `self % rhs` and, if the remainder is positive, `d + 1`, which can't overflow as
   then `rhs >= 2`. On `usize`, `/` and `%` panic only when the divisor is 0. So with a chunk size that is not 0, `size_hint` does not panic.
   The proof can close `exact_len` only where it knows `0 < chunk_size`: from `own` of `ChunksExactMut` and `RChunksExactMut` (as before), and now from
-  `own` of `ChunksMut` and `RChunksMut`, which says it too. That is true of every such iterator that safe code can have: the only constructors,
-  `ChunksMut::new` and the three others (`pub(super)`), are called only by `chunks_mut`, `chunks_exact_mut`, `rchunks_mut` and `rchunks_exact_mut`,
-  each after `assert!(chunk_size != 0, ...)` (`core/src/slice/mod.rs:1228`, 1319, 1778 and 1872), and no code changes `chunk_size` afterwards.
+  `own` of `ChunksMut` and `RChunksMut`, which says it too.
+  **A trusted premise of its own: `0 < chunk_size` in `own` of `ChunksMut` and `RChunksMut`.** VeriFast does not check it. Their constructors
+  `ChunksMut::new` and `RChunksMut::new` are safe, have no contract here and are skipped (`-skip_specless_fns`); given the contract their type
+  implies, they would fail it, because they take any `chunk_size`. The premise rests on reading the library: the constructors are `pub(super)`,
+  are called only by `chunks_mut` and `rchunks_mut`, each after `assert!(chunk_size != 0, ...)` (`core/src/slice/mod.rs:1228` and 1778),
+  no other code in `core` builds these types (no `Default` or `Clone`, no other struct literal), and no code changes `chunk_size` afterwards.
+  For `ChunksExactMut` and `RChunksExactMut` the same fact comes from their `new`, which the proof checks (`chunks_exact_mut` and
+  `rchunks_exact_mut` assert it too, at 1319 and 1872).
   **What can go wrong:** VeriFast doesn't check that `exact_len` and `len_limits` in `verified/` are what `size_hint` of `S` does. If one of them were
   wrong, the proof could show something false. Earlier, `exact_len` did not say `0 < chunk_size`; with that text, `on_unwind_ens false` on `len` would
   have let a proof claim that a call with a chunk size of 0 never panics, which is false. *Used by:* `nth_back` of `ChunksMut`, `ChunksExactMut`,

@@ -8,6 +8,8 @@
 //   `size_hint` divides by it);
 // - `<S>.len_limits(it)`: the slice's length is in the range of usize. `size_hint` reads it. (For zero-sized elements nothing else in the proof says so.)
 // TRUSTED: that this is what `size_hint` of S does. VeriFast doesn't check that: with a wrong `exact_len` or `len_limits` one could prove something false.
+// Any `exact_len` added later is trusted text too, and must imply that `size_hint` does not panic: leaving out one conjunct (such as
+// `0 < chunk_size`) is enough to prove that a call which really panics cannot.
 // A separate proof, which isn't part of this folder, shows the value n for copies of the bodies. That they don't panic: their only
 // operations that can panic are `/` and `div_ceil` by the chunk size, of usize values, which panic only when it is 0 (TRUSTED-BASE.md).
 
