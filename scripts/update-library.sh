@@ -272,6 +272,8 @@ fi
 leftover=$(git grep -l -E '^(<{7}|>{7}) ' HEAD -- library | sed 's/^HEAD://' || true)
 if [[ -n "$leftover" ]]; then
   conflicts=yes
+  echo "files with unresolved conflict markers:"
+  sed 's/^/  /' <<< "$leftover"
   conflict_files=$(printf '%s\n%s\n' "$conflict_files" "$leftover" | sed '/^$/d' | sort -u)
 fi
 
