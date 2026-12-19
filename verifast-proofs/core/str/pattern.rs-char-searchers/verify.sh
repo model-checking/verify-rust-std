@@ -50,5 +50,5 @@ code_diff verified verified-unwind
 
 # The VeriFast runs, with debug assertions on (the default) and off. STATEMENTS is for verified/. If the proof changes, update
 # these numbers and the ones in README.md.
-RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=on" STATEMENTS=2655 bash verify-panics.sh
-RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=off" STATEMENTS=2651 bash verify-panics.sh
+RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=on" STATEMENTS=2663 bash verify-panics.sh
+RUSTC_ARGS="$RUSTC_ARGS -C debug-assertions=off" STATEMENTS=2659 bash verify-panics.sh

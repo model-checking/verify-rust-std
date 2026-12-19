@@ -1823,8 +1823,60 @@ impl<const N: usize> MultiCharEq for [char; N] {
 
 impl<const N: usize> MultiCharEq for &[char; N] {
     #[inline]
-    fn matches(&mut self, c: char) -> bool {
+    fn matches(&mut self, c: char) -> bool
+    // Proved here, not in verified/, as for [char; N]. As for &[char], with the array's share (the elements' shares and
+    // that the address is valid) moved from '_0 to kk by array_ref_own_share_mono, twice: one copy becomes the share of
+    // the slice of its N elements, on which `contains` is called, and the other is for the reborrow of `*self` at kk.
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <&'_0 [char; N]>.own(t, v0) &*& char_own(t, c);
+    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char; N]>.own(t, v1);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char; N]>.own(t, v1);
+    {
+        //@ let qb = lifetime_token_trade(func_lft, 1/2, '_0);
+        //@ let k = begin_lifetime();
+        //@ let kk = lifetime_intersection(k, '_0);
+        //@ lifetime_inclusion_intersection(k, '_0);
+        //@ lifetime_intersection_symm(k, '_0);
+        //@ lifetime_inclusion_intersection('_0, k);
+        //@ produce_type_interp::<char>();
+        //@ array_ref_own_share_mono::<'_0, N>(kk, t, v0);
+        // The share of the slice that `contains` is called on: the same elements and address.
+        //@ open [?fa]Array_share::<char, N>()(kk, t, v0);
+        //@ let sl = ptr_unsize_array::<char>(v0 as pointer, int_of_const(typeid(N)));
+        //@ close [fa]slice_share::<char>()(kk, t, sl);
+        //@ leak [fa]slice_share::<char>()(kk, t, sl);
+        // The array's share again, for the reborrow of `*self`.
+        //@ array_ref_own_share_mono::<'_0, N>(kk, t, v0);
+        //@ close [1/2]char_full_borrow_content(t, &c)();
+        //@ close scaledp(1/2, char_full_borrow_content(t, &c))();
+        //@ borrow(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+        //@ full_borrow_into_frac(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+        //@ frac_borrow_implies_scaled(k, 1/2, char_full_borrow_content(t, &c));
+        //@ close char_share(k, t, &c);
+        //@ leak char_share(k, t, &c);
+        //@ share_mono::<char>(k, kk, t, &c);
+        //@ lifetime_token_inv('_0);
+        //@ close_lifetime_intersection_token(qb/2, k, '_0);
         self.contains(&c)
+        /*@ on_unwind {
+            open_lifetime_intersection_token(qb/2, k, '_0);
+            end_lifetime(k);
+            borrow_end(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+            open scaledp(1/2, char_full_borrow_content(t, &c))();
+            open char_full_borrow_content(t, &c)();
+            lifetime_token_trade_back(qb, '_0);
+            leak type_interp::<char>() &*& [_]char_own(t, _) &*& [_]char_own(t, _);
+        } @*/
+        /*@
+        {
+            open_lifetime_intersection_token(qb/2, k, '_0);
+            end_lifetime(k);
+            borrow_end(k, scaledp(1/2, char_full_borrow_content(t, &c)));
+            open scaledp(1/2, char_full_borrow_content(t, &c))();
+            open char_full_borrow_content(t, &c)();
+            lifetime_token_trade_back(qb, '_0);
+            leak type_interp::<char>() &*& [_]char_own(t, _) &*& [_]char_own(t, _);
+        }
+        @*/
     }
 }
 
@@ -6464,6 +6516,26 @@ lem slice_ref_own_share_mono<'b>(k1: lifetime_t, t: thread_id_t, l: &'b [char])
     open Shared_ref_own::<'b, [char]>()(t, l);
     char_slice_share_mono('b, k1, t, l);
     close Shared_ref_own::<'b, [char]>()(t, l);
+}
+
+lem char_array_ref_share_mono<N>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *[char; N])
+    req type_interp::<char>() &*& lifetime_inclusion(k1, k) == true &*& [_](<[char; N]>.share(k, t, l));
+    ens type_interp::<char>() &*& [_](<[char; N]>.share(k1, t, l));
+{
+    open Array_share::<char, N>()(k, t, l);
+    char_array_share_mono(k, k1, t, l as *char, int_of_const(typeid(N)));
+    assert [?f]array_share::<char>(k1, t, l as *char, int_of_const(typeid(N)));
+    close [f]Array_share::<char, N>()(k1, t, l);
+    leak [f]Array_share::<char, N>()(k1, t, l);
+}
+
+lem array_ref_own_share_mono<'b, N>(k1: lifetime_t, t: thread_id_t, l: &'b [char; N])
+    req <&'b [char; N]>.own(t, l) &*& type_interp::<char>() &*& lifetime_inclusion(k1, 'b) == true;
+    ens <&'b [char; N]>.own(t, l) &*& type_interp::<char>() &*& [_](<[char; N]>.share(k1, t, l));
+{
+    open Shared_ref_own::<'b, [char; N]>()(t, l);
+    char_array_ref_share_mono::<N>('b, k1, t, l);
+    close Shared_ref_own::<'b, [char; N]>()(t, l);
 }
 
 @*/

@@ -148,6 +148,8 @@ verified-unwind/str/pattern.rs: fn matches(&mut self, c: char) -> bool
 verified-unwind/str/pattern.rs: fn matches(&mut self, c: char) -> bool
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <[char; N]>.own(t, v1);
 verified-unwind/str/pattern.rs: fn matches(&mut self, c: char) -> bool
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char; N]>.own(t, v1);
+verified-unwind/str/pattern.rs: fn matches(&mut self, c: char) -> bool
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
 verified-unwind/str/pattern.rs: unsafe fn into_searcher(self, haystack: &str) -> MultiCharEqSearcher<'_, C>
     //@ on_unwind_ens false;

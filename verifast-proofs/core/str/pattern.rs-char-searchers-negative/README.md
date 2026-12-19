@@ -24,8 +24,8 @@ every mutant would fail, but for the wrong reason.
 prove nothing. One for each declaration of the char searchers with a contract and a body in `verified/`: the default methods of
 `Searcher` and `ReverseSearcher`, `CharSearcher` (`utf8_size`, `next`, `next_match`, `next_back`, `next_match_back`),
 `into_searcher` of `char` and of `MultiCharEqPattern`, `MultiCharEq::matches` of a closure, `MultiCharEqSearcher` (`next`,
-`next_back`) and the six methods of `searcher_methods!`; and `MultiCharEq::matches` of `[char; N]` and of `&[char]`, whose proofs
-are in `verified-unwind/` (`P-arr-matches`, `P-slice-matches`).
+`next_back`) and the six methods of `searcher_methods!`; and `MultiCharEq::matches` of `[char; N]`, of `&[char; N]` and of
+`&[char]`, whose proofs are in `verified-unwind/` (`P-arr-matches`, `P-arrref-matches`, `P-slice-matches`).
 
 **`U-*` (17): a false postcondition after a panic.** The same, in `on_unwind_ens`, for each declaration that may panic: in
 `verified/` (the four default methods, the closure's `matches`, `next` and `next_back` of `MultiCharEqSearcher`, and `next` and
@@ -57,6 +57,9 @@ that say `on_unwind_ens false` have no such mutant.
 - `M-arr-matches-cannot-panic`: the `matches` of `[char; N]` says that it never panics (`on_unwind_ens false`), but `contains` may (it calls `T::eq`). Refused by VeriFast, on the path after `contains` panics.
 - `M-arr-matches-no-slice-share`: the `matches` of `[char; N]` calls `contains` without the ghost step that makes the share of the slice from that of the array. Refused by VeriFast.
 - `M-arr-matches-negated`: the `matches` of `[char; N]` returns the opposite of `contains` (in `verified/`; the proved copy in `verified-unwind/` has the same code, which `verify.sh` checks as text). Refused by the refinement checker.
+- `M-arrref-matches-cannot-panic`: the `matches` of `&[char; N]` says that it never panics (`on_unwind_ens false`), but `contains` may. Refused by VeriFast, on the path after `contains` panics.
+- `M-arrref-matches-no-share-mono`: the `matches` of `&[char; N]` makes the share of the slice without the ghost step that moves the array's share to the shorter lifetime at which `c` is shared; there is then no share of the array at that lifetime. Refused by VeriFast.
+- `M-arrref-matches-negated`: the `matches` of `&[char; N]` returns the opposite of `contains` (in `verified/`, as for `[char; N]`). Refused by the refinement checker.
 - `M-slice-matches-cannot-panic`: the `matches` of `&[char]` says that it never panics (`on_unwind_ens false`), but `contains` may. Refused by VeriFast, on the path after `contains` panics.
 - `M-slice-matches-no-share-mono`: the `matches` of `&[char]` calls `contains` without the ghost step that moves the slice's share to the shorter lifetime at which `c` is shared; `contains` then takes the slice at the reference's own lifetime, where `c` has no share. Refused by VeriFast.
 - `M-slice-matches-negated`: the `matches` of `&[char]` returns the opposite of `contains` (in `verified/`, as for `[char; N]`). Refused by the refinement checker.

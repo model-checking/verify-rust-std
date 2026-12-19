@@ -13,8 +13,8 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch20 && PATH=~/vf-ch20/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: no refinement errors; then 2655 statements for `verified/` with debug assertions on, and 2651 with them off; and, both
-times, 1099 for the two copies ("Panics"). These are sums over separate runs, so shared source lines count more than once. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. The present
+Expected: no refinement errors; then 2663 statements for `verified/` with debug assertions on, and 2659 with them off; and, both
+times, 1148 for the two copies ("Panics"). These are sums over separate runs, so shared source lines count more than once. `.github/workflows/verifast-challenge-20.yml` runs the same two scripts. The present
 form has been run only on an arm64 Mac. There, `gcc` must be Apple's and `rustc` must be rustup's.
 
 The proof is for aarch64 with a 64-bit `usize` and `-C target-feature=-neon`.
@@ -60,14 +60,14 @@ as panics. Stack overflow, running out of memory and aborts do not.
 | their other four methods | only if `matches` does | `C` holds, same haystack |
 | `matches` of `[char; N]` | only if `<[char]>::contains` does (its contract allows it) | the array is a valid value |
 | `matches` of `&[char]` | only if `<[char]>::contains` does (its contract allows it) | the reference is a valid value |
-| `matches` of `&[char; N]` | not proved (see "What is not proved") | not proved |
+| `matches` of `&[char; N]` | only if `<[char]>::contains` does (its contract allows it) | the reference is a valid value |
 
 - **Every function's paths after a panic are checked in `verified/`**, with no exception. The eight functions that call the
   user's pattern (`next` and `next_back` of `MultiCharEqSearcher`, and the wrappers' six methods, macro `searcher_methods!`) have
   ghost steps on the path where that call panics (`f(..) /*@ on_unwind { .. } @*/`), which show `C` again.
 - **A second copy, `verified-unwind/`**, checks the same eight with their contracts after a panic written out field by field, and
   the `into_searcher` of the wrappers, with the search methods and `into_searcher` as `unsafe fn` (some written out for each type).
-- **`matches` of `[char; N]` and of `&[char]` are proved in `verified-unwind/` only.** Each proof ends a lifetime on the path where
+- **`matches` of `[char; N]`, of `&[char; N]` and of `&[char]` are proved in `verified-unwind/` only.** Each proof ends a lifetime on the path where
   `contains` panics, with an `on_unwind` block after the call. In `verified/` they have no contract and are skipped, as before; the
   code is the same in both copies. For `&[char]`, `*self` is a shared reference with a lifetime `'_0` that the impl does not name.
   Like every function, `matches` holds a token for its own lifetime, which lies inside `'_0` (the lifetimes in a function's argument
@@ -75,6 +75,9 @@ as panics. Stack overflow, running out of memory and aborts do not.
   fresh lifetime at which `c` is shared; the slice's share is moved to that shorter lifetime by a lemma proved here
   (`slice_ref_own_share_mono`, at the end of the file). On both paths after the call the fresh lifetime ends and the token is given
   back. The contract is the trait's, plus what holds after a panic; the trait's contract is unchanged, so no caller changes.
+  `&[char; N]` is proved in the same way. Its share (the elements' shares and that the address is valid) is moved to the shorter
+  lifetime twice, by `array_ref_own_share_mono`: one copy becomes the share of the slice of the N chars that `contains` is called
+  on, and the other is used by the implicit reborrow of `*self`.
 - The functions of `StrSearcher` and `TwoWaySearcher` that have a contract here are checked without that option too; what they
   promise is in the Challenge 21 proof.
 - "Only if `matches` does" is checked on `verified-calm/`, which is `verified/` with `on_unwind_ens false` for every function of the
@@ -90,14 +93,6 @@ as panics. Stack overflow, running out of memory and aborts do not.
 
 ## What is not proved
 
-- **One of the four `MultiCharEq::matches` bodies: `&[char; N]`.** It is safe code, `self.contains(&c)`, and has no contract here.
-  The searchers rely on the contract of the trait method, which says only that the pattern stays valid, also after a panic. The
-  bodies of the closure, of `[char; N]` and of `&[char]` (the last two in `verified-unwind/`) are proved. A safe trait method with
-  a contract is checked twice: against the trait's contract, which writes the ownership of a `&'a [char; N]` as `<Self>.own`, that
-  is the array's share predicate (the elements' shares and that the address is valid for N chars); and against the contract that
-  VeriFast makes for a safe function, which writes it as the elements' shares only, without that the address is valid. Neither form
-  of the contract follows from the other, so neither passes both checks. Proving it needs a change to VeriFast (the made contract
-  to say that the address is valid, as the share predicate does), which this proof does not make.
 - How far a search had got when a panic stopped it, for the methods other than `next` and `next_back`.
 - Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
@@ -158,17 +153,20 @@ neither panics or drops anything. That is by reading, not machine-checked. `veri
   `close_frac_borrow_for_init_ref_lemma`, `reborrow_str_ref`, `reborrow_slice_ref`, `close_tuple_1_own`, `close_tuple_2_own`,
   `CharIndices_upcast`, the `upcast` lemmas for `usize`, `u8`, `char` and `[u8; N]`, `points_to_upcast` and
   `points_to_downcast`; and, as in every VeriFast proof for Rust, its basic rules for lifetimes, references, arrays and lists.
-- **Two rules that this VeriFast adds**, without a proof:
+- **Three rules that this VeriFast adds**, without a proof:
   - *The owning of a shared reference, folded or unfolded.* Owning a `&'a T` is sharing its pointee for `'a`. A contract written by
     hand says this folded (`<&'a T>.own`), while the contract that VeriFast makes for a safe function says it unfolded (the share
     of the pointee at `'a`). When one form is needed and only the other is there, VeriFast now converts between them, taking the
     one step that ghost code (`open` or `close`) would take; only a duplicable part of the share is given. The `matches` of `&[char]`
-    needs this: as a safe trait method with a contract, it is checked against both forms.
+    and of `&[char; N]` need this: as a safe trait method with a contract, each is checked against both forms.
   - *The implicit reborrow of an array behind a shared reference* (`reborrow_array_ref_implicit`). Where Rust passes on a `&[T; N]`
-    with an implicit `&*r`, VeriFast now asks for the share of the array's elements and a token for the reference's lifetime,
-    instead of a form that no rule makes from a share. Only for element types without interior mutability (`UnsafeCell`). This
-    proof does not use it (the `matches` of `&[char; N]`, which would, is not proved); it is listed because it is in the VeriFast
-    that is pinned.
+    with an implicit `&*r`, VeriFast now asks for the share of the array (its elements' shares and that its address is valid) and
+    a token for the reference's lifetime, instead of a form that no rule makes from a share. Only for element types without
+    interior mutability (`UnsafeCell`). The `matches` of `&[char; N]` uses it.
+  - *What a safe function assumes of a `&[T; N]`.* The contract that VeriFast makes for a safe function writes the owning of a
+    `&'a [T; N]` as the share of the array at `'a`, which includes that its address is valid (as for `&'a [T]`), and no longer
+    as the elements' shares alone. Every caller of such a function must now show that the address is valid. This is what lets the
+    `matches` of `&[char; N]` pass both of its checks.
 - **Loops with a `req`/`ens` specification.** In this VeriFast such a loop cannot have an `on_unwind_ens` of its own, and a panic
   that leaves such a loop is not checked against a clause of the loop's own (that handling is not part of this VeriFast). None of the
   char searchers' loops has such a specification (they have invariants); the four in `TwoWaySearcher` (Challenge 21's code) do.
@@ -210,8 +208,8 @@ trait methods, contracts of library functions, and repairs. It has not been revi
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `bf40b28cebfd038070f4770c0a79f1e4659f9477` of
-  https://github.com/tonygair/verifast (branch `ch20-matches-vf-2-2026-12-18`). Nothing is downloaded from there.
+- The patched `src` and `bin` are those of commit `5573a2e303b2b0c21a01d7722a569e0aeb500146` of
+  https://github.com/tonygair/verifast (branch `fix/array-ref-own-ptr-valid-2026-12-18`). Nothing is downloaded from there.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the
