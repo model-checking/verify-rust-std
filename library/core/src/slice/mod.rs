@@ -190,12 +190,14 @@ impl<T> [T] {
     /// # Examples
     ///
     /// ```
-    /// let x = &[0, 1, 2];
+    /// let many = &[0, 1, 2];
+    /// assert_eq!(many.split_first(), Some((&0, &[1, 2][..])));
     ///
-    /// if let Some((first, elements)) = x.split_first() {
-    ///     assert_eq!(first, &0);
-    ///     assert_eq!(elements, &[1, 2]);
-    /// }
+    /// let one = &[42];
+    /// assert_eq!(one.split_first(), Some((&42, &[][..])));
+    ///
+    /// let none: &[i32] = &[];
+    /// assert_eq!(none.split_first(), None);
     /// ```
     #[stable(feature = "slice_splits", since = "1.5.0")]
     #[rustc_const_stable(feature = "const_slice_first_last_not_mut", since = "1.56.0")]
@@ -210,14 +212,22 @@ impl<T> [T] {
     /// # Examples
     ///
     /// ```
-    /// let x = &mut [0, 1, 2];
+    /// let many = &mut [0, 1, 2];
     ///
-    /// if let Some((first, elements)) = x.split_first_mut() {
+    /// if let Some((first, rest)) = many.split_first_mut() {
     ///     *first = 3;
-    ///     elements[0] = 4;
-    ///     elements[1] = 5;
+    ///     rest[0] = 4;
+    ///     rest[1] = 5;
     /// }
-    /// assert_eq!(x, &[3, 4, 5]);
+    /// assert_eq!(many, &[3, 4, 5]);
+    ///
+    /// let mut one = [42];
+    /// let (first, rest) = one.split_first_mut().unwrap();
+    /// assert_eq!(*first, 42);
+    /// assert!(rest.is_empty());
+    ///
+    /// let none: &mut [i32] = &mut [];
+    /// assert!(none.split_first_mut().is_none());
     /// ```
     #[stable(feature = "slice_splits", since = "1.5.0")]
     #[rustc_const_stable(feature = "const_slice_first_last", since = "1.83.0")]
@@ -232,12 +242,14 @@ impl<T> [T] {
     /// # Examples
     ///
     /// ```
-    /// let x = &[0, 1, 2];
+    /// let many = &[0, 1, 2];
+    /// assert_eq!(many.split_last(), Some((&2, &[0, 1][..])));
     ///
-    /// if let Some((last, elements)) = x.split_last() {
-    ///     assert_eq!(last, &2);
-    ///     assert_eq!(elements, &[0, 1]);
-    /// }
+    /// let one = &[42];
+    /// assert_eq!(one.split_last(), Some((&42, &[][..])));
+    ///
+    /// let none: &[i32] = &[];
+    /// assert_eq!(none.split_last(), None);
     /// ```
     #[stable(feature = "slice_splits", since = "1.5.0")]
     #[rustc_const_stable(feature = "const_slice_first_last_not_mut", since = "1.56.0")]
@@ -252,14 +264,22 @@ impl<T> [T] {
     /// # Examples
     ///
     /// ```
-    /// let x = &mut [0, 1, 2];
+    /// let many = &mut [0, 1, 2];
     ///
-    /// if let Some((last, elements)) = x.split_last_mut() {
+    /// if let Some((last, rest)) = many.split_last_mut() {
     ///     *last = 3;
-    ///     elements[0] = 4;
-    ///     elements[1] = 5;
+    ///     rest[0] = 4;
+    ///     rest[1] = 5;
     /// }
-    /// assert_eq!(x, &[4, 5, 3]);
+    /// assert_eq!(many, &[4, 5, 3]);
+    ///
+    /// let mut one = [42];
+    /// let (last, rest) = one.split_last_mut().unwrap();
+    /// assert_eq!(*last, 42);
+    /// assert!(rest.is_empty());
+    ///
+    /// let none: &mut [i32] = &mut [];
+    /// assert!(none.split_last_mut().is_none());
     /// ```
     #[stable(feature = "slice_splits", since = "1.5.0")]
     #[rustc_const_stable(feature = "const_slice_first_last", since = "1.83.0")]
@@ -739,10 +759,10 @@ impl<T> [T] {
     /// [`as_mut_ptr`]: slice::as_mut_ptr
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_stable(feature = "const_slice_as_ptr", since = "1.32.0")]
-    #[rustc_never_returns_null_ptr]
-    #[rustc_as_ptr]
     #[inline(always)]
     #[must_use]
+    #[lint::as_ptr]
+    #[lint::never_returns_null_ptr]
     pub const fn as_ptr(&self) -> *const T {
         self as *const [T] as *const T
     }
@@ -770,8 +790,8 @@ impl<T> [T] {
     /// ```
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_stable(feature = "const_ptr_offset", since = "1.61.0")]
-    #[rustc_never_returns_null_ptr]
-    #[rustc_as_ptr]
+    #[lint::as_ptr]
+    #[lint::never_returns_null_ptr]
     #[inline(always)]
     #[must_use]
     #[rustc_no_writable]
@@ -2572,7 +2592,7 @@ impl<T> [T] {
     /// )));
     /// assert_eq!(s.split_once(|&x| x == 0), None);
     /// ```
-    #[stable(feature = "slice_split_once", since = "CURRENT_RUSTC_VERSION")]
+    #[stable(feature = "slice_split_once", since = "1.101.0")]
     #[inline]
     pub fn split_once<F>(&self, pred: F) -> Option<(&[T], &[T])>
     where
@@ -2600,7 +2620,7 @@ impl<T> [T] {
     /// )));
     /// assert_eq!(s.rsplit_once(|&x| x == 0), None);
     /// ```
-    #[stable(feature = "slice_split_once", since = "CURRENT_RUSTC_VERSION")]
+    #[stable(feature = "slice_split_once", since = "1.101.0")]
     #[inline]
     pub fn rsplit_once<F>(&self, pred: F) -> Option<(&[T], &[T])>
     where
@@ -5458,6 +5478,32 @@ impl<T> [T] {
     /// assert_eq!(iter.next(), Some(Range { start: 4, end: 4 }));
     /// assert_eq!(iter.next(), Some(Range { start: 5, end: 6 }));
     /// ```
+    /// Returning `None` with a slice not aligned to the elements of the base array:
+    /// ```
+    /// use core::range::Range;
+    /// use core::slice::from_ref;
+    ///
+    /// let arr: &[[u8; 4]] = &[[0, 1, 2, 3], [4, 5, 6, 7]];
+    /// let flattened: &[u8] = arr.as_flattened();
+    ///
+    /// // This sub-slice is aligned with the first element of `arr`:
+    /// // &[[0, 1, 2, 3], [4, 5, 6, 7]]
+    /// // &[[0, 1, 2, 3]]
+    /// let aligned_elem: &[u8; 4] = flattened[0..4].try_into().unwrap();
+    /// let aligned_slice: &[[u8; 4]] = from_ref(aligned_elem);
+    ///
+    /// // `aligned_slice` is `&arr[0..1]`
+    /// assert_eq!(arr.subslice_range(aligned_slice), Some(Range { start: 0, end: 1 }));
+    ///
+    /// // This sub-slice is **not** aligned to the elements of `arr`, despite pointing inside it:
+    /// // &[[0, 1, 2, 3], [4, 5, 6, 7]]
+    /// //    &[[1, 2, 3,   4]]
+    /// let misaligned_elem: &[u8; 4] = flattened[1..5].try_into().unwrap();
+    /// let misaligned_slice: &[[u8; 4]] = from_ref(misaligned_elem);
+    ///
+    /// // `misaligned_slice` has no corresponding slice of `arr`
+    /// assert_eq!(arr.subslice_range(misaligned_slice), None);
+    /// ```
     #[must_use]
     #[stable(feature = "substr_range", since = "1.98.0")]
     pub fn subslice_range(&self, subslice: &[T]) -> Option<core::range::Range<usize>> {
@@ -5797,7 +5843,7 @@ const impl<T> Default for &mut [T] {
     }
 }
 
-#[unstable(feature = "slice_pattern", reason = "stopgap trait for slice patterns", issue = "56345")]
+#[unstable(feature = "slice_pattern", issue = "none", reason = "stopgap trait for slice patterns")]
 /// Patterns in slices - currently, only used by `strip_prefix` and `strip_suffix`.  At a future
 /// point, we hope to generalise `core::str::Pattern` (which at the time of writing is limited to
 /// `str`) to slices, and then this trait will be replaced or abolished.

@@ -1,5 +1,6 @@
 use crate::byte_str::ByteStr;
 use crate::ffi::OsStr;
+use crate::macros::rustdoc_skip_body;
 #[cfg(any(doc, target_os = "android", target_os = "linux", target_os = "cygwin"))]
 use crate::os::net::linux_ext;
 use crate::os::unix::ffi::OsStrExt;
@@ -22,6 +23,7 @@ mod libc {
 
 const SUN_PATH_OFFSET: usize = mem::offset_of!(libc::sockaddr_un, sun_path);
 
+#[rustdoc_skip_body]
 pub(super) fn sockaddr_un(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t)> {
     // SAFETY: All zeros is a valid representation for `sockaddr_un`.
     let mut addr: libc::sockaddr_un = unsafe { mem::zeroed() };
@@ -78,6 +80,7 @@ enum AddressKind<'a> {
 ///
 #[cfg_attr(target_family = "unix", doc = "```")]
 #[cfg_attr(not(target_family = "unix"), doc = "```ignore (needs unix)")]
+/// # if cfg!(skip_unsupported_miri_tests) { return; }
 /// use std::os::unix::net::UnixListener;
 ///
 /// let socket = match UnixListener::bind("/tmp/sock") {
@@ -109,6 +112,7 @@ impl SocketAddr {
         }
     }
 
+    #[rustdoc_skip_body]
     pub(super) fn from_parts(
         addr: libc::sockaddr_un,
         mut len: libc::socklen_t,
@@ -201,6 +205,7 @@ impl SocketAddr {
     /// use std::os::unix::net::UnixDatagram;
     ///
     /// fn main() -> std::io::Result<()> {
+    /// #   if cfg!(skip_unsupported_miri_tests) { return Ok(()); }
     ///     let socket = UnixDatagram::unbound()?;
     ///     let addr = socket.local_addr().expect("`UnixListener::local_addr` should not fail");
     ///     assert_eq!(addr.is_unnamed(), true);
@@ -239,6 +244,7 @@ impl SocketAddr {
     /// use std::os::unix::net::UnixDatagram;
     ///
     /// fn main() -> std::io::Result<()> {
+    /// #   if cfg!(skip_unsupported_miri_tests) { return Ok(()); }
     ///     let socket = UnixDatagram::unbound()?;
     ///     let addr = socket.local_addr().expect("`UnixListener::local_addr` should not fail");
     ///     assert_eq!(addr.as_pathname(), None);
@@ -251,6 +257,7 @@ impl SocketAddr {
         if let AddressKind::Pathname(path) = self.address() { Some(path) } else { None }
     }
 
+    #[rustdoc_skip_body]
     fn address(&self) -> AddressKind<'_> {
         let len = self.len as usize - SUN_PATH_OFFSET;
         let path = unsafe { mem::transmute::<&[libc::c_char], &[u8]>(&self.addr.sun_path) };
@@ -281,6 +288,7 @@ impl linux_ext::addr::SocketAddrExt for SocketAddr {
         if let AddressKind::Abstract(name) = self.address() { Some(name.as_bytes()) } else { None }
     }
 
+    #[rustdoc_skip_body]
     fn from_abstract_name<N>(name: N) -> io::Result<Self>
     where
         N: AsRef<[u8]>,
