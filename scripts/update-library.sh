@@ -256,10 +256,23 @@ else
     sed 's/^/  /' <<< "$conflict_files"
     git add -A -- library
     git -c core.editor=true cherry-pick --continue > /dev/null
+  elif git diff --cached --quiet HEAD; then
+    # The branch already has these upstream changes, so the cherry-pick is
+    # empty. Skip it and still update the pin below.
+    git cherry-pick --skip > /dev/null
+    echo "library/ already has the upstream changes"
   else
     cat "$tmp/cherry-pick.log" >&2
     die "cherry-pick failed"
   fi
+fi
+
+# An earlier run may have committed conflict markers that nobody has resolved
+# yet. Keep reporting those files until they are fixed.
+leftover=$(git grep -l -E '^(<{7}|>{7}) ' HEAD -- library | sed 's/^HEAD://' || true)
+if [[ -n "$leftover" ]]; then
+  conflicts=yes
+  conflict_files=$(printf '%s\n%s\n' "$conflict_files" "$leftover" | sed '/^$/d' | sort -u)
 fi
 
 # --- Pin and VeriFast proofs ---------------------------------------------------

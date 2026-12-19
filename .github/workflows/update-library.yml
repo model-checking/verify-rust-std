@@ -85,16 +85,20 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
         run: |
+          # Run the script from the checked-out ref, so that a manual run on a
+          # branch tests that branch's script. The update branch itself always
+          # starts from main, or from the open update PR.
+          cp scripts/update-library.sh "$RUNNER_TEMP/update-library.sh"
           number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
           echo "number=$number" >> "$GITHUB_OUTPUT"
           if [ -n "$number" ]; then
             echo "Updating the open PR #$number"
             git fetch --depth=1 origin "$BRANCH"
-            git checkout -B "$BRANCH" FETCH_HEAD
           else
             echo "No open update PR; starting from main"
-            git checkout -B "$BRANCH"
+            git fetch --depth=1 origin main
           fi
+          git checkout -B "$BRANCH" FETCH_HEAD
 
       - name: Update library/
         id: update
@@ -107,7 +111,7 @@ jobs:
           args=(--pr-body "$RUNNER_TEMP/pr-body.md")
           if [ -n "$DRY_RUN" ]; then args+=(--dry-run); fi
           if [ -n "$TARGET" ]; then args+=(--target "$TARGET"); fi
-          scripts/update-library.sh "${args[@]}"
+          "$RUNNER_TEMP/update-library.sh" "${args[@]}"
 
       - name: Push and open or update the PR
         if: steps.update.outputs.changed == 'yes'
