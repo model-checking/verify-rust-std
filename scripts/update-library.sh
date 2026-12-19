@@ -300,17 +300,7 @@ if [[ -n "$pr_body" ]]; then
       echo "The upstream changes applied without conflicts."
     fi
     echo
-    echo "### Participating tools"
-    echo
-    echo "This PR merges once every participating tool passes."
-    echo
-    echo "- [ ] Kani"
-    echo "- [ ] ESBMC"
-    echo "- [ ] Flux"
-    echo "- [ ] RAPx"
-    echo "- [ ] VeriFast"
-    echo
-    echo "The Kani pin in \`tool_config/kani-version.toml\` is not changed by this job."
-    echo "If Kani needs a newer commit for this toolchain, bump it in a follow-up commit."
+    echo "This PR merges once every tool's CI job passes. A failing job shows which"
+    echo "tool needs a newer version for this toolchain."
   } > "$pr_body"
 fi

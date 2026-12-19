@@ -45,8 +45,6 @@ The [Update library](https://github.com/model-checking/verify-rust-std/actions/w
 3. It updates `rust-toolchain.toml` and the [VeriFast proof copies](tools/verifast.md).
 4. It opens a PR titled "Update library/ to Rust 1.N.P" from the branch `update-library/next`. If that PR is still open when a newer build comes out, the workflow adds the newer update on top of the branch. It never force-pushes a branch that has an open PR.
 
-The workflow doesn't change the Kani pin in `tool_config/kani-version.toml`. If the new toolchain needs a newer Kani, bump it in the update PR.
-
 ## Landing an update PR
 
 - **Starting CI.** Unless the repository has a GitHub App configured for the workflow (secrets `UPDATE_APP_ID` and `UPDATE_APP_PRIVATE_KEY`), CI doesn't start on its own when the workflow opens or updates the PR. Close and reopen the PR to run CI.
