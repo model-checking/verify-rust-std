@@ -1,0 +1,19 @@
+Mutant: M-arrref-matches-no-share-mono
+Breaks: the matches of &[char; N] makes the slice's share without first moving the array's share from the reference's lifetime '_0 to the shorter lifetime kk at which `c` is shared; there is no share of the array at kk to make it from.
+Copy: verified-unwind
+Focus: str/pattern.rs:1826
+Options:
+Refused-by: verifast
+Expect: No matching heap chunks
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1838,7 +1838,7 @@
+         //@ lifetime_intersection_symm(k, '_0);
+         //@ lifetime_inclusion_intersection('_0, k);
+         //@ produce_type_interp::<char>();
+-        //@ array_ref_own_share_mono::<'_0, N>(kk, t, v0);
++        //@ assert true;
+         // The share of the slice that `contains` is called on: the same elements and address.
+         //@ open [?fa]Array_share::<char, N>()(kk, t, v0);
+         //@ let sl = ptr_unsize_array::<char>(v0 as pointer, int_of_const(typeid(N)));

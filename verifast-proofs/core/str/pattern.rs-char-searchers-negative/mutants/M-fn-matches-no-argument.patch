@@ -1,0 +1,19 @@
+Mutant: M-fn-matches-no-argument
+Breaks: the closure's matches calls the closure without first showing that its argument tuple is valid (the ghost step is gone).
+Copy: verified
+Focus: str/pattern.rs:1745
+Options:
+Refused-by: verifast
+Expect: No matching heap chunks: own(std_tuple_1__type_info(char_typeid))(t, mk_std_tuple_1_(c))
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1748,7 +1748,7 @@
+     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
+     //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
+     {
+-        //@ close_tuple_1_own::<char>(t, std_tuple_1_::<char> { 0: c });
++        // (the ghost step is gone)
+         (*self)(c)
+     }
+ }

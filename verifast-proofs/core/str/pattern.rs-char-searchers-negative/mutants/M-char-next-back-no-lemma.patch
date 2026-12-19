@@ -1,0 +1,19 @@
+Mutant: M-char-next-back-no-lemma
+Breaks: CharSearcher::next_back without the lemma that the new back finger is a char boundary: the spec of Chars::next_back no longer says it.
+Copy: verified
+Focus: str/pattern.rs:1419
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1447,7 +1447,7 @@
+             //@ let m = old_finger - f0 - char_len_utf8(ch);
+             //@ length_drop(f0, hb);
+             //@ length_take(old_finger - f0, drop(f0, hb));
+-            //@ char_back_valid(ch, take(old_finger - f0, drop(f0, hb)), m);
++            //@ assert true;
+             //@ char_back_boundary(hb, f0, old_finger, m);
+             //@ array_split_n(slice as *u8, old_finger - f0, m);
+             self.finger_back -= old_len - iter.as_str().len();

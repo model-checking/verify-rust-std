@@ -1,0 +1,19 @@
+Mutant: M-multi-next-back-no-unwind-close
+Breaks: MultiCharEqSearcher::next_back does not show C again on the path where matches panics.
+Copy: verified
+Focus: str/pattern.rs:1960
+Options: 
+Refused-by: verifast
+Expect: No matching heap chunks: @(@(@str::pattern::MultiCharEqSearcher_own
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2016,7 +2016,7 @@
+             if self.char_eq.matches(c)/*@ on_unwind {
+                 close_points_to(self);
+                 assert *self |-> ?s1u;
+-                close <MultiCharEqSearcher<'a, C>>.own(t, s1u);
++                assert true;
+             } @*/ {
+                 //@ close_points_to(self);
+                 //@ assert *self |-> ?s1;

@@ -1,0 +1,19 @@
+Mutant: P-fn-matches
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified
+Focus: str/pattern.rs:1745
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1745,7 +1745,7 @@
+     fn matches(&mut self, c: char) -> bool
+     // The closure may change its own state (`v1` is any owned value), also if it panics.
+     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <F>.own(t, v0) &*& char_own(t, c);
+-    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
++    //@ ens 1 == 2 &*& thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
+     //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <F>.own(t, v1);
+     {
+         //@ close_tuple_1_own::<char>(t, std_tuple_1_::<char> { 0: c });

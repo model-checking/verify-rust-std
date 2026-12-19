@@ -1,0 +1,19 @@
+Mutant: M-slice-matches-no-share-mono
+Breaks: the matches of &[char] calls contains without moving the slice's share from the reference's lifetime '_0 to the shorter lifetime kk at which `c` is shared; contains then takes the slice at '_0, where `c` has no share.
+Copy: verified-unwind
+Focus: str/pattern.rs:1885
+Options:
+Refused-by: verifast
+Expect: No matching heap chunks
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1899,7 +1899,7 @@
+         //@ lifetime_intersection_symm(k, '_0);
+         //@ lifetime_inclusion_intersection('_0, k);
+         //@ produce_type_interp::<char>();
+-        //@ slice_ref_own_share_mono::<'_0>(kk, t, v0);
++        //@ assert true;
+         //@ close [1/2]char_full_borrow_content(t, &c)();
+         //@ close scaledp(1/2, char_full_borrow_content(t, &c))();
+         //@ borrow(k, scaledp(1/2, char_full_borrow_content(t, &c)));

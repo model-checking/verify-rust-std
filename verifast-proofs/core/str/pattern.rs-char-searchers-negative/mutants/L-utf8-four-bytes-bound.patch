@@ -1,0 +1,19 @@
+Mutant: L-utf8-four-bytes-bound
+Breaks: utf8_four_bytes claims the lead digit of a four-byte code is at most 3 (it can be 4, up to U+10FFFF).
+Copy: verified
+Focus: str/pattern.rs:954
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -953,7 +953,7 @@
+ // The digits of a four-byte code, up to 0x10FFFF: the lead digit is 0 to 4, and the next one is in range for it.
+ lem utf8_four_bytes(x: i32)
+     req 0x10000 <= x &*& x <= 0x10FFFF;
+-    ens x / 262144 % 16 == x / 262144 &*& 0 <= x / 262144 &*& x / 262144 <= 4 &*&
++    ens x / 262144 % 16 == x / 262144 &*& 0 <= x / 262144 &*& x / 262144 <= 3 &*&
+         (x / 262144 != 0 || 16 <= x / 4096 % 64) &*& (x / 262144 < 4 || x / 4096 % 64 <= 15);
+ {
+     utf8_div64(x);
