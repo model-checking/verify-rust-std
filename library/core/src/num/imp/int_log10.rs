@@ -169,3 +169,320 @@ define_signed_ilog10! {
 pub(in crate::num) const fn panic_for_nonpositive_argument() -> ! {
     panic!("argument of integer logarithm must be positive")
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    #![allow(missing_docs)]
+
+    use crate::kani;
+    use crate::num::NonZero;
+
+    const POW10: [u128; 39] = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+        10_000_000_000,
+        100_000_000_000,
+        1_000_000_000_000,
+        10_000_000_000_000,
+        100_000_000_000_000,
+        1_000_000_000_000_000,
+        10_000_000_000_000_000,
+        100_000_000_000_000_000,
+        1_000_000_000_000_000_000,
+        10_000_000_000_000_000_000,
+        100_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000_000_000_000,
+    ];
+
+    #[inline(always)]
+    fn check_ilog10_spec(val: u128, r: u32, max_r: u32) {
+        assert!(r <= max_r);
+        assert!(POW10[r as usize] <= val);
+        if r < 38 {
+            assert!(val < POW10[r as usize + 1]);
+        }
+    }
+
+    #[inline(always)]
+    fn check_ilog2_spec(val: u128, r: u32, bits: u32) {
+        assert!(r < bits);
+        assert!((1u128 << r) <= val);
+        if r + 1 < bits {
+            assert!(val < (1u128 << (r + 1)));
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_helpers() {
+        let v8: u8 = kani::any();
+        if v8 > 0 {
+            check_ilog10_spec(v8 as u128, super::u8_impl(v8), 2);
+        }
+        let lt5: u32 = kani::any();
+        if lt5 > 0 && lt5 < 100_000 {
+            check_ilog10_spec(lt5 as u128, super::less_than_5(lt5), 4);
+        }
+        kani::cover(v8 == 1, "min positive u8");
+        kani::cover(v8 == u8::MAX, "max u8");
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_helpers_wide() {
+        let v16: u16 = kani::any();
+        if v16 > 0 {
+            check_ilog10_spec(v16 as u128, super::u16_impl(v16), 4);
+        }
+        let v32: u32 = kani::any();
+        if v32 > 0 {
+            check_ilog10_spec(v32 as u128, super::u32_impl(v32), 9);
+        }
+        let v64: u64 = kani::any();
+        if v64 > 0 {
+            check_ilog10_spec(v64 as u128, super::u64_impl(v64), 19);
+        }
+        let v128: u128 = kani::any();
+        if v128 > 0 {
+            check_ilog10_spec(v128, super::u128_impl(v128), 38);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_u8() {
+        let v: u8 = kani::any();
+        if let Some(nz) = NonZero::new(v) {
+            check_ilog10_spec(v as u128, super::u8(nz), 2);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_u16() {
+        let v: u16 = kani::any();
+        if let Some(nz) = NonZero::new(v) {
+            check_ilog10_spec(v as u128, super::u16(nz), 4);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_u32() {
+        let v: u32 = kani::any();
+        if let Some(nz) = NonZero::new(v) {
+            check_ilog10_spec(v as u128, super::u32(nz), 9);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_u64() {
+        let v: u64 = kani::any();
+        if let Some(nz) = NonZero::new(v) {
+            check_ilog10_spec(v as u128, super::u64(nz), 19);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_u128() {
+        let v: u128 = kani::any();
+        if let Some(nz) = NonZero::new(v) {
+            check_ilog10_spec(v, super::u128(nz), 38);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_usize() {
+        let v: usize = kani::any();
+        if let Some(nz) = NonZero::new(v) {
+            check_ilog10_spec(v as u128, super::usize(nz), usize::MAX.ilog10());
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_i8() {
+        let v: i8 = kani::any();
+        match super::i8(v) {
+            Some(r) => {
+                assert!(v > 0);
+                check_ilog10_spec(v as u128, r, 2);
+            }
+            None => assert!(v <= 0),
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_i16() {
+        let v: i16 = kani::any();
+        match super::i16(v) {
+            Some(r) => {
+                assert!(v > 0);
+                check_ilog10_spec(v as u128, r, 4);
+            }
+            None => assert!(v <= 0),
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_i32() {
+        let v: i32 = kani::any();
+        match super::i32(v) {
+            Some(r) => {
+                assert!(v > 0);
+                check_ilog10_spec(v as u128, r, 9);
+            }
+            None => assert!(v <= 0),
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_i64() {
+        let v: i64 = kani::any();
+        match super::i64(v) {
+            Some(r) => {
+                assert!(v > 0);
+                check_ilog10_spec(v as u128, r, 19);
+            }
+            None => assert!(v <= 0),
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_ilog_wrap_i128() {
+        let v: i128 = kani::any();
+        match super::i128(v) {
+            Some(r) => {
+                assert!(v > 0);
+                check_ilog10_spec(v as u128, r, 38);
+            }
+            None => assert!(v <= 0),
+        }
+    }
+
+    macro_rules! unsigned_public_harnesses {
+        ($($ty:ident, $bits:expr, $max10:expr, $fn_logs:ident, $fn_p2:ident, $fn_p10:ident;)*) => {$(
+            #[kani::proof]
+            pub fn $fn_logs() {
+                let v: $ty = kani::any();
+                match v.checked_ilog2() {
+                    Some(r) => {
+                        assert!(v > 0);
+                        check_ilog2_spec(v as u128, r, $bits);
+                        assert_eq!(v.ilog2(), r);
+                    }
+                    None => assert!(v == 0),
+                }
+                match v.checked_ilog10() {
+                    Some(r) => {
+                        assert!(v > 0);
+                        check_ilog10_spec(v as u128, r, $max10);
+                        assert_eq!(v.ilog10(), r);
+                    }
+                    None => assert!(v == 0),
+                }
+                if let Some(nz) = NonZero::new(v) {
+                    check_ilog2_spec(v as u128, nz.ilog2(), $bits);
+                    check_ilog10_spec(v as u128, nz.ilog10(), $max10);
+                }
+                kani::cover(v == 0, "zero input checked");
+                kani::cover(v > 0, "positive input checked");
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $fn_p2() {
+                let z: $ty = 0;
+                let _ = z.ilog2();
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $fn_p10() {
+                let z: $ty = 0;
+                let _ = z.ilog10();
+            }
+        )*};
+    }
+
+    unsigned_public_harnesses! {
+        u8, u8::BITS, u8::MAX.ilog10(), verify_ilog_pub_u8_logs, verify_ilog_pub_u8_ilog2_zero, verify_ilog_pub_u8_ilog10_zero;
+        u16, u16::BITS, u16::MAX.ilog10(), verify_ilog_pub_u16_logs, verify_ilog_pub_u16_ilog2_zero, verify_ilog_pub_u16_ilog10_zero;
+        u32, u32::BITS, u32::MAX.ilog10(), verify_ilog_pub_u32_logs, verify_ilog_pub_u32_ilog2_zero, verify_ilog_pub_u32_ilog10_zero;
+        u64, u64::BITS, u64::MAX.ilog10(), verify_ilog_pub_u64_logs, verify_ilog_pub_u64_ilog2_zero, verify_ilog_pub_u64_ilog10_zero;
+        u128, u128::BITS, u128::MAX.ilog10(), verify_ilog_pub_u128_logs, verify_ilog_pub_u128_ilog2_zero, verify_ilog_pub_u128_ilog10_zero;
+        usize, usize::BITS, usize::MAX.ilog10(), verify_ilog_pub_usize_logs, verify_ilog_pub_usize_ilog2_zero, verify_ilog_pub_usize_ilog10_zero;
+    }
+
+    macro_rules! signed_public_harnesses {
+        ($($ty:ident, $bits:expr, $max10:expr, $fn_logs:ident, $fn_p2:ident, $fn_p10:ident;)*) => {$(
+            #[kani::proof]
+            pub fn $fn_logs() {
+                let v: $ty = kani::any();
+                match v.checked_ilog2() {
+                    Some(r) => {
+                        assert!(v > 0);
+                        check_ilog2_spec(v as u128, r, $bits - 1);
+                        assert_eq!(v.ilog2(), r);
+                    }
+                    None => assert!(v <= 0),
+                }
+                match v.checked_ilog10() {
+                    Some(r) => {
+                        assert!(v > 0);
+                        check_ilog10_spec(v as u128, r, $max10);
+                        assert_eq!(v.ilog10(), r);
+                    }
+                    None => assert!(v <= 0),
+                }
+                kani::cover(v <= 0, "nonpositive signed checked");
+                kani::cover(v > 0, "positive signed checked");
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $fn_p2() {
+                let v: $ty = kani::any();
+                let nonpos: $ty = if v > 0 { -v } else { v };
+                let _ = nonpos.ilog2();
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $fn_p10() {
+                let v: $ty = kani::any();
+                let nonpos: $ty = if v > 0 { -v } else { v };
+                let _ = nonpos.ilog10();
+            }
+        )*};
+    }
+
+    signed_public_harnesses! {
+        i8, i8::BITS, i8::MAX.ilog10(), verify_ilog_pub_i8_logs, verify_ilog_pub_i8_ilog2_nonpos, verify_ilog_pub_i8_ilog10_nonpos;
+        i16, i16::BITS, i16::MAX.ilog10(), verify_ilog_pub_i16_logs, verify_ilog_pub_i16_ilog2_nonpos, verify_ilog_pub_i16_ilog10_nonpos;
+        i32, i32::BITS, i32::MAX.ilog10(), verify_ilog_pub_i32_logs, verify_ilog_pub_i32_ilog2_nonpos, verify_ilog_pub_i32_ilog10_nonpos;
+        i64, i64::BITS, i64::MAX.ilog10(), verify_ilog_pub_i64_logs, verify_ilog_pub_i64_ilog2_nonpos, verify_ilog_pub_i64_ilog10_nonpos;
+        i128, i128::BITS, i128::MAX.ilog10(), verify_ilog_pub_i128_logs, verify_ilog_pub_i128_ilog2_nonpos, verify_ilog_pub_i128_ilog10_nonpos;
+        isize, isize::BITS, isize::MAX.ilog10(), verify_ilog_pub_isize_logs, verify_ilog_pub_isize_ilog2_nonpos, verify_ilog_pub_isize_ilog10_nonpos;
+    }
+}
