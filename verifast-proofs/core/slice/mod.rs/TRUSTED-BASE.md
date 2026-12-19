@@ -268,14 +268,14 @@ Trait declarations (6): `slice::SliceIndex`, `clone::Clone`, `ops::Index`, `iter
 
      | Body | Precondition beyond the parameter types | Call sites |
      |---|---|---|
-     | `get_disjoint_check_valid` (`mod.rs:7145`), **a safe abstraction listed by Challenge 17** | The index array must be owned and readable (`ref_readonly_end_token`, `[f](*indices \|-> arr)`, `ref_initialized`, `<[I; N]>.own(t, arr)`). The generated contract gives only a shared reference. | `get_disjoint_mut` (`mod.rs:6585`) |
-     | `revswap`, nested in `reverse` (`mod.rs:1424`) | `array` chunks of both halves with owned elements, and `a.len() <= n`, `b.len() <= n` | `reverse` (`mod.rs:1419`) |
-     | `align_to_offsets` (`mod.rs:5488`) | `0 < size_of::<T>()`, `0 < size_of::<U>()`, `len * size_of::<T>() <= isize::MAX` | `align_to` (`mod.rs:5661`), `align_to_mut` (`mod.rs:5796`) |
-     | inline `const` block in `align_to_offsets` (`mod.rs:5535`) | `0 < size_of::<T>()`, `0 < size_of::<U>()` | `align_to_offsets` (`mod.rs:5535`) |
-     | `gcd`, nested in `align_to_offsets` (`mod.rs:5515`) | `a > 0 \|\| b > 0` | `gcd` itself (`mod.rs:5527`), the `const` block (`mod.rs:5535`) |
-     | `len_mismatch_fail`, nested in `copy_from_slice` (`mod.rs:7023`) | none (`req true; ens false`) | `copy_from_slice_impl` (`mod.rs:7038`) |
+     | `get_disjoint_check_valid` (`mod.rs:7165`), **a safe abstraction listed by Challenge 17** | The index array must be owned and readable (`ref_readonly_end_token`, `[f](*indices \|-> arr)`, `ref_initialized`, `<[I; N]>.own(t, arr)`). The generated contract gives only a shared reference. | `get_disjoint_mut` (`mod.rs:6605`) |
+     | `revswap`, nested in `reverse` (`mod.rs:1444`) | `array` chunks of both halves with owned elements, and `a.len() <= n`, `b.len() <= n` | `reverse` (`mod.rs:1439`) |
+     | `align_to_offsets` (`mod.rs:5508`) | `0 < size_of::<T>()`, `0 < size_of::<U>()`, `len * size_of::<T>() <= isize::MAX` | `align_to` (`mod.rs:5681`), `align_to_mut` (`mod.rs:5816`) |
+     | inline `const` block in `align_to_offsets` (`mod.rs:5555`) | `0 < size_of::<T>()`, `0 < size_of::<U>()` | `align_to_offsets` (`mod.rs:5555`) |
+     | `gcd`, nested in `align_to_offsets` (`mod.rs:5535`) | `a > 0 \|\| b > 0` | `gcd` itself (`mod.rs:5547`), the `const` block (`mod.rs:5555`) |
+     | `len_mismatch_fail`, nested in `copy_from_slice` (`mod.rs:7043`) | none (`req true; ens false`) | `copy_from_slice_impl` (`mod.rs:7058`) |
      | `const_min` (`rotate.rs:627`) | none (`req true`) | `ptr_rotate_dispatch` (`rotate.rs:155`), `ptr_rotate_swap` (`rotate.rs:613`) |
-     | `Iter::new` in the proof's own stub `verified/slice/iter.rs:49` (not `core` code) | none (`req true`) | `iter` (`mod.rs:1525`) |
+     | `Iter::new` in the proof's own stub `verified/slice/iter.rs:49` (not `core` code) | none (`req true`) | `iter` (`mod.rs:1545`) |
 
    - **`get_disjoint_check_valid` is therefore verified for the precondition its only caller establishes, not for every caller that holds a `&[I; N]`.** Its body contains no `unsafe` code. VeriFast checks each call in it against a contract: the range index `&indices[..i]` against the trusted `Index<RangeTo<usize>>` contract (which requires `i <= N`), the iteration against the trusted iterator contracts (§4), and `is_in_bounds` / `is_overlapping` against the trait's contracts, whose five implementations are verified (item 2). The extra precondition is the form in which the proof represents a shared reference to an owned array (`std::begin_local_array_share`). The functional postcondition (indices in bounds and pairwise disjoint) is what `get_disjoint_mut` needs to call `get_disjoint_unchecked_mut`. Both `for` loops are written out by hand, and the outer one iterates the stub iterator of `verified/slice/iter.rs` (§4).
    - Upstream VeriFast has no such rule. There, each body in the table whose precondition goes beyond the parameter types would need a contract that the generated one implies, with a `safety_proof` where needed.
