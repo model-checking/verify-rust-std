@@ -24,6 +24,9 @@ impl<A: Iterator, B: Iterator> Zip<A, B> {
         ZipImpl::new(a, b)
     }
     fn super_nth(&mut self, mut n: usize) -> Option<(A::Item, B::Item)> {
+        // n only decreases, so nth is provable at arbitrary length with no
+        // unwind bound on this loop.
+        #[cfg_attr(kani, kani::loop_invariant(n <= on_entry(n)))]
         while let Some(x) = Iterator::next(self) {
             if n == 0 {
                 return Some(x);
@@ -334,6 +337,10 @@ where
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         let delta = cmp::min(n, self.len - self.index);
         let end = self.index + delta;
+        // The loop only advances index up to end; end <= len holds from
+        // delta = min(n, len - index), and len/a/b are not written here, so
+        // index stays a valid offset for the get_unchecked calls below.
+        #[cfg_attr(kani, kani::loop_invariant(self.index <= end && end <= self.len))]
         while self.index < end {
             let i = self.index;
             // since get_unchecked executes code which can panic we increment the counters beforehand
@@ -827,12 +834,12 @@ mod verify {
 
     // nth (TRA specialized -- an index-advance loop whose own get_unchecked
     // calls are live only for side-effecting sources, then super_nth -> next).
-    // Bounded end-to-end under an explicit unwind bound (trip counts are
-    // <= MAX_LEN + 2); the assert pins the Some/None boundary.
-    // A receiver-unbounded nth is blocked by the same capability gap as
-    // spec_fold below: the advance loop's safety rests on the inner iterators'
-    // remaining counts, which no loop_invariant can name for generic sources
-    // (model-checking/kani#4993).
+    // The two bounded harnesses here pin the Some/None boundary over
+    // slice-backed sources under an explicit unwind bound; the two unbounded
+    // harnesses after them cover arbitrary lengths and element values, carried
+    // by the loop invariants on the advance loop and super_nth (Zip's own
+    // index/len fields name the progress that generic inner-iterator state
+    // could not).
     #[kani::proof]
     #[kani::unwind(8)]
     fn check_zip_nth_bounded_e2e() {
@@ -868,6 +875,50 @@ mod verify {
         kani::assume(n <= MAX_LEN + 1);
         let res = Iterator::nth(&mut zip, n);
         assert_eq!(res.is_some(), n < len);
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // Arbitrary-length nth over pure TRA sources (Range): both lengths and n
+    // symbolic, no backing array, no unwind bound -- the advance loop is carried
+    // by its loop invariant. Values double as the index (second source offset
+    // by one so a swapped pair fails), pinning element correctness, not just
+    // the Some/None boundary.
+    #[kani::proof]
+    fn check_zip_nth_unbounded_pure() {
+        let a_len: usize = kani::any();
+        let b_len: usize = kani::any();
+        kani::assume(b_len < usize::MAX); // else 1..b_len+1 wraps to an empty range
+        let n: usize = kani::any();
+        let len = cmp::min(a_len, b_len);
+        let mut zip = Zip::new(0..a_len, 1..b_len.wrapping_add(1));
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        if let Some((x, y)) = res {
+            assert_eq!(x, n);
+            assert_eq!(y, n + 1);
+        }
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // Side-effecting twin of the harness above: Map's MAY_HAVE_SIDE_EFFECT =
+    // true makes the advance loop's per-step get_unchecked calls live, still
+    // at arbitrary length with no unwind bound.
+    #[kani::proof]
+    fn check_zip_nth_unbounded_sideeffect() {
+        let a_len: usize = kani::any();
+        let b_len: usize = kani::any();
+        kani::assume(b_len < usize::MAX); // else 1..b_len+1 wraps to an empty range
+        let n: usize = kani::any();
+        let len = cmp::min(a_len, b_len);
+        let mut zip = Zip::new((0..a_len).map(|x| x), 1..b_len.wrapping_add(1));
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        if let Some((x, y)) = res {
+            assert_eq!(x, n);
+            assert_eq!(y, n + 1);
+        }
         kani::cover(res.is_some(), "nth hit: n within the zipped length");
         kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
     }
