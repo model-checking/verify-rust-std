@@ -49,6 +49,7 @@ The workflow doesn't change the Kani pin in `tool_config/kani-version.toml`. If 
 
 ## Landing an update PR
 
+- **Starting CI.** Unless the repository has a GitHub App configured for the workflow (secrets `UPDATE_APP_ID` and `UPDATE_APP_PRIVATE_KEY`), CI doesn't start on its own when the workflow opens or updates the PR. Close and reopen the PR to run CI.
 - **Conflicts.** If the upstream change conflicts with our changes, the workflow commits the files with conflict markers and the PR title ends with "(conflicts)". Resolve them in new commits on the branch.
 - **Broken proofs.** Fix them in new commits on the branch.
 - **Tool pins.** Bump any tool that needs a newer version for the new toolchain.

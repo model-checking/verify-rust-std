@@ -66,9 +66,12 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           if [ -z "$APP_TOKEN" ]; then
+            echo "TOKEN_KIND=github" >> "$GITHUB_ENV"
             msg="Using GITHUB_TOKEN: PRs opened by this job won't trigger CI. Set UPDATE_APP_ID and UPDATE_APP_PRIVATE_KEY to fix this."
             echo "::warning::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "TOKEN_KIND=app" >> "$GITHUB_ENV"
           fi
 
       - name: Checkout
@@ -116,6 +119,14 @@ jobs:
         run: |
           title="Update library/ to Rust $VERSION"
           if [ "$CONFLICTS" = yes ]; then title="$title (conflicts)"; fi
+          if [ "$TOKEN_KIND" = github ]; then
+            {
+              echo
+              echo "> [!NOTE]"
+              echo "> This job uses the default \`GITHUB_TOKEN\`, so CI doesn't start on its own"
+              echo "> after the job opens or updates this PR. Close and reopen the PR to run CI."
+            } >> "$RUNNER_TEMP/pr-body.md"
+          fi
           if [ -n "$PR" ]; then
             git push origin "HEAD:$BRANCH"
             gh pr edit "$PR" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
