@@ -13,6 +13,7 @@
   - [Flux](./tools/flux.md)
   - [KMIR](./tools/kmir.md)
   - [RAPx](./tools/rapx.md)
+- [Toolchain Updates](./toolchain-updates.md)
 
 ---
 
