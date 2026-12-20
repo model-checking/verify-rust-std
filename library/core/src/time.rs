@@ -2072,12 +2072,6 @@ pub mod duration_verify {
 
     // Generates only values on which `Duration::new` does not panic. A generator that can
     // panic makes every `#[kani::should_panic]` harness that uses it pass vacuously (#824).
-    impl kani::Arbitrary for Duration {
-        fn any() -> Duration {
-            safe_duration()
-        }
-    }
-
     fn safe_duration() -> Duration {
         let secs = kani::any::<u64>();
         let nanos = kani::any::<u32>();
