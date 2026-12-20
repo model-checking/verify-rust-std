@@ -190,7 +190,7 @@ get_kani_path() {
 # then update EXPECTED_JSON_FILE_VERSION.
 get_harnesses() {
     local kani_path="$1"
-    "$kani_path" list $unstable_args ./library --std --format json
+    "$kani_path" list $unstable_args ./library --std --format json --output "$WORK_DIR/target/kani"
     local json_file_version=$(jq -r '.["file-version"]' "$WORK_DIR/target/kani/kani-list.json")
     if [[ $json_file_version != $EXPECTED_JSON_FILE_VERSION ]]; then
         echo "Error: The JSON file-version in kani-list.json does not equal $EXPECTED_JSON_FILE_VERSION"
@@ -329,18 +329,20 @@ main() {
         echo "Running Kani list command..."
         if [[ "$with_autoharness" == "true" ]]; then
             "$kani_path" autoharness -Z autoharness --list $unstable_args --std ./library --format markdown \
-                "${command_args[@]}"
+                --output "$WORK_DIR/target/kani" "${command_args[@]}"
         else
-            "$kani_path" list $unstable_args ./library --std --format markdown
+            "$kani_path" list $unstable_args ./library --std --format markdown \
+                --output "$WORK_DIR/target/kani"
         fi
     elif [[ "$run_command" == "metrics" ]]; then
         local current_dir=$(pwd)
         echo "Running Kani list command..."
         if [[ "$with_autoharness" == "true" ]]; then
             "$kani_path" autoharness -Z autoharness --list $unstable_args --std ./library --format json \
-                "${command_args[@]}"
+                --output "$WORK_DIR/target/kani" "${command_args[@]}"
         else
-            "$kani_path" list $unstable_args ./library --std --format json
+            "$kani_path" list $unstable_args ./library --std --format json \
+                --output "$WORK_DIR/target/kani"
         fi
         pushd scripts/kani-std-analysis
         echo "Running Kani's std-analysis command..."
