@@ -61,4 +61,5 @@ include = [ "src/flux_info.rs",
             "src/byte_str/*.rs",
             "src/hash/*.rs",
             "src/time.rs",
+            "src/str/pattern.rs",
           ]

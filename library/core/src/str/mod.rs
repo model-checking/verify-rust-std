@@ -152,6 +152,7 @@ impl str {
     #[must_use]
     #[inline]
     #[allow(clippy::needless_as_bytes)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> usize{v: v == str_len(s) && 0 <= v && v <= isize::MAX}))]
     pub const fn len(&self) -> usize {
         self.as_bytes().len()
     }
@@ -172,6 +173,7 @@ impl str {
     #[rustc_no_implicit_autorefs]
     #[must_use]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> bool[str_len(s) == 0]))]
     pub const fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -423,6 +425,7 @@ impl str {
     #[stable(feature = "round_char_boundary", since = "1.91.0")]
     #[rustc_const_stable(feature = "round_char_boundary", since = "1.91.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s], index: usize) -> usize{r: 0 <= r && r <= str_len(s) && r <= index && str_is_char_boundary(s, r)}))]
     pub const fn floor_char_boundary(&self, index: usize) -> usize {
         if index >= self.len() {
             return self.len();
@@ -480,6 +483,7 @@ impl str {
     #[stable(feature = "round_char_boundary", since = "1.91.0")]
     #[rustc_const_stable(feature = "round_char_boundary", since = "1.91.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s], index: usize) -> usize{r: 0 <= r && r <= str_len(s) && (index <= str_len(s) => index <= r) && str_is_char_boundary(s, r)}))]
     pub const fn ceil_char_boundary(&self, index: usize) -> usize {
         if index >= self.len() {
             self.len()
@@ -512,6 +516,7 @@ impl str {
     #[rustc_const_stable(feature = "str_as_bytes", since = "1.39.0")]
     #[must_use]
     #[inline(always)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> &[u8]{n: n == str_len(s) && 0 <= n && n <= isize::MAX}))]
     pub const fn as_bytes(&self) -> &[u8] {
         // SAFETY: const sound because we transmute two types with the same layout
         unsafe { mem::transmute(self) }
@@ -1096,6 +1101,7 @@ impl str {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[inline]
     #[rustc_diagnostic_item = "str_chars"]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> Chars[s]))]
     pub fn chars(&self) -> Chars<'_> {
         Chars { iter: self.as_bytes().iter() }
     }
@@ -3375,3 +3381,10 @@ impl_fn_for_zst! {
 // This is required to make `impl From<&str> for Box<dyn Error>` and `impl<E> From<E> for Box<dyn Error>` not overlap.
 #[stable(feature = "error_in_core_neg_impl", since = "1.65.0")]
 impl !crate::error::Error for &str {}
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary};
+}]
+#[cfg(flux)]
+const _: () = ();

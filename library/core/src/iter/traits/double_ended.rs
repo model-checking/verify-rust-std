@@ -41,6 +41,9 @@ use crate::ops::{ControlFlow, Try};
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_diagnostic_item = "DoubleEndedIterator"]
 #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+#[cfg_attr(flux, flux::assoc(fn rev_valid_item(self: Self, item: Self::Item) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn rev_done(self: Self) -> bool { default_rev_done(self) }))]
+#[cfg_attr(flux, flux::assoc(fn rev_step(self: Self, other: Self) -> bool { true }))]
 pub const trait DoubleEndedIterator: [const] Iterator {
     /// Removes and returns an element from the end of the iterator.
     ///
@@ -94,6 +97,11 @@ pub const trait DoubleEndedIterator: [const] Iterator {
     /// );
     /// ```
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@curr_s]) -> Option<Self::Item{item: <Self as DoubleEndedIterator>::rev_valid_item(curr_s, item)}>
+        ensures self: Self[#next_s],
+                <Self as DoubleEndedIterator>::rev_step(curr_s, next_s)
+    ))]
     fn next_back(&mut self) -> Option<Self::Item>;
 
     /// Advances from the back of the iterator and returns an array containing the next
@@ -550,3 +558,10 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorRefSpec for &mut I {
         (**self).try_rfold(init, f)
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    fn default_rev_done<T>(self: T) -> bool;
+}]
+#[cfg(flux)]
+const _: () = ();

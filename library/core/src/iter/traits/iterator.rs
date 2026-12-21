@@ -43,6 +43,10 @@ fn _assert_is_dyn_compatible(_: &dyn Iterator<Item = ()>) {}
 #[rustc_diagnostic_item = "Iterator"]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+#[cfg_attr(flux, flux::assoc(fn valid_item(self: Self, item: Self::Item) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn size(self: Self) -> int { default_iterator_size(self) }))]
+#[cfg_attr(flux, flux::assoc(fn done(self: Self) -> bool { default_iterator_done(self) }))]
+#[cfg_attr(flux, flux::assoc(fn step(self: Self, other: Self) -> bool { true }))]
 pub const trait Iterator {
     /// The type of the elements being iterated over.
     #[rustc_diagnostic_item = "IteratorItem"]
@@ -79,6 +83,11 @@ pub const trait Iterator {
     /// ```
     #[lang = "next"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@curr_s]) -> Option<Self::Item{item: <Self as Iterator>::valid_item(curr_s, item)}>
+        ensures self: Self[#next_s],
+                <Self as Iterator>::step(curr_s, next_s)
+    ))]
     fn next(&mut self) -> Option<Self::Item>;
 
     /// Advances the iterator and returns an array containing the next `N` values.
@@ -3489,6 +3498,7 @@ pub const trait Iterator {
     #[inline]
     #[doc(alias = "reverse")]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::spec(fn(Self[@s]) -> Rev<Self>[s]))]
     fn rev(self) -> Rev<Self>
     where
         Self: Sized + DoubleEndedIterator,
@@ -4368,3 +4378,11 @@ impl<I: Iterator> IteratorRefSpec for &mut I {
         (**self).try_fold(init, f)
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    fn default_iterator_size<T>(self: T) -> int;
+    fn default_iterator_done<T>(self: T) -> bool;
+}]
+#[cfg(flux)]
+const _: () = ();

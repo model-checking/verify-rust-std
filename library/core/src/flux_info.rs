@@ -1,8 +1,15 @@
 //! This file contains auxiliary definitions for Flux
 
+#![allow(unused_imports)]
 
+
+use crate::clone;
+use crate::cmp;
 use crate::hash;
+use crate::iter;
 use crate::num;
+use crate::slice;
+use crate::str;
 use crate::time;
 
 
@@ -20,6 +27,14 @@ use crate::time;
 
     property MaskLess[&](x, y) {
         [&](x, y) <= x && [&](x, y) <= y
+    }
+
+    property MaskNonNeg[&](x, y) {
+        (0 <= x && 0 <= y) => 0 <= [&](x, y)
+    }
+
+    property Mask7[&](x, y) {
+        (0 <= x && y == 7) => [&](x, y) == x % 8
     }
 
     property ShiftLeft[<<](n, k) {
@@ -57,6 +72,17 @@ use crate::time;
     property BitOr32[|](x, y) {
         (is_ascii_uppercase(x) && y == 32) => [|](x, y) == x + 32
     }
+
+    // Permitted assumptions from Challenge #21 (doc/src/challenges/0021-str-pattern-pt2.md:46-49).
+    // Intentionally UNINTERPRETED so removing `ceil_char_boundary`/`floor_char_boundary` fails verification.
+    fn str_len(s: str) -> int;
+    fn str_is_char_boundary(s: str, i: int) -> bool;
+    fn str_slice_from(s: str, start: int) -> str;
+    fn str_slice_to(s: str, end: int) -> str;
+    fn char_len_utf8(c: char) -> int;
+
+    qualifier SipWriteBound(i: int, left: int, length: int) { i + left <= length }
+    qualifier SipWriteMod(i: int, needed: int) { (i - needed) % 8 == 0 }
 
 }]
 #[flux::specs {
@@ -100,10 +126,78 @@ use crate::time;
         }
     }
 
+    mod hash {
+        mod sip {
+            fn u8to64_le(buf: &[u8][@n], start: usize, len: usize) -> u64
+            requires 0 <= start && 0 <= len && len < 8 && start + len <= n;
+        }
+    }
+
+    mod clone {
+        impl clone::Clone for bool {
+            fn clone(self: &bool[@x]) -> bool[x];
+        }
+        impl clone::Clone for u8 {
+            fn clone(self: &u8[@x]) -> u8[x];
+        }
+        impl clone::Clone for u64 {
+            fn clone(self: &u64[@x]) -> u64[x];
+        }
+        impl clone::Clone for usize {
+            fn clone(self: &usize[@x]) -> usize[x];
+        }
+    }
+
+    mod cmp {
+        impl cmp::Ord for usize {
+            #[reft]
+            fn min_res(a: int, b: int, res: int) -> bool { res == (if a < b { a } else { b }) }
+            #[reft]
+            fn max_res(a: int, b: int, res: int) -> bool { res == (if a > b { a } else { b }) }
+            fn min(self: usize[@a], other: usize[@b]) -> usize[if a < b { a } else { b }];
+            fn max(self: usize[@a], other: usize[@b]) -> usize[if a > b { a } else { b }];
+        }
+    }
+
+    mod iter {
+        mod range {
+            impl iter::range::Step for usize {
+                #[reft]
+                fn step_forward(start: int, count: int) -> int { start + count }
+                #[reft]
+                fn size(lo: int, hi: int) -> int { hi - lo }
+            }
+        }
+    }
+
+    mod slice {
+        mod memchr {
+            fn memchr(needle: u8, haystack: &[u8][@n]) -> Option<usize{i: 0 <= i && i < n}>;
+            fn memrchr(needle: u8, haystack: &[u8][@n]) -> Option<usize{i: 0 <= i && i < n}>;
+        }
+    }
+
     mod time {
         impl fmt::Debug for Duration {
             #[trusted(reason="modular arithmetic invariant inside nested fmt_decimal")]
             fn fmt(self: &Self, f: &mut fmt::Formatter) -> fmt::Result;
+        }
+    }
+
+    mod str {
+        mod pattern {
+            impl clone::Clone for EmptyNeedle {
+                fn clone(self: &EmptyNeedle[@x]) -> EmptyNeedle[x];
+            }
+            impl clone::Clone for ByteNeedle {
+                fn clone(self: &ByteNeedle[@x]) -> ByteNeedle[x];
+            }
+            impl clone::Clone for TwoWaySearcher {
+                fn clone(self: &TwoWaySearcher[@x]) -> TwoWaySearcher[x];
+            }
+            impl clone::Clone for StrSearcherImpl {
+                fn clone(self: &StrSearcherImpl[@x]) -> StrSearcherImpl[x];
+            }
         }
     }
 }]
