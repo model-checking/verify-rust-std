@@ -6,34 +6,45 @@ set -eu
 # PARAMETERS #
 ##############
 target=$1/kani_verify_std/target/x86_64-unknown-linux-gnu/debug
-harness_list=$2
-timeout_secs=120
-
-# ESBMC reads CBMC goto binaries directly since v8.4.
-esbmc_url=https://github.com/esbmc/esbmc/releases/download/v8.9/esbmc-linux.zip
-esbmc=esbmc/release/bin/esbmc
+config=${2:-tool_config/esbmc.toml}
 
 if [ ! -d "$target" ]; then
     echo "Kani build directory not found: $target" >&2
     exit 1
 fi
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+read -r version timeout_secs min_harnesses kani_commit < <(python3 -I -c '
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    config = tomllib.load(f)
+for kind, patterns in (("include", config["harnesses"]["include"]),
+                       ("exclude", [e["pattern"] for e in config["harnesses"].get("exclude", [])])):
+    with open(f"{sys.argv[2]}/{kind}.txt", "w") as f:
+        f.writelines(p + "\n" for p in patterns)
+e = config["esbmc"]
+print(e["version"], e["timeout_secs"], e["min_harnesses"], e["kani_commit"])
+' "$config" "$work")
+
+# ESBMC reads CBMC goto binaries directly since v8.4.
+esbmc_url=https://github.com/esbmc/esbmc/releases/download/$version/esbmc-linux.zip
+esbmc=esbmc/$version/release/bin/esbmc
+
 ##########
 # SCRIPT #
 ##########
 
-echo "Checking contracts with ESBMC"
+echo "Checking contracts with ESBMC $version"
 
 if [ ! -x "$esbmc" ]; then
     echo "ESBMC not found. Downloading..."
-    mkdir -p esbmc
-    wget -q -O esbmc/esbmc-linux.zip $esbmc_url
-    unzip -q -o esbmc/esbmc-linux.zip -d esbmc
+    mkdir -p "esbmc/$version"
+    wget -q -O "esbmc/$version/esbmc-linux.zip" "$esbmc_url"
+    unzip -q -o "esbmc/$version/esbmc-linux.zip" -d "esbmc/$version"
     chmod +x "$esbmc"
 fi
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 
 # Kani's metadata maps each harness name to its entry point and goto binary.
 # Cargo may place it in debug/deps or per-package debug/build/PKG/HASH/out directories.
@@ -44,27 +55,47 @@ if [ ${#metadata[@]} -eq 0 ]; then
     exit 1
 fi
 # goto_file names the symbol table; the linked binary is beside it. "-" marks an absent field.
-jq -r '.proof_harnesses[] | [.pretty_name, .mangled_name,
+jq -r '.proof_harnesses[] | select(.attributes.should_panic | not)
+        | [.pretty_name, .mangled_name,
         (.goto_file | sub("\\.symtab\\.out$"; ".out")),
         (.contract.contracted_function_name // "-"), (.contract.recursion_tracker // "-"),
         (if .has_loop_contracts then "loop" else "-" end)] | @tsv' \
     "${metadata[@]}" \
     | sort -u > "$work/harnesses.tsv"
-grep -v '^#' "$harness_list" | sed '/^$/d' | sort -u > "$work/wanted.txt"
 
-awk -F'\t' 'NR == FNR { wanted[$0]; next } $1 in wanted' \
-    "$work/wanted.txt" "$work/harnesses.tsv" > "$work/selected.tsv"
-cut -f1 "$work/selected.tsv" | sort -u | comm -23 "$work/wanted.txt" - > "$work/missing.txt"
+# A pattern that matches no harness is reported: it may hide a renamed harness.
+awk -F'\t' -v unused="$work/unused.txt" '
+    FILENAME ~ /include\.txt$/ { inc[++ni] = $0; next }
+    FILENAME ~ /exclude\.txt$/ { exc[++ne] = $0; next }
+    {
+        excluded = included = 0
+        for (i = 1; i <= ne; i++) if ($1 ~ exc[i]) { exc_used[i]; excluded = 1 }
+        for (i = 1; i <= ni; i++) if ($1 ~ inc[i]) { inc_used[i]; included = 1 }
+        if (included && !excluded) print
+    }
+    END {
+        printf "" > unused
+        for (i = 1; i <= ni; i++) if (!(i in inc_used)) print inc[i] > unused
+        for (i = 1; i <= ne; i++) if (!(i in exc_used)) print exc[i] > unused
+    }' "$work/include.txt" "$work/exclude.txt" "$work/harnesses.tsv" > "$work/selected.tsv"
+while IFS= read -r pattern; do
+    echo "::warning::Pattern in $config matches no harness: $pattern"
+done < "$work/unused.txt"
+
+kani_pinned=$(sed -n 's/^commit *= *"\(.*\)"/\1/p' tool_config/kani-version.toml)
+if [ "$kani_pinned" != "$kani_commit" ]; then
+    echo "::warning::instrument() follows Kani $kani_commit but Kani $kani_pinned is pinned: compare call_goto_instrument.rs and update kani_commit in $config"
+fi
 
 checked=$(wc -l < "$work/selected.tsv")
-if [ "$checked" -eq 0 ]; then
-    echo "No harness listed in $harness_list was found"
+if [ "$checked" -lt "$min_harnesses" ]; then
+    echo "Only $checked harnesses match $config, fewer than min_harnesses = $min_harnesses"
     exit 1
 fi
 echo "Checking $checked harnesses with $(nproc) jobs, ${timeout_secs}s each"
 
-# Kani's per-harness steps after codegen (kani-driver/src/call_goto_instrument.rs), which
-# --only-codegen skips: among them, --dfcc enforces the contract's modifies clause.
+# Kani's per-harness steps after codegen (kani-driver/src/call_goto_instrument.rs at kani_commit),
+# which --only-codegen skips: among them, --dfcc enforces the contract's modifies clause.
 instrument() {
     local entry=$1 goto=$2 contract=$3 tracker=$4 loops=$5 dfcc=()
     goto-cc "$goto" --function "$entry" -o "$goto"
@@ -112,12 +143,8 @@ for log in "${failed[@]}"; do
     cat "$log"
     echo "::endgroup::"
 done
-while IFS= read -r name; do
-    echo "::error::Harness listed in $harness_list not found: $name"
-done < "$work/missing.txt"
-missing=$(wc -l < "$work/missing.txt")
-if [ ${#failed[@]} -gt 0 ] || [ "$missing" -gt 0 ]; then
-    echo "ESBMC did not verify ${#failed[@]} of $checked harnesses; $missing listed harnesses were not found"
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "ESBMC did not verify ${#failed[@]} of $checked harnesses"
     exit 1
 fi
 echo "ESBMC verified all $checked harnesses"

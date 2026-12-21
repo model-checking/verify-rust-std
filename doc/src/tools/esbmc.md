@@ -7,8 +7,9 @@ step sits between Kani and ESBMC. ESBMC has a few differences to CBMC, including
 - CBMC's concurrency support is an entirely symbolic encoding of a concurrent program in one SAT formula, while ESBMC explores each interleaving individually using context-bounded verification.
 - ESBMC implements incremental-BMC and k-induction strategies.
 
-To install ESBMC, download `esbmc-linux.zip` from the [v8.7 release](https://github.com/esbmc/esbmc/releases/tag/v8.7) and unpack it;
-the binary is `release/bin/esbmc`. CI uses the same release.
+To install ESBMC, download `esbmc-linux.zip` from the [ESBMC release](https://github.com/esbmc/esbmc/releases) that
+`version` in [`tool_config/esbmc.toml`](https://github.com/model-checking/verify-rust-std/blob/main/tool_config/esbmc.toml)
+names, the one CI uses, and unpack it; the binary is `release/bin/esbmc`.
 
 ESBMC also depends on Kani to generate the GOTO files. You can find more information about how to install it in [the installation section of the Kani book](https://model-checking.github.io/kani/install-guide.html).
 
@@ -72,4 +73,7 @@ reporting them as violations.
 3. You can then run ESBMC on each contract individually, as above.
 
 In CI, [`scripts/run-esbmc.sh`](https://github.com/model-checking/verify-rust-std/blob/main/scripts/run-esbmc.sh) runs these
-steps on the contracts that the [ESBMC workflow](https://github.com/model-checking/verify-rust-std/blob/main/.github/workflows/esbmc.yml) selects.
+steps on the harnesses that [`tool_config/esbmc.toml`](https://github.com/model-checking/verify-rust-std/blob/main/tool_config/esbmc.toml)
+selects: those whose name matches an include pattern and no exclude pattern, other than `should_panic` harnesses.
+A new harness in an included module is checked automatically. If ESBMC cannot verify it, or takes too long, add an exclude
+pattern with the reason.

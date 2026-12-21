@@ -1,0 +1,113 @@
+# Configuration of the ESBMC workflow (scripts/run-esbmc.sh).
+
+[esbmc]
+version = "v8.9"
+timeout_secs = 120
+# Fail if fewer harnesses are selected, e.g. after a change to Kani's metadata.
+min_harnesses = 1500
+# The Kani commit whose kani-driver/src/call_goto_instrument.rs run-esbmc.sh mirrors.
+# run-esbmc.sh warns when tool_config/kani-version.toml names another commit.
+kani_commit = "a45968896249b9b7b2547fa73a1550a4822883a5"
+
+# Harnesses are selected by their Kani name, with POSIX extended regular expressions
+# (no \d or \w). Write them as single-quoted TOML strings so backslashes stay literal.
+# A harness is checked if it matches an include pattern and no exclude pattern.
+# should_panic harnesses are never checked.
+[harnesses]
+include = [
+    '^alloc::',
+    '^array::',
+    '^boxed::',
+    '^char::',
+    '^convert::',
+    '^fmt::num::',
+    '^intrinsics::',
+    '^mem::',
+    '^num::nonzero::',
+    '^num::verify::',
+    '^ops::',
+    '^option::',
+    '^ptr::const_ptr::',
+    '^ptr::mut_ptr::',
+    '^ptr::non_null::',
+    '^ptr::verify::',
+    '^slice::iter::',
+    '^slice::verify::',
+    '^time::',
+]
+
+# Exclude a harness that ESBMC cannot verify, or that times out or takes more than 45 s
+# with ESBMC v8.9 (Bitwuzla), including Kani's instrumentation, on a machine where
+# the whole selection takes about 95 CPU-minutes. This leaves room under timeout_secs
+# on slower CI runners and keeps the job under an hour.
+[[harnesses.exclude]]
+pattern = '^boxed::convert::verify::check_from_str$'
+reason = "false alarm, esbmc/esbmc#12633"
+
+[[harnesses.exclude]]
+pattern = '^boxed::convert::verify::check_try_from_vec$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^fmt::num::verify::check_u64_fmt$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^intrinsics::verify::check_((volatile_)?copy(_nonoverlapping)?(_memory)?|read_via_copy|typed_swap|(unaligned_)?volatile_load)_'
+reason = "copies through memory: 23 of 24 time out, the other takes 59 s"
+
+[[harnesses.exclude]]
+pattern = '^intrinsics::verify::check_compare_bytes$'
+reason = "takes 54 s"
+
+[[harnesses.exclude]]
+pattern = '^intrinsics::verify::check_transmute(_unchecked)?_slice_metadata$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^num::nonzero::verify::nonzero_check_(checked|saturating)_pow_for_'
+reason = "12 of 24 time out, the others take 32-60 s"
+
+[[harnesses.exclude]]
+pattern = '^num::nonzero::verify::nonzero_check_isqrt_u32$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^num::verify::carrying_mul_u16_full_range$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^ptr::non_null::verify::non_null_check_(write_bytes|write_unaligned)_'
+reason = "copies through memory: 22 of 26 time out or take over 45 s"
+
+[[harnesses.exclude]]
+pattern = '^ptr::non_null::verify::non_null_check_(write|write_volatile)_[iu]128$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^ptr::non_null::verify::non_null_check_(read_unaligned|slice_from_raw_parts)$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^ptr::verify::check_align_offset_5$'
+reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^ptr::verify::check_swap_contract_(char|non_zero)$'
+reason = "times out or takes 60 s"
+
+[[harnesses.exclude]]
+pattern = '^slice::iter::verify::verify_(char|tup)::'
+reason = "all but check_default time out"
+
+[[harnesses.exclude]]
+pattern = '^slice::iter::verify::verify_(u8|unit)::check_(post_inc_start|pre_dec_end|next_back_unchecked)$'
+reason = "5 of 6 time out or take over 45 s"
+
+[[harnesses.exclude]]
+pattern = '^slice::verify::align_to_'
+reason = "32 of 128 time out and the others take 12-46 s, over the CI time budget"
+
+[[harnesses.exclude]]
+pattern = '^slice::verify::(check_copy_from_slice(_value)?_char|check_reverse)$'
+reason = "times out"
