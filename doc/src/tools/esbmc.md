@@ -74,6 +74,10 @@ reporting them as violations.
 
 In CI, [`scripts/run-esbmc.sh`](https://github.com/model-checking/verify-rust-std/blob/main/scripts/run-esbmc.sh) runs these
 steps on the harnesses that [`tool_config/esbmc.toml`](https://github.com/model-checking/verify-rust-std/blob/main/tool_config/esbmc.toml)
-selects: those whose name matches an include pattern and no exclude pattern, other than `should_panic` harnesses.
+selects: those whose name matches an include pattern and no exclude pattern. A `should_panic` harness passes only if
+ESBMC finds a violation and, with `--should-panic`, that it is a panic, so these harnesses catch a job in which ESBMC
+checks no panics.
 A new harness in an included module is checked automatically. If ESBMC cannot verify it, or takes too long, add an exclude
-pattern with the reason.
+pattern with the reason. A failure that is not a timeout may be a bug Kani missed or an ESBMC false alarm: either way, its
+reason must link an issue, as the `esbmc/esbmc#12633` exclude does. The job prints each harness's time and the slowest
+ten, to help choose what to exclude.

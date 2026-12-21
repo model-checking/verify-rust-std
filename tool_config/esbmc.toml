@@ -3,8 +3,11 @@
 [esbmc]
 version = "v8.9"
 timeout_secs = 120
-# Fail if fewer harnesses are selected, e.g. after a change to Kani's metadata.
+# Fail if fewer harnesses (not counting should_panic ones) are selected, e.g. after a change
+# to Kani's metadata.
 min_harnesses = 1500
+# The same for should_panic harnesses, a negative control: ESBMC must find their panic.
+min_should_panic = 90
 # The Kani commit whose kani-driver/src/call_goto_instrument.rs run-esbmc.sh mirrors.
 # run-esbmc.sh warns when tool_config/kani-version.toml names another commit.
 kani_commit = "a45968896249b9b7b2547fa73a1550a4822883a5"
@@ -12,7 +15,6 @@ kani_commit = "a45968896249b9b7b2547fa73a1550a4822883a5"
 # Harnesses are selected by their Kani name, with POSIX extended regular expressions
 # (no \d or \w). Write them as single-quoted TOML strings so backslashes stay literal.
 # A harness is checked if it matches an include pattern and no exclude pattern.
-# should_panic harnesses are never checked.
 [harnesses]
 include = [
     '^alloc::',

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -eu
+set -euo pipefail
 
 ##############
 # PARAMETERS #
@@ -16,7 +16,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-read -r version timeout_secs min_harnesses kani_commit < <(python3 -I -c '
+read -r version timeout_secs min_harnesses min_should_panic kani_commit < <(python3 -I -c '
 import sys, tomllib
 with open(sys.argv[1], "rb") as f:
     config = tomllib.load(f)
@@ -25,7 +25,7 @@ for kind, patterns in (("include", config["harnesses"]["include"]),
     with open(f"{sys.argv[2]}/{kind}.txt", "w") as f:
         f.writelines(p + "\n" for p in patterns)
 e = config["esbmc"]
-print(e["version"], e["timeout_secs"], e["min_harnesses"], e["kani_commit"])
+print(e["version"], e["timeout_secs"], e["min_harnesses"], e["min_should_panic"], e["kani_commit"])
 ' "$config" "$work")
 
 # ESBMC reads CBMC goto binaries directly since v8.4.
@@ -55,11 +55,12 @@ if [ ${#metadata[@]} -eq 0 ]; then
     exit 1
 fi
 # goto_file names the symbol table; the linked binary is beside it. "-" marks an absent field.
-jq -r '.proof_harnesses[] | select(.attributes.should_panic | not)
+jq -r '.proof_harnesses[]
         | [.pretty_name, .mangled_name,
         (.goto_file | sub("\\.symtab\\.out$"; ".out")),
         (.contract.contracted_function_name // "-"), (.contract.recursion_tracker // "-"),
-        (if .has_loop_contracts then "loop" else "-" end)] | @tsv' \
+        (if .has_loop_contracts then "loop" else "-" end),
+        (if .attributes.should_panic then "should_panic" else "-" end)] | @tsv' \
     "${metadata[@]}" \
     | sort -u > "$work/harnesses.tsv"
 
@@ -88,11 +89,17 @@ if [ "$kani_pinned" != "$kani_commit" ]; then
 fi
 
 checked=$(wc -l < "$work/selected.tsv")
-if [ "$checked" -lt "$min_harnesses" ]; then
-    echo "Only $checked harnesses match $config, fewer than min_harnesses = $min_harnesses"
+panics=$(awk -F'\t' '$7 == "should_panic"' "$work/selected.tsv" | wc -l)
+regular=$((checked - panics))
+if [ "$regular" -lt "$min_harnesses" ]; then
+    echo "Only $regular harnesses match $config, fewer than min_harnesses = $min_harnesses"
     exit 1
 fi
-echo "Checking $checked harnesses with $(nproc) jobs, ${timeout_secs}s each"
+if [ "$panics" -lt "$min_should_panic" ]; then
+    echo "Only $panics should_panic harnesses match $config, fewer than min_should_panic = $min_should_panic"
+    exit 1
+fi
+echo "Checking $checked harnesses ($panics should_panic) with $(nproc) jobs, ${timeout_secs}s each"
 
 # Kani's per-harness steps after codegen (kani-driver/src/call_goto_instrument.rs at kani_commit),
 # which --only-codegen skips: among them, --dfcc enforces the contract's modifies clause.
@@ -116,26 +123,43 @@ instrument() {
     goto-instrument --ensure-one-backedge-per-target "$goto" "$goto"
 }
 
+# Runs ESBMC on the harness in check()'s $dir, appends its output to the log and prints the verdict.
+verdict() {
+    # A failed reachability_check or cover means "reachable" or "satisfiable", not a bug.
+    timeout "$timeout_secs" "$esbmc" --binary "$dir/h.out" --function "$entry" \
+        --ignore-property-class reachability_check --ignore-property-class cover "$@" \
+        < /dev/null >> "$dir/log" 2>&1
+    sed -n 's/^VERIFICATION //p' "$dir/log" | tail -n 1
+}
+
 check() {
-    local name=$1 entry=$2 binary=$3 dir
+    local name=$1 entry=$2 binary=$3 start=${EPOCHREALTIME/,/.} dir secs result=FAIL line
     dir=$(mktemp -d "$work/h.XXXXXX")
     cp "$binary" "$dir/h.out"
-    # A failed reachability_check or cover means "reachable" or "satisfiable", not a bug.
-    if instrument "$entry" "$dir/h.out" "$4" "$5" "$6" > "$dir/log" 2>&1 &&
-        timeout "$timeout_secs" "$esbmc" --binary "$dir/h.out" --function "$entry" \
-            --ignore-property-class reachability_check --ignore-property-class cover \
-            < /dev/null >> "$dir/log" 2>&1 && grep -q '^VERIFICATION SUCCESSFUL' "$dir/log"; then
-        echo "PASS $name"
-    else
-        echo "FAIL $name"
-        mv "$dir/log" "$work/failed.$entry.log"
+    if instrument "$entry" "$dir/h.out" "$4" "$5" "$6" > "$dir/log" 2>&1; then
+        if [ "$7" = - ]; then
+            [ "$(verdict)" = SUCCESSFUL ] && result=PASS
+        # ESBMC's usual strategy must find the violation; --should-panic then applies Kani's rule:
+        # a panic is reachable and no other assertion fails.
+        elif [ "$(verdict)" = FAILED ] && [ "$(verdict --should-panic)" = SUCCESSFUL ]; then
+            result=PASS
+        fi
     fi
+    [ "$result" = PASS ] || mv "$dir/log" "$work/failed.$entry.log"
+    secs=$(awk -v a="$start" -v b="${EPOCHREALTIME/,/.}" 'BEGIN { printf "%.1f", b - a }')
+    line=$(printf '%s %6ss %s' "$result" "$secs" "$name")
+    echo "$line"
+    echo "$line" >> "$work/times.tsv"
     rm -rf "$dir"
 }
-export -f instrument check
+export -f instrument verdict check
 export esbmc timeout_secs work
 
-tr '\t\n' '\0\0' < "$work/selected.tsv" | xargs -0 -n 6 -P "$(nproc)" bash -c 'check "$@"' _
+tr '\t\n' '\0\0' < "$work/selected.tsv" | xargs -0 -n 7 -P "$(nproc)" bash -c 'check "$@"' _
+
+echo "Slowest harnesses:"
+# sed, not head: head closing the pipe early would SIGPIPE sort and trip pipefail.
+sort -k2,2rn "$work/times.tsv" | sed -n '1,10p'
 
 failed=("$work"/failed.*.log)
 for log in "${failed[@]}"; do
@@ -147,4 +171,4 @@ if [ ${#failed[@]} -gt 0 ]; then
     echo "ESBMC did not verify ${#failed[@]} of $checked harnesses"
     exit 1
 fi
-echo "ESBMC verified all $checked harnesses"
+echo "ESBMC verified all $regular harnesses and found the panic in all $panics should_panic harnesses"
