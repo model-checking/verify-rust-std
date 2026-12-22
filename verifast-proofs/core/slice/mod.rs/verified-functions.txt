@@ -64,9 +64,9 @@ slice::<core::range::Range<usize> as slice::GetDisjointMutIndex>::is_overlapping
 slice::<core::range::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_in_bounds
 slice::<core::range::RangeInclusive<usize> as slice::GetDisjointMutIndex>::is_overlapping
 slice::<impl [T]>::align_to
+slice::<impl [T]>::align_to_gcd
 slice::<impl [T]>::align_to_mut
 slice::<impl [T]>::align_to_offsets
-slice::<impl [T]>::align_to_offsets::gcd
 slice::<impl [T]>::align_to_offsets::{constant#0}
 slice::<impl [T]>::as_chunks
 slice::<impl [T]>::as_chunks_mut

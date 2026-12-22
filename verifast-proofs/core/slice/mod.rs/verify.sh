@@ -345,13 +345,13 @@ ITEM_SHA256 = {
     "array_ref_valid_len": "75a1feb266d343a7970e8bf6037f7a1b5fd0d61c4837f5f5511b6e5b95ffed6d",
     "begin_local_array_share": "b0c4f4d169bb3f10ffe47221b56f0f79527901e0ee65dc957d78ad764f4e29b3",
     "begin_local_share_Range_usize": "74d4781ddac2e831bb12c7e26ef42169640e6dd538859203e49b5046ecc2444b",
-    "begin_local_share_RangeInclusive_usize": "25c901822ae11189103ffb8d6a4ca7bd7ac4a70f827c48020f8b8bf8fe0221d2",
+    "begin_local_share_RangeInclusive_usize": "c62a2c9b6b4557a56d771e4aa635387238b83894b7fddb6559754c1455252d93",
     "copy_own_dup": "e4e58af88310fbe29bffd167551a90b35b3f05869eeae1fd1937b5a37254e875",
     "copy_foreach_dup": "14ea9e6c62a8d803e85db4c6aa102be091bf5c215ab77181a54e0ec4cb56aded",
     "copy_within_pre": "a45ffc45721d785a9ee172a8f9aeb10ceb1d92130baae77136a556150bb868ff",
     "open_copy_array_share": "4d3e80f65f4a338f303440d708c294bb20b01bcf82ff98260b031b09fb278ba5",
     "immut_local_ref_initialized_Range_usize": "aa28c4ae2378dba356ae459d5bb5e98f0da1077b7732a4917ad17fcb74e0efe5",
-    "immut_local_ref_initialized_RangeInclusive_usize": "61d605623024f9efb498310dc35b818a19577abf0905151c106c27cd37a7498a",
+    "immut_local_ref_initialized_RangeInclusive_usize": "ddef0361c50d2fa3f0c2ff47d92f9e73f9f990b5338b4480fcd16020f5a38602",
     "u8s_to_MaybeUninit": "c28f3e088051221e11b031881cc6d4203bd42eb48a57ede69db05345763b99e7",
     "MaybeUninit_to_u8s": "33093936bfdd75881f37b7b195079a022aa37140933889e88fd7ca49ee0a4e27",
     "u8s_to_array_mu": "b6df677284252205c1ec9a2dc52fb42c1759238141bbf3af5a4578cefb1944dc",
@@ -580,7 +580,7 @@ REQUIRED_FNS=(
   # Internal helpers and submodules (raw.rs, rotate.rs)
   "slice::<impl [T]>::reverse::revswap"
   "slice::<impl [T]>::align_to_offsets"
-  "slice::<impl [T]>::align_to_offsets::gcd"
+  "slice::<impl [T]>::align_to_gcd"
   "slice::copy_from_slice_impl"
   "slice::copy_from_slice_impl::len_mismatch_fail"
   "slice::raw::from_raw_parts"

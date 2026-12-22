@@ -5504,6 +5504,24 @@ impl<T> [T] {
         }
     }
 
+    const fn align_to_gcd(a: usize, b: usize) -> usize
+    /*@
+    req a > 0 || b > 0;
+    ens result > 0 &*& a % result == 0 &*& b % result == 0;
+    @*/
+    {
+        if b == 0 {
+            //@ mod_mul_zero(1, a);
+            //@ mod_mul_zero(0, a);
+            a
+        } else {
+            //@ div_rem_nonneg(a, b);
+            let g = Self::align_to_gcd(b, a % b);
+            //@ div_mod_add_zero(a, b, g);
+            g
+        }
+    }
+
     /// Function to calculate lengths of the middle and trailing slice for `align_to{,_mut}`.
     fn align_to_offsets<U>(&self) -> (usize, usize)
     /*@
@@ -5532,27 +5550,9 @@ impl<T> [T] {
         // Ts = size_of::<U> / gcd(size_of::<T>, size_of::<U>)
         //
         // Luckily since all this is constant-evaluated... performance here matters not!
-        const fn gcd(a: usize, b: usize) -> usize
-        /*@
-        req a > 0 || b > 0;
-        ens result > 0 &*& a % result == 0 &*& b % result == 0;
-        @*/
-        {
-            if b == 0 {
-                //@ mod_mul_zero(1, a);
-                //@ mod_mul_zero(0, a);
-                a
-            } else {
-                //@ div_rem_nonneg(a, b);
-                let g = gcd(b, a % b);
-                //@ div_mod_add_zero(a, b, g);
-                g
-            }
-        }
-
         // Explicitly wrap the function call in a const block so it gets
         // constant-evaluated even in debug mode.
-        let gcd: usize = const /*@ req 0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>(); ens result > 0 &*& std::mem::size_of::<T>() % result == 0 &*& std::mem::size_of::<U>() % result == 0; @*/ { gcd(size_of::<T>(), size_of::<U>()) };
+        let gcd: usize = const /*@ req 0 < std::mem::size_of::<T>() &*& 0 < std::mem::size_of::<U>(); ens result > 0 &*& std::mem::size_of::<T>() % result == 0 &*& std::mem::size_of::<U>() % result == 0; @*/ { Self::align_to_gcd(size_of::<T>(), size_of::<U>()) };
         //@ align_to_offsets_arith(self.len(), std::mem::size_of::<T>(), std::mem::size_of::<U>(), gcd);
         let ts: usize = size_of::<U>() / gcd;
         let us: usize = size_of::<T>() / gcd;
@@ -5562,6 +5562,37 @@ impl<T> [T] {
         // And how many `T`s will be in the trailing slice!
         let ts_len = self.len() % ts;
         (us_len, ts_len)
+    }
+
+    #[cfg(kani)]
+    fn align_to_middle_is_maximal<U>(
+        addr: usize,
+        len: usize,
+        prefix: usize,
+        middle: usize,
+        suffix: usize,
+    ) -> bool {
+        let unsplit = prefix == len && middle == 0 && suffix == 0;
+        if T::IS_ZST || U::IS_ZST {
+            return unsplit;
+        }
+
+        // Moving by whole T elements preserves the address modulo this gcd.
+        let alignment_gcd = const { Self::align_to_gcd(size_of::<T>(), align_of::<U>()) };
+        if addr % alignment_gcd != 0 {
+            return unsplit;
+        }
+
+        // Aligned starts repeat every alignment_period T elements. The contiguity
+        // postcondition and the middle slice's alignment make the first such start
+        // the only possible split within that period.
+        let alignment_period = align_of::<U>() / alignment_gcd;
+        let size_gcd = const { Self::align_to_gcd(size_of::<T>(), size_of::<U>()) };
+        let group_len = size_of::<U>() / size_gcd;
+        // A suffix shorter than one group cannot supply another whole group of U
+        // elements. Each group spans at least one alignment period, so an entire
+        // input shorter than the period cannot supply a group either.
+        prefix < alignment_period && suffix < group_len && (prefix < len || unsplit)
     }
 
     /// Transmutes the slice to a slice of another type, ensuring alignment of the types is
@@ -5609,12 +5640,9 @@ impl<T> [T] {
             }
         }
     )]
-    //The following clause guarantees that middle is of maximum size within self
-    //If U or T are ZSTs, then middle has size zero, so we adapt the check in that case
-    #[ensures(|(prefix, _, suffix): &(&[T], &[U], &[T])|
-        ((U::IS_ZST || T::IS_ZST) && prefix.len() == self.len()) || (
-            (prefix.len() * size_of::<T>() < align_of::<U>()) &&
-            (suffix.len() * size_of::<T>() < size_of::<U>())
+    #[ensures(|(prefix, middle, suffix): &(&[T], &[U], &[T])|
+        Self::align_to_middle_is_maximal::<U>(
+            self.as_ptr().addr(), self.len(), prefix.len(), middle.len(), suffix.len(),
         )
     )]
     //Either align_to just returns self in the prefix, or the 3 returned slices
@@ -5749,12 +5777,9 @@ impl<T> [T] {
             }
         }
     )]
-    //The following clause guarantees that middle is of maximum size within self
-    //If U or T are ZSTs, then middle has size zero, so we adapt the check in that case
-    #[ensures(|(prefix, _, suffix): &(&mut [T], &mut [U], &mut [T])|
-        ((U::IS_ZST || T::IS_ZST) && prefix.len() == old(self.len())) || (
-            (prefix.len() * size_of::<T>() < align_of::<U>()) &&
-            (suffix.len() * size_of::<T>() < size_of::<U>())
+    #[ensures(|(prefix, middle, suffix): &(&mut [T], &mut [U], &mut [T])|
+        Self::align_to_middle_is_maximal::<U>(
+            old(self.as_ptr().addr()), old(self.len()), prefix.len(), middle.len(), suffix.len(),
         )
     )]
     //Either align_to just returns self in the prefix, or the 3 returned slices
@@ -7752,6 +7777,54 @@ mod verify {
     gen_align_to_mut_harnesses!(align_to_mut_from_bool, bool);
     gen_align_to_mut_harnesses!(align_to_mut_from_char, char);
     gen_align_to_mut_harnesses!(align_to_mut_from_unit, ());
+
+    mod align_to_nontrivial_layouts {
+        use super::*;
+
+        proof_of_contract_for_align_to!(align_to_arr3_u16, [u8; 3], u16);
+        proof_of_contract_for_align_to_mut!(align_to_mut_arr3_u16, [u8; 3], u16);
+        proof_of_contract_for_align_to!(align_to_u32_u16x3, u32, [u16; 3]);
+        proof_of_contract_for_align_to_mut!(align_to_mut_u32_u16x3, u32, [u16; 3]);
+
+        #[repr(align(2))]
+        struct AlignedBytes([u8; 9]);
+
+        #[kani::proof_for_contract(<[[u8; 2]]>::align_to)]
+        fn align_to_arr2_u16() {
+            let bytes = AlignedBytes(kani::any());
+            let start = usize::from(kani::any::<bool>());
+            let len = kani::any_where(|len| *len <= 4);
+            // SAFETY: At most 8 initialized bytes remain in bounds at either offset, and
+            // [u8; 2] has byte alignment.
+            let src = unsafe { from_raw_parts(bytes.0.as_ptr().add(start).cast::<[u8; 2]>(), len) };
+            // SAFETY: Every initialized two-byte pattern is a valid u16.
+            let (prefix, middle, suffix) = unsafe { src.align_to::<u16>() };
+            kani::cover(start == 0 && !middle.is_empty(), "even offset produces a middle slice");
+            kani::cover(
+                start == 1 && !prefix.is_empty() && middle.is_empty() && suffix.is_empty(),
+                "odd offset cannot reach u16 alignment",
+            );
+        }
+
+        #[kani::proof_for_contract(<[[u8; 2]]>::align_to_mut)]
+        fn align_to_mut_arr2_u16() {
+            let mut bytes = AlignedBytes(kani::any());
+            let start = usize::from(kani::any::<bool>());
+            let len = kani::any_where(|len| *len <= 4);
+            // SAFETY: At most 8 initialized bytes remain in bounds at either offset, and
+            // [u8; 2] has byte alignment. The buffer is exclusively borrowed.
+            let src = unsafe {
+                from_raw_parts_mut(bytes.0.as_mut_ptr().add(start).cast::<[u8; 2]>(), len)
+            };
+            // SAFETY: The two types admit every initialized two-byte pattern, including writes.
+            let (prefix, middle, suffix) = unsafe { src.align_to_mut::<u16>() };
+            kani::cover(start == 0 && !middle.is_empty(), "even offset produces a middle slice");
+            kani::cover(
+                start == 1 && !prefix.is_empty() && middle.is_empty() && suffix.is_empty(),
+                "odd offset cannot reach u16 alignment",
+            );
+        }
+    }
 
     #[kani::proof]
     fn check_reverse() {

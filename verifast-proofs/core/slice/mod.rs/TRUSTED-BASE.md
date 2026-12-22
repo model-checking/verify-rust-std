@@ -268,12 +268,12 @@ Trait declarations (6): `slice::SliceIndex`, `clone::Clone`, `ops::Index`, `iter
 
      | Body | Precondition beyond the parameter types | Call sites |
      |---|---|---|
-     | `get_disjoint_check_valid` (`mod.rs:7165`), **a safe abstraction listed by Challenge 17** | The index array must be owned and readable (`ref_readonly_end_token`, `[f](*indices \|-> arr)`, `ref_initialized`, `<[I; N]>.own(t, arr)`). The generated contract gives only a shared reference. | `get_disjoint_mut` (`mod.rs:6605`) |
+     | `get_disjoint_check_valid` (`mod.rs:7190`), **a safe abstraction listed by Challenge 17** | The index array must be owned and readable (`ref_readonly_end_token`, `[f](*indices \|-> arr)`, `ref_initialized`, `<[I; N]>.own(t, arr)`). The generated contract gives only a shared reference. | `get_disjoint_mut` (`mod.rs:6630`) |
      | `revswap`, nested in `reverse` (`mod.rs:1444`) | `array` chunks of both halves with owned elements, and `a.len() <= n`, `b.len() <= n` | `reverse` (`mod.rs:1439`) |
-     | `align_to_offsets` (`mod.rs:5508`) | `0 < size_of::<T>()`, `0 < size_of::<U>()`, `len * size_of::<T>() <= isize::MAX` | `align_to` (`mod.rs:5681`), `align_to_mut` (`mod.rs:5816`) |
+     | `align_to_offsets` (`mod.rs:5526`) | `0 < size_of::<T>()`, `0 < size_of::<U>()`, `len * size_of::<T>() <= isize::MAX` | `align_to` (`mod.rs:5709`), `align_to_mut` (`mod.rs:5841`) |
      | inline `const` block in `align_to_offsets` (`mod.rs:5555`) | `0 < size_of::<T>()`, `0 < size_of::<U>()` | `align_to_offsets` (`mod.rs:5555`) |
-     | `gcd`, nested in `align_to_offsets` (`mod.rs:5535`) | `a > 0 \|\| b > 0` | `gcd` itself (`mod.rs:5547`), the `const` block (`mod.rs:5555`) |
-     | `len_mismatch_fail`, nested in `copy_from_slice` (`mod.rs:7043`) | none (`req true; ens false`) | `copy_from_slice_impl` (`mod.rs:7058`) |
+     | `align_to_gcd` (`mod.rs:5507`) | `a > 0 \|\| b > 0` | `align_to_gcd` itself (`mod.rs:5519`), the `const` block (`mod.rs:5555`) |
+     | `len_mismatch_fail`, nested in `copy_from_slice` (`mod.rs:7068`) | none (`req true; ens false`) | `copy_from_slice_impl` (`mod.rs:7083`) |
      | `const_min` (`rotate.rs:627`) | none (`req true`) | `ptr_rotate_dispatch` (`rotate.rs:155`), `ptr_rotate_swap` (`rotate.rs:613`) |
      | `Iter::new` in the proof's own stub `verified/slice/iter.rs:49` (not `core` code) | none (`req true`) | `iter` (`mod.rs:1545`) |
 

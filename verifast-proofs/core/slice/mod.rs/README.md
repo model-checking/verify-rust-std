@@ -19,7 +19,7 @@ All proofs are unbounded (arbitrary slice length, arbitrary `const N: usize` / `
 | `as_chunks_unchecked_mut` | Yes | Generic `T`, `const N: usize` (`N != 0`, `len % N == 0`) |
 | `split_at_unchecked` | Yes | Arbitrary `mid <= len` |
 | `split_at_mut_unchecked` | Yes | Arbitrary `mid <= len`, disjoint mutable halves |
-| `align_to` | Yes | Generic `T`, `U`; also verifies `align_to_offsets`, `gcd`, and `const { gcd(...) }`. The contract requires a witness predicate that only the SIMD lemmas produce, so it is usable only with `U = Simd<T, N>` (TRUSTED-BASE §3.4) |
+| `align_to` | Yes | Generic `T`, `U`; also verifies `align_to_offsets`, `align_to_gcd`, and `const { Self::align_to_gcd(...) }`. The contract requires a witness predicate that only the SIMD lemmas produce, so it is usable only with `U = Simd<T, N>` (TRUSTED-BASE §3.4) |
 | `align_to_mut` | Yes | Generic `T`, `U`; full round-trip transmute borrow closure. Same witness predicate as `align_to` |
 | `get_disjoint_unchecked_mut` | Yes | Generic `T`, `I: SliceIndex<[T]>`, `const N: usize`; arbitrary loop over `0..N`. The disjointness of the `N` results is a trusted axiom, not derived (TRUSTED-BASE §3.3) |
 
