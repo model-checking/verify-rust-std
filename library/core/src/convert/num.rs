@@ -743,11 +743,15 @@ mod verify {
     // Generates harnesses for `NonZero::<target>::try_from(NonZero<source>)`.
     // Since the function may be fallible or infallible depending on `source` and `target`,
     // this macro supports generating both cases.
+    //
+    // The stub keeps the loop contract of `CharSearcher::next_match` out of the harnesses, which link it only through the
+    // formatting of the panic message of `unwrap`: with it, ESBMC needs twice as long for each of them.
     macro_rules! generate_nonzero_int_try_from_nonzero_int_harness {
         // Passing two identities - one for pass and one for panic - generates harnesses
         // for fallible cases.
         ($source:ty => $target:ty, $harness_pass:ident, $harness_panic:ident $(,)?) => {
             #[kani::proof]
+            #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
             pub fn $harness_pass() {
                 let x_inner: $source = kani::any_where(|&v| {
                     (v > 0 && (v as u128) <= (<$target>::MAX as u128))
@@ -758,6 +762,7 @@ mod verify {
             }
 
             #[kani::proof]
+            #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
             #[kani::should_panic]
             pub fn $harness_panic() {
                 let x_inner: $source = kani::any_where(|&v| {
@@ -772,6 +777,7 @@ mod verify {
         // Passing a single identity generates harnesses for infallible cases.
         ($source:ty => $target:ty, $harness_infallible:ident $(,)?) => {
             #[kani::proof]
+            #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
             pub fn $harness_infallible() {
                 let x: NonZero<$source> = kani::any();
                 let _ = NonZero::<$target>::try_from(x).unwrap();
