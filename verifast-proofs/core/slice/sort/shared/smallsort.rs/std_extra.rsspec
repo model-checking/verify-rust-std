@@ -1,0 +1,18 @@
+mod array {
+    struct IntoIter<T, N>;
+
+    /*@
+    fix IntoIter::elems<T, N>(it: IntoIter<T, N>) -> list<T>;
+
+    lem array__to_Array_<T, N>(p: *[T; N]);
+        req [?f](p as *T)[..int_of_const(typeid(N))] |-?-> _ &*&
+            0 < int_of_const(typeid(N)) &*&
+            p != 0 &*& (p as usize) % std::mem::align_of::<T>() == 0;
+        ens [f](*p |-?-> _);
+
+    lem size_of_align_of_array<T, N>();
+        req true;
+        ens std::mem::size_of::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>() &*&
+            std::mem::align_of::<[T; N]>() == std::mem::align_of::<T>();
+    @*/
+}

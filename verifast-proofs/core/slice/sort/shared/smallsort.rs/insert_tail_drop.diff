@@ -1,0 +1,9 @@
+@@ -567,6 +567,8 @@
+                 break;
+             }
+         }
++        ptr::copy_nonoverlapping(gap_guard.src, gap_guard.dst, gap_guard.len);
++        mem::forget(gap_guard);
+     }
+ }
+ 
