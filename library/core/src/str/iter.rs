@@ -31,7 +31,10 @@ use crate::slice::{self, Split as SliceSplit};
 #[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+// Flux view: the remaining string is the window `[o, o + l)` of base buffer `b` (see `flux_info.rs`).
+#[cfg_attr(flux, flux::refined_by(b: str, o: int, l: int))]
 pub struct Chars<'a> {
+    #[cfg_attr(flux, flux::field(slice::Iter<u8>[b, o, l]))]
     pub(super) iter: slice::Iter<'a, u8>,
 }
 
@@ -40,6 +43,18 @@ impl<'a> Iterator for Chars<'a> {
     type Item = char;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Chars[@c]) -> Option<char>[0 < c.l]
+        ensures self: Chars{n: n.b == c.b && 0 <= n.l && n.o + n.l == c.o + c.l
+            && (0 < c.l => n.l < c.l) && (c.l <= 0 => n.l == c.l)
+            && win_bnd(c.b, c.o, c.l, n.o - c.o)}
+    ))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(
+            reason = "decodes through a raw iterator; the Kani harness `str::pattern::verify::char_searcher::check_chars_next` proves this contract for valid UTF-8 (Challenge 20, assumption 3)"
+        )
+    )]
     fn next(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -126,6 +141,18 @@ impl fmt::Debug for Chars<'_> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> DoubleEndedIterator for Chars<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Chars[@c]) -> Option<char>[0 < c.l]
+        ensures self: Chars{n: n.b == c.b && n.o == c.o && 0 <= n.l
+            && (0 < c.l => n.l < c.l) && (c.l <= 0 => n.l == c.l)
+            && win_bnd(c.b, c.o, c.l, n.l)}
+    ))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(
+            reason = "decodes through a raw iterator; the Kani harness `str::pattern::verify::char_searcher::check_chars_next_back` proves this contract for valid UTF-8 (Challenge 20, assumption 3)"
+        )
+    )]
     fn next_back(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -173,8 +200,12 @@ impl<'a> Chars<'a> {
 #[derive(Clone, Debug)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(front: int, b: str, o: int, l: int))]
+#[cfg_attr(flux, flux::invariant(0 <= front && 0 <= l && front + l <= isize::MAX))]
 pub struct CharIndices<'a> {
+    #[cfg_attr(flux, flux::field(usize[front]))]
     pub(super) front_offset: usize,
+    #[cfg_attr(flux, flux::field(Chars[b, o, l]))]
     pub(super) iter: Chars<'a>,
 }
 
@@ -183,6 +214,13 @@ impl<'a> Iterator for CharIndices<'a> {
     type Item = (usize, char);
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut CharIndices[@c]) -> Option<(usize[c.front], char)>[0 < c.l]
+        ensures self: CharIndices{n: n.b == c.b && 0 <= n.l && n.o + n.l == c.o + c.l
+            && n.front - c.front == n.o - c.o
+            && (0 < c.l => n.l < c.l) && (c.l <= 0 => n.l == c.l)
+            && win_bnd(c.b, c.o, c.l, n.o - c.o)}
+    ))]
     fn next(&mut self) -> Option<(usize, char)> {
         let pre_len = self.iter.iter.len();
         match self.iter.next() {
@@ -216,6 +254,12 @@ impl<'a> Iterator for CharIndices<'a> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> DoubleEndedIterator for CharIndices<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut CharIndices[@c]) -> Option<(usize[c.front + n.l], char)>[0 < c.l]
+        ensures self: CharIndices[#n], n.b == c.b && n.o == c.o && n.front == c.front && 0 <= n.l
+            && (0 < c.l => n.l < c.l) && (c.l <= 0 => n.l == c.l)
+            && win_bnd(c.b, c.o, c.l, n.l)
+    ))]
     fn next_back(&mut self) -> Option<(usize, char)> {
         self.iter.next_back().map(|ch| {
             let index = self.front_offset + self.iter.iter.len();
@@ -1663,3 +1707,9 @@ macro_rules! escape_types_impls {
 }
 
 escape_types_impls!(EscapeDebug, EscapeDefault, EscapeUnicode);
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::win_bnd;
+}]
+const _: () = ();

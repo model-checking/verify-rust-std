@@ -152,6 +152,7 @@ impl str {
     #[must_use]
     #[inline]
     #[allow(clippy::needless_as_bytes)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> usize{v: v == str_len(s) && 0 <= v && v <= isize::MAX}))]
     pub const fn len(&self) -> usize {
         self.as_bytes().len()
     }
@@ -512,6 +513,13 @@ impl str {
     #[rustc_const_stable(feature = "str_as_bytes", since = "1.39.0")]
     #[must_use]
     #[inline(always)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> &[u8]{n: n == str_len(s) && 0 <= n && n <= isize::MAX}))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(
+            reason = "model of str: str_len is the number of bytes (Kani harness `str::pattern::verify::char_searcher::check_str_views`), and no allocation exceeds isize::MAX bytes"
+        )
+    )]
     pub const fn as_bytes(&self) -> &[u8] {
         // SAFETY: const sound because we transmute two types with the same layout
         unsafe { mem::transmute(self) }
@@ -698,6 +706,13 @@ impl str {
     /// ```
     #[stable(feature = "str_checked_slicing", since = "1.20.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s], {I[@idx] | <I as SliceIndex<str>>::in_bounds(idx, s)}) -> &I::Output{out: <I as SliceIndex<str>>::output_pred(idx, s, out)}))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(
+            reason = "dereferences a raw pointer; its documented safety condition is the precondition, proved at every call, and the Kani harness `str::pattern::verify::char_searcher::check_str_views` proves the result"
+        )
+    )]
     pub unsafe fn get_unchecked<I: SliceIndex<str>>(&self, i: I) -> &I::Output {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -1096,6 +1111,13 @@ impl str {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[inline]
     #[rustc_diagnostic_item = "str_chars"]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> Chars{c: c.b == str_base(s) && c.o == str_off(s) && c.l == str_len(s) && 0 <= c.l && c.l <= isize::MAX}))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(
+            reason = "a fresh iterator covers the whole string: the Kani harness `str::pattern::verify::char_searcher::check_str_views` proves it"
+        )
+    )]
     pub fn chars(&self) -> Chars<'_> {
         Chars { iter: self.as_bytes().iter() }
     }
@@ -1153,6 +1175,7 @@ impl str {
     /// ```
     #[stable(feature = "rust1", since = "1.0.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> CharIndices{c: c.front == 0 && c.b == str_base(s) && c.o == str_off(s) && c.l == str_len(s)}))]
     pub fn char_indices(&self) -> CharIndices<'_> {
         CharIndices { front_offset: 0, iter: self.chars() }
     }
@@ -3375,3 +3398,9 @@ impl_fn_for_zst! {
 // This is required to make `impl From<&str> for Box<dyn Error>` and `impl<E> From<E> for Box<dyn Error>` not overlap.
 #[stable(feature = "error_in_core_neg_impl", since = "1.65.0")]
 impl !crate::error::Error for &str {}
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_base, str_len, str_off};
+}]
+const _: () = ();
